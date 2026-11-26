@@ -5404,6 +5404,16 @@ Changed: the one-line form of the pinned part is gone, so `test_chat_wait_pin_ui
 
 Not covered, and why: whether a session adds and takes off its lines (the help and the guide ask it to; nothing checks a promise made in words); a page of the previous build left open against the new server (it finds no `onIt` and draws `motion` in its block, by reading the old script; not run).
 
+### The second tab's help line behind a (?): `web/tests/test_chat_onit_ui.py` (browser) +3 tests and changed ones, `test_chat_session_view.py` (no browser) +3 tests (Thu Nov 26th 2026)
+
+The line that says what the "On it" list holds (`chat.onit.note`, now "This is what Aaron has said he will report back on in this chat. Once he has, it leaves the list.") is no longer drawn under the list: a (?) button in the bar shows it in a small box on a press. A wrong answer is a line that is always on the page, a box that sticks or cannot be shut, one wider than a phone that makes the page scroll sideways, or a button the keyboard and a screen reader cannot use.
+
+Kept (`test_chat_session_view.py`, no browser): the English line and the Korean one in code points (the Korean file stays escapes), the label in both languages; the second list's markup holds no footnote, the (?) is a button that starts hidden with `aria-expanded` and `aria-controls`, named from i18n, in the bar and not among the tabs, the box starts hidden, toggles on a press, shuts on a press elsewhere and on Escape, and goes with its list; the style sheet's box wraps (no `nowrap`), is capped at 320 px and the bar's width less 24 px, and has no sideways scroll.
+
+Kept (`test_chat_onit_ui.py`, same browser, widths and skip as above; GitHub CI runs it): nothing of the line on the page on its own, closed or on either tab; the (?) only on the second tab, a button with the label and the state; a press shows exactly the line under the bar and a second press shuts it; a press on a row, the thread, the page, the line itself and Escape (after the keyboard's Enter) shut it, with the focus staying on the button; a read leaves it shown; the other tab, the chevron and a press on the open tab shut it and take the (?) away, and it does not come back open; in English and Korean at 1280, 390, 360 and 320 px with long unbroken text the box is inside the window, no wider than 320 px or the bar less 24 px, its text not scrolling, the page, the body and the pane not scrolling sideways; 44 px for the (?) on a touch screen. Changed: the tests that read the footnote under the second list now read that no footnote is there; the width test counts the (?) among the bar's parts, which do not overlap.
+
+Not covered, and why: a real phone's tap and its page zoom (the width is set by the test; a tap is a click event); a screen reader's reading of the box (the roles and states are checked, not the speech); where the box sits with the on-screen keyboard open (not run).
+
 ### `tests/trimreport.sh`: +42 checks (74 → 116), none retired: the report reads the queue's times and hands its triggers on (Thu Nov 26th 2026)
 
 The weekly report could not act: its times came from the committed timings files, which are rebuilt by hand, and a `TRIGGER` line
