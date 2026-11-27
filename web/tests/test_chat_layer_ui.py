@@ -340,12 +340,13 @@ def test_a_message_just_sent_sets_the_language_the_mark_is_held_against(served, 
     assert wait_for(browser, f"document.querySelector('#chat .cl-turn').textContent === {json.dumps(EN_TURN)}", 10.0), browser.evaluate(MARK)
     m = browser.evaluate(MARK)
     assert m["over"], "the mark stands above the waiting bubble"
-    append(served, assistant("A later note.", 2))
+    # a later line of the same turn (a reply with no tool call would end the turn and take the mark away)
+    append(served, assistant("A later note.", 2, stop="tool_use", tool=True), tool_result(2))
     assert wait_for(browser, "[...document.querySelectorAll('#chat > .msg:not(.local)')].some((n) => n.textContent.includes('A later note.'))", 20.0)
     order = ("(() => { const all = [...document.querySelector('#chat').children], at = (f) => all.findIndex(f); "
              "return at((n) => n.textContent.includes('A later note.')) < at((n) => n.matches('.cl-mark')) && "
              "at((n) => n.matches('.cl-mark')) + 1 === at((n) => n.matches('.msg.waiting')); })()")
-    assert wait_for(browser, order, 10.0), browser.evaluate(THREAD)
+    assert wait_for(browser, order, 10.0), (browser.evaluate(THREAD), browser.evaluate("[...document.querySelector('#chat').children].map((n) => n.className)"))
 
 
 # ── older messages ───────────────────────────────────────────────────────────
