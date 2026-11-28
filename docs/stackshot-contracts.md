@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 70
+contract-version: 71
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -336,6 +336,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   pages to the board. Interface 33's Direction, Mechanism, Owners and Test change; no timer or hook runs it, and the import is off on stackshot unless its operator turns it on. Nothing else changes.
 - **69** — Sun Nov 29th 2026. Interface 30 (Machines tab files): sala-web no longer reads `[machines_panel] ssh_hosts` from `stackshot.toml` or `ssh_hosts` from `site/versions.json`. The tab shows only the machines of sala's list, and a card's rows are the fleet's rows. A stale key in either file is ignored. No file stackshot writes changes meaning.
 - **70** — Sun Nov 29th 2026. Interface 33 (sala Canvas pages): while `SALA_CANVAS_FORWARD` is on (`on`, `1`, `true` or `yes`), `sala mockup add`, `update`, `undo` and `remove` refuse with exit 1 and one line on stderr (the Canvas pages live on the board, and a write here would collide with its numbers; the line points to stackshot's `canvas` tool). `list`, `history`, `export-to-stackshot` and `clean` are unchanged. With the setting off nothing changes. No route, body or file changes.
+- **71** — Sun Nov 29th 2026. Interfaces 20, 21 and 34 (a project's contact): it is the `-main` entry of the record's agents map (the one listed front; with `SALA_CHAT_SESSION` set, any but that session), as the main agent was before, and with none the lead, the one entry not marked front and marked `front: false`; the entry's `role` is not used. With a lead and no front `-main`, a new name's project is found through the lead's name, and the role word cut by that name goes into the register command, sala's own `post project-agent` for a `--project` spawn and for a renamed side session, and a side session started about an item sends its summary to the lead. A project with a front `-main` agent answers as before. The record's keys, the routes, the arguments and the exit codes are unchanged, and nothing on stackshot's side has to change.
 
 ## How each entry reads
 
@@ -787,8 +788,12 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   `surface` (version 47) is the entry's other optional field and sala does read it: absent means `sala` (only an absent field: an explicit empty string or `null` is no value and is refused like any other), `slack` is a front agent that answers the owner on Slack, and any other value is refused
   (`tag --auto` leaves the whole row as it is, no project and no role written, and says why, for a row with a role as well as one without; a back agent named `slack` is left too, and a row whose role is back is never made slack; `spawn` reads the same entry before it chooses the start directory, so a registered Slack agent spawned without `--surface` starts in the Slack brief's directory, a `--surface` that conflicts with the entry is refused, and an entry whose surface sala cannot use (an empty one included) refuses the spawn too, with the reason and the project record named; that lookup, `sessions record-surface`, reads only the project record and never the session registry, so a registry that is missing, corrupt or unreadable changes nothing; a record that is missing, stale or does not list the name refuses nothing, the flag alone decides, and `SALA_SESSIONS=off` does not stop the read). `sala sessions tag --auto` copies it onto the session's row, a record without it clears a stale `slack`.
   `front` is true for a top-level entry of the page's `agents:` map and false for one under `background:`; `role` is the part
-  of the name after the project's name (`alex-builder` → `builder`); the project's main agent is the front entry whose
-  name ends in `-main`. `page_owed` is optional: stackshot writes the record directly and answers `page_owed: false` for an agent registered now, so a true value only survives in an older record
+  of the name after the project's name (`alex-builder` → `builder`). The project's **contact**, as sala reads it, is the front entry whose
+  name ends in `-main` (the first by name of several), and with none its **lead**: the one entry of the `agents` map not marked
+  front, when it is marked `front: false` (none, several, or a sole one with no `front` mark: no lead). `role` never decides the
+  lead. For sala the project's name is the contact's without its `-main` or `-engineer` ending; a lead named otherwise is still
+  the contact but gives no project name. A new name's project is the one whose name, followed by a dash, is the longest start of
+  it (read off every front `-main` entry, and only with none off the lead; two projects tying is no answer). `page_owed` is optional: stackshot writes the record directly and answers `page_owed: false` for an agent registered now, so a true value only survives in an older record
   (there it marked an agent whose page line was still owed; sala treats such an agent as listed, as before). Before version 55 sala read the file alone (no client call); now the file is the copy for when stackshot cannot be reached.
   `client.py get project <key>` returns one project's live record; only `sala sessions`' read-back after a registration uses it (interface 21), before it falls back to the copy.
 - **Reading rule (sala)**: the record answers only when it is readable JSON of schema 1, `generated` is at most
@@ -796,7 +801,9 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   name on the project's agents map and `front` agreeing with `R` is **listed** (an agent with `page_owed` counts as listed:
   its registration is the point; the dry run says the line is owed); the name absent is **not listed** (exit 3, the
   `REGISTER: <key>` line and, under it, the `post project-agent` register command with the project, the name, the role (the
-  part of the name after the project's name, from the project's main agent; `<role>` when the record gives none),
+  part of the name after the project's name, which the project's contact gives; `<role>` when it gives none or the name does not
+  start with it and a dash; where sala sends the call itself, for a `--project` spawn or a side session's rename, it takes the name's last
+  dash-part there instead),
   `--front` or `--back` and the mandate's first line (`"<one line>"` when the spawn had none); no instruction to edit the
   page's agents map, which reaches no reader once a project has a record; nobody is messaged (version 49); a spawn never calls it, `sala rename` of a side session does, since version 14, only with `SALA_CHAT_SESSION` unset since version 66); the name present with the other `front` is refused with exit 1 and the
   record's role. For a plain spawn only a listing matters: a name on any project's map is listed. Anything else the record cannot answer (file missing or unreadable, another schema,
