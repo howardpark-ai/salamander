@@ -517,10 +517,20 @@ def page_bytes(d: str, n: int) -> int:
     return total
 
 
+def forward_on() -> bool:
+    """True while SALA_CANVAS_FORWARD is on (docs/mockup.md *Forwarding to the board*): the Canvas pages live on the board."""
+    return os.environ.get("SALA_CANVAS_FORWARD", "").strip().lower() in ("on", "1", "true", "yes")
+
+
+MOVED = ("canvases moved to stackshot: this store takes no new pages, so a write here would collide with the board's numbers. Use stackshot's "
+         "`canvas` tool (action add or update, number, page, title, sender). A page must start with a link to its board item, "
+         '<a href="<board>/items/N">board#N</a>. list, history, export-to-stackshot and every read still work here.')
+
+
 def clean(d: str, t: float, keep_days: float, spec: str, cap: int = CAP_BYTES_DEFAULT, dry_run: bool = False, say=print) -> int:
     """One cleanup pass at time t. Returns the exit status. `spec` is SALA_MOCKUP_REFERENCES's value, `cap` the folder's size limit in bytes
     (see the module text for the two rules and their order)."""
-    if os.environ.get("SALA_CANVAS_FORWARD", "").strip().lower() in ("on", "1", "true", "yes"):
+    if forward_on():
         # forwarding to the board is on (docs/mockup.md): the old store is held as it is until the setting is switched off, so no page goes
         say("mockup clean: kept every page: SALA_CANVAS_FORWARD is on, so the Canvas folder is held as it is (no age or size deletion)")
         return 0
@@ -854,6 +864,8 @@ USAGE = {
 def main(argv: list) -> int:
     try:
         verb = argv[0] if argv else ""
+        if verb in ("add", "update", "undo", "remove") and forward_on():
+            raise Refused(MOVED)
         if verb == "add" and len(argv) == 2 and (argv[1] == "-" or not argv[1].startswith("-")):
             return add(argv[1])
         if verb == "update" and len(argv) == 3 and re.fullmatch(r"[1-9][0-9]*", argv[1]) and (argv[2] == "-" or not argv[2].startswith("-")):

@@ -11,6 +11,7 @@ usage: sala mockup add FILE|-
        sala mockup remove [--force] N
        sala mockup clean [--dry-run] [--days N] [--max-bytes N]
        sala mockup export-to-stackshot [--dry-run]
+       (with SALA_CANVAS_FORWARD on, add, update, undo and remove refuse: canvases moved to stackshot, use its `canvas` tool; a page needs its board item link first)
 
   add     stores an HTML file (a path, or - for stdin) under the next number and prints the page's address, https://<sala's address>/mockup/<n>, on
           stdout and nothing else (so $(sala mockup add page.html) is the link). sala-web serves it behind the same sign-in as the rest of the site, in a
