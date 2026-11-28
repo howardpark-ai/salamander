@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 68
+contract-version: 69
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -334,6 +334,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **68** — Sat Nov 28th 2026. Interface 33 (sala Canvas pages) now sends to stackshot, once and only when run by hand: `sala mockup export-to-stackshot [--dry-run]` posts every page and saved version
   to `POST /client/canvas-import` (stackshot's `docs/canvas.md`, *Moving canvases in*) with this machine's token (`~/.config/stackshot/client.token`, address `STACKSHOT_URL` or `client.url`), for the move of the
   pages to the board. Interface 33's Direction, Mechanism, Owners and Test change; no timer or hook runs it, and the import is off on stackshot unless its operator turns it on. Nothing else changes.
+- **69** — Sun Nov 29th 2026. Interface 30 (Machines tab files): sala-web no longer reads `[machines_panel] ssh_hosts` from `stackshot.toml` or `ssh_hosts` from `site/versions.json`. The tab shows only the machines of sala's list, and a card's rows are the fleet's rows. A stale key in either file is ignored. No file stackshot writes changes meaning.
 
 ## How each entry reads
 
@@ -1053,11 +1054,10 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 
 - **Direction**: stackshot → sala web (files stackshot writes; sala-web reads them, read-only, at each request of `GET /api/machines`).
 - **Mechanism**: under stackshot's state folder (`SALA_WEB_STACKSHOT_STATE`, else `[paths] state` in `stackshot.toml`, else `$XDG_STATE_HOME/stackshot`):
-  `site/versions.json` (`packages: [{name, installed, latest, state, machines: {<letter>: version}, machine_state: {<letter>: text}, hosts}]`, `ssh_hosts:
-  [{name, reachable, checked, packages: {<package>: version}}]`) and `clients/fleet/<letter>/machine.json` (`setup: {ok, step, at, reason}`, `updates: [{what, ok, at, reason, from, to}]`, `stackshot`: the box's checkout commit, since version 40) and
+  `site/versions.json` (`packages: [{name, installed, latest, state, machines: {<letter>: version}, machine_state: {<letter>: text}, hosts}]`; its `ssh_hosts` key is no longer read, since version 69) and `clients/fleet/<letter>/machine.json` (`setup: {ok, step, at, reason}`, `updates: [{what, ok, at, reason, from, to}]`, `stackshot`: the box's checkout commit, since version 40) and
   `clients/advertised-commit` (the commit the server tells the boxes to follow: one 40-hex line, since version 40). The card drops a failed `stackshot checkout` attempt while `stackshot` equals the
   advertised commit, unless the attempt's reason starts `reload failed` and its `to` is the first 12 characters of `stackshot`; with either commit missing the last attempt decides. Also read:
-  `[fleet] publisher_letter` and `[machines_panel] ssh_hosts` in `stackshot.toml`, and a machines list (`machines.toml`) and
+  `[fleet] publisher_letter` in `stackshot.toml` (`[machines_panel] ssh_hosts` is no longer read, since version 69), and a machines list (`machines.toml`) and
   per-host `<host>.json` (`at_epoch`) kept in a host config repo and under `$XDG_STATE_HOME`. WHICH machines exist, with their names and letters (from version 59), is sala's machine list,
   `machine_list()` in `lib/machines.py`: the fleet names TSV (interface 16) and, in the places beside it, the tailnet candidates, the ssh fleet config, the host record (`machine-holds.toml`) and
   the follow list, all read-only; a machine one file names and another does not is listed with the missing parts empty. A letter the names file reserves for a machine that is gone (a `# <letter> = <name>, retired` comment)
