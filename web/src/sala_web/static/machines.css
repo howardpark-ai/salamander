@@ -39,4 +39,4 @@
 #ov-machines .mc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); display: inline-block; }
 #ov-machines .mc-dot-online { background: var(--state-active); }
 #ov-machines .mc-card.mc-retired { opacity: 0.55; background: transparent; }
-#ov-machines .mc-card.mc-retired .mc-name { font-weight: 500; }
+#ov-machines .mc-card.mc-retired .mc-name { font-weight: 400; }
