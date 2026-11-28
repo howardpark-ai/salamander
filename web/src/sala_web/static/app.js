@@ -518,7 +518,7 @@ function chatSync() {
   strip.hidden = !on;
   if (!on) $("#chat-strip-wait").hidden = true;
   if (on) { paintChatStrip(); if (!was) loadChatMarks(); }
-  if (window.SalaThreadLayer) SalaThreadLayer.sync();   // in the page only with the setting SALA_CHAT_LAYER (chatlayer.js)
+  if (window.SalaThreadLayer) SalaThreadLayer.sync();   // chatlayer.js (absent only while its file is being asked for again after a failed load)
 }
 // the strip's pieces are made once; a read changes their text
 function buildChatStrip() {
@@ -764,7 +764,7 @@ function paintChatStrip() {
   if (!chatEntryOn()) return;
   if (!chatView.ui) buildChatStrip();
   const u = chatView.ui, waiting = d.waiting || [];
-  // chatanswer.js (in the page only with the setting SALA_CHAT_LAYER) draws these rows itself, so one of them can hold the item's answer frame
+  // chatanswer.js draws these rows itself, so one of them can hold the item's answer frame
   if (window.SalaAnswerFrame) SalaAnswerFrame.strip(u.waitList, waiting, chatWaitRow);
   else u.waitList.replaceChildren(...waiting.map((w) => chatWaitRow(w)));
   // the done lines follow the owner's moves, in the same list (strip() keeps only the moves' rows, so these are put after it). With a move to answer the list
