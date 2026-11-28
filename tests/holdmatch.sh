@@ -138,6 +138,13 @@ n=$(SALA_PAUSE_AFTER=60 SALA_PAUSE_SCOPE=all SALA_NO_PAUSE="sala-test-front" rel
     && ok "a session in SALA_NO_PAUSE is never paused: no pause is tried, the notice says the relaunch waits" || bad "notice (SALA_NO_PAUSE): $n"
 n=$(SALA_PAUSE_AFTER=60 SALA_PAUSE_SCOPE=background relaunch_text recycle "$K1"); has "$n" "whether a pause stops it depends on the session's kind" && ! has "$n" "$NOPAUSE" && ! has "$n" "$STOPS" \
     && ok "an unknown session with a scope that is not all: the notice does not say no pause is tried" || bad "notice (unknown session): $n"
+echo "-- a conversation resumed from another folder keeps writing where it started: its subagents are found there"
+UM=$(uuid 59); OLD="$HOME/.claude/projects/-started-elsewhere"; mkdir -p "$OLD/$UM/subagents"; : > "$OLD/$UM.jsonl"
+printf '{"type":"user"}\n' > "$OLD/$UM/subagents/agent-s9.jsonl"; printf '{"agentType":"builder","description":"Moved work","requestShape":"background"}\n' > "$OLD/$UM/subagents/agent-s9.meta.json"
+row "$K1" "$UM" idle
+[ "$(subagent_holders "$K1" "$UM")" = "subagent builder: Moved work (last wrote under 1 min ago)" ] && ok "a moved session's running subagent is seen" || bad "moved subagent: '$(subagent_holders "$K1" "$UM")'"
+d=$(session_scratch_dirs "$K1" "$UM" | tail -1); [ "$d" = "$OLD/$UM/subagents" ] && ok "its subagent folder counts as scratch" || bad "scratch dirs: $d"
+row "$K1" "$U1" idle; rm -rf "${OLD:?}"
 bash -c 'trap : USR1; while :; do sleep 1; done' & WK=$!; PIDS+=("$WK"); echo "$WK" > "$HOME/.claude/salamander-retry.$WK.pid"   # a pending recycle's retry worker, so ready_wake succeeds
 # wait for the `sala ready` process to exit (its .done marker), not for the file's first byte: it writes the holder block, then the ready: line
 : > "$HOME/go1"; waitfor '[ -e "$HOME/ready1.done" ]' 20

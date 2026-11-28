@@ -84,11 +84,23 @@ line: measure from a shell outside a Claude session and re-measure it alone.
 
 ## Per suite
 
+### In the installed app, links to sala's own pages open in the same window: `web/tests/test_message_links_new_tab_ui.py` +2 (one case, browser and installed app); `test_chat_link_cards.py` +1; `test_md_rules.py` one check extended (Sat Nov 28th 2026)
+
+The path guarded: every link in a message is a new tab (`_blank`), which in the installed phone app is a new app window whose Back closes the whole app. `linkTarget(href)` in `app.js` replaces the one constant: a link to the page's own origin opens in the same window (no `target`, no `rel`) when the page runs as the installed app (`display-mode: standalone`), and in a new tab otherwise; a link to another origin is a new tab with `rel="noopener noreferrer"` everywhere; a malformed address, or none at all, is the new-tab form. An SVG link's address is read from `xlink:href` when it has no `href`. It is read at render time, in the markdown hook, `linkNodes` and `linkCard`.
+Held: in headless Chromium at 1280 x 800 on the chat page, a reply's three links (same host, another host, relative), the owner's two and the Canvas link card, in a browser (all `_blank`, `noopener noreferrer`, own origin included) and with `matchMedia` answering true for `(display-mode: standalone)` (own-origin links and the Canvas card carry no `target` and no `rel`, another host's keep both; a real click on the own link leaves the window's one page for `/mockup/3` and opens no page beside it). In node: `linkCard` for a Canvas and an artifact card in both modes, and the markdown hook's links in both modes (own origin as a path, an absolute address, another origin, a malformed address, and a stale `target` and `rel` removed in the app; an SVG link by its `xlink:href`, another origin and own origin, and an anchor with no address at all stays a new tab in the app).
+Not covered, and why: a real phone and a real installed app (no test can drive one; the display-mode query is faked in a headless page), and the app's real window and Back behavior. The fake also makes the page's replace mode hold, as it does in the app. Runs in GitHub CI with the browser checks.
+
 ### `web/tests/test_chat_quote_ui.py` +4, one check changed: a sent quote's look (Sat Nov 28th 2026)
 
 The paths guarded: a quote inside a sent message bubble (`.msg.user .bubble blockquote`, the "> " format unchanged) must read as a quote; the old rule drew a thin grey edge and dimmed text, which a reader took for a faded line.
 Held (headless Chromium, computed styles): the quote is a box with an 8px radius, a 4px solid accent left edge, a tint over the bubble, 13px text in the message's own text colour (not the muted one), inside the bubble; in the light and the dark theme, at 1280 x 800 and at 360 x 740. The old check of "no space above or below" now reads 0 above and 8px below when a line follows.
 Not covered, and why: the contrast of the edge and the tint is read by eye from the mock the look was chosen on, not measured; a real phone is not run (the 360 px width is emulated). Runs in GitHub CI with the browser checks.
+
+### `web/tests/test_chat_session_view_ui.py` +4 (two checks, each at desktop and phone width); `web/tests/test_chat_session_view.py` +2 asserts; `web/tests/test_chat_group_words.py` mock extended (Sat Nov 28th 2026)
+
+The path guarded: the chat session's sidebar entry showed only the count of items waiting on the owner, so an unread reply to that session could not be seen, and a phone had no way to read what either number meant (a tooltip needs a hover).
+Held: the entry shows the same unread chip as every other row, at the far right, with the waiting count immediately left of it on one line, at 1280 px, 390 px and 360 px with the drawer open; the counts hold no explaining text, each carries its tooltip ("2 items in Your move", "3 unread replies") and the unread chip reads 9+ above nine; a touch tap on each count shows that tooltip as a bubble inside the screen and does not open the session; a mouse click on a count opens the session, and the open session shows no unread count. The markup test holds the chip's place after the waiting chip and the style test its hidden rule and the bubble's rule.
+Not covered, and why: a real finger on a real phone (the tap is a synthetic touch click in headless Chromium, which runs in GitHub CI only), and the Unread total, which keeps leaving the chat session out as before.
 
 ### `tests/feedbackdrain.sh` new, 31; `tests/op.sh` +6, one check extended (Sat Nov 28th 2026)
 
@@ -831,6 +843,16 @@ tabs' 4 px side padding on a phone (the fourth tab overlapped Reload by 4 px).
 Not covered, and why: a physical phone's browser, status bar and the installed app (none can be driven from this box); live data (long names, a full fleet, a populated board: the
 stubs are small); the Quick session and lane pages in `test_look_browser.py` (they call sala's CLI, which tests do not run; the lane page has its own tests); that the page looks right
 (judged by eye from screenshots at 390 and 1280 px against the page at `/v2/` before the switch, there is no pixel test).
+
+### `web/tests/test_update_banner_top_edge.py` new, 1: a closed phone drawer is hidden, so no fixed box lies over the top of the screen (Sat Nov 28th 2026)
+
+On an iPhone the update strip under the status bar sometimes came out blurred and its taps went wrong. The phone's sidebar drawer is `position: fixed`, top-anchored and screen-tall, and
+was closed by a transform alone, so it stayed rendered; iOS 26 WebKit reads such a box as a top bar and softens the top of the screen for it. The closed drawer is now `visibility: hidden`
+(held back until the slide ends; opening shows it at once). A wrong answer is a closed drawer that is still visible, a rendered fixed box touching the top, a Reload that a point on it does not hit,
+or an opened drawer that stays hidden.
+Held in a headless Chromium at 412 x 915 with the strip shown: closed, the drawer is fixed, off to the left, hidden, no rendered fixed box touches the top, and the point at Reload's centre
+hits Reload; with `side-open` it is visible and on screen; closed again it is hidden once the slide ends. The test fails on the old stylesheet. Not covered, and why: the iOS blur itself and the
+installed app (no iPhone can be driven from this box; the cause is pinned, not the pixels).
 
 ### `web/tests/test_update_banner_look.py` new, 2: the update strip is the card gray and Reload the solid accent, in both themes (Tue Nov 10th 2026)
 
@@ -5328,7 +5350,7 @@ Kept (`test_chat_link_cards.py`, no browser, 32 tests): `chatkeep.with_cards` gi
 local Canvas store) and a claude.ai artifact link (titled by its link text), each address once, a tool call's text not read, an address on another site or a host that is not this one's no card, any other link none; a message that is not a reply
 (a user message, a kept line) and a reply with no such link have no `cards` key and are not otherwise changed; at most six; nothing is fetched (the network calls are patched to fail); a hostile link text is cut to a title and stays a string.
 Over HTTP (the real server): the chat session's transcript (the last page, `after`, `around`) and its stream (`reset`, and each `append`) carry `cards`, a reply for the owner (his mark off) carries them too, and another session's transcript
-and stream carry none. `linkCard` (the function's own text from `app.js`, run in node with `el` and `tx` recorded): a card is one `<a>` with class, address, `target="_blank"` and `rel="noopener noreferrer"`, the title as text (markup in it is
+and stream carry none. `linkCard` (the function's own text from `app.js`, run in node with `el` and `tx` recorded): a card is one `<a>` with class and address, and `target="_blank"` with `rel="noopener noreferrer"` for an artifact only (a Canvas card has neither, see the section on same-window links below), the title as text (markup in it is
 not markup), the kind and "opens a page" by their i18n keys, no title makes the kind the title; fifteen addresses and shapes that are not a card (a `javascript:` address, a look-alike host, an address with the artifact URL inside another, `http`,
 a query, no address, a Canvas number that is zero, a string or a fraction, an unknown kind, no kind, null, a string, a number) are not drawn. The page's text: one renderer draws a reply's cards under its text and before its copy row, the
 function has no `innerHTML`, fetch or `window.open`, the three strings exist in both languages with Korean as escapes, the card's rules are all under `#chat`, use only sala's tokens (no color of their own), give the panel, border, 8 px corner,
@@ -5424,6 +5446,7 @@ Not covered, and why: stackshot's own Korean strings are private, so sala's publ
 
 Kept (`test_chat_thread.py`, no browser, made-up lines): the exact thread of one transcript of every kind of line (typed, queued, an accepted suggestion, no `promptSource`, the queued attachment, a slash command typed in the pane, a message relayed in the middle of the owner's turn, a hook's follow-up, a delivered turn with and without the owner's mark, a task notice, sala-marked lines, narration, thinking alone, command output, a delivered turn the owner takes over); each of the owner's forms equals `transcript.parse_line`'s message; image and markdown-image addresses keep their block numbers; the forms of the mark; sidechain, synthetic and compaction lines; a final reply shows whatever stopped it (`end_turn`, `max_tokens`, `stop_sequence`, `refusal`), and a tool call, a line with no stop reason, a synthetic, sidechain or meta line is none; when a turn is open. Paging, with real and very small read sizes: older pages, newer pages and pages around a line all add up to the one whole read, cursors are line starts, a hook's follow-up is never cut from its turn, the end of a long transcript is read without the rest and no segment twice, a long stretch that shows nothing does not give an empty page. A tail read followed by appends equals the history with the file cut at every line, and in the middle of every line. The cache is read again only when the file changed and the cards of one request do not reach the next. The route: nothing set, the keys of each kind of read, 400s, no other session served whatever the request says, `busy`, a sleeping chat session read and not woken.
 Kept (the same file), the turns with no reply: an interrupt of the owner's turn and a command of theirs that only ran locally (output as a user line, stdout or stderr, or as a system line) let no later delivered reply in unmarked, and each opposite case (their message after an interrupt, work going on after one, a command typed while their turn works or before its first reply, a command the session answers, output that follows an answer or another message, a delivered turn interrupted or taken by a command, the interrupt's words typed or sent by someone); the paging, append and cut-at-every-line reads above run over these cases too, and a read from every turn start equals the rest of the whole read; a command's caveat opens nothing and no read starts at it.
+Kept (the same file), a reply a Stop hook refused (a transcript with the real shape: the meta user line `Stop hook feedback:`, then the `hook_blocking_error` attachment and the `stop_hook_summary` system line): the later reply alone shows; with no later reply yet the earlier one stays; two refusals in a row leave the last reply (and the one before the last refusal while none follows it); only the replies right before a refusal go, not those of another turn nor ones the owner's next message answered; a reply with a tool call before it (no tool row is drawn in this thread, so only text could go); equal texts decide nothing; a transcript with no refusal is unchanged; pages, a tail read with appends, `replies=1` and the plain session view (both replies still shown). The tests that compared appends with the history now leave out the replies the selector says were taken back, since an append cannot retract.
 Kept (`test_chat_thread_golden.py`): for a session that is not the chat session, with no chat session set and with another one set, the transcript route (last, older, newer, around), the stream's `reset`, `GET /api/sessions` and `GET /api/chat` answer the same JSON text as recorded from the code before this read was added.
 Mutation runs were made once each in a copy of the tree, one rule of `chatthread.py` broken at a time (a hook's follow-up starting a turn, all blocks, unmarked replies of no turn, delivered messages, a cut turn in a newer page, an empty page, an idle session busy, the cache changed by a request; for the turns with no reply and the stop reason: a caveat opening a turn, system-line output not read, an interrupt ignored, a command always or never ending the turn, the turn's owner not put back, no taking up again, a command still waiting after a reply or after another message, every owner line taken for a command, a follow-up reopening an ended turn, `end_turn` replies alone, a read starting at a caveat, anyone's words read as an interrupt or output, error output not read, the tool-use interrupt unknown): each failed at least one test.
 
@@ -5672,6 +5695,19 @@ Changed with it: the web tests that read the old addresses (they read the view t
 
 Not covered, and why: a real proxy's sign-in return to a path with a query; a session named `.` or `..`, whose path a browser collapses.
 
+### A back agent starts in the background brief's folder on every wake and relaunch (Sat Nov 28th 2026)
+
+What broke: a session started as a front agent and tagged back woke in its old folder and so loaded the front rules; only `wake --cwd` moved it.
+
+Kept (`tests/sleepverbs.sh`, private tmux server, the compiled fake claude, which runs in whatever folder the typed line puts it in): with
+`SALA_BACK_CWD` set, a session with no role, a front agent, the role word back with no project and a side session wake in their own folder, as
+does a back agent with the setting unset or naming no directory; a session tagged back wakes on the same conversation in that directory (a
+leading `~` included) and its pane-map row records it; `--cwd` wins; the same for a forced relaunch of a running claude, the self-worker,
+`restore` and a wake whose tmux session is gone; the dry runs name the folder and change nothing. `tests/sessions-spawn.sh`: `unpark` of a
+back agent. `tests/holdmatch.sh`: a running subagent of a conversation resumed from another folder is still found where the transcript is.
+
+Not staged: the CLI's own trust question for a folder it has not seen (`SALA_BACK_CWD` is where back agents are spawned).
+
 ### The card of a question with previews or with a Next row: `web/tests/test_question_card.py`, `test_question_card_ui.py` (browser), `test_chat_layer.py`, `test_chat_layer_ui.py` (browser) changed (Fri Nov 27th 2026)
 
 The path guarded: a key the card sends can approve a permission request nobody saw. A dialog read as a question with previews gets Enter after the option's number, and a permission dialog's number already chooses, so an identical request that followed at once would take the Enter.
@@ -5699,7 +5735,7 @@ Covered: real processes named claude: one under another, in both orders (the out
 
 Not covered, and why: the retry worker's other verdicts (sleeping, listed in `SALA_NO_RELAUNCH`, closed one short) and the invoking pane's failed relaunch call the same function and are not staged one by one; a reboot's halt and dry run call the same function and are not run: the reboot drain reads the panes without their conversation ids, so it raises no flag today (not changed here); a sweep process killed between taking a flag down and its verdict leaves a told session without a note; macOS (no `/proc`) takes the `ps` branch, which no suite runs here.
 
-### A relaunch writes a folder only when `--cwd` names it: `tests/ledger-recycle.sh`, `tests/sleepverbs.sh` (Sat Nov 28th 2026)
+### A relaunch writes a folder only when `--cwd` names it, or a back agent's role does: `tests/ledger-recycle.sh`, `tests/sleepverbs.sh` (Sat Nov 28th 2026)
 
 The paths guarded: a session moved to another folder kept the old folder in its row, so a later restore brought it back there; and a relaunch that takes the folder from the pane would write over a good row after a reboot, where tmux restore creates the pane in `$HOME` (the saved folder is gone) or in a worktree that is removed later.
 
@@ -5735,6 +5771,101 @@ Not covered, and why: the real CLI (the fake claude runs no hooks, and does not 
 - In the review, with the line carrying no time: a line the conversation already holds is not added again; the line survives an Esc interrupt before output, an auto-compaction on the first prompt after a move, and a blocked prompt followed by another in the same process.
 - With the time in the line, the record set by hand to stand for the previous lane: a first move, the same move made again, and a resume closed with no turn and resumed again each put a new line in the next typed turn's request. So did `/compact` as the first action after a resume, in the longer conversations measured, though the hook then said nothing at a compact start: typed (a first move, a repeated one, and a first move closed right after the compaction and resumed again), and sent as the first input of an SDK-style stream run (a first move and a repeated one). With the line carrying no time, the repeated move was dropped, with the `/compact` and without it; a first move followed by `/compact` was not.
 - In the second review, with one earlier turn: a typed `/compact` as the first action after the move sent the line only inside the compaction request, and neither following turn held it (two runs), while the record moved at the next turn; with two and three earlier turns it was kept. A compact start now says the waiting line again, with its own time. Not yet measured with the real CLI at this change: a one-turn and a longer conversation, each with `/compact` first, are the runs to make.
+
+### Every link in a message opens in a new tab: `web/tests/test_message_links_new_tab_ui.py` (browser, new, 2 cases); `test_chat_link_cards.py`, `test_chat_link_cards_ui.py`, `test_back_button.py` and `test_md_rules.py` changed (Sat Nov 28th 2026)
+
+A link to this site's own host in a message (a Canvas page, `/mockup/<n>`) had no `target`, loaded in the tab it was tapped in, and the browser asked "Leave site?" (`isOwnMockupLink` and `linkTarget` in `app.js`, a same-window exception for the installed phone app). Both are gone: `NEW_TAB` (`target=_blank`, `rel="noopener noreferrer"`) goes on every link of a reply's markdown (the DOMPurify hook), every link of a typed line, notice or tool result (`linkNodes`) and every link card. `mailto:`, `tel:`, `#` anchors and the links the page takes itself (`s/<name>`) are as before.
+Kept (`test_message_links_new_tab_ui.py`, headless Chromium at 1280x800, GitHub CI only; on the chat page and on the plain session view, one case each): a same-host, another-host and a relative link in a reply and the first two in the owner's line each have `_blank` and `noopener noreferrer`; a real mouse click on each of the reply's three opens a new page and leaves the session page's address, history length and message count as they were; the opened pages are closed.
+Changed: `test_chat_link_cards.py` (node: the Canvas card now has the new tab like the artifact card, the hook and the text links use `NEW_TAB`, the per-address cases of the old rule are removed), `test_chat_link_cards_ui.py` and `test_back_button.py` (every link, a mockup one included, is `_blank`), `test_md_rules.py` (the wiring slice starts at `NEW_TAB`).
+Not checked: the installed app on a phone (a new tab there opens in a window of its own); the mockup page's "Back to sala" bar, which is unchanged.
+
+### A numbered list in the composer follows its nesting: `web/tests/test_composer_lists.py` +7, 4 lines changed; `web/tests/test_composer_cm6.py` extended (Sat Nov 28th 2026)
+
+Tab on a numbered item nests it and the number restarts at 1 for the deeper level; Shift+Tab takes the next number of the outer list; the new-line key continues at the current level. The counting is `renumberLists` of `overtype` 2.8.0 (vendored, MIT), applied by the glue in `entry.js` to the run of consecutive list lines around the caret, digits only, in the key's own transaction. The loss guarded is a message the owner did not write: a wrong number in a sent list, or a key that edits text under an IME composition. Browser tests, so CI only.
+
+- `test_tab_restarts_the_count_one_level_down_and_shift_tab_goes_back_to_the_outer_count`: `1.` Enter Tab gives `  1.`, Enter then `  2.`, Shift+Tab `2.` and Enter `3.`; the carets after each; an item in the middle of four, nested and lifted, has the ones below counted again; a bullet inside a numbered run is left alone and the numbers around it go on.
+- `test_enter_on_an_empty_nested_item_ends_it_as_before_and_the_outer_count_goes_on`: the empty nested item ends as before (the line stays); Shift+Tab lifts it and the next Enter continues the outer count; the lines below an ended item are another run and keep their numbers.
+- `test_the_first_number_of_a_run_is_kept_and_a_blank_line_ends_a_run`: a lone `9.` stays `9.` after Tab and Shift+Tab, Enter gives `10.`, a nested level under it counts from 1; a blank line and a plain line each end a run, the other side unchanged; a run that starts at `5.` goes on from 5; the spaces after a number are not rewritten.
+- `test_a_draft_with_numbers_as_they_were_typed_is_not_renumbered_by_a_reload`: a draft with `1.`, `  5.`, `7.` comes back from a reload as it was saved.
+- `test_one_undo_takes_back_a_key_and_its_renumbering_together`: one Ctrl+Z undoes Tab, Shift+Tab and an Enter in the middle of a list with the renumbering, the caret where it was.
+- `test_a_composition_in_a_numbered_item_is_not_renumbered`: a DevTools composition with keyCode 229 Tab, Shift+Tab and Shift+Enter, then the commit, and synthetic `isComposing` / 229 keydowns: the text is as typed, nothing prevented.
+- `test_an_image_pasted_into_a_numbered_item_leaves_the_numbers_alone`: the paste becomes a chip and the document is as it was.
+- `test_a_number_of_ten_digits_is_plain_text_to_the_counting_and_a_leading_zero_is_kept`: the library counts only numbers of one to nine digits, so a line with ten or more digits is plain text to the counting: Tab, Shift+Tab and Enter leave `1234567890.` as typed (Enter on it still continues with `1234567891.`), it ends the run so a `9.` above it is not shifted nor is the line below it counted into the run, and a 23-digit number keeps every digit; a first number with a leading zero (`05.`) stays `05.` through Tab and Shift+Tab. Tab and Enter still treat such a line as a list item.
+- Changed: the touch-mode chain in `test_touch_mode_enter_continues_a_list_and_the_button_sends_the_text` (Tab on `3.` now gives `  1.`, in three places).
+- `test_composer_cm6.py::test_the_bundle_is_vendored_pinned_and_loaded_before_the_app`: the banner names overtype 2.8.0 and its author, `LICENSE-overtype` and `renumber-lists.js` are beside the recipe.
+
+Not checked: a phone keyboard (a phone has no Tab key; there is no indent button), a real Korean IME.
+
+### The open first list stays at its bound beside a mouse, and a plain row reads as the card: `web/tests/test_chat_answer_ui.py` (browser) changed (Sat Nov 28th 2026)
+
+A frame that says a person types in it made the strip take the pane but three lines, also on a PC, where nothing is a soft keyboard: focusing the memo field in an open row grew the list over the thread, its edge cutting through message text. The word counts as a keyboard only on a coarse pointer now; the composer rule (short visible height) is as before. A plain row (nothing to pick) was a dot and a small regular line while the item's card under the reply is boxed and bold; it is drawn as the card's line now (size, weight, bar, corners, no dot). A wrong answer is a list that covers the thread while a field is typed in, or one item drawn two ways.
+
+Kept (a headless Chromium; GitHub CI runs it): a typing frame with a mouse leaves `ans-kbd` off and the strip within 40vh, with the thread keeping at least 30% of the height, and the same word on touch turns it on; a plain row has the card's size, weight, left bar and corners, no dot and one underlined link. The earlier keyboard tests set touch where they send the typing word.
+
+Not covered, and why: a real phone keyboard and a phone-width visual check by eye (the viewport is set by the test).
+
+### A session with no agent role: `tests/spawn.sh` +14, `tests/sessions.sh` +2, `tests/retire.sh` +6, `tests/unregistered.sh` +1, `web/tests/test_unread_count.py` +1, `web/tests/test_unread_filter.py` +1, `web/tests/test_search.py` +1, `web/tests/test_no_role_session.py` new, 5; the New session browser tests changed (Sat Nov 28th 2026)
+
+`sala spawn NAME --project K --role none` (the New session form's default) makes a session to work with: on no agents map, stackshot not asked, the row carries the project and `no_role`, the start folder is the home folder. Covered: the dry run (the plan names no agent role, no register step); a real spawn (the pane starts, the row has the project, no role and `no_role` = 1, no post to stackshot); a name the record lists as an agent is refused with the record's reason, and a record that cannot answer (missing, stale, unreadable) refuses it too (exit 6, no pane; `SALA_AGENT_CHECK=off` goes past); the dry run and the real pane start in the home folder, not in `SALA_BACK_CWD`; `sessions_set` keeps the mark and a row that later gets a role loses it; the web unread count and marker for a roleless session with a project (counted), against a quick session, a back agent, a Slack session and a session with no project (not counted). `web/tests/test_no_role_session.py` goes through the page's own path: a registry row with `no_role` and a project puts the session under that project (no role, counted for unread) through `attach_agent_ids` and `group_sessions`, and through `GET /api/sessions`; a row with a project and no mark stays in Unregistered; a row that got a role, and a session the roles map names, follow stackshot. The exemptions each have a case: `retire` (dry run and real, no call to stackshot, no warning, with a control row that has a role), `forget-row` (dry run and real, no warning for an orphan row with no project and no record) and the unregistered-agent watch (a real `--role none` session is not posted and keeps no key). The two refusal messages in `tests/spawn.sh` follow the new wording.
+
+Browser tests (`test_new_session*.py`, the explainer tooltip tests) were changed for the new default and the hint text. They run only in CI and were not run here. A later round fixed what CI showed: the page's mandate hint starts as the session wording and the Korean table has the three new keys (`web/tests/test_i18n.py`, `test_i18n_browser.py` pass again; `test_explainer_tooltips.py` names the hint that stays inline as `ui.ns.mandateHintNone`); `test_owner_name.py` expects the session hint's wording ("a session ... works with"); the flows that add an agent to the project (a new project's three-step create, the refused agent step of a hidden project, a project with agents under all) choose the background agent first, as the default adds none; the new project's name in `test_new_session_ux.py` carries its scope (`gamma-zeta-lab-`).
+
+A second review round found the same fault in two more readers of a session's role and made them one rule: a session with no role, a project, no `side` mark and not a Slack agent is the owner's own and is handled as a front agent is wherever the web reads a role for it. The side panel's `unreadOfSession` (`shared.js`: the row chip, a folded project's chip, the Unread total, the "Unread only" filter) now counts it as `unread.py` `counts_unread` does (`test_the_filter_rules_in_node` stays, `test_a_session_with_no_role_and_a_project_has_the_count_a_front_agent_has` is new: no project, a quick session and a Slack agent get none), and the search page's `role_of` files it under front, not `unknown` (the default boxes search front agents only, so it was never found by the default search). `--surface sala` with `--role none` is refused by `spawn` and by `op spawn` (a session with no agent role has no surface); `--surface slack` already was.
+
+#### Roleless session: every reader of role
+
+| Reader (path) | What it does for a roleless row with a project | Test |
+|---|---|---|
+| `web/src/sala_web/static/shared.js` `unreadOfSession` | counts it (changed) | `test_unread_filter.py` (node) |
+| `web/src/sala_web/unread.py` `counts_unread` | counts it | `test_unread_count.py`, `test_no_role_session.py` |
+| `web/src/sala_web/sessions.py` `attach_agent_ids`, `group_sessions` | the row's project, no role | `test_no_role_session.py` |
+| `web/src/sala_web/search.py` `role_of` | front (changed) | `test_search.py` |
+| `web/src/sala_web/sessions.py` `ROLE_ORDER` (sort in a group) | after the front and background agents, by name: unchanged on purpose, it is a session of the project, not an agent on its map | none (order only) |
+| `web/src/sala_web/app.py` `post_read` | marks it read; it keys on the Slack surface only | `test_unread_count.py` |
+| `web/src/sala_web/static/app.js` `hiddenFromList` | not hidden (only `back` and Slack are) | `test_new_session*.py` (CI) |
+| `web/src/sala_web/static/app.js` row chip, session page pill, picker line | no role chip and no pill, the picker line shows project and status | none (text only) |
+| `web/src/sala_web/static/shared.js` `agentGroupKey` | group "no role", last | `test_agents_groups.py` |
+| `web/src/sala_web/static/sessions.js` sort, Role and Surface cells | "none" and a dash; sorts last: unchanged on purpose (the Overview lists the facts) | none (cosmetic) |
+| `lib/spawn.sh` `--surface` and `lib/op.sh` `op_shape` | `--surface sala` and `--surface slack` refused with `--role none` (changed) | `tests/spawn.sh` |
+| `lib/spawn.sh` role none branch (gate, row write) | no stackshot call, `project` and `no_role=1` | `tests/spawn.sh` |
+| `lib/common.sh` `_row_no_role`, `agent_gate_exempt`; `lib/retire.sh`, `lib/forget-row.sh`, `lib/watch.sh` `unreg_tag_exempt` | exempt from the agent gate | `tests/retire.sh`, `tests/unregistered.sh` |
+| `lib/sessions.py` `apply_tag`, `tag --auto` | a given role clears `no_role`; a name the record does not list is left | `tests/sessions.sh` |
+| `lib/sessions.py` `_role_names` (`back-names`, `front-names`), `project-sessions`; `lib/common.sh` `back_lane_names` | not listed: the lane rule and the project sleep act on agents of the map, so they leave the owner's session alone: unchanged on purpose | none |
+| `lib/hook.sh`, `lib/wrapup.sh` (`role == back`), `lib/common.sh` `pause_scope_ok` | not a background agent: not touched | none |
+| `lib/guard.py` throwaway check | has a project: not a throwaway | `tests/guard.sh` |
+
+Not covered, and why: the lane rule and the project sleep leave the roleless session as it is, by choice. A lead's start folder is the existing `SALA_BACK_CWD` rule and unchanged.
+
+### A lane's old or refused numbers are never shown as live: `web/tests/test_quota_stale.py` (new, 15; one needs a browser) (Sat Nov 28th 2026)
+
+A lane that was refused once, or that nobody asks any more, kept its saved percent and the Overview card and the Usage analysis tab drew it as if it were current. An answer is stale (`quota.is_stale`) when its last good reading is older than `quota.STALE_AFTER` (15 minutes, three refresh periods) or its last check was refused; the card says `stale` in place of each percent and the Usage tab leaves the lane's weekly limit out. A lane the dormant record lists is still one head and one line, with no numbers.
+
+Kept: the threshold and the refused rule; a fresh lane keeps its numbers and has no stale mark; a refused lane past its nextTry stays stale; an old lane with no error saved on it is stale by age; a dormant lane is a head with no figures; the Usage tab gives a fresh lane its percent and a stale one (old, old and refused, refused just now) none; in a headless Chromium (else skipped) the fresh card reads `5% used` and the stale card `stale` three times, with empty bars and no digit. Every state file is a fake in a temporary folder; nothing asks Anthropic.
+
+Not covered: the real lane files of a machine (the tests never read them), and the Korean word (`ov.q.stale`; `test_i18n.py` holds that both languages have the same keys).
+
+The scheduled usage job asks for the quota route's own refresh (`QuotaCache.refresh_due`) of each live lane that is due, so a lane nobody polled for an hour keeps its percent in the digest; a refused lane waiting out its back-off and a dormant lane are asked nothing and stay out, and a lane inside its TTL is not asked again; one test builds the job's own cache (`usage_job.build_cache`) with a fake fetch and calls its quota function, so the job's wiring to the refresh is held. The card test waits until no percent reads the placeholder dash before it reads.
+
+### With `SALA_CHAT_SESSION` set a renamed side session lists no agent and is a session of its project: `tests/rename.sh` (Sat Nov 28th 2026)
+
+The paths guarded: on an installation with one front agent, renaming a side conversation listed it as a new front agent and put a role on its row; kept as a side session instead, it would have shown no unread count.
+
+Covered: the plan and the real run make no stackshot call, also with a project record that cannot answer; the side record ends as it does with the setting unset (moved to `side/retired/`, no earlier-name line, the marker with it, the row's side fields cleared); the row gets the project and `no_role=1` and no role; the project comes from the record, else from the origin's row; with neither the rename is refused in its plan and in the run, nothing renamed; the unregistered-session watch posts nothing about the renamed session. The setting unset is covered by the side cases before.
+
+Not covered, and why: the real stackshot server (the client is a stub); the web list and unread count themselves (`web/tests` read the `no_role` row as before); a move of the record that fails on the filesystem (it prints a warning, the session is renamed already).
+
+### Indent and Outdent buttons on a phone's numbered lines: `web/tests/test_composer_phone_indent.py`: new, 6 (Sat Nov 28th 2026)
+
+A phone keyboard has no Tab key, so a numbered list could not be nested on a phone. A touch screen now gets an Indent and an Outdent button above the composer's row while the caret is on a numbered item (`web/README.md`, *The composer*). The rule's first loss applies: a wrong edit, or a tap that closes the keyboard, changes a draft under the owner's hands. Headless Chromium over DevTools, a touch-emulated page for the phone and the default page for a computer; the tap is a mouse press and release on the button, since DevTools touch events hang this Chromium now and then.
+
+- `test_no_buttons_on_a_computer`: with no coarse pointer the pair is hidden on a numbered line.
+- `test_the_pair_shows_only_on_a_numbered_line`: hidden on a plain line, a bullet line and a blank line, shown on a numbered one (nested too); follows the caret from one line to another, an edit that makes the line an item, and a blur of the editor.
+- `test_the_buttons_are_44px_named_and_above_the_row`: each is at least 44 px by 44 px, named and titled `Outdent` and `Indent`, and sits over the composer's row inside the composer.
+- `test_a_tap_nests_and_renumbers_like_tab_and_keeps_the_focus`: Indent on `2.` of three gives `1.`, `  1.`, `2.`, Outdent gives the list back; the caret stays on the item and the focus stays in the editor after each tap.
+- `test_a_tap_is_the_same_edit_as_the_key`: the Tab key and the Indent button on the same text and caret leave the same document, caret and focus.
+- `test_the_words_are_in_both_languages_and_the_page_has_no_text_in_them`: both keys are in the English and Korean word files, and the buttons take name and title from them, with no text of their own.
+
+Not checked: a real phone keyboard staying up, a finger's own touch events.
 
 ## Taking down a busy pane: stop notice, one minute, stop, hold, restart
 
