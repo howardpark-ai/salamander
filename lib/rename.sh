@@ -17,6 +17,9 @@
 #      project = refused, in the plan (--dry-run) too. Called after the busy-pane wait of step 1, before /rename is typed; a refusal renames
 #      nothing and keeps the record. After step 3 the side record ends (moved to side/retired/, the registry row's side fields cleared, the row
 #      tagged project / front): no write-up (`side done`, the summary) is owed any more. --sync never does this.
+#      WITH SALA_CHAT_SESSION SET (that session is the one front agent) no agent is listed: no stackshot read or post, the project is the record's
+#      (else its origin's; none = the same refusal), the side record ends the same way and the row is tagged project / no_role=1 (a session
+#      with no agent role), as a hand-made session is: it is listed under its project, with its unread count.
 #   1. refuse: NEW already live (a tmux session, or a running claude's name on another conversation), OLD not a live
 #      Claude pane, OLD not in the pane map (adopt first; a spawn still landing its row is waited for, up to 60 s, and a side spawn its side record before step 0 / 0b decide which path), OLD the Remote Control server; a busy pane, a terminal-only
 #      prompt or unsent text is waited out (60 s here, then a detached retry every 60 s for 2 h, which posts its outcome)
@@ -166,7 +169,7 @@ spawn_wait() {  # <what it waits for> <ready command…> → 0 once the command 
 side_is "$OLD" || ! spawn_is_side "$OLD" || spawn_wait "side record" side_is "$OLD" || true
 # NEW is not on its project's page (a hand rename, --sync, is followed, not refused): stackshot renames OLD's entry there in place
 # (project-agent-rename, common.sh), once the checks below have passed; stackshot's refusal stops the rename, with its reason
-RL=0; SD=0; SDL=0
+RL=0; SD=0; SDL=0; SDK=0
 if [ "${SALA_RENAME_SYNC:-}" != 1 ]; then
     if side_is "$OLD" && [[ $NEW != *-side-* ]]; then
         # A SIDE SESSION becoming an agent: it is on no page's agents map, so there is no entry to rename in place. NEW unlisted (the project record says
@@ -174,7 +177,11 @@ if [ "${SALA_RENAME_SYNC:-}" != 1 ]; then
         # when the project cannot be named. NEW already listed, or a throwaway's name (the gate's exceptions): no call, the side record ends all the same. A record that
         # cannot answer is no answer: refused, nothing renamed (no page is asked instead).
         SD=1
-        record_name_unlisted "$NEW"; rrc=$?
+        if chat_session_set; then
+            # WITH SALA_CHAT_SESSION SET (the one front agent): no agent is listed and stackshot is not read; the record ends and the row keeps the project, no role
+            rename_side_hub "$OLD" "$NEW" || die "$RL_WHY"
+            SDK=1; rrc=1
+        else record_name_unlisted "$NEW"; rrc=$?; fi
         case "$rrc" in
             0) rename_side_plan "$OLD" "$NEW" || die "$RL_WHY"
                SDL=1 ;;
@@ -251,7 +258,7 @@ if [ "$DRY" = 1 ]; then
         echo "  rename: lists '$NEW' on $RL_HUB (front, line: $RL_LINE) and ends the side record (stackshot: post project-agent, role $RL_ROLE, label $SALA_RENAME_LIST_SENDER: an agent in its project record, written by stackshot directly; stackshot refuses if the name is taken or does not start with the project's name)"
     fi
     if [ "$SD" = 1 ]; then
-        sdtag=""; [ "$SDL" = 1 ] && sdtag=", the row tagged $RL_HUB / front"
+        sdtag=""; [ "$SDL" = 1 ] && sdtag=", the row tagged $RL_HUB / front"; [ "$SDK" = 1 ] && sdtag=", the row tagged $RL_HUB, no role (no_role=1): no agent is listed, SALA_CHAT_SESSION is set"
         echo "  the side record of '$OLD' ends (moved to $SALA_SIDE_DIR/retired/, its registry row's side fields cleared$sdtag): '$NEW' is an ordinary session from then on, so the write-up (sala side done, the summary to $(side_val "$OLD" summary_to)) is no longer owed"
     fi
     if [ "$NOTMUX" = 1 ]; then echo "  pane map, lane and model rows, open notes; then a heartbeat"; else echo "  tmux session, pane map, open notes; then a heartbeat"; fi
@@ -323,7 +330,7 @@ ledger_write rename "$OLD" "$NEW" "$uuid" "$rcwd" || echo "⚠ the pane map did 
 lane_rename "$OLD" "$NEW" || echo "⚠ the lane table did not take the rename: '$NEW' launches on the default lane until \`sala lane <lane> $NEW\` (common.sh, lanes)"   # its lane row follows
 model_rename "$OLD" "$NEW" || echo "⚠ the model table did not take the rename: '$NEW' relaunches on its transcript's model until \`sala model $NEW <model>\` (common.sh, models)"   # its model row follows
 if [ "$SD" = 1 ]; then   # the side record ends (above): from here on the session is an ordinary one, and the write-up it owed is not owed
-    rename_side_end "$OLD" "$NEW" "$([ "$SDL" = 1 ] && echo "$RL_HUB")" \
+    rename_side_end "$OLD" "$NEW" "$([ "$SDL" = 1 ] || [ "$SDK" = 1 ] && echo "$RL_HUB")" "$([ "$SDK" = 1 ] && echo no_role=1 || echo role=front)" \
         && echo "ℹ '$OLD' is no longer a side session: its record moved to $SALA_SIDE_DIR/retired/, so 'sala side done' and the summary to the origin are no longer owed" \
         || echo "⚠ the side record of '$OLD' could not be moved to $SALA_SIDE_DIR/retired/: move it by hand (the session is renamed)"
 fi

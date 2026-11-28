@@ -25,7 +25,7 @@
 #   update [HOST…|--fleet]                    this box (= recycle --update --force), named fleet hosts, or the fleet then this box
 #   revive [--only NAME]… [--force] [--item board#N | --why TEXT]    bring a session back (--only), or every pane on an older CLI; with --only NAME… and a reason (--item or --why) it needs no words (THE WORDS POLICY)
 #   revive --only NAME --cwd DIR [--force]   that one session relaunched in DIR and DIR written into its pane-map row (lib/revive.sh --cwd); DIR is absolute, existing and readable, checked when queued and again by the runner; the owner's words only
-#   restore --only NAME…                  recreate a session whose tmux session is gone from its pane-map row (lib/restore.sh: its tmux session in the row's directory, then revive --only resumes its conversation); with a reason (--item or --why) it needs no words (THE WORDS POLICY)
+#   restore --only NAME…                  recreate a session whose tmux session is gone from its pane-map row (lib/restore.sh: its tmux session in the row's directory, a back agent's in SALA_BACK_CWD when that names one, then revive --only resumes its conversation); with a reason (--item or --why) it needs no words (THE WORDS POLICY)
 #   sleep --only NAME…                    end the claude of an idle session that has nothing in flight, keeping its tmux session and pane-map row (lib/sleep.sh; never a front agent); with a reason (--item or --why) it needs no words (THE WORDS POLICY)
 #   sleep --project KEY                   every session of one project, front agents too, asleep together NOW: the owner's words only (no reason door), no quiet rule and no settle time, every other check kept (lib/sleep.sh, THE ASKED SLEEP)
 #   wake --only NAME…                     resume a sleeping session by its conversation id (lib/wake.sh: the marker off, then revive --only); with a reason (--item or --why) it needs no words (THE WORDS POLICY)
@@ -70,7 +70,8 @@
 #                                             model.sh relaunches it through `revive --force --only` (a busy one is handed to the retry
 #                                             worker and relaunched once idle); `op` tells the hearer so when it is the target.
 #   provision [--only STEP[,STEP…]] [HOST…]
-#   spawn NAME --project <page key> --role front|back [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
+#   spawn NAME --project <page key> --role front|back|none [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
+#                                             (--role none: a session to work with, on no agents map: nothing is registered, it starts in $HOME with the front rules and no mandate is required)
 #                                             a project agent's session (lib/spawn.sh): the one path a web request
 #                                             takes. Checked here before anything is written: the name (sala's rule: lowercase,
 #                                             digits, dashes, ≤48), the page key's shape, the role, the surface (slack only with the front role: an agent
@@ -702,8 +703,8 @@ op_shapes() {
   revive [--only NAME]… [--force]           bring a session back (--only), or every pane on an older CLI. Needs the owner's words, EXCEPT the reason path above: every NAME is a live Claude session of the registry;
                                             never a sweep (no --only), --rescue, --lane-default or any other flag; --force is allowed
   revive --only NAME --cwd DIR [--force]    that one session relaunched in DIR (absolute, existing, readable; a missing tmux session is created there), and DIR written into its pane-map row once the claude is up, so a later restore
-                                            starts there. The owner's words only, never the reason path. A live claude on the current version needs --force; a pane that is busy is not retried: nothing is written and the operation says so
-  restore --only NAME [--only NAME]…        recreate a session whose tmux session is gone from its pane-map row (its tmux session in the row's directory, then its conversation resumed by revive: lane, model and effort kept; docs/subcommands.md `restore`). Needs the owner's words, EXCEPT the reason path above:
+                                            starts there (a back agent's starts in SALA_BACK_CWD when that names a directory). The owner's words only, never the reason path. A live claude on the current version needs --force; a pane that is busy is not retried: nothing is written and the operation says so
+  restore --only NAME [--only NAME]…        recreate a session whose tmux session is gone from its pane-map row (its tmux session in the row's directory, a back agent's in SALA_BACK_CWD when that names one, then its conversation resumed by revive: lane, model and effort kept; docs/subcommands.md `restore`). Needs the owner's words, EXCEPT the reason path above:
                                             every NAME is a pane-map row with no tmux session whose conversation is live nowhere else; never a sweep (no --missing), --force or any other flag. The plan is `restore --dry-run`: it refuses (nothing queued) a name with no row, a live tmux session (use revive) or a conversation live elsewhere
   sleep --only NAME [--only NAME]…          end the claude of an idle session with nothing in flight and keep its tmux session and pane-map row (a sleeping marker records it; docs/subcommands.md `sleep`); never a front agent. Needs the owner's words, EXCEPT the reason path above:
                                             every NAME is a live Claude session of the registry; never a flag or a sweep. The plan is `sleep --dry-run`: it refuses (nothing queued) a session that is busy, not idle long enough or a front agent
@@ -731,8 +732,8 @@ op_shapes() {
   model <model> [--effort <level>] <session>… | --clear <session>… | <session> <model> [--effort <level>] | <session> --clear
                                             the model (opus|sonnet|haiku|fable|claude-…) and effort (low|medium|high|xhigh|max) the sessions run on from now: each switched in place when idle with an empty input box, else relaunched (the relaunches together, in one sweep); ONE result notice for the lot, a line per session; a first word that is a model = the many-session form, else the session comes first (one session); --clear drops the records. Fable (fable|claude-fable-…) runs only on the Ultra lane (subscription-1): refused at queue time, in the plan, for a session on any other lane (a batch: refused whole). A lane move of a Fable session off Ultra puts it on opus first
   provision [--only STEP[,STEP…]] [HOST…]
-  spawn NAME --project <page key> --role front|back [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
-                                            a project agent's session; the name must be registered with stackshot, on the project's agents map (the plan checks; exit 3 + REGISTER: with stackshot's register command when not); a back agent starts in the background brief's directory unless --cwd
+  spawn NAME --project <page key> --role front|back|none [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
+                                            --role none: a session to work with, on no agents map (nothing registered, home folder, no mandate needed). Otherwise a project agent's session; the name must be registered with stackshot, on the project's agents map (the plan checks; exit 3 + REGISTER: with stackshot's register command when not); a back agent starts in the background brief's directory unless --cwd
   spawn NAME --side (--fork-of AGENT | --project <page key> --item board#N) [--item board#N] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
                                             a side conversation (NAME contains -side-; sala spawn --suggest-name --side … suggests one): a fork of AGENT, or a fresh session about the item; on no agents map
   reboot                                    the clean reboot protocol (reboot --go): needs the owner's words; --plan shows reboot --status
@@ -808,7 +809,7 @@ op_shape() {
         esac; shift; done
         [ ${#only[@]} -ge 1 ] || { op_bad "restore needs at least one --only NAME"; return 1; }
         OP_RUN=(restore "${only[@]}"); OP_PLAN=("${OP_RUN[@]}" --dry-run); OP_LOCK=own; OP_SET=1; OP_TARGETS="${only[*]}"
-        OP_PLAN_NOTE="would create each session's tmux session (detached, in the directory of its pane-map row), then revive --only resumes its conversation: its lane, model and effort rows, inbox hold and duplicate-conversation guard are revive's own; the plan below is restore --dry-run" ;;
+        OP_PLAN_NOTE="would create each session's tmux session (detached, in the directory of its pane-map row; for a back agent, in SALA_BACK_CWD when that names a directory), then revive --only resumes its conversation: its lane, model and effort rows, inbox hold and duplicate-conversation guard are revive's own; the plan below is restore --dry-run" ;;
     sleep|wake)
         # idle sessions put to sleep and woken (lib/sleep.sh, lib/wake.sh; common.sh THE SLEEPING SESSIONS): `--only NAME` only, one or more, no flag. The plan is the verb's --dry-run.
         # A sleep is PARALLEL (it only ends the claude of a named, live pane, like retire) when every name is a live tmux session; a wake runs the revive that resumes the pane, which takes the recycle lock itself
@@ -996,8 +997,8 @@ op_shape() {
         else
             [ -z "$forkof$item$agents" ] || { op_bad "--fork-of, --item and --agents go with --side"; return 1; }
             page_key_ok "$project" || { op_bad "spawn needs --project <page key> — <dir>/<slug> with the dir one of ${SALA_PAGE_DIRS// /, }, lowercase letters, digits and dashes (projects/site-redesign, projects/demo) — not '${project:-nothing}'"; return 1; }
-            case "$role" in front|back) ;; *) op_bad "spawn needs --role front or --role back, not '${role:-nothing}'"; return 1;; esac
-            [ -z "$surface_set" ] || case "$surface" in sala) surface="" ;; slack) [ "$role" = front ] || { op_bad "a slack agent is a front agent: --surface slack goes with --role front, not --role $role"; return 1; } ;; *) op_bad "--surface takes sala or slack, not '$surface'"; return 1;; esac
+            case "$role" in front|back|none) ;; *) op_bad "spawn needs --role front, --role back or --role none, not '${role:-nothing}'"; return 1;; esac
+            [ -z "$surface_set" ] || case "$surface" in sala) [ "$role" != none ] || { op_bad "--surface sala conflicts with --role none: a session with no agent role answers nowhere but sala and has no surface to set; drop --surface (it goes with --role front or back)"; return 1; }; surface="" ;; slack) [ "$role" = front ] || { op_bad "a slack agent is a front agent: --surface slack goes with --role front, not --role $role"; return 1; } ;; *) op_bad "--surface takes sala or slack, not '$surface'"; return 1;; esac
         fi
         [ -z "$mkind" ] || [ -n "$mandate" ] || { op_bad "$mkind needs a file or text, not an empty argument"; return 1; }
         [ "$role" = back ] && [ -z "$mandate" ] && { op_bad "a back agent needs --mandate FILE|TEXT (a background agent reads its mandate at its first prompt, and nobody briefs it)"; return 1; }
@@ -1020,6 +1021,8 @@ op_shape() {
         OP_PAR=par; OP_KEYS="$name${forkof:+ $forkof}"
         if [ -n "$side" ]; then
             OP_PLAN_NOTE="a side conversation, on no agents map ($([ -n "$forkof" ] && echo "a fork of $forkof's live conversation" || echo "a fresh session about $item of $project")): the dry run finds the agent to fork or the project's page, and checks the name is not live and the lane can launch; the session is made at run time and retires only on ${SALA_OWNER_NAME}'s word, once it ran \`sala side done\`"
+        elif [ "$role" = none ]; then
+            OP_PLAN_NOTE="a new session named after $project with no agent role: on no agents map, nothing is registered with stackshot (a name the record lists refuses the operation); the dry run checks that the name is not live and that the lane can launch; the session is made at run time and starts in the home folder"
         else
         OP_PLAN_NOTE="a new $role${surface:+ ($surface surface)} agent of $project: the dry run reads stackshot's project record for the name (a name not on it refuses the operation: exit 3 and the REGISTER: line with stackshot's register command; a record that cannot answer: exit 6), that the name is not live and that the lane can launch; the session is made at run time"
         fi ;;

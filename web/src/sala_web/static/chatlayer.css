@@ -1,4 +1,4 @@
-/* The chat session's own layer (chatlayer.js). The server puts this sheet in the page only when SALA_CHAT_LAYER is on, and every rule is under
+/* The chat session's own layer (chatlayer.js). Every rule is under
    body.chat-layer (the class is on while the layer draws the open thread), so no other session's page changes. */
 body.chat-layer #chat > .inflight { display: none; }       /* the layer draws its own working mark */
 body.chat-layer #chat-strip .kept-row { display: none; }   /* the layer's thread has no kept-back line for the switch to show */

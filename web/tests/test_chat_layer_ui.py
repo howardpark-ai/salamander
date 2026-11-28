@@ -1,7 +1,7 @@
-"""The chat session's own layer (SALA_CHAT_LAYER, static/chatlayer.js) in a headless Chromium; test_chat_layer.py holds what needs no browser.
+"""The chat session's own layer (static/chatlayer.js) in a headless Chromium; test_chat_layer.py holds what needs no browser.
 
-The rule: with the setting on, the chat session's thread holds the owner's messages and the replies to them and nothing else, NO SIDEWAYS SCROLL at any width,
-and every other session's page is the page it is with the setting off.
+The rule: the chat session's thread holds the owner's messages and the replies to them and nothing else, NO SIDEWAYS SCROLL at any width,
+and every other session's page is the session view's.
 
 Held here, against the real server:
   - only what GET api/chat/thread answers is drawn, on opening and as the transcript grows: no line between tool calls, no tool card, no subagent or task
@@ -13,14 +13,14 @@ Held here, against the real server:
   - a failed read, a reconnect, a long absence, a language change, a reload, a session asleep, not running or gone from the list;
   - while the thread loads (a cold load, a reload, a switch inside the page, the open session opened again), no frame has the strip's rows above it, a message
     still on its way or not; they are there once the thread is, or once its read failed;
-  - the chat's address with the setting off and on, by test_chat_boot_ui.py's own frame recorder and checks (static/chatboot.js and the loading rule of
+  - the chat's address, by test_chat_boot_ui.py's own frame recorder and checks (static/chatboot.js and the loading rule of
     style.css): a load and a reload show no other view, no frame has the rows without a message under them, on a load, a reload, a switch from another session
     and a sleeping chat session, and they stay away with a thread that never arrives;
-  - the pinned bar of two tabs (test_chat_onit_ui.py holds the bar itself) has the same markup, boxes, paint and behavior with the setting on and off, stays and
+  - the pinned bar of two tabs (test_chat_onit_ui.py holds the bar itself) has the same states and behavior through each step, stays and
     works while the thread loads, and brings no sideways scroll, closed or on either tab;
   - no sideways scroll at 1280, 390, 360 and 320 px with long words, long addresses, wide tables, wide code and images, and as the width changes;
-  - the composer sends the same request with the setting on and off;
-  - a running "!" command has the session view's live block with its Stop button, looking as with the setting off, with no sideways scroll at the four widths;
+  - the composer sends the session view's request;
+  - a running "!" command has the session view's live block with its Stop button, with no sideways scroll at the four widths;
     it stays under the thread, and goes with the command's end, a reconnect or another session;
   - the images a reply sent (drawn as the session view draws them), the questions it asked with their numbered options, an API error and an interrupt are in the
     thread, with no sideways scroll at the four widths; the interrupt line takes no pending bubble and sets no language;
@@ -122,7 +122,6 @@ def own_setup(tmp_path, monkeypatch):
     """No setting of the machine's own, the owner's name of these texts, and the test's folder removed at its end."""
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "sala-config"))
     monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
-    monkeypatch.delenv("SALA_CHAT_LAYER", raising=False)
     yield
     shutil.rmtree(tmp_path, ignore_errors=True)
 
@@ -151,16 +150,12 @@ def end_session(served) -> None:
     (served["settings"].claude_dir / "sessions" / f"{os.getpid()}.json").unlink()
 
 
-def open_chat(browser, served, monkeypatch, size=PHONE, layer: str | None = "on", fail: bool = False, hash_=None, ready: bool = True, doc=None) -> None:
-    if layer is None:
-        monkeypatch.delenv("SALA_CHAT_LAYER", raising=False)
-    else:
-        monkeypatch.setenv("SALA_CHAT_LAYER", layer)
+def open_chat(browser, served, monkeypatch, size=PHONE, fail: bool = False, hash_=None, ready: bool = True, doc=None) -> None:
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SPY % ("true" if fail else "false")})
     if doc is not None:
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": strip_only(doc)})
-    open_page(browser, served, monkeypatch, size, hash_=hash_, ready=ready)
+    open_page(browser, served, monkeypatch, size, hash_=hash_, ready=ready, layer=True)
 
 
 def strip_only(doc: dict) -> str:
@@ -233,12 +228,9 @@ def test_the_link_cards_are_the_ones_the_session_view_draws(served, browser, mon
     write(served, human("show me the pages", 1), assistant(reply_text(), 2))
     cards = ("[...document.querySelectorAll('#chat .msg.assistant a.link-card')].map((a) => [a.getAttribute('href'), a.querySelector('.lc-t').textContent, "
              "a.target, a.rel])")
-    open_chat(browser, served, monkeypatch, size, layer=None)
-    assert wait_for(browser, f"{cards}.length >= 2", 20.0)
-    plain = browser.evaluate(cards)
     open_chat(browser, served, monkeypatch, size)
-    assert wait_for(browser, f"{LAYERED} && {cards}.length >= {len(plain)}", 20.0)
-    assert browser.evaluate(cards) == plain
+    assert wait_for(browser, f"{LAYERED} && {cards}.length >= 2", 20.0)
+    plain = browser.evaluate(cards)
     assert [c[0] for c in plain][:2] == ["mockup/3", ART] and plain[0][1] == "Pricing page", plain
     # a reply that arrives while the page is open has its card too
     append(served, human("one more", 3), assistant("Here: [the page again](/mockup/3).", 4))
@@ -251,14 +243,11 @@ def test_what_a_reply_writes_in_html_is_cut_down_as_in_the_session_view(served, 
                '<script>window.__ran = 1</script>\n\nWords last.')
     write(served, human("show it", 1), assistant(written, 2))
     reply = "(() => { const m = document.querySelector('#chat .msg.assistant .md'); return m && m.textContent.includes('Words last.') ? m.innerHTML : null; })()"
-    drawn = {}
-    for layer in (None, "on"):
-        open_chat(browser, served, monkeypatch, PHONE, layer=layer)
-        assert wait_for(browser, f"{LAYERED} === {json.dumps(layer == 'on')} && !!{reply}", 20.0)
-        drawn[layer] = browser.evaluate(reply)
-        assert browser.evaluate("document.querySelectorAll('#chat .md :is(form, script, [onerror], a[href^=\"javascript\"])').length") == 0
-        assert browser.evaluate("typeof window.__ran") == "undefined"
-    assert drawn["on"] == drawn[None]
+    open_chat(browser, served, monkeypatch, PHONE)
+    assert wait_for(browser, f"{LAYERED} && !!{reply}", 20.0)
+    assert "Words first." in browser.evaluate(reply)
+    assert browser.evaluate("document.querySelectorAll('#chat .md :is(form, script, [onerror], a[href^=\"javascript\"])').length") == 0
+    assert browser.evaluate("typeof window.__ran") == "undefined"
 
 
 # ── a sent message ───────────────────────────────────────────────────────────
@@ -283,28 +272,25 @@ def test_a_sent_message_shows_at_once_and_gives_way_to_the_transcripts_copy(serv
     thread_is(browser, [["me", "go on"], ["reply", "Done."], ["me", "go on"], ["reply", "Going on."]])
 
 
-def test_the_composer_sends_the_same_request_with_the_setting_on_and_off(served, browser, monkeypatch):
-    got = {}
-    for layer in (None, "on"):
-        write(served, human("go on", 1), assistant("Done.", 2))
-        open_chat(browser, served, monkeypatch, PHONE, layer=layer)
-        assert browser.evaluate(LAYERED) is (layer == "on")
-        pick(browser, "demo notes.txt", "text/plain", b"made-up notes\n")
-        chips = browser.evaluate(WAIT_CHIPS % 1)
-        assert chips["chips"] == 1 and chips["uploading"] == 0, chips
-        send(browser, "Read the notes.\nThen answer.")
-        assert wait_for(browser, "window.__sent.length === 1", 10.0)
-        sent = browser.evaluate("window.__sent[0]")
-        assert sent["body"]["uploads"] == chips["names"], sent
-        sent["body"]["uploads"] = [n.rsplit("/", 1)[-1] for n in sent["body"]["uploads"]]   # the folder a file is stored in is new each time
-        assert sent["body"].pop("cid"), sent   # the page's own id for the message, new each time
-        assert wait_for(browser, "state.pending.length === 1 && state.pending[0].status === 'waiting'", 10.0)
-        bubble = browser.evaluate("(() => { const b = document.querySelector('#chat > .msg.local'); return [b.className, b.querySelector('.bubble').textContent, "
-                                  "b.querySelector('.sf-name').textContent]; })()")
-        got[layer] = (sent, bubble, browser.evaluate("[document.querySelectorAll('#chips .chip').length, getText()]"))
-    assert got["on"] == got[None], got
-    assert got["on"][0]["method"] == "POST" and got["on"][0]["url"] == f"api/outbox/{NAME}", got
-    assert got["on"][0]["body"]["text"] == "Read the notes.\nThen answer." and got["on"][2] == [0, ""], got
+def test_the_composer_sends_the_session_views_request(served, browser, monkeypatch):
+    write(served, human("go on", 1), assistant("Done.", 2))
+    open_chat(browser, served, monkeypatch, PHONE)
+    assert browser.evaluate(LAYERED)
+    pick(browser, "demo notes.txt", "text/plain", b"made-up notes\n")
+    chips = browser.evaluate(WAIT_CHIPS % 1)
+    assert chips["chips"] == 1 and chips["uploading"] == 0, chips
+    send(browser, "Read the notes.\nThen answer.")
+    assert wait_for(browser, "window.__sent.length === 1", 10.0)
+    sent = browser.evaluate("window.__sent[0]")
+    assert sent["body"]["uploads"] == chips["names"], sent
+    sent["body"]["uploads"] = [n.rsplit("/", 1)[-1] for n in sent["body"]["uploads"]]   # the folder a file is stored in is new each time
+    assert sent["body"].pop("cid"), sent   # the page's own id for the message, new each time
+    assert wait_for(browser, "state.pending.length === 1 && state.pending[0].status === 'waiting'", 10.0)
+    bubble = browser.evaluate("(() => { const b = document.querySelector('#chat > .msg.local'); return [b.className, b.querySelector('.bubble').textContent, "
+                              "b.querySelector('.sf-name').textContent]; })()")
+    got = (sent, bubble, browser.evaluate("[document.querySelectorAll('#chips .chip').length, getText()]"))
+    assert got[0]["method"] == "POST" and got[0]["url"] == f"api/outbox/{NAME}", got
+    assert got[0]["body"]["text"] == "Read the notes.\nThen answer." and got[2] == [0, ""], got
 
 
 # ── the working mark ─────────────────────────────────────────────────────────
@@ -433,17 +419,13 @@ def test_a_language_change_rewords_the_layer_and_leaves_the_messages(served, bro
     assert wait_for(browser, f"JSON.stringify({words}) === {json.dumps(json.dumps(english, separators=(',', ':')))}", 10.0)
 
 
-def test_a_reload_draws_the_thread_once_and_a_setting_turned_off_gives_the_session_view_back(served, browser, monkeypatch):
+def test_a_reload_draws_the_thread_once(served, browser, monkeypatch):
     write(served, *mixed())
     open_chat(browser, served, monkeypatch)
     thread_is(browser, SHOWN)
     browser.reload(CHAT_READY)
     thread_is(browser, SHOWN)
     assert browser.evaluate(LAYERED) and browser.evaluate("document.querySelectorAll('#chat > .cl-older').length") == 1
-    monkeypatch.setenv("SALA_CHAT_LAYER", "off")
-    browser.reload(CHAT_READY)
-    assert wait_for(browser, "document.querySelector('#chat').textContent.includes('Reading the build log first.')", 20.0)
-    assert not browser.evaluate(LAYERED) and browser.evaluate("typeof window.SalaThreadLayer") == "undefined"
 
 
 def test_a_session_that_is_not_running_shows_what_sala_shows(served, browser, monkeypatch):
@@ -605,26 +587,23 @@ def test_a_message_on_its_way_does_not_bring_the_strips_rows_onto_a_loading_thre
     arrives(browser, [first, second])
 
 
-def test_a_session_opened_again_has_the_same_loading_state_with_the_setting_off_and_on(served, browser, monkeypatch):
-    """The chat session's loading line has no row of the strip above it (off by style.css, on by the layer's sheet too); another session has no strip."""
+def test_a_session_opened_again_has_the_same_loading_state(served, browser, monkeypatch):
+    """The chat session's loading line has no row of the strip above it (the layer's sheet); another session has no strip."""
     write(served, *mixed())
     add_session(served, OTHER, "22222222-3333-4444-5555-666666666666", other_lines())
-    chat, other = {}, {}
-    for layer in ("off", "on"):
-        open_chat(browser, served, monkeypatch, PHONE, layer=layer, doc=strip_doc())
-        assert wait_for(browser, "document.querySelectorAll('#chat-strip-onit-panel .back-row').length >= 1", 20.0)
-        chat[layer] = browser.evaluate(f"selectSession('{NAME}', {{ force: true }}); {ABOVE}")
-        browser.evaluate(f"go('#s={OTHER}'); ''")
-        other_ready(browser)
-        other[layer] = browser.evaluate(f"selectSession('{OTHER}', {{ force: true }}); {ABOVE}.concat(document.body.classList.contains('chat-layer'))")
-    assert chat["on"] == chat["off"] == [True, False]
-    assert other["on"] == other["off"] == [True, False, False]
+    open_chat(browser, served, monkeypatch, PHONE, doc=strip_doc())
+    assert wait_for(browser, "document.querySelectorAll('#chat-strip-onit-panel .back-row').length >= 1", 20.0)
+    chat = browser.evaluate(f"selectSession('{NAME}', {{ force: true }}); {ABOVE}")
+    browser.evaluate(f"go('#s={OTHER}'); ''")
+    other_ready(browser)
+    other = browser.evaluate(f"selectSession('{OTHER}', {{ force: true }}); {ABOVE}.concat(document.body.classList.contains('chat-layer'))")
+    assert chat == [True, False]
+    assert other == [True, False, False]
 
 
 # ── the first paint of the chat's address ────────────────────────────────────
-# static/chatboot.js and style.css's loading rule are in the page with the setting off and on; the recorder, the delays and the checks are test_chat_boot_ui.py's
-LAYERS = ["off", "on"]
-ROWS_SHOWN = {"off": boot.ROWS, "on": boot.ROWS - 1}     # the layer's sheet hides the kept-back switch: its thread has no kept-back line, so nothing scrolls with it
+# static/chatboot.js and style.css's loading rule are in the page; the recorder, the delays and the checks are test_chat_boot_ui.py's
+ROWS_SHOWN = boot.ROWS - 1     # the layer's sheet hides the kept-back switch: its thread has no kept-back line, so nothing scrolls with it
 
 
 def long_thread() -> list[dict]:
@@ -636,12 +615,10 @@ def rows_only_over_messages(seen: list[dict]) -> None:
     assert not any(f["rows"] and not f["msgs"] for f in seen), [f for f in seen if f["rows"] and not f["msgs"]][:3]
 
 
-@pytest.mark.parametrize("layer", LAYERS)
 @pytest.mark.parametrize("size", SIZES)
-def test_a_load_and_a_reload_of_the_chat_address_show_no_other_view_with_the_setting_off_and_on(served, browser, monkeypatch, size, layer):
+def test_a_load_and_a_reload_of_the_chat_address_show_no_other_view(served, browser, monkeypatch, size):
     write(served, *long_thread())
-    monkeypatch.setenv("SALA_CHAT_LAYER", layer)
-    boot.prepare(browser, served, monkeypatch, in_turn=True)
+    boot.prepare(browser, served, monkeypatch, in_turn=True, layer=True)
     boot.load(browser, served, monkeypatch, size, "#s=" + NAME)
     for again in (False, True):
         if again:
@@ -651,17 +628,15 @@ def test_a_load_and_a_reload_of_the_chat_address_show_no_other_view_with_the_set
         seen = boot.frames(browser)
         boot.check_chat_load(seen, "en")        # nothing of another view, the loading line, then the chat under its label
         rows_only_over_messages(seen)
-        assert browser.evaluate(LAYERED) is (layer == "on")
+        assert browser.evaluate(LAYERED)
 
 
-@pytest.mark.parametrize("layer", LAYERS)
 @pytest.mark.parametrize("size", SIZES)
-def test_the_rows_wait_for_the_thread_on_the_chat_address_with_the_setting_off_and_on(served, browser, monkeypatch, size, layer):
+def test_the_rows_wait_for_the_thread_on_the_chat_address(served, browser, monkeypatch, size):
     """api/chat answers at once and the thread comes late, so the strip is on all the while the loading line stands."""
     write(served, *long_thread())
     boot.second_session(served)
-    monkeypatch.setenv("SALA_CHAT_LAYER", layer)
-    boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=boot.LATE_STREAM_MS, extra=[strip_only(api_chat(name=boot.LABEL))])
+    boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=boot.LATE_STREAM_MS, extra=[strip_only(api_chat(name=boot.LABEL))], layer=True)
     boot.load(browser, served, monkeypatch, size, "#s=" + NAME)
     for step in ("a load", "a reload", "from another session"):
         if step == "a reload":
@@ -675,15 +650,13 @@ def test_the_rows_wait_for_the_thread_on_the_chat_address_with_the_setting_off_a
         seen = boot.frames(browser)
         boot.check_rows(seen)       # no frame has the loading line and the rows together; the strip was on and the pinned line drawn while it stood
         rows_only_over_messages(seen)
-        assert seen[-1]["rows"] == ROWS_SHOWN[layer] and seen[-1]["msgs"] >= 1, (step, seen[-1])
-        assert browser.evaluate(LAYERED) is (layer == "on"), step
-        boot.check_rows_above_a_long_thread(browser, ROWS_SHOWN[layer])
+        assert seen[-1]["rows"] == ROWS_SHOWN and seen[-1]["msgs"] >= 1, (step, seen[-1])
+        assert browser.evaluate(LAYERED), step
+        boot.check_rows_above_a_long_thread(browser, ROWS_SHOWN)
 
 
-@pytest.mark.parametrize("layer", LAYERS)
-def test_a_thread_that_never_arrives_keeps_the_rows_away_with_the_setting_off_and_on(served, browser, monkeypatch, layer):
-    monkeypatch.setenv("SALA_CHAT_LAYER", layer)
-    boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=600_000, extra=[strip_only(api_chat(name=boot.LABEL))])
+def test_a_thread_that_never_arrives_keeps_the_rows_away(served, browser, monkeypatch):
+    boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=600_000, extra=[strip_only(api_chat(name=boot.LABEL))], layer=True)
     boot.load(browser, served, monkeypatch, PHONE, "#s=" + NAME)
     boot.until(browser, f"location.protocol === 'http:' && !!{boot.NAME_EL} && {boot.NAME_EL}.textContent === '{boot.LABEL}' && {boot.LET_GO} && "
                         "!document.querySelector('#chat-strip').hidden && !document.querySelector('#chat-strip-wait').hidden")
@@ -694,14 +667,12 @@ def test_a_thread_that_never_arrives_keeps_the_rows_away_with_the_setting_off_an
     assert (last["loading"], last["on"], last["rows"], last["bar"]) == (True, True, 0, True), last
 
 
-@pytest.mark.parametrize("layer", LAYERS)
-def test_a_sleeping_chat_session_has_its_rows_with_the_setting_off_and_on(wake, served, browser, monkeypatch, layer):  # noqa: F811
-    """The layer takes no sleeping session, so the rows come with the sleeper's thread as without it."""
+def test_a_sleeping_chat_session_has_its_rows(wake, served, browser, monkeypatch):  # noqa: F811
+    """The layer takes no sleeping session, so the rows come with the sleeper's thread, as for every sleeper."""
     wake.sleeper(name="demo-asleep", cwd=CWD)
     transcript_file(served).with_name(boot.SLEEP_UUID + ".jsonl").write_text(boot.long_thread())
-    monkeypatch.setenv("SALA_CHAT_LAYER", layer)
     boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=boot.LATE_STREAM_MS,
-                 extra=[strip_only(api_chat(session="demo-asleep", name=boot.LABEL))])
+                 extra=[strip_only(api_chat(session="demo-asleep", name=boot.LABEL))], layer=True)
     boot.load(browser, served, monkeypatch, PHONE, "#s=demo-asleep", chat="demo-asleep")
     boot.until(browser, "location.protocol === 'http:' && !!document.querySelector('#chat > .msg') && !document.querySelector('#chat-strip').hidden && "
                         "!document.querySelector('#chat-strip-wait').hidden")
@@ -845,19 +816,14 @@ def bar_walk(browser) -> list:
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_pinned_bar_and_both_tabs_look_and_work_the_same_with_the_setting_on_and_off(served, browser, monkeypatch, size):
-    # long enough for the pane to scroll in both views, so that a scroll bar takes the same room in each
-    write(served, *long_thread())
+def test_the_pinned_bar_and_both_tabs_work_through_each_state(served, browser, monkeypatch, size):
+    write(served, *long_thread())   # long enough for the pane to scroll
     doc = api_chat(waiting=waiting(), motion=promises())
-    walks = {}
-    for layer in ("off", "on"):
-        open_chat(browser, served, monkeypatch, size, layer=layer, doc=doc)
-        assert wait_for(browser, f"{LAYERED} === {json.dumps(layer == 'on')} && !{PIN}.hidden && document.querySelectorAll('#chat > .msg').length >= 30", 30.0)
-        walks[layer] = bar_walk(browser)
-    assert [s["open"] for _, s, _ in walks["on"]] == [[], [ONIT_PANEL], [MOVE_PANEL], [], [MOVE_PANEL], [], [ONIT_PANEL]], walks["on"]
-    assert all(s["pin"] and s["bar"] and [r["rows"] for r in s["panels"]] == [2, 4] for _, s, _ in walks["on"]), walks["on"]
-    for off, on in zip(walks["off"], walks["on"], strict=True):
-        assert on == off, off[0]
+    open_chat(browser, served, monkeypatch, size, doc=doc)
+    assert wait_for(browser, f"{LAYERED} && !{PIN}.hidden && document.querySelectorAll('#chat > .msg').length >= 30", 30.0)
+    walk = bar_walk(browser)
+    assert [s["open"] for _, s, _ in walk] == [[], [ONIT_PANEL], [MOVE_PANEL], [], [MOVE_PANEL], [], [ONIT_PANEL]], walk
+    assert all(s["pin"] and s["bar"] and [r["rows"] for r in s["panels"]] == [2, 4] for _, s, _ in walk), walk
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -913,12 +879,6 @@ LIVE_TEXT = f"{WORD}\n{URL}\n{CODE}\n\t\t{'-' * 400}\n{'=' * 90}  {'word ' * 80}
 LIVE_RUNNING = {"running": True, "command": f"demo {WORD} {URL}", "uuid": "b-1", "text": LIVE_TEXT}
 WAITING = {"running": True, "command": "sleep 20", "uuid": "b-1", "text": "code: ABCD-1234"}
 LONG_ERROR = "tmux failed: /srv/demo/work/" + "socket" * 60
-# the block as it looks: its markup, and each part's place across, size and paint
-LIVE_LOOK = """(() => { const props = ['display', 'fontFamily', 'fontSize', 'lineHeight', 'color', 'backgroundColor', 'paddingTop', 'paddingLeft', 'marginTop',
-    'marginBottom', 'borderTopWidth', 'borderTopLeftRadius', 'whiteSpace', 'maxHeight', 'overflowX', 'overflowY'];
-  const b = document.querySelector('#live-bang');
-  return { html: b.outerHTML, boxes: [b, ...b.querySelectorAll('*')].map((n) => { const cs = getComputedStyle(n), r = n.getBoundingClientRect();
-    return [n.className, Math.round(r.left), Math.round(r.width), Math.round(r.height), ...props.map((p) => cs[p])].join('|'); }) }; })()"""
 # a part of the block that ends outside the window, or holds more across than its box (cut off, or scrolling sideways)
 LIVE_WIDE = """(() => { const vw = document.documentElement.clientWidth, b = document.querySelector('#live-bang');
   const all = [b, ...b.querySelectorAll('*')].filter((n) => n.getClientRects().length);
@@ -942,21 +902,17 @@ def live(browser, event: dict) -> None:
 
 @pytest.mark.parametrize("width", [1280, 390, 360, 320])
 def test_a_running_command_has_the_session_views_live_block_and_stop_and_no_sideways_scroll(served, browser, monkeypatch, width):
-    write(served, *long_thread())   # long enough for the pane to scroll in both views, so that a scroll bar takes the same room in each
-    looks = {}
-    for layer in ("off", "on"):
-        open_chat(browser, served, monkeypatch, (width, 800 if width > 700 else 844), layer=layer)
-        if width < 700:
-            browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
-            assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
-        assert wait_for(browser, f"{LAYERED} === {json.dumps(layer == 'on')} && document.querySelectorAll('#chat > .msg').length >= 30", 30.0)
-        assert browser.evaluate(LIVE_BLOCK) is None
-        live(browser, LIVE_RUNNING)
-        got = browser.evaluate(LIVE_BLOCK)
-        assert got == {"out": LIVE_TEXT, "stop": "Stop", "last": True, "label": "Running in the terminal", "note": "", "n": 1}, (layer, got)
-        browser.settle("document.querySelector('#live-bang')")
-        looks[layer] = browser.evaluate(LIVE_LOOK)
-    assert looks["on"] == looks["off"]
+    write(served, *long_thread())   # long enough for the pane to scroll
+    open_chat(browser, served, monkeypatch, (width, 800 if width > 700 else 844))
+    if width < 700:
+        browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
+        assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
+    assert wait_for(browser, f"{LAYERED} && document.querySelectorAll('#chat > .msg').length >= 30", 30.0)
+    assert browser.evaluate(LIVE_BLOCK) is None
+    live(browser, LIVE_RUNNING)
+    got = browser.evaluate(LIVE_BLOCK)
+    assert got == {"out": LIVE_TEXT, "stop": "Stop", "last": True, "label": "Running in the terminal", "note": "", "n": 1}, got
+    browser.settle("document.querySelector('#live-bang')")
     assert browser.evaluate(STOP_REACHED), "a command that starts leaves the reader at the end, with Stop in view"
     browser.evaluate(STOP_SPY % json.dumps(LONG_ERROR))
     browser.evaluate("document.querySelector('#live-bang .live-stop').click(); ''")
@@ -1316,43 +1272,29 @@ def other_lines() -> list[dict]:
     return mixed() + [human("a table please", 6), assistant(TABLE + f"\n{WORD}\n\n```\n{CODE}\n```\n", 6)]
 
 
-def test_off_the_chat_session_and_another_one_are_drawn_by_the_session_view(served, browser, monkeypatch):
+def test_another_session_is_drawn_by_the_session_view_with_no_read_of_the_chat_thread(served, browser, monkeypatch):
     write(served, *mixed())
     add_session(served, OTHER, "22222222-3333-4444-5555-666666666666", other_lines())
-    for value in (None, "off"):
-        open_chat(browser, served, monkeypatch, DESKTOP, layer=value)
-        assert wait_for(browser, "document.querySelector('#chat').textContent.includes('Filed the finished job.') || !!document.querySelector('#chat > .msg.kept')", 20.0)
-        assert browser.evaluate("document.querySelector('#chat').textContent.includes('Reading the build log first.')")
-        assert browser.evaluate("document.querySelectorAll('#chat > .msg.kept').length") >= 1
-        for hash_ in (None, f"#s={OTHER}"):
-            if hash_:
-                open_chat(browser, served, monkeypatch, DESKTOP, layer=value, hash_=hash_)
-                other_ready(browser)
-            assert browser.evaluate("typeof window.SalaThreadLayer") == "undefined"
-            assert browser.evaluate("document.querySelectorAll('script[src*=chatlayer], link[href*=chatlayer]').length") == 0
-            assert not browser.evaluate(LAYERED) and browser.evaluate(LAYER_NODES) == 0 and browser.evaluate("window.__reads") == []
+    open_chat(browser, served, monkeypatch, DESKTOP, hash_=f"#s={OTHER}")
+    other_ready(browser)
+    assert not browser.evaluate(LAYERED) and browser.evaluate(LAYER_NODES) == 0 and browser.evaluate("window.__reads") == []
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_on_another_sessions_page_is_the_page_it_is_with_the_setting_off(served, browser, monkeypatch, size):
+def test_another_sessions_page_after_the_chat_session_has_nothing_of_the_layer_and_reads_no_thread(served, browser, monkeypatch, size):
     write(served, *mixed())
     add_session(served, OTHER, "22222222-3333-4444-5555-666666666666", other_lines())
-    direct, after_chat = {}, {}
-    for layer in ("off", "on"):
-        open_chat(browser, served, monkeypatch, size, layer=layer, hash_=f"#s={OTHER}")
-        other_ready(browser)
-        direct[layer] = browser.evaluate(SNAPSHOT)
-        assert browser.evaluate("window.__reads") == []
-        # from the chat session to the other one, in the same page: nothing of the chat's page stays behind
-        open_chat(browser, served, monkeypatch, size, layer=layer)
-        assert wait_for(browser, f"{LAYERED} === {json.dumps(layer == 'on')} && document.querySelector('#chat').textContent.includes('The demo build passed.')", 20.0)
-        browser.evaluate(f"go('#s={OTHER}'); ''")
-        other_ready(browser)
-        after_chat[layer] = browser.evaluate(SNAPSHOT)
-        assert browser.evaluate("window.__reads.length = 0; loadSessions().then(() => window.__reads)") == []
-        assert browser.evaluate(LAYER_NODES) == 0
-    assert direct["on"] == direct["off"]
-    assert after_chat["on"] == after_chat["off"]
+    open_chat(browser, served, monkeypatch, size, hash_=f"#s={OTHER}")
+    other_ready(browser)
+    assert browser.evaluate("window.__reads") == []
+    # from the chat session to the other one, in the same page: nothing of the chat's page stays behind
+    open_chat(browser, served, monkeypatch, size)
+    assert wait_for(browser, f"{LAYERED} && document.querySelector('#chat').textContent.includes('The demo build passed.')", 20.0)
+    browser.evaluate(f"go('#s={OTHER}'); ''")
+    other_ready(browser)
+    assert browser.evaluate("window.__reads.length = 0; loadSessions().then(() => window.__reads)") == []
+    assert browser.evaluate(LAYER_NODES) == 0
+    assert browser.evaluate(SNAPSHOT)
     # and back: the chat session is the layer's again
     browser.evaluate(f"go('#s={NAME}'); ''")
     assert wait_for(browser, f"{LAYERED} && !!document.querySelector('#chat > .cl-older')", 20.0)
@@ -1391,7 +1333,7 @@ def test_a_replys_images_questions_api_error_and_interrupt_are_in_the_layers_thr
           human("pick one", 5), asked(5))
     figure = "document.querySelector('#chat figure.sent').outerHTML"
     loaded = f"(() => {{ const f = {FIGURES}; return f.length === 1 && f[0][1] === 64; }})()"
-    open_chat(browser, served, monkeypatch, size, layer=None)
+    open_chat(browser, served, monkeypatch, size)
     assert wait_for(browser, loaded, 30.0), browser.evaluate(FIGURES)
     plain = browser.evaluate(figure)
     open_chat(browser, served, monkeypatch, size)

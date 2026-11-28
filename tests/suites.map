@@ -89,7 +89,7 @@ suite limitwatch lib/alert.sh lib/barepane.sh lib/continuedin.sh lib/op.sh lib/s
 suite machinefollow lib/machine-follow.py systemd/machine-follow.path systemd/machine-follow.service systemd/machine-follow.timer systemd/machine-follow@.service tests/machinefollow_scenario.py
 suite machines lib/machines.py lib/machines.sh
 suite machinespost config.example docs/heartbeat-store.md docs/stackshot-contracts.md lib/agentstate.py lib/heartbeat.sh lib/machines.py lib/machinespost.py
-suite mockup lib/mockup.py lib/mockup.sh systemd/sala-mockup-clean.service systemd/sala-mockup-clean.timer
+suite mockup lib/mockup.py lib/mockup.sh systemd/sala-mockup-clean.service systemd/sala-mockup-clean.timer tests/fake-canvas-import.py
 suite mod lib/feedback.sh lib/hook.sh lib/revive.sh lib/sessions.py lib/spawn.sh lib/stackshot_record.py
 suite modelinplace lib/feedback.sh lib/model.sh lib/op.sh lib/revive.sh lib/sessions.py tests/fake-settings.py
 suite models config.example contrib/compact.tsv install.sh lib/feedback.sh lib/lane.sh lib/model.sh lib/retire.sh lib/revive.sh lib/sessions.py lib/snapshot.sh lib/spawn.sh lib/stackshot_record.py
