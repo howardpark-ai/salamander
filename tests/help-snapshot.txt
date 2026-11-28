@@ -227,6 +227,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander mockup add FILE|-       store an HTML file as the next numbered page and print its address, https://<sala's address>/mockup/<n>: sala-web
                                      serves it behind the same sign-in, in a sandbox (the page's scripts and styles run; no sala API, cookies or network); a session
                                      without the Artifact tool hands a reader the link (lib/mockup.sh, lib/mockup.py, docs/mockup.md); `sala mockup FILE` is the same
+  (with SALA_CANVAS_FORWARD on, add, update, undo and remove refuse: use stackshot's `canvas` tool; list, history and export still work)
   salamander mockup update N FILE|- | history N | undo N   a revision replaces page N in place (same number and address; the page it replaces is
                                      saved as a version first); history lists the saved versions, newest first; undo restores the newest one (what it
                                      replaces is saved too, so nothing is lost); a new page is add, never update (docs/mockup.md)
@@ -555,6 +556,7 @@ usage: sala mockup add FILE|-
        sala mockup remove [--force] N
        sala mockup clean [--dry-run] [--days N] [--max-bytes N]
        sala mockup export-to-stackshot [--dry-run]
+       (with SALA_CANVAS_FORWARD on, add, update, undo and remove refuse: canvases moved to stackshot, use its `canvas` tool; a page needs its board item link first)
 
   add     stores an HTML file (a path, or - for stdin) under the next number and prints the page's address, https://<sala's address>/mockup/<n>, on
           stdout and nothing else (so $(sala mockup add page.html) is the link). sala-web serves it behind the same sign-in as the rest of the site, in a

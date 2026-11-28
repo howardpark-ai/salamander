@@ -22,6 +22,7 @@
 #             over with only linked pages left going down to the last one, --max-bytes and SALA_MOCKUP_MAX_BYTES, the 1 GB default
 #   config    SALA_MOCKUP_REFERENCES / _KEEP_DAYS / _MAX_BYTES set in the config file only (not the environment), as under the daily service
 #   forward   SALA_CANVAS_FORWARD on (environment or config file only): clean deletes nothing by either rule, also with --dry-run; off, unset or another value: as before
+#   fwdguard  SALA_CANVAS_FORWARD on: add, update, undo and remove refuse (one stderr message, store unchanged); list, history, export-to-stackshot read on; off: add as before
 #   export    `export-to-stackshot [--dry-run]` (the migration's copy of the store to stackshot's POST /client/canvas-import), against a fake local server
 #             (tests/fake-canvas-import.py): the usage on a wrong call, the dry run (lists what would be sent, sends nothing, touches no file), the copy keeping bytes, numbers,
 #             version ids and file times (the server's own hashes compared), a rerun that changes nothing and says so, a revised page sent again, the import being off (nothing
@@ -416,6 +417,31 @@ for v in "" off 0 no; do
 done; ok "forward off, unset or any other value: the pass deletes as before"
 reset; mkpage 1 100 30; mkpage 2 100 3
 SALA_CANVAS_FORWARD=on SALA_MOCKUP_REFERENCES=none $S clean >/dev/null 2>&1; SALA_MOCKUP_REFERENCES=none $S clean >/dev/null 2>&1; [ "$(pages)" = "2 " ] && ok "forward switched off: the next pass applies its rules again" || bad "forward off again: $(pages)"
+
+# -- the write guard while forwarding is on: the old store takes no new pages (SALA_CANVAS_FORWARD) -------------------------------------------
+reset 0; unset SALA_SESSION_URL
+printf '<p>v2 viewport <meta name="viewport" content="width=device-width, initial-scale=1">' > "$T/in/v2.html"
+$S add "$T/in/a.html" >/dev/null 2>&1; $S update 1 "$T/in/v2.html" >/dev/null 2>&1
+fsnap() { (cd "$D" && find . -type f -print0 | sort -z | xargs -0 sha256sum; ls -A; cat counter) | sha256sum; }
+before=$(fsnap)
+for cmd in "add $T/in/a.html" "$T/in/a.html" "update 1 $T/in/v2.html" "undo 1" "remove 1" "remove --force 1"; do
+    out=$(SALA_CANVAS_FORWARD=on $S $cmd 2>"$T/err"); rc=$?
+    [ "$rc" != 0 ] && [ -z "$out" ] && [ "$(wc -l < "$T/err")" = 1 ] && grep -q 'canvases moved to stackshot' "$T/err" && grep -q '`canvas` tool' "$T/err" && grep -q 'board item' "$T/err" \
+        && ok "forward on: '' refuses with one message on stderr" || bad "forward on: [$cmd] rc=$rc out=[$out] err=[$(cat "$T/err")]"
+done
+[ "$(fsnap)" = "$before" ] && ok "forward on: the refused writes changed nothing in the store" || bad "forward on: the store changed"
+printf 'SALA_CANVAS_FORWARD=on\n' > "$T/cfg-fwd2"
+SALA_CONFIG="$T/cfg-fwd2" $S add "$T/in/a.html" >/dev/null 2>&1; [ "$?" != 0 ] && [ "$(fsnap)" = "$before" ] && ok "forward on in the config file only: add refuses too" || bad "forward config: add did not refuse"
+for v in 1 true yes ON; do SALA_CANVAS_FORWARD=$v $S add "$T/in/a.html" >/dev/null 2>&1 && bad "forward value $v let add through"; done; ok "forward on: 1, true, yes and ON refuse add"
+out=$(SALA_CANVAS_FORWARD=on $S list 2>&1); rc=$?; [ "$rc" = 0 ] && echo "$out" | grep -q '^1.*/mockup/1' && ok "forward on: list still works" || bad "forward on list: rc=$rc [$out]"
+out=$(SALA_CANVAS_FORWARD=on $S history 1 2>&1); rc=$?; [ "$rc" = 0 ] && echo "$out" | grep -q '\.html' && ok "forward on: history still works" || bad "forward on history: rc=$rc [$out]"
+out=$(SALA_CANVAS_FORWARD=on $S export-to-stackshot --dry-run 2>&1); rc=$?; [ "$rc" = 0 ] && echo "$out" | grep -q 'would send' && ok "forward on: export-to-stackshot --dry-run still works" || bad "forward on export: rc=$rc [$out]"
+[ "$(fsnap)" = "$before" ] && ok "forward on: the read paths changed nothing" || bad "forward on: a read path changed the store"
+for v in "" off 0 no; do
+    out=$(SALA_CANVAS_FORWARD=$v $S add "$T/in/a.html" 2>/dev/null); [ "$out" = "/mockup/2" ] || bad "forward [$v]: add gave [$out]"
+    SALA_CANVAS_FORWARD=$v $S remove --force 2 >/dev/null 2>&1; rm -f "$D/2.html"; echo 1 > "$D/counter"
+done; ok "forward off, unset or another value: add (and remove) work as before"
+export SALA_SESSION_URL='https://sala.example.com/s/{name}'
 
 # -- export-to-stackshot: the migration's copy of the store to stackshot (a fake server stands in; docs/mockup.md) ----------------------------------------
 snap() { ( cd "$D" && find . -type f -printf '%p %m %T@ %s\n' | sort && find . -type f -exec sha256sum {} + | sort -k2 ); }

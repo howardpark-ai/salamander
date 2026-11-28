@@ -2,6 +2,10 @@
 
 sala calls such a page a **Canvas**; the command and the address keep the name `mockup`.
 
+## After the move
+
+While `SALA_CANVAS_FORWARD` is on, the Canvas pages live on the board and this store takes no new ones, so its numbers never collide with the board's. `sala mockup add`, `update`, `undo` and `remove` refuse with exit 1 and one line on stderr. Write through stackshot's `canvas` tool instead: `action` (`add`, `update`, `history`, `undo` or `list`), `number`, `page` (the HTML text), `title` and `sender`. A page must start with a link to its board item, `<a href="<board>/items/N">board#N</a>`; it is saved at `<board>/canvas/<n>`. `list`, `history`, `export-to-stackshot`, `clean` and every read keep working. Everything below describes the store with forwarding off.
+
 A session that cannot publish an Artifact still needs to show a reader a design. `sala mockup add page.html` stores an HTML file under the next
 number and prints its address, `https://<sala's address>/mockup/<n>`; sala-web serves it. The reader opens a link instead of a picture, on a desktop or a phone.
 
@@ -151,7 +155,7 @@ With `SALA_CANVAS_FORWARD=on` (also `1`, `true`, `yes`) and `SALA_CANVAS_FORWARD
 - The target is the configured base plus the number, which must be digits only (1 to 15 of them) and nothing else; the request's host, query and the rest of its path never reach the target.
 - The base must be `https://host` or `https://host:port`, with no path, query, fragment or credentials. Anything else, or an unset base, means no redirect, and sala-web logs a line saying why; the page route then answers as before.
 - Only a bare number is forwarded. A saved version (`/mockup/<n>/versions/<id>`), a path that is not a number, and any method other than `GET` and `HEAD` are answered as before.
-- While `SALA_CANVAS_FORWARD` is on, `sala mockup clean` deletes nothing, by either rule, and says so, so no Canvas goes during the hold. `sala mockup remove` still works by hand. Switch the setting off and the daily pass applies its rules again.
+- While `SALA_CANVAS_FORWARD` is on, `sala mockup clean` deletes nothing, by either rule, and says so, so no Canvas goes during the hold. `sala mockup remove` refuses too (*After the move*), so the store only shrinks by switching the setting off. Switch the setting off and the daily pass applies its rules again.
 - Export and import of the existing pages is not part of this setting: it is a command of its own, below.
 
 ## Moving the pages to stackshot
