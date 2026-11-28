@@ -217,14 +217,17 @@ def test_another_sessions_stream_carries_no_cards(served, monkeypatch):
 
 
 # ── linkCard, run in node ────────────────────────────────────────────────────
-NEW_TAB_DEF = next(l for l in APP_JS.splitlines() if l.startswith("const NEW_TAB = ")) + "\n"
+LINK_TARGET_DEF = body_of(APP_JS, "function linkTarget(") + "\n}\n"
 
 
-def run_cards(cards: list) -> list:
-    """linkCard (the function's own text from app.js) with `el` and `tx` replaced by recorders: each card as {tag, attrs, kids} or null."""
+def run_cards(cards: list, installed: bool = False) -> list:
+    """linkCard (the function's own text from app.js) with `el` and `tx` replaced by recorders: each card as {tag, attrs, kids} or null.
+    `installed` makes the page answer the installed app's display mode (the page at https://sala.example.test)."""
     assert NODE, "node is not installed"
-    fn = NEW_TAB_DEF + body_of(APP_JS, "function linkCard(") + "\n}\n"
+    fn = LINK_TARGET_DEF + body_of(APP_JS, "function linkCard(") + "\n}\n"
     script = ("const el = (tag, attrs = {}, ...kids) => ({ tag, attrs, kids });\n"
+              "globalThis.location = { href: 'https://sala.example.test/', origin: 'https://sala.example.test' };\n"
+              f"globalThis.window = {{ matchMedia: (q) => ({{ matches: {json.dumps(installed)} && q === '(display-mode: standalone)' }}) }};\n"
               "const tx = (key, vars) => ({ 'data-i18n': key, ...(vars ? { 'data-i18n-vars': JSON.stringify(vars) } : {}) });\n"
               + fn + f"\nconsole.log(JSON.stringify({json.dumps(cards)}.map(linkCard)));")
     out = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True, timeout=30)
@@ -246,6 +249,14 @@ def test_a_card_is_one_link_with_its_words_by_key_both_in_a_new_tab():
     assert mock["kids"][2]["attrs"]["data-i18n"] == "chat.card.opens"
     assert art["kids"][1]["attrs"]["data-i18n"] == "chat.card.artifact"
     assert [k["attrs"]["class"] for k in bare["kids"]] == ["lc-t", "lc-o"] and bare["kids"][0]["attrs"]["data-i18n"] == "chat.card.artifact", "no title: the kind is the title"
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_in_the_installed_app_a_canvas_card_opens_in_the_same_window_and_an_artifact_card_in_a_new_tab():
+    mock, art = run_cards([{"kind": "mockup", "url": "/mockup/7", "n": 7, "title": "Pricing"},
+                           {"kind": "artifact", "url": ART, "title": "The plan"}], installed=True)
+    assert mock["attrs"] == {"class": "link-card", "href": "mockup/7"}, "no target and no rel: sala's own page, in the window it is tapped in"
+    assert art["attrs"]["target"] == "_blank" and art["attrs"]["rel"] == "noopener noreferrer"
 
 
 @pytest.mark.skipif(not NODE, reason="node is not installed")
@@ -274,7 +285,7 @@ def test_one_renderer_draws_the_card_for_a_reply_only_and_nothing_is_fetched_or_
     card = body_of(APP_JS, "function linkCard(")
     for banned in ("innerHTML", "fetch(", "apiFetch(", "XMLHttpRequest", "window.open", "eval("):
         assert banned not in card, banned
-    assert "...NEW_TAB" in card
+    assert "...linkTarget(href)" in card
     assert "chat.js" not in (STATIC / "index.html").read_text(encoding="utf-8"), "no second page's script"
 
 
@@ -304,6 +315,6 @@ def test_the_cards_rules_are_sala_s_tokens_in_one_block_with_a_focus_ring_and_no
 # ── which links open where ───────────────────────────────────────────────────
 def test_the_reply_s_links_and_the_text_links_take_their_attributes_from_one_rule():
     hook = body_of(APP_JS, "DOMPurify.addHook(\"afterSanitizeAttributes\"")
-    assert "setAttribute(\"target\", NEW_TAB.target)" in hook and "isOwn" not in hook and "isOwn" not in APP_JS
+    assert "linkTarget(" in hook and "isOwn" not in hook and "isOwn" not in APP_JS and "NEW_TAB" not in APP_JS
     nodes = APP_JS[APP_JS.index("const linkNodes ="):][:300]
-    assert "...NEW_TAB" in nodes
+    assert "...linkTarget(t.href)" in nodes and APP_JS.count("function linkTarget(") == 1

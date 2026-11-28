@@ -242,7 +242,7 @@ def test_the_only_input_is_a_disabled_checkbox():
 def test_the_page_hands_every_reply_to_these_rules():
     """app.js's own wiring, run in node against a stand-in for DOMPurify and the nodes it returns: the configuration, the
     hooks, and what is done to each element that comes back. test_md_rules_ui.py runs the real library in the page."""
-    wiring = APP[APP.index("const NEW_TAB = "):APP.index("// A reply's box is a formatting context")]
+    wiring = APP[APP.index("function linkTarget("):APP.index("// A reply's box is a formatting context")]
     script = RULES + r"""
 const hooks = {}, removed = [], listeners = [];
 const element = (localName, attrs, name = localName) => ({ localName, attrs: { ...attrs },
@@ -253,6 +253,9 @@ const task = element("input", { type: "checkbox", disabled: "" }, "task"), live 
 const div = element("div", { id: "x", class: "msg", style: "cursor: url(a)" }), video = element("video", { src: "v" });
 let asked = null;
 globalThis.window = globalThis;
+globalThis.location = { href: "https://sala.example/", origin: "https://sala.example" };
+let installed = false;
+globalThis.matchMedia = (q) => ({ matches: installed && q === "(display-mode: standalone)" });
 globalThis.document = { baseURI: "https://sala.example/", addEventListener: (name) => listeners.push(name) };
 globalThis.DOMPurify = {
   addHook: (name, fn) => { hooks[name] = fn; },
@@ -262,13 +265,21 @@ globalThis.DOMPurify = {
 mdSanitize("<p>x</p>");
 const first = { div: { ...div.attrs }, video: { ...video.attrs }, task: { ...task.attrs } };
 div.attrs = { id: "x" }; mdSanitize("<p>y</p>");
-const link = (localName, namespaceURI = "http://www.w3.org/1999/xhtml") => { const e = element(localName, { href: "#a", "xlink:href": "#b" });
+const link = (localName, namespaceURI = "http://www.w3.org/1999/xhtml", href = "#a", attrs = {}) => { const e = element(localName, { href, "xlink:href": "#b", ...attrs });
   e.namespaceURI = namespaceURI; hooks.afterSanitizeAttributes(e); return e.attrs; };
 const seen = (tagName, attrs) => { const e = element(tagName, attrs); e.nodeType = 1; let emptied = false; e.replaceChildren = () => { emptied = true; };
   hooks.uponSanitizeElement(e, { tagName }); return [Object.keys(e.attrs).sort(), emptied]; };
 hooks.uponSanitizeElement({ nodeType: 3 }, { tagName: "#text" });
-process.stdout.write(JSON.stringify({ asked, removed, first, second: div.attrs, listeners,
-  links: [link("a"), link("area"), link("a", "http://www.w3.org/2000/svg"), link("mi", "http://www.w3.org/1998/Math/MathML"), link("image", "http://www.w3.org/2000/svg")],
+const links = [link("a"), link("area"), link("a", "http://www.w3.org/2000/svg"), link("mi", "http://www.w3.org/1998/Math/MathML"), link("image", "http://www.w3.org/2000/svg")];
+const kinds = () => [link("a", undefined, "/mockup/3"), link("a", undefined, "https://sala.example/mockup/3"), link("a", undefined, "https://docs.example.test/g"), link("a", undefined, "http://[bad"),
+  link("a", undefined, "/mockup/3", { target: "_blank", rel: "noopener noreferrer" })];
+const svgA = (attrs) => { const e = element("a", attrs); e.namespaceURI = "http://www.w3.org/2000/svg"; hooks.afterSanitizeAttributes(e); return e.attrs; };
+const svgKinds = () => [svgA({ "xlink:href": "https://other.example/x", target: "_blank", rel: "noopener noreferrer" }), svgA({ "xlink:href": "/mockup/3", target: "_blank", rel: "noopener noreferrer" }), svgA({ target: "_blank" }), svgA({ href: "" })];
+const browserKinds = kinds();
+installed = true;
+const appKinds = kinds(), svgAppKinds = svgKinds();
+process.stdout.write(JSON.stringify({ browserKinds, appKinds, svgAppKinds, asked, removed, first, second: div.attrs, listeners,
+  links,
   seen: [seen("div", { popover: "" }), seen("dialog", {}), seen("dialog", { open: "" }), seen("div", {})] }));
 """
     got = json.loads(run_node(script))
@@ -280,6 +291,14 @@ process.stdout.write(JSON.stringify({ asked, removed, first, second: div.attrs, 
     assert got["listeners"] == []   # nothing waits to leave a full screen the reader opened
     opened = {"href": "#a", "xlink:href": "#b", "target": "_blank", "rel": "noopener noreferrer"}
     assert got["links"] == [opened, opened, opened, {}, {"href": "#a", "xlink:href": "#b"}]
+    # one function says where a link opens: a new tab in a browser, and in the installed app the same window for a page of sala's own origin only
+    tab = {"target": "_blank", "rel": "noopener noreferrer"}
+    assert [k.get("target") for k in got["browserKinds"]] == ["_blank"] * 5 and all(k.get("rel") == tab["rel"] for k in got["browserKinds"])
+    assert [("target" in k, "rel" in k) for k in got["appKinds"]] == [(False, False), (False, False), (True, True), (True, True), (False, False)], got["appKinds"]
+    # an SVG link keeps its address in xlink:href: read there, and no address at all is no own origin
+    svg = got["svgAppKinds"]
+    assert svg[0] == {"xlink:href": "https://other.example/x", **tab} and svg[1] == {"xlink:href": "/mockup/3"}, svg
+    assert svg[2] == {"target": "_blank", "rel": "noopener noreferrer"} and svg[3] == {"href": ""}, svg
     assert got["seen"] == [[["hidden", "popover"], False], [[], True], [["open"], False], [[], False]]
     # md() is the one way a reply becomes nodes, and it goes through these
     assert "d.append(mdSanitize(html));" in APP and APP.count("DOMPurify.sanitize(") == 1
