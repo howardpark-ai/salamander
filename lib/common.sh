@@ -26,7 +26,7 @@ SALA_CONFIG="${SALA_CONFIG:-$HOME/.config/salamander/config}"
 : "${SALA_SCOPES:=}"                              # the scopes sessions are named by (<scope>-<project>-…), space-separated; empty = none. The web UI takes them from this first, and from stackshot's own settings file only when this is empty or unset
 : "${SALA_DEFAULT_SCOPE:=}"                       # the scope a page outside every scope's directory is named in; empty = the first of SALA_SCOPES
 : "${SALA_HELP_SESSION:=}"                       # web UI only: the session the overview's Get Help chip opens; empty = no chip
-: "${SALA_CHAT_SESSION:=}"                       # web UI only: the one session that is the owner's chat (its sidebar entry and strip; /chat opens it); empty = none is configured
+: "${SALA_CHAT_SESSION:=}"                       # the one session that is the owner's chat (web UI: its sidebar entry and strip, /chat opens it); set, it is the one front agent (chat_session_set); empty = none is configured
 : "${SALA_CHAT_NAME:=}"                          # web UI only: what the chat session's entry calls it; empty = the part of the session name after its last hyphen, capitalized
 : "${SALA_CHAT_LAYER:=}"                         # web UI only: on|1|yes|true = the chat session's thread is drawn by its own layer (owner's messages and replies only); empty or anything else = off (the default)
 : "${SALA_BRAND_SUFFIX:=}"                        # web UI only: what follows "salamander" in its title bar (salamander : <suffix>); empty = "salamander" alone
@@ -1561,6 +1561,8 @@ print(",".join(str(i.get("shown") or i.get("gid")) for i in items if isinstance(
 # the rename goes on and the side record ends (rename_side_end): the session is an ordinary agent from then on. The project is the record's `project`,
 # else the one its origin agent has; neither = a refusal, said in the plan. The call is idempotent (the same role and line again answers "already
 # recorded … as it stands"), which a busy pane's retry worker relies on. SALA_RENAME_LIST_SENDER overrides the label.
+# WITH SALA_CHAT_SESSION SET (that session is the installation's one front agent) NO agent is listed: the rename takes no stackshot call, the side
+# record ends the same way, and the row gets the project (rename_side_hub) and no_role=1, a session the owner works with that is on no agents map.
 : "${SALA_RENAME_LIST_SENDER:=sala-web}"
 side_origin_project() {  # <agent> → the page key the agent's registry row carries (stdout; empty when none)
     sessions_py resolve "$1" --live --json 2>/dev/null | python3 -c 'import json,sys
@@ -1570,15 +1572,21 @@ except Exception: pass' 2>/dev/null
 # rename_side_plan <OLD> <NEW> → rc 0: RL_HUB (the project's hub page), RL_ROLE (NEW's part after the project's name: the server wants that suffix, letters, digits, . _ -, at most 32),
 # RL_LINE (the mandate line, one line cut at 200 characters: the first line of the owner's own instructions for the session when its mandate file has them,
 # else where the session came from) · rc 1: RL_WHY says why sala cannot list it
-rename_side_plan() {
-    local old=$1 new=$2 origin item mf main pre
-    RL_HUB=$(side_val "$old" project); RL_ROLE="" RL_LINE="" RL_WHY=""
-    origin=$(side_val "$old" origin); item=$(side_val "$old" item); mf=$(side_val "$old" mandate)
+chat_session_set() { [[ ${SALA_CHAT_SESSION:-} =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; }   # → 0 when SALA_CHAT_SESSION names a session (an invalid name counts as empty, as the web UI reads it)
+rename_side_hub() {  # <OLD> <NEW> → rc 0: RL_HUB (the side record's project, else its origin agent's) · rc 1: RL_WHY says why not. Reads no stackshot record.
+    local old=$1 new=$2 origin; RL_HUB=$(side_val "$old" project); RL_WHY=""
+    origin=$(side_val "$old" origin)
     [ -n "$RL_HUB" ] || { [ -z "$origin" ] || RL_HUB=$(side_origin_project "$origin"); }
     if [ -z "$RL_HUB" ]; then
         RL_WHY="'$old' is a side session with no project on its record${origin:+ (nor has its origin '$origin' one)}, so sala cannot tell which project would list '$new': ask that project's -main agent to list '$new' first, or tag the project (sala sessions tag)"; return 1
     fi
     page_key_ok "$RL_HUB" || { RL_WHY="'$old' is a side session whose project '$RL_HUB' is not a hub page key (<dir>/<slug>, the dir one of ${SALA_PAGE_DIRS// /, }), so sala cannot list '$new' there"; return 1; }
+}
+rename_side_plan() {
+    local old=$1 new=$2 origin item mf main pre
+    RL_ROLE="" RL_LINE=""
+    origin=$(side_val "$old" origin); item=$(side_val "$old" item); mf=$(side_val "$old" mandate)
+    rename_side_hub "$old" "$new" || return 1
     main=$(project_record_agent "$RL_HUB" "side-probe-nobody" 2>/dev/null | sed -n 2p); pre=${main%-main}
     if [ -n "$main" ] && [[ $new == "$pre"-?* ]]; then RL_ROLE=${new#"$pre"-}; else RL_ROLE=${new##*-}; fi
     [[ $RL_ROLE =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$ ]] || { RL_WHY="no role for '$new' on $RL_HUB (its part after the project's name is not letters, digits, . _ - of at most 32 characters)"; return 1; }
@@ -1597,15 +1605,15 @@ rename_side_run() {  # <NEW> → lists what rename_side_plan planned: rc 0 (RL_O
 }
 # rename_side_end <OLD> <NEW> [<hub>] → OLD's side record ends, as a retire leaves a finished one: the record (and a write-up marker, if any) moves to
 # side/retired/ (history, with renamed_to/renamed_at added), the registry row's side fields are cleared and, when <hub> is given, the row is tagged
-# project=<hub> role=front like a project spawn's. Nothing is owed any more: no `side done`, no summary. rc 1: the record could not be moved.
+# project=<hub> role=front like a project spawn's (or the 4th argument, no_role=1: a session that lists no agent). Nothing is owed any more: no `side done`, no summary. rc 1: the record could not be moved.
 rename_side_end() {
-    local old=$1 new=$2 hub=${3:-} rc=0
+    local old=$1 new=$2 hub=${3:-} mark=${4:-role=front} rc=0
     if side_is "$old"; then
         printf 'renamed_to=%s\nrenamed_at=%s\n' "$new" "$(date +%s)" >> "$(side_file "$old")" 2>/dev/null || :
         mkdir -p "$SALA_SIDE_DIR/retired" && mv -f "$(side_file "$old")" "$SALA_SIDE_DIR/retired/" || rc=1
         [ ! -f "$(side_done_file "$old")" ] || mv -f "$(side_done_file "$old")" "$SALA_SIDE_DIR/retired/" || rc=1
     fi
-    sessions_set "$new" side= side_origin= side_item= side_at= ${hub:+"project=$hub" role=front}
+    sessions_set "$new" side= side_origin= side_item= side_at= ${hub:+"project=$hub" "$mark"}
     return $rc
 }
 # THE SIDE SESSIONS (quick side conversations; docs/side-sessions.md; lib/spawn.sh --side, lib/side.sh, lib/retire.sh).

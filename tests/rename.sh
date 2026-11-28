@@ -17,6 +17,9 @@
 # <project> NEW --role R --front --mandate L --sender sala-web` (the stub's client-mode-agent: recorded, 403, 400, 409, unreachable) and then ends
 # the record (side/retired/, registry side fields cleared, row tagged project / front); a refusal renames nothing and keeps the record; no project
 # on the record or its origin is refused in --dry-run; the origin's project is the fallback; an already listed NEW makes no call; --sync never calls.
+# WITH SALA_CHAT_SESSION SET (the last section; every other case runs with it unset): a renamed side session lists no agent (no call, also on a stale
+# record) and its side record ends as above; its row gets the project (the record's, else the origin's; none = the same refusal) and no_role=1, no role,
+# so it shows as a session made by hand; the unregistered watch posts nothing about it.
 # A --dry-run run directly inside OLD's own pane (TMUX_PANE set) says nothing is typed (a pane cannot type into itself) and names the queued
 # `sala op rename` path that types from outside; with no TMUX_PANE, as the queue's unit runs it, the plan types /rename itself.
 # THE PROJECT RECORD DECIDES (a section of its own): whether a rename has an entry to rename is read from stackshot's project record alone (no pages.py exists any more)
@@ -25,7 +28,7 @@
 # --sync goes on with the reason on stderr; no record and no stackshot on the box = nothing to ask.
 # Usage: bash tests/rename.sh   (exit 0 = pass; ~40 s)
 set -u
-unset TMUX_PANE XDG_STATE_HOME
+unset TMUX_PANE XDG_STATE_HOME SALA_CHAT_SESSION
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null
@@ -658,5 +661,58 @@ rename_late "… waiting for the spawn of 'sala-test-nw2' to land its side recor
 [ "$rc" = 0 ] && has "$out" "… waiting for the spawn of 'sala-test-nw2' to land its side record" && [ "$el" -ge 2 ] && has "$out" "rename: lists 'gamma-foo-l6' on projects/foo" && ! has "$out" "in place" \
     && ok "a spawn op with --side: waited for the record (${el} s), then the side plan" || { echo "$out" | sed 's/^/    /' | cut -c1-240; bad "op with --side: rc=$rc after ${el} s"; }
 rm -f "$OPF"
+
+echo "== SALA_CHAT_SESSION set (the one front agent): a renamed side session lists no agent and is a session of its project with no role"
+KU1=aaaaaaaa-0000-4000-8000-000000000051 KU2=aaaaaaaa-0000-4000-8000-000000000052 KU3=aaaaaaaa-0000-4000-8000-000000000053 KU4=aaaaaaaa-0000-4000-8000-000000000054
+export SALA_CHAT_SESSION=gamma-foo-chat
+python3 -I - "$HOME/projects.json" <<'PY'
+import datetime, json, sys   # a loaded box can run the cases above for longer than the record stays fresh: stamp it again
+d = json.load(open(sys.argv[1])); d["generated"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+json.dump(d, open(sys.argv[1], "w"))
+PY
+hand sala-test-side-k1 "$KU1" "$HOME/work"; hand sala-test-side-k2 "$KU2" "$HOME/work"; hand gamma-foo-control "$KU3" "$HOME/work"; hand sala-test-side-k3 "$KU4" "$HOME/work"
+fake_up sala-test-side-k1 sala-test-side-k2 gamma-foo-control sala-test-side-k3
+for n in sala-test-side-k1 sala-test-side-k2 gamma-foo-control sala-test-side-k3; do "$SALA" adopt "$n" >/dev/null 2>&1; done
+sidemake sala-test-side-k1 projects/foo gamma-foo-main; sidemake sala-test-side-k2 "" gamma-foo-hand; sidemake sala-test-side-k3 "" gamma-foo-nobody
+setname sala-test-side-k1 gamma-foo-kept; setname sala-test-side-k2 gamma-foo-handkept; setname sala-test-side-k3 gamma-foo-nohub
+printf 'recorded\n' > "$HOME/client-mode-agent"
+ended() {  # <old> <new> → the side record ended (in retired/, saying where it went, no was= line), the row is no side session: project projects/foo, no_role=1, no role
+    [ ! -e "$(side_file "$1")" ] && [ ! -e "$(side_file "$2")" ] && [ ! -e "$(side_done_file "$1")" ] && [ ! -e "$(side_done_file "$2")" ] && grep -qxF "renamed_to=$2" "$SALA_SIDE_DIR/retired/$1.side" \
+        && ! grep -q '^was=' "$SALA_SIDE_DIR/retired/$1.side" \
+        && [ -z "$(rowfield "$2" side)" ] && [ -z "$(rowfield "$2" side_origin)" ] && [ -z "$(rowfield "$2" side_item)" ] && [ -z "$(rowfield "$2" side_at)" ] \
+        && [ "$(rowfield "$2" project)" = projects/foo ] && [ "$(rowfield "$2" no_role)" = 1 ] && [ -z "$(rowfield "$2" role)" ]
+}
+kstate() { echo "side/: $(ls "$SALA_SIDE_DIR" "$SALA_SIDE_DIR/retired" | grep -E 'kept|side-k' | tr '\n' ' ') row: side=$(rowfield "$1" side) project=$(rowfield "$1" project) role=$(rowfield "$1" role) no_role=$(rowfield "$1" no_role)"; }
+# (a) the plan, with a project record that cannot answer: nothing is asked of it, and it says what the row gets
+n0=$(calls); MAP_BEFORE=$(slurp "$MAP")
+out=$(SALA_PROJECT_RECORD="$HOME/stale.json" "$SALA" rename sala-test-side-k1 gamma-foo-kept --dry-run 2>&1); rc=$?
+echo "$out" | sed 's/^/    /' | cut -c1-260
+[ "$rc" = 0 ] && has "$out" "the row tagged projects/foo, no role (no_role=1): no agent is listed" && has "$out" "the side record of 'sala-test-side-k1' ends" && ! has "$out" "lists 'gamma-foo-kept'" && ! has "$out" "in place" \
+    && [ "$(calls)" = "$n0" ] && [ -f "$(side_file sala-test-side-k1)" ] && untouched sala-test-side-k1 gamma-foo-kept && ok "the plan: nothing listed, the record ends, the row gets the project and no_role; no call, nothing changed" || bad "chat plan: rc=$rc"
+# (b) the real run, a write-up marker under the old name and a stale record: no stackshot call at all, the side record ends, the row has the project and no_role=1
+: > "$(side_done_file sala-test-side-k1)"; n0=$(calls)
+out=$(SALA_PROJECT_RECORD="$HOME/stale.json" "$SALA" rename sala-test-side-k1 gamma-foo-kept 2>&1); rc=$?
+echo "$out" | sed 's/^/    /' | cut -c1-260
+[ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && ! has "$out" "is listed on" && tmux has-session -t =gamma-foo-kept 2>/dev/null && [ -n "$(row gamma-foo-kept)" ] \
+    && ok "renamed with no stackshot call: no project-agent post, no record read" || bad "chat rename: rc=$rc calls=$(calls) (was $n0)"
+ended sala-test-side-k1 gamma-foo-kept && ok "the side record ended (retired, no was= line, no marker owed); the row: side fields cleared, project projects/foo, no_role=1, no role" || bad "chat state: $(kstate gamma-foo-kept)"
+# (c) the unregistered-session watch says nothing about it (a row with no_role is no agent to list), and does report an ordinary unlisted pane
+: > "$POSTS"; SALA_UNREGISTERED_GRACE=0 "$SALA" watch --unregistered >/dev/null 2>&1
+grep -qF '*gamma-foo-control is live but not registered' "$POSTS" && ! grep -qF 'gamma-foo-kept' "$POSTS" \
+    && ok "the watch posts about the control pane only, never about the renamed session" || bad "watch posts: $(grep -o '[a-z0-9-]* is live but not registered' "$POSTS" | tr '\n' ';')"
+# (d) no project on the record: the origin's row gives it
+n0=$(calls)
+out=$("$SALA" rename sala-test-side-k2 gamma-foo-handkept 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && tmux has-session -t =gamma-foo-handkept 2>/dev/null && ended sala-test-side-k2 gamma-foo-handkept \
+    && ok "the origin's project is the fallback: the same end state, no call" || { echo "$out" | sed 's/^/    /' | cut -c1-260; bad "chat rename, origin's project: rc=$rc $(kstate gamma-foo-handkept)"; }
+# (e) no project anywhere: the existing refusal, in the plan too, nothing renamed, the record kept
+n0=$(calls); MAP_BEFORE=$(slurp "$MAP")
+out=$("$SALA" rename sala-test-side-k3 gamma-foo-nohub --dry-run 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$out" "is a side session with no project on its record (nor has its origin 'gamma-foo-nobody' one)" && untouched sala-test-side-k3 gamma-foo-nohub \
+    && ok "no hub: refused in the plan" || bad "no hub plan: rc=$rc $out"
+out=$("$SALA" rename sala-test-side-k3 gamma-foo-nohub 2>&1); rc=$?
+[ "$rc" != 0 ] && has "$out" "is a side session with no project on its record" && [ "$(calls)" = "$n0" ] && untouched sala-test-side-k3 gamma-foo-nohub && [ -f "$(side_file sala-test-side-k3)" ] && [ "$(rowfield sala-test-side-k3 side)" = 1 ] \
+    && ok "no hub: refused, nothing renamed, record and row kept, no call" || bad "no hub: rc=$rc calls=$(calls)"
+unset SALA_CHAT_SESSION
 
 [ "$fail" = 0 ] && echo "rename: all passed" || { echo "rename: FAILED"; exit 1; }
