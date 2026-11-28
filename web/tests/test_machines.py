@@ -16,7 +16,7 @@ from pathlib import Path
 
 from starlette.testclient import TestClient
 
-from machines_world import FOLLOWED_AT, TOML, settings, world
+from machines_world import FOLLOWED_AT, TOML, list_file, machine_json, settings, update, world
 from sala_web import machines as M
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -43,20 +43,43 @@ def test_the_machines_are_the_publisher_then_the_fleet_by_letter_then_the_ssh_ho
     assert [c["name"] for c in d["machines"]["cards"]].count("eps-host") == 1
 
 
-def test_a_machine_that_is_only_in_the_names_file_or_only_in_the_settings_appears_and_the_publisher_letter_is_the_settings():
+def test_a_machine_that_is_only_in_the_names_file_or_only_in_the_settings_appears_and_the_order_is_the_lists_not_the_publishers():
     with world() as w:
         d = collect(w, toml={"fleet": {"publisher_letter": "b"}, "machines_panel": {"ssh_hosts": "solo-host"}})
-    assert [c["name"] for c in d["machines"]["cards"]] == ["beta-box", "alpha-box", "gamma-box", "delta-box", "eps-host", "solo-host"]
+    # the list's order (names file rows), whichever letter publishes; an ssh word the list does not know comes after it
+    assert [c["name"] for c in d["machines"]["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host", "solo-host"]
     assert card(d, "beta-box")["follow"]["text"] == "the machine the others follow"   # the publisher is the machine the others follow, whichever letter it has
     assert card(d, "solo-host")["rows"] == []                                        # an ssh host versions.json has not read yet: a card with no rows
 
 
-def test_a_fleet_state_name_beats_the_names_file_and_a_letter_with_no_name_is_its_own_name():
+def test_a_fleet_state_name_beats_the_names_file_and_a_letter_with_no_name_is_not_a_card():
     with world() as w:
         (w.state / "clients" / "fleet" / "d" / "machine.json").write_text(json.dumps({"letter": "d", "fleet": "delta-renamed"}))
-        names = M.fleet_names(settings(w))
-        assert names["d"] == "delta-renamed" and names["c"] == "gamma-box"
-    assert M.machines_order({"a": "x"}, [], "q") == [("q", "q"), ("x", "a")]
+        (w.state / "clients" / "fleet" / "q").mkdir()
+        (w.state / "clients" / "fleet" / "q" / "machine.json").write_text(json.dumps({"letter": "q"}))
+        order = M.card_order(settings(w), [])
+    assert [(e.name, e.letter) for e in order][:4] == [("alpha-box", "a"), ("beta-box", "b"), ("gamma-box", "c"), ("delta-renamed", "d")]
+    assert "q" not in [e.letter for e in order]
+
+
+def test_a_machine_the_list_names_with_no_letter_takes_the_letter_the_fleet_state_gives_it_and_keeps_its_puller_and_its_place():
+    with world() as w:
+        w.names.write_text(w.names.read_text().replace("delta-os\tdelta-box\td\n", "theta-os\tTheta-Box\t\ndelta-os\tdelta-box\td\n"))
+        iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(w.now - 60))
+        (w.state / "clients" / "fleet" / "t").mkdir()
+        (w.state / "clients" / "fleet" / "t" / "machine.json").write_text(json.dumps(machine_json("t", "theta-box", checked=iso, updates=[update("claude code", False, "2026-11-04T03:00:00Z", "no space left", "2.1.0", "2.1.5")])))
+        vf = w.state / "site" / "versions.json"
+        v = json.loads(vf.read_text())
+        v["packages"][0]["machines"]["t"], v["packages"][0]["machine_state"]["t"] = "2.1.0", "live"
+        vf.write_text(json.dumps(v))
+        order = M.card_order(settings(w), [])
+        d = collect(w)
+    names = [c["name"] for c in d["machines"]["cards"]]
+    assert [(e.name, e.letter) for e in order][:5] == [("alpha-box", "a"), ("beta-box", "b"), ("gamma-box", "c"), ("theta-box", "t"), ("delta-box", "d")]
+    assert names.count("theta-box") == 1 and names.index("theta-box") == 3     # one card, in the list's position
+    assert online(d, "theta-box") is True                                      # its machine.json check-in, a minute old
+    assert rows(d, "theta-box") == [("claude code", "2.1.0", "update", "→ 2.1.5")]
+    assert card(d, "theta-box")["alert"] is True and card(d, "theta-box")["alerts"]   # its failed update reaches the card
 
 
 # ── the version rows and their merge ─────────────────────────────────────────
@@ -92,6 +115,116 @@ def test_an_unreachable_host_that_never_answered_is_one_offline_row_and_an_unkno
     assert up["x"]["state"] == "unknown" and up["x"]["text"] == "latest unknown"
     assert M._behind("1.9.0", "1.10.0") is True and M._behind("1.10.0", "1.9.0") is False and M._behind("x", "1.0") is False and M._behind("1.0", "") is False
 
+
+
+# ── the list's order, retired machines, online and versions (the list beside the puller) ──────────
+def listed(name: str, now: float, age: float = 0.0, online=True, versions=None) -> dict:
+    """One entry of the heartbeat's machines.json as the tab reads it: the name and the three readings."""
+    return {"name": name, "online": online, "versions": {} if versions is None else versions, "checked": int(now - age)}
+
+
+def online(d: dict, name: str):
+    return card(d, name)["online"]
+
+
+def test_a_retired_machine_is_the_last_card_greyed_with_no_online_reading_and_a_machine_known_by_name_alone_is_a_card():
+    with world() as w:
+        w.names.write_text(w.names.read_text() + "# g = ghost-box, retired (its letter stays reserved)\n")
+        list_file(w, "a", [listed("ghost-box", w.now, online=True)])   # even a fresh list reading says nothing for a retired machine
+        d = collect(w, toml={"fleet": {"publisher_letter": "a"}, "machines_panel": {"ssh_hosts": ["solo-host"]}})
+    assert [c["name"] for c in d["machines"]["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host", "solo-host", "ghost-box"]
+    ghost = card(d, "ghost-box")
+    assert ghost["retired"] is True and ghost["online"] is None and ghost["rows"] == []
+    assert all(card(d, n)["retired"] is False for n in ("alpha-box", "solo-host"))
+
+
+def test_the_puller_decides_online_when_it_and_the_list_disagree():
+    with world() as w:
+        list_file(w, "a", [listed("alpha-box", w.now, online=False), listed("delta-box", w.now, online=True), listed("beta-box", w.now, online=None)])
+        d = collect(w)
+    assert online(d, "alpha-box") is True      # machine_state says live; the list says offline
+    assert online(d, "delta-box") is False     # machine_state says offline since 2h; the list says online
+    assert online(d, "beta-box") is True       # the list has no reading, the puller does
+
+
+def test_the_list_answers_online_only_for_a_machine_with_no_puller_and_only_while_it_is_fresh():
+    with world() as w:
+        list_file(w, "a", [listed("gamma-box", w.now, age=899, online=True), listed("zeta-host", w.now, age=10, online=False)])
+        fresh = collect(w)
+        list_file(w, "a", [listed("gamma-box", w.now, age=901, online=True)])
+        stale = collect(w)
+        list_file(w, "a", [])
+        none = collect(w)
+    assert online(fresh, "gamma-box") is True and online(fresh, "zeta-host") is False   # neither has a puller reading in this world's machine_state
+    assert online(stale, "gamma-box") is None          # a list older than 900 s is unknown, never online
+    assert online(none, "gamma-box") is None           # no reading at all: unknown
+
+
+def test_a_list_older_than_its_age_limit_gives_neither_online_nor_versions_and_the_newest_box_reading_wins():
+    with world() as w:
+        list_file(w, "a", [listed("gamma-box", w.now, age=2000, online=True, versions={"claude": "9.9.9"})])
+        list_file(w, "b", [listed("gamma-box", w.now, age=30, online=False)])       # a newer reading of the same machine, with no versions
+        d = collect(w)
+    assert online(d, "gamma-box") is False and rows(d, "gamma-box") == []             # the old versions are not taken from the old reading
+    with world() as w:
+        list_file(w, "a", [listed("gamma-box", w.now, age=100, online=True, versions={"claude": "2.1.9"})])
+        list_file(w, "b", [listed("gamma-box", w.now, age=30, online=False)])
+        d = collect(w)
+    assert online(d, "gamma-box") is False and rows(d, "gamma-box") == [("claude", "2.1.9", "unknown", "latest unknown")]   # versions come from the newest entry that has any
+
+
+def test_the_lists_versions_fill_only_a_machine_with_none_from_a_puller_and_an_empty_list_blanks_nothing():
+    with world() as w:
+        before = collect(w)
+        list_file(w, "a", [listed("alpha-box", w.now, versions={}), listed("beta-box", w.now, versions={"claude": "0.0.1"}), listed("eps-host", w.now, versions={"x": "1"}),
+                           listed("gamma-box", w.now, versions={"claude": "2.1.9", "sala": "abc1234"})])
+        d = collect(w)
+    for n in ("alpha-box", "beta-box", "delta-box", "eps-host", "zeta-host"):
+        assert rows(d, n) == rows(before, n) and rows(d, n)              # the puller's (or the ssh host's) rows, as before, none replaced or blanked
+    assert rows(d, "gamma-box") == [("claude", "2.1.9", "unknown", "latest unknown"), ("sala", "abc1234", "unknown", "latest unknown")]
+    assert rows(before, "gamma-box") == []
+
+
+def test_the_lists_reading_is_online_at_exactly_900_s_and_unknown_at_901_s():
+    with world(now=float(int(time.time()))) as w:   # a whole-second clock: `checked` is written in whole seconds
+        list_file(w, "a", [listed("gamma-box", w.now, age=900, online=True)])
+        edge = collect(w)
+        list_file(w, "a", [listed("gamma-box", w.now, age=901, online=True)])
+        past = collect(w)
+    assert online(edge, "gamma-box") is True and online(past, "gamma-box") is None
+    assert M.resolve_online(M.Signals(None, M.ListReading(True, {}, 900.0))) is True and M.resolve_online(M.Signals(None, M.ListReading(True, {}, 901.0))) is None
+
+
+def test_resolve_online_is_the_one_rule_for_the_three_readings():
+    fresh, stale = M.ListReading(True, {}, 5.0), M.ListReading(True, {}, 901.0)
+    assert M.resolve_online(M.Signals(False, fresh)) is False and M.resolve_online(M.Signals(True, M.ListReading(False, {}, 5.0))) is True
+    assert M.resolve_online(M.Signals(None, fresh)) is True and M.resolve_online(M.Signals(None, M.ListReading(None, {}, 5.0))) is None
+    assert M.resolve_online(M.Signals(None, stale)) is None and M.resolve_online(M.Signals(None, M.ListReading(True, {}, None))) is None
+    assert M.resolve_online(M.Signals(None, None)) is None and M.resolve_online(M.Signals(None)) is None
+
+
+def test_the_pullers_check_in_is_machine_state_else_a_fresh_machine_json_within_online_minutes():
+    now = 1_800_000_000.0
+    pk = [{"name": "p", "machine_state": {"a": "live", "b": "offline since 2h"}}, {"name": "q", "machine_state": {"b": "offline since 1h", "c": "offline since 3h"}}]
+    assert M.puller_online("a", pk, None, now, 10) is True and M.puller_online("b", pk, None, now, 10) is False and M.puller_online("c", pk, None, now, 10) is False
+    iso = lambda s: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - s))
+    mj = lambda s, on=True: {"checked": iso(s), "online": {"ok": on}}
+    assert M.puller_online("z", pk, mj(60), now, 10) is True          # no machine_state for z: its machine.json, checked a minute ago
+    assert M.puller_online("z", pk, mj(60, False), now, 10) is False  # it says it is not online
+    assert M.puller_online("z", pk, mj(660), now, 10) is False and M.puller_online("z", pk, mj(660), now, 15) is True   # 11 minutes old: past 10, within 15
+    assert M.puller_online("z", pk, {"fleet": "x"}, now, 10) is None and M.puller_online("z", pk, None, now, 10) is None and M.puller_online("", pk, mj(1), now, 10) is None
+    assert M.online_minutes({}) == 10 and M.online_minutes({"client": {"online_minutes": 3}}) == 3 and M.online_minutes({"client": {"online_minutes": "x"}}) == 10
+
+
+def test_the_tab_reads_online_minutes_from_the_settings_and_a_missing_live_store_is_no_reading():
+    with world() as w:
+        (w.state / "clients" / "fleet" / "d" / "machine.json").write_text(json.dumps({"letter": "d", "fleet": "delta-box"}))
+        d = collect(w, heartbeat_state_dir=None)
+        assert online(d, "gamma-box") is None
+        assert M.list_readings(settings(w, heartbeat_state_dir=w.live / "nowhere"), w.now) == {}
+        (w.live / "a").mkdir()
+        (w.live / "a" / "machines.json").write_text("not json")
+        assert M.list_readings(settings(w), w.now) == {}
 
 # ── a failed update or setup ─────────────────────────────────────────────────
 def test_a_failed_setup_and_a_failed_update_are_lines_in_the_card_and_mark_it_and_only_the_latest_attempt_of_a_package_counts():
