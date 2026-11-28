@@ -5845,3 +5845,11 @@ Kept: the threshold and the refused rule; a fresh lane keeps its numbers and has
 Not covered: the real lane files of a machine (the tests never read them), and the Korean word (`ov.q.stale`; `test_i18n.py` holds that both languages have the same keys).
 
 The scheduled usage job asks for the quota route's own refresh (`QuotaCache.refresh_due`) of each live lane that is due, so a lane nobody polled for an hour keeps its percent in the digest; a refused lane waiting out its back-off and a dormant lane are asked nothing and stay out, and a lane inside its TTL is not asked again; one test builds the job's own cache (`usage_job.build_cache`) with a fake fetch and calls its quota function, so the job's wiring to the refresh is held. The card test waits until no percent reads the placeholder dash before it reads.
+
+### With `SALA_CHAT_SESSION` set a renamed side session lists no agent and is a session of its project: `tests/rename.sh` (Sat Nov 28th 2026)
+
+The paths guarded: on an installation with one front agent, renaming a side conversation listed it as a new front agent and put a role on its row; kept as a side session instead, it would have shown no unread count.
+
+Covered: the plan and the real run make no stackshot call, also with a project record that cannot answer; the side record ends as it does with the setting unset (moved to `side/retired/`, no earlier-name line, the marker with it, the row's side fields cleared); the row gets the project and `no_role=1` and no role; the project comes from the record, else from the origin's row; with neither the rename is refused in its plan and in the run, nothing renamed; the unregistered-session watch posts nothing about the renamed session. The setting unset is covered by the side cases before.
+
+Not covered, and why: the real stackshot server (the client is a stub); the web list and unread count themselves (`web/tests` read the `no_role` row as before); a move of the record that fails on the filesystem (it prints a warning, the session is renamed already).

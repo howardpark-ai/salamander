@@ -83,13 +83,20 @@ plan, so nothing is queued) and for real; the refusal says what is missing and p
 `--skip-writeup` is the only bypass, said when used (`--force` is gone: it was this and `--busy`). A session with no side record is untouched. After a retire the record and the
 marker move to `side/retired/`.
 
-**A side session that becomes an agent**: `sala rename <side session> <agent name>` (the name does not contain
+**A side session that becomes an agent** (`SALA_CHAT_SESSION` unset): `sala rename <side session> <agent name>` (the name does not contain
 `-side-`) lists the new name as a front agent of the session's project through stackshot (`client.py post project-agent … --front
 --sender sala-web`: a pending entry in the project record, the page's own line stays its keeper's to add), renames the session, and
 ends the side record the way a retire leaves a finished one (record and marker to `side/retired/`, the row's `side*` fields cleared,
 the row tagged with the project and `front`). The write-up (`side done`, the summary) is then not owed: it is an ordinary agent. The
 project is the record's `project`, else the origin agent's; with neither the rename is refused in its plan (`sala op --plan rename`,
 `--dry-run`) and nothing starts. A refusal by stackshot renames nothing and keeps the record. `rename --sync` (a hand rename) does not.
+
+**A side session that is renamed, with `SALA_CHAT_SESSION` set**: that session is then the installation's one front agent, so
+`sala rename <side session> <new name>` (the name does not contain `-side-`) lists **no agent**, front or background: nothing is
+read from or posted to stackshot. The side record ends as above (record and marker to `side/retired/`, the row's `side*` fields
+cleared, no write-up owed), and the row is tagged with the project and `no_role=1`, not `front`: the session is listed under its
+project with its unread count and is found by the default search, as a session made by hand is. The project is the record's `project`,
+else the origin agent's; with neither the rename is refused in its plan, as above.
 
 ## State
 
