@@ -20,14 +20,20 @@ Sources (all read-only; a missing or unreadable one makes the tab say "no readin
 
 WHICH machines there are, with their names and letters, comes from sala's own list of the fleet, `machine_list()` in lib/machines.py (the fleet names
 file, and beside it the candidates, ssh and host-record files, with the follow list: the machines registry the CLI's `sala machines` prints). A
-retired machine (its letter reserved in the names file) is no card of its own: it shows only while stackshot's fleet state still names its letter. A
-machine the list knows by name alone, with no letter, is not made a card here yet: that stays with stackshot's `[machines_panel] ssh_hosts` and the fleet
-state until the versions and the online rows move too. The versions, the failures and the follow line still come from the files above.
+retired machine (its letter reserved in the names file) is a card too, last and greyed; a machine the list knows by name alone, with no letter, is a card
+as well. The cards follow the list's own order (the order `sala machines` prints and the heartbeat posts); a letter only stackshot's fleet state names, and
+an `ssh_hosts` word the list does not know, come after the list's live machines. Two more things come from the list, as the heartbeat writes it
+(`<live store>/<letter>/machines.json`, `SALA_HEARTBEAT_STATE_DIR`): a machine's `online` and `versions`. Each is read only while the list's `checked` is no
+older than LIST_FRESH_S; an older list counts as unknown, never as online. The failures and the follow line still come from the files above.
 
-The order and the merge are stackshot's own, written again from its code so that the two pages agree and no machine is named here:
+The merge is stackshot's own, written again from its code so that the two pages agree and no machine is named here:
 
-  order    the publisher, then the other fleet machines by letter, then the ssh hosts that are not fleet machines, in the
-           order stackshot.toml lists them (stackshot fleet.machines_order).
+  order    the list's order, retired machines last (see above); then the fleet-state letters the list does not know, then the ssh hosts
+           that are not in the list, in the order stackshot.toml lists them; the retired ones go after all of those.
+  online   the puller's check-in first: a package's `machine_state` of the machine in versions.json, else `online` and `checked` of its
+           clients/fleet/<letter>/machine.json, fresh within stackshot.toml [client] online_minutes (default 10). Only a machine with no
+           puller takes the list's `online`. A retired machine shows "retired" and no online reading (resolve_online).
+  versions the puller's rows as below; the list's `versions` fill only a machine that has no version from a puller.
   rows     a package row per package, in the order versions.json lists them. A fleet machine takes its row from versions.json's
            per-machine versions; a machine that is also an ssh host takes the ssh row while the host answers (the host is read live)
            and the fleet's row once it does not (stackshot render.py fleet_card). A package with no per-machine versions shows
@@ -52,6 +58,7 @@ import os
 import re
 import sys
 import tomllib
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -182,12 +189,17 @@ def machine_list(s: Settings) -> list[dict]:
         return []
 
 
-def fleet_names(s: Settings) -> dict[str, str]:
-    """letter -> fleet name: the registry's machines that have a letter (a retired one is left out), then the fleet state's own `fleet` name of each letter that has one."""
+@dataclass(frozen=True)
+class Entry:
+    """One card's identity: its name, its fleet letter ("" for none) and whether sala's list marks it retired."""
+    name: str
+    letter: str
+    retired: bool = False
+
+
+def _fleet_state_names(s: Settings) -> dict[str, str]:
+    """letter -> the `fleet` name the fleet state (clients/fleet/<letter>/machine.json) gives it; a letter with none is left out."""
     out: dict[str, str] = {}
-    for m in machine_list(s):
-        if m.get("letter") and not m.get("retired"):
-            out[m["letter"]] = m["name"]
     fleet_dir = s.stackshot_state / "clients" / "fleet"
     try:
         letters = sorted(p.name for p in fleet_dir.iterdir() if p.is_dir() and len(p.name) == 1)
@@ -213,19 +225,128 @@ def ssh_host_names(toml: dict) -> list[str]:
     return out
 
 
-def machines_order(fleet: dict[str, str], hosts: list[str], publisher: str) -> list[tuple[str, str]]:
-    """(name, letter) per machine in the panel's order; the letter is "" for an ssh host that is not a fleet machine."""
-    out: list[tuple[str, str]] = []
+def card_order(s: Settings, hosts: list[str]) -> list[Entry]:
+    """The cards in the list's order (retired last, as lib/machines.py orders it). The fleet state's own `fleet` name of a letter beats the list's. After the
+    list's live machines come the fleet-state letters the list does not know, then the ssh `hosts` the list does not name; the retired machines go last of all."""
+    state = _fleet_state_names(s)
+    live: list[Entry] = []
+    retired: list[Entry] = []
     seen: set[str] = set()
-    for letter in [publisher] + sorted(x for x in fleet if x != publisher):
-        n = fleet.get(letter, letter)
-        if n not in seen:
-            seen.add(n)
-            out.append((n, letter))
+    letters: set[str] = set()
+    for m in machine_list(s):
+        letter = m.get("letter") or ""
+        name = state.get(letter) or m["name"]
+        if name.casefold() in seen:
+            continue
+        seen.add(name.casefold())
+        if letter:
+            letters.add(letter)
+        (retired if m.get("retired") else live).append(Entry(name, letter, bool(m.get("retired"))))
+    for letter, name in state.items():
+        if letter not in letters and name.casefold() not in seen:
+            seen.add(name.casefold())
+            live.append(Entry(name, letter))
     for h in hosts:
-        if h not in seen:
-            seen.add(h)
-            out.append((h, ""))
+        if h.casefold() not in seen:
+            seen.add(h.casefold())
+            live.append(Entry(h, ""))
+    return live + retired
+
+
+# ---- online: the puller's check-in, else the list's reading ----------------------------------------------------------
+
+LIST_FRESH_S = 900.0               # the list's reading counts while its `checked` is no older than this (the heartbeat posts every 10 minutes)
+ONLINE_MINUTES = 10                # stackshot.toml [client] online_minutes, its default
+
+
+def _fresh(age: float) -> bool:
+    return abs(age) <= LIST_FRESH_S
+
+
+@dataclass(frozen=True)
+class ListReading:
+    """What sala's list says of one machine (the heartbeat's machines.json): online (None = no reading), versions, and the age in seconds of its `checked`."""
+    online: bool | None
+    versions: dict[str, str]
+    age: float | None
+
+    @property
+    def fresh(self) -> bool:
+        return self.age is not None and _fresh(self.age)
+
+
+@dataclass(frozen=True)
+class Signals:
+    """The three readings of one machine's presence: the puller's check-in (True online, False offline, None = this machine has no puller) and the
+    list's reading with its age."""
+    puller: bool | None
+    listed: ListReading | None = None
+
+
+def resolve_online(sig: Signals) -> bool | None:
+    """True online, False offline, None unknown. The puller's answer wins whenever the machine has a puller; the list's only for a machine without one, and only while it is fresh."""
+    if sig.puller is not None:
+        return sig.puller
+    if sig.listed is not None and sig.listed.fresh:
+        return sig.listed.online
+    return None
+
+
+def online_minutes(toml: dict) -> float:
+    n = _num((toml.get("client") or {}).get("online_minutes")) if isinstance(toml.get("client"), dict) else None
+    return n if n is not None and n > 0 else float(ONLINE_MINUTES)
+
+
+def puller_online(letter: str, packages: list[dict], m: Any, now: float, minutes: float) -> bool | None:
+    """The puller's check-in of fleet machine `letter`: its `machine_state` in versions.json (offline when every package says so, else online), else its
+    machine.json's `online` and `checked` while `checked` is within `minutes`; None when it has neither (no puller)."""
+    if not letter:
+        return None
+    states = [_text(p["machine_state"].get(letter)) for p in packages if isinstance(p.get("machine_state"), dict)]
+    states = [x for x in states if x]
+    if states:
+        return any(not x.startswith("offline") for x in states)
+    if not isinstance(m, dict):
+        return None
+    at = _fact_epoch(m.get("checked")) if m.get("checked") is not None else None
+    if at is None:
+        return None
+    if not 0 <= now - at <= minutes * 60:
+        return False
+    on = m.get("online")
+    on = on.get("ok") if isinstance(on, dict) else on
+    return on if isinstance(on, bool) else True
+
+
+def list_readings(s: Settings, now: float) -> dict[str, ListReading]:
+    """name (case folded) -> sala's reading of it, from every `<live store>/<letter>/machines.json` the heartbeats wrote: per machine the newest `checked`, and
+    versions from the newest entry that has any. A missing store or file reads as no reading."""
+    out: dict[str, ListReading] = {}
+    if s.heartbeat_state_dir is None:
+        return out
+    try:
+        files = sorted(p / "machines.json" for p in s.heartbeat_state_dir.iterdir() if p.is_dir() and len(p.name) == 1)
+    except OSError:
+        return out
+    best: dict[str, tuple[float, bool | None]] = {}
+    vers: dict[str, tuple[float, dict[str, str]]] = {}
+    for f in files:
+        doc = _json(f)
+        for e in doc.get("machines") if isinstance(doc, dict) and isinstance(doc.get("machines"), list) else []:
+            if not isinstance(e, dict) or not _text(e.get("name")):
+                continue
+            key, at = _text(e["name"]).casefold(), _num(e.get("checked"))
+            if at is None:
+                continue
+            if key not in best or at > best[key][0]:
+                best[key] = (at, e["online"] if isinstance(e.get("online"), bool) else None)
+            v = {_text(k): _text(x) for k, x in (e.get("versions") if isinstance(e.get("versions"), dict) else {}).items()}
+            v = {k: x for k, x in list(v.items())[:16] if k and x}
+            if v and (key not in vers or at > vers[key][0]):
+                vers[key] = (at, v)
+    for key, (at, on) in best.items():
+        v = vers[key][1] if key in vers and _fresh(now - vers[key][0]) else {}   # a list too old to say online says no versions either
+        out[key] = ListReading(on, v, now - at)
     return out
 
 
@@ -381,7 +502,14 @@ def follow_line(name: str, publisher_name: str, follow: dict | None, state_dir: 
     return {"kind": "follows", "text": f"follows {source}", "tip": "no record of a follow yet"}
 
 
-def machines_section(s: Settings, toml: dict, now: float, order: list[tuple[str, str]], publisher: str, publisher_name: str) -> dict:
+def _list_rows(rows: list[dict], listed: ListReading | None) -> list[dict]:
+    """The rows of a machine with the list's versions added when no row has a version: a puller's (or an ssh host's) reading is never replaced or blanked."""
+    if listed is None or not listed.fresh or not listed.versions or any(r["version"] for r in rows):
+        return rows
+    return rows + [_row(k, v, "unknown", "") for k, v in listed.versions.items()]
+
+
+def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], publisher: str, publisher_name: str) -> dict:
     doc = _json(s.stackshot_state / "site" / "versions.json")
     if not isinstance(doc, dict):
         return {"ok": False, "reason": "stackshot has not written the machines' versions yet", "ts": None, "cards": []}
@@ -392,12 +520,17 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[tuple[str,
             hosts.setdefault(_text(h["name"]), h)
     follow = _toml(s.follow_machines_file)
     server = server_commit(s.stackshot_state)
+    listed = list_readings(s, now)
+    minutes = online_minutes(toml)
     cards = []
-    for name, letter in order:
-        m = _json(s.stackshot_state / "clients" / "fleet" / letter / "machine.json") if letter else None
+    for e in order:
+        m = _json(s.stackshot_state / "clients" / "fleet" / e.letter / "machine.json") if e.letter else None
         alerts = card_alerts(m, now, server) if isinstance(m, dict) else []
-        cards.append({"name": name, "alert": bool(alerts), "rows": card_rows(letter, publisher, hosts.get(name), packages),
-                      "alerts": alerts, "follow": follow_line(name, publisher_name, follow, s.follow_state_dir)})
+        lr = listed.get(e.name.casefold())
+        online = None if e.retired else resolve_online(Signals(puller_online(e.letter, packages, m, now, minutes), lr))
+        cards.append({"name": e.name, "retired": e.retired, "online": online, "alert": bool(alerts),
+                      "rows": _list_rows(card_rows(e.letter, publisher, hosts.get(e.name), packages), lr),
+                      "alerts": alerts, "follow": follow_line(e.name, publisher_name, follow, s.follow_state_dir)})
     return {"ok": True, "reason": "", "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards}
 
 
@@ -409,7 +542,7 @@ def collect(s: Settings, toml: dict | None = None, now: float | None = None) -> 
         toml = C._stackshot_toml()
     now = datetime.now(timezone.utc).timestamp() if now is None else now
     publisher = _text((toml.get("fleet") or {}).get("publisher_letter")) or "a"
-    fleet = fleet_names(s)
-    order = machines_order(fleet, ssh_host_names(toml), publisher)
-    machines = machines_section(s, toml, now, order, publisher, fleet.get(publisher, ""))
+    order = card_order(s, ssh_host_names(toml))
+    publisher_name = next((e.name for e in order if e.letter == publisher), "")
+    machines = machines_section(s, toml, now, order, publisher, publisher_name)
     return {"generated": now, "tzLabel": TZ.label(), "updated": machines.get("ts"), "machines": machines}   # the footer's reading: the versions file's time

@@ -32,3 +32,11 @@
 @container mcpanel (max-width: 640px) {
   #ov-machines .mc-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* a card's status: a dot for online (green) and offline (faint), "unknown" in words, and a retired machine's card greyed with the word and no dot */
+#ov-machines .mc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; min-width: 0; }
+#ov-machines .mc-st { font-size: 12px; color: var(--faint); white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+#ov-machines .mc-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); display: inline-block; }
+#ov-machines .mc-dot-online { background: var(--state-active); }
+#ov-machines .mc-card.mc-retired { opacity: 0.55; background: transparent; }
+#ov-machines .mc-card.mc-retired .mc-name { font-weight: 500; }

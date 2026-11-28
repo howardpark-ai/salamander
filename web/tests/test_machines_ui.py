@@ -35,7 +35,7 @@ def fleet(served, monkeypatch, **kw):
     """The made-up fleet, read by the served app."""
     with world(**kw) as w:
         s, mine = served["settings"], world_settings(w)
-        for k in ("stackshot_state", "fleet_names_file", "follow_machines_file", "follow_state_dir"):
+        for k in ("stackshot_state", "fleet_names_file", "follow_machines_file", "follow_state_dir", "heartbeat_state_dir"):
             setattr(s, k, getattr(mine, k))
         monkeypatch.setenv("XDG_CONFIG_HOME", str(w.config))
         yield w
@@ -230,3 +230,15 @@ def test_the_footer_words():
     js = prelude("en") + body + "\nconsole.log(JSON.stringify([agoText(0), agoText(59), agoText(240), agoText(3599), agoText(3 * 3600), agoText(47 * 3600), agoText(3 * 86400)]));"
     out = subprocess.run([node, "-"], input=js, capture_output=True, text=True, timeout=30, check=True).stdout
     assert json.loads(out) == ["1 min ago", "1 min ago", "4 min ago", "59 min ago", "3 h ago", "47 h ago", "3 d ago"]
+
+
+def test_a_retired_machine_is_the_last_card_greyed_with_the_word_retired_and_no_dot(served, browser, monkeypatch):
+    with fleet(served, monkeypatch) as w:
+        w.names.write_text(w.names.read_text() + "# g = ghost-box, retired (its letter stays reserved)\n")
+        open_tab(served, browser, DESKTOP)
+        m = browser.evaluate("""(() => [...document.querySelectorAll("#mc-grid .mc-card")].map((c) => ({ name: c.dataset.machine, retired: c.classList.contains("mc-retired"),
+          dots: c.querySelectorAll(".mc-dot").length, status: c.querySelector(".mc-st").textContent.trim(), opacity: getComputedStyle(c).opacity })))()""")
+    assert [c["name"] for c in m][-1] == "ghost-box"
+    ghost, alpha = m[-1], m[0]
+    assert ghost["retired"] and ghost["dots"] == 0 and ghost["status"] == "retired" and float(ghost["opacity"]) < 1, ghost
+    assert not alpha["retired"] and alpha["dots"] == 1 and float(alpha["opacity"]) == 1, alpha   # the puller says alpha-box is live
