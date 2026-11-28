@@ -1,5 +1,5 @@
 /* Answering a waiting item from the chat session's page (chatanswer.js): a card in the strip's row of the item and under the newest reply that marks it,
-   holding the board's frame. In the page only with the setting SALA_CHAT_LAYER, and every rule is under the chat session's body class, so no other
+   holding the board's frame. Every rule is under the chat session's body class, so no other
    session's page is touched. A card's rules name where it stands (a row of the strip, or a direct child of #chat), so a class written into a reply's own
    HTML matches none of them. NO SIDEWAYS SCROLL at any width: every box may shrink and every run of text breaks anywhere. */
 body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row) > .ans-card { position: relative; box-sizing: border-box; min-width: 0; max-width: 100%; padding: 8px 12px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }

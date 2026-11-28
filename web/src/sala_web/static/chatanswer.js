@@ -1,8 +1,7 @@
 "use strict";
 /* Answering an item that waits on the owner from the chat session's page: the board's own frame, in the strip's row of the item (opened by a tap) and
    under the reply that marks it (a line `[card: <id>]`, see markers()). The page draws the item's id, title and link; the frame draws the question, its choices and Send, and sends them
-   to the board itself. Nothing here writes anything. The server puts this file and chatanswer.css in the page with the chat session's layer
-   (SALA_CHAT_LAYER). app.js calls strip() in place of drawing the first list's rows itself; chatlayer.js asks thread() what stands under each reply, and
+   to the board itself. Nothing here writes anything. The page always holds this file and chatanswer.css. app.js calls strip() in place of drawing the first list's rows itself; chatlayer.js asks thread() what stands under each reply, and
    hands it the redraw to call when the known items change. Neither part needs the other: with one of them absent the other works as it does.
 
    WHICH ITEMS. A row of the first list with an id and the address of a board item's page (.../items/<n>). Its frame is <that page>/answer-frame, and its
