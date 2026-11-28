@@ -36,8 +36,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/sala-mockup.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
 FP=; FP2=; XP=
 trap 'exec 8<&-; for p in "$FP" "$FP2" "$XP"; do [ -z "$p" ] || kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
-export HOME=$T/home SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state SALA_STATE_DIR=$T/state/salamander
-unset SALA_SESSION_URL SALA_MOCKUP_DIR SALA_MOCKUP_NOW SALA_MOCKUP_REFERENCES SALA_MOCKUP_KEEP_DAYS SALA_MOCKUP_MAX_BYTES SALA_MOCKUP_TEMPLATE SALA_CANVAS_FORWARD
+export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state SALA_STATE_DIR=$T/state/salamander
+unset STACKSHOT_URL STACKSHOT_CLIENT_PASS SALA_SESSION_URL SALA_MOCKUP_DIR SALA_MOCKUP_NOW SALA_MOCKUP_REFERENCES SALA_MOCKUP_KEEP_DAYS SALA_MOCKUP_MAX_BYTES SALA_MOCKUP_TEMPLATE SALA_CANVAS_FORWARD
 mkdir -p "$HOME" "$T/in"
 S="bash $ROOT/bin/salamander mockup"
 D=$SALA_STATE_DIR/mockups
@@ -423,7 +423,7 @@ FD=$T/fake; mkdir -p "$FD" "$HOME/.config/stackshot"
 printf 'tok-%s\n' "$" > "$HOME/.config/stackshot/client.token"; TOK=$(cat "$HOME/.config/stackshot/client.token")
 python3 "$ROOT/tests/fake-canvas-import.py" "$FD" "$TOK" & FP=$!
 for _ in $(seq 50); do [ -s "$FD/port" ] && break; sleep 0.1; done
-URL=http://127.0.0.1:$(cat "$FD/port"); printf '%s\n' "$URL" > "$HOME/.config/stackshot/client.url"
+URL=http://127.0.0.1:$(cat "$FD/port"); printf '%s\n' "$URL" > "$HOME/.config/stackshot/client.url"; export STACKSHOT_URL=$URL   # every case names the fake's address itself; the case for no address unsets it
 ncalls() { [ -f "$FD/calls" ] && wc -l < "$FD/calls" || echo 0; }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 reset 0; export SALA_SESSION_URL='https://sala.example.com/s/{name}'
@@ -493,7 +493,7 @@ $S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
 mv "$T/tok.keep" "$HOME/.config/stackshot/client.token"
 
 mv "$HOME/.config/stackshot/client.url" "$T/url.keep"
-$S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
+env -u STACKSHOT_URL $S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
 [ "$rc" = 1 ] && grep -q 'no stackshot address' "$T/err" && ok "export: no address (STACKSHOT_URL or client.url): refused, exit 1" || bad "no url: rc=$rc err=$(cat "$T/err")"
 mv "$T/url.keep" "$HOME/.config/stackshot/client.url"
 STACKSHOT_URL=http://127.0.0.1:1 $S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
