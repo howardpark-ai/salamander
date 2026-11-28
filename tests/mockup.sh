@@ -34,8 +34,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-mockup.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
-FP=
-trap 'exec 8<&-; [ -z "$FP" ] || kill "$FP" 2>/dev/null; rm -rf "$T"' EXIT
+FP=; FP2=; XP=
+trap 'exec 8<&-; for p in "$FP" "$FP2" "$XP"; do [ -z "$p" ] || kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
 export HOME=$T/home SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state SALA_STATE_DIR=$T/state/salamander
 unset SALA_SESSION_URL SALA_MOCKUP_DIR SALA_MOCKUP_NOW SALA_MOCKUP_REFERENCES SALA_MOCKUP_KEEP_DAYS SALA_MOCKUP_MAX_BYTES SALA_MOCKUP_TEMPLATE SALA_CANVAS_FORWARD
 mkdir -p "$HOME" "$T/in"
@@ -515,6 +515,44 @@ reset 0; out=$($S export-to-stackshot 2>&1); rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q 'no canvases' && ok "export: an empty store says so and sends nothing" || bad "empty: rc=$rc out=$out"
 rm -rf "$D"; out=$($S export-to-stackshot --dry-run 2>&1); rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q 'no canvases' && [ ! -e "$D" ] && ok "export: no store folder at all: nothing to send, none created" || bad "no store: rc=$rc out=$out"
+
+# the lock is held only while the store is read: a slow board does not block add/update, and a page that changed since it was read is not sent
+reset 0; export SALA_SESSION_URL='https://sala.example.com/s/{name}'; rm -f "$FD/store.json" "$FD/calls" "$FD/hits" "$FD/inflight"
+for i in 1 2 3; do $S add "$T/in/p$i.html" >/dev/null 2>&1; done; $S update 1 "$T/in/p1b.html" >/dev/null 2>&1      # items: 1's version, 1, 2, 3
+echo 3 > "$FD/slow"; $S export-to-stackshot >"$T/out" 2>"$T/err" & XP=$!
+for _ in $(seq 50); do [ -e "$FD/inflight" ] && break; sleep 0.1; done
+printf '<!doctype html><title>t</title><p>added while the copy waits</p>' > "$T/in/pnew.html"
+timeout 2 $S add "$T/in/pnew.html" >"$T/out2" 2>&1; rc=$?; kill -0 "$XP" 2>/dev/null && running=1 || running=0
+[ "$rc" = 0 ] && [ "$running" = 1 ] && grep -q '/mockup/4$' "$T/out2" && ok "export: sala mockup add is not blocked while a slow call to stackshot is in flight (the lock is not held across the calls)" || bad "add blocked or failed during the export: rc=$rc running=$running $(cat "$T/out2")"
+timeout 2 $S update 3 "$T/in/p1c.html" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && ok "export: sala mockup update is not blocked either" || bad "update during the export: rc=$rc"
+wait "$XP"; rc=$?; XP=
+[ "$rc" = 1 ] && grep -q 'canvas 3 current changed' "$T/err" && grep -q 'nothing more was sent' "$T/err" && ! grep -q '^3 current ' "$FD/calls" && ok "export: a page that changed after it was read is not sent (exit 1, says which, says nothing more was sent)" || bad "changed page: rc=$rc err=$(cat "$T/err") calls=$(cat "$FD/calls")"
+
+# a store with no .lock, or a folder or lock of another mode, is read as it is: nothing is created, chmod-ed or touched
+snap2() { ( cd "$D" && find . -printf '%p %y %m %T@ %s\n' | sort && find . -type f -exec sha256sum {} + | sort -k2 ); }
+for mode in nolock lockmode foldermode; do
+  reset 0; for i in 1 2; do $S add "$T/in/p$i.html" >/dev/null 2>&1; done; $S update 1 "$T/in/p1b.html" >/dev/null 2>&1
+  case $mode in nolock) rm "$D/.lock";; lockmode) chmod 644 "$D/.lock";; foldermode) chmod 750 "$D";; esac
+  touch -d @1700000000 "$D"; before=$(snap2); lsb=$(ls -A "$D")
+  for args in "--dry-run" ""; do
+    $S export-to-stackshot $args >"$T/out" 2>"$T/err"; rc=$?
+    [ "$rc" = 0 ] && [ "$(snap2)" = "$before" ] && [ "$(ls -A "$D")" = "$lsb" ] && ok "export $args ($mode): the store's files, folder, modes, times and file list are the same after (content, mode, mtime, names)" || bad "export $args ($mode) touched the store: rc=$rc $(diff <(echo "$before") <(snap2) | head -5) err=$(cat "$T/err")"
+  done
+  chmod 700 "$D"
+done
+
+# a redirect from the address is never followed: the token reaches no second address
+FD2=$T/fake2; mkdir -p "$FD2"; python3 "$ROOT/tests/fake-canvas-import.py" "$FD2" "$TOK" & FP2=$!
+for _ in $(seq 50); do [ -s "$FD2/port" ] && break; sleep 0.1; done
+URL2=http://127.0.0.1:$(cat "$FD2/port")
+reset 0; $S add "$T/in/p1.html" >/dev/null 2>&1; rm -f "$FD/calls"
+for code in 301 302 303 307 308; do
+  rm -f "$FD/hits" "$FD2/hits" "$FD2/calls"; echo "$code $URL2/client/canvas-import" > "$FD/redirect"
+  $S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
+  [ "$rc" = 1 ] && grep -q 'redirect' "$T/err" && grep -q 'not followed' "$T/err" && [ "$(wc -l < "$FD/hits")" = 1 ] && [ ! -e "$FD2/hits" ] && [ ! -e "$FD2/calls" ] && ! grep -qF "$TOK" "$T/out" "$T/err" && ok "export: a $code answer is refused, not followed: exit 1, one request, none to the other address" || bad "redirect $code: rc=$rc hits=$(cat "$FD/hits" 2>/dev/null | wc -l) second=$(cat "$FD2/hits" 2>/dev/null) err=$(cat "$T/err")"
+done
+rm -f "$FD/redirect"
 
 echo "mockup: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail

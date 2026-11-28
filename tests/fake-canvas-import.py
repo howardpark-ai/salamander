@@ -7,6 +7,9 @@
     off         while this file exists the route answers 403, as when [canvas] import is false
     bad-sha     while this file exists the answer's sha256 is wrong (a store that kept other bytes)
     store.json  what the fake holds: {"<number>": {"current": {...}|null, "versions": {"<id>": {...}}}, "counter": N}
+    slow        holds seconds (a number): the next call waits that long before it answers, and the file is removed; `inflight` is written when it starts to wait
+    redirect    holds "CODE URL": every call is answered with that redirect (Location: URL) and is not handled
+    hits        one line per request of any kind: "<method> <path> auth=<yes|no>" (never the token): proves what a redirect did or did not reach
     calls       one line per call: "<number> <version|current> <status> <result|error>"
 The token must arrive as `Authorization: Bearer TOKEN`; anything else is 401. Never prints a token."""
 import base64
@@ -14,6 +17,7 @@ import hashlib
 import json
 import os
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 DIR, TOKEN = sys.argv[1], sys.argv[2]
@@ -34,9 +38,13 @@ def save(s):
         json.dump(s, f)
 
 
-def log(line):
-    with open(os.path.join(DIR, "calls"), "a", encoding="utf-8") as f:
+def log_to(name, line):
+    with open(os.path.join(DIR, name), "a", encoding="utf-8") as f:
         f.write(line + "\n")
+
+
+def log(line):
+    log_to("calls", line)
 
 
 def handle(body):
@@ -91,8 +99,32 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def hit(self):
+        log_to("hits", "%s %s auth=%s" % (self.command, self.path, "yes" if self.headers.get("Authorization") else "no"))
+
+    def do_GET(self):
+        self.hit()
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_POST(self):
+        self.hit()
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        red = os.path.join(DIR, "redirect")
+        if os.path.exists(red):
+            code, target = open(red, encoding="utf-8").read().split()
+            self.send_response(int(code))
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        slow = os.path.join(DIR, "slow")
+        if os.path.exists(slow):
+            secs = float(open(slow, encoding="utf-8").read().strip() or 0)
+            os.remove(slow)
+            open(os.path.join(DIR, "inflight"), "w").close()
+            time.sleep(secs)
         if self.path != "/client/canvas-import":
             status, out = 404, {"error": "no such write"}
         elif self.headers.get("Authorization") != "Bearer " + TOKEN:

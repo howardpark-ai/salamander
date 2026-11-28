@@ -147,18 +147,29 @@ def write_atomic(path: str, data: bytes) -> None:
 
 
 class Locked:
-    """An exclusive lock on <dir>/.lock for the length of a with block."""
+    """An exclusive lock on <dir>/.lock for the length of a with block. With create=False nothing is created or chmod-ed: the lock is taken on the
+    .lock that is there, whatever its mode, and with none there is nothing to lock (no sala command has written to this store yet)."""
 
-    def __init__(self, d: str):
-        ensure_dir(d)
-        self.fd = os.open(os.path.join(d, ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    def __init__(self, d: str, create: bool = True):
+        self.fd = None
+        path = os.path.join(d, ".lock")
+        if create:
+            ensure_dir(d)
+            self.fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        else:
+            try:
+                self.fd = os.open(path, os.O_RDONLY)          # flock needs no write access
+            except OSError:
+                pass
 
     def __enter__(self):
-        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        if self.fd is not None:
+            fcntl.flock(self.fd, fcntl.LOCK_EX)
         return self
 
     def __exit__(self, *a):
-        os.close(self.fd)            # closing drops the lock
+        if self.fd is not None:
+            os.close(self.fd)        # closing drops the lock
 
 
 def page_numbers(d: str) -> list:
@@ -615,8 +626,8 @@ LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
 def export_plan(d: str) -> tuple:
-    """(items, left_out, problems) for the copy to stackshot; the caller holds the lock. An item is (number, version id or None, bytes, sha256, modified); versions of
-    a page come oldest first and then the page itself. `left_out`: {number: versions} of pages that are gone. `problems`: what stackshot would refuse, one sentence each."""
+    """(items, left_out, problems) for the copy to stackshot; the caller holds the lock. An item is (number, version id or None, path, size, sha256, modified); the
+    bytes are not kept (each file is read again when it is sent and checked against its hash); versions of a page come oldest first and then the page itself. `left_out`: {number: versions} of pages that are gone. `problems`: what stackshot would refuse, one sentence each."""
     items, left, problems = [], {}, []
     have = set(page_numbers(d))
     vroot = os.path.join(d, VERSIONS_DIR)
@@ -655,7 +666,7 @@ def export_plan(d: str) -> tuple:
             if why:
                 problems.append("%s %s: stackshot would refuse it" % (what, why))
                 continue
-            items.append((n, vid, data, hashlib.sha256(data).hexdigest(), st.st_mtime))
+            items.append((n, vid, path, len(data), hashlib.sha256(data).hexdigest(), st.st_mtime))
     return items, left, problems
 
 
@@ -686,11 +697,22 @@ def export_target() -> tuple:
     return url, token
 
 
+class RedirectRefused(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Every redirect is refused, never followed: the token must not leave for another address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RedirectRefused("the address answered with a redirect (%d); not followed" % code)
+
+
 def import_call(base: str, token: str, body: dict) -> tuple:
     """One `POST /client/canvas-import` -> (HTTP status, decoded JSON or the text). Status 0: not reached (the text says why, never the token)."""
     req = urllib.request.Request(base + IMPORT_PATH, data=json.dumps(body).encode("utf-8"), method="POST",
                                  headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "User-Agent": "sala-mockup"})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))      # straight to the address, whatever the environment's proxy says
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)      # straight to the address, whatever the environment's proxy says
 
     def dec(raw: bytes):
         text = raw.decode("utf-8", "replace")
@@ -703,6 +725,8 @@ def import_call(base: str, token: str, body: dict) -> tuple:
             return r.status, dec(r.read())
     except urllib.error.HTTPError as e:
         return e.code, dec(e.read())
+    except RedirectRefused as e:
+        return 0, str(e)
     except Exception as e:
         return 0, type(e).__name__
 
@@ -715,51 +739,60 @@ def cmd_export(args: list) -> int:
     if not os.path.isdir(d):
         print("export-to-stackshot: no canvases to send (there is no Canvas folder yet)")
         return 0
-    with Locked(d):
+    # The lock is held only to read the store in one consistent view (the list, sizes, hashes, times, counter), not across the calls to stackshot, each of which
+    # can wait 30 s. The bytes are not kept: each file is read again at its turn and must still match its hash. Nothing is created or changed in the store.
+    with Locked(d, create=False):
         items, left, problems = export_plan(d)
         counter = max([read_counter(d)] + page_numbers(d))
-        for n, count in sorted(left.items()):
-            print("left out: %d version%s of canvas %d (the page is gone)" % (count, "" if count == 1 else "s", n))
-        if problems:
-            for line in problems:
-                print("sala mockup: " + line, file=sys.stderr)
-            print("sala mockup: nothing was sent: stackshot would refuse %d of the %d items above" % (len(problems), len(problems) + len(items)), file=sys.stderr)
-            return 1
-        if not items:
-            print("export-to-stackshot: no canvases to send")
-            return 0
-        pages = sum(1 for it in items if it[1] is None)
-        total = "%d item%s (%d canvas%s, %d version%s)" % (len(items), "" if len(items) == 1 else "s", pages, "" if pages == 1 else "es", len(items) - pages, "" if len(items) - pages == 1 else "s")
-        if dry:
-            for n, vid, data, digest, modified in items:
-                print("canvas %d %s  %d bytes  sha256 %s  modified %r" % (n, "version " + vid if vid else "current", len(data), digest[:12], modified))
-            print("would send %s, counter %d; nothing is sent and nothing is changed" % (total, counter))
-            return 0
-        base, token = export_target()
-        counts = {r: 0 for r in IMPORT_RESULTS}
-        for i, (n, vid, data, digest, modified) in enumerate(items):
-            what = "canvas %d %s" % (n, "version " + vid if vid else "current")
-            status, ans = import_call(base, token, {"number": n, "version": vid, "content": base64.b64encode(data).decode("ascii"), "bytes": len(data),
-                                                    "sha256": digest, "modified": modified, "counter": counter})
-            err = str(ans.get("error") if isinstance(ans, dict) else ans)[:200]
-            if status == 403 and "import is off" in err and i == 0:
-                print("stackshot's canvas import is off ([canvas] import = false): nothing was sent. The operator turns it on for the move and off after; run this again then.")
-                return 0
-            if status == 0:
-                raise Refused("%s: stackshot not reached (%s); %d of %d sent, a rerun starts over and skips what it already holds" % (what, err, i, len(items)))
-            if status != 200 or not isinstance(ans, dict) or ans.get("ok") is not True:
-                raise Refused("%s: stackshot answered %d: %s; %d of %d sent" % (what, status, err, i, len(items)))
-            if ans.get("sha256") != digest:
-                raise Refused("%s: stackshot reports sha256 %s but %s was sent: the stored page does not match; %d of %d sent" % (what, str(ans.get("sha256"))[:16], digest[:16], i, len(items)))
-            if ans.get("number") != n or ans.get("version") != vid or ans.get("result") not in IMPORT_RESULTS:
-                raise Refused("%s: stackshot's answer does not fit (number, version or result); %d of %d sent" % (what, i, len(items)))
-            counts[ans["result"]] += 1
-            print("%s: %s" % (what, ans["result"]))
-        if counts["unchanged"] == len(items):
-            print("nothing changed: stackshot already holds all %d items (%s)" % (len(items), base))
-        else:
-            print("sent %d items to %s: %s" % (len(items), base, ", ".join("%d %s" % (counts[r], r) for r in IMPORT_RESULTS if counts[r])))
+    for n, count in sorted(left.items()):
+        print("left out: %d version%s of canvas %d (the page is gone)" % (count, "" if count == 1 else "s", n))
+    if problems:
+        for line in problems:
+            print("sala mockup: " + line, file=sys.stderr)
+        print("sala mockup: nothing was sent: stackshot would refuse %d of the %d items above" % (len(problems), len(problems) + len(items)), file=sys.stderr)
+        return 1
+    if not items:
+        print("export-to-stackshot: no canvases to send")
         return 0
+    pages = sum(1 for it in items if it[1] is None)
+    total = "%d item%s (%d canvas%s, %d version%s)" % (len(items), "" if len(items) == 1 else "s", pages, "" if pages == 1 else "es", len(items) - pages, "" if len(items) - pages == 1 else "s")
+    if dry:
+        for n, vid, path, size, digest, modified in items:
+            print("canvas %d %s  %d bytes  sha256 %s  modified %r" % (n, "version " + vid if vid else "current", size, digest[:12], modified))
+        print("would send %s, counter %d; nothing is sent and nothing is changed" % (total, counter))
+        return 0
+    base, token = export_target()
+    counts = {r: 0 for r in IMPORT_RESULTS}
+    for i, (n, vid, path, size, digest, modified) in enumerate(items):
+        what = "canvas %d %s" % (n, "version " + vid if vid else "current")
+        try:
+            with open(path, "rb") as f:
+                data = f.read(MAX_BYTES + 1)
+        except OSError:
+            data = None
+        if data is None or hashlib.sha256(data).hexdigest() != digest:
+            raise Refused("%s changed after it was read: nothing more was sent (%d of %d sent); run it again" % (what, i, len(items)))
+        status, ans = import_call(base, token, {"number": n, "version": vid, "content": base64.b64encode(data).decode("ascii"), "bytes": len(data),
+                                                "sha256": digest, "modified": modified, "counter": counter})
+        err = str(ans.get("error") if isinstance(ans, dict) else ans)[:200]
+        if status == 403 and "import is off" in err and i == 0:
+            print("stackshot's canvas import is off ([canvas] import = false): nothing was sent. The operator turns it on for the move and off after; run this again then.")
+            return 0
+        if status == 0:
+            raise Refused("%s: stackshot not reached (%s); %d of %d sent, a rerun starts over and skips what it already holds" % (what, err, i, len(items)))
+        if status != 200 or not isinstance(ans, dict) or ans.get("ok") is not True:
+            raise Refused("%s: stackshot answered %d: %s; %d of %d sent" % (what, status, err, i, len(items)))
+        if ans.get("sha256") != digest:
+            raise Refused("%s: stackshot reports sha256 %s but %s was sent: the stored page does not match; %d of %d sent" % (what, str(ans.get("sha256"))[:16], digest[:16], i, len(items)))
+        if ans.get("number") != n or ans.get("version") != vid or ans.get("result") not in IMPORT_RESULTS:
+            raise Refused("%s: stackshot's answer does not fit (number, version or result); %d of %d sent" % (what, i, len(items)))
+        counts[ans["result"]] += 1
+        print("%s: %s" % (what, ans["result"]))
+    if counts["unchanged"] == len(items):
+        print("nothing changed: stackshot already holds all %d items (%s)" % (len(items), base))
+    else:
+        print("sent %d items to %s: %s" % (len(items), base, ", ".join("%d %s" % (counts[r], r) for r in IMPORT_RESULTS if counts[r])))
+    return 0
 
 
 def cmd_clean(args: list) -> int:
