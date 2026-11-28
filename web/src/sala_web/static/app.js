@@ -96,8 +96,8 @@ if (window.marked) noSingleTildeStrike(marked);  // only ~~x~~ strikes; a lone ~
 // "Leave site?" prompt cannot fire and the session is not lost. One exception: in the installed app a new tab is a new app window whose Back closes
 // the whole app, so a link to a page of this site opens in the same window there. Read at render time; {} means no target and no rel.
 function linkTarget(href) {
-  let own = false;
-  try { own = new URL(href, location.href).origin === location.origin; } catch { /* malformed: a new tab */ }
+  let own = false;   // no address at all (null) is not this site's own
+  try { if (href == null) throw new Error("no address"); own = new URL(href, location.href).origin === location.origin; } catch { /* malformed: a new tab */ }
   if (own && window.matchMedia("(display-mode: standalone)").matches) return {};
   return { target: "_blank", rel: "noopener noreferrer" };
 }
@@ -112,7 +112,7 @@ if (window.DOMPurify) {
     // every link opens in a new tab, a drawing's and an image map's too; a formula's element is no link
     if (node.namespaceURI === "http://www.w3.org/1998/Math/MathML") { node.removeAttribute("href"); node.removeAttribute("xlink:href"); }
     else if (node.localName === "a" || node.localName === "area") {
-      const t = linkTarget(node.getAttribute("href") ?? "");
+      const t = linkTarget(node.getAttribute("href") ?? node.getAttribute("xlink:href"));
       for (const k of ["target", "rel"]) { if (t[k]) node.setAttribute(k, t[k]); else node.removeAttribute(k); }
     }
   });

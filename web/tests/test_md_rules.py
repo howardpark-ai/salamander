@@ -273,10 +273,12 @@ hooks.uponSanitizeElement({ nodeType: 3 }, { tagName: "#text" });
 const links = [link("a"), link("area"), link("a", "http://www.w3.org/2000/svg"), link("mi", "http://www.w3.org/1998/Math/MathML"), link("image", "http://www.w3.org/2000/svg")];
 const kinds = () => [link("a", undefined, "/mockup/3"), link("a", undefined, "https://sala.example/mockup/3"), link("a", undefined, "https://docs.example.test/g"), link("a", undefined, "http://[bad"),
   link("a", undefined, "/mockup/3", { target: "_blank", rel: "noopener noreferrer" })];
+const svgA = (attrs) => { const e = element("a", attrs); e.namespaceURI = "http://www.w3.org/2000/svg"; hooks.afterSanitizeAttributes(e); return e.attrs; };
+const svgKinds = () => [svgA({ "xlink:href": "https://other.example/x", target: "_blank", rel: "noopener noreferrer" }), svgA({ "xlink:href": "/mockup/3", target: "_blank", rel: "noopener noreferrer" }), svgA({ target: "_blank" }), svgA({ href: "" })];
 const browserKinds = kinds();
 installed = true;
-const appKinds = kinds();
-process.stdout.write(JSON.stringify({ browserKinds, appKinds, asked, removed, first, second: div.attrs, listeners,
+const appKinds = kinds(), svgAppKinds = svgKinds();
+process.stdout.write(JSON.stringify({ browserKinds, appKinds, svgAppKinds, asked, removed, first, second: div.attrs, listeners,
   links,
   seen: [seen("div", { popover: "" }), seen("dialog", {}), seen("dialog", { open: "" }), seen("div", {})] }));
 """
@@ -293,6 +295,10 @@ process.stdout.write(JSON.stringify({ browserKinds, appKinds, asked, removed, fi
     tab = {"target": "_blank", "rel": "noopener noreferrer"}
     assert [k.get("target") for k in got["browserKinds"]] == ["_blank"] * 5 and all(k.get("rel") == tab["rel"] for k in got["browserKinds"])
     assert [("target" in k, "rel" in k) for k in got["appKinds"]] == [(False, False), (False, False), (True, True), (True, True), (False, False)], got["appKinds"]
+    # an SVG link keeps its address in xlink:href: read there, and no address at all is no own origin
+    svg = got["svgAppKinds"]
+    assert svg[0] == {"xlink:href": "https://other.example/x", **tab} and svg[1] == {"xlink:href": "/mockup/3"}, svg
+    assert svg[2] == {"target": "_blank", "rel": "noopener noreferrer"} and svg[3] == {"href": ""}, svg
     assert got["seen"] == [[["hidden", "popover"], False], [[], True], [["open"], False], [[], False]]
     # md() is the one way a reply becomes nodes, and it goes through these
     assert "d.append(mdSanitize(html));" in APP and APP.count("DOMPurify.sanitize(") == 1
