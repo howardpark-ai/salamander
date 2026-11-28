@@ -313,6 +313,20 @@ def test_a_row_opens_to_its_frame_by_a_tap_one_at_a_time_and_keeps_it(served, br
     assert frames.count("1") == 1 and frames.count("2") == 1, frames.loads
 
 
+@pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
+def test_a_done_line_stands_after_every_move_in_a_list_with_moves_to_answer(served, browser, monkeypatch, frames, size):
+    rows = [frames.row(1), frames.row(2, "Pick a venue")]
+    open_answer(browser, served, monkeypatch, rows, size=size)
+    seen = (f"{ROWS}.map((r) => [r.getBoundingClientRect().top, r.classList.contains('mine-row') ? 'done' : r.querySelector('.wait-id').textContent])"
+            ".sort((a, b) => a[0] - b[0]).map((x) => x[1])")
+    change(browser, mine=[{"text": "Draw slide 4", "at": 1, "done": 2}])
+    wait(browser, f"{ROWS}.length === 3")
+    assert browser.evaluate(seen) == ["item#1", "item#2", "done"], browser.evaluate(seen)
+    change(browser, waiting=[rows[1], rows[0], frames.row(3, "Name the demo")])
+    wait(browser, f"{ROWS}.length === 4")
+    assert browser.evaluate(seen) == ["item#2", "item#1", "item#3", "done"], browser.evaluate(seen)
+
+
 def test_no_repaint_and_no_growing_thread_moves_or_remakes_a_live_frame(served, browser, monkeypatch, frames):
     rows = [frames.row(1), frames.row(2, "Pick a venue"), frames.row(3, "Name the demo")]
     open_answer(browser, served, monkeypatch, rows, replies=("item#1 is ready for your pick.\n[card: item#1]",))
@@ -862,6 +876,31 @@ def test_a_shorter_window_with_a_mouse_is_no_keyboard(served, browser, monkeypat
     assert not browser.evaluate(KBD)
 
 
+def test_a_frame_typing_with_a_mouse_leaves_the_list_at_its_bound_and_the_thread_readable(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "open", "height": 900}
+    open_answer(browser, served, monkeypatch, [frames.row(1), frames.row(2)], replies=tuple(f"Reply number {i}, with a few words to fill the thread." for i in range(8)))
+    browser.touch(False)
+    open_row(browser, frames, 1, 900)
+    say(browser, row_frame(1), height=900, typing=True)
+    time.sleep(0.5)
+    got = browser.evaluate("(() => { const s = document.querySelector('#chat-strip-wait').getBoundingClientRect(), p = document.querySelector('#chat-pane').getBoundingClientRect();"
+                           " return [document.body.classList.contains('ans-kbd'), s.height <= innerHeight * 0.4 + 1, p.bottom - s.bottom >= innerHeight * 0.3]; })()")
+    assert got == [False, True, True], ("a field focused in the frame on a PC is no soft keyboard: the list stays within 40vh", got)
+    browser.touch(True)
+    wait(browser, KBD)     # the same word on a touch screen is the keyboard, as before
+
+
+def test_a_plain_row_is_drawn_as_the_items_card_is(served, browser, monkeypatch, frames):
+    frames.first["1"] = {"state": "answered", "height": 200}
+    open_answer(browser, served, monkeypatch, [frames.row(1)], replies=("item#1 is ready.\n[card: item#1]",))
+    ready(frames, "1")
+    wait(browser, f"{row(1)}.classList.contains('ans-plain')")
+    got = browser.evaluate(f"""(() => {{ const r = {row(1)}, s = r.querySelector(':scope > .wait-subj'), c = getComputedStyle(r);
+      return [getComputedStyle(s).fontSize, getComputedStyle(s).fontWeight, c.borderLeftWidth, c.borderTopLeftRadius, getComputedStyle(r, '::before').content,
+        getComputedStyle(s.querySelector('a.wait-link')).textDecorationLine, r.getBoundingClientRect().height <= 46]; }})()""")
+    assert got == ["15px", "600", "3px", "8px", "none", "underline", True], ("the card's size, weight, bar and corners; no dot; the title one underlined link", got)
+
+
 # ── beside the strip's own tap and cut rules, and a running command ──────────
 # Every target of the open first list under a finger: the title link of a plain row, a card's own title (a button) and its link to the board. Each is scrolled
 # to the middle of the list, and at five places across it the run of pixels that elementFromPoint gives to it is counted upwards and downwards (`short`: the
@@ -962,6 +1001,7 @@ def test_no_sideways_scroll_with_frames_open(served, browser, monkeypatch, frame
     wait(browser, f"{CARDS}.length === 2 && {card_frame(-1)}.style.height === '400px'")
     open_row(browser, frames, 1, 400)
     say(browser, card_frame(-1), state="answered", height=400)
+    browser.touch(True)     # the typing word is a soft keyboard on a touch screen only; the desktop width is measured with one too
     wait(browser, f"{row(1)}.classList.contains('ans-done')")
     for where in ("open", "keyboard"):
         browser.settle("document.querySelector('#chat')")
@@ -990,6 +1030,7 @@ def test_another_sessions_page_has_nothing_of_it_also_after_the_chat(served, bro
     open_answer(browser, served, monkeypatch, [frames.row(1)], replies=("item#1 is ready.\n[card: item#1]",))
     ready(frames, "1")
     open_row(browser, frames, 1)
+    browser.touch(True)
     say(browser, row_frame(1), typing=True)
     wait(browser, KBD)
     browser.evaluate(f"location.hash = '#s={OTHER}'; ''")
