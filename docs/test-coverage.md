@@ -5638,6 +5638,19 @@ Changed with it: the web tests that read the old addresses (they read the view t
 
 Not covered, and why: a real proxy's sign-in return to a path with a query; a session named `.` or `..`, whose path a browser collapses.
 
+### A back agent starts in the background brief's folder on every wake and relaunch (Sat Nov 28th 2026)
+
+What broke: a session started as a front agent and tagged back woke in its old folder and so loaded the front rules; only `wake --cwd` moved it.
+
+Kept (`tests/sleepverbs.sh`, private tmux server, the compiled fake claude, which runs in whatever folder the typed line puts it in): with
+`SALA_BACK_CWD` set, a session with no role, a front agent, the role word back with no project and a side session wake in their own folder, as
+does a back agent with the setting unset or naming no directory; a session tagged back wakes on the same conversation in that directory (a
+leading `~` included) and its pane-map row records it; `--cwd` wins; the same for a forced relaunch of a running claude, the self-worker,
+`restore` and a wake whose tmux session is gone; the dry runs name the folder and change nothing. `tests/sessions-spawn.sh`: `unpark` of a
+back agent. `tests/holdmatch.sh`: a running subagent of a conversation resumed from another folder is still found where the transcript is.
+
+Not staged: the CLI's own trust question for a folder it has not seen (`SALA_BACK_CWD` is where back agents are spawned).
+
 ### The card of a question with previews or with a Next row: `web/tests/test_question_card.py`, `test_question_card_ui.py` (browser), `test_chat_layer.py`, `test_chat_layer_ui.py` (browser) changed (Fri Nov 27th 2026)
 
 The path guarded: a key the card sends can approve a permission request nobody saw. A dialog read as a question with previews gets Enter after the option's number, and a permission dialog's number already chooses, so an identical request that followed at once would take the Enter.
@@ -5674,16 +5687,3 @@ Covered, in `ledger-recycle` (`revive`): a plain revive of a pane recreated in `
 Covered, in `sleepverbs` (`wake`, the guard, the queue): a wake without `--cwd` of a pane recreated in either way leaves the row; `wake --cwd` resumes in the folder and writes it, also with the tmux session gone; a session that is awake, a marked sleeper whose claude runs and a failed resume write nothing and say so; a live current claude without `--force` is not relaunched; a raw `--cwd` from a Claude session is refused, also with a recycle or retry worker's environment; the queue refuses `--cwd` on a reason (`--item`, `--why`, `--auto`) and every bad shape, queues it with the owner's words as one argument a line, the runner refuses a marker without words and a folder removed since the queueing, runs a wake and a revive to a written row, and the done-check and the helper's brief carry the folder.
 
 Not covered, and why: the real CLI (the fake reports the folder it was started in); a resume that stops at the new folder's trust dialog counts as up, as for every resume, and is not staged; a session with several panes and two conversations; fish and zsh reading the quoted folder.
-
-### A back agent starts in the background brief's folder on every wake and relaunch (Sat Nov 28th 2026)
-
-What broke: a session started as a front agent and tagged back woke in its old folder and so loaded the front rules; only `wake --cwd` moved it.
-
-Kept (`tests/sleepverbs.sh`, private tmux server, the compiled fake claude, which runs in whatever folder the typed line puts it in): with
-`SALA_BACK_CWD` set, a session with no role, a front agent, the role word back with no project and a side session wake in their own folder, as
-does a back agent with the setting unset or naming no directory; a session tagged back wakes on the same conversation in that directory (a
-leading `~` included) and its pane-map row records it; `--cwd` wins; the same for a forced relaunch of a running claude, the self-worker,
-`restore` and a wake whose tmux session is gone; the dry runs name the folder and change nothing. `tests/sessions-spawn.sh`: `unpark` of a
-back agent. `tests/holdmatch.sh`: a running subagent of a conversation resumed from another folder is still found where the transcript is.
-
-Not staged: the CLI's own trust question for a folder it has not seen (`SALA_BACK_CWD` is where back agents are spawned).
