@@ -90,7 +90,7 @@ LOG="$SALA_LOG_DIR/salamander-revive.log"
 RETRY_WHAT="${SALA_RETRY_WHAT:-Recycle}"   # the kind of a set a worker started by hand (no SALA_SET) makes for itself
 pane_exists() { tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qxF "$1"; }
 # transient_skip <skip line> → 0 when the reason clears by itself (worth retrying)
-transient_skip() { case "$1" in *"registry says"*|*"idle for only"*|*"background task is running"*|*"background work in flight"*|*"background agent or task wrote"*|*"no registry status"*|*"unsubmitted text"*|*"did not take /exit"*|*"a turn is running"*|*"a subagent is running"*|*"resting until"*) return 0;; *) return 1;; esac; }
+transient_skip() { case "$1" in *"registry says"*|*"idle for only"*|*"background task is running"*|*"background work in flight"*|*"background agent or task wrote"*|*"no registry status"*|*"unsubmitted text"*|*"did not take /exit"*|*"a turn is running"*|*"a subagent is running"*|*"resting until"*|*"work showed during the feedback send"*) return 0;; *) return 1;; esac; }
 # rest_applies → 0 when this run relaunches for a ROUTINE flag, so a pane that started less than SALA_RECYCLE_REST ago waits (common.sh,
 # recycle_rest_left): a recycle's sweep, or a retry worker's re-run of a recycle's pane, unless the flag came from the owner's
 # words (`sala op recycle`, src op-recycle). A direct revive, a lane or model switch and the reboot are explicit relaunches: no rest.
@@ -228,7 +228,7 @@ retry_worker() {
         # watch's now: hold_ended)
         for e in "${pending[@]}"; do IFS='|' read -r pane _ _ _ <<<"$e"
             case " $(printf '%s ' ${still[@]+"${still[@]}"})" in *" $pane|"*) continue;; esac
-            if [ -n "${ends[$pane]:-}" ]; then hold_ended "${conv[$pane]:-}" "${ends[$pane]%%|*}" "${ends[$pane]#*|}"; else waiting_clear "${conv[$pane]:-}"; fi
+            if [ -n "${ends[$pane]:-}" ]; then hold_ended "${conv[$pane]:-}" "${ends[$pane]%%|*}" "${ends[$pane]#*|}"; else waiting_clear "${conv[$pane]:-}"; hold_cap_drop "${conv[$pane]:-}"; fi
         done
         pending=(${still[@]+"${still[@]}"})
         # CLOSURE (a follow-up report on the retry, when the retry actually passes through): the panes back in this pass in ONE post, one bullet each, the set's count in the headline
@@ -767,6 +767,7 @@ if [ "$SELF_WORKER" = 1 ]; then
     cwd=$(tmux display -p -t "$SELF_PANE" '#{pane_current_path}')
     uuid=$(uuid_for_live_pane "$cpid" "$t" "$cwd")
     [ -z "$uuid" ] && wabort "no registry entry or transcript match for the pane (title \"$t\")"
+    hold_relaunch_mark "$uuid"   # THE CAP: a hold is not lifted under this relaunch, nor the inbox hold taken from it
     hname=$(registry_field "$cpid" name); inbox_hold "$uuid" "$hname"   # stackshot's lines wait out the relaunch (a dead worker's hold: watch drops it after 10 min)
     _nap "$SALA_HOLD_SETTLE"   # held BEFORE the pause, as the sweep holds before its first /exit: a line handed out just before the hold is a turn by now, and pane_exit's mod refuses it (rc 4, waited out below)
     waiting_clear "$uuid"   # a flag a retry worker raised for this pane comes down with the relaunch
@@ -805,6 +806,7 @@ if [ "$SELF_WORKER" = 1 ]; then
     [ "$rc" = 2 ] && wabort "the resume started and died within ${SALA_RESUME_WAIT}s — the pane is back at a shell, the error above its prompt; resume it with: claude --resume $uuid"
     [ "$rc" = 0 ] || wabort "resume did not start within ${SALA_RESUME_WAIT}s — the pane is at a shell; resume it with: claude --resume $uuid"
     inbox_release "$uuid" "$hname" wait
+    hold_cap_drop "$uuid"
     CWD_SAID=""; [ -z "$bdir" ] || back_cwd_row "$label" "$uuid" "$bdir"
     [ -n "$DSET" ] && { set_resolve "$DSET" ok "$label" "$label relaunched on $(proc_version "$RESUMED_PID"), $(set_after "$DSET")"; set_report "$DSET"; }
     echo "[$(date -Is)] self-worker: pane $SELF_PANE relaunched on conversation $uuid → $CURRENT_VER$(lane_note "$label") · $LANE_LINE${CWD_SAID:+ · $CWD_SAID}"; exit 0
@@ -872,6 +874,11 @@ pause_try() {
         return 1
     fi
     pause_reason_ok "$why" || return 1
+    if hold_over "$uuid" "${SALA_SET:-}"; then   # THE CAP (common.sh): this relaunch interrupts nothing any more, it waits for the pane to be free
+        if [ "$DRY" = 1 ]; then emit ECHO "[dry-run] $label: held ($why); it would not be paused: this relaunch has waited past SALA_HOLD_MAX, so it waits for the pane to be free"
+        else pause_stand_down "$uuid" "$hname"; fi
+        return 1
+    fi
     if ! pause_scope_ok "$sess"; then
         if [ "$DRY" = 1 ]; then   # the plan names the rule: a front agent is never paused unless the scope says all
             case "${SALA_PAUSE_SCOPE:-background}" in
@@ -886,6 +893,7 @@ pause_try() {
         pause_clock_age_r held "$uuid"
         if [ "$a" -ge 60 ]; then pm="$(( a / 60 )) min"; else pm="$a s"; fi
         pause_refusal_r ref "$pane" "$sess" "$cpid"
+        [ -n "$ref" ] || pause_within_cap "$a" || ref="SALA_PAUSE_AFTER is not below SALA_HOLD_MAX, where the pause stops, so it waits for the pane to be free"
         if [ -n "$ref" ]; then emit ECHO "[dry-run] $label: held ($why); it would not be paused: $ref"
         else emit ECHO "[dry-run] $label: held ($why); the relaunch would wait $pm$([ "$held" -gt 0 ] && echo " (it has waited $(( held / 60 )) min already)") for it, then pause its turn (one Escape), relaunch it and leave it a note saying what it was doing"; fi
         return 1
@@ -896,6 +904,7 @@ pause_try() {
     pause_clock_r held "$uuid"
     [ "$held" -ge "$a" ] || return 1
     pause_retry_in_r ref "$uuid"; [ "$ref" -le 0 ] || return 1   # a try that did not take is tried again SALA_PAUSE_RETRY s later (common.sh, pause_failed), not at every pass
+    hold_pause_gate "$uuid" "${SALA_SET:-}" || return 1   # the cap again, right before the Escape; passed, the hold is not lifted under this relaunch
     if pause_pane "$pane" "$sess" "$cpid" "$uuid"; then
         emit ECHO "$label: paused after $(hold_age_words "$held") of holding the relaunch ($why) — its turn was interrupted with one Escape; it is relaunched next and a note leaves it what it was doing"
         set_paused "${SALA_SET:-}" "$sess: paused at $(local_clock "$PAUSE_AT") after $(hold_age_words "$PAUSE_HELD") of holding the relaunch"
@@ -991,6 +1000,7 @@ check_pane() {
         draft=$(pane_draft "$pane" "$cpid")
         [ -n "$draft" ] && { skip "$label: unsubmitted text at the prompt (\"$draft\") — typing /exit would append to it and send the lot; submit or clear it, then rerun"; return; }
         if [ "$DRY" = 1 ]; then folder_plan "$sess"; emit ECHO "[dry-run] $label: would /exit ($ver) and resume $uuid on $CURRENT_VER · $LANE_LINE$FPLAN$([ "${SALA_EXIT_END:-1}" = 1 ] && echo " · a claude still running ${SALA_EXIT_WAIT}s after /exit: will end a stuck process (that one pid: TERM, then KILL after ${SALA_EXIT_TERM_WAIT}s) and resume the session")"; emit WOULD ""; return; fi
+        hold_relaunch_mark "$uuid"   # THE CAP: the session is not told it is free while this sweep is about to /exit it
         emit CLAUDE "$pane|$sess|$label|$cpid|$ver|$uuid|$LANE_LINE|$(registry_field "$cpid" name)"   # the lane line is said when the /exit is typed (phase 2)
         ;;
     bash|sh|zsh|fish)
@@ -1016,8 +1026,9 @@ check_pane() {
 # every skip and failure here RELEASES the hold and records the row the serial loop recorded; the hold of a pane that is closed
 # is released after its resume (verify_pane).
 close_pane() {
-    local pane="$1" sess="$2" label="$3" cpid="$4" ver="$5" uuid="$6" hname="$7" rc draft jpid why
+    local pane="$1" sess="$2" label="$3" cpid="$4" ver="$5" uuid="$6" hname="$7" rc draft jpid why mark drained=""
     # a draft the drain cannot send holds nothing up: it stays queued on disk through the relaunch, and exit_wait passes the gate (lib/feedback.sh)
+    drain_mark mark "$cpid" "$uuid"
     unmode "$pane"; send_feedback_drafts "$pane" "$uuid" || emit ECHO "$label: feedback draft(s) not sent (see $SALA_LOG_DIR/salamander-feedback.log) — they stay queued through the relaunch"
     if ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$hname"; SKIPPED+=("$label: a terminal prompt is showing — dismiss it (attach) and rerun"); return; fi
     # THE RE-CHECK, just before the /exit: phase 1 read the pane some seconds before its
@@ -1026,7 +1037,11 @@ close_pane() {
     # reading as phase 1 (is_idle_reason: registry status, the idle settle, the Stop hook's record of background work), and the same
     # outcome: a transient skip, retried later, its hold released.
     inbox_touch "$uuid" "$hname"   # a long sweep (SALA_SWEEP_JOBS panes at a time) must not age this hold past watch's 10-minute stale drop before its /exit
-    why=$(is_idle_reason "$cpid")
+    # the idle stamp the drain itself moved is not activity (common.sh, THE DRAIN'S OWN STAMP); anything else since the mark holds the pane
+    drain_settle "$cpid" "$uuid" "$mark" || drained="work showed during the feedback send"
+    # a marked pane may just have waited for the settle: the terminal prompt is looked at again, so that look is no older at the /exit
+    if [ -n "$mark" ] && ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$hname"; SKIPPED+=("$label: a terminal prompt is showing — dismiss it (attach) and rerun"); return; fi
+    why=$(is_idle_reason "$cpid"); why=${why:-$drained}
     if [ -n "$why" ]; then inbox_release "$uuid" "$hname"; skip "$label: $why — it was not idle once its inbox was held, /exit not sent, left on $ver"; return; fi
     local parked="" named=""
     # An ordinary revive also passes --name <session> when the pane's CURRENT row carries another name that sala did not get from a hand
@@ -1113,7 +1128,7 @@ verify_pane() {
     fi
     if [ "$kind" = claude ]; then
         inbox_release "$uuid" "$hname" wait
-        newver=$(proc_version "$RESUMED_PID"); refusal_clear "$uuid"   # a relaunch ends the refusal memory (common.sh)
+        newver=$(proc_version "$RESUMED_PID"); refusal_clear "$uuid"; hold_cap_drop "$uuid"   # a relaunch ends the refusal memory and the cap's clock (common.sh)
         local pw; pw=$(pause_words "$uuid" live)   # THE PAUSE (common.sh): a pane THIS relaunch paused says so in its row; the note it was left is handed over now, not at watch's next tick
         UPDATED+=("$label: $ver → $newver$(lane_note "${label%:*}")$cwdnote${pw:+ · $pw}")   # the lane named when it is not subscription-1 (common.sh, lanes)
         pause_clock_clear "$uuid"
