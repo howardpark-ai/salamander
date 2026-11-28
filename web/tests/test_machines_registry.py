@@ -70,24 +70,23 @@ def test_the_collected_machines_equal_the_registrys_names_for_the_fleet_names_fi
         s = Settings(stackshot_state=t / "no-state", fleet_names_file=hub / "fleet-names.tsv", follow_machines_file=None, follow_state_dir=t / "no-follow")
         # the tab's machines, which need no versions file for their identity
         listed = M.machine_list(s)
-        order = M.machines_order(M.fleet_names(s), [], "a")
+        order = M.card_order(s, [])
     assert [m["name"] for m in listed] == ["example-one", "example-two", "example-three"]
-    assert [n for n, _ in order] == [m["name"] for m in listed]
-    assert [l for _, l in order] == ["a", "b", "t"]
+    assert [e.name for e in order] == [m["name"] for m in listed]
+    assert [e.letter for e in order] == ["a", "b", "t"]
 
 
-def test_a_retired_letter_is_no_card_of_its_own_and_a_machine_with_no_letter_is_not_made_one():
+def test_a_retired_machine_is_a_card_last_and_a_machine_with_no_letter_is_one_too():
     with scratch() as t:
-        (t / "fleet-names.tsv").write_text("one-os\texample-one\ta\n# e = example-gone, retired (its letter stays reserved)\n")
+        (t / "fleet-names.tsv").write_text("one-os\texample-one\ta\n# e = example-gone, retired (its letter stays reserved)\ntwo-os\texample-two\tb\n")
         (t / "claude" / "tailnet-route").mkdir(parents=True)
         (t / "claude" / "tailnet-route" / "candidates.conf").write_text("host example-one 192.0.2.1 2001:db8::1\nhost example-nolabel 192.0.2.9 2001:db8::9\n")
         from sala_web.config import Settings
-        s = Settings(stackshot_state=t / "no-state", fleet_names_file=t / "fleet-names.tsv", follow_machines_file=None, follow_state_dir=t / "no-follow")
+        s = Settings(stackshot_state=t / "no-state", fleet_names_file=t / "fleet-names.tsv", follow_machines_file=None, follow_state_dir=t / "no-follow", heartbeat_state_dir=None)
         listed = {m["name"]: m for m in M.machine_list(s)}
-        letters = M.fleet_names(s)
+        order = M.card_order(s, [])
     assert listed["example-gone"]["retired"] is True and listed["example-gone"]["letter"] == "e"
-    assert "example-nolabel" in listed and listed["example-nolabel"]["letter"] == ""
-    assert letters == {"a": "example-one"}   # the retired letter and the machine with no letter are no machine of the fleet's panel
+    assert [(e.name, e.letter, e.retired) for e in order] == [("example-one", "a", False), ("example-two", "b", False), ("example-nolabel", "", False), ("example-gone", "e", True)]
 
 
 def test_a_machine_that_only_the_fleet_state_names_is_still_a_card_as_before():
@@ -98,7 +97,7 @@ def test_a_machine_that_only_the_fleet_state_names_is_still_a_card_as_before():
         (w.state / "clients" / "fleet" / "f" / "machine.json").write_text('{"letter": "f", "fleet": "fleet-only-box"}')
         d2 = M.collect(settings(w), toml=TOML, now=w.now)
     assert "fleet-only-box" not in names(d) and "fleet-only-box" in names(d2)
-    assert names(d2) == names(d)[:5] + ["fleet-only-box"] + names(d)[5:]
+    assert names(d2) == names(d)[:6] + ["fleet-only-box"]
 
 
 def test_the_tab_still_answers_when_the_registry_cannot_be_loaded(monkeypatch):

@@ -5874,6 +5874,14 @@ A phone keyboard has no Tab key, so a numbered list could not be nested on a pho
 
 Not checked: a real phone keyboard staying up, a finger's own touch events.
 
+### The Machines tab follows sala's list: order, retired, online and versions (`web/tests/test_machines.py`, `test_machines_registry.py`, `test_machines_ui.py`; Sat Nov 28th 2026)
+
+The tab built its cards from stackshot's fleet state and the raw `ssh_hosts` words: publisher first, retired machines gone, and no online reading of its own. The cards now follow sala's machine list in its order (retired last, greyed, no online reading) and a machine known by name alone is a card; a machine's online state is the puller's check-in first and only a machine with no puller takes the list's, while that list is no older than 900 s; the list's versions only fill a machine that has none from a puller. `ssh_hosts` and the host rows are unchanged (a later change removes them).
+
+Covered, in `web/tests/test_machines.py`: a retired machine is the last card, flagged and with no online reading, and a machine known by name alone is a card; a machine the list names with no letter takes the letter the fleet state gives it, keeps its place, and keeps its puller reading, rows and alert; the puller decides online where it and the list disagree (both ways); the list answers only for a machine with no puller, fresh at 899 s and at exactly 900 s and unknown at 901 s, and a missing list is unknown; a list too old gives neither online nor versions and the newest reading of a machine over the letters wins; the list's versions fill an empty machine and leave every puller or ssh row as it was, an empty `versions` blanks nothing; `resolve_online` over its table; the puller's check-in from `machine_state` and from `machine.json` within `online_minutes`; an unreadable or missing live store is no reading. In `test_machines_registry.py`: the card order, a retired letter's card, the fleet-only letter after the list's machines. In `test_machines_ui.py`: the fixture reads the live store.
+
+Not covered, and why: the browser drawing of the dot, "retired" and the grey card (the headless run is CI's); the real heartbeat file (the tests write a made-up one with the same keys; `tests/machinespost.sh` holds the writer).
+
 ## Taking down a busy pane: stop notice, one minute, stop, hold, restart
 
 A relaunch that needs a busy pane (a turn, or a subagent alone, holds its row) takes it down one way: a one-time stop notice (`[stop] …`, via `sala note --deliver`) tells the session to stop, leave a `sala note` and end with `sala ready`; its inbox is held; after `SALA_PAUSE_AFTER` s (default 60) the turn is stopped with one Escape, the exit stops what still runs, and the session is relaunched with a note. Scope default is `all`; `SALA_STOP_NOTICE=off` drops only the notice.

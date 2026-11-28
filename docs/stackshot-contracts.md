@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 66
+contract-version: 67
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -330,6 +330,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   side session no longer runs `post project-agent` and reads no project record for it. That installation has one front agent, so no agent is
   listed, front or background; the side record ends as it does with the setting unset, and the registry row is tagged with the project and
   `no_role=1` (no `role`), so the session shows as one made by hand. With the setting unset nothing changes. No route, body or answer changes.
+- **67** — Sat Nov 28th 2026. Interface 30 (Machines tab files): the tab's cards now follow sala's own machine list in its order, retired machines last and greyed, and a machine the list knows by name alone is a card. A machine's online state is the puller's check-in first (`machine_state` in `site/versions.json`, else `online` and `checked` of its `machine.json` within `[client] online_minutes`, default 10), and only a machine with no puller takes the list's `online`, read from the heartbeat's `machines.json` (interface 39) while its `checked` is no older than 900 s; an older list is unknown. The list's `versions` fill a machine that has no version from a puller and never replace one. The `GET /api/machines` answer gains `retired` and `online` on each card. No file stackshot writes changes meaning; `SALA_HEARTBEAT_STATE_DIR` is now also read by sala-web.
 
 ## How each entry reads
 
@@ -1057,7 +1058,9 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   per-host `<host>.json` (`at_epoch`) kept in a host config repo and under `$XDG_STATE_HOME`. WHICH machines exist, with their names and letters (from version 59), is sala's machine list,
   `machine_list()` in `lib/machines.py`: the fleet names TSV (interface 16) and, in the places beside it, the tailnet candidates, the ssh fleet config, the host record (`machine-holds.toml`) and
   the follow list, all read-only; a machine one file names and another does not is listed with the missing parts empty. A letter the names file reserves for a machine that is gone (a `# <letter> = <name>, retired` comment)
-  is no card of its own, and a machine with no letter is a card only through the fleet state's letter or `ssh_hosts`, as before. A file over 4 MB is not read. sala-web reads no runner file (version 36).
+  is a card, last and greyed (version 67), and so is a machine with no letter; the cards follow the list's order. The list's own readings (`online`, `versions`, `checked` of each machine) are read from the heartbeat's
+  `<live store>/<letter>/machines.json` (interface 39; `SALA_HEARTBEAT_STATE_DIR`), the newest `checked` of each machine over every letter's file, and only while that `checked` is no older than 900 s. The puller's check-in
+  decides online first, the list's reading only for a machine with no puller; the list's `versions` only fill a machine with none from a puller. A file over 4 MB is not read. sala-web reads no runner file (version 36).
 - **Owners**: sala `web/src/sala_web/machines.py` (`collect`), `config.py`, `lib/machines.py` (`machine_list`). stackshot `fleet.py`, `ui/render.py` (`fleet_card`, `machine_alerts`, `server_commit`), `clients.py` (`_advertise`, which writes `advertised-commit`), whose merge
   and alert rules `machines.py` reproduces.
 - **Absent or changed**: a missing, unreadable or oversized `site/versions.json` makes the tab say "No reading yet" (never an error). A missing, unreadable or malformed `clients/advertised-commit` (or a view without `stackshot`)
