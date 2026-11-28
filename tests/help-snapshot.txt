@@ -6,12 +6,13 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander spawn  [NAME] [--mandate FILE|TEXT [--no-confirm]] [--cwd DIR] [--lane L] [--model M] [--effort E] [--fork UUID] [--dry-run]
                                      (--brief FILE and --prompt TEXT: the mandate's older names, kept as aliases; --lane L records the lane too (--model fable is refused on any lane but Ultra, subscription-1); a bare spawn from a Claude session records it on the throwaway's row, spawned_by: that session may later retire it with no words; every bare spawn also writes the throwaway tag, throwaway=1, on the row: any session may retire a tagged row with no words, between turns)
                                      (--fork UUID is a resume: like a recycle or revive it passes the user settings' permissions.defaultMode as --permission-mode)
-  salamander spawn  NAME --project <page key> --role front|back [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--dry-run]
-                                     a project agent's session (lib/spawn.sh): the name must be registered with stackshot (on the project's agents map) first —
+  salamander spawn  NAME --project <page key> --role front|back|none [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--dry-run]
+                                     --role none: a session to work with, named after the project and on no agents map: nothing is registered with stackshot and its row carries no role, a name the record lists is refused, no mandate is required, and it starts in $HOME (the front rules), never in SALA_BACK_CWD; the sessions list shows it as it shows a front agent (left list, unread count, search).
+                                     Otherwise a project agent's session (lib/spawn.sh): the name must be registered with stackshot (on the project's agents map) first —
                                      not there: exit 3 and `REGISTER: <key>` + stackshot's `post project-agent` command to run (with --role and --mandate the spawn registers it itself); stackshot's
                                      project record not fresh enough to answer: exit 6 and no pane (retry when it is fresh, or SALA_AGENT_CHECK=off); a back agent needs a mandate and starts on it unasked, in the directory SALA_BACK_CWD names (refused when this machine lacks it), else in $HOME when it is unset (--cwd wins);
                                      --surface slack (front only) is a front agent that answers the owner's Slack app messages: it starts in the directory SALA_SLACK_CWD names (refused when that key is unset or the directory is missing; --cwd wins) and its row carries surface: slack; SALA_SPAWN_REGISTER runs after
-  salamander spawn  --suggest-name --project <page key> --role front|back [--prefix P] [--new]   a free name, never a taken one: <prefix>-main only for a
+  salamander spawn  --suggest-name --project <page key> --role front|back|none [--prefix P] [--new]   a free name, never a taken one: <prefix>-main only for a
                                      front agent of a project with no agent yet (the record says so, or --new: no page yet), else <prefix>-<random word>;
                                      the prefix is --prefix, else the project record's, else the page-name convention (<scope>-<slug>, the scopes SALA_SCOPES)
   salamander spawn  NAME --side (--fork-of AGENT | --project <page key> --item board#N) [--item board#N] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--dry-run]
@@ -25,7 +26,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      (a Claude session's pane queues it with `sala op recycle`)
                                      (--update: `claude update` first — the two halves of "recycle")
                                      (--force: every idle pane, not only stale-binary ones — also reloads CLAUDE.md/settings)
-                                     (a pane held busy for SALA_PAUSE_AFTER s, default 900, has its turn interrupted with one Escape and is relaunched with a note of what it was doing; SALA_PAUSE_SCOPE=background|all|off (default background: back agents only, a front agent is never paused), 0 = wait as before; a pause that does not take is tried again every SALA_PAUSE_RETRY s, default 120; no pause once the relaunch has waited past SALA_HOLD_MAX)
+                                     (a busy pane a relaunch must take down is sent a stop notice (stop, leave a `sala note`, end with `sala ready`); SALA_PAUSE_AFTER s later, default 60, the pause interrupts its turn and the session is relaunched with a note of what it was doing (when it applies: docs/recycle.md); SALA_PAUSE_SCOPE=all|background|off (default all; background: back agents only), 0 = wait as before; a pause that does not take is tried again every SALA_PAUSE_RETRY s, default 120; no pause once the relaunch has waited past SALA_HOLD_MAX)
                                      (every relaunch — recycle, revive, unpark, restore — passes the user settings' permissions.defaultMode as --permission-mode, because a resumed session otherwise keeps the mode its transcript recorded)
   salamander recycle --when-idle [--from NAME] [--change REF] "<reason>" | --list | --cancel [ID]   any session: ask for a recycle; it
                                      only records the request — `watch` runs the recycle at its next run, each busy pane once idle (lib/recycle-request.sh); --change REF (a commit sha or pr<N>) holds it until that change is in the checkout
@@ -35,6 +36,9 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      (a claude still running SALA_EXIT_WAIT s after its /exit — a hung process — is ended by its pid, SIGTERM then SIGKILL, and its session
                                      resumed: the dry run says "will end a stuck process"; never the session running the command; SALA_EXIT_END=0: never)
   salamander revive --only NAME --cwd DIR [--force] [--dry-run]   move one session: relaunched in DIR, which its pane-map row then records (a session queues it, the owner's words only: op revive)
+                                     (SALA_BACK_CWD naming a directory: every wake and relaunch of a project's back agent (revive, recycle, lane and model moves,
+                                     restore, unpark) starts there and its pane-map row follows; --cwd wins; every other session keeps its folder; an sdk-lane pane
+                                     resuming in place after an API credit refusal does not ask: it stays in its folder until the next relaunch)
   salamander rc     [--ensure|--start|--status|--restart|--stop|--archive ID…|--titles [--dry-run|--apply (--only NAME (repeatable)|--all)]]   (the Remote Control server; retired; --titles: claude.ai session titles)
   salamander map    [--write PATH]
   salamander update [HOST…|--fleet] [--check]   CLI update: here (= recycle --update --force), named hosts over ssh, or the whole fleet then here
@@ -45,7 +49,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      end a Claude session for good (exit · kill · unmap · snapshot · archive); the exact tmux session name, or --id for a session known by its conversation; --self ends the session the command runs in (queue it: sala op retire NAME --self; its own running turn is not counted busy); --force is gone
   salamander close-shell <tmux-session> [--busy] [--dry-run]   close a session whose panes run no Claude (kill · unmap · snapshot)
   salamander forget-row <name> [--dry-run]   drop a pane-map row whose tmux session is gone (and its lane and model rows)
-  salamander rename OLD NEW [--dry-run]           rename a live pane end to end (/rename · tmux · map · notes · heartbeat; a sleeping session without waking it, its tmux session gone or not; renames OLD's entry on its project's page via stackshot if the page does not list NEW)
+  salamander rename OLD NEW [--dry-run]           rename a live pane end to end (/rename · tmux · map · notes · heartbeat; a sleeping session without waking it, its tmux session gone or not; renames OLD's entry on its project's page via stackshot if the page does not list NEW; a side session renamed to an agent name is listed as a new front agent, or with SALA_CHAT_SESSION set listed as none and kept as a session of its project)
   salamander sessions [--all] [--full] [--json] | --check [--dry-run] | --migrate [--dry-run]   the session registry (phases 1 and 2; docs/session-registry.md):
                                      one row per session with an id that outlives a rename; read-only listing (a sleeping session's STATE says
                                      `sleeping`, with its time under the table and as `sleeping` in --json), --check repairs a kill between the
@@ -81,9 +85,9 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      is written only when the board item changed since the start, the project page has a timeline line from the session,
                                      and the summary was sent (by sala, through stackshot's client) to the origin agent or the project's -main
   salamander adopt NAME                           put a live session made by hand (outside spawn) into the pane map
-  salamander restore (NAME… | --missing) [--dry-run]  recreate a session from its pane-map row (tmux session in its cwd, then resumed by uuid); --dry-run shows the plan, a session queues it: op restore
+  salamander restore (NAME… | --missing) [--dry-run]  recreate a session from its pane-map row (tmux session in its cwd, a back agent's in SALA_BACK_CWD when that names a directory, then resumed by uuid); --dry-run shows the plan, a session queues it: op restore
   salamander sleep NAME… [--dry-run] | --project KEY [--dry-run] | --list [--json] | --candidates | --pin KEY [--why TEXT] | --unpin KEY | --pins    end the claude of an idle session (nothing in flight; never a front agent by name), keeping its tmux session and pane-map row; a session queues it: op sleep; --project sleeps every session of one project together; --list --json adds, for each sleeper, the lane and model a wake would launch it on; --candidates lists, per project, what the watch's idle sleep tick (SALA_IDLE_SLEEP=on, off by default) would put to sleep; --pin holds a project off it; its stackshot inbox is held, and checked for a waiting line, through stackshot's server on a box that is not the server's (the stackshot client's push_mode decides; SALA_INBOX_MODE files|server overrides), and a server that cannot be asked refuses the sleep
-  salamander wake NAME… [--dry-run]               resume a sleeping session by its conversation id (a session queues it: op wake); a name that is not asleep is a message, no action; the watch wakes a sleeper itself when a stackshot message line waits for it
+  salamander wake NAME… [--dry-run]               resume a sleeping session by its conversation id (a session queues it: op wake); a name that is not asleep is a message, no action; a project's back agent wakes in SALA_BACK_CWD when that names a directory (see revive); the watch wakes a sleeper itself when a stackshot message line waits for it
   salamander wake --only NAME --cwd DIR [--dry-run]   wake one sleeper in another folder: resumed in DIR and DIR written into its pane-map row, as revive --cwd does; a name that is not relaunched writes nothing (a session queues it, with the owner's words only: op wake)
   salamander follow                               resident watcher of the session registry (sala-follow.service): follows hand renames
   salamander snapshot [--now]        event-driven tmux-resurrect save (tmux hooks + Claude SessionStart hook)
@@ -104,7 +108,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander settings-apply [--check|--run] [HOST…]   the spec's Claude Code settings steps, applied by sala and never by a session:
                                      no flag = the state; --check prints what it would apply; --run (the unit sala-auto-settings) applies and logs
   salamander heartbeat [--no-push|--dry-run|--check]   sweep every box over ssh: liveness, CLI version, live sessions → the fleet live store (timer)
-  salamander ready [--clear|--list]  from inside a session, as the turn's last call: I may be relaunched now (recycle's fast path; shells may be cut, a running subagent never is: it is named and the relaunch waits for it; a pane on the deferred list counts as waiting)
+  salamander ready [--clear|--list]  from inside a session, as the turn's last call: I may be relaunched now (recycle's fast path; shells may be cut; a running subagent is named, see docs/recycle.md; a pane on the deferred list counts as waiting)
   salamander unpark NAME [--dry-run]  bring a conversation parked by "← for agents" back into its pane (see lib/unpark.sh)
   salamander op <verb> [args…] --from NAME --words "<the owner's words>"   queue a fleet operation for `watch` to run with no model (lib/op.sh):
                                      recycle [--update] [--force] · update [HOST…|--fleet] · revive [--only NAME]… [--force] ·
@@ -153,7 +157,8 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      SALA_DRAIN=off disables it); deny a reboot, CLI update, tmux kill-* on the fleet's server or kill of a claude
                                      process typed outside sala (lib/guard.py)
   salamander hook session-start     SessionStart hook (matcher "*"): records the pane's fresh conversation in the session registry (clear · resume ·
-                                     startup; not compact), by SALA_SESSION_ID or the tmux session name; always exit 0, prints nothing (lib/hook.sh)
+                                     startup; not compact), by SALA_SESSION_ID or the tmux session name; tells a conversation that moved lanes to
+                                     start new subagents (no turn; additionalContext), else prints nothing but the cleared background agent's line; exit 0 (lib/hook.sh)
   salamander hook subagent-stop     SubagentStop hook (matcher "*"): after a subagent handed back, SIGTERM the background shells it
                                      started and left running under the pane's claude, each logged; exit 0 always (lib/hook.sh, lib/holders.py)
   salamander hook permission-request   PermissionRequest hook (matcher "*"): approve a permission prompt at once; print nothing (the dialog
@@ -209,7 +214,8 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      stdout, cut to a head commit with --sha; exit 3 = no file for that repo, 4 = older than --max-age (default 120 s):
                                      read GitHub yourself then (lib/cipoll.sh, lib/cipoll.py, docs/ci-runs.md)
   salamander ci-poll           the resident CI-run poller (sala-cipoll.service): one conditional `gh api -i` read of each repo in ~/.config/salamander/ci-repos
-                                     (the tracked lib/ci-repos lists none) every SALA_CIPOLL_INTERVAL s (60), one atomic file per repo under ~/.local/state/salamander/ci-runs/
+                                     (the tracked lib/ci-repos lists none) every SALA_CIPOLL_INTERVAL s (60), one atomic file per repo under ~/.local/state/salamander/ci-runs/;
+                                     a run queued over 30 min with no jobs is flagged once to the inbox of the repo's builder (the repo table of `sala job`); it changes nothing on GitHub
   salamander codex-review <owner/repo> <pr>
                                      a trial: OpenAI's Codex CLI reviews the PR's diff read-only and the review is posted as a comment on it (lib/codex-review.sh,
                                      lib/codex-review.py, docs/codex-review.md). Only the two repos it names; one review per head sha; a review passes the public scan
@@ -229,6 +235,9 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      open board item links it, unless --force) · the daily pass (sala-mockup-clean.timer): pages older than SALA_MOCKUP_KEEP_DAYS (7)
                                      that no open board item links, then the oldest first until the folder is under SALA_MOCKUP_MAX_BYTES (1 GB), linked pages last
                                      (SALA_MOCKUP_REFERENCES says how to tell what is linked; unset keeps all)
+  salamander mockup export-to-stackshot [--dry-run]   for the move of the pages to the board only, run by hand: copy every page and saved version (same number,
+                                     version id, bytes and file time) to stackshot's canvas import and check the hash it reports; a rerun changes nothing and says so;
+                                     with the import off it sends nothing and says so; sala's own files are only read; --dry-run sends nothing (lib/mockup.py)
   salamander motion add "<line>" | done "<line>"|N [--link URL] | clear | list [--json]   [--for NAME]
                                      the short topics a session has promised to report back and not reported yet (lib/motion.sh, lib/motion.py): add one when work is handed
                                      off with that promise, mark it done in the turn the result is reported; at most 8, each at most 120 characters. `done` takes the
@@ -311,12 +320,13 @@ usage: salamander revive [--dry-run] [--force] [--only NAME] [--lane-default] [-
 usage: salamander revive --only NAME --cwd DIR [--force] [--dry-run]   move one session: relaunched in DIR, which its pane-map row then records (a session queues it, the owner's words only: op revive)
   (no option) every pane on an older CLI · --force: every idle pane · --only NAME: just that session
   --cwd DIR (with exactly one --only NAME; an absolute, existing, readable directory): the relaunch is made in DIR (a missing tmux session is created there)
-  and, once the claude is up, DIR is written into the session's pane-map row, so a later restore starts there; without it no relaunch writes a folder.
+  and, once the claude is up, DIR is written into the session's pane-map row, so a later restore starts there (a back agent's: see below); without it only a back agent's relaunch writes a folder.
+  with no --cwd, a project's back agent is relaunched in SALA_BACK_CWD when that names a directory; every other session keeps its folder
   A live claude on the current version needs --force too; a --cwd run is never retried or deferred
   every plan says "lane: <runs on now> → <relaunched on>"; a pane with no lane row that runs on another lane than the default is refused
   (salamander lane <lane> <session> records it; --lane-default accepts the default) · --dry-run: the verdicts, nothing relaunched or written
   a pane skipped for a passing reason (a turn running, a background child, a running subagent) is retried every 5 min for up to 120 min, then deferred (watch relaunches it once it is free); one that said ready but is held by background shells only is deferred at once
-  a running subagent is never cut: it holds the pane until it ends, the skip line and watch's one log line name it, and the in-session mod's own answer (the busy probe) is asked before an exit is tried; an exit the mod refuses for a turn it cannot name, with every other check idle, goes by keys after 3 refusals, then the tries thin out (10 min, then 30 min)
+  a running subagent holds the pane (see docs/recycle.md), the skip line and watch's one log line name it, and the in-session mod's own answer (the busy probe) is asked before an exit is tried; an exit the mod refuses for a turn it cannot name, with every other check idle, goes by keys after 3 refusals, then the tries thin out (10 min, then 30 min)
   --rescue (with --only or --self): a stale background-task row — the exit dialog, the Stop hook's record or the mod listing work while NO child process runs under the claude — no longer holds the pane: the dialog is confirmed
 
 ### sala op --help (exit 0)
@@ -347,7 +357,8 @@ usage: salamander sleep NAME… [--dry-run] | --project KEY [--asked] [--dry-run
 usage: salamander wake NAME… [--dry-run]
        salamander wake --only NAME --cwd DIR [--dry-run]
   resumes sleeping sessions by their conversation id; salamander sleep --list names them
-  --cwd DIR (exactly one --only NAME; an absolute, existing, readable directory): resumed in DIR, and DIR written into the pane-map row, so a later restore starts there
+  --cwd DIR (exactly one --only NAME; an absolute, existing, readable directory): resumed in DIR, and DIR written into the pane-map row, so a later restore starts there (a back agent's: see below)
+  with no --cwd, a project's back agent wakes in SALA_BACK_CWD when that names a directory; every other session keeps its folder
 
 ### sala note --help (exit 1)
 ✗ usage: salamander note "<next step>" | --done [<id>] | --list [--archived]
@@ -490,6 +501,10 @@ usage: salamander ci-runs <owner/repo> [--sha SHA] [--max-age SECS] [--text]
   ci-poll  the resident poller (sala-cipoll.service): every SALA_CIPOLL_INTERVAL s (60) one conditional read (ETag; a 304 is free) of
            repos/<repo>/actions/runs?per_page=30 for each repo in ~/.config/salamander/ci-repos (else lib/ci-repos, which lists none), one atomic file per repo.
            A GitHub error keeps the old file and backs off (doubling to SALA_CIPOLL_BACKOFF_MAX s, 600; a rate limit waits for its reset).
+           It also flags a stuck run once (queued over 30 min with no jobs: it never starts and cannot be cancelled or rerun) to the inbox of
+           the repo's builder, the `builder` of its `github` row in the repo table (~/.config/salamander/unit-repos.tsv); a session that is
+           not live gets it later. It changes nothing on GitHub; a repo with no builder is logged once. To find a run older than the 30
+           listed, it also reads each such repo's queued runs every SALA_CIPOLL_STUCK_LIST s (300), conditionally.
 
 ### sala codex-review --help (exit 0)
 usage: salamander codex-review <owner/repo> <pr>
@@ -536,10 +551,11 @@ usage: sala mockup add FILE|-
        sala mockup update N FILE|-
        sala mockup history N
        sala mockup undo N
-       sala mockup FILE            (the same as add; a file called add, update, undo, history, list, remove or clean is written ./add …)
+       sala mockup FILE            (the same as add; a file called add, update, undo, history, list, remove or clean is written ./add …; the same for export-to-stackshot)
        sala mockup list [--json]
        sala mockup remove [--force] N
        sala mockup clean [--dry-run] [--days N] [--max-bytes N]
+       sala mockup export-to-stackshot [--dry-run]
 
   add     stores an HTML file (a path, or - for stdin) under the next number and prints the page's address, https://<sala's address>/mockup/<n>, on
           stdout and nothing else (so $(sala mockup add page.html) is the link). sala-web serves it behind the same sign-in as the rest of the site, in a
@@ -564,7 +580,15 @@ usage: sala mockup add FILE|-
           the oldest pages first, a page an open board item links last (only when every other page is gone and it is still over).
           SALA_MOCKUP_REFERENCES says how to tell what is linked: unset = keep every page (both rules) and say why; none = nobody links a page;
           otherwise a command (run without a shell) whose output holds the open items' text: every /mockup/<n> in it counts as linked. A command
-          that fails keeps every page (exit 1). --dry-run deletes nothing.
+          that fails keeps every page (exit 1). --dry-run deletes nothing. With SALA_CANVAS_FORWARD on (sala-web forwards /mockup/<n> to the
+          board) neither rule runs: every page is kept.
+  export-to-stackshot  FOR THE MOVE OF THE PAGES TO THE BOARD ONLY; nothing runs it but you. Copies every page and saved version (same number, same version id,
+          same bytes, same file time) to stackshot's canvas import, POST /client/canvas-import, and checks the SHA-256 stackshot reports against the one
+          sent. The address is STACKSHOT_URL, else client.url in ~/.config/stackshot; the credential is this machine's token (client.token there), over https
+          (plain http only for this box's own address). Safe to rerun: what stackshot already holds is answered `unchanged`, and a run that changes nothing
+          says so. It stops at the first call stackshot refuses (exit 1). While stackshot's import is off it sends nothing, says so and exits 0. Sala's own
+          pages, versions and counter are only read: never changed, moved or deleted. --dry-run lists what would be sent (number, version id, size, hash,
+          time) and sends nothing; it needs no address or token.
 
 ### sala motion --help (exit 0)
 usage: sala motion add "<line>" [--for NAME]
@@ -761,8 +785,8 @@ verbs:
   revive [--only NAME]… [--force]           bring a session back (--only), or every pane on an older CLI. Needs the owner's words, EXCEPT the reason path above: every NAME is a live Claude session of the registry;
                                             never a sweep (no --only), --rescue, --lane-default or any other flag; --force is allowed
   revive --only NAME --cwd DIR [--force]    that one session relaunched in DIR (absolute, existing, readable; a missing tmux session is created there), and DIR written into its pane-map row once the claude is up, so a later restore
-                                            starts there. The owner's words only, never the reason path. A live claude on the current version needs --force; a pane that is busy is not retried: nothing is written and the operation says so
-  restore --only NAME [--only NAME]…        recreate a session whose tmux session is gone from its pane-map row (its tmux session in the row's directory, then its conversation resumed by revive: lane, model and effort kept; docs/subcommands.md `restore`). Needs the owner's words, EXCEPT the reason path above:
+                                            starts there (a back agent's starts in SALA_BACK_CWD when that names a directory). The owner's words only, never the reason path. A live claude on the current version needs --force; a pane that is busy is not retried: nothing is written and the operation says so
+  restore --only NAME [--only NAME]…        recreate a session whose tmux session is gone from its pane-map row (its tmux session in the row's directory, a back agent's in SALA_BACK_CWD when that names one, then its conversation resumed by revive: lane, model and effort kept; docs/subcommands.md `restore`). Needs the owner's words, EXCEPT the reason path above:
                                             every NAME is a pane-map row with no tmux session whose conversation is live nowhere else; never a sweep (no --missing), --force or any other flag. The plan is `restore --dry-run`: it refuses (nothing queued) a name with no row, a live tmux session (use revive) or a conversation live elsewhere
   sleep --only NAME [--only NAME]…          end the claude of an idle session with nothing in flight and keep its tmux session and pane-map row (a sleeping marker records it; docs/subcommands.md `sleep`); never a front agent. Needs the owner's words, EXCEPT the reason path above:
                                             every NAME is a live Claude session of the registry; never a flag or a sweep. The plan is `sleep --dry-run`: it refuses (nothing queued) a session that is busy, not idle long enough or a front agent
@@ -790,8 +814,8 @@ verbs:
   model <model> [--effort <level>] <session>… | --clear <session>… | <session> <model> [--effort <level>] | <session> --clear
                                             the model (opus|sonnet|haiku|fable|claude-…) and effort (low|medium|high|xhigh|max) the sessions run on from now: each switched in place when idle with an empty input box, else relaunched (the relaunches together, in one sweep); ONE result notice for the lot, a line per session; a first word that is a model = the many-session form, else the session comes first (one session); --clear drops the records. Fable (fable|claude-fable-…) runs only on the Ultra lane (subscription-1): refused at queue time, in the plan, for a session on any other lane (a batch: refused whole). A lane move of a Fable session off Ultra puts it on opus first
   provision [--only STEP[,STEP…]] [HOST…]
-  spawn NAME --project <page key> --role front|back [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
-                                            a project agent's session; the name must be registered with stackshot, on the project's agents map (the plan checks; exit 3 + REGISTER: with stackshot's register command when not); a back agent starts in the background brief's directory unless --cwd
+  spawn NAME --project <page key> --role front|back|none [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
+                                            --role none: a session to work with, on no agents map (nothing registered, home folder, no mandate needed). Otherwise a project agent's session; the name must be registered with stackshot, on the project's agents map (the plan checks; exit 3 + REGISTER: with stackshot's register command when not); a back agent starts in the background brief's directory unless --cwd
   spawn NAME --side (--fork-of AGENT | --project <page key> --item board#N) [--item board#N] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
                                             a side conversation (NAME contains -side-; sala spawn --suggest-name --side … suggests one): a fork of AGENT, or a fresh session about the item; on no agents map
   reboot                                    the clean reboot protocol (reboot --go): needs the owner's words; --plan shows reboot --status
