@@ -61,7 +61,8 @@
 #                                      earlier ones (the registry's list), with each file's path; the way a side session finds an agent's transcripts
 #   salamander sessions tag <id|name> [--project <page key>] [--role front|back] [--surface slack|sala] [--project-key <page key>] [--dry-run]
 #                                      fill project/role/surface of an existing live row (a row spawn --project --role did not make); only the given
-#                                      fields change; a retired row, an unknown session, a bad role or a bad surface is an error, nothing written
+#                                      fields change; a retired row, an unknown session, a bad role or a bad surface is an error, nothing written;
+#                                      --role front is refused for any session but the one SALA_CHAT_SESSION names while that is set (a project's lead is --role back)
 #   salamander sessions tag --auto [<id|name>] [--dry-run]   the backfill: every live row with no role (or the one named) gets its project and
 #                                      role from stackshot's project record (a top-level entry of the agents map is front, one under background: is
 #                                      back); a role already on a row is never overwritten; a listed row also takes the entry's surface (slack, or none: clears a stale slack); --dry-run prints what it would write; the watch runs it each tick

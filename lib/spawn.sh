@@ -33,6 +33,9 @@
 # CLI loads the front rules, never in SALA_BACK_CWD. Its registry row carries the project and no role, so the sessions list shows it as it shows a front agent's. A name the
 # project record lists is refused: the record gives that name's role (a record that cannot answer refuses too, as every other project spawn does). Only a project's lead (--role back) starts in SALA_BACK_CWD.
 #
+# ONE FRONT AGENT: with SALA_CHAT_SESSION set (that session is the installation's one front agent), --role front (and a plain spawn's --front) is refused
+# before any pane is made unless NAME is that session; a project's lead is --role back. --role back and --role none are unchanged; unset, nothing changes.
+#
 # A PROJECT AGENT (--project <page key> --role front|back; both or neither): a session of a project, registered by its line
 # on the hub page's `agents:` map — a front agent (the ones the owner talks to) a top-level entry, a background one under
 # `background:`. Before the tmux session is made (common.sh, THE PROJECT
@@ -395,11 +398,13 @@ fi
 [ -z "$REG_SIDE" ] || [ -z "$PROJECT" ] || die "--front and --back go with a plain spawn's registration; with --project the side is --role front|back"
 [ -z "$REG_SIDE" ] || [ "$SIDE" = 0 ] || die "--front and --back are for a spawn that registers its name with stackshot; a side session is on no project record"
 [ -z "$REG_SIDE" ] || [ -n "$REG_ROLE" ] || die "--front and --back go with --role <word>: they say which side the agent is listed on"
+[ "$REG_SIDE" != front ] || one_front_refuse "$NAME" || exit 1
 # THE PROJECT AGENT'S ARGUMENTS (the header): --project and --role go together; a back agent needs a mandate
 if [ "$SIDE" = 0 ] && { [ -n "$PROJECT" ] || [ -n "$ROLE" ] || [ "$SUGGEST" = 1 ]; }; then
     [ -n "$PROJECT" ] || die "--role needs --project <page key> (<dir>/<slug>, e.g. projects/demo): a project agent is a session of a project page"
     [ -n "$ROLE" ] || die "--project needs --role front, back or none (none: a session to work with, on no agents map; front: a session ${SALA_OWNER_NAME} talks to, a top-level entry under agents:; back: a background agent, under background:)"
     case "$ROLE" in front|back|none) ;; *) die "--role takes front, back or none, not '$ROLE'";; esac
+    [ "$ROLE" != front ] || [ "$SUGGEST" = 1 ] || one_front_refuse "$NAME" || exit 1   # one front agent (SALA_CHAT_SESSION set): refused before any pane is made
     page_key_ok "$PROJECT" || die "'$PROJECT' is not a page key: <dir>/<slug> with the dir one of ${SALA_PAGE_DIRS// /, } and the slug lowercase letters, digits and dashes (projects/site-redesign, projects/demo)"
 fi
 SURFACE=""   # slack only: a sala agent carries no surface (absent means sala), like stackshot's project record

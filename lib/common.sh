@@ -1573,6 +1573,12 @@ except Exception: pass' 2>/dev/null
 # RL_LINE (the mandate line, one line cut at 200 characters: the first line of the owner's own instructions for the session when its mandate file has them,
 # else where the session came from) · rc 1: RL_WHY says why sala cannot list it
 chat_session_set() { [[ ${SALA_CHAT_SESSION:-} =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; }   # → 0 when SALA_CHAT_SESSION names a session (an invalid name counts as empty, as the web UI reads it)
+one_front_refuse() {  # <session name or empty> → rc 1 and the reason on stderr when SALA_CHAT_SESSION is set and the name is not that session: the installation has one front agent, a project's lead is --role back
+    chat_session_set || return 0
+    [ "${1:-}" = "$SALA_CHAT_SESSION" ] && return 0
+    echo "refused: SALA_CHAT_SESSION=$SALA_CHAT_SESSION is set, so $SALA_CHAT_SESSION is the one front agent and no second front is registered; a project's lead is --role back" >&2
+    return 1
+}
 rename_side_hub() {  # <OLD> <NEW> → rc 0: RL_HUB (the side record's project, else its origin agent's) · rc 1: RL_WHY says why not. Reads no stackshot record.
     local old=$1 new=$2 origin; RL_HUB=$(side_val "$old" project); RL_WHY=""
     origin=$(side_val "$old" origin)
@@ -4388,6 +4394,7 @@ sessions_record() {  # <id|name> <claude session id> <clear|resume|start> [machi
       sessions_py record "$1" --transcript "$2" --why "$3" ${4:+--tmachine "$4"} ) 6>>"$SALA_SIDECAR.lock"
 }
 sessions_tag() {  # <id|name> [--project P] [--role R] [--surface S] [--project-key P] [--dry-run] | --auto [<id|name>] [--dry-run] — fill project/role of a live row; sessions_py's status. A dry run only reads: no lock
+    local -x SALA_CHAT_SESSION="$(chat_session_set && echo "$SALA_CHAT_SESSION")"   # sessions.py reads it: with it set, tag --role front is refused for any other session (an invalid value counts as empty)
     local ra=() rf; case " $* " in *" --auto "*) record_file_r rf projects || true; ra=(--record "$rf" --record-max-age "$SALA_PROJECT_RECORD_MAX_AGE");; esac   # --auto: the roles come from stackshot's project record (stackshot first, the file copy when it does not answer)
     case " $* " in *" --dry-run "*) sessions_py tag "$@" ${ra[@]+"${ra[@]}"}; return $? ;; esac
     ( if command -v flock >/dev/null 2>&1; then flock -w 10 6 || { echo "the pane map's lock is held (another write hung?) - nothing written" >&2; exit 1; }; fi

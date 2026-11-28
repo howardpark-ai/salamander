@@ -953,6 +953,18 @@ echo allbad > "$HOME/namecheck-mode"; run --project projects/foo --role back --m
 [ "$RC" != 0 ] && has "$OUT" "no free agent name for projects/foo" && ok "a spawn with no NAME and no valid candidate stops (nonzero), no unchecked name used" || bad "spawn no name, none valid: rc=$RC — $OUT"
 unset SALA_AGENT_NAME_CMD; rm -f "$HOME/namecheck-mode"
 unset SALA_STACKSHOT_CLIENT SALA_READBACK_WAIT SALA_READBACK_POLL SALA_PROJECT_RECORD
+# ONE FRONT AGENT: with SALA_CHAT_SESSION set, a front spawn of any other name is refused before a pane is made; back and none are not
+SALA_CHAT_SESSION=gamma-chat run gamma-foo-two --project projects/foo --role front --dry-run
+[ "$RC" != 0 ] && has "$OUT" "SALA_CHAT_SESSION=gamma-chat" && has "$OUT" "--role back" && ok "SALA_CHAT_SESSION set: a second front agent is refused (the message names the setting and says a lead is --role back)" || bad "second front: rc=$RC — $OUT"
+SALA_CHAT_SESSION=gamma-chat run --project projects/foo --role front --dry-run
+[ "$RC" != 0 ] && has "$OUT" "SALA_CHAT_SESSION=gamma-chat" && ok "SALA_CHAT_SESSION set: a front spawn with no name is refused too" || bad "front, no name: rc=$RC — $OUT"
+SALA_CHAT_SESSION=gamma-chat run gamma-foo-bk --project projects/foo --role back --mandate "work" --dry-run
+! has "$OUT" "SALA_CHAT_SESSION=" && ok "SALA_CHAT_SESSION set: --role back is not refused" || bad "back with setting: rc=$RC — $OUT"
+SALA_CHAT_SESSION=gamma-chat run gamma-foo-nr --project projects/foo --role none --dry-run
+! has "$OUT" "SALA_CHAT_SESSION=" && ok "SALA_CHAT_SESSION set: --role none is not refused" || bad "none with setting: rc=$RC — $OUT"
+SALA_CHAT_SESSION=gamma-chat run gamma-chat --project projects/foo --role front --dry-run
+! has "$OUT" "SALA_CHAT_SESSION=gamma-chat is set" && ok "SALA_CHAT_SESSION set: the chat session's own name is not refused by the gate" || bad "chat itself: rc=$RC — $OUT"
+[ -z "$(tmux list-sessions 2>/dev/null | grep gamma-foo-two)" ] && ok "a refused second front made no session" || bad "a session exists after the refusal"
 [ "$(sessions)" = "$S0" ] && ok "the gate section left no session behind" || bad "gate sessions: $(sessions) (was $S0)"
 
 [ "$fail" = 0 ] && echo "spawn: pass" || echo "spawn: FAIL"

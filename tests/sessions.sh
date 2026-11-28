@@ -670,6 +670,15 @@ out=$("$SALA" sessions tag tagm --role back 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(q tagm role)" = '"back"' ] && [ "$(q tagm project)" = '"projects/general"' ] && echo "$out" | grep -q "also fills" && ok "a second live row for the same role: set, with a note that resolve is now ambiguous" || bad "dup role: rc=$rc $out"
 res2 role:projects/general/back; [ "$RRC" = 2 ] && ok "and resolve says ambiguous (exit 2), as it does for any ambiguity" || bad "dup resolve: rc=$RRC"
 cp "$REG" "$HOME/reg.before"; : > "$RLOG"
+out=$(SALA_CHAT_SESSION=some-chat "$SALA" sessions tag tage --role front 2>&1); rc=$?
+[ "$rc" != 0 ] && echo "$out" | grep -q "SALA_CHAT_SESSION=some-chat" && echo "$out" | grep -q -- "--role back" && same_file "$REG" "$HOME/reg.before" && ok "SALA_CHAT_SESSION set: tag --role front on another session is refused, nothing written" || bad "second front tag: rc=$rc $out"
+out=$(SALA_CHAT_SESSION=some-chat "$SALA" sessions tag tage --role front --dry-run 2>&1); rc=$?
+[ "$rc" != 0 ] && echo "$out" | grep -q "SALA_CHAT_SESSION=some-chat" && ok "the same refusal under --dry-run" || bad "second front dry: rc=$rc $out"
+out=$(SALA_CHAT_SESSION=tage "$SALA" sessions tag tage --role front 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(q tage role)" = '"front"' ] && ok "SALA_CHAT_SESSION set: the chat session itself may be tagged front" || bad "chat front tag: rc=$rc $out"
+out=$(SALA_CHAT_SESSION=some-chat "$SALA" sessions tag tage --role back 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(q tage role)" = '"back"' ] && ok "SALA_CHAT_SESSION set: tag --role back is not refused" || bad "back tag with setting: rc=$rc $out"
+cp "$REG" "$HOME/reg.before"; : > "$RLOG"
 for badargs in "tagm --role middle" "tagm --role FRONT" "tagm --role" "tagm --project 'a b'" "tagm --project a --project-key b" "tagm" "tagm --dry-run" "--role front" "tagm tage --role front" "tagm --bogus x"; do
     out=$(eval "\"\$SALA\" sessions tag $badargs" 2>&1); rc=$?
     [ "$rc" != 0 ] && [ -n "$out" ] && same_file "$REG" "$HOME/reg.before" && ok "bad arguments ($badargs): refused with a reason, nothing written" || bad "args '$badargs': rc=$rc $out"
