@@ -99,20 +99,27 @@ def world(now: float | None = None, follow: bool = True, zeta_up: bool = False, 
             (hub / "claude" / "machine-follow").mkdir(parents=True)
             (hub / "claude" / "machine-follow" / "machines.toml").write_text(FOLLOW)
             fstate.mkdir()
+            (root / "live").mkdir()                                              # the heartbeat's live store: empty until a test writes a list (list_file)
             (root / "config" / "stackshot").mkdir(parents=True)                  # XDG_CONFIG_HOME for a test that runs the whole app: stackshot's settings file
             (root / "config" / "stackshot" / "stackshot.toml").write_text(TOML_TEXT)
             if follow:
                 (fstate / "eps-host.json").write_text(json.dumps({"machine": "eps-host", "at": "x", "at_epoch": int(FOLLOWED_AT)}))
             yield type("World", (), {"root": root, "state": state, "names": hub / "fleet-names.tsv", "follow": hub / "claude" / "machine-follow" / "machines.toml",
-                                     "fstate": fstate, "toml": TOML, "now": now, "config": root / "config"})
+                                     "fstate": fstate, "toml": TOML, "now": now, "config": root / "config", "live": root / "live"})
         finally:
             os.close(fd)
+
+
+def list_file(w, letter: str, machines: list[dict]) -> None:
+    """The heartbeat's machines.json of box `letter` in this world's live store: sala's list with its readings (name, online, versions, checked)."""
+    (w.live / letter).mkdir(exist_ok=True)
+    (w.live / letter / "machines.json").write_text(json.dumps({"schema": 1, "written": int(w.now), "machines": machines, "not_read": []}))
 
 
 def settings(w, **over):
     """A Settings that reads this world and nothing else."""
     from sala_web.config import Settings
-    s = Settings(stackshot_state=w.state, fleet_names_file=w.names, follow_machines_file=w.follow, follow_state_dir=w.fstate)
+    s = Settings(stackshot_state=w.state, fleet_names_file=w.names, follow_machines_file=w.follow, follow_state_dir=w.fstate, heartbeat_state_dir=w.live)
     for k, v in over.items():
         setattr(s, k, v)
     return s

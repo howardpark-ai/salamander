@@ -210,6 +210,12 @@ def _follow_machines_file() -> Path | None:
     return names.parent / "claude" / "machine-follow" / "machines.toml" if names else None
 
 
+def _heartbeat_state_dir() -> Path | None:
+    """The live store the heartbeat writes (sala's setting SALA_HEARTBEAT_STATE_DIR); None when unset. Read-only here."""
+    v = sala_setting("SALA_HEARTBEAT_STATE_DIR")
+    return Path(v).expanduser() if v else None
+
+
 def _follow_state_dir() -> Path:
     """Where machine-follow records each machine's last follow (<host>.json): SALA_WEB_MACHINE_FOLLOW_STATE, else $XDG_STATE_HOME/machine-follow."""
     v = os.environ.get("SALA_WEB_MACHINE_FOLLOW_STATE")
@@ -301,6 +307,8 @@ class Settings:
     fleet_names_file: Path | None = field(default_factory=_fleet_names_file)
     follow_machines_file: Path | None = field(default_factory=_follow_machines_file)
     follow_state_dir: Path = field(default_factory=_follow_state_dir)
+    # sala's live heartbeat store (SALA_HEARTBEAT_STATE_DIR): <dir>/<letter>/machines.json is the list's online and versions readings. None when unset.
+    heartbeat_state_dir: Path | None = field(default_factory=lambda: _heartbeat_state_dir())
 
     @property
     def uploads_dir(self) -> Path:
