@@ -473,6 +473,9 @@ def cmd_tag(R, a):
         raise RegistryError("a slack agent is a front agent: give --surface slack with --role front (the row's role is %s)" % (role or row.get("role") or "not set"))
     if role == "back" and surface != "sala" and row_surface(row):
         raise RegistryError("%s is a slack agent, and a slack agent is a front agent: --role back needs --surface sala too" % row.get("name"))
+    chat = os.environ.get("SALA_CHAT_SESSION", "")
+    if role == "front" and chat and row.get("name") != chat:
+        raise RegistryError("refused: SALA_CHAT_SESSION=%s is set, so %s is the one front agent and no second front is registered; a project's lead is --role back" % (chat, chat))
     ch = apply_tag(R, row, proj, role, a.dry_run, surface)
     if not ch:
         print("sessions tag: %s (%s) already has that: nothing changed" % (row["name"], row["id"][:8]))
