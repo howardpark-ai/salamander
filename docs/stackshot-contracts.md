@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 66
+contract-version: 67
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -330,6 +330,9 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   side session no longer runs `post project-agent` and reads no project record for it. That installation has one front agent, so no agent is
   listed, front or background; the side record ends as it does with the setting unset, and the registry row is tagged with the project and
   `no_role=1` (no `role`), so the session shows as one made by hand. With the setting unset nothing changes. No route, body or answer changes.
+- **67** — Sat Nov 28th 2026. Interface 33 (sala Canvas pages) now sends to stackshot, once and only when run by hand: `sala mockup export-to-stackshot [--dry-run]` posts every page and saved version
+  to `POST /client/canvas-import` (stackshot's `docs/canvas.md`, *Moving canvases in*) with this machine's token (`~/.config/stackshot/client.token`, address `STACKSHOT_URL` or `client.url`), for the move of the
+  pages to the board. Interface 33's Direction, Mechanism, Owners and Test change; no timer or hook runs it, and the import is off on stackshot unless its operator turns it on. Nothing else changes.
 
 ## How each entry reads
 
@@ -381,7 +384,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 30 | Machines tab files (`site/versions.json`, `clients/fleet/<letter>/machine.json`, `clients/advertised-commit` in stackshot's state folder) | stackshot → sala web | unstable (stackshot's own render inputs, no stated file contract on its side) | `web/tests/test_machines.py`, `test_machines_ui.py`, `test_machines_registry.py` (made-up files), `tests/machines.sh` |
 | 31 | sala-web saved color combinations (`GET /client/colors/combos`, `POST /client/colors/combos`, `POST /client/colors/combos/delete`) | sala web → stackshot | stable from version 33 (permanent) | `web/tests/test_colors_combos.py`, `test_colortool_wiring.py` (a fake stackshot) |
 | 32 | sala-web usage analysis (`GET /api/usage?week=0\|1\|2`, optional `&fresh=1`; the Digest's `GET /api/usage/digest` with the same query; Explorer's `GET /api/usage/replies`) | sala web → the page it serves (or any reader of the route) | unstable (the Report, Explorer and Digest views; `GET /api/usage/digest` added in 38, `GET /api/usage/replies` in 39) | `web/tests/test_usage.py`, `test_usage_ui.py`, `test_usage_explorer.py`, `test_usage_explorer_ui.py`, `test_usage_digest.py`, `test_usage_digest_ui.py` (fake transcripts) |
-| 33 | sala Canvas pages (`sala mockup add\|update\|history\|undo\|list\|remove\|clean`, `GET /mockup/<n>`, the `SALA_MOCKUP_REFERENCES` command) | sala → the host's board reader (a command the host names) | unstable (first release) | `tests/mockup.sh`, `web/tests/test_mockup.py` (a stub reader, a real headless browser) |
+| 33 | sala Canvas pages (`sala mockup add\|update\|history\|undo\|list\|remove\|clean`, `GET /mockup/<n>`, the `SALA_MOCKUP_REFERENCES` command) | sala → the host's board reader (a command the host names); sala → stackshot `POST /client/canvas-import` by hand (version 67) | unstable (first release) | `tests/mockup.sh`, `web/tests/test_mockup.py` (a stub reader, a real headless browser) |
 | 35 | Sleeping sessions (marker file, `sleeping` in `sessions.json` and `session-registry.json`, `sala sessions --json`, `sala op wake`) | sala → stackshot (the wake: stackshot's side runs sala's CLI) | stable from version 51 (first release); the wake on a message line from version 52 | `tests/sleepshow.sh`, `tests/sleeping.sh`, `tests/sleepverbs.sh`, `tests/sleeptick.sh` |
 | 34 | Spawn gate (`client.py post project-agent … --sender sala-spawn` before a pane exists; `post project-agent-retire` before a pane is closed; `GET /client/agent-name`) | sala → stackshot | stable from version 48 | `tests/spawn.sh`, `tests/retire.sh`, `tests/rename.sh` (a stub `client.py`) |
 | 36 | Failed scheduled runs (`client.py job-failed`, `client.py job-ok`, from `sala job alert`, run by a job's `OnFailure=` and `ExecStopPost=`) | sala → stackshot | unstable (first release; stackshot's side not built) | `tests/jobalert.sh` (a stub client.py) |
@@ -1112,15 +1115,15 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 
 ## 33. sala Canvas pages
 
-- **Direction**: sala → the host's board reader. `sala mockup clean` runs the command named in `SALA_MOCKUP_REFERENCES` (no shell, 60 s) and reads its output. Nothing is sent to stackshot and no stackshot route or client verb is used by sala itself. Added in version 42.
+- **Direction**: sala → the host's board reader. `sala mockup clean` runs the command named in `SALA_MOCKUP_REFERENCES` (no shell, 60 s) and reads its output. Added in version 42. Since version 67 one more call goes to stackshot, and only when a person runs `sala mockup export-to-stackshot [--dry-run]` for the move of the pages to the board: `POST /client/canvas-import` (`Authorization: Bearer <machine token>`, one JSON body for each page and each saved version: `number`, `version` (the saved file's name without `.html`; null for the page), `content` (base64), `bytes`, `sha256`, `modified` (the file's time), `counter`), answered `{ok, number, version, result, sha256}`; the command compares that `sha256` with the one it sent. 403 "import is off" ends it with nothing sent (exit 0); any other refusal stops it (exit 1). Nothing calls it on a schedule.
 - **Mechanism**: pages are files, `<state>/mockups/<n>.html` (mode 600, folder 700) plus `counter`, written only by the CLI (`sala mockup add`, and `update` and `undo` on an existing number) and read by sala-web's `GET /mockup/<n>`; the versions saved by `update` and `undo` live under `versions/<n>/` and are served only read-only, through the page's history (`/mockup/<n>/versions/<id>`). The cleanup pass deletes a page older than 7 days
   (`SALA_MOCKUP_KEEP_DAYS`) unless an open board item links it (a revision is `sala mockup update N` on the same number; its saved versions under `versions/<n>/` go with the page), then, if the folder holds more than 1 GB (`SALA_MOCKUP_MAX_BYTES`, 1073741824), deletes the oldest pages first, linked pages last. "Linked" is
   every `/mockup/<n>` in the output of the reference command (exit 0 needed); `none` means nothing is linked; unset or empty means the pass keeps every page and says why (exit 0); a command that fails keeps every page (exit 1).
   No supported read of the board gives a script the text of an item's description without a model call (the brief lists subjects, `get items` has no description, the item facts hold status only),
   so the host supplies the command; the contract asks stackshot for nothing.
-- **Owners**: sala `lib/mockup.py`, `lib/mockup.sh`, `web/src/sala_web/mockup.py`, `app.py` (the route), `systemd/sala-mockup-clean.{service,timer}`.
+- **Owners**: sala `lib/mockup.py`, `lib/mockup.sh`, `tests/fake-canvas-import.py` (the test's stand-in for the route), `web/src/sala_web/mockup.py`, `app.py` (the route), `systemd/sala-mockup-clean.{service,timer}`.
 - **Absent or changed**: with no reference command nothing is deleted; a change to the reference line's form, the folder layout or the route's headers bumps the version.
-- **Test**: `tests/mockup.sh` (numbering, refusals, `update` with its saved versions, `history`, `undo`, both cleanup rules with a stub reader and fake sizes and ages), `web/tests/test_mockup.py` (the route, its headers and a real headless browser).
+- **Test**: `tests/mockup.sh` (numbering, refusals, `update` with its saved versions, `history`, `undo`, both cleanup rules with a stub reader and fake sizes and ages, `export-to-stackshot` against a fake import server), `web/tests/test_mockup.py` (the route, its headers and a real headless browser).
 - **Stable**: unstable (first release).
 
 ## 34. Spawn gate

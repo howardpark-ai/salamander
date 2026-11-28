@@ -25,6 +25,7 @@ keep showing the old design. `update` refuses a number that has no page: a new p
 | `sala mockup list [--json]` | the stored pages: number, size, age, address. Saved versions are not listed. |
 | `sala mockup remove [--force] N` | delete one page now, with its versions. Its number stays used. Refused when an open board item links the page (`SALA_MOCKUP_REFERENCES`, below), and also when that command fails; `--force` removes it anyway. |
 | `sala mockup clean [--dry-run] [--days N] [--max-bytes N]` | the daily pass (below). |
+| `sala mockup export-to-stackshot [--dry-run]` | for the move of the pages to the board only: copy the store to stackshot's canvas import (*Moving the pages to stackshot*, below). Never run by anything but you. |
 
 **The address** is the scheme and host of `SALA_SESSION_URL` (the link template sala already uses for a session's web link, for example
 `https://sala.example.com/s/{name}`), followed by `/mockup/<n>`. Nothing is hard-coded. With the setting unset the path `/mockup/<n>` is printed and a
@@ -151,7 +152,24 @@ With `SALA_CANVAS_FORWARD=on` (also `1`, `true`, `yes`) and `SALA_CANVAS_FORWARD
 - The base must be `https://host` or `https://host:port`, with no path, query, fragment or credentials. Anything else, or an unset base, means no redirect, and sala-web logs a line saying why; the page route then answers as before.
 - Only a bare number is forwarded. A saved version (`/mockup/<n>/versions/<id>`), a path that is not a number, and any method other than `GET` and `HEAD` are answered as before.
 - While `SALA_CANVAS_FORWARD` is on, `sala mockup clean` deletes nothing, by either rule, and says so, so no Canvas goes during the hold. `sala mockup remove` still works by hand. Switch the setting off and the daily pass applies its rules again.
-- Export and import of the existing pages is not part of this setting.
+- Export and import of the existing pages is not part of this setting: it is a command of its own, below.
+
+## Moving the pages to stackshot
+
+The board serves Canvas pages under the same numbers and version ids, and takes the existing ones through `POST /client/canvas-import` (its `docs/canvas.md`, *Moving canvases in*). `sala mockup export-to-stackshot` is the copy, for that move only. Nothing runs it: no timer, no hook, no other command calls it.
+
+```
+$ sala mockup export-to-stackshot --dry-run     # what would be sent; nothing is sent, nothing is changed
+$ sala mockup export-to-stackshot               # the copy
+```
+
+- **What is sent.** One call for each page and each saved version, versions oldest first and then the page: its number, the version's id (the saved file's name without `.html`; none for the page), its bytes in base64, size, SHA-256, the file's time and the highest number the store has given (the board's counter never goes below it). Bytes, numbers, ids and times are kept as they are. The pages' own title and item are not sent: the store holds neither. The versions of a page that is gone are left out, and the output says how many.
+- **The check.** Each answer carries the SHA-256 the board stored. A hash that is not the one sent stops the run (exit 1) and names the page.
+- **Rerun.** What the board already holds is answered `unchanged`; a run in which every answer is `unchanged` ends with `nothing changed`. A page revised since the last run is `replaced` and its new version `added`. Run it again after the last `update`, before the cutover.
+- **The board's switch.** The import is off on the board unless its operator turns it on for the move. While it is off the command sends nothing, says so and exits 0. It stops at the first call the board refuses (exit 1), and a rerun starts over.
+- **Address and credential.** `STACKSHOT_URL`, else `client.url` in `~/.config/stackshot` (under `XDG_CONFIG_HOME` when that is set); this machine's token, `client.token` there, and never a caller's pass (the import takes none). Plain `http` is refused except for this box's own address. The token is never printed.
+- **Sala's own files** (pages, versions, counter) are only read, under the store's lock: never changed, moved or deleted. They stay as they are through the hold period; going back is not using the board's copy.
+- Not part of it: switching writes to the board, retiring the old store, cleanup.
 
 ## Settings
 
@@ -165,5 +183,5 @@ With `SALA_CANVAS_FORWARD=on` (also `1`, `true`, `yes`) and `SALA_CANVAS_FORWARD
 
 All of them are read from `~/.config/salamander/config` (a plain `NAME=value` line) or from the environment; a line in the config wins over the environment, as for every sala setting. The daily `sala-mockup-clean.service` has only `PATH` in its environment, so for it the config file is the one source.
 
-Tests: `tests/mockup.sh` (numbering, atomic counter, refusals, new-window targets on `add` and `update`, `update` and its versions, `history`, `undo`, `remove` with its link refusal and `--force`, both cleanup rules with a stub reader and fake sizes and ages, the unit files) and `web/tests/test_mockup.py` (the route, its headers, a revision served on the next load, the history icon and the version view with their
+Tests: `tests/mockup.sh` (`export-to-stackshot` against a fake import server, `tests/fake-canvas-import.py`: dry run, the copy, rerun, import off, refusals; numbering, atomic counter, refusals, new-window targets on `add` and `update`, `update` and its versions, `history`, `undo`, `remove` with its link refusal and `--force`, both cleanup rules with a stub reader and fake sizes and ages, the unit files) and `web/tests/test_mockup.py` (the route, its headers, a revision served on the next load, the history icon and the version view with their
 addresses and refusals, and a real headless browser at a 390 px phone width in light and dark).
