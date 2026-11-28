@@ -16,7 +16,7 @@ from pathlib import Path
 
 from starlette.testclient import TestClient
 
-from machines_world import FOLLOWED_AT, TOML, list_file, settings, world
+from machines_world import FOLLOWED_AT, TOML, list_file, machine_json, settings, update, world
 from sala_web import machines as M
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -60,6 +60,26 @@ def test_a_fleet_state_name_beats_the_names_file_and_a_letter_with_no_name_is_no
         order = M.card_order(settings(w), [])
     assert [(e.name, e.letter) for e in order][:4] == [("alpha-box", "a"), ("beta-box", "b"), ("gamma-box", "c"), ("delta-renamed", "d")]
     assert "q" not in [e.letter for e in order]
+
+
+def test_a_machine_the_list_names_with_no_letter_takes_the_letter_the_fleet_state_gives_it_and_keeps_its_puller_and_its_place():
+    with world() as w:
+        w.names.write_text(w.names.read_text().replace("delta-os\tdelta-box\td\n", "theta-os\tTheta-Box\t\ndelta-os\tdelta-box\td\n"))
+        iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(w.now - 60))
+        (w.state / "clients" / "fleet" / "t").mkdir()
+        (w.state / "clients" / "fleet" / "t" / "machine.json").write_text(json.dumps(machine_json("t", "theta-box", checked=iso, updates=[update("claude code", False, "2026-11-04T03:00:00Z", "no space left", "2.1.0", "2.1.5")])))
+        vf = w.state / "site" / "versions.json"
+        v = json.loads(vf.read_text())
+        v["packages"][0]["machines"]["t"], v["packages"][0]["machine_state"]["t"] = "2.1.0", "live"
+        vf.write_text(json.dumps(v))
+        order = M.card_order(settings(w), [])
+        d = collect(w)
+    names = [c["name"] for c in d["machines"]["cards"]]
+    assert [(e.name, e.letter) for e in order][:5] == [("alpha-box", "a"), ("beta-box", "b"), ("gamma-box", "c"), ("theta-box", "t"), ("delta-box", "d")]
+    assert names.count("theta-box") == 1 and names.index("theta-box") == 3     # one card, in the list's position
+    assert online(d, "theta-box") is True                                      # its machine.json check-in, a minute old
+    assert rows(d, "theta-box") == [("claude code", "2.1.0", "update", "→ 2.1.5")]
+    assert card(d, "theta-box")["alert"] is True and card(d, "theta-box")["alerts"]   # its failed update reaches the card
 
 
 # ── the version rows and their merge ─────────────────────────────────────────
@@ -163,6 +183,16 @@ def test_the_lists_versions_fill_only_a_machine_with_none_from_a_puller_and_an_e
         assert rows(d, n) == rows(before, n) and rows(d, n)              # the puller's (or the ssh host's) rows, as before, none replaced or blanked
     assert rows(d, "gamma-box") == [("claude", "2.1.9", "unknown", "latest unknown"), ("sala", "abc1234", "unknown", "latest unknown")]
     assert rows(before, "gamma-box") == []
+
+
+def test_the_lists_reading_is_online_at_exactly_900_s_and_unknown_at_901_s():
+    with world(now=float(int(time.time()))) as w:   # a whole-second clock: `checked` is written in whole seconds
+        list_file(w, "a", [listed("gamma-box", w.now, age=900, online=True)])
+        edge = collect(w)
+        list_file(w, "a", [listed("gamma-box", w.now, age=901, online=True)])
+        past = collect(w)
+    assert online(edge, "gamma-box") is True and online(past, "gamma-box") is None
+    assert M.resolve_online(M.Signals(None, M.ListReading(True, {}, 900.0))) is True and M.resolve_online(M.Signals(None, M.ListReading(True, {}, 901.0))) is None
 
 
 def test_resolve_online_is_the_one_rule_for_the_three_readings():

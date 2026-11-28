@@ -243,9 +243,17 @@ def card_order(s: Settings, hosts: list[str]) -> list[Entry]:
             letters.add(letter)
         (retired if m.get("retired") else live).append(Entry(name, letter, bool(m.get("retired"))))
     for letter, name in state.items():
-        if letter not in letters and name.casefold() not in seen:
+        if letter in letters:
+            continue
+        if name.casefold() not in seen:
             seen.add(name.casefold())
             live.append(Entry(name, letter))
+            continue
+        for i, e in enumerate(live):   # the list names this machine with no letter: it keeps its place and takes the letter the fleet state gives it
+            if e.letter == "" and e.name.casefold() == name.casefold():
+                live[i] = Entry(name, letter)
+                letters.add(letter)
+                break
     for h in hosts:
         if h.casefold() not in seen:
             seen.add(h.casefold())
