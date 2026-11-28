@@ -93,8 +93,14 @@ async function apiFetch(url, opts = {}, { tries = 5 } = {}) {
 /* ---------- markdown ---------- */
 if (window.marked) noSingleTildeStrike(marked);  // only ~~x~~ strikes; a lone ~ is text (shared.js)
 // every link in a message opens in a new tab, whatever its address (a page of this site included): the page itself is never left, so the browser's
-// "Leave site?" prompt cannot fire and the session is not lost
-const NEW_TAB = { target: "_blank", rel: "noopener noreferrer" };
+// "Leave site?" prompt cannot fire and the session is not lost. One exception: in the installed app a new tab is a new app window whose Back closes
+// the whole app, so a link to a page of this site opens in the same window there. Read at render time; {} means no target and no rel.
+function linkTarget(href) {
+  let own = false;
+  try { own = new URL(href, location.href).origin === location.origin; } catch { /* malformed: a new tab */ }
+  if (own && window.matchMedia("(display-mode: standalone)").matches) return {};
+  return { target: "_blank", rel: "noopener noreferrer" };
+}
 if (window.DOMPurify) {
   DOMPurify.addHook("uponSanitizeElement", (node, data) => {
     if (node.nodeType !== 1) return;
@@ -106,8 +112,8 @@ if (window.DOMPurify) {
     // every link opens in a new tab, a drawing's and an image map's too; a formula's element is no link
     if (node.namespaceURI === "http://www.w3.org/1998/Math/MathML") { node.removeAttribute("href"); node.removeAttribute("xlink:href"); }
     else if (node.localName === "a" || node.localName === "area") {
-      node.setAttribute("target", NEW_TAB.target);
-      node.setAttribute("rel", NEW_TAB.rel);
+      const t = linkTarget(node.getAttribute("href") ?? "");
+      for (const k of ["target", "rel"]) { if (t[k]) node.setAttribute(k, t[k]); else node.removeAttribute(k); }
     }
   });
 }
@@ -313,7 +319,7 @@ function markWrappedLinks(...roots) {
 // text nodes and <a> elements from linkTokens (shared.js), never innerHTML. A phone showed
 // "[board#N](https://board.example.test/items/N)" as plain text in these.
 const linkNodes = (text) => linkTokens(text).map((t) =>
-  t.href ? el("a", { href: t.href, ...NEW_TAB, text: t.text }) : document.createTextNode(t.text));
+  t.href ? el("a", { href: t.href, ...linkTarget(t.href), text: t.text }) : document.createTextNode(t.text));
 const linkedPre = (text) => el("pre", {}, ...linkNodes(text));
 
 /* ---------- prefs ---------- */
@@ -3851,7 +3857,7 @@ function linkCard(c) {
   const kids = [c.title ? el("span", { class: "lc-t", text: String(c.title) }) : el("span", { class: "lc-t", ...label })];
   if (c.title) kids.push(el("span", { class: "lc-l", ...label }));
   kids.push(el("span", { class: "lc-o", ...tx("chat.card.opens") }));
-  return el("a", { class: "link-card", href, ...NEW_TAB }, ...kids);
+  return el("a", { class: "link-card", href, ...linkTarget(href) }, ...kids);
 }
 
 // the chat session's kept-back turns (chatkeep.py): one quiet line each, in the thread where the turn started, drawn only while the strip's switch is on

@@ -1806,7 +1806,7 @@ a tap on `https://<host>/mockup/<n>` in a reply replaces the chat in that window
 So the server puts one plain link at the top of the body when it serves a page (`mockup.with_back_link`; the stored file is not changed): "Back to sala", an ordinary `<a href="../chat">` (relative, so it works under any path prefix;
 `/chat` answers a 302 to the chat session, or to the main page with none set). It is in the page's flow, not fixed, so it covers nothing; 44 px high at least, as wide as the page and no wider, styled inline (`all:initial`, so the
 page's own sheet does not change it). It goes right after the opening `<body>` tag (a tag inside a script, style or comment does not count); a page without a body gets it after `</head>`, else after `<html>`, else after the
-doctype. Every link to a mockup page, one of sala's own (`/mockup/<n>` and `/mockup/<n>/versions/<id>`, same origin) included, in a reply (markdown, or a bare address in a prompt, a notice or a tool result) or in a link card, has `target=_blank` and `rel="noopener noreferrer"` (`NEW_TAB` in `app.js`), so it opens in a new tab and the chat's page is never left: a link that followed the page's own tab made the browser ask "Leave site?" and lost the session page. The mockup page's own "Back to sala" bar is unchanged. Sala's own chat addresses (`s/<name>`) are as before (taken by sala, no reload). `mailto:`, `tel:` and in-page `#` anchors are as before.
+doctype. Every link to a mockup page, one of sala's own (`/mockup/<n>` and `/mockup/<n>/versions/<id>`, same origin) included, in a reply (markdown, or a bare address in a prompt, a notice or a tool result) or in a link card, has `target=_blank` and `rel="noopener noreferrer"` (`linkTarget` in `app.js`), so it opens in a new tab and the chat's page is never left: a link that followed the page's own tab made the browser ask "Leave site?" and lost the session page. One exception: in the installed app (display mode `standalone`) a new tab is a new app window whose Back closes the whole app, so a link to a page of sala's own origin carries no `target` and no `rel` there and opens in the same window; a link to another origin stays `_blank` everywhere. The mockup page's own "Back to sala" bar is unchanged. Sala's own chat addresses (`s/<name>`) are as before (taken by sala, no reload). `mailto:`, `tel:` and in-page `#` anchors are as before.
 
 ## The chat session
 
@@ -2685,7 +2685,7 @@ path against Claude Code itself, start one on a private server
 
 The frontend is `src/sala_web/static/` (one HTML file, vanilla JS, CSS, no build step). A reply (and its thinking) is
 markdown, rendered by `marked` and sanitized by `DOMPurify` (`md()`: every link opens in a new tab with
-`rel="noopener noreferrer"`, one to a mockup page of sala's own included; a `javascript:` URL loses its href). A reply keeps what `DOMPurify` keeps by default, drawings
+`rel="noopener noreferrer"`, one to a mockup page of sala's own included, except in the installed app, where a link to sala's own origin opens in the same window; a `javascript:` URL loses its href). A reply keeps what `DOMPurify` keeps by default, drawings
 (`svg`), video, audio, formulas (`math`) and its own inline `style` included, and its box (`.md`, `style.css`) has layout and
 paint containment: nothing the reply draws, positioned, fixed, moved, scaled, raised, shadowed or pulled by a negative margin,
 paints, takes a click or stretches the page outside the box. The one
