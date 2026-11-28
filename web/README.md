@@ -1117,7 +1117,7 @@ the width and the display mode, so a resize or a rotation changes the next actio
   taken as it is and recorded. It is not walked back over: an entry without a record is also what an older sala left in
   a tab still open, and a Back onto one of those must show that page. Every in-page link to a view (`s/<name>`, `overview`)
   stays a real `<a href>` (Ctrl/Cmd/Shift/middle click open a tab); a plain click on one follows the rules. That holds for
-  a link in a reply too: every link there is `target=_blank` (a link to one of sala's own mockup pages too, *Mockup pages*), but one to a view of sala's own (a relative
+  a link in a reply too: every link there is `target=_blank` (a link to one of sala's own mockup pages too, *Canvas pages*), but one to a view of sala's own (a relative
   `s/<name>` or the full `https://sala.example.com/s/<name>`, or either in the older `#s=<name>` form) is taken by sala like the sidebar's, so on a phone the
   installed app does not open Chrome's in-app view; a link to another origin (stackshot, GitHub) or another path still opens
   outside sala. A
@@ -1905,7 +1905,7 @@ card under its text, for every reply the session's reads send (the last page, an
 `chatpage.cards`'s rule (each address once, at most six, a Canvas's title from the local Canvas store, an artifact's from the link text, any other link none) over the reply's text blocks and puts `cards` on the message,
 `[{kind: "mockup" | "artifact", url, title, n (a Canvas only)}]`; a message with no such link has no `cards` key and another session's messages never have one. Nothing is fetched, by the server or by the page. The page draws each card in
 `renderMessage`, the one renderer every session uses (`linkCard` in `app.js`, called for an assistant message that has `cards`), as one `<a class="link-card">` under the reply's text and before its copy row: the title (or, with none, the kind of
-page), the kind in a smaller line ("Canvas 7", "Claude artifact") and "opens a page". A Canvas card and a claude.ai artifact card both open in a new tab with `rel="noopener noreferrer"` (*Mockup pages*); the keyboard reaches it like any link, and a card whose address is neither shape is not drawn (the link
+page), the kind in a smaller line ("Canvas 7", "Claude artifact") and "opens a page". A Canvas card and a claude.ai artifact card both open in a new tab with `rel="noopener noreferrer"` (*Canvas pages*); the keyboard reaches it like any link, and a card whose address is neither shape is not drawn (the link
 stays the plain link in the text). The words are the keys `chat.card.*` in English and Korean and follow a language change in place. It is sala's own card look: the panel gray, the border and the 8 px corner of the tool-call folds, the
 themes' tokens (so it follows the dark and light palettes and the stored color look), the accent focus ring, no color of its own. Like everything in the view it never makes the page wider: the card shrinks to the thread (420 px at most) and every
 line of it breaks anywhere.
