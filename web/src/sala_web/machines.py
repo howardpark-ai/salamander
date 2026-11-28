@@ -5,7 +5,7 @@ with its age.
 Sources (all read-only; a missing or unreadable one makes the tab say "no reading yet", never an error):
 
   site/versions.json              <stackshot state>/site/versions.json: the packages (name, installed, latest, state, machines,
-                                  machine_state) and the machines read over ssh (ssh_hosts). The card rows come from it.
+                                  machine_state). The card rows come from it.
   clients/fleet/<letter>/machine.json   <stackshot state>/clients/fleet/<letter>/machine.json: the fleet machine's name, its last setup
                                   run (setup), update attempts (updates) and the commit its stackshot checkout is at (stackshot). A
                                   failed one is a line inside its card.
@@ -13,31 +13,28 @@ Sources (all read-only; a missing or unreadable one makes the tab say "no readin
                                   (40 hex characters). Absent or unreadable: the server's commit is unknown.
   fleet-names.tsv                 stackshot.toml [paths] fleet_names: os hostname, fleet name, board letter, tab-separated. Read through
                                   lib/machines.py `machine_list()` (below), which also reads the other machine files.
-  stackshot.toml                  [fleet] publisher_letter (the machine that runs stackshot), [machines_panel] ssh_hosts (machines with
-                                  no fleet letter), [paths] state / fleet_names; the Settings fields name where each file is (config.py).
+  stackshot.toml                  [fleet] publisher_letter (the machine that runs stackshot), [paths] state / fleet_names; the Settings fields name where each file is (config.py).
   machine-follow/machines.toml    the machines that follow the coordinator (run_on; one [machines.<host>] table each).
   machine-follow/<host>.json      when each one last followed (at_epoch), written by machine-follow.
 
 WHICH machines there are, with their names and letters, comes from sala's own list of the fleet, `machine_list()` in lib/machines.py (the fleet names
 file, and beside it the candidates, ssh and host-record files, with the follow list: the machines registry the CLI's `sala machines` prints). A
 retired machine (its letter reserved in the names file) is a card too, last and greyed; a machine the list knows by name alone, with no letter, is a card
-as well. The cards follow the list's own order (the order `sala machines` prints and the heartbeat posts); a letter only stackshot's fleet state names, and
-an `ssh_hosts` word the list does not know, come after the list's live machines. Two more things come from the list, as the heartbeat writes it
+as well. The cards follow the list's own order (the order `sala machines` prints and the heartbeat posts); a letter only stackshot's fleet state names comes after the list's live machines. No `ssh_hosts` word is read, from the settings file or
+from versions.json: the list alone names the machines. Two more things come from the list, as the heartbeat writes it
 (`<live store>/<letter>/machines.json`, `SALA_HEARTBEAT_STATE_DIR`): a machine's `online` and `versions`. Each is read only while the list's `checked` is no
 older than LIST_FRESH_S; an older list counts as unknown, never as online. The failures and the follow line still come from the files above.
 
 The merge is stackshot's own, written again from its code so that the two pages agree and no machine is named here:
 
-  order    the list's order, retired machines last (see above); then the fleet-state letters the list does not know, then the ssh hosts
-           that are not in the list, in the order stackshot.toml lists them; the retired ones go after all of those.
+  order    the list's order, retired machines last (see above); then the fleet-state letters the list does not know; the retired ones go after those.
   online   the puller's check-in first: a package's `machine_state` of the machine in versions.json, else `online` and `checked` of its
            clients/fleet/<letter>/machine.json, fresh within stackshot.toml [client] online_minutes (default 10). Only a machine with no
            puller takes the list's `online`. A retired machine shows "retired" and no online reading (resolve_online).
   versions the puller's rows as below; the list's `versions` fill only a machine that has no version from a puller.
   rows     a package row per package, in the order versions.json lists them. A fleet machine takes its row from versions.json's
-           per-machine versions; a machine that is also an ssh host takes the ssh row while the host answers (the host is read live)
-           and the fleet's row once it does not (stackshot render.py fleet_card). A package with no per-machine versions shows
-           under the publisher only.
+           per-machine versions (stackshot render.py fleet_card). A package with no per-machine versions shows under the
+           publisher only.
   alerts   a failed setup run, and every package whose latest update attempt failed, become a line in the card and mark it
            (stackshot render.py machine_alerts). The failed attempt to update a box's own stackshot checkout ("stackshot checkout") is
            judged by where the box is, not by that attempt alone: while the commit the box reports equals the server's commit the
@@ -213,21 +210,9 @@ def _fleet_state_names(s: Settings) -> dict[str, str]:
     return out
 
 
-def ssh_host_names(toml: dict) -> list[str]:
-    cfg = (toml.get("machines_panel") or {}).get("ssh_hosts") or []
-    if isinstance(cfg, str):
-        cfg = [cfg]
-    out: list[str] = []
-    for h in cfg if isinstance(cfg, list) else []:
-        h = _text(h)
-        if h and h not in out:
-            out.append(h)
-    return out
-
-
-def card_order(s: Settings, hosts: list[str]) -> list[Entry]:
+def card_order(s: Settings) -> list[Entry]:
     """The cards in the list's order (retired last, as lib/machines.py orders it). The fleet state's own `fleet` name of a letter beats the list's. After the
-    list's live machines come the fleet-state letters the list does not know, then the ssh `hosts` the list does not name; the retired machines go last of all."""
+    list's live machines come the fleet-state letters the list does not know; the retired machines go last of all."""
     state = _fleet_state_names(s)
     live: list[Entry] = []
     retired: list[Entry] = []
@@ -254,10 +239,6 @@ def card_order(s: Settings, hosts: list[str]) -> list[Entry]:
                 live[i] = Entry(name, letter)
                 letters.add(letter)
                 break
-    for h in hosts:
-        if h.casefold() not in seen:
-            seen.add(h.casefold())
-            live.append(Entry(h, ""))
     return live + retired
 
 
@@ -399,39 +380,6 @@ def fleet_rows(letter: str, publisher: str, packages: list[dict]) -> dict[str, d
     return out
 
 
-def host_rows(host: dict, packages: list[dict]) -> dict[str, dict]:
-    """The package rows of an ssh-read host. An unreachable host shows the versions it last had as offline, or one `offline` row (package "")."""
-    pk = host.get("packages") if isinstance(host.get("packages"), dict) else {}
-    up = host.get("reachable") is not False
-    out: dict[str, dict] = {}
-    for p in packages:
-        name = _text(p["name"])
-        inst = _text(pk.get(name))
-        if not inst:
-            continue
-        latest = p.get("latest")
-        latest = latest if latest and latest != "?" else ""
-        state = "offline" if not up else ("update" if _behind(inst, latest) else ("latest" if latest else "unknown"))
-        out[name] = _row(name, inst, state, latest)
-    if not out and not up:
-        out[""] = _row("", "", "offline", "")
-    return out
-
-
-def card_rows(letter: str, publisher: str, host: dict | None, packages: list[dict]) -> list[dict]:
-    """One machine's rows. Without an ssh host: the fleet's. With one (the same machine): per package the ssh row while the host
-    answers, else the fleet's row (the host's last-known row only for a package the fleet does not know); the host's lone `offline`
-    row only when neither has a package."""
-    f = fleet_rows(letter, publisher, packages) if letter else {}
-    if host is None:
-        return list(f.values())
-    p = host_rows(host, packages)
-    up = host.get("reachable") is not False
-    names = [_text(x["name"]) for x in packages]
-    merged = [((p.get(n) or f[n]) if up else (f.get(n) or p[n])) for n in names if n in p or n in f]
-    return merged or list(p.values())
-
-
 def server_commit(state: Path | None) -> str:
     """The commit stackshot's server tells the boxes to follow, from `clients/advertised-commit` in its state folder; "" when the file is
     missing, unreadable or does not hold one commit (then a card's checkout is judged by its last attempt alone, as before)."""
@@ -511,7 +459,7 @@ def follow_line(name: str, publisher_name: str, follow: dict | None, state_dir: 
 
 
 def _list_rows(rows: list[dict], listed: ListReading | None) -> list[dict]:
-    """The rows of a machine with the list's versions added when no row has a version: a puller's (or an ssh host's) reading is never replaced or blanked."""
+    """The rows of a machine with the list's versions added when no row has a version: a puller's reading is never replaced or blanked."""
     if listed is None or not listed.fresh or not listed.versions or any(r["version"] for r in rows):
         return rows
     return rows + [_row(k, v, "unknown", "") for k, v in listed.versions.items()]
@@ -522,10 +470,6 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
     if not isinstance(doc, dict):
         return {"ok": False, "reason": "stackshot has not written the machines' versions yet", "ts": None, "cards": []}
     packages = _packages(doc)
-    hosts: dict[str, dict] = {}
-    for h in doc.get("ssh_hosts") if isinstance(doc.get("ssh_hosts"), list) else []:
-        if isinstance(h, dict) and _text(h.get("name")):
-            hosts.setdefault(_text(h["name"]), h)
     follow = _toml(s.follow_machines_file)
     server = server_commit(s.stackshot_state)
     listed = list_readings(s, now)
@@ -537,7 +481,7 @@ def machines_section(s: Settings, toml: dict, now: float, order: list[Entry], pu
         lr = listed.get(e.name.casefold())
         online = None if e.retired else resolve_online(Signals(puller_online(e.letter, packages, m, now, minutes), lr))
         cards.append({"name": e.name, "retired": e.retired, "online": online, "alert": bool(alerts),
-                      "rows": _list_rows(card_rows(e.letter, publisher, hosts.get(e.name), packages), lr),
+                      "rows": _list_rows(list(fleet_rows(e.letter, publisher, packages).values()) if e.letter else [], lr),
                       "alerts": alerts, "follow": follow_line(e.name, publisher_name, follow, s.follow_state_dir)})
     return {"ok": True, "reason": "", "ts": _mtime(s.stackshot_state / "site" / "versions.json"), "cards": cards}
 
@@ -550,7 +494,7 @@ def collect(s: Settings, toml: dict | None = None, now: float | None = None) -> 
         toml = C._stackshot_toml()
     now = datetime.now(timezone.utc).timestamp() if now is None else now
     publisher = _text((toml.get("fleet") or {}).get("publisher_letter")) or "a"
-    order = card_order(s, ssh_host_names(toml))
+    order = card_order(s)
     publisher_name = next((e.name for e in order if e.letter == publisher), "")
     machines = machines_section(s, toml, now, order, publisher, publisher_name)
     return {"generated": now, "tzLabel": TZ.label(), "updated": machines.get("ts"), "machines": machines}   # the footer's reading: the versions file's time

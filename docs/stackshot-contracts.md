@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 67
+contract-version: 68
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -331,6 +331,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   listed, front or background; the side record ends as it does with the setting unset, and the registry row is tagged with the project and
   `no_role=1` (no `role`), so the session shows as one made by hand. With the setting unset nothing changes. No route, body or answer changes.
 - **67** — Sat Nov 28th 2026. Interface 30 (Machines tab files): the tab's cards now follow sala's own machine list in its order, retired machines last and greyed, and a machine the list knows by name alone is a card. A machine's online state is the puller's check-in first (`machine_state` in `site/versions.json`, else `online` and `checked` of its `machine.json` within `[client] online_minutes`, default 10), and only a machine with no puller takes the list's `online`, read from the heartbeat's `machines.json` (interface 39) while its `checked` is no older than 900 s; an older list is unknown. The list's `versions` fill a machine that has no version from a puller and never replace one. The `GET /api/machines` answer gains `retired` and `online` on each card. No file stackshot writes changes meaning; `SALA_HEARTBEAT_STATE_DIR` is now also read by sala-web.
+- **68** — Sun Nov 29th 2026. Interface 30 (Machines tab files): sala-web no longer reads `[machines_panel] ssh_hosts` from `stackshot.toml` or `ssh_hosts` from `site/versions.json`. The tab shows only the machines of sala's list, and a card's rows are the fleet's rows. A stale key in either file is ignored. No file stackshot writes changes meaning.
 
 ## How each entry reads
 
@@ -1050,11 +1051,10 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 
 - **Direction**: stackshot → sala web (files stackshot writes; sala-web reads them, read-only, at each request of `GET /api/machines`).
 - **Mechanism**: under stackshot's state folder (`SALA_WEB_STACKSHOT_STATE`, else `[paths] state` in `stackshot.toml`, else `$XDG_STATE_HOME/stackshot`):
-  `site/versions.json` (`packages: [{name, installed, latest, state, machines: {<letter>: version}, machine_state: {<letter>: text}, hosts}]`, `ssh_hosts:
-  [{name, reachable, checked, packages: {<package>: version}}]`) and `clients/fleet/<letter>/machine.json` (`setup: {ok, step, at, reason}`, `updates: [{what, ok, at, reason, from, to}]`, `stackshot`: the box's checkout commit, since version 40) and
+  `site/versions.json` (`packages: [{name, installed, latest, state, machines: {<letter>: version}, machine_state: {<letter>: text}, hosts}]`; its `ssh_hosts` key is no longer read, since version 68) and `clients/fleet/<letter>/machine.json` (`setup: {ok, step, at, reason}`, `updates: [{what, ok, at, reason, from, to}]`, `stackshot`: the box's checkout commit, since version 40) and
   `clients/advertised-commit` (the commit the server tells the boxes to follow: one 40-hex line, since version 40). The card drops a failed `stackshot checkout` attempt while `stackshot` equals the
   advertised commit, unless the attempt's reason starts `reload failed` and its `to` is the first 12 characters of `stackshot`; with either commit missing the last attempt decides. Also read:
-  `[fleet] publisher_letter` and `[machines_panel] ssh_hosts` in `stackshot.toml`, and a machines list (`machines.toml`) and
+  `[fleet] publisher_letter` in `stackshot.toml` (`[machines_panel] ssh_hosts` is no longer read, since version 68), and a machines list (`machines.toml`) and
   per-host `<host>.json` (`at_epoch`) kept in a host config repo and under `$XDG_STATE_HOME`. WHICH machines exist, with their names and letters (from version 59), is sala's machine list,
   `machine_list()` in `lib/machines.py`: the fleet names TSV (interface 16) and, in the places beside it, the tailnet candidates, the ssh fleet config, the host record (`machine-holds.toml`) and
   the follow list, all read-only; a machine one file names and another does not is listed with the missing parts empty. A letter the names file reserves for a machine that is gone (a `# <letter> = <name>, retired` comment)

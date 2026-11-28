@@ -35,21 +35,31 @@ def rows(d: dict, name: str) -> list[tuple]:
 
 
 # ── which machines, in which order ───────────────────────────────────────────
-def test_the_machines_are_the_publisher_then_the_fleet_by_letter_then_the_ssh_hosts_with_no_machine_listed_in_the_app():
+def test_the_machines_are_the_lists_in_its_order_with_no_machine_named_in_the_app():
     with world() as w:
         d = collect(w)
     assert [c["name"] for c in d["machines"]["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"]
-    # a host that is also a fleet machine is that machine's one card (eps-host is in the names file and in the ssh list, twice)
     assert [c["name"] for c in d["machines"]["cards"]].count("eps-host") == 1
 
 
-def test_a_machine_that_is_only_in_the_names_file_or_only_in_the_settings_appears_and_the_order_is_the_lists_not_the_publishers():
+def test_the_order_is_the_lists_not_the_publishers():
     with world() as w:
-        d = collect(w, toml={"fleet": {"publisher_letter": "b"}, "machines_panel": {"ssh_hosts": "solo-host"}})
-    # the list's order (names file rows), whichever letter publishes; an ssh word the list does not know comes after it
-    assert [c["name"] for c in d["machines"]["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host", "solo-host"]
+        d = collect(w, toml={"fleet": {"publisher_letter": "b"}})
+    assert [c["name"] for c in d["machines"]["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"]
     assert card(d, "beta-box")["follow"]["text"] == "the machine the others follow"   # the publisher is the machine the others follow, whichever letter it has
-    assert card(d, "solo-host")["rows"] == []                                        # an ssh host versions.json has not read yet: a card with no rows
+
+
+def test_a_stale_ssh_hosts_key_in_the_settings_or_in_versions_json_is_ignored_and_the_list_alone_decides():
+    with world() as w:
+        before = collect(w)
+        vf = w.state / "site" / "versions.json"
+        v = json.loads(vf.read_text())
+        v["ssh_hosts"] = [{"name": "eps-host", "reachable": True, "packages": {"claude code": "9.9.9"}},
+                          {"name": "stale-host", "reachable": True, "packages": {"claude code": "1.0.0"}}]
+        vf.write_text(json.dumps(v))
+        d = collect(w, toml={"fleet": {"publisher_letter": "a"}, "machines_panel": {"ssh_hosts": ["stale-host", "solo-host", "eps-host"]}})
+    assert [c["name"] for c in d["machines"]["cards"]] == [c["name"] for c in before["machines"]["cards"]]
+    assert rows(d, "eps-host") == rows(before, "eps-host") == [("claude code", "2.1.1", "update", "→ 2.1.5")]   # the fleet's row, not a host's 9.9.9
 
 
 def test_a_fleet_state_name_beats_the_names_file_and_a_letter_with_no_name_is_not_a_card():
@@ -57,7 +67,7 @@ def test_a_fleet_state_name_beats_the_names_file_and_a_letter_with_no_name_is_no
         (w.state / "clients" / "fleet" / "d" / "machine.json").write_text(json.dumps({"letter": "d", "fleet": "delta-renamed"}))
         (w.state / "clients" / "fleet" / "q").mkdir()
         (w.state / "clients" / "fleet" / "q" / "machine.json").write_text(json.dumps({"letter": "q"}))
-        order = M.card_order(settings(w), [])
+        order = M.card_order(settings(w))
     assert [(e.name, e.letter) for e in order][:4] == [("alpha-box", "a"), ("beta-box", "b"), ("gamma-box", "c"), ("delta-renamed", "d")]
     assert "q" not in [e.letter for e in order]
 
@@ -72,7 +82,7 @@ def test_a_machine_the_list_names_with_no_letter_takes_the_letter_the_fleet_stat
         v = json.loads(vf.read_text())
         v["packages"][0]["machines"]["t"], v["packages"][0]["machine_state"]["t"] = "2.1.0", "live"
         vf.write_text(json.dumps(v))
-        order = M.card_order(settings(w), [])
+        order = M.card_order(settings(w))
         d = collect(w)
     names = [c["name"] for c in d["machines"]["cards"]]
     assert [(e.name, e.letter) for e in order][:5] == [("alpha-box", "a"), ("beta-box", "b"), ("gamma-box", "c"), ("theta-box", "t"), ("delta-box", "d")]
@@ -92,27 +102,14 @@ def test_the_fleet_rows_say_latest_update_or_offline_by_the_numbers_and_the_pull
     assert rows(d, "gamma-box") == []
 
 
-def test_a_machine_that_is_also_an_ssh_host_shows_the_ssh_row_while_the_host_answers():
+def test_a_machine_with_a_letter_shows_the_fleets_row_and_one_with_none_shows_no_row():
     with world() as w:
         d = collect(w)
-    # the fleet says claude code 2.1.1; the host, read live, says 2.1.4 and also has gbrain
-    assert rows(d, "eps-host") == [("claude code", "2.1.4", "update", "→ 2.1.5"), ("gbrain", "0.5.0", "update", "→ 0.6.0")]
+    assert rows(d, "eps-host") == [("claude code", "2.1.1", "update", "→ 2.1.5")]
+    assert rows(d, "zeta-host") == []
 
 
-def test_when_the_host_stops_answering_the_fleet_row_wins_and_the_hosts_last_rows_only_fill_what_the_fleet_does_not_know():
-    with world(eps_up=False) as w:
-        d = collect(w)
-    assert rows(d, "eps-host") == [("claude code", "2.1.1", "update", "→ 2.1.5"), ("gbrain", "0.5.0", "offline", "offline")]
-    # a host with no fleet row of its own: its last versions show as offline
-    assert rows(d, "zeta-host") == [("claude code", "2.0.0", "offline", "offline")]
-
-
-def test_an_unreachable_host_that_never_answered_is_one_offline_row_and_an_unknown_latest_is_said_so():
-    host = {"name": "h", "reachable": False, "packages": {}}
-    assert M.host_rows(host, [{"name": "claude code", "latest": "1.0.0"}]) == {"": {"package": "", "version": "", "state": "offline", "text": "offline"}}
-    assert M.card_rows("", "a", host, [{"name": "claude code", "latest": "1.0.0"}])[0]["text"] == "offline"
-    up = M.host_rows({"name": "h", "packages": {"x": "1.0"}}, [{"name": "x", "latest": "?"}])
-    assert up["x"]["state"] == "unknown" and up["x"]["text"] == "latest unknown"
+def test_the_version_compare_is_numeric_and_an_unreadable_one_is_not_behind():
     assert M._behind("1.9.0", "1.10.0") is True and M._behind("1.10.0", "1.9.0") is False and M._behind("x", "1.0") is False and M._behind("1.0", "") is False
 
 
@@ -131,11 +128,11 @@ def test_a_retired_machine_is_the_last_card_greyed_with_no_online_reading_and_a_
     with world() as w:
         w.names.write_text(w.names.read_text() + "# g = ghost-box, retired (its letter stays reserved)\n")
         list_file(w, "a", [listed("ghost-box", w.now, online=True)])   # even a fresh list reading says nothing for a retired machine
-        d = collect(w, toml={"fleet": {"publisher_letter": "a"}, "machines_panel": {"ssh_hosts": ["solo-host"]}})
-    assert [c["name"] for c in d["machines"]["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host", "solo-host", "ghost-box"]
+        d = collect(w)
+    assert [c["name"] for c in d["machines"]["cards"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host", "ghost-box"]
     ghost = card(d, "ghost-box")
     assert ghost["retired"] is True and ghost["online"] is None and ghost["rows"] == []
-    assert all(card(d, n)["retired"] is False for n in ("alpha-box", "solo-host"))
+    assert all(card(d, n)["retired"] is False for n in ("alpha-box", "zeta-host"))
 
 
 def test_the_puller_decides_online_when_it_and_the_list_disagree():
@@ -179,8 +176,8 @@ def test_the_lists_versions_fill_only_a_machine_with_none_from_a_puller_and_an_e
         list_file(w, "a", [listed("alpha-box", w.now, versions={}), listed("beta-box", w.now, versions={"claude": "0.0.1"}), listed("eps-host", w.now, versions={"x": "1"}),
                            listed("gamma-box", w.now, versions={"claude": "2.1.9", "sala": "abc1234"})])
         d = collect(w)
-    for n in ("alpha-box", "beta-box", "delta-box", "eps-host", "zeta-host"):
-        assert rows(d, n) == rows(before, n) and rows(d, n)              # the puller's (or the ssh host's) rows, as before, none replaced or blanked
+    for n in ("alpha-box", "beta-box", "delta-box", "eps-host"):
+        assert rows(d, n) == rows(before, n) and rows(d, n)              # the puller's rows, as before, none replaced or blanked
     assert rows(d, "gamma-box") == [("claude", "2.1.9", "unknown", "latest unknown"), ("sala", "abc1234", "unknown", "latest unknown")]
     assert rows(before, "gamma-box") == []
 
