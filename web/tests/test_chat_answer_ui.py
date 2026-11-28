@@ -175,7 +175,6 @@ def other():
 def own_setup(tmp_path, monkeypatch):
     """No setting of the machine's own, and the test's folder removed at its end."""
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "sala-config"))
-    monkeypatch.delenv("SALA_CHAT_LAYER", raising=False)
     yield
     shutil.rmtree(tmp_path, ignore_errors=True)
 
@@ -248,19 +247,15 @@ def talk(*replies: str) -> list[dict]:
     return out
 
 
-def open_answer(browser, served, monkeypatch, waiting: list[dict], replies=("Nothing new to report.",), size=PHONE, layer: str | None = "on",
+def open_answer(browser, served, monkeypatch, waiting: list[dict], replies=("Nothing new to report.",), size=PHONE,
                 timing: dict | None = None, listed: bool = True) -> None:
     """The chat session's page with `waiting` as its first list (opened unless `listed` is False) and `replies` in its thread."""
     write(served, *talk(*replies))
-    if layer is None:
-        monkeypatch.delenv("SALA_CHAT_LAYER", raising=False)
-    else:
-        monkeypatch.setenv("SALA_CHAT_LAYER", layer)
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB % json.dumps(api_chat(waiting=waiting))})
     if timing:
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": TIMING % json.dumps(timing)})
-    open_page(browser, served, monkeypatch, size)
+    open_page(browser, served, monkeypatch, size, layer=True)
     wait(browser, f"!document.querySelector('#chat-strip').hidden && {ROWS}.length === {len(waiting)}")
     if waiting and listed:
         wait(browser, "!document.querySelector('#chat-strip-wait').hidden")
@@ -1016,15 +1011,6 @@ def test_no_sideways_scroll_with_frames_open(served, browser, monkeypatch, frame
 
 
 # ── where nothing of this is ─────────────────────────────────────────────────
-def test_with_the_setting_off_the_rows_and_the_thread_are_as_before(served, browser, monkeypatch, frames):
-    open_answer(browser, served, monkeypatch, [frames.row(1)], replies=("item#1 is ready.\n[card: item#1]",), layer=None)
-    time.sleep(0.5)
-    got = browser.evaluate(f"[typeof window.SalaAnswerFrame, document.querySelectorAll('iframe, .ans, .ans-under, .ans-list').length, "
-                           f"{ROWS}[0].querySelector('a.wait-link').href, {ROWS}[0].children.length]")
-    assert got == ["undefined", 0, frames.url(1), 1], got
-    assert frames.loads == []
-
-
 def test_another_sessions_page_has_nothing_of_it_also_after_the_chat(served, browser, monkeypatch, frames):
     add_session(served, OTHER, OTHER_SID, [human("What waits?", 1), assistant("item#1 is named here too.", 2)])
     open_answer(browser, served, monkeypatch, [frames.row(1)], replies=("item#1 is ready.\n[card: item#1]",))

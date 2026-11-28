@@ -71,8 +71,16 @@ def code_transcript() -> str:
                                              "lines in a narrow window, so the width of the text matters.\n"}], "p-2", model="claude-opus-5-5"))
 
 
-def open_page(browser, served, monkeypatch, size, doc=None, chat=NAME, hash_=None, ready=True) -> None:
-    """The page at `size` with SALA_CHAT_SESSION=`chat` (None: unset) and api/chat answering `doc` (None: the real answer)."""
+# A page whose layer files (chatlayer.js, chatanswer.js) are not there: the shared script finds no window.SalaThreadLayer or window.SalaAnswerFrame and draws the chat
+# session's thread itself, as it does for a sleeping chat session. Most tests of the session view's own drawing open the page this way; the layer's tests ask
+# for the layer (open_page(..., layer=True)).
+NO_LAYER = """(() => { for (const k of ['SalaThreadLayer', 'SalaAnswerFrame'])
+  Object.defineProperty(window, k, { get: () => undefined, set: () => {}, configurable: true }); })()"""
+
+
+def open_page(browser, served, monkeypatch, size, doc=None, chat=NAME, hash_=None, ready=True, layer=False) -> None:
+    """The page at `size` with SALA_CHAT_SESSION=`chat` (None: unset) and api/chat answering `doc` (None: the real answer); `layer`: the chat session's own layer
+    (without it the page is drawn as if the layer's files had not loaded)."""
     if chat is None:
         monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
     else:
@@ -80,6 +88,8 @@ def open_page(browser, served, monkeypatch, size, doc=None, chat=NAME, hash_=Non
     browser.send("Page.enable")
     browser.send("Page.navigate", {"url": "about:blank"})           # a second open in one test must be a real load, not a change of the hash
     assert wait_for(browser, "location.href === 'about:blank'", 10.0)
+    if not layer:
+        browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": NO_LAYER})
     if doc is not None:
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub(doc)})
     browser.width, browser.height = size
