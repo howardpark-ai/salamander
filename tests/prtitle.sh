@@ -60,6 +60,9 @@ echo "== job summary"
 sum=$T/summary
 GITHUB_STEP_SUMMARY=$sum PR_TITLE='feat!: use `x`' bash "$S" >/dev/null 2>&1
 [ "$(wc -l < "$sum")" = 1 ] && grep -q '\*\*minor\*\* bump' "$sum" && ! grep -q 'use `x`' "$sum" && ok "one summary line, the bump named, the backtick replaced" || bad "summary: $(cat "$sum")"
+sum2=$T/summary2
+GITHUB_STEP_SUMMARY=$sum2 PR_TITLE=$'fix: ok\n::error::pwned' bash "$S" >/dev/null 2>&1
+[ "$(wc -l < "$sum2")" = 1 ] && ! grep -q '^::' "$sum2" && ok "a newline and '::error::' in the title: one summary line, none starting with '::'" || bad "summary injection: $(cat "$sum2")"
 
 [ "$fail" = 0 ] && echo "prtitle: pass" || echo "prtitle: FAIL"
 exit $fail
