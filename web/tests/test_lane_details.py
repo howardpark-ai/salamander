@@ -323,7 +323,7 @@ def test_the_api_page_has_the_spend_the_billing_link_and_the_sdk_sessions_and_no
     assert p["record"] == {"Provider": "anthropic", "Client": "claude-code", "Organization": "unconfirmed", "Billing": "Usage",
                            "Payment": "Prepaid", "Account": "alex@example.com", "Signs in with": "Key file + workspace id file"}, p["record"]
     assert "~" not in p["recordText"] and "/" not in p["recordText"] and "secret-name" not in p["recordText"]
-    assert p["usage"]["figs"] == ["$1.00", "$2.00"] and p["usage"]["bill"] == ["https://platform.claude.com/settings/billing"], p["usage"]
+    assert p["usage"]["figs"] == ["$1.00", "\u2014", "\u2014", "$2.00", "\u2014"] and p["usage"]["bill"] == ["https://platform.claude.com/settings/billing"], p["usage"]
     assert "Spent today" in p["usage"]["text"] and p["usage"]["details"] == 0 and p["usage"]["chips"] == []
     assert p["usage"]["emptyHeadKids"] == 0 and p["headPills"] == 1 and p["usage"]["pills"] == ["metered", "sdk"], p["usage"]   # the billing link is the card's only right end now
     assert [s["link"] for s in p["sessions"]] == ["s/on-api", "s/on-sdk"], p["sessions"]

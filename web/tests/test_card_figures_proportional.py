@@ -70,8 +70,11 @@ def test_a_lone_figure_on_a_card_has_proportional_digits_and_a_column_keeps_tabu
     for sel in COLUMN:
         assert got[sel]["n"] > 0, (width, sel, "the page drew none of it")
         assert got[sel]["styles"] == ["tabular-nums"], (width, sel, got[sel])
-    # the figures to check: the bedrock card's "$3.11", the API card's two
-    assert browser.evaluate("[...document.querySelectorAll('#q-cards .c-v')].map((e) => e.textContent)") == ["$1.11", "$111.11", "$11.11", "$3.11"]
+    # the figures to check: the API card's today and four periods, the two AWS cards' four periods each (a dash where the stubbed answer holds no week or last month)
+    assert browser.evaluate("[...document.querySelectorAll('#q-cards .c-v')].map((e) => e.textContent)") == [
+        "$1.11", "\u2014", "\u2014", "$111.11", "\u2014",
+        "\u2014", "\u2014", "$11.11", "\u2014",
+        "\u2014", "\u2014", "$3.11", "\u2014"]
 
 
 def test_the_amounts_and_shares_of_the_models_and_sessions_lists_keep_tabular_digits(world, page, browser):
@@ -81,7 +84,8 @@ def test_the_amounts_and_shares_of_the_models_and_sessions_lists_keep_tabular_di
     got = read(browser, ["#ld-usage .s-usd", "#ld-usage .s-share", "#ld-usage .c-v"])
     assert got["#ld-usage .s-usd"]["n"] == 3 and got["#ld-usage .s-usd"]["styles"] == ["tabular-nums"], got
     assert got["#ld-usage .s-share"]["n"] == 3 and got["#ld-usage .s-share"]["styles"] == ["tabular-nums"], got
-    assert got["#ld-usage .c-v"]["n"] == 1 and got["#ld-usage .c-v"]["styles"] == ["proportional-nums"], got
+    assert got["#ld-usage .c-v"]["n"] == 4 and got["#ld-usage .c-v"]["styles"] == ["proportional-nums"], got
+    assert browser.evaluate("[...document.querySelectorAll('#ld-usage .c-v')].map((e) => e.textContent)") == ["\u2014", "\u2014", "$3.11", "\u2014"]
 
 
 # the figure of a card measured against itself: "1111" and "0000" set in the card's own style. Under tabular digits both are as wide
