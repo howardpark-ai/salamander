@@ -33,7 +33,7 @@ from sala_web import chatpage as CP
 from sala_web import motion as MO
 from test_board_items_ui import wait_for
 from test_chat_motion_done import filler_line, reply_line, write_motion
-from test_chat_onit_ui import HELP_BTN, MOVE_NOTE, MOVE_PANEL, MOVE_TAB, NOTE, ONIT_TAB, PIN, click, phone, waiting
+from test_chat_onit_ui import HELP_BTN, MOVE_NOTE, MOVE_PANEL, MOVE_TAB, NOTE, ONIT_PANEL, ONIT_TAB, PIN, click, phone, waiting
 from test_chat_session_view_ui import DESKTOP, SIZES, open_page
 from test_composer_editable import typed
 from test_outbox_send import until
@@ -111,6 +111,17 @@ def test_done_rows_follow_the_moves_and_a_confirm_takes_its_row_away(served, bro
     got = browser.evaluate(ROWS)
     assert got["tab"].endswith(" 3") and got["err"] == [] and [r["title"] for r in got["rows"] if r["mine"]] == [JUMPED], got
     assert kept(served) == [JUMPED, "Still open"]
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_done_card_title_is_the_size_of_an_on_it_row_title(served, browser, monkeypatch, size):
+    open_mine(browser, served, monkeypatch, size)
+    read = "(() => { const s = getComputedStyle(document.querySelector('%s')); return [s.fontSize, s.lineHeight]; })()"
+    card = browser.evaluate(read % f"#{MOVE_PANEL} .mine-row > .wait-subj")
+    click(browser, ONIT_TAB)
+    assert wait_for(browser, f"document.querySelectorAll('#{ONIT_PANEL} .wait-row').length >= 1", 15.0)
+    row = browser.evaluate(read % f"#{ONIT_PANEL} .wait-row .wait-subj")
+    assert card == row == ["13px", "20px"], (card, row)
 
 
 def test_a_refused_confirm_says_so_and_the_row_stays(served, browser, monkeypatch):
