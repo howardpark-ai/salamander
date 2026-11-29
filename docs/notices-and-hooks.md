@@ -42,6 +42,11 @@ the first 512 bytes of the hook input with the shell's own `read` and compares `
 deliver`), once. A notice is text any process of this user can write into every session's context, so it carries its sender and
 `--from` is required; `tests/notice.sh` covers it.
 
+
+## Telling one session its "On it" item is closed
+A session that put a line on its `sala motion` list with `--item ID` gets one message of its own when that board item is completed (sala-watch's tick, `sala motion notify`; docs/subcommands.md), pushed into its inbox as a turn, not as a `[sala notice]`:
+`[sala motion] The item <ID> of your "On it" line <N> (<line>) is closed: report the result in the chat, then mark the line done with `salamander motion done <N>`.` It is automatic, not from the owner. Do what it says in that turn: report the result in the chat, then run the `done` command. sala never removes or marks the line itself, and it sends the message once per line and item, so a later turn that ignores it is not reminded; an unreported line stays on the list (`sala motion list`). A line given another item with `sala motion add "<line>" --item ID2` is told again when ID2 closes.
+
 ## Drain mode: a waiting session starts nothing new
 `salamander hook pre-tool` (PreToolUse, matcher `Bash|Agent|Task|Monitor`; `install.sh` says when the matcher is missing one) is the second half of the
 relaunch-waiting line `post-tool` tells a session once (*Recycle*, `docs/recycle.md`, "Drain mode"). While the flag under `waiting/<session id>` stands, the

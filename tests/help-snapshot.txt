@@ -98,6 +98,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander watch --stuck [--dry-run]   only the stuck-question watch: a pane stopped on a terminal-only question posted once, with its sala-web link
   salamander watch --questions       only the parked-question sweep (lib/watch.sh question_sweep_tick)
   salamander watch --unit-gaps       only the unit-gap pass (lib/watch.sh unit_gaps_tick): same as `job check --post`
+  salamander watch --motion          only the item-closed notice (lib/watch.sh motion_tick): same as `motion notify`, with no interval
   salamander watch --sets [--dry-run]   only the flag rule over the open recycle sets (lib/watch.sh sets_tick): --dry-run prints what it would settle, writes nothing
   salamander watch --back-lanes [--dry-run]   only the back agents' lane rule (lib/watch.sh back_lane_run; OFF unless SALA_BACK_LANE_RULE=on): --dry-run prints what it would queue (a dormant target is replaced by its fallback lane, named with the reason; the front step too, at SALA_BACK_LANE_FRONT_THRESHOLD, default 95), queues and writes nothing
   salamander watch --continued       only the continued-in follow (lib/continuedin.sh cont_tick): a pane that moved to a new transcript id keeps its row
@@ -240,13 +241,15 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander mockup export-to-stackshot [--dry-run]   for the move of the pages to the board only, run by hand: copy every page and saved version (same number,
                                      version id, bytes and file time) to stackshot's canvas import and check the hash it reports; a rerun changes nothing and says so;
                                      with the import off it sends nothing and says so; sala's own files are only read; --dry-run sends nothing (lib/mockup.py)
-  salamander motion add "<line>" [--item ID] | done "<line>"|N [--link URL] | clear | list [--json]   [--for NAME]
+  salamander motion add "<line>" [--item ID] | done "<line>"|N [--link URL] | clear | list [--json] | notify [--dry-run]   [--for NAME]
                                      the short topics a session has promised to report back and not reported yet (lib/motion.sh, lib/motion.py): add one when work is handed
                                      off with that promise, mark it done in the turn the result is reported; at most 8, each at most 120 characters. `done` takes the
                                      line off, except in the chat session (SALA_CHAT_SESSION): there it waits in the owner's "my turn" list on the chat page until he
                                      confirms it or replies to it, and `clear` leaves it (--link: its result address, else the first reply after the done time);
                                      one small file per session under $SALA_STATE_DIR/motion. sala-web's chat session view shows the chat session's under "On it";
-                                     the default session is the one the command runs in, --for NAME names another
+                                     the default session is the one the command runs in, --for NAME names another. `notify` (run by sala-watch's tick, SALA_MOTION_NOTIFY=off stops it):
+                                     a session whose open line's --item is completed on the board gets ONE message, once per line and item, to report the result and `motion done` the line; the
+                                     line is never removed by sala; an open, absent or unknown item, or a board that cannot be read (a log line), sends nothing; --dry-run sends and writes nothing
   salamander stackshot-key init | enroll | status
                                      sala's own key for stackshot (lib/stackshot-key.sh, lib/stackshot_key.py, docs/stackshot-contracts.md): `enroll` makes an Ed25519 key
                                      if there is none (the private half stays in $XDG_STATE_HOME/salamander/stackshot-key, mode 600, never printed) and asks stackshot to trust
@@ -598,6 +601,7 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
        sala motion done "<line>"|N [--link URL] [--for NAME]
        sala motion clear [--for NAME]
        sala motion list [--json] [--for NAME]
+       sala motion notify [--dry-run] [--for NAME]
 
   The list of what a session has promised to report back and has not reported yet; sala-web shows the chat session's in its strip, under "On it".
   Add a line when you hand work off with a promise to report back in the chat, and
@@ -617,6 +621,17 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
           other session's list is emptied, done lines left from when it was the chat session included.
   list    the lines on the list, numbered ("nothing right now" when there are none); a done line is marked; --json: the same as an array of
           {n, text, at, done, link, item}, done, link and item null when there is none.
+
+  notify  the item-closed notice, for every session at once (--for NAME: one). A session whose OPEN line names an item (--item) that the board
+          now says is completed gets ONE message, at its next turn through its inbox: the item of this line is closed, report the result in the
+          chat, then `salamander motion done` the line. sala never removes the line or marks it done (the result report must reach the owner). The
+          notice is remembered on the line, so it goes once per line and item (a line given another item with `add --item` is told again); a line
+          whose item is open, that has no item or that the board does not know sends nothing. When the board cannot be read (no stackshot client
+          on this machine, no token, a refusal, no answer) nothing is sent and the pass says so in one line (never a guess that an item is
+          completed); a session that is not live or is paused for a relaunch is tried again at the next pass. sala-watch's tick runs the pass
+          every SALA_MOTION_NOTIFY_EVERY seconds (600; SALA_MOTION_NOTIFY=off turns it off), its lines in the watch log; by hand it is the
+          same pass. --dry-run says what it would send and sends and writes nothing. The board is read with this machine's own stackshot client
+          (the token it already has); no browser has to be open.
 
   The session is the one this command runs in; --for NAME says another's (and is required outside a session). While a session is the chat
   session its done line stays until the owner confirms it or replies to it: no command here takes it off and nothing expires it. The lines are

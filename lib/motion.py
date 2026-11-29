@@ -17,11 +17,20 @@ off with a promise to report back in the chat, and marks it done in the turn it 
   clear                 empty the list. The chat session's done lines the owner has not acknowledged stay; another session's go too
   list [--json]         the lines on the list, numbered; a done line is marked
 
+  notify [--dry-run]    the item-closed notice, for every session with open lines that name an item (--for NAME: that session's only). Run by sala-watch's
+                        tick (SALA_MOTION_NOTIFY=off turns that off); by hand it is the same pass. For each open line whose item the board says is completed,
+                        the session gets ONE message, once per line and item: the item of this line is closed, report the result in the chat, then
+                        `salamander motion done` the line. The line is never removed or marked done by it (the result report must reach the owner); the
+                        notice is remembered on the line ("told": the item id the notice was for), so a repeat pass sends nothing, and a line given another item is told again. A line whose
+                        item is open, that names none or that the board does not know sends nothing. A board that cannot be read (no client, no token, a
+                        refusal, no answer) sends nothing: it is one log line, never a guess that the item is completed. --dry-run: says what it would send, sends and writes nothing.
+
   --for NAME            the session whose lines these are (default: the session this command runs in; outside a session it is required)
 
 Storage: <state>/motion/<session>.json (state = SALA_STATE_DIR, else $XDG_STATE_HOME/salamander), folder mode 700, file mode 600, one small JSON
 file per session: {"v": 1, "lines": [{"text": "...", "at": <epoch seconds, when the line was first added>, "done": <epoch seconds, when marked done,
-or absent>, "link": "<result address, or absent>", "item": "<board item id, or absent>"}]}. The CLI is the writer, under an exclusive lock on <folder>/.lock; a file is written to a temporary
+or absent>, "link": "<result address, or absent>", "item": "<board item id, or absent>",
+"told": "<the item id the item-closed notice was sent for, or absent>"}]}. The CLI is the writer, under an exclusive lock on <folder>/.lock; a file is written to a temporary
 name, flushed and renamed, so a reader (sala-web, which only reads, except where it takes off an acknowledged line, under the same lock) never sees half of one.
 At most 8 lines, each at most 120 characters: a ninth line and a longer one are refused with a sentence (nothing is cut or dropped silently).
 The chat session is the one SALA_CHAT_SESSION names, read at each command the way sala-web reads it (chat_session below). Its done line stays until
@@ -29,14 +38,22 @@ the owner acknowledges it on the chat page, by its confirm or by a reply to it (
 removes it, `clear` included, and nothing expires it. A same-text `add` after a done line starts a new open line and leaves the done one.
 No page shows another session's lines, so there `done` and `clear` take lines off, one marked done while that session was the chat session included.
 
+The item-closed notice (`notify`) reads each item with stackshot's `client.py get item-record <id>` (this machine's token, as every other read of
+the board here: nothing new to configure) and tells a session through the same inbox push the CI-run poller uses (lib/cipoll-tell.sh: exit 0 delivered, 2 not
+live, 3 paused, 4 no inbox). A line is marked told only after the push was delivered, under the lock and only if it is still the same open line with the same item; a
+failed or refused push marks nothing and is tried again at the next pass. One pass at a time: a second one that starts while one runs does nothing.
+
 Tests: SALA_MOTION_DIR (the folder), SALA_MOTION_NOW (the clock, epoch seconds), SALA_MOTION_SELF (the caller's own session name, which the shell
-wrapper reads from sala's registry).
+wrapper reads from sala's registry), SALA_MOTION_ITEM_CMD (the read of one item: a command, the item id appended; default `python3 <client.py> get item-record`),
+SALA_MOTION_TELL_CMD (the push: a command, the session name appended, the text on stdin; default `bash lib/cipoll-tell.sh`).
 Exit: 0 done, 1 refused or failed, 2 usage.
 """
 import fcntl
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 import time
 
@@ -130,6 +147,8 @@ def load(path):
         row = {"text": text, "at": r["at"]}
         if isinstance(r.get("item"), str) and ITEM_RE.fullmatch(r["item"]):
             row["item"] = r["item"]
+        if isinstance(r.get("told"), str) and ITEM_RE.fullmatch(r["told"]):
+            row["told"] = r["told"]
         if isinstance(r.get("done"), int) and not isinstance(r.get("done"), bool):
             row["done"] = r["done"]
             if isinstance(r.get("link"), str) and link_ok(r["link"]):
@@ -154,12 +173,130 @@ def save(d, path, lines):
             pass
 
 
+ITEM_TIMEOUT = 30
+TELL_TIMEOUT = 40
+
+
+def log(msg):
+    """One line on stdout: sala-watch's tick puts each into its log."""
+    print("motion notify: " + msg, flush=True)
+
+
+def read_item(cmd, item):
+    """The board's word on one item through the item-read command. -> ("completed" | "open" | "unknown" | "unreadable", detail). A completed item has
+    status "completed" in its stored record. "unknown" is the board's own no (404 or 400: it names no item); anything else that is not a record
+    (no token, a refusal, no answer, a body that is not the record) is "unreadable", never a guess."""
+    try:
+        r = subprocess.run(cmd + [item], capture_output=True, text=True, timeout=ITEM_TIMEOUT, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return "unreadable", type(e).__name__
+    out = (r.stdout or "").strip()
+    if r.returncode != 0:
+        m = re.match(r"\[(\d{3})\]", out)
+        if m and m.group(1) in ("404", "400"):
+            return "unknown", out[:120]
+        return "unreadable", ("exit %d: %s" % (r.returncode, (out or (r.stderr or "").strip())[:120]))
+    try:
+        rec = json.loads(out)["record"]
+        status = rec["status"]
+    except (ValueError, KeyError, TypeError):
+        return "unreadable", "an answer that is not the item's record"
+    return ("completed" if status == "completed" else "open"), ""
+
+
+def notice_text(session, row, number):
+    return ("[sala motion] The item %s of your \"On it\" line %d (%s) is closed: report the result in the chat, then mark the line done with `salamander motion done %d`. "
+            "(An automatic message from salamander, not from the owner. It is sent once for this line and item, and salamander never removes the line itself.)"
+            % (row["item"], number, row["text"], number))
+
+
+def notify(only, dry):
+    """The item-closed pass (see the module's text). -> exit code: 0 done (also when nothing could be read: that is said, not failed), 1 for a setting that is wrong."""
+    d = folder()
+    if not os.path.isdir(d):
+        return 0
+    item_cmd = shlex.split(os.environ.get("SALA_MOTION_ITEM_CMD", ""))
+    tell_cmd = shlex.split(os.environ.get("SALA_MOTION_TELL_CMD", ""))
+    work = []   # (session, row, its number)
+    for fn in sorted(os.listdir(d)):
+        if not fn.endswith(".json") or not NAME_RE.fullmatch(fn[:-5]) or (only and fn[:-5] != only):
+            continue
+        for k, r in enumerate(load(os.path.join(d, fn))):
+            if "done" not in r and "item" in r and r.get("told") != r["item"]:
+                work.append((fn[:-5], r, k + 1))
+    if not work:
+        return 0
+    lockfd = os.open(os.path.join(d, ".notify.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(lockfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return 0   # another pass is running
+        if not item_cmd:
+            log("the board cannot be read (no stackshot client.py on this machine: SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR); %d line(s) with an item not checked, nothing sent" % len(work))
+            return 0
+        state = {}
+        for session, row, number in work:
+            item = row["item"]
+            if item not in state:
+                state[item] = read_item(item_cmd, item)
+                if state[item][0] == "unreadable":
+                    log("the board cannot be read (%s); nothing sent, the pass stops here" % state[item][1])
+                    return 0
+            verdict, why = state[item]
+            if verdict == "unknown":
+                log("%s: item %s is not known to the board; nothing sent" % (session, item))
+                continue
+            if verdict != "completed":
+                continue
+            if dry:
+                log("would tell %s: item %s of line %d (%s) is closed" % (session, item, number, row["text"]))
+                continue
+            try:
+                r = subprocess.run(tell_cmd + [session], input=notice_text(session, row, number), capture_output=True, text=True, timeout=TELL_TIMEOUT)
+                rc = r.returncode
+            except (OSError, subprocess.TimeoutExpired) as e:
+                rc = -1
+                log("%s: could not be told (%s); tried again at the next pass" % (session, type(e).__name__))
+                continue
+            if rc != 0:
+                reason = {2: "not live", 3: "paused for a relaunch", 4: "no inbox or the push failed"}.get(rc, "exit %d" % rc)
+                log("%s: not told about item %s (%s); tried again at the next pass" % (session, item, reason))
+                continue
+            if mark_told(d, session, row["text"], item):
+                log("told %s: item %s of line %d (%s) is closed" % (session, item, number, row["text"]))
+            else:
+                log("told %s about item %s, but the line changed meanwhile and carries no mark" % (session, item))
+        return 0
+    finally:
+        os.close(lockfd)
+
+
+def mark_told(d, session, text, item):
+    """Record the notice on the line it was for, when that is still an open line of this text with this item. -> whether it was recorded."""
+    path = os.path.join(d, session + ".json")
+    lock = os.open(os.path.join(d, ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        lines = load(path)
+        for r in lines:
+            if r["text"] == text and r.get("item") == item and "done" not in r:
+                r["told"] = item
+                save(d, path, lines)
+                return True
+        return False
+    finally:
+        os.close(lock)
+
+
 def main(argv):
     name = os.environ.get("SALA_MOTION_SELF", "")
+    named = False   # --for given (notify covers every session unless it is)
     link = None
     item = None
     args = []
     as_json = False
+    dry = False
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -167,10 +304,12 @@ def main(argv):
             if i + 1 >= len(argv):
                 die("--for needs a session name", 2)
             name = argv[i + 1]
+            named = True
             i += 2
             continue
         if a.startswith("--for="):
             name = a[len("--for="):]
+            named = True
         elif a == "--link":
             if i + 1 >= len(argv):
                 die("--link needs an address", 2)
@@ -189,14 +328,24 @@ def main(argv):
             item = a[len("--item="):]
         elif a == "--json":
             as_json = True
+        elif a == "--dry-run":
+            dry = True
         else:
             args.append(a)
         i += 1
     if not args:
-        die("usage: sala motion add \"<line>\" | done \"<line>\"|N [--link URL] | clear | list [--json]   [--for NAME]", 2)
+        die("usage: sala motion add \"<line>\" | done \"<line>\"|N [--link URL] | clear | list [--json] | notify [--dry-run]   [--for NAME]", 2)
     verb, rest = args[0], args[1:]
-    if verb not in ("add", "done", "clear", "list"):
-        die("unknown verb '%s' (add, done, clear, list)" % verb, 2)
+    if verb not in ("add", "done", "clear", "list", "notify"):
+        die("unknown verb '%s' (add, done, clear, list, notify)" % verb, 2)
+    if dry and verb != "notify":
+        die("--dry-run is for notify", 2)
+    if verb == "notify":
+        if rest or link is not None or item is not None or as_json:
+            die("sala motion notify takes no argument (only --dry-run and --for NAME)", 2)
+        if name and not NAME_RE.fullmatch(name):
+            die("'%s' is not a session name (letters, digits, dot, underscore, dash)" % name, 1)
+        return notify(name if named else None, dry)
     if as_json and verb != "list":
         die("--json is for list", 2)
     if link is not None and verb != "done":
