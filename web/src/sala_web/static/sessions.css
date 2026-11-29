@@ -156,7 +156,9 @@
 @media (max-width: 520px) {
   #overview-pane .q-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name pct" "bar bar"; column-gap: 12px; }
 }
-#overview-pane .q-name { font-size: 15px; font-weight: 400; white-space: nowrap; }
+/* the card's text is three sizes: 15px/600 the amount (.c-v) only; 13px the row title (here, 600 so it reads as a title), the amount's label, the percent,
+   "Details" and the dormant line; 12px the reset time, the estimate, updated and warning lines, the limit strip, error notes and the pills */
+#overview-pane .q-name { font-size: 13px; line-height: 20px; font-weight: 600; white-space: nowrap; }
 #overview-pane .q-reset { font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #overview-pane .q-bar { height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--text) 12%, transparent); overflow: hidden; }
 #overview-pane .q-fill { height: 100%; border-radius: inherit; background: var(--lane, var(--accent)); }
