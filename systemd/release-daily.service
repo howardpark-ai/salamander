@@ -7,5 +7,6 @@ OnFailure=sala-job-failed@%n.service
 
 [Service]
 Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/salamander/lib/release-daily.sh
 ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
