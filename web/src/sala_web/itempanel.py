@@ -1,0 +1,152 @@
+"""One board item, read for the v3 item panel: `GET /api/v3/item/<key>`.
+
+The route reads stackshot's `GET /client/items/<key>` (the same call helper, token and address files as the other board reads: projpick.py's
+`_request`) and hands the page the item's eleven fields and nothing else:
+
+  key, title, state, mover, needs, ask, step, brief, description, canvases ([{number, title, url}]), updated
+
+The read is tolerant. A field the board leaves out, or sends as the wrong kind of value, is an empty value ("" or an empty list); a field
+this module does not know is dropped, so a newer board never widens what the browser gets. The board's token goes only in the request
+header (projpick.py) and is in nothing built here.
+
+The key is checked before it is put in a URL: digits only, no leading zero, at most 9 of them. Anything else is refused with no
+request to the board.
+
+Answers, as (HTTP status, body):
+  - 200 the item; a read of the same key less than TTL ago is served from memory, with no second request;
+  - a failed read (the board unreachable, slow, refusing this machine's token, or answering an error or a body that is no item) is
+    answered with the last good copy of that key, plus `"stale": true`, while that copy is no older than STALE_MAX; with none, 502 and one
+    short sentence (never a trace);
+  - 404 when the board says there is no such item (its copy is dropped); 400 for a key that is not valid.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from pathlib import Path
+
+from . import projpick as PP
+
+TTL = 15.0            # a read of one key is reused this long (seconds)
+STALE_MAX = 600.0     # a failed read answers the last good copy this long
+REFUSED = "stackshot refused this machine's token (HTTP 401)"
+TIMEOUT = 3.0         # the board read's own timeout
+KEEP = 200            # keys kept in memory; the oldest goes first
+KEY_RE = re.compile(r"[1-9][0-9]{0,8}")
+TEXT_MAX = 20000
+SHORT_MAX = 300
+LINKS_MAX = 50
+FIELDS = ("key", "title", "state", "mover", "needs", "ask", "step", "brief", "description", "canvases", "updated")
+
+
+def _sentence(rep: PP.Reply, what: str, gone: str) -> tuple[int, str]:
+    """(HTTP status for the page, a plain sentence) for a call that did not give a 200. `what` is the action, `gone` the words
+    for a 404. Stackshot's own message is added when it is one short line."""
+    s = rep.status
+    if s == -1:
+        return 502, rep.error
+    if s == 401:
+        return 502, REFUSED
+    if s == 0:
+        return 502, rep.error or "stackshot could not be reached"
+    msg = rep.error if isinstance(rep.data, dict) else ""
+    extra = f" (stackshot says: {msg})" if msg and len(msg) <= 160 and "\n" not in msg else ""
+    if s == 403:
+        return 403, f"stackshot does not let this page {what}: it accepts that only from sala on the machine that runs the agents" + extra
+    if s == 404:
+        return 404, gone + extra
+    if s == 400:
+        return 400, f"stackshot did not accept that request to {what}" + extra
+    return 502, f"stackshot answered HTTP {s}" + extra
+
+
+def valid_key(raw: object) -> str | None:
+    """The key when it is an item number (digits, no leading zero, 1 to 9 of them), else None."""
+    return raw if isinstance(raw, str) and KEY_RE.fullmatch(raw) else None
+
+
+def _text(v: object, n: int) -> str:
+    return v.strip()[:n] if isinstance(v, str) else ""
+
+
+def _links(raw: object) -> list[dict]:
+    out: list[dict] = []
+    for c in raw if isinstance(raw, list) else []:
+        if not isinstance(c, dict):
+            continue
+        n = c.get("number")
+        n = n if isinstance(n, int) and not isinstance(n, bool) and n > 0 else (int(n) if isinstance(n, str) and KEY_RE.fullmatch(n) else 0)
+        url = _text(c.get("url"), 500)
+        if not url.startswith(("http://", "https://", "/")) or url.startswith("//"):
+            url = ""
+        if n or url:
+            out.append({"number": n, "title": _text(c.get("title"), SHORT_MAX), "url": url})
+        if len(out) >= LINKS_MAX:
+            break
+    return out
+
+
+def parse(body: object, asked: str) -> dict | None:
+    """The panel's eleven fields of one board answer, or None when the answer is no item at all (not a JSON object). `asked` stands in for
+    a missing or odd `key`."""
+    if not isinstance(body, dict):
+        return None
+    key = body.get("key")
+    updated = body.get("updated")
+    return {
+        "key": str(key) if isinstance(key, int) and not isinstance(key, bool) else (_text(key, 80) or asked),
+        "title": " ".join(_text(body.get("title"), SHORT_MAX).split()),
+        "state": _text(body.get("state"), 80),
+        "mover": _text(body.get("mover"), SHORT_MAX),
+        "needs": _text(body.get("needs"), SHORT_MAX),
+        "ask": _text(body.get("ask"), TEXT_MAX),
+        "step": _text(body.get("step"), TEXT_MAX),
+        "brief": _text(body.get("brief"), TEXT_MAX),
+        "description": _text(body.get("description"), TEXT_MAX),
+        "canvases": _links(body.get("canvases")),
+        "updated": updated if isinstance(updated, (int, float)) and not isinstance(updated, bool) else _text(updated, 80),
+    }
+
+
+class ItemReader:
+    """Reads one item at a time (blocking: run it in a thread) and keeps each key's last good answer in memory."""
+
+    def __init__(self, token_path: Path, url_path: Path, now=time.monotonic):
+        self.token_path, self.url_path, self._now = token_path, url_path, now
+        self._good: dict[str, tuple[float, dict]] = {}
+        self._lock = threading.Lock()
+
+    def _get(self, key: str) -> PP.Reply:
+        return PP._request(self.token_path, self.url_path, "GET", f"items/{key}", None, None, TIMEOUT)
+
+    def read(self, key: object) -> tuple[int, dict]:
+        """(status, body) for the route. Never raises."""
+        k = valid_key(key)
+        if k is None:
+            return 400, {"ok": False, "error": "The item key is a number."}
+        now = self._now()
+        with self._lock:
+            hit = self._good.get(k)
+        if hit and now - hit[0] < TTL:
+            return 200, dict(hit[1])
+        rep = self._get(k)
+        item = parse(rep.data, k) if rep.status == 200 else None
+        if item is not None:
+            with self._lock:
+                self._good.pop(k, None)
+                self._good[k] = (now, item)
+                while len(self._good) > KEEP:
+                    self._good.pop(next(iter(self._good)))
+            return 200, dict(item)
+        if rep.status == 404:
+            with self._lock:
+                self._good.pop(k, None)
+            return 404, {"ok": False, "error": "That item is not on the board."}
+        if hit and now - hit[0] <= STALE_MAX:
+            return 200, {**hit[1], "stale": True}
+        if rep.status == 200:
+            return 502, {"ok": False, "error": "stackshot sent an unexpected answer"}
+        status, msg = _sentence(rep, "read the item", "That item is not on the board.")
+        return (502 if status != 404 else 404), {"ok": False, "error": msg}

@@ -1,0 +1,18 @@
+{
+  "sample": "Written from the agreed field list of the board's GET /client/items/{key}, not a recorded response; replace it with one once the route is live. Every value is invented.",
+  "key": "4417",
+  "title": "Plan the harbor lights for the spring festival",
+  "state": "open",
+  "mover": "Rowan",
+  "needs": "decision",
+  "ask": "Which of the two lantern designs should the festival order?",
+  "step": "Waiting for the lantern pick; the order goes out the same day.",
+  "brief": "Pick one design.\n- The paper lanterns are cheaper and arrive in a week.\n- The glass lanterns last years: see [the supplier sheet](https://items.example.test/4390).\n- Related: item 4390.",
+  "description": "The harbor festival needs lighting along the east pier.\n- Two quotes are in.\n- Budget is set in item 4301.",
+  "canvases": [
+    {"number": 12, "title": "Pier lighting sketch", "url": "https://sala.example.test/mockup/12"},
+    {"number": 13, "title": "Lantern designs side by side", "url": "https://sala.example.test/mockup/13"}
+  ],
+  "updated": "2026-11-27T09:30:00Z",
+  "extra_field_a_newer_board_may_add": {"internal": true}
+}
