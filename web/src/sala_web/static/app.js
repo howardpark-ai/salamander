@@ -640,19 +640,17 @@ function paintChatBar(onIt, n, group, open) {
   u.chevron.title = tl(open ? "chat.strip.collapse" : "chat.strip.expand", { group: listName });
   u.chevron.setAttribute("aria-label", u.chevron.title);
 }
-// A row of the second list is late when its line has been on the list for more than CHAT_LATE_DAYS, red past CHAT_RED_DAYS, so a forgotten one stands out.
-// A row with no time is never late.
-const CHAT_LATE_DAYS = 2, CHAT_RED_DAYS = 5;
-const chatBackAge = (m, now) => (m.at ? (now / 1000 - m.at) / 86400 : 0);
+// A row of the second list is late when its line has been on the list for more than CHAT_LATE_HOURS, red past CHAT_RED_HOURS, so a forgotten one stands out.
+// Only a late row shows its time; a fresh row shows its topic alone. A row with no time is never late.
+const CHAT_LATE_HOURS = 3, CHAT_RED_HOURS = 24;
+const chatBackAge = (m, now) => (m.at ? (now / 1000 - m.at) / 3600 : 0);
 function chatBackTone(m, now) {
-  const days = chatBackAge(m, now);
-  return days > CHAT_RED_DAYS ? "red" : days > CHAT_LATE_DAYS ? "late" : "";
+  const hours = chatBackAge(m, now);
+  return hours > CHAT_RED_HOURS ? "red" : hours > CHAT_LATE_HOURS ? "late" : "";
 }
-// since when, as the time since the line was first added: "just now" under a minute, then whole minutes, hours or days (rounded down)
+// since when, for a late row: whole hours under a day, then whole days (rounded down); minutes never show
 function chatSinceText(seconds, now) {
   const s = Math.max(0, now / 1000 - seconds);
-  if (s < 60) return tl("chat.onit.sinceNow");
-  if (s < 3600) return tl("chat.onit.sinceMin", { n: Math.floor(s / 60) });
   if (s < 86400) return tl("chat.onit.sinceHour", { n: Math.floor(s / 3600) });
   return tl("chat.onit.sinceDay", { n: Math.floor(s / 86400) });
 }
@@ -670,8 +668,8 @@ function chatOnItText(text, id) {
   return text.replace(new RegExp("\\s" + one + "|^" + one + "[:,;]?\\s?", "g"), "").trim();
 }
 // a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text, or with the board
-// item the line names (`item`, as the server resolved it: id and address) the same id label and link as a row of the first list; then since when, in the tone of its age.
-// The since text carries the days, so a late row shows them once. All of it is set as text.
+// item the line names (`item`, as the server resolved it: id and address) the same id label and link as a row of the first list; then, only when it is late, since when, in the tone of its age.
+// The since text carries the hours or days, so a late row shows them once. All of it is set as text.
 function chatBackRow(m, now) {
   const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
   row.classList.add("back-row");
@@ -687,7 +685,8 @@ function paintBackRow(row, now) {
   const m = row.line, tone = chatBackTone(m, now), kids = [];
   row.classList.toggle("late", tone === "late");
   row.classList.toggle("red", tone === "red");
-  if (m.at) kids.push(el("span", { class: tone, text: chatSinceText(m.at, now), title: chatExactText(m.at, now) }));
+  if (m.at) row.title = chatExactText(m.at, now);
+  if (tone) kids.push(el("span", { class: tone, text: chatSinceText(m.at, now), title: chatExactText(m.at, now) }));
   if (m.at && row.classList.contains("show-exact")) kids.push(el("span", { class: "wait-exact", text: chatExactText(m.at, now) }));
   row.meta.replaceChildren(...kids);
 }

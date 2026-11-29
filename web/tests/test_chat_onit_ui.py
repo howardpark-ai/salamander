@@ -8,8 +8,8 @@ second list is what the chat session has promised to report back and has not yet
   - a tab opens its list and closes it again, the other tab switches, the chevron closes the open list and opens the one last open, a read keeps it open;
   - a tab list for the keyboard and a screen reader: role tablist, tab and tabpanel, aria-selected on the open one, one tab in the Tab order, the arrows, Home and
     End move between the tabs and Enter or Space open the one reached;
-  - a row: the topic as plain text (no id, no link, no name) and under it since when as "just now", minutes, hours or days (amber past two days, red past five), no "new"
-    tag; the late count over the list; with nothing in progress the tab is a quiet 0 and the list says so; with both lists empty nothing is drawn;
+  - a row: the topic as plain text (no id, no link, no name) and under it, only when it is late, since when in hours or days (amber past 3 hours, red past 24), no "new"
+    tag; a fresh row shows the topic alone, its exact time on the row's tooltip; the late count over the list; with nothing in progress the tab is a quiet 0 and the list says so; with both lists empty nothing is drawn;
   - a line the session marks done leaves this list (it moves to the "my turn" list, with its confirm button; test_chat_motion_done.py), and the count and the dot
     follow; nothing of the lines is drawn anywhere else in the strip;
   - the list's help line is behind a (?) in the bar, there only while that list is open: a button with an accessible name and aria-expanded, a press shows the line in a
@@ -72,8 +72,8 @@ def line(text: str, ago: float = 60) -> dict:
 
 
 def promises() -> list[dict]:
-    """One late (3 days), one red (a week), one set an hour ago and one just now."""
-    return [line("Promise 11", 3 * DAY + 3600), line("Promise 12", 7 * DAY + 3600), line("Promise 13", 3600), line("Promise 14")]
+    """One late (4 hours), one red (2 days), one set an hour ago and one just now."""
+    return [line("Promise 11", 4 * 3600 + 60), line("Promise 12", 2 * DAY + 3600), line("Promise 13", 3600), line("Promise 14")]
 
 
 def hostile(n: int = 3) -> list[dict]:
@@ -141,11 +141,11 @@ def test_closed_the_bar_shows_both_counts_and_the_late_dot_one_line_high(served,
     assert [(t["id"], t["controls"], t["tag"], t["type"]) for t in s["tabs"]] == [("chat-strip-tab-move", MOVE_PANEL, "BUTTON", "button"),
                                                                                 ("chat-strip-tab-onit", ONIT_PANEL, "BUTTON", "button")], s
     assert selected(s) == ["false", "false"] and [t["index"] for t in s["tabs"]] == ["0", "-1"] and not [t for t in s["tabs"] if t["zero"]], s
-    # two lines are late (3 days and a week)
-    assert s["dot"] and [t["label"] for t in s["tabs"]] == [None, "On it · 4, 2 older than 2 days"], s
+    # two lines are late (4 hours and 2 days)
+    assert s["dot"] and [t["label"] for t in s["tabs"]] == [None, "On it · 4, 2 open over 3 hours"], s
     assert s["chev"] == ["false", "Show the list: Your move", MOVE_PANEL, "Show the list: Your move"], s
     # nothing late: no dot, and the tab's name is its words alone
-    change(browser, motion=[line("one"), line("two", 2 * DAY - 60)])
+    change(browser, motion=[line("one"), line("two", 3 * 3600 - 60)])
     assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'On it · 2'", 10.0)
     s = state(browser)
     assert not s["dot"] and s["tabs"][1]["label"] == "On it · 2", s
@@ -220,7 +220,7 @@ ROWS = """(() => { const probe = (v) => { const i = document.createElement('i');
     rows: [...p.querySelectorAll('.wait-row')].map((r) => { const a = r.querySelector('a'), id = r.querySelector('.wait-id'), t = r.querySelector('.wait-link, .wait-title');
       return { cls: r.className, id: id ? id.textContent : null, title: t.textContent, href: a ? a.getAttribute('href') : null, target: a ? a.target : null, tags: r.querySelectorAll('.new').length,
         under: r.querySelector('.wait-meta').getBoundingClientRect().top >= r.querySelector('.wait-subj').getBoundingClientRect().bottom - 0.5,
-        meta: [...r.querySelectorAll('.wait-meta > span')].map((s) => ({ cls: s.className.trim(), text: s.textContent, tip: s.title, tone: tone(s) })) }; }) }; })()"""
+        tip: r.title, meta: [...r.querySelectorAll('.wait-meta > span')].map((s) => ({ cls: s.className.trim(), text: s.textContent, tip: s.title, tone: tone(s) })) }; }) }; })()"""
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -228,19 +228,21 @@ def test_a_row_shows_the_topic_since_when_and_how_late(served, browser, monkeypa
     open_strip(browser, served, monkeypatch, size)
     click(browser, ONIT_TAB)
     got = browser.evaluate(ROWS)
-    assert got["sum"] == "2 older than 2 days" and got["empty"] is None and got["list"] and got["caps"] == 0, got
+    assert got["sum"] == "2 open over 3 hours" and got["empty"] is None and got["list"] and got["caps"] == 0, got
     rows = got["rows"]
     assert [r["cls"] for r in rows] == ["wait-row back-row late", "wait-row back-row red", "wait-row back-row", "wait-row back-row"], rows
     assert [(r["id"], r["title"], r["href"]) for r in rows] == [(None, f"Promise {n}", None) for n in (11, 12, 13, 14)], rows      # plain text: no id, no link
     assert all(r["under"] and r["tags"] == 0 for r in rows), rows
     late, red, hour, fresh = (r["meta"] for r in rows)
     # the since text carries the count once (no separate day badge); the tone sits on it, and the exact time is its title
-    assert [(m["cls"], m["tone"], m["text"]) for m in late] == [("late", "amber", "since 3 days ago")], late
-    assert [(m["cls"], m["tone"], m["text"]) for m in red] == [("red", "red", "since 7 days ago")], red
-    assert [(m["cls"], m["tone"], m["text"]) for m in hour] == [("", "", "since 1 hour ago")], hour
-    assert [(m["cls"], m["tone"]) for m in fresh] == [("", "")] and fresh[0]["text"] in ("just now", "since 1 min ago"), fresh
+    assert [(m["cls"], m["tone"], m["text"]) for m in late] == [("late", "amber", "since 4 hours ago")], late
+    assert [(m["cls"], m["tone"], m["text"]) for m in red] == [("red", "red", "since 2 days ago")], red
+    assert hour == [] and fresh == [], (hour, fresh)                                  # a fresh row is its topic alone: no time text, however recent
+    assert "since" not in " ".join(r["meta"][0]["text"] if r["meta"] else "" for r in rows[2:]) and not any("min" in m["text"] for r in rows for m in r["meta"]), rows
     # the exact time in the zone the server names (SALA_TZ; conftest sets Asia/Dubai, so its label is not KST): the clock, the date on an older day, then the label
-    assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", m["tip"]) for m in late + red + hour + fresh), got
+    assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", m["tip"]) for m in late + red), got
+    # the exact time stays on every row's tooltip, fresh or late
+    assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", r["tip"]) for r in rows), rows
     # an item new to the first list since the page's first answer is tagged "new" there; a row of the second list never carries the tag
     change(browser, motion=promises() + [line("one more")], waiting=waiting(3))
     assert wait_for(browser, f"{PIN}.querySelectorAll('#{ONIT_PANEL} .wait-row').length === 5", 10.0)
@@ -331,7 +333,8 @@ def test_a_korean_page_names_the_tab_and_words_the_rows_the_empty_line_and_the_h
     assert s["tabs"][0]["text"] == cp(0xB0B4, 0x20, 0xCC28, 0xB840) + " · 2" and s["tablist"] == cp(0xCC44, 0xD305, 0x20, 0xBAA9, 0xB85D) and s["open"] == [ONIT_PANEL], s
     got = browser.evaluate(ROWS)
     assert got["rows"][0]["title"] == "Promise 11" and got["rows"][0]["meta"][0]["text"].endswith(cp(0xBD80, 0xD130)), got
-    assert got["caps"] == 0, got
+    assert got["caps"] == 0 and got["sum"] == cp(0x33, 0xC2DC, 0xAC04, 0x20, 0xB118, 0xAC8C, 0x20, 0xC5F4, 0xB9B0, 0x20, 0xAC83, 0x20, 0x32, 0xAC74), got
+    assert [r["meta"][0]["text"] for r in got["rows"][:2]] == [f"4{cp(0xC2DC, 0xAC04)} {cp(0xC804, 0xBD80, 0xD130)}", f"2{cp(0xC77C)} {cp(0xC804, 0xBD80, 0xD130)}"] and got["rows"][2]["meta"] == [], got
     click(browser, HELP_BTN)
     h = browser.evaluate(HELP)
     assert h["label"] == cp(0xC774, 0x20, 0xBAA9, 0xB85D, 0x20, 0xC124, 0xBA85) and h["text"] == NOTE_KO and h["expanded"] == "true" and h["pop"], h
