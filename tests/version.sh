@@ -52,7 +52,7 @@ out=$(GIT_DIR="$other/.git" bash "$R/bin/salamander" version 2>&1); rc=$?
 
 echo "== nothing to read"
 mkdir -p "$T/plain/bin" "$T/plain/lib"; cp "$R/bin/salamander" "$T/plain/bin/"; cp "$R/lib/version.sh" "$T/plain/lib/"
-out=$(bash "$T/plain/bin/salamander" version 2>&1); rc=$?
+out=$(GIT_CEILING_DIRECTORIES=$T bash "$T/plain/bin/salamander" version 2>&1); rc=$?   # whatever repository $TMPDIR sits in is not searched
 [ "$out" = "sala unknown" ] && [ "$rc" = 0 ] && ok "a folder that is not a git repository: sala unknown, exit 0" || bad "no repo: rc=$rc out=$out"
 out=$(PATH=$T/nowhere SALA_BIN="$R/bin/salamander" "$BASH" "$R/bin/salamander" version 2>&1); rc=$?
 [ "$out" = "sala unknown" ] && [ "$rc" = 0 ] && ok "git not on PATH: sala unknown, exit 0" || bad "no git: rc=$rc out=$out"
