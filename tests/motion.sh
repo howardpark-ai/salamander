@@ -22,6 +22,10 @@
 #   notify    the item-closed notice (`notify`, `watch --motion`), the board and the inbox stubbed: a completed item's open line tells its session once (each
 #             session, one board read per item), marks the line and removes nothing; an open, unknown or absent item sends nothing; a repeat sends nothing; another
 #             item on the same line tells again; a refused push marks nothing and is retried; a board that cannot be read sends nothing and says so; --dry-run
+#   stale     the reminder to a session whose open line has stayed open (the clock moved with SALA_MOTION_NOW): nothing below SALA_MOTION_STALE_AFTER (3 hours),
+#             one message at it, none before SALA_MOTION_STALE_REPEAT (12 hours) has passed and one after; a done line never; a refused push marks nothing and is
+#             retried; the knob off, a smaller value, a bad value; --dry-run and --for; an item warning and a reminder both due give only the warning; an
+#             unreadable board lets the reminder go; the "nudged" mark survives the CLI's rewrites; the watch tick sends and logs it
 #   usage     the help, a wrong verb, a missing argument (exit 2)
 # Usage: bash tests/motion.sh   (exit 0 = pass; a few seconds)
 set -u
@@ -274,7 +278,7 @@ $S add "Report D unknown" --item "demo#4" --for chat-test >/dev/null
 $S add "Report E elsewhere" --item "demo#1" --for other-session >/dev/null
 echo completed > "$T/items/demo_1"; echo open > "$T/items/demo_2"
 out=$($N 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(told)" = 2 ] && grep -q "^chat-test	.*demo#1.*is closed: report the result in the chat, then mark the line done with .salamander motion done 1" "$T/told.log" \
+[ "$rc" = 0 ] && [ "$(told)" = 2 ] && grep -q "^chat-test	.*line 1 (Report A) is still open although its item demo#1 is closed, so an answer was probably missed.*mark the line done now with .salamander motion done 1.*give the answer in the chat now" "$T/told.log" \
     && grep -q "^other-session	.*demo#1" "$T/told.log" && ok "notify: each open line whose item is completed gets one notice, in its own session" || bad "notify: rc=$rc told=$(told) [$out] $(cat "$T/told.log" 2>/dev/null)"
 ! grep -q "demo#2\|Report C\|demo#4" "$T/told.log" && ok "notify: an open item, a line with no item and an unknown item send nothing" || bad "notify: told too much: $(cat "$T/told.log")"
 has "$out" "demo#4 is not known to the board" && ok "notify: an unknown item is one log line" || bad "unknown item line: [$out]"
@@ -334,6 +338,79 @@ bash "$ROOT/bin/salamander" watch --motion >/dev/null 2>&1
 $S add "Report X" --item "demo#1" --for chat-test >/dev/null
 bash "$ROOT/bin/salamander" watch --motion >/dev/null 2>&1
 [ "$(told)" = 2 ] && ok "watch --motion ignores the interval" || bad "--motion told=$(told)"
+
+# -- stale: the reminder to a session whose line has stayed open -------------------------------------------------------------------------------
+# Same two stubs; the clock is moved with SALA_MOTION_NOW. The line is added at NOW; the threshold is 3 hours, the repeat 12 hours.
+export SALA_MOTION_NOW=$NOW
+unset SALA_MOTION_STALE_AFTER SALA_MOTION_STALE_REPEAT
+rm -rf "$D"; : > "$T/told.log"; echo 0 > "$T/tell-rc"; rm -f "$T/items/"*
+$S add "Look into X" --for chat-test >/dev/null
+at() { SALA_MOTION_NOW=$((NOW + $1)) $N "${@:2}" 2>&1; }
+nudged() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["lines"][int(sys.argv[2])].get("nudged"))' "$D/chat-test.json" "${1:-0}"; }
+out=$(at 10799)
+[ "$(told)" = 0 ] && [ "$(nudged)" = None ] && ok "stale: below the threshold nothing is sent and nothing marked" || bad "below threshold: told=$(told) [$out]"
+out=$(at 10800)
+[ "$(told)" = 1 ] && grep -q '^chat-test	\[sala motion\] Your "On it" line 1 (Look into X) has been open for 3 hours\..*mark it done now with .salamander motion done 1.*answer now with what you have or the new state, then mark it done' "$T/told.log" \
+    && [ "$(nudged)" = $((NOW + 10800)) ] && ok "stale: at the threshold exactly one message, with the line, the hours and the two cases, and the time is remembered" || bad "at threshold: told=$(told) [$out] $(cat "$T/told.log")"
+at 20000 >/dev/null; at $((10800 + 43199)) >/dev/null
+[ "$(told)" = 1 ] && [ "$(nudged)" = $((NOW + 10800)) ] && ok "stale: not again before the repeat time" || bad "repeat too early: told=$(told)"
+out=$(at $((10800 + 43200)))
+[ "$(told)" = 2 ] && [ "$(nudged)" = $((NOW + 10800 + 43200)) ] && tail -1 "$T/told.log" | grep -q "open for 15 hours" && ok "stale: again after the repeat time, with the hours then" || bad "repeat: told=$(told) [$out]"
+$S add "Done soon" --for chat-test >/dev/null; $S done "Done soon" --for chat-test >/dev/null
+before=$(told); at $((NOW + 999999)) >/dev/null
+tail -n +$((before + 1)) "$T/told.log" | grep -q "Done soon" && bad "a done line was reminded" || ok "stale: a done line is never reminded"
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["lines"]; assert d[0]["text"]=="Look into X" and "done" not in d[0] and "nudged" in d[0] and "done" in d[1], d' "$D/chat-test.json" \
+    && ok "stale: nothing was removed and no line was marked done" || bad "stale marks: $(cat "$D/chat-test.json")"
+# a push that is refused marks nothing and is tried again at the next pass (the same exit codes as the item notice)
+rm -rf "$D"; : > "$T/told.log"; $S add "Look into Y" --for chat-test >/dev/null
+for rc in 2 3 4; do
+    echo $rc > "$T/tell-rc"; out=$(at 20000)
+    [ "$(nudged)" = None ] && ok "stale: a push refused with exit $rc marks nothing" || bad "refused $rc: nudged=$(nudged) [$out]"
+done
+has "$out" "not reminded" && ok "stale: a refused push is one log line" || bad "refused line: [$out]"
+echo 0 > "$T/tell-rc"; before=$(told); at 20001 >/dev/null
+[ "$(told)" = $((before + 1)) ] && [ "$(nudged)" = $((NOW + 20001)) ] && ok "stale: the refused reminder is delivered and marked at the next pass" || bad "stale retry: told=$(told) nudged=$(nudged)"
+# the knob: off and 0 send nothing, a smaller number moves the threshold, a bad value is the default
+rm -rf "$D"; : > "$T/told.log"; $S add "Look into Z" --for chat-test >/dev/null
+for v in off 0 no; do SALA_MOTION_STALE_AFTER=$v at 999999 >/dev/null; done
+[ "$(told)" = 0 ] && [ "$(nudged)" = None ] && ok "stale: SALA_MOTION_STALE_AFTER off, no and 0 send nothing" || bad "knob off: told=$(told)"
+SALA_MOTION_STALE_AFTER=600 at 599 >/dev/null; [ "$(told)" = 0 ] && SALA_MOTION_STALE_AFTER=600 at 600 >/dev/null; [ "$(told)" = 1 ] && ok "stale: SALA_MOTION_STALE_AFTER moves the threshold" || bad "knob value: told=$(told)"
+SALA_MOTION_STALE_AFTER=600 SALA_MOTION_STALE_REPEAT=100 at 700 >/dev/null; [ "$(told)" = 2 ] && ok "stale: SALA_MOTION_STALE_REPEAT moves the repeat time" || bad "repeat knob: told=$(told)"
+rm -rf "$D"; : > "$T/told.log"; $S add "Look into W" --for chat-test >/dev/null
+SALA_MOTION_STALE_AFTER=soon at 10800 >/dev/null; [ "$(told)" = 1 ] && ok "stale: a value that is no number is the default" || bad "bad knob: told=$(told)"
+# --dry-run says what it would send and writes nothing; --for limits the pass
+rm -rf "$D"; : > "$T/told.log"; $S add "Look into V" --for chat-test >/dev/null; $S add "Look into U" --for other-session >/dev/null
+before=$(cat "$D/chat-test.json"); out=$(at 20000 --dry-run)
+[ "$(told)" = 0 ] && [ "$(cat "$D/chat-test.json")" = "$before" ] && has "$out" "would remind chat-test: line 1 (Look into V) has been open for 5 hours" && ok "stale: --dry-run says what it would send and sends and writes nothing" || bad "stale dry run: told=$(told) [$out]"
+at 20000 --for other-session >/dev/null
+grep -q "^other-session	" "$T/told.log" && ! grep -q "^chat-test	" "$T/told.log" && ok "stale: --for NAME limits the pass" || bad "stale --for: $(cat "$T/told.log")"
+# an item warning and a reminder both due: one message, the warning, which starts the reminder's repeat clock (nudged); the next pass sends nothing; the reminder comes after the repeat time
+rm -rf "$D"; : > "$T/told.log"; echo completed > "$T/items/demo_1"
+$S add "Look into T" --item "demo#1" --for chat-test >/dev/null
+out=$(at 20000)
+[ "$(told)" = 1 ] && grep -q "still open although its item demo#1 is closed" "$T/told.log" && ! grep -q "has been open for" "$T/told.log" && [ "$(nudged)" = $((NOW + 20000)) ] \
+    && ok "stale: with the item warning due, the pass sends only the warning" || bad "both due: told=$(told) [$out] $(cat "$T/told.log")"
+at 20001 >/dev/null; at $((20000 + 43199)) >/dev/null
+[ "$(told)" = 1 ] && ok "stale: the pass after the warning sends nothing, and nothing before the repeat time" || bad "after warning: told=$(told)"
+at $((20000 + 43200)) >/dev/null
+[ "$(told)" = 2 ] && tail -1 "$T/told.log" | grep -q "has been open for 17 hours" && ok "stale: the reminder comes after the repeat time counted from the warning" || bad "reminder after warning: told=$(told)"
+# a board that cannot be read does not stop the reminder
+rm -rf "$D"; : > "$T/told.log"; echo down > "$T/items/demo_1"
+$S add "Look into S" --item "demo#1" --for chat-test >/dev/null
+out=$(at 20000)
+[ "$(told)" = 1 ] && has "$out" "the board cannot be read" && grep -q "has been open for" "$T/told.log" && ok "stale: an unreadable board still lets the reminder go" || bad "board down: told=$(told) [$out]"
+# the field survives a rewrite by the CLI (add, done of another line) and is read from a stored file
+$S add "Look into R" --for chat-test >/dev/null; $S done "Look into R" --for chat-test >/dev/null
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["lines"]; assert d[0]["nudged"]==int(sys.argv[2]), d' "$D/chat-test.json" $((NOW + 20000)) \
+    && ok "stale: the mark survives the CLI's rewrites" || bad "nudged lost: $(cat "$D/chat-test.json")"
+# a session with nothing to read: no motion file, nothing happens
+rm -rf "$D"; : > "$T/told.log"; $N >/dev/null 2>&1; [ "$(told)" = 0 ] && ok "stale: no folder, no message" || bad "no folder"
+# the watch tick runs the same pass
+rm -rf "$D" "$T/log"; mkdir -p "$SALA_LOG_DIR"; : > "$T/told.log"; echo completed > "$T/items/demo_1"
+$S add "Look into Q" --for chat-test >/dev/null
+SALA_MOTION_NOW=$((NOW + 20000)) bash "$ROOT/bin/salamander" watch --motion >/dev/null 2>&1
+[ "$(told)" = 1 ] && grep -q "motion notify: reminded chat-test" "$SALA_LOG_DIR/salamander-watch.log" && ok "stale: the watch tick sends the reminder and logs it" || bad "tick: told=$(told) $(cat "$SALA_LOG_DIR/salamander-watch.log" 2>/dev/null)"
+export SALA_MOTION_NOW=$NOW
 unset SALA_MOTION_ITEM_CMD SALA_MOTION_TELL_CMD
 
 echo "motion: $([ $fail = 0 ] && echo pass || echo FAIL)"

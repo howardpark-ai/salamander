@@ -98,7 +98,7 @@
 #   salamander watch --stuck [--dry-run]   only the stuck-question watch: a pane stopped on a terminal-only question posted once, with its sala-web link
 #   salamander watch --questions       only the parked-question sweep (lib/watch.sh question_sweep_tick)
 #   salamander watch --unit-gaps       only the unit-gap pass (lib/watch.sh unit_gaps_tick): same as `job check --post`
-#   salamander watch --motion          only the item-closed notice (lib/watch.sh motion_tick): same as `motion notify`, with no interval
+#   salamander watch --motion          only the item-closed notice and the stale-line reminder (lib/watch.sh motion_tick): same as `motion notify`, with no interval
 #   salamander watch --sets [--dry-run]   only the flag rule over the open recycle sets (lib/watch.sh sets_tick): --dry-run prints what it would settle, writes nothing
 #   salamander watch --back-lanes [--dry-run]   only the back agents' lane rule (lib/watch.sh back_lane_run; OFF unless SALA_BACK_LANE_RULE=on): --dry-run prints what it would queue (a dormant target is replaced by its fallback lane, named with the reason; the front step too, at SALA_BACK_LANE_FRONT_THRESHOLD, default 95), queues and writes nothing
 #   salamander watch --continued       only the continued-in follow (lib/continuedin.sh cont_tick): a pane that moved to a new transcript id keeps its row
@@ -242,14 +242,16 @@
 #                                      version id, bytes and file time) to stackshot's canvas import and check the hash it reports; a rerun changes nothing and says so;
 #                                      with the import off it sends nothing and says so; sala's own files are only read; --dry-run sends nothing (lib/mockup.py)
 #   salamander motion add "<line>" [--item ID] | done "<line>"|N [--link URL] | clear | list [--json] | notify [--dry-run]   [--for NAME]
-#                                      the short topics a session has promised to report back and not reported yet (lib/motion.sh, lib/motion.py): add one when work is handed
-#                                      off with that promise, mark it done in the turn the result is reported; at most 8, each at most 120 characters. `done` takes the
+#                                      the short topics a session has said it will look into and not answered yet (lib/motion.sh, lib/motion.py): a line is for the short wait between "I will look
+#                                      into it" and the next answer of any kind; give the answer in the chat and mark it done in the same turn, and never hang a long job or a whole
+#                                      board item on a line (the item carries it); at most 8, each at most 120 characters. `done` takes the
 #                                      line off, except in the chat session (SALA_CHAT_SESSION): there it waits in the owner's "my turn" list on the chat page until he
 #                                      confirms it or replies to it, and `clear` leaves it (--link: its result address, else the first reply after the done time);
 #                                      one small file per session under $SALA_STATE_DIR/motion. sala-web's chat session view shows the chat session's under "On it";
 #                                      the default session is the one the command runs in, --for NAME names another. `notify` (run by sala-watch's tick, SALA_MOTION_NOTIFY=off stops it):
-#                                      a session whose open line's --item is completed on the board gets ONE message, once per line and item, to report the result and `motion done` the line; the
-#                                      line is never removed by sala; an open, absent or unknown item, or a board that cannot be read (a log line), sends nothing; --dry-run sends and writes nothing
+#                                      a session whose open line's --item is completed on the board gets ONE warning, once per line and item (the line is still open, an answer was probably missed); a line
+#                                      open for SALA_MOTION_STALE_AFTER seconds (3 hours) gets ONE reminder to its session only, again after SALA_MOTION_STALE_REPEAT (12 hours); sala never removes a line;
+#                                      an open, absent or unknown item, or a board that cannot be read (a log line), sends no item warning; --dry-run sends and writes nothing
 #   salamander stackshot-key init | enroll | status
 #                                      sala's own key for stackshot (lib/stackshot-key.sh, lib/stackshot_key.py, docs/stackshot-contracts.md): `enroll` makes an Ed25519 key
 #                                      if there is none (the private half stays in $XDG_STATE_HOME/salamander/stackshot-key, mode 600, never printed) and asks stackshot to trust

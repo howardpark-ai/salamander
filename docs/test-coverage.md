@@ -6020,3 +6020,15 @@ Held (`test_lane_card_text_scale.py`, a headless Chromium at 1280x800 and 390x84
 Not covered, and why: the details page's own extras (`.q-plan`, `.s-h`, `.s-row`, `.s-share`, `.s-more`) are left as they were; the line heights of the 12px lines (1.45) and of "Details" (18px) are unchanged.
 
 Changed: `web/src/sala_web/static/sessions.css` (`.q-name`), `web/tests/test_lane_card_text_scale.py`, `web/README.md`, `docs/test-coverage.md`.
+
+### An "On it" line ends on the answer, and a stale one reminds its session: `tests/motion.sh` +24 (stale section), `web/tests/test_chat_motion_done.py` +1 (Sun Nov 29th 2026)
+
+An "On it" line is for the short wait between "I will look into it" and the session's next answer of any kind. The help and the guides now say so, say that a long job or a whole board item is never hung on a line, and the item-closed message became a warning (the line is still open although its item is closed, so an answer was probably missed). `sala motion notify` also reminds the owning session, and only it, of a line open for `SALA_MOTION_STALE_AFTER` seconds (3 hours), again after `SALA_MOTION_STALE_REPEAT` (12 hours). A wrong answer here is a reminder to a line that is done, two messages for one line in one pass, a reminder that repeats every pass, a mark written for a push that never arrived, or a mark a rewrite loses.
+
+Covered (`tests/motion.sh`, the same two stubs, the clock moved with `SALA_MOTION_NOW`): nothing one second below the threshold; one message at it, with the line number, text, hours and both cases, and the time kept on the line as `nudged`; none before the repeat time and one after; a done line never; a push refused with exit 2, 3 and 4 marks nothing, says so in one line and is delivered and marked at the next pass; `SALA_MOTION_STALE_AFTER` off, `no` and 0 send nothing, a smaller value moves the threshold, a value that is no number is the default; `SALA_MOTION_STALE_REPEAT` moves the repeat time; `--dry-run` says what it would send and writes nothing; `--for NAME` limits the pass; a line whose item warning is due gets only the warning, which sets `nudged` too, the next pass sends nothing and the reminder comes after the repeat time; a board that cannot be read still lets the reminder go; `nudged` survives the CLI's rewrites; `sala watch --motion` sends and logs the reminder. The item warning's expected text was changed in the existing check.
+
+Also (`web/tests/test_chat_motion_done.py`, +1): the owner's confirm of a done line keeps the `nudged` mark of the lines it leaves, and the page's reader ignores it.
+
+Not covered, and why: whether a session answers and marks its line (nothing checks a promise made in words); the real inbox push is stubbed as before.
+
+Changed: `lib/motion.py`, `lib/motion.sh`, `lib/watch.sh`, `bin/salamander`, `config.example`, `tests/help-snapshot.txt`, `tests/motion.sh`, `docs/subcommands.md`, `docs/sala-guide-for-ai.md`, `docs/notices-and-hooks.md`, `docs/test-coverage.md`, `web/src/sala_web/motion.py` (comment), `web/tests/test_chat_motion_done.py`.

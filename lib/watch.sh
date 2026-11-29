@@ -11,7 +11,7 @@
 #   salamander watch --settings     only the settings-apply tick (settings_tick, lib/settings-apply.sh)
 #   salamander watch --questions    only the parked-question sweep (question_sweep_tick, below)
 #   salamander watch --unit-gaps    only the unit-gap pass (unit_gaps_tick, below)
-#   salamander watch --motion       only the item-closed notice (motion_tick, below): `sala motion notify`, ignoring the interval
+#   salamander watch --motion       only the item-closed notice and the stale-line reminder (motion_tick, below): `sala motion notify`, ignoring the interval
 #   salamander watch --sets [--dry-run]   only the flag rule over the open recycle sets (sets_tick, below); --dry-run prints what it would settle and writes nothing
 #   salamander watch --continued    only the continued-in follow (cont_tick, lib/continuedin.sh): a pane that moved to a new transcript id keeps its row
 #   salamander watch --back-lanes [--dry-run]   only the back agents' lane rule (back_lane_run, below; SALA_BACK_LANE_RULE=on; common.sh "THE BACK AGENTS' LANE RULE"); --dry-run prints what it would queue (the lane it would really use: a dormant target is replaced by its fallback lane, with the reason), and queues and writes nothing
@@ -1295,8 +1295,8 @@ notice_tick() {   # `sala notice` housekeeping: one python only while a notice o
     [ -s "$SALA_STATE_DIR/notices.tsv" ] || [ -d "$SALA_STATE_DIR/notices-seen" ] || return 0
     "$SALA_BIN" notice prune >/dev/null 2>&1 || true
 }
-# THE ITEM-CLOSED NOTICE (lib/motion.py `notify`, docs/subcommands.md `motion`): a session's open "On it" line whose board item is completed makes the session
-# one notice, once per line and item. One python only while a session has a motion file, at most once every SALA_MOTION_NOTIFY_EVERY seconds (600); SALA_MOTION_NOTIFY=off
+# THE ITEM-CLOSED NOTICE AND THE STALE-LINE REMINDER (lib/motion.py `notify`, docs/subcommands.md `motion`): a session's open "On it" line whose board item is completed makes the session
+# one warning, once per line and item; a line open for SALA_MOTION_STALE_AFTER seconds (3 hours) makes it one reminder, again after SALA_MOTION_STALE_REPEAT (12 hours). One python only while a session has a motion file, at most once every SALA_MOTION_NOTIFY_EVERY seconds (600); SALA_MOTION_NOTIFY=off
 # turns it off. Its lines (a board that cannot be read, a notice sent or retried) go to the watch log. Fail-soft: a failure is a log line, never the tick's.
 motion_tick() {
     case "${SALA_MOTION_NOTIFY:-on}" in off|no|false|0) return 0;; esac
