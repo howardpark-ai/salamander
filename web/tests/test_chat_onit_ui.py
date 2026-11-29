@@ -222,8 +222,19 @@ ROWS = """(() => { const probe = (v) => { const i = document.createElement('i');
       return { cls: r.className, id: id ? id.textContent : null, title: t.textContent, href: a ? a.getAttribute('href') : null, target: a ? a.target : null, tags: r.querySelectorAll('.new').length,
         under: r.querySelector('.wait-meta').getBoundingClientRect().top >= r.querySelector('.wait-subj').getBoundingClientRect().bottom - 0.5,
         inline: (() => { const m = r.querySelector('.wait-meta').getBoundingClientRect(), t = r.querySelector('.wait-subj').getBoundingClientRect(), b = r.getBoundingClientRect();
-          return { beside: m.top < t.bottom - 0.5 && m.bottom > t.top + 0.5 && m.left >= t.right - 0.5, end: Math.abs(b.right - m.right) <= 1, h: b.height, wrapped: r.querySelector('.wait-subj').getClientRects().length }; })(),
+          return { beside: m.top < t.bottom - 0.5 && m.bottom > t.top + 0.5 && m.left >= t.right - 0.5, end: Math.abs(b.right - m.right) <= 1 }; })(),
         tip: r.title, meta: [...r.querySelectorAll('.wait-meta > span')].map((s) => ({ cls: s.className.trim(), text: s.textContent, tip: s.title, tone: tone(s) })) }; }) }; })()"""
+
+
+def aged(base: int) -> list[dict]:
+    """The four lines of promises() as they read at `base` (epoch seconds): 4.5 hours ("5 hours ago", amber), 2 days, 3 minutes and none."""
+    return [{"text": "Promise 11", "at": base - 9 * 1800}, {"text": "Promise 12", "at": base - (2 * DAY + 3600)},
+            {"text": "Promise 13", "at": base - 180}, {"text": "Promise 14", "at": base}]
+
+
+def freeze(browser, now: int) -> None:
+    """The page's clock stands at `now` (epoch seconds) from here on, and the minute's repaint of the rows runs once, as the page's own timer would."""
+    browser.evaluate(f"(() => {{ Date.now = () => {int(now) * 1000}; refreshChatOnit(); return ''; }})()")
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -241,7 +252,7 @@ def test_a_row_shows_the_topic_and_on_the_same_line_its_time_since_in_the_tone_o
     # the time is the page's own relative text, at the end of the title's own line (not under it); a late row's is in its tone, a fresh row's is muted
     assert [[(m["cls"], m["tone"], m["text"]) for m in r["meta"]] for r in rows] == [
         [("late", "amber", "5 hours ago")], [("red", "red", "2 days ago")], [("", "", "3 min ago")], [("", "", "just now")]], rows
-    assert all(r["inline"]["beside"] and r["inline"]["end"] and not r["under"] and r["inline"]["wrapped"] == 1 for r in rows), rows
+    assert all(r["inline"]["beside"] and r["inline"]["end"] and not r["under"] for r in rows), rows
     # the exact time in the zone the server names (SALA_TZ; conftest sets Asia/Dubai, so its label is not KST): the clock, the date on an older day, then the label
     assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", m["tip"]) for r in rows for m in r["meta"]), got
     # the exact time stays on every row's tooltip, fresh or late
@@ -255,6 +266,25 @@ def test_a_row_shows_the_topic_and_on_the_same_line_its_time_since_in_the_tone_o
     assert browser.evaluate(f"[document.querySelectorAll('#{ONIT_PANEL} .new').length, document.querySelectorAll('#{MOVE_PANEL} .new').length]") == [0, 1]
     # the lines are in that one list and nowhere else in the strip
     assert browser.evaluate(f"[document.querySelectorAll('#chat-pane .motion, #chat-pane .mo').length, document.querySelector('#chat-strip').textContent.includes('Promise')]") == [0, False]
+
+
+FIT = """(() => { const rows = [...document.querySelectorAll('#chat-strip-onit-panel .wait-row')], vw = document.documentElement.clientWidth;
+  return rows.map((r) => { const t = r.querySelector('.wait-subj'), m = r.querySelector('.wait-meta > span').getBoundingClientRect(), tb = t.getBoundingClientRect(), b = r.getBoundingClientRect();
+    return { text: t.textContent.slice(0, 12), height: b.height, ellipsis: getComputedStyle(t).textOverflow, clipped: t.scrollWidth > t.clientWidth,
+      beside: m.top < tb.bottom - 0.5 && m.bottom > tb.top + 0.5 && m.left >= tb.right - 0.5, inside: m.right <= b.right + 0.5 && b.right <= vw + 0.5 && m.left >= b.left }; }); })()"""
+
+
+@pytest.mark.parametrize("width", [1280, 390, 360])
+def test_a_very_long_title_is_cut_with_an_ellipsis_and_the_row_stays_one_line_with_its_time_at_the_end(served, browser, monkeypatch, width):
+    long_text = "a promise that keeps going and going " * 12
+    open_strip(browser, served, monkeypatch, (width, 800 if width > 700 else 844), motion=[line("Short", 3600), line(long_text, 3600)])
+    click(browser, ONIT_TAB)
+    short, long = browser.evaluate(FIT)
+    # the long title is cut, not wrapped: clipped, with an ellipsis, in a row exactly as high as the short title's row (a second line would add 20 px)
+    assert long["ellipsis"] == "ellipsis" and long["clipped"] and not short["clipped"], (short, long)
+    assert abs(long["height"] - short["height"]) <= 1 and long["height"] <= 46, (short, long)
+    # the time is right of the title on its line and inside the row, long title or short
+    assert short["beside"] and short["inside"] and long["beside"] and long["inside"], (short, long)
 
 
 LINKED = """(() => { const sel = (id) => [...document.querySelectorAll('#' + id + ' .wait-row')].map((r) => { const a = r.querySelector('a'), id = r.querySelector('.wait-id');
