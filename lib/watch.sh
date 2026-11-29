@@ -11,6 +11,7 @@
 #   salamander watch --settings     only the settings-apply tick (settings_tick, lib/settings-apply.sh)
 #   salamander watch --questions    only the parked-question sweep (question_sweep_tick, below)
 #   salamander watch --unit-gaps    only the unit-gap pass (unit_gaps_tick, below)
+#   salamander watch --motion       only the item-closed notice (motion_tick, below): `sala motion notify`, ignoring the interval
 #   salamander watch --sets [--dry-run]   only the flag rule over the open recycle sets (sets_tick, below); --dry-run prints what it would settle and writes nothing
 #   salamander watch --continued    only the continued-in follow (cont_tick, lib/continuedin.sh): a pane that moved to a new transcript id keeps its row
 #   salamander watch --back-lanes [--dry-run]   only the back agents' lane rule (back_lane_run, below; SALA_BACK_LANE_RULE=on; common.sh "THE BACK AGENTS' LANE RULE"); --dry-run prints what it would queue (the lane it would really use: a dormant target is replaced by its fallback lane, with the reason), and queues and writes nothing
@@ -70,6 +71,7 @@ NET_ONLY=0; [ "${1:-}" = --net ] && NET_ONLY=1
 OPS_ONLY=0; [ "${1:-}" = --ops ] && OPS_ONLY=1   # `sala watch --ops`: the operation queue alone (lib/op.sh)
 SETTINGS_ONLY=0; [ "${1:-}" = --settings ] && SETTINGS_ONLY=1   # `sala watch --settings`: the settings-apply tick alone (lib/settings-apply.sh)
 QUESTIONS_ONLY=0; [ "${1:-}" = --questions ] && QUESTIONS_ONLY=1   # `sala watch --questions`: the parked-question sweep alone
+MOTION_ONLY=0; [ "${1:-}" = --motion ] && MOTION_ONLY=1   # `sala watch --motion`: the item-closed notice pass alone, whatever the interval says
 UNITGAPS_ONLY=0; [ "${1:-}" = --unit-gaps ] && UNITGAPS_ONLY=1   # `sala watch --unit-gaps`: the unit-gap pass alone
 WRAPUP_ONLY=0; [ "${1:-}" = --wrapup ] && WRAPUP_ONLY=1   # `sala watch --wrapup [--dry-run]`: the idle wrap-up and clear of background agents alone (lib/wrapup.sh)
 SETS_ONLY=0; [ "${1:-}" = --sets ] && SETS_ONLY=1   # `sala watch --sets [--dry-run]`: the flag rule over the open recycle sets alone (common.sh, set_sync)
@@ -1293,6 +1295,19 @@ notice_tick() {   # `sala notice` housekeeping: one python only while a notice o
     [ -s "$SALA_STATE_DIR/notices.tsv" ] || [ -d "$SALA_STATE_DIR/notices-seen" ] || return 0
     "$SALA_BIN" notice prune >/dev/null 2>&1 || true
 }
+# THE ITEM-CLOSED NOTICE (lib/motion.py `notify`, docs/subcommands.md `motion`): a session's open "On it" line whose board item is completed makes the session
+# one notice, once per line and item. One python only while a session has a motion file, at most once every SALA_MOTION_NOTIFY_EVERY seconds (600); SALA_MOTION_NOTIFY=off
+# turns it off. Its lines (a board that cannot be read, a notice sent or retried) go to the watch log. Fail-soft: a failure is a log line, never the tick's.
+motion_tick() {
+    case "${SALA_MOTION_NOTIFY:-on}" in off|no|false|0) return 0;; esac
+    ls "$SALA_STATE_DIR"/motion/*.json >/dev/null 2>&1 || return 0
+    local now last out l; now=$(date +%s); last=$(st_get motion_notify_at)
+    [ -z "$last" ] || [ $((now - last)) -ge "${SALA_MOTION_NOTIFY_EVERY:-600}" ] || return 0
+    st_set motion_notify_at "$now"
+    out=$(timeout 300 "$SALA_BIN" motion notify 2>&1) || wlog "motion: the notify pass failed (exit $?)"
+    while IFS= read -r l; do [ -n "$l" ] && wlog "$l"; done <<< "$out"
+    return 0
+}
 where_tick() { "$SALA_BIN" where --scan >/dev/null 2>&1 || true; }   # the owner's box from the newest ssh-attached tmux client (lib/where.sh); fail-soft
 unit_gaps_tick() {
     case "${SALA_UNIT_GAPS:-on}" in off|no|false|0) return 0;; esac
@@ -1338,6 +1353,7 @@ back_lane_run() {  # [--dry-run]
 [ "$WAKE_ONLY" = 1 ] && { [ "${2:-}" = --dry-run ] && SLEEP_DRY=1; wake_tick; exit 0; }   # `sala watch --wake [--dry-run]`
 [ "$SETS_ONLY" = 1 ] && { sets_tick "${2:-}"; exit 0; }   # `sala watch --sets [--dry-run]`
 [ "$CONT_ONLY" = 1 ] && { cont_tick; exit 0; }   # `sala watch --continued`
+[ "$MOTION_ONLY" = 1 ] && { st_set motion_notify_at ""; motion_tick; exit 0; }   # `sala watch --motion`
 [ "$UNITGAPS_ONLY" = 1 ] && { unit_gaps_tick; exit 0; }   # `sala watch --unit-gaps`: the unit-gap pass alone
 [ "$LIMIT_ONLY" = 1 ] && { limit_tick; ld_post_tick; exit 0; }   # `sala watch --limit`: the usage-limit watch alone
 [ "$NET_ONLY" = 1 ] && { net_tick; exit 0; }   # `sala watch --net`: the network-stop wake alone
@@ -1473,6 +1489,7 @@ unset _TICK_PANES_SET _TICK_PANES   # what follows may relaunch panes: it reads 
 [ "$CHECK_ONLY" = 1 ] || question_sweep_tick   # the same: no tmux; the sweep is its own unit
 [ "$CHECK_ONLY" = 1 ] || settings_tick   # the same: no tmux; a run it starts is its own unit, so nothing below waits on it
 [ "$CHECK_ONLY" = 1 ] || unit_gaps_tick   # the same: file reads and at most three job-gap opens and three clears
+[ "$CHECK_ONLY" = 1 ] || motion_tick   # the same: no tmux of its own; a board read per item of an open "On it" line, at most every 10 min
 # THE OPERATION QUEUE (lib/op.sh): the oldest queued operation starts as its own sala-op-<id> unit, one at a time;
 # a runner that ended without a result is settled. One started here counts as this run's automatic
 # launch (OP_LAUNCHED → AUTO_LAUNCHED below), so no auto-update, auto-relaunch or auto-recycle starts beside it in the same run.

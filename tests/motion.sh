@@ -19,6 +19,9 @@
 #   text      control characters, DEL and U+0080-U+009F among them, are not kept in a line
 #   item      add --item stores the board item id on that line only and list --json carries it; the same line again with the same item changes
 #             nothing, with another item replaces it (never listed twice); an id that is no id, a missing id and --item on done are refused (exit 2)
+#   notify    the item-closed notice (`notify`, `watch --motion`), the board and the inbox stubbed: a completed item's open line tells its session once (each
+#             session, one board read per item), marks the line and removes nothing; an open, unknown or absent item sends nothing; a repeat sends nothing; another
+#             item on the same line tells again; a refused push marks nothing and is retried; a board that cannot be read sends nothing and says so; --dry-run
 #   usage     the help, a wrong verb, a missing argument (exit 2)
 # Usage: bash tests/motion.sh   (exit 0 = pass; a few seconds)
 set -u
@@ -237,6 +240,101 @@ out=$($S add "Report on the first move" --item "demo#13" --for chat-test 2>&1); 
 $S add "Bad item" --item "no good" --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "item: an id with a space is refused (exit 2)" || bad "bad item"
 $S add "Bad item" --item --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "item: --item with no id is refused (exit 2)" || bad "item no arg"
 $S done 1 --item "demo#1" --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "item: --item on done is refused (exit 2)" || bad "item on done"
+
+# -- notify: the item-closed notice -----------------------------------------------------------------------------------------------------------
+# The board and the inbox are two stubs: the item read answers from a file per item (its status, `down` for a board that cannot be read), the push logs
+# the session and the text and exits with the code in $T/tell-rc.
+mkdir -p "$T/items"
+cat > "$T/item-stub.sh" <<'STUB'
+#!/usr/bin/env bash
+id=$1; echo "$id" >> "$T/reads.log"
+f="$T/items/${id//#/_}"
+[ -f "$f" ] || { echo "[404] no item $id"; exit 1; }
+c=$(cat "$f")
+case $c in
+    down) echo "[0] URLError: connection refused"; exit 1 ;;
+    garbage) echo "not json" ;;
+    *) printf '{"id":"x","shown":"%s","record":{"subject":"s","status":"%s"}}\n' "$id" "$c" ;;
+esac
+STUB
+cat > "$T/tell-stub.sh" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\t%s\n' "$1" "$(cat)" >> "$T/told.log"
+exit "$(cat "$T/tell-rc" 2>/dev/null || echo 0)"
+STUB
+export T
+export SALA_MOTION_ITEM_CMD="bash $T/item-stub.sh" SALA_MOTION_TELL_CMD="bash $T/tell-stub.sh"
+N="$S notify"
+told() { [ -f "$T/told.log" ] && wc -l < "$T/told.log" || echo 0; }
+rm -rf "$D"; : > "$T/reads.log"; echo 0 > "$T/tell-rc"
+$S add "Report A" --item "demo#1" --for chat-test >/dev/null
+$S add "Report B" --item "demo#2" --for chat-test >/dev/null
+$S add "Report C no item" --for chat-test >/dev/null
+$S add "Report D unknown" --item "demo#4" --for chat-test >/dev/null
+$S add "Report E elsewhere" --item "demo#1" --for other-session >/dev/null
+echo completed > "$T/items/demo_1"; echo open > "$T/items/demo_2"
+out=$($N 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(told)" = 2 ] && grep -q "^chat-test	.*demo#1.*is closed: report the result in the chat, then mark the line done with .salamander motion done 1" "$T/told.log" \
+    && grep -q "^other-session	.*demo#1" "$T/told.log" && ok "notify: each open line whose item is completed gets one notice, in its own session" || bad "notify: rc=$rc told=$(told) [$out] $(cat "$T/told.log" 2>/dev/null)"
+! grep -q "demo#2\|Report C\|demo#4" "$T/told.log" && ok "notify: an open item, a line with no item and an unknown item send nothing" || bad "notify: told too much: $(cat "$T/told.log")"
+has "$out" "demo#4 is not known to the board" && ok "notify: an unknown item is one log line" || bad "unknown item line: [$out]"
+[ "$(sort "$T/reads.log" | uniq -d | wc -l)" = 0 ] && ok "notify: one board read per item, though two sessions name it" || bad "reads: $(cat "$T/reads.log")"
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["lines"]; assert d[0]["told"]=="demo#1" and "done" not in d[0] and "told" not in d[1] and d[0]["text"]=="Report A", d' "$D/chat-test.json" \
+    && ok "notify: the line is marked told, stays open and is not marked done" || bad "mark: $(cat "$D/chat-test.json")"
+before=$(told); out=$($N 2>&1)
+[ "$(told)" = "$before" ] && ok "notify: a repeat pass sends nothing" || bad "repeat sent again: $(cat "$T/told.log")"
+[ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)))')" = 4 ] && ok "notify: no line was removed" || bad "lines removed"
+echo completed > "$T/items/demo_2"; $N >/dev/null 2>&1
+[ "$(told)" = $((before + 1)) ] && ok "notify: another line whose item completes later is told then" || bad "later item: $(cat "$T/told.log")"
+$S add "Report A" --item "demo#9" --for chat-test >/dev/null; echo completed > "$T/items/demo_9"; before=$(told); $N >/dev/null 2>&1
+[ "$(told)" = $((before + 1)) ] && ok "notify: the same line given another item is told again, once" || bad "new item: $(cat "$T/told.log")"
+# done lines (the chat session keeps them) and the web writer's rewrite keep the mark
+$S done "Report B" --for chat-test >/dev/null; before=$(told); $N >/dev/null 2>&1
+[ "$(told)" = "$before" ] && ok "notify: a line marked done is not told" || bad "done line told"
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["lines"]; assert d[0]["told"]=="demo#9" and "done" in d[1], d' "$D/chat-test.json" \
+    && ok "notify: a later write of the file keeps the mark" || bad "mark lost: $(cat "$D/chat-test.json")"
+
+# a push that is refused marks nothing and is tried again; a dry run sends and writes nothing
+rm -rf "$D"; : > "$T/told.log"; echo 3 > "$T/tell-rc"
+$S add "Report F" --item "demo#1" --for chat-test >/dev/null
+out=$($N 2>&1)
+[ "$(told)" = 1 ] && has "$out" "paused for a relaunch" && ! grep -q '"told"' "$D/chat-test.json" && ok "notify: a push that is not delivered marks nothing and says why" || bad "refused push: [$out] $(cat "$D/chat-test.json")"
+echo 0 > "$T/tell-rc"; before=$(told); out=$($N --dry-run 2>&1)
+[ "$(told)" = "$before" ] && has "$out" "would tell chat-test" && ! grep -q '"told"' "$D/chat-test.json" && ok "notify --dry-run: says what it would send, sends and writes nothing" || bad "dry run: [$out]"
+$N >/dev/null 2>&1
+[ "$(told)" = $((before + 1)) ] && grep -q '"told": "demo#1"' "$D/chat-test.json" && ok "notify: the refused push is delivered at the next pass and marked" || bad "retry: $(cat "$D/chat-test.json")"
+
+# the board cannot be read: nothing sent, one log line, never a guess
+rm -rf "$D"; : > "$T/told.log"
+$S add "Report G" --item "demo#1" --for chat-test >/dev/null; echo down > "$T/items/demo_1"
+out=$($N 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(told)" = 0 ] && has "$out" "the board cannot be read" && ! grep -q '"told"' "$D/chat-test.json" && ok "notify: a board that cannot be read sends nothing and says so" || bad "board down: rc=$rc [$out]"
+echo garbage > "$T/items/demo_1"; out=$($N 2>&1)
+[ "$(told)" = 0 ] && has "$out" "the board cannot be read" && ok "notify: an answer that is not the item's record sends nothing" || bad "garbage answer: [$out]"
+out=$(SALA_MOTION_ITEM_CMD= $N 2>&1)
+[ "$(told)" = 0 ] && has "$out" "no stackshot client" && ok "notify: no client on the machine sends nothing and says so" || bad "no client: [$out]"
+# --for limits the pass, usage errors
+echo completed > "$T/items/demo_1"; $S add "Report H" --item "demo#1" --for another >/dev/null
+$N --for another >/dev/null 2>&1
+grep -q "^another	" "$T/told.log" && ! grep -q "^chat-test	" "$T/told.log" && ok "notify --for NAME: only that session's lines" || bad "--for: $(cat "$T/told.log")"
+$N extra >/dev/null 2>&1; [ $? = 2 ] && ok "notify with an argument: exit 2" || bad "notify arg"
+$S list --dry-run --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--dry-run on list: exit 2" || bad "dry-run on list"
+# nothing to do starts no read: no lines with an item
+rm -rf "$D"; : > "$T/reads.log"; $S add "Plain" --for chat-test >/dev/null; $N >/dev/null 2>&1
+[ ! -s "$T/reads.log" ] && ok "notify: no line with an item reads nothing" || bad "needless read"
+# the watch tick (`sala watch --motion`, the same call the 2-minute tick makes): its lines go to the watch log; off with SALA_MOTION_NOTIFY=off; at most one pass
+# per SALA_MOTION_NOTIFY_EVERY seconds
+export SALA_LOG_DIR=$T/log; mkdir -p "$SALA_LOG_DIR"
+rm -rf "$D"; : > "$T/told.log"; echo completed > "$T/items/demo_1"; echo 0 > "$T/tell-rc"
+$S add "Report W" --item "demo#1" --for chat-test >/dev/null
+SALA_MOTION_NOTIFY=off bash "$ROOT/bin/salamander" watch --motion >/dev/null 2>&1
+[ "$(told)" = 0 ] && ok "watch tick: SALA_MOTION_NOTIFY=off sends nothing" || bad "off switch"
+bash "$ROOT/bin/salamander" watch --motion >/dev/null 2>&1
+[ "$(told)" = 1 ] && grep -q "motion notify: told chat-test" "$SALA_LOG_DIR/salamander-watch.log" && ok "watch tick: the notice is sent and the line is in the watch log" || bad "tick: told=$(told) $(cat "$SALA_LOG_DIR/salamander-watch.log" 2>/dev/null)"
+$S add "Report X" --item "demo#1" --for chat-test >/dev/null
+bash "$ROOT/bin/salamander" watch --motion >/dev/null 2>&1
+[ "$(told)" = 2 ] && ok "watch --motion ignores the interval" || bad "--motion told=$(told)"
+unset SALA_MOTION_ITEM_CMD SALA_MOTION_TELL_CMD
 
 echo "motion: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail

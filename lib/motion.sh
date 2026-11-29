@@ -6,6 +6,7 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
        sala motion done "<line>"|N [--link URL] [--for NAME]
        sala motion clear [--for NAME]
        sala motion list [--json] [--for NAME]
+       sala motion notify [--dry-run] [--for NAME]
 
   The list of what a session has promised to report back and has not reported yet; sala-web shows the chat session's in its strip, under "On it".
   Add a line when you hand work off with a promise to report back in the chat, and
@@ -26,6 +27,17 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
   list    the lines on the list, numbered ("nothing right now" when there are none); a done line is marked; --json: the same as an array of
           {n, text, at, done, link, item}, done, link and item null when there is none.
 
+  notify  the item-closed notice, for every session at once (--for NAME: one). A session whose OPEN line names an item (--item) that the board
+          now says is completed gets ONE message, at its next turn through its inbox: the item of this line is closed, report the result in the
+          chat, then `salamander motion done` the line. sala never removes the line or marks it done (the result report must reach the owner). The
+          notice is remembered on the line, so it goes once per line and item (a line given another item with `add --item` is told again); a line
+          whose item is open, that has no item or that the board does not know sends nothing. When the board cannot be read (no stackshot client
+          on this machine, no token, a refusal, no answer) nothing is sent and the pass says so in one line (never a guess that an item is
+          completed); a session that is not live or is paused for a relaunch is tried again at the next pass. sala-watch's tick runs the pass
+          every SALA_MOTION_NOTIFY_EVERY seconds (600; SALA_MOTION_NOTIFY=off turns it off), its lines in the watch log; by hand it is the
+          same pass. --dry-run says what it would send and sends and writes nothing. The board is read with this machine's own stackshot client
+          (the token it already has); no browser has to be open.
+
   The session is the one this command runs in; --for NAME says another's (and is required outside a session). While a session is the chat
   session its done line stays until the owner confirms it or replies to it: no command here takes it off and nothing expires it. The lines are
   the session's own words: nothing else writes them and no model filters them.
@@ -34,9 +46,9 @@ USAGE
 }
 case "${1:-}" in
     ''|-h|--help|help) motion_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
-    add|done|clear|list) ;;
+    add|done|clear|list|notify) ;;
     -*) echo "salamander motion: unknown option '$1'" >&2; motion_usage >&2; exit 2 ;;
-    *) echo "salamander motion: unknown verb '$1' (add, done, clear, list)" >&2; motion_usage >&2; exit 2 ;;
+    *) echo "salamander motion: unknown verb '$1' (add, done, clear, list, notify)" >&2; motion_usage >&2; exit 2 ;;
 esac
 export SALA_STATE_DIR
 # the session this runs in, from sala's registry (the same walk up to the claude process `sala ready` makes); empty outside a session, and the
@@ -46,4 +58,11 @@ if [ -z "${SALA_MOTION_SELF:-}" ]; then
     [ "${SALA_MOTION_SELF:-}" = null ] && SALA_MOTION_SELF=""
 fi
 export SALA_MOTION_SELF
+if [ "$1" = notify ]; then   # the pass reads the board and pushes into inboxes with sala's own helpers (lib/common.sh); a knob that is set (the tests) wins
+    if [ -z "${SALA_MOTION_ITEM_CMD+x}" ]; then
+        _mo_client=$(stackshot_client 2>/dev/null) && SALA_MOTION_ITEM_CMD="python3 $_mo_client get item-record" || SALA_MOTION_ITEM_CMD=""
+    fi
+    : "${SALA_MOTION_TELL_CMD=bash $SALA_ROOT/lib/cipoll-tell.sh}"
+    export SALA_MOTION_ITEM_CMD SALA_MOTION_TELL_CMD
+fi
 exec python3 -I -S "$SALA_ROOT/lib/motion.py" "$@"
