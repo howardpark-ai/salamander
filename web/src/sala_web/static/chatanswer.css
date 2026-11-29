@@ -1,46 +1,42 @@
-/* Answering a waiting item from the chat session's page (chatanswer.js): a card in the strip's row of the item and under the newest reply that marks it,
-   holding the board's frame. Every rule is under the chat session's body class, so no other
-   session's page is touched. A card's rules name where it stands (a row of the strip, or a direct child of #chat), so a class written into a reply's own
-   HTML matches none of them. NO SIDEWAYS SCROLL at any width: every box may shrink and every run of text breaks anywhere. */
-body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row) > .ans-card { position: relative; box-sizing: border-box; min-width: 0; max-width: 100%; padding: 8px 12px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
-body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row).ans-done > .ans-card { border-left-color: var(--idle); }
-body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row) .ans-head { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-width: 0; box-sizing: border-box; margin: 0; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--text); text-align: left; }
-body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row) p.ans-head { display: block; }
-body.chat-session #chat-strip-wait .wait-row button.ans-head { position: relative; min-height: 22px; cursor: pointer; }
-body.chat-session #chat-strip-wait .wait-row button.ans-head::after { content: ""; position: absolute; left: -12px; right: -12px; top: -8px; bottom: -4px; }   /* the tap area: the card's top */
-body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row) :is(button.ans-head, a):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-body.chat-session #chat-strip-wait .wait-row .ans-name { flex: 1 1 auto; min-width: 0; }
-body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row) .ans-card .wait-id { margin-inline-end: 8px; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted); }
+/* Answering a waiting item from the chat session's page (chatanswer.js): the board's frame in the strip's row of the item and in a card under the newest reply
+   that marks it. Every rule is under the chat session's body class, so no other session's page is touched. A card's rules name where it stands (a direct child
+   of #chat), so a class written into a reply's own HTML matches none of them. NO SIDEWAYS SCROLL at any width: every box may shrink and every run of text breaks
+   anywhere. */
+body.chat-session #chat > .ans-under > .ans-card { position: relative; box-sizing: border-box; min-width: 0; max-width: 100%; padding: 8px 12px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
+body.chat-session #chat > .ans-under.ans-done > .ans-card { border-left-color: var(--idle); }
+body.chat-session #chat > .ans-under p.ans-head { display: block; width: 100%; min-width: 0; box-sizing: border-box; margin: 0; padding: 0; font: inherit; font-weight: 600; color: var(--text); text-align: left; }
+body.chat-session #chat > .ans-under a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+body.chat-session #chat > .ans-under .ans-card .wait-id { margin-inline-end: 8px; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted); }
 body.chat-session #chat > .ans-under .wait-link { min-width: 0; color: inherit; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
-body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row) p.ans-line { margin: 4px 0 0; font-size: 13px; line-height: 20px; color: var(--text); }
-body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row) p.ans-line[hidden] { display: none; }
-body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row) p.ans-line.ans-ok::before { content: "\2713\00a0"; color: var(--idle); }
+body.chat-session #chat > .ans-under p.ans-line { margin: 4px 0 0; font-size: 13px; line-height: 20px; color: var(--text); }
+body.chat-session #chat > .ans-under p.ans-line[hidden] { display: none; }
+body.chat-session #chat > .ans-under p.ans-line.ans-ok::before { content: "\2713\00a0"; color: var(--idle); }
+body.chat-session #chat > .ans-under .ans-slot { min-width: 0; }
+body.chat-session #chat > .ans-under .ans-slot > .ans-frame { display: block; width: 100%; max-width: 100%; min-width: 0; margin: 0; border: 0; }
+
+/* The strip's row that can be answered is the same row as every row (style.css, one line); chatanswer.js adds to it a word of the item's state and a small arrow at
+   the end of the line, and under the line the body (the note, the board's frame, the link to the board). Nothing of the line changes when the row opens or shuts. */
+body.chat-session #chat-strip-wait .wait-row .ans-line { flex: none; font-size: 12px; font-weight: 400; line-height: 20px; color: var(--text); white-space: nowrap; }
+body.chat-session #chat-strip-wait .wait-row .ans-line[hidden] { display: none; }
+body.chat-session #chat-strip-wait .wait-row .ans-line.ans-ok::before { content: "\2713\00a0"; color: var(--idle); }
+body.chat-session #chat-strip-wait .wait-row .ans-toggle { position: relative; flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 20px; margin: 0; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; }
+body.chat-session #chat-strip-wait .wait-row .ans-toggle[hidden] { display: none; }
+body.chat-session #chat-strip-wait .wait-row .ans-toggle::after { content: ""; position: absolute; left: -10px; right: -4px; top: -12px; bottom: -12px; }   /* the finger's 44 px, invisible */
+body.chat-session #chat-strip-wait .wait-row .ans-toggle:hover { background: var(--hover); }
+body.chat-session #chat-strip-wait .wait-row .ans-toggle:focus-visible, body.chat-session #chat-strip-wait .wait-row .ans-board:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+body.chat-session #chat-strip-wait .wait-row .ans-toggle > .chev { margin: 0; }
+body.chat-session #chat-strip-wait .wait-row .ans-toggle[aria-expanded="true"] > .chev { transform: translateY(1px) rotate(-135deg); }
 body.chat-session #chat-strip-wait .wait-row .ans-body { margin-top: 8px; min-width: 0; }
-body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row) .ans-slot { min-width: 0; }
-body.chat-session :is(#chat > .ans-under, #chat-strip-wait .wait-row) .ans-slot > .ans-frame { display: block; width: 100%; max-width: 100%; min-width: 0; margin: 0; border: 0; }
+body.chat-session #chat-strip-wait .wait-row .ans-body[hidden] { display: none; }
+body.chat-session #chat-strip-wait .wait-row p.ans-note { margin: 0 0 8px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+body.chat-session #chat-strip-wait .wait-row p.ans-note[hidden] { display: none; }
+body.chat-session #chat-strip-wait .wait-row .ans-slot { min-width: 0; }
+body.chat-session #chat-strip-wait .wait-row .ans-slot > .ans-frame { display: block; width: 100%; max-width: 100%; min-width: 0; margin: 0; border: 0; }
 body.chat-session #chat-strip-wait .wait-row p.ans-more { margin: 4px 0 0; font-size: 13px; line-height: 20px; }
 body.chat-session #chat-strip-wait .wait-row .ans-board { display: inline-block; padding: 4px 0; color: var(--link); }
-
-/* the strip's rows: a list with a row that can be answered spaces its rows instead of ruling them; such a row is the card, and the plain row again (the dot and the
-   title link, with its usual room) when there is nothing to pick or no frame to show */
-body.chat-session #chat-strip-wait :is(.ans-list, .wait-list:has(> .mine-row)) { display: flex; flex-direction: column; gap: 12px; }
-body.chat-session #chat-strip-wait .wait-list > .wait-row.mine-row { flex: none; border-top: 0; }
-body.chat-session #chat-strip-wait .ans-list > .wait-row { flex: none; position: relative; border-top: 0; }
-body.chat-session #chat-strip-wait .ans-list > .wait-row.ans:not(.ans-plain) { display: block; min-height: 0; padding: 0; }
-body.chat-session #chat-strip-wait .ans-list > .wait-row.ans:not(.ans-plain)::before { content: none; }
-body.chat-session #chat-strip-wait .wait-row.ans:not(.ans-plain) > .wait-subj { display: none; }
-/* the plain form of such a row (nothing to pick) is the card's own line: the same box, the same size and weight, the id muted, the title one underlined link, as the
-   item's card under the reply draws it, and no dot, so the one item reads alike in both places */
-body.chat-session #chat-strip-wait :is(.ans-list > .wait-row.ans.ans-plain, .wait-list > .wait-row.mine-row) { display: block; min-height: 0; box-sizing: border-box; padding: 8px 12px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--panel); }
-body.chat-session #chat-strip-wait :is(.ans-list > .wait-row.ans.ans-plain.ans-done, .wait-list > .wait-row.mine-row) { border-left-color: var(--idle); }
-body.chat-session #chat-strip-wait :is(.ans-list > .wait-row.ans.ans-plain, .wait-list > .wait-row.mine-row)::before { content: none; }
-body.chat-session #chat-strip-wait :is(.ans-list > .wait-row.ans.ans-plain, .wait-list > .wait-row.mine-row) > .wait-subj { font-size: 13px; font-weight: 600; line-height: 20px; }
-body.chat-session #chat-strip-wait :is(.ans-list > .wait-row.ans.ans-plain, .wait-list > .wait-row.mine-row) > .wait-subj .wait-id { font-size: 12px; font-weight: 400; }
-body.chat-session #chat-strip-wait .wait-row .ans-head > .chev { margin-top: 4px; }
-body.chat-session #chat-strip-wait .wait-row .ans-head[aria-expanded="true"] > .chev { margin-top: 8px; transform: translateY(1px) rotate(-135deg); }
-/* a frame that is not shown keeps its width and goes on running, out of the way: the card of a silent or closed item's row, the frame of such a card under a
-   reply, and an earlier card kept until its send is over */
-body.chat-session :is(#chat-strip-wait .wait-row.ans-plain > .ans-card, #chat > .ans-under.ans-plain .ans-slot, #chat > .ans-under:not(.ans-newest) > .ans-card) {
+/* a frame that is not shown keeps its width and goes on running, out of the way: the body of a silent or closed item's row, the frame of such a card under a
+   reply, and an earlier card kept until its send is over. The row's line is the same, with no arrow */
+body.chat-session :is(#chat-strip-wait .wait-row.ans-plain > .ans-body, #chat > .ans-under.ans-plain .ans-slot, #chat > .ans-under:not(.ans-newest) > .ans-card) {
   position: absolute; left: 0; right: 0; height: 0; min-height: 0; margin: 0; padding: 0; border: 0; overflow: hidden; visibility: hidden; }
 
 /* under a reply. A reply's own markup (an inline style can place an element anywhere) stays under the cards: each message is painted as a layer of its own */
@@ -50,17 +46,16 @@ body.chat-session #chat > .ans-under:not(.ans-newest) { margin: 0; }
 body.chat-session #chat > .ans-under + .msg.user { margin-top: 16px; }
 
 @media (pointer: coarse) {
-  body.chat-session #chat-strip-wait .wait-row button.ans-head { min-height: 44px; margin: -8px 0 -4px; padding-top: 8px; }
+  body.chat-session #chat-strip-wait .wait-row .ans-toggle { width: 44px; height: 44px; margin-right: -4px; border-radius: 0; }
+  body.chat-session #chat-strip-wait .wait-row .ans-toggle::after { content: none; }
   body.chat-session #chat-strip-wait .wait-row .ans-board { padding: 12px 0; }
   body.chat-session #chat > .ans-under .wait-link { padding-block: 12px; }
 }
 
 /* THE KEYBOARD UP with a row open (body.ans-kbd, chatanswer.js layout): the strip takes the pane but about three lines of the thread, its list scrolls inside, and
-   the open row's title stays at the top of it, on one line */
+   the open row's line stays at the top of it */
 body.chat-session.ans-kbd #chat-strip-wait { max-height: var(--ans-max); }
 body.chat-session.ans-kbd #chat-strip-wait .wait { padding-top: 0; }
 body.chat-session.ans-kbd #chat-strip-wait .ans-list { padding-top: 4px; }
-body.chat-session.ans-kbd #chat-strip-wait .wait-row.ans-open > .ans-card > button.ans-head { position: sticky; top: 0; z-index: 1; width: calc(100% + 24px); margin: -8px -12px 0; padding: 8px 12px 4px; background: var(--panel); border-bottom: 1px solid var(--border); border-radius: 0 8px 0 0; }
-body.chat-session.ans-kbd #chat-strip-wait .wait-row.ans-open > .ans-card > button.ans-head::after { left: 0; right: 0; top: 0; bottom: 0; }
+body.chat-session.ans-kbd #chat-strip-wait .wait-row.ans-open > .wait-line { position: sticky; top: 0; z-index: 1; margin: -8px -12px 0; padding: 8px 12px 4px; background: var(--panel); border-bottom: 1px solid var(--border); border-radius: 0 8px 0 0; }
 body.chat-session.ans-kbd #chat { padding-bottom: 8px; }
-body.chat-session.ans-kbd #chat-strip-wait .wait-row.ans-open .ans-name { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

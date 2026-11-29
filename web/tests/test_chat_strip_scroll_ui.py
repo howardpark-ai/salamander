@@ -85,23 +85,23 @@ def start(browser, served, monkeypatch, frames, size) -> None:
 def test_the_first_list_keeps_its_scroll_and_its_open_row_through_a_read_with_the_same_data_and_with_a_changed_one(served, browser, monkeypatch, frames, size):
     start(browser, served, monkeypatch, frames, size)
     tap(browser, 1)
-    wait(browser, f"{row(1)}.querySelector('button.ans-head').getAttribute('aria-expanded') === 'true'")
+    wait(browser, f"{row(1)}.querySelector('button.ans-toggle').getAttribute('aria-expanded') === 'true'")
     at = scroll_to(browser, "wait")
     stamp(browser)
     read(browser)                                                   # the same data
     assert top_of(browser, "wait") == at
     assert browser.evaluate(f"{ROWS}.every((r) => r.dataset.drawn === '1')"), "a read with the same data drew the rows again"
-    assert browser.evaluate(f"{row(1)}.querySelector('button.ans-head').getAttribute('aria-expanded')") == "true"
+    assert browser.evaluate(f"{row(1)}.querySelector('button.ans-toggle').getAttribute('aria-expanded')") == "true"
     changed = done_rows()
     changed[-1] = dict(changed[-1], text="A done line that was reworded")
     read(browser, mine=changed)                                     # a done line changed
     assert top_of(browser, "wait") == at
-    assert browser.evaluate(f"{row(1)}.querySelector('button.ans-head').getAttribute('aria-expanded')") == "true"
+    assert browser.evaluate(f"{row(1)}.querySelector('button.ans-toggle').getAttribute('aria-expanded')") == "true"
     assert browser.evaluate(f"{panel('wait')}.textContent.includes('A done line that was reworded')")
     read(browser, waiting=moves(frames) + [frames.row(4, "A new move")])    # a move came
     wait(browser, f"{ROWS}.length === 12")
     assert top_of(browser, "wait") == at
-    assert browser.evaluate(f"{row(1)}.querySelector('button.ans-head').getAttribute('aria-expanded')") == "true"
+    assert browser.evaluate(f"{row(1)}.querySelector('button.ans-toggle').getAttribute('aria-expanded')") == "true"
 
 
 @pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])

@@ -117,7 +117,7 @@ def test_done_rows_follow_the_moves_and_a_confirm_takes_its_row_away(served, bro
 def test_a_done_card_title_is_the_size_of_an_on_it_row_title(served, browser, monkeypatch, size):
     open_mine(browser, served, monkeypatch, size)
     read = "(() => { const s = getComputedStyle(document.querySelector('%s')); return [s.fontSize, s.lineHeight]; })()"
-    card = browser.evaluate(read % f"#{MOVE_PANEL} .mine-row > .wait-subj")
+    card = browser.evaluate(read % f"#{MOVE_PANEL} .mine-row > .wait-line > .wait-subj")
     click(browser, ONIT_TAB)
     assert wait_for(browser, f"document.querySelectorAll('#{ONIT_PANEL} .wait-row').length >= 1", 15.0)
     row = browser.evaluate(read % f"#{ONIT_PANEL} .wait-row .wait-subj")

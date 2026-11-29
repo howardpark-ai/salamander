@@ -669,7 +669,7 @@ function chatBackRow(m, now) {
   row.classList.add("back-row");
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
-  row.append(row.meta);
+  row.wline.append(row.meta);
   paintBackRow(row, now);
   chatExactPress(row);
   return row;
@@ -729,7 +729,7 @@ function chatMineRow(m, d) {
   // the item's card in its plain form (chatWaitRow, as a row of the second list): the item's id once, as the label before the title, the title the link to the item
   const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
   row.classList.add("mine-row");
-  row.append(el("span", { class: "wait-meta" }, ...meta));
+  row.wline.append(el("span", { class: "wait-meta" }, ...meta));
   return row;
 }
 // the owner's confirm: the server removes the line (POST, the same guard as the other posts). A refusal (already confirmed, no such line) or a failure says so, and the list is read again.
@@ -759,7 +759,11 @@ function chatWaitRow(w, tagNew = true) {
   if (w.id && w.subject) subj.append(el("span", { class: "wait-id", text: w.id }));
   subj.append(w.url ? el("a", { class: "wait-link", href: w.url, target: "_blank", rel: "noopener noreferrer", text: title }) : el("span", { class: "wait-title", text: title }));
   if (tagNew && chatView.fresh.has(w.id)) subj.append(el("span", { class: "new", ...tx("chat.wait.new") }));
-  return el("li", { class: "wait-row" }, subj);
+  // ONE row for every list: a line (the label and title, then what the row has to say or do, all on one line, `wline`) and, for a row that can be answered, its
+  // body under the line (chatanswer.js). The second list's rows and the done rows put their own words at the end of the line.
+  const wline = el("div", { class: "wait-line" }, subj), row = el("li", { class: "wait-row" }, wline);
+  row.wline = wline;
+  return row;
 }
 function paintChatStrip() {
   const d = chatView.data;

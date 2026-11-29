@@ -308,6 +308,7 @@ window.SALA_I18N_EN = {
   "app.working": "Working",
   "chat.answer.answered": "Answered",
   "chat.answer.changed": "The question changed. Open the item to read it again.",
+  "chat.answer.changedShort": "Changed",
   "chat.answer.frame": "Answer {id}",
   "chat.answer.open": "Open on the board",
   "chat.answer.sending": "Sending…",

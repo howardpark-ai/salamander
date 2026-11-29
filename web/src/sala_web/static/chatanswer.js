@@ -1,5 +1,5 @@
 "use strict";
-/* Answering an item that waits on the owner from the chat session's page: the board's own frame, in the strip's row of the item (opened by a tap) and
+/* Answering an item that waits on the owner from the chat session's page: the board's own frame, in the strip's row of the item (opened by a tap or a click on its arrow or title: the row's line never changes, its body opens under it) and
    under the reply that marks it (a line `[card: <id>]`, see markers()). The page draws the item's id, title and link; the frame draws the question, its choices and Send, and sends them
    to the board itself. Nothing here writes anything. The page always holds this file and chatanswer.css. app.js calls strip() in place of drawing the first list's rows itself; chatlayer.js asks thread() what stands under each reply, and
    hands it the redraw to call when the known items change. Neither part needs the other: with one of them absent the other works as it does.
@@ -10,7 +10,7 @@
 
    A FRAME IS NEVER MOVED OR MADE AGAIN BY A REDRAW (a browser reloads a frame whose element is moved in the page). A row that holds one stays where it is
    in the document: the others are put around it, and the style `order` gives what is seen. A card stands after its message as an element of its own. A strip
-   row's frame is made at the row's first opening and then kept, hidden while the row is closed.
+   row's frame is made at the row's first opening and then kept, hidden while the row is closed. The row is the one row of both tabs (app.js), drawn once.
 
    CARDS ARE ASKED FOR. A card stands only where an assistant reply has a marker line of its own, `[card: <id>]` or `[card: [<label>](<item url>)]`,
    outside code and quotes (markers()); the marker lines are then taken out of the reply's text (hideMarks()). Several markers give several cards in the
@@ -34,7 +34,8 @@ window.SalaAnswerFrame = (() => {
   const THREAD = 72;                               // about three lines
   const STATES = new Set(["open", "sending", "answered", "changed", "closed", "signed_out"]);
   const ASKS = new Set(["open", "sending", "changed"]);   // the states of a frame that has shown a question
-  const LINES = { answered: "chat.answer.answered", sending: "chat.answer.sending", changed: "chat.answer.changed" };
+  const LINES = { answered: "chat.answer.answered", sending: "chat.answer.sending", changed: "chat.answer.changed" };   // under a card
+  const SHORT = { ...LINES, changed: "chat.answer.changedShort" };                                                    // at the end of a row's line
 
   /* ---------- pure parts (held by web/tests/test_chat_answer.py in node) ---------- */
   // the frame of an item: from the address of its page on a web server (.../items/<n>); null for any other address
@@ -186,9 +187,12 @@ window.SalaAnswerFrame = (() => {
     r.li.classList.toggle("ans-plain", off);
     r.li.classList.toggle("ans-open", open);
     r.li.classList.toggle("ans-done", s === "answered" && !(r.box && r.box.quiet));
-    r.head.setAttribute("aria-expanded", String(open));
+    r.toggler.hidden = off;
+    r.toggler.setAttribute("aria-expanded", String(open));
     r.body.hidden = openId !== it.id;
-    say(r.line, off ? null : s === "changed" || !open ? LINES[s] : null);   // an open row's frame says the rest itself
+    // the line has a word at most (the long sentence of a changed question is in the body); an open row's frame says the rest itself
+    say(r.line, off ? null : s === "changed" || !open ? SHORT[s] : null);
+    r.note.hidden = !(open && s === "changed");
     r.line.classList.toggle("ans-ok", s === "answered");
   }
   const cardsOf = (it) => [...cards.values()].filter((c) => c.it === it);
@@ -225,22 +229,32 @@ window.SalaAnswerFrame = (() => {
   }
 
   /* ---------- the strip's rows ---------- */
+  // A row of the strip is the row app.js draws (its one line: label, title, what it says), with what makes it answerable added to that same row: a word of its
+  // state and a small arrow at the end of the line, and under the line its body. The row is never drawn twice and never changes its line: when the frame has
+  // nothing to pick, or says nothing, the arrow and the body go and the line stays (a tap on the title then follows its link, as in any row).
   function buildRow(it, li) {
-    const name = el("span", { class: "ans-name" });
-    const head = el("button", { type: "button", class: "ans-head", "aria-expanded": "false" }, name, el("span", { class: "chev", "aria-hidden": "true" }));
-    const line = el("p", { class: "ans-line", hidden: true }), slot = el("div", { class: "ans-slot" });
+    const line = el("span", { class: "ans-line", hidden: true });
+    const toggler = el("button", { type: "button", class: "ans-toggle", "aria-expanded": "false", ...tx("chat.answer.frame", { id: it.id }, "aria-label") }, el("span", { class: "chev", "aria-hidden": "true" }));
+    const note = el("p", { class: "ans-note", hidden: true, ...tx("chat.answer.changed") }), slot = el("div", { class: "ans-slot" });
     const board = link("ans-board", it.url, tx("chat.answer.open"));
-    const body = el("div", { class: "ans-body", hidden: true }, slot, el("p", { class: "ans-more" }, board));
+    const body = el("div", { class: "ans-body", hidden: true }, note, slot, el("p", { class: "ans-more" }, board));
     li.classList.add("ans");
-    li.append(el("div", { class: "ans-card" }, head, line, body));
-    head.addEventListener("click", () => toggle(it));
-    return { li, head, name, line, slot, board, body, box: null, words: null };
+    li.wline.append(line, toggler);
+    li.append(body);
+    toggler.addEventListener("click", () => toggle(it));
+    // the title opens the row too, while the row can open; a modified click or a middle click goes to the item's page as a link does
+    li.addEventListener("click", (e) => {
+      const a = e.target.closest(".wait-subj a.wait-link");
+      if (!a || !li.contains(a) || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || li.classList.contains("ans-plain")) return;
+      e.preventDefault();
+      toggle(it);
+    });
+    return { li, toggler, line, note, slot, board, body, box: null, words: null };
   }
-  // the row's words, from a row app.js just drew: its plain form (shown when there is nothing to pick) and the same words in the button, with no link
+  // the row's words, from a row app.js just drew
   function fillRow(it, fresh, words) {
-    const r = it.row, subject = fresh.querySelector(":scope > .wait-subj");
-    r.name.replaceChildren(...[...subject.childNodes].map((n) => (n.nodeName === "A" ? el("span", { class: "wait-title", text: n.textContent }) : n.cloneNode(true))));
-    if (fresh !== r.li) r.li.querySelector(":scope > .wait-subj").replaceWith(subject);
+    const r = it.row;
+    if (fresh !== r.li) r.li.querySelector(":scope > .wait-line > .wait-subj").replaceWith(fresh.querySelector(":scope > .wait-line > .wait-subj"));
     r.board.setAttribute("href", it.url);
     r.words = words;
   }

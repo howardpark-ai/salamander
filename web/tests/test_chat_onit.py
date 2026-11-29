@@ -124,7 +124,7 @@ const item = { id: "demo#7", url: "https://example.com/things/7" };
 const open = chatWaitRow({ id: item.id, subject: "fixed the form", url: item.url }, false);
 const done = chatMineRow({ text: "fixed the form (demo#7)", at: 1, done: 2, link: "https://example.com/r", item }, d);
 const plain = chatMineRow({ text: "fixed the form (demo#7)", at: 1, done: 2 }, d);
-console.log(JSON.stringify([flat(open.kids[0]), flat(done.kids[0]), done.cls, flat(done.kids[1]), flat(plain.kids[0]), plain.cls]));
+console.log(JSON.stringify([flat(open.kids[0].kids[0]), flat(done.kids[0].kids[0]), done.cls, flat(done.kids[0].kids[1]), flat(plain.kids[0].kids[0]), plain.cls]));
 """)
     first, subj, cls, meta, plain, plain_cls = got
     assert subj == first and [k["cls"] for k in subj["kids"]] == ["wait-id", "wait-link"] and subj["kids"][1]["text"] == "fixed the form"
@@ -142,7 +142,7 @@ const flat = (n) => ({ tag: n.tag, cls: n.cls, text: n.text, href: n.href, targe
 const first = chatWaitRow({ id: "demo#1", subject: "on a move", url: "https://example.com/moves/1" }, false);
 const withItem = chatBackRow({ text: "on a move", at: at("2027-01-08T09:05:00+09:00"), item: { id: "demo#1", url: "https://example.com/moves/1" } }, now);
 const plain = chatBackRow({ text: "on a move", at: at("2027-01-08T09:05:00+09:00") }, now);
-console.log(JSON.stringify([flat(first.kids[0]), flat(withItem.kids[0]), flat(plain.kids[0])]));
+console.log(JSON.stringify([flat(first.kids[0].kids[0]), flat(withItem.kids[0].kids[0]), flat(plain.kids[0].kids[0])]));
 """)
     first, with_item, plain = got
     assert with_item == first and [k["cls"] for k in with_item["kids"]] == ["wait-id", "wait-link"]
@@ -272,14 +272,14 @@ const rows = [
   { text: "no time" },
 ].map((m) => chatBackRow(m, now));
 const flat = (n) => ({ tag: n.tag, cls: n.cls, text: n.text, href: n.href, title: n.title, kids: n.kids.map(flat) });
-console.log(JSON.stringify([rows.map(flat), chatWaitRow({ id: "demo#1", subject: "s", url: "" }).kids[0].kids.map((k) => k.cls)]));
+console.log(JSON.stringify([rows.map((r) => Object.assign(flat(r.kids[0]), { cls: r.cls, rowTitle: r.title })), chatWaitRow({ id: "demo#1", subject: "s", url: "" }).kids[0].kids[0].kids.map((k) => k.cls)]));
 """)
     rows, first_list = got
     assert [r["cls"] for r in rows] == ["wait-row back-row red", "wait-row back-row", "wait-row back-row late", "wait-row back-row"]
     subj, meta = rows[0]["kids"]
     assert [(k["tag"], k["cls"], k.get("text")) for k in subj["kids"]] == [("span", "wait-title", "<img src=x onerror=1> https://tracker.example.test/promises/1")]
     assert [(k["cls"], k.get("text")) for k in meta["kids"]] == [("red", "7 days ago")]          # the count once, in the time text
-    assert [(k["cls"], k.get("text")) for k in rows[1]["kids"][1]["kids"]] == [("", "3 hours ago")] and rows[1]["title"] == "09:05 KST"   # a fresh row: its time in no tone, its exact time on the row
+    assert [(k["cls"], k.get("text")) for k in rows[1]["kids"][1]["kids"]] == [("", "3 hours ago")] and rows[1]["rowTitle"] == "09:05 KST"   # a fresh row: its time in no tone, its exact time on the row
     assert [(k["cls"], k.get("text")) for k in rows[2]["kids"][1]["kids"]] == [("late", "4 hours ago")]
     assert rows[3]["kids"][1]["kids"] == []                                                      # no time, no label
     assert not [k for r in rows for part in r["kids"] for k in part["kids"] if k.get("href")]
@@ -355,7 +355,7 @@ const texts = [
   "Report on x.demo#12 and xdemo#12", "Report on the parser", "a+b (demo#12)", "demo#12: report", "Report demo#12: the parser",
 ];
 const out = texts.map((t) => chatOnItText(t, item.id));
-const row = (m) => chatBackRow(m, Date.now()).kids[0].kids.map((k) => [k.cls, k.text]);
+const row = (m) => chatBackRow(m, Date.now()).kids[0].kids[0].kids.map((k) => [k.cls, k.text]);
 console.log(JSON.stringify([
   out,
   row({ text: "Report (demo#12)", item, at: 1 }),
