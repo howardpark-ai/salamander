@@ -1009,11 +1009,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # viewer's own zone), tzLabel and tzOffsetMin say which zone every time shown is in (tz.py); brand is the suffix of the
         # title bar's "salamander" (SALA_BRAND_SUFFIX, "" = none), scopes and defaultScope the project scopes (scopes.py)
         # salaVersion: `sala --version` (one line, at most 40 characters), run once and again every 10 minutes, never per request; no key when there is none
+        # chatName: the name the chat session's entry shows (config.chat_name; one line of at most 40 characters); /v3 names the sender with it. No key when none is set
         page, styles = page_versions()
         version = await run_in_threadpool(sala_version.get)   # the very first read runs the command
         return JSONResponse({"terminalUrl": settings.terminal_url, "version": page, "styles": styles, "commit": commit,
                              "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
-                             "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(), **({"salaVersion": version} if version else {})},
+                             "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(), **({"salaVersion": version} if version else {}),
+                             **({"chatName": shown} if (shown := chat_name()) else {})},
                             headers={"Cache-Control": "no-store"})
 
     def _live_and_sleeping() -> list[S.Session]:
