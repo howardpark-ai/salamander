@@ -663,11 +663,17 @@ function chatExactText(seconds, now) {
   const d = new Date(seconds * 1000);
   return CHAT_YMD.format(d) === CHAT_YMD.format(new Date(now)) ? CHAT_HM.format(d) + " " + zoneLabel(d) : sleptAt(d.toISOString());
 }
+// the line's text as drawn beside its item's id label: the item's own id is taken out of the text (the whole id only, so demo#12 never cuts demo#123; wrapped in
+// parentheses or brackets, the wrapper goes with it) with one adjoining space, so the number shows once. Another item's id stays. Display only; the stored text is not changed.
+function chatOnItText(text, id) {
+  const bare = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), one = "(?:\\(" + bare + "\\)|\\[" + bare + "\\]|(?<![\\w-])" + bare + ")(?!\\w)";
+  return text.replace(new RegExp("\\s" + one + "|^" + one + "[:,;]?\\s?", "g"), "").trim();
+}
 // a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text, or with the board
 // item the line names (`item`, as the server resolved it: id and address) the same id label and link as a row of the first list; then since when, in the tone of its age.
 // The since text carries the days, so a late row shows them once. All of it is set as text.
 function chatBackRow(m, now) {
-  const row = chatWaitRow({ subject: m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
+  const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
   row.classList.add("back-row");
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
