@@ -53,8 +53,8 @@ SSH=("${SALA_SSH[@]}")
 # open_sessions <fleet name> → "N|name, name" — the Remote-Control sessions the heartbeat last saw on that box (live store,
 # swept every 5 min; says how many keep the old version instead of a blanket warning); empty when unknown
 open_sessions() {
-    local fn="${SALA_FLEET_NAMES/#\~/$HOME}" sd="${SALA_HEARTBEAT_STATE_DIR/#\~/$HOME}" L
-    L=$(awk -F'\t' -v h="$1" '!/^#/ && $2==h {print $3; exit}' "$fn" 2>/dev/null); [ "$L" = "-" ] && L=""
+    local sd="${SALA_HEARTBEAT_STATE_DIR/#\~/$HOME}" L
+    L=$(fleet_letter "$1")
     [ -n "$L" ] && [ -r "$sd/$L/sessions.json" ] || return 0
     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); n=sorted(v.get("name") or "unnamed" for v in d.values()); print("%d|%s" % (len(n), ", ".join(n)))' "$sd/$L/sessions.json" 2>/dev/null
 }
@@ -153,14 +153,13 @@ fi
 if [ "$RELEASE" = 1 ] && [ ${#REPORT[@]} -gt 0 ]; then
     printf '%s\n' "${REPORT[@]}" | grep -qE ': (updated|FAILED)' || { ulog "release run: nothing updated, no notice"; exit 0; }
     target=$(printf '%s\n' "${REPORT[@]}" | sed -n 's/.*updated [^ ]* → \([^ ]*\).*/\1/p' | head -1)
-    sd="${SALA_HEARTBEAT_STATE_DIR/#\~/$HOME}"; fn="${SALA_FLEET_NAMES/#\~/$HOME}"
+    sd="${SALA_HEARTBEAT_STATE_DIR/#\~/$HOME}"
     for h in $SALA_FLEET_HOSTS; do
         printf '%s\n' "${HOSTS[@]}" | grep -qx -- "$h" && continue
         fleet_host_retired "$h" && continue   # a retired machine is not reported on
-        IFS='|' read -r ok ver <<< "$(H="$h" SD="$sd" FN="$fn" python3 -c '
+        IFS='|' read -r ok ver <<< "$(H="$h" SD="$sd" L="$(fleet_letter "$h")" python3 -c '
 import json, os
-h, sd = os.environ["H"], os.environ["SD"]
-L = next(("" if l.split("\t")[2].strip() == "-" else l.split("\t")[2].strip() for l in open(os.environ["FN"]) if not l.startswith("#") and len(l.split("\t")) > 2 and l.split("\t")[1] == h), "")
+h, sd, L = os.environ["H"], os.environ["SD"], os.environ["L"]
 try: fs = json.load(open(os.path.join(sd, "a", "machine.json"))).get("fleet_ssh", {}).get(h, {})
 except Exception: fs = {}
 try: v = json.load(open(os.path.join(sd, L, "machine.json"))).get("claude", "")

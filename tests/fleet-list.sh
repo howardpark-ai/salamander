@@ -7,6 +7,8 @@
 #    row of two columns: statuses, tags, letters and the retired flag as documented; an unknown status is active and said once; a short row is skipped and said once; no crash
 #  - `machines.py retired` lists the retired machines' names; `fleet_hosts` and `fleet_host_retired` drop them; `update HOST` of a retired host is refused
 #  - `sessions_machine` gives a letter's machine its letter and a letterless one its short hostname (never `-`)
+#  - one reader: `sessions_machine`, `fleet_self_row`, `fleet_letter`, the heartbeat's own-row lookup and `machines.py retired` find a row whose cells carry spaces the way
+#    `machine_list` does (no parser of the names file outside lib/machines.py)
 #  - the heartbeat on a box with no letter or a retired status writes nothing and exits 0; the sweep skips a retired host and a letterless host and creates no `-` folder
 # Cleanup: the temporary folder (prefix s2fleetlist-) is held with flock while the suite runs and removed on exit, pass or fail; nothing is killed.
 # Usage: bash tests/fleet-list.sh   (exit 0 = pass)
@@ -151,6 +153,24 @@ python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1]))["fleet_ssh"]; sys
     && ok "the sweep lists node-a only: not the letterless host, not the retired one" || bad "fleet_ssh: $(cat "$LIVE/q/machine.json")"
 [ ! -e "$LIVE/-" ] && [ ! -e "$LIVE/g" ] && ok "no folder named - in the store" || bad "a folder for the letterless host exists: $(folders)"
 [ ! -e "$LIVE/r" ] && ok "the retired machine's folder is pruned as before" || bad "r folder stayed"
+
+echo "== one reader: the shell side and the heartbeat read a row the way machine_list does (cells trimmed)"
+PAD=$T/padded.tsv
+printf ' host-p \t node-p \t p \t active\n' > "$PAD"
+sh_out=$( . "$ROOT/lib/common.sh" >/dev/null 2>&1; export SALA_FLEET_NAMES="$PAD"; _SALA_HN=host-p; echo "padded=$(sessions_machine)" )
+has "$sh_out" "padded=p" && ok "sessions_machine finds a row whose cells carry spaces, as machine_list does" || bad "sessions_machine on a padded row: $sh_out"
+rm -rf "$LIVE"; mkdir -p "$LIVE"
+printf ' %s \t self-box \t s \t active\n' "$ME" > "$T/self-padded.tsv"
+out=$(hb "$T/self-padded.tsv"); rc=$?
+[ "$rc" = 0 ] && [ -s "$LIVE/s/machine.json" ] && ok "the heartbeat finds this box's row with spaces in its cells: written under its letter" || bad "padded self: rc=$rc folders=[$(folders)] $out"
+sh_out=$( . "$ROOT/lib/common.sh" >/dev/null 2>&1; export SALA_FLEET_NAMES="$NEW"
+    echo "letter-a=$(fleet_letter node-a)"; echo "letter-g=[$(fleet_letter node-g)]"; echo "letter-none=[$(fleet_letter node-zz)]"
+    echo "self-a=$(fleet_self_row HOST-A | tr '\t' '/')"; echo "self-none=[$(fleet_self_row host-zz)]" )
+for want in 'letter-a=a' 'letter-g=[]' 'letter-none=[]' 'self-a=node-a/a' 'self-none=[]'; do
+    has "$sh_out" "$want" && ok "$want" || bad "expected '$want' in: $sh_out"
+done
+out=$(SALA_FLEET_NAMES="$PAD" python3 "$ROOT/lib/machines.py" retired 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "machines.py retired on a padded live row: nothing retired" || bad "retired on padded: rc=$rc $out"
 
 [ "$fail" = 0 ] && echo "fleet-list: pass" || echo "fleet-list: FAIL"
 exit $fail

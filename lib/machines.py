@@ -35,6 +35,8 @@ web tab and `sala host` are untouched). Four keys, after the ones above, each op
 
 The machines are in the names file's order (retired ones after the others), then those only the other files name, in the order the files are read. Names meet
 without regard to case, and a hostname the names file lists (`HOST-OS10`) meets its fleet name. Standard library only; nothing is ever written here.
+The names file has this one parser (`_names_items`): `machine_list`, `names_rows(path)` (its rows alone, for the heartbeat) and `machines.py retired` / `self HOSTNAME`
+(a box's own row as `<fleet name> TAB <letter>`) / `letter FLEETNAME` (what the shell side and the heartbeat ask) all read it, so no other code splits that file's lines.
 `python3 lib/machines.py list [--json]` and `host ...` are what the two CLI verbs run; the paths come from SALA_FLEET_NAMES and SALA_MACHINE_FOLLOW_MACHINES
 in the environment (the shell side passes sala's settings), and MACHINE_HOLDS_TOML, MACHINE_HOLDS_CANDIDATES (else TNR_CONF) move the two files the holds script
 itself lets the environment move, so the verbs and the script always read the same ones."""
@@ -147,6 +149,35 @@ class _Book:
         return e
 
 
+def _names_items(lines: list[str]):
+    """The one parser of the names file's lines, in file order. A `# <letter> = <name>, retired` comment gives ("comment", letter, name); a row gives
+    ("row", hostname, name, letter, status, tags): cells trimmed, letter "" for `-`, status "active" or "retired" (an unknown one is active, said once), tags a list.
+    A row with fewer than three columns or no fleet name is skipped and said once; any other comment or blank line gives nothing."""
+    for ln in lines:
+        if not ln.strip():
+            continue
+        if ln.startswith("#"):
+            m = _RETIRED.match(ln)
+            if m:
+                yield "comment", m.group(1), m.group(2)
+            continue
+        c = [x.strip() for x in ln.split("\t")]   # tab-separated, as the shell side and the web tab read it
+        if len(c) < 3 or not c[1]:
+            _log_once("fleet names file: row skipped (needs hostname, fleet name and letter columns): %r" % ln[:60])
+            continue
+        status = c[3].lower() if len(c) > 3 else ""
+        if status not in ("", "active", "retired"):
+            _log_once("fleet names file: unknown status %r for %s, treated as active" % (c[3], c[1]))
+        tags = [t for t in (x.strip() for x in c[4].split(",")) if t and t != "-"] if len(c) > 4 else []   # `-` is none, as in the letter column
+        yield "row", c[0], c[1], "" if c[2] == "-" else c[2], "retired" if status == "retired" else "active", tags
+
+
+def names_rows(fleet_names) -> list[dict]:
+    """The names file's rows (no comment, no other file) as {hostname, name, letter, status, tags}, in file order; [] for no path or a file that cannot be read.
+    What the shell side and the heartbeat read of the names file goes through here or through machine_list, never through a parser of their own."""
+    return [dict(zip(("hostname", "name", "letter", "status", "tags"), f)) for kind, *f in _names_items(_lines(_path(fleet_names)) or []) if kind == "row"]
+
+
 def machine_list(fleet_names=None, follow=None, *, candidates=None, ssh=None, holds=None) -> list[dict]:
     """Every machine the files name, as the entries described at the top of this file. `fleet_names` and `follow` are paths (or None); the other three
     default to the places beside the names file (paths()). Never raises for a missing or malformed file."""
@@ -173,30 +204,20 @@ def _list(p: dict) -> tuple[list[dict], list[str]]:
     # fleet-names.tsv: <os hostname> <fleet name> <letter>; the retired comment reserves a letter
     lines = _lines(p.get("fleet_names"))
     seen(NAMES_FILE, lines is not None, p.get("fleet_names"))
-    for ln in lines or []:
-        if not ln.strip():
+    for kind, *f in _names_items(lines or []):
+        if kind == "comment":
+            letter, name = f
+            e = b.get(name, NAMES_FILE)
+            e["letter"], e["retired"] = e["letter"] or letter, True
             continue
-        if ln.startswith("#"):
-            m = _RETIRED.match(ln)
-            if m:
-                e = b.get(m.group(2), NAMES_FILE)
-                e["letter"], e["retired"] = e["letter"] or m.group(1), True
-            continue
-        c = [x.strip() for x in ln.split("\t")]   # tab-separated, as the shell side and the web tab read it
-        if len(c) < 3 or not c[1]:
-            _log_once("fleet names file: row skipped (needs hostname, fleet name and letter columns): %r" % ln[:60])
-            continue
-        letter = "" if c[2] == "-" else c[2]       # `-` is a machine with no board letter
-        status = c[3].lower() if len(c) > 3 else ""
-        if status not in ("", "active", "retired"):
-            _log_once("fleet names file: unknown status %r for %s, treated as active" % (c[3], c[1]))
-        e = b.get(c[1], NAMES_FILE)
-        e["hostname"], e["letter"] = e["hostname"] or c[0], e["letter"] or letter
+        host, name, letter, status, tags = f
+        e = b.get(name, NAMES_FILE)
+        e["hostname"], e["letter"] = e["hostname"] or host, e["letter"] or letter
         e["retired"] = e["retired"] or status == "retired"
-        if len(c) > 4 and not e["tags"]:
-            e["tags"] = [t for t in (x.strip() for x in c[4].split(",")) if t and t != "-"]   # `-` is none, as in the letter column
-        if c[0]:
-            b.alias.setdefault(c[0].lower(), c[1].lower())
+        if tags and not e["tags"]:
+            e["tags"] = tags
+        if host:
+            b.alias.setdefault(host.lower(), name.lower())
     # a retired machine goes after the others: the order of the names file's rows, then the reserved letters
     order = [k for k, e in b.by.items() if not e["retired"]] + [k for k, e in b.by.items() if e["retired"]]
     b.by = {k: b.by[k] for k in order}
@@ -455,16 +476,36 @@ def cmd_retired(argv: list[str]) -> int:
         print("usage: machines.py retired", file=sys.stderr)
         return 2
     p = _env_paths()
-    live = set()   # a row that does not say retired outweighs a retired comment for the same name (the heartbeat's rule: the row's letter is live)
-    for ln in _lines(p.get("fleet_names")) or []:
-        c = [x.strip() for x in ln.split("\t")]
-        if not ln.startswith("#") and len(c) >= 3 and c[1] and (c[3].lower() if len(c) > 3 else "") != "retired":
-            live.add(c[1].lower())
+    live = {r["name"].lower() for r in names_rows(p.get("fleet_names")) if r["status"] != "retired"}   # a row that does not say retired outweighs a retired comment for the same name (the heartbeat's rule: the row's letter is live)
     for m in _list(p)[0]:
         if m["retired"] and m["name"].lower() not in live:
             for n in sorted(_row_names(m)):
                 print(n)
     return 0
+
+
+def cmd_self(argv: list[str]) -> int:
+    """`self HOST`: the names file's row for this OS hostname (case-insensitive), as `<fleet name> TAB <letter>` (the letter empty for none); exit 1 and nothing for no row."""
+    if len(argv) != 1:
+        print("usage: machines.py self HOSTNAME", file=sys.stderr)
+        return 2
+    for r in names_rows(_env_paths().get("fleet_names")):
+        if r["hostname"].lower() == argv[0].lower():
+            print("%s\t%s" % (r["name"], r["letter"]))
+            return 0
+    return 1
+
+
+def cmd_letter(argv: list[str]) -> int:
+    """`letter NAME`: the board letter of the names file's row with this fleet name (exact match; empty for a letterless row); exit 1 and nothing for no row."""
+    if len(argv) != 1:
+        print("usage: machines.py letter FLEETNAME", file=sys.stderr)
+        return 2
+    for r in names_rows(_env_paths().get("fleet_names")):
+        if r["name"] == argv[0]:
+            print(r["letter"])
+            return 0
+    return 1
 
 
 def script_path() -> Path | None:
@@ -523,7 +564,11 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_host(argv)
     if verb == "retired":
         return cmd_retired(argv)
-    print("usage: machines.py list [--json] | host ROLE [--field F | --set HOST] | retired", file=sys.stderr)
+    if verb == "self":
+        return cmd_self(argv)
+    if verb == "letter":
+        return cmd_letter(argv)
+    print("usage: machines.py list [--json] | host ROLE [--field F | --set HOST] | retired | self HOSTNAME | letter FLEETNAME", file=sys.stderr)
     return 2
 
 

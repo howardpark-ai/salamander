@@ -123,9 +123,9 @@ fi
 host=${_SALA_HN,,}
 letter="$SALA_HEARTBEAT_LETTER"; name="$SALA_HEARTBEAT_NAME"
 if [ -n "$SALA_FLEET_NAMES" ] && [ -r "${SALA_FLEET_NAMES/#\~/$HOME}" ]; then
-    row=$(awk -F'\t' -v h="$host" '!/^#/ && tolower($1)==h {print; exit}' "${SALA_FLEET_NAMES/#\~/$HOME}")
-    [ -n "$letter" ] || letter=$(printf '%s' "$row" | cut -f3)
-    [ -n "$name" ]   || name=$(printf '%s' "$row" | cut -f2)
+    row=$(fleet_self_row "$host")   # "<fleet name> TAB <letter>" of this box's row, read by lib/machines.py
+    [ -n "$letter" ] || letter=$(printf '%s' "$row" | cut -s -f2)
+    [ -n "$name" ]   || name=$(printf '%s' "$row" | cut -f1)
     # this box is listed but writes nothing to the board: retired (column 4, or the comment form), or no board letter (`-` or empty in column 3)
     if [ -n "$row" ]; then
         if fleet_host_retired "$host"; then echo "heartbeat: '$host' is marked retired in SALA_FLEET_NAMES — nothing to publish"; exit 0; fi
@@ -353,12 +353,14 @@ if sd and os.path.isdir(sd):
 
 # ── the fleet
 letters = {}; row_retired = set()   # row_retired: the names whose row says `retired` in column 4
-try:
-    for line in open(E.get("HB_FLEET", "")):
-        if line.startswith("#") or not line.strip(): continue
-        c = line.rstrip("\n").split("\t")
-        if len(c) >= 3: letters[c[1].strip()] = c[2].strip() if c[2].strip() != "-" else ""   # `-`: a machine with no board letter
-        if len(c) >= 4 and c[3].strip().lower() == "retired": row_retired.add(c[1].strip())
+mod = None
+try:   # the names file is read by lib/machines.py only: its rows here, its machine list below
+    import importlib.util
+    sp = importlib.util.spec_from_file_location("sala_machines", E["HB_MACHINES_PY"])
+    mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod)
+    for r in mod.names_rows(E.get("HB_FLEET") or None):
+        letters[r["name"]] = r["letter"]   # "": a machine with no board letter
+        if r["status"] == "retired": row_retired.add(r["name"])
 except Exception: pass
 def _letter(x):
     """a machine letter is exactly one character of [A-Za-z0-9], compared case-sensitively"""
@@ -368,9 +370,6 @@ LIVE_LETTERS = {l for l in (_letter(v) for n, v in letters.items() if n not in r
 def retired_letters():
     """the letters the fleet names file marks retired (lib/machines.py: `# <letter> = <name>, retired`) and no live row holds; never this box's own"""
     try:
-        import importlib.util
-        sp = importlib.util.spec_from_file_location("sala_machines", E["HB_MACHINES_PY"])
-        mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod)
         ms = mod.machine_list(E.get("HB_FLEET") or None, None)
     except Exception: return set()
     return {l for l in (_letter(m.get("letter")) for m in ms if m.get("retired")) if l} - LIVE_LETTERS - {_letter(m.get("letter")) for m in ms if not m.get("retired")} - {E["HB_LETTER"]}
