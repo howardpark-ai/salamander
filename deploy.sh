@@ -151,8 +151,6 @@ fi
 # The tags `sala version` reads. Best effort: a tag that moved upstream, or a local tag of the same name at another commit, makes
 # this fetch exit 1 ("would clobber existing tag"), and that must never fail a deploy whose main fetch worked.
 g fetch --quiet --tags origin 2>/dev/null || true
-# The tags `sala version` reads. Best effort: a tag that moved upstream, or a local tag of the same name at another commit, makes
-# this fetch exit 1 ("would clobber existing tag"), and that must never fail a deploy whose main fetch worked.
 OLD="$(g rev-parse HEAD)"; NEW="$(g rev-parse origin/main)"
 if [ "$OLD" = "$NEW" ]; then echo "already at origin/main ($(short HEAD)); nothing to deploy"; echo "changed: nothing"; exit 0; fi
 g merge-base --is-ancestor "$OLD" "$NEW" || refuse "origin/main ($(short "$NEW")) does not contain HEAD ($(short "$OLD")); this checkout has commits of its own, or main was rewritten"
