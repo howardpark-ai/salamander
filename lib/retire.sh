@@ -57,7 +57,8 @@
 # a retired session does not stay on the project's agents map or as a pending agent: `client.py post project-agent-retire <project> <name> --sender sala-retire`,
 # under `timeout 90`. stackshot does the work: it removes the agent's line from the project page's `agents:` map (and adds a timeline line), or drops a
 # pending entry; the answer is 200 (line removed, dropped or not listed) or a refusal, and a 502 means the page write failed (the line may still be on the
-# page, or only the timeline line is missing: the reason says which). The project is the registry row's (else a side record's, else the one stackshot's roles list gives the name: `client.py get
+# page, or only the timeline line is missing: the reason says which). When stackshot answers "not listed" for the row's project (a row keeps the project it was spawned on when its
+# agent entry later moved to another) or 404, and the project record's agents maps (else the roles list) name the session on another project, that project is asked too (common.sh, THE RECORD'S PROJECT WINS OVER A STALE ROW); a 404 with no other project to ask stops the retire. The project is the registry row's (else a side record's, else the one stackshot's roles list gives the name: `client.py get
 # roles`, else roles.json). It fails soft: no project, no client.py, an error, a 502 or a timeout is one line in ~/.claude/salamander-retire.log and one
 # "ℹ" line in the output, and the retire's exit and result are untouched (common.sh, RETIRE DROPS THE AGENT ENTRY). A dry run never calls.
 #
@@ -196,7 +197,7 @@ agent_dry_line() {  # the stackshot call a real retire makes BEFORE it closes th
         return 0
     fi
     if ex=$(retire_gate_exempt); then dry "would not ask stackshot to drop '$name' from $proj's agents: it is $ex"; return 0; fi
-    dry "would ask stackshot FIRST, before the pane is closed, to take '$name' off $proj's agents (client.py post project-agent-retire, label $SALA_RETIRE_SENDER): \"not listed\" goes on, any other refusal stops the retire with stackshot's reason and leaves the pane as it is"
+    dry "would ask stackshot FIRST, before the pane is closed, to take '$name' off $proj's agents (client.py post project-agent-retire, label $SALA_RETIRE_SENDER): \"not listed\" goes on (when it says that, or that it has no such project, and stackshot's project record names the session on another project, that one is asked too; a project stackshot does not have, with no other to ask, stops the retire), any other refusal stops the retire with stackshot's reason and leaves the pane as it is"
 }
 proj=""
 
