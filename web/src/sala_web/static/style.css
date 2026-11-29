@@ -477,7 +477,13 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait :is(.mine-reply, .mine-confirm):hover { background: var(--hover); }
 #chat-strip-wait :is(.mine-reply, .mine-confirm):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #chat-strip-wait .wait-err:empty { display: none; }
-/* A row of the second list: a ring for a dot (amber when late, red past that), and under the title one line of since when and the days of a late one */
+/* A row of the second list: a ring for a dot (amber when late, red past that), the title, and at the end of the SAME line since when ("3 min ago", a small muted label; in the
+   tone of its age when late). One line, never two: the title shrinks with an ellipsis and the time keeps its size. A press-and-hold's exact time joins the label, on the line too. */
+#chat-strip-wait .back-row { grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; min-height: 36px; box-sizing: border-box; }
+#chat-strip-wait .back-row .wait-subj { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+#chat-strip-wait .back-row :is(.wait-link, .wait-title, .wait-id) { overflow-wrap: normal; }
+#chat-strip-wait .back-row .wait-meta { grid-column: 3; flex-wrap: nowrap; justify-content: flex-end; white-space: nowrap; text-align: end; }
+#chat-strip-wait .back-row .wait-meta > span { max-width: none; overflow-wrap: normal; }
 #chat-strip-wait .back-row::before { background: radial-gradient(circle closest-side, transparent 50%, var(--ring, var(--muted)) 58% 96%, transparent 100%); }
 #chat-strip-wait .back-row.late { --ring: var(--warn); }
 #chat-strip-wait .back-row.red { --ring: var(--waiting); }
@@ -501,6 +507,8 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
    The link is lifted (position: relative) above whatever follows its title, which would otherwise take the taps on its lower part. */
 @media (max-width: 640px) { #chat-strip .kept-row { padding-inline: 12px; } #chat-strip-wait :is(.wait, .wait-tab) { padding-inline: 12px; } }
 @media (pointer: coarse) { #chat-strip .kept-toggle { min-height: 44px; } #chat-strip-wait :is(.wait-tab, .wait-chev, .wait-help) { min-height: 44px; } #chat-strip-wait .wait-help { width: 44px; } #chat-strip-wait .wait-row { padding-block: 12px; min-height: 44px; box-sizing: border-box; } #chat-strip-wait .wait-link { position: relative; padding-block: calc((44.5px - 1.15em) / 2); } }
+/* the second list's title is clipped for its ellipsis, and a clip would cut the link's finger area: the clip box is as high as that area (the margin takes the room back) */
+@media (pointer: coarse) { #chat-strip-wait .back-row .wait-subj { padding-block: 16px; margin-block: -16px; } }
 /* A done row's targets, the result, the reply and the confirm (which cannot be undone): boxes of at least 44 px each way under a finger, all in the row's own
    flex line, so none covers another or the title, and a line that wraps leaves 8px between them. */
 /* under a finger the three keep their drawn size (the card's own: its head is 22 px high and takes a finger by a box that reaches past its edge); each one's 44 px

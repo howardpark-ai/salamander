@@ -23,6 +23,10 @@
 #   notify    the item-closed notice (`notify`, `watch --motion`), the board and the inbox stubbed: a completed item's open line tells its session once (each
 #             session, one board read per item), marks the line and removes nothing; an open, unknown or absent item sends nothing; a repeat sends nothing; another
 #             item on the same line tells again; a refused push marks nothing and is retried; a board that cannot be read sends nothing and says so; --dry-run
+#   add-item  `add --item` with the board stubbed: a completed item adds one more line ("that item is already completed"), the line is added, exit 0; an open,
+#             unknown or unreadable item and a machine with no client add nothing to the output; a line given a completed item as its new item says so too
+#             an open item whose mover is a lead session (-engineer) other than the chat session adds one warning (never a refusal); no warning for the chat
+#             session as mover, another mover, no mover, an unknown or unreadable item, or a completed item
 #   stale     the reminder to a session whose open line has stayed open (the clock moved with SALA_MOTION_NOW): nothing below SALA_MOTION_STALE_AFTER (3 hours),
 #             one message at it, none before SALA_MOTION_STALE_REPEAT (12 hours) has passed and one after; a done line never; a refused push marks nothing and is
 #             retried; the knob off, a smaller value, a bad value; --dry-run and --for; an item warning and a reminder both due give only the warning; an
@@ -40,6 +44,7 @@ exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a direct
 trap 'exec 8<&-; rm -rf "$T"' EXIT
 export HOME=$T/home SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state SALA_STATE_DIR=$T/state/salamander
 unset SALA_MOTION_DIR SALA_MOTION_NOW SALA_MOTION_SELF
+export SALA_MOTION_ITEM_CMD=   # set and empty: `add --item` reads no board until a section stubs the read
 export SALA_CHAT_SESSION=chat-test   # the chat session: its done lines wait for the owner
 mkdir -p "$HOME"
 S="bash $ROOT/bin/salamander motion"
@@ -323,7 +328,7 @@ $S done 1 --item "demo#1" --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "ite
 # -- notify: the item-closed notice -----------------------------------------------------------------------------------------------------------
 # The board and the inbox are two stubs: the item read answers from a file per item (its status, `down` for a board that cannot be read), the push logs
 # the session and the text and exits with the code in $T/tell-rc.
-mkdir -p "$T/items"
+mkdir -p "$T/items" "$T/movers"
 cat > "$T/item-stub.sh" <<'STUB'
 #!/usr/bin/env bash
 id=$1; echo "$id" >> "$T/reads.log"
@@ -333,7 +338,8 @@ c=$(cat "$f")
 case $c in
     down) echo "[0] URLError: connection refused"; exit 1 ;;
     garbage) echo "not json" ;;
-    *) printf '{"id":"x","shown":"%s","record":{"subject":"s","status":"%s"}}\n' "$id" "$c" ;;
+    *) mv=; [ -f "$T/movers/${id//#/_}" ] && mv=$(cat "$T/movers/${id//#/_}")
+       printf '{"id":"x","shown":"%s","record":{"subject":"s","status":"%s","metadata":{"mover":"%s"}}}\n' "$id" "$c" "$mv" ;;
 esac
 STUB
 cat > "$T/tell-stub.sh" <<'STUB'
@@ -351,6 +357,7 @@ $S add "Report B" --item "demo#2" --for chat-test >/dev/null
 $S add "Report C no item" --for chat-test >/dev/null
 $S add "Report D unknown" --item "demo#4" --for chat-test >/dev/null
 $S add "Report E elsewhere" --item "demo#1" --for other-session >/dev/null
+: > "$T/reads.log"   # the adds above read their items too (the notice below); the count here is the pass's own
 echo completed > "$T/items/demo_1"; echo open > "$T/items/demo_2"
 out=$($N 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(told)" = 2 ] && grep -q "^chat-test	.*line 1 (Report A) is still open although its item demo#1 is closed, so an answer was probably missed.*mark the line done now with .salamander motion done 1.*give the answer in the chat now" "$T/told.log" \
@@ -401,6 +408,50 @@ $S list --dry-run --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--dry-run o
 # nothing to do starts no read: no lines with an item
 rm -rf "$D"; : > "$T/reads.log"; $S add "Plain" --for chat-test >/dev/null; $N >/dev/null 2>&1
 [ ! -s "$T/reads.log" ] && ok "notify: no line with an item reads nothing" || bad "needless read"
+# add --item: one more line when the board says the item is already completed; the line is added all the same, exit 0; nothing extra for an open, unknown or
+# unreadable item or a machine with no client, and never a refusal
+rm -rf "$D"; : > "$T/reads.log"
+echo completed > "$T/items/demo_20"; echo open > "$T/items/demo_21"; echo down > "$T/items/demo_23"; echo garbage > "$T/items/demo_24"
+out=$($S add "Report done item" --item "demo#20" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "added (1 of 8 open)" && has "$out" "that item is already completed" && [ "$(printf '%s\n' "$out" | wc -l)" = 2 ] \
+    && python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["lines"]; assert d[0]["item"]=="demo#20", d' "$D/chat-test.json" \
+    && ok "add --item: a completed item says so in one more line, exit 0, and the line is added with its item" || bad "completed notice: rc=$rc [$out]"
+[ "$(cat "$T/reads.log")" = "demo#20" ] && ok "add --item: one board read of that item" || bad "reads: $(cat "$T/reads.log")"
+for st in 21 22 23 24; do   # open, unknown (no file: the board's 404), board down, an answer that is not a record
+    out=$($S add "Report item $st" --item "demo#$st" --for chat-test 2>&1); rc=$?
+    [ "$rc" = 0 ] && has "$out" "added" && ! has "$out" "completed" && [ "$(printf '%s\n' "$out" | wc -l)" = 1 ] \
+        && ok "add --item: item demo#$st says nothing extra and the line is added" || bad "item demo#$st: rc=$rc [$out]"
+done
+out=$(SALA_MOTION_ITEM_CMD= $S add "Report no client" --item "demo#20" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && ! has "$out" "completed" && ok "add --item: no board client on the machine says nothing and adds" || bad "no client: rc=$rc [$out]"
+$S add "Report moved item" --item "demo#26" --for chat-test >/dev/null 2>&1; echo completed > "$T/items/demo_25"
+out=$($S add "Report moved item" --item "demo#25" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "its item is now demo#25" && has "$out" "that item is already completed" && ok "add --item: a line given a completed item as its new item says so too" || bad "replace: rc=$rc [$out]"
+: > "$T/reads.log"; $S add "No item at all" --for chat-test >/dev/null 2>&1
+[ ! -s "$T/reads.log" ] && ok "add without --item reads no board" || bad "needless read on add: $(cat "$T/reads.log")"
+# add --item: a warning (never a refusal) when the open item's mover is a lead session (a name ending in -engineer) other than the chat session
+rm -rf "$D"
+echo open > "$T/items/demo_30"; echo demo-engineer > "$T/movers/demo_30"
+echo open > "$T/items/demo_31"; echo demo-worker > "$T/movers/demo_31"
+echo open > "$T/items/demo_32"; echo demo-engineer > "$T/movers/demo_32"
+echo open > "$T/items/demo_33"
+echo down > "$T/items/demo_34"; echo demo-engineer > "$T/movers/demo_34"
+echo completed > "$T/items/demo_35"; echo demo-engineer > "$T/movers/demo_35"
+out=$($S add "Lead line" --item "demo#30" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "added (1 of 8 open)" && has "$out" "An On it line is only for an answer the owner asked you for; a build item's result reaches him from the board at completion; remove it unless he asked for an answer here." \
+    && [ "$(printf '%s\n' "$out" | wc -l)" = 2 ] && $S list --json --for chat-test | grep -q '"item": "demo#30"' \
+    && ok "add --item: an open item moved by a lead session gets one warning, exit 0, and the line is added" || bad "lead warning: rc=$rc [$out]"
+out=$(SALA_CHAT_SESSION=demo-engineer $S add "Own line" --item "demo#32" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "added" && ! has "$out" "only for an answer" && ok "add --item: the chat session itself as the mover gets no warning" || bad "chat session mover: rc=$rc [$out]"
+for st in 31 33 34; do   # a mover that is no lead, a record naming no mover, a board that cannot be read
+    out=$($S add "Quiet line $st" --item "demo#$st" --for chat-test 2>&1); rc=$?
+    [ "$rc" = 0 ] && has "$out" "added" && ! has "$out" "only for an answer" && [ "$(printf '%s\n' "$out" | wc -l)" = 1 ] \
+        && ok "add --item: item demo#$st gets no warning and the line is added" || bad "quiet item demo#$st: rc=$rc [$out]"
+done
+out=$($S add "Unknown mover item" --item "demo#36" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && ! has "$out" "only for an answer" && ok "add --item: an item the board does not know gets no warning" || bad "unknown: rc=$rc [$out]"
+out=$($S add "Closed lead item" --item "demo#35" --for chat-test 2>&1)
+has "$out" "already completed" && ! has "$out" "only for an answer" && ok "add --item: a completed item gets the completed notice only" || bad "completed lead: [$out]"
 # the watch tick (`sala watch --motion`, the same call the 2-minute tick makes): its lines go to the watch log; off with SALA_MOTION_NOTIFY=off; at most one pass
 # per SALA_MOTION_NOTIFY_EVERY seconds
 export SALA_LOG_DIR=$T/log; mkdir -p "$SALA_LOG_DIR"
