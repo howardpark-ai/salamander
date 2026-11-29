@@ -354,16 +354,20 @@ try:
         c = line.rstrip("\n").split("\t")
         if len(c) >= 3: letters[c[1].strip()] = c[2].strip()
 except Exception: pass
+def _letter(x):
+    """a machine letter is exactly one character of [A-Za-z0-9], compared case-sensitively"""
+    return x if isinstance(x, str) and len(x) == 1 and x.isascii() and x.isalnum() else ""
+# every letter a non-comment row of the names file holds is live, whatever a `# <letter> = <name>, retired` comment says about the same name
+LIVE_LETTERS = {l for l in map(_letter, letters.values()) if l}
 def retired_letters():
-    """the letters the fleet names file marks retired (lib/machines.py: `# <letter> = <name>, retired`) and no live machine holds; never this box's own"""
+    """the letters the fleet names file marks retired (lib/machines.py: `# <letter> = <name>, retired`) and no live row holds; never this box's own"""
     try:
         import importlib.util
         sp = importlib.util.spec_from_file_location("sala_machines", E["HB_MACHINES_PY"])
         mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod)
         ms = mod.machine_list(E.get("HB_FLEET") or None, None)
     except Exception: return set()
-    live = {m["letter"] for m in ms if not m.get("retired")}
-    return {m["letter"] for m in ms if m.get("retired") and m.get("letter")} - live - {E["HB_LETTER"]}
+    return {l for l in (_letter(m.get("letter")) for m in ms if m.get("retired")) if l} - LIVE_LETTERS - {_letter(m.get("letter")) for m in ms if not m.get("retired")} - {E["HB_LETTER"]}
 RETIRED = retired_letters()
 fleet = {}; fd = E.get("HB_FDIR")
 # the ssh flip's memory is salamander-fleet-ssh.json (pst): a box's `since` holds through its sleep

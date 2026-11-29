@@ -7,7 +7,8 @@
 #  - a live letter's folder and its files are byte for byte as they were; so is a folder of a letter the names file does not know;
 #  - a second run removes nothing and prints no prune line; a retired letter with no folder prints none either;
 #  - this box's own letter, marked retired in the names file, keeps its folder (and the heartbeat still writes it);
-#  - --dry-run removes nothing; a letter that a live row of the names file also holds is not removed.
+#  - --dry-run removes nothing; a letter that a live row of the names file also holds is not removed;
+#  - a live row and a retired comment that name the SAME machine: the row's letter is live, its folder is kept, no prune line, and the fleet sweep still lists the host.
 # SAFETY: HOME and every file are in a mktemp -d held with flock and removed on exit, pass or fail; no tmux, no claude, no network, no fleet hosts; nothing is killed;
 # no git user key is set (SALA_HEARTBEAT_GIT=off, no repository).
 # Usage: bash tests/heartbeat-prune.sh   (exit 0 = pass)
@@ -36,6 +37,8 @@ printf '%s\t%s\t%s\n' alpha-os example-alpha a beta-os example-beta b > "$NAMES"
 echo '# d = example-delta, retired (gone for good)' >> "$NAMES"
 echo '# q = example-self, retired (the box running this test, marked by mistake)' >> "$NAMES"
 echo '# b = example-old-beta, retired (a letter a live row also holds)' >> "$NAMES"
+printf '%s\t%s\t%s\n' gamma-os example-gamma e >> "$NAMES"
+echo '# e = example-gamma, retired (the same machine as the live row above)' >> "$NAMES"
 mkfolder() { mkdir -p "$LIVE/$1"; for f in machine.json sessions.json session-registry.json; do echo "{\"letter\":\"$1\"}" > "$LIVE/$1/$f"; done; }
 for L in a b d q z; do mkfolder "$L"; done   # a, b live; d retired; q this box's own; z unknown to the names file
 hb() {   # hb [args] → output (stdout and stderr)
@@ -70,6 +73,15 @@ echo "== a retired letter that comes back to disk is pruned again"
 mkfolder d
 out=$(hb)
 [ ! -e "$LIVE/d" ] && has "$out" "$LINE d" && ok "pruned again, one line" || bad "not pruned again: $out"
+
+echo "== a live row and a retired comment naming the same machine: the letter stays live"
+mkfolder e
+mkdir -p "$T/bin"; printf '#!/bin/sh\nexit 255\n' > "$T/bin/ssh"; chmod +x "$T/bin/ssh"   # a host that does not answer: no network
+out=$(PATH="$T/bin:$PATH" SALA_FLEET_HOSTS=example-gamma hb); rc=$?
+[ "$rc" = 0 ] && [ -e "$LIVE/e/machine.json" ] && ok "the folder of a letter a live row holds is kept although a comment retires the same name" || bad "e removed: rc=$rc $out"
+! has "$out" "$LINE e" && ok "no prune line for it" || bad "prune line for e: $out"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["fleet_ssh"].get("example-gamma",{}).get("letter")=="e" else 1)' "$LIVE/q/machine.json" \
+    && ok "the fleet sweep still lists that host under its letter" || bad "the sweep skipped the live host: $(cat "$LIVE/q/machine.json")"
 
 [ "$fail" = 0 ] && echo "heartbeat-prune: pass" || echo "heartbeat-prune: FAIL"
 exit $fail
