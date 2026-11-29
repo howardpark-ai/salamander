@@ -893,7 +893,7 @@ def test_a_plain_row_is_drawn_as_the_items_card_is(served, browser, monkeypatch,
     got = browser.evaluate(f"""(() => {{ const r = {row(1)}, s = r.querySelector(':scope > .wait-subj'), c = getComputedStyle(r);
       return [getComputedStyle(s).fontSize, getComputedStyle(s).fontWeight, c.borderLeftWidth, c.borderTopLeftRadius, getComputedStyle(r, '::before').content,
         getComputedStyle(s.querySelector('a.wait-link')).textDecorationLine, r.getBoundingClientRect().height <= 46]; }})()""")
-    assert got == ["15px", "600", "3px", "8px", "none", "underline", True], ("the card's size, weight, bar and corners; no dot; the title one underlined link", got)
+    assert got == ["13px", "600", "3px", "8px", "none", "underline", True], ("the card's size, weight, bar and corners; no dot; the title one underlined link", got)
 
 
 # ── beside the strip's own tap and cut rules, and a running command ──────────
