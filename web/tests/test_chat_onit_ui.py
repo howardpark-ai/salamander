@@ -368,9 +368,9 @@ def test_a_korean_page_names_the_tab_and_words_the_rows_the_empty_line_and_the_h
     s = state(browser)
     assert s["tabs"][0]["text"] == cp(0xB0B4, 0x20, 0xCC28, 0xB840) + " · 2" and s["tablist"] == cp(0xCC44, 0xD305, 0x20, 0xBAA9, 0xB85D) and s["open"] == [ONIT_PANEL], s
     got = browser.evaluate(ROWS)
-    assert got["rows"][0]["title"] == "Promise 11" and got["rows"][0]["meta"][0]["text"].endswith(cp(0xBD80, 0xD130)), got
+    assert got["rows"][0]["title"] == "Promise 11" and got["rows"][0]["meta"][0]["text"].endswith(cp(0xC804)), got
     assert got["caps"] == 0 and got["sum"] == cp(0x33, 0xC2DC, 0xAC04, 0x20, 0xB118, 0xAC8C, 0x20, 0xC5F4, 0xB9B0, 0x20, 0xAC83, 0x20, 0x32, 0xAC74), got
-    assert [r["meta"][0]["text"] for r in got["rows"][:2]] == [f"4{cp(0xC2DC, 0xAC04)} {cp(0xC804, 0xBD80, 0xD130)}", f"2{cp(0xC77C)} {cp(0xC804, 0xBD80, 0xD130)}"] and got["rows"][2]["meta"] == [], got
+    assert [r["meta"][0]["text"] for r in got["rows"][:2]] == [f"4{cp(0xC2DC, 0xAC04)} {cp(0xC804)}", f"2{cp(0xC77C)} {cp(0xC804)}"] and got["rows"][2]["meta"] == [], got
     click(browser, HELP_BTN)
     h = browser.evaluate(HELP)
     assert h["label"] == cp(0xC774, 0x20, 0xBAA9, 0xB85D, 0x20, 0xC124, 0xBA85) and h["text"] == NOTE_KO and h["expanded"] == "true" and h["pop"], h
@@ -562,12 +562,17 @@ def test_markup_in_a_line_is_drawn_as_text(served, browser, monkeypatch, size):
 # ── no sideways scroll, the height cap, the touch targets ────────────────────
 WIDE = """(() => { const root = document.scrollingElement, p = document.querySelector('#chat-strip-wait'), pane = document.querySelector('#chat-pane'), vw = document.documentElement.clientWidth;
   const shown = (n) => n.getClientRects().length > 0, name = (n) => (n.id || n.className || n.tagName) + ' ';
-  const over = [...p.querySelectorAll('*')].filter(shown).filter((n) => { const r = n.getBoundingClientRect(); return r.right > vw + 0.5 || r.left < -0.5; }).map(name);
+  // what is seen of a box: its rect cut by every ancestor that clips sideways (a title that ends in an ellipsis is wider than what is shown of it)
+  const seen = (n) => { const r = n.getBoundingClientRect(); let left = r.left, right = r.right;
+    for (let a = n.parentElement; a && a !== p.parentElement; a = a.parentElement) { if (getComputedStyle(a).overflowX === 'visible') continue;
+      const c = a.getBoundingClientRect(); left = Math.max(left, c.left); right = Math.min(right, c.right); }
+    return { left, right }; };
+  const over = [...p.querySelectorAll('*')].filter(shown).filter((n) => { const r = seen(n); return r.right > vw + 0.5 || r.left < -0.5; }).map(name);
   const wide = [p, ...p.querySelectorAll('.wait-bar, .wait-tabs, .wait-tab, .wait, .wait-list, .wait-row, .wait-meta, .wait-sum, .wait-cap')].filter(shown)
     .filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => name(n) + n.scrollWidth + '>' + n.clientWidth);
   const outRow = [];
   for (const row of [...p.querySelectorAll('.wait-row')].filter(shown)) { const rr = row.getBoundingClientRect();
-    for (const n of row.querySelectorAll('.wait-id, .wait-link, .wait-title, .wait-meta, .wait-meta > span')) { const r = n.getBoundingClientRect(); if (r.right > rr.right + 0.5 || r.left < rr.left - 0.5) outRow.push(name(n)); } }
+    for (const n of row.querySelectorAll('.wait-id, .wait-link, .wait-title, .wait-meta, .wait-meta > span')) { const r = seen(n); if (r.right > rr.right + 0.5 || r.left < rr.left - 0.5) outRow.push(name(n)); } }
   const parts = [...p.querySelectorAll('.wait-tab, .wait-help, .wait-chev')].filter(shown).map((n) => n.getBoundingClientRect());
   const overlap = parts.some((a, i) => parts.slice(i + 1).some((b) => a.right > b.left + 0.5 && b.right > a.left + 0.5));
   return { vw, doc: [root.scrollWidth, root.clientWidth], body: [document.body.scrollWidth, document.body.clientWidth], pane: [pane.scrollWidth, pane.clientWidth], over, wide, outRow, overlap,
