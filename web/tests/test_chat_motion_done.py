@@ -74,6 +74,14 @@ def test_confirm_keeps_the_item_closed_mark_of_the_lines_it_leaves(tmp_path):
     assert MO.read_lines(tmp_path, "chat-a") == [{"text": "b", "at": 6, "item": "demo#3"}]    # the page's reader ignores the mark
 
 
+def test_confirm_keeps_the_stale_reminder_mark_of_the_lines_it_leaves(tmp_path):
+    # `sala motion notify` marks a line it reminded ("nudged": epoch seconds); the owner's confirm rewrites the file and must not drop the mark, or the reminder would be sent again at once
+    write_motion(tmp_path, "chat-a", [{"text": "a", "at": 5, "done": 7}, {"text": "b", "at": 6, "nudged": 1800000000}])
+    assert MO.confirm(tmp_path, "chat-a", "a", 5) == "ok"
+    assert json.loads((tmp_path / "chat-a.json").read_text())["lines"] == [{"text": "b", "at": 6, "nudged": 1800000000}]
+    assert MO.read_lines(tmp_path, "chat-a") == [{"text": "b", "at": 6}]    # the page's reader ignores the mark
+
+
 # ---------- reply_pos (the first reply at or after a done time, by a backward scan) ----------
 
 def test_reply_pos_is_the_first_reply_at_or_after_the_done_time(tmp_path):

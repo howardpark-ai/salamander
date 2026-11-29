@@ -1,4 +1,4 @@
-# lib/motion.sh — `sala motion`: the short topics a session has promised to report back and has not reported yet; sala-web's chat session view shows the chat
+# lib/motion.sh — `sala motion`: the short topics a session has said it will look into and has not answered yet; sala-web's chat session view shows the chat
 # session's in its strip under "On it" (web/README.md). Sourced by bin/salamander; the work is lib/motion.py (standard library, no model call).
 motion_usage() {
     cat <<'USAGE'
@@ -8,14 +8,14 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
        sala motion list [--json] [--for NAME]
        sala motion notify [--dry-run] [--for NAME]
 
-  The list of what a session has promised to report back and has not reported yet; sala-web shows the chat session's in its strip, under "On it".
-  Add a line when you hand work off with a promise to report back in the chat, and
-  mark it done only in the turn you give the result in the chat: a builder's done report or a closed item is the cue to report it, never the close itself.
-  A line is one short topic in the owner's language, such as "research on X".
+  The list of what a session has said it will look into and has not answered yet; sala-web shows the chat session's in its strip, under "On it".
+  A line is for the short wait between "I will look into it" and your next answer of any kind (information, a proposal, an action's result, a request for a
+  decision): add it when you say so, give the answer in the chat and mark the line done in the same turn. Never hang a long job or a whole board item on a
+  line: the item carries it, and your answer names the item. A line is one short topic in the owner's language, such as "research on X".
 
   add     puts a line on the session's list: one line of text, at most 120 characters (a longer one is refused, never cut). At most 8 lines are
-          kept; a ninth is refused with a sentence. --item ID: the board item the line belongs to (its shown id, such as demo#12); the chat page links the
-          line to that item when the board knows the id. Adding a line already open changes nothing but its item: it keeps the time it was first added. After a
+          kept; a ninth is refused with a sentence. --item ID: names the board item the answer concerns (its shown id, such as demo#12); the chat page links the
+          line to that item when the board knows the id. A closed item with the line still open means an answer was missed. Adding a line already open changes nothing but its item: it keeps the time it was first added. After a
           line is done in the chat session, the same text added again starts a new open line; the done one stays.
   done    marks a line done, by its exact text or by its number in `list`. For any session but the chat session this takes the line off: no
           page shows its lines. The chat session's (setting SALA_CHAT_SESSION) line is not removed: it waits, with the time it was done and its
@@ -27,16 +27,21 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
   list    the lines on the list, numbered ("nothing right now" when there are none); a done line is marked; --json: the same as an array of
           {n, text, at, done, link, item}, done, link and item null when there is none.
 
-  notify  the item-closed notice, for every session at once (--for NAME: one). A session whose OPEN line names an item (--item) that the board
-          now says is completed gets ONE message, at its next turn through its inbox: the item of this line is closed, report the result in the
-          chat, then `salamander motion done` the line. sala never removes the line or marks it done (the result report must reach the owner). The
+  notify  the two reminders, for every session at once (--for NAME: one). A session whose OPEN line names an item (--item) that the board
+          now says is completed gets ONE message, at its next turn through its inbox, as a warning: the line is still open although its item is
+          closed, so an answer was probably missed; if it was already given, mark the line done now, else give it in the chat now, then mark it
+          done. sala never removes the line or marks it done. The
           notice is remembered on the line, so it goes once per line and item (a line given another item with `add --item` is told again); a line
-          whose item is open, that has no item or that the board does not know sends nothing. When the board cannot be read (no stackshot client
-          on this machine, no token, a refusal, no answer) nothing is sent and the pass says so in one line (never a guess that an item is
+          whose item is open, that has no item or that the board does not know sends no item notice. When the board cannot be read (no stackshot client
+          on this machine, no token, a refusal, no answer) no item notice is sent and the pass says so in one line (never a guess that an item is
           completed); a session that is not live or is paused for a relaunch is tried again at the next pass. sala-watch's tick runs the pass
           every SALA_MOTION_NOTIFY_EVERY seconds (600; SALA_MOTION_NOTIFY=off turns it off), its lines in the watch log; by hand it is the
           same pass. --dry-run says what it would send and sends and writes nothing. The board is read with this machine's own stackshot client
           (the token it already has); no browser has to be open.
+          The same pass reminds the session about a stale line (to the session only; nothing goes to the owner): a line open for SALA_MOTION_STALE_AFTER
+          seconds (10800, three hours; off or 0 turns it off) gets ONE message with its number, text and hours open: if you already answered in the chat,
+          mark it done now, else answer now with what you have or the new state, then mark it done. It is sent again only after SALA_MOTION_STALE_REPEAT
+          seconds (43200, twelve hours) while the line is still open. A line whose item notice is due gets only that notice in the pass.
 
   The session is the one this command runs in; --for NAME says another's (and is required outside a session). While a session is the chat
   session its done line stays until the owner confirms it or replies to it: no command here takes it off and nothing expires it. The lines are

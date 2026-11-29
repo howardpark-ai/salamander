@@ -356,9 +356,12 @@
 #SALA_UNIT_GAPS=on               # the watch tick's unit-gap pass (`sala job check --post`, docs/units.md): a timer of ours with no Description=, no
                                  #   X-Model-Lane= or not in git is opened once as a board item (mover: the builder of the repo that owns its script) and closed when fixed. off stops the tick's pass
                                  #   (sala-unit-gaps.path still runs it when a unit file changes)
-#SALA_MOTION_NOTIFY=on           # the watch tick's item-closed notice (`sala motion notify`, docs/subcommands.md): a session whose open "On it" line names a board item (--item) that is
-                                 #   completed gets one message to report the result and mark the line done; sala never removes the line. off stops the tick's pass
+#SALA_MOTION_NOTIFY=on           # the watch tick's "On it" pass (`sala motion notify`, docs/subcommands.md): a session whose open line names a board item (--item) that is
+                                 #   completed gets one warning (the line is still open, an answer was probably missed), and an old open line gets a reminder; sala never removes a line. off stops the tick's pass
 #SALA_MOTION_NOTIFY_EVERY=600    # seconds between two passes of the tick (each reads the board once per item of an open line)
+#SALA_MOTION_STALE_AFTER=10800   # seconds an "On it" line may stay open before its session is reminded, once, to answer in the chat and mark it done (the session only,
+                                 #   nothing goes to the owner); off or 0 turns the reminder off
+#SALA_MOTION_STALE_REPEAT=43200  # seconds before the same open line is reminded again
 #SALA_OP_QUEUE=on                # watch: the operation queue (`sala op <verb> … --from NAME --words "…"`, lib/op.sh): the oldest queued
                                  #   operation started as its own sala-op-<id> unit, one at a time, under the recycle lock; one post to sala's alert destination (config BRIEFING_BOT_*) and one
                                  #   inbox line per result. off: markers are taken and kept, nothing starts them until it is on

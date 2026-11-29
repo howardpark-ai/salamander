@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""lib/motion.py — `sala motion`: the short topics a session has promised to report back and has not reported yet (docs/subcommands.md).
+"""lib/motion.py — `sala motion`: the short topics a session has said it will look into and has not answered yet (docs/subcommands.md).
 
-sala-web's chat session view (web/README.md, *The chat session in sala's own view*) shows the chat session's under "On it". A session adds a line when it hands work
-off with a promise to report back in the chat, and marks it done in the turn it reports the result. Nobody else writes the lines and no model filters them.
+sala-web's chat session view (web/README.md, *The chat session in sala's own view*) shows the chat session's under "On it". A line is for the short wait between
+"I will look into it" and the session's next answer of any kind (information, a proposal, an action's result, a request for a decision): the session adds it when it
+says so, gives the answer in the chat and marks the line done in that same turn. A long job or a whole board item is never hung on a line: the item carries it, and the
+answer names the item. Nobody else writes the lines and no model filters them.
 
   add "<line>" [--item ID]
                         put a line on the list (one line of text, at most 120 characters; adding a line already open there changes nothing, except
@@ -19,18 +21,23 @@ off with a promise to report back in the chat, and marks it done in the turn it 
 
   notify [--dry-run]    the item-closed notice, for every session with open lines that name an item (--for NAME: that session's only). Run by sala-watch's
                         tick (SALA_MOTION_NOTIFY=off turns that off); by hand it is the same pass. For each open line whose item the board says is completed,
-                        the session gets ONE message, once per line and item: the item of this line is closed, report the result in the chat, then
-                        `salamander motion done` the line. The line is never removed or marked done by it (the result report must reach the owner); the
-                        notice is remembered on the line ("told": the item id the notice was for), so a repeat pass sends nothing, and a line given another item is told again. A line whose
+                        the session gets ONE message, once per line and item, as a warning: the line is still open although its item is closed, so an answer
+                        was probably missed; if it was already given, mark the line done now, else give it in the chat now, then mark it done. The line is never
+                        removed or marked done by it; the notice is remembered on the line ("told": the item id the notice was for), so a repeat pass sends nothing, and a line given another item is told again. A line whose
                         item is open, that names none or that the board does not know sends nothing. A board that cannot be read (no client, no token, a
-                        refusal, no answer) sends nothing: it is one log line, never a guess that the item is completed. --dry-run: says what it would send, sends and writes nothing.
+                        refusal, no answer) sends no item notice: it is one log line, never a guess that the item is completed. --dry-run: says what it would send, sends and writes nothing.
+                        The same pass sends the stale-line reminder, to the owning session only (nothing goes to the owner): an open line that has been open
+                        for SALA_MOTION_STALE_AFTER seconds (10800, three hours; off or 0 turns it off) gets ONE message with its number, text and hours open: if
+                        the answer was given, mark the line done now, else answer now with what there is, then mark it done. It is remembered on the line
+                        ("nudged": epoch seconds of the last reminder) and sent again only after SALA_MOTION_STALE_REPEAT seconds (43200, twelve hours) while the line
+                        is still open. A line whose item notice is due gets only that notice in the pass.
 
   --for NAME            the session whose lines these are (default: the session this command runs in; outside a session it is required)
 
 Storage: <state>/motion/<session>.json (state = SALA_STATE_DIR, else $XDG_STATE_HOME/salamander), folder mode 700, file mode 600, one small JSON
 file per session: {"v": 1, "lines": [{"text": "...", "at": <epoch seconds, when the line was first added>, "done": <epoch seconds, when marked done,
 or absent>, "link": "<result address, or absent>", "item": "<board item id, or absent>",
-"told": "<the item id the item-closed notice was sent for, or absent>"}]}. The CLI is the writer, under an exclusive lock on <folder>/.lock; a file is written to a temporary
+"told": "<the item id the item-closed notice was sent for, or absent>", "nudged": <epoch seconds of the last stale-line reminder, or absent>}]}. The CLI is the writer, under an exclusive lock on <folder>/.lock; a file is written to a temporary
 name, flushed and renamed, so a reader (sala-web, which only reads, except where it takes off an acknowledged line, under the same lock) never sees half of one.
 At most 8 lines, each at most 120 characters: a ninth line and a longer one are refused with a sentence (nothing is cut or dropped silently).
 The chat session is the one SALA_CHAT_SESSION names, read at each command the way sala-web reads it (chat_session below). Its done line stays until
@@ -40,10 +47,10 @@ No page shows another session's lines, so there `done` and `clear` take lines of
 
 The item-closed notice (`notify`) reads each item with stackshot's `client.py get item-record <id>` (this machine's token, as every other read of
 the board here: nothing new to configure) and tells a session through the same inbox push the CI-run poller uses (lib/cipoll-tell.sh: exit 0 delivered, 2 not
-live, 3 paused, 4 no inbox). A line is marked told only after the push was delivered, under the lock and only if it is still the same open line with the same item; a
+live, 3 paused, 4 no inbox). A line is marked told (or nudged) only after the push was delivered, under the lock and only if it is still the same open line (with the same item for told); a
 failed or refused push marks nothing and is tried again at the next pass. One pass at a time: a second one that starts while one runs does nothing.
 
-Tests: SALA_MOTION_DIR (the folder), SALA_MOTION_NOW (the clock, epoch seconds), SALA_MOTION_SELF (the caller's own session name, which the shell
+Tests: SALA_MOTION_DIR (the folder), SALA_MOTION_NOW (the clock, epoch seconds), SALA_MOTION_STALE_AFTER and SALA_MOTION_STALE_REPEAT (seconds, above), SALA_MOTION_SELF (the caller's own session name, which the shell
 wrapper reads from sala's registry), SALA_MOTION_ITEM_CMD (the read of one item: a command, the item id appended; default `python3 <client.py> get item-record`),
 SALA_MOTION_TELL_CMD (the push: a command, the session name appended, the text on stdin; default `bash lib/cipoll-tell.sh`).
 Exit: 0 done, 1 refused or failed, 2 usage.
@@ -149,6 +156,8 @@ def load(path):
             row["item"] = r["item"]
         if isinstance(r.get("told"), str) and ITEM_RE.fullmatch(r["told"]):
             row["told"] = r["told"]
+        if isinstance(r.get("nudged"), int) and not isinstance(r.get("nudged"), bool) and r["nudged"] > 0:
+            row["nudged"] = r["nudged"]
         if isinstance(r.get("done"), int) and not isinstance(r.get("done"), bool):
             row["done"] = r["done"]
             if isinstance(r.get("link"), str) and link_ok(r["link"]):
@@ -205,26 +214,70 @@ def read_item(cmd, item):
 
 
 def notice_text(session, row, number):
-    return ("[sala motion] The item %s of your \"On it\" line %d (%s) is closed: report the result in the chat, then mark the line done with `salamander motion done %d`. "
+    return ("[sala motion] Your \"On it\" line %d (%s) is still open although its item %s is closed, so an answer was probably missed: "
+            "if you already gave the answer in the chat, mark the line done now with `salamander motion done %d`; otherwise give the answer in the chat now, then mark it done. "
             "(An automatic message from salamander, not from the owner. It is sent once for this line and item, and salamander never removes the line itself.)"
-            % (row["item"], number, row["text"], number))
+            % (number, row["text"], row["item"], number))
+
+
+def stale_text(row, number, hours, repeat_hours):
+    return ("[sala motion] Your \"On it\" line %d (%s) has been open for %d hours. If you already answered in the chat, mark it done now with `salamander motion done %d`; "
+            "if not, answer now with what you have or the new state, then mark it done. "
+            "(An automatic message from salamander, not from the owner. It is sent again after %d hours if the line is still open.)"
+            % (number, row["text"], hours, number, repeat_hours))
+
+
+def knob(name, default, off_ok=False):
+    """A setting in seconds from the environment: the default when it is not set or is no whole number above 0; None when off_ok and it says off/no/false/0."""
+    v = os.environ.get(name, "").strip().lower()
+    if off_ok and v in ("off", "no", "false", "0"):
+        return None
+    try:
+        n = int(v)
+    except ValueError:
+        return default
+    return n if n > 0 else default
+
+
+def send(tell_cmd, session, text):
+    """Push one message into a session's inbox. -> (delivered, why it was not)."""
+    try:
+        r = subprocess.run(tell_cmd + [session], input=text, capture_output=True, text=True, timeout=TELL_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, type(e).__name__
+    if r.returncode != 0:
+        return False, {2: "not live", 3: "paused for a relaunch", 4: "no inbox or the push failed"}.get(r.returncode, "exit %d" % r.returncode)
+    return True, ""
 
 
 def notify(only, dry):
-    """The item-closed pass (see the module's text). -> exit code: 0 done (also when nothing could be read: that is said, not failed), 1 for a setting that is wrong."""
+    """The item-closed notice and the stale-line reminder (see the module's text). -> exit code: 0 done (also when nothing could be read: that is said, not failed)."""
     d = folder()
     if not os.path.isdir(d):
         return 0
     item_cmd = shlex.split(os.environ.get("SALA_MOTION_ITEM_CMD", ""))
     tell_cmd = shlex.split(os.environ.get("SALA_MOTION_TELL_CMD", ""))
-    work = []   # (session, row, its number)
+    stale_after = knob("SALA_MOTION_STALE_AFTER", 10800, off_ok=True)
+    repeat = knob("SALA_MOTION_STALE_REPEAT", 43200)
+    t = now()
+    work = []   # (session, row, its number): open lines whose item notice has not been sent
+    open_lines = []   # every open line, for the reminder
     for fn in sorted(os.listdir(d)):
         if not fn.endswith(".json") or not NAME_RE.fullmatch(fn[:-5]) or (only and fn[:-5] != only):
             continue
         for k, r in enumerate(load(os.path.join(d, fn))):
-            if "done" not in r and "item" in r and r.get("told") != r["item"]:
+            if "done" in r:
+                continue
+            open_lines.append((fn[:-5], r, k + 1))
+            if "item" in r and r.get("told") != r["item"]:
                 work.append((fn[:-5], r, k + 1))
-    if not work:
+    due = set()   # (session, text) of the lines whose item notice is due in this pass: they get no reminder
+    stale = []
+    if stale_after is not None:
+        for session, r, number in open_lines:
+            if t - r["at"] >= stale_after and ("nudged" not in r or t - r["nudged"] >= repeat):
+                stale.append((session, r, number))
+    if not work and not stale:
         return 0
     lockfd = os.open(os.path.join(d, ".notify.lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -232,44 +285,68 @@ def notify(only, dry):
             fcntl.flock(lockfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             return 0   # another pass is running
-        if not item_cmd:
-            log("the board cannot be read (no stackshot client.py on this machine: SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR); %d line(s) with an item not checked, nothing sent" % len(work))
-            return 0
-        state = {}
-        for session, row, number in work:
-            item = row["item"]
-            if item not in state:
-                state[item] = read_item(item_cmd, item)
-                if state[item][0] == "unreadable":
-                    log("the board cannot be read (%s); nothing sent, the pass stops here" % state[item][1])
-                    return 0
-            verdict, why = state[item]
-            if verdict == "unknown":
-                log("%s: item %s is not known to the board; nothing sent" % (session, item))
+        if work and not item_cmd:
+            log("the board cannot be read (no stackshot client.py on this machine: SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR); %d line(s) with an item not checked, no item notice sent" % len(work))
+        elif work:
+            state = {}
+            for session, row, number in work:
+                item = row["item"]
+                if item not in state:
+                    state[item] = read_item(item_cmd, item)
+                    if state[item][0] == "unreadable":
+                        log("the board cannot be read (%s); no item notice sent, the check stops here" % state[item][1])
+                        break
+                verdict, why = state[item]
+                if verdict == "unknown":
+                    log("%s: item %s is not known to the board; nothing sent" % (session, item))
+                    continue
+                if verdict != "completed":
+                    continue
+                due.add((session, row["text"]))
+                if dry:
+                    log("would tell %s: line %d (%s) is still open although item %s is closed" % (session, number, row["text"], item))
+                    continue
+                ok, why = send(tell_cmd, session, notice_text(session, row, number))
+                if not ok:
+                    log("%s: not told about item %s (%s); tried again at the next pass" % (session, item, why))
+                elif mark_told(d, session, row["text"], item):
+                    log("told %s: line %d (%s) is still open although item %s is closed" % (session, number, row["text"], item))
+                else:
+                    log("told %s about item %s, but the line changed meanwhile and carries no mark" % (session, item))
+        for session, row, number in stale:
+            if (session, row["text"]) in due:
                 continue
-            if verdict != "completed":
-                continue
+            hours = (t - row["at"]) // 3600
             if dry:
-                log("would tell %s: item %s of line %d (%s) is closed" % (session, item, number, row["text"]))
+                log("would remind %s: line %d (%s) has been open for %d hours" % (session, number, row["text"], hours))
                 continue
-            try:
-                r = subprocess.run(tell_cmd + [session], input=notice_text(session, row, number), capture_output=True, text=True, timeout=TELL_TIMEOUT)
-                rc = r.returncode
-            except (OSError, subprocess.TimeoutExpired) as e:
-                rc = -1
-                log("%s: could not be told (%s); tried again at the next pass" % (session, type(e).__name__))
-                continue
-            if rc != 0:
-                reason = {2: "not live", 3: "paused for a relaunch", 4: "no inbox or the push failed"}.get(rc, "exit %d" % rc)
-                log("%s: not told about item %s (%s); tried again at the next pass" % (session, item, reason))
-                continue
-            if mark_told(d, session, row["text"], item):
-                log("told %s: item %s of line %d (%s) is closed" % (session, item, number, row["text"]))
+            ok, why = send(tell_cmd, session, stale_text(row, number, hours, repeat // 3600))
+            if not ok:
+                log("%s: not reminded about line %d (%s); tried again at the next pass" % (session, number, why))
+            elif mark_nudged(d, session, row["text"], t):
+                log("reminded %s: line %d (%s) has been open for %d hours" % (session, number, row["text"], hours))
             else:
-                log("told %s about item %s, but the line changed meanwhile and carries no mark" % (session, item))
+                log("reminded %s about line %d, but the line changed meanwhile and carries no mark" % (session, number))
         return 0
     finally:
         os.close(lockfd)
+
+
+def mark_nudged(d, session, text, when):
+    """Record the reminder on the open line of this text. -> whether it was recorded."""
+    path = os.path.join(d, session + ".json")
+    lock = os.open(os.path.join(d, ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        lines = load(path)
+        for r in lines:
+            if r["text"] == text and "done" not in r:
+                r["nudged"] = when
+                save(d, path, lines)
+                return True
+        return False
+    finally:
+        os.close(lock)
 
 
 def mark_told(d, session, text, item):

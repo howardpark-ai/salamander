@@ -1,7 +1,7 @@
 """The second list of the chat session's strip ("On it") and its "my turn" list: the lines a session set for itself with `sala motion` (lib/motion.py, docs/subcommands.md).
 
 One small JSON file per session, <sala state>/motion/<session>.json: {"v": 1, "lines": [{"text": str, "at": epoch seconds, "done": epoch seconds
-(absent while open), "link": str (absent unless `motion done --link` gave one), "item": str (absent unless `motion add --item` named the board item)}]}. The CLI is the writer (an exclusive lock, a temporary file renamed
+(absent while open), "link": str (absent unless `motion done --link` gave one), "item": str (absent unless `motion add --item` named the board item), and the marks `motion notify` leaves, "told": str and "nudged": epoch seconds (the page ignores them; a rewrite keeps them)}]}. The CLI is the writer (an exclusive lock, a temporary file renamed
 into place). This module reads, and its one write is the owner's acknowledgement of a done line (`confirm`, for the Confirm tap and for a reply to
 the line): it takes the same lock and writes the same way, and removes the line. An open line stays until the session marks it done or clears it, a
 done one (the CLI keeps one only for the chat session) until the owner acknowledges it: nothing here ages one out.
