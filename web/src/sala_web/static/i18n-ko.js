@@ -305,6 +305,7 @@ window.SALA_I18N_KO = {
   "app.working": "\uc791\uc5c5 \uc911",
   "chat.answer.answered": "\ub2f5\ud568",
   "chat.answer.changed": "\uc9c8\ubb38\uc774 \ubc14\ub00c\uc5c8\uc5b4\uc694. \ud56d\ubaa9\uc744 \uc5f4\uc5b4 \ub2e4\uc2dc \uc77d\uc5b4 \uc8fc\uc138\uc694.",
+  "chat.answer.changedShort": "\ubc14\ub01c",
   "chat.answer.frame": "{id} \ub2f5\ud558\uae30",
   "chat.answer.open": "\ubcf4\ub4dc\uc5d0\uc11c \uc5f4\uae30",
   "chat.answer.sending": "\ubcf4\ub0b4\ub294 \uc911\u2026",

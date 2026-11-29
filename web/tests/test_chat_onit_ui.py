@@ -221,7 +221,7 @@ ROWS = """(() => { const probe = (v) => { const i = document.createElement('i');
     rows: [...p.querySelectorAll('.wait-row')].map((r) => { const a = r.querySelector('a'), id = r.querySelector('.wait-id'), t = r.querySelector('.wait-link, .wait-title');
       return { cls: r.className, id: id ? id.textContent : null, title: t.textContent, href: a ? a.getAttribute('href') : null, target: a ? a.target : null, tags: r.querySelectorAll('.new').length,
         under: r.querySelector('.wait-meta').getBoundingClientRect().top >= r.querySelector('.wait-subj').getBoundingClientRect().bottom - 0.5,
-        inline: (() => { const m = r.querySelector('.wait-meta').getBoundingClientRect(), t = r.querySelector('.wait-subj').getBoundingClientRect(), b = r.getBoundingClientRect();
+        inline: (() => { const m = r.querySelector('.wait-meta').getBoundingClientRect(), t = r.querySelector('.wait-subj').getBoundingClientRect(), b = r.querySelector('.wait-line').getBoundingClientRect();
           return { beside: m.top < t.bottom - 0.5 && m.bottom > t.top + 0.5 && m.left >= t.right - 0.5, end: Math.abs(b.right - m.right) <= 1 }; })(),
         tip: r.title, meta: [...r.querySelectorAll('.wait-meta > span')].map((s) => ({ cls: s.className.trim(), text: s.textContent, tip: s.title, tone: tone(s) })) }; }) }; })()"""
 
@@ -269,8 +269,8 @@ def test_a_row_shows_the_topic_and_on_the_same_line_its_time_since_in_the_tone_o
 
 
 FIT = """(() => { const rows = [...document.querySelectorAll('#chat-strip-onit-panel .wait-row')], vw = document.documentElement.clientWidth;
-  return rows.map((r) => { const t = r.querySelector('.wait-subj'), m = r.querySelector('.wait-meta > span').getBoundingClientRect(), tb = t.getBoundingClientRect(), b = r.getBoundingClientRect();
-    return { text: t.textContent.slice(0, 12), height: b.height, ellipsis: getComputedStyle(t).textOverflow, clipped: t.scrollWidth > t.clientWidth,
+  return rows.map((r) => { const t = r.querySelector('.wait-subj'), ti = r.querySelector('.wait-link, .wait-title'), m = r.querySelector('.wait-meta > span').getBoundingClientRect(), tb = t.getBoundingClientRect(), b = r.getBoundingClientRect();
+    return { text: t.textContent.slice(0, 12), height: b.height, ellipsis: getComputedStyle(ti).textOverflow, clipped: ti.scrollWidth > ti.clientWidth,
       beside: m.top < tb.bottom - 0.5 && m.bottom > tb.top + 0.5 && m.left >= tb.right - 0.5, inside: m.right <= b.right + 0.5 && b.right <= vw + 0.5 && m.left >= b.left }; }); })()"""
 
 
@@ -663,7 +663,7 @@ TAPS = """(() => { const w = document.getElementById('__PANEL__'); w.style.scrol
 
 
 def tight_rows() -> list[dict]:
-    """The first list: one-line rows next to each other, where tap areas are closest, and one title that wraps."""
+    """The first list: one-line rows next to each other, where tap areas are closest, and one title too long for its line."""
     subjects = ["Short one", "Short two", "Short three", "A title that wraps: " + "an item subject that keeps going and going " * 6, "Short five", "Short six"]
     return [{"id": f"demo#{i}", "subject": t, "url": f"https://example.com/moves/{i}"} for i, t in enumerate(subjects, 1)]
 
@@ -678,11 +678,11 @@ def test_on_a_touch_screen_every_title_link_has_44px_of_its_own(served, browser,
     click(browser, MOVE_TAB)
     browser.settle(PIN)
     got = browser.evaluate(TAPS.replace("__PANEL__", MOVE_PANEL))
-    assert got["links"] == 6 and got["wrapped"] >= 1, got
+    assert got["links"] == 6 and got["wrapped"] == 0, got      # a long title is cut with an ellipsis, never wrapped
     assert got["short"] == [], ("under 44 px of the link's own at these places (link, line, how far along, px)", got)
     assert got["overlap"] == [], got
     assert got["row"] and not any(got["row"]), ("only the link is the link, not its row", got)
-    assert len(got["heights"]) >= 4 and max(got["heights"]) <= 45.5, got      # the tallest a one-line row may be: 12 + 20 + 12 and its rule
+    assert len(got["heights"]) == 6 and max(got["heights"]) <= 46.5, got      # every row is one line: 44 and its rule
 
 
 def test_with_a_mouse_a_title_link_has_no_padding_of_its_own(served, browser, monkeypatch):

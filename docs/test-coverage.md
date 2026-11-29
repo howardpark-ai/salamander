@@ -6111,3 +6111,11 @@ Covered, in `tests/retire-machine.sh` (a made-up fleet of two live machines and 
 Changed: `lib/retire-machine.sh`, `lib/retire-machine.py`, `docs/machine-places.tsv`, `lib/op.sh` (the verb), `lib/common.sh` (the one-driver guard names it), `bin/salamander` (dispatch and help), `docs/subcommands.md`, `tests/suites.map` (the new suite's line).
 
 Not covered, and why: a real `sala op retire-machine` run through the queue's unit (it needs the watch and a transient unit; the plan and the flag checks are covered, the verb itself is run directly); the real `systemctl --user` calls (the stand-in records them); the git store's copy of a machine's folder (the heartbeat's own prune leaves it to the store, and the inventory does not list it).
+
+### The chat strip's two tabs share one one-line row: `web/tests/test_chat_one_row_ui.py` (browser), new; `test_chat_onit.py`, `test_chat_answer_ui.py`, `test_chat_mine_ui.py`, `test_chat_onit_ui.py`, `test_chat_wait_pin_ui.py` and `test_chat_strip_scroll_ui.py` changed (Sun Nov 29th 2026)
+
+The cause: the done rows were bigger than the other rows, and a row that can be answered was drawn twice (a card and a plain row), so a click on it changed its size and font when the frame said "closed" or nothing.
+
+Kept (`test_chat_one_row_ui.py`, a headless Chromium at 390x844 and 1280x800, CI only): every row of both tabs is one line of one height, 13px/20px with the title at 600 and the label at 12px, with the label before the title, the buttons and the arrow level on that line and nothing leaving the row; a long title is cut with an ellipsis, never wrapped, and at 390 the done mark and the result become signs; a click on a row's title or arrow changes nothing of the line's size, and a frame that then says "closed" or stays silent takes the arrow and the body away without changing the line.
+
+Changed: `test_chat_answer_ui.py`, `test_chat_mine_ui.py`, `test_chat_onit_ui.py` and `test_chat_strip_scroll_ui.py` read the one row (`.wait-line`, `.ans-toggle`) in place of the card and its header button; `test_chat_onit.py` (node) reads the row's line; `test_chat_wait_pin_ui.py` swaps the dot and wrapped-title tests for a one-line, ellipsis test and a "new" tag that stays on the line.

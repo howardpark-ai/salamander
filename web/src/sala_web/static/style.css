@@ -452,43 +452,46 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* Under the bar of tabs the list starts 4 px lower and is cut there: a row half scrolled out would otherwise end right on the selected tab's underline and read as struck
    through. The 2 px of its own padding keep the top of the first row's tap area inside the list. */
 #chat-strip-wait .wait[role="tabpanel"] { margin-top: 4px; padding-top: 2px; }
-#chat-strip-wait .wait-list { display: flex; flex-direction: column; min-width: 0; }
-/* A row hangs from its dot: two columns, the dot and the content. The content is ONE block of inline text (the id, the title link, the "new" tag), so it wraps as text does and a
-   wrapped line starts at the content's left edge (under the id, past the dot), never under the dot; the dot is a box as high as the first line (20px) with the circle
-   drawn in its middle, so it sits on the first line whatever the title's length and never alone on a line. */
-#chat-strip-wait .wait-row { display: grid; grid-template-columns: 8px minmax(0, 1fr); column-gap: 8px; align-items: start; align-content: start; padding: 8px 0; border-top: 1px solid var(--border); min-width: 0; }
-#chat-strip-wait .wait-row:first-child { border-top: 0; }
-#chat-strip-wait .wait-row::before { content: ""; width: 8px; height: 20px; background: radial-gradient(circle closest-side, var(--waiting) 96%, transparent 100%); }
-#chat-strip-wait .wait-subj { display: block; min-width: 0; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
-#chat-strip-wait .wait-id { margin-inline-end: 8px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); overflow-wrap: anywhere; }
-#chat-strip-wait .wait-title { overflow-wrap: anywhere; }
-#chat-strip-wait .wait-link { color: inherit; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
+#chat-strip-wait .wait-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* ONE ROW for both lists (a move, a done line, a line of the second list): a card of ONE LINE at the size of a done line (13px / 20px, the title 600, the label 12px), with
+   8px of room above and below. A bar at its left edge says which kind: the owner's move, a done line, and for the second list the grey of a line that is on its way (amber
+   when it is late, red past that). The line is a flex row that never wraps: the label (the item's number, when the row has an item) and the title (cut with an ellipsis
+   when it is too long) first, then what the row says or does (the done mark and result, the buttons, the since text, the state word and the arrow of a row that can
+   open), each at its own size, none cut off. The body of a row that opens (chatanswer.js) is under the line. */
+#chat-strip-wait .wait-row { --bar: var(--accent); position: relative; flex: none; box-sizing: border-box; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--bar); border-radius: 8px; background: var(--panel); color: var(--text); }
+#chat-strip-wait .wait-row:is(.mine-row, .ans-done) { --bar: var(--idle); }
+#chat-strip-wait .back-row { --bar: var(--muted); }
+#chat-strip-wait .back-row.late { --bar: var(--warn); }
+#chat-strip-wait .back-row.red { --bar: var(--waiting); }
+#chat-strip-wait .wait-line { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 20px; }
+#chat-strip-wait .wait-subj { flex: 1 1 0; display: flex; align-items: baseline; min-width: 6em; font-size: 13px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+#chat-strip-wait .wait-id { flex: 0 1 auto; max-width: 45%; margin-inline-end: 8px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--muted); }
+#chat-strip-wait .wait-subj :is(.wait-title, .wait-link) { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#chat-strip-wait .wait-link { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
 #chat-strip-wait .wait-link:hover { text-decoration-color: currentColor; }
-/* The 8px between the text and the "new" tag belongs to the text before it, so it is kept only when the tag follows on the same line: a tag that wraps starts at the content's left edge,
-   under the id and the wrapped title lines, with no margin of its own pushing it right. */
+/* the 8px between the title and the "new" tag belongs to the title, so it is kept only when the tag follows */
 #chat-strip-wait :is(.wait-link, .wait-title):has(+ .new) { margin-inline-end: 8px; }
-#chat-strip-wait .new { display: inline-block; margin-inline-start: 0; font-size: 12px; font-weight: 600; line-height: 1.5; padding: 0 8px; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
+#chat-strip-wait .new { flex: none; display: inline-block; margin-inline-start: 0; font-size: 12px; font-weight: 600; line-height: 1.5; padding: 0 8px; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
 #chat-strip-wait .wait-err { font-size: 12px; color: var(--warn); overflow-wrap: anywhere; }
-/* a done line of the owner's list: its state, its result (a link or a jump), and the reply and confirm buttons together at the end of the row */
-#chat-strip-wait .mine-row .wait-meta { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 12px; font-size: 12px; color: var(--muted); }
-#chat-strip-wait .mine-result { font-size: 12px; background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
-#chat-strip-wait .mine-acts { margin-inline-start: auto; display: flex; gap: 8px; }
-#chat-strip-wait :is(.mine-reply, .mine-confirm) { padding: 2px 8px; font-size: 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text); cursor: pointer; }
+/* what a row says or does at the end of its line: a done line's mark, its result (a link or a jump), and its reply and confirm buttons; the second list's since text */
+#chat-strip-wait .wait-meta { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; font-weight: 400; line-height: 20px; white-space: nowrap; color: var(--muted); }
+#chat-strip-wait .back-row .wait-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#chat-strip-wait .mine-state { flex: none; }
+#chat-strip-wait .mine-result { flex: none; font-size: 12px; line-height: 20px; background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
+#chat-strip-wait .mine-acts { flex: none; display: flex; gap: 8px; }
+#chat-strip-wait :is(.mine-reply, .mine-confirm) { padding: 2px 8px; font-size: 12px; line-height: 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text); cursor: pointer; }
 #chat-strip-wait :is(.mine-reply, .mine-confirm):hover { background: var(--hover); }
 #chat-strip-wait :is(.mine-reply, .mine-confirm):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* a strip too narrow for the whole line (a phone's): the title is cut first; then the done mark and the result become a sign each (the words stay in the page for a
+   screen reader: a font size of 0 hides nothing from it), so the buttons are never cut off and nothing wraps */
+#chat-strip-wait .wait { container-type: inline-size; }
+@container (max-width: 560px) {
+  #chat-strip-wait .mine-state { font-size: 0; height: 20px; overflow: hidden; }
+  #chat-strip-wait .mine-state::before { content: "\2713"; font-size: 12px; line-height: 20px; color: var(--idle); }
+  #chat-strip-wait .mine-result { font-size: 0; height: 20px; line-height: 20px; }
+  #chat-strip-wait .mine-result::before { content: "\2197"; font-size: 12px; line-height: 20px; color: var(--link); }
+}
 #chat-strip-wait .wait-err:empty { display: none; }
-/* A row of the second list: a ring for a dot (amber when late, red past that), the title, and at the end of the SAME line since when ("3 min ago", a small muted label; in the
-   tone of its age when late). One line, never two: the title shrinks with an ellipsis and the time keeps its size. A press-and-hold's exact time joins the label, on the line too. */
-#chat-strip-wait .back-row { grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; min-height: 36px; box-sizing: border-box; }
-#chat-strip-wait .back-row .wait-subj { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
-#chat-strip-wait .back-row :is(.wait-link, .wait-title, .wait-id) { overflow-wrap: normal; }
-#chat-strip-wait .back-row .wait-meta { grid-column: 3; flex-wrap: nowrap; justify-content: flex-end; white-space: nowrap; text-align: end; }
-#chat-strip-wait .back-row .wait-meta > span { max-width: none; overflow-wrap: normal; }
-#chat-strip-wait .back-row::before { background: radial-gradient(circle closest-side, transparent 50%, var(--ring, var(--muted)) 58% 96%, transparent 100%); }
-#chat-strip-wait .back-row.late { --ring: var(--warn); }
-#chat-strip-wait .back-row.red { --ring: var(--waiting); }
-#chat-strip-wait .wait-meta { grid-column: 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; min-width: 0; font-size: 12px; line-height: 16px; color: var(--muted); }
-#chat-strip-wait .wait-meta > span { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 #chat-strip-wait .wait-meta .late { font-weight: 600; color: var(--warn); }
 #chat-strip-wait .wait-meta .red { font-weight: 600; color: var(--waiting); }
 #chat-strip-wait .wait-meta .wait-exact { color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -502,18 +505,13 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip .count { display: inline-block; font-size: 12px; font-weight: 600; line-height: 1.5; padding: 0 8px; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link));
   font-variant-numeric: tabular-nums; max-width: 100%; overflow-wrap: anywhere; }
 #chat-strip a:focus-visible, #chat-strip-wait a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* A finger's target on a row's title. The link is inline text (it wraps), so its tap area is the font's own box, about 1.15em, plus its padding, which moves nothing on
-   the screen: padded to just over 44 px, and under the 45 px from one one-line row to the next, so two links' areas do not meet. Off the 4 px grid for that reason.
-   The link is lifted (position: relative) above whatever follows its title, which would otherwise take the taps on its lower part. */
+/* Under a finger a row's line is 44 px high and its title link, centered in it, is padded to the whole line, so the link's tap area is the line's height. */
 @media (max-width: 640px) { #chat-strip .kept-row { padding-inline: 12px; } #chat-strip-wait :is(.wait, .wait-tab) { padding-inline: 12px; } }
-@media (pointer: coarse) { #chat-strip .kept-toggle { min-height: 44px; } #chat-strip-wait :is(.wait-tab, .wait-chev, .wait-help) { min-height: 44px; } #chat-strip-wait .wait-help { width: 44px; } #chat-strip-wait .wait-row { padding-block: 12px; min-height: 44px; box-sizing: border-box; } #chat-strip-wait .wait-link { position: relative; padding-block: calc((44.5px - 1.15em) / 2); } }
-/* the second list's title is clipped for its ellipsis, and a clip would cut the link's finger area: the clip box is as high as that area (the margin takes the room back) */
-@media (pointer: coarse) { #chat-strip-wait .back-row .wait-subj { padding-block: 16px; margin-block: -16px; } }
+@media (pointer: coarse) { #chat-strip .kept-toggle { min-height: 44px; } #chat-strip-wait :is(.wait-tab, .wait-chev, .wait-help) { min-height: 44px; } #chat-strip-wait .wait-help { width: 44px; } #chat-strip-wait .wait-row { padding-block: 0; } #chat-strip-wait .wait-line { min-height: 44px; } #chat-strip-wait .wait-subj .wait-link { align-self: center; padding-block: 12px; } }
 /* A done row's targets, the result, the reply and the confirm (which cannot be undone): boxes of at least 44 px each way under a finger, all in the row's own
-   flex line, so none covers another or the title, and a line that wraps leaves 8px between them. */
-/* under a finger the three keep their drawn size (the card's own: its head is 22 px high and takes a finger by a box that reaches past its edge); each one's 44 px
-   box is an invisible one, 12 px above and below it, so the row gap is 24 px (no two boxes share a point) and the title is 12 px above the row */
-@media (pointer: coarse) { #chat-strip-wait .mine-row .wait-meta { align-items: center; row-gap: 24px; margin-top: 12px; } #chat-strip-wait .mine-row :is(.mine-result, .mine-reply, .mine-confirm) { position: relative; } #chat-strip-wait .mine-row :is(.mine-result, .mine-reply, .mine-confirm)::after { content: ""; position: absolute; left: -3px; right: -3px; top: -12px; bottom: -12px; } }
+   flex line, so none covers another or the title. Under a finger the three keep their drawn size; each one's 44 px box is an invisible one, 12 px above and below it,
+   and the title's link is padded to 44 px, so a row is 44 px of line and no two boxes share a point */
+@media (pointer: coarse) { #chat-strip-wait .mine-row :is(.mine-result, .mine-reply, .mine-confirm) { position: relative; } #chat-strip-wait .mine-row :is(.mine-result, .mine-reply, .mine-confirm)::after { content: ""; position: absolute; left: -3px; right: -3px; top: -13px; bottom: -13px; } }
 .top-toggle input { margin: 0; }
 #side-open { height: 32px; display: inline-flex; align-items: center; }
 /* the session is working: a small spinner under the last message */

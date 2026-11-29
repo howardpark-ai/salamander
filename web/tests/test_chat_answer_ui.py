@@ -264,7 +264,7 @@ def open_answer(browser, served, monkeypatch, waiting: list[dict], replies=("Not
 
 
 def tap(browser, n: int) -> None:
-    click(browser, f"{row(n)}.querySelector('button.ans-head')")
+    click(browser, f"{row(n)}.querySelector('button.ans-toggle')")
 
 
 def open_row(browser, frames: Frames, n: int, height: int = 200) -> None:
@@ -283,8 +283,8 @@ def test_a_row_opens_to_its_frame_by_a_tap_one_at_a_time_and_keeps_it(served, br
     assert frames.loads == [], "no frame is made before a row is opened"
     old = browser.evaluate(f"(() => {{ const r = {row(3)}; return [r.querySelectorAll('button, iframe').length, r.querySelector('a.wait-link').href, r.className]; }})()")
     assert old == [0, "https://example.com/moves/3", "wait-row"], old
-    assert browser.evaluate(f"{row(1)}.querySelector('button.ans-head').getAttribute('aria-expanded')") == "false"
-    assert browser.evaluate(f"{row(1)}.querySelector('button.ans-head').textContent.includes('Approve the demo budget')")
+    assert browser.evaluate(f"{row(1)}.querySelector('button.ans-toggle').getAttribute('aria-expanded')") == "false"
+    assert browser.evaluate(f"{row(1)}.querySelector(':scope > .wait-line > .wait-subj').textContent.includes('Approve the demo budget')")
     tap(browser, 1)
     ready(frames, "1")
     assert frames.loads == [("1", {"lang": "en", "theme": "dark"})], frames.loads
@@ -294,15 +294,15 @@ def test_a_row_opens_to_its_frame_by_a_tap_one_at_a_time_and_keeps_it(served, br
     say(browser, row_frame(1), height=230)
     wait(browser, f"{row_frame(1)}.style.height === '230px'")
     opened = browser.evaluate(f"""(() => {{ const r = {row(1)}, a = r.querySelector('a.ans-board');
-      return [r.querySelector('button.ans-head').getAttribute('aria-expanded'), {SHOWN}({row_frame(1)}), {SHOWN}(a), a.href, a.target, {SHOWN}(r.querySelector(':scope > .wait-subj'))]; }})()""")
-    assert opened == ["true", True, True, frames.url(1), "_blank", False], opened
+      return [r.querySelector('button.ans-toggle').getAttribute('aria-expanded'), {SHOWN}({row_frame(1)}), {SHOWN}(a), a.href, a.target, {SHOWN}(r.querySelector(':scope > .wait-line > .wait-subj'))]; }})()""")
+    assert opened == ["true", True, True, frames.url(1), "_blank", True], opened
     browser.evaluate(f"window.__f = {row_frame(1)}; window.__w = window.__f.contentWindow; ''")
     tap(browser, 1)
-    closed = browser.evaluate(f"[{row(1)}.querySelector('button.ans-head').getAttribute('aria-expanded'), {SHOWN}(window.__f), window.__f.isConnected]")
+    closed = browser.evaluate(f"[{row(1)}.querySelector('button.ans-toggle').getAttribute('aria-expanded'), {SHOWN}(window.__f), window.__f.isConnected]")
     assert closed == ["false", False, True], closed
     open_row(browser, frames, 2)
     tap(browser, 1)
-    expanded = browser.evaluate(f"{ROWS}.map((r) => r.querySelector('button.ans-head')?.getAttribute('aria-expanded') ?? null)")
+    expanded = browser.evaluate(f"{ROWS}.map((r) => r.querySelector('button.ans-toggle')?.getAttribute('aria-expanded') ?? null)")
     assert expanded == ["true", "false", None], expanded
     assert browser.evaluate(f"{row_frame(1)} === window.__f && window.__f.contentWindow === window.__w")
     assert frames.count("1") == 1 and frames.count("2") == 1, frames.loads
@@ -345,7 +345,7 @@ def test_no_repaint_and_no_growing_thread_moves_or_remakes_a_live_frame(served, 
     assert order() == ["item#3", "item#2", "item#1"]
     same("a re-ordered list")
     change(browser, waiting=[frames.row(4, "A new one"), rows[2], frames.row(2, "Pick a bigger venue"), rows[0]], motion=promises())
-    wait(browser, f"{ROWS}.length === 4 && {row(2)}.querySelector('.ans-name').textContent.includes('bigger')")
+    wait(browser, f"{ROWS}.length === 4 && {row(2)}.querySelector('.wait-subj').textContent.includes('bigger')")
     assert order() == ["item#4", "item#3", "item#2", "item#1"]
     same("a new row and new words")
     click(browser, ONIT_TAB)
@@ -459,7 +459,7 @@ def test_a_frames_first_word_of_an_answer_shows_the_item_plain_in_every_place(se
     wait(browser, f"{row(1)}.classList.contains('ans-plain') && {CARDS}.every((c) => c.classList.contains('ans-plain'))")
     got = browser.evaluate(f"""(() => {{ const r = {row(1)}, cs = {CARDS};
       return [r.classList.contains('ans-done'), cs.map((c) => [c.classList.contains('ans-done'), c.querySelector('.ans-line').hidden, c.querySelectorAll('iframe').length]),
-        {SHOWN}(r.querySelector('button.ans-head')), {SHOWN}(r.querySelector(':scope > .wait-subj a.wait-link')), {SHOWN}({card_frame(-1)})]; }})()""")
+        {SHOWN}(r.querySelector('button.ans-toggle')), {SHOWN}(r.querySelector(':scope > .wait-line > .wait-subj a.wait-link')), {SHOWN}({card_frame(-1)})]; }})()""")
     assert got == [False, [[False, True, 1]], False, True, False], got
     assert frames.count("1") == 1, frames.loads
 
@@ -502,7 +502,7 @@ def test_after_a_plain_answer_a_real_question_shows_normally(served, browser, mo
     wait(browser, f"{CARDS}.length === 1 && {card(0)}.previousElementSibling.textContent.includes('needs you')")
     ready(frames, "1", 2)
     wait(browser, f"{SHOWN}({card_frame(0)}) && {card_frame(0)}.style.height === '200px' && !{card(0)}.classList.contains('ans-plain')")
-    assert browser.evaluate(f"[!{row(1)}.classList.contains('ans-plain'), {SHOWN}({row(1)}.querySelector('button.ans-head'))]") == [True, True]
+    assert browser.evaluate(f"[!{row(1)}.classList.contains('ans-plain'), {SHOWN}({row(1)}.querySelector('button.ans-toggle'))]") == [True, True]
 
 
 def test_signed_out_then_an_answer_shows_the_item_plain_as_a_fresh_answer_does(served, browser, monkeypatch, frames):
@@ -676,14 +676,14 @@ def test_with_no_word_from_a_frame_the_plain_link_is_there_and_a_late_word_bring
     tap(browser, 2)
     wait(browser, f"{row(2)}.classList.contains('ans-plain')")
     for n, url in ((1, frames.url(1)), (2, dead)):
-        plain = browser.evaluate(f"""(() => {{ const r = {row(n)}, a = r.querySelector(':scope > .wait-subj a.wait-link'), box = a.getBoundingClientRect();
+        plain = browser.evaluate(f"""(() => {{ const r = {row(n)}, a = r.querySelector(':scope > .wait-line > .wait-subj a.wait-link'), box = a.getBoundingClientRect();
           return [{SHOWN}(a), a.href, a.target, document.elementFromPoint(box.left + 4, box.top + box.height / 2) === a,
-            {SHOWN}(r.querySelector('button.ans-head')), {SHOWN}(r.querySelector('iframe'))]; }})()""")
+            {SHOWN}(r.querySelector('button.ans-toggle')), {SHOWN}(r.querySelector('iframe'))]; }})()""")
         assert plain == [True, url, "_blank", True, False, False], (n, plain)
     # the late word: the row's frame and the card's come back
     say(browser, row_frame(1), height=220)
-    wait(browser, f"!{row(1)}.classList.contains('ans-plain') && {SHOWN}({row(1)}.querySelector('button.ans-head'))")
-    assert browser.evaluate(f"{SHOWN}({row(1)}.querySelector(':scope > .wait-subj'))") is False
+    wait(browser, f"!{row(1)}.classList.contains('ans-plain') && {SHOWN}({row(1)}.querySelector('button.ans-toggle'))")
+    assert browser.evaluate(f"{SHOWN}({row(1)}.querySelector(':scope > .wait-line > .wait-subj'))") is True
     tap(browser, 1)
     wait(browser, f"{SHOWN}({row_frame(1)}) && {row_frame(1)}.style.height === '220px'")
     say(browser, card_frame(0), height=220)
@@ -715,7 +715,7 @@ def test_sending_and_answered_show_in_the_strip_and_under_the_replies_and_a_clos
     assert line(browser, row(2)) == t("chat.answer.answered") and browser.evaluate(f"!{row_frame(2)}") and frames.count("2") == 1
     say(browser, f"{two}.querySelector('iframe')", state="closed")
     wait(browser, f"{row(2)}.classList.contains('ans-plain')")
-    closed = browser.evaluate(f"(() => {{ const r = {row(2)}, c = {two}; return [{SHOWN}(r.querySelector(':scope > .wait-subj a.wait-link')), {SHOWN}(r.querySelector('button')), "
+    closed = browser.evaluate(f"(() => {{ const r = {row(2)}, c = {two}; return [{SHOWN}(r.querySelector(':scope > .wait-line > .wait-subj a.wait-link')), {SHOWN}(r.querySelector('button')), "
                               f"{SHOWN}(c.querySelector('a.wait-link')), {SHOWN}(c.querySelector('iframe'))]; }})()")
     assert closed == [True, False, True, False], closed
     assert line(browser, row(2)) is None
@@ -731,7 +731,8 @@ def test_a_changed_question_loads_its_frame_once_more_and_not_in_a_loop(served, 
     time.sleep(1.5)
     assert frames.count("1") == 2, frames.loads
     assert browser.evaluate(f"[{row_frame(1)} === window.__f, history.length === window.__h]") == [True, True]
-    assert line(browser, row(1)) == browser.evaluate("SalaI18n.t('chat.answer.changed')")
+    assert line(browser, row(1)) == browser.evaluate("SalaI18n.t('chat.answer.changedShort')")
+    assert browser.evaluate(f"[{SHOWN}({row(1)}.querySelector('.ans-note')), {row(1)}.querySelector('.ans-note').textContent]") == [True, browser.evaluate("SalaI18n.t('chat.answer.changed')")]
     say(browser, row_frame(1), state="open")
     wait(browser, f"{row(1)}.querySelector('.ans-line').hidden")
     time.sleep(0.6)
@@ -805,8 +806,8 @@ def test_a_newer_reply_that_marks_an_item_off_the_list_makes_no_card(served, bro
 
 
 # ── the keyboard ─────────────────────────────────────────────────────────────
-GEOMETRY = f"""(() => {{ const box = (s) => document.querySelector(s).getBoundingClientRect(), r = {row(1)}, head = r.querySelector('button.ans-head'),
-    h = head.getBoundingClientRect(), name = r.querySelector('.ans-name'), pane = box('#chat-pane'), strip = box('#chat-strip-wait');
+GEOMETRY = f"""(() => {{ const box = (s) => document.querySelector(s).getBoundingClientRect(), r = {row(1)}, head = r.querySelector('button.ans-toggle'),
+    h = head.getBoundingClientRect(), name = r.querySelector('.wait-link'), pane = box('#chat-pane'), strip = box('#chat-strip-wait');
   return {{ paneBottom: pane.bottom, stripTop: strip.top, stripBottom: strip.bottom, composerTop: box('#composer').top, headTop: h.top, headBottom: h.bottom,
     headOnTop: head.contains(document.elementFromPoint(h.left + 20, h.top + h.height / 2)), oneLine: getComputedStyle(name).whiteSpace === 'nowrap',
     page: [document.scrollingElement.scrollWidth, document.scrollingElement.clientWidth] }}; }})()"""
@@ -890,7 +891,7 @@ def test_a_plain_row_is_drawn_as_the_items_card_is(served, browser, monkeypatch,
     open_answer(browser, served, monkeypatch, [frames.row(1)], replies=("item#1 is ready.\n[card: item#1]",))
     ready(frames, "1")
     wait(browser, f"{row(1)}.classList.contains('ans-plain')")
-    got = browser.evaluate(f"""(() => {{ const r = {row(1)}, s = r.querySelector(':scope > .wait-subj'), c = getComputedStyle(r);
+    got = browser.evaluate(f"""(() => {{ const r = {row(1)}, s = r.querySelector(':scope > .wait-line > .wait-subj'), c = getComputedStyle(r);
       return [getComputedStyle(s).fontSize, getComputedStyle(s).fontWeight, c.borderLeftWidth, c.borderTopLeftRadius, getComputedStyle(r, '::before').content,
         getComputedStyle(s.querySelector('a.wait-link')).textDecorationLine, r.getBoundingClientRect().height <= 46]; }})()""")
     assert got == ["13px", "600", "3px", "8px", "none", "underline", True], ("the card's size, weight, bar and corners; no dot; the title one underlined link", got)
@@ -902,8 +903,8 @@ def test_a_plain_row_is_drawn_as_the_items_card_is(served, browser, monkeypatch,
 # places with under 44). `flat`: the heights of the plain rows.
 FINGER = """(() => { const w = document.getElementById('chat-strip-wait-panel'); w.style.scrollBehavior = 'auto';
   const shown = (n) => n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden', kinds = {}, short = [];
-  for (const a of [...w.querySelectorAll('.wait-row > .wait-subj a.wait-link, .wait-row button.ans-head, .wait-row a.ans-board')].filter(shown)) {
-    const kind = a.classList.contains('wait-link') ? 'link' : a.classList.contains('ans-head') ? 'head' : 'board';
+  for (const a of [...w.querySelectorAll('.wait-row > .wait-line > .wait-subj a.wait-link, .wait-row button.ans-toggle, .wait-row a.ans-board')].filter(shown)) {
+    const kind = a.classList.contains('wait-link') ? 'link' : a.classList.contains('ans-toggle') ? 'head' : 'board';
     kinds[kind] = (kinds[kind] || 0) + 1;
     let q = a.getBoundingClientRect(); const b = w.getBoundingClientRect(); w.scrollTop += Math.round((q.top + q.bottom - b.top - b.bottom) / 2); q = a.getClientRects()[0];
     const own = (x, y) => { const n = document.elementFromPoint(x, y); return !!n && a.contains(n); };
@@ -934,9 +935,9 @@ def test_under_the_bar_of_tabs_every_target_gives_a_finger_44px_and_the_list_is_
     open_row(browser, frames, 1)
     browser.settle("document.querySelector('#chat-strip-wait')")
     got = browser.evaluate(FINGER)
-    assert got["kinds"] == {"link": 18, "head": 2, "board": 1}, got
+    assert got["kinds"] == {"link": 20, "head": 2, "board": 1}, got
     assert got["short"] == [], ("under 44 px of the target's own at these places (item, kind, how far across, px)", got)
-    assert len(got["flat"]) == 18 and max(got["flat"]) <= 45.5, got
+    assert len(got["flat"]) == 18 and max(got["flat"]) <= 46.5, got
     assert got["wide"][0] <= got["wide"][1], got
     for where in ("the list", "the keyboard"):
         if where == "the keyboard":
@@ -948,8 +949,8 @@ def test_under_the_bar_of_tabs_every_target_gives_a_finger_44px_and_the_list_is_
         assert 3.5 <= cut["rest"] <= 6.5, (where, "at rest the list starts about where it did", cut)
     stuck = browser.evaluate(f"""(() => {{ const w = document.getElementById('chat-strip-wait-panel'); w.scrollTop = 120;
       const under = document.querySelector('#chat-strip-wait .wait-tab[aria-selected="true"]').getBoundingClientRect().bottom;
-      const head = {row(1)}.querySelector('button.ans-head'), h = head.getBoundingClientRect(), above = document.elementFromPoint(h.left + 20, under + 2);
-      return [Math.round(w.scrollTop), h.top - under, !!(above && above.closest('.wait')), head.contains(document.elementFromPoint(h.left + 20, h.top + h.height / 2))]; }})()""")
+      const head = {row(1)}.querySelector('.wait-line'), h = head.getBoundingClientRect(), above = document.elementFromPoint(h.left + 20, under + 2), tog = {row(1)}.querySelector('button.ans-toggle');
+      return [Math.round(w.scrollTop), h.top - under, !!(above && above.closest('.wait')), head.contains(document.elementFromPoint(h.left + 20, h.top + h.height / 2)) && tog.getBoundingClientRect().top >= h.top - 0.5]; }})()""")
     assert stuck[0] == 120 and 3.5 <= stuck[1] <= 5 and stuck[2:] == [False, True], stuck
 
 

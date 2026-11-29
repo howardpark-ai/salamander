@@ -324,11 +324,11 @@ def test_the_answer_link_is_gone_and_the_title_is_the_one_link_to_the_item():
     assert row.count('el("a"') == 1, "one link a row, never a second one beside the title"
     # the look: the title link keeps the visible focus ring, on a touch screen its box is padded to the 44 px target and lifted above the line under it; the id wraps inside the row
     assert "#chat-strip-wait a:focus-visible" in STYLE
-    assert re.search(r"@media \(pointer: coarse\) \{[^\n]*#chat-strip-wait \.wait-row \{ padding-block: 12px; min-height: 44px; box-sizing: border-box; \} #chat-strip-wait \.wait-link \{ position: relative; padding-block: calc\(\(44\.5px - 1\.15em\) / 2\); \}", STYLE)
+    assert re.search(r"@media \(pointer: coarse\) \{[^\n]*#chat-strip-wait \.wait-row \{ padding-block: 0; \} #chat-strip-wait \.wait-line \{ min-height: 44px; \} #chat-strip-wait \.wait-subj \.wait-link \{ align-self: center; padding-block: 12px; \}", STYLE)
     idrule = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait .wait-id")
-    assert "overflow-wrap: anywhere" in idrule and "user-select" not in idrule and "display" not in idrule, idrule     # inline text: it wraps with the title
-    linkrule = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait .wait-link")
-    assert "overflow-wrap: anywhere" in linkrule and "display" not in linkrule, "the title is inline text, so it wraps as text does"
+    assert "text-overflow: ellipsis" in idrule and "user-select" not in idrule and "display" not in idrule, idrule     # one line: the id is cut, never wrapped
+    linkrule = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait .wait-subj :is(.wait-title, .wait-link)")
+    assert "text-overflow: ellipsis" in linkrule and "display" not in linkrule, "the title is cut with an ellipsis, never wrapped"
 
 
 def test_the_open_list_has_no_heading_and_the_panel_is_named_by_its_tab_s_words():
@@ -343,14 +343,14 @@ def test_the_open_list_has_no_heading_and_the_panel_is_named_by_its_tab_s_words(
     assert '"chat.wait.note"' in body_of(APP_JS, "function chatHelpParts("), "the first list's note is behind the (?), not under the list"
 
 
-def test_a_row_hangs_from_its_dot_and_the_box_is_a_clean_cover():
+def test_a_row_is_one_line_and_the_box_is_a_clean_cover():
     row = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait .wait-row")
-    assert "display: grid" in row and "grid-template-columns: 8px minmax(0, 1fr)" in row, "two columns: the dot, the content (which may shrink)"
-    dot = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait .wait-row::before")
-    assert "height: 20px" in dot and "radial-gradient" in dot, "the dot is as high as the first line, the circle in its middle"
+    assert "display: grid" not in row and "padding: 8px 12px" in row, "a card with 8px above and below the one line"
+    line = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait .wait-line")
+    assert "display: flex" in line and "min-height: 20px" in line, "the line is a flex row, one line high"
     subj = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait .wait-subj")
-    assert "display: block" in subj and "line-height: 20px" in subj and "flex" not in subj, "the content is one block of inline text, not flex items"
-    assert not [sel for sel, _ in rules(STYLE) if sel == "#chat-strip-wait .wait-subj::before"], "no second dot"
+    assert "line-height: 20px" in subj and "white-space: nowrap" in subj, "the label and the title never wrap"
+    assert not [sel for sel, _ in rules(STYLE) if sel in ("#chat-strip-wait .wait-row::before", "#chat-strip-wait .wait-subj::before")], "no dot"
     box = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait")
     assert "background: var(--panel)" in box and "border-bottom: 1px solid var(--border)" in box and "box-shadow: 0 4px 16px" in box and "max-height: 40vh" in box
     wait = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait .wait")

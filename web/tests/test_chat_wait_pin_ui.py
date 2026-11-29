@@ -10,9 +10,8 @@ replaced in the page (the second list empty) and a real transcript:
     close it; with both lists empty nothing is drawn;
   - on a long thread, scrolled to the bottom and to the top, the pinned box's top is the header's bottom, closed and open; open it is never taller than 40vh, the
     list scrolls inside it, and every row shows its id and its title as the one link to the item (the address it was given, a new tab, no "Answer" link), not covered;
-  - the open list has no heading row of its own (its tab is the one heading; the panel's aria-label is the tab's words), and each row hangs from its dot: the dot
-    is on the title's first line (never alone on a line, also for a 300-character word and a long Korean title with a long address at 1280, 390, 360 and 320), and a
-    wrapped line starts at the content's left edge, under the id, never under the dot;
+  - the open list has no heading row of its own (its tab is the one heading; the panel's aria-label is the tab's words), and every row is one line of one height: a long
+    title (a 300-character word, a long Korean title with a long address) is cut with an ellipsis at 1280, 390, 360 and 320, the label stays before it, and nothing leaves the row;
   - the box covers the thread cleanly: opaque panel colour, a 1 px bottom border and a soft shadow, and the list's own scroll ends with 12 px under the last row;
   - each row shows the board id as a plain, selectable label before the title (the id as written; a row with no id shows the title alone, a row with no address shows the
     title as plain text, a row with no subject shows the id once as its title); the title is a keyboard-focusable link with a 44 px touch target on a touch screen;
@@ -21,7 +20,7 @@ replaced in the page (the second list empty) and a real transcript:
   - the open list shows that it scrolls: at 390 px with eight long moves a soft band of the text colour sits on the list's last 24 px at first open (read as a pixel of a
     screenshot, in the gutter beside the rows where no text or line is, against a pixel of the same gutter near the top), and it is gone once the list is scrolled to its end,
     where the last row's title link is not covered; no sideways scroll with it showing;
-  - a "new" tag that wraps onto a line of its own starts at the left edge of the id (the content's left edge), and one that follows the title on the same line keeps its 8 px gap;
+  - a "new" tag stays on the title's line, 8 px after the text, whole and inside the row, whatever the title's length: a long title is cut instead;
   - NO SIDEWAYS SCROLL, at 1280, 390, 360 and 320 px, closed and open, with long item text (an 80-character id, a 300-character word, a long address): the page, the
     pane, the pinned box, its list and every id and title inside its row are never wider than the window.
 
@@ -340,18 +339,17 @@ def test_the_open_list_does_not_cover_the_thread_on_a_phone(served, browser, mon
     assert browser.evaluate("document.querySelector('#chat-pane').getBoundingClientRect().height - document.querySelector('#chat-strip-wait').getBoundingClientRect().height") > 0.25 * s["vh"], s
 
 
-# ── the open list: one heading (the line), rows that hang from their dot, a clean cover ──────────────────────────────────────────────────────────────────────────────────────────
-# A long real-looking Korean title (escapes only: no Hangul in this file) and a long address, a 300-character word, a short title: the dot sits on the first line of the title,
-# never alone, and a wrapped line starts at the content's left edge (under the id, past the dot), never under the dot.
+# ── the open list: one heading (the line), one-line rows, a clean cover ────────────────────────────────────────────────────────────────────────────────────────────────────────
+# A long real-looking Korean title (escapes only: no Hangul in this file) and a long address, a 300-character word, a short title: every row is one line of the same height,
+# the title is cut with an ellipsis when it is too long, the label stays before it, and nothing leaves the row.
 KO_TITLE = ("[hp] \ud50c\ub8e8\ub9ac\uc6c0 \ub0c9\uc7a5\uace0 LG \ucee8\ubc84\ud130\ube14 1\ub3c4\uc5b4 3\ub300 \uc8fc\ubb38\ud558\uace0 \uc785\uc8fc \uc804\uc5d0 \uc124\uce58\ud558\uae30 "
             "\ud50c\ub8e8\ub9ac\uc6c0 \ub0c9\uc7a5\uace0 LG \ucee8\ubc84\ud130\ube14 1\ub3c4\uc5b4 3\ub300 \uc8fc\ubb38\ud558\uace0 \uc785\uc8fc \uc804\uc5d0 \uc124\uce58\ud558\uae30 ") + URL
 
 HANG = """(() => [...document.querySelectorAll('#chat-strip-wait .wait-row')].map((row) => {
-  const cs = getComputedStyle(row), before = getComputedStyle(row, '::before'), r = row.getBoundingClientRect(), subj = row.querySelector('.wait-subj'), sr = subj.getBoundingClientRect(),
-    link = row.querySelector('.wait-link') || row.querySelector('.wait-title'), text = [row.querySelector('.wait-id'), link].filter(Boolean),
-    first = text[0].getClientRects()[0], dotTop = r.top + parseFloat(cs.paddingTop) + parseFloat(cs.borderTopWidth), dotH = parseFloat(before.height), rects = [...link.getClientRects()];
-  return { dotW: before.width, dotH, dotMid: Math.round((dotTop + dotH / 2) * 10) / 10, firstTop: Math.round(first.top * 10) / 10, firstBottom: Math.round(first.bottom * 10) / 10,
-           contentLeft: Math.round(sr.left * 10) / 10, rowLeft: r.left, lines: rects.length, lefts: rects.map((q) => Math.round(q.left * 10) / 10), subjH: sr.height, over: sr.right > r.right + 0.5 }; }))()"""
+  const r = row.getBoundingClientRect(), subj = row.querySelector('.wait-subj'), sr = subj.getBoundingClientRect(), id = row.querySelector('.wait-id'),
+    link = row.querySelector('.wait-link') || row.querySelector('.wait-title');
+  return { dot: getComputedStyle(row, '::before').content, h: r.height, subjH: sr.height, lines: link.getClientRects().length, cut: link.scrollWidth > link.clientWidth + 1,
+           idBefore: !id || id.getBoundingClientRect().right <= link.getBoundingClientRect().left + 0.5, over: sr.right > r.right + 0.5 || link.getBoundingClientRect().right > r.right + 0.5 }; }))()"""
 
 
 def hang_rows() -> list[dict]:
@@ -362,7 +360,7 @@ def hang_rows() -> list[dict]:
 
 
 @pytest.mark.parametrize("width", WIDTHS)
-def test_the_dot_sits_on_the_first_line_of_the_title_and_wrapped_lines_start_under_the_id_not_the_dot(served, browser, monkeypatch, width):
+def test_a_long_title_is_one_line_cut_with_an_ellipsis_and_every_row_is_as_tall_as_the_short_one(served, browser, monkeypatch, width):
     open_pin(browser, served, monkeypatch, (width, 800 if width > 700 else 844), waiting=hang_rows())
     if width < 700:
         browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
@@ -373,15 +371,9 @@ def test_the_dot_sits_on_the_first_line_of_the_title_and_wrapped_lines_start_und
     assert len(rows) == 4
     for i, g in enumerate(rows):
         where = f"{width} px, row {i}: {g}"
-        assert g["dotW"] == "8px" and g["dotH"] == 20, where
-        # the dot's middle is inside the first line of the row's text (the id, else the title): never a dot on a line of its own
-        assert g["firstTop"] - 2 <= g["dotMid"] <= g["firstBottom"] + 2, where
-        # the content starts to the right of the dot (an 8 px dot and an 8 px gap), and nothing of it leaves the row
-        assert g["contentLeft"] >= g["rowLeft"] + 16 - 0.5 and not g["over"], where
-        # every wrapped line of the title starts at the content's left edge (under the id), the first one at or after it (it follows the id)
-        assert g["lefts"][0] >= g["contentLeft"] - 0.5 and all(abs(x - g["contentLeft"]) <= 1 for x in g["lefts"][1:]), where
-    assert rows[0]["lines"] > 1 and rows[1]["lines"] > 1 and rows[3]["lines"] > 1, ("the long titles wrap, so the check above has lines to compare", rows)
-    assert rows[2]["lines"] == 1 and rows[2]["subjH"] <= 20.5, rows[2]
+        assert g["dot"] in ("none", "normal") and g["lines"] == 1 and g["subjH"] <= 20.5 and g["idBefore"] and not g["over"], where
+        assert abs(g["h"] - rows[2]["h"]) <= 0.5, where
+    assert rows[0]["cut"] and rows[1]["cut"] and rows[3]["cut"] and not rows[2]["cut"], ("the long titles are cut, the short one is not", rows)
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -497,21 +489,18 @@ def test_a_list_that_scrolls_shows_a_band_at_its_bottom_edge_until_its_end_is_in
     check(browser.evaluate(MEASURE), f"{width} px, the band showing")
 
 
-# A row that is "new" (a move that came after the page's first answer) gets the tag. The title's text is swapped for a run of one letter, longer by one letter each time, until the
-# tag no longer fits after it and wraps onto a line of its own (a tag is as wide as 'new' plus 16 px of padding, much more than one letter, so some length leaves it alone on a
-# line); then the tag's left edge is read against the id's (the first thing of the row's content) and the content's.
-WRAP = """(() => { const tag = document.querySelector('#chat-strip-wait .wait-row .new'), row = tag.closest('.wait-row'), link = row.querySelector('.wait-link'),
-  id = row.querySelector('.wait-id'), subj = row.querySelector('.wait-subj'), left = (n) => n.getBoundingClientRect().left, out = { same: null, wrapped: null, rows: 0 };
-  const last = () => { const l = [...link.getClientRects()]; return l[l.length - 1]; };
-  link.textContent = 'm';
-  { const t = tag.getBoundingClientRect(), l = last(); out.same = { gap: t.left - l.right, onLine: !(t.top > l.bottom - 1) }; }
-  for (let n = 1; n <= 90; n++) { link.textContent = 'm'.repeat(n); const t = tag.getBoundingClientRect(), l = last();
-    if (t.top > l.bottom - 1) { out.wrapped = { n, tagLeft: t.left, idLeft: left(id), contentLeft: left(subj), lines: link.getClientRects().length }; break; } }
+# A row that is "new" (a move that came after the page's first answer) gets the tag. It stands after the title on the line, 8 px from the text, and never wraps: the title's text is
+# swapped for a short one and then for one far too long for the line, and the tag stays on the line, whole and inside the row, the title being cut instead.
+WRAP = """(() => { const tag = document.querySelector('#chat-strip-wait .wait-row .new'), row = tag.closest('.wait-row'), link = row.querySelector('.wait-link'), out = {};
+  const read = () => { const t = tag.getBoundingClientRect(), l = link.getBoundingClientRect(), r = row.getBoundingClientRect();
+    return { gap: t.left - l.right, level: Math.abs((t.top + t.bottom) / 2 - (l.top + l.bottom) / 2), inside: t.right <= r.right + 0.5, h: r.height, lines: link.getClientRects().length, cut: link.scrollWidth > link.clientWidth + 1 }; };
+  link.textContent = 'm'; out.short = read();
+  link.textContent = 'm'.repeat(400); out.long = read();
   out.rows = document.querySelectorAll('#chat-strip-wait .wait-row').length; return out; })()"""
 
 
 @pytest.mark.parametrize("width", [390, 360, 320])
-def test_a_new_tag_that_wraps_starts_where_the_id_starts_and_one_after_the_title_keeps_its_gap(served, browser, monkeypatch, width):
+def test_a_new_tag_stays_on_the_line_after_the_title_with_its_gap_and_a_long_title_is_cut_instead(served, browser, monkeypatch, width):
     open_pin(browser, served, monkeypatch, (width, 844))
     phone(browser, width)
     click(browser)
@@ -521,12 +510,10 @@ def test_a_new_tag_that_wraps_starts_where_the_id_starts_and_one_after_the_title
     got = browser.evaluate(WRAP)
     where = f"{width} px: {got}"
     assert got["rows"] == 4, where
-    # on the same line the tag keeps the 8 px of the text before it
-    assert got["same"]["onLine"] and 7 <= got["same"]["gap"] <= 9, where
-    # wrapped, it starts at the content's left edge: the id's left, which is where every wrapped title line starts
-    w = got["wrapped"]
-    assert w is not None, ("some length of the title leaves the tag alone on a line", where)
-    assert abs(w["tagLeft"] - w["idLeft"]) <= 0.5 and abs(w["idLeft"] - w["contentLeft"]) <= 0.5, where
+    for kind in ("short", "long"):
+        g = got[kind]
+        assert 7 <= g["gap"] <= 9 and g["level"] <= 2 and g["inside"] and g["lines"] == 1, (kind, where)
+    assert got["long"]["cut"] and not got["short"]["cut"] and abs(got["long"]["h"] - got["short"]["h"]) <= 0.5, where
     p = browser.evaluate(PIN_WIDTHS)
     assert p["vw"] == width and p["doc"][0] <= p["doc"][1] and p["pane"][0] <= p["pane"][1] and p["list"][0] <= p["list"][1] and p["over"] == [] and p["outRow"] == [], where
     check(browser.evaluate(MEASURE), where)
