@@ -170,14 +170,16 @@ def write_motion(root: Path, session: str, rows) -> None:
     (root / f"{session}.json").write_text(json.dumps({"v": 1, "lines": rows}))
 
 
-def test_motion_lines_oldest_first_however_old_at_most_eight_and_cut_at_120(tmp_path):
+def test_motion_lines_oldest_first_however_old_all_listed_up_to_the_safety_bound_and_cut_at_120(tmp_path):
     now = 1_800_000_000
     write_motion(tmp_path, "chat-a", [{"text": "a month old", "at": now - 30 * 86400}, {"text": "x" * 300, "at": now}])
     got = MO.read_lines(tmp_path, "chat-a")
     assert [g["text"] for g in got] == ["a month old", "x" * (MO.MAX_CHARS - 1) + chr(0x2026)] and got[0]["at"] == now - 30 * 86400
     write_motion(tmp_path, "chat-a", [{"text": f"line {i}", "at": now - 100 + i} for i in range(10)])
     got = MO.read_lines(tmp_path, "chat-a")
-    assert len(got) == MO.MAX_LINES and [g["text"] for g in got] == [f"line {i}" for i in range(MO.MAX_LINES)]
+    assert [g["text"] for g in got] == [f"line {i}" for i in range(10)]   # 3 done + 7 open: no open line sits behind done ones
+    write_motion(tmp_path, "chat-a", [{"text": f"line {i}", "at": now - 200 + i} for i in range(MO.MAX_STORED + 5)])
+    assert len(MO.read_lines(tmp_path, "chat-a")) == MO.MAX_STORED
 
 
 def test_a_motion_file_that_is_not_the_format_is_harmless(tmp_path):

@@ -611,8 +611,8 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
   decision): add it when you say so, give the answer in the chat and mark the line done in the same turn. Never hang a long job or a whole board item on a
   line: the item carries it, and your answer names the item. A line is one short topic in the owner's language, such as "research on X".
 
-  add     puts a line on the session's list: one line of text, at most 120 characters (a longer one is refused, never cut). At most 8 lines are
-          kept; a ninth is refused with a sentence. --item ID: names the board item the answer concerns (its shown id, such as demo#12); the chat page links the
+  add     puts a line on the session's list: one line of text, at most 120 characters (a longer one is refused, never cut). At most 8 open lines are
+          kept (a done line waiting for the owner does not count); a ninth open line is refused with a sentence. --item ID: names the board item the answer concerns (its shown id, such as demo#12); the chat page links the
           line to that item when the board knows the id. A closed item with the line still open means an answer was missed. Adding a line already open changes nothing but its item: it keeps the time it was first added. After a
           line is done in the chat session, the same text added again starts a new open line; the done one stays.
   done    marks a line done, by its exact text or by its number in `list`. For any session but the chat session this takes the line off: no
