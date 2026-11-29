@@ -508,7 +508,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 @media (max-width: 640px) { #chat-strip .kept-row { padding-inline: 12px; } #chat-strip-wait :is(.wait, .wait-tab) { padding-inline: 12px; } }
 @media (pointer: coarse) { #chat-strip .kept-toggle { min-height: 44px; } #chat-strip-wait :is(.wait-tab, .wait-chev, .wait-help) { min-height: 44px; } #chat-strip-wait .wait-help { width: 44px; } #chat-strip-wait .wait-row { padding-block: 12px; min-height: 44px; box-sizing: border-box; } #chat-strip-wait .wait-link { position: relative; padding-block: calc((44.5px - 1.15em) / 2); } }
 /* the second list's title is clipped for its ellipsis, and a clip would cut the link's finger area: the clip box is as high as that area (the margin takes the room back) */
-@media (pointer: coarse) { #chat-strip-wait .back-row .wait-subj { padding-block: 15px; margin-block: -15px; } }
+@media (pointer: coarse) { #chat-strip-wait .back-row .wait-subj { padding-block: 16px; margin-block: -16px; } }
 /* A done row's targets, the result, the reply and the confirm (which cannot be undone): boxes of at least 44 px each way under a finger, all in the row's own
    flex line, so none covers another or the title, and a line that wraps leaves 8px between them. */
 /* under a finger the three keep their drawn size (the card's own: its head is 22 px high and takes a finger by a box that reaches past its edge); each one's 44 px
