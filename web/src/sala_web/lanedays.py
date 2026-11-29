@@ -71,18 +71,21 @@ def span_usd(hours: dict, lane: str, a: float, b: float | None) -> float:
 
 def periods(doc: dict | None, lane: str, now: float, reset: float | None) -> dict:
     """The lane cards' period figures for one lane, whatever the record holds: weekUsd, lastWeekUsd, lastMonthUsd (dollars, or None when the
-    record does not reach back to the start of that period or there is no record) and weekStart (epoch s of the week's first instant,
+    record does not reach back to the start of that period, or has not yet reached its end, or there is no record: a period the record has not
+    reached is a dash, never $0.00; a running week the record covers in part shows its lagging figure) and weekStart (epoch s of the week's first instant,
     weekStartKnown: whether a reset gave it)."""
     w0, w1, known = week_edges(reset, now)
     out = {"weekUsd": None, "lastWeekUsd": None, "lastMonthUsd": None, "weekStart": int(w0), "weekStartKnown": known}
     hours = (doc or {}).get("hours")
     cover = (doc or {}).get("from")
-    if not isinstance(hours, dict) or not isinstance(cover, (int, float)):
+    gen = (doc or {}).get("generated")
+    if not isinstance(hours, dict) or not isinstance(cover, (int, float)) or isinstance(gen, bool) or not isinstance(gen, (int, float)):
         return out
+    reached = snap(gen)   # the record holds the hours before this one
     dt = datetime.fromtimestamp(now, timezone.utc)
     m0, m1 = month_start(dt).timestamp(), month_start(dt, 1).timestamp()
     for name, a, b in (("weekUsd", w0, None), ("lastWeekUsd", w1, w0), ("lastMonthUsd", m1, m0)):
-        if snap(a) >= cover:
+        if snap(a) >= cover and (reached > snap(a) if b is None else reached >= snap(b)):
             out[name] = round(span_usd(hours, lane, a, b), 2)
     return out
 

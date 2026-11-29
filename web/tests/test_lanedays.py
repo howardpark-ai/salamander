@@ -66,11 +66,11 @@ def test_the_periods_sum_their_hours_and_a_week_starts_at_its_first_hour():
 
 
 def test_the_month_rolls_over_with_the_utc_calendar():
-    got = LD.periods(DOC, "bedrock", ts(11, 2, 12), None)                       # Nov 2nd: last month is October
+    got = LD.periods({**DOC, "generated": int(ts(11, 2, 12))}, "bedrock", ts(11, 2, 12), None)                       # Nov 2nd: last month is October
     assert got["lastMonthUsd"] == 1000.0 + 4.0 + 8.0 + 1.0 + 2.0 + 4.0   # every October hour, none of September's
-    got = LD.periods(DOC, "bedrock", ts(1, 5, 12), None)                       # Jan 5th: last month is December, which the record does not reach
+    got = LD.periods({**DOC, "generated": int(ts(1, 5, 12))}, "bedrock", ts(1, 5, 12), None)                       # Jan 5th: last month is December, which the record does not reach
     assert got["lastMonthUsd"] is None
-    got = LD.periods({**DOC, "from": int(ts(8, 1))}, "bedrock", ts(10, 5), None)   # Oct 5th: September, whole
+    got = LD.periods({**DOC, "from": int(ts(8, 1)), "generated": int(ts(10, 5))}, "bedrock", ts(10, 5), None)   # Oct 5th: September, whole
     assert got["lastMonthUsd"] == 96.0
 
 
@@ -85,9 +85,44 @@ def test_a_period_the_record_does_not_reach_back_to_has_no_figure_never_zero():
         got = LD.periods({**DOC, "from": int(start)}, "bedrock", NOW, RESET)
         assert (got["weekUsd"], got["lastWeekUsd"], got["lastMonthUsd"]) == (week, last_week, last_month), start
     # a lane with no hour in a measured period is $0.00, which is true; no record at all is no figure
-    assert LD.periods({**DOC, "hours": {"2026-09-01T00": {"bedrock": 64.0}}}, "bedrock", ts(10, 5), None)["weekUsd"] == 0.0
+    assert LD.periods({**DOC, "generated": int(ts(10, 5)), "hours": {"2026-09-01T00": {"bedrock": 64.0}}}, "bedrock", ts(10, 5), None)["weekUsd"] == 0.0
     none = LD.periods(None, "bedrock", NOW, RESET)
     assert (none["weekUsd"], none["lastWeekUsd"], none["lastMonthUsd"]) == (None, None, None) and none["weekStart"] == int(ts(10, 21, 5))
+
+
+def figures(gen, now, reset=RESET, doc=DOC):
+    d = {k: v for k, v in doc.items() if k != "generated"}
+    if gen is not None:
+        d["generated"] = int(gen)
+    got = LD.periods(d, "bedrock", now, reset)
+    return got["weekUsd"], got["lastWeekUsd"], got["lastMonthUsd"]
+
+
+def test_a_week_that_began_after_the_last_job_has_no_figure_never_zero():
+    # the job writes at 05:00 KST; the week resets Wed 14:00 KST (Oct 28th 05:00 UTC)
+    assert LD.periods(DOC, "bedrock", ts(10, 28, 11), RESET)["weekStart"] == int(ts(10, 28, 5))
+    wed_job, thu_job = ts(10, 27, 20), ts(10, 28, 20)      # Wed 05:00 KST, Thu 05:00 KST
+    before = figures(wed_job, ts(10, 28, 11))               # Wed 20:00 KST: the week is not in the record, the last week is cut short
+    assert before[0] is None and before[1] is None
+    after = figures(thu_job, ts(10, 28, 21))
+    assert after[0] is not None and after[1] is not None and after[2] is not None
+    # one counted hour inside the week is enough for its (lagging) figure
+    assert figures(ts(10, 28, 6), ts(10, 28, 11))[0] == 0.0 and figures(ts(10, 28, 5), ts(10, 28, 11))[0] is None
+    # the finished week needs the record to reach its end
+    assert figures(ts(10, 28, 5), ts(10, 28, 11))[1] is not None and figures(ts(10, 28, 4), ts(10, 28, 11))[1] is None
+
+
+def test_last_month_needs_the_record_to_reach_the_month_end():
+    now = ts(12, 1, 0, 30)
+    assert figures(ts(11, 30, 20), now, None)[2] is None
+    assert figures(ts(12, 1, 0, 10), now, None)[2] is not None
+    assert figures(ts(12, 1), now, None)[2] is not None and figures(ts(11, 30, 23, 20), now, None)[2] is None
+
+
+def test_a_record_without_a_generated_time_claims_no_coverage():
+    assert figures(None, NOW) == (None, None, None)
+    for bad in ("x", True, None):
+        assert LD.periods({**DOC, "generated": bad}, "bedrock", NOW, RESET)["weekUsd"] is None
 
 
 def test_a_week_edge_off_the_hour_goes_to_the_nearest_hour():

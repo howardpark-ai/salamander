@@ -55,7 +55,7 @@ async def run(settings: Settings) -> int:
         return 1
     err = await asyncio.to_thread(LD.job, settings)   # the lane cards' week and month record (lanedays.py), after the count
     if err:
-        print(f"sala-web usage count failed: {err}", file=sys.stderr)
+        print(f"sala-web lane hours failed: {err}", file=sys.stderr)
         return 1
     return 0
 
