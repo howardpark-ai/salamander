@@ -42,3 +42,16 @@ jobs:
           CLEAN_TEXT_HEAD: ${{ github.event.pull_request.head.sha }}
           CLEAN_TEXT_DENY: ${{ secrets.CLEAN_TEXT_DENY }}
         run: python3 -I .github/scripts/clean_text.py
+  # ADVISORY (CONTRIBUTING.md, *PR title and version*): says what bump the title implies for the daily release (a `!` before the colon is
+  # minor, everything else a patch) and warns when it is not `type(scope): subject`. It never fails on a title (exit 0), so it is no
+  # gate: release.sh's checks_verdict does read it with every other check run on the head commit, as one more pass, and only a runner
+  # or infrastructure failure would show it red. It lives here because this workflow already runs when only the title is edited.
+  pr-title-version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: what the PR title says about the version (.github/scripts/pr-title-version.sh)
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: bash .github/scripts/pr-title-version.sh
