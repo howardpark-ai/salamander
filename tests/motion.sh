@@ -384,14 +384,16 @@ before=$(cat "$D/chat-test.json"); out=$(at 20000 --dry-run)
 [ "$(told)" = 0 ] && [ "$(cat "$D/chat-test.json")" = "$before" ] && has "$out" "would remind chat-test: line 1 (Look into V) has been open for 5 hours" && ok "stale: --dry-run says what it would send and sends and writes nothing" || bad "stale dry run: told=$(told) [$out]"
 at 20000 --for other-session >/dev/null
 grep -q "^other-session	" "$T/told.log" && ! grep -q "^chat-test	" "$T/told.log" && ok "stale: --for NAME limits the pass" || bad "stale --for: $(cat "$T/told.log")"
-# an item warning and a reminder both due: one message, the warning, and the line is not marked nudged
+# an item warning and a reminder both due: one message, the warning, which starts the reminder's repeat clock (nudged); the next pass sends nothing; the reminder comes after the repeat time
 rm -rf "$D"; : > "$T/told.log"; echo completed > "$T/items/demo_1"
 $S add "Look into T" --item "demo#1" --for chat-test >/dev/null
 out=$(at 20000)
-[ "$(told)" = 1 ] && grep -q "still open although its item demo#1 is closed" "$T/told.log" && ! grep -q "has been open for" "$T/told.log" && [ "$(nudged)" = None ] \
+[ "$(told)" = 1 ] && grep -q "still open although its item demo#1 is closed" "$T/told.log" && ! grep -q "has been open for" "$T/told.log" && [ "$(nudged)" = $((NOW + 20000)) ] \
     && ok "stale: with the item warning due, the pass sends only the warning" || bad "both due: told=$(told) [$out] $(cat "$T/told.log")"
-at 20001 >/dev/null
-[ "$(told)" = 2 ] && tail -1 "$T/told.log" | grep -q "has been open for 5 hours" && ok "stale: the reminder follows at a later pass once the warning is told" || bad "after warning: told=$(told)"
+at 20001 >/dev/null; at $((20000 + 43199)) >/dev/null
+[ "$(told)" = 1 ] && ok "stale: the pass after the warning sends nothing, and nothing before the repeat time" || bad "after warning: told=$(told)"
+at $((20000 + 43200)) >/dev/null
+[ "$(told)" = 2 ] && tail -1 "$T/told.log" | grep -q "has been open for 17 hours" && ok "stale: the reminder comes after the repeat time counted from the warning" || bad "reminder after warning: told=$(told)"
 # a board that cannot be read does not stop the reminder
 rm -rf "$D"; : > "$T/told.log"; echo down > "$T/items/demo_1"
 $S add "Look into S" --item "demo#1" --for chat-test >/dev/null

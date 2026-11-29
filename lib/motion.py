@@ -30,7 +30,7 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         for SALA_MOTION_STALE_AFTER seconds (10800, three hours; off or 0 turns it off) gets ONE message with its number, text and hours open: if
                         the answer was given, mark the line done now, else answer now with what there is, then mark it done. It is remembered on the line
                         ("nudged": epoch seconds of the last reminder) and sent again only after SALA_MOTION_STALE_REPEAT seconds (43200, twelve hours) while the line
-                        is still open. A line whose item notice is due gets only that notice in the pass.
+                        is still open. A line whose item notice is due gets only that notice in the pass, and the notice starts the reminder's repeat clock too (it sets "nudged").
 
   --for NAME            the session whose lines these are (default: the session this command runs in; outside a session it is required)
 
@@ -309,7 +309,7 @@ def notify(only, dry):
                 ok, why = send(tell_cmd, session, notice_text(session, row, number))
                 if not ok:
                     log("%s: not told about item %s (%s); tried again at the next pass" % (session, item, why))
-                elif mark_told(d, session, row["text"], item):
+                elif mark_told(d, session, row["text"], item, t):
                     log("told %s: line %d (%s) is still open although item %s is closed" % (session, number, row["text"], item))
                 else:
                     log("told %s about item %s, but the line changed meanwhile and carries no mark" % (session, item))
@@ -349,8 +349,8 @@ def mark_nudged(d, session, text, when):
         os.close(lock)
 
 
-def mark_told(d, session, text, item):
-    """Record the notice on the line it was for, when that is still an open line of this text with this item. -> whether it was recorded."""
+def mark_told(d, session, text, item, when):
+    """Record the notice (and the reminder clock, "nudged": the warning counts as the reminder) on the line it was for, when that is still an open line of this text with this item. -> whether it was recorded."""
     path = os.path.join(d, session + ".json")
     lock = os.open(os.path.join(d, ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
@@ -359,6 +359,7 @@ def mark_told(d, session, text, item):
         for r in lines:
             if r["text"] == text and r.get("item") == item and "done" not in r:
                 r["told"] = item
+                r["nudged"] = when
                 save(d, path, lines)
                 return True
         return False

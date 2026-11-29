@@ -638,7 +638,7 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
           The same pass reminds the session about a stale line (to the session only; nothing goes to the owner): a line open for SALA_MOTION_STALE_AFTER
           seconds (10800, three hours; off or 0 turns it off) gets ONE message with its number, text and hours open: if you already answered in the chat,
           mark it done now, else answer now with what you have or the new state, then mark it done. It is sent again only after SALA_MOTION_STALE_REPEAT
-          seconds (43200, twelve hours) while the line is still open. A line whose item notice is due gets only that notice in the pass.
+          seconds (43200, twelve hours) while the line is still open. A line whose item notice is due gets only that notice in the pass, and the notice starts the reminder's repeat clock too (it sets "nudged").
 
   The session is the one this command runs in; --for NAME says another's (and is required outside a session). While a session is the chat
   session its done line stays until the owner confirms it or replies to it: no command here takes it off and nothing expires it. The lines are
