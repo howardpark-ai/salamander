@@ -1112,6 +1112,24 @@ page's address changes. A link of before these paths (`/#s=<name>`, `/#sessions`
 only sees `/`, and the page rewrites the address to the view's path in place, adding no history entry (`tests/test_addresses.py`,
 `tests/test_addresses_ui.py`).
 
+### The page at /v3
+
+A second page is built beside this one, one screen at a time, and is served at `/v3` and `/v3/<view>` (`/v3/s/<name>`, `/v3/overview`,
+`/v3/schedules`, `/v3/machines`, `/v3/usage`, `/v3/lane/<id>`, `/v3/new`, `/v3/side`, `/v3/search`; any other path is a 404, as for the old
+ones). It is this page, not a copy: the same `index.html` and `app.js`, with `<html data-ui="v3">`, the script `static/v3.js` and the style
+sheet `static/v3.css` added (the server writes the block between `<!--v3-->` and `<!--/v3-->` into the page at `/v3` and drops it from every
+other address, so the page at `/` is the same bytes as without it; `tests/test_v3_shell.py` compares them). Every rule in `v3.css` sits under
+`html[data-ui="v3"]`. `static/address.js` reads the attribute: on `/v3` a view's path has `v3/` in front (`v3/s/<name>`, and `v3` for the root)
+and a path without it is no view of that page; the `<base>` still climbs back to the app's root.
+
+`GET /api/config` carries `salaVersion`, the first line `sala --version` prints (for example `sala v0.1.0-39-g30121e9`, at most 40
+characters). The command (`SALA_WEB_SALA_CMD`, default `sala`, found on PATH or else in `~/.local/bin` as for every other sala call) runs once, at the first read of the config after the server starts, and again
+in the background when a read finds the last one older than 10 minutes, never for a request; when it fails, times out (5 s; the command and
+its children are stopped) or prints nothing the key is not there, and that result is kept for the same 10 minutes. `/v3` shows the line as the last row of the ⋯ menu (`v3.js` reads a copy of the page's own `api/config` answers, so it adds no request).
+
+`SALA_WEB_V3_LINK` (sala's config file or the environment; `1`, `on`, `yes` or `true`; off by default) adds a last row to the old page's ⋯
+menu, "Open the new page", a link to `/v3` in the same window. With it off the old page has no such row.
+
 ## Back
 
 What the browser's Back does. Two modes, chosen at every decision from
@@ -2404,6 +2422,7 @@ Settings (environment):
 | `SALA_WEB_STACKSHOT_URL` | `$XDG_CONFIG_HOME/stackshot/client.url`: the file with stackshot's server address; `STACKSHOT_URL` in the environment wins, as for stackshot's own client |
 | `SALA_WEB_STACKSHOT_WEB` | the board as a phone reaches it; an item's page is `<this>/items/<n>`. Unset: `[instance] board_url` in `~/.config/stackshot/stackshot.toml`, else empty, and an item in `api/board-items` carries no link. Set to an empty string to turn the links off |
 | `SALA_WEB_SALA_CMD` | `sala`: the command the New session form queues through (`<this> op spawn …`, `<this> spawn --suggest-name …`), split on spaces; a bare name is looked for on PATH, then at `~/.local/bin/sala` and `~/salamander/bin/salamander` |
+| `SALA_WEB_V3_LINK` | off. Also read from sala's config file. `1`, `on`, `yes` or `true` adds the row that opens `/v3` to the old page's ⋯ menu (*The page at /v3*) |
 | `SALA_WEB_SALA_STATE` | `$XDG_STATE_HOME/salamander`: sala's state, where the queue's markers are read (`ops/<id>.op`) |
 | `SALA_WEB_STACKSHOT_STATE` | `[paths] state` in `stackshot.toml`, else `$XDG_STATE_HOME/stackshot`: stackshot's state folder, where the Machines tab reads `site/versions.json` and `clients/fleet/<letter>/machine.json` (*Machines*) |
 | `SALA_WEB_FLEET_NAMES` | `[paths] fleet_names` in `stackshot.toml`, else none: the fleet's names file (a TSV of OS hostname, fleet name, board letter) that gives the Machines tab its names (read through sala's machine list, which also reads the files beside it) |

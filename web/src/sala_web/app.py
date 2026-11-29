@@ -328,6 +328,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -386,7 +387,7 @@ from . import transcript as TR
 from . import unread as UR
 from . import usage as USG
 from . import usage_digest as USGD
-from .config import SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting
+from .config import SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting, v3_link
 
 STATIC = Path(__file__).parent / "static"
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
@@ -454,6 +455,70 @@ def _git_commit(start: Path | None = None) -> str:
     except (OSError, subprocess.SubprocessError):
         return ""
     return out.stdout.strip() if out.returncode == 0 else ""
+
+
+SALA_VERSION_TIMEOUT = 5.0   # seconds `<sala> --version` may take
+
+
+def _read_sala_version(cmd: list[str]) -> str:
+    """What `<sala> --version` prints, its first line trimmed to 40 characters; "" when the command is missing, fails, times out or prints
+    nothing. The output is decoded with replacement, so no output makes it raise. The command runs in a process group of its own, which a
+    timeout kills whole: a child that inherited the pipe cannot hold the read past the timeout."""
+    try:
+        proc = subprocess.Popen([*cmd, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+    except (OSError, ValueError):
+        return ""
+    try:
+        out, _ = proc.communicate(timeout=SALA_VERSION_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        return ""
+    if proc.returncode != 0:
+        return ""
+    lines = out.decode("utf-8", "replace").strip().splitlines()
+    return " ".join(lines[0].split())[:40] if lines else ""
+
+
+class SalaVersion:
+    """The version line of /v3 (api/config `salaVersion`). The command runs once, at the first read after the server starts (the page's first
+    load; a server that is never asked never runs it), and again in the background when a read finds the last one older than `every`
+    seconds. A read after the first never waits for the command and never starts it twice at once."""
+
+    def __init__(self, cmd: list[str], every: float = 600.0, clock=time.monotonic, read=_read_sala_version, spawn=None):
+        self._cmd, self._every, self._clock, self._read = cmd, every, clock, read
+        self._spawn = spawn or (lambda fn: threading.Thread(target=fn, daemon=True).start())
+        self._lock = threading.Lock()
+        self._busy = False
+        self._text = ""
+        self._at: float | None = None
+
+    def _attempt(self) -> str:
+        """One reading; a reading that raises counts as an empty one, so a failure waits `every` seconds like any other result."""
+        try:
+            return self._read(self._cmd)
+        except Exception:
+            return ""
+
+    def _refresh(self) -> None:
+        text = self._attempt()
+        with self._lock:
+            self._busy = False
+            self._text, self._at = text, self._clock()
+
+    def get(self) -> str:
+        with self._lock:
+            if self._at is None:   # the first read: inline, under the lock, so that two first requests run the command once
+                self._text, self._at = self._attempt(), self._clock()
+                return self._text
+            due = not self._busy and self._clock() - self._at >= self._every
+            if due:
+                self._busy = True
+        if due:
+            self._spawn(self._refresh)
+        return self._text
 
 
 def _systemd_listen_fd() -> int | None:
@@ -764,6 +829,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return [lane for lane in S.SPAWN_LANES if lane not in d]
     prefs_path = settings.state_dir / "prefs.json"
     commit = _git_commit()
+    sala_version = SalaVersion(SP.resolve_cmd(settings.sala_cmd))
     # set when the server starts shutting down (a restart): open SSE streams end at once instead of holding the stop
     shutting_down = threading.Event()
 
@@ -781,7 +847,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
     def styles_version() -> str:
         return page_versions()[1]
 
-    async def index(request: Request) -> Response:
+    async def index(request: Request, ui: str = "") -> Response:
+        # ui "v3": the same page at /v3 and /v3/<view> (<html data-ui="v3">, the v3 script and style sheet); "" the old page
         # /?arg=<tmux session> was ttyd's own URL before sala-web took the host: keep those links working
         if "arg" in request.query_params:
             return RedirectResponse("/terminal?" + request.scope["query_string"].decode("latin-1"), status_code=302)   # as sent: request.url is rebuilt from the decoded path, where a "?" or "#" of a name would cut the query off
@@ -789,13 +856,19 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # every view's address serves this page. s/<name> and lane/<id> are a folder below the app's root, so the page's <base> climbs back up;
         # counted on the path as sent, where a %2F inside a name is no step
         sent = request.scope.get("raw_path") or request.url.path.encode()
-        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./")
+        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui)
 
-    async def session_page(request: Request) -> Response:
+    async def session_page(request: Request, ui: str = "") -> Response:
         # the route takes any rest, since a name may hold "/" (sent as %2F, decoded before routing)
         if not request.path_params["name"]:
             return Response("Not Found", status_code=404, media_type="text/plain")
-        return await index(request)
+        return await index(request, ui=ui)
+
+    async def index_v3(request: Request) -> Response:
+        return await index(request, ui="v3")
+
+    async def session_page_v3(request: Request) -> Response:
+        return await session_page(request, ui="v3")
 
     async def terminal_page(request: Request) -> Response:
         # the full-size terminal (the Shell drawer's "Open full size", the old /?arg= links): ttyd's page in a frame that fills the
@@ -859,7 +932,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(409, "no done line to confirm (not done, already confirmed, or no such line)")
         return JSONResponse({"ok": True})
 
-    def _page(name: str, base: str = "./") -> Response:
+    def _page(name: str, base: str = "./", ui: str = "") -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
         suffix = brand_suffix()
         brand = htmllib.escape("salamander : " + suffix if suffix else "salamander")
@@ -867,7 +940,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = ((STATIC / name).read_text().replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", _read_prefs(prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
-                .replace("{{base}}", base))
+                .replace("{{base}}", base).replace("{{ui}}", ' data-ui="v3"' if ui == "v3" else ""))
+        # the v3 script and style sheet are in the /v3 page only: the old page is the markup without them, byte for byte. The old menu's row
+        # that opens /v3 is in the old page only, and only with SALA_WEB_V3_LINK on
+        if ui != "v3":
+            html = re.sub(r"<!--v3-->.*?<!--/v3-->\n", "", html, flags=re.S)
+        if ui == "v3" or not v3_link():
+            html = re.sub(r"<!--v3link-->.*?<!--/v3link-->\n", "", html, flags=re.S)
         # the overview's Get Help chip opens the session SALA_HELP_SESSION names; with none set the chip is not in the page
         help_ = help_session()
         html = (html.replace("{{help}}", htmllib.escape(help_)) if help_
@@ -958,10 +1037,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # shellSession and host name the Shell drawer (sala's SALA_SHELL_SESSION and this machine); timezone (SALA_TZ, "" = the
         # viewer's own zone), tzLabel and tzOffsetMin say which zone every time shown is in (tz.py); brand is the suffix of the
         # title bar's "salamander" (SALA_BRAND_SUFFIX, "" = none), scopes and defaultScope the project scopes (scopes.py)
+        # salaVersion: `sala --version` (one line, at most 40 characters), run once and again every 10 minutes, never per request; no key when there is none
         page, styles = page_versions()
+        version = await run_in_threadpool(sala_version.get)   # the very first read runs the command
         return JSONResponse({"terminalUrl": settings.terminal_url, "version": page, "styles": styles, "commit": commit,
                              "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
-                             "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info()},
+                             "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(), **({"salaVersion": version} if version else {})},
                             headers={"Cache-Control": "no-store"})
 
     def _live_and_sleeping() -> list[S.Session]:
@@ -3286,6 +3367,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # the page's other views (static/address.js): one handler with "/", so they are served alike
         *(Route(path, index) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search")),
         Route("/s/{name:path}", session_page),
+        # the same views under /v3 (static/address.js reads <html data-ui> and puts "v3/" in front of every view's path)
+        Route("/v3", index_v3),
+        *(Route("/v3" + path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search")),
+        Route("/v3/s/{name:path}", session_page_v3),
         Route("/terminal", terminal_page),
         Route("/chat", chat_page),
         Route("/api/chat", api_chat),

@@ -18,11 +18,16 @@
    An address of before, with the view after "#" (/#s=<name>, /#sessions, …: saved and shared links use them), is read as that view, and is
    rewritten to the view's path in place: here at a load, by app.js when it arrives in an open page. The server never sees a fragment.
 
+   On the /v3 page (<html data-ui="v3">) every view's path has "v3/" in front (v3/s/<name>, v3/overview, and "v3" for the root), and a path
+   without it is no view of this page: the /v3 page is this page served at another address, so a view's form is the same on both.
+
    Loaded in the head, before signin.js, chatboot.js and app.js read the address. */
 (function () {
   const base = document.querySelector("base[href]");
   if (base) base.href = base.href;
 
+  const html = document.documentElement;
+  const PRE = html && html.dataset && html.dataset.ui === "v3" ? "v3" : "";   // the address prefix of this page's views ("" on the old page)
   const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"]]);
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
@@ -30,6 +35,10 @@
 
   // a view form -> its path under the root; null for what names no view
   function path(view) {
+    const p = plain(view);
+    return p === null || !PRE ? p : p === "" ? PRE : PRE + "/" + p;
+  }
+  function plain(view) {
     if (view === "") return "";
     if (PLAIN.has(view)) return PLAIN.get(view);
     const own = (t) => t.replace(/#/g, "%23");
@@ -43,6 +52,10 @@
 
   // the view a path names (rest: the path under the root); "" the root, null a path that is no view
   function ofPath(rest, at) {
+    if (PRE) {   // only the prefixed paths are this page's views; "v3" alone is the root
+      if (rest !== PRE && !rest.startsWith(PRE + "/")) return null;
+      rest = rest.slice(PRE.length + 1);
+    }
     if (rest === "") return "";
     for (const [view, p] of PLAIN) if (rest === p) return view;
     if (rest === "search") return "#search" + at.search;

@@ -75,6 +75,12 @@ def help_session() -> str:
     return v if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", v) else ""
 
 
+def v3_link() -> bool:
+    """Whether the old page's menu has a last row that opens the /v3 page: sala's setting SALA_WEB_V3_LINK ("1", "on", "yes" or "true";
+    anything else, and the default, is off). Read on each call, so a changed config line shows at the next page load."""
+    return sala_setting("SALA_WEB_V3_LINK").strip().lower() in ("1", "on", "yes", "true")
+
+
 _SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
