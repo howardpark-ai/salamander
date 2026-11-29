@@ -429,12 +429,12 @@ quiet 'result six' 'sala-test-yy-main has no live pane' && ok "set, a dead asker
 mk vq-main "$(uuid 11)" -e FAKE_SOCK_LOG="$SOCKLOG"; fake_up sala-test-vq-main || exit 1   # a pair of its own: its row and role go with it below
 : > "$SOCKLOG"; : > "$OPLOG"
 "$SALA" adopt sala-test-vq-main >/dev/null 2>&1 || bad "adopt sala-test-vq-main failed"
-"$SALA" sessions tag sala-test-vq-main --role back >/dev/null 2>&1 || bad "tag sala-test-vq-main back failed"
+sessions_set sala-test-vq-main role=back >/dev/null 2>&1 || bad "tag sala-test-vq-main back failed"
 out=$(tell sala-test-vq "[sala op 1-9] result nine")
 has "$out" "rc=0" && ! grep -q 'result nine' "$SOCKLOG" && grep -q 'reply FAILED: sala-test-vq has no live pane; nobody was told' "$OPLOG" \
     && ok "unset, <name>-main is a back agent: it is no front agent, nothing is sent to it" || bad "unset, back main: $out / $(<"$SOCKLOG") / $(<"$OPLOG")"
 : > "$SOCKLOG"
-"$SALA" sessions tag sala-test-vq-main --role front >/dev/null 2>&1 || bad "tag sala-test-vq-main front failed"
+sessions_set sala-test-vq-main role=front >/dev/null 2>&1 || bad "tag sala-test-vq-main front failed"
 out=$(tell sala-test-vq "[sala op 1-10] result ten")
 has "$out" "rc=0" && waitfor "grep -q 'result ten' '$SOCKLOG'" 20 && grep 'result ten' "$SOCKLOG" | grep -q "^$(uuid 11) .*\[for Rowan\]" \
     && ok "unset, <name>-main with role front: sent there as before" || bad "unset, front main: $out / $(<"$SOCKLOG") / $(<"$OPLOG")"
@@ -443,14 +443,14 @@ out=$(SALA_CHAT_SESSION=sala-test-chat tell sala-test-vq "[sala op 1-11] result 
 has "$out" "rc=0" && waitfor "grep -q 'result eleven' '$SOCKLOG'" 20 && [ "$(grep -c 'result eleven' "$SOCKLOG")" = 1 ] && grep 'result eleven' "$SOCKLOG" | grep -q "^$(uuid 11) .*\[for Rowan\]" \
     && grep -q 'reply: sala-test-vq has no live pane; sent to sala-test-vq-main' "$OPLOG" && ok "set, a live <name>-main with role front: it still gets the reply, the chat session does not" || bad "set, front main: $out / $(<"$SOCKLOG") / $(<"$OPLOG")"
 : > "$SOCKLOG"; : > "$OPLOG"
-"$SALA" sessions tag sala-test-vq-main --role back >/dev/null 2>&1 || bad "tag sala-test-vq-main back failed (2)"
+sessions_set sala-test-vq-main role=back >/dev/null 2>&1 || bad "tag sala-test-vq-main back failed (2)"
 out=$(SALA_CHAT_SESSION=sala-test-chat tell sala-test-vq "[sala op 1-12] result twelve")
 quiet 'result twelve' 'sala-test-vq has no live pane' && ok "set, <name>-main with role back: nobody is told" || bad "set, back main: $out / $(<"$SOCKLOG") / $(<"$OPLOG")"
 : > "$SOCKLOG"; : > "$OPLOG"
 out=$(SALA_CHAT_SESSION=sala-test-chat tell sala-test-yy "[sala op 1-13] result thirteen")
 quiet 'result thirteen' 'sala-test-yy has no live pane' && ok "set, no <name>-main at all: nobody is told" || bad "set, no main: $out / $(<"$SOCKLOG") / $(<"$OPLOG")"
 : > "$SOCKLOG"; : > "$OPLOG"
-"$SALA" sessions tag sala-test-vq-main --role front >/dev/null 2>&1 || bad "tag sala-test-vq-main front failed (2)"
+sessions_set sala-test-vq-main role=front >/dev/null 2>&1 || bad "tag sala-test-vq-main front failed (2)"
 $T respawn-pane -k -t =sala-test-vq-main: 'sleep 600' || bad "respawn sala-test-vq-main failed"   # the tmux session and its front row stay, its claude is gone
 out=$(SALA_CHAT_SESSION=sala-test-chat tell sala-test-vq "[sala op 1-14] result fourteen")
 quiet 'result fourteen' 'sala-test-vq has no live pane and sala-test-vq-main has none either' && ok "set, a front <name>-main that is not live: nobody is told, the failure line names it" || bad "set, dead front main: $out / $(<"$SOCKLOG") / $(<"$OPLOG")"
@@ -464,7 +464,7 @@ $T kill-session -t =sala-shell 2>/dev/null
 $T new-session -d -s sala-web-main -c "$HOME" -e FAKE_SESSION_ID="$(uuid 12)" -e FAKE_NAME=sala-web-main -e FAKE_LOG="$FAKE_LOG" -e FAKE_SOCK_LOG="$SOCKLOG"; $T send-keys -t sala-web-main 'claude' Enter
 fake_up sala-web-main || exit 1
 "$SALA" adopt sala-web-main >/dev/null 2>&1 || bad "adopt sala-web-main failed"
-"$SALA" sessions tag sala-web-main --role front >/dev/null 2>&1 || bad "tag sala-web-main front failed"
+sessions_set sala-web-main role=front >/dev/null 2>&1 || bad "tag sala-web-main front failed"
 for chat in sala-test-chat ""; do
     : > "$SOCKLOG"; : > "$OPLOG"; out=""; lbl=unset; [ -z "$chat" ] || lbl=set
     for f in sala-web sala-watch "somehost shell"; do out+=$(SALA_CHAT_SESSION=$chat tell "$f" "[sala op 1-16] result sixteen"); done

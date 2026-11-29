@@ -26,7 +26,7 @@ in sessions.log and exit 1, and the shell ignores it (the pane map is the author
                                                                              fill project/role/surface of an existing live row (an id, a unique id prefix of
                                                                              8+ characters, or the live row's name); only the given fields change;
                                                                              a retired row, an unknown SESSION, a bad role or a bad surface is an error (exit 1,
-                                                                             nothing written); a slack surface goes with the front role. The row has no separate project_key (the published
+                                                                             nothing written); a --role on a row with no project (none given, none on the row) is refused: give it a project first; a slack surface goes with the front role. The row has no separate project_key (the published
                                                                              file derives it from project), so --project-key P sets project
   tag --auto [SESSION] [--record F] [--record-max-age S] [--dry-run]
                                                                              give every live row with no role (or the one named) its project and role
@@ -469,6 +469,8 @@ def cmd_tag(R, a):
     row = find_session(R, a.args[0])
     if row.get("state") != "live":
         raise RegistryError("session '%s' (%s) is retired: a retired row is not tagged" % (row.get("name"), row["id"]))
+    if role is not None and not (proj or row.get("project")):   # a role on a row with no project would make a throwaway look like a project agent
+        raise RegistryError("refused: %s has no project, so --role %s is not set: give the row a project first (--project <page key>, in the same command or before)" % (row.get("name"), role))
     if surface == "slack" and (role or row.get("role")) != "front":
         raise RegistryError("a slack agent is a front agent: give --surface slack with --role front (the row's role is %s)" % (role or row.get("role") or "not set"))
     if role == "back" and surface != "sala" and row_surface(row):

@@ -84,6 +84,13 @@ line: measure from a shell outside a Claude session and re-measure it alone.
 
 ## Per suite
 
+### `sala sessions tag --role` on a row with no project is refused: `tests/sessions-tagrole.sh`, new, 9 (Sun Nov 29th 2026)
+
+The path guarded: a bare `--role` on a throwaway row (no project) was written, and the row then looked like a project agent, so a throwaway needed the owner's words to retire. A role needs a project, given in the same command or already on the row.
+Held (`tests/sessions-tagrole.sh`, a sandbox state dir, no tmux server, no claude): `--role front` and `--role back` on a row with no project are refused with one line that says to give the row a project first; the file is byte-identical afterwards; `--dry-run` and `--role front --surface slack` refuse too; `--project` and `--role` in one command, `--project` alone, a role on a row that already has a project, and a role change on a row with project and role still work. Each check fails on the code before the change.
+Changed checks: `tests/sessions.sh`, `tests/op.sh`, `tests/sleepproject.sh`, `tests/sleepasked.sh`, `tests/sleepverbs.sh` tagged a role with no project to build a fixture; they now give the row a project.
+Not covered, and why: `spawn` already refuses `--role front|back` with no project, and `rename` and `tag --auto` write the project with the role, so the tag command was the one open path; `sessions set` (internal, no command line) is left unguarded because every caller pairs the two fields.
+
 ### "On it" lines that belong to a board item link to it: `web/tests/test_chat_onit.py` +4, `web/tests/test_chat_onit_ui.py` (browser) +3, `tests/motion.sh` +7 (Sat Nov 28th 2026)
 
 The path guarded: the "On it" rows were plain text, so the owner could not open the item a promise was about; a link that resolved wrongly would send him to another item, and a line with no item must not get one.

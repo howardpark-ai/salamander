@@ -123,7 +123,7 @@ for p in "alpha alp-main front" "alpha alp-eng back" "alpha alp-aud back" "beta 
          "eps eps-main front" "eps eps-eng back" "theta the-main front" "theta the-eng back" "iota iot-main front" "iota iot-eng back"; do
     set -- $p; "$SALA" sessions tag "sala-test-$2" --project "projects/p-$1" --role "$3" >/dev/null 2>&1 || bad "tag $2 failed"
 done
-"$SALA" sessions tag sala-test-orp-eng --role back >/dev/null 2>&1 || bad "tag orp-eng failed"   # a background role and no project
+sessions_set sala-test-orp-eng role=back >/dev/null 2>&1 || bad "tag orp-eng failed"   # a background role and no project
 for u in 41 42 43 44 45 46 47 48 49 50 52 53 54 55 56; do stoprec "$u"; done; stoprec 51 1   # eps-eng: its last turn left a scheduled job
 [ "$($T display -p '#{socket_path}')" = "$SALA_TMUX_SOCKET" ] && ok "the tmux server is the suite's private socket ($SOCK)" || bad "socket: $($T display -p '#{socket_path}')"
 rows0=$(for n in $ALL; do row "sala-test-$n"; done)

@@ -234,6 +234,9 @@ imported by `--migrate`, a spawn without the flags) kept both `null`, and `resol
 - At least one field. **Only the given fields are written**; nothing else in the row changes (no transcript, no `lane`, no `aliases`).
   `--project` is the page key as `spawn --project` records it (no whitespace, for example `projects/demo-docs`).
   `--role` is `front` or `back`: the vocabulary of stackshot's interface 19, unchanged. Anything else is refused.
+  `--role` also needs a project: given in the same command, or already on the row. A row with no project (a throwaway) is refused with a
+  one-line message that says to give it a project first, so a bare role can no longer turn a throwaway into a project agent. `--project` alone
+  and `tag --auto` are unchanged.
 - **`--project-key`**: the row has no field of that name. `project_key` exists only in the published `session-registry.json`, where
   `export_doc` writes it as a copy of `project` (phase 3, above) until stackshot ids exist. So `--project-key P` is `--project P` under its
   published name; giving both with different values is an error.

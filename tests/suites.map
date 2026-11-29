@@ -128,6 +128,7 @@ suite runsh
 suite sdklane contrib/sdk-pane/driver.py lib/adopt.sh lib/alert.sh lib/api_credit.py lib/feedback.sh lib/lane.sh lib/revive.sh lib/sdk-pane.sh lib/sessions.py lib/spawn.sh lib/stackshot_record.py tests/sdk-stub/claude_agent_sdk/__init__.py
 suite sessions lib/heartbeat.sh lib/hook.sh lib/sessions.py lib/sessions.sh lib/stackshot_record.py
 suite sessions-spawn lib/revive.sh lib/sessions.py lib/sessions.sh lib/spawn.sh lib/stackshot_record.py lib/unpark.sh
+suite sessions-tagrole lib/lanewords.py lib/sessions.py lib/sessions.sh
 suite sets lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/holders.py lib/note.sh lib/op.sh lib/plugin-reload.sh lib/recycle-request.sh lib/rename.sh lib/revive.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite sets-self lib/feedback.sh lib/revive.sh
 suite settingsapply lib/barepane.sh lib/continuedin.sh lib/op.sh lib/plugin-reload.sh lib/provision.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/wrapup.sh

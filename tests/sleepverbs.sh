@@ -109,7 +109,7 @@ mk s 6 -e FAKE_IDLE_AGE=4000; mk s2 12 -e FAKE_IDLE_AGE=4000; mk q 16 -e FAKE_ID
 mk n 13 -e FAKE_IDLE_AGE=60; mk x-main 14 -e FAKE_IDLE_AGE=4000; mk d 4 -e FAKE_IDLE_AGE=4000
 fake_up sala-test-s sala-test-s2 sala-test-q sala-test-g sala-test-n sala-test-x-main sala-test-d || exit 1
 for n in s s2 q g n x-main d; do "$SALA" adopt "sala-test-$n" >/dev/null 2>&1 || bad "adopt sala-test-$n failed"; done
-"$SALA" sessions tag sala-test-x-main --role front >/dev/null 2>&1 || bad "tag sala-test-x-main failed"   # a front agent by its role, never by its name
+sessions_set sala-test-x-main role=front >/dev/null 2>&1 || bad "tag sala-test-x-main failed"   # a front agent by its role, never by its name
 for u in 6 12 16 15 14 4; do stoprec "$u"; done
 [ "$($T display -p '#{socket_path}')" = "$SALA_TMUX_SOCKET" ] && ok "the tmux server is the suite's private socket ($SOCK)" || bad "socket: $($T display -p '#{socket_path}')"
 callin bash -c 'echo up'; [ "$RC" = 0 ] && [ "$OUT" = up ] && ok "a call runs inside the asker's driver window" || { bad "driver: rc=$RC $OUT"; exit 1; }
@@ -476,7 +476,7 @@ echo "== the role decides, never the name: a back agent or one with no role name
 mk b-main 18 -e FAKE_IDLE_AGE=4000; mk u-main 19 -e FAKE_IDLE_AGE=4000; mk chat 20 -e FAKE_IDLE_AGE=4000
 fake_up sala-test-b-main sala-test-u-main sala-test-chat || exit 1
 for n in b-main u-main chat; do "$SALA" adopt "sala-test-$n" >/dev/null 2>&1 || bad "adopt sala-test-$n failed"; done
-"$SALA" sessions tag sala-test-b-main --role back >/dev/null 2>&1 || bad "tag sala-test-b-main failed"
+sessions_set sala-test-b-main role=back >/dev/null 2>&1 || bad "tag sala-test-b-main failed"
 for u in 18 19 20; do stoprec "$u"; done
 marked() { [ -e "$SALA_SLEEP_DIR/$(uuid "$1")" ]; }   # <uuid n>
 OUT=$(SALA_CHAT_SESSION=sala-test-chat "$SALA" sleep sala-test-chat 2>&1); RC=$?
