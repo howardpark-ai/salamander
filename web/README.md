@@ -1138,6 +1138,17 @@ where it is when the thread scrolls, and its bottom is the composer's top edge. 
 header's status badge and the busy colour of the dot are not drawn (here and in the lists: other sessions' work is not shown), nor is the page's own
 spinner at the end of the thread. With `prefers-reduced-motion` the spinner is a still dot. `/` is unchanged. Tests: `tests/test_v3_work_ui.py`.
 
+**The bar.** `/v3` has no header row. In its place `#v3-bar` (markup in `index.html`, in a v3 block) is the first thing under the status bar: the
+chat strip's tabs (Your move, On it; `#chat-strip-wait`, with the lists they open) at the left, then Reload (`#menu-reload`) and the ⋯ button
+(`#top-menu-btn`) at the right end, and the ⋯ menu (`#top-tools`) opening under the two buttons. `static/v3-bar.js` moves the page's own elements into
+the bar with `append`, never a copy, so every handler `app.js` wired (the draft saved before a reload, the menu's open and close, Escape, a click
+outside) stays on them; a rebuilt strip draws inside `#chat-strip-wait`, which is moved whole, so a rebuild leaves the buttons alone. `layoutHeader`
+in `app.js` returns first thing under `data-ui="v3"`, so Shell and Reload do not fold into the menu a second time. `static/v3-bar.css` hides `#top` (the
+sidebar toggle, the name, the status badge, the busy dot and the Shell button with it) and the menu's Session rows (the role chip); `app.js` goes on
+writing the title and the status into the hidden header. Where the chat pane has no box (the overview, a page, the terminal) the bar holds the two
+buttons alone. The thread has the header's height more than at `/`. `tests/test_v3_bar.py` holds the markup, the script (under node) and the
+sheet's scope; `tests/test_v3_bar_ui.py` holds the positions, sizes, the draft kept through a reload, the menu, and that nothing in the bar shifts over the load.
+
 ## Back
 
 What the browser's Back does. Two modes, chosen at every decision from
