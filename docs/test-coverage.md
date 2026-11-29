@@ -6063,3 +6063,11 @@ The paths guarded: `sala version` and `sala --version` print the release of the 
 Covered, against a throwaway git repo that holds a copy of `bin/salamander` and `lib/version.sh` (the real repository and its tags are never touched): the tagged commit prints exactly `sala v0.1.0`; one commit later `sala v0.1.0-1-g<sha>`; an edited tracked file adds `-dirty`; a tag that is not `v<digit>` is ignored; no tag, a folder that is not a repository and a PATH with no git each print `sala unknown` with exit 0; `GIT_DIR` in the environment does not redirect the read; `--version` equals `version`; `--help` exits 0 and an extra argument prints the usage with exit 2. `tests/deploy.sh` +1: a tag pushed on a commit the production checkout already has arrives with the next deploy (`git fetch --tags`). `tests/help-snapshot.txt` holds the new help line and the `version --help` section.
 
 Not covered, and why: the network (the command makes no call, and nothing in the suite could show the absence of one beyond the PATH with no git); a shallow clone with no tags is the same `sala unknown` case as no tag.
+
+### `tests/prtitle.sh`: new (Sun Nov 29th 2026)
+
+The paths guarded: the advisory PR-title check (`.github/scripts/pr-title-version.sh`, job `pr-title-version` of `.github/workflows/clean-text.yml`; CONTRIBUTING.md *PR title and version*). A wrong answer names the wrong bump in a PR's summary, or lets a title start a workflow command; nothing is lost, which is why the suite stays small.
+
+Covered: a title with a `!` before the colon (with and without a scope) or `BREAKING CHANGE` / `BREAKING-CHANGE` in capitals is a minor bump, a conventional title without them a patch, a title that is not `type(scope): subject` a patch and not conventional; the title as the environment variable and as the first argument; an empty title; a `::warning::` annotation only for a non-conventional title under `GITHUB_ACTIONS`; a newline in the title never starting a second workflow command; one line in `GITHUB_STEP_SUMMARY` with a backtick in the title replaced; exit 0 in every case.
+
+Not covered, and why: the workflow itself (only a PR run on GitHub shows the annotation and the summary).

@@ -207,6 +207,7 @@ without raising the minimum here, in the README and in that check. On macOS that
 | `tests/skills-flags.sh` | check 2: the verbs and flags the skills repository's files name exist in the regenerated help (`.github/scripts/skills-flags.py`); FAIL for a stale one with `file:line`, WARN for a flag no skill names; SKIP (exit 0) with no skills directory | seconds |
 | `tests/help-gates.sh` | the gates' own tests, each on a deliberate drift: the snapshot on an edited copy of the tree and the skills check on fixture skills | ~10 s |
 | `tests/cleantext.sh` | the clean-text check (`.github/scripts/clean_text.py`, *Clean commit and PR text* below) against throwaway repos: each rule (a board id of both shapes; a name, a host and a domain, as made-up lines of the deny data; a word of `CLEAN_TEXT_DENY`) in the branch, title, body and commit messages; each attribution line and a session URL refused; the allowed forms (a bare `#123`, the repository's own org name, those words in ordinary prose) passing; the secret unset, empty and set; a merge commit skipped; the output never carrying a body; exit 2 on a call it cannot answer; `--local` | seconds |
+| `tests/prtitle.sh` | the advisory PR-title check (`.github/scripts/pr-title-version.sh`, *PR title and version* below): the bump each title implies (a `!` before the colon and `BREAKING CHANGE` minor, anything else patch, a title that is not `type(scope): subject` flagged), a `::warning::` only for that last kind, a newline in the title unable to start a workflow command, the one-line job summary, exit 0 for every title | seconds |
 | `tests/cipoll.sh` | the CI-run poller and its reader (`lib/cipoll.py`, `lib/cipoll.sh`, `lib/ci-repos`, `systemd/sala-cipoll.service`, `docs/ci-runs.md`) in a locked temporary HOME against a fake `gh` (ETag / 304, raw errors by ask number): the file written atomically with the eleven fields and a bumped `updated` on a 304, never torn under 60 rewrites, an error keeping the old file byte for byte and backing off by doubling to a cap, a rate limit waiting for its reset before any repo is read, no token in the log, the repo list (live, default, per-box), `salamander ci-runs`' exit codes (fresh 0, no file 3, stale 4, unreadable 5, usage 2) | ~15 s |
 | `tests/codex-review.sh` | `salamander codex-review` (`lib/codex-review.sh`, `lib/codex-review.py`, `docs/codex-review.md`) in a locked temporary HOME against a stub `codex`, `gh` and public scan on PATH: the wrong calls (exit 2) and `--help`; another repo and `SALA_CODEX_REVIEW=off` doing nothing; not signed in; a good answer posted once with the exact codex command line, `CODEX_HOME`, no API key variable and an empty working folder, the same sha posting nothing and a new sha reviewed; two runs at once; a codex failure, a timeout (the child ended), a limit message, a refusal and an empty answer posting nothing; an over-size diff; a gh failure; the privacy check (a hit, a check that cannot run, none set, a timeout, an unreadable visibility: only the withheld note, the text kept at mode 600); a cut at 60000 characters; an unwritable state folder; the scratch folder empty at the end | ~15 s |
 | `tests/destination.sh` | where a result or alert goes is named from the config: `sala_post_destination` (`lib/common.sh`, over `bot_destination` in `contrib/briefing/lib.sh`) for a mapped sala-admin app, a channel's own app, the fallback, nothing mapped and an own notify command, the two `sala op` lines that print it, and a scan of the docs, help, `config.example`, `lib/`, `bin/` and `contrib/` for a `#channel` literal, the old briefing-channel wording and an app name `config.example` does not carry. A temporary HOME |
@@ -399,6 +400,18 @@ as the secret; a line starting with `#` is a comment, and a `#` after a pattern 
 same file another checker reads, since the format is one Python regex per line. With neither, that part is skipped with a
 notice and the other rules still run: ask for the list and put it in the file once.
 
+## PR title and version
+
+The daily release job reads the titles of the PRs merged since the last tag as Conventional Commits and picks the next version
+(SemVer; in 0.x a breaking change is a minor bump and everything else a patch). So a PR title should read `type(scope): subject`,
+with a `!` before the colon (`feat(web)!: drop the old route`) when the change breaks a caller, a config key or a documented
+command; `BREAKING CHANGE` in capitals in the title counts too. Any other title is read as a patch.
+
+**The check** is job `pr-title-version` in `.github/workflows/clean-text.yml` (it runs again when only the title is edited). It runs
+`.github/scripts/pr-title-version.sh`, which prints the bump the title implies, puts one line in the job summary, and adds a
+warning annotation when the title is not `type(scope): subject`. **It is advisory**: it always exits 0 and no branch rule requires it. To try a title: `.github/scripts/pr-title-version.sh 'feat!: x'`. `tests/prtitle.sh`
+covers it.
+
 ## Help and skills text
 
 A sala release must not ship with out-of-date help or skills text. The rule: **a PR that changes a sala command's shape,
@@ -517,6 +530,7 @@ Several things keep CI small:
   push, and `tests.yml` would run every suite again for each edit. It runs on
   `opened`, `edited`, `synchronize` and `reopened`, and not on a push to `main`. Its job name, `clean-text`, is the check
   name `release.sh` reads.
+- **`pr-title-version`, a second job of `clean-text.yml`, is advisory** (*PR title and version*, above): it always ends green, so `release.sh`'s gate reads it as one more pass and no branch rule needs it.
 
 `smoke.yml` runs only when started by hand (Actions > smoke > Run workflow): its Linux leg and its
 `macos-latest` leg. It no longer runs on a push: `smoke` and `phases` are suites, so `tests.yml` runs them when
