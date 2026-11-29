@@ -7,7 +7,7 @@ local directory (`SALA_HEARTBEAT_STATE_DIR`) the consumer reads; git (`SALA_HEAR
 (`SALA_FLEET_HOSTS` set) sweeps the others over ssh — version and live sessions (a registry file whose pid runs) — so
 they run nothing for it; a box that does not answer ssh is offline and keeps its last files. It knows nothing about the consumer: the store is a
 directory in a git checkout (`SALA_HEARTBEAT_REPO`, `SALA_HEARTBEAT_DIR`), the machine's subdirectory is a letter from
-`SALA_FLEET_NAMES` (a TSV of `hostname → fleet name → letter`) or `SALA_HEARTBEAT_LETTER`, and the two files follow a
+`SALA_FLEET_NAMES` (a TSV of `hostname → fleet name → letter`, optionally `→ status → tags`: a `-` letter means no folder in the store, a `retired` status or comment means the machine is not swept and its folder is pruned) or `SALA_HEARTBEAT_LETTER`, and the two files follow a
 fixed contract: `machine.json` = `{letter, fleet, claude, checked, master, master_session, fleet_ssh}` (`master` and `master_session` are always written as empty strings: the keys stay for the contract, nothing reads them; `fleet_ssh` on the driving box:
 `{fleet name: {letter, ok, since}}`); `sessions.json` = one entry per live pane keyed by
 its transcript UUID, `{name, url, seen, machine}` (a sleeping session, whose claude ended on purpose, has a row too, with one more key, `"sleeping": "<ISO-Z>"`, its marker's time; docs/subcommands.md, *Sleeping sessions*), where `url` is the session's link: on the writer's own rows the sala-web link

@@ -3,8 +3,9 @@
 
 The machines are spread over a few files the owner keeps by hand, in one data folder (the one that holds the fleet names file, SALA_FLEET_NAMES):
 
-  fleet-names.tsv                        <os hostname> TAB <fleet name> TAB <board letter>; a comment line `# <letter> = <fleet name>, retired ...` reserves
-                                         the letter of a machine that is gone
+  fleet-names.tsv                        <os hostname> TAB <fleet name> TAB <board letter> [TAB <status> [TAB <tags>]]; the letter is `-` (or empty) for a machine
+                                         with no board letter, the status `active` (or absent) or `retired`, the tags a comma list; further columns are ignored.
+                                         A comment line `# <letter> = <fleet name>, retired ...` also marks a machine retired and reserves its letter
   claude/tailnet-route/candidates.conf   `host <hostname> <ipv4> <ipv6>` lines (the tailnet's hosts and their addresses)
   ssh/fleet.conf                         ssh `Host <alias>` blocks
   claude/host-move/machine-holds.toml    `[[hosts]]` records (role, host, name): which machine hosts sala (`sala-host`) and stackshot (`stackshot-host`)
@@ -20,8 +21,9 @@ missing from another is listed with the missing parts empty, never an error; a f
   ssh        the ssh alias of its `Host` block, "" for none
   addresses  [ipv4, ipv6] from candidates.conf, [] for none
   roles      the host roles it holds, from `[[hosts]]`: "sala-host", "stackshot-host"
-  retired    true where the names file says so (its comment line for the machine's letter)
+  retired    true where the names file says so (the status column, or its comment line for the machine's letter)
   sources    the files it came from, in the order above: fleet-names.tsv, candidates.conf, fleet.conf, machine-holds.toml, machines.toml
+  tags       the names file's tags column as a list ([] for none); nothing reads it
 
 A second, separate call adds readings to each entry (`read_with_readings`: what the heartbeat posts and `sala machines --json` prints; `machine_list()` itself runs no program, so the
 web tab and `sala host` are untouched). Four keys, after the ones above, each optional for a reader (absent or null means unknown):
@@ -65,12 +67,22 @@ LAYOUT = {   # where each file is, relative to the data folder (the folder of th
     "script": "claude/host-move/machine_holds.py",
 }
 ROLES = ("sala-host", "stackshot-host")
-KEYS = ("name", "hostname", "letter", "ssh", "addresses", "roles", "retired", "sources")
+KEYS = ("name", "hostname", "letter", "ssh", "addresses", "roles", "retired", "sources", "tags")
 READING_KEYS = ("online", "last_seen", "versions", "checked")   # what `read_with_readings` adds after KEYS on each entry, in this order
 SCHEMA = 1
 MAX_VERSIONS = 16               # a row's `versions` holds at most this many entries
 TAILSCALE_TIMEOUT = 10          # seconds `tailscale status --json` may take
 _RETIRED = re.compile(r"#\s*([A-Za-z0-9])\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*,\s*retired\b")
+
+
+_LOGGED: set[str] = set()
+
+
+def _log_once(msg: str) -> None:
+    """One line on stderr per distinct message and process: a bad row of the names file is said, never repeated and never fatal."""
+    if msg not in _LOGGED:
+        _LOGGED.add(msg)
+        print("machines: " + msg, file=sys.stderr)
 
 
 def _path(v) -> Path | None:
@@ -129,7 +141,7 @@ class _Book:
         key = self.alias.get(key, key)
         e = self.by.get(key)
         if e is None and create:
-            e = self.by[key] = {"name": name, "hostname": "", "letter": "", "ssh": "", "addresses": [], "roles": [], "retired": False, "sources": []}
+            e = self.by[key] = {"name": name, "hostname": "", "letter": "", "ssh": "", "addresses": [], "roles": [], "retired": False, "sources": [], "tags": []}
         if e is not None and source not in e["sources"]:
             e["sources"].append(source)
         return e
@@ -172,9 +184,17 @@ def _list(p: dict) -> tuple[list[dict], list[str]]:
             continue
         c = [x.strip() for x in ln.split("\t")]   # tab-separated, as the shell side and the web tab read it
         if len(c) < 3 or not c[1]:
+            _log_once("fleet names file: row skipped (needs hostname, fleet name and letter columns): %r" % ln[:60])
             continue
+        letter = "" if c[2] == "-" else c[2]       # `-` is a machine with no board letter
+        status = c[3].lower() if len(c) > 3 else ""
+        if status not in ("", "active", "retired"):
+            _log_once("fleet names file: unknown status %r for %s, treated as active" % (c[3], c[1]))
         e = b.get(c[1], NAMES_FILE)
-        e["hostname"], e["letter"] = e["hostname"] or c[0], e["letter"] or c[2]
+        e["hostname"], e["letter"] = e["hostname"] or c[0], e["letter"] or letter
+        e["retired"] = e["retired"] or status == "retired"
+        if len(c) > 4 and not e["tags"]:
+            e["tags"] = [t.strip() for t in c[4].split(",") if t.strip()]
         if c[0]:
             b.alias.setdefault(c[0].lower(), c[1].lower())
     # a retired machine goes after the others: the order of the names file's rows, then the reserved letters
@@ -429,6 +449,24 @@ def cmd_list(argv: list[str]) -> int:
     return 0
 
 
+def cmd_retired(argv: list[str]) -> int:
+    """The names (fleet name, OS hostname, ssh alias; lower case, one a line) of the retired machines: what the shell side drops from the hosts it would reach."""
+    if argv:
+        print("usage: machines.py retired", file=sys.stderr)
+        return 2
+    p = _env_paths()
+    live = set()   # a row that does not say retired outweighs a retired comment for the same name (the heartbeat's rule: the row's letter is live)
+    for ln in _lines(p.get("fleet_names")) or []:
+        c = [x.strip() for x in ln.split("\t")]
+        if not ln.startswith("#") and len(c) >= 3 and c[1] and (c[3].lower() if len(c) > 3 else "") != "retired":
+            live.add(c[1].lower())
+    for m in _list(p)[0]:
+        if m["retired"] and m["name"].lower() not in live:
+            for n in sorted(_row_names(m)):
+                print(n)
+    return 0
+
+
 def script_path() -> Path | None:
     return paths(os.environ.get("SALA_FLEET_NAMES"), os.environ.get("SALA_MACHINE_FOLLOW_MACHINES")).get("script")
 
@@ -483,7 +521,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_list(argv)
     if verb == "host":
         return cmd_host(argv)
-    print("usage: machines.py list [--json] | host ROLE [--field F | --set HOST]", file=sys.stderr)
+    if verb == "retired":
+        return cmd_retired(argv)
+    print("usage: machines.py list [--json] | host ROLE [--field F | --set HOST] | retired", file=sys.stderr)
     return 2
 
 

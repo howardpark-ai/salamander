@@ -4330,6 +4330,7 @@ sessions_machine() {  # → this box's letter in the fleet store (the heartbeat'
               break
           done < "${f/#\~/$HOME}"; } 2>/dev/null
     fi
+    [ "$l" = "-" ] && l=""   # a machine with no board letter has a `-` there: it goes by its short hostname, never by a letter
     [ -n "$l" ] || { l=${_SALA_HN,,}; l=${l%%.*}; }
     echo "${l:-unknown}"
 }
@@ -7113,8 +7114,13 @@ lock_who() {  # who is relaunching, for the holder line: SALA_LOCK_WHO (watch se
 
 : "${SALA_FLEET_TIMEOUT:=8}"
 SALA_SSH=(ssh -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=accept-new)
-# fleet_hosts [HOST…] → the given hosts, else SALA_FLEET_HOSTS, minus this machine
-fleet_hosts() { local h; for h in ${@:-$SALA_FLEET_HOSTS}; do [ "$h" = "$_SALA_HN" ] || echo "$h" 2>/dev/null; done; }
+fleet_retired() {  # → the names (fleet name, OS hostname, ssh alias; lower case, a line each) of the machines the fleet names file marks retired; nothing when no file is named
+    local f="${SALA_FLEET_NAMES:-}"; f="${f/#\~/$HOME}"; [ -n "$f" ] && [ -r "$f" ] || return 0
+    SALA_FLEET_NAMES="$f" SALA_MACHINE_FOLLOW_MACHINES="${SALA_MACHINE_FOLLOW_MACHINES:-}" python3 "${SALA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/lib/machines.py" retired 2>/dev/null || true
+}
+fleet_host_retired() { local r; r=$(fleet_retired); [ -n "$r" ] && printf '%s\n' "$r" | grep -qxF -- "${1,,}"; }   # <host> → 0 when the names file marks it retired
+# fleet_hosts [HOST…] → the given hosts, else SALA_FLEET_HOSTS, minus this machine and the machines the fleet names file marks retired
+fleet_hosts() { local h r; r=$(fleet_retired); for h in ${@:-$SALA_FLEET_HOSTS}; do [ "$h" = "$_SALA_HN" ] && continue; { [ -n "$r" ] && printf '%s\n' "$r" | grep -qxF -- "${h,,}"; } && continue; echo "$h" 2>/dev/null; done; }
 # fleet_shell <host> → posix (the host answers ssh, a POSIX shell), or fails when it does not answer (asleep = offline, not an
 # error). The fleet is Linux and macOS, so the probe is liveness alone.
 fleet_shell() {

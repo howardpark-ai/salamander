@@ -82,7 +82,7 @@
 : "${SALA_HEARTBEAT_DIR:=}"         # path of the store inside the repo, e.g. ops/board-data
 : "${SALA_HEARTBEAT_LETTER:=}"      # this machine's directory under the store; default: from SALA_FLEET_NAMES
 : "${SALA_HEARTBEAT_NAME:=}"        # this machine's fleet name; default: from SALA_FLEET_NAMES, else hostname
-: "${SALA_FLEET_NAMES:=}"           # TSV  <os hostname>\t<fleet name>\t<letter>  ('#' comments), hostname case-insensitive
+: "${SALA_FLEET_NAMES:=}"           # TSV  <os hostname>\t<fleet name>\t<letter>[\t<status>[\t<tags>]]  ('#' comments; letter - = none, status retired = out of the heartbeat), hostname case-insensitive
 : "${SALA_HEARTBEAT_STALE:=1800}"   # --check: seconds after which the last heartbeat counts as missing
 # AGENT STATE (agent-state.json, header above; lib/agentstate.py): on by default; the post command is the stackshot client unless a setting names one (an empty setting: no post)
 : "${SALA_AGENT_STATE:=on}"           # off: no agent-state.json and no post
@@ -126,6 +126,11 @@ if [ -n "$SALA_FLEET_NAMES" ] && [ -r "${SALA_FLEET_NAMES/#\~/$HOME}" ]; then
     row=$(awk -F'\t' -v h="$host" '!/^#/ && tolower($1)==h {print; exit}' "${SALA_FLEET_NAMES/#\~/$HOME}")
     [ -n "$letter" ] || letter=$(printf '%s' "$row" | cut -f3)
     [ -n "$name" ]   || name=$(printf '%s' "$row" | cut -f2)
+    # this box is listed but writes nothing to the board: retired (column 4, or the comment form), or no board letter (`-` or empty in column 3)
+    if [ -n "$row" ]; then
+        if fleet_host_retired "$host"; then echo "heartbeat: '$host' is marked retired in SALA_FLEET_NAMES — nothing to publish"; exit 0; fi
+        if [ -z "$letter" ] || [ "$letter" = "-" ]; then echo "heartbeat: '$host' has no board letter in SALA_FLEET_NAMES — nothing to publish"; exit 0; fi
+    fi
 fi
 [ -n "$letter" ] || die "heartbeat: no letter for '$host' — set SALA_HEARTBEAT_LETTER or add the host to SALA_FLEET_NAMES"
 : "${name:=$host}"
@@ -347,18 +352,19 @@ if sd and os.path.isdir(sd):
         if rn and rn.get("to") == nm: sess[u]["previous_name"] = rn.get("from", ""); sess[u]["renamed_at"] = rn.get("at", "")
 
 # ── the fleet
-letters = {}
+letters = {}; row_retired = set()   # row_retired: the names whose row says `retired` in column 4
 try:
     for line in open(E.get("HB_FLEET", "")):
         if line.startswith("#") or not line.strip(): continue
         c = line.rstrip("\n").split("\t")
-        if len(c) >= 3: letters[c[1].strip()] = c[2].strip()
+        if len(c) >= 3: letters[c[1].strip()] = c[2].strip() if c[2].strip() != "-" else ""   # `-`: a machine with no board letter
+        if len(c) >= 4 and c[3].strip().lower() == "retired": row_retired.add(c[1].strip())
 except Exception: pass
 def _letter(x):
     """a machine letter is exactly one character of [A-Za-z0-9], compared case-sensitively"""
     return x if isinstance(x, str) and len(x) == 1 and x.isascii() and x.isalnum() else ""
 # every letter a non-comment row of the names file holds is live, whatever a `# <letter> = <name>, retired` comment says about the same name
-LIVE_LETTERS = {l for l in map(_letter, letters.values()) if l}
+LIVE_LETTERS = {l for l in (_letter(v) for n, v in letters.items() if n not in row_retired) if l}   # (a row whose status is retired holds its letter reserved, not live)
 def retired_letters():
     """the letters the fleet names file marks retired (lib/machines.py: `# <letter> = <name>, retired`) and no live row holds; never this box's own"""
     try:
@@ -377,6 +383,7 @@ if fd:
     for st in sorted(glob.glob(os.path.join(fd, "*.status"))):
         h = os.path.basename(st)[:-7]; ok = open(st).read().strip() == "ok"; L = letters.get(h, "")
         if L in RETIRED: continue   # a retired machine's host left in SALA_FLEET_HOSTS is not listed or published
+        if h in letters and not L: continue   # a machine the names file lists with no board letter has no directory in the store: not listed, nothing written
         p = prev.get(h, {})
         fleet[h] = {"letter": L, "ok": ok, "since": p["since"] if p.get("ok") == ok and p.get("since") else now}
         pst[h] = dict(fleet[h])
