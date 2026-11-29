@@ -8,8 +8,9 @@ second list is what the chat session has promised to report back and has not yet
   - a tab opens its list and closes it again, the other tab switches, the chevron closes the open list and opens the one last open, a read keeps it open;
   - a tab list for the keyboard and a screen reader: role tablist, tab and tabpanel, aria-selected on the open one, one tab in the Tab order, the arrows, Home and
     End move between the tabs and Enter or Space open the one reached;
-  - a row: the topic as plain text (no id, no link, no name) and under it, only when it is late, since when in hours or days (amber past 3 hours, red past 24), no "new"
-    tag; a fresh row shows the topic alone, its exact time on the row's tooltip; the late count over the list; with nothing in progress the tab is a quiet 0 and the list says so; with both lists empty nothing is drawn;
+  - a row: the topic as plain text (no id, no link, no name) and, at the end of the same single line, its time since in the page's own relative words ("3 min ago",
+    a small muted label; amber past 3 hours, red past 24), no "new" tag; the title shrinks with an ellipsis and the row never wraps (1280, 390, 360 px; 44 px on a
+    touch screen); the exact time is on the row's tooltip; the late count over the list; with nothing in progress the tab is a quiet 0 and the list says so; with both lists empty nothing is drawn;
   - a line the session marks done leaves this list (it moves to the "my turn" list, with its confirm button; test_chat_motion_done.py), and the count and the dot
     follow; nothing of the lines is drawn anywhere else in the strip;
   - the list's help line is behind a (?) in the bar, there only while that list is open: a button with an accessible name and aria-expanded, a press shows the line in a
@@ -220,29 +221,34 @@ ROWS = """(() => { const probe = (v) => { const i = document.createElement('i');
     rows: [...p.querySelectorAll('.wait-row')].map((r) => { const a = r.querySelector('a'), id = r.querySelector('.wait-id'), t = r.querySelector('.wait-link, .wait-title');
       return { cls: r.className, id: id ? id.textContent : null, title: t.textContent, href: a ? a.getAttribute('href') : null, target: a ? a.target : null, tags: r.querySelectorAll('.new').length,
         under: r.querySelector('.wait-meta').getBoundingClientRect().top >= r.querySelector('.wait-subj').getBoundingClientRect().bottom - 0.5,
+        inline: (() => { const m = r.querySelector('.wait-meta').getBoundingClientRect(), t = r.querySelector('.wait-subj').getBoundingClientRect(), b = r.getBoundingClientRect();
+          return { beside: m.top < t.bottom - 0.5 && m.bottom > t.top + 0.5 && m.left >= t.right - 0.5, end: Math.abs(b.right - m.right) <= 1, h: b.height, wrapped: r.querySelector('.wait-subj').getClientRects().length }; })(),
         tip: r.title, meta: [...r.querySelectorAll('.wait-meta > span')].map((s) => ({ cls: s.className.trim(), text: s.textContent, tip: s.title, tone: tone(s) })) }; }) }; })()"""
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_a_row_shows_the_topic_since_when_and_how_late(served, browser, monkeypatch, size):
-    open_strip(browser, served, monkeypatch, size)
+def test_a_row_shows_the_topic_and_on_the_same_line_its_time_since_in_the_tone_of_its_age(served, browser, monkeypatch, size):
+    base = int(time.time())
+    open_strip(browser, served, monkeypatch, size, motion=aged(base))
     click(browser, ONIT_TAB)
+    freeze(browser, base)
     got = browser.evaluate(ROWS)
     assert got["sum"] == "2 open over 3 hours" and got["empty"] is None and got["list"] and got["caps"] == 0, got
     rows = got["rows"]
     assert [r["cls"] for r in rows] == ["wait-row back-row late", "wait-row back-row red", "wait-row back-row", "wait-row back-row"], rows
     assert [(r["id"], r["title"], r["href"]) for r in rows] == [(None, f"Promise {n}", None) for n in (11, 12, 13, 14)], rows      # plain text: no id, no link
-    assert all(r["under"] and r["tags"] == 0 for r in rows), rows
-    late, red, hour, fresh = (r["meta"] for r in rows)
-    # the since text carries the count once (no separate day badge); the tone sits on it, and the exact time is its title
-    assert [(m["cls"], m["tone"], m["text"]) for m in late] == [("late", "amber", "since 4 hours ago")], late
-    assert [(m["cls"], m["tone"], m["text"]) for m in red] == [("red", "red", "since 2 days ago")], red
-    assert hour == [] and fresh == [], (hour, fresh)                                  # a fresh row is its topic alone: no time text, however recent
-    assert "since" not in " ".join(r["meta"][0]["text"] if r["meta"] else "" for r in rows[2:]) and not any("min" in m["text"] for r in rows for m in r["meta"]), rows
+    assert all(r["tags"] == 0 for r in rows), rows
+    # the time is the page's own relative text, at the end of the title's own line (not under it); a late row's is in its tone, a fresh row's is muted
+    assert [[(m["cls"], m["tone"], m["text"]) for m in r["meta"]] for r in rows] == [
+        [("late", "amber", "5 hours ago")], [("red", "red", "2 days ago")], [("", "", "3 min ago")], [("", "", "just now")]], rows
+    assert all(r["inline"]["beside"] and r["inline"]["end"] and not r["under"] and r["inline"]["wrapped"] == 1 for r in rows), rows
     # the exact time in the zone the server names (SALA_TZ; conftest sets Asia/Dubai, so its label is not KST): the clock, the date on an older day, then the label
-    assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", m["tip"]) for m in late + red), got
+    assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", m["tip"]) for r in rows for m in r["meta"]), got
     # the exact time stays on every row's tooltip, fresh or late
     assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", r["tip"]) for r in rows), rows
+    # the minute's repaint moves the words in place: ten minutes on, "3 min ago" is "13 min ago"
+    freeze(browser, base + 600)
+    assert [r["meta"][0]["text"] for r in browser.evaluate(ROWS)["rows"]] == ["5 hours ago", "2 days ago", "13 min ago", "10 min ago"]
     # an item new to the first list since the page's first answer is tagged "new" there; a row of the second list never carries the tag
     change(browser, motion=promises() + [line("one more")], waiting=waiting(3))
     assert wait_for(browser, f"{PIN}.querySelectorAll('#{ONIT_PANEL} .wait-row').length === 5", 10.0)

@@ -2,7 +2,7 @@
 
 What is held: GET /api/chat carries the configured chat session's lines as `motion`, oldest first, each with the time it was first added, however old, until the
 session takes it off; never another session's, and no request names a session; nothing with no chat session; and, in node, the page's own helpers for a row: late
-after 3 hours and red after 24, never for a line with no time, since when, and a row drawn from the topic alone, as text, with no id, no link, no name and no
+after 3 hours and red after 24, never for a line with no time, the time since in the page's own relative words (shared.js relTime) on every row, and a row drawn from the topic alone, as text, with no id, no link, no name and no
 "new" tag. The reader of the file is test_chatpage.py, the CLI that writes it tests/motion.sh, the page in a browser test_chat_onit_ui.py. All names are invented;
 Korean is built from code points."""
 
@@ -45,7 +45,7 @@ def chat_app(tmp_path, monkeypatch):
         (claude / "sessions" / f"{pid}.json").write_text(json.dumps(
             {"pid": pid, "sessionId": sid, "name": name, "cwd": "/x", "status": "idle", "tmux": "x:@0.%0", "procStart": S.proc_start(pid)}))
     monkeypatch.setattr(S, "live_tmux_names", lambda: {})
-    settings = Settings(claude_dir=claude, state_dir=tmp_path / "state", admin_key=tmp_path / "none-key", roles_cmd=["false"], sala_models=tmp_path / "none.tsv")
+    settings = Settings(claude_dir=claude, state_dir=tmp_path / "state", admin_key=tmp_path / "none-key", roles_cmd=["false"], sala_models=tmp_path / "none.tsv", stackshot_web="")
     assert settings.motion_dir.is_relative_to(tmp_path)          # never this machine's own state
     return create_app(settings), settings
 
@@ -90,6 +90,20 @@ def test_on_it_finds_an_item_in_the_board_feed_when_the_your_move_list_lacks_it(
     got = on_it(lines, board, [{"id": "demo#1", "url": "https://example.com/moves/1"}])
     assert [x.get("item") for x in got] == [{"id": "demo#7", "url": "https://example.com/things/7"}, None, {"id": "demo#1", "url": "https://example.com/moves/1"}]
     assert [x.get("item") for x in on_it(lines, board, None)] == [{"id": "demo#7", "url": "https://example.com/things/7"}, None, None]
+
+
+def test_an_item_the_lists_no_longer_know_keeps_its_number_and_link_under_the_boards_web_address():
+    """A completed item has left the board feed and the Your move list: its line still shows the number, linked to the item's page (board.item_url)."""
+    from sala_web.chatpage import on_it
+    board = {"sessions": {"demo-a": {"items": [{"id": "demo#7", "url": "https://example.com/things/7"}]}}}
+    lines = [{"text": "a", "at": 1, "item": "demo#7"}, {"text": "b", "at": 2, "item": "demo#12"}, {"text": "c", "at": 3}, {"text": "d", "at": 4, "item": "demo-tmp#5"}]
+    got = on_it(lines, board, None, "https://board.example.com/")
+    assert [x.get("item") for x in got] == [
+        {"id": "demo#7", "url": "https://example.com/things/7"},                     # the lists' own address wins
+        {"id": "demo#12", "url": "https://board.example.com/items/demo-12"},
+        None,
+        {"id": "demo-tmp#5", "url": "https://board.example.com/items/demo-tmp-5"}]
+    assert [x.get("item") for x in on_it(lines[1:2], board, None, "")] == [None]      # no web address set: no link, as before
 
 
 def test_a_done_line_carries_its_item_like_an_open_one_and_keeps_its_text(tmp_path):
@@ -209,7 +223,8 @@ def helpers(body: str, lang: str = "en", zone: str = "Asia/Seoul"):
         "zone": json.dumps(zone),
         "zone_format": cut(SHARED_JS, r"^function zoneFormat\(locale, opts\) \{.*?\n\}\n")
         + cut(SHARED_JS, r"^const zoneNameFmt.*?(?=^// the time a session went)")
-        + cut(SHARED_JS, r"^const sleptFmt.*?\n\}\n"),
+        + cut(SHARED_JS, r"^const sleptFmt.*?\n\}\n")
+        + cut(SHARED_JS, r"^function relTime\(t, now = Date.now\(\)\) \{.*?\n\}\n"),
         "helpers": cut(APP_JS, r"^const CHAT_LATE_HOURS = .*?(?=^function paintChatStrip\(\))"),
     }
     return run_node(program + body)
@@ -227,29 +242,27 @@ console.log(JSON.stringify(rows.map((m) => [chatBackTone(m, now), Math.floor(cha
 
 
 @needs_node
-def test_since_is_whole_hours_under_a_day_then_whole_days_rounded_down_and_never_minutes():
+def test_every_row_shows_the_pages_own_relative_time_minutes_included():
     got = helpers(r"""
 const now = Date.parse("2027-01-08T12:00:00+09:00") / 1000;
-console.log(JSON.stringify([0, 59, 3599, 3 * 3600 + 1, 86399, 86400, 7 * 86400, 40 * 86400 + 3599].map((ago) => chatSinceText(now - ago, now * 1000))));
+const text = (ago) => chatBackRow({ text: "t", at: now - ago }, now * 1000).meta.kids[0].text;
+console.log(JSON.stringify([0, 44, 45, 59, 180, 3599, 3 * 3600 + 1, 86399, 7 * 86400, 40 * 86400 + 3599].map(text)));
 """)
-    assert got == ["since 0 hours ago", "since 0 hours ago", "since 0 hours ago", "since 3 hours ago", "since 23 hours ago",
-                   "since 1 day ago", "since 7 days ago", "since 40 days ago"]
-    assert not [t for t in got if "min" in t or "just now" in t]
+    assert got == ["just now", "just now", "1 min ago", "1 min ago", "3 min ago", "1 hour ago", "3 hours ago", "1 day ago", "7 days ago", "40 days ago"]
 
 
 @needs_node
-def test_a_korean_page_words_the_since_text_in_korean_with_the_unit_and_no_count_twice():
+def test_a_korean_page_words_the_relative_time_in_korean_with_the_unit_and_no_count_twice():
     got = helpers(r"""
 const now = Date.parse("2027-01-08T12:00:00+09:00");
-console.log(JSON.stringify([4 * 3600, 2 * 86400].map((ago) => chatSinceText(now / 1000 - ago, now))));
+console.log(JSON.stringify([4 * 3600, 2 * 86400, 180].map((ago) => chatBackRow({ text: "t", at: now / 1000 - ago }, now).meta.kids[0].text)));
 """, lang="ko")
-    jeon, but = cp(0xC804), cp(0xBD80, 0xD130)
-    si, il = cp(0xC2DC, 0xAC04), cp(0xC77C)
-    assert got == [f"4{si} {jeon}{but}", f"2{il} {jeon}{but}"]
+    jeon = cp(0xC804)
+    assert got == [f"4{cp(0xC2DC, 0xAC04)} {jeon}", f"2{cp(0xC77C)} {jeon}", f"3{cp(0xBD84)} {jeon}"]
 
 
 @needs_node
-def test_a_row_is_the_topic_as_text_and_since_when_with_no_id_no_link_no_name_and_no_new_tag():
+def test_a_row_is_the_topic_as_text_and_its_time_since_with_no_id_no_link_no_name_and_no_new_tag():
     got = helpers(r"""
 const now = Date.parse("2027-01-08T12:00:00+09:00");
 const rows = [
@@ -265,10 +278,10 @@ console.log(JSON.stringify([rows.map(flat), chatWaitRow({ id: "demo#1", subject:
     assert [r["cls"] for r in rows] == ["wait-row back-row red", "wait-row back-row", "wait-row back-row late", "wait-row back-row"]
     subj, meta = rows[0]["kids"]
     assert [(k["tag"], k["cls"], k.get("text")) for k in subj["kids"]] == [("span", "wait-title", "<img src=x onerror=1> https://tracker.example.test/promises/1")]
-    assert [(k["cls"], k.get("text")) for k in meta["kids"]] == [("red", "since 7 days ago")]          # the count once, in the since text
-    assert rows[1]["kids"][1]["kids"] == [] and rows[1]["title"] == "09:05 KST"                  # a fresh row: the topic alone, its exact time on the row
-    assert [(k["cls"], k.get("text")) for k in rows[2]["kids"][1]["kids"]] == [("late", "since 4 hours ago")]
-    assert rows[3]["kids"][1]["kids"] == []
+    assert [(k["cls"], k.get("text")) for k in meta["kids"]] == [("red", "7 days ago")]          # the count once, in the time text
+    assert [(k["cls"], k.get("text")) for k in rows[1]["kids"][1]["kids"]] == [("", "3 hours ago")] and rows[1]["title"] == "09:05 KST"   # a fresh row: its time in no tone, its exact time on the row
+    assert [(k["cls"], k.get("text")) for k in rows[2]["kids"][1]["kids"]] == [("late", "4 hours ago")]
+    assert rows[3]["kids"][1]["kids"] == []                                                      # no time, no label
     assert not [k for r in rows for part in r["kids"] for k in part["kids"] if k.get("href")]
     assert [k["title"] for k in rows[0]["kids"][1]["kids"]] == ["Fri, Jan 1, 08:00 KST"]     # the date too, on an older day
     assert first_list == ["wait-id", "wait-title", "new"]                                    # the first list keeps its id and its tag
@@ -286,7 +299,7 @@ m.at -= 3 * 86400;                                   // three days on: now a wee
 refreshChatOnit();
 console.log(JSON.stringify([before, row.meta.kids[0].text, row.cls, list.children[0] === row, row.meta === meta, intervals.map(([f, ms]) => [f.name, ms])]));
 """)
-    assert got == ["since 4 days ago", "since 7 days ago", "wait-row back-row red", True, True, [["refreshChatOnit", 60000]]]
+    assert got == ["4 days ago", "7 days ago", "wait-row back-row red", True, True, [["refreshChatOnit", 60000]]]
 
 
 @needs_node
@@ -301,7 +314,7 @@ m.at -= 20;                                          // twenty seconds on: past 
 refreshChatOnit();
 console.log(JSON.stringify([before, row.cls, row.meta.kids.map((k) => [k.cls, k.text]), list.children[0] === row, row.meta === meta]));
 """)
-    assert got[0][:2] == ["wait-row back-row", 0] and got[1:] == ["wait-row back-row late", [["late", "since 3 hours ago"]], True, True]
+    assert got[0][:2] == ["wait-row back-row", 1] and got[1:] == ["wait-row back-row late", [["late", "3 hours ago"]], True, True]
 
 
 @needs_node
@@ -327,7 +340,7 @@ console.log(JSON.stringify([mouseTimers, shown, prevented, hidden, fresh.meta.ki
 """)
     mouse_timers, shown, prevented, hidden, fresh = got
     assert mouse_timers == 0 and prevented is True and hidden == 1
-    assert shown[0] == ["late", "since 4 hours ago"] and shown[1][0] == "wait-exact" and fresh == ["wait-exact"]
+    assert shown[0] == ["late", "4 hours ago"] and shown[1][0] == "wait-exact" and fresh == ["", "wait-exact"]
     assert re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d KST", shown[1][1]), shown
 
 
