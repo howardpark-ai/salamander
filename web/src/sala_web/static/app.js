@@ -1442,7 +1442,7 @@ function hoverPin(els, isOpen, open, close, cls) {
    lists the name already, and then the session is queued (api/spawn). The lines the project's page still owes for the
    agent stay with stackshot's record (page_owed); nothing of them is the owner's to copy. The mandate is a plain textarea and
    no key of it is intercepted, so a Korean IME's Enter and Tab are the browser's; it is required for a back agent (nobody
-   briefs a background agent) and optional for a front one. Lane, model and effort fold away; empty = the session follows
+   briefs a background agent) and optional for a session. Lane, model and effort fold away; empty = the session follows
    the settings, and an empty one is not sent. One create in flight at a time: the button is disabled until it ends. */
 const NS_NAME_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;   // sala's agent_name_ok; the length cap comes with the options
 const NS_MODEL_RE = /^[A-Za-z0-9._-]*$/;                  // spawn's --model check
@@ -1701,11 +1701,10 @@ function nsPickNew() {
   nsRenderProjects(); nsSuggest(); nsValidate();
   if (fromEnter) nsEl.summary.focus({ preventScroll: true });
 }
-/* The agent's name (-main is suggested only when a new project is created, otherwise a random name such as -pink; before that, a project's name in a scope proposed a name made of the scope and the project, which could already exist):
+/* The agent's name (a random name such as -pink, never -main; before that, a project's name in a scope proposed a name made of the scope and the project, which could already exist):
    the prefix is the project's REAL one: its main agent's name without -main, else what all its agents' names share (projects/lamp,
    listed under example, is example-lamp), else stackshot's page-name rule for a project with no agent (<scope>-<slug>: a new project,
-   or one listed with none). The name is `<prefix>-main` only for a front agent of a project with no agent yet; every other name is
-   `<prefix>-<word>`, a word picked at random. sala picks it (`sala spawn --suggest-name … --prefix`, which skips a tmux session, a
+   or one listed with none). The name is `<prefix>-<word>`, a word picked at random; the form makes no -main. sala picks it (`sala spawn --suggest-name … --prefix`, which skips a tmux session, a
    running claude and any agent on a project's map in stackshot's record), and this page asks again when the answer is a name it
    knows to be taken (a running session, an agent of any project in the lists it has loaded) or a -main for a project that has
    agents; if sala cannot be asked, the page picks the word itself from the same rule. */
@@ -1734,7 +1733,6 @@ function nsKnownNames(sel) {
 function nsLocalName(prefix, role, hasAgents, known) {
   const cap = (ns.options && ns.options.nameMax) || 48;
   const free = (n) => n.length <= cap && !known.has(n);
-  if (role === "front" && !hasAgents && free(prefix + "-main")) return prefix + "-main";
   for (let i = 0; i < 60; i++) {
     const n = prefix + "-" + NS_WORDS[Math.floor(Math.random() * NS_WORDS.length)];
     if (free(n)) return n;
@@ -1749,7 +1747,7 @@ async function nsSuggest() {
   let name = "", last = null;
   for (let i = 0; i < 4 && !name; i++) {
     try {
-      // new=1: the project has no page yet, so sala's record cannot know it and would answer a word; a new project's first front is -main
+      // new=1: the project has no page yet, so sala's record cannot know it and would answer a word
       const r = await apiFetch(`api/spawn/suggest?project=${encodeURIComponent(sel.key)}&role=${encodeURIComponent(role)}&prefix=${encodeURIComponent(prefix)}${sel.kind === "new" ? "&new=1" : ""}`, { cache: "no-store" });
       const d = await r.json().catch(() => ({}));
       if (seq !== ns.suggestSeq) return;   // a later change asked again
@@ -1772,7 +1770,7 @@ function nsAgentRole(name, sel) {
   return name.split("-").pop().slice(0, 32);
 }
 // the agent's one line on the project's page: the mandate's first line (70 characters, a heading's # dropped), else a plain one
-function nsAgentLine(mandate, sel, kind) {   // kind: front or back
+function nsAgentLine(mandate, sel, kind) {   // kind: back
   const first = (mandate.split("\n").find((l) => l.trim()) || "").replace(/^\s*#+\s*/, "").replace(/\s+/g, " ").trim();
   return Array.from(first).slice(0, 70).join("") || `${kind} agent of ${sel.key.slice(sel.key.lastIndexOf("/") + 1)}`;
 }
@@ -1935,7 +1933,7 @@ async function nsRun(sel, body, res) {
     else {
       begin("agent");
       const role = nsAgentRole(body.name, sel);
-      const out = await nsPost("api/spawn/project-agent", { project: ref, name: body.name, role, front: body.role === "front", mandate: nsAgentLine(body.mandate || "", sel, body.role) });
+      const out = await nsPost("api/spawn/project-agent", { project: ref, name: body.name, role, front: false, mandate: nsAgentLine(body.mandate || "", sel, body.role) });
       if (out.status !== 200 || !out.d.ok) stop("agent", out.d, out.status);
       if (out.d.pageOwed) res.pageOwed = true;
       ns.done.add(`agent:${sel.key}:${body.name}`);

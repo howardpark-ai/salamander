@@ -91,7 +91,7 @@ def test_spend_counts_the_old_words_in_sala_s_files_as_the_new_lanes(tmp_path):
 
 
 # ── what a client sends ──────────────────────────────────────────────────────
-GOOD = {"project": "projects/example", "role": "front", "name": "x-main"}
+GOOD = {"project": "projects/example", "role": "none", "name": "x-main"}
 
 
 def test_a_spawn_payload_with_an_old_word_is_the_new_lane_and_the_error_lists_the_new_codes():

@@ -241,7 +241,7 @@ def env(sala, tmp_path):
     return {"client": TestClient(create_app(settings)), "settings": settings, "sala": sala, "ss": sala.ss}
 
 
-GOOD = {"project": "projects/gamma-harbor", "role": "front", "name": "gamma-harbor-main"}
+GOOD = {"project": "projects/gamma-harbor", "role": "none", "name": "gamma-harbor-main"}
 
 
 # ── the server ───────────────────────────────────────────────────────────────
@@ -309,19 +309,20 @@ def test_options_without_a_pages_checkout_say_so(sala, tmp_path):
 
 def test_the_suggested_name_comes_from_sala(env):
     c = env["client"]
-    # -main only for a project with no agent yet; gamma-harbor and projects/demo have theirs, so a random word follows the prefix
-    assert c.get("/api/spawn/suggest", params={"project": "projects/gamma-harbor", "role": "front"}).json() == {"name": "gamma-harbor-pink"}
+    # the form makes no front agent, so no -main is suggested: a random word follows the prefix
+    assert c.get("/api/spawn/suggest", params={"project": "projects/gamma-harbor", "role": "back"}).json() == {"name": "gamma-harbor-pink"}
+    assert c.get("/api/spawn/suggest", params={"project": "projects/gamma-harbor", "role": "front"}).status_code == 400
     assert c.get("/api/spawn/suggest", params={"project": "projects/demo", "role": "back"}).json() == {"name": "demo-pink"}
     assert env["sala"].records()[-1]["argv"] == ["spawn", "--suggest-name", "--project", "projects/demo", "--role", "back"]
     # the page's own prefix (the project's real one, wiki and not a scope-derived one) is passed on, and checked here
-    assert c.get("/api/spawn/suggest", params={"project": "projects/gbrain", "role": "front", "prefix": "wiki"}).json() == {"name": "wiki-main"}
-    assert env["sala"].records()[-1]["argv"] == ["spawn", "--suggest-name", "--project", "projects/gbrain", "--role", "front", "--prefix", "wiki"]
+    assert c.get("/api/spawn/suggest", params={"project": "projects/gbrain", "role": "back", "prefix": "wiki"}).json() == {"name": "wiki-pink"}
+    assert env["sala"].records()[-1]["argv"] == ["spawn", "--suggest-name", "--project", "projects/gbrain", "--role", "back", "--prefix", "wiki"]
     for bad in ("Example", "example-", "-example", "a b", "x;id", "a" * 60):
-        assert c.get("/api/spawn/suggest", params={"project": "projects/gbrain", "role": "front", "prefix": bad}).status_code == 400, bad
+        assert c.get("/api/spawn/suggest", params={"project": "projects/gbrain", "role": "back", "prefix": bad}).status_code == 400, bad
     n = len(env["sala"].records())
-    assert c.get("/api/spawn/suggest", params={"project": "gamma-harbor", "role": "front"}).status_code == 400
+    assert c.get("/api/spawn/suggest", params={"project": "gamma-harbor", "role": "back"}).status_code == 400
     assert c.get("/api/spawn/suggest", params={"project": "projects/x", "role": "main"}).status_code == 400
-    assert c.get("/api/spawn/suggest", params={"project": "projects/x;id", "role": "front"}).status_code == 400
+    assert c.get("/api/spawn/suggest", params={"project": "projects/x;id", "role": "back"}).status_code == 400
     assert len(env["sala"].records()) == n   # a bad shape never reaches sala
 
 
@@ -339,6 +340,7 @@ def test_the_suggested_name_comes_from_sala(env):
     ({**GOOD, "project": "projects/x/"}, 400),
     ({**GOOD, "project": "projects/../etc"}, 400),
     ({**GOOD, "role": "main"}, 400),
+    ({**GOOD, "role": "front"}, 400),                      # the form makes no front agent
     ({**GOOD, "role": "back"}, 400),                       # a background agent without a mandate
     ({**GOOD, "role": "back", "mandate": "  \n "}, 400),
     ({**GOOD, "effort": "ultra"}, 400),
@@ -396,11 +398,11 @@ def test_the_argv_and_the_mandate_file_carry_what_the_form_sent(env):
     assert os.path.dirname(path) == str(env["settings"].mandates_dir) and mfile.exists()
     assert SP.MANDATE_RE.match(mfile.name) and mfile.name.endswith("-gamma-harbor-helper.md")
     assert mfile.read_text(encoding="utf-8") == MANDATE + "\n"
-    # the folded options left empty are not sent, and a front agent needs no mandate: the argv has none of them
+    # the folded options left empty are not sent, and a session needs no mandate: the argv has none of them
     r = c.post("/api/spawn", json={**GOOD, "mandate": "", "lane": "", "model": "", "effort": ""})
     assert r.status_code == 202, r.text
     argv = s.spawns()[-1]["argv"]
-    assert argv == ["op", "spawn", "gamma-harbor-main", "--project", "projects/gamma-harbor", "--role", "front", "--from", "sala-web", "--words", argv[-1]]
+    assert argv == ["op", "spawn", "gamma-harbor-main", "--project", "projects/gamma-harbor", "--role", "none", "--from", "sala-web", "--words", argv[-1]]
     assert s.spawns()[-1]["mandate"] is None
     # CRLF from a browser arrives as LF
     r = c.post("/api/spawn", json={**GOOD, "mandate": "a\r\nb\rc"})
@@ -422,7 +424,7 @@ def test_a_session_with_no_agent_role_reaches_the_queue_as_role_none(env):
     assert s.records()[-1]["argv"][:2] == ["spawn", "--suggest-name"] and "none" in s.records()[-1]["argv"]
     # a word that is no role is still refused here
     r = c.post("/api/spawn", json={"project": "projects/gamma-harbor", "role": "lead", "name": "gamma-harbor-fox"})
-    assert r.status_code == 400 and "front, back or none" in r.json()["error"], r.text
+    assert r.status_code == 400 and "back or none" in r.json()["error"], r.text
 
 
 def test_what_the_queue_answers_reaches_the_page_as_it_is(env, monkeypatch):

@@ -127,12 +127,10 @@ def test_a_name_of_a_running_session_is_never_the_suggestion(sala, served, brows
 def test_the_words_of_the_suggestion_are_random_words_not_a_fixed_one(sala, served, browser):
     """The page's own fallback (sala not reachable) picks from sala's word list: more than one word over several tries, always the prefix and a word."""
     open_form(browser, served, scope="gamma")
-    got = browser.evaluate("""(() => { const out = new Set(); for (let i = 0; i < 40; i++) out.add(nsLocalName("gamma-harbor", "front", true, new Set())); return [...out]; })()""")
+    got = browser.evaluate("""(() => { const out = new Set(); for (let i = 0; i < 40; i++) out.add(nsLocalName("gamma-harbor", "back", true, new Set())); return [...out]; })()""")
     assert len(got) > 5 and all(re.fullmatch(r"gamma-harbor-[a-z]+", n) for n in got) and "gamma-harbor-main" not in got, got
-    # -main only for a front agent with no agent on the project, and never one that is taken
-    assert browser.evaluate("""[nsLocalName("gamma-pantry", "front", false, new Set()), nsLocalName("gamma-pantry", "front", false, new Set(["gamma-pantry-main"])),
-                               nsLocalName("gamma-pantry", "back", false, new Set())]""")[0] == "gamma-pantry-main"
-    other = browser.evaluate("""[nsLocalName("gamma-pantry", "front", false, new Set(["gamma-pantry-main"])), nsLocalName("gamma-pantry", "back", false, new Set())]""")
+    # never -main, even for a project with no agent yet
+    other = browser.evaluate("""[nsLocalName("gamma-pantry", "none", false, new Set()), nsLocalName("gamma-pantry", "back", false, new Set())]""")
     assert all(re.fullmatch(r"gamma-pantry-[a-z]+", n) and n != "gamma-pantry-main" for n in other), other
 
 

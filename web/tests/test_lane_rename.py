@@ -88,7 +88,7 @@ def test_a_tsv_row_a_default_and_a_saved_sighting_with_the_old_word_are_read_as_
 
 
 # ── what a client sends ──────────────────────────────────────────────────────
-GOOD = {"project": "projects/example", "role": "front", "name": "x-main"}
+GOOD = {"project": "projects/example", "role": "none", "name": "x-main"}
 
 
 def test_a_spawn_payload_with_the_old_word_is_the_new_lane():

@@ -5971,6 +5971,14 @@ Changed: `web/src/sala_web/machines.py`, `web/tests/machines_world.py`, `web/tes
 
 With the setting set, `sessions tag --role front` on any other session and `spawn --project --role front` for any other name (or none) fail before anything is written or any pane is made, with a message that names the setting and says a project's lead is `--role back`. Covered: the tag refusal, the same under `--dry-run`, the chat session itself still taggable front, `--role back` not refused (`tests/sessions.sh`); the spawn refusal with and without a NAME, `--role back` and `--role none` not refused by the gate, the chat session's own name passing the gate, no session made by a refusal (`tests/spawn.sh`). Unset, nothing changes: the existing checks run with the setting empty.
 
-Not covered, and why: the web New session form still lists `front`; it posts to the same spawn path, which refuses with the message. `sala rename` of a side session already registers no front with the setting set (its own checks).
+Not covered, and why: the web New session form no longer offers `front` (the entry below). `sala rename` of a side session already registers no front with the setting set (its own checks).
 
 Changed: `lib/common.sh`, `lib/spawn.sh`, `lib/sessions.py`, `lib/sessions.sh`, `bin/salamander`, `docs/subcommands.md`, `docs/sala-guide.md`, `docs/test-coverage.md`, `tests/help-snapshot.txt`, `tests/sessions.sh`, `tests/spawn.sh`.
+
+### The New session form makes no front agent: `web/tests/test_new_session.py`, `test_new_session_ux.py` (Sun Nov 29th 2026)
+
+The form's server takes only `back` (a project's lead) and `none` (a session to work with, started in the home folder); `front` is a 400 on `POST /api/spawn` and on `GET /api/spawn/suggest`, and nothing reaches sala for it. The page's own name fallback never makes a `-main`, and the agent it adds to the project is never a front one. Covered: the 400 for role `front` on both routes, the suggestion and the queued argv for `back` and `none`, the fallback name for `back` and `none` with no agent on the project (the browser check runs in CI only).
+
+Not covered, and why: the shell path, `sala spawn --role front` with `SALA_CHAT_SESSION` unset, still works as before (the refusal is the entry above); `lib/spawn.sh`'s `--suggest-name` still answers `-main` for a front role, which only a direct caller can ask.
+
+Changed: `web/src/sala_web/spawn.py`, `web/src/sala_web/app.py`, `web/src/sala_web/static/app.js`, `web/README.md`, `docs/subcommands.md`, `docs/test-coverage.md`, `web/tests/test_new_session.py`, `web/tests/test_new_session_ux.py`.
