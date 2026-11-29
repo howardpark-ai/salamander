@@ -6005,3 +6005,10 @@ Kept (`test_chat_strip_scroll_ui.py`, a headless Chromium at 390x844 and 1280x80
 
 Changed: `test_chat_group_words.py` reads the language hook's new form (it clears the drawn key before it paints).
 
+### A project with no front `-main` is looked up through its lead: `tests/spawn.sh` +89, none retired (Sat Nov 28th 2026)
+
+The paths guarded: a project down to one background agent, with no front `-main`, lost every lookup that went through that name: a side session's write-up pointer went to a name nobody carries, a new name's project was not found, and the register command left the role open or cut it wrong.
+
+Covered: nine records (a front `-main` beside a lead; a lead alone, named `-engineer`, `-main` or neither; a lead beside a front agent that is no `-main`; no agents; two agents not marked front; a sole agent with no front/back mark; a record that cannot be read), each read by every lookup: the contact and its kind, the project that owns a new name, the role word, a renamed side session's role, a project spawn's and a plain spawn's refusal and register command, a side session's name and summary receiver, a new agent's name.
+
+Not covered, and why: the unlisted-session watch's hint runs the same three functions (`project_for_name`, the contact read, `agent_role_word`) and is not staged again; `sala op tell`, the sleep refusal and the release notice are not project-record lookups.
