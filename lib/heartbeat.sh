@@ -186,7 +186,7 @@ report=$(HB_NOW="$now" HB_STATE="$state" HB_GITMODE="$SALA_HEARTBEAT_GIT" HB_STO
     HB_AS_ON="$SALA_AGENT_STATE" HB_AS_CMD="$SALA_AGENT_STATE_POST_CMD" HB_AS_TIMEOUT="$SALA_AGENT_STATE_TIMEOUT" HB_AS_CHECKOUT="${SALA_STACKSHOT_CHECKOUT/#\~/$HOME}" \
     HB_AS_ROOTS="${SALA_AGENT_STATE_TRANSCRIPTS//\~/$HOME}" HB_AS_MAX_BODY="$SALA_AGENT_STATE_MAX_BODY" HB_AS_LOGDIR="$SALA_LOG_DIR" HB_AS_PY="$SALA_ROOT/lib/agentstate.py" \
     HB_MP_ON="$SALA_MACHINES_POST" HB_MP_CMD="$SALA_MACHINES_POST_CMD" HB_MP_TIMEOUT="$SALA_MACHINES_POST_TIMEOUT" HB_MP_MAX_BODY="$SALA_MACHINES_POST_MAX_BODY" HB_MP_LOGDIR="$SALA_LOG_DIR" \
-    HB_MP_NAMES="${SALA_FLEET_NAMES/#\~/$HOME}" HB_MP_FOLLOW="${SALA_MACHINE_FOLLOW_MACHINES/#\~/$HOME}" HB_MP_PY="$SALA_ROOT/lib/machinespost.py" \
+    HB_MP_NAMES="${SALA_FLEET_NAMES/#\~/$HOME}" HB_MP_FOLLOW="${SALA_MACHINE_FOLLOW_MACHINES/#\~/$HOME}" HB_MP_PY="$SALA_ROOT/lib/machinespost.py" HB_MACHINES_PY="$SALA_ROOT/lib/machines.py" \
     python3 - "$SALA_REG_DIR" <<'PY'
 import json, glob, os, sys, time
 E =os.environ; now = E["HB_NOW"]; store = E["HB_STORE"]; state = E["HB_STATE"]; gitmode = E["HB_GITMODE"]; dry = E["HB_MODE"] == "dry"
@@ -354,6 +354,17 @@ try:
         c = line.rstrip("\n").split("\t")
         if len(c) >= 3: letters[c[1].strip()] = c[2].strip()
 except Exception: pass
+def retired_letters():
+    """the letters the fleet names file marks retired (lib/machines.py: `# <letter> = <name>, retired`) and no live machine holds; never this box's own"""
+    try:
+        import importlib.util
+        sp = importlib.util.spec_from_file_location("sala_machines", E["HB_MACHINES_PY"])
+        mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod)
+        ms = mod.machine_list(E.get("HB_FLEET") or None, None)
+    except Exception: return set()
+    live = {m["letter"] for m in ms if not m.get("retired")}
+    return {m["letter"] for m in ms if m.get("retired") and m.get("letter")} - live - {E["HB_LETTER"]}
+RETIRED = retired_letters()
 fleet = {}; fd = E.get("HB_FDIR")
 # the ssh flip's memory is salamander-fleet-ssh.json (pst): a box's `since` holds through its sleep
 pst = {}
@@ -361,6 +372,7 @@ if fd:
     prev = load(E["HB_PST"])
     for st in sorted(glob.glob(os.path.join(fd, "*.status"))):
         h = os.path.basename(st)[:-7]; ok = open(st).read().strip() == "ok"; L = letters.get(h, "")
+        if L in RETIRED: continue   # a retired machine's host left in SALA_FLEET_HOSTS is not listed or published
         p = prev.get(h, {})
         fleet[h] = {"letter": L, "ok": ok, "since": p["since"] if p.get("ok") == ok and p.get("since") else now}
         pst[h] = dict(fleet[h])
@@ -393,6 +405,14 @@ changed = publish(E["HB_LETTER"], me, sess) + changed
 reg_doc = publish_registry(E["HB_LETTER"])   # this box's registry only: a swept box's sessions.json is not reachable from here
 publish_agent_state(E["HB_LETTER"], reg_doc, panes)   # …and so is the agent state: this box's registered agents
 publish_machines(E["HB_LETTER"])   # …and the machine list: the fleet's machines, as sala reads them
+# RETIRED MACHINES: a letter the names file marks retired keeps no record in the live store: <live store>/<letter>/ goes. One line on stderr per
+# folder removed, silence otherwise; never this box's letter. The git store's copy is the store's own.
+if state and not dry:
+    import shutil
+    for L in sorted(RETIRED):
+        d = os.path.join(state, L)
+        if os.path.isdir(d) and not os.path.islink(d):
+            shutil.rmtree(d, ignore_errors=True); print("heartbeat: pruned records of retired machine %s" % L, file=sys.stderr)
 print(json.dumps({"changed": changed, "n": len(sess), "fleet": summary}))
 PY
 ) || die "heartbeat: python3 failed"
