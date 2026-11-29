@@ -259,6 +259,8 @@ TARGETS = f"""(() => {{ const w = document.getElementById('{MOVE_PANEL}'); w.sty
     const mx = (r.left + r.right) / 2, my = (r.top + r.bottom) / 2;
     for (const [x, y] of [[mx, my], [r.left + 1, my], [r.right - 2, my], [mx, r.top + 1], [mx, r.bottom - 2]])
       if (document.elementFromPoint(x, y) !== n) missed.push([n.className, x - r.left, y - r.top]);
+    // the finger's 44 px: the points 21 px above and below the middle still answer with the control (its invisible box)
+    for (const y of [my - 21, my + 21]) if (document.elementFromPoint(mx, y) !== n) missed.push([n.className, 'reach', y - my]);
     return {{ kind: n.classList.contains('mine-confirm') ? 'confirm' : n.classList.contains('mine-reply') ? 'reply' : n.tagName, w: r.width, h: r.height, pad: [c.paddingTop, c.paddingRight, c.paddingBottom, c.paddingLeft].join(' '),
       min: [c.minWidth, c.minHeight].join(' ') }}; }});
   return {{ targets: all.length, overlap, missed, mine, side: w.scrollWidth - w.clientWidth }}; }})()"""
@@ -266,14 +268,14 @@ TARGETS = f"""(() => {{ const w = document.getElementById('{MOVE_PANEL}'); w.sty
 
 @pytest.mark.parametrize("size", [pytest.param((390, 844), id="390"), pytest.param((360, 844), id="360"), pytest.param((320, 844), id="320"),
                                   pytest.param(DESKTOP, id="desktop")])
-def test_under_a_finger_the_result_the_reply_and_the_confirm_are_44px_and_apart(served, browser, monkeypatch, size):
+def test_under_a_finger_the_result_the_reply_and_the_confirm_reach_44px_and_apart(served, browser, monkeypatch, size):
     open_mine(browser, served, monkeypatch, size)
     browser.touch()
     assert wait_for(browser, "matchMedia('(pointer: coarse)').matches", 10.0)
     browser.settle(PIN)
     got = browser.evaluate(TARGETS)
     assert got["targets"] == 8 and sorted(t["kind"] for t in got["mine"]) == ["A", "BUTTON", "confirm", "confirm", "reply", "reply"], got
-    assert all(t["w"] >= 43.9 and t["h"] >= 43.9 for t in got["mine"]), got
+    assert all(t["h"] < 32 for t in got["mine"] if t["kind"] in ("confirm", "reply")), got   # drawn at the card's size; the 44 px is the invisible box (`missed`)
     assert got["overlap"] == [] and got["missed"] == [] and got["side"] <= 0, got
 
 

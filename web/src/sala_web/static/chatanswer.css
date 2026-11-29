@@ -23,18 +23,19 @@ body.chat-session #chat-strip-wait .wait-row .ans-board { display: inline-block;
 
 /* the strip's rows: a list with a row that can be answered spaces its rows instead of ruling them; such a row is the card, and the plain row again (the dot and the
    title link, with its usual room) when there is nothing to pick or no frame to show */
-body.chat-session #chat-strip-wait .ans-list { display: flex; flex-direction: column; gap: 12px; }
+body.chat-session #chat-strip-wait :is(.ans-list, .wait-list:has(> .mine-row)) { display: flex; flex-direction: column; gap: 12px; }
+body.chat-session #chat-strip-wait .wait-list > .wait-row.mine-row { flex: none; border-top: 0; }
 body.chat-session #chat-strip-wait .ans-list > .wait-row { flex: none; position: relative; border-top: 0; }
 body.chat-session #chat-strip-wait .ans-list > .wait-row.ans:not(.ans-plain) { display: block; min-height: 0; padding: 0; }
 body.chat-session #chat-strip-wait .ans-list > .wait-row.ans:not(.ans-plain)::before { content: none; }
 body.chat-session #chat-strip-wait .wait-row.ans:not(.ans-plain) > .wait-subj { display: none; }
 /* the plain form of such a row (nothing to pick) is the card's own line: the same box, the same size and weight, the id muted, the title one underlined link, as the
    item's card under the reply draws it, and no dot, so the one item reads alike in both places */
-body.chat-session #chat-strip-wait .ans-list > .wait-row.ans.ans-plain { display: block; min-height: 0; box-sizing: border-box; padding: 8px 12px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--panel); }
-body.chat-session #chat-strip-wait .ans-list > .wait-row.ans.ans-plain.ans-done { border-left-color: var(--idle); }
-body.chat-session #chat-strip-wait .ans-list > .wait-row.ans.ans-plain::before { content: none; }
-body.chat-session #chat-strip-wait .ans-list > .wait-row.ans.ans-plain > .wait-subj { font-size: 15px; font-weight: 600; line-height: 22px; }
-body.chat-session #chat-strip-wait .ans-list > .wait-row.ans.ans-plain > .wait-subj .wait-id { font-size: 12px; font-weight: 400; }
+body.chat-session #chat-strip-wait :is(.ans-list > .wait-row.ans.ans-plain, .wait-list > .wait-row.mine-row) { display: block; min-height: 0; box-sizing: border-box; padding: 8px 12px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--panel); }
+body.chat-session #chat-strip-wait :is(.ans-list > .wait-row.ans.ans-plain.ans-done, .wait-list > .wait-row.mine-row) { border-left-color: var(--idle); }
+body.chat-session #chat-strip-wait :is(.ans-list > .wait-row.ans.ans-plain, .wait-list > .wait-row.mine-row)::before { content: none; }
+body.chat-session #chat-strip-wait :is(.ans-list > .wait-row.ans.ans-plain, .wait-list > .wait-row.mine-row) > .wait-subj { font-size: 15px; font-weight: 600; line-height: 22px; }
+body.chat-session #chat-strip-wait :is(.ans-list > .wait-row.ans.ans-plain, .wait-list > .wait-row.mine-row) > .wait-subj .wait-id { font-size: 12px; font-weight: 400; }
 body.chat-session #chat-strip-wait .wait-row .ans-head > .chev { margin-top: 4px; }
 body.chat-session #chat-strip-wait .wait-row .ans-head[aria-expanded="true"] > .chev { margin-top: 8px; transform: translateY(1px) rotate(-135deg); }
 /* a frame that is not shown keeps its width and goes on running, out of the way: the card of a silent or closed item's row, the frame of such a card under a
