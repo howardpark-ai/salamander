@@ -733,8 +733,11 @@ function chatMineRow(m, d) {
   const reply = el("button", { type: "button", class: "mine-reply", ...tx("chat.mine.reply"), ...tx("chat.mine.replyTip", null, "title") });
   reply.addEventListener("click", () => { setReplyRef(d.session, { text: m.text, at: m.at }); clearStatus(); focusEnd(); });
   meta.push(el("span", { class: "mine-acts" }, reply, ok));
-  const subj = el("span", { class: "wait-subj" }, el("span", { class: "wait-title", text: m.text }), el("span", { class: "wait-meta" }, ...meta));
-  return el("li", { class: "wait-row mine-row" }, subj);
+  // the item's card in its plain form (chatWaitRow, as a row of the second list): the item's id once, as the label before the title, the title the link to the item
+  const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
+  row.classList.add("mine-row");
+  row.append(el("span", { class: "wait-meta" }, ...meta));
+  return row;
 }
 // the owner's confirm: the server removes the line (POST, the same guard as the other posts). A refusal (already confirmed, no such line) or a failure says so, and the list is read again.
 // One confirm a line: a second press while it is on its way, or while its row waits for the read that takes it off, posts nothing; after a failure the line can be pressed again

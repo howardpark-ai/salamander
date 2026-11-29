@@ -92,6 +92,34 @@ def test_on_it_finds_an_item_in_the_board_feed_when_the_your_move_list_lacks_it(
     assert [x.get("item") for x in on_it(lines, board, None)] == [{"id": "demo#7", "url": "https://example.com/things/7"}, None, None]
 
 
+def test_a_done_line_carries_its_item_like_an_open_one_and_keeps_its_text(tmp_path):
+    from sala_web.chatpage import known_items, with_item
+    board = {"sessions": {"demo-a": {"items": [{"id": "demo#7", "url": "https://example.com/things/7"}]}}}
+    known = known_items(board, [{"id": "demo#1", "url": "https://example.com/moves/1"}])
+    done = {"text": "fixed the form (demo#7)", "at": 1, "done": 2, "item": "demo#7", "link": "https://example.com/r"}
+    assert with_item(done, known) == {**done, "item": {"id": "demo#7", "url": "https://example.com/things/7"}}
+    assert "item" not in with_item({**done, "item": "demo#9"}, known) and "item" not in with_item({"text": "t", "at": 1, "done": 2}, known)
+
+
+@needs_node
+def test_a_done_row_is_the_item_card_with_the_id_once_before_its_title():
+    got = helpers(r"""
+const flat = (n) => ({ cls: n.cls, text: n.text, href: n.href, kids: n.kids.map(flat) });
+const d = { session: "demo" };
+const item = { id: "demo#7", url: "https://example.com/things/7" };
+const open = chatWaitRow({ id: item.id, subject: "fixed the form", url: item.url }, false);
+const done = chatMineRow({ text: "fixed the form (demo#7)", at: 1, done: 2, link: "https://example.com/r", item }, d);
+const plain = chatMineRow({ text: "fixed the form (demo#7)", at: 1, done: 2 }, d);
+console.log(JSON.stringify([flat(open.kids[0]), flat(done.kids[0]), done.cls, flat(done.kids[1]), flat(plain.kids[0]), plain.cls]));
+""")
+    first, subj, cls, meta, plain, plain_cls = got
+    assert subj == first and [k["cls"] for k in subj["kids"]] == ["wait-id", "wait-link"] and subj["kids"][1]["text"] == "fixed the form"
+    assert cls.split() == ["wait-row", "mine-row"] and meta["cls"] == "wait-meta"
+    assert [k["cls"] for k in meta["kids"]] == ["mine-state", "wait-link mine-result", "mine-acts"]
+    assert [k["cls"] for k in meta["kids"][2]["kids"]] == ["mine-reply", "mine-confirm"]
+    assert [k["cls"] for k in plain["kids"]] == ["wait-title"] and plain["kids"][0]["text"] == "fixed the form (demo#7)" and plain_cls.split() == ["wait-row", "mine-row"]
+
+
 @needs_node
 def test_a_row_with_an_item_is_drawn_by_the_first_lists_row_and_a_row_without_one_is_not_linked():
     got = helpers(r"""

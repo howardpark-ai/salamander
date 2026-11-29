@@ -119,10 +119,8 @@ def waiting(board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
     return out
 
 
-def on_it(lines: list[dict], board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
-    """The open lines of the second list. A line that names a board item (`item`, set by `sala motion add --item`) carries it as {"id", "url"} when the
-    same sources the first list is drawn from know the item with an address (stackshot's Your move list, then every item of the board feed); a
-    line whose item is unknown, or that names none, carries no `item`, and the page draws it as plain text."""
+def known_items(board_doc: dict, your_move: list[dict] | None = None) -> dict[str, str]:
+    """Every board item the page can address, id -> url: every item of the board feed that has one, then stackshot's Your move list (it wins)."""
     known: dict[str, str] = {}
     sessions = board_doc.get("sessions") if isinstance(board_doc, dict) else None
     for entry in sessions.values() if isinstance(sessions, dict) else []:
@@ -132,15 +130,23 @@ def on_it(lines: list[dict], board_doc: dict, your_move: list[dict] | None = Non
     for w in your_move or []:
         if w.get("id") and w.get("url"):
             known[str(w["id"])] = str(w["url"])
-    out = []
-    for x in lines:
-        if "done" in x:
-            continue
-        row = {k: v for k, v in x.items() if k != "item"}
-        if x.get("item") in known:
-            row["item"] = {"id": x["item"], "url": known[x["item"]]}
-        out.append(row)
-    return out
+    return known
+
+
+def with_item(x: dict, known: dict[str, str]) -> dict:
+    """A line of the session's own as the page gets it: a line that names a board item (`item`, set by `sala motion add --item`) carries it as
+    {"id", "url"} when the item is known with an address; otherwise it carries no `item`. The text is kept as stored."""
+    row = {k: v for k, v in x.items() if k != "item"}
+    if x.get("item") in known:
+        row["item"] = {"id": x["item"], "url": known[x["item"]]}
+    return row
+
+
+def on_it(lines: list[dict], board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
+    """The open lines of the second list, each with its item as with_item resolves it (the same sources the first list is drawn from); a line whose
+    item is unknown, or that names none, carries no `item`, and the page draws it as plain text."""
+    known = known_items(board_doc, your_move)
+    return [with_item(x, known) for x in lines if "done" not in x]
 
 
 REPLY_WINDOW_FIRST = 2 << 20     # the first look back from the end of a transcript for a reply at or after a done time
@@ -284,8 +290,9 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines)
     lines = MO.read_lines(motion_dir, name)
     mine = []
+    known = known_items(board_doc, your_move)
     for r in (x for x in lines if "done" in x):
-        row = dict(r)
+        row = with_item(r, known)
         if "link" not in row and path is not None:
             # a done time is epoch seconds (motion.py); the transcript's times are milliseconds (chatturns._ms)
             hit = reply_pos(path, r["done"] * 1000, status in ("busy", "waiting"), replies)
