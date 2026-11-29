@@ -16,6 +16,10 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         owner's "my turn" list until he confirms it or replies to it on the chat page (either removes it). --link: an https address,
                         an in-app path (/...) or one of the page's own anchors (LINK_FORMS), anything else is refused; without it the page
                         links the first chat reply at or after the done time
+  drop "<line>" | N --why "<reason>"
+                        take one line off outright, by its exact text or its number in `list`, open or done, in any session the chat session included (a done
+                        line waiting in the owner's "my turn" list goes too). --why is required, 3 to 200 characters: it is printed in the result line and
+                        stored nowhere. For a wrong line or a line whose answer goes to a board item; `done` is for a result given in the chat
   clear                 empty the list. The chat session's done lines the owner has not acknowledged stay; another session's go too
   list [--json]         the lines on the list, numbered; a done line is marked
 
@@ -42,8 +46,8 @@ name, flushed and renamed, so a reader (sala-web, which only reads, except where
 At most 8 open lines, each at most 120 characters: a ninth open line and a longer one are refused with a sentence (nothing is cut or dropped silently).
 A done line waiting for the owner does not count against the 8 (it stays listed until the owner acknowledges it); only a safety bound of MAX_STORED lines in all, done ones included, stops a list the owner never confirms.
 The chat session is the one SALA_CHAT_SESSION names, read at each command the way sala-web reads it (chat_session below). Its done line stays until
-the owner acknowledges it on the chat page, by its confirm or by a reply to it (sala-web takes the same lock and writes the same file): nothing here
-removes it, `clear` included, and nothing expires it. A same-text `add` after a done line starts a new open line and leaves the done one.
+the owner acknowledges it on the chat page, by its confirm or by a reply to it (sala-web takes the same lock and writes the same file): only `drop`
+removes it (`clear` leaves it), and nothing expires it. A same-text `add` after a done line starts a new open line and leaves the done one.
 No page shows another session's lines, so there `done` and `clear` take lines off, one marked done while that session was the chat session included.
 
 The item-closed notice (`notify`) reads each item with stackshot's `client.py get item-record <id>` (this machine's token, as every other read of
@@ -374,6 +378,7 @@ def main(argv):
     named = False   # --for given (notify covers every session unless it is)
     link = None
     item = None
+    why = None
     args = []
     as_json = False
     dry = False
@@ -398,6 +403,14 @@ def main(argv):
             continue
         elif a.startswith("--link="):
             link = a[len("--link="):]
+        elif a == "--why":
+            if i + 1 >= len(argv):
+                die("--why needs a reason", 2)
+            why = argv[i + 1]
+            i += 2
+            continue
+        elif a.startswith("--why="):
+            why = a[len("--why="):]
         elif a == "--item":
             if i + 1 >= len(argv):
                 die("--item needs an item id", 2)
@@ -414,12 +427,14 @@ def main(argv):
             args.append(a)
         i += 1
     if not args:
-        die("usage: sala motion add \"<line>\" | done \"<line>\"|N [--link URL] | clear | list [--json] | notify [--dry-run]   [--for NAME]", 2)
+        die("usage: sala motion add \"<line>\" | done \"<line>\"|N [--link URL] | drop \"<line>\"|N --why \"<reason>\" | clear | list [--json] | notify [--dry-run]   [--for NAME]", 2)
     verb, rest = args[0], args[1:]
-    if verb not in ("add", "done", "clear", "list", "notify"):
-        die("unknown verb '%s' (add, done, clear, list, notify)" % verb, 2)
+    if verb not in ("add", "done", "drop", "clear", "list", "notify"):
+        die("unknown verb '%s' (add, done, drop, clear, list, notify)" % verb, 2)
     if dry and verb != "notify":
         die("--dry-run is for notify", 2)
+    if why is not None and verb != "drop":
+        die("--why is for drop", 2)
     if verb == "notify":
         if rest or link is not None or item is not None or as_json:
             die("sala motion notify takes no argument (only --dry-run and --for NAME)", 2)
@@ -432,6 +447,10 @@ def main(argv):
         die("--link is for done", 2)
     if link is not None and not link_ok(link):
         die("--link takes an https address, an in-app path (/...) or one of the page's anchors (%s), without spaces, at most %d characters" % (LINK_FORMS, LINK_MAX), 2)
+    if verb == "drop":
+        why = clean_text(why or "")
+        if not 3 <= len(why) <= 200:
+            die("drop needs --why \"<reason>\" of 3 to 200 characters (%s)" % ("none given" if not why else "%d given" % len(why)), 2)
     if item is not None and verb != "add":
         die("--item is for add", 2)
     if item is not None and not ITEM_RE.fullmatch(item):
@@ -442,7 +461,7 @@ def main(argv):
         die("'%s' is not a session name (letters, digits, dot, underscore, dash)" % name, 1)
     if verb in ("clear", "list") and rest:
         die("sala motion %s takes no argument" % verb, 2)
-    if verb in ("add", "done") and len(rest) != 1:
+    if verb in ("add", "done", "drop") and len(rest) != 1:
         die("sala motion %s takes one argument (quote the line)" % verb, 2)
 
     chat = name == chat_session()   # only this session's lines are on a page, so only its done lines wait for the owner
@@ -459,7 +478,7 @@ def main(argv):
             print("nothing right now")
         else:
             for k, r in enumerate(lines):
-                state = "done, waiting for the owner's confirm or reply" if chat else "done, on no page: `done` or `clear` takes it off"
+                state = "done, waiting for the owner's confirm or reply" if chat else "done, on no page: `done`, `drop` or `clear` takes it off"
                 mark = "  [%s]" % state if "done" in r else ""
                 print("%d. %s%s" % (k + 1, r["text"], mark))
         return 0
@@ -503,7 +522,7 @@ def main(argv):
             save(d, path, lines)
             print("motion: added (%d of %d open): %s" % (sum(1 for r in lines if "done" not in r), MAX_LINES, text))
             return 0
-        # done: the chat session's line stays, marked, until the owner confirms it or replies to it on the page; another session's is taken off
+        # done (and drop, which picks the line the same way): the chat session's line stays, marked, until the owner confirms it or replies to it on the page; another session's is taken off
         want = rest[0].strip()
         hit = None
         if re.fullmatch(r"[0-9]{1,3}", want):
@@ -519,6 +538,11 @@ def main(argv):
                 hit = exact[0]
         if hit is None:
             die("no such line for %s: %s (see `sala motion list`)" % (name, want))
+        if verb == "drop":   # off the strip and the my-turn list for any session; the reason is printed (the log line), not stored
+            row = lines.pop(hit)
+            save(d, path, lines)
+            print("motion: dropped%s: %s (why: %s)" % (" a done line" if "done" in row else "", row["text"], why))
+            return 0
         row = lines[hit]
         if not chat:
             del lines[hit]
