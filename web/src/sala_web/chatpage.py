@@ -20,6 +20,7 @@ import re
 import stat
 from pathlib import Path
 
+from . import board as B
 from . import chatturns as CT
 from . import motion as MO
 from . import transcript as TR
@@ -133,20 +134,25 @@ def known_items(board_doc: dict, your_move: list[dict] | None = None) -> dict[st
     return known
 
 
-def with_item(x: dict, known: dict[str, str]) -> dict:
+def with_item(x: dict, known: dict[str, str], web_base: str = "") -> dict:
     """A line of the session's own as the page gets it: a line that names a board item (`item`, set by `sala motion add --item`) carries it as
-    {"id", "url"} when the item is known with an address; otherwise it carries no `item`. The text is kept as stored."""
+    {"id", "url"}. The address is the one the lists know; an item they do not know (a completed one has left both) gets its page under the board's
+    web address (`web_base`, board.item_url) when one is set, so the number is never dropped; with neither, the line carries no `item`.
+    The text is kept as stored."""
     row = {k: v for k, v in x.items() if k != "item"}
-    if x.get("item") in known:
-        row["item"] = {"id": x["item"], "url": known[x["item"]]}
+    item = x.get("item")
+    if item in known:
+        row["item"] = {"id": item, "url": known[item]}
+    elif item and B.item_url(web_base, item):
+        row["item"] = {"id": item, "url": B.item_url(web_base, item)}
     return row
 
 
-def on_it(lines: list[dict], board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
-    """The open lines of the second list, each with its item as with_item resolves it (the same sources the first list is drawn from); a line whose
-    item is unknown, or that names none, carries no `item`, and the page draws it as plain text."""
+def on_it(lines: list[dict], board_doc: dict, your_move: list[dict] | None = None, web_base: str = "") -> list[dict]:
+    """The open lines of the second list, each with its item as with_item resolves it (the same sources the first list is drawn from, then the board's
+    page address for an item they do not know); a line that names none carries no `item`, and the page draws it as plain text."""
     known = known_items(board_doc, your_move)
-    return [with_item(x, known) for x in lines if "done" not in x]
+    return [with_item(x, known, web_base) for x in lines if "done" not in x]
 
 
 REPLY_WINDOW_FIRST = 2 << 20     # the first look back from the end of a transcript for a reply at or after a done time
@@ -255,7 +261,7 @@ def _reply_since(path: Path, start: int, done_ms: int, strict: bool) -> tuple[tu
 
 
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int,
-             motion_dir: Path, board_doc: dict, cache: dict, your_move: list[dict] | None = None, group: dict | None = None) -> dict:
+             motion_dir: Path, board_doc: dict, cache: dict, your_move: list[dict] | None = None, group: dict | None = None, web_base: str = "") -> dict:
     """The whole answer of GET /api/chat for the configured session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts), and apart from it, what reply_pos found for each done line. `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
@@ -292,7 +298,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     mine = []
     known = known_items(board_doc, your_move)
     for r in (x for x in lines if "done" in x):
-        row = with_item(r, known)
+        row = with_item(r, known, web_base)
         if "link" not in row and path is not None:
             # a done time is epoch seconds (motion.py); the transcript's times are milliseconds (chatturns._ms)
             hit = reply_pos(path, r["done"] * 1000, status in ("busy", "waiting"), replies)
@@ -303,4 +309,4 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,
-            "motion": on_it(lines, board_doc, your_move), "mine": mine}
+            "motion": on_it(lines, board_doc, your_move, web_base), "mine": mine}

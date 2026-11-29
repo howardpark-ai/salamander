@@ -121,9 +121,9 @@ function sleptAt(iso) {
   return Number.isNaN(d.getTime()) ? "" : sleptFmt.format(d) + " " + zoneLabel(d);
 }
 
-// "5 min ago" for a time t (epoch ms): the chat's message stamps (app.js) and the Overview cards' last line (sessions.js updatedFoot)
-function relTime(t) {
-  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+// "5 min ago" for a time t (epoch ms): the chat's message stamps (app.js), the Overview cards' last line (sessions.js updatedFoot) and the On it rows (`now`: the clock, the page's own unless one is given)
+function relTime(t, now = Date.now()) {
+  const s = Math.max(0, Math.round((now - t) / 1000));
   if (s < 45) return tl("time.now");
   const m = Math.round(s / 60); if (m < 60) return tl("time.min", { n: m });
   const h = Math.round(m / 60); if (h < 24) return tl("time.hour", { n: h });

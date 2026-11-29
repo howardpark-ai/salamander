@@ -819,7 +819,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         doc = await run_in_threadpool(lambda: CP.assemble(
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
-            motion_dir=settings.motion_dir, board_doc=board_doc, cache=chat_cache, your_move=your_move, group=group))
+            motion_dir=settings.motion_dir, board_doc=board_doc, cache=chat_cache, your_move=your_move, group=group, web_base=settings.stackshot_web))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def api_chat_confirm(request: Request) -> Response:

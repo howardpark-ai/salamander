@@ -9,7 +9,11 @@ answer names the item. Nobody else writes the lines and no model filters them.
   add "<line>" [--item ID]
                         put a line on the list (one line of text, at most 120 characters; adding a line already open there changes nothing, except
                         that --item sets or replaces the board item the line belongs to). --item: the item's shown id (a name, a hash and a number); the chat
-                        page links the line to that item the way it links a "my turn" line, when the board knows the id
+                        page links the line to that item the way it links a "my turn" line, a completed item included. When the board
+                        says the item is already completed, add also prints "that item is already completed" (the line is added, exit 0); an item the
+                        board does not know, or a board that cannot be read, adds nothing to the output. When the item is open and its mover is a lead session (a name ending in
+                        -engineer) other than the chat session, add prints one warning (An On it line is only for an answer the owner asked you for; a build
+                        item's result reaches him from the board at completion; remove it unless he asked for an answer here): the line is still added, exit 0
   done "<line>" | N [--link URL]
                         mark one done, by its exact text or its number in `list`. For any session but the chat session the line is taken off (no page
                         shows its lines). The chat session's line is not removed: it is kept, marked done with the time and its result link, in the
@@ -189,6 +193,11 @@ def save(d, path, lines):
 
 
 ITEM_TIMEOUT = 30
+ADD_ITEM_TIMEOUT = 10
+CLOSED_NOTICE = "motion: that item is already completed (%s); the line is added all the same"
+LEAD_WARNING = ("motion: An On it line is only for an answer the owner asked you for; a build item's result reaches him from the board at completion; "
+                "remove it unless he asked for an answer here.")
+LEAD_SUFFIX = "-engineer"   # a project lead session's name
 TELL_TIMEOUT = 40
 
 
@@ -197,26 +206,33 @@ def log(msg):
     print("motion notify: " + msg, flush=True)
 
 
-def read_item(cmd, item):
+def read_item(cmd, item, timeout=ITEM_TIMEOUT):
     """The board's word on one item through the item-read command. -> ("completed" | "open" | "unknown" | "unreadable", detail). A completed item has
     status "completed" in its stored record. "unknown" is the board's own no (404 or 400: it names no item); anything else that is not a record
     (no token, a refusal, no answer, a body that is not the record) is "unreadable", never a guess."""
+    return read_item_record(cmd, item, timeout)[:2]
+
+
+def read_item_record(cmd, item, timeout=ITEM_TIMEOUT):
+    """read_item, and the item's mover as its record names it (record.metadata.mover, a session's name; "" when the record names none) as the third part."""
     try:
-        r = subprocess.run(cmd + [item], capture_output=True, text=True, timeout=ITEM_TIMEOUT, stdin=subprocess.DEVNULL)
+        r = subprocess.run(cmd + [item], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return "unreadable", type(e).__name__
+        return "unreadable", type(e).__name__, ""
     out = (r.stdout or "").strip()
     if r.returncode != 0:
         m = re.match(r"\[(\d{3})\]", out)
         if m and m.group(1) in ("404", "400"):
-            return "unknown", out[:120]
-        return "unreadable", ("exit %d: %s" % (r.returncode, (out or (r.stderr or "").strip())[:120]))
+            return "unknown", out[:120], ""
+        return "unreadable", ("exit %d: %s" % (r.returncode, (out or (r.stderr or "").strip())[:120])), ""
     try:
         rec = json.loads(out)["record"]
         status = rec["status"]
     except (ValueError, KeyError, TypeError):
-        return "unreadable", "an answer that is not the item's record"
-    return ("completed" if status == "completed" else "open"), ""
+        return "unreadable", "an answer that is not the item's record", ""
+    meta = rec.get("metadata") if isinstance(rec, dict) else None
+    mover = meta.get("mover") if isinstance(meta, dict) else None
+    return ("completed" if status == "completed" else "open"), "", (mover.strip() if isinstance(mover, str) else "")
 
 
 def notice_text(session, row, number):
@@ -464,6 +480,12 @@ def main(argv):
     if verb in ("add", "done", "drop") and len(rest) != 1:
         die("sala motion %s takes one argument (quote the line)" % verb, 2)
 
+    closed = lead = False   # `add --item`: the board says the item is already completed, or is moved by a lead session other than the chat session (said after the add; the add never waits on the board for more than ADD_ITEM_TIMEOUT)
+    if verb == "add" and item is not None:
+        item_cmd = shlex.split(os.environ.get("SALA_MOTION_ITEM_CMD", ""))
+        verdict, _why, mover = read_item_record(item_cmd, item, ADD_ITEM_TIMEOUT) if item_cmd else ("unreadable", "", "")
+        closed = verdict == "completed"
+        lead = verdict == "open" and mover.endswith(LEAD_SUFFIX) and mover != chat_session()
     chat = name == chat_session()   # only this session's lines are on a page, so only its done lines wait for the owner
     d = folder()
     os.makedirs(d, mode=0o700, exist_ok=True)
@@ -506,6 +528,10 @@ def main(argv):
                 same[0]["item"] = item
                 save(d, path, lines)
                 print("motion: already listed, its item is now %s (%d of %d open)" % (item, sum(1 for r in lines if "done" not in r), MAX_LINES))
+                if closed:
+                    print(CLOSED_NOTICE % item)
+                if lead:
+                    print(LEAD_WARNING)
                 return 0
             if same:
                 print("motion: already listed, nothing changed (%d of %d open)" % (sum(1 for r in lines if "done" not in r), MAX_LINES))
@@ -521,6 +547,10 @@ def main(argv):
             lines.append(row)
             save(d, path, lines)
             print("motion: added (%d of %d open): %s" % (sum(1 for r in lines if "done" not in r), MAX_LINES, text))
+            if closed:
+                print(CLOSED_NOTICE % item)
+            if lead:
+                print(LEAD_WARNING)
             return 0
         # done (and drop, which picks the line the same way): the chat session's line stays, marked, until the owner confirms it or replies to it on the page; another session's is taken off
         want = rest[0].strip()

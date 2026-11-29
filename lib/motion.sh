@@ -16,7 +16,10 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
 
   add     puts a line on the session's list: one line of text, at most 120 characters (a longer one is refused, never cut). At most 8 open lines are
           kept (a done line waiting for the owner does not count); a ninth open line is refused with a sentence. --item ID: names the board item the answer concerns (its shown id, such as demo#12); the chat page links the
-          line to that item when the board knows the id. A closed item with the line still open means an answer was missed. Adding a line already open changes nothing but its item: it keeps the time it was first added. After a
+          line to that item, a completed item too. When the board says the item is already completed, add says so in one more line ("that item is
+          already completed"; the line is added, exit 0); an item the board does not know, or a board that cannot be read, says nothing. When the item is open and its mover is a lead
+          session (a name ending in -engineer) other than the chat session, add warns once: "An On it line is only for an answer the owner asked you for; a build
+          item's result reaches him from the board at completion; remove it unless he asked for an answer here." (a warning, the line is still added, exit 0). A closed item with the line still open means an answer was missed. Adding a line already open changes nothing but its item: it keeps the time it was first added. After a
           line is done in the chat session, the same text added again starts a new open line; the done one stays.
   done    marks a line done, by its exact text or by its number in `list`. For any session but the chat session this takes the line off: no
           page shows its lines. The chat session's (setting SALA_CHAT_SESSION) line is not removed: it waits, with the time it was done and its
@@ -68,11 +71,18 @@ if [ -z "${SALA_MOTION_SELF:-}" ]; then
     [ "${SALA_MOTION_SELF:-}" = null ] && SALA_MOTION_SELF=""
 fi
 export SALA_MOTION_SELF
-if [ "$1" = notify ]; then   # the pass reads the board and pushes into inboxes with sala's own helpers (lib/common.sh); a knob that is set (the tests) wins
+_mo_item=0   # `add --item ID` reads the item once too, to say when the board already has it completed
+if [ "$1" = add ]; then
+    for _mo_a in "$@"; do case $_mo_a in --item|--item=*) _mo_item=1 ;; esac; done
+fi
+if [ "$1" = notify ] || [ "$_mo_item" = 1 ]; then   # the pass reads the board and pushes into inboxes with sala's own helpers (lib/common.sh); a knob that is set (the tests) wins
     if [ -z "${SALA_MOTION_ITEM_CMD+x}" ]; then
         _mo_client=$(stackshot_client 2>/dev/null) && SALA_MOTION_ITEM_CMD="python3 $_mo_client get item-record" || SALA_MOTION_ITEM_CMD=""
     fi
+    export SALA_MOTION_ITEM_CMD
+fi
+if [ "$1" = notify ]; then
     : "${SALA_MOTION_TELL_CMD=bash $SALA_ROOT/lib/cipoll-tell.sh}"
-    export SALA_MOTION_ITEM_CMD SALA_MOTION_TELL_CMD
+    export SALA_MOTION_TELL_CMD
 fi
 exec python3 -I -S "$SALA_ROOT/lib/motion.py" "$@"
