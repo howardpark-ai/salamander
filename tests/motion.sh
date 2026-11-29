@@ -3,12 +3,13 @@
 # runs, removed at its end); nothing touches the real state folder, systemd or the board. No process is killed, no tmux.
 #   add       a line is stored in <state>/motion/<session>.json (folder 700, file 600) and nothing else is left in the folder but the lock; the same line
 #             again changes nothing (not listed twice, and `at` stays the time it was first added); white space is folded to single spaces; an empty line,
-#             a line of 121 characters and a ninth line are refused with a sentence and change nothing; exactly 120 characters and exactly 8 lines are taken
+#             a line of 121 characters and a ninth open line are refused with a sentence and change nothing; exactly 120 characters and exactly 8 open lines are taken;
+#             done lines waiting for the owner take no room from open ones (3 done + 8 open are listed, a ninth open one is refused)
 #   done      by exact text and by number; the line stays, marked done (list says so), and the sentence says where it went; a done line is refused
 #             again; --link keeps an https, /path or page-anchor address; a bad link is refused (exit 2); an unknown line or number is refused; add of
 #             the same text after done starts a new open line and leaves the done one
-#   clear     (the chat session, which every section but "elsewhere" is run as) takes the open lines off and leaves each done one with its time and link, saying how many stayed (also when the full list holds only done
-#             lines, where a ninth is still refused); an emptied list says "nothing right now"; --json is an array of {n, text, at}
+#   clear     (the chat session, which every section but "elsewhere" is run as) takes the open lines off and leaves each done one with its time and link, saying how many stayed (also when the list holds only done
+#             lines, where an open line is still taken); an emptied list says "nothing right now"; --json is an array of {n, text, at}
 #   kept      nothing expires a line (the clock injected): a month later it is listed and a write keeps it with its first time
 #   session   --for NAME names the session; with none and outside a session the command asks for it (exit 1); a name that is not one is refused;
 #             one session's lines are not another's; a file that is not the format reads as no lines
@@ -45,7 +46,7 @@ NOW=1800000000
 # -- add -----------------------------------------------------------------------------------------------------------------------------------
 export SALA_MOTION_NOW=$NOW
 out=$($S add "Slide 4 is being redrawn" --for chat-test 2>"$T/err"); rc=$?
-[ "$rc" = 0 ] && has "$out" "added (1 of 8)" && ok "add: one line is stored" || bad "add: rc=$rc out=[$out] err=[$(cat "$T/err")]"
+[ "$rc" = 0 ] && has "$out" "added (1 of 8 open)" && ok "add: one line is stored" || bad "add: rc=$rc out=[$out] err=[$(cat "$T/err")]"
 [ "$(stat -c %a "$D")" = 700 ] && [ "$(stat -c %a "$D/chat-test.json")" = 600 ] && ok "modes: folder 700, file 600" || bad "modes: $(stat -c %a "$D" "$D/chat-test.json")"
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d=={"v":1,"lines":[{"text":"Slide 4 is being redrawn","at":int(sys.argv[2])}]}, d' "$D/chat-test.json" "$NOW" \
     && ok "the file is the documented JSON" || bad "file content: $(cat "$D/chat-test.json")"
@@ -76,8 +77,20 @@ $S add "$exact" --for chat-test >/dev/null 2>&1 && ok "exactly 120 characters ar
 $S clear --for chat-test >/dev/null
 for n in 1 2 3 4 5 6 7 8; do $S add "line $n" --for chat-test >/dev/null 2>&1 || bad "add line $n refused"; done
 $S add "line 9" --for chat-test >/dev/null 2>"$T/err"; rc=$?
-[ "$rc" = 1 ] && has "$(cat "$T/err")" "8 lines are already listed" && ok "a ninth line is refused with a sentence" || bad "ninth: rc=$rc err=[$(cat "$T/err")]"
+[ "$rc" = 1 ] && has "$(cat "$T/err")" "8 open lines are listed" && has "$(cat "$T/err")" "closing or confirming one makes room" && ! has "$(cat "$T/err")" "done ones included" && ok "a ninth open line is refused with a sentence" || bad "ninth: rc=$rc err=[$(cat "$T/err")]"
 [ "$($S list --for chat-test | wc -l)" = 8 ] && ok "eight lines stay eight" || bad "list after a ninth: $($S list --for chat-test | wc -l)"
+# done lines waiting for the owner take no room from open ones
+$S clear --for chat-test >/dev/null
+for n in 1 2 3; do $S add "d$n" --for chat-test >/dev/null 2>&1; $S done "d$n" --for chat-test >/dev/null 2>&1; done
+refused=""; for n in 1 2 3 4 5 6 7; do $S add "o$n" --for chat-test >/dev/null 2>&1 || refused="$refused o$n"; done
+[ -z "$refused" ] && [ "$($S list --for chat-test | wc -l)" = 10 ] && ok "3 done lines waiting and 7 open lines: every add is accepted" || bad "3 done + 7 open:$refused $($S list --for chat-test)"
+$S add "o8" --for chat-test >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && [ "$($S list --for chat-test | wc -l)" = 11 ] && [ "$($S list --for chat-test | sed -n 11p)" = "11. o8" ] && ok "the eighth open line is accepted behind 3 done ones and is listed" || bad "3 done + 8 open: rc=$rc $($S list --for chat-test)"
+$S add "o9" --for chat-test >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && has "$(cat "$T/err")" "8 open lines are listed" && has "$(cat "$T/err")" "closing or confirming one makes room" && ! has "$(cat "$T/err")" "done ones included" && [ "$($S list --for chat-test | wc -l)" = 11 ] \
+    && ok "8 open lines (3 done ones beside them): a ninth open line is refused with the open-line sentence" || bad "8 open + 3 done: rc=$rc err=[$(cat "$T/err")]"
+$S done "o8" --for chat-test >/dev/null 2>&1; $S add "o9" --for chat-test >/dev/null 2>&1 && ok "marking an open line done makes room for another" || bad "room after done"
+rm -f "$D/chat-test.json"   # it holds done lines, which no command takes off here
 
 # -- done ----------------------------------------------------------------------------------------------------------------------------------
 $S clear --for chat-test >/dev/null
@@ -121,8 +134,8 @@ for n in 5 6 7 8; do $S add "line $n" --for chat-test >/dev/null 2>&1; done
 $S done "line 5" --for chat-test >/dev/null 2>&1; $S done "line 6" --for chat-test >/dev/null 2>&1; $S done "line 7" --for chat-test >/dev/null 2>&1; $S done "line 8" --for chat-test >/dev/null 2>&1
 out=$($S clear --for chat-test 2>&1)
 $S add "line 9" --for chat-test >/dev/null 2>"$T/err"; rc=$?
-has "$out" "cleared 0 lines" && has "$out" "8 done lines kept" && [ "$rc" = 1 ] && has "$(cat "$T/err")" "done ones stay" \
-    && ok "a list full of done lines stays full through clear, and the ninth line's refusal says done ones stay" || bad "full of done: [$out] rc=$rc err=[$(cat "$T/err")]"
+has "$out" "cleared 0 lines" && has "$out" "8 done lines kept" && [ "$rc" = 0 ] \
+    && ok "8 done lines stay through clear and leave room for an open line" || bad "full of done: [$out] rc=$rc err=[$(cat "$T/err")]"
 has "$($S --help 2>&1)" "In the chat session a done line the owner has not acknowledged stays" && ok "the help says clear leaves the chat session's unacknowledged done lines" || bad "help on clear"
 rm -f "$D/chat-test.json"   # no command takes a done line off: the file is removed for the checks below
 $S add "one" --for chat-test >/dev/null
@@ -191,14 +204,16 @@ held() {
     SALA_CHAT_SESSION=$W $S add "old 7" --for $W >/dev/null; SALA_CHAT_SESSION=$W $S done "old 7" --for $W >/dev/null
 }
 held
-SALA_CHAT_SESSION=$W $S add "next" --for $W >/dev/null 2>&1; [ $? = 1 ] && [ "$(count)" = 8 ] && ok "as the chat session, eight done lines fill the list" || bad "held setup: $(cat "$D/$W.json")"
+SALA_CHAT_SESSION=$W $S add "next" --for $W >/dev/null 2>&1; [ $? = 0 ] && [ "$(count)" = 9 ] && ok "as the chat session, eight done lines take no room from an open one" || bad "held setup: $(cat "$D/$W.json")"
 [ "$($S list --for $W | head -1)" = "1. old 1  [done, on no page: \`done\` or \`clear\` takes it off]" ] && ok "elsewhere: list says a held done line is on no page" || bad "held list: [$($S list --for $W | head -1)]"
-$S add "next" --for $W >/dev/null 2>"$T/err"; rc=$?
-[ "$rc" = 1 ] && has "$(cat "$T/err")" "sala motion done N" && has "$(cat "$T/err")" "sala motion clear" && ! has "$(cat "$T/err")" "owner" \
-    && ok "elsewhere: a full list of held done lines names the two ways out" || bad "held full: rc=$rc err=[$(cat "$T/err")]"
+for n in 2 3 4 5 6 7 8; do $S add "next $n" --for $W >/dev/null 2>&1 || bad "held add next $n refused"; done
+$S add "next 9" --for $W >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && has "$(cat "$T/err")" "8 open lines are listed" && has "$(cat "$T/err")" "sala motion done N" && [ "$(count)" = 16 ] \
+    && ok "elsewhere: eight open lines behind held done ones refuse a ninth, naming the way out" || bad "held full: rc=$rc err=[$(cat "$T/err")]"
 $S done 1 --for $W >/dev/null 2>&1; rc=$?
 $S done "old 7" --for $W >/dev/null 2>&1; rc2=$?
-[ "$rc$rc2" = 00 ] && [ "$(count)" = 6 ] && $S add "next" --for $W >/dev/null 2>&1 && ok "elsewhere: done takes a held done line off, by number and by a text two lines hold" || bad "held done: rc=$rc$rc2 $(cat "$D/$W.json")"
+$S done "next 8" --for $W >/dev/null 2>&1; rc3=$?
+[ "$rc$rc2$rc3" = 000 ] && [ "$(count)" = 13 ] && $S add "next 9" --for $W >/dev/null 2>&1 && ok "elsewhere: done takes a held done line off, by number and by a text two lines hold" || bad "held done: rc=$rc$rc2$rc3 $(cat "$D/$W.json")"
 held
 out=$($S clear --for $W 2>&1)
 [ "$out" = "motion: cleared 8 lines for $W" ] && [ "$(count)" = 0 ] && ok "elsewhere: clear takes held done lines off too" || bad "held clear: [$out]"

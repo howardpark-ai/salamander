@@ -5,7 +5,7 @@ One small JSON file per session, <sala state>/motion/<session>.json: {"v": 1, "l
 into place). This module reads, and its one write is the owner's acknowledgement of a done line (`confirm`, for the Confirm tap and for a reply to
 the line): it takes the same lock and writes the same way, and removes the line. An open line stays until the session marks it done or clears it, a
 done one (the CLI keeps one only for the chat session) until the owner acknowledges it: nothing here ages one out.
-`at` is when the line was first set; `done` is when the session marked it done. At most 8 lines are shown, each at most 120 characters (a longer one
+`at` is when the line was first set; `done` is when the session marked it done. Every open line and every done one waiting is shown (at most 8 are open, so no open line sits behind done ones; MAX_STORED is a safety bound), each at most 120 characters (a longer one
 in a hand-made file is cut, with an ellipsis; a non-string, a time no clock says or a malformed row is skipped). No model writes or filters these
 lines: what the session set is what the page shows.
 """
@@ -20,7 +20,7 @@ import stat
 import tempfile
 from pathlib import Path
 
-MAX_LINES = 8
+MAX_STORED = 64   # the same safety bound as lib/motion.py: the open lines (at most 8) and the done ones waiting for the owner
 MAX_CHARS = 120
 MAX_FILE = 64 * 1024
 LINK_MAX = 500
@@ -63,7 +63,7 @@ def _rows(doc: object) -> list[dict]:
             if _link_ok(r.get("link")):
                 row["link"] = r["link"]
         out.append(row)
-    return out[:MAX_LINES]
+    return out[:MAX_STORED]
 
 
 def _open(root: Path, session: str, flags: int):

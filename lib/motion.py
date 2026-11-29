@@ -39,7 +39,8 @@ file per session: {"v": 1, "lines": [{"text": "...", "at": <epoch seconds, when 
 or absent>, "link": "<result address, or absent>", "item": "<board item id, or absent>",
 "told": "<the item id the item-closed notice was sent for, or absent>", "nudged": <epoch seconds of the last stale-line reminder, or absent>}]}. The CLI is the writer, under an exclusive lock on <folder>/.lock; a file is written to a temporary
 name, flushed and renamed, so a reader (sala-web, which only reads, except where it takes off an acknowledged line, under the same lock) never sees half of one.
-At most 8 lines, each at most 120 characters: a ninth line and a longer one are refused with a sentence (nothing is cut or dropped silently).
+At most 8 open lines, each at most 120 characters: a ninth open line and a longer one are refused with a sentence (nothing is cut or dropped silently).
+A done line waiting for the owner does not count against the 8 (it stays listed until the owner acknowledges it); only a safety bound of MAX_STORED lines in all, done ones included, stops a list the owner never confirms.
 The chat session is the one SALA_CHAT_SESSION names, read at each command the way sala-web reads it (chat_session below). Its done line stays until
 the owner acknowledges it on the chat page, by its confirm or by a reply to it (sala-web takes the same lock and writes the same file): nothing here
 removes it, `clear` included, and nothing expires it. A same-text `add` after a done line starts a new open line and leaves the done one.
@@ -64,7 +65,8 @@ import subprocess
 import sys
 import time
 
-MAX_LINES = 8
+MAX_LINES = 8          # open lines
+MAX_STORED = 64        # all lines, done ones waiting for the owner included (a safety bound, not the room an open line has)
 MAX_CHARS = 120
 LINK_MAX = 500
 ITEM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9#._-]{0,79}")   # an item's shown id as the board shows it (a name, a hash and a number, or s and a number)
@@ -163,7 +165,7 @@ def load(path):
             if isinstance(r.get("link"), str) and link_ok(r["link"]):
                 row["link"] = r["link"]
         out.append(row)
-    return out[:MAX_LINES]
+    return out[:MAX_STORED]
 
 
 def save(d, path, lines):
@@ -484,21 +486,22 @@ def main(argv):
             if same and item is not None and same[0].get("item") != item:
                 same[0]["item"] = item
                 save(d, path, lines)
-                print("motion: already listed, its item is now %s (%d of %d)" % (item, len(lines), MAX_LINES))
+                print("motion: already listed, its item is now %s (%d of %d open)" % (item, sum(1 for r in lines if "done" not in r), MAX_LINES))
                 return 0
             if same:
-                print("motion: already listed, nothing changed (%d of %d)" % (len(lines), MAX_LINES))
+                print("motion: already listed, nothing changed (%d of %d open)" % (sum(1 for r in lines if "done" not in r), MAX_LINES))
                 return 0
-            if len(lines) >= MAX_LINES and not chat:
-                die("%d lines are already listed for %s (the most there is room for): take one off with `sala motion done N` or start over with `sala motion clear`" % (len(lines), name))
-            if len(lines) >= MAX_LINES:
-                die("%d lines are already listed for %s (the most there is room for, done ones included): wait for the owner to confirm or reply to a done one, or take the open ones off with `sala motion clear` (done ones stay)" % (len(lines), name))
+            n_open = sum(1 for r in lines if "done" not in r)
+            if n_open >= MAX_LINES:
+                die("%d open lines are listed for %s (the most there is room for; done lines waiting for the owner do not count): take one off with `sala motion done N`, or closing or confirming one makes room" % (n_open, name))
+            if len(lines) >= MAX_STORED:
+                die("%d lines are listed for %s, done ones waiting for the owner included (the most that are kept): the owner confirming or replying to a done one, or `sala motion done N` on this session's held done lines, makes room" % (len(lines), name))
             row = {"text": text, "at": now()}
             if item is not None:
                 row["item"] = item
             lines.append(row)
             save(d, path, lines)
-            print("motion: added (%d of %d): %s" % (len(lines), MAX_LINES, text))
+            print("motion: added (%d of %d open): %s" % (sum(1 for r in lines if "done" not in r), MAX_LINES, text))
             return 0
         # done: the chat session's line stays, marked, until the owner confirms it or replies to it on the page; another session's is taken off
         want = rest[0].strip()
