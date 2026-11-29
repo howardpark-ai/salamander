@@ -16,9 +16,10 @@ usage: sala retire-machine NAME [--also WORD]... [--dry-run]
   name and the verb exits 1, naming what is left, while a hit remains.
   Refused (exit 3) for this box, for a machine the names file still lists as a row, for one that holds a host role, and for one the machine files name while the
   names file does not mark it retired.
+  NAME and each --also WORD are at least 3 characters (letters, digits, . _ -).
   --dry-run   print the plan (the hits, and the folder the backup would go to) and write nothing.
   A session queues it: sala op retire-machine NAME [--also WORD]... --from ME --words "<the owner's words>" (the plan runs first and is shown).
-  Exit 0 done · 1 a hit remains · 2 usage · 3 refused.
+  Exit 0 done · 1 a hit remains, or the run stopped before finishing · 2 usage, or the fleet names file cannot be read · 3 refused · 75 another retire-machine holds the lock.
 USAGE
 }
 
@@ -26,8 +27,10 @@ retire_machine_main() {
     case "${1:-}" in -h|--help) retire_machine_usage; return 0 ;; '') retire_machine_usage >&2; return 2 ;; esac
     fleet_guard retire-machine "$@"
     command -v python3 >/dev/null 2>&1 || { echo "sala retire-machine: python3 is not installed" >&2; return 2; }
+    # the defaults lib/heartbeat.sh gives: this path never sources it, and bin/salamander runs with set -u
+    : "${SALA_HEARTBEAT_STATE_DIR:=}" "${SALA_HEARTBEAT_LETTER:=}" "${SALA_HEARTBEAT_NAME:=}" "${SALA_FLEET_NAMES:=}" "${SALA_MACHINE_FOLLOW_MACHINES:=}"
     SALA_FLEET_NAMES="${SALA_FLEET_NAMES/#\~/$HOME}" SALA_MACHINE_FOLLOW_MACHINES="${SALA_MACHINE_FOLLOW_MACHINES/#\~/$HOME}" \
-        SALA_HEARTBEAT_STATE_DIR="${SALA_HEARTBEAT_STATE_DIR/#\~/$HOME}" SALA_LOG_DIR="$SALA_LOG_DIR" SALA_CONFIG="$SALA_CONFIG" \
-        SALA_HEARTBEAT_LETTER="${SALA_HEARTBEAT_LETTER:-}" SALA_HEARTBEAT_NAME="${SALA_HEARTBEAT_NAME:-}" \
+        SALA_HEARTBEAT_STATE_DIR="${SALA_HEARTBEAT_STATE_DIR/#\~/$HOME}" SALA_LOG_DIR="${SALA_LOG_DIR:-}" SALA_CONFIG="${SALA_CONFIG:-}" \
+        SALA_HEARTBEAT_LETTER="$SALA_HEARTBEAT_LETTER" SALA_HEARTBEAT_NAME="$SALA_HEARTBEAT_NAME" \
         python3 "$SALA_ROOT/lib/retire-machine.py" "$@"
 }

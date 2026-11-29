@@ -8,7 +8,8 @@ The verb, in order:
   2. makes the plan: the names the machine goes by (NAME, its OS hostname and ssh alias from the machine files, every --also WORD), then each inventory row's hits.
   3. backs every hit up to ~/.local/state/salamander/retire-backup/<NAME>-<date>/ (the file's absolute path under it, and MANIFEST.tsv), then clears it.
   4. greps every inventory place for every name (case-insensitive, a whole name: not inside a longer one) and exits 1 while a hit remains.
---dry-run prints the plan and writes nothing. Exit 0 done (or planned) · 1 something remains · 2 usage · 3 refused.
+--dry-run prints the plan and writes nothing. Exit 0 done (or planned) · 1 something remains, or the run stopped before finishing · 2 usage, or the fleet names file
+cannot be read · 3 refused · 75 another retire-machine holds the lock. A name is at least 3 characters.
 Environment: SALA_FLEET_NAMES, SALA_MACHINE_FOLLOW_MACHINES, SALA_HEARTBEAT_STATE_DIR, SALA_HEARTBEAT_LETTER, SALA_HEARTBEAT_NAME, SALA_LOG_DIR, SALA_CONFIG (the settings, passed
 by the shell side), RETIRE_MACHINE_PLACES (the inventory file, for tests), RETIRE_MACHINE_SYSTEMCTL (the systemctl command, default systemctl), RETIRE_MACHINE_HOST (this box's
 hostname, for tests). Standard library only."""
@@ -31,7 +32,15 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 ACTIONS = ("rm", "json-key", "words", "names-row", "host-line", "ssh-block", "toml-table")
-RETIRED_RE = re.compile(r"#\s*([A-Za-z0-9])\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*,\s*retired\b")
+LETTER_RE = re.compile(r"^[A-Za-z0-9]$")
+MIN_NAME = 3
+
+
+def valid_name(w: str) -> bool:
+    return len(w) >= MIN_NAME and bool(NAME_RE.match(w))
+
+
+RETIRED_RE =re.compile(r"#\s*([A-Za-z0-9])\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*,\s*retired\b")
 
 
 def home() -> Path:
@@ -99,11 +108,17 @@ class Ctx:
         self.also = also
         key = {name.lower(), *[a.lower() for a in also]}
         self.entry = next((m for m in self.machines if key & {m["name"].lower(), m["hostname"].lower(), m["ssh"].lower()}), None)
+        self.skipped: list[str] = []
         self.needles: list[str] = []
         for n in [name, *( [self.entry["hostname"], self.entry["ssh"]] if self.entry else [] ), *also]:
-            if n and n.lower() not in [x.lower() for x in self.needles]:
+            if n and not valid_name(n):
+                self.skipped.append(f"ignored the name {n!r} the machine files give: it is not a name of {MIN_NAME} or more letters, digits, . _ -")
+            elif n and n.lower() not in [x.lower() for x in self.needles]:
                 self.needles.append(n)
         self.letter = (self.entry or {}).get("letter", "") or ""
+        if self.letter and not LETTER_RE.match(self.letter):
+            self.skipped.append(f"ignored the board letter {self.letter!r} the machine files give: it is not one letter or digit")
+            self.letter = ""
         self.bases = {
             "heartbeat_state": e.get("SALA_HEARTBEAT_STATE_DIR") or str(home() / ".local/state/salamander/fleet"),
             "log_dir": e.get("SALA_LOG_DIR") or str(home() / ".claude"),
@@ -145,6 +160,18 @@ class Ctx:
                 out.add(m.group(2).lower())
         return out
 
+    def names_problem(self) -> str:
+        """why the fleet names file cannot be trusted to tell a live machine from a retired one, or ''"""
+        if not os.environ.get("SALA_FLEET_NAMES"):
+            return "SALA_FLEET_NAMES is not set, so there is no way to tell a live machine from a retired one; set it in the sala config"
+        p = self.bases["fleet_names"]
+        txt = read_text(p) if p else None
+        if txt is None:
+            return f"the fleet names file {p} cannot be read, so there is no way to tell a live machine from a retired one"
+        if not txt.strip():
+            return f"the fleet names file {p} is empty, so there is no way to tell a live machine from a retired one"
+        return ""
+
     def refusal(self) -> str:
         low = [n.lower() for n in self.needles]
         if set(low) & self.this_box():
@@ -162,22 +189,32 @@ class Ctx:
     def live_letters(self) -> set[str]:
         return ({r[2].lower() for r in self.name_rows()} | {os.environ.get("SALA_HEARTBEAT_LETTER", "").lower()}) - {""}
 
-    def expand(self, tmpl: str) -> tuple[list[str], str]:
-        """the paths a template stands for, and the reason it stands for none"""
+    def expand(self, tmpl: str, is_glob: bool = False) -> tuple[list[str], str]:
+        """the paths a template stands for, and the reason it stands for none; is_glob escapes each substituted part"""
+        esc = glob.escape if is_glob else (lambda s: s)
         t = tmpl
         for k, v in self.bases.items():
             if "{" + k + "}" in t:
                 if not v:
                     return [], f"{k} is not set"
-                t = t.replace("{" + k + "}", v)
+                t = t.replace("{" + k + "}", esc(v))
         if "{letter}" in t:
             if not self.letter:
                 return [], "no board letter is known for it"
             if self.letter.lower() in self.live_letters():
                 return [], f"letter {self.letter} is held by a live machine or this box"
-            t = t.replace("{letter}", self.letter)
-        outs = [t.replace("{needle}", n) for n in self.needles] if "{needle}" in t else [t]
+            t = t.replace("{letter}", esc(self.letter))
+        outs = [t.replace("{needle}", esc(n)) for n in self.needles] if "{needle}" in t else [t]
         return list(dict.fromkeys(outs)), ""
+
+    def rm_roots(self, rows) -> list[Path]:
+        """the folders the inventory's rm rows live under: the base each rm template starts with"""
+        roots = []
+        for _, tmpl, action in rows:
+            m = re.match(r"^\{(\w+)\}", tmpl)
+            if action == "rm" and m and self.bases.get(m.group(1)):
+                roots.append(Path(os.path.abspath(self.bases[m.group(1)])))
+        return roots
 
 
 def hits_rm(pattern: str) -> list[str]:
@@ -245,12 +282,10 @@ def clear_ssh_blocks(txt: str, needles: list[str]) -> str:
         if w[0].lower() != "host":
             continue
         aliases = w[1:]
-        hostname_hit = any(
-            (p := ln.split("#", 1)[0].split()) and len(p) >= 2 and p[0].lower() == "hostname" and p[1].lower() in low for ln in lines[i + 1:end]
-        )
+        # only the Host alias decides: a block whose HostName alone matches stays, and the check reports its line as a hit left
         rest = [a for a in aliases if a.lower() not in low]
         matched = len(rest) != len(aliases)
-        if hostname_hit or (matched and not rest):
+        if matched and not rest:
             drop.update(range(i, end))
         elif matched:
             nl = "\n" if lines[i].endswith("\n") else ""
@@ -298,9 +333,9 @@ CLEARERS = {"words": clear_words, "names-row": clear_names_rows, "host-line": cl
 
 def plan(ctx: Ctx, rows, rx):
     """[(kind, action, path, hits)] and the notes of skipped rows. hits: for rm the paths that exist, else the matching lines."""
-    items, notes = [], []
+    items, notes = [], list(ctx.skipped)
     for kind, tmpl, action in rows:
-        paths, why = ctx.expand(tmpl)
+        paths, why = ctx.expand(tmpl, is_glob=(action == "rm"))
         if why:
             notes.append(f"skipped {kind} ({tmpl}): {why}")
             continue
@@ -317,9 +352,9 @@ def plan(ctx: Ctx, rows, rx):
     return items, notes
 
 
-def safe_rm_target(p: str) -> bool:
+def safe_rm_target(p: str, roots: list[Path]) -> bool:
     rp = Path(os.path.abspath(p))
-    return len(rp.parts) >= 4 and rp != home()
+    return len(rp.parts) >= 4 and rp != home() and any(r != rp and r in rp.parents for r in roots)
 
 
 def backup_dir(name: str) -> Path:
@@ -364,8 +399,8 @@ def main(argv=None) -> int:
         print("usage: sala retire-machine NAME [--also WORD]... [--dry-run]", file=sys.stderr)
         return 2
     for w in [a.name, *a.also]:
-        if not NAME_RE.match(w):
-            print(f"retire-machine: '{w}' is not a machine name (letters, digits, . _ -)", file=sys.stderr)
+        if not valid_name(w):
+            print(f"retire-machine: '{w}' is not a machine name (at least {MIN_NAME} characters: letters, digits, . _ -)", file=sys.stderr)
             return 2
     places = Path(os.environ.get("RETIRE_MACHINE_PLACES") or HERE.parent / "docs/machine-places.tsv")
     if not places.is_file():
@@ -373,6 +408,10 @@ def main(argv=None) -> int:
         return 2
     rows = load_places(places)
     ctx = Ctx(a.name, a.also)
+    why = ctx.names_problem()
+    if why:
+        print(f"retire-machine: {why}; nothing was changed", file=sys.stderr)
+        return 2
     why = ctx.refusal()
     if why:
         print(f"retire-machine: refused: {a.name}: {why}", file=sys.stderr)
@@ -399,32 +438,47 @@ def main(argv=None) -> int:
         print("retire-machine: another retire-machine is running", file=sys.stderr)
         return 75
     dest = backup_dir(a.name)
-    manifest, units_touched = [], False
-    for kind, action, p, hs in items:
-        if action == "rm" and not safe_rm_target(p):
-            print(f"retire-machine: refusing to remove {p} (too close to the root)", file=sys.stderr)
-            continue
-        backup(p, dest)
-        if action == "rm":
-            if kind.startswith("systemd") and p.endswith(".service"):
-                systemctl("stop", os.path.basename(p))
-            if os.path.isdir(p) and not os.path.islink(p):
-                shutil.rmtree(p, ignore_errors=True)
+    roots = ctx.rm_roots(rows)
+    units_touched = False
+    mf = None
+    cur = None
+    try:
+        for kind, action, p, hs in items:
+            cur = p
+            if action == "rm" and not safe_rm_target(p, roots):
+                print(f"retire-machine: refusing to remove {p} (not under a folder the inventory names)", file=sys.stderr)
+                continue
+            backup(p, dest)
+            if mf is None:
+                mf = open(dest / "MANIFEST.tsv", "w", encoding="utf-8")
+                mf.write("place-kind\tpath\taction\thits\n")
+            mf.write(f"{kind}\t{p}\t{action}\t{len(hs)}\n")
+            mf.flush()
+            if action == "rm":
+                if kind.startswith("systemd") and p.endswith(".service"):
+                    systemctl("stop", os.path.basename(p))
+                if os.path.isdir(p) and not os.path.islink(p):
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
+                units_touched = units_touched or kind.startswith("systemd")
             else:
-                try:
-                    os.unlink(p)
-                except OSError:
-                    pass
-            units_touched = units_touched or kind.startswith("systemd")
-        else:
-            txt = read_text(p)
-            new = CLEARERS[action](txt, ctx.needles) if txt is not None else None
-            if new is not None and new != txt:
-                atomic_write(Path(p), new)
-        manifest.append(f"{kind}\t{p}\t{action}\t{len(hs)}")
-    if manifest:
-        dest.mkdir(parents=True, exist_ok=True)
-        (dest / "MANIFEST.tsv").write_text("place-kind\tpath\taction\thits\n" + "\n".join(manifest) + "\n", encoding="utf-8")
+                txt = read_text(p)
+                new = CLEARERS[action](txt, ctx.needles) if txt is not None else None
+                if new is not None and new != txt:
+                    atomic_write(Path(p), new)
+    except Exception as e:
+        print(f"retire-machine: stopped at {cur}: {e}; the run did not finish, so places after it were not cleared (backups so far are in {dest}); run it again", file=sys.stderr)
+        if mf:
+            mf.close()
+        if units_touched:
+            systemctl("daemon-reload")
+        return 1
+    if mf:
+        mf.close()
         print(f"retire-machine: backed up to {dest}")
     if units_touched:
         systemctl("daemon-reload")

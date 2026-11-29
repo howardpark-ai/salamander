@@ -142,6 +142,73 @@ before=$(tree); rm_run box-e; [ "$rc" = 3 ] && has "$out" "does not mark it reti
 rm_run 'bad name'; [ "$rc" = 2 ] && ok "a bad name is a usage error (exit 2)" || bad "bad name: rc=$rc $out"
 rm_run; [ "$rc" = 2 ] && has "$out" "usage: sala retire-machine" && ok "no name: usage, exit 2" || bad "no name: rc=$rc $out"
 
+echo "== settings unset: no unbound variable, a refusal in words"
+build; : > "$T/empty-config"; before=$(tree)
+out=$(env -u SALA_FLEET_NAMES -u SALA_MACHINE_FOLLOW_MACHINES -u SALA_HEARTBEAT_STATE_DIR -u SALA_HEARTBEAT_LETTER -u SALA_HEARTBEAT_NAME -u SALA_LOG_DIR SALA_CONFIG="$T/empty-config" \
+    RETIRE_MACHINE_HOST=box-self "$SALA" retire-machine box-d 2>&1); rc=$?
+! has "$out" "unbound variable" && [ "$rc" = 2 ] && has "$out" "SALA_FLEET_NAMES is not set" && ok "every setting unset: no unbound variable, exit 2 and a sentence" || bad "unset settings: rc=$rc $out"
+[ "$(tree)" = "$before" ] && [ ! -e "$BK" ] && ok "nothing written when the names file is not set" || bad "an unset names file changed something"
+
+echo "== a name of fewer than 3 characters is a usage error"
+for nm in x ab; do rm_run "$nm"; [ "$rc" = 2 ] && has "$out" "at least 3 characters" && ok "NAME '$nm': exit 2 and a sentence" || bad "NAME $nm: rc=$rc $out"; done
+rm_run box-d --also x; [ "$rc" = 2 ] && has "$out" "at least 3 characters" && ok "--also x: exit 2 and a sentence" || bad "--also x: rc=$rc $out"
+[ "$(tree)" = "$before" ] && [ ! -e "$BK" ] && ok "nothing touched" || bad "a short name changed something"
+
+echo "== a names file that cannot be read refuses before any write"
+build; before=$(tree)
+rm -f "$D/fleet-names.tsv"; rm_run "${ARGS[@]}"
+[ "$rc" = 2 ] && has "$out" "cannot be read" && ok "a missing names file: exit 2 and a sentence" || bad "missing names file: rc=$rc $out"
+: > "$D/fleet-names.tsv"; rm_run "${ARGS[@]}"
+[ "$rc" = 2 ] && has "$out" "is empty" && ok "an empty names file: exit 2 and a sentence" || bad "empty names file: rc=$rc $out"
+[ ! -e "$BK" ] && [ -e "$LIVE/d" ] && [ -e "$FS/box-d-os.json" ] && ok "nothing removed, no backup made" || bad "an unreadable names file let the run write"
+rm_run "${ARGS[@]}" --dry-run; [ "$rc" = 2 ] && ok "the dry run refuses too" || bad "dry run on an empty names file: rc=$rc"
+
+echo "== a name or letter the machine files give that is not a name is skipped, and said"
+printf '%s\t%s\t%s\n' fx box-f-os zz > "$T/odd-names.tsv"
+SALA_FLEET_NAMES="$T/odd-names.tsv" python3 - "$ROOT/lib/retire-machine.py" <<'PY' && ok "a 2-character hostname and a 2-character letter from a machine file are skipped, with a sentence" || bad "an odd name or letter from a machine file was used"
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("rm_mod", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+c = m.Ctx("box-f-os", [])
+assert c.needles == ["box-f-os"], c.needles
+assert c.letter == "", c.letter
+assert any("'fx'" in n for n in c.skipped) and any("'zz'" in n for n in c.skipped), c.skipped
+assert c.expand("{x}/{needle}", is_glob=True)[0] == ["{x}/box-f-os"]
+assert m.glob.escape("a[b]") != "a[b]"
+PY
+
+echo "== a run that stops part-way keeps its manifest and says so"
+build
+rm -f "$FS/box-d-os.lock"; python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$FS/box-d-os.lock"
+rm_run "${ARGS[@]}"
+b=$(ls -d "$BK"/box-d-* 2>/dev/null | head -1)
+[ "$rc" = 1 ] && has "$out" "stopped at $FS/box-d-os.lock" && has "$out" "did not finish" && ! has "$out" "hit remain" && ok "exit 1, the place that failed is named, the sentence says the run did not finish" || bad "abort: rc=$rc $out"
+[ -s "$b/MANIFEST.tsv" ] && grep -q "fleet-record-dir" "$b/MANIFEST.tsv" && grep -q "box-d-os.json" "$b/MANIFEST.tsv" && ! grep -q "box-d-os.lock" "$b/MANIFEST.tsv" && ok "MANIFEST.tsv lists what was backed up before the stop" || bad "manifest: $(cat "$b/MANIFEST.tsv" 2>&1)"
+
+echo "== a path outside the folders the inventory names is never removed"
+python3 - "$ROOT/lib/retire-machine.py" <<'PY' && ok "safe_rm_target needs a root the inventory names" || bad "safe_rm_target accepts a path outside every root"
+import importlib.util, sys
+from pathlib import Path
+sp = importlib.util.spec_from_file_location("rm_mod", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+roots = [Path("/srv/state/fleet")]
+assert m.safe_rm_target("/srv/state/fleet/d", roots)
+assert not m.safe_rm_target("/srv/state/fleet", roots)
+assert not m.safe_rm_target("/srv/state/other/d", roots)
+assert not m.safe_rm_target("/srv/state/fleet/../other/d", roots)
+assert not m.safe_rm_target("/srv/state/fleet/d", [])
+PY
+
+echo "== an ssh block only its HostName matches stays, and is reported"
+build
+printf '%s\n' '' 'Host other-alias' '    HostName box-d-os' >> "$D/ssh/fleet.conf"
+rm_run "${ARGS[@]}"
+[ "$rc" = 1 ] && has "$out" "remains: ssh-fleet-config" && grep -q "Host other-alias" "$D/ssh/fleet.conf" && ! grep -q "Host box-d-ssh" "$D/ssh/fleet.conf" && ok "the alias block is dropped, the HostName-only block stays and is a hit left" || bad "hostname-only block: rc=$rc $out"
+
+echo "== a held lock is exit 75"
+build; mkdir -p "$BK"
+out=$(flock -n "$BK/.lock" env SALA_CONFIG="$CFG" RETIRE_MACHINE_SYSTEMCTL="$T/bin/fake-systemctl" RETIRE_MACHINE_HOST=box-self "$SALA" retire-machine "${ARGS[@]}" 2>&1); rc=$?
+[ "$rc" = 75 ] && has "$out" "another retire-machine is running" && [ -e "$LIVE/d" ] && ok "a held lock: exit 75, nothing removed" || bad "held lock: rc=$rc $out"
+has "$(env SALA_CONFIG="$CFG" "$SALA" retire-machine --help 2>&1)" "75" && has "$(env -u TMUX SALA_CONFIG="$CFG" "$SALA" op --help --full 2>&1)" "exit 75" && ok "exit 75 is in the verb's help and in sala op's" || bad "75 is not documented in the help"
+
 echo "== the queue knows the verb"
 out=$(env -u TMUX SALA_CONFIG="$CFG" "$SALA" op --help --full 2>&1)
 has "$out" "retire-machine NAME [--also WORD]" && ok "sala op --help --full shows the verb's shape" || bad "op help lacks the verb"

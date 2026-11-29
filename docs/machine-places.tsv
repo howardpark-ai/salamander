@@ -16,7 +16,7 @@
 #   words       a needle is dropped from the value of the SALA_FLEET_HOSTS line
 #   names-row   a row of the fleet names file whose OS hostname or fleet name is a needle is dropped; the `# <letter> = <name>, retired` comment stays (it reserves the letter)
 #   host-line   a `host <hostname> <ipv4> <ipv6>` line naming a needle is dropped
-#   ssh-block   a `Host` block whose alias, or HostName, is a needle is dropped (a needle among other aliases of the line is dropped from that line alone)
+#   ssh-block   a `Host` block whose alias is a needle is dropped (a needle among other aliases of the line is dropped from that line alone; a block only its HostName matches stays and is reported as a hit left)
 #   toml-table  a `[machines.<needle>]` table, or a `[[hosts]]` record whose host or name is a needle, is dropped
 # After the clearing the verb greps every place for every needle and exits 1 while a hit remains (a retired-comment line of the names file does not count).
 place-kind	path-or-glob	action
