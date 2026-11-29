@@ -283,3 +283,34 @@ console.log(JSON.stringify([mouseTimers, shown, prevented, hidden]));
     assert mouse_timers == 0 and prevented is True and hidden == 1
     assert shown[0] == ["", "since 3 hours ago"] and shown[1][0] == "wait-exact"
     assert re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d KST", shown[1][1]), shown
+
+
+@needs_node
+def test_a_line_shows_its_items_number_once_the_label_stays_and_other_numbers_and_unlinked_lines_keep_their_text():
+    got = helpers(r"""
+const item = { id: "demo#12", url: "https://example.com/things/12" };
+const texts = [
+  "Report on the parser (demo#12)", "Report on the parser [demo#12]", "demo#12 report on the parser", "Report demo#12 on the parser",
+  "Report on the parser demo#12", "demo#12", "(demo#12)", "Twice demo#12 and (demo#12)",
+  "Report on the parser (demo#123)", "Report on the parser (demo#1)", "Report on the parser (other#12)", "Report (demo#7) for demo#12",
+  "Report on x.demo#12 and xdemo#12", "Report on the parser", "a+b (demo#12)", "demo#12: report", "Report demo#12: the parser",
+];
+const out = texts.map((t) => chatOnItText(t, item.id));
+const row = (m) => chatBackRow(m, Date.now()).kids[0].kids.map((k) => [k.cls, k.text]);
+console.log(JSON.stringify([
+  out,
+  row({ text: "Report (demo#12)", item, at: 1 }),
+  row({ text: "Report (demo#12)", at: 1 }),
+  row({ text: "demo#12", item, at: 1 }),
+  chatOnItText("Report (a.b#1) and (axb#1)", "a.b#1"),
+]));
+""")
+    out, linked, unlinked, only_id, dotted = got
+    assert out == ["Report on the parser", "Report on the parser", "report on the parser", "Report on the parser", "Report on the parser", "", "",
+                   "Twice and",
+                   "Report on the parser (demo#123)", "Report on the parser (demo#1)", "Report on the parser (other#12)", "Report (demo#7) for",
+                   "Report on x.demo#12 and xdemo#12", "Report on the parser", "a+b", "report", "Report: the parser"]
+    assert linked == [["wait-id", "demo#12"], ["wait-link", "Report"]]                  # the label once, the text without the number
+    assert unlinked == [["wait-title", "Report (demo#12)"]]                              # no item, no link: the text as it is
+    assert only_id == [["wait-link", "demo#12"]]                                        # nothing left of the text: the id is the title, once
+    assert dotted == "Report and (axb#1)"                                                # the id is matched literally, not as a pattern
