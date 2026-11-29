@@ -1,4 +1,7 @@
-"""What the API key has spent, today and this month in the SALA_TZ zone (local time when unset), from the Admin API (GET only).
+"""What the API key has spent, today, this week, last week, this month and last month in the SALA_TZ zone (local time when unset), from the Admin API (GET only).
+
+The weeks are the weekly reset's (usage.week_bounds), Monday 00:00 in KST with none known; the fetch reaches back to the earlier of last month's
+first day and last week's first day, so the four periods come from one fetch cycle.
 
 The metered (api) and sdk lanes bill the same key at the same per-token prices, and the Admin API cannot tell them
 apart, so this is one figure for both, counting what is spent rather than a remaining balance.
@@ -32,6 +35,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from . import lanedays as LD
 from . import spend as SP
 from . import swr as SWR
 from . import tz
@@ -215,13 +219,20 @@ def day_cents(results: list) -> float:
     return total
 
 
-def compute(key: str, fetch, now: datetime) -> dict:
+def compute(key: str, fetch, now: datetime, reset: float | None = None) -> dict:
+    """The spend of the key: today, the week (from `reset`, the weekly reset of the ultra card; Monday 00:00 KST with none), the last
+    week, the month so far and the last month, the months in the zone. All of it from the one cycle of reports, which reach back to the
+    first of those periods."""
     now_zone = tz.convert(now)
     today0 = now_zone.replace(hour=0, minute=0, second=0, microsecond=0)
     month0 = today0.replace(day=1)
-    # the UTC day the zone's month starts in (for a zone at UTC+4 the day before, from 20:00 UTC): its whole day is fetched, so its cost can
+    last_month0 = (month0 - DAY).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    w0, w1, week_known = LD.week_edges(reset, now.timestamp())
+    week0, last_week0 = (datetime.fromtimestamp(LD.snap(t), timezone.utc) for t in (w0, w1))
+    earliest = min(last_month0.astimezone(timezone.utc), last_week0)
+    # the UTC day the earliest period starts in (for a zone at UTC+4 the day before, from 20:00 UTC): its whole day is fetched, so its cost can
     # be shared out over all of its hours
-    first_day = month0.astimezone(timezone.utc).date()
+    first_day = earliest.date()
     day0 = datetime.combine(first_day, datetime.min.time(), timezone.utc)
     cal0 = day0 - timedelta(days=CALIBRATION_DAYS)
     cost_days = by_day(fetch_buckets(fetch, key, COST_PATH, {
@@ -272,22 +283,27 @@ def compute(key: str, fetch, now: datetime) -> dict:
     usage_through = None
     for s, e, results in hours:
         usage_through = max(usage_through, e) if usage_through else e
-        if s.date() not in exact_days and s >= month0:
+        if s.date() not in exact_days and s >= earliest:
             lacking: dict[tuple, float] = {}
             estimated_at[s] = price(results, rates, lacking)
             for (m, t), n in lacking.items():
                 cents = list_price(m, t, n)
                 key = (SP.normalize_model(m) if m else None, t)
                 if cents is None:
-                    unknown[key] = unknown.get(key, 0) + n
+                    if s >= month0:   # the rows listed on the details page are the month's
+                        unknown[key] = unknown.get(key, 0) + n
                 else:
-                    row = listed.setdefault(key, [0, 0.0])
-                    row[0] += n
-                    row[1] += cents
+                    if s >= month0:
+                        row = listed.setdefault(key, [0, 0.0])
+                        row[0] += n
+                        row[1] += cents
                     listed_at[s] = listed_at.get(s, 0.0) + cents
 
-    def total(table: dict, since: datetime) -> float:
-        return sum(c for s, c in table.items() if since <= s < now)
+    def total(table: dict, since: datetime, until: datetime | None = None) -> float:
+        return sum(c for s, c in table.items() if since <= s < (until or now))
+
+    def period(since: datetime, until: datetime | None = None) -> float:   # US cents: exact, estimated and list-priced hours
+        return sum(total(t, since, until) for t in (cents_at, estimated_at, listed_at))
 
     month_exact, today_exact = total(cents_at, month0), total(cents_at, today0)
     month_est, today_est = total(estimated_at, month0), total(estimated_at, today0)
@@ -303,6 +319,12 @@ def compute(key: str, fetch, now: datetime) -> dict:
         "monthEstimatedUsd": round(month_est / 100, 2),
         # the hours priced from usage: the latest ones, which the cost report does not have yet
         "estimatedFrom": iso(est_hours[0]) if est_hours else None,
+        # the week of the ultra card (weekStart: its first instant, from the weekly reset when weekStartKnown, else Monday 00:00 KST), the one before,
+        # and the last month: billed figures, exact where the cost report has the day
+        "weekUsd": round(period(week0) / 100, 2),
+        "lastWeekUsd": round(period(last_week0, week0) / 100, 2),
+        "lastMonthUsd": round(period(last_month0, month0) / 100, 2),
+        "weekStart": int(w0), "weekStartKnown": week_known,
         "exactThrough": iso(exact_through) if exact_through else None,
         "usageThrough": iso(usage_through) if usage_through else None,
         "calibratedOn": cal_day.isoformat() if cal_day else None,
@@ -325,9 +347,10 @@ class CreditCache:
     overview reads this, so the Admin API is asked at most once per TTL, and no page waits on it. A failure keeps the
     last answer, adds an error and is retried a minute later."""
 
-    def __init__(self, key_path: Path, state_path: Path | None = None, fetch=fetch_admin):
+    def __init__(self, key_path: Path, state_path: Path | None = None, fetch=fetch_admin, reset=lambda: None):
         self.key_path = key_path
         self.fetch = fetch
+        self.reset = reset   # the weekly reset the week is counted from (epoch s), None when none is known
         self._swr = SWR.Revalidating(state_path, TTL, ERROR_RETRY, {"consoleUrl": CONSOLE_URL},
                                      valid=lambda d: isinstance(d.get("todayUsd"), (int, float)))
 
@@ -337,7 +360,7 @@ class CreditCache:
     async def _refresh(self) -> dict:
         try:
             key = read_key(self.key_path)
-            return await asyncio.to_thread(compute, key, self.fetch, datetime.now(timezone.utc))
+            return await asyncio.to_thread(compute, key, self.fetch, datetime.now(timezone.utc), self.reset())
         except (ConfigError, RuntimeError) as e:
             raise SWR.Failed(str(e)) from None
         except Exception as e:  # never str(e): an unexpected error could carry anything

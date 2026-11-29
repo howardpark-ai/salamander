@@ -359,6 +359,7 @@ from . import credit as CR
 from . import debuglog as DL
 from . import foryou as FY
 from . import keylog as KL
+from . import lanedays as LD
 from . import lanenames as LNM
 from . import lanes as LN
 from . import lanestate as LS
@@ -693,7 +694,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     wake_plans = S.WakePlans(SP.resolve_cmd(settings.sala_cmd))  # what a wake would launch each sleeper on (sala sleep --list --json), asked only while one sleeps
     # the account lanes that have a quota: subscription-1 is the login in claude_dir (~/.claude), subscription-2 is sala's second login
     quota = Q.QuotaCache({"subscription-1": settings.claude_dir, **S.LANE_DIRS}, state_dir=settings.state_dir)
-    credit = CR.CreditCache(settings.admin_key, settings.state_dir / "api-spend.json")
+    credit = CR.CreditCache(settings.admin_key, settings.state_dir / "api-spend.json", reset=lambda: weekly_reset())
 
     async def lane_configured() -> dict[str, bool | None]:
         """Whether sala's lane table says each AWS lane is set up (status other than "not set up"); {} when it cannot be read."""
@@ -723,6 +724,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
     # the Usage analysis tab (usage.py): every reply on this machine at list prices, by week, day, lane, model, project, agent and folder
     usage = USG.UsageCache(settings, lambda: S.read_live_sessions(settings), lane_table, lane_names.rows,
                            lambda: quota.get(dormant_lanes()))
+
+    def weekly_reset() -> float | None:
+        """The week the lane cards count by: the subscription lane's weekly reset (the ultra card's), else the last one the Usage count used."""
+        sub1 = next((a for a in quota.saved(dormant_lanes()) if LS.norm(a.get("lane")) == "subscription-1"), None)
+        r = USG.reset_epoch(USG.weekly_limit(sub1))
+        return r if r is not None else usage.anchor()
+    lane_hours = LD.Record(settings.state_dir / LD.HOURS_FILE)   # the aws lanes' dollars per hour, written by the daily job (lanedays.py)
     # the board items of every live session: one round of client-API reads a minute, served from the cache
     board = B.BoardCache(settings.stackshot_token, settings.stackshot_url, settings.stackshot_web,
                          settings.state_dir / "board-items.json")
@@ -1045,7 +1053,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # SALA_AWS_LIMIT_ORG (read at each ask too: the environment, else sala's config) is unset, or names another organization than the file
         limit = SPD.read_api_limit(settings.sala_state_dir / SPD.LIMIT_FILE)
         lanes = [{**x, "api_limit": limit} if x.get("lane") == "aws-platform" else x for x in lanes]
-        out["lanes"] = lanes
+        # the week and month figures the cards add (lanedays.py): the daily job's record of dollars per hour and lane, and the week of the ultra card
+        # (the subscription lane's weekly reset, else the last one the Usage count used); nothing is read from a transcript or asked of anyone
+        now_s = time.time()
+        reset = weekly_reset()
+        record = lane_hours.get()
+        out["lanes"] = [{**x, **LD.periods(record, x["lane"], now_s, reset)} if x.get("lane") in SPD.LANES else x for x in lanes]
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     async def get_usage(request: Request) -> Response:

@@ -51,10 +51,10 @@ SCARDS = """(() => [...document.querySelectorAll(%s)].map((c) => { const t = (s)
       share: r.querySelector('.s-share').textContent, link: (r.querySelector('.s-name a') || {}).getAttribute ? r.querySelector('.s-name a').getAttribute('href') : null })) : null; };
   const more = c.querySelector('.s-more');
   return { cls: c.className, pills: [...c.querySelectorAll('.q-head .sp-pill:not(.lane-chip)')].map((p) => p.textContent), chips: [...c.querySelectorAll('.q-head .lane-chip')].map((x) => x.textContent),
-    chipCls: (c.querySelector('.q-head .lane-chip') || {}).className || null, figure: t('.c-v'), key: t('.c-k'), est: t('.s-est'), about: t('.s-est-row .exp-pop'),estTitle: (c.querySelector('.s-est') || {}).title || null,
+    chipCls: (c.querySelector('.q-head .lane-chip') || {}).className || null, figure: t('.c-month .c-v'), key: t('.c-month .c-k'), est: t('.s-est'), about: t('.s-est-row .exp-pop'),estTitle: (c.querySelector('.s-est') || {}).title || null,
     models: list('By model'), sessions: list('Sessions'), more: more ? { text: more.textContent, href: more.getAttribute('href') } : null,
     warns: [...c.querySelectorAll('.c-warn')].map((x) => x.textContent), err: t('.q-err'), dormant: t('.q-dormant-line'),
-    plain: [...c.querySelectorAll('.c-line:not(.c-warn):not(.c-foot)')].map((x) => x.textContent), foot: [...c.querySelectorAll('.c-foot:not(.s-est)')].map((x) => x.textContent),
+    plain: [...c.querySelectorAll('.c-line:not(.c-warn):not(.c-foot)')].map((x) => x.textContent), foot: [...c.querySelectorAll('.c-foot:not(.s-est):not(.c-weeks)')].map((x) => x.textContent),
     details: !!c.querySelector('.q-details'), pending: c.classList.contains('q-pending'), text: c.textContent }; }))()"""
 
 
@@ -110,7 +110,7 @@ def test_the_cards_show_the_month_as_an_estimate_with_models_and_sessions(world,
         ["subscription-1", "subscription-2", "api", "aws-platform", "bedrock"]
     p, b = card_of(got, "aws-platform"), card_of(got, "bedrock")
     assert p["chips"] == ["active"] and "lane-chip-active" in p["chipCls"] and p["details"] and not p["pending"]
-    assert p["key"] == "This month" and p["figure"] == "$5.00"                                 # 2 + 1 + 2
+    assert p["key"] == "This month to date" and p["figure"] == "$5.00"                                 # 2 + 1 + 2
     assert p["est"] == "Estimate at list prices since " + SINCE_WORDS, p
     assert "can differ" in p["estTitle"] and "UTC month" in p["estTitle"]
     # the aws platform card on the Overview is the figure and its estimate and nothing below them; the models and the
@@ -233,7 +233,7 @@ def test_a_dormant_lane_keeps_its_month_and_its_reason(world, aws, page, browser
     got = cards(browser, "'#q-cards .lane-aws-platform, #q-cards .lane-bedrock'")
     p = card_of(got, "aws-platform")
     assert p["chips"] == ["dormant"] and p["dormant"] == "No workspace since Mon Jan 5th" and p["details"], p
-    assert p["key"] == "This month" and p["figure"] == "$5.00" and p["est"] == "Estimate at list prices since " + SINCE_WORDS, p
+    assert p["key"] == "This month to date" and p["figure"] == "$5.00" and p["est"] == "Estimate at list prices since " + SINCE_WORDS, p
     assert p["foot"] and p["foot"][0].startswith("updated "), p
     assert card_of(got, "bedrock")["figure"] == "$0.50"
 
@@ -264,7 +264,8 @@ def test_the_spend_answer_of_a_dormant_lane_has_its_figures_and_the_record(world
         fresh = {"lanes": [], "pending": True}
         world["app"].state.spend._swr.state = fresh
         stub = c.get("/api/spend").json()
-        assert {"lane": "aws-platform", "dormant": {"reason": "no workspace", "since": SINCE}, "api_limit": None} in stub["lanes"], stub
+        assert [{k: x[k] for k in ("lane", "dormant", "api_limit")} for x in stub["lanes"]] == [
+            {"lane": "aws-platform", "dormant": {"reason": "no workspace", "since": SINCE}, "api_limit": None}], stub
 
 
 def test_models_without_a_price_and_sessions_without_a_transcript_are_said_in_plain_words(world, aws, page, browser):
@@ -291,7 +292,7 @@ def test_a_count_that_cannot_be_made_says_so_on_the_card_and_never_a_blank(world
     populate(aws)
     world["app"].state.spend._swr._next = 0
     browser.evaluate("document.dispatchEvent(new Event('visibilitychange')); ''")
-    assert wait_for(browser, "document.querySelectorAll('#q-cards .s-card .q-err').length === 0 && document.querySelectorAll('#q-cards .s-card .c-v').length === 2", 30.0)
+    assert wait_for(browser, "document.querySelectorAll('#q-cards .s-card .q-err').length === 0 && document.querySelectorAll('#q-cards .s-card .c-month .c-v').length === 2", 30.0)
 
 
 def test_before_the_first_count_the_card_is_quiet(world, page, browser):

@@ -50,7 +50,7 @@ def use(model, window="0-200k", unc=0, out=0, read=0, w5=0, w1=0, ws=0):
 
 # Opus output at $20/M (0.002 cents a token), input $4/M, web search 1 cent each.
 COST_DAYS = [
-    day("2026-09-25", [cost(OPUS, "output_tokens", 99999)]),  # calibration range only: never in the month
+    day("2026-09-25", [cost(OPUS, "output_tokens", 99999)]),  # last month (and a calibration day): never in this month
     day("2026-09-30", [cost(OPUS, "output_tokens", 1000)]),   # the UTC day the zone's month starts in (20:00 UTC on)
     day("2026-10-14", [cost(OPUS, "output_tokens", 4000), cost(OPUS, "uncached_input_tokens", 400),
                        {"amount": "6", "cost_type": "web_search", "model": None, "token_type": None}]),
@@ -112,6 +112,11 @@ def test_spent_today_and_this_month_in_the_configured_zone():
     # nothing was priced at list prices: the flag is off, as it is for every figure of the calibrated rates
     assert got["listPriced"] == [] and got["todayListPriceUsd"] == 0 and got["monthListPriceUsd"] == 0
     assert got["consoleUrl"] == CR.CONSOLE_URL
+    # the week (no reset known: Monday Oct 12th 00:00 KST, which is Oct 11th 15:00 UTC), the week before it and the month before this one
+    assert got["weekStart"] == int(at("2026-10-11T15:00:00+00:00").timestamp()) and got["weekStartKnown"] is False
+    assert got["weekUsd"] == 94.08           # this month's 101.58 less the Oct 1st 00:00 Dubai hour's 7.50 (Sep 30th)
+    assert got["lastWeekUsd"] == 0.0         # Oct 4th 15:00 to Oct 11th 15:00 UTC: no cost row in it
+    assert got["lastMonthUsd"] == 1002.49    # Sep 1st to Sep 30th Dubai: Sep 25th's $999.99 and the Sep 30th 19:00 UTC hour's 2.50
     # the promotional credit's fields are gone
     for k in ("leftUsd", "anchor", "grants", "spentExactUsd", "spentEstimatedUsd"):
         assert k not in got
@@ -190,11 +195,49 @@ def test_requests_and_paging():
     paths = [c[0] for c in fake.calls]
     assert paths.count(CR.COST_PATH) == 2  # followed next_page
     first = fake.calls[0][1]
-    # the month began Sep 30 20:00 UTC in the zone; a week before that day is fetched to calibrate
-    assert first["starting_at"] == "2026-09-23T00:00:00Z" and first["group_by[]"] == ["description"]
+    # the last month began Aug 31 20:00 UTC in the zone (the earliest period: the week before this one starts later); a week before that day
+    # is fetched to calibrate
+    assert first["starting_at"] == "2026-08-24T00:00:00Z" and first["group_by[]"] == ["description"]
     hourly = [c[1] for c in fake.calls if c[1].get("bucket_width") == "1h"]
-    assert hourly[0]["starting_at"] == "2026-09-30T00:00:00Z"  # the whole first UTC day, to share its cost out
+    assert hourly[0]["starting_at"] == "2026-08-31T00:00:00Z"  # the whole first UTC day, to share its cost out
     assert hourly[0]["group_by[]"] == ["model", "context_window"]
+
+
+def test_the_week_comes_from_the_reset_and_the_periods_sum_every_page_of_the_wider_window():
+    # Sep 10th (last month) $5; Oct 7th $10, with no hourly usage (shared over its 24 hours); Oct 14th $40, shared over its two usage hours (04:00 and
+    # 05:00 UTC); Oct 15th $10, no hourly usage. The reset is Wed Oct 21st 05:00 UTC, so this week began Oct 14th 05:00 UTC and the one before Oct 7th 05:00.
+    cost_pages = {None: ([day("2026-09-10", [cost(OPUS, "output_tokens", 500)]), day("2026-10-07", [cost(OPUS, "output_tokens", 1000)])], "c2"),
+                  "c2": ([day("2026-10-14", [cost(OPUS, "output_tokens", 4000)]), day("2026-10-15", [cost(OPUS, "output_tokens", 1000)])], None)}
+    hour_pages = {None: ([hour("2026-09-10", 0, [use(OPUS, out=250_000)])], "h2"),
+                  "h2": ([hour("2026-10-14", 4, [use(OPUS, out=1_000_000)]), hour("2026-10-14", 5, [use(OPUS, out=1_000_000)])], "h3"),
+                  "h3": ([hour("2026-10-16", 0, [])], None)}
+
+    class Paged(FakeAdmin):
+        def __call__(self, key, path, params):
+            self.calls.append((path, dict(params)))
+            pages = cost_pages if path == CR.COST_PATH else hour_pages if params["bucket_width"] == "1h" else None
+            if pages is None:
+                return {"data": [day("2026-10-14", [use(OPUS, out=2_000_000)])], "has_more": False, "next_page": None}
+            data, nxt = pages[params.get("page")]
+            return {"data": data, "has_more": nxt is not None, "next_page": nxt}
+    fake = Paged()
+    got = CR.compute(KEY, fake, at("2026-10-16T03:30:00+00:00"), reset=at("2026-10-21T05:00:00+00:00").timestamp())
+    assert [c[1].get("page") for c in fake.calls if c[1].get("bucket_width") == "1h"] == [None, "h2", "h3"]
+    assert [c[1].get("page") for c in fake.calls if c[0] == CR.COST_PATH] == [None, "c2"]
+    assert got["weekStart"] == int(at("2026-10-14T05:00:00+00:00").timestamp()) and got["weekStartKnown"] is True
+    assert got["weekUsd"] == 30.0            # Oct 14th 05:00 UTC's $20 and Oct 15th's $10
+    assert got["lastWeekUsd"] == 27.92       # Oct 7th's 19 hours from 05:00 UTC ($7.9167) and Oct 14th 04:00 UTC's $20
+    assert got["monthUsd"] == 60.0           # Oct 7th, 14th and 15th
+    assert got["lastMonthUsd"] == 5.0        # Sep 10th
+    assert got["todayUsd"] == 1.67           # Oct 15th's $10 over its last four hours: the zone's Oct 16th began at 20:00 UTC
+
+
+def test_a_week_edge_off_the_hour_is_moved_to_the_nearest_hour():
+    # a reset at 05:20 UTC counts from the 05:00 hour; one at 05:40 from 06:00
+    for reset, first in (("2026-10-21T05:20:00+00:00", "2026-10-14T05:00:00"), ("2026-10-21T05:40:00+00:00", "2026-10-14T06:00:00")):
+        got = CR.compute(KEY, FakeAdmin(), at("2026-10-16T03:30:00+00:00"), reset=at(reset).timestamp())
+        assert got["weekStart"] == int(at(reset).timestamp()) - 7 * 86400
+        assert got["weekUsd"] == CR.compute(KEY, FakeAdmin(), at("2026-10-16T03:30:00+00:00"), reset=at(first + "+00:00").timestamp() + 7 * 86400)["weekUsd"]
 
 
 def test_calibration_takes_each_key_from_its_latest_day():
@@ -433,7 +476,7 @@ def page_app(tmp_path, monkeypatch):
     gate, servers = threading.Event(), []
     box = {"fresh": spend(12.34, 456.78, est=1.25)}
 
-    def gated_compute(k, fetch, now):
+    def gated_compute(k, fetch, now, reset=None):
         assert k == KEY and gate.wait(20)
         return dict(box["fresh"])
 
@@ -531,14 +574,14 @@ def card(browser):
     return browser.evaluate(CARD)
 
 
-def check_card(m, vw, today, month, max_h=130):
+def check_card(m, vw, today, month, max_h=270):   # the head, five figure rows (today and the four periods), the weeks line, the estimate line and the updated line
     assert m["vw"] == vw and m["docScroll"] <= vw, m       # no sideways scroll
     assert 0 <= m["left"] and m["right"] <= vw, m
     assert m["pills"] == ["sp-pill lane-api=metered", "sp-pill lane-sdk=sdk"], m
     assert m.get("title") is None, m                           # no plan name beside the pills on the Overview (the details page has it)
     assert m["bill"] is None, m                            # the Billing link is on the lane's details page, not here
     assert m["today"] == today and m["month"] == month, m
-    assert "Spent today" in m["text"] and "This month" in m["text"], m
+    assert "Spent today" in m["text"] and "This month to date" in m["text"], m
     # the promotional credit card's parts are gone
     assert m["bars"] == 0, m
     for gone in ("left", "granted", "Grants", "expires", "anchor", "Promotional", "exact"):
@@ -564,7 +607,7 @@ def test_card_shows_spend_for_both_lanes_on_phone_and_desktop(page_app, browser)
     assert wait_for(browser, "document.documentElement.clientWidth === 1280")
     wide = card(browser)
     # two cards to a row now (a card is at least 400px wide, so never three cramped ones): the grid stretches it to the quota cards' height
-    check_card(wide, 1280, "$12.34", "$456.78", max_h=260)
+    check_card(wide, 1280, "$12.34", "$456.78", max_h=320)
 
 
 def test_no_estimate_label_when_nothing_is_estimated(page_app, browser):

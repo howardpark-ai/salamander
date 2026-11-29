@@ -69,7 +69,7 @@ def world(tmp_path, monkeypatch):
     app = create_app(settings)
     calls, spend = [], []
     app.state.quota.fetch = lambda token: calls.append(token) or USAGE
-    monkeypatch.setattr(CR, "compute", lambda k, fetch, now: spend.append(k) or {
+    monkeypatch.setattr(CR, "compute", lambda k, fetch, now, reset=None: spend.append(k) or {
         "todayUsd": 1.0, "monthUsd": 2.0, "consoleUrl": CR.CONSOLE_URL, "unpriced": [], "estimatedFrom": None,
         "monthEstimatedUsd": 0, "usageThrough": None})
     return {"app": app, "settings": settings, "calls": calls, "spend": spend, "rec": sala_state / "lane-state.tsv",
@@ -165,7 +165,7 @@ def test_the_api_answer_keeps_its_spend_beside_the_dormant_record(world):
 
 
 def test_a_dormant_api_lane_whose_admin_read_fails_has_a_reason_and_no_figures(world, monkeypatch):
-    def refuse(k, fetch, now):
+    def refuse(k, fetch, now, reset=None):
         raise RuntimeError("Admin API answered HTTP 401")
     monkeypatch.setattr(CR, "compute", refuse)
     record(world["rec"], ("api", "dormant", "credit used up", SINCE, "", "signal"))
@@ -332,7 +332,7 @@ def test_the_overview_shows_the_api_card_with_its_spend_and_the_reason(world, pa
 
 
 def test_a_dormant_api_card_whose_figures_cannot_be_read_says_usage_unavailable(world, page, browser, monkeypatch):
-    def refuse(k, fetch, now):
+    def refuse(k, fetch, now, reset=None):
         raise RuntimeError("Admin API answered HTTP 401")
     monkeypatch.setattr(CR, "compute", refuse)
     record(world["rec"], ("api", "dormant", "credit used up", "2026-01-05T20:30:00Z", "", "signal"))   # 00:30 +04 the next day

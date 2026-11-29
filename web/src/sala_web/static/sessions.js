@@ -574,6 +574,30 @@ function whenText(iso) {
   return day + " " + zoneTime.format(d);
 }
 
+// The API cards' period rows (metered and sdk, aws-platform, bedrock): "This week", "Last week", "This month to date" and "Last month", one
+// c-k / c-v pair each, a dash where the figure is not there (never measured, or an answer from before the rows existed): extra is the rows above
+// them ("Spent today"). d: the answer's weekUsd, lastWeekUsd, monthUsd and lastMonthUsd.
+function periodFigs(d, fmt, has, extra = []) {
+  const figs = div("c-figs c-periods");
+  const rows = [...extra, [tl("ov.c.thisWeek"), d.weekUsd, "c-week"], [tl("ov.c.lastWeek"), d.lastWeekUsd, "c-lastweek"],
+    [tl("ov.c.monthToDate"), d.monthUsd, "c-month"], [tl("ov.c.lastMonth"), d.lastMonthUsd, "c-lastmonth"]];
+  for (const [k, v, cls] of rows) {
+    const f = div("c-fig " + cls);
+    f.append(span("c-k", k), span("c-v", has && typeof v === "number" ? fmt(v) : "—"));
+    figs.append(f);
+  }
+  return figs;
+}
+// which week the rows mean: "Weeks start Wed 2:00 PM", from the server's week start (the weekly reset of the ultra card, else Monday 00:00 KST),
+// in the SALA_TZ zone. One line, cut with an ellipsis on a narrow card; blank (a no-break space: the same height) while there is no answer
+function weeksLine(d) {
+  if (typeof d.weekStart !== "number") return div("c-line c-foot c-weeks", " ");
+  const at = new Date(d.weekStart * 1000);
+  const line = div("c-line c-foot c-weeks", tl("ov.c.weeksStart", { when: weekdayOnly(at) + " " + zoneTime.format(at) }));
+  line.title = line.textContent;
+  return line;
+}
+
 function creditCardBody(c, opts = {}) {  // opts.known: the lane's state from its details page, when that page draws the card; opts.plan: the plan name beside the pills (the details page's)
   // the Billing link belongs to the lane's details page (opts.billing), not to the Overview card
   // dormant: the same card, with the dormant line under the head and the figures the Admin API gives, as when active
@@ -604,13 +628,7 @@ function creditCardBody(c, opts = {}) {  // opts.known: the lane's state from it
   }
   if (!has) card.classList.add("q-pending");  // no answer yet: the same rows, quietly, until the first refresh lands
 
-  const figs = div("c-figs");
-  for (const [k, v, cls] of [[tl("ov.c.spentToday"), c.todayUsd, "c-today"], [tl("ov.c.thisMonth"), c.monthUsd, "c-month"]]) {
-    const f = div("c-fig " + cls);
-    f.append(span("c-k", k), span("c-v", has ? usd(v) : "\u2014"));
-    figs.append(f);
-  }
-  card.append(figs);
+  card.append(periodFigs(c, usd, has, [[tl("ov.c.spentToday"), c.todayUsd, "c-today"]]), weeksLine(c));
 
   // the latest hours are priced from usage until the cost report has their day: labelled, with the hours they cover
   const foot = div("c-line c-foot c-estline");
@@ -751,12 +769,9 @@ function spendCardBody(lane, a, opts = {}) {
     card.append(div("q-dormant-line", tl("ov.s.notSetUp")), foot());
     return card;
   }
-  const figs = div("c-figs");
-  const f = div("c-fig c-month");
-  f.append(span("c-k", tl("ov.c.thisMonth")), span("c-v", has ? usdEst(a.monthUsd) : "—"));
-  figs.append(f);
-  card.append(figs);
-  if (brief && has) card.append(...limitStrip(a.api_limit));   // the limit, tier and pause date, directly under the figure (aws-platform only: no other lane carries api_limit)
+  card.append(periodFigs(a, usdEst, has));
+  if (brief && has) card.append(...limitStrip(a.api_limit));   // the limit, tier and pause date, directly under the figures (aws-platform only: no other lane carries api_limit)
+  card.append(weeksLine(a));
   const since = a.since ? dayWords(a.since) : "";
   const est = div("c-line c-foot s-est", has ? (since ? tl("ov.s.estimateSince", { since }) : tl("ov.s.estimate")) : tl("ov.c.notYet"));
   est.title = since ? tl("ov.s.estTitleSince", { since }) : tl("ov.s.estTitle");

@@ -582,6 +582,12 @@ class UsageCache:
             self._answer_seen = stamp
             self._swr.reload()
 
+    def anchor(self) -> float | None:
+        """The weekly reset the last count used (epoch s), or None when it knew none; nothing is counted or read from disk."""
+        self._adopt()
+        a = self._swr.peek().get("anchor")
+        return float(a) if isinstance(a, (int, float)) else None
+
     def get(self, week: int = 0, fresh: bool = False) -> dict:
         """The last count's answer for one week, at once. `fresh` (the tab's Reload) starts a count unless one runs; nothing else does."""
         self._adopt()

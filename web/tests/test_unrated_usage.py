@@ -43,7 +43,7 @@ def answers(c: dict) -> str:
 
 
 CARD = """(() => { const c = document.querySelector("#q-cards .c-card.lane-api"); const q = (s) => [...c.querySelectorAll(s)];
-  return { figs: q(".c-v").map((e) => e.textContent), lines: q(".c-line").map((e) => ({ cls: e.className, text: e.textContent })),
+  return { figs: q(".c-today .c-v, .c-month .c-v").map((e) => e.textContent), lines: q(".c-line").map((e) => ({ cls: e.className, text: e.textContent })),
            text: c.textContent }; })()"""
 TABLE = """(() => { const card = document.querySelector("#ld-usage .ur-card"); if (!card) return null;
   const rows = [...card.querySelectorAll("tbody tr")].map((r) => [...r.children].map((e) => e.textContent));
