@@ -119,7 +119,7 @@ def test_a_card_is_sala_s_own_in_the_dark_and_the_light_palette_and_readable_in_
                     foldRadius: fs.borderTopLeftRadius, foldBg: fs.backgroundColor, foldBorder: fs.borderTopColor, dark: matchMedia('(prefers-color-scheme: dark)').matches,
                     page: getComputedStyle(document.body).backgroundColor, text: {} };
       fold.remove();
-      for (const k of ['lc-t', 'lc-l', 'lc-o']) { const c = getComputedStyle(card.querySelector('.' + k)).color; out.text[k] = [c, Math.round(ratio(c, cs.backgroundColor) * 100) / 100]; }
+      for (const k of ['lc-t', 'lc-l', 'lc-o']) { const c = getComputedStyle(document.querySelector('#chat .link-card .' + k)).color; out.text[k] = [c, Math.round(ratio(c, cs.backgroundColor) * 100) / 100]; }
       return out; })()"""
     seen = {}
     for scheme in ("dark", "light"):

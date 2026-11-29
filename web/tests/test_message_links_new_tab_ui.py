@@ -104,10 +104,10 @@ def test_links_to_sala_s_own_pages_open_in_the_same_window_only_in_the_installed
         cards = [l for l in links if l["where"] == "card"]
         links = [l for l in links if l["where"] != "card"]
         assert sorted((l["where"], l["text"]) for l in links) == sorted([("assistant", k) for k in KINDS] + [("user", k) for k in KINDS[:2]]), links
-        assert cards and all(c["text"] == "Plan" for c in cards), cards
+        assert cards and all(c["text"] == "Canvas 3" for c in cards), cards
         links += cards
         for l in links:
-            own = l["text"] in ("same host", "relative", "Plan")
+            own = l["text"] in ("same host", "relative", "Canvas 3")
             if own and installed:
                 assert (l["target"], l["rel"]) == (None, None), l
             else:
