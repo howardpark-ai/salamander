@@ -260,6 +260,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      From then on the New session form's calls (spawn's registration, rename, retire, forget-row, bg-agents, sala-web's form) go with a
                                      10-minute pass the key trades for, never blocking: no key, a key still waiting or a server that says no = the machine token, as before.
                                      `init` only makes the key; `status` = key present, its short fingerprint and the server's state for it (approved | pending | unknown)
+  salamander version | --version   print `sala <version>`: the release tag of this checkout (`v0.1.0`, or `v0.1.0-<n>-g<sha>` n commits after it), `sala unknown` with no tag (lib/version.sh)
   salamander config            print the effective configuration
 
 ### sala lane --help (exit 0)
@@ -784,6 +785,14 @@ usage: sala where [--json]
   The web UI is a third source: a page request that came through the local proxy with the owner's tailnet address records that box (via web;
   `where.py seen <address>`, run by sala-web). A "told" record under 12 hours old wins over a sighting of another box; ssh and web are equals, the newest wins.
   The record is $SALA_STATE_DIR/where.json: {"box","at","via":"told"|"ssh"|"web","by"}.
+
+### sala version --help (exit 0)
+usage: sala version | --version
+
+  Prints `sala <version>`: the output of `git describe --tags --dirty` in sala's own checkout, for the newest v* tag it
+  contains. `sala v0.1.0` on a release commit, `sala v0.1.0-<n>-g<sha>` n commits after it. When no tag is reachable, git is
+  not installed or the checkout is not a git repository it prints `sala unknown`. Never uses the network (it reads the tags
+  already in the checkout; a deploy fetches them). Exit 0 · 2 usage.
 
 ### sala op --help --full --help (exit 0)
   salamander op <verb> [args…] --from NAME --words "<the owner's words>" queue one operation (the verbs below)
