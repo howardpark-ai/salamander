@@ -132,7 +132,7 @@ f, c = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
 strip = lambda ms: [{k: v for k, v in m.items() if k != "checked"} for m in ms]   # `checked` is the second each list was read: the two runs may be a second apart
 print(strip(f["machines"]) == strip(c["machines"]), f["not_read"] == c["not_read"], len(f["machines"]) >= 5,
       all(list(m) == list(machines.KEYS) + list(machines.READING_KEYS) for m in f["machines"] + c["machines"]),
-      list(machines.KEYS) == ["name", "hostname", "letter", "ssh", "addresses", "roles", "retired", "sources"], list(machines.READING_KEYS) == ["online", "last_seen", "versions", "checked"])
+      list(machines.KEYS) == ["name", "hostname", "letter", "ssh", "addresses", "roles", "retired", "sources", "tags"], list(machines.READING_KEYS) == ["online", "last_seen", "versions", "checked"])
 PY
 )
 [ "$r" = "True True True True True True" ] && ok "machines equal what \`sala machines --json\` prints for the same files (but for the second each was read), every entry has machines.KEYS then READING_KEYS in order (the one place)" || bad "parity: $r"

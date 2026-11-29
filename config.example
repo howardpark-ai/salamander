@@ -403,7 +403,7 @@
 #SALA_HEARTBEAT_GIT=full         # also into SALA_HEARTBEAT_REPO: full · off (a leftover `master` is read as full)
 #SALA_HEARTBEAT_REPO=             # optional: also commit the store into this git checkout (empty = off)
 #SALA_HEARTBEAT_DIR=              # store path inside that repo; files land in <dir>/<letter>/{machine,sessions}.json
-#SALA_FLEET_NAMES=~/fleet-names.tsv   # TSV: <os hostname>\t<fleet name>\t<letter>; or set SALA_HEARTBEAT_LETTER / SALA_HEARTBEAT_NAME
+#SALA_FLEET_NAMES=~/fleet-names.tsv   # TSV: <os hostname>\t<fleet name>\t<letter>[\t<status>[\t<tags>]] (letter - = none; status active|retired); or set SALA_HEARTBEAT_LETTER / SALA_HEARTBEAT_NAME
                                  #   `sala machines` and `sala host` (docs/subcommands.md) read the machine files that sit beside this one under its folder: claude/tailnet-route/candidates.conf,
                                  #   ssh/fleet.conf, claude/host-move/machine-holds.toml and claude/host-move/machine_holds.py (the host record's own reader and writer); the follow list is
                                  #   SALA_MACHINE_FOLLOW_MACHINES. A file that is not there reads as empty (`host` needs the script)

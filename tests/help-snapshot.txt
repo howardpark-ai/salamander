@@ -754,7 +754,9 @@ usage: sala machines [--json]
   Lists the fleet's machines, one line each: name, board letter, hostname, ssh alias, the host roles it holds (sala-host, stackshot-host), whether it is
   retired, and which of the machine files name it. A machine one file names and another does not is still listed, with the missing parts shown as a dash.
   A last line "not read: ..." names a file that was looked for and could not be read.
-  --json    one object instead: {"schema":1,"machines":[{name,hostname,letter,ssh,addresses,roles,retired,sources,online,last_seen,versions,checked}],"not_read":[...]}.
+  The names file's rows are `<os hostname> TAB <fleet name> TAB <board letter> [TAB <status> [TAB <tags>]]`: a `-` letter is a machine with no board letter, the
+  status is active (or absent) or retired, the tags are a comma list (`-` for none; kept in --json as "tags", otherwise unused).
+  --json    one object instead: {"schema":1,"machines":[{name,hostname,letter,ssh,addresses,roles,retired,sources,tags,online,last_seen,versions,checked}],"not_read":[...]}.
             The last four are readings, as the heartbeat posts them: online and last_seen from `tailscale status --json` (null = not read), versions (this
             machine's own claude and sala; {} = none read) and checked (epoch seconds).
 

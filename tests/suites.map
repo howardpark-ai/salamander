@@ -61,6 +61,7 @@ suite destination CONTRIBUTING.md README.md config.example contrib/backfill-job-
 suite dm lib/dm.sh
 suite drain lib/guard.py lib/hook.sh lib/notice.py
 suite feedbackdrain lib/feedback.sh lib/revive.sh tests/fake-drafts-panel.py
+suite fleet-list lib/heartbeat.sh lib/lanewords.py lib/machines.py lib/sessions.py lib/update.sh
 suite flags lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/note.sh lib/op.sh lib/plugin-reload.sh lib/recycle-request.sh lib/rename.sh lib/revive.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh tests/fake-recycled-client.py
 suite githooks-chain .githooks/chain-global .githooks/commit-msg .githooks/pre-commit .githooks/pre-merge-commit .githooks/pre-push .github/scripts/clean_text.py
 suite guard lib/guard.py lib/hook.sh

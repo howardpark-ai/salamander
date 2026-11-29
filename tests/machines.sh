@@ -159,7 +159,7 @@ got=$(ML '[[x["name"], x["addresses"], x["roles"], x["retired"]] for x in m if x
 got=$(ML '[[x["name"], x["sources"]] for x in m]')
 [ "$got" = '[["example-alpha", ["fleet-names.tsv", "candidates.conf", "fleet.conf", "machine-holds.toml"]], ["example-beta", ["fleet-names.tsv", "fleet.conf"]], ["example-gamma", ["fleet-names.tsv", "candidates.conf"]], ["example-delta", ["fleet-names.tsv"]], ["example-eps", ["candidates.conf", "machine-holds.toml", "machines.toml"]], ["example-eta", ["fleet.conf"]], ["example-zeta", ["machines.toml"]]]' ] \
     && ok "each entry names the files it came from, in the files' own order" || bad "sources: $got"
-got=$(ML 'all(list(x) == ["name", "hostname", "letter", "ssh", "addresses", "roles", "retired", "sources"] for x in m)')
+got=$(ML 'all(list(x) == ["name", "hostname", "letter", "ssh", "addresses", "roles", "retired", "sources", "tags"] for x in m)')
 [ "$got" = true ] && ok "every entry has the same keys in the same order, a missing part being empty (never absent)" || bad "keys: $got"
 got=$(ML '[x["name"] for x in m if x["letter"] == "" and "fleet-names.tsv" not in x["sources"] and x["addresses"] and x["ssh"] == ""]')
 [ "$got" = '["example-eps"]' ] && ok "a machine in the candidates, holds and follow files but not in the names file (a box with no board letter) is listed, with its addresses and no letter" || bad "a box with no letter: $got"
@@ -222,7 +222,7 @@ bash "$SALA" machines | grep -q 'online' && bad "the text form grew a readings c
 python3 -I - "$ROOT/lib" "$T" "$HOME" <<'PY' && ok "add_readings: matched by fleet name, hostname or ssh alias against HostName or the DNS label in any case, never by address; online wins over a stale duplicate node; no status, junk, no Peer list or an unknown Online give null; the input is not changed" || bad "add_readings cases"
 import copy, sys
 sys.path.insert(0, sys.argv[1]); import machines as mc
-row = lambda name, hostname="", ssh="", addresses=(): {"name": name, "hostname": hostname, "letter": "", "ssh": ssh, "addresses": list(addresses), "roles": [], "retired": False, "sources": []}
+row = lambda name, hostname="", ssh="", addresses=(): {"name": name, "hostname": hostname, "letter": "", "ssh": ssh, "addresses": list(addresses), "roles": [], "retired": False, "sources": [], "tags": []}
 node = lambda host, dns="", online=True, seen=None: {"HostName": host, "DNSName": dns, "Online": online, "LastSeen": seen}
 ms = [row("alpha", "ALPHA-OS"), row("beta", "", "beta-ssh"), row("gamma", "gamma-os", "", ["192.0.2.9", "2001:db8::9"]), row("delta"), row("eps")]
 before = copy.deepcopy(ms)
@@ -258,7 +258,7 @@ many = {"k%02d" % i: "v%d" % i for i in range(20)}
 assert len(mc.cap_versions(many)) == 16 and list(mc.cap_versions(many)) == ["k%02d" % i for i in range(16)]
 assert mc.cap_versions({"a": "1", "b": 2, 3: "c", "d": "", "": "e", "f": None}) == {"a": "1"} and mc.cap_versions(None) == {} and mc.cap_versions([("a", "b")]) == {}
 assert len(mc.cap_versions({"k%02d" % i: "v" for i in range(16)})) == 16
-row = lambda n: {"name": n, "hostname": n, "letter": "", "ssh": "", "addresses": [], "roles": [], "retired": False, "sources": []}
+row = lambda n: {"name": n, "hostname": n, "letter": "", "ssh": "", "addresses": [], "roles": [], "retired": False, "sources": [], "tags": []}
 o = mc.add_readings([row("me"), row("you")], {"Self": {"HostName": "me", "Online": True}}, 1, [], many)
 assert len(o[0]["versions"]) == 16 and o[1]["versions"] == {}
 PY

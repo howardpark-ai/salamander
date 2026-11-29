@@ -758,6 +758,7 @@ op_cwd_ok() {  # <how many --cwd> <how many --only> <dir> → 0 when the queue t
 op_host_ok() {  # <host> → 0 when it is this box or a SALA_FLEET_HOSTS name
     case "$1" in ''|-*|*[!A-Za-z0-9._-]*) op_bad "'$1' is not a host name"; return 1;; esac
     [ "$1" = "$_SALA_HN" ] && return 0
+    fleet_host_retired "$1" && { op_bad "'$1' is marked retired in the fleet names file"; return 1; }
     case " $SALA_FLEET_HOSTS " in *" $1 "*) return 0;; esac
     op_bad "'$1' is not a fleet host (SALA_FLEET_HOSTS: ${SALA_FLEET_HOSTS:-none}; this box: $_SALA_HN)"; return 1
 }
