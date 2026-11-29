@@ -1021,7 +1021,7 @@ def no_card_route(browser) -> None:
     """api/s/<pid>/dialog answers 404, as a server without the route does: the page never hears what the pane shows."""
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": r"""(() => { const real = window.fetch.bind(window);
-  window.fetch = (url, opts) => (/^api\/s\/\d+\/dialog$/.test(String(url)) ? Promise.resolve(new Response("", { status: 404 })) : real(url, opts)); })()"""})
+  window.fetch = (url, opts) => (/^api\/s\/\d+\/dialog(\?name=.*)?$/.test(String(url)) ? Promise.resolve(new Response("", { status: 404 })) : real(url, opts)); })()"""})
 SENT_FILE = """[...document.querySelectorAll('#chat > .msg.assistant > .cl-file')].map((f) => [f.querySelector('.sf-name').textContent,
   f.querySelector('.cl-file-cap').textContent, f.querySelectorAll('a, button').length, !!f.querySelector('svg')])"""
 ANSWERS = "[...document.querySelectorAll('#chat > .msg.user > .cl-answer .cl-answer-one')].map((n) => [...n.children].map((c) => c.textContent))"
