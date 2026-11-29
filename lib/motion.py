@@ -46,8 +46,8 @@ name, flushed and renamed, so a reader (sala-web, which only reads, except where
 At most 8 open lines, each at most 120 characters: a ninth open line and a longer one are refused with a sentence (nothing is cut or dropped silently).
 A done line waiting for the owner does not count against the 8 (it stays listed until the owner acknowledges it); only a safety bound of MAX_STORED lines in all, done ones included, stops a list the owner never confirms.
 The chat session is the one SALA_CHAT_SESSION names, read at each command the way sala-web reads it (chat_session below). Its done line stays until
-the owner acknowledges it on the chat page, by its confirm or by a reply to it (sala-web takes the same lock and writes the same file): nothing here
-removes it, `clear` included, and nothing expires it. A same-text `add` after a done line starts a new open line and leaves the done one.
+the owner acknowledges it on the chat page, by its confirm or by a reply to it (sala-web takes the same lock and writes the same file): only `drop`
+removes it (`clear` leaves it), and nothing expires it. A same-text `add` after a done line starts a new open line and leaves the done one.
 No page shows another session's lines, so there `done` and `clear` take lines off, one marked done while that session was the chat session included.
 
 The item-closed notice (`notify`) reads each item with stackshot's `client.py get item-record <id>` (this machine's token, as every other read of
@@ -433,6 +433,8 @@ def main(argv):
         die("unknown verb '%s' (add, done, drop, clear, list, notify)" % verb, 2)
     if dry and verb != "notify":
         die("--dry-run is for notify", 2)
+    if why is not None and verb != "drop":
+        die("--why is for drop", 2)
     if verb == "notify":
         if rest or link is not None or item is not None or as_json:
             die("sala motion notify takes no argument (only --dry-run and --for NAME)", 2)
@@ -445,8 +447,6 @@ def main(argv):
         die("--link is for done", 2)
     if link is not None and not link_ok(link):
         die("--link takes an https address, an in-app path (/...) or one of the page's anchors (%s), without spaces, at most %d characters" % (LINK_FORMS, LINK_MAX), 2)
-    if why is not None and verb != "drop":
-        die("--why is for drop", 2)
     if verb == "drop":
         why = clean_text(why or "")
         if not 3 <= len(why) <= 200:
@@ -478,7 +478,7 @@ def main(argv):
             print("nothing right now")
         else:
             for k, r in enumerate(lines):
-                state = "done, waiting for the owner's confirm or reply" if chat else "done, on no page: `done` or `clear` takes it off"
+                state = "done, waiting for the owner's confirm or reply" if chat else "done, on no page: `done`, `drop` or `clear` takes it off"
                 mark = "  [%s]" % state if "done" in r else ""
                 print("%d. %s%s" % (k + 1, r["text"], mark))
         return 0

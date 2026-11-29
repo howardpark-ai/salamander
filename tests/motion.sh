@@ -208,7 +208,7 @@ held() {
 }
 held
 SALA_CHAT_SESSION=$W $S add "next" --for $W >/dev/null 2>&1; [ $? = 0 ] && [ "$(count)" = 9 ] && ok "as the chat session, eight done lines take no room from an open one" || bad "held setup: $(cat "$D/$W.json")"
-[ "$($S list --for $W | head -1)" = "1. old 1  [done, on no page: \`done\` or \`clear\` takes it off]" ] && ok "elsewhere: list says a held done line is on no page" || bad "held list: [$($S list --for $W | head -1)]"
+[ "$($S list --for $W | head -1)" = "1. old 1  [done, on no page: \`done\`, \`drop\` or \`clear\` takes it off]" ] && ok "elsewhere: list says a held done line is on no page" || bad "held list: [$($S list --for $W | head -1)]"
 for n in 2 3 4 5 6 7 8; do $S add "next $n" --for $W >/dev/null 2>&1 || bad "held add next $n refused"; done
 $S add "next 9" --for $W >/dev/null 2>"$T/err"; rc=$?
 [ "$rc" = 1 ] && has "$(cat "$T/err")" "8 open lines are listed" && has "$(cat "$T/err")" "sala motion done N" && [ "$(count)" = 16 ] \
@@ -282,6 +282,15 @@ start=$SECONDS; $S drop lose --why "lock check" --for chat-test >/dev/null 2>&1;
 wait
 [ "$rc" = 0 ] && [ $((SECONDS - start)) -ge 1 ] && [ "$(texts chat-test)" = "keep" ] && python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$D/chat-test.json" \
     && ok "drop: waits for the exclusive lock, then writes whole JSON" || bad "drop lock: rc=$rc after $((SECONDS - start))s"
+# duplicate text (a done line and a new open line of the same text): drop takes the open row, the one done would pick
+rm -f "$D/chat-test.json"; $S add dup --for chat-test >/dev/null 2>&1; $S done dup --for chat-test >/dev/null 2>&1; $S add dup --for chat-test >/dev/null 2>&1; $S add other --for chat-test >/dev/null 2>&1
+$S drop dup --why "same row check" --for chat-test >/dev/null 2>&1; rest_=$($S list --for chat-test | sed 's/^\([0-9]*\)\. /\1:/; s/  \[done.*/ done/' | tr '\n' '|')
+[ "$rest_" = "1:dup done|2:other|" ] && ok "drop: with duplicate text the open row goes and the done row stays, as done would pick" || bad "drop duplicate: left [$rest_]"
+# control characters and a newline in --why: one output line, no ESC
+rm -f "$D/chat-test.json"; $S add "ctl" --for chat-test >/dev/null 2>&1
+out=$($S drop ctl --why $'bad\x1b[31m reason\nsecond line\x07' --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(printf '%s\n' "$out" | grep -c 'why:')" = 1 ] && ! printf '%s' "$out" | grep -q $'\x1b' && ! printf '%s' "$out" | grep -q $'\x07' \
+    && ok "drop: control characters and a newline in --why leave one why line and no ESC" || bad "drop ctl why: rc=$rc [$out]"
 # another session (no page shows its lines): drop works there too
 rm -f "$D/$W.json"; $S add "p" --for $W >/dev/null; $S add "q" --for $W >/dev/null
 $S drop p --why "other session" --for $W >/dev/null 2>&1 && [ "$(texts $W)" = "q" ] && ok "drop: another session's line goes too" || bad "drop elsewhere"
@@ -293,6 +302,7 @@ $S frobnicate >/dev/null 2>&1; [ $? = 2 ] && ok "an unknown verb: exit 2" || bad
 $S add --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "add with no line: exit 2" || bad "add no arg"
 $S clear extra --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "clear with an argument: exit 2" || bad "clear arg"
 $S add "x" --json --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--json on add: exit 2" || bad "--json on add"
+$S notify --why x --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--why on notify: exit 2" || bad "--why on notify"
 
 # -- item: the board item a line belongs to --------------------------------------------------------------------------------------------------
 rm -f "$D/chat-test.json"   # a done line left by the sections above would shift the numbers

@@ -647,7 +647,7 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
           seconds (43200, twelve hours) while the line is still open. A line whose item notice is due gets only that notice in the pass, and the notice starts the reminder's repeat clock too (it sets "nudged").
 
   The session is the one this command runs in; --for NAME says another's (and is required outside a session). While a session is the chat
-  session its done line stays until the owner confirms it or replies to it: no command here takes it off and nothing expires it. The lines are
+  session its done line stays until the owner confirms it or replies to it: only `drop` (with a reason) takes it off, and nothing expires it. The lines are
   the session's own words: nothing else writes them and no model filters them.
   Stored as one small file per session under $SALA_STATE_DIR/motion (mode 700, files 600), written whole and renamed into place.
 
