@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily release: tag the deployed main commit with the next 0.x version and publish a GitHub Release (timer)
+
+[Timer]
+OnCalendar=*-*-* 23:30:00 Asia/Seoul
+Persistent=true
+Unit=release-daily.service
+
+[Install]
+WantedBy=timers.target

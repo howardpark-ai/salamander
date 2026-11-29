@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily release: tag the deployed main commit with the next 0.x version and publish a GitHub Release
+X-Model-Lane=none
+X-Project=infra/salamander
+X-Runs-With=home
+OnFailure=sala-job-failed@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/salamander/lib/release-daily.sh
+ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
