@@ -4,7 +4,7 @@
 The machines are spread over a few files the owner keeps by hand, in one data folder (the one that holds the fleet names file, SALA_FLEET_NAMES):
 
   fleet-names.tsv                        <os hostname> TAB <fleet name> TAB <board letter> [TAB <status> [TAB <tags>]]; the letter is `-` (or empty) for a machine
-                                         with no board letter, the status `active` (or absent) or `retired`, the tags a comma list; further columns are ignored.
+                                         with no board letter, the status `active` (or absent) or `retired`, the tags a comma list (`-` for none); further columns are ignored.
                                          A comment line `# <letter> = <fleet name>, retired ...` also marks a machine retired and reserves its letter
   claude/tailnet-route/candidates.conf   `host <hostname> <ipv4> <ipv6>` lines (the tailnet's hosts and their addresses)
   ssh/fleet.conf                         ssh `Host <alias>` blocks
@@ -23,7 +23,7 @@ missing from another is listed with the missing parts empty, never an error; a f
   roles      the host roles it holds, from `[[hosts]]`: "sala-host", "stackshot-host"
   retired    true where the names file says so (the status column, or its comment line for the machine's letter)
   sources    the files it came from, in the order above: fleet-names.tsv, candidates.conf, fleet.conf, machine-holds.toml, machines.toml
-  tags       the names file's tags column as a list ([] for none); nothing reads it
+  tags       the names file's tags column as a list ([] for none; a `-` is none); nothing reads it
 
 A second, separate call adds readings to each entry (`read_with_readings`: what the heartbeat posts and `sala machines --json` prints; `machine_list()` itself runs no program, so the
 web tab and `sala host` are untouched). Four keys, after the ones above, each optional for a reader (absent or null means unknown):
@@ -194,7 +194,7 @@ def _list(p: dict) -> tuple[list[dict], list[str]]:
         e["hostname"], e["letter"] = e["hostname"] or c[0], e["letter"] or letter
         e["retired"] = e["retired"] or status == "retired"
         if len(c) > 4 and not e["tags"]:
-            e["tags"] = [t.strip() for t in c[4].split(",") if t.strip()]
+            e["tags"] = [t for t in (x.strip() for x in c[4].split(",")) if t and t != "-"]   # `-` is none, as in the letter column
         if c[0]:
             b.alias.setdefault(c[0].lower(), c[1].lower())
     # a retired machine goes after the others: the order of the names file's rows, then the reserved letters

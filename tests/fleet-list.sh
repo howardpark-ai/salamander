@@ -42,6 +42,8 @@ echo '# d = node-d, retired (gone for good): the letter stays reserved' >> "$OLD
     printf '%s\t%s\t%s\t%s\t%s\n' host-a node-a a active 'ops, gpu'
     printf '%s\t%s\t%s\t%s\t%s\n' host-b node-b b active ''          # a trailing empty tags field
     printf '%s\t%s\t%s\t%s\n' host-c node-c c active                  # four columns
+    printf '%s\t%s\t%s\t%s\t%s\n' host-n node-n n active '-'          # `-` is no tags
+    printf '%s\t%s\t%s\t%s\t%s\n' host-m node-m m active 'ops,-,gpu'  # a `-` item in a list is dropped
     printf '%s\t%s\t%s\t%s\t%s\n' host-g node-g - active 'laptop'    # no board letter
     printf '%s\t%s\t%s\t%s\n' host-h node-h '' active                 # an empty letter is the same
     printf '%s\t%s\t%s\t%s\t%s\n' host-r node-r r retired 'old'      # retired by its status
@@ -74,8 +76,9 @@ by = {m["name"]: m for m in ms}
 def need(c, msg):
     if not c:
         print("   ", msg, [(m["name"], m["letter"], m["retired"], m["tags"]) for m in ms]); sys.exit(1)
-need(list(by) == ["node-a", "node-b", "node-c", "node-g", "node-h", "node-w", "node-r", "node-d"], "order: live machines in file order, retired after")
+need(list(by) == ["node-a", "node-b", "node-c", "node-n", "node-m", "node-g", "node-h", "node-w", "node-r", "node-d"], "order: live machines in file order, retired after")
 need(all(list(m) == list(machines.KEYS) for m in ms), "every entry has machines.KEYS")
+need(by["node-n"]["tags"] == [] and by["node-m"]["tags"] == ["ops", "gpu"], "tags: a lone `-` is none, a `-` item in a list is dropped, the real tags stay")
 need(machines.KEYS[-1] == "tags", "tags is the last of KEYS")
 need(by["node-a"]["tags"] == ["ops", "gpu"] and by["node-b"]["tags"] == [] and by["node-c"]["tags"] == [], "tags: a list, [] when empty or absent")
 need(by["node-g"]["letter"] == "" and by["node-h"]["letter"] == "", "a `-` or empty letter is no letter")
