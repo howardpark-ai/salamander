@@ -139,7 +139,7 @@ recycles was counted back in only one and the other set stayed open. Now:
   pause clock is cleared and the inbox it held comes free. The relaunch itself goes on as before: the flag stays (a turn that ends idle
   still wakes the relauncher), and the retry worker or watch relaunches the pane once it is free. An earlier `sala ready` is cleared (one run
   after the lift counts). The cap applies whoever owns the flag, and to a
-  pane that is never paused (a front agent, `SALA_NO_PAUSE`) too. A flag watch raises again for the same relaunch refuses nothing and the
+  pane that is never paused (the front agent, `SALA_NO_PAUSE`) too. A flag watch raises again for the same relaunch refuses nothing and the
   line it pushes says so; with the default `SALA_LATER_RETELL` (1 h) that is every one of those lines. A **newer** relaunch (a newer
   recycle set) starts a new clock. The pre-tool hook lifts the hold at the first call it would refuse past the cap (that call goes through),
   watch at its next tick; the note is delivered by watch (`sala note --deliver`). While a relaunch of the pane is running (its sweep is about
@@ -182,8 +182,8 @@ recycles was counted back in only one and the other set stayed open. Now:
   refreshed by every pass, stopped by a pass that finds it free; a pane last seen held more than `SALA_PAUSE_GAP` (30 min) ago starts again,
   so a pane that is busy on and off is not paused. The recycle's first sweep only starts it; the retry worker wakes for the deadline
   (instead of its next `SALA_RETRY_EVERY` tick) and watch's deferred list does the same for a pane deferred for background work.
-  - *Who may be paused* (`SALA_PAUSE_SCOPE`, **default `all`**: every session, front agents included; `background`: only the back agents (the
-    registry's role), a front agent keeps waiting for its turn to end; `off`: nobody). *Who never is*: the pane the recycle runs from (and the pane
+  - *Who may be paused* (`SALA_PAUSE_SCOPE`, **default `all`**: every session, the front agent included; `background`: only the back agents (the
+    registry's role), the front agent keeps waiting for its turn to end; `off`: nobody). *Who never is*: the pane the recycle runs from (and the pane
     that asked for a relaunch, once its worker has it), a pane running a `sala op` of its own, a pane with unsent text or a dialog showing,
     a pane with a client attached that was active in the last `SALA_PAUSE_QUIET` (120 s), and the sessions in `SALA_NO_PAUSE` (work that
     cannot be redone), and every pane whose relaunch has waited past `SALA_HOLD_MAX`. Each waits for idle as before, and the output says why
@@ -239,7 +239,7 @@ recycles was counted back in only one and the other set stayed open. Now:
     log read 39, 46, 57). The age of a busy pane is how long it has **held the relaunch**: the longer of the time since its registry row last
     changed and the pause's clock, which a turn that restarts does not reset. A pane that may be paused says when: `busy for 6 min (sala
     pauses it at 1 min held); sala relaunches it once it is free`, and once that time has passed `(past the 1 min pause point, sala is
-    retrying the pause)`. A front agent (scope `background`) is never paused, and no pane is once its hold is past the cap (`SALA_HOLD_MAX`), so
+    retrying the pause)`. The front agent (scope `background`) is never paused, and no pane is once its hold is past the cap (`SALA_HOLD_MAX`), so
     its bullet says nothing of it; a pane the pause refuses for its own reason (a person at it, a dialog) is not told apart in the bullet; its
     log line says why.
 - **Two guards** (the watchdog's auto-recycle, for a board flag and a `--when-idle` request alike; each skip is one line in
@@ -302,7 +302,7 @@ the served page itself, so a reload shows no flash of the bare name.
 page names the person running the machine: "retired only on the owner's word", `--words "<the owner's words>"`, the
 note a side session starts with, the deny a guard prints, the web form's words on a queued spawn. That name is a setting, so a
 config line names the owner (`SALA_OWNER_NAME=Name`) and the default reads naturally without one. The setting is exported by `lib/common.sh` to the Python helpers, and sala-web reads it the way it reads
-the others (environment first, then the config file as text). The `[for <name>]` line that opens a message to a front agent
+the others (environment first, then the config file as text). The `[for <name>]` line that opens a message to the front agent
 carries it too: stackshot builds that marker from its own `[instance] owner` (default `the owner`), so the two settings must be
 the same value, or both unset. The text `--help` prints is static and says "the owner". Left literal on purpose: the lowercase
 `owner` data tags (the kind tag in provision step lines, and the stackshot mover kind the board client returns; sala no longer reads the

@@ -73,7 +73,7 @@ All of these go in `~/.config/salamander/config`. Defaults are in `config.exampl
 
 | Key | Value | Default if unset | Read when |
 |---|---|---|---|
-| `SALA_OWNER_NAME` | the user's first name, at most 40 characters | `the owner` | each call. Also the name in the `[for <name>]` first line of a message to a front agent. Must equal the board's `[instance] owner`, or both unset |
+| `SALA_OWNER_NAME` | the user's first name, at most 40 characters | `the owner` | each call. Also the name in the `[for <name>]` first line of a message to the front agent. Must equal the board's `[instance] owner`, or both unset |
 | `SALA_SCOPES` | space-separated, quoted: `"work home"`. Each is one of the board's subject prefixes without brackets | empty: no scopes | each call (the web UI notices a changed file) |
 | `SALA_DEFAULT_SCOPE` | one of the scopes | the first of `SALA_SCOPES`. With neither, `sala question file` and the parked-question filing refuse with a plain error naming this setting | each call |
 | `SALA_TZ` | an IANA zone, e.g. `Europe/Berlin` | the machine's local time; the web UI shows the viewer's zone | each call (cached by the file's modification time) |
@@ -106,7 +106,7 @@ Match the board when there is one:
 | `SALA_AUTO_UPDATE` | `on` | Once the watchdog runs and the npm registry lists a newer Claude Code (asked at most every 10 minutes; the `npm` program itself is not needed), sala updates it, then relaunches this machine's panes on an older version, each only when idle |
 | `SALA_AUTO_RECYCLE` | `on` | A full recycle (`recycle --update --force`, each pane only when idle), at most once an hour, when a board item waits for one (`SALA_RECYCLE_WANTED_CMD`) or a session ran `sala recycle --when-idle "<reason>"`. With no board, only the session's request starts it |
 | `SALA_PAUSE_AFTER` | `60` | Seconds a relaunch waits, after a stop notice, for a pane a turn or its background work holds before it interrupts the turn with one Escape, relaunches and leaves a note written by the relaunch. `0` or `off` = wait as before (`docs/recycle.md`, *The pause*) |
-| `SALA_PAUSE_SCOPE` | `all` | Whose turn may be paused: `all` (every session), `background` (back agents only; a front agent is never paused) or `off`. `SALA_NO_PAUSE` lists sessions never paused |
+| `SALA_PAUSE_SCOPE` | `all` | Whose turn may be paused: `all` (every session), `background` (back agents only; the front agent is never paused) or `off`. `SALA_NO_PAUSE` lists sessions never paused |
 | `SALA_SUBAGENT_STALE` | `21600` | The longest, in seconds, a subagent whose transcript is not marked finished can still count as running. A running subagent holds a pane's relaunch (`docs/recycle.md`, *When the pause stops a subagent*); it counts while it wrote within `SALA_SUBAGENT_QUIET` or a process under the pane was started by it |
 | `SALA_SUBAGENT_QUIET` | `1800` | Seconds a subagent may write nothing and still count as running when no process under the pane belongs to it; one that crashed or was interrupted (it never writes finished) stops counting after this; a subagent whose end the session's transcript records (a completed, killed, failed or stopped notice) or whose own transcript ends on a final answer never counts |
 | `SALA_PAUSE_RETRY` | `120` | Seconds before a pause that did not take (the Escape did not bring the pane out of its turn) is tried again; the pause's clock keeps running meanwhile, and, when an Escape was sent, the session gets one `[escape]` note (delivered at once, once) saying sala sent it. After `SALA_PAUSE_TRIES` (5) failed tries they are `SALA_PAUSE_AFTER` apart. The tries stop once the relaunch has waited past `SALA_HOLD_MAX`; the pane is then relaunched once it is free |
@@ -325,7 +325,7 @@ EOF
 python3 ~/stackshot/stackshot/fleet/client.py recycle-wanted
 ```
 
-Use the user's own project page and address. Check that the page exists on the board and that its frontmatter has an `agents:` map with at least one entry (the first is the front agent), for example `agents:` then an indented `alex-main: talks to Alex about this project`; `sala question file` is refused with a 409 `lists no front agent` otherwise (T27). The board reads a registry built from the pages. It refreshes by itself after a write and at least every 10 minutes, so an edit takes effect within 10 minutes. To refresh it at once, run `STACKSHOT_CONFIG=~/.config/stackshot/stackshot.toml python3 ~/stackshot/stackshot/projects/pages.py registry`. Expected: `present`, then a number (`0` is fine).
+Use the user's own project page and address. Check that the page exists on the board and that its frontmatter has an `agents:` map with at least one entry (the board's registry still reads the first as the front entry; sala has one front agent, the chat session), for example `agents:` then an indented `alex-main: talks to Alex about this project`; `sala question file` is refused with a 409 `lists no front agent` otherwise (T27). The board reads a registry built from the pages. It refreshes by itself after a write and at least every 10 minutes, so an edit takes effect within 10 minutes. To refresh it at once, run `STACKSHOT_CONFIG=~/.config/stackshot/stackshot.toml python3 ~/stackshot/stackshot/projects/pages.py registry`. Expected: `present`, then a number (`0` is fine).
 Also run `python3 ~/stackshot/stackshot/fleet/client.py recycled`. Expected: a line saying that no item waits for a recycle, exit 0. Checked on a clean account against a board on its own port: `present`, `0`, the `recycled` line, and a parked question filed with `sala question file <id>` (the record then shows its board item).
 Check the scopes against the board's prefixes (step 4). Expected: every scope has a matching prefix.
 
@@ -435,7 +435,7 @@ Expected: `401`, `401`, `0`. Any other first or second line means a route is ope
 | T24 | Caddy cannot bind port 443 | The user may not bind low ports, or the system Caddy holds the port | H3: the `sysctl` or `setcap` line; stop the system Caddy |
 | T25 | `deploy.sh` refuses: "local changes" or "not on main" | The checkout was edited or switched | Undo the edit (`git -C ~/salamander status`); do not stash another person's work without asking |
 | T26 | A changed unit is not picked up after an update | Units are copied by hand | Copy the file again, then `systemctl --user daemon-reload` |
-| T27 | `sala question file` exits 1 and the board says `lists no front agent` (409) | The project page in `SALA_QUESTION_PROJECT` has no `agents:` map, or the board's registry has not refreshed yet | Add `agents:` with a front agent to the page; wait up to 10 minutes or refresh the registry at once (step 9) |
+| T27 | `sala question file` exits 1 and the board says `lists no front agent` (409) | The project page in `SALA_QUESTION_PROJECT` has no `agents:` map, or the board's registry has not refreshed yet | Add `agents:` with a front entry (the board still requires one) to the page; wait up to 10 minutes or refresh the registry at once (step 9) |
 | T28 | `sala watch --back-lanes --dry-run` prints `idle: SALA_BACK_LANE_RULE is off: the rule is off` | The rule is off, which is the default | Nothing is wrong. Set `SALA_BACK_LANE_RULE=on` only if the user asks (step 7) |
 | T29 | The same command prints `idle: no usable <lane> reading: …` | The web UI is not running, cannot read the lane's usage, or its saved answer is older than `SALA_BACK_LANE_MAX_AGE` | Start the web UI (step 10); nobody moves meanwhile, by design |
 | T30 | `sala mq doctor` names a problem, or `sala mq add` refuses | No host file (mode `off`), a `queue_mode = "group"` line, or a missing tool | Read the line `doctor` prints: it names the fix. A host file with `mode = "shadow"` is the safe start |
@@ -448,7 +448,7 @@ Commands the user will use. Each is read-only unless it says otherwise.
 ```bash
 sala spawn --list                      # live sessions, their versions, and tmux sessions whose claude has exited
 sala spawn NAME --cwd DIR [--mandate TEXT|FILE] [--lane L] [--model M] [--effort E]    # start a session (writes)
-sala spawn --suggest-name --project projects/X --role front                             # a free name for a project agent
+sala spawn --suggest-name --project projects/X --role back                              # a free name for a project agent
 sala retire NAME                       # end a Claude session for good (writes); close-shell NAME: a shell; forget-row NAME: a leftover row
 sala revive --dry-run                  # what a revive would do
 sala recycle --dry-run                 # what a recycle would do; without --dry-run it relaunches every pane when idle

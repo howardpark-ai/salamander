@@ -22,7 +22,7 @@ stackshot is a [proposal](session-registry-contract-proposal.md); its sala-to-st
 
 - `id`: minted once, never reused. `name` and `pane` (the tmux session) are equal today. `aliases` are the names it had.
 - `lane`, `model`, `effort` are the tables' recorded values (`lanes.tsv`, `models.tsv`), empty where nothing is recorded.
-  `project` and `role` come from `spawn --project … --role …` (the page key as given, `front` or `back`), empty otherwise. `spawn --role none` writes the project, no `role`, and `no_role` = `1`: a session to work with, on no agents map. `retire`, `forget` and the unregistered-agent report read the mark as an exemption from the agent gate; a row that later gets a role loses it.
+  `project` and `role` come from `spawn --project … --role …` (the page key as given; `back` for a project agent, `front` only for the chat session), empty otherwise. `spawn --role none` writes the project, no `role`, and `no_role` = `1`: a session to work with, on no agents map. `retire`, `forget` and the unregistered-agent report read the mark as an exemption from the agent gate; a row that later gets a role loses it.
 - `transcripts[0]` is the conversation the row was made with (`why`: `add`, `adopt`, or `import` from the migration; a row `spawn`
   made first has none until its claude is up). A later `add` of the same name with a new conversation appends one, and phase 2
   appends `clear`, `resume` and `start`. A `follow` records nothing: most of its lines were
@@ -233,7 +233,7 @@ imported by `--migrate`, a spawn without the flags) kept both `null`, and `resol
   be **live**: a retired row is refused (`is retired`), and a retired session's name does not resolve at all.
 - At least one field. **Only the given fields are written**; nothing else in the row changes (no transcript, no `lane`, no `aliases`).
   `--project` is the page key as `spawn --project` records it (no whitespace, for example `projects/demo-docs`).
-  `--role` is `front` or `back`: the vocabulary of stackshot's interface 19, unchanged. Anything else is refused.
+  `--role` is `front` or `back`: the vocabulary of stackshot's interface 19, unchanged; `front` is refused for any session but the one `SALA_CHAT_SESSION` names while that is set. Anything else is refused.
   `--role` also needs a project: given in the same command, or already on the row. A row with no project (a throwaway) is refused with a
   one-line message that says to give it a project first, so a bare role can no longer turn a throwaway into a project agent. `--project` alone
   and `tag --auto` are unchanged.
@@ -255,7 +255,7 @@ imported by `--migrate`, a spawn without the flags) kept both `null`, and `resol
 
 `sala sessions tag --auto [<id|name>] [--dry-run]` fills `project` and `role` of a live row that has none, from the same source of truth
 the spawn checks already read: stackshot's project record (interface 20: asked of stackshot first, and the file copy `SALA_PROJECT_RECORD`, no older than
-`SALA_PROJECT_RECORD_MAX_AGE`, read only when stackshot cannot be reached). A name under a project's top-level agents is a front agent of that project, one under its `background:`
+`SALA_PROJECT_RECORD_MAX_AGE`, read only when stackshot cannot be reached). A name under a project's top-level agents is a front entry in the record (sala's one front agent is the chat session; a project's lead is `back`), one under its `background:`
 agents a back agent. No new source, no guessing from a name.
 
 - **Without a name** it goes through every live row with no role and prints one line per row (`would tag` / `tagged`, or `left NAME (id8): <reason>`) and a

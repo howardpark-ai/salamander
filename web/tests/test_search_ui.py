@@ -200,7 +200,7 @@ def test_enter_opens_the_results_page_with_the_defaults_in_the_address(served, b
     assert (s["overview"], s["title"], s["pane"], s["ov"]) == (False, "Search", "block", "none"), s
     assert s["chips"] == [["1 h", "false"], ["6 h", "true"], ["24 h", "false"], ["3 days", "false"], ["7 days", "false"], ["Pick dates…", "false"]]
     assert s["boxes"] == {"front": True, "back": False, "sub": False, "unknown": False, "messages": True, "tools": False, "output": False, "thinking": False}
-    assert s["labels"][0].startswith("When 1 h 6 h") and s["labels"][2].startswith("Agents Front agents") and s["labels"][3].startswith("Content Messages")
+    assert s["labels"][0].startswith("When 1 h 6 h") and s["labels"][2].startswith("Agents Front agent") and s["labels"][3].startswith("Content Messages")
     assert s["box"] == "zebra" and s["focused"] is False
     rows = hits(browser)
     # the fake session's three messages (front); its tool call and the headless run (role unknown) are off by default

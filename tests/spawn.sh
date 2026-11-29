@@ -150,7 +150,7 @@ N48=$(printf '%*s' 48 '' | tr ' ' a); N49="${N48}a"; list projects/foo "$N48" "a
 
 echo "== the argument matrix: refused before anything is asked or made (exit 1, no stackshot call, no session)"
 run x --role back; [ "$RC" = 1 ] && has "$OUT" "--role needs --project" && ok "--role without --project" || bad "role alone: rc=$RC — $OUT"
-run x --project projects/foo; [ "$RC" = 1 ] && has "$OUT" "--project needs --role front, back or none" && ok "--project without --role" || bad "project alone: rc=$RC — $OUT"
+run x --project projects/foo; [ "$RC" = 1 ] && has "$OUT" "--project needs --role back or none" && ok "--project without --role" || bad "project alone: rc=$RC — $OUT"
 run x --project projects/foo --role sideways; [ "$RC" = 1 ] && has "$OUT" "--role takes front, back or none" && ok "--role sideways" || bad "role sideways: rc=$RC — $OUT"
 run x --project projects/foo --role back; [ "$RC" = 1 ] && has "$OUT" "a back agent needs --mandate" && ok "a back agent without a mandate" || bad "back no mandate: rc=$RC — $OUT"
 for n in Foo_Bar -foo foo- "a.b" "$N49"; do run "$n" --project projects/foo --role front --dry-run; [ "$RC" = 1 ] && { has "$OUT" "is not an agent name" || has "$OUT" "invalid session name" || has "$OUT" "unknown first argument"; } && ok "name '${n:0:12}…' refused" || bad "name '$n': rc=$RC — $OUT"; done
