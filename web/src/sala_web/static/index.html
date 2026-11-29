@@ -92,7 +92,7 @@
 <link rel="stylesheet" href="static/search.css?v={{sv}}">
 <link rel="stylesheet" href="static/termclip.css?v={{sv}}">
 <link rel="stylesheet" href="static/dialogcard.css?v={{sv}}">
-<!--chat-layer--><link rel="stylesheet" href="static/chatlayer.css?v={{sv}}"><link rel="stylesheet" href="static/chatanswer.css?v={{sv}}"><!--/chat-layer-->
+<link rel="stylesheet" href="static/chatlayer.css?v={{sv}}"><link rel="stylesheet" href="static/chatanswer.css?v={{sv}}">
 <!-- the views' addresses (address.js): before any script that reads the address or writes it -->
 <script src="static/address.js?v={{v}}"></script>
 <!-- the color tool: stackshot's shared file, pinned byte for byte (colortool.js, with its sha256 beside it), then sala's own wiring, which applies the stored
@@ -208,7 +208,7 @@
     <nav class="side-top" aria-label="Views" data-i18n-aria-label="ui.side.views">
       <!-- the chat entry: the first line of the views, hidden until api/chat says a chat session is set (app.js "the chat session"). A link to that session's own view
            (/s/<name>, set from api/chat), with its display name, a small "chat", a working dot while it works and a red count of what waits on the owner -->
-      <a id="side-chat" class="sess side-ovw side-chat" href="overview" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span class="label"></span><span class="role" data-i18n="ui.side.chatRole">chat</span><span class="dot busy" hidden></span><span class="wchip" hidden></span></a>
+      <a id="side-chat" class="sess side-ovw side-chat" href="overview" hidden><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg><span class="label"></span><span class="role" data-i18n="ui.side.chatRole">chat</span><span class="dot busy" hidden></span><span class="wchip" hidden></span><span class="ucount" hidden></span></a>
       <a id="side-new" class="sess side-ovw side-new" href="new" title="Start a new session of a project through sala's queue" data-i18n-title="ui.side.newTip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg><span class="label" data-i18n="ui.newSession">New session</span></a>
       <a id="side-ovw" class="sess side-ovw" href="overview" title="Every live session, account usage and API spend" data-i18n-title="ui.side.ovwTip"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 10v10"/></svg><span class="label" data-i18n="common.overview">Overview</span></a>
       <!-- the Unread filter: the total of the unread reply counts; a tap turns "Unread only" on (the session list then holds only the agents with an unread reply), a second tap turns it off. A toggle, not a view: it opens no page (app.js "the unread reply count") -->
@@ -551,7 +551,7 @@
           </div>
           <fieldset class="ns-field ns-role">
             <legend data-i18n="common.role">Role</legend>
-            <span class="ns-choice"><label class="ns-radio"><input type="radio" name="ns-role" value="front" checked> front</label><span class="exp"><button type="button" class="exp-help" aria-expanded="false" aria-controls="exp-ui-ns-frontHint" data-i18n-aria-label="ui.explain" aria-label="More about this"><span class="q" aria-hidden="true">?</span></button><span class="exp-pop" id="exp-ui-ns-frontHint" role="note" hidden data-i18n="ui.ns.frontHint" data-i18n-arg="{{owner}}">a session {{owner}} talks to</span></span></span>
+            <span class="ns-choice"><label class="ns-radio"><input type="radio" name="ns-role" value="none" checked> session</label><span class="exp"><button type="button" class="exp-help" aria-expanded="false" aria-controls="exp-ui-ns-sessionHint" data-i18n-aria-label="ui.explain" aria-label="More about this"><span class="q" aria-hidden="true">?</span></button><span class="exp-pop" id="exp-ui-ns-sessionHint" role="note" hidden data-i18n="ui.ns.sessionHint" data-i18n-arg="{{owner}}">a session {{owner}} works with: no agent role, starts in the home folder</span></span></span>
             <span class="ns-choice"><label class="ns-radio"><input type="radio" name="ns-role" value="back"> back</label><span class="exp"><button type="button" class="exp-help" aria-expanded="false" aria-controls="exp-ui-ns-backHint" data-i18n-aria-label="ui.explain" aria-label="More about this"><span class="q" aria-hidden="true">?</span></button><span class="exp-pop" id="exp-ui-ns-backHint" role="note" hidden data-i18n="ui.ns.backHint">a background agent, unattended</span></span></span>
           </fieldset>
           <div class="ns-field">
@@ -560,7 +560,7 @@
             <div id="ns-name-err" class="ns-err" role="alert"></div>
           </div>
           <div class="ns-field">
-            <label for="ns-mandate"><span data-i18n="ui.ns.mandate">Mandate</span> <span id="ns-mandate-hint" class="ns-hint" data-i18n="ui.ns.mandateHint">optional for a front agent</span></label>
+            <label for="ns-mandate"><span data-i18n="ui.ns.mandate">Mandate</span> <span id="ns-mandate-hint" class="ns-hint" data-i18n="ui.ns.mandateHintNone">optional for a session</span></label>
             <textarea id="ns-mandate" rows="2" placeholder="What this session is for, in its own words. The session reads it at its first prompt." data-i18n-placeholder="ui.ns.mandatePh" aria-describedby="ns-mandate-hint ns-mandate-err"></textarea>
             <div id="ns-mandate-err" class="ns-err" role="alert"></div>
           </div>
@@ -637,7 +637,18 @@
       <!-- a sleeping session's chat: it sleeps, and a message wakes it (app.js, "a sleeping session"); drawn by the script, hidden otherwise -->
       <div id="sleep-band" class="sleep-band" role="status" hidden></div>
       <div id="chips"></div>
+      <!-- the done line the next message replies to: set by that row's Reply in the chat session's strip, removed by the button (app.js) -->
+      <div id="reply-ref" hidden>
+        <span class="rr-label" title="Your next message goes out as a reply to this line. The line leaves the list once the message is accepted." data-i18n-title="ui.cmp.replyTip" data-i18n="ui.cmp.reply">Replying to</span>
+        <span id="reply-ref-line"></span>
+        <button id="reply-ref-drop" type="button" aria-label="Stop replying to this line" data-i18n-aria-label="ui.cmp.replyDrop" title="Stop replying to this line" data-i18n-title="ui.cmp.replyDrop">&#215;</button>
+      </div>
       <div id="send-status" role="status"></div>
+      <!-- a phone has no Tab key: Indent and Outdent, shown by app.js only on a touch screen while the caret is on a numbered item -->
+      <div id="list-keys" class="list-keys" hidden>
+        <button type="button" id="list-outdent" data-dir="out" aria-label="Outdent" data-i18n-aria-label="ui.cmp.outdent" title="Outdent" data-i18n-title="ui.cmp.outdent"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18M13 10h8M13 14h8M3 19h18M7 9l-4 3 4 3"/></svg></button>
+        <button type="button" id="list-indent" data-dir="in" aria-label="Indent" data-i18n-aria-label="ui.cmp.indent" title="Indent" data-i18n-title="ui.cmp.indent"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h18M13 10h8M13 14h8M3 19h18M3 9l4 3-4 3"/></svg></button>
+      </div>
       <div class="compose-row">
         <!-- attach: a phone has no paste or drop for files; the input takes any file, an image stays a thumbnail -->
         <button id="attach" class="attach-btn" type="button" aria-label="Attach files" data-i18n-aria-label="ui.cmp.attach" title="Attach files" data-i18n-title="ui.cmp.attach"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 8l-7 7a2 2 0 0 0 3 3l7.5-7.5a4 4 0 0 0-6-6L6 12a6 6 0 0 0 8.5 8.5l6-6"/></svg></button>
@@ -695,7 +706,7 @@
 <script src="static/usage-explorer.js?v={{v}}"></script>
 <script src="static/usage-digest.js?v={{v}}"></script>
 <script src="static/search.js?v={{v}}"></script>
-<!--chat-layer--><script src="static/chatlayer.js?v={{v}}"></script><script src="static/chatanswer.js?v={{v}}"></script><!--/chat-layer-->
+<script src="static/chatlayer.js?v={{v}}"></script><script src="static/chatanswer.js?v={{v}}"></script>
 <script src="static/dialogcard.js?v={{v}}"></script>
 <script src="static/waiting.js?v={{v}}"></script>
 <script src="static/chatquote.js?v={{v}}"></script>

@@ -25,9 +25,17 @@ function failLine(a) {
   return el("div", { class: "mc-fail", title: a.tip || null },
     el("span", { class: "mc-failw", text: tl("mc.failed", { kind: a.kind }) }), " ", el("span", { text: a.detail }));
 }
+/* a card's status: retired (greyed, no dot), else online / offline / unknown by the dot; only "retired" and "unknown" are said in words */
+function statusLine(c) {
+  const k = c.retired ? "retired" : c.online === true ? "online" : c.online === false ? "offline" : "unknown";
+  const word = k === "retired" ? tl("mc.status.retired") : k === "online" ? tl("mc.status.online") : k === "offline" ? tl("mc.status.offline") : tl("mc.status.unknown");
+  return el("span", { class: "mc-st mc-st-" + k, title: word },
+    k === "retired" ? null : el("span", { class: "mc-dot mc-dot-" + k, "aria-hidden": "true" }),
+    k === "retired" || k === "unknown" ? el("span", { text: word }) : null);
+}
 function machineCard(c) {
-  const card = el("div", { class: "mc-card" + (c.alert ? " mc-bad" : ""), "data-machine": c.name },
-    el("b", { class: "mc-name", text: c.name }),
+  const card = el("div", { class: "mc-card" + (c.alert ? " mc-bad" : "") + (c.retired ? " mc-retired" : ""), "data-machine": c.name },
+    el("div", { class: "mc-head" }, el("b", { class: "mc-name", text: c.name }), statusLine(c)),
     ...c.rows.map(versionRow),
     ...c.alerts.map(failLine),
     el("div", { class: "mc-fl", title: c.follow.tip || null, text: c.follow.text }));

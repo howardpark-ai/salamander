@@ -33,7 +33,7 @@ from sala_web import app as APP
 from sala_web import sessions as S
 from test_back_button import STANDALONE
 from test_chat_session_view import EN_T, KO_T
-from test_chat_session_view_ui import DESKTOP, PHONE, SIZES, api_chat, stub
+from test_chat_session_view_ui import DESKTOP, NO_LAYER, PHONE, SIZES, api_chat, stub
 from test_sleeping_sessions import SLEEP_UUID, wake  # noqa: F401 (a fixture)
 
 LABEL = "Demo One"
@@ -88,7 +88,7 @@ SLOW = """(() => {
 LAST_VIEW = "try { if (location.protocol === 'http:') localStorage.setItem('salaweb.lastView', %s); } catch (e) {}"
 
 
-def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=None, reads=READS, stream_ms=STREAM_MS, in_turn=False) -> None:
+def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=None, reads=READS, stream_ms=STREAM_MS, in_turn=False, layer=False) -> None:
     """The recorder and the delays, ahead of every document the page loads from here on. `broken`: a static file served as a script that throws; `reads` and
     `stream_ms`: how late the reads and the transcript's stream answer. `in_turn`, for check_chat_load: also, api/chat is not asked for before a frame has shown
     the header's bare name, nor the stream before one has shown the loading line. The delays alone do not order these: a slow server or a late frame undoes them."""
@@ -108,7 +108,7 @@ def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=N
 
     monkeypatch.setattr(APP.RevalidatedStatic, "get_response", get_response)
     browser.send("Page.enable")
-    for source in (RECORDER, SLOW % (json.dumps(reads), json.dumps(list(fail)), json.dumps(NAME if in_turn else None), stream_ms), *extra):
+    for source in (*(() if layer else (NO_LAYER,)), RECORDER, SLOW % (json.dumps(reads), json.dumps(list(fail)), json.dumps(NAME if in_turn else None), stream_ms), *extra):
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": source})
 
 

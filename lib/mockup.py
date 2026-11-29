@@ -14,6 +14,9 @@ next number and prints https://<sala's address>/mockup/<n>; sala-web serves it b
   list [--json]     the stored pages: number, size, age, URL
   remove [--force] N  delete one page with its versions (its number stays used). Refused when an open board item links it
                     (SALA_MOCKUP_REFERENCES), unless --force
+  export-to-stackshot [--dry-run]   the migration's copy: send every page and saved version, with its number, version id, bytes and file time, to stackshot's
+                    `POST /client/canvas-import`, then compare the SHA-256 each answer reports with the one sent. Run it by hand; nothing runs it. A rerun changes
+                    nothing and says so. Sala's own files are only read. See "export-to-stackshot" below.
   clean [--dry-run] [--days N] [--max-bytes N]   delete the pages older than N days (default SALA_MOCKUP_KEEP_DAYS, 7) unless an open board item
                     links them, then keep the folder under N bytes (default SALA_MOCKUP_MAX_BYTES, 1 GB = 1073741824): oldest page first, linked pages last
 
@@ -37,16 +40,27 @@ Cleanup (`clean`, run daily by sala-mockup-clean.timer) applies two rules, in th
      a page an open board item links goes last, and only when every unlinked page is already gone and the folder is still over.
 A page's versions (versions/<n>/) are deleted with the page and count toward the folder's size; they are never listed; sala-web serves one only read-only, through its page (docs/mockup.md, *The history on the page*). The
 versions of a page that is gone are deleted once they are older than the keep time.
+While SALA_CANVAS_FORWARD is on (sala-web forwards a Canvas address to the board), neither rule runs: the pass keeps every page and says so.
 Which pages the board links is read by a command the host names in SALA_MOCKUP_REFERENCES, because no supported read of the board gives a script
 the text of its items without a model call:
   unset or empty   nothing is deleted by either rule: the pass keeps every page and says why (a host that has not said how to read the board loses nothing)
   none             no board item links a page: age and size alone decide (an explicit choice)
   <a command>      run without a shell (60 s); every `/mockup/<n>` in its output is a page an open item still links; a command that fails, times
                    out or prints nothing readable keeps every page (exit 1), because deleting on a failed read would lose a page somebody reads
+export-to-stackshot (docs/mockup.md, *Moving the pages to stackshot*) is for the move of the Canvas pages to the board only. It reads the store under the lock and sends one
+call for each page and each saved version (a version first, the current page last): `number`, `version` (the saved file's name without .html, the same id; null for the page),
+`content` (base64), `bytes`, `sha256`, `modified` (the file's time, epoch seconds) and `counter` (the highest number the store ever gave). The address is $STACKSHOT_URL, else
+`client.url` in ~/.config/stackshot (under $XDG_CONFIG_HOME when set); the credential is this machine's token, `client.token` there, and never a caller's pass. A plain-http address is
+refused unless it is this box's own. stackshot's import is off unless the operator turns it on for the move: when it says so (403, "import is off") nothing is sent, the command says so
+and exits 0. It stops at the first call stackshot refuses (exit 1); a rerun starts over and each answer is `unchanged` for what stackshot already holds. The versions of a page that is
+gone are left out (the pages' own addresses never served them). Nothing in sala's folder is written, moved or deleted. --dry-run prints each call's number, version id, size, hash and time
+and sends nothing (it needs no address and no token).
 Tests: SALA_MOCKUP_DIR (the folder), SALA_MOCKUP_NOW (the clock, epoch seconds), SALA_MOCKUP_TEMPLATE (the link template; the shell wrapper passes SALA_SESSION_URL's value).
 Exit: 0 done (also a pass that kept pages for want of a way to read the board), 1 refused or failed, 2 usage.
 """
+import base64
 import fcntl
+import hashlib
 import html
 import json
 from html.parser import HTMLParser
@@ -58,6 +72,8 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from urllib.parse import urlsplit
 
 MAX_BYTES = 5 * 1024 * 1024          # one page (the response is read whole, and a mockup that big is a mistake)
@@ -131,18 +147,29 @@ def write_atomic(path: str, data: bytes) -> None:
 
 
 class Locked:
-    """An exclusive lock on <dir>/.lock for the length of a with block."""
+    """An exclusive lock on <dir>/.lock for the length of a with block. With create=False nothing is created or chmod-ed: the lock is taken on the
+    .lock that is there, whatever its mode, and with none there is nothing to lock (no sala command has written to this store yet)."""
 
-    def __init__(self, d: str):
-        ensure_dir(d)
-        self.fd = os.open(os.path.join(d, ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    def __init__(self, d: str, create: bool = True):
+        self.fd = None
+        path = os.path.join(d, ".lock")
+        if create:
+            ensure_dir(d)
+            self.fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        else:
+            try:
+                self.fd = os.open(path, os.O_RDONLY)          # flock needs no write access
+            except OSError:
+                pass
 
     def __enter__(self):
-        fcntl.flock(self.fd, fcntl.LOCK_EX)
+        if self.fd is not None:
+            fcntl.flock(self.fd, fcntl.LOCK_EX)
         return self
 
     def __exit__(self, *a):
-        os.close(self.fd)            # closing drops the lock
+        if self.fd is not None:
+            os.close(self.fd)        # closing drops the lock
 
 
 def page_numbers(d: str) -> list:
@@ -490,9 +517,23 @@ def page_bytes(d: str, n: int) -> int:
     return total
 
 
+def forward_on() -> bool:
+    """True while SALA_CANVAS_FORWARD is on (docs/mockup.md *Forwarding to the board*): the Canvas pages live on the board."""
+    return os.environ.get("SALA_CANVAS_FORWARD", "").strip().lower() in ("on", "1", "true", "yes")
+
+
+MOVED = ("canvases moved to stackshot: this store takes no new pages, so a write here would collide with the board's numbers. Use stackshot's "
+         "`canvas` tool (action add or update, number, page, title, sender). A page must start with a link to its board item, "
+         '<a href="<board>/items/N">board#N</a>. list, history, export-to-stackshot and every read still work here.')
+
+
 def clean(d: str, t: float, keep_days: float, spec: str, cap: int = CAP_BYTES_DEFAULT, dry_run: bool = False, say=print) -> int:
     """One cleanup pass at time t. Returns the exit status. `spec` is SALA_MOCKUP_REFERENCES's value, `cap` the folder's size limit in bytes
     (see the module text for the two rules and their order)."""
+    if forward_on():
+        # forwarding to the board is on (docs/mockup.md): the old store is held as it is until the setting is switched off, so no page goes
+        say("mockup clean: kept every page: SALA_CANVAS_FORWARD is on, so the Canvas folder is held as it is (no age or size deletion)")
+        return 0
     cutoff = t - keep_days * 86400
     pages = {}                                   # number -> (mtime, size of the page and its versions)
     for n in page_numbers(d):
@@ -588,6 +629,182 @@ def clean(d: str, t: float, keep_days: float, spec: str, cap: int = CAP_BYTES_DE
     return 0
 
 
+IMPORT_PATH = "/client/canvas-import"
+IMPORT_TIMEOUT_S = 30
+IMPORT_RESULTS = ("added", "updated", "replaced", "unchanged")
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def export_plan(d: str) -> tuple:
+    """(items, left_out, problems) for the copy to stackshot; the caller holds the lock. An item is (number, version id or None, path, size, sha256, modified); the
+    bytes are not kept (each file is read again when it is sent and checked against its hash); versions of a page come oldest first and then the page itself. `left_out`: {number: versions} of pages that are gone. `problems`: what stackshot would refuse, one sentence each."""
+    items, left, problems = [], {}, []
+    have = set(page_numbers(d))
+    vroot = os.path.join(d, VERSIONS_DIR)
+    try:
+        vnums = sorted(int(n) for n in os.listdir(vroot) if VERSION_NUM_RE.fullmatch(n))
+    except OSError:
+        vnums = []
+    for n in sorted(have | set(vnums)):
+        if n not in have:
+            gone = len(version_files(versions_dir(d, n)))
+            if gone:
+                left[n] = gone
+            continue
+        files = [(name[:-5], os.path.join(versions_dir(d, n), name)) for name in version_files(versions_dir(d, n))]
+        for vid, path in files + [(None, os.path.join(d, "%d.html" % n))]:
+            what = "canvas %d%s" % (n, " version " + vid if vid else "")
+            try:
+                with open(path, "rb") as f:
+                    st = os.fstat(f.fileno())
+                    data = f.read(MAX_BYTES + 1)
+            except OSError as e:
+                problems.append("%s: cannot be read (%s)" % (what, e.strerror or e))
+                continue
+            why = ""
+            if not data:
+                why = "is empty"
+            elif len(data) > MAX_BYTES:
+                why = "is over 5 MiB"
+            elif b"\0" in data:
+                why = "holds a NUL byte"
+            else:
+                try:
+                    data.decode("utf-8")
+                except UnicodeDecodeError:
+                    why = "is not UTF-8"
+            if why:
+                problems.append("%s %s: stackshot would refuse it" % (what, why))
+                continue
+            items.append((n, vid, path, len(data), hashlib.sha256(data).hexdigest(), st.st_mtime))
+    return items, left, problems
+
+
+def export_target() -> tuple:
+    """(base address, token) for the call; Refused with the sentence when there is none. The token is never printed."""
+    cdir = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config"), "stackshot")
+    url = os.environ.get("STACKSHOT_URL", "").strip()
+    if not url:
+        try:
+            with open(os.path.join(cdir, "client.url"), encoding="utf-8") as f:
+                url = f.read().strip()
+        except OSError:
+            url = ""
+    url = url.rstrip("/")
+    if not url:
+        raise Refused("no stackshot address on this machine (set STACKSHOT_URL, or put it in %s)" % os.path.join(cdir, "client.url"))
+    parts = urlsplit(url)
+    if parts.scheme != "https" and not (parts.scheme == "http" and parts.hostname in LOOPBACK):
+        raise Refused("the stackshot address must be https (plain http only for this box's own); the token is not sent over anything else")
+    tpath = os.path.join(cdir, "client.token")
+    try:
+        with open(tpath, encoding="utf-8") as f:
+            token = f.read().strip()
+    except OSError:
+        token = ""
+    if not token:
+        raise Refused("no token on this machine (%s): the import takes this machine's token, never a caller's pass" % tpath)
+    return url, token
+
+
+class RedirectRefused(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Every redirect is refused, never followed: the token must not leave for another address."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise RedirectRefused("the address answered with a redirect (%d); not followed" % code)
+
+
+def import_call(base: str, token: str, body: dict) -> tuple:
+    """One `POST /client/canvas-import` -> (HTTP status, decoded JSON or the text). Status 0: not reached (the text says why, never the token)."""
+    req = urllib.request.Request(base + IMPORT_PATH, data=json.dumps(body).encode("utf-8"), method="POST",
+                                 headers={"Authorization": "Bearer " + token, "Content-Type": "application/json", "User-Agent": "sala-mockup"})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)      # straight to the address, whatever the environment's proxy says
+
+    def dec(raw: bytes):
+        text = raw.decode("utf-8", "replace")
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text[:200]
+    try:
+        with opener.open(req, timeout=IMPORT_TIMEOUT_S) as r:
+            return r.status, dec(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, dec(e.read())
+    except RedirectRefused as e:
+        return 0, str(e)
+    except Exception as e:
+        return 0, type(e).__name__
+
+
+def cmd_export(args: list) -> int:
+    if args not in ([], ["--dry-run"]):
+        raise Usage(USAGE["export-to-stackshot"])
+    dry = bool(args)
+    d = mockup_dir()
+    if not os.path.isdir(d):
+        print("export-to-stackshot: no canvases to send (there is no Canvas folder yet)")
+        return 0
+    # The lock is held only to read the store in one consistent view (the list, sizes, hashes, times, counter), not across the calls to stackshot, each of which
+    # can wait 30 s. The bytes are not kept: each file is read again at its turn and must still match its hash. Nothing is created or changed in the store.
+    with Locked(d, create=False):
+        items, left, problems = export_plan(d)
+        counter = max([read_counter(d)] + page_numbers(d))
+    for n, count in sorted(left.items()):
+        print("left out: %d version%s of canvas %d (the page is gone)" % (count, "" if count == 1 else "s", n))
+    if problems:
+        for line in problems:
+            print("sala mockup: " + line, file=sys.stderr)
+        print("sala mockup: nothing was sent: stackshot would refuse %d of the %d items above" % (len(problems), len(problems) + len(items)), file=sys.stderr)
+        return 1
+    if not items:
+        print("export-to-stackshot: no canvases to send")
+        return 0
+    pages = sum(1 for it in items if it[1] is None)
+    total = "%d item%s (%d canvas%s, %d version%s)" % (len(items), "" if len(items) == 1 else "s", pages, "" if pages == 1 else "es", len(items) - pages, "" if len(items) - pages == 1 else "s")
+    if dry:
+        for n, vid, path, size, digest, modified in items:
+            print("canvas %d %s  %d bytes  sha256 %s  modified %r" % (n, "version " + vid if vid else "current", size, digest[:12], modified))
+        print("would send %s, counter %d; nothing is sent and nothing is changed" % (total, counter))
+        return 0
+    base, token = export_target()
+    counts = {r: 0 for r in IMPORT_RESULTS}
+    for i, (n, vid, path, size, digest, modified) in enumerate(items):
+        what = "canvas %d %s" % (n, "version " + vid if vid else "current")
+        try:
+            with open(path, "rb") as f:
+                data = f.read(MAX_BYTES + 1)
+        except OSError:
+            data = None
+        if data is None or hashlib.sha256(data).hexdigest() != digest:
+            raise Refused("%s changed after it was read: nothing more was sent (%d of %d sent); run it again" % (what, i, len(items)))
+        status, ans = import_call(base, token, {"number": n, "version": vid, "content": base64.b64encode(data).decode("ascii"), "bytes": len(data),
+                                                "sha256": digest, "modified": modified, "counter": counter})
+        err = str(ans.get("error") if isinstance(ans, dict) else ans)[:200]
+        if status == 403 and "import is off" in err and i == 0:
+            print("stackshot's canvas import is off ([canvas] import = false): nothing was sent. The operator turns it on for the move and off after; run this again then.")
+            return 0
+        if status == 0:
+            raise Refused("%s: stackshot not reached (%s); %d of %d sent, a rerun starts over and skips what it already holds" % (what, err, i, len(items)))
+        if status != 200 or not isinstance(ans, dict) or ans.get("ok") is not True:
+            raise Refused("%s: stackshot answered %d: %s; %d of %d sent" % (what, status, err, i, len(items)))
+        if ans.get("sha256") != digest:
+            raise Refused("%s: stackshot reports sha256 %s but %s was sent: the stored page does not match; %d of %d sent" % (what, str(ans.get("sha256"))[:16], digest[:16], i, len(items)))
+        if ans.get("number") != n or ans.get("version") != vid or ans.get("result") not in IMPORT_RESULTS:
+            raise Refused("%s: stackshot's answer does not fit (number, version or result); %d of %d sent" % (what, i, len(items)))
+        counts[ans["result"]] += 1
+        print("%s: %s" % (what, ans["result"]))
+    if counts["unchanged"] == len(items):
+        print("nothing changed: stackshot already holds all %d items (%s)" % (len(items), base))
+    else:
+        print("sent %d items to %s: %s" % (len(items), base, ", ".join("%d %s" % (counts[r], r) for r in IMPORT_RESULTS if counts[r])))
+    return 0
+
+
 def cmd_clean(args: list) -> int:
     form = "clean [--dry-run] [--days N] [--max-bytes N]"
     dry, days, cap = False, None, None
@@ -639,6 +856,7 @@ USAGE = {
     "undo": "undo N",
     "list": "list [--json]",
     "remove": "remove [--force] N",
+    "export-to-stackshot": "export-to-stackshot [--dry-run]",
     "clean": "clean [--dry-run] [--days N] [--max-bytes N]",
 }
 
@@ -646,6 +864,8 @@ USAGE = {
 def main(argv: list) -> int:
     try:
         verb = argv[0] if argv else ""
+        if verb in ("add", "update", "undo", "remove") and forward_on():
+            raise Refused(MOVED)
         if verb == "add" and len(argv) == 2 and (argv[1] == "-" or not argv[1].startswith("-")):
             return add(argv[1])
         if verb == "update" and len(argv) == 3 and re.fullmatch(r"[1-9][0-9]*", argv[1]) and (argv[2] == "-" or not argv[2].startswith("-")):
@@ -660,9 +880,11 @@ def main(argv: list) -> int:
             return cmd_remove(argv[1:])
         if verb == "clean":
             return cmd_clean(argv[1:])
+        if verb == "export-to-stackshot":
+            return cmd_export(argv[1:])
         if verb in USAGE:
             raise Usage(USAGE[verb])
-        raise Usage("add FILE|- | update N FILE|- | history N | undo N | list | remove [--force] N | clean")
+        raise Usage("add FILE|- | update N FILE|- | history N | undo N | list | remove [--force] N | clean | export-to-stackshot [--dry-run]")
     except Usage as e:
         print("usage: sala mockup %s" % e, file=sys.stderr)
         return 2
