@@ -141,8 +141,8 @@ for p in "one one-main front" "one one-eng back" "two two-main front" "two two-e
          "fiv fiv-main front" "fiv fiv-eng back" "six six-main front" "six six-eng back"; do
     set -- $p; "$SALA" sessions tag "sala-test-$2" --project "projects/p-$1" --role "$3" >/dev/null 2>&1 || bad "tag $2 failed"
 done
-"$SALA" sessions tag sala-test-sol-eng --role back >/dev/null 2>&1 || bad "tag sol-eng failed"      # a background role and no project: it may sleep, being asked about itself
-"$SALA" sessions tag sala-test-sol-main --role front >/dev/null 2>&1 || bad "tag sol-main failed"   # a front agent and no project
+sessions_set sala-test-sol-eng role=back >/dev/null 2>&1 || bad "tag sol-eng failed"      # a background role and no project: it may sleep, being asked about itself
+sessions_set sala-test-sol-main role=front >/dev/null 2>&1 || bad "tag sol-main failed"   # a front agent and no project
 for u in 61 62 63 64 65 66 67 69 70 71 72 73 74 75; do stoprec "$u"; done; stoprec 68 1   # fou-eng: its last turn left a scheduled job
 for u in 63 64; do mkdir -p "$SALA_BUSY_DIR"; sed -i "s/^epoch=.*/epoch=$((now0 - 60))/" "$SALA_BUSY_DIR/$(uuid "$u")"; done   # two: its last turn ended a minute ago
 setact p-one - 2340  p-two - 2340  p-thr - 2340  p-fou - 2340  p-fiv - 2340  p-six - 2340   # the owner's last input 39 min ago: not quiet for the 2 days
@@ -249,7 +249,7 @@ echo "== the role decides, never the name: a background agent named *-main may a
 mk x-main 78 -e FAKE_IDLE_AGE=$IDLE
 fake_up sala-test-x-main || exit 1
 "$SALA" adopt sala-test-x-main >/dev/null 2>&1 || bad "adopt sala-test-x-main failed"
-"$SALA" sessions tag sala-test-x-main --role back >/dev/null 2>&1 || bad "tag x-main failed"
+sessions_set sala-test-x-main role=back >/dev/null 2>&1 || bad "tag x-main failed"
 stoprec 78
 OUT=$(SALA_CHAT_SESSION=sala-test-x-main SALA_OP_ID=1760000000-9 SALA_OP_FROM=sala-test-x-main "$SALA" sleep sala-test-x-main 2>&1); RC=$?
 [ "$RC" = 1 ] && has "$OUT" "a front agent" && ! asleep 78 && hasclaude x-main && ok "named by SALA_CHAT_SESSION: the front agent, refused, nothing touched" || bad "x-main as chat session: rc=$RC $OUT"

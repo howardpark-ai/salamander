@@ -651,9 +651,9 @@ ls "$SALA_SESSIONS_HISTORY" 2>/dev/null | grep -q . && ok "the write went the re
 res2() { RES=$("$SALA" sessions resolve "$@" 2>"$HOME/res2.err"); RRC=$?; RERR=$(<"$HOME/res2.err"); }
 res2 role:projects/general/front; [ "$RRC" = 0 ] && echo "$RES" | grep -q "^id: *$TID$" && ok "resolve role:projects/general/front finds it afterwards" || bad "resolve: rc=$RRC $RES $RERR"
 out=$("$SALA" sessions tag "${EID:0:8}" --role back 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(q tage role)" = '"back"' ] && [ "$(q tage project)" = null ] && ok "by the 8-character id prefix; only --role given: project stays empty" || bad "by prefix: rc=$rc $out"
-out=$("$SALA" sessions tag "$EID" --project-key projects/general 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(q tage project)" = '"projects/general"' ] && [ "$(q tage role)" = '"back"' ] && ok "by id, --project-key sets the row's project (project_key is derived from it); role kept" || bad "project-key: rc=$rc $out"
+[ "$rc" != 0 ] && [ "$(q tage role)" = null ] && [ "$(q tage project)" = null ] && ok "by the 8-character id prefix; --role alone on a row with no project is refused, nothing set" || bad "by prefix: rc=$rc $out"
+out=$("$SALA" sessions tag "$EID" --project-key projects/general --role back 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(q tage project)" = '"projects/general"' ] && [ "$(q tage role)" = '"back"' ] && ok "by id, --project-key with --role sets the row's project (project_key is derived from it) and the role" || bad "project-key: rc=$rc $out"
 res2 role:projects/general/back; [ "$RRC" = 0 ] && echo "$RES" | grep -q "^id: *$EID$" && ok "resolve role:projects/general/back finds the second row" || bad "resolve back: rc=$RRC $RES $RERR"
 python3 - "$ROOT" "$REG" <<'PY' && ok "the published copy carries project_key equal to the tagged project" || bad "export_doc project_key"
 import sys
@@ -732,7 +732,7 @@ isonow() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 export SALA_PROJECT_RECORD="$REC"
 i=0
 for n in ba fa nl tw dd mm ex gone ro sd; do i=$((i + 1)); ledger_write add "$n" "44444444-0000-4000-8000-0000000000$(printf %02d $i)" "$n" "$HOME/wa-$n" >/dev/null 2>&1; done
-"$SALA" sessions tag ro --role front >/dev/null 2>&1                                  # ro has a role already: front, though the record will list it as back
+sessions_set ro role=front >/dev/null 2>&1                                          # ro has a role already: front, though the record will list it as back
 sessions_set tw throwaway=1 spawned_by=somebody >/dev/null 2>&1                       # tw is a bare spawn's row that the record lists
 sessions_set sd side=1 >/dev/null 2>&1                                                # sd is a side session
 sessions_set mm project=projects/elsewhere >/dev/null 2>&1                            # mm says another project than the record does
@@ -955,7 +955,7 @@ out=$("$SALA" sessions tag --auto sf-unk 2>&1); rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q "left sf-unk" && [ "$(q sf-unk role)" = null ] && [ "$(q sf-unk project)" = null ] && ok "tag --auto NAME on a row with an unusable surface: exit 0 (never 3, which marks a throwaway), the row untouched" || bad "named unk: rc=$rc $out"
 out=$("$SALA" sessions tag --auto sf-rb 2>&1); rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -q "left sf-rb .*role back" && [ "$(has_field sf-rb surface)" = no ] && ok "tag --auto NAME on a back row the record calls slack: left, the reason said" || bad "named rb: rc=$rc $out"
-"$SALA" sessions tag sf-none --role front >/dev/null 2>&1; "$SALA" sessions tag sf-none --surface slack >/dev/null 2>&1
+sessions_set sf-none role=front >/dev/null 2>&1; "$SALA" sessions tag sf-none --surface slack >/dev/null 2>&1
 out=$("$SALA" sessions tag --auto 2>&1); rc=$?
 echo "$out" | grep -q "left sf-none " && bad "a row with a role that the record does not place is reported: $out" || ok "a row with a role that the record does not place stays quiet"
 [ "$(q sf-none surface)" = '"slack"' ] && ok "a row the record places nowhere keeps its surface" || bad "unlisted keeps: $(q sf-none surface)"
@@ -1111,7 +1111,7 @@ NL_REC="$HOME/no-such-record.json" nolookup_ok "no project record at all, a name
 rm -f "$SENT"
 
 echo "== the surface: a manual tag, its refusals, and the value read back"
-out=$("$SALA" sessions tag sf-man --role front --surface slack 2>&1); rc=$?
+out=$("$SALA" sessions tag sf-man --project projects/sf --role front --surface slack 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(q sf-man surface)" = '"slack"' ] && [ "$(q sf-man role)" = '"front"' ] && ok "tag --role front --surface slack sets both" || bad "tag: rc=$rc $out"
 cp "$REG" "$HOME/reg.before"
 for v in telegram Slack ""; do
@@ -1129,7 +1129,7 @@ out=$("$SALA" sessions tag sf-back --surface slack 2>&1); rc=$?
 ledger_write add sf-roleless "44444444-0000-4000-8000-000000000199" sf-roleless "$HOME/wa-sf-roleless" >/dev/null 2>&1
 out=$("$SALA" sessions tag sf-roleless --surface slack 2>&1); rc=$?
 [ "$rc" != 0 ] && [ "$(has_field sf-roleless surface)" = no ] && ok "--surface slack on a row with no role is refused (it needs the front role, given or on the row)" || bad "slack, no role: rc=$rc $out"
-out=$("$SALA" sessions tag sf-roleless --role front --surface sala 2>&1); rc=$?
+out=$("$SALA" sessions tag sf-roleless --project projects/sf --role front --surface sala 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(has_field sf-roleless surface)" = no ] && ok "--surface sala on a row that never had one changes nothing but the role" || bad "sala on none: rc=$rc $out"
 
 echo "== the surface: set, a bad value on disk, the listings"

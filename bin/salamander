@@ -62,6 +62,7 @@
 #   salamander sessions tag <id|name> [--project <page key>] [--role front|back] [--surface slack|sala] [--project-key <page key>] [--dry-run]
 #                                      fill project/role/surface of an existing live row (a row spawn --project --role did not make); only the given
 #                                      fields change; a retired row, an unknown session, a bad role or a bad surface is an error, nothing written;
+#                                      --role needs a project, given in the same command or already on the row (a row with none is refused: give it a project first);
 #                                      --role front is refused for any session but the one SALA_CHAT_SESSION names while that is set (a project's lead is --role back)
 #   salamander sessions tag --auto [<id|name>] [--dry-run]   the backfill: every live row with no role (or the one named) gets its project and
 #                                      role from stackshot's project record (a top-level entry of the agents map is front, one under background: is
