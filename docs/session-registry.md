@@ -22,7 +22,7 @@ stackshot is a [proposal](session-registry-contract-proposal.md); its sala-to-st
 
 - `id`: minted once, never reused. `name` and `pane` (the tmux session) are equal today. `aliases` are the names it had.
 - `lane`, `model`, `effort` are the tables' recorded values (`lanes.tsv`, `models.tsv`), empty where nothing is recorded.
-  `project` and `role` come from `spawn --project … --role …` (the page key as given, `front` or `back`), empty otherwise.
+  `project` and `role` come from `spawn --project … --role …` (the page key as given, `front` or `back`), empty otherwise. `spawn --role none` writes the project, no `role`, and `no_role` = `1`: a session to work with, on no agents map. `retire`, `forget` and the unregistered-agent report read the mark as an exemption from the agent gate; a row that later gets a role loses it.
 - `transcripts[0]` is the conversation the row was made with (`why`: `add`, `adopt`, or `import` from the migration; a row `spawn`
   made first has none until its claude is up). A later `add` of the same name with a new conversation appends one, and phase 2
   appends `clear`, `resume` and `start`. A `follow` records nothing: most of its lines were
@@ -203,6 +203,25 @@ The registry shares the pane map's lock (`pane-map.tsv.lock`, fd 6). `ledger_wri
 `lane_write` and `model_write` take their own lock (fd 3) first, release it, and only then take fd 6 for the field copy (a 10 s
 wait, then a log line), so the two are never held together. `--migrate` and `--check` take it for their whole run.
 
+## The folder follows the role
+
+A Claude session reads the instructions of the folder it runs in, so a background agent has to run in the background brief's folder. With
+`SALA_BACK_CWD` naming a directory (an absolute path, `~` allowed), every start of an existing conversation of a **project's back agent** runs
+there: `wake`, `revive` and all that goes through it (recycle, lane and model moves, the boot hook, the retry worker, the self-worker),
+`restore` and `unpark`. The relaunch is typed as `cd <directory> && <resume line>` and the pane-map row records the directory once the claude is
+up. A session tagged back (`sala sessions tag <name> --role back`) therefore moves at its next wake or relaunch; the tag itself moves nothing.
+One resume does not ask for the folder: an sdk-lane pane that resumes in place after an API credit refusal (`lib/sdk-pane.sh`) stays in the folder
+it runs in until the next relaunch.
+
+- A project's back agent is a live row with `role: back` and a `project`, and no `side`. Only the row is read (not stackshot's project record).
+- Every other session keeps its folder: a front agent, a side session, a row with no role or no project, and every session under
+  `SALA_SESSIONS=off`.
+- `--cwd` wins, for the run it is given to; the next relaunch without it asks the setting again. With the setting unset, relative or naming no directory, a relaunch changes nothing (`spawn --role back` without `--cwd` is
+  refused for a missing directory, as before).
+- Tagging the row front again does not move it back: `sala wake --only <name> --cwd <dir>` (or `revive --only`) does.
+- The conversation is the same one. The CLI resumes it by id from another folder and keeps writing its transcript, and its subagents', under
+  the folder it started in; sala looks for them there.
+
 ## Tagging a row: `sala sessions tag`
 
 `project` and `role` used to be set only by `spawn --project --role`, at the session's birth. A row made any other way (adopted, restored,
@@ -286,14 +305,14 @@ so, and nothing guesses. The contract with stackshot is **not** changed: no vers
 
 The row: `$SALA_SESSION_ID`; if that is unset, the tmux session name of the pane (`$TMUX_PANE`, the fleet's tmux server only), which covers a pane `spawn` did not make (adopted, restored) and a registry that was off at its spawn. Neither: nothing done.
 
-**`$SALA_SESSION_ID` names its row only for the claude that is in that row's own pane.** `spawn` puts the id in the pane's shell environment on purpose, so every claude typed there carries it (a recycle's, a revive's, an unpark's), but so does any other `claude` started from that shell: a throwaway on a private tmux server (`tmux -L <name>`), one in another tmux session, pane or window, or one outside tmux. Such a conversation is not the row's, and recording it would put it on the row's list, where the row's latest conversation is what anything addressed to the row is delivered to. So with the id set the hook records only when all of these hold, and otherwise records nothing, prints nothing (not even a cleared background agent's context line), exits 0 and writes one `hook session-start: conversation … not recorded on row …: <why>` line to `sessions.log` (not with `SALA_SESSIONS=off`):
+**`$SALA_SESSION_ID` names its row only for the claude that is in that row's own pane.** `spawn` puts the id in the pane's shell environment on purpose, so every claude typed there carries it (a recycle's, a revive's, an unpark's), but so does any other `claude` started from that shell: a throwaway on a private tmux server (`tmux -L <name>`), one in another tmux session, pane or window, or one outside tmux. Such a conversation is not the row's, and recording it would put it on the row's list, where the row's latest conversation is what anything addressed to the row is delivered to. So with the id set the hook records only when all of these hold, and otherwise records nothing, prints nothing about the row (not even a cleared background agent's context line), exits 0 and writes one `hook session-start: conversation … not recorded on row …: <why>` line to `sessions.log` (not with `SALA_SESSIONS=off`):
 
 - `$TMUX_PANE` is set, and tmux reaches the fleet's server (`on_fleet_server`: a private server's `$TMUX` fails it, whatever the pane id);
 - the id is a live row (`sessions resolve --live`), and `$TMUX_PANE` is the first pane of that row's tmux session (its `pane` field), the lookup `_inbox_push` makes (`tmux list-panes -t =<session>: | head -1`).
 
 A claude legitimately in the row's pane (spawn, recycle, revive, unpark, `/clear` or a resume there) passes it, for each of `startup`, `resume` and `clear`. The fallback by the pane's tmux session name (no `$SALA_SESSION_ID`) is unchanged.
 
-It **always exits 0 and prints nothing, with one exception**: a SessionStart hook's stdout is added to the model's context, so all other output goes to `/dev/null`, garbage or empty stdin is ignored, and a failed `record` is a line in `sessions.log` at most. The exception is `source` `clear` for a live row whose `role` is `back` (not a side session): sala (only with `SALA_IDLE_WRAPUP=on`; off by default) clears a background agent that has been idle for 50 to 58 minutes (`lib/wrapup.sh`; one idle longer is left alone, its prompt cache being cold), the cleared conversation has lost the message that sent it to its mandate, and the hook prints one `hookSpecificOutput` / `additionalContext` JSON object telling the agent its name, its project (the project's page) and where its mandate is. `SALA_CLEAR_CONTEXT=off` prints nothing. A front agent, a start, a resume and a compaction print nothing as before. It does nothing when `CLAUDE_CODE_ENTRYPOINT=sdk-cli` (a headless `claude -p`, which a session starts with the session's environment and so with its `SALA_SESSION_ID`: it is not the session). `cwd` is read by nobody yet.
+It **always exits 0 and prints nothing, with two exceptions**: a SessionStart hook's stdout is added to the model's context, so all other output goes to `/dev/null`, garbage or empty stdin is ignored, and a failed `record` is a line in `sessions.log` at most. One is the lane note (`docs/recycle.md`, "The lane note"): a conversation that starts on another lane than it last ran on gets one `additionalContext` line saying to start new subagents. It belongs to the conversation, not the row, so it is decided before the row is looked up, for `startup`, `resume` and `clear` alike; a `compact` start, which records nothing, says the line again while it still waits for a turn. The other is `source` `clear` for a live row whose `role` is `back` (not a side session): sala (only with `SALA_IDLE_WRAPUP=on`; off by default) clears a background agent that has been idle for 50 to 58 minutes (`lib/wrapup.sh`; one idle longer is left alone, its prompt cache being cold), the cleared conversation has lost the message that sent it to its mandate, and the hook prints one `hookSpecificOutput` / `additionalContext` JSON object telling the agent its name, its project (the project's page) and where its mandate is. `SALA_CLEAR_CONTEXT=off` prints nothing. For the row's part, a front agent, a start, a resume and a compaction print nothing. It does nothing when `CLAUDE_CODE_ENTRYPOINT=sdk-cli` (a headless `claude -p`, which a session starts with the session's environment and so with its `SALA_SESSION_ID`: it is not the session). `cwd` is read by nobody yet.
 
 Add one more entry to the `SessionStart` array in `~/.claude/settings.json`, beside the existing ones:
 
@@ -320,7 +339,7 @@ Add one more entry to the `SessionStart` array in `~/.claude/settings.json`, bes
 
 ### Not changed
 
-`follow` still records nothing. No contract file, no `SALA_SPAWN_REGISTER` variable (`SALA_SPAWN_SESSION_ID` stays in the proposal for phase 3), no new config knob: `SALA_SESSIONS` governs all of it. Not covered by the tests: the hook's JSON shape (the fields and `source` values are the documented ones, the fake claude runs no hooks), and what `CLAUDE_CODE_ENTRYPOINT` a `claude -p` run carries inside an sdk-lane pane.
+`follow` still records nothing. No contract file, no `SALA_SPAWN_REGISTER` variable (`SALA_SPAWN_SESSION_ID` stays in the proposal for phase 3), no new config knob: `SALA_SESSIONS` governs all of it. Not covered by the tests: the hook input's JSON shape (the fields and `source` values are the documented ones, the fake claude runs no hooks), and what `CLAUDE_CODE_ENTRYPOINT` a `claude -p` run carries inside an sdk-lane pane.
 
 ## Phase 3: the published file and the resolver
 

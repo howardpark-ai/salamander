@@ -91,6 +91,15 @@ async function apiFetch(url, opts = {}, { tries = 5 } = {}) {
 
 /* ---------- markdown ---------- */
 if (window.marked) noSingleTildeStrike(marked);  // only ~~x~~ strikes; a lone ~ is text (shared.js)
+// every link in a message opens in a new tab, whatever its address (a page of this site included): the page itself is never left, so the browser's
+// "Leave site?" prompt cannot fire and the session is not lost. One exception: in the installed app a new tab is a new app window whose Back closes
+// the whole app, so a link to a page of this site opens in the same window there. Read at render time; {} means no target and no rel.
+function linkTarget(href) {
+  let own = false;   // no address at all (null) is not this site's own
+  try { if (href == null) throw new Error("no address"); own = new URL(href, location.href).origin === location.origin; } catch { /* malformed: a new tab */ }
+  if (own && window.matchMedia("(display-mode: standalone)").matches) return {};
+  return { target: "_blank", rel: "noopener noreferrer" };
+}
 if (window.DOMPurify) {
   DOMPurify.addHook("uponSanitizeElement", (node, data) => {
     if (node.nodeType !== 1) return;
@@ -101,7 +110,10 @@ if (window.DOMPurify) {
   DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     // every link opens in a new tab, a drawing's and an image map's too; a formula's element is no link
     if (node.namespaceURI === "http://www.w3.org/1998/Math/MathML") { node.removeAttribute("href"); node.removeAttribute("xlink:href"); }
-    else if (node.localName === "a" || node.localName === "area") { node.setAttribute("target", "_blank"); node.setAttribute("rel", "noopener noreferrer"); }
+    else if (node.localName === "a" || node.localName === "area") {
+      const t = linkTarget(node.getAttribute("href") ?? node.getAttribute("xlink:href"));
+      for (const k of ["target", "rel"]) { if (t[k]) node.setAttribute(k, t[k]); else node.removeAttribute(k); }
+    }
   });
 }
 // marked's HTML as the nodes a reply may show (the rules are MD_PURIFY, mdAttr and mdStyle in shared.js); the sanitized
@@ -306,7 +318,7 @@ function markWrappedLinks(...roots) {
 // text nodes and <a> elements from linkTokens (shared.js), never innerHTML. A phone showed
 // "[board#N](https://board.example.test/items/N)" as plain text in these.
 const linkNodes = (text) => linkTokens(text).map((t) =>
-  t.href ? el("a", { href: t.href, target: "_blank", rel: "noopener noreferrer", text: t.text }) : document.createTextNode(t.text));
+  t.href ? el("a", { href: t.href, ...linkTarget(t.href), text: t.text }) : document.createTextNode(t.text));
 const linkedPre = (text) => el("pre", {}, ...linkNodes(text));
 
 /* ---------- prefs ---------- */
@@ -459,10 +471,42 @@ function paintChatEntry() {
   chip.textContent = waiting > 99 ? "99+" : String(waiting);
   chip.title = tl("ui.side.chatWait", { n: waiting, group });
   chip.setAttribute("aria-label", chip.title);
+  // the same unread count every other row wears (unreadOf: the open session shows none), right of the waiting chip
+  const uchip = a.querySelector(".ucount"), me = state.byName.get(d.session), unread = me ? unreadOf(me) : 0;
+  uchip.hidden = !unread;
+  uchip.textContent = unread > UNREAD_SHOWN_MAX ? UNREAD_SHOWN_MAX + "+" : String(unread);
+  uchip.title = unreadLabel(unread);
+  uchip.setAttribute("aria-label", uchip.title);
   const here = state.selected === d.session;
   a.classList.toggle("selected", here);
   if (here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
 }
+// A phone has no hover, so a tap on one of the entry's two counts shows its tooltip as a bubble under it (and does not open the session; the rest of
+// the row does). A mouse click on a count is the row's own. The bubble goes on the next tap anywhere, a scroll, or after CHIP_TIP_MS.
+const CHIP_TIP_MS = 4000;
+let chipTip = null, chipTipTimer = 0;
+function chipTipHide() {
+  clearTimeout(chipTipTimer);
+  if (chipTip) { chipTip.remove(); chipTip = null; }
+}
+function chipTipShow(chip) {
+  chipTipHide();
+  const r = chip.getBoundingClientRect();
+  chipTip = el("div", { class: "chip-tip", role: "status", text: chip.title });
+  document.body.append(chipTip);
+  const w = chipTip.offsetWidth;
+  chipTip.style.top = r.bottom + 6 + "px";
+  chipTip.style.left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)) + "px";
+  chipTipTimer = setTimeout(chipTipHide, CHIP_TIP_MS);
+}
+for (const sel of ["#side-chat .wchip", "#side-chat .ucount"]) $(sel).addEventListener("click", (e) => {
+  if (e.pointerType !== "touch" && !matchMedia("(hover: none)").matches) return;
+  e.preventDefault(); e.stopPropagation();
+  const chip = e.currentTarget;
+  if (chipTip && chipTip.dataset.for === chip.className) chipTipHide(); else { chipTipShow(chip); chipTip.dataset.for = chip.className; }
+});
+document.addEventListener("click", (e) => { if (chipTip && !e.target.closest("#side-chat .wchip, #side-chat .ucount")) chipTipHide(); }, true);
+$("#sidebar").addEventListener("scroll", chipTipHide, true);
 // the strip and the body's class follow the open session: on for a session with the flag. The class (left cap, the pane's column) needs only the
 // flag; the strip also needs what api/chat said. It is read at once when the strip comes on.
 function chatSync() {
@@ -473,7 +517,7 @@ function chatSync() {
   strip.hidden = !on;
   if (!on) $("#chat-strip-wait").hidden = true;
   if (on) { paintChatStrip(); if (!was) loadChatMarks(); }
-  if (window.SalaThreadLayer) SalaThreadLayer.sync();   // in the page only with the setting SALA_CHAT_LAYER (chatlayer.js)
+  if (window.SalaThreadLayer) SalaThreadLayer.sync();   // chatlayer.js (absent only while its file is being asked for again after a failed load)
 }
 // the strip's pieces are made once; a read changes their text
 function buildChatStrip() {
@@ -719,7 +763,7 @@ function paintChatStrip() {
   if (!chatEntryOn()) return;
   if (!chatView.ui) buildChatStrip();
   const u = chatView.ui, waiting = d.waiting || [];
-  // chatanswer.js (in the page only with the setting SALA_CHAT_LAYER) draws these rows itself, so one of them can hold the item's answer frame
+  // chatanswer.js draws these rows itself, so one of them can hold the item's answer frame
   if (window.SalaAnswerFrame) SalaAnswerFrame.strip(u.waitList, waiting, chatWaitRow);
   else u.waitList.replaceChildren(...waiting.map((w) => chatWaitRow(w)));
   // the done lines follow the owner's moves, in the same list (strip() keeps only the moves' rows, so these are put after it). With a move to answer the list
@@ -1449,7 +1493,7 @@ for (const t of ["pointerup", "mouseup", "pointercancel", "touchend"]) {
   document.addEventListener(t, () => { if (nsSizing) { nsSizing = false; nsSaveListHeight(); } }, true);
 }
 nsRestoreListHeight();
-const nsRole = () => (document.querySelector('input[name="ns-role"]:checked') || {}).value || "front";
+const nsRole = () => (document.querySelector('input[name="ns-role"]:checked') || {}).value || "none";
 const utf8Len = (t) => new TextEncoder().encode(t).length;
 class NsStop extends Error {}   // a step failed and said so; the chain ends
 
@@ -1733,12 +1777,13 @@ function nsAgentLine(mandate, sel, kind) {   // kind: front or back
 }
 // the steps for the pick: make the page (new), list it again (hidden, or listed with no agent yet: stackshot lets the label
 // that listed a project add its first agents), add the agent (unless the project lists the name), start the session
-function nsPlan(sel, name) {
+function nsPlan(sel, name, role) {
   const steps = [];
   const has = Object.prototype.hasOwnProperty.call(sel.agents, name);
+  const none = role === "none";   // a session with no agent role: nothing is listed on the project and no agent is added (only a new project is made)
   if (sel.kind === "new" || ns.done.has("make:" + sel.key)) steps.push({ id: "make", label: () => tl("app.ns.step.make") });   // made by an earlier try of this form: shown done
-  else if (!has && (sel.kind === "hidden" || !Object.keys(sel.agents).length)) steps.push({ id: "list", label: () => tl(sel.kind === "hidden" ? "app.ns.step.relist" : "app.ns.step.confirm") });
-  if (!has) steps.push({ id: "agent", label: () => tl("app.ns.step.agent", { name }) });
+  else if (!none && !has && (sel.kind === "hidden" || !Object.keys(sel.agents).length)) steps.push({ id: "list", label: () => tl(sel.kind === "hidden" ? "app.ns.step.relist" : "app.ns.step.confirm") });
+  if (!has && !none) steps.push({ id: "agent", label: () => tl("app.ns.step.agent", { name }) });
   steps.push({ id: "spawn", label: () => tl("app.ns.step.spawn") });
   return steps.map((s) => ({ ...s, state: "todo" }));
 }
@@ -1747,7 +1792,7 @@ function nsPickedNote() {
   let t = "";
   if (ns.pickedNew && !sel) t = tl("app.ns.needLetters");
   else if (sel) {
-    const plan = nsPlan(sel, nsEl.name.value.trim()).map((s) => s.id);
+    const plan = nsPlan(sel, nsEl.name.value.trim(), nsRole()).map((s) => s.id);
     const parts = [];
     const pname = nsNameOf(sel.key, sel.scope);
     if (plan.includes("make")) parts.push(tl("app.ns.do.make", { pname, scope: sel.scope }));
@@ -1771,7 +1816,7 @@ function nsValidate() {
   const mandateErr = bytes > mandateMax ? tl("app.ns.mandateOver", { max: Math.round(mandateMax / 1024), have: Math.round(bytes / 1024) })
     : role === "back" && !mandate.trim() ? tl("app.ns.mandateNeeded") : "";
   nsEl.mandateErr.textContent = mandateErr;
-  nsEl.mandateHint.textContent = tl(role === "back" ? "app.ns.mandateReq" : "ui.ns.mandateHint");
+  nsEl.mandateHint.textContent = tl(role === "back" ? "app.ns.mandateReq" : role === "none" ? "ui.ns.mandateHintNone" : "ui.ns.mandateHint");
   nsPickedNote();
   nsEl.modelOther.hidden = nsEl.model.value !== NS_OTHER;
   const modelOk = nsEl.model.value !== NS_OTHER || (nsEl.modelOther.value.trim() !== "" && NS_MODEL_RE.test(nsEl.modelOther.value.trim()));
@@ -1830,7 +1875,7 @@ async function nsSubmit(e) {
   nsEl.pending.hidden = false;
   nsValidate();
   nsStopTrack();
-  const res = { kind: "working", name, project: sel.key, role, steps: nsPlan(sel, name), wait: "", error: null, pageOwed: false };
+  const res = { kind: "working", name, project: sel.key, role, steps: nsPlan(sel, name, role), wait: "", error: null, pageOwed: false };
   ns.result = res;
   clearInterval(ns.tick);
   ns.tick = setInterval(nsRenderStatus, 1000);   // the seconds of a long step
@@ -2070,7 +2115,7 @@ function nsRenderStatus() {
   } else if (res.kind === "queued") {
     kids.push(...nsQueuedKids(res, {
       steps: nsStepsList(res.steps),
-      about: tl("app.ns.about", { role: res.role, project: res.project }),
+      about: res.role === "none" ? tl("app.ns.aboutNone", { project: res.project }) : tl("app.ns.about", { role: res.role, project: res.project }),
       note: res.pageOwed ? el("p", { class: "ns-hint", text: tl("app.ns.pageOwed") }) : null,
     }));
     nsElapsedTick(res, nsEl.status, () => ns.result);
@@ -3796,7 +3841,7 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
 }
 
 // A link card under a chat-session reply (chatkeep.with_cards): a /mockup/<n> page of this site or a claude.ai artifact the reply links. It is one <a>, so it takes
-// the keyboard's focus, and opens in a new tab with rel noopener. What it shows is what the server sent (the title, from the local mockup store or the link text,
+// the keyboard's focus, and opens in a new tab with rel noopener (a Canvas page too). What it shows is what the server sent (the title, from the local mockup store or the link text,
 // and what kind of page it is); nothing is fetched here. A card whose address is neither shape is not drawn and the link stays the plain link in the text.
 // Its words are the strings chat.card.*; `tx` words them again in place when the language changes.
 function linkCard(c) {
@@ -3812,7 +3857,7 @@ function linkCard(c) {
   const kids = [c.title ? el("span", { class: "lc-t", text: String(c.title) }) : el("span", { class: "lc-t", ...label })];
   if (c.title) kids.push(el("span", { class: "lc-l", ...label }));
   kids.push(el("span", { class: "lc-o", ...tx("chat.card.opens") }));
-  return el("a", { class: "link-card", href, target: "_blank", rel: "noopener noreferrer" }, ...kids);
+  return el("a", { class: "link-card", href, ...linkTarget(href) }, ...kids);
 }
 
 // the chat session's kept-back turns (chatkeep.py): one quiet line each, in the thread where the turn started, drawn only while the strip's switch is on
@@ -4140,6 +4185,15 @@ const attach = SalaAttach.create($(".compose-row"), {
   renderSend: (slot) => slot.append($("#send")),
 });
 $("#send").addEventListener("click", send);
+// Indent and Outdent for a phone, which has no Tab key: shown only on a touch screen, with the editor focused and the caret on a
+// numbered item. They run the Tab and Shift+Tab command (cm6Composer.indentItem), and a press never takes the focus.
+const listKeys = $("#list-keys"), coarse = window.matchMedia("(pointer: coarse)");
+function syncListKeys() { listKeys.hidden = !(coarse.matches && composer.hasFocus && cm6Composer.onNumberedLine(composer.state)); }
+coarse.addEventListener("change", syncListKeys);
+for (const b of listKeys.querySelectorAll("button")) {
+  for (const ev of ["pointerdown", "mousedown"]) b.addEventListener(ev, (e) => e.preventDefault());
+  b.addEventListener("click", () => { cm6Composer.indentItem(composer, b.dataset.dir === "out"); composer.focus(); syncListKeys(); });
+}
 const composer = cm6Composer.createEditor($("#composer-editor"), {
   id: "input", label: tl("app.composer.label"), placeholder: placeholderFor(),
   // Enter sends on a desktop, and Shift+Enter is a new line. In touch mode, a phone or a tablet typing on its on-screen
@@ -4154,7 +4208,8 @@ const composer = cm6Composer.createEditor($("#composer-editor"), {
   touch: () => touchMode.matches,
   onSend: () => send(),
   onChange: () => { refreshSendButton(); saveDraftSoon(); },   // a change by typing, a paste or a key; setText makes none (callers refresh)
-  extensions: [composerImageHandlers()],
+  extensions: [composerImageHandlers(),
+    cm6Composer.EditorView.updateListener.of((u) => { if (u.docChanged || u.selectionSet || u.focusChanged) syncListKeys(); })],
 });
 const input = composer.contentDOM;   // the editable, #input
 // The composer's own words (the box's name and its placeholder) are the page's language NOW. cm6Composer.resetDoc rebuilds the editor's state from the
@@ -4173,7 +4228,7 @@ SalaI18n.onChange(() => {   // the words around the draft change; the draft itse
 });
 const getText = () => composer.state.doc.toString();
 // the text replaced as a textarea's value= does: no change event, no undo step (the history starts over), the caret at the end
-function setText(v) { cm6Composer.resetDoc(composer, v); paintComposerWords(); }
+function setText(v) { cm6Composer.resetDoc(composer, v); paintComposerWords(); syncListKeys(); }
 function selectionOf() { const r = composer.state.selection.main; return { start: r.from, end: r.to, backward: r.head < r.anchor }; }
 function selectOffsets(start, end, backward = false) {
   const len = composer.state.doc.length, a = Math.max(0, Math.min(start, len)), b = Math.max(0, Math.min(end, len));

@@ -1,17 +1,15 @@
-"""The chat session's own layer (SALA_CHAT_LAYER, static/chatlayer.js), without a browser; test_chat_layer_ui.py holds the page.
+"""The chat session's own layer (static/chatlayer.js), without a browser; test_chat_layer_ui.py holds the page.
 
 What is held:
-  - the setting: off by default, on only for on|1|yes|true, from the environment or sala's config file, read at each page load;
-  - off, the served page names neither of the layer's files and is the same page with its two include lines gone; on, it takes the sheet after the other
-    sheets and the script before app.js, each with its version;
-  - no api answer depends on the setting, for the chat session or for another one;
+  - the served page always holds the layer's two files (the sheet after the other sheets, the script before app.js, each with its version), and a
+    leftover SALA_CHAT_LAYER (the retired switch) in the environment or sala's config file changes nothing;
   - app.js hands over in the places web/README.md names and nowhere else;
-  - a running "!" command's live block is the session view's own: the event reaches it with the layer on, and the layer holds no copy of it;
+  - a running "!" command's live block is the session view's own: the event reaches it, and the layer holds no copy of it;
   - the layer's pure functions, run in node: which language a text is in, the first line of a reply, how a newer read joins what is held, and whether
     the card read from a pane carries a question of the transcript (what the layer then draws no second time);
   - why the layer reads the newest page and not `after`: `after` leaves out the later reply of a turn that was open at that cursor.
 
-What a wrong answer costs: a page that changes with the setting off, another session's page or answers changing with it on, turn text shown in a language the
+What a wrong answer costs: a layer missing from the page, another session's page or answers changing, turn text shown in a language the
 owner did not write, messages lost or doubled as the thread grows, a reply that never arrives. Names and texts are invented; every temporary folder is
 removed as the test ends."""
 
@@ -58,56 +56,24 @@ def text(url: str) -> str:
         return r.read().decode("utf-8")
 
 
-# ── the setting ──────────────────────────────────────────────────────────────
-def test_the_setting_is_off_when_nothing_says_anything():
-    assert C.chat_layer() is False
-
-
-@pytest.mark.parametrize("value", ["on", "1", "yes", "true", " On ", "TRUE", "Yes"])
-def test_these_values_turn_it_on(monkeypatch, value):
-    monkeypatch.setenv("SALA_CHAT_LAYER", value)
-    assert C.chat_layer() is True
-
-
-@pytest.mark.parametrize("value", ["", "off", "0", "no", "false", "maybe", "2", "enabled", "on please"])
-def test_every_other_value_leaves_it_off(monkeypatch, value):
-    monkeypatch.setenv("SALA_CHAT_LAYER", value)
-    assert C.chat_layer() is False
-
-
-def test_the_setting_is_read_from_salas_config_file_and_the_environment_wins(tmp_path, monkeypatch):
-    conf = tmp_path / "sala-config"
-    conf.write_text("SALA_CHAT_LAYER=on   # the chat page's own layer\n", encoding="utf-8")
-    assert C.chat_layer() is True
-    monkeypatch.setenv("SALA_CHAT_LAYER", "off")
-    assert C.chat_layer() is False
-    monkeypatch.delenv("SALA_CHAT_LAYER")
-    conf.write_text("#SALA_CHAT_LAYER=off\n", encoding="utf-8")
-    assert C.chat_layer() is False
-
-
 # ── the page ─────────────────────────────────────────────────────────────────
-def test_off_the_page_has_no_trace_of_the_layer_and_on_it_gains_two_lines_and_nothing_else(served, monkeypatch):
+def test_the_page_always_holds_the_layers_two_files_and_a_leftover_retired_setting_changes_nothing(served, monkeypatch, tmp_path):
     base = served["url"] + "/"
-    unset = text(base)
-    for value in ("off", "0", "maybe"):
-        monkeypatch.setenv("SALA_CHAT_LAYER", value)
-        assert text(base) == unset, value
-    monkeypatch.setenv("SALA_CHAT_LAYER", "on")
-    on = text(base)                                                   # read at each page load: the same running app
-    for trace in ("chatlayer", "chat-layer", "SalaThreadLayer"):
-        assert trace not in unset, trace
-    lines = on.splitlines(True)
-    added = [line for line in lines if "static/chatlayer." in line]
-    assert len(added) == 2
-    assert "".join(line for line in lines if line not in added) == unset
-    sheet = re.search(r'<link rel="stylesheet" href="static/chatlayer\.css\?v=[^"{}]+">', on)
-    script = re.search(r'<script src="static/chatlayer\.js\?v=[^"{}]+"></script>', on)
+    page = text(base)
+    lines = page.splitlines(True)
+    assert len([line for line in lines if "static/chatlayer." in line]) == 2
+    assert "<!--chat-layer-->" not in page and "<!--/chat-layer-->" not in page
+    sheet = re.search(r'<link rel="stylesheet" href="static/chatlayer\.css\?v=[^"{}]+">', page)
+    script = re.search(r'<script src="static/chatlayer\.js\?v=[^"{}]+"></script>', page)
     assert sheet and script
-    assert sheet.start() > on.index('href="static/termclip.css')
-    assert script.start() < on.index('<script src="static/app.js')
-    monkeypatch.setenv("SALA_CHAT_LAYER", "off")
-    assert text(base) == unset
+    assert sheet.start() > page.index('href="static/termclip.css')
+    assert script.start() < page.index('<script src="static/app.js')
+    # SALA_CHAT_LAYER is retired: whatever a leftover line or variable says, the page is the same and nothing fails
+    (tmp_path / "sala-config").write_text("SALA_CHAT_LAYER=off   # the retired switch\n", encoding="utf-8")
+    for value in ("off", "0", "maybe", "on"):
+        monkeypatch.setenv("SALA_CHAT_LAYER", value)
+        assert text(base) == page, value
+    assert not hasattr(C, "chat_layer")
 
 
 def test_both_files_are_served(served):
@@ -141,20 +107,6 @@ def add_session(served, name: str, sid: str, lines: list[dict]) -> int:
     project.mkdir(parents=True, exist_ok=True)
     write(project / f"{sid}.jsonl", lines)
     return pid
-
-
-def test_no_api_answer_depends_on_the_setting_for_the_chat_session_or_another(served, monkeypatch):
-    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
-    lines = [human("go", 1), assistant("Looking.", 1, stop="tool_use", tool=True), tool_result(1), assistant("Done.", 2),
-             peer("Another Claude session sent a message:\nfrom: demo-third\n\nBuilt.", 3), assistant("Noted.", 4)]
-    write(transcript_file(served), lines)
-    other = add_session(served, OTHER, OTHER_SID, lines)
-    paths = ["/api/sessions", "/api/chat", "/api/chat/thread", "/api/chat/thread?replies=1", f"/api/s/{os.getpid()}/transcript",
-             f"/api/s/{other}/transcript"]
-    off = {p: get(served["url"] + p)[2] for p in paths}
-    monkeypatch.setenv("SALA_CHAT_LAYER", "on")
-    assert {p: get(served["url"] + p)[2] for p in paths} == off
-    assert "Looking." in json.dumps(off[f"/api/s/{other}/transcript"]) and "Noted." in json.dumps(off[f"/api/s/{other}/transcript"])
 
 
 # ── the shared script's handover ─────────────────────────────────────────────
