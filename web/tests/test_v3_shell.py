@@ -22,7 +22,9 @@ import re
 import shutil
 import stat
 import subprocess
+import time
 from html import escape
+from pathlib import Path
 from urllib.parse import urljoin
 
 import pytest
@@ -94,11 +96,14 @@ def test_the_v3_script_comes_before_app_js_and_its_sheet_after_the_page_s(client
     assert client.get("/static/v3.js").status_code == 200 and client.get("/static/v3.css").status_code == 200
 
 
-@pytest.mark.parametrize("path", ["/v3/nope", "/v3/s", "/v3/s/", "/v3/lane", "/v3/lane/", "/v3/lane/a/b", "/v3/overview/x", "/v3/new/x",
-                                  "/v3/Overview", "/v3/v3", "/v3x", "/v3/static/app.js", "/v3/chat", "/v3/terminal"])
-def test_a_v3_path_that_is_no_view_is_not_found_as_the_old_ones_are(client, path):
+@pytest.mark.parametrize("path, old, old_status", [
+    ("/v3/nope", "/nope", 404), ("/v3/s", "/s", 307), ("/v3/s/", "/s/", 404), ("/v3/lane", "/lane", 404), ("/v3/lane/", "/lane/", 404),
+    ("/v3/lane/a/b", "/lane/a/b", 404), ("/v3/overview/x", "/overview/x", 404), ("/v3/new/x", "/new/x", 404),
+    ("/v3/Overview", "/Overview", 404), ("/v3/v3", "/v3", 200), ("/v3x", "/x", 404), ("/v3/static/app.js", "/static/app.js", 200),
+    ("/v3/chat", "/chat", 302), ("/v3/terminal", "/terminal", 200)])
+def test_a_v3_path_that_is_no_view_is_not_found_whatever_the_old_path_under_it_answers(client, path, old, old_status):
     assert client.get(path).status_code == 404
-    assert client.get(path.replace("/v3", "", 1) or "/").status_code in (200, 404)   # (the old path's own answer is test_addresses.py's)
+    assert client.get(old, follow_redirects=False).status_code == old_status   # the old path's own answer (test_addresses.py has the rest)
 
 
 def test_the_old_terminal_query_redirects_from_v3_as_from_the_root(client):
@@ -133,7 +138,7 @@ def test_the_old_page_with_the_v3_link_off_is_the_markup_without_the_v3_blocks_b
     monkeypatch.delenv("SALA_WEB_V3_LINK", raising=False)
     served = client.get(path).text
     assert served == golden(base)
-    assert "v3" not in served.replace("sala-web-version", "").lower() or True
+    assert "v3" not in served.replace("sala-web-version", "").lower()
     assert "data-ui" not in served and "static/v3." not in served and "v3-entry" not in served and "v3link" not in served
 
 
@@ -247,23 +252,74 @@ def test_the_version_is_read_again_in_the_background_every_ten_minutes_and_never
     assert all(cmd == ["sala"] for cmd in ran)
 
 
-def test_a_reading_that_raises_leaves_the_next_one_free_to_run():
-    clock, later = Clock(), []
+def test_a_reading_that_raises_is_an_empty_one_and_waits_its_interval_like_any_result():
+    clock, later, n = Clock(), [], []
+
+    def read(cmd):
+        n.append(1)
+        if len(n) in (2, 3):
+            raise RuntimeError("boom")
+        return "sala v1"
+    v = A.SalaVersion(["sala"], clock=clock, read=read, spawn=later.append)
+    assert v.get() == "sala v1"
+    clock.now += 600
+    v.get()
+    later.pop()()   # the background reading raises: no exception, the line goes, the flag is let go
+    assert v.get() == "" and later == [] and len(n) == 2, "the failure is kept for the interval, not run again at once"
+    clock.now += 600
+    v.get()
+    assert len(later) == 1, "the flag that holds a second start was let go"
+    later.pop()()
+    assert v.get() == "" and len(n) == 3
+
+
+def test_a_first_reading_that_raises_is_not_run_again_by_each_request():
     n = []
 
     def read(cmd):
         n.append(1)
-        if len(n) == 2:
-            raise RuntimeError("boom")
-        return "sala v1"
-    v = A.SalaVersion(["sala"], clock=clock, read=read, spawn=later.append)
-    v.get()
-    clock.now += 600
-    v.get()
-    with pytest.raises(RuntimeError):
-        later.pop()()
-    v.get()
-    assert len(later) == 1, "the flag that holds a second start was let go"
+        raise RuntimeError("boom")
+    v = A.SalaVersion(["sala"], clock=Clock(), read=read, spawn=lambda fn: None)
+    assert [v.get() for _ in range(5)] == [""] * 5 and len(n) == 1
+
+
+def test_the_config_has_no_version_when_sala_prints_bytes_that_are_not_utf_8_and_still_answers(tmp_path):
+    c = app_client(tmp_path, sala_cmd=[str(fake_sala(tmp_path, "printf 'sala \\377\\376 v1\\n'; exit 3"))])
+    for _ in range(3):
+        r = c.get("/api/config")
+        assert r.status_code == 200 and "salaVersion" not in r.json()
+    assert calls(tmp_path) == 1
+    two = tmp_path / "two"
+    two.mkdir()
+    r = app_client(two, sala_cmd=[str(fake_sala(two, "printf 'sala \\377 v1\\n'"))]).get("/api/config")
+    assert r.status_code == 200 and r.json()["salaVersion"] == "sala \ufffd v1", "bytes that are no UTF-8 are replaced, not fatal"
+
+
+def test_the_version_is_read_from_the_install_place_when_sala_is_not_on_the_path(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home / ".local" / "bin").mkdir(parents=True)
+    fake_sala(home / ".local" / "bin", "echo 'sala v9.9.9'", name="sala-only-here")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert shutil.which("sala-only-here") is None
+    r = app_client(tmp_path, sala_cmd=["sala-only-here"]).get("/api/config")
+    assert r.status_code == 200 and r.json()["salaVersion"] == "sala v9.9.9"
+
+
+def test_a_command_that_outlasts_the_timeout_is_stopped_with_its_children_and_the_config_still_answers(tmp_path, monkeypatch):
+    monkeypatch.setattr(A, "SALA_VERSION_TIMEOUT", 0.5)
+    stub = fake_sala(tmp_path, f'sleep 30 &\necho $! > "{tmp_path}/child"\nwait')   # a child that holds the pipe open past the timeout
+    t0 = time.monotonic()
+    r = app_client(tmp_path, sala_cmd=[str(stub)]).get("/api/config")
+    assert r.status_code == 200 and "salaVersion" not in r.json()
+    assert time.monotonic() - t0 < 10, "the read is not held by the child"
+    pid = int((tmp_path / "child").read_text())
+    for _ in range(50):
+        if not Path(f"/proc/{pid}").exists() or Path(f"/proc/{pid}/stat").read_text().split(") ")[-1][0] == "Z":
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("the child of the stopped command still runs")
 
 
 # ── address.js on /v3 ────────────────────────────────────────────────────────

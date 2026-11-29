@@ -1123,9 +1123,9 @@ other address, so the page at `/` is the same bytes as without it; `tests/test_v
 and a path without it is no view of that page; the `<base>` still climbs back to the app's root.
 
 `GET /api/config` carries `salaVersion`, the first line `sala --version` prints (for example `sala v0.1.0-39-g30121e9`, at most 40
-characters). The command (`SALA_WEB_SALA_CMD`, default `sala`) runs once, at the first read of the config after the server starts, and again
-in the background when a read finds the last one older than 10 minutes, never for a request; when it fails or prints nothing the key is not
-there. `/v3` shows the line as the last row of the ⋯ menu (`v3.js` reads a copy of the page's own `api/config` answers, so it adds no request).
+characters). The command (`SALA_WEB_SALA_CMD`, default `sala`, found on PATH or else in `~/.local/bin` as for every other sala call) runs once, at the first read of the config after the server starts, and again
+in the background when a read finds the last one older than 10 minutes, never for a request; when it fails, times out (5 s; the command and
+its children are stopped) or prints nothing the key is not there, and that result is kept for the same 10 minutes. `/v3` shows the line as the last row of the ⋯ menu (`v3.js` reads a copy of the page's own `api/config` answers, so it adds no request).
 
 `SALA_WEB_V3_LINK` (sala's config file or the environment; `1`, `on`, `yes` or `true`; off by default) adds a last row to the old page's ⋯
 menu, "Open the new page", a link to `/v3` in the same window. With it off the old page has no such row.

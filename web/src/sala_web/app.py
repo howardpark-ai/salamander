@@ -328,6 +328,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -455,15 +456,28 @@ def _git_commit(start: Path | None = None) -> str:
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
+SALA_VERSION_TIMEOUT = 5.0   # seconds `<sala> --version` may take
+
+
 def _read_sala_version(cmd: list[str]) -> str:
-    """What `<sala> --version` prints, its first line trimmed to 40 characters; "" when the command is missing, fails, times out or prints nothing."""
+    """What `<sala> --version` prints, its first line trimmed to 40 characters; "" when the command is missing, fails, times out or prints
+    nothing. The output is decoded with replacement, so no output makes it raise. The command runs in a process group of its own, which a
+    timeout kills whole: a child that inherited the pipe cannot hold the read past the timeout."""
     try:
-        out = subprocess.run([*cmd, "--version"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
+        proc = subprocess.Popen([*cmd, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+    except (OSError, ValueError):
         return ""
-    if out.returncode != 0:
+    try:
+        out, _ = proc.communicate(timeout=SALA_VERSION_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(OSError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
         return ""
-    lines = out.stdout.strip().splitlines()
+    if proc.returncode != 0:
+        return ""
+    lines = out.decode("utf-8", "replace").strip().splitlines()
     return " ".join(lines[0].split())[:40] if lines else ""
 
 
@@ -480,18 +494,23 @@ class SalaVersion:
         self._text = ""
         self._at: float | None = None
 
-    def _refresh(self) -> None:
+    def _attempt(self) -> str:
+        """One reading; a reading that raises counts as an empty one, so a failure waits `every` seconds like any other result."""
         try:
-            text = self._read(self._cmd)
-        finally:
-            with self._lock:
-                self._busy = False
-        self._text, self._at = text, self._clock()
+            return self._read(self._cmd)
+        except Exception:
+            return ""
+
+    def _refresh(self) -> None:
+        text = self._attempt()
+        with self._lock:
+            self._busy = False
+            self._text, self._at = text, self._clock()
 
     def get(self) -> str:
         with self._lock:
             if self._at is None:   # the first read: inline, under the lock, so that two first requests run the command once
-                self._text, self._at = self._read(self._cmd), self._clock()
+                self._text, self._at = self._attempt(), self._clock()
                 return self._text
             due = not self._busy and self._clock() - self._at >= self._every
             if due:
@@ -802,7 +821,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return [lane for lane in S.SPAWN_LANES if lane not in d]
     prefs_path = settings.state_dir / "prefs.json"
     commit = _git_commit()
-    sala_version = SalaVersion(settings.sala_cmd)
+    sala_version = SalaVersion(SP.resolve_cmd(settings.sala_cmd))
     # set when the server starts shutting down (a restart): open SSE streams end at once instead of holding the stop
     shutting_down = threading.Event()
 
