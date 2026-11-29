@@ -4,7 +4,7 @@
 # name (refused, --id named); an ambiguous id (two live rows, a prefix on several, a session that also holds another live claude) refused with the
 # candidates and nothing touched; a dead row or one without a tmux pane not acted on; `--dry-run` in every form touching nothing; an orphan row refused by
 # retire (forget-row named) and dropped by `forget-row`. The last sections: a retire ASKS stackshot FIRST (a stub client.py: called once with project, name and sender sala-retire, before
-# the pane is closed; not in --dry-run; 200 line removed / dropped / not listed and a 404 go on, said in words; 502, 422, 409, 403, 400, a failing client or a timeout REFUSE the retire
+# the pane is closed; not in --dry-run; 200 line removed / dropped / not listed go on, said in words (a "not listed" or 404 for the row's project is asked again for the project the record names the session on; a 404 with no other project REFUSES); 502, 422, 409, 403, 400, a failing client or a timeout REFUSE the retire
 # with stackshot's reason and leave the pane, the row and the lane as they are; a missing client.py or a session with no project goes on; a throwaway's name, a side session and
 # sala's shell are not asked; no second call after the pane is gone). The guardrails (--busy, --skip-writeup, --self, --leave-items, close-shell) are tests/retire-verbs.sh's.
 # Isolated HOME, a private tmux socket, the compiled fake claude (tests/fake-claude.c).
@@ -352,7 +352,7 @@ untouched "$s0" "forget-row sala-rq6 --dry-run"
 out=$("$SALA" forget-row sala-rq6 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$(row sala-rq6)" ] && [ "$(ncalls)" = $((n0 + 1)) ] && echo "$out" | grep -q "^ℹ stackshot removed 'sala-rq6' from projects/foo's agents" && ok "orphan forget-row: row gone, one call after it" || bad "orphan forget-row: rc=$rc calls=$(ncalls) $out"
 
-echo "== the agent entry: asked once, and FIRST (no second call after the pane is gone); a 404 and not listed go on; the closed exceptions are not asked"
+echo "== the agent entry: asked once, and FIRST (no second call after the pane is gone); not listed goes on, a 404 does not; the closed exceptions are not asked"
 mode ok; : > "$CALLS"; kill_wait sala-rq2
 tagged sala-rq2 "$UQ2" projects/foo
 out=$("$SALA" retire sala-rq2 --keep-web 2>&1); rc=$?
@@ -388,9 +388,71 @@ cat > "$HOME/c404.py" <<'PY'
 import sys
 print("stackshot: agent not retired [404] no such project projects/foo"); sys.exit(1)
 PY
-tagged sala-rq2 "$UQ2" projects/foo
+tagged sala-rq2 "$UQ2" projects/foo; c=$(pane_claude sala-rq2)
 out=$(SALA_STACKSHOT_CLIENT="$HOME/c404.py" "$SALA" retire sala-rq2 --keep-web 2>&1); rc=$?
-[ "$rc" = 0 ] && echo "$out" | grep -qF "stackshot has no project projects/foo (404" && ! tmux has-session -t =sala-rq2 2>/dev/null && ok "a 404 (no such project): the retire goes on, said in words" || bad "404: rc=$rc $out"
+[ "$rc" != 0 ] && echo "$out" | grep -qF "stackshot has no project projects/foo (404" && echo "$out" | grep -qF "sala sessions tag sala-rq2 --project" && tmux has-session -t =sala-rq2 2>/dev/null && kill -0 "$c" 2>/dev/null \
+    && ok "a 404 (no such project) with no other project to ask: the retire is refused with the reason and the fix, the pane is left" || bad "404: rc=$rc $out"
+mode ok; out=$("$SALA" retire sala-rq2 --keep-web 2>&1); rc=$?
+[ "$rc" = 0 ] && ! tmux has-session -t =sala-rq2 2>/dev/null && ok "(cleanup) the same session retires once the answer is ok" || bad "404 cleanup: rc=$rc $out"
+
+echo "== the agent entry: a row whose project does not list the session, while the project record names it on another: that project is asked too"
+# a client that answers per project: $HOME/pj-answers holds "<project> <ok|notlisted|404|409>" lines; a project not in it answers not listed
+cat > "$HOME/pj-client.py" <<'PY'
+import os, sys
+home = os.environ["HOME"]
+if sys.argv[1:3] in (["get", "roles"], ["get", "state-files"], ["get", "projects-record"]):
+    print("stackshot: not read [0] URLError: <urlopen error [Errno 111] Connection refused>", file=sys.stderr); sys.exit(1)
+open(home + "/client-calls.txt", "a").write("\x1f".join(sys.argv[1:]) + "\n")
+ans = dict(l.split() for l in open(home + "/pj-answers").read().splitlines() if l.strip())
+a = ans.get(sys.argv[3], "notlisted")
+if a == "404": print("stackshot: agent not retired [404] no such project " + sys.argv[3]); sys.exit(1)
+if a == "409": print("stackshot: agent not retired [409] a rename or retire of " + sys.argv[3] + " is in progress; try again"); sys.exit(1)
+print('{"result": "line removed"}' if a == "ok" else '{"result": "not listed"}')
+PY
+python3 - "$HOME/rec-moved.json" <<'PY'
+import datetime, json, sys
+def agents(*ns): return {n: {"front": True, "role": "front", "mandate_line": "m"} for n in ns}
+t = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+json.dump({"schema": 1, "generated": t, "by_key": {"projects/foo": "prj_1", "projects/bar": "prj_2", "projects/baz": "prj_3"},
+           "projects": {"prj_1": {"id": "prj_1", "key": "projects/foo", "agents": {}},
+                        "prj_2": {"id": "prj_2", "key": "projects/bar", "agents": agents("sala-rq20", "sala-rq21", "sala-rq22", "sala-rq23")},
+                        "prj_3": {"id": "prj_3", "key": "projects/baz", "agents": agents("sala-rq23")}}}, open(sys.argv[1], "w"))
+PY
+UQ20=0a000020-0000-4000-8000-0000000000b0 UQ21=0a000021-0000-4000-8000-0000000000b1 UQ22=0a000022-0000-4000-8000-0000000000b2 UQ23=0a000023-0000-4000-8000-0000000000b3 UQ24=0a000024-0000-4000-8000-0000000000b4 UQ25=0a000025-0000-4000-8000-0000000000b5
+export SALA_STACKSHOT_CLIENT="$HOME/pj-client.py"
+# (a) the row says projects/foo (not listed there), the record has the session on projects/bar: bar is asked next, the retire goes on
+printf 'projects/foo notlisted\nprojects/bar ok\n' > "$HOME/pj-answers"; : > "$CALLS"; tagged sala-rq20 "$UQ20" projects/foo
+out=$(SALA_PROJECT_RECORD="$HOME/rec-moved.json" "$SALA" retire sala-rq20 --dry-run 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(ncalls)" = 0 ] && echo "$out" | grep -qF "names the session on another project, that one is asked too" && ok "--dry-run: says the project record's project is asked too, makes no call" || bad "(a) dry: rc=$rc calls=$(ncalls) $out"
+out=$(SALA_PROJECT_RECORD="$HOME/rec-moved.json" "$SALA" retire sala-rq20 --keep-web 2>&1); rc=$?; echo "$out" | sed 's/^/    /'
+[ "$rc" = 0 ] && [ "$(ncalls)" = 2 ] && [ "$(sed -n 1p "$CALLS" | tr '\037' ' ')" = "post project-agent-retire projects/foo sala-rq20 --sender sala-retire" ] && [ "$(lastcall)" = "post project-agent-retire projects/bar sala-rq20 --sender sala-retire" ] \
+    && echo "$out" | grep -qF "stackshot removed 'sala-rq20' from projects/bar's agents" && echo "$out" | grep -qF "its registry row named another project" && ! tmux has-session -t =sala-rq20 2>/dev/null \
+    && grep -qF "sala-rq20: projects/foo does not have it (not listed), but stackshot's records name it on projects/bar: asking projects/bar too" "$RLOGF" \
+    && ok "row project says not listed, the record names another: that one is asked, takes it off, the retire goes on, the log says why" || bad "(a) moved: rc=$rc calls=$(ncalls) $out"
+# (b) a session on NO record's map, whose row names a project that says not listed: stays ok, one call
+printf 'projects/foo notlisted\n' > "$HOME/pj-answers"; : > "$CALLS"; tagged sala-rq24 "$UQ24" projects/foo
+out=$(SALA_PROJECT_RECORD="$HOME/rec-moved.json" "$SALA" retire sala-rq24 --keep-web 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(ncalls)" = 1 ] && echo "$out" | grep -qF "'sala-rq24' is not on projects/foo's agents" && ! tmux has-session -t =sala-rq24 2>/dev/null && ok "on no record's map: one call, not listed, the retire goes on" || bad "(b) nowhere: rc=$rc calls=$(ncalls) $out"
+# (c) the row's project is a key stackshot does not have (404), the record names the session on projects/bar: bar is asked, the retire goes on
+printf 'projects/foo 404\nprojects/bar ok\n' > "$HOME/pj-answers"; : > "$CALLS"; tagged sala-rq21 "$UQ21" projects/foo
+out=$(SALA_PROJECT_RECORD="$HOME/rec-moved.json" "$SALA" retire sala-rq21 --keep-web 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(ncalls)" = 2 ] && [ "$(lastcall)" = "post project-agent-retire projects/bar sala-rq21 --sender sala-retire" ] && ! tmux has-session -t =sala-rq21 2>/dev/null && ok "a 404 for the row's project, the record names another: that one is asked, the retire goes on" || bad "(c) 404 moved: rc=$rc calls=$(ncalls) $out"
+# (d) the record's project refuses (409 in progress): the retire is refused with that reason and the pane is left; asking again is the way out
+printf 'projects/foo notlisted\nprojects/bar 409\n' > "$HOME/pj-answers"; : > "$CALLS"; tagged sala-rq22 "$UQ22" projects/foo; c=$(pane_claude sala-rq22)
+out=$(SALA_PROJECT_RECORD="$HOME/rec-moved.json" "$SALA" retire sala-rq22 --keep-web 2>&1); rc=$?
+[ "$rc" != 0 ] && [ "$(ncalls)" = 2 ] && echo "$out" | grep -qF "stackshot refused to take 'sala-rq22' off projects/bar (409)" && tmux has-session -t =sala-rq22 2>/dev/null && kill -0 "$c" 2>/dev/null && ok "the record's project answers 409: the retire is refused with its reason, the pane is left" || bad "(d) 409: rc=$rc calls=$(ncalls) $out"
+printf 'projects/bar ok\n' > "$HOME/pj-answers"; out=$(SALA_PROJECT_RECORD="$HOME/rec-moved.json" "$SALA" retire sala-rq22 --keep-web 2>&1); rc=$?
+[ "$rc" = 0 ] && ! tmux has-session -t =sala-rq22 2>/dev/null && ok "(cleanup) asked again once it answers ok, the retire goes through" || bad "(d) again: rc=$rc $out"
+# (e) the session is on two projects' maps and the row lists neither: the first that answers something other than not listed ends the asking
+printf 'projects/foo notlisted\nprojects/bar ok\nprojects/baz ok\n' > "$HOME/pj-answers"; : > "$CALLS"; tagged sala-rq23 "$UQ23" projects/foo
+out=$(SALA_PROJECT_RECORD="$HOME/rec-moved.json" "$SALA" retire sala-rq23 --keep-web 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(ncalls)" = 2 ] && [ "$(lastcall)" = "post project-agent-retire projects/bar sala-rq23 --sender sala-retire" ] && ! tmux has-session -t =sala-rq23 2>/dev/null && ok "on two projects' maps: asked in order, the first answer that is not 'not listed' ends it" || bad "(e) two: rc=$rc calls=$(ncalls) $out"
+# (f) the project record cannot answer (no file): the roles list's project is asked after the row's
+printf '%s\n' '{"sessions": {"sala-rq25": {"project": "projects/bar", "role": "front"}}}' > "$HOME/roles-g.json"
+printf 'projects/foo notlisted\nprojects/bar ok\n' > "$HOME/pj-answers"; : > "$CALLS"; tagged sala-rq25 "$UQ25" projects/foo
+out=$(SALA_PROJECT_RECORD="$HOME/no-such-record.json" SALA_ROLES_FILE="$HOME/roles-g.json" "$SALA" retire sala-rq25 --keep-web 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(ncalls)" = 2 ] && [ "$(lastcall)" = "post project-agent-retire projects/bar sala-rq25 --sender sala-retire" ] && ! tmux has-session -t =sala-rq25 2>/dev/null && ok "no project record: the roles list's project is asked after the row's" || bad "(f) roles: rc=$rc calls=$(ncalls) $out"
+export SALA_STACKSHOT_CLIENT="$HOME/fake-client.py"; mode ok
 # the exceptions: a throwaway's name, a side session; stackshot is not asked even when it would refuse
 mode 409; n0=$(ncalls)
 hand sala-test-thrw "$UQ4" sala-test-thrw; "$SALA" adopt sala-test-thrw >/dev/null 2>&1; "$SALA" sessions tag sala-test-thrw --project projects/foo --role front >/dev/null 2>&1

@@ -1455,7 +1455,7 @@ retire_project_of() {  # <session> [<conversation id>] → sets RETIRE_PROJ (the
 retire_log() { local _t; _iso_now_r _t; echo "[$_t] $*" >> "$SALA_LOG_DIR/salamander-retire.log" 2>/dev/null; true; }
 _retire_call() {  # <session> <project> [<where the project came from>] → the one `post project-agent-retire` call and its log line. rc 0 the call was made (RD_RC its exit, RD_FULL its output, RD_OUT the last line, RD_SHOWN that line cut in the middle, RD_STATUS and RD_WHY the "[status] reason" of a refusal, RD_C the client) · rc 2 no call was made (RD_WHY says why: no project, not a hub page key, no client.py)
     local n=$1 proj=$2 src=${3:-}
-    RD_RC="" RD_FULL="" RD_OUT="" RD_SHOWN="" RD_STATUS="" RD_WHY="" RD_C=""
+    RD_RC="" RD_FULL="" RD_OUT="" RD_SHOWN="" RD_STATUS="" RD_WHY="" RD_C="" RD_PROJ=$proj
     if [ -z "$proj" ]; then RD_WHY="no project known for it"; retire_log "$n: no project known for it, so stackshot was not asked to drop an agent entry"; return 2; fi
     [ -z "$src" ] || retire_log "$n: its project $proj came from $src"
     if ! page_key_ok "$proj"; then RD_WHY="its project '$proj' is not a hub page key"; retire_log "$n: its project '$proj' is not a hub page key, so stackshot was not asked to drop an agent entry"; return 2; fi
@@ -1470,9 +1470,45 @@ _retire_call() {  # <session> <project> [<where the project came from>] → the 
     retire_log "$n: project-agent-retire $proj (label $SALA_RETIRE_SENDER) → exit $RD_RC${RD_SHOWN:+: $RD_SHOWN}"
     return 0
 }
+# THE RECORD'S PROJECT WINS OVER A STALE ROW: a registry row's `project` is written when the session is spawned or tagged and is not moved when the agent's entry later
+# moves to another project (a rename and a move on stackshot's side leave the row on the old one), so stackshot's "not listed" for the row's project is not yet "the session is
+# on no record". _retire_call_follow asks again when the answer is "not listed" or a 404 (a key stackshot does not have): once for each other project whose agents map names the
+# session in stackshot's project record (project_record_agent, no page key), else, only when that record cannot answer, once for the project of stackshot's roles list. It stops at the
+# first answer that is not "not listed" or a 404; that call's answer is the answer (RD_*, RD_PROJ the project it was for, RD_FOLLOWED the extra projects asked). A session no
+# record names stays "not listed", and a 404 with no other project to ask stays a 404 (the callers refuse on it).
+RD_FOLLOWED=""
+_retire_other_projects() {  # <session> <project already asked> → stdout the other project keys that list <session>, one per line (empty when none, or when the record cannot say)
+    local n=$1 asked=$2 rec rrc p k rf
+    rec=$(project_record_agent "" "$n" "" unique); rrc=$?
+    case "$rrc" in
+        0|4) p=$(sed -n 1p <<< "$rec"); p=${p#listed on }; p=${p// and /, }
+             while IFS= read -r k; do [ -z "$k" ] || [ "$k" = "$asked" ] || echo "$k"; done < <(tr ',' '\n' <<< "$p" | sed 's/^ *//; s/ *$//') ;;
+        1) if record_file_r rf roles; then p=$(_roles_project "$n" < "$rf"); [ -z "$p" ] || [ "$p" = "$asked" ] || echo "$p"; fi ;;
+    esac
+}
+_retire_stale() {  # → 0 when the last call's answer is "not listed" or a 404: no record of the project that was asked has the session
+    if [ "$RD_RC" = 0 ]; then case $RD_FULL in *'"result": "not listed"'*) return 0 ;; esac
+    elif [ "$RD_RC" != 124 ] && [ "$RD_STATUS" = 404 ]; then return 0; fi
+    return 1
+}
+_retire_call_follow() {  # same arguments and returns as _retire_call
+    local n=$1 first=$2 k
+    RD_FOLLOWED=""
+    _retire_call "$@" || return $?
+    _retire_stale || return 0
+    while IFS= read -r k; do
+        page_key_ok "$k" || continue
+        retire_log "$n: $RD_PROJ does not have it ($(if [ "$RD_RC" = 0 ]; then echo 'not listed'; else echo '404'; fi)), but stackshot's records name it on $k: asking $k too"
+        RD_FOLLOWED="${RD_FOLLOWED:+$RD_FOLLOWED }$k"
+        _retire_call "$n" "$k" "stackshot's records (its registry row's project $first does not list it)" || return $?
+        _retire_stale || return 0
+    done < <(_retire_other_projects "$n" "$first")
+    return 0
+}
 retire_drop_agent() {  # <session> <project> [<where the project came from>] → asks stackshot to take the agent off its project AFTER the fact (forget-row: its pane is already gone, so there is none to protect); ALWAYS 0: the outcome is a log line and an "ℹ" line, never an error. A retire of a live pane asks FIRST instead (retire_ask_first, below)
     local n=$1 proj=$2 said
-    _retire_call "$@" || return 0
+    _retire_call_follow "$@" || return 0
+    proj=$RD_PROJ   # the project the answer is for: the record's, when the row's did not list the session
     local rc=$RD_RC full=$RD_FULL status=$RD_STATUS why=$RD_WHY shown=$RD_SHOWN c=$RD_C
     if [ "$rc" = 0 ]; then
         case $full in   # the client prints stackshot's JSON on one line: {"result": "line removed" | "dropped" | "not listed", ...}
@@ -1481,6 +1517,7 @@ retire_drop_agent() {  # <session> <project> [<where the project came from>] →
             *'"result": "not listed"'*)   said="'$n' is not on $proj's agents and not pending in stackshot: nothing to remove" ;;
             *)                            said="stackshot told to drop '$n' from $proj's agents${shown:+: $shown}" ;;
         esac
+        [ -z "$RD_FOLLOWED" ] || said="$said (its registry row named another project, which does not list it: $proj is the one the project record names)"
         echo "ℹ $said"
     elif [ "$rc" != 124 ] && [ "$status" = 502 ]; then   # gbrain did not give or take the page: the line may or may not be off it (the reason says which); the retire is done
         echo "ℹ stackshot could not finish taking '$n' off $proj's agents (502: $why): the retire itself is done; if the line is still on the page, ask again: python3 $c post project-agent-retire $proj $n --sender $SALA_RETIRE_SENDER; if the reason says the timeline line was not written, the line is gone (asking again then answers \"not listed\"): add the timeline line by hand"
@@ -1499,7 +1536,8 @@ RETIRE_ASKED="" RETIRE_ASKED_WHY=""
 retire_ask_first() {
     local n=$1 proj=$2
     RETIRE_ASKED="" RETIRE_ASKED_WHY=""
-    if ! _retire_call "$@"; then RETIRE_ASKED="stackshot was not asked about '$n' ($RD_WHY): it is on no project's record from here"; return 0; fi
+    if ! _retire_call_follow "$@"; then RETIRE_ASKED="stackshot was not asked about '$n' ($RD_WHY): it is on no project's record from here"; return 0; fi
+    proj=$RD_PROJ   # the project the answer is for: the record's, when the row's did not list the session
     if [ "$RD_RC" = 0 ]; then
         case $RD_FULL in
             *'"result": "line removed"'*) RETIRE_ASKED="stackshot removed '$n' from $proj's agents (it is off the project record)" ;;
@@ -1507,9 +1545,12 @@ retire_ask_first() {
             *'"result": "not listed"'*)   RETIRE_ASKED="'$n' is not on $proj's agents and not pending in stackshot: nothing to remove" ;;
             *)                            RETIRE_ASKED_WHY="stackshot answered exit 0 with an answer sala cannot read (${RD_SHOWN:-nothing}): the record may or may not be changed"; return 1 ;;
         esac
+        [ -z "$RD_FOLLOWED" ] || RETIRE_ASKED="$RETIRE_ASKED (its registry row named another project, which does not list it: $proj is the one the project record names)"
         return 0
     fi
-    if [ "$RD_RC" != 124 ] && [ "$RD_STATUS" = 404 ]; then RETIRE_ASKED="stackshot has no project $proj (404: $RD_WHY), so '$n' is on no record of it"; return 0; fi
+    if [ "$RD_RC" != 124 ] && [ "$RD_STATUS" = 404 ]; then   # a project key stackshot does not have is no "not listed": the row names a project that is not there, and the record names no other for the session
+        RETIRE_ASKED_WHY="stackshot has no project $proj (404: $RD_WHY), and no project record names '$n' on another: the row's project is wrong; set the right one with: sala sessions tag $n --project <page key> (or --project-key), then retire again"; return 1
+    fi
     if [ "$RD_RC" = 124 ]; then RETIRE_ASKED_WHY=$RD_FULL
     elif [ -n "$RD_STATUS" ]; then RETIRE_ASKED_WHY="stackshot refused to take '$n' off $proj ($RD_STATUS): $RD_WHY"
     else RETIRE_ASKED_WHY="stackshot could not be asked to take '$n' off $proj (exit $RD_RC${RD_SHOWN:+: $RD_SHOWN})"; fi
