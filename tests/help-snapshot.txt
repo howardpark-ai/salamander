@@ -79,6 +79,8 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander machines [--json]       read-only: the fleet's machines, one line each: name, board letter, hostname, ssh alias, the host roles it holds (sala-host, stackshot-host),
                                      retired or not, and which machine files name it; a machine one file names and another does not is listed with the missing parts empty.
                                      Reads the owner's files (SALA_FLEET_NAMES and the files beside it, SALA_MACHINE_FOLLOW_MACHINES); needs no running sala and no sala-web. Exit 0, 2 usage or no files named
+  salamander retire-machine NAME [--also WORD]... [--dry-run]   a retired machine leaves no trace: every place its name lives on this box (docs/machine-places.tsv) is backed up to
+                                     ~/.local/state/salamander/retire-backup/NAME-<date>/ and cleared, then searched again; exit 1 while a hit remains, 3 for a live machine. A session queues it: sala op retire-machine NAME --from ME --words "…"
   salamander host ROLE [--field FIELD | --set HOST]   which machine hosts sala or stackshot now (ROLE: sala | stackshot): the holds script's `host`, so hostname|ipv4|ipv6|ssh, or one value with
                                      --field hostname|ipv4|ipv6|ssh; --set HOST records a new host (only a move does that) through the script's `set-host`, which locks, refuses an unlisted host and
                                      writes nothing then. Its output and exit code pass through unchanged; no running sala or sala-web is needed
@@ -115,6 +117,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander unpark NAME [--dry-run]  bring a conversation parked by "← for agents" back into its pane (see lib/unpark.sh)
   salamander op <verb> [args…] --from NAME --words "<the owner's words>"   queue a fleet operation for `watch` to run with no model (lib/op.sh):
                                      recycle [--update] [--force] · update [HOST…|--fleet] · revive [--only NAME]… [--force] ·
+                                     retire-machine NAME [--also WORD]… (the owner's words: a retired machine's traces cleared from this box, backed up first; docs/machine-places.tsv) ·
                                      retire NAME|--id ID [--keep-web] [--busy] [--skip-writeup] [--self] [--leave-items] (a side session: refused until `side done` wrote its marker; --skip-writeup the one bypass; NO --words only for a throwaway: a row with the throwaway tag a bare spawn sets, by any session between turns; a row without the tag, by its spawner, or by any session when NAME is a scratch-*, *-check-*, *-test-* or *-probe-* name (any session: and no live spawner); never with a bypass flag, --keep-web or --id, and only when the project record confirms NAME is on no agents map) · close-shell NAME [--busy] · forget-row NAME · rename OLD NEW · lane <lane> <session>…|<lane> --all|default <lane>|fallback <lane> ·
                                      revive|wake --only NAME --cwd DIR [--force] (--force: revive only): that one session relaunched in DIR and DIR written into its pane-map row; the owner's words only, never --item or --why ·
                                      sleep|wake --only NAME… (--item board#N | --why "<reason>"; no --words) · model <model> [--effort <level>] <session>…|--clear <session>… (several sessions in ONE operation, ONE result notice) or the single-session <session> <model> [--effort <level>]|<session> --clear · provision [--only STEPS] [HOST…] · spawn NAME --project <page key> --role front|back [--mandate FILE|TEXT]
@@ -345,7 +348,7 @@ usage: salamander revive --only NAME --cwd DIR [--force] [--dry-run]   move one 
   salamander op --list                                                  the queue (and what it is doing)
   salamander op --status <id>                                           one operation's record, queued or archived
   salamander op --cancel <id>                                           drop a queued one (a running one cannot be dropped)
-verbs: recycle update revive restore sleep wake retire close-shell forget-row rename lane model provision spawn reboot
+verbs: recycle update revive restore sleep wake retire retire-machine close-shell forget-row rename lane model provision spawn reboot
 (sala op --help --full: each verb's shape, the forms that take no words, the reason path and the internal calls)
 
 ### sala restore --help (exit 0)
@@ -852,6 +855,8 @@ verbs:
                                             never with a bypass flag, --keep-web or --id (add --words for those); for every door but the spawner's the project record
                                             must confirm NAME is on no agents map, and with no answer the retire is refused;
                                             YOU is the session whose pane holds the call by process ancestry (not TMUX_PANE; a Claude Code exe, not a name), and every process in NAME's panes carries the row's id (or none does, one is Claude Code, NAME is a throwaway's name and a fresh answer says it is unlisted); the runner checks it again before it ends anything
+  retire-machine NAME [--also WORD]…        clears a retired machine's traces from this box: its fleet record folder, follow state, units and drop-ins, host-list and machine-file rows (docs/machine-places.tsv), each backed up to
+                                            ~/.local/state/salamander/retire-backup/NAME-<date>/ first, then searched again; fails while a hit remains. Needs the owner's words. Refused for a live machine (a row in the fleet names file, a host role, this box); the plan is `retire-machine --dry-run`
   close-shell NAME [--busy]                 ends a tmux session whose panes run no Claude (exact name; refused for the RC session and the caller's own session; --busy for a shell still running something). Needs the owner's words
   forget-row NAME                           drops a pane-map row (and its lane and model rows) whose tmux session is gone. Needs the owner's words
   rename OLD NEW
@@ -933,4 +938,4 @@ GitHub origin of the current folder. State: $XDG_STATE_HOME/mergequeue/<owner>__
 Every GitHub call an entry makes is counted in its record (gh_calls, salamander_calls) and journaled; in the normal case an entry costs one GraphQL
 read for the build, one for the recheck before its verdict counts, and the check-runs reads of its head, none while the CI-run poller's file shows the run going. Git over the remote is not a GitHub API call.
 
-### verbs with no help path of their own (listed, not probed; their usage is the sala --help text above): adopt ci-poll close-shell config feedback follow forget-row heartbeat hook map provision ready reboot rename retire snapshot spawn unpark update watch
+### verbs with no help path of their own (listed, not probed; their usage is the sala --help text above): adopt ci-poll close-shell config feedback follow forget-row heartbeat hook map provision ready reboot rename retire retire-machine snapshot spawn unpark update watch
