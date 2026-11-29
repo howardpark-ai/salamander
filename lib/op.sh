@@ -31,6 +31,7 @@
 #   wake --only NAME…                     resume a sleeping session by its conversation id (lib/wake.sh: the marker off, then revive --only); with a reason (--item or --why) it needs no words (THE WORDS POLICY)
 #   wake --only NAME --cwd DIR            one sleeper resumed in DIR, which is written into its pane-map row (lib/wake.sh --cwd); the owner's words only, as for revive --cwd
 #   retire NAME|--id ID [--keep-web] [--busy] [--skip-writeup] [--self] [--leave-items]
+#   retire-machine NAME [--also WORD]…         clears a retired machine's traces from this box (lib/retire-machine.py; the places are docs/machine-places.tsv)
 #   close-shell NAME [--busy]
 #   forget-row NAME
 #   rename OLD NEW                            the asking session may name itself: the runner is outside every pane (no TMUX_PANE), so it types /rename NEW
@@ -156,6 +157,7 @@
 #                            its conversation: nothing is lost and a wake resumes it; never a front agent. No flag, no sweep
 #   wake         reason      with --only NAME…: it resumes a sleeping session's own conversation through revive's guards, as restore does for a session whose tmux session is gone; no flag, no sweep
 #   retire       throwaway   ends a session for good: a throwaway holds nothing of the owner's; any other session may hold work, so it takes the owner's words
+#   retire-machine owner     deletes a machine's records and files from this box (each backed up first)
 #   close-shell  owner       ends a tmux shell that may be running a command of the owner's
 #   forget-row   owner       drops a pane-map row (a record the owner may still want)
 #   rename       owner       changes the names the owner sees (board, links, Slack)
@@ -281,7 +283,7 @@
 : "${SALA_OP_HELPER_TOOLS:=Bash(sala:*),Bash(salamander:*),Bash(tmux list-panes:*),Bash(tmux list-sessions:*),Bash(tmux display:*),Bash(tmux capture-pane:*),Bash(tail:*),Bash(cat:*),Bash(ls:*),Bash(ps:*),Bash(grep:*),Read,Grep,Glob}"
 SALA_OP_DIR="$SALA_STATE_DIR/ops"; SALA_OP_DONE="$SALA_OP_DIR/done"; SALA_OP_LOG="$SALA_LOG_DIR/salamander-op.log"
 SALA_MANDATE_DIR="$SALA_STATE_DIR/mandates"   # a queued spawn's TEXT mandate, as a file the session reads (THE MANDATE'S TRANSPORT, the header)
-SALA_OP_VERBS="recycle update revive restore sleep wake retire close-shell forget-row rename lane model provision spawn reboot"
+SALA_OP_VERBS="recycle update revive restore sleep wake retire retire-machine close-shell forget-row rename lane model provision spawn reboot"
 
 op_log() { local _t; [ -d "$SALA_LOG_DIR" ] || mkdir -p "$SALA_LOG_DIR"; _iso_now_r _t; echo "[$_t] $*" >> "$SALA_OP_LOG"; }   # (no mkdir and date process on every line)
 op_dur() { if [ "$1" -lt 60 ]; then echo "$1 s"; else dur_words "$1"; fi; }   # <seconds> → words (the suites run the waits in seconds)
@@ -724,6 +726,8 @@ op_shapes() {
                                             never with a bypass flag, --keep-web or --id (add --words for those); for every door but the spawner's the project record
                                             must confirm NAME is on no agents map, and with no answer the retire is refused;
                                             YOU is the session whose pane holds the call by process ancestry (not TMUX_PANE; a Claude Code exe, not a name), and every process in NAME's panes carries the row's id (or none does, one is Claude Code, NAME is a throwaway's name and a fresh answer says it is unlisted); the runner checks it again before it ends anything
+  retire-machine NAME [--also WORD]…        clears a retired machine's traces from this box: its fleet record folder, follow state, units and drop-ins, host-list and machine-file rows (docs/machine-places.tsv), each backed up to
+                                            ~/.local/state/salamander/retire-backup/NAME-<date>/ first, then searched again; fails while a hit remains. Needs the owner's words. Refused for a live machine (a row in the fleet names file, a host role, this box); the plan is `retire-machine --dry-run`; exit 75: another retire-machine holds the lock
   close-shell NAME [--busy]                 ends a tmux session whose panes run no Claude (exact name; refused for the RC session and the caller's own session; --busy for a shell still running something). Needs the owner's words
   forget-row NAME                           drops a pane-map row (and its lane and model rows) whose tmux session is gone. Needs the owner's words
   rename OLD NEW
@@ -878,6 +882,17 @@ op_shape() {
         OP_RUN=("$verb" "$name" ${flags[@]+"${flags[@]}"}); OP_PLAN=("${OP_RUN[@]}" --dry-run); OP_TARGETS="$name"
         # PARALLEL: yes, the name is a tmux session name or a pane-map row as it stands
         { tmux has-session -t "=$name" 2>/dev/null || [ -n "$(ledger_row "$name")" ]; } && OP_PAR=par ;;
+    retire-machine)
+        [ $# -ge 1 ] || { op_bad "retire-machine needs a machine name"; return 1; }
+        case "$1" in ''|-*) op_bad "retire-machine needs a machine name first, not '$1'"; return 1 ;; esac
+        [[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { op_bad "'$1' is not a machine name (letters, digits, . _ -)"; return 1; }
+        name="$1"; shift
+        while [ $# -gt 0 ]; do case "$1" in
+            --also) [ $# -ge 2 ] && [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { op_bad "--also needs a machine name (letters, digits, . _ -)"; return 1; }; flags+=("$1" "$2"); shift ;;
+            *) op_bad "retire-machine takes NAME and --also WORD only, not '$1'"; return 1 ;;
+        esac; shift; done
+        # SOLO (the default): it edits the machine files and the units the other operations read; no session is a target
+        OP_RUN=(retire-machine "$name" ${flags[@]+"${flags[@]}"}); OP_PLAN=("${OP_RUN[@]}" --dry-run); OP_TARGETS="" ;;
     rename)
         [ $# -eq 2 ] || { op_bad "rename takes exactly OLD NEW"; return 1; }
         op_session_ok "$1" && op_session_ok "$2" || return 1
@@ -1955,6 +1970,7 @@ op_headline() {  # <id> <done|stuck> <sessions counted, 0 = none> <failed or ski
         wake) dt="woke $sub"; nt="wake$nof" ;;
         retire) [ "$name" = --id ] && name="session ${a[1]:-}"; dt="retired $name"; nt="retire of $name" ;;
         close-shell) dt="closed the shell $name"; nt="close of the shell $name" ;;
+        retire-machine) dt="cleared the traces of the retired machine $name"; nt="clearing of the traces of the retired machine $name" ;;
         forget-row) dt="dropped the leftover row of $name"; nt="drop of the leftover row of $name" ;;
         rename) dt="renamed $name to ${a[1]:-}"; nt="rename of $name" ;;
         spawn) dt="spawned $name"; nt="spawn of $name" ;;

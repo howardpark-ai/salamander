@@ -1,0 +1,35 @@
+# docs/machine-places.tsv: every place a machine's name lives on a sala box (read by `sala op retire-machine`, lib/retire-machine.py; docs/subcommands.md).
+# One row per place, three tab-separated columns: place-kind, path-or-glob, action. A line starting with # and a blank line are skipped; so is the header row.
+# Each row came from the code that writes or reads the place (the source is named below); add a row only for a place you found there.
+#
+# In a path: {needle} stands for each name the machine goes by (its fleet name, its OS hostname, its ssh alias, and any --also word), one expansion each;
+# {letter} for its board letter; the others for a base the settings or the machine files give:
+#   {heartbeat_state}  SALA_HEARTBEAT_STATE_DIR (else ~/.local/state/salamander/fleet)        {log_dir}   SALA_LOG_DIR (else ~/.claude)
+#   {follow_state}     MACHINE_FOLLOW_STATE (else $XDG_STATE_HOME/machine-follow)              {systemd_user}   $XDG_CONFIG_HOME/systemd/user
+#   {config}           SALA_CONFIG (else ~/.config/salamander/config)
+#   {fleet_names} {candidates} {ssh} {holds} {follow}   the machine files lib/machines.py reads (the names file, then the ones beside it, or where the settings move them)
+# A row whose placeholder has no value (no letter known, a file not set) is skipped, and the plan says so.
+#
+# Actions:
+#   rm          the path or glob is backed up and removed (a link is unlinked, never followed)
+#   json-key    the top-level key named by a needle is dropped from the JSON file
+#   words       a needle is dropped from the value of the SALA_FLEET_HOSTS line
+#   names-row   a row of the fleet names file whose OS hostname or fleet name is a needle is dropped; the `# <letter> = <name>, retired` comment stays (it reserves the letter)
+#   host-line   a `host <hostname> <ipv4> <ipv6>` line naming a needle is dropped
+#   ssh-block   a `Host` block whose alias is a needle is dropped (a needle among other aliases of the line is dropped from that line alone; a block only its HostName matches stays and is reported as a hit left)
+#   toml-table  a `[machines.<needle>]` table, or a `[[hosts]]` record whose host or name is a needle, is dropped
+# After the clearing the verb greps every place for every needle and exits 1 while a hit remains (a retired-comment line of the names file does not count).
+place-kind	path-or-glob	action
+fleet-record-dir	{heartbeat_state}/{letter}	rm
+fleet-ssh-memory	{log_dir}/salamander-fleet-ssh.json	json-key
+follow-state	{follow_state}/{needle}.json	rm
+follow-state	{follow_state}/{needle}.attempt.json	rm
+follow-state	{follow_state}/{needle}.lock	rm
+systemd-unit	{systemd_user}/machine-follow@{needle}.service	rm
+systemd-dropin	{systemd_user}/machine-follow@{needle}.service.d	rm
+fleet-hosts-setting	{config}	words
+fleet-names-file	{fleet_names}	names-row
+tailnet-candidates	{candidates}	host-line
+ssh-fleet-config	{ssh}	ssh-block
+host-record	{holds}	toml-table
+follow-list	{follow}	toml-table

@@ -79,6 +79,8 @@
 #   salamander machines [--json]       read-only: the fleet's machines, one line each: name, board letter, hostname, ssh alias, the host roles it holds (sala-host, stackshot-host),
 #                                      retired or not, and which machine files name it; a machine one file names and another does not is listed with the missing parts empty.
 #                                      Reads the owner's files (SALA_FLEET_NAMES and the files beside it, SALA_MACHINE_FOLLOW_MACHINES); needs no running sala and no sala-web. Exit 0, 2 usage or no files named
+#   salamander retire-machine NAME [--also WORD]... [--dry-run]   a retired machine leaves no trace: every place its name lives on this box (docs/machine-places.tsv) is backed up to
+#                                      ~/.local/state/salamander/retire-backup/NAME-<date>/ and cleared, then searched again; exit 1 while a hit remains, 3 for a live machine. A session queues it: sala op retire-machine NAME --from ME --words "…"
 #   salamander host ROLE [--field FIELD | --set HOST]   which machine hosts sala or stackshot now (ROLE: sala | stackshot): the holds script's `host`, so hostname|ipv4|ipv6|ssh, or one value with
 #                                      --field hostname|ipv4|ipv6|ssh; --set HOST records a new host (only a move does that) through the script's `set-host`, which locks, refuses an unlisted host and
 #                                      writes nothing then. Its output and exit code pass through unchanged; no running sala or sala-web is needed
@@ -115,6 +117,7 @@
 #   salamander unpark NAME [--dry-run]  bring a conversation parked by "← for agents" back into its pane (see lib/unpark.sh)
 #   salamander op <verb> [args…] --from NAME --words "<the owner's words>"   queue a fleet operation for `watch` to run with no model (lib/op.sh):
 #                                      recycle [--update] [--force] · update [HOST…|--fleet] · revive [--only NAME]… [--force] ·
+#                                      retire-machine NAME [--also WORD]… (the owner's words: a retired machine's traces cleared from this box, backed up first; docs/machine-places.tsv) ·
 #                                      retire NAME|--id ID [--keep-web] [--busy] [--skip-writeup] [--self] [--leave-items] (a side session: refused until `side done` wrote its marker; --skip-writeup the one bypass; NO --words only for a throwaway: a row with the throwaway tag a bare spawn sets, by any session between turns; a row without the tag, by its spawner, or by any session when NAME is a scratch-*, *-check-*, *-test-* or *-probe-* name (any session: and no live spawner); never with a bypass flag, --keep-web or --id, and only when the project record confirms NAME is on no agents map) · close-shell NAME [--busy] · forget-row NAME · rename OLD NEW · lane <lane> <session>…|<lane> --all|default <lane>|fallback <lane> ·
 #                                      revive|wake --only NAME --cwd DIR [--force] (--force: revive only): that one session relaunched in DIR and DIR written into its pane-map row; the owner's words only, never --item or --why ·
 #                                      sleep|wake --only NAME… (--item board#N | --why "<reason>"; no --words) · model <model> [--effort <level>] <session>…|--clear <session>… (several sessions in ONE operation, ONE result notice) or the single-session <session> <model> [--effort <level>]|<session> --clear · provision [--only STEPS] [HOST…] · spawn NAME --project <page key> --role front|back [--mandate FILE|TEXT]
@@ -296,6 +299,7 @@ case "$sub" in
     box) . "$SALA_ROOT/lib/box.sh"; box_main "$@"; exit $? ;;   # what is in a session's pane input box: empty, suggestion or typed (docs/subcommands.md)
     machines) . "$SALA_ROOT/lib/machines.sh"; machines_main "$@"; exit $? ;;   # the fleet's machines from the owner's files, read-only (docs/subcommands.md)
     host) . "$SALA_ROOT/lib/machines.sh"; host_main "$@"; exit $? ;;   # which machine hosts sala or stackshot: the holds script's host and set-host (docs/subcommands.md)
+    retire-machine) . "$SALA_ROOT/lib/retire-machine.sh"; retire_machine_main "$@"; exit $? ;;   # a retired machine leaves no trace: the places in docs/machine-places.tsv backed up and cleared (docs/subcommands.md)
     stackshot-key) . "$SALA_ROOT/lib/stackshot-key.sh" ;;   # sala's own key for stackshot and the pass it trades for (docs/stackshot-contracts.md)
     motion) . "$SALA_ROOT/lib/motion.sh" ;;   # the topics a session has promised to report back, for the chat session's "On it" (docs/subcommands.md)
     mockup) . "$SALA_ROOT/lib/mockup.sh" ;;   # an HTML mockup as a numbered sala-web page (docs/mockup.md)
