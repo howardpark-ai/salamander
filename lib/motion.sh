@@ -4,6 +4,7 @@ motion_usage() {
     cat <<'USAGE'
 usage: sala motion add "<line>" [--item ID] [--for NAME]
        sala motion done "<line>"|N [--link URL] [--for NAME]
+       sala motion drop "<line>"|N --why "<reason>" [--for NAME]
        sala motion clear [--for NAME]
        sala motion list [--json] [--for NAME]
        sala motion notify [--dry-run] [--for NAME]
@@ -22,6 +23,10 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
           result link, in the owner's "my turn" list on the chat page until he confirms it or replies to it there. --link URL: the result's address, one of: https,
           an in-app path /..., or one of the page's anchors (#s=SESSION, #lane=ID, #sessions, #schedules, #machines, #usage, #new, #search,
           #search?QUERY, #side=...); anything else is refused. Without --link the page links the first chat reply at or after the done time.
+  drop    takes a line off outright, by its exact text or its number in `list`, from the strip and from the owner's "my turn" list, in any session
+          the chat session included; it works on an open line and on a done line that waits for the owner. --why "<reason>" is required (3 to 200
+          characters); it is printed in the result line and stored nowhere. Use drop for a wrong line, or a line whose answer goes to a board item
+          (the item carries it, so no confirm is asked of the owner); use done when the result is given in the chat. An unknown line is refused.
   clear   empties the list. In the chat session a done line the owner has not acknowledged stays, and the sentence says how many stayed; any
           other session's list is emptied, done lines left from when it was the chat session included.
   list    the lines on the list, numbered ("nothing right now" when there are none); a done line is marked; --json: the same as an array of
@@ -51,9 +56,9 @@ USAGE
 }
 case "${1:-}" in
     ''|-h|--help|help) motion_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
-    add|done|clear|list|notify) ;;
+    add|done|drop|clear|list|notify) ;;
     -*) echo "salamander motion: unknown option '$1'" >&2; motion_usage >&2; exit 2 ;;
-    *) echo "salamander motion: unknown verb '$1' (add, done, clear, list, notify)" >&2; motion_usage >&2; exit 2 ;;
+    *) echo "salamander motion: unknown verb '$1' (add, done, drop, clear, list, notify)" >&2; motion_usage >&2; exit 2 ;;
 esac
 export SALA_STATE_DIR
 # the session this runs in, from sala's registry (the same walk up to the claude process `sala ready` makes); empty outside a session, and the

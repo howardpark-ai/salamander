@@ -27,6 +27,9 @@
 #             one message at it, none before SALA_MOTION_STALE_REPEAT (12 hours) has passed and one after; a done line never; a refused push marks nothing and is
 #             retried; the knob off, a smaller value, a bad value; --dry-run and --for; an item warning and a reminder both due give only the warning; an
 #             unreadable board lets the reminder go; the "nudged" mark survives the CLI's rewrites; the watch tick sends and logs it
+#   drop      a line taken off outright with --why (3 to 200 characters, printed, not stored): an open line, a done line waiting for the owner (chat
+#             session), by number; no or a bad --why, --link on drop and --why on done refused (exit 2); an unknown line or number exit 1; the other
+#             lines keep their order; no temporary file, mode 600, the exclusive lock waited for
 #   usage     the help, a wrong verb, a missing argument (exit 2)
 # Usage: bash tests/motion.sh   (exit 0 = pass; a few seconds)
 set -u
@@ -235,6 +238,53 @@ printf '{"v":1,"lines":[{"text":"x\\u009by","at":%s}]}' "$NOW" > "$D/chat-test.j
 $S done "xy" --for chat-test >/dev/null 2>&1; rc=$?
 [ "$rc" = 0 ] && python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))["lines"][0]["text"]=="xy"' "$D/chat-test.json" \
     && ok "a stored line with such a character is cleaned when it is marked done" || bad "stored control character: rc=$rc $(cat "$D/chat-test.json")"
+
+# -- drop: a line taken off outright, with a reason -------------------------------------------------------------------------------------------
+texts() { $S list --json --for "$1" | python3 -I -c 'import json,sys; print("|".join(r["text"] for r in json.load(sys.stdin)))'; }
+rm -f "$D/chat-test.json"
+for t in alpha bravo charlie delta; do $S add "$t" --for chat-test >/dev/null; done
+$S done delta --for chat-test >/dev/null   # a done line waiting for the owner (the chat session keeps it)
+out=$($S drop bravo --why "wrong line, the item carries it" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "dropped: bravo" && has "$out" "why: wrong line, the item carries it" && [ "$(texts chat-test)" = "alpha|charlie|delta" ] \
+    && ok "drop: an open line goes, the sentence says why, the others keep their order" || bad "drop open: rc=$rc [$out] $(texts chat-test)"
+grep -q "wrong line" "$D/chat-test.json" && bad "drop: the reason was stored in the line file" || ok "drop: the reason is not stored in the file"
+out=$($S drop delta --why "answer goes to a board item" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "dropped a done line: delta" && [ "$(texts chat-test)" = "alpha|charlie" ] \
+    && ok "drop: a done line waiting for the owner goes too, in the chat session" || bad "drop done: rc=$rc [$out] $(texts chat-test)"
+$S add "echo" --for chat-test >/dev/null
+out=$($S drop 2 --why="by number" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "dropped: charlie" && [ "$(texts chat-test)" = "alpha|echo" ] && ok "drop: by number in list" || bad "drop N: rc=$rc [$out] $(texts chat-test)"
+before=$(cat "$D/chat-test.json")
+out=$($S drop alpha --for chat-test 2>&1); rc=$?
+[ "$rc" = 2 ] && has "$out" "--why" && [ "$(cat "$D/chat-test.json")" = "$before" ] && ok "drop: no --why is refused (exit 2), nothing changes" || bad "drop no why: rc=$rc [$out]"
+LONGWHY=$(printf 'x%.0s' $(seq 201))
+for w in "ab" "$LONGWHY" "   "; do
+    $S drop alpha --why "$w" --for chat-test >/dev/null 2>&1; rc=$?
+    [ "$rc" = 2 ] && [ "$(cat "$D/chat-test.json")" = "$before" ] && ok "drop: a reason of ${#w} characters is refused" || bad "drop why ${#w} chars: rc=$rc"
+done
+out=$($S drop echo --why "abc" --for chat-test 2>&1) && ok "drop: a 3-character reason is taken" || bad "drop 3-char why: [$out]"
+$S add "echo" --for chat-test >/dev/null
+$S drop echo --why "${LONGWHY%x}" --for chat-test >/dev/null 2>&1 && ok "drop: a 200-character reason is taken" || bad "drop 200-char why"
+before=$(cat "$D/chat-test.json")
+out=$($S drop nothing-here --why "no such line" --for chat-test 2>&1); rc=$?
+[ "$rc" = 1 ] && has "$out" "no such line for chat-test: nothing-here" && [ "$(cat "$D/chat-test.json")" = "$before" ] && ok "drop: an unknown line is one sentence, exit 1, nothing changes" || bad "drop unknown: rc=$rc [$out]"
+out=$($S drop 9 --why "no such number" --for chat-test 2>&1); rc=$?
+[ "$rc" = 1 ] && has "$out" "no such line" && ok "drop: an unknown number is refused (exit 1)" || bad "drop unknown N: rc=$rc [$out]"
+$S drop alpha --why "xyz" --for chat-test --link https://example.com >/dev/null 2>&1; [ $? = 2 ] && ok "--link on drop: exit 2" || bad "--link on drop"
+$S done alpha --why "not for done" --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--why on done: exit 2" || bad "--why on done"
+ls -A "$D" | grep -v '^\.lock$' | grep -v '\.json$' | grep -q . && bad "drop left a temporary file: $(ls -A "$D")" || ok "drop leaves no temporary file"
+[ "$(stat -c %a "$D/chat-test.json")" = 600 ] && ok "drop: the file keeps mode 600" || bad "drop mode"
+# the lock: a held exclusive lock holds drop back until it is released, and the write still lands whole
+rm -f "$D/chat-test.json"; $S add "keep" --for chat-test >/dev/null; $S add "lose" --for chat-test >/dev/null
+( flock -x 9; sleep 2 ) 9>"$D/.lock" &
+sleep 0.5
+start=$SECONDS; $S drop lose --why "lock check" --for chat-test >/dev/null 2>&1; rc=$?
+wait
+[ "$rc" = 0 ] && [ $((SECONDS - start)) -ge 1 ] && [ "$(texts chat-test)" = "keep" ] && python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$D/chat-test.json" \
+    && ok "drop: waits for the exclusive lock, then writes whole JSON" || bad "drop lock: rc=$rc after $((SECONDS - start))s"
+# another session (no page shows its lines): drop works there too
+rm -f "$D/$W.json"; $S add "p" --for $W >/dev/null; $S add "q" --for $W >/dev/null
+$S drop p --why "other session" --for $W >/dev/null 2>&1 && [ "$(texts $W)" = "q" ] && ok "drop: another session's line goes too" || bad "drop elsewhere"
 
 # -- usage -----------------------------------------------------------------------------------------------------------------------------------
 out=$($S --help 2>&1); rc=$?; [ "$rc" = 0 ] && has "$out" "sala motion add" && ok "--help prints the usage" || bad "help: rc=$rc"
