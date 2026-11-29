@@ -40,8 +40,6 @@ def valid_name(w: str) -> bool:
     return len(w) >= MIN_NAME and bool(NAME_RE.match(w))
 
 
-RETIRED_RE =re.compile(r"#\s*([A-Za-z0-9])\s*=\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*,\s*retired\b")
-
 
 def home() -> Path:
     return Path(os.environ.get("HOME") or "~").expanduser()
@@ -56,6 +54,10 @@ def machines_mod():
     mod = importlib.util.module_from_spec(sp)
     sp.loader.exec_module(mod)
     return mod
+
+
+MACHINES = machines_mod()
+RETIRED_RE = MACHINES._RETIRED   # the reader's own pattern for the names file's `# <letter> = <name>, retired` line
 
 
 def read_text(p) -> str | None:
@@ -99,7 +101,7 @@ def load_places(path: Path) -> list[tuple[str, str, str]]:
 class Ctx:
     def __init__(self, name: str, also: list[str]):
         e = os.environ
-        self.mod = machines_mod()
+        self.mod = MACHINES
         names = e.get("SALA_FLEET_NAMES") or ""
         follow = e.get("SALA_MACHINE_FOLLOW_MACHINES") or None
         self.paths = self.mod.paths(names or None, follow)
@@ -138,27 +140,16 @@ class Ctx:
             out.add(os.environ["SALA_HEARTBEAT_NAME"].lower())
         # the names file's row for this box's hostname gives its fleet name
         for r in self.name_rows():
-            if r[0].lower() in out:
-                out.add(r[1].lower())
+            if r["hostname"].lower() in out:
+                out.add(r["name"].lower())
         return out
 
-    def name_rows(self) -> list[list[str]]:
-        rows = []
-        for ln in (read_text(self.bases["fleet_names"]) or "").splitlines():
-            if not ln.strip() or ln.startswith("#"):
-                continue
-            c = [x.strip() for x in ln.split("\t")]
-            if len(c) >= 3 and c[1]:
-                rows.append(c)
-        return rows
+    def name_rows(self) -> list[dict]:
+        """the live rows of the names file as the shared reader (lib/machines.py) reads them: letterless rows and the status column included"""
+        return [m for m in self.machines if "fleet-names.tsv" in m["sources"] and not m["retired"] and m["hostname"]]
 
     def retired_names(self) -> set[str]:
-        out = set()
-        for ln in (read_text(self.bases["fleet_names"]) or "").splitlines():
-            m = RETIRED_RE.match(ln)
-            if m:
-                out.add(m.group(2).lower())
-        return out
+        return {m["name"].lower() for m in self.machines if m["retired"]}
 
     def names_problem(self) -> str:
         """why the fleet names file cannot be trusted to tell a live machine from a retired one, or ''"""
@@ -177,8 +168,8 @@ class Ctx:
         if set(low) & self.this_box():
             return "that is this box"
         for r in self.name_rows():
-            if r[0].lower() in low or r[1].lower() in low:
-                return f"the fleet names file lists a live row for it ({r[1]}); mark the machine retired there first (`# <letter> = <name>, retired`) and remove its row"
+            if r["hostname"].lower() in low or r["name"].lower() in low:
+                return f"the fleet names file lists a live row for it ({r['name']}); mark the machine retired there first (`# <letter> = <name>, retired`) and remove its row"
         for m in self.machines:
             if m["roles"] and {m["name"].lower(), m["hostname"].lower(), m["ssh"].lower()} & set(low):
                 return f"it holds the host role {', '.join(m['roles'])} in the host record"
@@ -187,7 +178,7 @@ class Ctx:
         return ""
 
     def live_letters(self) -> set[str]:
-        return ({r[2].lower() for r in self.name_rows()} | {os.environ.get("SALA_HEARTBEAT_LETTER", "").lower()}) - {""}
+        return ({r["letter"].lower() for r in self.name_rows()} | {os.environ.get("SALA_HEARTBEAT_LETTER", "").lower()}) - {""}
 
     def expand(self, tmpl: str, is_glob: bool = False) -> tuple[list[str], str]:
         """the paths a template stands for, and the reason it stands for none; is_glob escapes each substituted part"""

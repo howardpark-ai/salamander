@@ -139,6 +139,10 @@ before=$(tree); rm_run box-h; [ "$rc" = 3 ] && has "$out" "host role" && ok "a h
 echo 'host box-e 100.64.0.9 fd7a::9' >> "$D/claude/tailnet-route/candidates.conf"
 before=$(tree); rm_run box-e; [ "$rc" = 3 ] && has "$out" "does not mark it retired" && ok "a machine the files name, not marked retired: exit 3" || bad "box-e: rc=$rc $out"
 [ "$(tree)" = "$before" ] && [ ! -e "$BK" ] && ok "nothing touched, no backup made" || bad "a refusal changed something"
+printf '%s\t%s\t%s\n' gamma-os gamma - >> "$D/fleet-names.tsv"; printf '%s\t%s\t%s\t%s\n' delta-os delta - active >> "$D/fleet-names.tsv"
+before=$(tree); rm_run gamma; r1=$rc; o1=$out; rm_run delta-os
+[ "$r1" = 3 ] && has "$o1" "live row" && [ "$rc" = 3 ] && ok "a letterless live row (letter -, with or without a status) is refused" || bad "letterless rows: rc=$r1/$rc $o1"
+[ "$(tree)" = "$before" ] && ok "nothing touched by a letterless refusal" || bad "a letterless refusal changed something"
 rm_run 'bad name'; [ "$rc" = 2 ] && ok "a bad name is a usage error (exit 2)" || bad "bad name: rc=$rc $out"
 rm_run; [ "$rc" = 2 ] && has "$out" "usage: sala retire-machine" && ok "no name: usage, exit 2" || bad "no name: rc=$rc $out"
 
