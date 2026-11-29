@@ -1,5 +1,5 @@
 /* The question a session waits on, drawn as a card with buttons at the end of the conversation (the session view and the chat session's view alike).
-   While the selected session's status is "waiting", the page asks api/s/<pid>/dialog every POLL_MS for what the pane shows (the server reads the
+   While the selected session's status is "waiting" (every POLL_MS), or "idle" or unknown (every IDLE_POLL_MS; only a shown choice window is drawn), the page asks api/s/<pid>/dialog for what the pane shows (the server reads the
    screen: a question with choices, a permission dialog with its options, or nothing). A question that takes one answer is a button per option, one tap
    sends it. A question that takes several is a checkbox row per option and one Send (the button, and the hint that names it, read Next when the question is not the last one): the server sets the marks, moves to the row under the options (Submit, or Next) and presses it, and
    refuses when the screen does not read as asked. The free-text row of such a question has no button (a button cannot type). Cancel sends Escape.
@@ -7,7 +7,8 @@
    NO SIDEWAYS SCROLL: every box shrinks and every run of text breaks anywhere (dialogcard.css). Words are set as text, never as HTML. */
 (function () {
   const POLL_MS = 2000;
-  const cur = { pid: null, timer: null, card: null, sig: "", node: null, picks: new Set(), busy: false, run: 0, read: false, told: "" };
+  const IDLE_POLL_MS = 5000;   // a session that does not wait: a choice window (a picker, a trust window) may still be open in its pane
+  const cur = { pid: null, name: "", mode: "", timer: null, card: null, sig: "", node: null, picks: new Set(), busy: false, run: 0, read: false, told: "" };
 
   const kids = (n, ...c) => { for (const x of c) if (x != null) n.append(x); return n; };
   const mk = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
@@ -103,33 +104,48 @@
     if (pid == null) return;
     let d = null;
     try {
-      const r = await fetch(`api/s/${pid}/dialog`, { cache: "no-store" });
+      let r = await fetch(`api/s/${pid}/dialog`, { cache: "no-store" });
+      // no registry row (yet): the server finds the pane by the session's tmux name
+      if (r.status === 404 && cur.name) r = await fetch(`api/s/${pid}/dialog?name=${encodeURIComponent(cur.name)}`, { cache: "no-store" });
       if (r.ok) d = await r.json();
     } catch { /* the next poll tries again */ }
     if (run !== cur.run || cur.busy) return;   // another session was selected, or an answer is on its way
     if (!d) return;
+    if (cur.mode === "idle" && !d.card) {   // not waiting and nothing shown: no card, and nothing said to the thread
+      show(null); cur.read = false; tell();
+      return;
+    }
     cur.read = true;
     show(d.card);
     tell();
   }
 
   function stop() {
-    clearInterval(cur.timer); cur.timer = null; cur.pid = null; cur.run++; cur.read = false;
+    clearInterval(cur.timer); cur.timer = null; cur.pid = null; cur.mode = ""; cur.run++; cur.read = false;
     show(null);
     tell();
   }
 
-  // called with the selected session whenever its status or its chat may have changed: the card exists while it waits
+  // called with the selected session whenever its status or its chat may have changed: the card exists while it waits, and while a choice window
+  // shows in the pane of a session that is idle or whose status is not known (polled slower; the server answers no card for any other screen)
+  const modeOf = (s) => (!s ? "" : s.status === "waiting" ? "waiting" : (s.status === "idle" || s.status === "unknown" || !s.status) && s.pid > 0 ? "idle" : "");
+  const every = (mode) => setInterval(() => { if (!document.hidden) poll(); }, mode === "waiting" ? POLL_MS : IDLE_POLL_MS);
   function sync(s) {
-    if (!s || s.status !== "waiting") { if (cur.pid != null) stop(); return; }
+    const mode = modeOf(s);
+    if (!mode) { if (cur.pid != null) stop(); return; }
+    if (cur.pid === s.pid && cur.mode !== mode) {   // the status changed on the same session: another pace
+      clearInterval(cur.timer); cur.mode = mode; cur.timer = every(mode);
+      poll();
+      return;
+    }
     if (cur.pid === s.pid) {   // the chat was drawn again (a reconnect, a reset): the card goes back under it
       const chat = document.getElementById("chat");
       if (cur.node && chat && chat.lastElementChild !== cur.node) chat.append(cur.node);
       return;
     }
     stop();
-    cur.pid = s.pid;
-    cur.timer = setInterval(() => { if (!document.hidden) poll(); }, POLL_MS);
+    cur.pid = s.pid; cur.name = s.name || ""; cur.mode = mode;
+    cur.timer = every(mode);
     poll();
   }
 

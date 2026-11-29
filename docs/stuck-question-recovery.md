@@ -52,6 +52,11 @@ does and posts at once.
   `posted` and does nothing. Once per question either way.
 - **A screen the watch cannot read** (a dialog `SALA_PROMPT_RE` does not know, an elicitation form) is still alerted, on the
   notification's own words, under a hash of its own.
+- **Choice windows without permission wording** (the `/model`, `/theme`, `/resume` and `/config` pickers, a trust or login window)
+  read as a prompt too: a focus row on any number (`❯ 4.`, not only `❯ 1.`) is in `SALA_PROMPT_RE`, and their footer
+  (`SALA_CHOICE_FOOTER_RE`: `Esc to cancel`, `Esc to close`, `Esc to go back`, `Enter to select`) counts only in the last two
+  non-blank lines of the pane, so a footer quoted higher up the conversation, with the prompt box below it, is no window. `pane_prompt`
+  and `sq_read` share both. The Notification hook sends no such type for a picker, so the watch's tick posts it.
 - **A failed post** leaves `posted` empty and `tries` at 1, so the watch's retry sends it at its next tick.
 - **The Your move row**: wherever a notice is posted, the instant alert's or the watch's 90 s post, sala also runs
   stackshot's `client.py post terminal-prompt open --session <name> --question=<the post's summary, one line, 200 characters

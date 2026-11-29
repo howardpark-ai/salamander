@@ -1960,8 +1960,20 @@ def create_app(settings: Settings | None = None) -> Starlette:
         title, options: [{n, label, description, checked}]}} (T.card). Read from the screen at each request; nothing is sent to the pane."""
         s = _session(request)
         if not s:
-            return _err(404, "no live session with that pid")
-        pane = await _own_pane(s)
+            # no registry row (a window shown before the CLI wrote it): `?name=` finds the pane by the session's tmux name. Read-only, so the pane
+            # needs no process check; the shell drawer's session is never one
+            name = request.query_params.get("name") or ""
+            pane = None
+            if name and name != S.SHELL_SESSION:
+                try:
+                    out = await T.run_tmux(settings, "list-panes", "-t", "=" + name, "-F", "#{pane_id}")
+                    pane = next((ln.strip() for ln in out.splitlines() if T.PANE_RE.match(ln.strip())), None)
+                except (T.TmuxError, asyncio.TimeoutError):
+                    pane = None
+            if not pane:
+                return _err(404, "no live session with that pid")
+        else:
+            pane = await _own_pane(s)
         if not pane:
             return JSONResponse({"card": None}, headers={"Cache-Control": "no-store"})
         try:

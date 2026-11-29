@@ -7262,9 +7262,15 @@ shell_send() {
 # the prompt clears — once that turned a recycle's /exit into an unattended exit with no resume.
 # Never type while one is showing. The pattern is SALA_PROMPT_RE, one place: the stuck-question watch
 # (lib/watch.sh) reads the same last 30 lines with it, so what it posts is exactly what every relaunch waits out.
-SALA_PROMPT_RE='Switch model|Send feedback|Draft preview|Turn off Claude-drafted|Send without reviewing|Any key to continue|Do you want to|\(esc to|Press Enter|❯ 1\.|Yes, and|No, and|quality survey|drafted: |unsent feedback draft|Feedback drafts'
+SALA_PROMPT_RE='Switch model|Send feedback|Draft preview|Turn off Claude-drafted|Send without reviewing|Any key to continue|Do you want to|\(esc to|Press Enter|❯ [0-9]+\.|Yes, and|No, and|quality survey|drafted: |unsent feedback draft|Feedback drafts'
+# A choice window with no permission wording (the /model, /theme, /resume and /config pickers, a trust or login window) ends in a footer
+# line, the last one on the screen. Only the last two non-blank lines are read for it (a footer wrapped on a narrow pane runs onto two):
+# "Esc to cancel" quoted higher up the conversation is no window.
+SALA_CHOICE_FOOTER_RE='Esc to (cancel|close|go back)|Enter to select'
 pane_prompt() {
-    tmux capture-pane -p -t "$1" 2>/dev/null | tail -30 | grep -qE "$SALA_PROMPT_RE"
+    local scr; scr=$(tmux capture-pane -p -t "$1" 2>/dev/null)
+    tail -30 <<< "$scr" | grep -qE "$SALA_PROMPT_RE" && return 0
+    grep -v '^[[:space:]]*$' <<< "$scr" | tail -2 | grep -qE "$SALA_CHOICE_FOOTER_RE"
 }
 # scrub_text (stdin → stdout) — text bound for a post or a log with anything that looks like a secret masked as "…": a
 # `token=`, `key:` or `password=` value (reauth.sh's masking of a failed login's output, widened), the known key and token

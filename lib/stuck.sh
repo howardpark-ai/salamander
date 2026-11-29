@@ -27,14 +27,19 @@ sq_read() {
     mapfile -t L < <(tmux capture-pane -p -t "$1" 2>/dev/null)
     for i in "${!L[@]}"; do [[ ${L[i]} == *[!$' \t']* ]] && last=$((i + 1)); done
     [ "$last" -gt 30 ] && first=$((last - 29))
+    local tail2=""   # the last two non-blank lines: a choice window's footer ("Esc to cancel") counts only there (SALA_CHOICE_FOOTER_RE)
     for ((i = first; i <= last; i++)); do screen+="${L[i-1]}"$'\n'; [[ ${L[i-1]} =~ $SALA_PROMPT_RE ]] && hit=1; done
+    local n2=0
+    for ((i = last; i >= 1 && n2 < 2; i--)); do [[ ${L[i-1]} == *[!$' \t']* ]] && { tail2+="${L[i-1]}"$'\n'; n2=$((n2 + 1)); }; done
+    [[ $tail2 =~ $SALA_CHOICE_FOOTER_RE ]] && hit=1
     screen=${screen%$'\n'}
     [ "$hit" = 1 ] || return 1   # pane_prompt's own test first: python runs only for a pane that shows one
-    printf '%s\n' "$screen" | RE="$SALA_PROMPT_RE" python3 -c "$SALA_SCRUB_PY"'
+    printf '%s\n' "$screen" | RE="$SALA_PROMPT_RE" FRE="$SALA_CHOICE_FOOTER_RE" python3 -c "$SALA_SCRUB_PY"'
 import hashlib, os, re, sys
 pat = re.compile(os.environ["RE"]); ask = re.compile(r"Do you want to|\?\s*$|Press Enter|Any key to continue|Switch model|Send feedback|Draft preview|quality survey|Feedback drafts|unsent feedback draft")
 raw = [l.replace(" ", " ").rstrip() for l in sys.stdin.read().split("\n")]
-hits = [i for i, l in enumerate(raw) if pat.search(l)]
+fpat = re.compile(os.environ["FRE"]); last2 = [i for i, l in enumerate(raw) if l.strip()][-2:]   # a choice window'"'"'s footer counts in the last two non-blank lines only
+hits = sorted({i for i, l in enumerate(raw) if pat.search(l)} | {i for i in last2 if fpat.search(raw[i])})
 if not hits: sys.exit(1)
 m = hits[-1]; s = m
 box = lambda l: l.strip().strip("│┃║╭╮╰╯┌┐└┘─━═ ").strip()
