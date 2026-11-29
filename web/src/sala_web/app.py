@@ -281,7 +281,7 @@ none itself):
   GET  /api/spawn/options         what the New session form offers (spawn.py): the project pages (key, title)
                                   read from stackshot's pages checkout, the page dirs, the lanes a session can be spawned
                                   on, the effort levels, the name and mandate limits
-  GET  /api/spawn/suggest         ?project=<key>&role=front|back[&prefix=<agent-name prefix>][&new=1] (or ?side=1&fork_of=<agent> | &project=<key>) -> {"name"}, from `sala spawn --suggest-name`
+  GET  /api/spawn/suggest         ?project=<key>&role=front|back|none[&prefix=<agent-name prefix>][&new=1] (or ?side=1&fork_of=<agent> | &project=<key>) -> {"name"}, from `sala spawn --suggest-name`
   GET  /api/spawn/item            ?id=<board#N | board-tmp-box#N | sN> -> {"ok", "item", "project", "owner", "status"} from stackshot's item-facts:
                                   what the Discuss link (side?<id>) prefills a side conversation's form with
   GET  /api/spawn/projects        ?scope=<one of the scopes>|all[&q=<text>] -> the scope's listed projects (all: every
@@ -293,7 +293,7 @@ none itself):
   POST /api/spawn/project-list    {"key", "scope"?} -> stackshot's `post project-list` (a hidden project listed again)
   POST /api/spawn/project-agent   {"project", "name", "role", "front", "mandate"} -> stackshot's `post project-agent` (the
                                   agent added to the project before its session starts); the label is always `sala-web`
-  POST /api/spawn                 {"project", "role", "name", "mandate"?, "lane"?, "model"?, "effort"?} (a side conversation:
+  POST /api/spawn                 {"project", "role" (front, back or none: a session with no agent role, nothing registered), "name", "mandate"?, "lane"?, "model"?, "effort"?} (a side conversation:
                                   {"side": true, "fork_of" | "project" + "item" + "agents"?, "name"?: blank = suggested, ...}) -> `sala op spawn …
                                   --from sala-web --words "<name>, via the sala web form: …"`, an argv list, the mandate as
                                   a file under state_dir/mandates/; 202 {"op"} when queued, 409 with "code" not-listed (the
@@ -385,7 +385,7 @@ from . import transcript as TR
 from . import unread as UR
 from . import usage as USG
 from . import usage_digest as USGD
-from .config import SHELL_SESSION, Settings, brand_suffix, chat_layer, chat_name, chat_session, help_session, log_dir, owner_name
+from .config import SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting
 
 STATIC = Path(__file__).parent / "static"
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
@@ -868,9 +868,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         chat = chat_session()
         html = (html.replace("{{chatSession}}", htmllib.escape(chat)) if chat
                 else re.sub(r"<!--chatboot-->.*?<!--/chatboot-->\n", "", html, flags=re.S))
-        # the chat session's own client layer (static/chatlayer.*) is in the page only with SALA_CHAT_LAYER on: off, its two lines leave no trace
-        if not chat_layer():
-            html = re.sub(r"<!--chat-layer-->.*?<!--/chat-layer-->\n?", "", html, flags=re.S)
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     async def sessions_page(request: Request) -> Response:
@@ -898,6 +895,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return Response("method not allowed", status_code=405, media_type="text/plain",
                             headers={**MK.HEADERS, "Allow": "GET, HEAD"})
         raw = request.path_params.get("n", "")
+        # Forwarding to the board, off unless SALA_CANVAS_FORWARD is on (docs/mockup.md). Here, after the proxy's sign-in like every answer of this
+        # route, and only for GET/HEAD (the 405 above is first). The target is mockup.forward_target's: the configured base and the integer, nothing else.
+        if MK.forward_on(await run_in_threadpool(sala_setting, "SALA_CANVAS_FORWARD")):
+            url, why = MK.forward_target(raw, await run_in_threadpool(sala_setting, "SALA_CANVAS_FORWARD_URL"))
+            if why:
+                log.warning("canvas forward is on but not used: %s", why)
+            if url:
+                return Response(status_code=302, headers={**MK.HEADERS, "Location": url})
         # <n>/versions/<id> is a saved version of page n, read-only, with a way back to the current page; anything else is the current page
         va = MK.VERSION_ADDR_RE.fullmatch(raw)
         if va:
@@ -2889,7 +2894,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if not SP.page_key_ok(project, settings.page_dirs):
             return _err(400, "project must be a page key (<dir>/<slug>)")
         if role not in SP.ROLES:
-            return _err(400, "role must be front or back")
+            return _err(400, "role must be front, back or none")
         args = ["--project", project, "--role", role]
         prefix = (request.query_params.get("prefix") or "").strip()   # the project's real agent-name prefix, when the page knows it
         if prefix:

@@ -21,14 +21,13 @@ SALA_CONFIG="${SALA_CONFIG:-$HOME/.config/salamander/config}"
 : "${SALA_RC_CAPACITY:=32}"                       # served sessions (CLI default 32)
 : "${SALA_RC_RESTART_DELAY:=30}"                  # seconds between server relaunches
 : "${SALA_TZ:=}"                                  # timezone for names/logs and every time sala shows (an IANA name); empty = this machine's local time
-: "${SALA_BACK_CWD:=}"                            # where `spawn --role back` starts without --cwd (the directory of the background brief); empty = $HOME
+: "${SALA_BACK_CWD:=}"                            # the background brief's folder: `spawn --role back` starts there without --cwd (empty = $HOME), and every wake and relaunch of a project's back agent runs there (empty = it keeps its folder; back_cwd_r; the exception is under THE FOLDER OF A BACK AGENT)
 : "${SALA_SLACK_CWD:=}"                           # where `spawn --role front --surface slack` starts without --cwd (the directory of the Slack brief); empty = the spawn is refused (no fallback)
 : "${SALA_SCOPES:=}"                              # the scopes sessions are named by (<scope>-<project>-…), space-separated; empty = none. The web UI takes them from this first, and from stackshot's own settings file only when this is empty or unset
 : "${SALA_DEFAULT_SCOPE:=}"                       # the scope a page outside every scope's directory is named in; empty = the first of SALA_SCOPES
 : "${SALA_HELP_SESSION:=}"                       # web UI only: the session the overview's Get Help chip opens; empty = no chip
-: "${SALA_CHAT_SESSION:=}"                       # web UI only: the one session that is the owner's chat (its sidebar entry and strip; /chat opens it); empty = none is configured
+: "${SALA_CHAT_SESSION:=}"                       # the one session that is the owner's chat (web UI: its sidebar entry and strip, /chat opens it); set, it is the one front agent (chat_session_set); empty = none is configured
 : "${SALA_CHAT_NAME:=}"                          # web UI only: what the chat session's entry calls it; empty = the part of the session name after its last hyphen, capitalized
-: "${SALA_CHAT_LAYER:=}"                         # web UI only: on|1|yes|true = the chat session's thread is drawn by its own layer (owner's messages and replies only); empty or anything else = off (the default)
 : "${SALA_BRAND_SUFFIX:=}"                        # web UI only: what follows "salamander" in its title bar (salamander : <suffix>); empty = "salamander" alone
 : "${SALA_OWNER_NAME:=the owner}"                # what runtime text calls the human running this machine ("the owner" reads naturally in "<name>'s words"); it is also the name in the `[for <name>]` line-1 marker, so it must equal stackshot's [instance] owner. The web app reads it the same way
 # cleaned once, here: the name lands inside double-quoted strings, a remote shell's -p "..." and sed/awk programs, so only letters, digits, space . _ ' - stay
@@ -52,9 +51,10 @@ case $SALA_LOG_DIR in /*) ;; *) SALA_LOG_DIR=$HOME/$SALA_LOG_DIR;; esac   # a re
 : "${SALA_NO_RELAUNCH:=}"                         # tmux sessions sala never relaunches or restores (space-separated; see no_relaunch)
 : "${SALA_RETRY_EVERY:=300}"                      # recycle: seconds between retries of transiently skipped panes
 : "${SALA_RETRY_WINDOW:=7200}"                     # recycle: how long the retry worker keeps trying
-: "${SALA_PAUSE_AFTER:=900}"                       # relaunch: seconds a pane may hold a relaunch before its turn is paused (interrupted, relaunched, resumed from a note); 0 or off = wait for idle, as before (THE PAUSE, below)
-: "${SALA_PAUSE_SCOPE:=background}"                # pause: whose turn may be paused: background (back agents only; a front agent waits for its turn to end, the default) | all (every session, front agents included) | off
-: "${SALA_PAUSE_IDLE_WAIT:=20}"                    # pause: seconds the one Escape gets to bring the pane out of its turn; past that the pane is waited for as before
+: "${SALA_PAUSE_AFTER:=60}"                        # relaunch: seconds a pane may hold a relaunch, after the stop notice it is sent, before it is paused (turn interrupted, relaunched, resumed from a note: docs/recycle.md); 0 or off = wait for idle, as before (THE PAUSE, below)
+: "${SALA_PAUSE_SCOPE:=all}"                       # pause: whose turn may be paused: all (every session, front agents included; the default) | background (back agents only; a front agent waits for its turn to end) | off
+: "${SALA_STOP_NOTICE:=on}"                        # pause: on = a busy pane a relaunch must take down is first sent a one-time stop notice (stop, leave a note, end with sala ready); off = no notice
+: "${SALA_PAUSE_IDLE_WAIT:=20}"                   # pause: seconds the one Escape gets to bring the pane out of its turn; past that the pane is waited for as before
 : "${SALA_PAUSE_QUIET:=120}"                       # pause: a pane with a client attached that was active this recently is somebody's, never interrupted
 : "${SALA_PAUSE_GAP:=1800}"                        # pause: the busy clock restarts when the pane was last seen busy longer ago than this (busy continuously, not on and off)
 : "${SALA_PAUSE_TTL:=900}"                         # pause: seconds a paused pane's marker holds (the relaunch must follow within it)
@@ -117,7 +117,7 @@ unset _sala_drain_words
 [ -n "${SALA_DRAIN_DENY_TEXT:-}" ] || SALA_DRAIN_DENY_TEXT='[sala] Refused: <call> would outlive this turn, and a <what> is waiting for this session (anything still running holds the relaunch up). Finish this turn without starting it. Leave `sala note "<next step>"` for anything that must continue after the relaunch, and run `sala ready` as the turn'\''s last call. This refusal ends with the relaunch, or when the wait ends without one<cap> (sala then tells you).'
 
 cs_print_config() {
-    for v in SALA_CONFIG SALA_RC_SESSION SALA_SHELL_SESSION SALA_RC_NAME SALA_RC_CAPACITY SALA_RC_RESTART_DELAY SALA_TZ SALA_BACK_CWD SALA_SLACK_CWD SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX SALA_HELP_SESSION SALA_CHAT_SESSION SALA_CHAT_NAME SALA_CHAT_LAYER SALA_OWNER_NAME SALA_LOG_DIR \
+    for v in SALA_CONFIG SALA_RC_SESSION SALA_SHELL_SESSION SALA_RC_NAME SALA_RC_CAPACITY SALA_RC_RESTART_DELAY SALA_TZ SALA_BACK_CWD SALA_SLACK_CWD SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX SALA_HELP_SESSION SALA_CHAT_SESSION SALA_CHAT_NAME SALA_OWNER_NAME SALA_LOG_DIR \
              SALA_RESURRECT_DIR SALA_RESURRECT_SAVE SALA_CLAUDE SALA_SPAWN_PREFIX SALA_SNAPSHOT_CMD SALA_SNAPSHOT_DELAY SALA_FLEET_HOSTS SALA_POST_UPDATE_CMD SALA_POST_RECYCLE_CMD SALA_WATCH_COOLDOWN SALA_WATCH_NOTIFY_CMD SALA_RETRY_EVERY SALA_RETRY_WINDOW SALA_READY_TTL SALA_READY_WAIT SALA_RELAUNCH_WAITING_TEXT SALA_DRAIN SALA_DRAIN_DENY_TEXT SALA_HOLD_MAX SALA_BOOT_GRACE SALA_BOOT_DEADLINE SALA_HEARTBEAT_REPO SALA_HEARTBEAT_DIR SALA_FLEET_NAMES SALA_REG_DIR SALA_PROJECTS SALA_STATE_DIR SALA_SIDECAR SALA_LEDGER_LOG SALA_SESSIONS SALA_SESSIONS_FILE SALA_MOD_DIR SALA_MOD_WAIT \
              SALA_LANES SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_SDK_PIN SALA_LANE_SDK_CMD \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \
@@ -1405,6 +1405,11 @@ _row_project() {  # <session|id> → the `project` of its live registry row (std
 try: print(json.load(sys.stdin).get("project") or "")
 except Exception: pass' 2>/dev/null
 }
+_row_no_role() {  # <session|id> → 1 when its live registry row is a session with no agent role (spawn --role none), else 0 (stdout)
+    sessions_py resolve "$1" --live --json 2>/dev/null | python3 -c 'import json,sys
+try: print("1" if json.load(sys.stdin).get("no_role") else "0")
+except Exception: print("0")' 2>/dev/null
+}
 # THE PROJECT FALLBACK (rows `migrate` imported carry `project: None`, and half the retires logged "no project known"): with no project on the row or a
 # side record, the project is the one stackshot's roles list gives the agent's name: `client.py get roles` ({"sessions": {name: {project, role}}}, under
 # `timeout`, stdin closed: record_file_r, below), else, ONLY when stackshot did not answer, the file stackshot's puller writes from the same list (SALA_ROLES_FILE, default ~/.local/state/stackshot/roles.json), its age in the source line.
@@ -1556,6 +1561,8 @@ print(",".join(str(i.get("shown") or i.get("gid")) for i in items if isinstance(
 # the rename goes on and the side record ends (rename_side_end): the session is an ordinary agent from then on. The project is the record's `project`,
 # else the one its origin agent has; neither = a refusal, said in the plan. The call is idempotent (the same role and line again answers "already
 # recorded … as it stands"), which a busy pane's retry worker relies on. SALA_RENAME_LIST_SENDER overrides the label.
+# WITH SALA_CHAT_SESSION SET (that session is the installation's one front agent) NO agent is listed: the rename takes no stackshot call, the side
+# record ends the same way, and the row gets the project (rename_side_hub) and no_role=1, a session the owner works with that is on no agents map.
 : "${SALA_RENAME_LIST_SENDER:=sala-web}"
 side_origin_project() {  # <agent> → the page key the agent's registry row carries (stdout; empty when none)
     sessions_py resolve "$1" --live --json 2>/dev/null | python3 -c 'import json,sys
@@ -1565,15 +1572,27 @@ except Exception: pass' 2>/dev/null
 # rename_side_plan <OLD> <NEW> → rc 0: RL_HUB (the project's hub page), RL_ROLE (NEW's part after the project's name: the server wants that suffix, letters, digits, . _ -, at most 32),
 # RL_LINE (the mandate line, one line cut at 200 characters: the first line of the owner's own instructions for the session when its mandate file has them,
 # else where the session came from) · rc 1: RL_WHY says why sala cannot list it
-rename_side_plan() {
-    local old=$1 new=$2 origin item mf main pre
-    RL_HUB=$(side_val "$old" project); RL_ROLE="" RL_LINE="" RL_WHY=""
-    origin=$(side_val "$old" origin); item=$(side_val "$old" item); mf=$(side_val "$old" mandate)
+chat_session_set() { [[ ${SALA_CHAT_SESSION:-} =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; }   # → 0 when SALA_CHAT_SESSION names a session (an invalid name counts as empty, as the web UI reads it)
+one_front_refuse() {  # <session name or empty> → rc 1 and the reason on stderr when SALA_CHAT_SESSION is set and the name is not that session: the installation has one front agent, a project's lead is --role back
+    chat_session_set || return 0
+    [ "${1:-}" = "$SALA_CHAT_SESSION" ] && return 0
+    echo "refused: SALA_CHAT_SESSION=$SALA_CHAT_SESSION is set, so $SALA_CHAT_SESSION is the one front agent and no second front is registered; a project's lead is --role back" >&2
+    return 1
+}
+rename_side_hub() {  # <OLD> <NEW> → rc 0: RL_HUB (the side record's project, else its origin agent's) · rc 1: RL_WHY says why not. Reads no stackshot record.
+    local old=$1 new=$2 origin; RL_HUB=$(side_val "$old" project); RL_WHY=""
+    origin=$(side_val "$old" origin)
     [ -n "$RL_HUB" ] || { [ -z "$origin" ] || RL_HUB=$(side_origin_project "$origin"); }
     if [ -z "$RL_HUB" ]; then
         RL_WHY="'$old' is a side session with no project on its record${origin:+ (nor has its origin '$origin' one)}, so sala cannot tell which project would list '$new': ask that project's -main agent to list '$new' first, or tag the project (sala sessions tag)"; return 1
     fi
     page_key_ok "$RL_HUB" || { RL_WHY="'$old' is a side session whose project '$RL_HUB' is not a hub page key (<dir>/<slug>, the dir one of ${SALA_PAGE_DIRS// /, }), so sala cannot list '$new' there"; return 1; }
+}
+rename_side_plan() {
+    local old=$1 new=$2 origin item mf main pre
+    RL_ROLE="" RL_LINE=""
+    origin=$(side_val "$old" origin); item=$(side_val "$old" item); mf=$(side_val "$old" mandate)
+    rename_side_hub "$old" "$new" || return 1
     main=$(project_record_agent "$RL_HUB" "side-probe-nobody" 2>/dev/null | sed -n 2p); pre=${main%-main}
     if [ -n "$main" ] && [[ $new == "$pre"-?* ]]; then RL_ROLE=${new#"$pre"-}; else RL_ROLE=${new##*-}; fi
     [[ $RL_ROLE =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$ ]] || { RL_WHY="no role for '$new' on $RL_HUB (its part after the project's name is not letters, digits, . _ - of at most 32 characters)"; return 1; }
@@ -1592,15 +1611,15 @@ rename_side_run() {  # <NEW> → lists what rename_side_plan planned: rc 0 (RL_O
 }
 # rename_side_end <OLD> <NEW> [<hub>] → OLD's side record ends, as a retire leaves a finished one: the record (and a write-up marker, if any) moves to
 # side/retired/ (history, with renamed_to/renamed_at added), the registry row's side fields are cleared and, when <hub> is given, the row is tagged
-# project=<hub> role=front like a project spawn's. Nothing is owed any more: no `side done`, no summary. rc 1: the record could not be moved.
+# project=<hub> role=front like a project spawn's (or the 4th argument, no_role=1: a session that lists no agent). Nothing is owed any more: no `side done`, no summary. rc 1: the record could not be moved.
 rename_side_end() {
-    local old=$1 new=$2 hub=${3:-} rc=0
+    local old=$1 new=$2 hub=${3:-} mark=${4:-role=front} rc=0
     if side_is "$old"; then
         printf 'renamed_to=%s\nrenamed_at=%s\n' "$new" "$(date +%s)" >> "$(side_file "$old")" 2>/dev/null || :
         mkdir -p "$SALA_SIDE_DIR/retired" && mv -f "$(side_file "$old")" "$SALA_SIDE_DIR/retired/" || rc=1
         [ ! -f "$(side_done_file "$old")" ] || mv -f "$(side_done_file "$old")" "$SALA_SIDE_DIR/retired/" || rc=1
     fi
-    sessions_set "$new" side= side_origin= side_item= side_at= ${hub:+"project=$hub" role=front}
+    sessions_set "$new" side= side_origin= side_item= side_at= ${hub:+"project=$hub" "$mark"}
     return $rc
 }
 # THE SIDE SESSIONS (quick side conversations; docs/side-sessions.md; lib/spawn.sh --side, lib/side.sh, lib/retire.sh).
@@ -1706,14 +1725,14 @@ except OSError as e:
     case "$rc" in 0|10) return "$rc" ;; 11) printf '%s\n' "$out"; return 11 ;; esac
     if [ -e "$1" ]; then return 0; else return 10; fi
 }
-project_record_agent() {  # <page key, or empty for any project> <name> [front|back to check] [unique] → rc 0 listed (stdout line 1: the mandate line, line 2: the project's -main agent or empty) · 3 the project is in the record and the name is not on its agents map, or (no page key given) the name is on no project of a fresh record (line 1 the why, line 2 the -main agent, empty for no key) · 4 (only with `unique` as the fourth argument, no page key) the name is on the agents maps of two or more projects: line 1 names their keys · 5 listed with the other role (the why) · 1 the record cannot answer (the why)
+project_record_agent() {  # <page key, or empty for any project> <name> [front|back to check] [unique] → rc 0 listed (stdout line 1: the mandate line, line 2: the project's lead (its -main agent that is not the front session) or empty) · 3 the project is in the record and the name is not on its agents map, or (no page key given) the name is on no project of a fresh record (line 1 the why, line 2 the -main agent, empty for no key) · 4 (only with `unique` as the fourth argument, no page key) the name is on the agents maps of two or more projects: line 1 names their keys · 5 listed with the other role (the why) · 1 the record cannot answer (the why)
     local rf note out rc
     record_file_r rf projects; rc=$?; note=$REC_NOTE
     if [ "$rc" != 0 ]; then   # stackshot did not answer and the file copy is missing: absent only when stat says so (a parent that denies traversal makes `-e` false for a file that is there)
         _record_stat "$rf" >/dev/null; case $? in 10) echo "no project record at $rf${REC_WHY:+ ($note)}" ;; *) echo "the project record at $rf is not readable${REC_WHY:+ ($note)}" ;; esac; return 1
     fi
     out=$(python3 -I - "$rf" "$SALA_PROJECT_RECORD_MAX_AGE" "$1" "$2" "${3:-}" "${4:-}" 2>&1 <<'PY'
-import datetime, json, sys
+import datetime, json, os, sys
 path, max_age, key, name, role, uniq = sys.argv[1:7]
 def no(why): print(why); sys.exit(1)
 try:
@@ -1724,8 +1743,9 @@ try:
     projects = d["projects"]
     if not isinstance(projects, dict): no("the project record has no projects")
     def agents_of(p): return p["agents"] if isinstance(p, dict) and isinstance(p.get("agents"), dict) else {}
-    def main_of(p):  # the front entry ending in -main
-        return next(iter(sorted(n for n, a in agents_of(p).items() if isinstance(a, dict) and a.get("front") is True and n.endswith("-main"))), "")
+    chat = os.environ.get("SALA_CHAT_SESSION", "")
+    def main_of(p):  # the project's lead: the entry ending in -main that is not the front agent (SALA_CHAT_SESSION set: every one but that session; unset: the one with front true)
+        return next(iter(sorted(n for n, a in agents_of(p).items() if isinstance(a, dict) and n.endswith("-main") and (n != chat if chat else a.get("front") is True))), "")
     if not key:  # any project: is the name listed anywhere
         hits = [projects[k].get("key", k) for k in sorted(projects) if isinstance(agents_of(projects[k]).get(name), dict)]
         if len(hits) > 1 and uniq == "unique": hits.sort(); print("listed on %s and %s" % (", ".join(hits[:-1]), hits[-1])); print(""); sys.exit(4)   # the first of them is no answer for a caller that must pick one
@@ -1757,11 +1777,12 @@ PY
 # *-side-* name), a spawn's auto-generated throwaway name, and a throwaway's name (scratch-*, *-check-*, *-test-*, *-probe-*). Everything else that is not on the record is refused
 # with the reason and the register command. Revive, recycle, adopt, restore and the relaunch paths never come here: they resume a session that already exists.
 throwaway_name_p() { case "$1" in scratch-*|*-check-*|*-test-*|*-probe-*) return 0 ;; esac; return 1; }   # <name> → 0 for a name a throwaway carries by habit (op.sh's no-words retire door shares this list)
-agent_gate_exempt() {  # <name> <side 0|1> <generated 0|1> → rc 0 exempt (stdout: the class, in words) · rc 1 the gate applies
+agent_gate_exempt() {  # <name> <side 0|1> <generated 0|1> [<no role 0|1>] → rc 0 exempt (stdout: the class, in words) · rc 1 the gate applies
     local n=$1
     if is_shell_session "$n"; then echo "sala's own shell session"; return 0; fi
     if [ "${2:-0}" = 1 ] || [[ $n == *-side-?* ]]; then echo "a side session"; return 0; fi
     if [ "${3:-0}" = 1 ]; then echo "an auto-generated throwaway"; return 0; fi
+    if [ "${4:-0}" = 1 ]; then echo "a session with no agent role"; return 0; fi
     if throwaway_name_p "$n"; then echo "a throwaway's name (scratch-*, *-check-*, *-test-*, *-probe-*)"; return 0; fi
     return 1
 }
@@ -1770,12 +1791,13 @@ agent_role_word() {  # <name> <the project's -main agent, or empty> → the role
     local pre=${2%-main}
     if [ -n "$2" ] && [ "$pre" != "$2" ] && [[ $1 == "$pre"-?* ]]; then printf '%s\n' "${1#"$pre"-}"; else printf '%s\n' "${1##*-}"; fi
 }
-project_for_name() {  # <name> → rc 0: the page key of the one project whose name (its -main agent's without -main) is the longest prefix of NAME (stdout) · rc 1: none or ambiguous, or the record cannot say (stdout: why)
+project_for_name() {  # <name> → rc 0: the page key of the one project whose name (its lead's -main name without -main; the lead is told by role: SALA_CHAT_SESSION set, any -main agent but that front session; unset, a -main agent listed front) is the longest prefix of NAME (stdout) · rc 1: none or ambiguous, or the record cannot say (stdout: why)
     local rf out rc
     record_file_r rf projects || { echo "no readable project record at $rf${REC_WHY:+ ($REC_NOTE)}"; return 1; }
     out=$(python3 -I - "$rf" "$SALA_PROJECT_RECORD_MAX_AGE" "$1" 2>&1 <<'PY'
-import datetime, json, sys
+import datetime, json, os, sys
 path, max_age, name = sys.argv[1:4]
+chat = os.environ.get("SALA_CHAT_SESSION", "")
 def no(why): print(why); sys.exit(1)
 try:
     d = json.load(open(path, encoding="utf-8"))
@@ -1786,7 +1808,7 @@ try:
     for p in d["projects"].values():
         ag = p.get("agents") if isinstance(p, dict) and isinstance(p.get("agents"), dict) else {}
         for m, a in ag.items():
-            if isinstance(a, dict) and a.get("front") is True and m.endswith("-main") and name.startswith(m[:-5] + "-"):
+            if isinstance(a, dict) and m.endswith("-main") and (m != chat if chat else a.get("front") is True) and name.startswith(m[:-5] + "-"):
                 n = len(m) - 5
                 if n > best: best, hits = n, [p.get("key") or ""]
                 elif n == best and (p.get("key") or "") not in hits: hits.append(p.get("key") or "")
@@ -2183,12 +2205,20 @@ rc_served_snapshot() { local out; out=$(rc_served 2>/dev/null) || return 0; [ -n
 slug_for_cwd() { local _s=$1; printf '%s\n' "${_s//[\/.]/-}"; }
 # transcript_for_uuid <uuid> → path of the transcript (newest if several slugs hold one)
 transcript_for_uuid() { local f best=""; for f in "$SALA_PROJECTS"/*/"$1.jsonl"; do [ -e "$f" ] || continue; { [ -z "$best" ] || [ "$f" -nt "$best" ]; } && best=$f; done; [ -z "$best" ] || printf '%s\n' "$best"; }   # the newest by mtime, as ls -t | head -1 (two processes fewer)
+# transcript_dir <uuid> <cwd> → the folder under SALA_PROJECTS that holds the conversation's transcript and its subagents': <cwd>'s own when
+# the transcript is there or nowhere, else the one it is in (a conversation resumed from another folder keeps writing where it started)
+transcript_dir() {
+    local d t
+    d="$SALA_PROJECTS/$(slug_for_cwd "$2")"
+    if [ ! -e "$d/$1.jsonl" ]; then t=$(transcript_for_uuid "$1"); [ -z "$t" ] || d=${t%/*}; fi
+    printf '%s\n' "$d"
+}
 # session_scratch_dirs <pid> <uuid> → dirs whose recent writes mean "background work in flight"
 session_scratch_dirs() {
     local cwd slug; cwd=$(proc_cwd "$1") || return 0; [ -n "$cwd" ] || return 0
     slug=$(slug_for_cwd "$cwd")
     echo "/tmp/claude-$EUID/$slug/$2/tasks"
-    echo "$SALA_PROJECTS/$slug/$2/subagents"
+    echo "$(transcript_dir "$2" "$cwd")/$2/subagents"
 }
 
 # effort_for_uuid <uuid> → the effort to pass on --resume, or empty.
@@ -2694,7 +2724,7 @@ relaunch_kind() { case "${1:-${SALA_RELAUNCH_KIND:-}}" in reboot|update|provisio
 relaunch_what() {  # <kind> → the words the waiting line calls it
     case "$1" in reboot) echo "reboot of $(hostname)";; update) echo "CLI update relaunch";; provision) echo "provision relaunch";; auto) echo "automatic relaunch";; *) echo recycle;; esac
 }
-relaunch_text() {  # <what words> [claude-pid] [over] → the line the hook gives the session; with the pid, the holders of the pane appended; `over`: the line for a hold past its cap (THE CAP), which refuses nothing
+relaunch_text() {  # <what words> [claude-pid] [over] [tmux session] → the line the hook gives the session; with the pid, the holders of the pane appended; `over`: the line for a hold past its cap (THE CAP), which refuses nothing
     local t c
     if [ "${3:-}" = over ]; then
         hold_max_r c
@@ -2704,16 +2734,40 @@ relaunch_text() {  # <what words> [claude-pid] [over] → the line the hook give
     fi
     printf '%s\n' "$t" 2>/dev/null   # (silent when the reader has left)
     [ -n "${2:-}" ] && holders_block "$2" "Still running under this pane right now, <n> that the relaunch will cut or that hold it:" "$SALA_HOLDERS_HOWTO"
-    [ -n "${2:-}" ] && subagents_block "$2"
+    [ -n "${2:-}" ] && subagents_block "$2" "${3:-}" "${4:-}"
     return 0
 }
-# subagents_block <claude-pid> → what a running subagent means for the relaunch, one line each; nothing when none run. A subagent is
-# never cut by a relaunch that waits for it, and a shell or a task it started is no excuse to cut it: the exit is refused until it ends.
+# subagents_block <claude-pid> [over] [tmux session] -> what a running subagent means for the relaunch, one line each; nothing when none run.
+# THE ONE PLACE that says whether a pause will stop a running subagent for this pane and this relaunch (docs/recycle.md has the rules; every other
+# text points there or says less). The relaunch waits for the subagent in every case. The words add the pause only when one is to come: SALA_PAUSE_AFTER
+# above 0 and below SALA_HOLD_MAX (pause_within_cap), this relaunch not past the cap (`over`, or hold_over), the session in SALA_PAUSE_SCOPE (the
+# session is the argument, else the caller's own pane; none found with a scope that is not `all` counts as not in scope), the session not one that
+# is never paused (SALA_NO_PAUSE). The refusals that depend on the pane or the caller (the pane the recycle runs from, the pane that asked for the
+# relaunch, a person attached, unsent text, a dialog) are one clause in the pause sentence, because the callers do not know them; docs/recycle.md lists them all. With SALA_STOP_NOTICE off
+# there is no notice to count from, so the clock is the wait itself.
 subagents_block() {
-    local l n=0 out=""
+    local l n=0 out="" a w pause=1 sess="${3:-}" u="" unk=0
     while IFS= read -r l; do [ -n "$l" ] && { out+="  $l"$'\n'; n=$((n + 1)); }; done < <(subagent_holders "$1")
     [ "$n" -gt 0 ] || return 0
-    { printf 'Holding the relaunch: %s running in this session (sala never cuts a running subagent; the relaunch follows once it ends):\n%s' "$(plural "$n" subagent)" "$out"
+    pause_after_r a
+    [ "$a" -gt 0 ] || pause=0
+    [ "$pause" = 0 ] || pause_within_cap "$a" || pause=0
+    if [ "$pause" = 1 ]; then
+        if [ "${2:-}" = over ]; then pause=0
+        else registry_conv_r u "$1" 2>/dev/null; [ -z "$u" ] || [ "$u" = null ] || ! hold_over "$u" || pause=0; fi
+    fi
+    if [ "$pause" = 1 ]; then
+        [ -n "$sess" ] || sess=$(ancestry_session 2>/dev/null) || sess=""
+        if [ "${SALA_PAUSE_SCOPE:-all}" != all ]; then [ -n "$sess" ] || unk=1; [ -n "$sess" ] && pause_scope_ok "$sess" || pause=0; fi
+    fi
+    [ "$pause" = 0 ] || [ -z "$sess" ] || ! pause_no "$sess" || pause=0   # SALA_NO_PAUSE: never paused
+    if [ "$pause" = 1 ]; then
+        if pause_notice_off; then w="the relaunch follows once it ends; if it still runs $(hold_span "$a") into the wait, the pause stops it with the exit"
+        else w="the relaunch follows once it ends; if it still runs $(hold_span "$a") after the notice, the pause stops it with the exit"; fi
+        w+=" unless this is the pane the recycle runs from or the pane that asked for the relaunch, a person is at the pane, the pane holds unsent text or a dialog is open, or a \`sala op\` of its own is running"
+    elif [ "$unk" = 1 ]; then w="the relaunch follows once it ends; whether a pause stops it depends on the session's kind, which is not known here"
+    else w="no pause is tried for it, so the relaunch follows once it ends"; fi
+    { printf 'Holding the relaunch: %s running in this session (%s):\n%s' "$(plural "$n" subagent)" "$w" "$out"
       printf '%s\n' "End one you do not need from this session (TaskStop <its id> when the CLI lists it, or let it finish); a subagent no task list shows ends only with its work."; } 2>/dev/null
     return 0
 }
@@ -2742,8 +2796,8 @@ waiting_prune() {  # watch: a flag whose owner is gone (a killed worker, a reboo
 # ── THE PAUSE ───────────────────────────────────────────────────────
 # A relaunch used to wait for a Claude pane to go idle for as long as it took: a builder whose turn ran for 28 minutes with a subagent
 # waiting on a release held a recycle for three hours, and drain mode (above) cannot help a turn that is already running. Now a pane
-# that has held a relaunch for SALA_PAUSE_AFTER seconds (default 15 min; 0 or `off` = wait, as before) is PAUSED: one Escape takes it
-# out of its turn, the relaunch goes on through the ordinary path (drafts drained, /exit, resume by its id), and a note written FOR the
+# that has been sent a stop notice and has held a relaunch for SALA_PAUSE_AFTER seconds (default 60; 0 or `off` = wait, as before) is PAUSED: one Escape takes it
+# out of its turn (none when it has no turn of its own), the relaunch goes on through the ordinary path (drafts drained, /exit, resume by its id), and a note written FOR the
 # session (lib/note.sh, the carrier of "pick this up again") says what it was doing, so it carries on after the relaunch.
 #   · THE CLOCK. pause/<uuid>.wait ("<since> <last check>"): started by the first relaunch pass that finds the pane held for a reason a
 #     turn or its background work explains (pause_reason_ok), refreshed by every pass, cleared by a pass that finds the pane free and by
@@ -2759,17 +2813,18 @@ waiting_prune() {  # watch: a flag whose owner is gone (a killed worker, a reboo
 #     registry within SALA_PAUSE_IDLE_WAIT seconds; otherwise nothing more is sent, no /exit is typed into a pane that is still busy, and
 #     the pane is waited for as before (the clock keeps running and the next try is SALA_PAUSE_RETRY s later: pause_failed). A pane the
 #     registry reads idle or 'shell' needs no Escape. A BACKGROUND SUBAGENT keeps the row 'busy' after the turn that started it ended, and
-#     an Escape does not stop it (measured on 2.1.332, private socket): such a pane gets no Escape and is waited for while the row stays
-#     busy, so the subagent is not cut.
-#   · WHO MAY BE PAUSED (SALA_PAUSE_SCOPE, default `background`): only the back agents (the registry's role, back_lane_names); a front
-#     agent is never paused and waits for its turn to end as before; `all`: every session, front agents included; `off`: nobody
+#     an Escape does not stop it (measured on 2.1.332, private socket): such a pane gets no Escape and is paused all the same
+#     (PAUSE_TASKS=1, marker tasks=1), as is a turn the Escape ended while background work still holds the row. pane_interrupt fails only
+#     for a dialog, a row that is neither busy nor idle, or a turn that stays running through the wait.
+#   · WHO MAY BE PAUSED (SALA_PAUSE_SCOPE, default `all`): every session, front agents included; `background`: only the back agents (the
+#     registry's role, back_lane_names), a front agent is never paused and waits for its turn to end as before; `off`: nobody
 #     (SALA_PAUSE_AFTER=0 is the same switch).
 #   · WHILE IT WAITS (pause_hold): a pane whose clock is running and that may be paused has its stackshot inbox HELD (inbox_hold, the hold
 #     a sweep takes right before its /exit), so a new message queues instead of starting a turn; each pass refreshes it (inbox_touch), the
 #     relaunch releases it, and watch's stale drop frees it 10 min after the last pass if the relaunch never comes. No new mechanism.
 #   · THE PAUSED STATE (pause/<uuid>.paused: when, the claude's pid): for SALA_PAUSE_TTL seconds after the pause, THIS claude's background
 #     work does not hold the relaunch (is_idle_reason, mod_hold and pane_exit read it; exit_wait confirms the CLI's "Exit and stop
-#     tasks" choice): the pause exists to cut it. Subagents and background shells die with the relaunch; a release's own unit does not.
+#     tasks" choice): a paused pane's relaunch does not wait for it. Subagents and background shells die with that relaunch; a release's own unit does not.
 #   · THE NOTE (pause_note_text, note_add_for): written before the relaunch, for the session's own id, with the claude's pid it was written
 #     under, so it is due the moment the conversation is live on another pid (lib/note.sh delivers it, at once after the resume and at
 #     watch's next tick). It carries the time of the pause, the last line the session was working from, the descriptions of the subagents
@@ -2882,7 +2937,7 @@ hold_prune() {  # watch: the memory of sessions that were relaunched or are gone
 # capped= once lifted), which outlives the flag: a pane deferred and told again by watch is the same relaunch and is not held again. A
 # newer relaunch (a newer set) starts a new clock. Past the cap the flag stays (a turn that ends idle still wakes the relauncher, the
 # pane still never goes to sleep) but nothing is refused for it, the session that was told gets the deferred note (the relaunch is still
-# coming), and no pause is tried for that relaunch, so what the session starts now is not cut: the pane is relaunched once it is free.
+# coming), and no pause is tried for that relaunch, so no pause stops what the session starts now: the pane is relaunched once it is free.
 # The pre-tool hook lifts a hold at the first call it would refuse past the cap, watch at its next tick. A relaunch of the pane that is
 # running at that moment is not lifted under (holdcap/<uuid>.run): it ends the hold itself, or the next look lifts it. A reboot's drain
 # is never capped. The clock goes when the hold ends for good (relaunched, or ended or dropped without a relaunch), so a later relaunch
@@ -3000,13 +3055,13 @@ hold_cap_tick() {  # watch: every flag past its cap is lifted
 }
 : "${SALA_STACKSHOT_INBOX:=$HOME/.local/state/stackshot/inbox}"   # stackshot's inbox (hub/ and msg/ under it), read for the note's list of held messages; lib/wrapup.sh sets the same default
 pause_after_r() {  # <var> → SALA_PAUSE_AFTER in seconds; 0 = off (0, off, no, false); anything that is not a number reads as the default
-    local _v="${SALA_PAUSE_AFTER:-900}"
-    case "${_v,,}" in off|no|false|0) _v=0;; *[!0-9]*) _v=900;; esac
-    case "${SALA_PAUSE_SCOPE:-background},," in off,,|no,,|false,,|0,,) _v=0;; esac   # the scope's `off` is the same switch
+    local _v="${SALA_PAUSE_AFTER:-60}"
+    case "${_v,,}" in off|no|false|0) _v=0;; *[!0-9]*) _v=60;; esac
+    case "${SALA_PAUSE_SCOPE:-all},," in off,,|no,,|false,,|0,,) _v=0;; esac   # the scope's `off` is the same switch
     printf -v "$1" '%s' "$_v"
 }
-pause_scope_ok() {  # <tmux session> → 0 when SALA_PAUSE_SCOPE lets this session's turn be paused: background (default; back agents only: the registry's role, back_lane_names) · all (every session) · off
-    case "${SALA_PAUSE_SCOPE:-background}" in
+pause_scope_ok() {  # <tmux session> → 0 when SALA_PAUSE_SCOPE lets this session's turn be paused: all (default; every session) · background (back agents only: the registry's role, back_lane_names) · off
+    case "${SALA_PAUSE_SCOPE:-all}" in
         all) return 0;;
         off|no|false|0) return 1;;
         *) back_lane_names back 2>/dev/null | grep -qxF -- "$1";;   # background, and any word that is not one of the others (the narrower reading)
@@ -3016,7 +3071,7 @@ pause_no() { case " ${SALA_NO_PAUSE//[$'\t\n']/ } " in *" $1 "*) return 0;; esac
 pause_clock_r() {  # <var> <uuid> → seconds this pane has been continuously held; starts the clock when there is none (or it is stale) and refreshes it
     local _f="$SALA_PAUSE_DIR/$2.wait" _s="" _l="" _n; _now_r _n
     { read -r _s _l < "$_f"; } 2>/dev/null || :
-    if ! [[ $_s =~ ^[0-9]+$ && $_l =~ ^[0-9]+$ ]] || [ $(( _n - _l )) -gt "$SALA_PAUSE_GAP" ]; then _s=$_n; rm -f "$SALA_PAUSE_DIR/$2.failed" 2>/dev/null; fi   # a new stretch: the failed tries of the old one are forgotten
+    if ! [[ $_s =~ ^[0-9]+$ && $_l =~ ^[0-9]+$ ]] || [ $(( _n - _l )) -gt "$SALA_PAUSE_GAP" ]; then _s=$_n; rm -f "$SALA_PAUSE_DIR/$2.failed" "$SALA_PAUSE_DIR/$2.notified" 2>/dev/null; fi   # a new stretch: the failed tries of the old one are forgotten
     mkdir -p "$SALA_PAUSE_DIR" 2>/dev/null
     printf '%s %s\n' "$_s" "$_n" > "$_f.t.${BASHPID:-$$}" 2>/dev/null && mv -f "$_f.t.${BASHPID:-$$}" "$_f"
     printf -v "$1" '%s' $(( _n - _s ))
@@ -3026,7 +3081,7 @@ pause_clock_age_r() {  # <var> <uuid> → seconds on the clock, read only; -1 wh
     { read -r _s _l < "$_f"; } 2>/dev/null || :
     if [[ $_s =~ ^[0-9]+$ && $_l =~ ^[0-9]+$ ]] && [ $(( _n - _l )) -le "$SALA_PAUSE_GAP" ]; then printf -v "$1" '%s' $(( _n - _s )); else printf -v "$1" '%s' -1; fi
 }
-pause_clock_clear() { [ -n "${1:-}" ] && rm -f "$SALA_PAUSE_DIR/$1.wait" "$SALA_PAUSE_DIR/$1.failed" 2>/dev/null; return 0; }   # <uuid> (the pane is free or was relaunched: the clock and the failed tries go)
+pause_clock_clear() { [ -n "${1:-}" ] && rm -f "$SALA_PAUSE_DIR/$1.wait" "$SALA_PAUSE_DIR/$1.failed" "$SALA_PAUSE_DIR/$1.notified" 2>/dev/null; return 0; }   # <uuid> (the pane is free or was relaunched: the clock and the failed tries go)
 pause_stand_down() {  # <uuid> <session name> — no pause for this wait (its hold is past the cap): a running clock goes, and the inbox it held comes free
     local _a; pause_clock_age_r _a "$1"; [ "$_a" -ge 0 ] || return 0
     pause_clock_clear "$1"; inbox_release "$1" "$2" 2>/dev/null; return 0
@@ -3061,6 +3116,11 @@ pause_tries_r() {  # <var> <uuid> → how many tries of this stretch failed so f
     { read -r _t _c < "$_f"; } 2>/dev/null || :
     [[ $_c =~ ^[0-9]+$ ]] || _c=0
     printf -v "$1" '%s' "$_c"
+}
+pause_tasks_only() {  # <claude-pid> → 0 when that claude's pause marker says its turn had ended and only background work (subagents, shells) held the row busy
+    compgen -G "$SALA_PAUSE_DIR/*.paused" >/dev/null 2>&1 || return 1
+    local sid t=""; registry_field_r sid "$1" sessionId; [ -n "$sid" ] && [ "$sid" != null ] || return 1
+    _kv_first_r t "$SALA_PAUSE_DIR/$sid.paused" tasks; [ "$t" = 1 ]
 }
 pause_due() {  # <uuid> → 0 when the pane's clock has run SALA_PAUSE_AFTER seconds and no failed try is still being waited out (read only: the retry worker and watch ask before they try a pane)
     local a t r; pause_after_r a; [ "$a" -gt 0 ] || return 1
@@ -3141,22 +3201,26 @@ pane_turn_running() {
 # (the same care as leave_shell_mode: an Escape is a key like any other) and whose own turn is running; nothing is typed, and nothing more
 # is ever sent to a pane that stays busy.
 PAUSE_ESC=0   # 1 once pane_interrupt has sent its Escape: only then is the Escape note written, or the [paused] note's Escape sentence
-PAUSE_TURN=""   # why a busy pane stayed busy: none = no turn of its own seen, no Escape sent; stopped = the Escape ended the turn
+PAUSE_TURN=""   # none = no turn of its own seen, no Escape sent; stopped = the Escape ended the turn
+PAUSE_TASKS=0   # 1 when the pane is out of its turn but background work (subagents, shells) still holds its row busy: the exit that follows stops that work
 pane_interrupt() {
     local st i
-    PAUSE_ESC=0; PAUSE_TURN=""
+    PAUSE_ESC=0; PAUSE_TURN=""; PAUSE_TASKS=0
     registry_field_r st "$2" status
     if [ "$st" != busy ]; then [ "$st" = idle ] || [ "$st" = shell ]; return; fi
     pane_prompt "$1" && return 1
     unmode "$1"
-    pane_turn_running "$1" "$2" || { PAUSE_TURN=none; return 1; }
+    # no turn of its own: only background work holds the row. An Escape would stop nothing, so none is sent; the relaunch's exit stops that
+    # work (the CLI's "Exit and stop tasks", confirmed by exit_wait), as the decided way to take down a busy pane says
+    pane_turn_running "$1" "$2" || { PAUSE_TURN=none; PAUSE_TASKS=1; return 0; }
     tmux send-keys -t "$1" Escape && PAUSE_ESC=1
     for ((i = 0; i < SALA_PAUSE_IDLE_WAIT * 2; i++)); do
         _nap 0.5; registry_field_r st "$2" status
         if [ "$st" = idle ] || [ "$st" = shell ]; then return 0; fi
         [ "$st" = busy ] || return 1   # waiting (a dialog the interrupt opened), or the row is gone
     done
-    [ "$PAUSE_ESC" != 1 ] || pane_turn_running "$1" "$2" || PAUSE_TURN=stopped
+    # the Escape ended the turn and background work still holds the row: the turn is stopped, and the exit stops the rest
+    if [ "$PAUSE_ESC" = 1 ] && ! pane_turn_running "$1" "$2"; then PAUSE_TURN=stopped; PAUSE_TASKS=1; return 0; fi
     return 1
 }
 # pause_context <claude-pid> <uuid> → the lines the note is made of, read before the interrupt: trigger / pending / started (lib/pauseinfo.py),
@@ -3165,7 +3229,7 @@ pause_context() {
     local cwd t l n secs sm
     cwd=$(proc_cwd "$1" 2>/dev/null) || cwd=""
     if [ -n "$cwd" ]; then
-        t="$SALA_PROJECTS/$(slug_for_cwd "$cwd")/$2.jsonl"
+        t="$(transcript_dir "$2" "$cwd")/$2.jsonl"
         [ -r "$t" ] && SALA_SCRUB_PY="$SALA_SCRUB_PY" python3 -I -S "$SALA_ROOT/lib/pauseinfo.py" "$t" 2>/dev/null
     fi
     while IFS= read -r l; do [ -n "$l" ] && printf 'subagent\t%s\n' "${l#subagent }"; done < <(subagent_holders "$1" "$2" | sed 's/ (last wrote [^)]*)$//' | scrub_text)
@@ -3250,6 +3314,25 @@ pause_escape_drop() {
     [ -s "$notes" ] || return 0
     ( flock -w 30 8 || exit 1; awk -F'\t' -v u="$1" '!($3 == u && substr($8, 1, 9) == "[escape] ")' "$notes" > "$notes.tmp.$$" && mv -f "$notes.tmp.$$" "$notes" ) 8>"$notes.lock"
 }
+# pause_stop_notice <session> <uuid> <claude-pid> → the stop notice of a busy pane that is to be taken down (step one of the decided way: notice, wait
+# SALA_PAUSE_AFTER s, pause the pane, hold its queued messages, restart it). ONE one-time note (text starts "[stop] ", lib/note.sh hands it
+# to the live pid at once and archives it), written the first time a pass finds the pane held and pausable; `pause/<uuid>.notified` remembers it until the
+# clock stops or restarts (written after the note is stored, so a failed note is tried again). Returns 0 when a notice was written now, 1 when there was one
+# already, when the pause is off, or when SALA_PAUSE_AFTER is not below SALA_HOLD_MAX (the pause never comes).
+pause_notice_off() { case "${SALA_STOP_NOTICE:-on}" in off|no|false|0) return 0;; esac; return 1; }   # 0 when SALA_STOP_NOTICE is off
+pause_stop_notice() {
+    local mark="$SALA_PAUSE_DIR/$2.notified" a txt kind
+    [ ! -e "$mark" ] || return 1
+    pause_notice_off && return 1   # SALA_STOP_NOTICE=off: the wait and the stop, with no notice
+    pause_after_r a; [ "$a" -gt 0 ] || return 1
+    pause_within_cap "$a" || return 1   # SALA_PAUSE_AFTER at or above SALA_HOLD_MAX: the pause never comes, so no notice says sala will stop the turn
+    kind=$(relaunch_what "$(relaunch_kind)")
+    txt="[stop] sala is about to restart this session for a $kind, and it is busy. Stop what you are doing now: start no new work and no new subagent, leave a note with \`sala note \"<next step>\"\` for anything that must go on after the restart, and end your turn with \`sala ready\` as your last call. If the turn has not ended in about $(hold_age_words "$a"), sala stops it and its running subagents and restarts the session, unless the pause is refused (a person attached, unsent text, a dialog); whatever you leave in a note comes back after the restart. Queued messages for you are held until then."
+    note_add_for "$1" "$2" "$3" "$txt" "a busy pane is taken down: stop notice; one-time" >/dev/null || return 1   # the marker only after the note is stored: a failed note is tried again
+    mkdir -p "$SALA_PAUSE_DIR" 2>/dev/null; : > "$mark"
+    ( "$SALA_BIN" note --deliver >/dev/null 2>&1 & ) 2>/dev/null   # at once, not at watch's next tick
+    return 0
+}
 # pause_pane <pane> <tmux session> <claude-pid> <uuid> → 0 when the pane is paused (out of its turn, its marker and note written), 1 when it is not
 # (PAUSE_WHY says why; nothing typed, no marker, no [paused] note; the [escape] note when an Escape was sent). check_pane calls it for a pane whose clock is due (pause_due) and that
 # pause_refusal_r lets through.
@@ -3265,13 +3348,12 @@ pause_pane() {
         rm -f "$f"; pause_failed "$uuid"   # the clock keeps running (the pane has held the relaunch that long); the next try is SALA_PAUSE_RETRY s away
         [ "$PAUSE_ESC" = 1 ] && pause_escape_note "$sess" "$uuid" "$cpid" "$kind" >/dev/null   # the Escape went in: the session is told, on its live pid
         registry_field_r txt "$cpid" status
-        case "$PAUSE_TURN" in
-            none) PAUSE_WHY="no running turn of its own is seen (registry says '$txt', as it also does while only a background subagent runs), so no Escape was sent";;
-            stopped) PAUSE_WHY="one Escape ended its turn, but work in the background still holds the pane (registry says '$txt'), so nothing more was sent";;
-            *) PAUSE_WHY="one Escape did not bring the pane out of its turn within ${SALA_PAUSE_IDLE_WAIT}s (registry says '$txt'), so nothing more was sent";;
-        esac
+        # pane_interrupt returns 1 only for a dialog, a row that is not busy or idle, or a turn that stays running after the Escape (PAUSE_TURN is then empty:
+        # `none` and `stopped` return 0 there)
+        PAUSE_WHY="one Escape did not bring the pane out of its turn within ${SALA_PAUSE_IDLE_WAIT}s (registry says '$txt'), so nothing more was sent"
         PAUSE_WHY+=" and /exit stays unsent$(pause_retry_words "$uuid")"; return 1
     fi
+    [ "$PAUSE_TASKS" != 1 ] || printf 'tasks=1\n' >> "$f"   # out of its turn, background work alone holds the row: is_idle_reason and pane_exit read this
     for ((i = 0; i < SALA_IDLE_SETTLE + 6; i++)); do [ -z "$(is_idle_reason "$cpid")" ] && break; sleep 1; done   # the registry's idle settle
     txt=$(is_idle_reason "$cpid")
     if [ -n "$txt" ]; then
@@ -3462,12 +3544,12 @@ holders_summary_r() {
 # background task / work / agent → "background tasks" when processes hold the pane now (the oldest one's run time is the age), else
 # "busy"; a turn or a dialog (registry busy, "a turn is running") → "busy", its age how long the pane has HELD the relaunch: the longer of the
 # time since the registry's last status change and the pause's clock (pause_clock_age_r), which a turn that ends and starts again does not
-# reset. A pane that may be paused says when ("(sala pauses it at 15 min held)", and once that time has passed "(past the 15 min pause point,
+# reset. A pane that may be paused says when ("(sala pauses it at 1 min held)", and once that time has passed "(past the 1 min pause point,
 # sala is retrying the pause)"): pause_bullet_r. A pane that is idle in the registry and held by work no process shows, with no clock,
 # has no age worth stating: "busy; sala relaunches it once it is free".
 # The age is read when the bullet is made, so a post that repeats an old bullet makes it again (hold_bullet_fresh).
 pause_within_cap() { local _m; hold_max_r _m; [ "$_m" -eq 0 ] || [ "$1" -lt "$_m" ]; }   # <SALA_PAUSE_AFTER in s> → 0 when the pause point comes before SALA_HOLD_MAX (THE CAP stops the pause there)
-pause_bullet_r() {  # <var> <session> <uuid> → " (sala pauses it at 15 min held)" for a pane the pause may end, else nothing
+pause_bullet_r() {  # <var> <session> <uuid> → " (sala pauses it at 1 min held)" for a pane the pause may end, else nothing
     local _a _t; printf -v "$1" '%s' ""
     pause_after_r _a; [ "$_a" -gt 0 ] && pause_within_cap "$_a" || return 0
     pause_scope_ok "${2%%:*}" || return 0
@@ -3548,7 +3630,7 @@ _ancestor_pids() {  # → this shell and every process above it, one pid per lin
 # minutes (it waits on a long tool call), so the registry, the children and the 2-minute scratch test all read the pane as
 # idle while the session's in-session mod (mod/hooks/register.ts) refuses the /exit for it. The transcript of every subagent
 # the CLI starts is a file, <projects>/<slug>/<uuid>/subagents/agent-<id>.jsonl, with an <id>.meta.json beside it whose
-# "finished" field is written when it ends. WHAT IS LIVE (the one rule; a subagent that crashed or was cut by an interrupt never
+# "finished" field is written when it ends. WHAT IS LIVE (the one rule; a subagent that crashed or was interrupted never
 # writes "finished", and its transcript stays for ever):
 #   · the meta does not say finished, AND the transcript was written since this claude started (an older one belonged to a process
 #     that is gone: a resume leaves its files behind) and not longer ago than SALA_SUBAGENT_STALE s (default 6 h), AND
@@ -3557,7 +3639,7 @@ _ancestor_pids() {  # → this shell and every process above it, one pid per lin
 #     background shell it began and waits for: real work that writes nothing for as long as it runs).
 # A subagent that is quiet for longer and has no such process is not live: it stopped without saying so. Where the rule is wrong
 # the in-session mod, which reads the CLI's own task list, still refuses the exit for a running one, so the cost of a miss is one
-# refused try, never a cut subagent.
+# refused try.
 : "${SALA_SUBAGENT_STALE:=21600}"
 : "${SALA_SUBAGENT_QUIET:=1800}"
 # A subagent that ended is not live however recently it wrote (its last write is its end), so two more signs of an end count
@@ -3568,7 +3650,7 @@ _ancestor_pids() {  # → this shell and every process above it, one pid per lin
 #   - the subagent's own last transcript line is an assistant entry with "stop_reason":"end_turn" or "stop_sequence" (its answer).
 # A subagent with neither sign is live while it wrote within SALA_SUBAGENT_QUIET (or has a process of its own under the pane).
 # A subagent resumed after its notice is read as ended until the CLI writes a new notice: the in-session mod, which reads the
-# CLI's own task list, still refuses the exit for it, so the cost is one refused try, never a cut subagent.
+# CLI's own task list, still refuses the exit for it, so the cost is one refused try.
 : "${SALA_SUBAGENT_NOTE_BYTES:=4000000}"
 # subagents_ended <parent transcript> -> the ids of the subagents the session was told ended, one per line
 subagents_ended() {
@@ -3587,7 +3669,7 @@ subagent_holders() {
     local sid="${2:-}" cwd d f m body age lim et mt type desc now ws quiet id hl="" hlr=0 ended="" endr=0
     [ -n "$sid" ] || registry_field_r sid "$1" sessionId; [ -n "$sid" ] || return 0
     cwd=$(proc_cwd "$1") || return 0; [ -n "$cwd" ] || return 0
-    d="$SALA_PROJECTS/$(slug_for_cwd "$cwd")/$sid/subagents"; [ -d "$d" ] || return 0
+    d="$(transcript_dir "$sid" "$cwd")/$sid/subagents"; [ -d "$d" ] || return 0
     # how long this claude has run: the registry row's startedAt (ms), else the process's own age
     lim=$SALA_SUBAGENT_STALE; registry_field_r et "$1" startedAt; _now_r now
     if [[ $et =~ ^[0-9]+$ ]]; then et=$(( now - et / 1000 )); else et=$(proc_etime "$1" 2>/dev/null || echo 0); fi
@@ -3681,7 +3763,7 @@ busy_cause() {
     if [ -z "$w" ] && [ -n "$sid" ]; then n=$(_nlines "$(subagent_holders "$1" "$sid")"); [ "$n" -gt 0 ] && c+="; $(plural "$n" subagent) running"; fi
     echo "$c"
 }
-is_idle_reason() {
+is_idle_reason() {   # <claude-pid> [idle stamp, as is_idle takes it] → why the pane is not idle; nothing when it is
     local st stamp age sid d hs hl jp jwhy
     registry_field_r st "$1" status; [ -n "$st" ] || { echo "no registry status for pid $1 — cannot confirm idle"; return; }
     # a PARKED pane ("a pane parked on a background job" above): its own status is always 'shell', so the job's state
@@ -3693,7 +3775,8 @@ is_idle_reason() {
     fi
     # A PAUSED PANE (THE PAUSE above): its turn was interrupted so that the relaunch can go on, and what it left running is what the relaunch
     # cuts: out of its turn (idle, or shell for background work alone) for the settle time is idle here, whatever else holds it
-    if { [ "$st" = idle ] || [ "$st" = shell ]; } && pause_active "$1"; then
+    # (a pane whose turn had ended, with only background work holding the row 'busy', was paused with no Escape: its marker says tasks=1)
+    if { [ "$st" = idle ] || [ "$st" = shell ] || { [ "$st" = busy ] && pause_tasks_only "$1"; }; } && pause_active "$1"; then
         registry_field_r stamp "$1" statusUpdatedAt; _stamp_age_r age "$stamp"
         [ "$age" -ge "$SALA_IDLE_SETTLE" ] || echo "idle for only ${age}s (a just-interrupted turn may not have flipped the registry yet)"
         return 0
@@ -3711,7 +3794,7 @@ is_idle_reason() {
     if [ "$own_turn" = 0 ]; then
         _stamp_age_r age "$stamp"
         [ "$age" -ge "$SALA_IDLE_SETTLE" ] || { echo "idle for only ${age}s (a just-queued turn may not have flipped the registry yet)"; return; }
-        # the session said ready: its call, for shells and tasks. A running subagent is not its to cut: the in-session mod refuses the exit for it
+        # the session said ready: its call, for shells and tasks. A running subagent is not its call: the in-session mod refuses the exit for it
         # (subagent_holders), so it is named here, the pane is held, and the retry that follows is not a loop that cannot end
         registry_field_r sid "$1" sessionId; [ -n "$sid" ] && ready_for "$sid" && { subagents_why "$1" "$sid"; return 0; }
     else registry_field_r sid "$1" sessionId; fi
@@ -3735,7 +3818,7 @@ is_idle_reason() {
     # the live readings below (a child, a scratch file written in the last 2 min) still hold. A relaunch without the flag
     # trusts the record as before.
     if [ -n "$sid" ]; then   # as lists, never a bare call: a caller under `set -e` (tests/smoke.sh) must survive busy_state's 2
-        hs=$(busy_state "$1" "$sid" "$stamp") && { if [ "${SALA_RESCUE:-0}" = 1 ] && [ -z "$(work_children "$1")" ]; then hs=""; else echo "$hs"; return 0; fi; } || case $? in 1) [ "$own_turn" = 1 ] || subagents_why "$1" "$sid"; return 0;; esac   # a record with nothing in flight lists no subagent
+        hs=$(busy_state "$1" "$sid" "${2:-$stamp}") && { if [ "${SALA_RESCUE:-0}" = 1 ] && [ -z "$(work_children "$1")" ]; then hs=""; else echo "$hs"; return 0; fi; } || case $? in 1) [ "$own_turn" = 1 ] || subagents_why "$1" "$sid"; return 0;; esac   # a record with nothing in flight lists no subagent
     fi
     if [ "$own_turn" = 1 ]; then kids=$(work_children "$1" | { grep -vxF -f <(_ancestor_pids) || :; } | tr '\n' ' ')   # the call's own way up is not work in flight
     else kids=$(work_children "$1" | tr '\n' ' '); fi   # a plugin's MCP server is not work in flight (work_children)
@@ -3748,7 +3831,7 @@ is_idle_reason() {
     fi
     return 0   # idle: the status is 0 on every path, so a caller under `set -e` may capture the reason
 }
-is_idle() {  # <claude-pid> → 0 idle · 1 busy · 2 unknown. Unknown is NEVER idle.
+is_idle() {  # <claude-pid> [idle stamp] → 0 idle · 1 busy · 2 unknown. Unknown is NEVER idle. [idle stamp]: the Stop hook's record counts as current for it, not for the row's (lib/plugin-reload.sh reload_idle_stamp_r)
     local st stamp age sid d kids jp
     registry_field_r st "$1" status; [ -n "$st" ] || return 2
     if parked_job_pid_r jp "$1"; then is_idle "$jp"; return; fi   # a parked pane is idle when its job is
@@ -3761,7 +3844,7 @@ is_idle() {  # <claude-pid> → 0 idle · 1 busy · 2 unknown. Unknown is NEVER 
     registry_field_r sid "$1" sessionId; [ -n "$sid" ] && ready_for "$sid" && { [ -z "$(subagent_holders "$1" "$sid")" ]; return; }
     _children_r kids "$1"   # (never a failing status: a caller under `set -e`, tests/smoke.sh, must survive "no children")
     if [ -n "$kids" ]; then local parked; registry_field_r parked "$1" parkedJobId; [ -n "$parked" ] && [ "$parked" != null ] && return 1; fi   # parked: as in is_idle_reason
-    if [ -n "$sid" ]; then busy_state "$1" "$sid" "$stamp" >/dev/null && return 1 || case $? in 1) [ -z "$(subagent_holders "$1" "$sid")" ]; return;; esac; fi
+    if [ -n "$sid" ]; then busy_state "$1" "$sid" "${2:-$stamp}" >/dev/null && return 1 || case $? in 1) [ -z "$(subagent_holders "$1" "$sid")" ]; return;; esac; fi
     [ -z "$(work_children "$1")" ] || return 1   # a plugin's MCP server is not work in flight (work_children)
     if [ -n "$sid" ]; then
         while IFS= read -r d; do
@@ -3789,7 +3872,7 @@ sidecar_uuid_for_session() { local _u; [ -r "$SALA_SIDECAR" ] || return 1; _tsv_
 #   follow  the ONE change an observation may make: the live claude in a mapped session reports a different conversation
 #           than the row (a /clear, a hand --resume); write_sidecar (revive --save-map) applies it from the live registry,
 #           unless another row carries that conversation (refused: one conversation, one row). The same op writes the
-#           folder a caller named for a relaunch (`revive --cwd DIR`, `wake --cwd DIR`; ledger_cwd below)
+#           folder a caller named for a relaunch (`revive --cwd DIR`, `wake --cwd DIR`) or a back agent's role gives (ledger_cwd below)
 # and only on the fleet's tmux server (see THE FLEET'S TMUX SERVER below).
 # Every write goes through ledger_write: flock on the map's .lock (fd 6; 8 is the inbox lock, 9 the recycle lock), a temp
 # file next to the map (same filesystem, so the mv is atomic, and no /tmp quota), a failed write aborts without touching
@@ -3934,10 +4017,17 @@ _ledger_unfreeze_locked() {  # <why> — under the lock
     return 0
 }
 # THE FOLDER OF A RELAUNCH (`revive --only NAME --cwd DIR`, `wake --only NAME --cwd DIR`; lib/revive.sh, lib/wake.sh). A session moved into
-# another folder must be restored there. The folder is the caller's word and nothing else: sala never reads it from a pane or a process (a pane
-# tmux-resurrect recreated may stand anywhere: in $HOME because its saved folder is gone, or in a worktree that is removed later). The relaunch is
-# typed as `cd DIR && <the resume line>`, and once the claude is up the session's row is written with the conversation it resumed and DIR
-# (ledger_cwd). Without the flag no relaunch writes a folder.
+# another folder must be restored there. The folder is the caller's word, or the one a back agent's role gives (below), and nothing else: sala
+# never reads it from a pane or a process (a pane tmux-resurrect recreated may stand anywhere: in $HOME because its saved folder is gone, or in a
+# worktree that is removed later). The relaunch is typed as `cd DIR && <the resume line>`, and once the claude is up the session's row is
+# written with the conversation it resumed and DIR (ledger_cwd). With neither, no relaunch writes a folder.
+# THE FOLDER OF A BACK AGENT. A session reads the instructions of the folder it runs in, so a front agent tagged back (`sessions tag <name>
+# --role back`) must start in the background brief's folder to work by its rules. Every start of an existing conversation (revive and all that
+# goes through it: wake, recycle, lane and model moves, the boot hook, the retry worker, the self-worker; a recreated session: restore_check;
+# unpark) asks back_cwd_r, which answers from the role the session holds AT THAT MOMENT, so a later tag or setting change needs no rewrite of
+# the pane map. `--cwd` wins. One resume does not ask: an sdk-lane pane resuming in place after an API credit refusal (lib/sdk-pane.sh
+# exec_line) stays in the folder it runs in until the next relaunch. The CLI resumes a conversation by its id from another folder and keeps writing its transcript where it started
+# (transcript_dir).
 relaunch_dir_ok() {  # <dir> → 0 when a relaunch can be put in it and a row can carry it; 1 with the reason in RD_WHY
     RD_WHY=""
     case "$1" in
@@ -3962,7 +4052,7 @@ cwd_quote() {  # <dir> → it as one word of a typed shell line, read the same b
     printf '%s' "$out'"
 }
 # ledger_cwd <session> <uuid> <dir> → 0 the row carries <dir> (written, or deferred under a freeze, the last follow of a session winning) · 1 not
-# written (no row; the follow refused or failed). Either way CWD_SAID is the line to show. Only a relaunch given --cwd calls it.
+# written (no row; the follow refused or failed). Either way CWD_SAID is the line to show. Called for --cwd, and by back_cwd_row.
 ledger_cwd() {
     local sess="$1" uuid="$2" dir="$3" row old
     row=$(ledger_row "$sess")
@@ -3972,9 +4062,32 @@ ledger_cwd() {
     CWD_SAID="pane-map folder ${old:-none} → $dir"
     ! ledger_frozen || CWD_SAID="$CWD_SAID (recorded when the freeze lifts)"
 }
+# back_cwd_r <var> <session> → 0, <var> = SALA_BACK_CWD's real path: <session> is a project's back agent (sessions.py back-agent) and the
+# setting names a folder a relaunch can be put in. 1, <var> empty, otherwise (unset, no such folder, a relative path, SALA_SESSIONS=off, any
+# other session): the session keeps its folder
+back_cwd_r() {
+    local _bd
+    printf -v "$1" '%s' ""
+    [ -n "${SALA_BACK_CWD:-}" ] && sessions_on && [ -r "$SALA_SESSIONS_FILE" ] || return 1
+    _bd=${SALA_BACK_CWD/#\~/$HOME}
+    relaunch_dir_ok "$_bd" && _bd=$(cd "$_bd" 2>/dev/null && pwd -P) && relaunch_dir_ok "$_bd" || return 1
+    sessions_py back-agent "$2" >/dev/null 2>&1 || return 1
+    printf -v "$1" '%s' "$_bd"
+}
+# back_cwd_row <session> <uuid> <dir> → once a back agent's claude is up in <dir>, the row takes it, when the row holds this conversation and
+# another folder. CWD_SAID is the line to show, empty when there was nothing to write. A write that fails fails no relaunch: the next one asks
+# the role again
+back_cwd_row() {
+    local row
+    CWD_SAID=""
+    row=$(ledger_row "$1")
+    [ "$(cut -f2 <<< "$row")" = "$2" ] && [ "$(cut -f4 <<< "$row")" != "$3" ] || return 0
+    ledger_cwd "$1" "$2" "$3" || true
+}
 # COMPARE AND RESTORE (a missing session is recreated on its own, then reported). A row whose tmux session does not exist is
 # recreated: the session detached at a shell in the row's cwd, then `revive --only NAME` resumes the row's conversation
-# by uuid through revive's shell-pane branch (the dedupe guard, the effort re-pass, the inbox hold). A row whose session
+# by uuid through revive's shell-pane branch (the dedupe guard, the effort re-pass, the inbox hold). A back agent's session
+# is made in SALA_BACK_CWD instead (back_cwd_r). A row whose session
 # exists but whose claude is not back is revive's existing business. The dedupe guard holds here too: a conversation
 # live anywhere is never resumed again — such a row is left alone and said so. `sala restore` is the hand-run form; the
 # end of a recycle sweep and the reboot's boot half run ledger_compare_restore over the frozen roster on their own.
@@ -3988,7 +4101,7 @@ ledger_missing() {  # → the map's rows whose tmux session does not exist (the 
     done < "$SALA_SIDECAR"
 }
 restore_check() {  # <session> [row] → 0 it can be recreated · 3 left alone (its conversation is live elsewhere) · 1 refused; its line in RS_MSG. Sets RS_UUID RS_CWD RS_NOTE (the cwd it would use, and " (its directory … is gone, so in $HOME)" when it falls back). Changes nothing: restore_session and `restore --dry-run` both ask it
-    local sess="$1" row="${2:-}" name live
+    local sess="$1" row="${2:-}" name live bdir
     RS_MSG=""; RS_UUID=""; RS_CWD=""; RS_NOTE=""
     # a sleeping session is left alone, not refused: its row is meant to have no claude (and maybe no tmux session), and a wake, not a restore, resumes it
     is_sleeping "$sess" && { RS_MSG="$(sleeping_line "$sess")"; return 3; }
@@ -3999,6 +4112,10 @@ restore_check() {  # <session> [row] → 0 it can be recreated · 3 left alone (
     [ -n "$RS_UUID" ] || { RS_MSG="$sess: its pane-map row has no conversation id"; return 1; }
     tmux has-session -t "=$sess" 2>/dev/null && { RS_MSG="$sess: its tmux session exists — revive brings its claude back (salamander revive --only $sess)"; return 1; }
     if live=$(live_pane_for_uuid "$RS_UUID"); then RS_MSG="$sess: left alone — its conversation is live already (pid ${live%% *} in ${live#* }); a conversation is never resumed twice"; return 3; fi
+    if back_cwd_r bdir "$sess"; then
+        [ "$RS_CWD" = "$bdir" ] || RS_NOTE=" (a back agent starts in SALA_BACK_CWD; its row says '${RS_CWD:-?}')"
+        RS_CWD=$bdir; return 0
+    fi
     [ -n "$RS_CWD" ] && [ -d "$RS_CWD" ] || { RS_NOTE=" (its directory '${RS_CWD:-?}' is gone, so in $HOME)"; RS_CWD="$HOME"; }
     return 0
 }
@@ -4279,6 +4396,7 @@ sessions_record() {  # <id|name> <claude session id> <clear|resume|start> [machi
       sessions_py record "$1" --transcript "$2" --why "$3" ${4:+--tmachine "$4"} ) 6>>"$SALA_SIDECAR.lock"
 }
 sessions_tag() {  # <id|name> [--project P] [--role R] [--surface S] [--project-key P] [--dry-run] | --auto [<id|name>] [--dry-run] — fill project/role of a live row; sessions_py's status. A dry run only reads: no lock
+    local -x SALA_CHAT_SESSION="$(chat_session_set && echo "$SALA_CHAT_SESSION")"   # sessions.py reads it: with it set, tag --role front is refused for any other session (an invalid value counts as empty)
     local ra=() rf; case " $* " in *" --auto "*) record_file_r rf projects || true; ra=(--record "$rf" --record-max-age "$SALA_PROJECT_RECORD_MAX_AGE");; esac   # --auto: the roles come from stackshot's project record (stackshot first, the file copy when it does not answer)
     case " $* " in *" --dry-run "*) sessions_py tag "$@" ${ra[@]+"${ra[@]}"}; return $? ;; esac
     ( if command -v flock >/dev/null 2>&1; then flock -w 10 6 || { echo "the pane map's lock is held (another write hung?) - nothing written" >&2; exit 1; }; fi
@@ -6548,6 +6666,12 @@ pane_exit() {
     # not asked: the mod's refusals (background work, a turn) are what the pause overrules anyway, and the draft check above still ran.
     if pause_active "$2"; then
         proc_alive "$2" || { mod_log "exit $(_mod_who "$1") not sent (the claude is gone)"; return 0; }
+        # a pane paused with no turn (background work alone) whose turn has started again since (a message or a subagent's result woke it):
+        # nothing is typed into a running turn. The pause marker goes, so the next pass pauses it again (one more Escape), the clock keeps running
+        if pause_tasks_only "$2" && pane_turn_running "$1" "$2"; then
+            registry_field_r scr "$2" sessionId; [ -z "$scr" ] || rm -f "$SALA_PAUSE_DIR/$scr.paused"
+            mod_log "exit $(_mod_who "$1") not sent (a turn started again after the pause; it is paused again)"; printf 'the main loop\n'; return 4
+        fi
         mod_log "exit $(_mod_who "$1") via keys (paused: the interrupted turn does not take the mod's /exit)"
         tui_send "$1" "/exit"; return
     fi

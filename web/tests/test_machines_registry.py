@@ -45,16 +45,14 @@ def names(d: dict) -> list[str]:
     return [c["name"] for c in d["machines"]["cards"]]
 
 
-def test_the_cards_are_the_registrys_machines_with_a_letter_and_the_listed_ssh_hosts_in_the_order_they_had():
+def test_the_cards_are_the_registrys_machines_in_the_registrys_order():
     with world() as w:
         s = settings(w)
         listed = registry().machine_list(w.names, w.follow)
         d = M.collect(s, toml=TOML, now=w.now)
     assert [m["name"] for m in listed if m["letter"]] == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host"]
-    # the same cards, in the same order, as before the registry: the publisher, the fleet by letter, then the ssh hosts nobody has a letter for
     assert names(d) == ["alpha-box", "beta-box", "gamma-box", "delta-box", "eps-host", "zeta-host"]
-    # every machine the registry gives a letter is a card of the tab (none dropped); one the registry lists with none (zeta-host: the follow list names it) is a card only because
-    # the settings list it as an ssh host, as before
+    # every machine the registry gives a letter is a card of the tab (none dropped); zeta-host, which only the follow list names, is a card because the registry lists it
     assert {m["name"] for m in listed if m["letter"]} <= set(names(d))
 
 
@@ -70,24 +68,23 @@ def test_the_collected_machines_equal_the_registrys_names_for_the_fleet_names_fi
         s = Settings(stackshot_state=t / "no-state", fleet_names_file=hub / "fleet-names.tsv", follow_machines_file=None, follow_state_dir=t / "no-follow")
         # the tab's machines, which need no versions file for their identity
         listed = M.machine_list(s)
-        order = M.machines_order(M.fleet_names(s), [], "a")
+        order = M.card_order(s)
     assert [m["name"] for m in listed] == ["example-one", "example-two", "example-three"]
-    assert [n for n, _ in order] == [m["name"] for m in listed]
-    assert [l for _, l in order] == ["a", "b", "t"]
+    assert [e.name for e in order] == [m["name"] for m in listed]
+    assert [e.letter for e in order] == ["a", "b", "t"]
 
 
-def test_a_retired_letter_is_no_card_of_its_own_and_a_machine_with_no_letter_is_not_made_one():
+def test_a_retired_machine_is_a_card_last_and_a_machine_with_no_letter_is_one_too():
     with scratch() as t:
-        (t / "fleet-names.tsv").write_text("one-os\texample-one\ta\n# e = example-gone, retired (its letter stays reserved)\n")
+        (t / "fleet-names.tsv").write_text("one-os\texample-one\ta\n# e = example-gone, retired (its letter stays reserved)\ntwo-os\texample-two\tb\n")
         (t / "claude" / "tailnet-route").mkdir(parents=True)
         (t / "claude" / "tailnet-route" / "candidates.conf").write_text("host example-one 192.0.2.1 2001:db8::1\nhost example-nolabel 192.0.2.9 2001:db8::9\n")
         from sala_web.config import Settings
-        s = Settings(stackshot_state=t / "no-state", fleet_names_file=t / "fleet-names.tsv", follow_machines_file=None, follow_state_dir=t / "no-follow")
+        s = Settings(stackshot_state=t / "no-state", fleet_names_file=t / "fleet-names.tsv", follow_machines_file=None, follow_state_dir=t / "no-follow", heartbeat_state_dir=None)
         listed = {m["name"]: m for m in M.machine_list(s)}
-        letters = M.fleet_names(s)
+        order = M.card_order(s)
     assert listed["example-gone"]["retired"] is True and listed["example-gone"]["letter"] == "e"
-    assert "example-nolabel" in listed and listed["example-nolabel"]["letter"] == ""
-    assert letters == {"a": "example-one"}   # the retired letter and the machine with no letter are no machine of the fleet's panel
+    assert [(e.name, e.letter, e.retired) for e in order] == [("example-one", "a", False), ("example-two", "b", False), ("example-nolabel", "", False), ("example-gone", "e", True)]
 
 
 def test_a_machine_that_only_the_fleet_state_names_is_still_a_card_as_before():
@@ -98,7 +95,7 @@ def test_a_machine_that_only_the_fleet_state_names_is_still_a_card_as_before():
         (w.state / "clients" / "fleet" / "f" / "machine.json").write_text('{"letter": "f", "fleet": "fleet-only-box"}')
         d2 = M.collect(settings(w), toml=TOML, now=w.now)
     assert "fleet-only-box" not in names(d) and "fleet-only-box" in names(d2)
-    assert names(d2) == names(d)[:5] + ["fleet-only-box"] + names(d)[5:]
+    assert names(d2) == names(d)[:6] + ["fleet-only-box"]
 
 
 def test_the_tab_still_answers_when_the_registry_cannot_be_loaded(monkeypatch):
@@ -107,8 +104,8 @@ def test_the_tab_still_answers_when_the_registry_cannot_be_loaded(monkeypatch):
         monkeypatch.setattr(M, "_machines_lib", lambda: None)
         d = M.collect(settings(w), toml=TOML, now=w.now)
     assert d["machines"]["ok"] is True
-    # without the registry the names file is not read at all: the cards are the fleet state's letters and the ssh hosts, never a 500
-    assert set(names(d)) <= set(names(before)) and "eps-host" in names(d)
+    # without the registry the names file is not read at all: the cards are the fleet state's letters, never a 500
+    assert names(d) == ["alpha-box", "beta-box", "delta-box"] and set(names(d)) <= set(names(before))
 
 
 def test_the_registry_the_tab_reads_is_the_one_the_command_line_prints():

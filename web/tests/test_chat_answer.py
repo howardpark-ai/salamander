@@ -8,7 +8,7 @@ What is held:
   - its pure functions, run in node: which link is a board item's and where its frame is, which lines of a reply are card markers and how the reply
     reads with them taken out, which messages are the board's.
 
-What a wrong answer costs: a page that changes with the setting off, a frame of a wrong address, a message from another page taken for the board's, an item
+What a wrong answer costs: a page without the files, a frame of a wrong address, a message from another page taken for the board's, an item
 named by another item's number. Names and texts are invented; every temporary folder is removed as the test ends."""
 
 from __future__ import annotations
@@ -37,18 +37,12 @@ def code(name: str) -> list[str]:
 
 
 # ── the page ─────────────────────────────────────────────────────────────────
-def test_the_two_files_are_on_the_layers_include_lines_and_off_the_page_names_neither(served, monkeypatch):
-    base = served["url"] + "/"
-    off = text(base)
-    for trace in ("chatanswer", "SalaAnswerFrame", "chat-layer"):
-        assert trace not in off, trace
-    monkeypatch.setenv("SALA_CHAT_LAYER", "on")
-    on = text(base)
+def test_the_two_files_are_on_the_layers_include_lines(served):
+    on = text(served["url"] + "/")
     sheet = re.search(r'<link rel="stylesheet" href="static/chatlayer\.css\?v=[^"{}]+"><link rel="stylesheet" href="static/chatanswer\.css\?v=[^"{}]+">', on)
     script = re.search(r'<script src="static/chatlayer\.js\?v=[^"{}]+"></script><script src="static/chatanswer\.js\?v=[^"{}]+"></script>', on)
     assert sheet and script
     assert script.end() < on.index('<script src="static/app.js')
-    assert "".join(line for line in on.splitlines(True) if "static/chatanswer." not in line) == off
     assert "window.SalaAnswerFrame" in text(served["url"] + "/static/chatanswer.js")
     assert "body.chat-session" in text(served["url"] + "/static/chatanswer.css")
 

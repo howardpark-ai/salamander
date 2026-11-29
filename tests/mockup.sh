@@ -21,6 +21,13 @@
 #             linked old one, stopping as soon as the folder is under the cap, the age rule running first, the cap's own unconfigured case, a folder still
 #             over with only linked pages left going down to the last one, --max-bytes and SALA_MOCKUP_MAX_BYTES, the 1 GB default
 #   config    SALA_MOCKUP_REFERENCES / _KEEP_DAYS / _MAX_BYTES set in the config file only (not the environment), as under the daily service
+#   forward   SALA_CANVAS_FORWARD on (environment or config file only): clean deletes nothing by either rule, also with --dry-run; off, unset or another value: as before
+#   fwdguard  SALA_CANVAS_FORWARD on: add, update, undo and remove refuse (one stderr message, store unchanged); list, history, export-to-stackshot read on; off: add as before
+#   export    `export-to-stackshot [--dry-run]` (the migration's copy of the store to stackshot's POST /client/canvas-import), against a fake local server
+#             (tests/fake-canvas-import.py): the usage on a wrong call, the dry run (lists what would be sent, sends nothing, touches no file), the copy keeping bytes, numbers,
+#             version ids and file times (the server's own hashes compared), a rerun that changes nothing and says so, a revised page sent again, the import being off (nothing
+#             sent, said plainly), no token, an unreachable server, a plain-http address that is not this box, a wrong hash in the answer, a page that cannot be sent, versions
+#             of a page that is gone left out, the token never printed, and sala's own files byte for byte, mode and time the same after every run
 #   units     the daily timer and its service (lane, project, ExecStart)
 # Usage: bash tests/mockup.sh   (exit 0 = pass; a few seconds)
 set -u
@@ -28,9 +35,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-mockup.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
-trap 'exec 8<&-; rm -rf "$T"' EXIT
-export HOME=$T/home SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state SALA_STATE_DIR=$T/state/salamander
-unset SALA_SESSION_URL SALA_MOCKUP_DIR SALA_MOCKUP_NOW SALA_MOCKUP_REFERENCES SALA_MOCKUP_KEEP_DAYS SALA_MOCKUP_MAX_BYTES SALA_MOCKUP_TEMPLATE
+FP=; FP2=; XP=
+trap 'exec 8<&-; for p in "$FP" "$FP2" "$XP"; do [ -z "$p" ] || kill "$p" 2>/dev/null; done; rm -rf "$T"' EXIT
+export HOME=$T/home XDG_CONFIG_HOME=$T/home/.config SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state SALA_STATE_DIR=$T/state/salamander
+unset STACKSHOT_URL STACKSHOT_CLIENT_PASS SALA_SESSION_URL SALA_MOCKUP_DIR SALA_MOCKUP_NOW SALA_MOCKUP_REFERENCES SALA_MOCKUP_KEEP_DAYS SALA_MOCKUP_MAX_BYTES SALA_MOCKUP_TEMPLATE SALA_CANVAS_FORWARD
 mkdir -p "$HOME" "$T/in"
 S="bash $ROOT/bin/salamander mockup"
 D=$SALA_STATE_DIR/mockups
@@ -391,6 +399,186 @@ SALA_MOCKUP_REFERENCES="$T/nonexistent-reader" $S remove 1 >"$T/out" 2>"$T/err";
 [ "$rc" = 1 ] && [ -e "$D/1.html" ] && grep -q 'not removed' "$T/err" && ok "remove: a reader that cannot run refuses the removal (exit 1), page stays" || bad "remove failing reader: rc=$rc [$(cat "$T/err")]"
 SALA_MOCKUP_REFERENCES=false $S remove --force 1 >/dev/null 2>&1 && [ ! -e "$D/1.html" ] && ok "remove --force: skips a failing reader and removes the page" || bad "remove --force skips reader"
 reset 0; $S remove 1 >/dev/null 2>&1; [ "$?" = 1 ] && ok "remove of a page that is not there still exits 1" || bad "remove missing"
+
+# -- the cleanup hold while sala-web forwards Canvas addresses to the board (SALA_CANVAS_FORWARD) ---------------------------------------------------------
+reset; mkpage 1 100 30; mkpage 2 100 9; mkpage 3 100 0
+out=$(SALA_CANVAS_FORWARD=on SALA_MOCKUP_REFERENCES=none $S clean 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(pages)" = "1 2 3 " ] && echo "$out" | grep -q 'SALA_CANVAS_FORWARD is on' && ok "forward on: clean (age rule) deletes nothing and says why" || bad "forward hold: rc=$rc pages=$(pages) out=[$out]"
+SALA_CANVAS_FORWARD=on SALA_MOCKUP_REFERENCES=none $S clean --max-bytes 10 >/dev/null 2>&1; [ "$(pages)" = "1 2 3 " ] && ok "forward on: the size rule deletes nothing either" || bad "forward hold, cap: $(pages)"
+for v in 1 true yes ON; do
+    SALA_CANVAS_FORWARD=$v SALA_MOCKUP_REFERENCES=none $S clean >/dev/null 2>&1; [ "$(pages)" = "1 2 3 " ] || bad "forward value $v did not hold: $(pages)"
+done; ok "forward on: 1, true, yes and ON hold too"
+printf 'SALA_MOCKUP_REFERENCES=none\nSALA_CANVAS_FORWARD=on\n' > "$T/cfg-fwd"
+SALA_CONFIG="$T/cfg-fwd" $S clean >/dev/null 2>&1; [ "$(pages)" = "1 2 3 " ] && ok "forward on in the config file only (as under the daily service): nothing deleted" || bad "forward config: $(pages)"
+SALA_CANVAS_FORWARD=on SALA_MOCKUP_REFERENCES=none $S clean --dry-run 2>&1 | grep -q 'would delete' && bad "forward on: --dry-run still planned a deletion" || ok "forward on: --dry-run plans no deletion"
+for v in "" off 0 no; do
+    reset; mkpage 1 100 30; mkpage 2 100 3
+    SALA_CANVAS_FORWARD=$v SALA_MOCKUP_REFERENCES=none $S clean >/dev/null 2>&1; [ "$(pages)" = "2 " ] || bad "forward value [$v] changed the pass: $(pages)"
+done; ok "forward off, unset or any other value: the pass deletes as before"
+reset; mkpage 1 100 30; mkpage 2 100 3
+SALA_CANVAS_FORWARD=on SALA_MOCKUP_REFERENCES=none $S clean >/dev/null 2>&1; SALA_MOCKUP_REFERENCES=none $S clean >/dev/null 2>&1; [ "$(pages)" = "2 " ] && ok "forward switched off: the next pass applies its rules again" || bad "forward off again: $(pages)"
+
+# -- the write guard while forwarding is on: the old store takes no new pages (SALA_CANVAS_FORWARD) -------------------------------------------
+reset 0; unset SALA_SESSION_URL
+printf '<p>v2 viewport <meta name="viewport" content="width=device-width, initial-scale=1">' > "$T/in/v2.html"
+$S add "$T/in/a.html" >/dev/null 2>&1; $S update 1 "$T/in/v2.html" >/dev/null 2>&1
+fsnap() { (cd "$D" && find . -type f -print0 | sort -z | xargs -0 sha256sum; ls -A; cat counter) | sha256sum; }
+before=$(fsnap)
+for cmd in "add $T/in/a.html" "$T/in/a.html" "update 1 $T/in/v2.html" "undo 1" "remove 1" "remove --force 1"; do
+    out=$(SALA_CANVAS_FORWARD=on $S $cmd 2>"$T/err"); rc=$?
+    [ "$rc" != 0 ] && [ -z "$out" ] && [ "$(wc -l < "$T/err")" = 1 ] && grep -q 'canvases moved to stackshot' "$T/err" && grep -q '`canvas` tool' "$T/err" && grep -q 'board item' "$T/err" \
+        && ok "forward on: '' refuses with one message on stderr" || bad "forward on: [$cmd] rc=$rc out=[$out] err=[$(cat "$T/err")]"
+done
+[ "$(fsnap)" = "$before" ] && ok "forward on: the refused writes changed nothing in the store" || bad "forward on: the store changed"
+printf 'SALA_CANVAS_FORWARD=on\n' > "$T/cfg-fwd2"
+SALA_CONFIG="$T/cfg-fwd2" $S add "$T/in/a.html" >/dev/null 2>&1; [ "$?" != 0 ] && [ "$(fsnap)" = "$before" ] && ok "forward on in the config file only: add refuses too" || bad "forward config: add did not refuse"
+for v in 1 true yes ON; do SALA_CANVAS_FORWARD=$v $S add "$T/in/a.html" >/dev/null 2>&1 && bad "forward value $v let add through"; done; ok "forward on: 1, true, yes and ON refuse add"
+out=$(SALA_CANVAS_FORWARD=on $S list 2>&1); rc=$?; [ "$rc" = 0 ] && echo "$out" | grep -q '^1.*/mockup/1' && ok "forward on: list still works" || bad "forward on list: rc=$rc [$out]"
+out=$(SALA_CANVAS_FORWARD=on $S history 1 2>&1); rc=$?; [ "$rc" = 0 ] && echo "$out" | grep -q '\.html' && ok "forward on: history still works" || bad "forward on history: rc=$rc [$out]"
+out=$(SALA_CANVAS_FORWARD=on $S export-to-stackshot --dry-run 2>&1); rc=$?; [ "$rc" = 0 ] && echo "$out" | grep -q 'would send' && ok "forward on: export-to-stackshot --dry-run still works" || bad "forward on export: rc=$rc [$out]"
+[ "$(fsnap)" = "$before" ] && ok "forward on: the read paths changed nothing" || bad "forward on: a read path changed the store"
+for v in "" off 0 no; do
+    out=$(SALA_CANVAS_FORWARD=$v $S add "$T/in/a.html" 2>/dev/null); [ "$out" = "/mockup/2" ] || bad "forward [$v]: add gave [$out]"
+    SALA_CANVAS_FORWARD=$v $S remove --force 2 >/dev/null 2>&1; rm -f "$D/2.html"; echo 1 > "$D/counter"
+done; ok "forward off, unset or another value: add (and remove) work as before"
+export SALA_SESSION_URL='https://sala.example.com/s/{name}'
+
+# -- export-to-stackshot: the migration's copy of the store to stackshot (a fake server stands in; docs/mockup.md) ----------------------------------------
+snap() { ( cd "$D" && find . -type f -printf '%p %m %T@ %s\n' | sort && find . -type f -exec sha256sum {} + | sort -k2 ); }
+FD=$T/fake; mkdir -p "$FD" "$HOME/.config/stackshot"
+printf 'tok-%s\n' "$" > "$HOME/.config/stackshot/client.token"; TOK=$(cat "$HOME/.config/stackshot/client.token")
+python3 "$ROOT/tests/fake-canvas-import.py" "$FD" "$TOK" & FP=$!
+for _ in $(seq 50); do [ -s "$FD/port" ] && break; sleep 0.1; done
+URL=http://127.0.0.1:$(cat "$FD/port"); printf '%s\n' "$URL" > "$HOME/.config/stackshot/client.url"; export STACKSHOT_URL=$URL   # every case names the fake's address itself; the case for no address unsets it
+ncalls() { [ -f "$FD/calls" ] && wc -l < "$FD/calls" || echo 0; }
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+reset 0; export SALA_SESSION_URL='https://sala.example.com/s/{name}'
+for i in 1 2 3; do printf '<!doctype html><title>t</title><p>page %s</p>' "$i" > "$T/in/p$i.html"; $S add "$T/in/p$i.html" >/dev/null 2>&1; done
+printf '<!doctype html><title>t</title><p>page 1 revised</p>' > "$T/in/p1b.html"; $S update 1 "$T/in/p1b.html" >/dev/null 2>&1
+printf '<!doctype html><title>t</title><p>page 1 again</p>' > "$T/in/p1c.html"; $S update 1 "$T/in/p1c.html" >/dev/null 2>&1
+$S remove --force 2 >/dev/null 2>&1; $S add "$T/in/p2.html" >/dev/null 2>&1      # the counter is now 4: numbers 1, 3, 4 hold pages; 1 has two versions
+touch -d @1700000000.25 "$D/1.html" "$D/3.html" "$D/4.html"
+n=0; for f in "$D"/versions/1/*.html; do n=$((n+1)); touch -d "@170000010$n.5" "$f"; done
+VER1=$(ls "$D/versions/1" | sed 's/\.html$//' | head -1)
+ITEMS=5; [ "$(ls "$D/versions/1" | wc -l)" = 2 ] && [ "$(cat "$D/counter")" = 4 ] && [ "$(pages)" = "1 3 4 " ] || bad "export setup: pages=[$(pages)] counter=$(cat "$D/counter")"
+
+$S export-to-stackshot --bogus >"$T/out" 2>"$T/err"; rc=$?
+[ "$rc" = 2 ] && grep -q '^usage: sala mockup export-to-stackshot \[--dry-run\]' "$T/err" && [ ! -s "$T/out" ] && ok "export: a wrong option prints the usage and exits 2" || bad "export usage: rc=$rc $(cat "$T/err")"
+$S export-to-stackshot extra >"$T/out" 2>"$T/err"; [ "$?" = 2 ] && grep -q '^usage: sala mockup export-to-stackshot' "$T/err" && ok "export: an extra argument prints the usage and exits 2" || bad "export extra arg"
+$S --help 2>&1 | grep -q 'export-to-stackshot' && ok "export: the help names the command" || bad "help lacks export-to-stackshot"
+
+before=$(snap)
+out=$(HOME=$T/nohome $S export-to-stackshot --dry-run 2>"$T/err"); rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q "would send $ITEMS items (3 canvases, 2 versions), counter 4" && echo "$out" | grep -q "nothing is sent" && ok "export --dry-run: lists what would be sent, needs no token or address, exits 0" || bad "dry-run: rc=$rc out=[$out] err=$(cat "$T/err")"
+echo "$out" | grep -q "canvas 1 version $VER1 " && echo "$out" | grep -q "sha256 $(sha "$D/3.html" | cut -c1-12)" && echo "$out" | grep -q 'modified 1700000000.25' && ok "export --dry-run: names each page and version id, its hash and its file time" || bad "dry-run lines: $out"
+[ "$(ncalls)" = 0 ] && [ "$(snap)" = "$before" ] && ok "export --dry-run: sent nothing and changed no file of sala's" || bad "dry-run touched something (calls=$(ncalls))"
+
+out=$($S export-to-stackshot 2>"$T/err"); rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q "^sent $ITEMS items to $URL: $ITEMS added" && ok "export: sends every page and version, all added" || bad "export 1: rc=$rc out=[$out] err=$(cat "$T/err")"
+python3 -I - "$FD/store.json" "$D" "$VER1" <<'PY' && ok "export: stackshot holds the same numbers, version ids, bytes, hashes, file times and counter" || bad "export: the fake's store differs from sala's"
+import hashlib, json, os, sys
+s, d, ver = json.load(open(sys.argv[1])), sys.argv[2], sys.argv[3]
+def want(path):
+    b = open(path, "rb").read(); return {"sha256": hashlib.sha256(b).hexdigest(), "bytes": len(b), "modified": os.stat(path).st_mtime}
+ok = s["counter"] == 4 and sorted(k for k in s if k != "counter") == ["1", "3", "4"]
+for n in (1, 3, 4): ok = ok and s[str(n)]["current"] == want(os.path.join(d, "%d.html" % n))
+vs = sorted(os.listdir(os.path.join(d, "versions", "1")))
+ok = ok and sorted(s["1"]["versions"]) == [v[:-5] for v in vs] and all(s["1"]["versions"][v[:-5]] == want(os.path.join(d, "versions", "1", v)) for v in vs)
+ok = ok and s["1"]["versions"][ver]["modified"] == 1700000101.5
+sys.exit(0 if ok else 1)
+PY
+[ "$(snap)" = "$before" ] && ok "export: sala's own files are byte for byte, mode and time the same after the copy" || bad "export changed sala's files"
+echo "$out $(cat "$T/err")" | grep -qF "$TOK" && bad "export printed the token" || ok "export: the token is never printed"
+
+calls=$(ncalls)
+out=$($S export-to-stackshot 2>"$T/err"); rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q "^nothing changed: stackshot already holds all $ITEMS items" && [ "$(sed -n "$((calls+1)),\$p" "$FD/calls" | grep -vc ' unchanged$')" = 0 ] && ok "export: a rerun changes nothing (every answer unchanged) and says so" || bad "rerun: rc=$rc out=[$out] $(sed -n "$((calls+1)),\$p" "$FD/calls")"
+[ "$(snap)" = "$before" ] && ok "export: the rerun leaves sala's files alone too" || bad "rerun changed sala's files"
+
+printf '<!doctype html><title>t</title><p>page 3 revised</p>' > "$T/in/p3b.html"; $S update 3 "$T/in/p3b.html" >/dev/null 2>&1
+touch -d @1700000500 "$D/3.html"; before2=$(snap); calls=$(ncalls)
+out=$($S export-to-stackshot 2>&1); rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q 'canvas 3 current: replaced' && echo "$out" | grep -q 'canvas 3 version [0-9TZ.]*: added' && echo "$out" | grep -q "^sent $((ITEMS+1)) items to $URL: 1 added, 1 replaced, $((ITEMS-1)) unchanged" && ok "export: a page revised since the copy is replaced and its new version added; the rest unchanged" || bad "revised: rc=$rc out=[$out]"
+[ "$(snap)" = "$before2" ] && ok "export: still sala's files untouched" || bad "revised export changed sala's files"
+
+touch "$FD/off"; calls=$(ncalls); stor=$(sha256sum "$FD/store.json")
+out=$($S export-to-stackshot 2>"$T/err"); rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q "canvas import is off" && echo "$out" | grep -q 'nothing was sent' && [ "$(ncalls)" = "$((calls+1))" ] && [ "$(sha256sum "$FD/store.json")" = "$stor" ] && ok "export: with the import off it does nothing, says so plainly, exits 0 and stops at the first answer" || bad "off: rc=$rc out=[$out] err=$(cat "$T/err")"
+rm -f "$FD/off"
+
+touch "$FD/bad-sha"; out=$($S export-to-stackshot 2>"$T/err"); rc=$?
+[ "$rc" = 1 ] && grep -q 'sha256' "$T/err" && grep -q 'does not match' "$T/err" && ok "export: a hash in the answer that is not the one sent fails (exit 1) and names the page" || bad "bad sha: rc=$rc err=$(cat "$T/err")"
+rm -f "$FD/bad-sha"
+
+mv "$HOME/.config/stackshot/client.token" "$T/tok.keep"
+out=$($S export-to-stackshot 2>"$T/err"); rc=$?
+[ "$rc" = 1 ] && grep -q 'no token' "$T/err" && ok "export: no machine token on this box: refused, exit 1, says where it looked" || bad "no token: rc=$rc err=$(cat "$T/err")"
+printf 'wrong\n' > "$HOME/.config/stackshot/client.token"; calls=$(ncalls)
+$S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && grep -q '401' "$T/err" && ok "export: a token stackshot does not know is a failure (401), exit 1" || bad "wrong token: rc=$rc err=$(cat "$T/err")"
+mv "$T/tok.keep" "$HOME/.config/stackshot/client.token"
+
+mv "$HOME/.config/stackshot/client.url" "$T/url.keep"
+env -u STACKSHOT_URL $S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && grep -q 'no stackshot address' "$T/err" && ok "export: no address (STACKSHOT_URL or client.url): refused, exit 1" || bad "no url: rc=$rc err=$(cat "$T/err")"
+mv "$T/url.keep" "$HOME/.config/stackshot/client.url"
+STACKSHOT_URL=http://127.0.0.1:1 $S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && grep -q 'not reached' "$T/err" && ok "export: a server that is not reached is a failure (exit 1)" || bad "unreachable: rc=$rc err=$(cat "$T/err")"
+STACKSHOT_URL=http://stackshot.invalid $S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && grep -q 'https' "$T/err" && ok "export: a plain-http address that is not this box is refused before any call (the token goes over https only)" || bad "http refusal: rc=$rc err=$(cat "$T/err")"
+STACKSHOT_URL=$URL/ STACKSHOT_CLIENT_PASS=pass-value $S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
+[ "$rc" = 0 ] && ! grep -q 'pass-value' "$T/out" "$T/err" && ok "export: STACKSHOT_URL wins over client.url, and a caller's pass is not sent (the import takes the machine token only)" || bad "env url/pass: rc=$rc"
+
+# a page that cannot be sent: nothing is sent at all
+cp -a "$D" "$T/store-keep"; printf 'a\0b' > "$D/4.html"; calls=$(ncalls)
+$S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && grep -q 'canvas 4' "$T/err" && [ "$(ncalls)" = "$calls" ] && ok "export: a page stackshot would refuse (a NUL byte) stops the run before anything is sent" || bad "unsendable: rc=$rc err=$(cat "$T/err")"
+rm -rf "$D"; mv "$T/store-keep" "$D"
+# versions of a page that is gone are left out, and said
+mv "$D/1.html" "$T/1.keep"; out=$($S export-to-stackshot --dry-run 2>&1); mv "$T/1.keep" "$D/1.html"
+echo "$out" | grep -q 'left out: 2 versions of canvas 1' && echo "$out" | grep -q 'would send 3 items (2 canvases, 1 version)' && ok "export: the versions of a page that is gone are left out and counted" || bad "orphan versions: $out"
+reset 0; out=$($S export-to-stackshot 2>&1); rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q 'no canvases' && ok "export: an empty store says so and sends nothing" || bad "empty: rc=$rc out=$out"
+rm -rf "$D"; out=$($S export-to-stackshot --dry-run 2>&1); rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q 'no canvases' && [ ! -e "$D" ] && ok "export: no store folder at all: nothing to send, none created" || bad "no store: rc=$rc out=$out"
+
+# the lock is held only while the store is read: a slow board does not block add/update, and a page that changed since it was read is not sent
+reset 0; export SALA_SESSION_URL='https://sala.example.com/s/{name}'; rm -f "$FD/store.json" "$FD/calls" "$FD/hits" "$FD/inflight"
+for i in 1 2 3; do $S add "$T/in/p$i.html" >/dev/null 2>&1; done; $S update 1 "$T/in/p1b.html" >/dev/null 2>&1      # items: 1's version, 1, 2, 3
+echo 3 > "$FD/slow"; $S export-to-stackshot >"$T/out" 2>"$T/err" & XP=$!
+for _ in $(seq 50); do [ -e "$FD/inflight" ] && break; sleep 0.1; done
+printf '<!doctype html><title>t</title><p>added while the copy waits</p>' > "$T/in/pnew.html"
+timeout 2 $S add "$T/in/pnew.html" >"$T/out2" 2>&1; rc=$?; kill -0 "$XP" 2>/dev/null && running=1 || running=0
+[ "$rc" = 0 ] && [ "$running" = 1 ] && grep -q '/mockup/4$' "$T/out2" && ok "export: sala mockup add is not blocked while a slow call to stackshot is in flight (the lock is not held across the calls)" || bad "add blocked or failed during the export: rc=$rc running=$running $(cat "$T/out2")"
+timeout 2 $S update 3 "$T/in/p1c.html" >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && ok "export: sala mockup update is not blocked either" || bad "update during the export: rc=$rc"
+wait "$XP"; rc=$?; XP=
+[ "$rc" = 1 ] && grep -q 'canvas 3 current changed' "$T/err" && grep -q 'nothing more was sent' "$T/err" && ! grep -q '^3 current ' "$FD/calls" && ok "export: a page that changed after it was read is not sent (exit 1, says which, says nothing more was sent)" || bad "changed page: rc=$rc err=$(cat "$T/err") calls=$(cat "$FD/calls")"
+
+# a store with no .lock, or a folder or lock of another mode, is read as it is: nothing is created, chmod-ed or touched
+snap2() { ( cd "$D" && find . -printf '%p %y %m %T@ %s\n' | sort && find . -type f -exec sha256sum {} + | sort -k2 ); }
+for mode in nolock lockmode foldermode; do
+  reset 0; for i in 1 2; do $S add "$T/in/p$i.html" >/dev/null 2>&1; done; $S update 1 "$T/in/p1b.html" >/dev/null 2>&1
+  case $mode in nolock) rm "$D/.lock";; lockmode) chmod 644 "$D/.lock";; foldermode) chmod 750 "$D";; esac
+  touch -d @1700000000 "$D"; before=$(snap2); lsb=$(ls -A "$D")
+  for args in "--dry-run" ""; do
+    $S export-to-stackshot $args >"$T/out" 2>"$T/err"; rc=$?
+    [ "$rc" = 0 ] && [ "$(snap2)" = "$before" ] && [ "$(ls -A "$D")" = "$lsb" ] && ok "export $args ($mode): the store's files, folder, modes, times and file list are the same after (content, mode, mtime, names)" || bad "export $args ($mode) touched the store: rc=$rc $(diff <(echo "$before") <(snap2) | head -5) err=$(cat "$T/err")"
+  done
+  chmod 700 "$D"
+done
+
+# a redirect from the address is never followed: the token reaches no second address
+FD2=$T/fake2; mkdir -p "$FD2"; python3 "$ROOT/tests/fake-canvas-import.py" "$FD2" "$TOK" & FP2=$!
+for _ in $(seq 50); do [ -s "$FD2/port" ] && break; sleep 0.1; done
+URL2=http://127.0.0.1:$(cat "$FD2/port")
+reset 0; $S add "$T/in/p1.html" >/dev/null 2>&1; rm -f "$FD/calls"
+for code in 301 302 303 307 308; do
+  rm -f "$FD/hits" "$FD2/hits" "$FD2/calls"; echo "$code $URL2/client/canvas-import" > "$FD/redirect"
+  $S export-to-stackshot >"$T/out" 2>"$T/err"; rc=$?
+  [ "$rc" = 1 ] && grep -q 'redirect' "$T/err" && grep -q 'not followed' "$T/err" && [ "$(wc -l < "$FD/hits")" = 1 ] && [ ! -e "$FD2/hits" ] && [ ! -e "$FD2/calls" ] && ! grep -qF "$TOK" "$T/out" "$T/err" && ok "export: a $code answer is refused, not followed: exit 1, one request, none to the other address" || bad "redirect $code: rc=$rc hits=$(cat "$FD/hits" 2>/dev/null | wc -l) second=$(cat "$FD2/hits" 2>/dev/null) err=$(cat "$T/err")"
+done
+rm -f "$FD/redirect"
 
 echo "mockup: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail

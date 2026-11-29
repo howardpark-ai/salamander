@@ -1,6 +1,6 @@
 "use strict";
-/* The chat session's own layer: what draws that session's thread when sala's setting SALA_CHAT_LAYER is on (config.py chat_layer; the server puts this
-   file and chatlayer.css in the page only then). It copies nothing of the session view. The header, the composer with its pending bubbles and its send,
+/* The chat session's own layer: what draws that session's thread (the page always holds this
+   file and chatlayer.css). It copies nothing of the session view. The header, the composer with its pending bubbles and its send,
    the drawing of a message (renderMessage, so replyNodes and linkCard), the scroll behaviour, the pinned "your move" strip and the sidebar entry are
    app.js's, as for every session, and so is the live block of a running "!" command (applyLive). app.js hands over in four places: chatSync (sync here) and the open stream's reset, append and status events.
    Answering a waiting item under a reply is chatanswer.js's: render() asks it what stands under each message.
@@ -271,7 +271,7 @@ window.SalaThreadLayer = (() => {
   }
   // a file a reply sent that is no image: its name and the caption written with it (no route serves the file itself)
   function fileNode(b) {
-    return el("div", { class: "cl-file" }, el("div", { class: "sent-file" }, fileIcon(), el("span", { class: "sf-name", text: b.name })),
+    return el("div", { class: "cl-file" }, el("div", { class: "sent-file" }, SalaAttach.fileIcon(), el("span", { class: "sf-name", text: b.name })),
       b.caption ? el("div", { class: "cl-file-cap" }, ...linkNodes(b.caption)) : null);
   }
   const OWN = { question: askedNode, answer: answeredNode, file_sent: fileNode };   // the blocks renderMessage draws nothing for

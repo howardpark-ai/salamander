@@ -95,13 +95,6 @@ def chat_name() -> str:
     return last[:1].upper() + last[1:]
 
 
-def chat_layer() -> bool:
-    """Whether the chat session's page is drawn by its own client layer (static/chatlayer.js: the thread of GET /api/chat/thread): sala's setting
-    SALA_CHAT_LAYER; on, 1, yes or true turns it on, anything else leaves it off (the default), and the page then holds neither of the layer's files. With
-    no SALA_CHAT_SESSION the layer draws nothing. Read at each page load, so a changed config line shows at the next reload."""
-    return sala_setting("SALA_CHAT_LAYER").strip().lower() in ("on", "1", "yes", "true")
-
-
 def owner_name() -> str:
     """What the page's own text and the words it queues call the human running this machine: sala's setting SALA_OWNER_NAME
     (default "the owner"; one line of at most 40 characters). Read on each call, like brand_suffix."""
@@ -217,6 +210,12 @@ def _follow_machines_file() -> Path | None:
     return names.parent / "claude" / "machine-follow" / "machines.toml" if names else None
 
 
+def _heartbeat_state_dir() -> Path | None:
+    """The live store the heartbeat writes (sala's setting SALA_HEARTBEAT_STATE_DIR); None when unset. Read-only here."""
+    v = sala_setting("SALA_HEARTBEAT_STATE_DIR")
+    return Path(v).expanduser() if v else None
+
+
 def _follow_state_dir() -> Path:
     """Where machine-follow records each machine's last follow (<host>.json): SALA_WEB_MACHINE_FOLLOW_STATE, else $XDG_STATE_HOME/machine-follow."""
     v = os.environ.get("SALA_WEB_MACHINE_FOLLOW_STATE")
@@ -308,6 +307,8 @@ class Settings:
     fleet_names_file: Path | None = field(default_factory=_fleet_names_file)
     follow_machines_file: Path | None = field(default_factory=_follow_machines_file)
     follow_state_dir: Path = field(default_factory=_follow_state_dir)
+    # sala's live heartbeat store (SALA_HEARTBEAT_STATE_DIR): <dir>/<letter>/machines.json is the list's online and versions readings. None when unset.
+    heartbeat_state_dir: Path | None = field(default_factory=lambda: _heartbeat_state_dir())
 
     @property
     def uploads_dir(self) -> Path:
