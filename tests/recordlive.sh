@@ -252,5 +252,20 @@ got=$(SALA_STACKSHOT_CLIENT= sx 'project_record_agent "" alpha-oldcopy; echo "rc
 has "$got" "rc=0" && [ "$(calls projects-record)" = 0 ] && [ ! -s "$LOG" ] && ok "no client on the box: the copy is read, nothing is asked, nothing is logged (the copy is all there is)" || bad "no client: '$got' log=$(cat "$LOG" 2>/dev/null)"
 has "$got" "$FILE_REC is" && ok "and the note still says how old the copy is" || bad "no client note: '$got'"
 
+echo "== a project's lead is told by role, not by a -main name (project_for_name, the lead line of project_record_agent)"
+unset SALA_CHAT_SESSION; export SALA_RECORD_LIVE=off
+mkrec "$FILE_REC" 5 projects/alpha:alpha-main:back projects/alpha:boss-main:front projects/zed:zed-main:front
+got=$(SALA_CHAT_SESSION=boss-main sx 'project_for_name alpha-newcomer; echo "rc=$?"')
+[ "$got" = "projects/alpha
+rc=0" ] && ok "SALA_CHAT_SESSION set: a back -main agent is the project's lead, its name owns alpha-*" || bad "set, back lead: '$got'"
+got=$(SALA_CHAT_SESSION=boss-main sx 'project_record_agent projects/alpha alpha-newcomer | sed -n 2p; project_record_agent projects/alpha alpha-gone | sed -n 2p')
+[ "$got" = "alpha-main
+alpha-main" ] && ok "SALA_CHAT_SESSION set: the lead line names the back -main agent, not the front session" || bad "set, lead line: '$got'"
+got=$(SALA_CHAT_SESSION=zed-main sx 'project_for_name zed-builder; echo "rc=$?"')
+has "$got" "rc=1" && ok "SALA_CHAT_SESSION set: the front session's own -main name owns no project" || bad "set, front -main: '$got'"
+got=$(sx 'project_for_name zed-builder; echo "rc=$?"; project_for_name alpha-newcomer; echo "rc=$?"')
+has "$got" "projects/zed" && has "$got" "rc=1" && ! has "$got" "projects/alpha" && ok "unset: a front row ending in -main still owns its prefix, a back one does not (unchanged)" || bad "unset: '$got'"
+unset SALA_RECORD_LIVE
+
 [ "$fail" = 0 ] && echo "recordlive: pass" || echo "recordlive: FAIL"
 exit "$fail"

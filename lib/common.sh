@@ -1725,14 +1725,14 @@ except OSError as e:
     case "$rc" in 0|10) return "$rc" ;; 11) printf '%s\n' "$out"; return 11 ;; esac
     if [ -e "$1" ]; then return 0; else return 10; fi
 }
-project_record_agent() {  # <page key, or empty for any project> <name> [front|back to check] [unique] → rc 0 listed (stdout line 1: the mandate line, line 2: the project's -main agent or empty) · 3 the project is in the record and the name is not on its agents map, or (no page key given) the name is on no project of a fresh record (line 1 the why, line 2 the -main agent, empty for no key) · 4 (only with `unique` as the fourth argument, no page key) the name is on the agents maps of two or more projects: line 1 names their keys · 5 listed with the other role (the why) · 1 the record cannot answer (the why)
+project_record_agent() {  # <page key, or empty for any project> <name> [front|back to check] [unique] → rc 0 listed (stdout line 1: the mandate line, line 2: the project's lead (its -main agent that is not the front session) or empty) · 3 the project is in the record and the name is not on its agents map, or (no page key given) the name is on no project of a fresh record (line 1 the why, line 2 the -main agent, empty for no key) · 4 (only with `unique` as the fourth argument, no page key) the name is on the agents maps of two or more projects: line 1 names their keys · 5 listed with the other role (the why) · 1 the record cannot answer (the why)
     local rf note out rc
     record_file_r rf projects; rc=$?; note=$REC_NOTE
     if [ "$rc" != 0 ]; then   # stackshot did not answer and the file copy is missing: absent only when stat says so (a parent that denies traversal makes `-e` false for a file that is there)
         _record_stat "$rf" >/dev/null; case $? in 10) echo "no project record at $rf${REC_WHY:+ ($note)}" ;; *) echo "the project record at $rf is not readable${REC_WHY:+ ($note)}" ;; esac; return 1
     fi
     out=$(python3 -I - "$rf" "$SALA_PROJECT_RECORD_MAX_AGE" "$1" "$2" "${3:-}" "${4:-}" 2>&1 <<'PY'
-import datetime, json, sys
+import datetime, json, os, sys
 path, max_age, key, name, role, uniq = sys.argv[1:7]
 def no(why): print(why); sys.exit(1)
 try:
@@ -1743,8 +1743,9 @@ try:
     projects = d["projects"]
     if not isinstance(projects, dict): no("the project record has no projects")
     def agents_of(p): return p["agents"] if isinstance(p, dict) and isinstance(p.get("agents"), dict) else {}
-    def main_of(p):  # the front entry ending in -main
-        return next(iter(sorted(n for n, a in agents_of(p).items() if isinstance(a, dict) and a.get("front") is True and n.endswith("-main"))), "")
+    chat = os.environ.get("SALA_CHAT_SESSION", "")
+    def main_of(p):  # the project's lead: the entry ending in -main that is not the front agent (SALA_CHAT_SESSION set: every one but that session; unset: the one with front true)
+        return next(iter(sorted(n for n, a in agents_of(p).items() if isinstance(a, dict) and n.endswith("-main") and (n != chat if chat else a.get("front") is True))), "")
     if not key:  # any project: is the name listed anywhere
         hits = [projects[k].get("key", k) for k in sorted(projects) if isinstance(agents_of(projects[k]).get(name), dict)]
         if len(hits) > 1 and uniq == "unique": hits.sort(); print("listed on %s and %s" % (", ".join(hits[:-1]), hits[-1])); print(""); sys.exit(4)   # the first of them is no answer for a caller that must pick one
@@ -1790,12 +1791,13 @@ agent_role_word() {  # <name> <the project's -main agent, or empty> → the role
     local pre=${2%-main}
     if [ -n "$2" ] && [ "$pre" != "$2" ] && [[ $1 == "$pre"-?* ]]; then printf '%s\n' "${1#"$pre"-}"; else printf '%s\n' "${1##*-}"; fi
 }
-project_for_name() {  # <name> → rc 0: the page key of the one project whose name (its -main agent's without -main) is the longest prefix of NAME (stdout) · rc 1: none or ambiguous, or the record cannot say (stdout: why)
+project_for_name() {  # <name> → rc 0: the page key of the one project whose name (its lead's -main name without -main; the lead is told by role: SALA_CHAT_SESSION set, any -main agent but that front session; unset, a -main agent listed front) is the longest prefix of NAME (stdout) · rc 1: none or ambiguous, or the record cannot say (stdout: why)
     local rf out rc
     record_file_r rf projects || { echo "no readable project record at $rf${REC_WHY:+ ($REC_NOTE)}"; return 1; }
     out=$(python3 -I - "$rf" "$SALA_PROJECT_RECORD_MAX_AGE" "$1" 2>&1 <<'PY'
-import datetime, json, sys
+import datetime, json, os, sys
 path, max_age, name = sys.argv[1:4]
+chat = os.environ.get("SALA_CHAT_SESSION", "")
 def no(why): print(why); sys.exit(1)
 try:
     d = json.load(open(path, encoding="utf-8"))
@@ -1806,7 +1808,7 @@ try:
     for p in d["projects"].values():
         ag = p.get("agents") if isinstance(p, dict) and isinstance(p.get("agents"), dict) else {}
         for m, a in ag.items():
-            if isinstance(a, dict) and a.get("front") is True and m.endswith("-main") and name.startswith(m[:-5] + "-"):
+            if isinstance(a, dict) and m.endswith("-main") and (m != chat if chat else a.get("front") is True) and name.startswith(m[:-5] + "-"):
                 n = len(m) - 5
                 if n > best: best, hits = n, [p.get("key") or ""]
                 elif n == best and (p.get("key") or "") not in hits: hits.append(p.get("key") or "")
