@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="{{lang}}">
+<html lang="{{lang}}"{{ui}}>
 <head>
 <meta charset="utf-8">
 <!-- the app's root, for every relative address in the page: "./", or "../" on a view's address a folder below it (app.py _page). static/address.js
@@ -94,6 +94,7 @@
 <link rel="stylesheet" href="static/termclip.css?v={{sv}}">
 <link rel="stylesheet" href="static/dialogcard.css?v={{sv}}">
 <link rel="stylesheet" href="static/chatlayer.css?v={{sv}}"><link rel="stylesheet" href="static/chatanswer.css?v={{sv}}">
+<!--v3--><link rel="stylesheet" href="static/v3.css?v={{sv}}"><!--/v3-->
 <!-- the views' addresses (address.js): before any script that reads the address or writes it -->
 <script src="static/address.js?v={{v}}"></script>
 <!-- the color tool: stackshot's shared file, pinned byte for byte (colortool.js, with its sha256 beside it), then sala's own wiring, which applies the stored
@@ -274,6 +275,7 @@
           </div>
           <label class="toggle top-toggle" title="Show thinking, tool calls and their results in the chat" data-i18n-title="ui.hdr.toolsTip"><input type="checkbox" id="show-tools"> <span data-i18n="ui.hdr.tools">Thinking &amp; tool calls</span></label>
         </section>
+<!--v3link--><a id="v3-entry" class="row-menu-item" href="v3" data-i18n="v3.entry.open">Open the new page</a><!--/v3link-->
       </div>
     </header>
     <section id="chat-pane" class="pane active">
@@ -704,6 +706,7 @@
 <script src="static/waiting.js?v={{v}}"></script>
 <script src="static/chatquote.js?v={{v}}"></script>
 <script src="static/attach.js?v={{v}}"></script>
+<!--v3--><!-- the /v3 page's own script (the server writes this block into the page at /v3 and drops it from every other address); before app.js, which it watches --><script src="static/v3.js?v={{v}}"></script><!--/v3-->
 <script src="static/app.js?v={{v}}"></script>
 <!-- the color tool's button, in the side panel (#side-colors): colortool.js and colortool-sala.js are in the head, which applied the stored look before the first paint -->
 <script>if (window.SalaColors) SalaColors.init();</script>

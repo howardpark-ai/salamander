@@ -1,0 +1,15 @@
+/* The /v3 page's own rules. The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
+   html[data-ui="v3"], so none can reach the old page. The page is the old page served at another address: a rule is added here only for
+   what differs. */
+
+/* the version line, the last row of the ⋯ menu (v3.js). The header fold appends Shell, Reload and the status to the menu after it, so the
+   row is placed last by `order` and not by its place in the markup */
+html[data-ui="v3"] .top-tools .v3-version {
+  order: 99;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}

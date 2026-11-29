@@ -792,5 +792,6 @@ window.SALA_I18N_KO = {
   "usx.showing": "\uc804\uccb4 {all}\uac1c \uc911 \ucd5c\uadfc {n}\uac1c",
   "usx.sum": "\uc751\ub2f5 {count}\uac1c \u00b7 {amount}",
   "usx.tapRow": "\ud589\uc744 \ub204\ub974\uba74 \uadf8 \ud589\uc758 \uc751\ub2f5\uc744 \ubcfc \uc218 \uc788\uc2b5\ub2c8\ub2e4.",
-  "usx.where": "\uc870\uac74"
+  "usx.where": "\uc870\uac74",
+  "v3.entry.open": "\uc0c8 \ud654\uba74 \uc5f4\uae30"
 };
