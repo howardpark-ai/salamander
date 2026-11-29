@@ -2,22 +2,19 @@
 
 Pure functions over what the server already reads, so each can be tested alone:
 
-  cards(text, host, mockups_dir)   the link cards under a message: a /mockup/<n> link of this site and a claude.ai artifact link (chatkeep.with_cards)
+  cards(text, host)   the link cards under a message: a /mockup/<n> link of this site and a claude.ai artifact link (chatkeep.with_cards)
   waiting(board_doc, your_move)    the owner's moves: stackshot's whole Your move list (yourmove.py) when there is one, else the board feed (board.py's cache)
   assemble(...)                    the whole answer: whether a session is set, its name, whether it is live, sleeping or absent and works, the count of kept-back lines, the moves, the motion lines
                                    (the strip's second list)
 
-No external address is ever fetched from here: a mockup's title is read from the local mockup store (the first 64 KB of its file), and an
-artifact link's title is the link text or nothing (the page says "Claude artifact").
+No address is ever fetched from here and no file is read for a card: a /mockup/<n> card has no title (the page says "Canvas <n>"; the address answers a
+redirect to the canvas), and an artifact link's title is the link text or nothing (the page says "Claude artifact").
 """
 
 from __future__ import annotations
 
-import html
 import json
-import os
 import re
-import stat
 from pathlib import Path
 
 from . import board as B
@@ -27,32 +24,9 @@ from . import transcript as TR
 
 CARDS_MAX = 6
 TITLE_MAX = 90
-HEAD_BYTES = 64 * 1024
 _LINK = re.compile(r"\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^\s)]+)[^)\n]*\)|https?://[^\s<>\"'\]\)]+|(?<![\w/.:-])/mockup/[1-9][0-9]{0,9}\b")
 _MOCKUP_PATH = re.compile(r"^/mockup/([1-9][0-9]{0,9})$")
 _ARTIFACT = re.compile(r"^https://claude\.ai/(?:code/)?artifact/[A-Za-z0-9_-]{1,80}/?$")
-_TITLE = re.compile(rb"<title[^>]*>(.*?)</title>", re.S | re.I)
-
-
-def _mockup_title(root: Path, n: int) -> str:
-    """The <title> of stored mockup `n` ("" when it has none, or the file is not there): read from the local store, never over the network."""
-    try:
-        fd = os.open(root / f"{n}.html", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except OSError:
-        return ""
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return ""
-        with os.fdopen(fd, "rb", closefd=False) as f:
-            head = f.read(HEAD_BYTES)
-    except OSError:
-        return ""
-    finally:
-        os.close(fd)
-    m = _TITLE.search(head)
-    if not m:
-        return ""
-    return " ".join(html.unescape(m.group(1).decode("utf-8", "replace")).split())[:TITLE_MAX]
 
 
 def _same_host(url: str, host: str) -> str | None:
@@ -65,9 +39,9 @@ def _same_host(url: str, host: str) -> str | None:
     return None
 
 
-def cards(text: str, host: str, mockups_dir: Path) -> list[dict]:
+def cards(text: str, host: str) -> list[dict]:
     """The link cards of a message's text, in the order the links appear, each address once, at most CARDS_MAX:
-    {"kind": "mockup", "url": "/mockup/<n>", "n": n, "title": <its <title>, or the link text, or "">} for a /mockup/<n> link on this site, and
+    {"kind": "mockup", "url": "/mockup/<n>", "n": n, "title": ""} for a /mockup/<n> link on this site, and
     {"kind": "artifact", "url": <the claude.ai address>, "title": <the link text, or "">} for a claude.ai artifact link. Any other link is
     left to the message's own text: it gets no card."""
     out: list[dict] = []
@@ -84,8 +58,7 @@ def cards(text: str, host: str, mockups_dir: Path) -> list[dict]:
             if url in seen:
                 continue
             seen.add(url)
-            out.append({"kind": "mockup", "url": url, "n": n,
-                        "title": _mockup_title(mockups_dir, n) or " ".join(label.split())[:TITLE_MAX]})
+            out.append({"kind": "mockup", "url": url, "n": n, "title": ""})
         elif _ARTIFACT.match(raw):
             if raw in seen:
                 continue

@@ -60,7 +60,7 @@ from test_bang_live import LIVE_EVENT
 from test_bang_live import STATE as LIVE_BLOCK
 from test_board_items_ui import wait_for
 from test_chat_layer import OTHER, add_session
-from test_chat_link_cards_ui import ART, mockup, reply_text
+from test_chat_link_cards_ui import ART, reply_text
 from test_chat_onit_ui import CHEVRON, MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE, click, cp, key, promises, state, waiting
 from test_chat_onit_ui import hostile as onit_hostile
 from test_chat_session_view_ui import CODE, DESKTOP, MEASURE, PHONE, SIZES, TABLE, URL, WORD, api_chat, check, open_page
@@ -224,14 +224,13 @@ def test_only_the_owners_messages_and_the_replies_to_them_are_drawn_also_as_the_
 
 @pytest.mark.parametrize("size", SIZES)
 def test_the_link_cards_are_the_ones_the_session_view_draws(served, browser, monkeypatch, size):
-    mockup(served, 3, "Pricing page")
     write(served, human("show me the pages", 1), assistant(reply_text(), 2))
     cards = ("[...document.querySelectorAll('#chat .msg.assistant a.link-card')].map((a) => [a.getAttribute('href'), a.querySelector('.lc-t').textContent, "
              "a.target, a.rel])")
     open_chat(browser, served, monkeypatch, size)
     assert wait_for(browser, f"{LAYERED} && {cards}.length >= 2", 20.0)
     plain = browser.evaluate(cards)
-    assert [c[0] for c in plain][:2] == ["mockup/3", ART] and plain[0][1] == "Pricing page", plain
+    assert [c[0] for c in plain][:2] == ["mockup/3", ART] and plain[0][1] == "Canvas 3", plain
     # a reply that arrives while the page is open has its card too
     append(served, human("one more", 3), assistant("Here: [the page again](/mockup/3).", 4))
     assert wait_for(browser, f"{cards}.length === {len(plain) + 1}", 20.0), browser.evaluate(cards)
@@ -693,7 +692,6 @@ def png(width: int, height: int) -> bytes:
 
 
 def hostile(served) -> list[dict]:
-    mockup(served, 3, "A very long page title " * 6 + WORD)
     image = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": base64.b64encode(png(2400, 60)).decode()}}
     pair = f"| name | value |\n|---|---|\n| {'n' * 90} | {URL} |\n"
     deep = "".join(f"{'  ' * i}- level {i} {'d' * 60}\n" for i in range(7))

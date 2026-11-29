@@ -38,9 +38,6 @@ def _rm_tmp(tmp_path):
 
 def write_thread(served) -> None:
     own = served["url"] + "/mockup/3"
-    root = served["settings"].mockups_dir
-    root.mkdir(parents=True, exist_ok=True)
-    (root / "3.html").write_text("<!doctype html><title>Plan</title><p>x</p>", encoding="utf-8")
     ask = f"my links: [same host]({own}) [other host](https://docs.example.test/guide)"   # a typed line links only http(s) addresses (linkTokens)
     answer = f"Here: [same host]({own}), [other host](https://docs.example.test/guide) and [relative](mockup/3)."
     transcript_file(served).write_text(

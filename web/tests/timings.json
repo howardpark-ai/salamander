@@ -94,7 +94,6 @@
   "tests/test_machines_registry.py": 0.0,
   "tests/test_machines_ui.py": 15.0,
   "tests/test_md_images.py": 13.1,
-  "tests/test_mockup.py": 6.4,
   "tests/test_modbox.py": 8.5,
   "tests/test_name.py": 1.4,
   "tests/test_narration.py": 1.3,

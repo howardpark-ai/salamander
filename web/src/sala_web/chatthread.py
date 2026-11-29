@@ -486,7 +486,7 @@ def tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool = Fal
     return hit[1]
 
 
-def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, around, after, host: str, mockups_dir: Path, cache: dict,
+def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, around, after, host: str, cache: dict,
            rest: bool = False) -> dict:
     """The answer of GET /api/chat/thread for the configured chat session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session); at most one of `before`, `around` and `after` is given, and a bad one raises TR.BadCursor. {"session", "messages", the paging keys the
@@ -510,6 +510,6 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
             msgs, cursor, at_start = read_before(path, sid, owner, before, n, rest)
             page = {"messages": msgs, "before": cursor, "start": at_start}
         open_ = working and is_open(path, sid, owner)
-    msgs = CK.with_cards([dict(m) for m in page["messages"]], host, mockups_dir)
+    msgs = CK.with_cards([dict(m) for m in page["messages"]], host)
     return {"session": name, **page, "messages": msgs, "busy": working and open_,
             "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}

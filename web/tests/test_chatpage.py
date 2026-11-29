@@ -5,8 +5,8 @@ What is held:
   - nothing configured (the default): /api/chat says so and /chat leads to the sessions' own page; the session name is never in the code, only in SALA_CHAT_SESSION;
   - /chat is a redirect, relative to wherever the app is mounted, to s/<the session> (or to the app's own page with none set), and serves no page of its own;
   - the display name defaults to the part of the session name after its last hyphen, capitalized, and SALA_CHAT_NAME replaces it;
-  - cards: a /mockup/<n> link and a claude.ai artifact link become cards, any other link none, nothing is fetched (the mockup's title is read from
-    the local store);
+  - cards: a /mockup/<n> link and a claude.ai artifact link become cards, any other link none, nothing is fetched, no file is read (a /mockup/<n> card
+    has no title: the page words it "Canvas <n>");
   - waiting: stackshot's whole Your move list when there is one (every item, none dropped or re-sorted, no cap, an empty list an empty strip), else the
     board's rows with a move for the owner, each item once over every session, the board's words passed through;
   - motion: the session's own lines, at most 8, each at most 120 characters, an old one kept until it is taken off, a hand-made file that is not the format harmless;
@@ -57,54 +57,36 @@ def test_a_session_name_that_is_not_one_means_nothing_is_configured(monkeypatch,
 
 # ---------- cards ----------
 
-def store(tmp_path: Path, n: int, title: str | None) -> Path:
-    root = tmp_path / "mockups"
-    root.mkdir(exist_ok=True)
-    (root / f"{n}.html").write_text(f"<!doctype html><title>{title}</title><p>x</p>" if title is not None else "<p>no title</p>")
-    return root
+def test_a_mockup_link_becomes_a_card_with_no_title_and_no_store_is_read():
+    got = CP.cards("see [the mockup](/mockup/7) now", HOST)
+    assert got == [{"kind": "mockup", "url": "/mockup/7", "n": 7, "title": ""}]
 
 
-def test_a_mockup_link_becomes_a_card_titled_from_the_local_store(tmp_path):
-    root = store(tmp_path, 7, "Pricing page &amp; plans")
-    got = CP.cards("see [the mockup](/mockup/7) now", HOST, root)
-    assert got == [{"kind": "mockup", "url": "/mockup/7", "n": 7, "title": "Pricing page & plans"}]
-
-
-def test_a_mockup_link_on_this_site_by_full_address_and_a_bare_path_are_the_same_card_once(tmp_path):
-    root = store(tmp_path, 3, "Three")
-    got = CP.cards(f"https://{HOST}/mockup/3 and /mockup/3 and [again](https://{HOST}/mockup/3?x=1)", HOST, root)
+def test_a_mockup_link_on_this_site_by_full_address_and_a_bare_path_are_the_same_card_once():
+    got = CP.cards(f"https://{HOST}/mockup/3 and /mockup/3 and [again](https://{HOST}/mockup/3?x=1)", HOST)
     assert [c["n"] for c in got] == [3]
 
 
-def test_a_mockup_link_on_another_site_is_no_card_and_a_missing_title_falls_back_to_the_link_text(tmp_path):
-    root = tmp_path / "none"
-    assert CP.cards("https://other.example.test/mockup/3", HOST, root) == []
-    assert CP.cards("[Page two](/mockup/2)", HOST, root)[0]["title"] == "Page two"
-    assert CP.cards("/mockup/2", HOST, root)[0]["title"] == ""
+def test_a_mockup_link_on_another_site_is_no_card_and_the_link_text_is_not_a_title():
+    assert CP.cards("https://other.example.test/mockup/3", HOST) == []
+    assert CP.cards("[Page two](/mockup/2)", HOST)[0]["title"] == ""
+    assert CP.cards("/mockup/2", HOST)[0]["title"] == ""
 
 
-def test_an_artifact_link_becomes_a_card_with_the_link_text_and_no_other_link_does(tmp_path):
+def test_an_artifact_link_becomes_a_card_with_the_link_text_and_no_other_link_does():
     text = ("[Plan](https://claude.ai/artifact/AbC123_x-9) and https://claude.ai/code/artifact/0a1b2c3d, "
             "also https://example.com/page and [site](https://claude.ai/chat/abc) and https://claude.ai/artifact/")
-    got = CP.cards(text, HOST, tmp_path)
+    got = CP.cards(text, HOST)
     assert got == [{"kind": "artifact", "url": "https://claude.ai/artifact/AbC123_x-9", "title": "Plan"},
                    {"kind": "artifact", "url": "https://claude.ai/code/artifact/0a1b2c3d", "title": ""}]
 
 
-def test_no_more_than_six_cards_and_no_network_is_touched(tmp_path, monkeypatch):
+def test_no_more_than_six_cards_and_no_network_is_touched(monkeypatch):
     def boom(*a, **k):
         raise AssertionError("a card must never fetch anything")
     monkeypatch.setattr(urllib.request, "urlopen", boom)
     text = " ".join(f"https://claude.ai/artifact/id{i}" for i in range(12))
-    assert len(CP.cards(text, HOST, tmp_path)) == CP.CARDS_MAX
-
-
-def test_a_mockup_that_is_a_link_to_elsewhere_is_never_read(tmp_path):
-    root = tmp_path / "mockups"
-    root.mkdir()
-    (tmp_path / "secret.html").write_text("<title>secret</title>")
-    (root / "5.html").symlink_to(tmp_path / "secret.html")
-    assert CP.cards("/mockup/5", HOST, root)[0]["title"] == ""   # a symlink is not followed
+    assert len(CP.cards(text, HOST)) == CP.CARDS_MAX
 
 
 # ---------- waiting ----------

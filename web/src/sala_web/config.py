@@ -337,11 +337,6 @@ class Settings:
         return Path(sala_setting("SALA_SIDECAR") or self.sala_state_dir / "pane-map.tsv")
 
     @property
-    def mockups_dir(self) -> Path:
-        """Where `sala mockup add` keeps its numbered pages (<sala state>/mockups); read-only here (mockup.py)."""
-        return self.sala_state_dir / "mockups"
-
-    @property
     def motion_dir(self) -> Path:
         """Where `sala motion` keeps each session's lines, what it has promised to report back (<sala state>/motion/<session>.json); read-only
         here (motion.py)."""
