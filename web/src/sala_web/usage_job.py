@@ -3,7 +3,7 @@
 It makes the count the tab shows, once, with the code the tab's Reload uses (`usage.UsageCache.count`), and leaves it where the app reads it
 (the state dir: usage-answer.json, usage-replies.json, usage-scan.json). The app notices the newer files by itself and serves them; a visit to the tab never counts
 (usage.py). Nothing is asked of AWS. Anthropic's usage check is asked only for a live lane whose saved reading is due (the quota route's own refresh, `QuotaCache.refresh_due`),
-so the weekly percent the digest shows is not dropped as stale after quiet hours; a dormant or refused lane is left out as ever. The exit status is 0 when it counted and saved, 1 when the count failed (one line on stderr, in plain words, never an exception's own text;
+so the weekly percent the digest shows is not dropped as stale after quiet hours; a dormant or refused lane is left out as ever. It then writes the lane cards' week and month record (lanedays.py: lane-hours.json). The exit status is 0 when it counted and saved, 1 when the count failed (one line on stderr, in plain words, never an exception's own text;
 the last saved count stays in place), 2 for a wrong command line. It runs from a timer once a day (README, Usage analysis).
 """
 
@@ -13,6 +13,7 @@ import argparse
 import asyncio
 import sys
 
+from . import lanedays as LD
 from . import lanenames as LNM
 from . import lanes as LN
 from . import lanestate as LS
@@ -49,6 +50,10 @@ def build_cache(settings: Settings) -> USG.UsageCache:
 
 async def run(settings: Settings) -> int:
     err = await build_cache(settings).count()
+    if err:
+        print(f"sala-web usage count failed: {err}", file=sys.stderr)
+        return 1
+    err = await asyncio.to_thread(LD.job, settings)   # the lane cards' week and month record (lanedays.py), after the count
     if err:
         print(f"sala-web usage count failed: {err}", file=sys.stderr)
         return 1
