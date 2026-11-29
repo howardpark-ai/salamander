@@ -7,7 +7,7 @@
 #                            disk, re-run install.sh when the change needs it, one `changed:` line
 #   ./deploy.sh --check      the drift check only: report, change nothing (no fetch; GitHub's main is read with ls-remote)
 #   ./deploy.sh --dry-run    the drift check, fetch, and what a deploy would do (commits, files, install.sh, notes); the
-#                            checkout is not touched (the fetch moves only the remote-tracking ref origin/main)
+#                            checkout is not touched (the fetch moves only the remote-tracking ref origin/main and adds tags, which `sala version` reads)
 #   ./deploy.sh --web        the web step alone (below), in this checkout: after a deploy whose web step failed
 #
 # The web app lives under web/ (sala-web, once merged in; Wed Oct 14th 2026). A deploy that brings a file under web/ runs
@@ -144,7 +144,7 @@ if command -v flock >/dev/null 2>&1 && [ -e "$LOCK" ] && ! flock -w "${SALA_DEPL
 fi
 
 # --- fetch and plan ------------------------------------------------------------------------------------------------------
-if ! g fetch --quiet origin main 2>/dev/null; then
+if ! g fetch --quiet --tags origin main 2>/dev/null; then
     url="$(g remote get-url origin 2>/dev/null | sed -E 's#//[^/@]*@#//#' || true)"     # never a credential that sits in the URL
     refuse "cannot fetch main from origin (${url:-no origin remote})"
 fi

@@ -160,5 +160,12 @@ rm -f "$PROD/web/.venv/bin/$X"   # a rebuilt venv has no link; the units are ali
 [ "$rc" = 0 ] && [ "$(calls)" = "$WEB_CALLS" ] && ok "the next web step: the plain restart of sala-web.service" || bad "after migration: rc=$rc calls=$(calls) $out"
 rm -rf "$U" "$HOME/.local/state" "$PROD/web/.venv"
 
+echo "== a tag on a commit the checkout already has comes with the deploy (sala version reads it)"
+old=$(git -C "$PROD" rev-parse HEAD)
+git -C "$WORK" tag v9.9.9 "$old"; git -C "$WORK" push -q origin v9.9.9
+commit tagged lib/after-tag.sh
+deploy
+git -C "$PROD" describe --tags --match 'v9.9.9' >/dev/null 2>&1 && landed && ok "the tag on an older commit was fetched and the deploy landed" || bad "tag fetch: rc=$rc out=$out"
+
 [ "$fail" = 0 ] && echo "deploy: pass" || echo "deploy: FAIL"
 exit $fail

@@ -260,6 +260,7 @@
 #                                      From then on the New session form's calls (spawn's registration, rename, retire, forget-row, bg-agents, sala-web's form) go with a
 #                                      10-minute pass the key trades for, never blocking: no key, a key still waiting or a server that says no = the machine token, as before.
 #                                      `init` only makes the key; `status` = key present, its short fingerprint and the server's state for it (approved | pending | unknown)
+#   salamander version | --version   print `sala <version>`: the release tag of this checkout (`v0.1.0`, or `v0.1.0-<n>-g<sha>` n commits after it), `sala unknown` with no tag (lib/version.sh)
 #   salamander config            print the effective configuration
 #
 # Config: ~/.config/salamander/config (sourced bash; see config.example).
@@ -277,6 +278,7 @@ sub="${1:-}"; shift || true
 # the settings hooks run at every turn end and every tool call of every session: dispatched before common.sh is sourced, so
 # a tool call with nothing waiting costs one file test and no fork (lib/hook.sh sources common.sh itself once it has work)
 case "$sub" in hook) . "$SALA_ROOT/lib/hook.sh"; exit 0 ;; esac
+case "$sub" in version|--version) . "$SALA_ROOT/lib/version.sh"; version_main "$@"; exit $? ;; esac   # read from the checkout's git tags: no config, no network
 . "$SALA_ROOT/lib/common.sh"
 case "$sub" in
     spawn|revive|rc|map|feedback|snapshot|watch|retire|close-shell|forget-row|update|provision|heartbeat|ready|unpark|reboot|note|rename|follow|adopt|restore|sleep|wake|reauth|alert|lane|model|sdk-pane|sessions|side|job|notice|where). "$SALA_ROOT/lib/$sub.sh" ;;

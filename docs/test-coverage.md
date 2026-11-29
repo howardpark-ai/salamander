@@ -6055,3 +6055,11 @@ Covered, in `tests/heartbeat-prune.sh` (a made-up names file with a retired lett
 Changed: `lib/heartbeat.sh`, `docs/heartbeat-store.md`, `tests/suites.map` (the new suite's line).
 
 Not covered, and why: the sweep skipping a retired host left in `SALA_FLEET_HOSTS` (it needs an ssh round trip; the skip is one `continue` on the letter the names file gives); the session registry (its rows are not pruned: a retire never deletes a row).
+
+### `tests/version.sh`: new (Sun Nov 29th 2026), and a tag check in `tests/deploy.sh`
+
+The paths guarded: `sala version` and `sala --version` print the release of the checkout sala runs from, and a deployed checkout must hold the tags to describe itself. A wrong answer is a wrong release named in a report, or `sala unknown` on a tagged host.
+
+Covered, against a throwaway git repo that holds a copy of `bin/salamander` and `lib/version.sh` (the real repository and its tags are never touched): the tagged commit prints exactly `sala v0.1.0`; one commit later `sala v0.1.0-1-g<sha>`; an edited tracked file adds `-dirty`; a tag that is not `v<digit>` is ignored; no tag, a folder that is not a repository and a PATH with no git each print `sala unknown` with exit 0; `GIT_DIR` in the environment does not redirect the read; `--version` equals `version`; `--help` exits 0 and an extra argument prints the usage with exit 2. `tests/deploy.sh` +1: a tag pushed on a commit the production checkout already has arrives with the next deploy (`git fetch --tags`). `tests/help-snapshot.txt` holds the new help line and the `version --help` section.
+
+Not covered, and why: the network (the command makes no call, and nothing in the suite could show the absence of one beyond the PATH with no git); a shallow clone with no tags is the same `sala unknown` case as no tag.
