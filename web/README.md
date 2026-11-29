@@ -706,6 +706,8 @@ never answered has none, and its card says **`updated unknown`**, never a time o
 rewritten by the same 30-second tick that ages the chat's stamps (`app.js`), so a card left open never reads `7 min ago` an hour later. A card still waiting for its first answer holds the
 line's place, empty. The line also ends the cards on a lane's details page. Tests: `test_card_updated_line.py`.
 
+**The text of a lane card is three sizes.** 15px/600 is the amount (`.c-v`) alone; 13px is a row's title (`.q-name`, 600, in a 20px line), the amount's label (`.c-k`), the percent (`.q-pct`), `Details ›` and the dormant line; 12px is the reset time, the estimate, updated and warning lines, the spend-limit strip, an error note and the pills and chips. The details page's extras (`.q-plan`, the models and sessions lists `.s-h`, `.s-row`, `.s-share`, `.s-more`) are drawn only there and keep their sizes. Tests: `test_lane_card_text_scale.py` (computed size and weight per piece at 390 and 1280 px, and no label wraps), `test_look_scale.py` (the sizes the page may use).
+
 **The AWS lanes' spend cards.** After the API card come two more, **aws
 platform** (Claude Platform on AWS, the `aws-platform` lane) and **bedrock** (every lane label is lower case, like subscription-1, subscription-2 and sdk). Each shows this month's spend as **an
 estimate at list prices** (the card says so under the figure: "Estimate at list prices since Thu Jan 1st"; the real bill, the AWS
