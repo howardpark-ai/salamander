@@ -396,7 +396,7 @@ async function saveList(key, compute) {
      switch shows or hides them all (body.chat-kept-on), with their count of today (api/chat keptLines). Nothing here decides who started a turn.
    Everything the strip shows is read from api/chat. /chat is only an address now: the server redirects it to /s/<the session> (app.py). */
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
-const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, kept: false, waitOpen: false, waitTab: "move", waitRove: "move", confirming: new Set() };   // data: the last answer of api/chat; kept: the switch (show the kept-back lines); waitOpen: a pinned list is opened (closed at every page load); waitTab: which one, or the one last opened; waitRove: the tab the Tab key reaches; confirming: the done lines whose confirm is on its way or taken
+const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, waitTab: "move", waitRove: "move", confirming: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: a pinned list is opened (closed at every page load); waitTab: which one, or the one last opened; waitRove: the tab the Tab key reaches; confirming: the done lines whose confirm is on its way or taken
 const chatEntryOn = () => !!(chatView.data && chatView.data.configured);
 // the owner's count in the first list: his moves (stackshot's list) and the session's done lines waiting for his confirm (api/chat `mine`)
 const chatMoveCount = (d) => (d.waiting || []).length + (d.mine || []).length;
@@ -772,24 +772,35 @@ function paintChatStrip() {
   const d = chatView.data;
   if (!chatEntryOn()) return;
   if (!chatView.ui) buildChatStrip();
-  const u = chatView.ui, waiting = d.waiting || [];
-  // chatanswer.js draws these rows itself, so one of them can hold the item's answer frame
-  if (window.SalaAnswerFrame) SalaAnswerFrame.strip(u.waitList, waiting, chatWaitRow);
-  else u.waitList.replaceChildren(...waiting.map((w) => chatWaitRow(w)));
-  // the done lines follow the owner's moves, in the same list (strip() keeps only the moves' rows, so these are put after it). With a move to answer the list
-  // is a flex column that strip() orders by a number on each of its rows, so a done row takes the number after the last move's: with none it would sort among them
-  for (const m of d.mine || []) {
-    const row = chatMineRow(m, d);
-    row.style.order = String(waiting.length);
-    u.waitList.append(row);
+  // the lists are rebuilt only when what they draw from changed (the language and the "new" marks are part of it; chatView.drawn = "" forces a draw): a rebuild
+  // puts their scroll back to the top. Everything else below is set at every call, as chatSync hides parts of the strip that only this puts back.
+  const u = chatView.ui, key = JSON.stringify([SalaI18n.lang, d.session, d.name, d.group, d.waiting, d.mine, d.motion, (d.waiting || []).map((w) => chatView.fresh.has(w.id))]);
+  let scrolls = [];
+  if (key !== chatView.drawn) {
+    chatView.drawn = key;
+    // strip() takes the done rows out of the first list for a moment and reads the layout in between (keepPlace), which clamps that list's scroll to the shorter list;
+    // the scroll of both lists is put back after the draw
+    scrolls = [u.wait, u.onit].map((box) => [box, box.scrollTop]);
+    const waiting = d.waiting || [];
+    // chatanswer.js draws these rows itself, so one of them can hold the item's answer frame
+    if (window.SalaAnswerFrame) SalaAnswerFrame.strip(u.waitList, waiting, chatWaitRow);
+    else u.waitList.replaceChildren(...waiting.map((w) => chatWaitRow(w)));
+    // the done lines follow the owner's moves, in the same list (strip() keeps only the moves' rows, so these are put after it). With a move to answer the list
+    // is a flex column that strip() orders by a number on each of its rows, so a done row takes the number after the last move's: with none it would sort among them
+    for (const m of d.mine || []) {
+      const row = chatMineRow(m, d);
+      row.style.order = String(waiting.length);
+      u.waitList.append(row);
+    }
+    const now = Date.now();
+    u.onitList.replaceChildren(...(d.motion || []).map((m) => chatBackRow(m, now)));
   }
-  const now = Date.now();
-  u.onitList.replaceChildren(...(d.motion || []).map((m) => chatBackRow(m, now)));
   paintChatWait();
+  for (const [box, top] of scrolls) if (top && !box.hidden && box.scrollTop !== top) box.scrollTop = top;
   u.swText.textContent = tl("chat.kept.toggle", { name: d.name });
   u.countEl.textContent = tl(d.keptTodayFloor ? "chat.kept.floor" : "chat.kept.count", { n: (d.keptLines ?? d.keptToday) | 0 });
 }
-SalaI18n.onChange(() => { if (chatEntryOn()) { paintChatEntry(); if (!$("#chat-strip").hidden) paintChatStrip(); } });
+SalaI18n.onChange(() => { if (chatEntryOn()) { paintChatEntry(); if (!$("#chat-strip").hidden) { chatView.drawn = ""; paintChatStrip(); } } });
 
 /* ---------- sidebar ---------- */
 let rolesNote = "";
