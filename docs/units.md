@@ -179,11 +179,12 @@ SemVer version and publishes a GitHub Release. It is a systemd user timer added 
 - **One version a day.** When the last tag's release was published today (Asia/Seoul), the run ends before writing. A rerun after a release finds the tag on the deployed commit
   and does nothing. The notes are `- <title> (#<number>)` lines under `Changes since <last tag>:`, in PR order.
 - **The public scan.** Each title goes through `.github/scripts/clean_text.py`'s rules (board ids, attribution lines, session URLs and the owner's deny list, read from
-  `CLEAN_TEXT_DENY` or `~/.config/salamander/clean-text-deny`) and through four more (Korean, a home path, a mention, a token). A title that fails is left out of the notes and named in the log with the
+  `CLEAN_TEXT_DENY` or `~/.config/salamander/clean-text-deny`) and through four more (Korean, a home path, a mention, a token: GitHub, `sk-`, AWS access key and Slack shapes and a `Bearer` token). A title that fails is left out of the notes and named in the log with the
   rule (never the text); it still counts for the version. With no deny list on the box a real run stops (exit 2) and a dry run warns.
 - **Identity.** The release and its tag are made by the `gh` on the unit's `PATH` (`~/.local/bin` first), which is the agents' GitHub App bot for `howardpark-ai`, the account the
   `bot-only-tags` ruleset lets create tags (it made `v0.1.0`). The job refuses to run with `GH_TOKEN`, `GITHUB_TOKEN` or `GH_ENTERPRISE_TOKEN` set, which would override it, and logs the login that made the release.
-- **Exit:** 0 released, dry run or nothing to do; 1 a step failed (`gh pr list`, `gh release create`); 2 refused. Test: `tests/release-daily.sh`.
+- **Tags on the remote.** Before creating, the job lists the next tag on the remote (`git ls-remote --tags`): a tag that exists there, fetched or not, or a listing that fails, refuses (exit 2), because `gh release create` ignores `--target` for an existing tag. A tag on the deployed commit with no release page is not repaired: the job logs `WARNING: tag <t> has no release page` and exits 3.
+- **Exit:** 0 released, dry run or nothing to do; 1 a step failed (`gh pr list`, `gh release create`); 2 refused; 3 the last tag has no release page. Test: `tests/release-daily.sh`.
 - **Adding the timer (once, after the deploy).** From a worktree of the repo (a `flow pr` repo, so `--checkout`), then the unit files go in by pull request and `sala job relink release-daily` follows the deploy:
   `sala job add release-daily --repo salamander --script lib/release-daily.sh --schedule "*-*-* 23:30:00 Asia/Seoul" --description "Daily release: tag the deployed main commit with the next 0.x version and publish a GitHub Release" --lane none --project infra/salamander --runs-with home --checkout <worktree>`
 

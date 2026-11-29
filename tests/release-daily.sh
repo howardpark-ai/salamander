@@ -9,7 +9,7 @@
 # tag, the deployed commit as target and those notes, logs who made it, and leaves origin's main and branches as they were; a rerun does
 # nothing; the same day (Asia/Seoul) a second version is skipped; a GH_TOKEN in the environment, a deployed commit that is not on origin's
 # main, a last tag of 1.0.0, no deny list on a real run (a dry run only warns), and a lock held by another run are refused (exit 2) with no
-# release call; a failing `gh pr list` or `gh release create` exits 1.
+# release call; a failing `gh pr list` or `gh release create` exits 1; the next tag present on the remote only, or `git ls-remote` failing, is refused (exit 2); a tag on the deployed commit with no release page warns and exits 3; an sk-ant key, an AWS key id and a Bearer token in a title are scanned out.
 # Cleanup: the temporary folder is locked with flock while the suite runs and removed on exit, pass or fail. No process is started beyond git,
 # gh's fake and the job itself; none is killed.
 # Usage: bash tests/release-daily.sh   (exit 0 = pass; seconds)
@@ -35,9 +35,12 @@ cat > "$T/bin/gh" <<'GH'
 F=$FAKE_GH_DIR
 echo "gh $*" >> "$F/calls.log"
 case "$1 $2" in
-  "pr list") [ -e "$F/fail-list" ] && { echo "boom" >&2; exit 1; }; cat "$F/prs.tsv" ;;
+  "pr list") [ -e "$F/fail-list" ] && { echo "boom" >&2; exit 1; }
+    [ -e "$F/race-tag" ] && git -C "$FAKE_ORIGIN" tag "$(cat "$F/race-tag")" "$(git -C "$FAKE_ORIGIN" rev-parse main)"   # a tag appears on the remote after the job's fetch
+    cat "$F/prs.tsv" ;;
   "release view")
-    if [[ " $* " == *" publishedAt "* ]]; then [ -s "$F/published" ] && cat "$F/published" || exit 1
+    if [[ " $* " == *" tagName "* ]]; then [ -e "$F/no-release" ] && { echo "release not found" >&2; exit 1; }; echo "$3"
+    elif [[ " $* " == *" publishedAt "* ]]; then [ -s "$F/published" ] && cat "$F/published" || exit 1
     else cat "$F/author"; fi ;;
   "release create")
     [ -e "$F/fail-create" ] && { echo "boom" >&2; exit 1; }
@@ -70,7 +73,7 @@ reset_to() {  # put root and origin back at the first commit, no release, no PRs
     g checkout -q -B main "$TAGSHA"; git -C "$O" update-ref refs/heads/main "$TAGSHA"
     for t in $(git -C "$O" tag -l 'v*'); do [ "$t" = v0.1.0 ] || git -C "$O" tag -d "$t" >/dev/null; done
     for t in $(g tag -l 'v*'); do [ "$t" = v0.1.0 ] || g tag -d "$t" >/dev/null; done
-    : > "$F/prs.tsv"; : > "$F/calls.log"; echo 2026-11-28T10:00:00Z > "$F/published"; rm -f "$F"/notes.* "$F"/target.* "$F/fail-list" "$F/fail-create"
+    : > "$F/prs.tsv"; : > "$F/calls.log"; echo 2026-11-28T10:00:00Z > "$F/published"; rm -f "$F"/notes.* "$F"/target.* "$F/fail-list" "$F/fail-create" "$F/race-tag" "$F/no-release"
     export SALA_RELEASE_TODAY=2026-11-29
 }
 snap() { git -C "$O" for-each-ref --format='%(refname) %(objectname)' refs/heads; }
@@ -115,6 +118,15 @@ n=$(grep -c 'left out of the notes: PR' <<< "$out"); [ "$n" = 7 ] && has "PR #32
 has "version: v0.2.0 (minor bump)" && ok "a title left out still counts for the version" || bad "version: $out"
 ! has "someone" && ! has "quillmachine" && ! has "1999" || bad "the log or notes echo a private value"
 ! has "ghp_" && ok "no left-out text is echoed" || bad "echo: $out"
+
+echo "-- wider secret shapes"
+reset_to
+SK=$(printf 'sk-ant-%s' "$(printf 'a%.0s' {1..24})"); AK=$(printf 'AKIA%s' "$(printf 'B%.0s' {1..16})"); BR=$(printf 'Bearer %s' "$(printf 'c%.0s' {1..20})"); BL=$(printf 'bEaReR %s' "$(printf 'd%.0s' {1..20})")
+merge 71 "fix: clean two"; merge 72 "fix: key $SK"; merge 73 "fix: id $AK"; merge 74 "fix: header $BR"; merge 75 "fix: header $BL"; merge 76 "fix: the Bearer token is short"
+run --dry-run
+[ "$(grep '^- ' <<< "$out")" = $'- fix: clean two (#71)\n- fix: the Bearer token is short (#76)' ] && ok "an sk-ant key, an AWS key id and a Bearer token (any case) are left out; plain words stay" || bad "wide notes: $(grep '^- ' <<< "$out")"
+n=$(grep -c 'PR #7[2345], its title failed the public scan (token)' <<< "$out"); [ "$n" = 4 ] && ok "each is named in the log by rule only" || bad "wide log=$n out=$out"
+! has "sk-ant" && ! has "AKIA" && ! has "ccccc" && ! has "ddddd" && ok "none of the matched text is echoed" || bad "wide echo: $out"
 
 echo "== a real run"
 reset_to; merge 41 "fix: one"; merge 42 "feat: two"
@@ -163,7 +175,21 @@ exec 7>&-
 run --bogus; [ "$rc" = 2 ] && ok "an unknown argument: usage, exit 2" || bad "usage: rc=$rc"
 run --help; [ "$rc" = 0 ] && has "usage:" && ok "--help exits 0" || bad "help: rc=$rc"
 
+echo "== the tag on the remote"
+reset_to; merge 81 "fix: raced"; echo v0.1.1 > "$F/race-tag"
+run; [ "$rc" = 2 ] && has "v0.1.1 already exists on origin" && [ "$(creates)" = 0 ] && ok "a next tag that exists on the remote only (not fetched): refused, no release call" || bad "remote tag: rc=$rc out=$out creates=$(creates)"
+reset_to; merge 82 "fix: dead remote"
+g remote add dead "$T/no-such-origin.git"; g update-ref refs/remotes/dead/main "$(g rev-parse HEAD)"
+run --remote dead; [ "$rc" = 2 ] && has "could not list the tags on dead" && [ "$(creates)" = 0 ] && ok "ls-remote failing: refused, never created blind" || bad "dead remote: rc=$rc out=$out creates=$(creates)"
+g remote remove dead
+
+echo "== a tag with no release page"
+reset_to; g tag v0.1.1 "$TAGSHA"; git -C "$O" tag v0.1.1 "$TAGSHA"; touch "$F/no-release"
+run; [ "$rc" = 3 ] && has "WARNING: tag v0.1.1 has no release page" && [ "$(creates)" = 0 ] && ok "the deployed commit's tag has no release: a WARNING line, exit 3, no write" || bad "tag no release: rc=$rc out=$out"
+rm -f "$F/no-release"; run; [ "$rc" = 0 ] && has "nothing merged since v0.1.1" && ok "with its release page it is nothing to do" || bad "tag with release: rc=$rc out=$out"
+
 echo "== gh failures"
+reset_to; merge 62 "fix: y"
 touch "$F/fail-list"; run; [ "$rc" = 1 ] && has "gh pr list failed" && [ "$(creates)" = 0 ] && ok "a failing pr list: exit 1, no release" || bad "list: rc=$rc out=$out"
 rm -f "$F/fail-list"; touch "$F/fail-create"; run
 [ "$rc" = 1 ] && has "gh release create v0.1.1 failed" && [ -z "$(git -C "$O" tag -l v0.1.1)" ] && ok "a failing release create: exit 1, no tag" || bad "create: rc=$rc out=$out"

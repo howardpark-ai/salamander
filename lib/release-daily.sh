@@ -20,9 +20,10 @@
 #      that tagged v0.1.0, which the bot-only-tags ruleset lets create tags); a GH_TOKEN, GITHUB_TOKEN or GH_ENTERPRISE_TOKEN in the
 #      environment would override that, so the job refuses to run with one (SALA_RELEASE_ALLOW_TOKEN=1 lifts it).
 # It is idempotent: a second run finds the tag on the deployed commit (nothing merged since) or today's release (one a day) and does nothing.
+# A tag on the deployed commit with no release page is not repaired: a WARNING line, exit 3. A next tag already on the remote refuses (exit 2).
 # --dry-run prints the version and the notes (and why a real run would skip) and writes nothing on GitHub.
 # Environment: SALA_RELEASE_TODAY=YYYY-MM-DD (the day, for tests), SALA_RELEASE_LOCK (lock file), CLEAN_TEXT_DENY / the deny file.
-# Exit: 0 released, dry run, or nothing to do · 1 a step failed · 2 refused (usage, wrong state, no deny list on a real run).
+# Exit: 0 released, dry run, or nothing to do · 1 a step failed · 2 refused (usage, wrong state, no deny list on a real run, the next tag on the remote) · 3 the last tag has no release page.
 
 set -u
 ME=release-daily
@@ -78,7 +79,14 @@ LAST=$(g tag --merged "$TARGET" --list 'v[0-9]*' --sort=-v:refname 2>/dev/null |
 [[ $LAST =~ ^v0\.([0-9]+)\.([0-9]+)$ ]] || die "the last tag $LAST is not v0.<minor>.<patch>; this job covers 0.x only" 2
 MINOR=${BASH_REMATCH[1]}; PATCH=${BASH_REMATCH[2]}
 g rev-list "$LAST..$TARGET" > "$W/shas"
-if [ ! -s "$W/shas" ]; then log "nothing merged since $LAST (${TARGET:0:9}); nothing to release"; exit 0; fi
+if [ ! -s "$W/shas" ]; then
+    # the deployed commit is the last tag's: a tag with no release page is not repaired here (that would need the previous tag's range), it is said loudly
+    if ! gh release view "$LAST" -R "$REPO" --json tagName >/dev/null 2>&1; then
+        log "WARNING: tag $LAST has no release page (or gh could not read it); create it by hand: gh release create $LAST -R $REPO --verify-tag"
+        exit 3
+    fi
+    log "nothing merged since $LAST (${TARGET:0:9}); nothing to release"; exit 0
+fi
 
 # 3. the merged PRs in that range
 gh pr list -R "$REPO" --state merged --base "$BRANCH" --limit 1000 --json number,title,mergeCommit \
@@ -108,7 +116,7 @@ extra = [
     ("korean", re.compile("[\u1100-\u11ff\u3130-\u318f\uac00-\ud7a3]")),
     ("home path", re.compile(r"(?:/home/|/Users/|/root/|~/|%h/)\S*")),
     ("mention", re.compile(r"@\w")),
-    ("token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9]{16,}|xox[a-z]-[A-Za-z0-9-]{10,})")),
+    ("token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{16,}|xox[a-z]-[A-Za-z0-9-]{10,})")),
 ]
 for line in sys.stdin.read().split("\n"):
     if not line:
@@ -155,7 +163,10 @@ if [ "$DRY" = 1 ]; then
 fi
 if [ -n "$SKIP" ]; then log "skipped: $SKIP"; exit 0; fi
 
-# 7. tag and release, as gh's identity
+# 7. tag and release, as gh's identity. gh release create ignores --target for a tag that exists, so the tag must not exist on the remote
+# (the fetch above is best effort); a failing ls-remote refuses too: never create blind.
+rt=$(g ls-remote --tags "$REMOTE" "refs/tags/$NEW" 2> "$W/ls.err") || die "could not list the tags on $REMOTE ($(head -c 300 "$W/ls.err" | tr '\n' ' ')); not creating $NEW blind" 2
+[ -z "$rt" ] || die "the tag $NEW already exists on $REMOTE; look at it by hand (not creating a release on it)" 2
 gh release create "$NEW" -R "$REPO" --target "$TARGET" --title "$NEW" --notes-file "$W/notes" --latest > "$W/create.out" 2> "$W/create.err" \
     || die "gh release create $NEW failed: $(head -c 300 "$W/create.err" | tr '\n' ' ')"
 by=$(gh release view "$NEW" -R "$REPO" --json author --jq .author.login 2>/dev/null) || by="unknown"
