@@ -811,5 +811,6 @@ window.SALA_I18N_EN = {
   "usx.sum": "{count} replies · {amount}",
   "usx.tapRow": "Tap a row to see the replies behind it.",
   "usx.where": "WHERE",
-  "v3.entry.open": "Open the new page"
+  "v3.entry.open": "Open the new page",
+  "v3.work.label": "Working"
 };
