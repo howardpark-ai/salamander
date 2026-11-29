@@ -5983,13 +5983,15 @@ Not covered, and why: the shell path, `sala spawn --role front` with `SALA_CHAT_
 
 Changed: `web/src/sala_web/spawn.py`, `web/src/sala_web/app.py`, `web/src/sala_web/static/app.js`, `web/README.md`, `docs/subcommands.md`, `docs/test-coverage.md`, `web/tests/test_new_session.py`, `web/tests/test_new_session_ux.py`.
 
-### A closed board item tells the session whose "On it" line names it: `tests/motion.sh` +21 (Sun Nov 29th 2026)
+### A closed board item tells the session whose "On it" line names it: `tests/motion.sh` +21, `web/tests/test_chat_motion_done.py` +1 (Sun Nov 29th 2026)
 
 `sala motion notify` (`lib/motion.py`, `lib/motion.sh`, `lib/watch.sh` `motion_tick`, `sala watch --motion`) sends a session ONE notice when the item of one of its open lines is completed, and never removes the line. A wrong answer here either
 tells a session twice, tells it about an item still open (the session would report an unfinished result), or marks a line told that never arrived, so the checks cover each.
 
 Covered (`tests/motion.sh`, the board and the inbox are two stubs, in the suite's locked temporary tree): a completed item tells the line's own session, with the line's number in the text; two sessions naming one item cost one board read; an open item, a line with no item and an item the board does not know (one log line) send nothing; the line is marked `told` with its item, stays open and is not marked done, no line is removed, and a later write of the file keeps the mark; a repeat pass sends nothing; a second line completing later is told then; the same line given another item is told again, once; a done line is not told; a push that is refused (a session paused for a relaunch) marks nothing, says why and is delivered and marked at the next pass; `--dry-run` sends and writes nothing; a board that cannot be read (a failing read, an answer that is not the item's record, no client on the machine) sends nothing and says so; `--for NAME` limits the pass; an argument, or `--dry-run` on `list`, is exit 2; no line with an item reads nothing; `sala watch --motion` sends the notice, writes its lines to the watch log, ignores the interval and is silent with `SALA_MOTION_NOTIFY=off`.
 
+Also (`web/tests/test_chat_motion_done.py`, +1): the owner's confirm of a done line keeps the `told` mark of the lines it leaves, and the page's reader ignores it.
+
 Not covered, and why: the real stackshot read (`client.py get item-record`) and the real inbox push (`lib/cipoll-tell.sh`, covered by `tests/cipoll.sh`) are stubbed, since the suite has no board or live session; the 10-minute interval of the tick is not waited through.
 
-Changed: `lib/motion.py`, `lib/motion.sh`, `lib/watch.sh`, `bin/salamander`, `config.example`, `tests/help-snapshot.txt`, `tests/motion.sh`, `docs/subcommands.md`, `docs/test-coverage.md`, `docs/sala-guide-for-ai.md`, `docs/notices-and-hooks.md`.
+Changed: `lib/motion.py`, `lib/motion.sh`, `lib/watch.sh`, `bin/salamander`, `config.example`, `tests/help-snapshot.txt`, `tests/motion.sh`, `docs/subcommands.md`, `docs/test-coverage.md`, `docs/sala-guide-for-ai.md`, `docs/notices-and-hooks.md`, `lib/cipoll-tell.sh` (comment), `tests/suites.map`, `web/tests/test_chat_motion_done.py`.
