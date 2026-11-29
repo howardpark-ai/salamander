@@ -240,7 +240,7 @@
 #   salamander mockup export-to-stackshot [--dry-run]   for the move of the pages to the board only, run by hand: copy every page and saved version (same number,
 #                                      version id, bytes and file time) to stackshot's canvas import and check the hash it reports; a rerun changes nothing and says so;
 #                                      with the import off it sends nothing and says so; sala's own files are only read; --dry-run sends nothing (lib/mockup.py)
-#   salamander motion add "<line>" | done "<line>"|N [--link URL] | clear | list [--json]   [--for NAME]
+#   salamander motion add "<line>" [--item ID] | done "<line>"|N [--link URL] | clear | list [--json]   [--for NAME]
 #                                      the short topics a session has promised to report back and not reported yet (lib/motion.sh, lib/motion.py): add one when work is handed
 #                                      off with that promise, mark it done in the turn the result is reported; at most 8, each at most 120 characters. `done` takes the
 #                                      line off, except in the chat session (SALA_CHAT_SESSION): there it waits in the owner's "my turn" list on the chat page until he
