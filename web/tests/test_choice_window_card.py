@@ -9,9 +9,11 @@ The rules held here:
 No tmux here: the pane is a captured screen (tests/fixtures) and tmux is a stub that records what it was asked.
 """
 
+import fnmatch
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from starlette.testclient import TestClient
@@ -33,15 +35,23 @@ def world(tmp_path, monkeypatch):
     settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
                         tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])
     monkeypatch.setattr(S, "live_tmux_names", lambda: {})
-    w = {"screen": (FIX / "capture-overlay-model-picker.txt").read_text(), "asked": [], "live": {"sala-new": "%9"}, "captured": []}
+    w = {"screen": (FIX / "capture-overlay-model-picker.txt").read_text(), "asked": [], "live": {"sala-new": ("$1", "%9"), SHELL_SESSION: ("$2", "%3"), "alpha": ("$0", "%5")}, "captured": []}
 
     async def run_tmux(_settings, *args, **kw):
+        # tmux's own reading of `-t =<name>`: the `=` does not force an exact match; a prefix, a wildcard, `$id` and `session:window` all resolve
         w["asked"].append(args)
         assert args[0] == "list-panes"
-        name = args[args.index("-t") + 1].lstrip("=")
-        if name not in w["live"]:
+        sess = args[args.index("-t") + 1].lstrip("=").split(":", 1)[0]
+        fmt = args[args.index("-F") + 1]
+        if sess.startswith("$"):
+            hits = [n for n, (sid, _) in w["live"].items() if sid == sess]
+        elif any(c in sess for c in "*?["):
+            hits = [n for n in w["live"] if fnmatch.fnmatchcase(n, sess)]
+        else:
+            hits = [n for n in w["live"] if n == sess] or [n for n in w["live"] if n.startswith(sess)]
+        if not hits:
             raise T.TmuxError("can't find session")
-        return w["live"][name] + "\n"
+        return "".join(fmt.replace("#{session_name}", n).replace("#{pane_id}", w["live"][n][1]) + "\n" for n in hits[:1])
 
     async def capture(_settings, pane_id):
         w["captured"].append(pane_id)
@@ -78,10 +88,25 @@ def test_no_name_an_unknown_name_and_the_shell_session_stay_404_and_read_nothing
 
 def test_the_registry_path_comes_first(world):
     world["register"](os.getpid())
-    world["live"]["wrong"] = "%1"
+    world["live"]["wrong"] = ("$7", "%1")
     r = world["get"](os.getpid(), "?name=wrong")
     assert r.status_code == 200 and r.json()["card"] is not None
     assert world["captured"] == ["%7"] and world["asked"] == []
+
+
+@pytest.mark.parametrize("name", ["alp", "al*", "al?", "$0", "alpha:0", "alpha:1.0", "alpha:", "=alpha", "-alpha", "alpha beta", "al[p]ha",
+                                  "sala-shel", "sala-shell:", "sala-*", "sala-shell:0", "$2"])
+def test_a_name_that_tmux_would_widen_reads_nothing(world, name):
+    r = world["get"](4242424, "?" + urlencode({"name": name}))
+    assert r.status_code == 404, (name, r.text)
+    assert world["captured"] == []
+
+
+def test_an_exact_valid_name_still_works_beside_longer_ones(world):
+    world["live"]["sala-new-2"] = ("$8", "%8")
+    r = world["get"](4242424, "?name=sala-new")
+    assert r.status_code == 200 and r.json()["card"] is not None
+    assert world["captured"] == ["%9"]
 
 
 def test_a_numberless_picker_and_an_ordinary_screen_are_no_card(world):

@@ -81,14 +81,14 @@ def v3_link() -> bool:
     return sala_setting("SALA_WEB_V3_LINK").strip().lower() in ("1", "on", "yes", "true")
 
 
-_SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
 def chat_session() -> str:
     """The one session that is the owner's chat: sala's setting SALA_CHAT_SESSION, one session name (letters, digits, dot, underscore,
     dash; at most 64). "" (the default, and any other value) = nothing is configured: no entry, no strip, and /chat opens the main page. Read on each call."""
     v = sala_setting("SALA_CHAT_SESSION").strip()
-    return v if _SESSION_NAME_RE.fullmatch(v) else ""
+    return v if SESSION_NAME_RE.fullmatch(v) else ""
 
 
 def chat_name() -> str:
