@@ -824,5 +824,6 @@ window.SALA_I18N_EN = {
   "v3.menu.screens": "Screens",
   "v3.menu.settings": "Settings",
   "v3.names.avatar": "Avatar of {name}",
+  "v3.strip.open": "Open {title}",
   "v3.work.label": "Working"
 };
