@@ -127,7 +127,7 @@ fakeenv() { tmux set-environment -g FAKE_SESSION_ID "$1"; tmux set-environment -
 echo "== the argument matrix: refused before anything is made (no session, nothing asked of stackshot)"
 run x --side; [ "$RC" = 1 ] && has "$OUT" "--side needs --fork-of AGENT" && ok "--side alone" || bad "side alone: rc=$RC — $OUT"
 run gamma-foo-side-wren01 --side --project projects/foo --role front; [ "$RC" = 1 ] && has "$OUT" "--side takes no --role" && ok "--side with --role" || bad "side role: rc=$RC — $OUT"
-run gamma-foo-side-wren01 --side --project projects/foo; [ "$RC" = 1 ] && has "$OUT" "needs --item board#N" && ok "a start about a project without --item" || bad "no item: rc=$RC — $OUT"
+run gamma-foo-side-wren01 --side --project projects/foo; [ "$RC" = 1 ] && has "$OUT" "needs --item NAME#N (or board#N)" && ok "a start about a project without --item" || bad "no item: rc=$RC — $OUT"
 run gamma-foo-side-wren01 --side --project projects/foo --item foo; [ "$RC" = 1 ] && has "$OUT" "board item id as shown" && ok "--item that is not board#N" || bad "item shape: rc=$RC — $OUT"
 run gamma-foo-side-wren01 --side --project projects/foo --item board#9001 --agents "Bad Name"; [ "$RC" = 1 ] && has "$OUT" "--agents takes agent names" && ok "--agents with a bad name" || bad "agents shape: rc=$RC — $OUT"
 run gamma-foo-side-wren01 --side --fork-of gamma-foo-main --project projects/foo; [ "$RC" = 1 ] && has "$OUT" "--fork-of takes no --project" && ok "--fork-of with --project" || bad "fork+project: rc=$RC — $OUT"
@@ -187,6 +187,24 @@ waitfor "grep -q 'side-gamma-foo-side-mica07.md' '$TYPED'" 20 && ok "the orienta
 OUT=$("$SALA" sessions 2>&1); [ "$(awk '$2=="gamma-foo-side-mica07" {print $7}' <<< "$OUT")" = side ] && ok "sessions list shows it with the side tag" || bad "list: $OUT"
 run gamma-foo-side-mica07 --side --project projects/foo --item board#12 --dry-run
 [ "$RC" = 1 ] && has "$OUT" "already exists" && ok "the same name again: refused" || bad "same name: rc=$RC — $OUT"
+
+echo "== an item id with its board's name in front (ops#12) is read as board#12 is, and shown as it arrived"
+run gamma-foo-side-mica08 --side --project projects/foo --item ops#12 --dry-run
+[ "$RC" = 0 ] && has "$OUT" "a fresh start about ops#12 of projects/foo, item ops#12" && ok "--item ops#12: accepted, shown as written" || bad "named item: rc=$RC — $OUT"
+run gamma-foo-side-mica08 --side --project projects/foo --item example-org/example-repo#12 --dry-run
+[ "$RC" = 1 ] && has "$OUT" "board item id as shown" && ok "--item owner/repo#12 (an issue of a repo): refused" || bad "repo item: rc=$RC — $OUT"
+run gamma-foo-side-mica08 --side --project projects/foo --item "ops#" --dry-run
+[ "$RC" = 1 ] && has "$OUT" "board item id as shown" && ok "--item ops# with no number: refused" || bad "named empty number: rc=$RC — $OUT"
+fakeenv "$(uuid 22)" gamma-foo-side-mica08
+run gamma-foo-side-mica08 --side --project projects/foo --item ops#12 --no-confirm --cwd "$HOME/work"
+M8="$MANDATES/side-gamma-foo-side-mica08.md"
+[ "$RC" = 0 ] && [ -s "$M8" ] && has "$(<"$M8")" "(https://board.example.com/items/12)" && has "$(<"$M8")" "ops#12" && ok "the mandate of a side start about ops#12 links the item at /items/12" || bad "named item mandate: rc=$RC — $(cat "$M8" 2>&1 | head -12)"
+tmux kill-session -t =gamma-foo-side-mica08 2>/dev/null
+fakeenv "$(uuid 23)" gamma-foo-side-mica09
+run gamma-foo-side-mica09 --side --project projects/foo --item board-tmp-box#3 --no-confirm --cwd "$HOME/work"
+M9="$MANDATES/side-gamma-foo-side-mica09.md"
+[ "$RC" = 0 ] && [ -s "$M9" ] && has "$(<"$M9")" "board-tmp-box#3" && hasnt "$(<"$M9")" "board.example.com/items" && has "$(<"$M9")" "read it with the stackshot connector" && ok "the mandate about a temporary board-tmp-box#3 has no link" || bad "temporary item mandate: rc=$RC — $(cat "$M9" 2>&1 | head -12)"
+tmux kill-session -t =gamma-foo-side-mica09 2>/dev/null
 
 echo "== the real fork of a running agent: its conversation, its directory, its name"
 mkdir -p "$HOME/agentcwd"

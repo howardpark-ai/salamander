@@ -178,7 +178,7 @@ Stage 2 of the sleeping sessions (`docs/subcommands.md`, *Sleeping sessions*) ad
 - **Who:** any live Claude session, placed by process ancestry (`op_caller_is`, the same placement retire's door uses; `TMUX_PANE` and `--from` are claims only).
   `SALA_OP_REASON_FROM` (empty by default = any session) is a space-separated allow list of session names that narrows it.
 - **What:** every NAME is a live row of the registry, a Claude session, not the asker. The marker stores each row's id (`ownrow=`).
-- **The reason:** `--item board#N` or `--why`, one of them, accepted only with revive. `--item` is a **format check only** (`board#` and digits): sala makes no lookup in
+- **The reason:** `--item NAME#N` (a board name, `#`, digits, such as `ops#12`, or the older `board#N`) or `--why`, one of them, accepted only with revive. `--item` is a **format check only** (any name before the `#` and digits after it, but not a temporary `board-tmp-*` id): sala makes no lookup in
   stackshot, so a wrong id passes; the check makes the reason carry something a person can follow, it does not prove the item exists. `--why` is one line,
   at least 3 words, at most 200 characters. The marker keeps `item=` or `reason=` (not `why=`, which the stuck handler already uses), `op --list` shows it, and the result
   notice carries it.

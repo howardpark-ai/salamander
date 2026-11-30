@@ -1,10 +1,13 @@
 # shellcheck shell=bash
-# sala_board_links <base>  — stdin to stdout: every bare board item id `board#N` becomes the Slack mrkdwn link
-# `<base/items/N|board#N>`, so an id in a post opens its item in one click. base is the board's web address
+# sala_board_links <base>  — stdin to stdout: every bare board item id `<board name>#<number>` (`ops#N`, or the older
+# `board#N`) becomes the Slack mrkdwn link `<base>/items/N|ops#N`, so an id in a post opens its item in one click: the
+# label is the text as it arrived, the page is /items/<number> for every name. base is the board's web address
 # (SALA_STACKSHOT_WEB; a trailing / is dropped); empty, or one a Slack link cannot carry (a space, <, > or |), passes the text
-# through unchanged. An id already inside a Slack link (`<…|board#N>`, `<…/items/N>`), in a code span or in a bare URL is left
-# alone, so a second pass never doubles a link; the characters around an id stay (`*board#N*` → `*<…|board#N>*`, still bold).
-# A whole id only: `xboard#1` and `board#1a` are not ids.
+# through unchanged. An id already inside a Slack link (`<…|ops#N>`, `<…/items/N>`), in a code span or in a bare URL is left
+# alone, so a second pass never doubles a link; the characters around an id stay (`*ops#N*` → `*<…|ops#N>*`, still bold).
+# A whole id only: the name starts with a letter (letters, digits, _ and - after it) and the number is all digits, so `ops#1a`
+# is not an id, and neither is what comes after a / . @ # = & ? % ~ + - or a letter, digit or _ (`owner/repo#12`, `page.html#12`,
+# `a=b#12`), nor a temporary `board-tmp-box#N`, which stays as it is. A bare `#12` has no name and is left alone.
 # The board server's own link carries the store id `g<N>` (item board#N is stored as g<N>): a Slack link whose target is
 # `<base>/items/g<N>` (this base only) is rewritten to `<base>/items/N`, and its label to `board#N` when the label is empty,
 # `g<N>` or `board#N`; any other label keeps its text. A bare `g<N>` word is not touched (too ambiguous), nor a link on another host.
@@ -14,13 +17,15 @@ sala_board_links() {
     local base="${1%/}"
     case "$base" in ''|*[[:space:]\<\>\|]*) cat; return 0 ;; esac
     LC_ALL=C awk -v base="$base" '
-function ids(t,   out, pre, id, rest, c) {
+function ids(t,   out, pre, tok, nm, id, rest, c) {   # an id is <board name>#<digits>: the text stays as it arrived, the page is /items/<digits>
     out = ""
-    while (match(t, /board#[0-9]+/)) {
-        pre = substr(t, 1, RSTART - 1); id = substr(t, RSTART + 6, RLENGTH - 6); rest = substr(t, RSTART + RLENGTH)
+    while (match(t, /[A-Za-z][A-Za-z0-9_-]*#[0-9]+/)) {
+        pre = substr(t, 1, RSTART - 1); tok = substr(t, RSTART, RLENGTH); rest = substr(t, RSTART + RLENGTH)
+        id = substr(tok, index(tok, "#") + 1); nm = substr(tok, 1, index(tok, "#") - 1)
         c = substr(pre, length(pre), 1)
-        if (c ~ /[A-Za-z0-9_]/ || rest ~ /^[A-Za-z0-9_]/) out = out pre "board#" id
-        else out = out pre "<" base "/items/" id "|board#" id ">"
+        # not an id: part of a longer word, path, host or query (owner/repo#N, page.html#N, a=b#N), a temporary board-tmp-<word>#N, or digits then letters
+        if (c ~ /[A-Za-z0-9_\/.@#=&?%~+-]/ || rest ~ /^[A-Za-z0-9_]/ || substr(nm, 1, 10) == "board-tmp-") out = out pre tok
+        else out = out pre "<" base "/items/" id "|" tok ">"
         t = rest
     }
     return out t

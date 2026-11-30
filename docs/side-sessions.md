@@ -14,14 +14,14 @@ nobody's work. It exists to be talked to, and it must leave a write-up behind be
 | **Discuss** | `sala spawn --side --project KEY --item ID [--agents A,B] [NAME]` | a **fresh** session (not a fork), scoped to the item's project page `KEY`. Named `<the project's usual agent prefix>-side-<word><nn>` (from its contact in stackshot's project record: its `-main` agent if it has one (not the chat session), else its lead, the one agent not marked front; a lead whose name ends in neither `-main` nor `-engineer`, or no contact, gives the `--suggest-name` convention). Its summary goes to the project's contact. |
 
 `--suggest-name --side (--fork-of AGENT | --project KEY)` prints a name. A given name must be an agent name containing
-`-side-` (at most 48 characters). The item id is any form stackshot shows: `board#N`, a temporary `board-tmp-box#N`, an
+`-side-` (at most 48 characters). The item id is any form stackshot shows: `NAME#N` (a board name, `#`, digits, such as `ops#12`), the older `board#N`, a temporary `board-tmp-box#N`, an
 older `sN` (`item_id_ok` in `lib/common.sh`). Through the queue: `sala op spawn NAME --side …` (the same options plus `--lane`,
 `--model`, `--effort`, `--cwd`, `--mandate FILE|TEXT`, `--no-confirm`), checked at queue time (no role; exactly one of
 `--fork-of` and `--project`; a project needs its item; the shapes) and planned with `spawn --dry-run`, which finds the agent
 to fork or the project's page. A raw `sala spawn --side` is guarded like a raw `sala spawn` is today (it is not).
 
 **The mandate** is written for the session to `$SALA_STATE_DIR/mandates/side-<name>.md` when it runs and typed to it as for
-any mandate file. It says: what the conversation is; the item (its id, and its link when it is a `board#N` and the sala config sets `SALA_STACKSHOT_WEB` (the board's web address: the link is `<address>/items/<N>`; unset, the mandate says to read the item with the board connector)); to read the
+any mandate file. It says: what the conversation is; the item (its id, and its link when it is a `NAME#N` (`ops#12`, or the older `board#N`, but not a temporary `board-tmp-*` id) and the sala config sets `SALA_STACKSHOT_WEB` (the board's web address: the link is `<address>/items/<N>`; unset, the mandate says to read the item with the board connector)); to read the
 project page's Current state and the item first; the involved agents (`--agents`, passed in by the caller: the item's owner,
 the sessions in its needs); to **find and read only the transcript excerpts it needs** from them with the new read-only
 `sala sessions transcript <name> [--json]`, never a whole transcript; that it is a side conversation with the owner; that it

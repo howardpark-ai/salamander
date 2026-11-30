@@ -402,7 +402,8 @@ chk "a code span is left alone" 'run `'"$BD"'#9001 example-session` now' 'run `'
 chk "an existing Slack link is left alone, labelled or not" "<$BI/12|$BD#12> $(L example-session) <https://x.example/y|example-session> <$BI/13>" \
     "<$BI/12|$BD#12> $(L example-session) <https://x.example/y|example-session> <$BI/13>"
 chk "a URL with an id-like or a name-like string in it is left alone" 'at https://x.example/'"$BD"'#9001/example-session ok' 'at https://x.example/'"$BD"'#9001/example-session ok'
-chk "a longer word is not an id or a name" 'x'"$BD"'#9001 '"$BD"'#9001a example-session-2 my-example-session' 'x'"$BD"'#9001 '"$BD"'#9001a example-session-2 my-example-session'
+chk "a longer word is not an id or a name" "$BD"'#9001a example-session-2 my-example-session' "$BD"'#9001a example-session-2 my-example-session'
+chk "an id with its board's name in front leaves as a link, the name as written; an issue of a repo does not" 'see ops#9003 and owner/repo#9003' "see <$BI/9003|ops#9003> and owner/repo#9003"
 chk "a retired session and an unknown name stay plain" 'retired-session and other-session' 'retired-session and other-session'
 chk "the time fix and the links together" '04:00: '"$BD"'#7 example-side' "04:00$Z: <$BI/7|$BD#7> $(L example-side)"
 reset; run alpha-app '*'"$BD"'#9002*: example-session'; once=$(sent)

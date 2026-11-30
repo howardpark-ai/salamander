@@ -13,7 +13,7 @@ queue: `side: true` with either `fork_of` (a running agent's name: the new sessi
 + `item` (a fresh session about that board item, `agents` the item's involved agents, comma-joined), no role, and a blank
 name meaning "suggest one" (`sala spawn --suggest-name --side …`, filled in by the app). The argv is `sala op spawn NAME
 --side [--fork-of AGENT | --project K --item ID] [--agents A,B] [--mandate FILE] …`. The item id is any form stackshot shows
-(board#N, board-tmp-box#N, sN).
+(<board name>#N such as ops#9023, the older board#N, board-tmp-box#N, sN).
 
 The mandate's transport (lib/op.sh, THE MANDATE'S TRANSPORT): the text is written to state_dir/mandates/<random>-<name>.md
 (0600) and that path goes on the command line as `--mandate FILE`, so a multi-line Korean mandate with quotes and a
@@ -57,7 +57,7 @@ NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")   # agent_name_ok: lo
 SEGMENT_RE = NAME_RE                                         # page_key_ok: each segment of <dir>/<slug>[/<sub>…] the same
 ROLES = ("back", "none")   # the form makes no front agent (the installation has one, SALA_CHAT_SESSION). back: a project's lead. none: a session to work with, on no agents map (`op spawn --role none`: nothing is registered, it starts in the home folder)
 EFFORTS = ("low", "medium", "high", "xhigh", "max")          # lib/spawn.sh's list
-ITEM_RE = re.compile(r"^(?:board#\d+|board-tmp-[a-z0-9]+(?:-[a-z0-9]+)*#\d+|[a-z]\d+)$")   # lib/common.sh item_id_ok
+ITEM_RE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9_-]*#\d+|[a-z]\d+)$")   # lib/common.sh item_id_ok
 AGENTS_RE = re.compile(r"^[a-z0-9-]+(?:,[a-z0-9-]+)*$")                                      # spawn --agents
 MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")                  # spawn's --model check: typed unquoted into the pane's shell
 MODELS = ("opus", "sonnet", "haiku", "fable")                # the family aliases the form offers (the CLI resolves each to the family's latest)
@@ -95,13 +95,13 @@ def name_ok(name: str) -> bool:
 
 def store_id(shown: str) -> str:
     """An item id as stackshot shows it -> the id of its store, which the client API's item-facts takes (pages.py item_key):
-    board#N -> gN, a temporary board-tmp-box#N -> lN, an older sN -> sN; "" when it is none of them."""
+    <board name>#N (ops#9023, board#N) -> gN, a temporary board-tmp-box#N -> lN, an older sN -> sN; "" when it is none of them."""
     if not isinstance(shown, str) or not ITEM_RE.match(shown):
         return ""
     if shown.startswith("board-tmp-"):
         return "l" + shown.rsplit("#", 1)[1]
-    if shown.startswith("board#"):
-        return "g" + shown[len("board#"):]
+    if "#" in shown:
+        return "g" + shown.rsplit("#", 1)[1]
     return shown
 
 
@@ -365,7 +365,7 @@ def _validate_side(s: dict, project: str, name: str, item: str, fork_of: str, ag
     if project and not page_key_ok(project, dirs):
         return 400, f"project must be a page key: <dir>/<slug> with the dir one of {', '.join(dirs)}, lowercase letters, digits and dashes"
     if item and not ITEM_RE.match(item):
-        return 400, "item must be a board item id as stackshot shows it (board#N, board-tmp-box#N, sN)"
+        return 400, "item must be a board item id as stackshot shows it (<board name>#N such as ops#9023, board#N, board-tmp-box#N, sN)"
     if agents and not AGENTS_RE.match(agents):
         return 400, "agents: agent names joined by commas (lowercase letters, digits, dashes)"
     if name and (not name_ok(name) or "-side-" not in name):

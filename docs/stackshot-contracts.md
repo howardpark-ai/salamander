@@ -598,7 +598,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   Answer: `{"items": [{"gid", "shown", "subject", "needs": [], "held", "updated", …}]}`; sala-web keeps
   `shown|gid`, `subject`, `needs`, `held` and, when sent (contract 2; stackshot's `_wait_fields`), `mover` {kind
   session|owner|outside, who, via?}, `wait` (after|failed|hold|wake|recycle|due|check|needs|end|idle; `end` is a verifying item's end date), `expected_by` (epoch
-  seconds, or `null`), `overdue`, `step`, and builds `/items/<id>` (`board#N` → `N`, `board-tmp-box#N` →
+  seconds, or `null`), `overdue`, `step`, and builds `/items/<id>` (`NAME#N` → `N`, for any board name such as `ops#12` and for the older `board#N`; `board-tmp-box#N` →
   `board-tmp-box-N`, `sN` → `sN`). Served at `/api/board-items` as
   `{"sessions": {<name>: {"items": [...], "waiting": n}}, "error"?, "partial"?}`; TTL 60 s, retry 30 s, 4 reads at a time;
   cache `state_dir/board-items.json` (text, never the token).

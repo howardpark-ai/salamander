@@ -316,11 +316,11 @@ function linkTokens(text) {
 // A reply's footer: the notes a session leaves at the very end of a reply under the owner's standing rules (a "Write-up:"
 // line, "Board …" and "Page …" lines, each with its "- " bullets), which app.js renders apart from
 // the body: smaller, dimmed, under a thin rule (Thu Oct 15th 2026). The rule, over the reply's lines:
-//  - a NOTE line starts a note: "Write-up:"; "Board" followed by ":" or an item ("Board board#N: …",
-//    "Board [board#N](url): …", "Board sN: …"; "Board members met" is prose); "Page:" or
+//  - a NOTE line starts a note: "Write-up:"; "Board" followed by ":" or an item ("Board ops#N: …" or the older "Board board#N: …",
+//    "Board [ops#N](url): …", "Board sN: …"; "Board members met" is prose); "Page:" or
 //    "Page <slug with a />:" ("Page projects/sala: changed"; a deck's "Page 1: …" is prose). An UNDER line belongs to
 //    the note above it: a "- " or "* " bullet, an indented continuation, a blank line. Anything else is PROSE.
-//    A bold lead reads as the plain one: "**Write-up:** none", "**Board** board#N: …", "**Page:** done".
+//    A bold lead reads as the plain one: "**Write-up:** none", "**Board** ops#N: …", "**Page:** done".
 //  - the footer is the trailing run of NOTE and UNDER lines, from its earliest NOTE line to the end: a note followed by
 //    prose is body (only a run that reaches the end counts), and bullets above the earliest note are body too.
 //  - a run of "Page" notes alone (no Write-up or Board line) counts only when it has two or more notes, starts the
@@ -336,7 +336,7 @@ function linkTokens(text) {
 // footer's notes in order, each a NOTE line with its UNDER lines (blank lines between notes dropped), so the renderer
 // gives each its own block (markdown alone lazily joins a "Write-up: …" line onto the bullet before it, and adjacent
 // "Page …" lines into one paragraph), and tail the closing paragraph ("" when the footer ends the reply).
-const FOOTER_NOTE_STRONG = /^(Write-up:|Board(:|\s+(\[|board#|board-tmp|[a-z]\d+\b)))/;
+const FOOTER_NOTE_STRONG = /^(Write-up:|Board(:|\s+(\[|[A-Za-z][A-Za-z0-9_-]*#\d|board-tmp|[a-z]\d+\b)))/;
 const FOOTER_NOTE_WEAK = /^Page(:|\s+\[?`?[\w.-]+\/)/;  // "Page projects/x:", "Page [projects/x](url):", "Page [`projects/x`](url):"
 const FOOTER_TAIL_MAX = 8;  // lines in the closing paragraph; an ask is one to three
 const unboldLead = (line) => line.replace(/^(\*\*|__)(.+?)\1/, "$2");

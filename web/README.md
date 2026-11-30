@@ -1080,8 +1080,8 @@ when one session's read failed and its last answer is kept), rounds are at most 
 in `state_dir/board-items.json` (ids, subjects, needs and the public link only; never the token or the server
 address). The token and the server address are read from stackshot's own files (`$XDG_CONFIG_HOME/stackshot/client.token`
 and `client.url`, 0600; `STACKSHOT_URL` in the environment wins over the file, as for the client), and the item's page
-is `SALA_WEB_STACKSHOT_WEB` + `/items/<n>` (`client.url` is the loopback address, which a phone cannot open): `board#N`
-→ `/items/N`, a temporary id as its dashed form, an older `sN` as it is. A missing file, a 401 and an
+is `SALA_WEB_STACKSHOT_WEB` + `/items/<n>` (`client.url` is the loopback address, which a phone cannot open): `<board name>#N`
+(`ops#9023`, or the older `board#N`; the page is the same) → `/items/N`, a temporary id as its dashed form, an older `sN` as it is. A missing file, a 401 and an
 unreachable server each give a plain `error` ("No stackshot token on this machine.", "stackshot refused this machine's
 token (HTTP 401)", "stackshot unreachable (…)") and nothing is retried before 30 s; the page then keeps the items it has.
 
@@ -1374,9 +1374,9 @@ selector; there are no loose text links between the forms). The form has two ind
 a search box and the project list's look (a one-line summary with an arrow that opens a header row and a list):
 
 - **Board item**: the open items of the running sessions (`api/board-items`), newest first, each with its subject and owner; an
-  id can be typed instead (`board#N`, `sN`, or a temporary id). On its own it is a fresh session about the item: its project and
+  id can be typed instead (`<board name>#N` such as `ops#9023`, the older `board#N`, `sN`, or a temporary id). On its own it is a fresh session about the item: its project and
   owner are looked up (`GET /api/spawn/item?id=<id>` -> stackshot's client API `item-facts`, label `sala-web`; the store id is `gN`
-  for `board#N`, `lN` for a temporary id, `sN` as it is) and shown in fields below, the owner going into "Agents involved". A lookup that
+  for `<board name>#N` and `board#N`, `lN` for a temporary id, `sN` as it is) and shown in fields below, the owner going into "Agents involved". A lookup that
   fails says so and leaves the project to be typed (the box offers the pages' keys).
 - **Session to fork**: the running sessions. On its own it is a fork of that session (sala finds its current conversation and
   directory); beside an item, the item is what the fork is about (`--item`).

@@ -351,7 +351,7 @@ while [ $# -gt 0 ]; do
         --cwd)    CWD="${2:-}"; CWD_GIVEN=1; shift 2 || die "--cwd needs a dir";;
         --side)   SIDE=1; shift;;                  # a side conversation (the header): no project/role, no agents-map check
         --fork-of) FORK_OF="${2:-}"; shift 2 || die "--fork-of needs an agent (a live session's name)";;
-        --item)   ITEM="${2:-}";   shift 2 || die "--item needs board#N";;
+        --item)   ITEM="${2:-}";   shift 2 || die "--item needs NAME#N (or board#N)";;
         --agents) AGENTS="${2:-}"; shift 2 || die "--agents needs agent names joined by commas";;
         --prefix) PREFIX_OPT="${2:-}"; shift 2 || die "--prefix needs an agent-name prefix";;   # with --suggest-name: the suggested name's prefix (the web form gives a project's real one)
         --new)    NEW_OPT=1; shift;;               # with --suggest-name: the project has no page yet (a new one), so -main is right though the record cannot know it
@@ -384,11 +384,11 @@ else
         case "$FORK_OF" in *[!A-Za-z0-9._-]*|-*) die "--fork-of needs an agent's session name, not '$FORK_OF'";; esac
     else
         SIDE_KIND=discuss
-        [ -n "$SIDE_PROJECT" ] || die "--side needs --fork-of AGENT (a fork of a running agent) or --project <page key> --item board#N (a fresh session about an item)"
+        [ -n "$SIDE_PROJECT" ] || die "--side needs --fork-of AGENT (a fork of a running agent) or --project <page key> --item NAME#N (or board#N) (a fresh session about an item)"
         page_key_ok "$SIDE_PROJECT" || die "'$SIDE_PROJECT' is not a page key: <dir>/<slug> with the dir one of ${SALA_PAGE_DIRS// /, } and the slug lowercase letters, digits and dashes"
-        [ -n "$ITEM" ] || [ "$SUGGEST" = 1 ] || die "a side session about a project needs --item board#N: the item it is about"
+        [ -n "$ITEM" ] || [ "$SUGGEST" = 1 ] || die "a side session about a project needs --item NAME#N (or board#N): the item it is about"
     fi
-    [ -z "$ITEM" ] || item_id_ok "$ITEM" || die "--item takes a board item id as shown (board#N, sN, board-tmp-box#N), not '$ITEM'"
+    [ -z "$ITEM" ] || item_id_ok "$ITEM" || die "--item takes a board item id as shown (<board name>#N such as ops#9023 or board#N, sN, board-tmp-box#N), not '$ITEM'"
     [ -z "$AGENTS" ] || [[ "$AGENTS" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || die "--agents takes agent names joined by commas (lowercase letters, digits, dashes), not '$AGENTS'"
 fi
 # A PLAIN SPAWN'S REGISTRATION ARGUMENTS (the header, THE SPAWN GATE): with no --project, --role is the role WORD stackshot lists the agent under (engineer, tests: the part of the name after the project's name),
@@ -721,8 +721,8 @@ fi
 
 # THE SIDE SESSION'S MANDATE (the header): written for it, read by it; a --mandate FILE|TEXT of the caller is appended as the owner's own words
 side_write_mandate() {
-    local n="${ITEM#board#}" kind_line link="(the id as the board shows it; read it with the stackshot connector)"
-    case "$ITEM" in board#*) [ -n "${SALA_STACKSHOT_WEB:-}" ] && link="(${SALA_STACKSHOT_WEB%/}/items/$n)";; esac
+    local n="${ITEM##*#}" kind_line link="(the id as the board shows it; read it with the stackshot connector)"
+    case "$ITEM" in board-tmp-*) ;; ?*#*) [ -n "${SALA_STACKSHOT_WEB:-}" ] && link="(${SALA_STACKSHOT_WEB%/}/items/$n)";; esac
     if [ "$SIDE_KIND" = fork ]; then kind_line="a fork of the conversation of \`$FORK_OF\` (you have its history up to now)"; else kind_line="a fresh session (not a fork) about $ITEM"; fi
     _mkparent "$SIDE_MFILE" || return 1
     {

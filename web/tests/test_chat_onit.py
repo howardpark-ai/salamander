@@ -96,13 +96,16 @@ def test_an_item_the_lists_no_longer_know_keeps_its_number_and_link_under_the_bo
     """A completed item has left the board feed and the Your move list: its line still shows the number, linked to the item's page (board.item_url)."""
     from sala_web.chatpage import on_it
     board = {"sessions": {"demo-a": {"items": [{"id": "demo#7", "url": "https://example.com/things/7"}]}}}
-    lines = [{"text": "a", "at": 1, "item": "demo#7"}, {"text": "b", "at": 2, "item": "demo#12"}, {"text": "c", "at": 3}, {"text": "d", "at": 4, "item": "demo-tmp#5"}]
-    got = on_it(lines, board, None, "https://board.example.com/")
+    tmp = "board-" + "tmp-box#5"   # a temporary id, built at run time so no literal one sits in this public file
+    lines = [{"text": "a", "at": 1, "item": "demo#7"}, {"text": "b", "at": 2, "item": "demo#12"}, {"text": "c", "at": 3}, {"text": "d", "at": 4, "item": "demo-tmp#5"},
+             {"text": "e", "at": 5, "item": tmp}]
+    got = on_it(lines, board, None, "https://web.example.com/")
     assert [x.get("item") for x in got] == [
         {"id": "demo#7", "url": "https://example.com/things/7"},                     # the lists' own address wins
-        {"id": "demo#12", "url": "https://board.example.com/items/demo-12"},
+        {"id": "demo#12", "url": "https://web.example.com/items/12"},              # a board's name is not in the page address
         None,
-        {"id": "demo-tmp#5", "url": "https://board.example.com/items/demo-tmp-5"}]
+        {"id": "demo-tmp#5", "url": "https://web.example.com/items/5"},            # a plain name that happens to say tmp
+        {"id": tmp, "url": "https://web.example.com/items/board-tmp-box-5"}]       # a temporary id keeps its dashed form
     assert [x.get("item") for x in on_it(lines[1:2], board, None, "")] == [None]      # no web address set: no link, as before
 
 
