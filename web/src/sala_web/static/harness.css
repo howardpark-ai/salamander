@@ -41,3 +41,6 @@ body.harness-open #harness-pane { display: block; }
   #harness-pane .hx-fs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 2px 16px; }
   #harness-pane .hx-fs .hx-f:first-child { grid-column: 1 / -1; }
 }
+#harness-pane .hx-xe { display: block; margin-left: 8px; }
+#harness-pane .hx-xid { color: var(--text); font-weight: 600; }
+#harness-pane .hx-x .hx-vv { color: var(--text); }

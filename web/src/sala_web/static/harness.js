@@ -7,7 +7,8 @@
    sources", the file's generated_at and the number of rows shown. The chips filter the rows: All, Text (is_code false), Code (is_code true)
    and Text only (strength text-only, whatever is_code says); the choice is kept in memory only.
    Each card ends with a "Details" button whose box holds the row's virtues (strength, token, speed, compute, availability, coherence: short values the
-   file gives; a missing object shows blanks). The strength legend is a button too. Both open their box on a click or a tap and shut it on a second
+   file gives; a missing object shows blanks), then, only when the row carries them, when it last fired, its misfire count, its owner, the harnesses that
+   enforce it and the evidence for each. The strength legend is a button too. Both open their box on a click or a tap and shut it on a second
    click, a press elsewhere or Escape; hover and focus alone never open one (the (?) of the other pages peeks on hover, so these are not .exp-help).
    `el`, `apiFetch`, `tl`, `tx` and `explainPlace` come from app.js and shared.js (used at call time). Everything else stays in this closure. */
 const harness = (() => {
@@ -34,7 +35,18 @@ function detail(r, id) {
   return el("span", { class: "hx-exp" },
     el("button", { type: "button", class: "hx-tip hx-more", "aria-expanded": "false", "aria-controls": id, ...tx("ui.hx.details") }),
     el("span", { class: "exp-pop hx-pop", id, role: "note", hidden: true },
-      ...VIRTUES.map((k) => el("span", { class: "hx-vl" }, el("span", { class: "hx-l", ...tx(VIRTUE_WORD[k]) }), el("span", { class: "hx-vv", text: v[k] || "" })))));
+      ...VIRTUES.map((k) => el("span", { class: "hx-vl" }, el("span", { class: "hx-l", ...tx(VIRTUE_WORD[k]) }), el("span", { class: "hx-vv", text: v[k] || "" }))),
+      ...extras(r)));
+}
+// the optional fields a row may carry, each only when it has a value: last fired, misfires (0 is a value), owner, what enforces it and the evidence
+function extras(r) {
+  const x = (label, ...kids) => el("span", { class: "hx-vl hx-x" }, el("span", { class: "hx-l", ...tx(label) }), ...kids);
+  const ids = r.enforced_by || [], ev = Object.entries(r.link_evidence || {});
+  return [r.last_fired && x("ui.hx.lastFired", el("span", { class: "hx-vv", text: r.last_fired })),
+    Number.isInteger(r.misfire_count) && x("ui.hx.misfires", el("span", { class: "hx-vv", text: String(r.misfire_count) })),
+    r.owner && x("ui.hx.owner", el("span", { class: "hx-vv", text: r.owner })),
+    ids.length && x("ui.hx.enforcedBy", ...ids.map((id) => el("span", { class: "hx-vv hx-xe", text: id }))),
+    ev.length && x("ui.hx.evidence", ...ev.map(([id, t]) => el("span", { class: "hx-vv hx-xe" }, el("span", { class: "hx-xid", text: id }), ": " + t)))].filter(Boolean);
 }
 function rowNode(r, i) {
   return el("li", { class: "hx-row", "data-strength": r.strength, "data-kind": r.kind, "data-code": String(r.is_code) },

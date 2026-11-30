@@ -3,9 +3,13 @@
   "rows": [
     {"harness": "reply-check.py", "rule": "Answer in the language the owner wrote in.", "kind": "hook", "is_code": true, "lead": "infra-lead",
      "where": "scripts/ (Stop, PreToolUse, UserPromptSubmit)", "strength": "block",
+     "last_fired": "2026-11-29T21:39:39+09:00", "misfire_count": 2, "owner": "rules-team",
+     "enforced_by": ["hook-reply-check", "hook-reply-check-stop"],
+     "link_evidence": {"hook-reply-check": "named: reply-check.py", "hook-reply-check-stop": "note: the Stop entry of reply-check.py"},
      "virtues": {"strength": "stops the step", "token": "0", "speed": "~20 ms per turn", "compute": "0", "availability": "every session", "coherence": "agrees with 2 others"}},
     {"harness": "test-routing-guard.py", "rule": "Run tests on the build machine, never in the session's own pane.", "kind": "hook", "is_code": true, "lead": "infra-lead",
      "where": "scripts/ (PreToolUse, Bash)", "strength": "block",
+     "last_fired": null, "misfire_count": 0, "owner": "projects/tools",
      "virtues": {"strength": "stops the step", "token": "0", "speed": "~10 ms per command", "compute": "0", "availability": "every session", "coherence": "agrees"}},
     {"harness": "write-up-check", "rule": "Leave a write-up at the moment something is recorded.", "kind": "mod", "is_code": true, "lead": "rules-lead",
      "where": "session mod", "strength": "notify",
