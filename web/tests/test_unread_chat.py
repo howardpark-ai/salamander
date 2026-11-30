@@ -11,6 +11,8 @@ Held here, without a browser (the lines are the shapes test_chatturns.py holds, 
   - the read marker (POST /api/read) moves to the latest reply the owner would see, never to a hidden one, and a hidden reply after it adds nothing;
   - a turn still running does not count yet (strict), and the count stops at COUNT_MAX;
   - the count equals what the chat view shows over the same transcript, whatever the window, and the scan does not read further back than the plain one;
+  - a reader far behind (a hidden pile past the first window): the widened scan is kept 15 s (CHAT_TTL) though the file changes, then rescanned; a first-window scan is
+    exact on every call; a changed owner name changes the count with the file untouched;
   - the HTTP route: the chat session's list entry and POST /api/read.
 
 What a wrong answer costs: an orange number for a reply the owner cannot find on the page, a marker moved onto a reply he never saw, or a reply for him that
@@ -264,6 +266,68 @@ def test_the_scan_reads_no_further_back_than_the_plain_one_for_a_reader_who_is_c
     monkeypatch.setattr(CT, "_read_window", lambda path, size, window: sizes.append(window) or real(path, size, window))
     assert CU.count_since(store.transcript, OWNER, MS(4)) == 0
     assert sizes == [TR.REPLY_TAIL]
+
+
+# ---------- the cost of a reader far behind ----------
+
+def _hidden_pile(n=20, kb=20):
+    """`n` hidden turns (a peer message and its unmarked reply, `kb` KB each): more than the first window of traffic the owner never sees."""
+    pad = "x" * (kb * 1024)
+    return [d for i in range(n) for d in (peer(f"from: board\n\n{pad}", 3 + i), assistant(f"done {i}", 3 + i))]
+
+
+def _clocked(store, monkeypatch):
+    """A TTL clock the test moves, and a list of the windows the scan read."""
+    clock = [1000.0]
+    store.st.chat_now = lambda: clock[0]
+    windows = []
+    real = CT._read_window
+    monkeypatch.setattr(CT, "_read_window", lambda path, size, window: windows.append(window) or real(path, size, window))
+    return clock, windows
+
+
+def test_a_widened_scan_is_not_repeated_within_the_ttl_and_is_rescanned_after_it(store, monkeypatch):
+    store.write([human("q", 1), assistant("a", 2)] + _hidden_pile())
+    clock, windows = _clocked(store, monkeypatch)
+    assert store.count(MS(2)) == 0                       # the hidden pile is no unread reply
+    assert max(windows) > TR.REPLY_TAIL                  # it had to widen past the first window
+    first = len(windows)
+    store.append([human("q2", 30), assistant("a2", 31)])  # the file changes, the clock does not move on
+    clock[0] += CU.CHAT_TTL - 1
+    assert store.count(MS(2)) == 0 and len(windows) == first            # kept, at most CHAT_TTL stale
+    clock[0] += 2
+    assert store.count(MS(2)) == 1 and len(windows) > first             # after the TTL it reads again and sees the new reply
+
+
+def test_the_latest_reply_scan_is_kept_for_the_ttl_too(store, monkeypatch):
+    store.write([human("q", 1), assistant("a", 2)] + _hidden_pile())
+    clock, windows = _clocked(store, monkeypatch)
+    assert store.st.reply_ts(CWD, SID, name=CHAT) == MS(2)
+    first = len(windows)
+    assert first > 1
+    store.append([human("q2", 30), assistant("a2", 31)])
+    assert store.st.reply_ts(CWD, SID, name=CHAT) == MS(2) and len(windows) == first
+    clock[0] += CU.CHAT_TTL + 1
+    assert store.st.reply_ts(CWD, SID, name=CHAT) == MS(31)
+
+
+def test_a_scan_inside_the_first_window_is_exact_on_every_call(store, monkeypatch):
+    store.write([human("q", 1), assistant("a", 2)])
+    clock, windows = _clocked(store, monkeypatch)
+    assert store.count(MS(2)) == 0
+    for i in range(1, 4):
+        store.append([human(f"q{i}", 10 + i), assistant(f"a{i}", 10 + i)])
+        assert store.count(MS(2)) == i                    # no clock move, every append seen at once
+    assert set(windows) == {TR.REPLY_TAIL}
+
+
+def test_a_changed_owner_name_changes_the_count_without_a_file_change(store):
+    store.write([peer("from: board\n\nItem 7 changed.", 1), assistant("[for Rowan] Item 7 needs your answer.", 2)])
+    assert store.count() == 1
+    store.st._owner = lambda: "Dana"
+    assert store.count() == 0
+    store.st._owner = lambda: OWNER
+    assert store.count() == 1
 
 
 # ---------- the route ----------

@@ -23,7 +23,9 @@ turn another session, the board, sala, a task notice or a hook started shows not
 
 The count is read from the transcript's tail (transcript.count_replies_since; the chat session's: chatunread.count_since) and capped at COUNT_MAX = transcript.REPLY_COUNT_MAX
 (10): the scan stops there, so `10` means "10 or more" and the page shows 9+ for anything above 9. A session so far behind that
-10 replies lie past the scan's byte limit (16 MB of tail) shows fewer; 9+ is a floor, never an exact number.
+10 replies lie past the scan's byte limit (16 MB of tail) shows fewer; 9+ is a floor, never an exact number. The chat session's scan that had to widen
+past the first window (its marker lags behind hidden turns) is reused for 15 s (chatunread.CHAT_TTL) even when the file changed, so its count is at most
+15 s stale and a poll storm costs one wide scan per 15 s; a scan inside the first window is exact on every poll.
 
 Opening a session in the UI posts POST /api/read, which moves "read" up to the session's latest reply (never down; the chat session's: its latest reply the owner would see). The server
 computes the time itself from the transcript, so a page cannot mark a reply it has not been shown by sending a time. For a Slack
@@ -90,11 +92,21 @@ class ReadState:
         self._owner = owner or CFG.owner_name
         self.replies = TR.ReplyCache()
         # the chat session counts only the replies its owner would see (chatunread.py), so its replies are read through the chat view's rule
-        self.chat_replies = TR.ReplyCache(latest=lambda p: CU.latest(p, self._owner()),
-                                          count=lambda p, since, strict: CU.count_since(p, self._owner(), since, strict))
+        # a widened scan is kept CU.CHAT_TTL seconds (at most that stale) and the owner name is in the key; `now` is the TTL clock (tests replace it)
+        self.chat_now = time.monotonic
+        self.chat_replies = TR.ReplyCache(latest=self._chat_latest, count=self._chat_count, salt=lambda: self._owner(), ttl=CU.CHAT_TTL,
+                                          now=lambda: self.chat_now())
         self._paths: dict[tuple[str, str], tuple[Path | None, float]] = {}
         self._lock = threading.Lock()
         self._sessions: dict[str, dict] | None = None   # loaded on first use
+
+    def _chat_latest(self, path: Path):
+        stats: dict = {}
+        return CU.latest(path, self._owner(), stats), bool(stats.get("widened"))
+
+    def _chat_count(self, path: Path, since: int, strict: bool):
+        stats: dict = {}
+        return CU.count_since(path, self._owner(), since, strict, stats=stats), bool(stats.get("widened"))
 
     def _load(self) -> dict[str, dict]:
         if self._sessions is None:

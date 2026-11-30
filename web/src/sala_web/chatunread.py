@@ -17,6 +17,12 @@ needs a start with no turn open, as the chat view does (chatkeep._sync: just aft
 the start, and the read widens only when that reply is itself newer than the marker (so the turn it closes cannot be classified), which is the same
 condition that widens the plain scan. At the cap, or at the file's start, the Keeper starts at the first line it holds (a line that belongs to no turn
 counts, as the chat view shows it), so a reader that far behind sees at most the plain count, never less than the view shows.
+
+Cost bound. The read marker is the latest reply the owner would see, so it can lag far behind the file's tail (hidden turns pile up after it), and the scan
+then widens on every poll while the file keeps changing. A scan that went beyond the first window is therefore kept for CHAT_TTL (15 s) by the chat
+session's transcript.ReplyCache (unread.py) even when the file changed: the sidebar count may be at most 15 s stale for such a reader, and a poll storm
+rescans at most once per 15 s. A scan inside the first window is exact on every call, and a reader who is current costs one window. The cache key
+holds the owner name, so a changed SALA_OWNER_NAME changes the answer without a file change.
 """
 
 from __future__ import annotations
@@ -26,6 +32,8 @@ from pathlib import Path
 from . import chatkeep as CK
 from . import chatturns as CT
 from . import transcript as TR
+
+CHAT_TTL = 15.0   # seconds a widened scan's answer is kept (see above)
 
 
 def _feed(lines: list[dict], owner: str, strict: bool) -> list[dict]:
@@ -43,9 +51,10 @@ def _feed(lines: list[dict], owner: str, strict: bool) -> list[dict]:
 
 
 def visible_replies(path: Path, owner: str, strict: bool = False, since_ms: int | None = None, limit: int = TR.REPLY_COUNT_MAX,
-                    first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX) -> list[dict]:
+                    first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX, stats: dict | None = None) -> list[dict]:
     """The replies the owner would see at the end of the transcript, oldest first, as far back as the scan has to look. With `since_ms` it looks back until
-    it has read a closing reply that is not newer (or holds `limit` newer ones); without, until it has found one reply the owner would see."""
+    it has read a closing reply that is not newer (or holds `limit` newer ones); without, until it has found one reply the owner would see.
+    `stats["widened"]` is set to whether the scan went beyond the first window."""
     try:
         size = path.stat().st_size
     except OSError:
@@ -68,17 +77,19 @@ def visible_replies(path: Path, owner: str, strict: bool = False, since_ms: int 
         else:
             done = bool(out)
         if end or done:
+            if stats is not None:
+                stats["widened"] = window > first
             return out
         window = min(window * 4, cap)
 
 
 def count_since(path: Path, owner: str, since_ms: int, strict: bool = False, limit: int = TR.REPLY_COUNT_MAX,
-                first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX) -> int:
+                first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX, stats: dict | None = None) -> int:
     """How many replies newer than `since_ms` the owner would see, at most `limit` (the chat session's transcript.count_replies_since)."""
-    return min(limit, sum(1 for r in visible_replies(path, owner, strict, since_ms, limit, first, cap) if r["ts"] > since_ms))
+    return min(limit, sum(1 for r in visible_replies(path, owner, strict, since_ms, limit, first, cap, stats) if r["ts"] > since_ms))
 
 
-def latest(path: Path, owner: str) -> dict | None:
+def latest(path: Path, owner: str, stats: dict | None = None) -> dict | None:
     """The latest reply the owner would see: {"uuid", "ts"} (the chat session's transcript.latest_reply); None when there is none within the scan."""
-    got = visible_replies(path, owner)
+    got = visible_replies(path, owner, stats=stats)
     return {"uuid": got[-1]["uuid"], "ts": got[-1]["ts"]} if got else None
