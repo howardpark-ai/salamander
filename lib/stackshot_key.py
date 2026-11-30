@@ -4,7 +4,7 @@
 stackshot can trust a caller by a key the caller makes and keeps instead of by the name of the machine it runs on. sala makes an Ed25519 key
 pair, keeps the private half and asks the server to trust the public half (`enroll`, once; the owner approves it on a board item). From then on
 a signed claim is traded for a pass that lasts ten minutes, and the pass goes on the New session form's calls (`post project-agent`,
-`post project-agent-rename`, `post project-agent-retire`, the For you list's two writes and the color combos writes) where the machine token went.
+`post project-agent-rename`, `post project-agent-retire`, the color combos writes) where the machine token went.
 
     python3 stackshot_key.py init        make the key if there is none (idempotent); prints the short fingerprint
     python3 stackshot_key.py enroll      init, then POST /keys/enroll; prints the state, the short fingerprint, the board item and what happens next

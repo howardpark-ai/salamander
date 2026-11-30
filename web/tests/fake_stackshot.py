@@ -1,4 +1,4 @@
-"""A stand-in for stackshot's client API (the project calls; the For you calls, below), for the New session form's tests: a real HTTP server on
+"""A stand-in for stackshot's client API (the project calls and the color combos calls), for the New session form's tests: a real HTTP server on
 127.0.0.1 that answers `GET /client/projects` and `POST /client/project | project-list | project-agent` the way stackshot's
 route does (the shapes in stackshot's client API), keeps what it was asked, and can be told to be slow or to
 refuse. Nothing here reaches the real stackshot, a gbrain or the network: the app under test gets its token and address
@@ -32,22 +32,6 @@ def row(key: str, title: str, scope: str, *, listed: bool = True, type_: str = "
 
 def agent(front: bool = True, role: str = "main", line: str = "the project's main agent") -> dict:
     return {"front": front, "role": role, "mandate_line": line}
-
-
-def foryou_row(rid: int, kind: str, item: str, what: str, *, project: str = "projects/gamma-sala", urgent: bool = False, when: str = "5 min ago",
-               slacked: bool = False, ts: float = 1792800000.0) -> dict:
-    """One entry of stackshot's For you list, in the shape of `GET /client/for-you` (foryou.py is the one place that reads it)."""
-    return {"id": rid, "kind": kind, "item": item, "project": project, "what": what, "url": f"https://board.example.test/items/{item.split('#')[-1]}" if item else "",
-            "urgent": urgent, "ts": ts, "when": when, "slacked": slacked}
-
-
-def default_foryou() -> list[dict]:
-    return [
-        foryou_row(41, "decision", "board#35", "Needs your decision: show For you in the items sheet", urgent=True, when="2 min ago"),
-        foryou_row(40, "closed", "board#37", "Closed: AWS spend cards", project="projects/demo", when="1 h ago", slacked=True),
-        foryou_row(39, "check_failed", "board#36", "A check failed on the write-up recorder", project="projects/stackshot", when="3 h ago"),
-        foryou_row(38, "release_failed", "", "A release of stackshot failed to deploy", project="projects/stackshot", urgent=True, when="yesterday"),
-    ]
 
 
 def default_rows() -> list[dict]:
@@ -91,15 +75,6 @@ class FakeStackshot:
         self.pending_names: set[str] = set()   # names held by a pending entry from another sender
         self.projects_reply: tuple[int, object] | None = None
         self.agent_page_owed = True
-        # For you: the unseen entries newest first, the flags, the items stackshot knows, and forced answers
-        self.foryou = default_foryou()
-        self.flags: dict[str, str] = {}
-        self.known_items = {"board#35", "board#37", "board#36", "board#12"}
-        self.seen_ids: set[int] = set()
-        self.foryou_reply: tuple[int, object] | None = None
-        self.seen_reply: tuple[int, object] | None = None
-        self.watch_reply: tuple[int, object] | None = None
-        self.foryou_delay = 0.0
         # Side conversations: `GET /client/item-facts?ids=<store id,…>` as the client API answers it; an unknown id is left out
         self.item_facts = {"g38": {"status": "open", "shown": "board#38", "owner": "demo-builder", "mine": False, "agent": False, "project": "projects/demo"},
                            "s9": {"status": "open", "shown": "s9", "owner": "", "mine": False, "agent": False, "project": "projects/gamma-harbor"},
@@ -113,8 +88,6 @@ class FakeStackshot:
         self.your_move: list[dict] = []
         self.your_move_reply: tuple[int, object] | None = None
         self.your_move_group: object = None     # the answer's "group" ({"en", "ko"}), whatever a test puts there; None leaves the key out (an older stackshot)
-        self.seen_without_rows = False     # answer a seen call without `rows` (a shape tolerance)
-        self.watch_without_flags = False
         self._lock = threading.Lock()
         outer = self
 
@@ -142,13 +115,6 @@ class FakeStackshot:
                     return
                 q = {k: v[0] for k, v in parse_qs(u.query).items()}
                 outer.requests.append({"method": "GET", "path": u.path, "query": q})
-                if u.path == "/client/for-you":
-                    if outer.foryou_delay:
-                        time.sleep(outer.foryou_delay)
-                    if outer.foryou_reply:
-                        return self._send(*outer.foryou_reply)
-                    with outer._lock:
-                        return self._send(200, {"generated": "2026-10-24T00:00:00Z", "rows": list(outer.foryou), "flags": dict(outer.flags)})
                 if u.path == "/client/your-move":
                     if outer.your_move_reply:
                         return self._send(*outer.your_move_reply)
@@ -212,10 +178,6 @@ class FakeStackshot:
         path = unquote(path)
         if path in ("/client/colors/combos", "/client/colors/combos/delete"):
             return self._combos_reply(b, path.endswith("/delete"))
-        if path == "/client/for-you/seen":
-            return self._seen(b)
-        if path.startswith("/client/items/") and path.endswith("/watch"):
-            return self._watch(path[len("/client/items/"):-len("/watch")], b)
         if path == "/client/project":
             if self.new_reply:
                 return self.new_reply
@@ -301,45 +263,3 @@ class FakeStackshot:
             self.combos.append({"id": "c" + secrets.token_hex(4), "name": name, "values": dict(vals), "saved": self.combo_clock, "via": "sala-web"})
         self.combo_clock += 1
         return self._combos_out()
-
-    # ── For you: stackshot's shapes ──────────────────────────────
-    def _seen(self, b: dict) -> tuple[int, object]:
-        if self.seen_reply:
-            return self.seen_reply
-        if b.get("sender") != "sala-web":
-            return 403, {"error": f"refused: sender {b.get('sender')!r} may not mark entries seen from here"}
-        rid = b.get("id")
-        if rid == "all":
-            ids = sorted(r["id"] for r in self.foryou)     # an empty list gives 200 with seen: []
-        elif isinstance(rid, int) and not isinstance(rid, bool) and rid >= 1:
-            if not any(r["id"] == rid for r in self.foryou):
-                return 404, {"error": f"no entry {rid} on the list"}      # not on the list, one already marked seen included
-            ids = [rid]
-        else:
-            return 400, {"error": 'id is an entry number or "all"'}
-        self.seen_ids |= set(ids)
-        self.foryou = [r for r in self.foryou if r["id"] not in ids]
-        out: dict = {"ok": True, "seen": ids}
-        if not self.seen_without_rows:
-            out["rows"] = list(self.foryou)
-        return 200, out
-
-    def _watch(self, key: str, b: dict) -> tuple[int, object]:
-        if self.watch_reply:
-            return self.watch_reply
-        if b.get("sender") != "sala-web":
-            return 403, {"error": f"refused: sender {b.get('sender')!r} may not set flags from here"}
-        key = key if "#" in key else f"board#{key}"
-        if key not in self.known_items:
-            return 404, {"error": f"no item {key}"}
-        state = b.get("state")
-        if state not in ("watch", "mute", "default"):
-            return 400, {"error": "state = watch | mute | default"}
-        if state == "default":
-            self.flags.pop(key, None)
-        else:
-            self.flags[key] = state
-        out: dict = {"ok": True, "item": key, "state": state}
-        if not self.watch_without_flags:
-            out["flags"] = dict(self.flags)
-        return 200, out

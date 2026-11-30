@@ -186,7 +186,7 @@ class Reply:
 
 def _request(token_path: Path, url_path: Path, method: str, path: str, query: dict | None, body: dict | None, timeout: float, form: bool = False) -> Reply:
     """One call, blocking (run it in a thread). Never raises; carries neither the token nor the address in anything it returns.
-    `form`: the call is one of the New session form's (the agent add, the For you list's writes, the color combos writes): it goes with sala's pass
+    `form`: the call is one of the New session form's (the agent add, the color combos writes): it goes with sala's pass
     (formpass.py) when there is one, and with this machine's token otherwise, also when the server refuses the pass (401 or 403: once, with the token)."""
     try:
         token, base = B.read_token(token_path), B.read_url(url_path)
