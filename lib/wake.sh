@@ -16,7 +16,7 @@
 # The wake also writes the wake stamp (common.sh, THE WAKE STAMP): the idle sleep tick never puts the session back to sleep inside SALA_SLEEP_AFTER.
 # The marker comes off before the resume: a resume that fails leaves an ordinary bare pane, which the next revive or the watch's heal brings back
 # (retrying it is the system's own job, never a second ask) and the line says so.
-# Fleet operation: queued like the others, `sala op wake --only NAME… (--item board#N | --why "<reason>") --from YOU` (lib/op.sh; --cwd only with
+# Fleet operation: queued like the others, `sala op wake --only NAME… (--item NAME#N (or board#N) | --why "<reason>") --from YOU` (lib/op.sh; --cwd only with
 # --words, never with a reason); the queue's runner, a sala-op-<id> unit, passes ops_guard. Run raw from a Claude session it is refused and points there.
 # A project's back agent wakes in SALA_BACK_CWD without a flag (common.sh, THE FOLDER OF A BACK AGENT); --cwd wins.
 # --dry-run: nothing is changed; the same refusals as the real run, as "[dry-run] would refuse: …" (exit 1), and for a sleeper what the run would do.

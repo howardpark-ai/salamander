@@ -5,7 +5,7 @@
 #   spawn NAME --project <page key> --role none [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--dry-run]   (a session to work with: no agent role)
 #   spawn NAME --project <page key> --role front|back [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--dry-run]
 #   spawn --suggest-name --project <page key> --role front|back [--prefix P] [--new]
-#   spawn NAME --side (--fork-of AGENT | --project <page key> --item board#N) [--item board#N] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--dry-run]
+#   spawn NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--dry-run]
 #   spawn --suggest-name --side (--fork-of AGENT | --project <page key>)
 #   spawn --list
 #
@@ -111,7 +111,7 @@
 #     found for you), started in the agent's directory (the conversation is found by it) unless --cwd says otherwise; named
 #     <agent>-side-<word><nn> (the agent's name cut at a previous -side-, the whole name at most SALA_AGENT_NAME_MAX characters);
 #     its write-up summary goes to the agent.
-#   · DISCUSS (--project KEY --item board#N): a fresh session scoped to the item's project page, named <the project's usual agent
+#   · DISCUSS (--project KEY --item NAME#N (or board#N)): a fresh session scoped to the item's project page, named <the project's usual agent
 #     prefix>-side-<word><nn> (from its contact in stackshot's project record, else the suggestion of --suggest-name); the page must
 #     exist (cannot tell: said, not refused). Its write-up summary goes to the project's contact: its front -main agent, else its lead.
 # The name is generated (--suggest-name prints one; NAME given must contain -side- and be an agent name). THE MANDATE is written for it to

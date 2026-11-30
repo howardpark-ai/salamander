@@ -1,6 +1,6 @@
 # lib/side.sh — a side session's write-up gate (quick side conversations; docs/side-sessions.md).
 #
-#   salamander side done [--name NAME] [--item board#N] [--item-updated EPOCH|ISO] [--summary FILE|TEXT|-] [--summary-to NAME|projects/SLUG] [--dry-run]
+#   salamander side done [--name NAME] [--item NAME#N (or board#N)] [--item-updated EPOCH|ISO] [--summary FILE|TEXT|-] [--summary-to NAME|projects/SLUG] [--dry-run]
 #
 # Run by the side session itself (spawn --side made it; common.sh, THE SIDE SESSIONS), before its conversation ends. It records a marker,
 # $SALA_STATE_DIR/side/<name>.done, ONLY when the write-up is in place, and `retire` of a side session is refused without it

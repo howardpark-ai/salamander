@@ -7,11 +7,11 @@
 #   salamander op <verb> [args…] --from NAME --words "<the owner's words>" queue one operation (the verbs below)
 #   salamander op <verb> [args…] --from NAME --stdin                      the words on stdin (a pane on another box, over ssh)
 #   salamander op retire NAME --from YOU                                  NO words: only for a throwaway (tagged at spawn: any session; untagged: its spawner, or anyone when it has no live spawner and a throwaway's name; never a bypass flag, --keep-web or --id)
-#   salamander op revive --only NAME… --item board#N --from YOU           NO words: a reason on the record instead (--why "<one line>" for --item; --force allowed): one or more live Claude sessions, never YOU, never a sweep, --rescue or --lane-default
-#   salamander op restore --only NAME… --item board#N --from YOU          NO words: a reason on the record (as for revive): one or more pane-map sessions whose tmux session is gone, never YOU, never --missing or --force
-#   salamander op sleep --only NAME… --item board#N --from YOU            NO words: a reason on the record (as for revive): put idle sessions to sleep, their claude ended, their pane and row kept (never a front agent or YOU)
+#   salamander op revive --only NAME… --item NAME#N (or board#N) --from YOU           NO words: a reason on the record instead (--why "<one line>" for --item; --force allowed): one or more live Claude sessions, never YOU, never a sweep, --rescue or --lane-default
+#   salamander op restore --only NAME… --item NAME#N (or board#N) --from YOU          NO words: a reason on the record (as for revive): one or more pane-map sessions whose tmux session is gone, never YOU, never --missing or --force
+#   salamander op sleep --only NAME… --item NAME#N (or board#N) --from YOU            NO words: a reason on the record (as for revive): put idle sessions to sleep, their claude ended, their pane and row kept (never a front agent or YOU)
 #   salamander op sleep --project KEY --from YOU --words "<the owner's words>"   a whole project asleep NOW, front agents with it, with no quiet rule; YOU may be one of its sessions (it sleeps once its turn has ended)
-#   salamander op wake --only NAME… --item board#N --from YOU             NO words: a reason on the record (as for revive): resume sleeping sessions by their conversation id
+#   salamander op wake --only NAME… --item NAME#N (or board#N) --from YOU             NO words: a reason on the record (as for revive): resume sleeping sessions by their conversation id
 #   salamander op revive|wake --only NAME --cwd DIR [--force] --from YOU --words "<the owner's words>"   ONE session moved: relaunched in DIR, which is written into its pane-map row once the claude is up (common.sh, THE FOLDER OF A RELAUNCH); the owner's words only, never --item or --why (--force: revive only)
 #   salamander op --plan <verb> [args…]                                   the plan alone: the verb's dry run, nothing queued
 #   salamander op --list                                                  the queue (and what it is doing)
@@ -23,7 +23,7 @@
 # THE VERBS, each a fixed shape (never a shell string), checked against this table before anything is written:
 #   recycle [--update] [--force]              "recycle claude" = recycle --update --force
 #   update [HOST…|--fleet]                    this box (= recycle --update --force), named fleet hosts, or the fleet then this box
-#   revive [--only NAME]… [--force] [--item board#N | --why TEXT]    bring a session back (--only), or every pane on an older CLI; with --only NAME… and a reason (--item or --why) it needs no words (THE WORDS POLICY)
+#   revive [--only NAME]… [--force] [--item NAME#N (or board#N) | --why TEXT]    bring a session back (--only), or every pane on an older CLI; with --only NAME… and a reason (--item or --why) it needs no words (THE WORDS POLICY)
 #   revive --only NAME --cwd DIR [--force]   that one session relaunched in DIR and DIR written into its pane-map row (lib/revive.sh --cwd); DIR is absolute, existing and readable, checked when queued and again by the runner; the owner's words only
 #   restore --only NAME…                  recreate a session whose tmux session is gone from its pane-map row (lib/restore.sh: its tmux session in the row's directory, a back agent's in SALA_BACK_CWD when that names one, then revive --only resumes its conversation); with a reason (--item or --why) it needs no words (THE WORDS POLICY)
 #   sleep --only NAME…                    end the claude of an idle session that has nothing in flight, keeping its tmux session and pane-map row (lib/sleep.sh; never a front agent); with a reason (--item or --why) it needs no words (THE WORDS POLICY)
@@ -89,13 +89,13 @@
 #                                             its first prompt, after the operation has ended. A refused or cancelled operation's
 #                                             file is removed. At run time a spawn that exits 3 or 6 (the name is not registered with stackshot, stackshot would not register it, or its project
 #                                             record could not answer) is stuck with no claude -p (only stackshot can register the agent, or the record has to be fresh).
-#   spawn NAME --side (--fork-of AGENT | --project <page key> --item board#N) [--item board#N] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
+#   spawn NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
 #                                             a side conversation (lib/spawn.sh A SIDE SESSION, docs/side-sessions.md): a
 #                                             short-lived session on no page's agents map, a fork of a running agent's conversation
 #                                             (--fork-of) or a fresh one about a board item (--project --item, --agents the item's
 #                                             involved agents, passed in by the caller). Checked here before anything is written: the
 #                                             name (an agent name containing -side-), exactly one of --fork-of and --project, the item's
-#                                             shape (board#N), the agents' shape, no --role; the plan is `spawn … --dry-run`, which
+#                                             shape (NAME#N, or board#N), the agents' shape, no --role; the plan is `spawn … --dry-run`, which
 #                                             finds the agent to fork and the project's page. No quiet watch, no auto-retire, no cap: it
 #                                             retires only on the owner's word, through `retire`, which refuses it until `sala side done`
 #                                             wrote its marker (--skip-writeup the one bypass; lib/retire.sh).
@@ -167,10 +167,10 @@
 #   spawn        owner       starts a session (cost, and a new name the owner sees)
 #   reboot       owner       the whole box goes down: only the owner's own words
 # A new verb is `owner` until a line here says otherwise; a verb moves to `reason` or `throwaway` only with the principle above and its own re-check in op_run.
-# THE REASON DOOR (a session revives sessions with no words): `revive --only NAME [--only NAME]… [--force] (--item board#N | --why "<reason>") --from YOU`, queued when ALL hold:
+# THE REASON DOOR (a session revives sessions with no words): `revive --only NAME [--only NAME]… [--force] (--item NAME#N (or board#N) | --why "<reason>") --from YOU`, queued when ALL hold:
 #   1. the arguments are one or more `--only NAME` and at most `--force`, nothing else: no sweep (no --only), no --rescue, no --lane-default, no other flag (--force is allowed:
 #      without it revive skips a pane already on the current CLI, and a session alive but not working needs it);
-#   2. the reason is `--item board#N` (the format only: stackshot has no item lookup the client could ask, so whether the item exists or names this session is NOT checked; a
+#   2. the reason is `--item NAME#N (or board#N)` (the format only: stackshot has no item lookup the client could ask, so whether the item exists or names this session is NOT checked; a
 #      deliberate limit) or `--why "<text>"` (one line, three words or more, at most 200 characters), one of the two, never both, never with a verb other than revive;
 #   3. YOU (--from) is the session whose pane holds this call by PROCESS ANCESTRY (op_caller_is, the helper retire's door uses: a Claude Code exe under the account's
 #      install folder on the way up to a pane, never TMUX_PANE or --from), and, while SALA_OP_REASON_FROM names sessions, one of them (empty, the default: any live Claude session);
@@ -180,14 +180,14 @@
 # `nowords=words: none (board#N: revive of one session)` / `words: none (reason: …)`; the log, the post, the hearer's line and `op --list`/`--status` show it. With --words,
 # --item/--why are only recorded. op_run asks again before it relaunches anything (op_reason_run_ok): the marker's reason, only --only and --force, a row id per name, the sender still
 # allowed, every row still the live one it was queued for, not the sender; a mismatch is stuck at once with nothing run and no claude -p helper (as for retire).
-# THE SAME DOOR FOR restore: `restore --only NAME [--only NAME]… (--item board#N | --why "<reason>") --from YOU`, with the same reason, the same placement of YOU by process ancestry and the same
+# THE SAME DOOR FOR restore: `restore --only NAME [--only NAME]… (--item NAME#N (or board#N) | --why "<reason>") --from YOU`, with the same reason, the same placement of YOU by process ancestry and the same
 # SALA_OP_REASON_FROM; it differs in the arguments (--only NAME only: no --force, no --missing) and in the target. A NAME is a row of the pane map whose tmux session
 # does not exist and whose conversation is live nowhere else (restore_check, common.sh: also the verb's own --dry-run, which is the plan), not the Remote Control session, not one sala leaves alone
 # (SALA_NO_RELAUNCH) and not YOU (op_restore_target_ok). A session whose tmux session exists is revive's business: the plan says so. The marker binds the target by the row's conversation id (`ownrow=`, one per NAME);
 # op_run asks again (op_reason_run_ok) and goes stuck with nothing recreated when a row is gone, replaced by another conversation, or its tmux session came back. The runner runs the plain verb, `salamander restore NAME…`,
 # inside its sala-op-<id> unit: ops_guard and fleet_guard admit it by the unit (op_unit_caller), exactly as for every queued verb, so there is no flag, environment marker or other way in for a session; a raw `sala restore`
 # from a Claude session is still refused, and the refusal points to this verb.
-# THE SAME DOOR FOR sleep AND wake: `sleep|wake --only NAME [--only NAME]… (--item board#N | --why "<reason>") --from YOU`, with the same reason, placement of YOU and SALA_OP_REASON_FROM; the arguments are
+# THE SAME DOOR FOR sleep AND wake: `sleep|wake --only NAME [--only NAME]… (--item NAME#N (or board#N) | --why "<reason>") --from YOU`, with the same reason, placement of YOU and SALA_OP_REASON_FROM; the arguments are
 # `--only NAME` only. A sleep NAME is a live registry row under exactly that name, not the Remote Control session and not YOU (op_sleep_target_ok; whether it is ready, idle and not a front agent is
 # sleep_ready's, shown by the plan, sleep --dry-run, and asked again by the verb itself in the unit); a wake NAME is a sleeping session of the pane map (is_sleeping), not YOU (op_wake_target_ok). The
 # marker binds the target by `ownrow=` (a sleep: the registry row id; a wake: the row's conversation id); op_run asks again (op_reason_run_ok) and goes stuck with nothing done when a row was replaced.
@@ -545,7 +545,7 @@ print("\t".join(str(r.get(k) or "-").replace("\t", " ") for k in ("name", "id"))
     return 0
 }
 op_reason_revive_ok() {  # <from> <item or ""> <why or ""> <revive's args…> → 0 when <from> may queue `revive <args>` with no words; else 1, the reason in OP_REASON_WHY; the row ids (one per --only, in order) in OP_REASON_ROWIDS
-    # THE REASON DOOR (the header): one or more `--only NAME` and at most `--force`; a reason, `--item board#N` (format only) or `--why "<text>"`; <from> any session while SALA_OP_REASON_FROM is empty
+    # THE REASON DOOR (the header): one or more `--only NAME` and at most `--force`; a reason, `--item NAME#N (or board#N)` (format only) or `--why "<text>"`; <from> any session while SALA_OP_REASON_FROM is empty
     # AND the session this call runs in by process ancestry (op_caller_is: a plain shell, a detached job or --auto never passes); every NAME a live registry row, not <from>.
     local f=$1 it=$2 wy=$3 n; shift 3
     OP_REASON_WHY=""; OP_REASON_ROWIDS=()
@@ -573,7 +573,7 @@ op_restore_target_ok() {  # <name> <from> <conversation id, or "" to take the ro
     return 0
 }
 op_reason_restore_ok() {  # <from> <item or ""> <why or ""> <restore's args…> → 0 when <from> may queue `restore <args>` with no words; else 1, the reason in OP_REASON_WHY; the conversation ids (one per --only, in order) in OP_REASON_ROWIDS
-    # THE REASON DOOR for restore (the header): one or more `--only NAME` and nothing else (no --force, no --missing sweep); a reason, `--item board#N` (format only) or `--why "<text>"`; <from> any session while
+    # THE REASON DOOR for restore (the header): one or more `--only NAME` and nothing else (no --force, no --missing sweep); a reason, `--item NAME#N (or board#N)` (format only) or `--why "<text>"`; <from> any session while
     # SALA_OP_REASON_FROM is empty AND the session this call runs in by process ancestry (op_caller_is); every NAME a pane-map row with no tmux session (op_restore_target_ok), not <from>.
     local f=$1 it=$2 wy=$3 n; shift 3
     OP_REASON_WHY=""; OP_REASON_ROWIDS=()
@@ -617,7 +617,7 @@ op_wake_target_ok() {  # <name> <from> <conversation id, or "" to take the row's
     return 0
 }
 op_reason_sw_ok() {  # <sleep|wake> <from> <item or ""> <why or ""> <the verb's args…> → 0 when <from> may queue `sleep|wake <args>` with no words; else 1, the reason in OP_REASON_WHY; the row ids (one per --only, in order) in OP_REASON_ROWIDS
-    # THE REASON DOOR for sleep and wake (the header): one or more `--only NAME` and nothing else; a reason (--item board#N, format only, or --why "<text>"); <from> any session while SALA_OP_REASON_FROM is empty
+    # THE REASON DOOR for sleep and wake (the header): one or more `--only NAME` and nothing else; a reason (--item NAME#N (or board#N), format only, or --why "<text>"); <from> any session while SALA_OP_REASON_FROM is empty
     # AND the session this call runs in by process ancestry (op_caller_is); every NAME a target of its verb (op_sleep_target_ok, op_wake_target_ok).
     local v=$1 f=$2 it=$3 wy=$4 n; shift 4
     OP_REASON_WHY=""; OP_REASON_ROWIDS=()
@@ -1005,8 +1005,8 @@ op_shape() {
                 [ -z "$project" ] && [ -z "$agents" ] || { op_bad "--fork-of takes no --project and no --agents: a fork continues one agent's conversation"; return 1; }
                 op_session_ok "$forkof" || return 1
             else
-                page_key_ok "$project" || { op_bad "a side conversation needs --fork-of AGENT, or --project <page key> --item board#N — <dir>/<slug> with the dir one of ${SALA_PAGE_DIRS// /, } — not '${project:-nothing}'"; return 1; }
-                [ -n "$item" ] || { op_bad "a side conversation about a project needs --item board#N: the item it is about"; return 1; }
+                page_key_ok "$project" || { op_bad "a side conversation needs --fork-of AGENT, or --project <page key> --item NAME#N (or board#N) — <dir>/<slug> with the dir one of ${SALA_PAGE_DIRS// /, } — not '${project:-nothing}'"; return 1; }
+                [ -n "$item" ] || { op_bad "a side conversation about a project needs --item NAME#N (or board#N): the item it is about"; return 1; }
             fi
             [ -z "$item" ] || item_id_ok "$item" || { op_bad "--item takes a board item id as shown (<board name>#N such as ops#9023 or board#N, sN, board-tmp-box#N), not '$item'"; return 1; }
             [ -z "$agents" ] || [[ "$agents" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || { op_bad "--agents takes agent names joined by commas (lowercase letters, digits, dashes), not '$agents'"; return 1; }
@@ -1184,8 +1184,8 @@ op_main() {
         args=(${_na[@]+"${_na[@]}"})
     fi
     if [ -n "$item" ] || [ -n "$why" ]; then
-        case "$verb" in revive|restore|sleep|wake) ;; *) op_bad "--item and --why are accepted only with revive, restore, sleep and wake (\`op revive --only NAME --item board#N\`, \`op restore --only NAME --why \"<reason>\"\`), not with $verb: every other verb needs ${SALA_OWNER_NAME}'s words (--words \"…\")"; return 2 ;; esac
-        { [ -z "$item" ] || [ -z "$why" ]; } || { op_bad "give the reason as --item board#N or --why \"…\", not both"; return 2; }
+        case "$verb" in revive|restore|sleep|wake) ;; *) op_bad "--item and --why are accepted only with revive, restore, sleep and wake (\`op revive --only NAME --item NAME#N (or board#N)\`, \`op restore --only NAME --why \"<reason>\"\`), not with $verb: every other verb needs ${SALA_OWNER_NAME}'s words (--words \"…\")"; return 2 ;; esac
+        { [ -z "$item" ] || [ -z "$why" ]; } || { op_bad "give the reason as --item NAME#N (or board#N) or --why \"…\", not both"; return 2; }
         if [ -n "$item" ]; then op_item_ok "$item" || { op_bad "'$item' is not a board item id (<board name>#N such as ops#9023 or board#N, digits only after the #)"; return 2; }
         else op_why_ok "$why" || { op_bad "$OP_REASON_WHY"; return 2; }; why=$(op_one_line "$why"); fi
     fi
@@ -1205,7 +1205,7 @@ op_main() {
         if [ ${#_sl[@]} -gt 0 ]; then
             for a in "${_sl[@]}"; do
                 if [ -n "$_cwd" ]; then echo "$a: sleeping: its claude ended on purpose, so nothing is queued for it and its pane-map folder is unchanged (sala op wake --only $a --cwd $(cwd_quote "$_cwd") --from YOU --words \"…\" resumes it there)"
-                else echo "$a: sleeping: its claude ended on purpose, so nothing is queued for it (sala op wake --only $a --item board#N --from YOU resumes it)"; fi
+                else echo "$a: sleeping: its claude ended on purpose, so nothing is queued for it (sala op wake --only $a --item NAME#N (or board#N) --from YOU resumes it)"; fi
             done
             [ ${#_ot[@]} -eq 0 ] && { [ -z "$_cwd" ]; return; }   # --cwd that moves nothing fails
             echo "✗ nothing queued: ${_ot[*]} is not asleep; queue it in its own call (sala op $verb --only ${_ot[0]} …)" >&2; return 1
@@ -1240,7 +1240,7 @@ op_main() {
         if [ -z "$words" ]; then
             if [ "$auto" = 1 ]; then
                 op_from_claude && die "--auto is for markers sala writes itself; a Claude session passes ${SALA_OWNER_NAME}'s words: --words \"…\""
-                [ -z "$item$why" ] || die "--auto is for markers sala writes itself and carries no --item or --why: a session's no-words revive is \`op revive --only NAME --item board#N --from YOU\`, without --auto"
+                [ -z "$item$why" ] || die "--auto is for markers sala writes itself and carries no --item or --why: a session's no-words revive is \`op revive --only NAME --item NAME#N (or board#N) --from YOU\`, without --auto"
             else
                 # THE WORDS POLICY (op_words_policy, the header): what a marker with no words needs, by verb and arguments
                 op_words_policy "$verb" ${args[@]+"${args[@]}"}
@@ -1251,7 +1251,7 @@ op_main() {
                         if { [ "$verb" = restore ] && op_reason_restore_ok "$from" "$item" "$why" ${args[@]+"${args[@]}"}; } || { [ "$verb" = revive ] && op_reason_revive_ok "$from" "$item" "$why" ${args[@]+"${args[@]}"}; } || { case "$verb" in sleep|wake) op_reason_sw_ok "$verb" "$from" "$item" "$why" ${args[@]+"${args[@]}"};; *) false;; esac; }; then
                             nowords=$(op_reason_note "$item" "$why" "${#OP_REASON_ROWIDS[@]}" "$verb"); ownrow=$(printf '%s\n' "${OP_REASON_ROWIDS[@]}"); fi ;;
                 esac
-                [ -n "$nowords" ] || die "no --words: the queue takes an operation only with ${SALA_OWNER_NAME}'s words on it, verbatim (--words \"…\", or --stdin); a marker with none is refused. The one exception: \`op retire NAME --from YOU\` with no words, for a throwaway (no project, role or side, on no agents map): any session may end one whose row carries the throwaway tag (a bare \`sala spawn\` sets it), between turns; for a row without the tag YOU may end the one YOU started, and any session one with no live spawner and a name that is scratch-*, *-check-*, *-test-* or *-probe-*; never with a bypass flag, --keep-web or --id, and only when the project record confirms the name is on no agents map. The one other: \`op revive --only NAME [--only NAME]… [--force] --from YOU\` with --item board#N or --why \"<one line>\" and no words, for live sessions that are not YOU (never a sweep). And \`op restore --only NAME [--only NAME]… --from YOU\` with --item board#N or --why \"<one line>\" and no words, for pane-map sessions whose tmux session is gone, not YOU (never --missing). And \`op sleep --only NAME [--only NAME]… --from YOU\` or \`op wake --only NAME [--only NAME]… --from YOU\` with --item board#N or --why \"<one line>\" and no words, for live sessions that sleep (not YOU) or sleeping sessions that wake (never a flag); a whole project's sleep, \`op sleep --project KEY\`, has no such door: it takes ${SALA_OWNER_NAME}'s words${OP_OWN_WHY:+; refused here: $OP_OWN_WHY}${OP_REASON_WHY:+; refused here: $OP_REASON_WHY}"
+                [ -n "$nowords" ] || die "no --words: the queue takes an operation only with ${SALA_OWNER_NAME}'s words on it, verbatim (--words \"…\", or --stdin); a marker with none is refused. The one exception: \`op retire NAME --from YOU\` with no words, for a throwaway (no project, role or side, on no agents map): any session may end one whose row carries the throwaway tag (a bare \`sala spawn\` sets it), between turns; for a row without the tag YOU may end the one YOU started, and any session one with no live spawner and a name that is scratch-*, *-check-*, *-test-* or *-probe-*; never with a bypass flag, --keep-web or --id, and only when the project record confirms the name is on no agents map. The one other: \`op revive --only NAME [--only NAME]… [--force] --from YOU\` with --item NAME#N (or board#N) or --why \"<one line>\" and no words, for live sessions that are not YOU (never a sweep). And \`op restore --only NAME [--only NAME]… --from YOU\` with --item NAME#N (or board#N) or --why \"<one line>\" and no words, for pane-map sessions whose tmux session is gone, not YOU (never --missing). And \`op sleep --only NAME [--only NAME]… --from YOU\` or \`op wake --only NAME [--only NAME]… --from YOU\` with --item NAME#N (or board#N) or --why \"<one line>\" and no words, for live sessions that sleep (not YOU) or sleeping sessions that wake (never a flag); a whole project's sleep, \`op sleep --project KEY\`, has no such door: it takes ${SALA_OWNER_NAME}'s words${OP_OWN_WHY:+; refused here: $OP_OWN_WHY}${OP_REASON_WHY:+; refused here: $OP_REASON_WHY}"
             fi
         fi
     fi
