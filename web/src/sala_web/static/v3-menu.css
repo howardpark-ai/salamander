@@ -70,7 +70,7 @@ html[data-ui="v3"] #top-tools .v3-row {
   min-height: 44px;
   padding: 0 4px;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1.2;
   color: var(--text);
 }
@@ -87,17 +87,17 @@ html[data-ui="v3"] #top-tools .v3-search #side-search {
   flex: 1 1 auto; min-width: 0; margin: 0; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 8px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
 }
-html[data-ui="v3"] #top-tools .v3-search #side-q { flex: 1 1 auto; min-width: 0; min-height: 42px; font-size: 16px; color: var(--text); background: transparent; border: 0; outline: none; }
+html[data-ui="v3"] #top-tools .v3-search input#side-q { flex: 1 1 auto; min-width: 0; min-height: 42px; font-size: 16px; color: var(--text); background: transparent; border: 0; outline: none; }
 
 /* the thinking toggle: the label takes the row, 44 px high */
 html[data-ui="v3"] #top-tools .v3-tools { padding: 0 4px; }
-html[data-ui="v3"] #top-tools .v3-tools .top-toggle { flex: 1 1 auto; height: auto; min-height: 44px; font-size: 14px; color: var(--text); white-space: normal; }
+html[data-ui="v3"] #top-tools .v3-tools .top-toggle { flex: 1 1 auto; height: auto; min-height: 44px; font-size: 13px; color: var(--text); white-space: normal; }
 html[data-ui="v3"] #top-tools .v3-tools input { width: 20px; height: 20px; accent-color: var(--v3m-switch); }
 
 /* colour mode: three buttons, the pressed one filled */
 html[data-ui="v3"] #top-tools .v3-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--v3m-seg-bg); border: 1px solid var(--border); }
 html[data-ui="v3"] #top-tools .v3-seg-btn {
-  font: inherit; font-size: 13px; font-weight: 600; min-height: 44px; min-width: 44px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent;
+  font: inherit; font-size: 13px; font-weight: 600; min-height: 44px; min-width: 44px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent;
   color: var(--v3m-seg-off-fg); cursor: pointer;
 }
 html[data-ui="v3"] #top-tools .v3-seg-btn[aria-pressed="true"] { background: var(--v3m-seg-on-bg); color: var(--v3m-seg-on-fg); }
@@ -111,7 +111,7 @@ html[data-ui="v3"] #top-tools .v3-lang .side-lang button[aria-pressed="true"] { 
 /* the Advanced switch */
 html[data-ui="v3"] #top-tools .v3-adv .v3-adv-l { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
 html[data-ui="v3"] #top-tools .v3-switch {
-  appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0 2px 0 0; border-radius: 13px;
+  appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0 2px 0 0; border-radius: 999px;
   background: var(--v3m-btn-bd); border: 0; cursor: pointer; transition: background .15s;
 }
 html[data-ui="v3"] #top-tools .v3-switch::after {
@@ -135,7 +135,7 @@ html[data-ui="v3"] #top-tools .v3-tip-btn:focus-visible { outline: 2px solid var
 
 /* the box: over the menu, placed by the script from its button, in the window; not part of any row, so it moves nothing */
 html[data-ui="v3"] #top-tools .v3-tip {
-  position: fixed; z-index: 40; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--v3m-tip-bd);
+  position: fixed; z-index: 40; box-sizing: border-box; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--v3m-tip-bd);
   background: var(--v3m-tip-bg); color: var(--v3m-tip-fg); font-size: 13px; line-height: 1.4; box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
 }
 html[data-ui="v3"] #top-tools .v3-tip[hidden] { display: none; }
