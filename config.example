@@ -395,7 +395,7 @@
 #SALA_DM_TOKEN_DIR=              # where the bot tokens are: the file slack-bot-token-<app> in it holds the app's xoxb-… token (secret; mode 600, or it is refused;
                                  #   `sala dm --set-token [<app>]` writes it). Unset or empty: ~/.config/sala-briefing ($XDG_CONFIG_HOME/sala-briefing)
 #SALA_DM_API_BASE=https://slack.com/api   # the Slack API's base URL; only a test points it elsewhere
-#SALA_FLEET_HOSTS=                # ssh aliases `salamander update --fleet` also updates, e.g. "laptop desktop"
+#SALA_FLEET_HOSTS=                # ssh aliases `salamander update --fleet` also updates, e.g. "laptop desktop". Unset: the fleet names file rows tagged `sala-fleet-host` (none without that file or tag); set, even to "": exactly that
 #SALA_FLEET_TIMEOUT=8             # seconds before a host counts as offline (skipped, not failed)
 #SALA_POST_UPDATE_CMD=            # run after ANY CLI update attempt (recycle --update, update --fleet, provision), e.g. bump a version dashboard
 #SALA_POST_UPDATE_CMD="python3 ~/stackshot/stackshot/web/publish.py bump"   # stackshot refreshes its latest-available versions (a command named here is run as written, never probed)

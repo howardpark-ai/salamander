@@ -3,8 +3,9 @@
 
 A retired machine leaves no trace: every place its name lives on this box is listed in docs/machine-places.tsv (place-kind, path-or-glob, action).
 The verb, in order:
-  1. refuses a live machine: this box; a machine the fleet names file lists as a row; one that holds a host role; one a machine file names while the names
-     file does not mark it retired (`# <letter> = <name>, retired`). A name no file knows is a leftover to clear and is allowed.
+  1. refuses a live machine: this box; one that holds a host role; one a machine file names while the names file does not know it (no row, no
+     `# <letter> = <name>, retired` comment). A machine with a row in the names file is allowed: the step below flips that row to status `retired`
+     (the row keeps its letter reserved; the machine leaves the fleet list, which is read from the file by tag). A name no file knows is a leftover to clear and is allowed.
   2. makes the plan: the names the machine goes by (NAME, its OS hostname and ssh alias from the machine files, every --also WORD), then each inventory row's hits.
   3. backs every hit up to ~/.local/state/salamander/retire-backup/<NAME>-<date>/ (the file's absolute path under it, and MANIFEST.tsv), then clears it.
   4. greps every inventory place for every name (case-insensitive, a whole name: not inside a longer one) and exits 1 while a hit remains.
@@ -167,14 +168,11 @@ class Ctx:
         low = [n.lower() for n in self.needles]
         if set(low) & self.this_box():
             return "that is this box"
-        for r in self.name_rows():
-            if r["hostname"].lower() in low or r["name"].lower() in low:
-                return f"the fleet names file lists a live row for it ({r['name']}); mark the machine retired there first (`# <letter> = <name>, retired`) and remove its row"
         for m in self.machines:
             if m["roles"] and {m["name"].lower(), m["hostname"].lower(), m["ssh"].lower()} & set(low):
                 return f"it holds the host role {', '.join(m['roles'])} in the host record"
-        if self.name.lower() not in self.retired_names() and any({m["name"].lower(), m["hostname"].lower(), m["ssh"].lower()} & set(low) for m in self.machines):
-            return "the machine files name it and the fleet names file does not mark it retired (`# <letter> = <name>, retired`)"
+        if self.name.lower() not in self.retired_names() and any("fleet-names.tsv" not in m["sources"] and {m["name"].lower(), m["hostname"].lower(), m["ssh"].lower()} & set(low) for m in self.machines):
+            return "the machine files name it and the fleet names file does not know it (a row with status retired, or `# <letter> = <name>, retired`)"
         return ""
 
     def live_letters(self) -> set[str]:
@@ -212,13 +210,21 @@ def hits_rm(pattern: str) -> list[str]:
     return sorted(p for p in glob.glob(pattern) if os.path.lexists(p))
 
 
+def row_status(ln: str) -> str | None:
+    """the status ("active" or "retired") of a names-file row, read by the shared parser in lib/machines.py; None for a comment, a blank or a row it skips"""
+    for kind, *f in MACHINES._names_items([ln.rstrip("\n")]):
+        if kind == "row":
+            return f[3]
+    return None
+
+
 def grep_lines(path: str, rx, skip_retired_comment: bool = False) -> list[str]:
     txt = read_text(path)
     if txt is None:
         return []
     out = []
     for ln in txt.splitlines():
-        if skip_retired_comment and RETIRED_RE.match(ln):
+        if skip_retired_comment and (RETIRED_RE.match(ln) or row_status(ln) == "retired"):
             continue
         if rx.search(ln):
             out.append(ln)
@@ -240,13 +246,17 @@ def clear_words(txt: str, needles: list[str]) -> str:
 
 
 def clear_names_rows(txt: str, needles: list[str]) -> str:
+    """flip the status column of each live row whose OS hostname or fleet name is a needle to `retired`; the row stays (it reserves its letter)"""
     low = {n.lower() for n in needles}
     out = []
     for ln in txt.splitlines(keepends=True):
-        if ln.strip() and not ln.startswith("#"):
-            c = [x.strip().lower() for x in ln.rstrip("\n").split("\t")]
-            if len(c) >= 2 and (c[0] in low or c[1] in low):
-                continue
+        if row_status(ln) == "active":
+            body, nl = (ln[:-1], "\n") if ln.endswith("\n") else (ln, "")
+            c = body.split("\t")
+            if c[0].strip().lower() in low or c[1].strip().lower() in low:
+                c = (c + [""] * 4)[:max(len(c), 4)]
+                c[3] = "retired"
+                ln = "\t".join(c) + nl
         out.append(ln)
     return "".join(out)
 

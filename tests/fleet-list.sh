@@ -172,5 +172,31 @@ done
 out=$(SALA_FLEET_NAMES="$PAD" python3 "$ROOT/lib/machines.py" retired 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] && ok "machines.py retired on a padded live row: nothing retired" || bad "retired on padded: rc=$rc $out"
 
+echo "== SALA_FLEET_HOSTS defaults to the names file's sala-fleet-host rows"
+TAGS=$T/tags.tsv
+{ printf '%s\t%s\t%s\t%s\t%s\n' host-a node-a a active 'ci-runner,sala-fleet-host'
+  printf '%s\t%s\t%s\t%s\t%s\n' host-b node-b b retired 'sala-fleet-host'          # tagged but retired: not in the list
+  printf '%s\t%s\t%s\t%s\t%s\n' host-c node-c - active 'sala-fleet-host'           # no letter: still a fleet host
+  printf '%s\t%s\t%s\t%s\t%s\n' host-d node-d d active 'ci-runner'                 # no fleet tag
+  printf '%s\t%s\t%s\t%s\t%s\n' host-s node-s - active -                          # no tags at all
+  echo '# e = node-e, retired (gone)'; } > "$TAGS"
+out=$(SALA_FLEET_NAMES="$TAGS" python3 "$ROOT/lib/machines.py" fleet-hosts 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = "$(printf 'node-a\nnode-c')" ] && ok "machines.py fleet-hosts: the tagged, not-retired rows in file order (a - letter is fine)" || bad "fleet-hosts: rc=$rc $out"
+out=$(SALA_FLEET_NAMES="$OLD" python3 "$ROOT/lib/machines.py" fleet-hosts 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "a names file with no tags gives no fleet host" || bad "fleet-hosts on an untagged file: rc=$rc $out"
+out=$(SALA_FLEET_NAMES="$T/none.tsv" python3 "$ROOT/lib/machines.py" fleet-hosts 2>&1); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && ok "no names file gives no fleet host" || bad "fleet-hosts, no file: rc=$rc $out"
+sh_out=$( unset SALA_FLEET_HOSTS; SALA_FLEET_NAMES="$TAGS" bash -c '. "$1/lib/common.sh" >/dev/null 2>&1; echo "unset=[$SALA_FLEET_HOSTS]"' _ "$ROOT"
+    SALA_FLEET_HOSTS="" SALA_FLEET_NAMES="$TAGS" bash -c '. "$1/lib/common.sh" >/dev/null 2>&1; echo "empty=[$SALA_FLEET_HOSTS]"' _ "$ROOT"
+    SALA_FLEET_HOSTS="own-1 own-2" SALA_FLEET_NAMES="$TAGS" bash -c '. "$1/lib/common.sh" >/dev/null 2>&1; echo "own=[$SALA_FLEET_HOSTS]"' _ "$ROOT"
+    SALA_FLEET_NAMES="$OLD" bash -c '. "$1/lib/common.sh" >/dev/null 2>&1; echo "untagged=[$SALA_FLEET_HOSTS]"' _ "$ROOT"
+    SALA_FLEET_NAMES="" bash -c '. "$1/lib/common.sh" >/dev/null 2>&1; echo "nofile=[$SALA_FLEET_HOSTS]"' _ "$ROOT"
+    SALA_FLEET_NAMES="$TAGS" bash -c '. "$1/lib/common.sh" >/dev/null 2>&1; _SALA_HN=host-a; echo "fromA=[$(fleet_hosts | tr "\n" " ")]"; _SALA_HN=HOST-C; echo "fromC=[$(fleet_hosts | tr "\n" " ")]"; _SALA_HN=box-x; echo "fromX=[$(fleet_hosts | tr "\n" " ")]"' _ "$ROOT" )
+for want in 'unset=[node-a node-c]' 'empty=[]' 'own=[own-1 own-2]' 'untagged=[]' 'nofile=[]' 'fromA=[node-c ]' 'fromC=[node-a ]' 'fromX=[node-a node-c ]'; do
+    has "$sh_out" "$want" && ok "$want" || bad "expected '$want' in: $sh_out"
+done
+out=$(PATH="$T/bin:$PATH" SALA_FLEET_NAMES="$TAGS" "$SALA" update --fleet --check 2>&1 </dev/null); rc=$?
+! has "$out" "SALA_FLEET_HOSTS is empty" && ok "update --fleet finds the tagged hosts with no setting (not 'empty')" || bad "update --fleet: rc=$rc $out"
+
 [ "$fail" = 0 ] && echo "fleet-list: pass" || echo "fleet-list: FAIL"
 exit $fail

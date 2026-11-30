@@ -42,7 +42,17 @@ case $SALA_LOG_DIR in /*) ;; *) SALA_LOG_DIR=$HOME/$SALA_LOG_DIR;; esac   # a re
 : "${SALA_SPAWN_PREFIX:=scratch}"                 # auto-generated name prefix
 : "${SALA_SNAPSHOT_CMD:=}"                        # replaces the direct save.sh call in `snapshot` (e.g. a systemd user service)
 : "${SALA_SNAPSHOT_DELAY:=4}"                     # seconds a `snapshot` waits to coalesce a burst of events
-: "${SALA_FLEET_HOSTS:=}"                         # ssh aliases `update --fleet` also updates (CLI only, no panes)
+# ssh aliases `update --fleet` also updates (CLI only, no panes). Unset: the fleet names file's rows tagged `sala-fleet-host` that are not retired (lib/machines.py fleet-hosts);
+# set, even empty (`SALA_FLEET_HOSTS=""`): exactly that, so a box that sweeps nothing says so in its config.
+if [ -z "${SALA_FLEET_HOSTS+x}" ]; then
+    SALA_FLEET_HOSTS=""
+    _sala_fn="${SALA_FLEET_NAMES:-}"; _sala_fn="${_sala_fn/#\~/$HOME}"
+    if [ -n "$_sala_fn" ] && [ -r "$_sala_fn" ] && [[ "$(<"$_sala_fn")" == *sala-fleet-host* ]]; then
+        SALA_FLEET_HOSTS=$(SALA_FLEET_NAMES="$_sala_fn" SALA_MACHINE_FOLLOW_MACHINES="${SALA_MACHINE_FOLLOW_MACHINES:-}" python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/machines.py" fleet-hosts 2>/dev/null | tr '\n' ' ') || SALA_FLEET_HOSTS=""
+        SALA_FLEET_HOSTS="${SALA_FLEET_HOSTS% }"
+    fi
+    unset _sala_fn
+fi
 : "${SALA_FLEET_POST_CMD:=}"                      # (older name; SALA_POST_UPDATE_CMD supersedes it)
 : "${SALA_POST_UPDATE_CMD:=$SALA_FLEET_POST_CMD}"  # run after ANY CLI update attempt (local recycle --update, update --fleet, provision): e.g. bump a version dashboard
 : "${SALA_POST_RECYCLE_CMD:=}"                    # run once at the end of every recycle and clean reboot of THIS box (see post_recycle_hook)
@@ -7126,8 +7136,8 @@ fleet_letter() {  # <fleet name> → the board letter of the names file's row wi
     SALA_FLEET_NAMES="$f" SALA_MACHINE_FOLLOW_MACHINES="${SALA_MACHINE_FOLLOW_MACHINES:-}" python3 "${SALA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/lib/machines.py" letter "$1" 2>/dev/null || true
 }
 fleet_host_retired() { local r; r=$(fleet_retired); [ -n "$r" ] && printf '%s\n' "$r" | grep -qxF -- "${1,,}"; }   # <host> → 0 when the names file marks it retired
-# fleet_hosts [HOST…] → the given hosts, else SALA_FLEET_HOSTS, minus this machine and the machines the fleet names file marks retired
-fleet_hosts() { local h r; r=$(fleet_retired); for h in ${@:-$SALA_FLEET_HOSTS}; do [ "$h" = "$_SALA_HN" ] && continue; { [ -n "$r" ] && printf '%s\n' "$r" | grep -qxF -- "${h,,}"; } && continue; echo "$h" 2>/dev/null; done; }
+# fleet_hosts [HOST…] → the given hosts, else SALA_FLEET_HOSTS (by default the names file's `sala-fleet-host` rows), minus this machine (by OS hostname or the fleet name of its row) and the machines the fleet names file marks retired
+fleet_hosts() { local h r me; r=$(fleet_retired); me=$(fleet_self_row "${_SALA_HN,,}" | cut -f1); for h in ${@:-$SALA_FLEET_HOSTS}; do [ "$h" = "$_SALA_HN" ] && continue; [ -n "$me" ] && [ "${h,,}" = "${me,,}" ] && continue; { [ -n "$r" ] && printf '%s\n' "$r" | grep -qxF -- "${h,,}"; } && continue; echo "$h" 2>/dev/null; done; }
 # fleet_shell <host> → posix (the host answers ssh, a POSIX shell), or fails when it does not answer (asleep = offline, not an
 # error). The fleet is Linux and macOS, so the probe is liveness alone.
 fleet_shell() {
