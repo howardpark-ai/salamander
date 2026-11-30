@@ -21,7 +21,7 @@ import time
 
 import pytest
 
-from conftest import NAME
+from conftest import CHAT_READY, NAME
 from test_board_items_ui import wait_for
 from test_chat_session_view_ui import api_chat, open_page
 from test_question_card_ui import choice, multi
@@ -65,6 +65,18 @@ def open_v3(browser, served, monkeypatch, size, card, dark=False, path="v3/s/" +
 
 def card_up(browser) -> None:
     assert wait_for(browser, "!!document.querySelector('#v3-choice > .q-card') && !document.getElementById('v3-choice').hidden", 20.0)
+
+
+def scroll_thread_up(browser) -> None:
+    """Long thread, the reader scrolled up from the bottom (what a reader does). The page follows the bottom while it is pinned, and a late draw of the thread
+    (api/chat answered after the card) drops the spacer, so: wait for the thread to be drawn, add the spacer, go to the bottom, wait for the page to see it,
+    scroll up, and wait for the page to let go of the bottom (unpinned) with the scroll where it was put."""
+    assert wait_for(browser, CHAT_READY, 20.0)
+    browser.evaluate("(() => { const s = document.createElement('div'); s.id = 'spacer'; s.style.height = '3000px'; document.getElementById('chat').append(s); })(); ''")
+    browser.evaluate("(() => { const p = document.getElementById('chat-pane'); p.scrollTop = p.scrollHeight; })(); ''")
+    assert wait_for(browser, "chatScroll.lastTop > 1000", 5.0)
+    browser.evaluate("document.getElementById('chat-pane').scrollTop = 600; ''")
+    assert wait_for(browser, "!chatScroll.pinned && document.getElementById('chat-pane').scrollTop === 600 && !!document.getElementById('spacer')", 5.0)
 
 
 LOOK = r"""(() => {
