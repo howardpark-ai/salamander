@@ -11,7 +11,7 @@ that would be refused by the board is refused here. No network, no board.
       same N and files nothing; N counts from 9001 (an invented range). FAKE_CLIENT_FAIL=1 refuses everything (exit 1, "refused").
   get answer board#N    prints $FAKE_CLIENT_DIR/answers/<N> as it is (one line, kind TAB label TAB text TAB when), nothing when the file
       is absent; FAKE_CLIENT_FAIL=1 exits 1.
-  post question-close --request-id T [--reason R] [--sender X]   (pending stackshot's release; FAKE_CLIENT_NOCLOSE=1 plays a client without it)
+  post question-close --request-id T [--reason R] [--sender X]   (FAKE_CLIENT_NOCLOSE=1 plays a client without it)
       keyed by the same (sender, request id) as `post question`; prints "board#N closed", "board#N already closed" (a repeat) or "no question
       for that token; nothing closed" (an unknown triple), exit 0 in all three; a misused call exits 1.
   event --kind recycle|fleet_op|job_run [--machine M] [--verb V] [--name N] [--sessions N] [--result R] [--text T]

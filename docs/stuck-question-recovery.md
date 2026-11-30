@@ -182,7 +182,7 @@ beside the row's keys (`.bitem`, `.breq`, `.bhash`, `.bpend`).
 **The close.** The item is retired with `client.py post question-close --request-id <token> [--reason "<why>"] [--sender <label>]`, keyed by the same
 (machine, sender, request id) as `post question` and idempotent (a repeat prints "already closed", an unknown token "nothing closed", both exit 0).
 The reason is `pressed: <label>` after a press, and a `moot: …` sentence for a window that changed or was answered in the terminal.
-**Pending stackshot's release of the verb.** A client without it fails the call: sala logs it, keeps the close waiting and tries again
+**A client without the verb.** The verb is in a released stackshot (contract version 75). A client without it fails the call: sala logs it, keeps the close waiting and tries again
 at the next tick (one try per tick, four ticks at most), and never presses a key because of it. Giving up means the close is dropped from the
 queue and the item stays open on the board: a verb that arrives after the fourth try closes nothing for that item, one that arrives before it
 closes it. The instant alert (the Notification hook) only posts: it leaves the board step to the watch's next tick, so the hook never waits
