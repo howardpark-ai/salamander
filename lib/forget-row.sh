@@ -66,5 +66,5 @@ echo "forgot '$name'${ouuid:+; the transcript stays — bring the conversation b
 retire_drop_agent "$name" "$proj" "${psrc:-}"
 if [ -z "$proj" ] && [ -n "${RETIRE_PROJ_BLIND:-}" ] && ! agent_gate_exempt "$name" 0 0 "$nrole" >/dev/null; then   # no project is known AND the record could not answer: say so, as a retire does
     retire_log "$name: WARNING: forgotten although stackshot's project record could not say whether '$name' is on a project ($RETIRE_PROJ_BLIND); its entry, if any, stays on the record"
-    echo "⚠ stackshot was NOT asked to take '$name' off a project: no project is known for it and $RETIRE_PROJ_BLIND; if it is a project agent its entry stays on the record until it is taken off (python3 $(stackshot_client 2>/dev/null || echo '<stackshot client.py>') post project-agent-retire <project page key> $name --sender $SALA_RETIRE_SENDER)"
+    echo "⚠ stackshot was NOT asked to take '$name' off a project: no project is known for it and $RETIRE_PROJ_BLIND; if it is a project agent its entry stays on the record until it is taken off (python3 $SALA_FORM_PY run $(stackshot_client 2>/dev/null || echo '<stackshot client.py>') post project-agent-retire <project page key> $name --sender $SALA_RETIRE_SENDER)"
 fi

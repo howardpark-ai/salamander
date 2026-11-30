@@ -1536,7 +1536,7 @@ retire_drop_agent() {  # <session> <project> [<where the project came from>] →
         [ -z "$RD_FOLLOWED" ] || said="$said (its registry row named another project, which does not list it: $proj is the one the project record names)"
         echo "ℹ $said"
     elif [ "$rc" != 124 ] && [ "$status" = 502 ]; then   # gbrain did not give or take the page: the line may or may not be off it (the reason says which); the retire is done
-        echo "ℹ stackshot could not finish taking '$n' off $proj's agents (502: $why): the retire itself is done; if the line is still on the page, ask again: python3 $c post project-agent-retire $proj $n --sender $SALA_RETIRE_SENDER; if the reason says the timeline line was not written, the line is gone (asking again then answers \"not listed\"): add the timeline line by hand"
+        echo "ℹ stackshot could not finish taking '$n' off $proj's agents (502: $why): the retire itself is done; if the line is still on the page, ask again: python3 $SALA_FORM_PY run $c post project-agent-retire $proj $n --sender $SALA_RETIRE_SENDER; if the reason says the timeline line was not written, the line is gone (asking again then answers \"not listed\"): add the timeline line by hand"
     elif [ "$rc" != 124 ] && { [ "$status" = 422 ] || [ "$status" = 409 ]; }; then   # stackshot was told and refused (422 the agents block cannot be edited in place, 409 a rename or retire of the page is in progress)
         echo "ℹ stackshot refused ($status): $why; the retire itself is done"
     else echo "ℹ stackshot was not told to drop '$n' from $proj's agents (exit $rc${shown:+: $shown}; see $SALA_LOG_DIR/salamander-retire.log): the retire itself is done"; fi

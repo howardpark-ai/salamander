@@ -1443,7 +1443,7 @@ unregistered_tick() {
             hint="its name starts like the project $hub"
         else hub='<page key>'; hint="no project of the record owns its name, so the project's page key is for the person registering it to name"; fi
         stackshot_rel_r rel "${SALA_STACKSHOT_DIR:-$HOME/stackshot}" client
-        cmd="python3 ~/stackshot/$rel post project-agent $hub $sess --role $role --front|--back --mandate \"<one line>\""
+        cmd="python3 $SALA_FORM_PY run ~/stackshot/$rel post project-agent $hub $sess --role $role --front|--back --mandate \"<one line>\""
         wlog "unregistered: '$sess' is live and on no project's agents map in stackshot's project record (missing for $((UNREG_AGE / 60)) min); $hint"
         notify "⚠️ *$sess is live but not registered on stackshot*" \
             "stackshot shows it under Unregistered: its name is on no project's agents map in the project record, so no project knows this session" \
