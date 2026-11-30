@@ -84,6 +84,12 @@ line: measure from a shell outside a Claude session and re-measure it alone.
 
 ## Per suite
 
+### `release.sh queue` releases several PRs through one unit and one deploy: `tests/release.sh` +20 (Mon Nov 30th 2026)
+
+The path guarded: an unattended caller cannot wait the ~18 minutes a release spends in GitHub's merge queue, and one release per PR restarts sala-web once per PR. A wrong answer enqueues a PR that must not go in (pending or red checks, a conflict, a drifted checkout, no queue on main), starts a second unit or a second deploy at once, loses a queued PR when the unit dies, or leaves a PR's log without the `enqueued:`, `merged` and `done: <sha>` lines that prove it live.
+Covered, against the fake `gh` (it now serves a queue read per PR), a fake `systemctl` (a unit is active only when the test says so) and the fake `deploy.sh`: two PRs enqueued with one unit started and nothing merged or deployed by the call; a second call while the unit runs adding to it, not starting another; a PR queued twice enqueued once; a killed unit (PRs still queued) replaced by the next call; the unit deploying four merged PRs with one `deploy.sh` run and one message, each PR's log holding the three lines and each live release reported with its own merge commit; an empty queue ending the unit; a PR removed from the queue failing alone while the merged one is deployed; a failed deploy failing every merged PR of the batch; refusals (checks pending, a conflict, a merged PR, no queue on main, a drifted checkout, a PR with its own unit running, a non-number); the help text.
+Not covered, and why: the real `systemd-run` unit and `flock` contention between two real units (the lock is the one `deploy.sh` already tests), GitHub's real queue, and the one retry after a failed merge group, which `queue` does not do.
+
 ### A stuck-prompt alert from a pane on another tmux server posts nothing: `tests/stuckpost.sh` +6, `tests/boardchoice.sh` sets its private server as the fleet (Mon Nov 30th 2026)
 
 The path guarded: a probe's pane on a private tmux server that showed a permission window sent the owner a real Slack message three times, because `sq_send` posted through the notify command whatever server the pane was on.

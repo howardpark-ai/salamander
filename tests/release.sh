@@ -33,6 +33,10 @@
 # still names the first run; never retried: any other removal reason or none, never shown, closed, the wait running out, a refused enqueue, a deploy failure,
 # a head that moved, a PR closed, merged, draft, conflicting, of unknown mergeability or unreadable, head checks not green, the queue off or unreadable, a merge
 # group not built from the head or showing no failed job; no line before the last holds 'done:' or 'FAILED', which log waiters stop at.
+# The release queue (`release.sh queue N M`): each PR is checked now (open, mergeable, no drift, checks passing, main has the queue; pending checks are refused, not waited for),
+# enqueued, and listed in <state>/releases/queue; ONE unit (fake systemd-run, fake systemctl for "is it active") runs `--queue-run`, which waits for each PR's merge, deploys ONCE
+# per batch and gives each PR's log enqueued:/merged/done: and each live release its own merge commit; a second call adds to a running unit, a dead unit is replaced, a removed PR
+# fails alone, a failed deploy fails the batch's merged PRs, an empty queue ends the unit.
 # Not checked: the systemd-run start (a real user unit), the real gh and deploy.sh.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -71,7 +75,10 @@ if [ "$1" = api ]; then   # gh api <path> -i [-H "If-None-Match: <etag>"]: heade
                                     echo '{"data":{"enqueuePullRequest":{"mergeQueueEntry":{"state":"QUEUED","position":1}}}}'; exit 0 ;;
             *"REMOVED_FROM_MERGE_QUEUE_EVENT"*) n=$(nth reason); [ -f "$FAKE_DIR/reason.$n.json" ] || n=$(last reason "$n")   # reason.<n>.json (the n-th removal looked up, or the last), else reason.json, else none
                                     cat "$FAKE_DIR/reason.$n.json" 2>/dev/null || cat "$FAKE_DIR/reason.json" 2>/dev/null || echo '{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[]}}}}}'; exit 0 ;;
-            *"mergeQueueEntry{state position}"*) n=$(( $(cat "$FAKE_DIR/gq.count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_DIR/gq.count"
+            *"mergeQueueEntry{state position}"*) if [[ "$allargs" =~ \ p=([0-9]+) ]] && [ -f "$FAKE_DIR/gq${BASH_REMATCH[1]}.1.json" ]; then   # gq<pr>.<n>.json: the n-th read of THAT PR, or its last (release queue batches)
+                                        k="gq${BASH_REMATCH[1]}"; n=$(nth "$k"); n=$(last "$k" "$n"); cat "$FAKE_DIR/$k.$n.json"; exit 0
+                                    fi
+                                    n=$(( $(cat "$FAKE_DIR/gq.count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAKE_DIR/gq.count"
                                     while [ "$n" -gt 0 ] && [ ! -f "$FAKE_DIR/gq.$n.json" ]; do n=$((n - 1)); done
                                     cat "$FAKE_DIR/gq.$n.json"; exit 0 ;;
         esac
@@ -121,7 +128,12 @@ cat > "$HOME/bin/systemd-run" <<'FAKE'
 #!/bin/bash
 echo "systemd-run $*" >> "$FAKE_DIR/calls"
 FAKE
-printf '#!/bin/bash\nexit 3\n' > "$HOME/bin/systemctl"   # no unit is active
+cat > "$HOME/bin/systemctl" <<'FAKE'
+#!/bin/bash
+# is-active [--quiet] <name>.service: active only when the test made $FAKE_DIR/active.<name>; anything else exits 3, as systemctl does for a unit that is not there
+if [ "${2:-}" = is-active ]; then n="${*: -1}"; n="${n%.service}"; [ -e "$FAKE_DIR/active.$n" ] && exit 0; fi
+exit 3
+FAKE
 chmod +x "$HOME/bin/gh" "$HOME/bin/systemd-run" "$HOME/bin/systemctl"
 
 # the production checkout stand-in: a copy of release.sh next to a deploy.sh that only logs
@@ -704,5 +716,90 @@ echo "== usage"
 release; [ "$rc" = 2 ] && [[ "$out" == *"--merged <pr>"* ]] && [[ "$out" == *"ALREADY MERGED"* ]] && ok "no argument: the header with the merged mode, exit 2" || bad "help: rc=$rc $out"
 release --merged; [ "$rc" = 2 ] && [[ "$out" == *"usage: release.sh [--merged] <pr>"* ]] && ok "--merged without a pr: the usage line, exit 2" || bad "usage: rc=$rc $out"
 release --run --merged; [ "$rc" = 2 ] && [[ "$out" == *"usage: release.sh --run [--merged] <pr>"* ]] && ok "--run --merged without a pr: its usage line, exit 2" || bad "run usage: rc=$rc $out"
+
+echo "== the release queue: release.sh queue N M (one unit, one deploy per batch)"
+RL="$HOME/state/salamander/releases"
+SHA2=89abcdef0123456789abcdef0123456789abcdef
+gqmerged() { echo "{\"data\":{\"repository\":{\"pullRequest\":{\"state\":\"MERGED\",\"mergeCommit\":{\"oid\":\"$2\"},\"mergeQueueEntry\":null}}}}" > "$FAKE_DIR/gq$1.1.json"; }   # <pr> <merge commit>
+gqgone() { echo '{"data":{"repository":{"pullRequest":{"state":"OPEN","mergeCommit":null,"mergeQueueEntry":null}}}}' > "$FAKE_DIR/gq$1.1.json"; }              # <pr>: not in the queue, not merged
+nunits() { grep -c "systemd-run .*--unit salamander-release-queue-" "$FAKE_DIR/calls" || true; }
+ndeploys() { grep -c '^deploy.sh $' "$FAKE_DIR/calls" || true; }
+qready() { reset; echo 1 > "$FAKE_DIR/mq"; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; }
+qready; gqmerged 31 "$SHA"; gqmerged 32 "$SHA2"
+t0=$(date +%s); release queue 31 32; t1=$(date +%s)
+[ "$rc" = 0 ] && [ $((t1 - t0)) -lt 5 ] && [ "$(grep -c 'enqueuePullRequest' "$FAKE_DIR/calls")" = 2 ] && [ "$(nunits)" = 1 ] && [ "$(ndeploys)" = 0 ] && ! called "pr merge" && [ ! -e "$FAKE_DIR/bad" ] \
+    && ok "queue 31 32: both enqueued in GitHub's queue, ONE unit started, nothing merged or deployed by the call, back at once" || bad "queue: rc=$rc secs=$((t1 - t0)) calls=$(calls) bad=$(cat "$FAKE_DIR/bad" 2>/dev/null) $out"
+called "systemd-run .*--unit salamander-release-queue-[0-9]* .*release.sh --queue-run\$" && [ "$(tr '\n' ' ' < "$RL/queue")" = "31 32 " ] && [ "$(cat "$RL/queue.unit")" != "" ] \
+    && grep -q ' enqueued: the merge queue accepted the head 0123456' "$RL/pr-31.log" && grep -q ' enqueued: the merge queue accepted the head 0123456' "$RL/pr-32.log" \
+    && ok "the unit runs release.sh --queue-run; the state lists 31 32 and names the unit; each PR's log has its enqueued: line" || bad "queue state: $(ls "$RL") queue=$(cat "$RL/queue" 2>/dev/null) $(cat "$RL/pr-31.log" 2>/dev/null)"
+UNIT="$(cat "$RL/queue.unit")"
+touch "$FAKE_DIR/active.$UNIT"; qcalls=$(nunits)
+release queue 33
+[ "$rc" = 0 ] && [ "$(nunits)" = "$qcalls" ] && [[ "$out" == *"unit $UNIT is running: the PRs are added to it"* ]] && [ "$(tr '\n' ' ' < "$RL/queue")" = "31 32 33 " ] \
+    && ok "a second queue call while the unit runs adds to it: no second unit, 33 in the state" || bad "second call: rc=$rc units=$(nunits) queue=$(cat "$RL/queue") $out"
+release queue 33
+[[ "$out" == *"PR #33: already in the release queue"* ]] && [ "$(grep -c enqueuePullRequest "$FAKE_DIR/calls")" = 3 ] && ok "a PR already queued is not enqueued twice" || bad "twice: $out"
+# queue N for a PR already queued: a dead unit is restarted (one unit), a live one is left alone, and `queue` alone starts nothing
+qcalls=$(nunits); rm -f "$FAKE_DIR/active.$UNIT"
+release queue 33
+[ "$rc" = 0 ] && [[ "$out" == *"PR #33: already in the release queue"* ]] && [ "$(nunits)" = $((qcalls + 1)) ] && [ "$(grep -c enqueuePullRequest "$FAKE_DIR/calls")" = 3 ] \
+    && ok "a queued PR again, its unit dead: exactly one unit started, nothing enqueued twice" || bad "dead unit: rc=$rc units=$(nunits) $out"
+UNIT="$(cat "$RL/queue.unit")"; touch "$FAKE_DIR/active.$UNIT"; qcalls=$(nunits)
+release queue 33
+[ "$rc" = 0 ] && [ "$(nunits)" = "$qcalls" ] && ok "a queued PR again, its unit running: no unit started" || bad "live unit: units=$(nunits) $out"
+rm -f "$FAKE_DIR/active.$UNIT"; qcalls=$(nunits)
+release queue
+[ "$rc" = 0 ] && [ "$(nunits)" = "$qcalls" ] && ok "queue with no argument only shows state: no unit started" || bad "queue alone: units=$(nunits) $out"
+# a single release of a queued PR is refused
+release 33
+[ "$rc" = 1 ] && [[ "$out" == *"PR #33 is in the release queue; wait for its unit or drop it from the queue file"* ]] && ! called "systemd-run .*--unit salamander-release-33 " \
+    && ok "release.sh 33 for a queued PR: refused in one line, no unit" || bad "single of queued: rc=$rc $out"
+qcalls=$(nunits)
+gqmerged 33 "$SHA"
+release queue 34
+[ "$(nunits)" = $((qcalls + 1)) ] && ok "the unit gone with PRs still queued (killed): the next call starts a new one" || bad "restart: units=$(nunits) $out"
+rm -f "$FAKE_DIR/active.$UNIT"; gqmerged 34 "$SHA2"
+release --queue-run
+[ "$rc" = 0 ] && [ "$(ndeploys)" = 1 ] && [ ! -e "$RL/queue" ] && [ ! -e "$RL/queue.unit" ] && [ "$(msgs | wc -l)" = 1 ] && [[ "$(msgs)" == *"PRs #31 #32 #33 #34 merged and deployed through GitHub's merge queue (one deploy for the batch)"* ]] \
+    && ok "the unit: four PRs merged by GitHub, ONE deploy.sh run, one message, the state files gone" || bad "unit: rc=$rc deploys=$(ndeploys) msgs=$(msgs) files=$(ls "$RL") $(cat "$RL/pr-31.log")"
+for n in 31 32 33 34; do
+    grep -q ' enqueued: ' "$RL/pr-$n.log" && grep -q ' merged by GitHub.s merge queue as ' "$RL/pr-$n.log" && grep -q ' done: [0-9a-f]* — lib/common.sh$' "$RL/pr-$n.log" || bad "PR $n log lacks enqueued/merged/done: $(cat "$RL/pr-$n.log")"
+done
+grep -q " merged by GitHub.s merge queue as 89abcde " "$RL/pr-32.log" && grep -qx -- "--pr https://github.com/o/r/pull/32 --sha $SHA2" "$FAKE_DIR/released" \
+    && ok "every PR's log has enqueued:, merged ... as <its merge commit> and done: <sha>; each live release is reported with its own merge commit" || bad "logs: $(cat "$RL/pr-32.log") released=$(cat "$FAKE_DIR/released" 2>/dev/null)"
+release --queue-run
+[ "$rc" = 0 ] && [ "$(ndeploys)" = 1 ] && ok "an empty queue: the unit ends at once, no deploy" || bad "empty: rc=$rc deploys=$(ndeploys) $out"
+
+echo "== the release queue: a removed PR fails alone, the merged one is still deployed once"
+qready; gqgone 41; gqmerged 42 "$SHA2"
+release queue 41 42; release --queue-run
+[ "$rc" = 0 ] && [ "$(ndeploys)" = 1 ] && grep -q ' FAILED at merge queue: .*nothing was merged or deployed' "$RL/pr-41.log" && ! grep -q ' done: ' "$RL/pr-41.log" && grep -q ' done: ' "$RL/pr-42.log" \
+    && [[ "$(msgs)" == *"PR #41 FAILED at merge queue"* ]] && [[ "$(msgs)" == *"PR #42 merged and deployed through GitHub's merge queue"* ]] && [ ! -e "$RL/queue" ] \
+    && ok "41 left the queue unmerged: FAILED line and message, no done:; 42 merged: one deploy, done:" || bad "removed: rc=$rc deploys=$(ndeploys) msgs=$(msgs) $(cat "$RL/pr-41.log")"
+qready; gqmerged 43 "$SHA"; export FAKE_DEPLOY_FAIL=1
+release queue 43; release --queue-run
+[ "$(ndeploys)" = 1 ] && grep -q ' FAILED at deploy: deploy boom' "$RL/pr-43.log" && ! grep -q ' done: ' "$RL/pr-43.log" && [[ "$(msgs)" == *"PR #43 FAILED at deploy"* ]] \
+    && ok "a deploy that fails: the PR's log says FAILED at deploy, no done:, the message names the step" || bad "deploy fail: $(cat "$RL/pr-43.log") msgs=$(msgs)"
+unset FAKE_DEPLOY_FAIL
+
+echo "== the release queue: refusals (nothing enqueued, no unit)"
+qready; cruns 1 "changes:completed:success" "suites:in_progress:-"
+release queue 51
+[ "$rc" = 1 ] && ! called enqueuePullRequest && [ "$(nunits)" = 0 ] && [ ! -e "$RL/queue" ] && [[ "$out" == *"PR #51: not queued: FAILED at checks: not passing now (pending"* ]] \
+    && ok "checks still pending: refused, not waited for, not enqueued, no unit" || bad "pending: rc=$rc $out"
+qready; view OPEN CONFLICTING null
+release queue 52; [ "$rc" = 1 ] && ! called enqueuePullRequest && [[ "$out" == *"FAILED at mergeable: GitHub says CONFLICTING"* ]] && ok "a conflicting PR is refused" || bad "conflict: rc=$rc $out"
+qready; view MERGED "" "$MERGED_C"
+release queue 53; [ "$rc" = 1 ] && ! called enqueuePullRequest && [[ "$out" == *"FAILED at pr state: the PR is MERGED"* ]] && ok "a merged PR is refused (release.sh --merged deploys it)" || bad "merged: rc=$rc $out"
+qready; echo 0 > "$FAKE_DIR/mq"
+release queue 54; [ "$rc" = 1 ] && ! called enqueuePullRequest && [[ "$out" == *"main has no merge queue"* ]] && ok "main without a merge queue: refused (release.sh <pr> merges directly)" || bad "no mq: rc=$rc $out"
+qready; export FAKE_DRIFT=1
+release queue 55; [ "$rc" = 1 ] && ! called enqueuePullRequest && [[ "$out" == *"FAILED at drift"* ]] && ok "a drifted production checkout: refused before any enqueue" || bad "drift: rc=$rc $out"
+unset FAKE_DRIFT
+qready; touch "$FAKE_DIR/active.salamander-release-56"
+release queue 56; [ "$rc" = 1 ] && ! called enqueuePullRequest && [[ "$out" == *"a release of it is already running"* ]] && ok "a PR with its own release unit running is not queued" || bad "own unit: rc=$rc $out"
+release queue abc; [ "$rc" = 2 ] && [[ "$out" == *"usage: release.sh queue"* ]] && ok "a non-number: the usage line, exit 2" || bad "queue usage: rc=$rc $out"
+release queue; [ "$rc" = 0 ] && [[ "$out" == *"release queue unit:"* ]] && [[ "$out" == *"queued:"* ]] && ok "queue with no PR shows the unit and the queued PRs" || bad "queue show: rc=$rc $out"
+release --help; [[ "$out" == *"release.sh queue N [M ...]"* ]] && [[ "$out" == *"ALREADY MERGED"* ]] && ok "the help text describes queue" || bad "help: $out"
 
 [ "$fail" = 0 ]
