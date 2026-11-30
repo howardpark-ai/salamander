@@ -4326,13 +4326,55 @@ function logPasteEvent(e) {
       imgs: document.querySelectorAll("#input img:not(.cm-widgetBuffer)").length,
     });
     if (window.__salaPasteLog.length > PASTE_LOG_MAX) window.__salaPasteLog.splice(0, window.__salaPasteLog.length - PASTE_LOG_MAX);
+    queuePasteDiag(e, dt);
   } catch (err) { /* a trace never breaks a paste */ }
   return false;
 }
+// The same events, summarised, go to the server's log (POST api/paste-diag, pastediag.py) so that what a phone delivers can be read
+// there after one paste attempt: the event's type and inputType, the kind:type of each item, the counts of files, items and <img>,
+// the names of the page's handlers that took it (paste-image, beforeinput-image, img-lift; none when none did), whether the
+// uploads grew within PASTE_DIAG_WAIT_MS, and a short user agent. Never a byte, a text, a file name, a URL or an id. Fire and forget:
+// no retry, no wait, no throw, and nothing on a typed character (logPasteEvent filters those out before it comes here).
+const PASTE_DIAG_WAIT_MS = 800;
+const pasteDiagPending = new Map();   // event -> its record, until it is sent
+let pasteDiagLast = null;
+function queuePasteDiag(e, dt) {
+  const rec = {
+    type: e.type, inputType: String(e.inputType || "").slice(0, 120),
+    items: dt ? [...(dt.items || [])].slice(0, 20).map((i) => String(i.kind + ":" + i.type).slice(0, 120)) : [],
+    // files = the items of kind "file": `dt.files` is not read (Chromium encodes a clipboard image when it is first read)
+    files: dt && dt.items ? [...dt.items].filter((i) => i.kind === "file").length : 0, itemCount: dt && dt.items ? dt.items.length : 0,
+    imgs: document.querySelectorAll("#input img:not(.cm-widgetBuffer)").length, handlers: [],
+    ua: String(navigator.userAgent || "").slice(0, 120), at: Math.round(performance.now()),
+  };
+  const before = attach.getUploads().length;
+  pasteDiagPending.set(e, rec);
+  pasteDiagLast = rec;
+  setTimeout(() => {
+    try {
+      pasteDiagPending.delete(e);
+      if (pasteDiagLast === rec) pasteDiagLast = null;
+      rec.added = attach.getUploads().length > before;
+      if (!rec.handlers.length) rec.handlers.push("none");
+      fetch("api/paste-diag", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(rec), keepalive: true }).catch(() => {});
+    } catch (err) { /* a trace never breaks a paste */ }
+  }, PASTE_DIAG_WAIT_MS);
+}
+// a handler that took the event (e: its event, or null for the <img> lift, which has none and counts for the latest event)
+function notePasteHandler(e, name) {
+  try {
+    const rec = e ? pasteDiagPending.get(e) : pasteDiagLast;
+    if (rec && !rec.handlers.includes(name)) rec.handlers.push(name);
+  } catch (err) { /* a trace never breaks a paste */ }
+}
+function tookPaste(e, name, took) {
+  if (took) notePasteHandler(e, name);
+  return took;
+}
 function composerImageHandlers() {
   return cm6Composer.EditorView.domEventHandlers({
-    paste: (e) => logPasteEvent(e) || attach.handlePaste(e),
-    beforeinput: (e) => logPasteEvent(e) || attach.handleBeforeInput(e),
+    paste: (e) => logPasteEvent(e) || tookPaste(e, "paste-image", attach.handlePaste(e)),
+    beforeinput: (e) => logPasteEvent(e) || tookPaste(e, "beforeinput-image", attach.handleBeforeInput(e)),
     input: logPasteEvent,
     // files dropped on the editor are the window's drop handler's (below); the editor must not read them as text
     drop(e) { return !!(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length); },
@@ -4345,6 +4387,7 @@ async function liftImage(img) {
   // CodeMirror's own <img class="cm-widgetBuffer"> beside a widget (a list marker) has no src and is not an image
   if (lifted.has(img) || img.classList.contains("cm-widgetBuffer") || !img.getAttribute("src")) return;
   lifted.add(img);
+  notePasteHandler(null, "img-lift");
   const src = img.getAttribute("src");
   const parent = img.parentNode;
   img.remove();   // the editor may have taken it out of its line already

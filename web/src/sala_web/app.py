@@ -268,6 +268,13 @@ none itself):
   PUT  /api/prefs                 merge the given keys into them (state_dir/prefs.json, written atomically)
   POST /api/shell/open            make sure the Shell drawer's tmux session (SALA_SHELL_SESSION, default sala-shell) exists (a plain login bash in ~)
   POST /api/shell/keys            {"key"}: one key of the drawer's key row into the shell session, from a fixed list of key names
+  POST /api/paste-diag            a summary of one paste, drop or replacement event the composer received (pastediag.py; the page's
+                                  window.__salaPasteLog entry, short): {"type": paste|beforeinput|input, "inputType", "items" (the
+                                  `kind:type` of each clipboard item, at most 20), "files", "itemCount", "imgs", "handlers" (the page's
+                                  handlers that took it), "added", "ua" (120 characters), "at"} -> 204 and one line in this server's log
+                                  ("paste-diag type=paste ..."; the journal of sala-web.service). Any other key is dropped; no clipboard
+                                  bytes, text, file names, URLs or ids are read or written. 400 for a bad body (nothing logged), 403
+                                  cross-origin, 415 not JSON, 429 past 60 a minute for one client (nothing logged)
   POST /api/shell/keylog          a JSON list of at most 50 key and composition events from the Shell's terminal frame (32 KB at most) ->
                                   {"ok", "n"}: n kept, one JSON line each in state_dir/shell-keylog.jsonl (0600, 256 KB at most, the
                                   newest half kept past it; keylog.py). It records which non-character keys were pressed and when,
@@ -360,6 +367,7 @@ from . import credit as CR
 from . import debuglog as DL
 from . import foryou as FY
 from . import keylog as KL
+from . import pastediag as PD
 from . import lanedays as LD
 from . import lanenames as LNM
 from . import lanes as LN
@@ -2871,6 +2879,32 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(500, f"could not write the key log: {e.strerror or e}")
         return JSONResponse({"ok": True, "n": n})
 
+    paste_rate = PD.RateLimit()
+
+    async def post_paste_diag(request: Request) -> Response:
+        """What a phone's paste delivered to the composer, one line in the server's log (pastediag.py). Same guards as the other POSTs;
+        the page sends it fire-and-forget, so a refusal is only ever read in a test or a curl."""
+        if _cross_origin(request):
+            return _err(403, "cross-origin request refused")
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return _err(415, "paste-diag takes application/json")
+        if not paste_rate.allow(request.client.host if request.client else "-"):
+            return _err(429, f"more than {PD.PER_MINUTE} a minute")
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > PD.MAX_BODY:
+                return _err(400, f"body over {PD.MAX_BODY} bytes")
+        try:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):
+            return _err(400, "body must be JSON")
+        d = PD.clean(body)
+        if isinstance(d, str):
+            return _err(400, d)
+        log.info("%s", PD.line(d))
+        return Response(status_code=204)
+
     async def get_prefs(request: Request) -> Response:
         return JSONResponse(await run_in_threadpool(_read_prefs, prefs_path), headers={"Cache-Control": "no-store"})
 
@@ -3427,6 +3461,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/shell/open", shell_open, methods=["POST"]),
         Route("/api/shell/keys", shell_keys, methods=["POST"]),
         Route("/api/shell/keylog", shell_keylog, methods=["POST"]),
+        Route("/api/paste-diag", post_paste_diag, methods=["POST"]),
         Route("/api/prefs", get_prefs, methods=["GET"]),
         Route("/api/prefs", put_prefs, methods=["PUT"]),
         Route("/api/read", post_read, methods=["POST"]),

@@ -281,3 +281,38 @@ def test_a_paste_log_keeps_the_kinds_of_what_the_composer_received_and_no_bytes(
       document.querySelector("#input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); }
       return 1; })()""")
     assert browser.evaluate("window.__salaPasteLog.length") == 40
+
+
+def test_one_pasted_image_sends_one_summary_to_the_server_log_and_no_text_or_bytes(served, browser, caplog):
+    """The page's half of POST /api/paste-diag (test_paste_diag.py has the route): an image pasted into the composer makes one chip
+    and one line in the server's log naming the event, the item kinds, the handler that took it and that a chip was added; the text
+    the clipboard carried beside the image, the file's name and its bytes are in no line."""
+    import logging
+    import time
+
+    caplog.set_level(logging.INFO, logger="sala_web")
+    browser.open(f"{served['url']}/#s={NAME}")
+    browser.wait_ready(CHAT_READY)
+    browser.evaluate("""(() => { const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array(64)], "private-shot.png", { type: "image/png" }));
+      dt.setData("text/plain", "secret-pasted-words");
+      document.querySelector("#input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      return 1; })()""")
+    got = browser.evaluate(WAIT_CHIPS % 1)
+    assert got["chips"] == 1, got
+
+    def lines():
+        return [r.getMessage() for r in caplog.records if r.name == "sala_web" and r.getMessage().startswith("paste-diag")]
+    t0 = time.time()
+    while not lines() and time.time() - t0 < 10:
+        time.sleep(0.1)
+    time.sleep(1.5)   # a second summary, if the page sent one
+    (line,) = lines()
+    assert line.startswith("paste-diag type=paste inputType=- items=file:image/png,string:text/plain files=1 itemCount=2 imgs=0 "), line
+    assert " handlers=paste-image added=yes at=" in line and ' ua="' in line
+    for needle in ("secret-pasted-words", "private-shot", "iVBOR", "AAAA"):
+        assert needle not in line and needle not in caplog.text, needle
+    # a typed character sends nothing
+    browser.evaluate("""(() => { document.querySelector("#input").dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "a", bubbles: true, cancelable: true })); return 1; })()""")
+    time.sleep(1.5)
+    assert len(lines()) == 1
