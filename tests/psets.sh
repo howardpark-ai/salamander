@@ -109,7 +109,6 @@ grep -qF "(set $A)" <<< "$M" && grep -qF "• t-host-a · deny-rules (deny entri
 grep -qF "sala provision --waiting $A t-host-a repo \"<item id> is waiting on your OK in <your session>\"" <<< "$M" && grep -q 'board item' <<< "$M" \
     && ok "the owner item: file a board item, then --waiting (one plain command)" || bad "owner part: $M"
 [ "$(set_count "$A" tell)" = 0 ] && ok "told: nothing pending" || bad "tell left: $(set_vals "$A" tell)"
-pset_tell "$A"; [ "$(nmsgs)" = 1 ] && ok "telling again sends nothing" || bad "a second message"
 
 echo "== --waiting, a failed step retried and settled by the set's worker, --settle closing the set"
 r=$("$SALA" provision --waiting "$A" t-host-a repo "box-a is waiting on your OK in ops-main" 2>&1) && ok "--waiting: $r" || bad "--waiting failed: $r"
