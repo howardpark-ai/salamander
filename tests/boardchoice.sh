@@ -137,6 +137,7 @@ mkwin rl "$S/long"; sq_opts_load "$(pane rl)"
 mkwin rp "$S/preview"; sq_opts_load "$(pane rp)"
 [ "$SQ_OPT_STATUS" = ok ] && [ "$SQ_OPT_KIND" = preview ] && [ "${SQ_OPT_L[*]}" = "Compact Spacious Dense" ] && ok "sq_options: a preview card is read from its option column" || bad "sq_options preview: '$SQ_OPT_STATUS' '$SQ_OPT_KIND' '${SQ_OPT_L[*]}'"
 mkwin ri "$S/seven" > /dev/null; sq_opts_load "$(pane ri)"; [ "$SQ_OPT_STATUS" = skip ] && ok "sq_options: 7 options are skipped ($SQ_OPT_WHY)" || bad "sq_options: 7 options read as '$SQ_OPT_STATUS'"
+mkwin rcol "$S/collide" > /dev/null; sq_opts_load "$(pane rcol)"; [ "$SQ_OPT_STATUS" = skip ] && [[ $SQ_OPT_WHY == *collides* ]] && ok "sq_options: labels that collide once cut are skipped ($SQ_OPT_WHY)" || bad "sq_options: collide read as '$SQ_OPT_STATUS' '$SQ_OPT_WHY'"
 
 echo "== off by default"
 export SALA_CHOICE_BOARD=off; mkwin off "$S/fruit"; q0=$(qn); inst off; wtick off
@@ -188,7 +189,7 @@ echo "== no press while the item is unanswered, nor while somebody is at the pan
 mkwin p "$S/fruit" "$S/alt"; inst p; PI=$(sk p bitem); PQ=$(lastq 'o["request-id"]')
 wtick p; inst p
 [ -z "$(keys p)" ] && ok "unanswered: no key" || bad "unanswered, keys: $(keys p)"
-answer_file "$PI" 'comment\t\tlooks fine\t2026-11-30T10:00:00\n'; wtick p
+answer_file "$PI" 'comment\tApple\t\t2026-11-30T10:00:00\n'; wtick p
 [ -z "$(keys p)" ] && ok "a comment is no answer: no key" || bad "comment, keys: $(keys p)"
 answer_file "$PI" 'decision\tApple\t\t2026-11-30T10:00:00\n'
 export FAKE_CLIENT_SESS=p FAKE_CLIENT_ACT; FAKE_CLIENT_ACT=$(date +%s)
@@ -234,6 +235,10 @@ answer_file "$HI" 'decision\tApple\t\t2026-11-30T10:00:00\n'; wtick h; inst h
 echo "== a preview card takes the digit, then Enter"
 mkwin pv "$S/preview"; inst pv; VI=$(sk pv bitem); answer_file "$VI" 'decision\tSpacious\t\t2026-11-30T10:00:00\n'; wtick pv
 [ "$(keys pv)" = "2,<CR>," ] && ok "digit 2, then Enter once the focus is on 2" || bad "preview, keys: '$(keys pv)'"
+cp "$S/preview" "$S/stuckcard"   # the same card, but the focus never leaves option 1: the digit changes nothing on screen
+mkwin pw "$S/stuckcard"; inst pw; WI=$(sk pw bitem); answer_file "$WI" 'decision\tSpacious\t\t2026-11-30T10:00:00\n'; wtick pw
+[ "$(keys pw)" = "2," ] && ok "the focus did not move to 2: the digit went in, Enter did not" || bad "stuck card, keys: '$(keys pw)'"
+grep -q "the focus did not move to option 2 of the preview card; Enter not pressed" "$WLOG" && ok "and it is logged" || bad "no refused-Enter line"
 
 echo "== a client without the close verb"
 export FAKE_CLIENT_NOCLOSE=1
