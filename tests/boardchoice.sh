@@ -32,6 +32,7 @@ tmux() {   # the private server; `list-clients` is what the stub says a person a
     command tmux -L "$SOCK" -f /dev/null "$@"
 }
 export -f tmux
+export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"   # the private server is this suite's fleet (a post or a board row from another server is refused)
 export SALA_ROOT="$ROOT" SALA_PAUSE_QUIET=120 SALA_STUCK_CONFIRM=0 SALA_STUCK_RETRIES=2 SALA_CHOICE_SETTLE=0.2 SALA_CHOICE_TIMEOUT=20
 mkdir -p "$HOME/fc" "$HOME/scr"
 cp "$ROOT/tests/fake-stackshot-client.py" "$HOME/fc/client.py"; chmod +x "$HOME/fc/client.py"

@@ -65,6 +65,8 @@ print(hashlib.sha1(scrub("\n".join(lines)).encode()).hexdigest()[:16] + "\t" + s
 sq_send() {  # <headline> [bullet…] → the notify command's exit code (sala_post swallows it; a failed post is retried here), 3 with none configured
     local cmd="${SALA_NOTIFY_CMD:-${SALA_WATCH_NOTIFY_CMD:-}}"
     [ -n "$cmd" ] || return 3
+    # a pane on another tmux server (a test probe's private one) never posts to the owner: nothing sent, one log line, 0 so no retry
+    on_fleet_server || { sq_log "stuck: not posted, the pane is on another tmux server ($FLEET_SOCKET_SEEN, the fleet's is $(fleet_socket)): ${1:-}"; return 0; }
     sala_post_text "$@" | sala_board_links "${SALA_STACKSHOT_WEB:-}" | sala_slack_safe_send | timeout -k 5 "${SQ_SEND_TIMEOUT:-${SALA_NOTIFY_TIMEOUT:-60}}" sh -c "$cmd" >/dev/null 2>&1   # SQ_SEND_TIMEOUT: set by the hook, which must not hold a turn; else the bound of every post
 }
 sq_log() { if declare -F wlog >/dev/null 2>&1; then wlog "$@"; else echo "[$(date -Is)] $*" >> "${WLOG:-$SALA_LOG_DIR/salamander-watch.log}"; fi; }   # the watch's own log, from the hook too
@@ -90,6 +92,7 @@ sq_row_run() {  # <open|clear> <client args…> → 0 when stackshot took the ca
     sq_log "stuck: terminal-prompt $verb failed (exit $rc)${out:+: $out}"; return 1
 }
 sq_row_open() {  # <session> <key prefix> <pane id> <summary> — opens (or updates) the session's row; row=1 in the state once stackshot took it
+    on_fleet_server || return 0   # no board row for a pane on another tmux server (sq_send logged why)
     local q; q=$(printf '%s' "$4" | tr -s '[:space:]' ' '); q=${q:0:200}   # one line, 200 characters at most (stackshot's TERMINAL_PROMPT_Q_MAX)
     # `--question` and its text are two arguments: client.py cuts `--name value` pairs out of argv, so `--question=…` is left over and
     # prints the usage (exit 1; seen on the first live run), while a text starting with "-" is fine, taken from the next slot as it is
@@ -355,6 +358,7 @@ sq_board_answer() {  # <session> <key prefix> <pane> <hash> — the item is open
 }
 sq_board_step() {  # <session> <key prefix> <pane> <hash> [summary] — the one board step, under the stuck lock, for a pane whose question is posted
     sq_board_on || return 0
+    on_fleet_server || return 0   # no board item for a pane on another tmux server
     local sess=$1 k=$2 pane=$3 hash=$4 sum=${5:-} item bhash r
     [[ $hash =~ ^[0-9a-f]{16}$ ]] || return 0   # a question sq_read could not read (the instant alert's own hash): no window to answer
     sq_board_flush "$sess" "$k"
