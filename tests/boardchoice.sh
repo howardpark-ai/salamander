@@ -56,7 +56,7 @@ win() {  # <file> <question> <option line>… → a choice window as Claude Code
 S="$HOME/scr"
 { echo "● Working on it."; echo; echo "$RULE"; echo " Which fruit do you want?"; echo
   echo " ❯ 1. Zebra"; echo "      A striped one"; echo "   2. Apple"; echo "      A red one"; echo "   3. Cherry"; echo "      A small one"; echo; echo " Enter to select · Esc to cancel"; } > "$S/fruit"
-win "$S/alt" "Which tree do you want?" "Mango" "Kiwi" "Plum"
+win "$S/alt" "Which fruit now?" "Mango" "Apple" "Plum"
 win "$S/rec" "Which model?" "Default (Recommended)" "Sonnet" "Haiku"
 win "$S/multi" "Pick fruits?" "[ ] Zebra" "[✔] Apple" "[ ] Cherry"
 win "$S/stray" "Which fruit?" "Zebra" "Apple" "Cherry" > /dev/null; sed -i 's/^   2\. Apple$/   2. Apple\n      7. not an option/' "$S/stray"
@@ -217,7 +217,7 @@ wtick c
 [ "$(keys c)" = "c," ] && ok "the owner's answer for the old window typed nothing into the new one" || bad "changed window, keys: '$(keys c)'"
 [ "$(cn)" = $((c0 + 1)) ] && [ "$(lastclose --reason)" = "moot: the window changed" ] && ok "the old item was closed as moot" || bad "changed: closes $(( $(cn) - c0 )) reason '$(lastclose --reason)'"
 [ "$(qn)" = $((q0 + 1)) ] && [ "$(sk c bitem)" != "$CI" ] && [ -n "$(sk c bitem)" ] && ok "a new item was raised for the new window" || bad "changed: items $(( $(qn) - q0 )), bitem '$(sk c bitem)'"
-[ "$(lastq 'options')" = "['Mango=Pick “Mango”.', 'Kiwi=Pick “Kiwi”.', 'Plum=Pick “Plum”.']" ] && [ "$(lastq 'o["request-id"]')" != "$R1" ] && ok "its options are the new window's, under a request id of its own" || bad "new item: $(lastq 'options') $(lastq 'o["request-id"]')"
+[ "$(lastq 'options')" = "['Mango=Pick “Mango”.', 'Apple=Pick “Apple”.', 'Plum=Pick “Plum”.']" ] && [ "$(lastq 'o["request-id"]')" != "$R1" ] && ok "its options are the new window's, under a request id of its own" || bad "new item: $(lastq 'options') $(lastq 'o["request-id"]')"
 wtick c; inst c
 [ "$(keys c)" = "c," ] && ok "the new item has no answer: still nothing typed" || bad "keys after: '$(keys c)'"
 
