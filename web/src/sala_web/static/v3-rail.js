@@ -30,15 +30,16 @@
   // <rail-words> (the tests run what is between these two markers in node)
   // What the rail shows, from the sessions, the chat session's answer (or null), the open session's name and the switch: the front agent (the chat
   // session's row, when one is named and live), the others in the order the list has them, whether the rail is on, and whether a session other than
-  // the front agent is open (the advanced look).
-  function railModel(sessions, chat, selected, on) {
+  // the front agent is open (the advanced look). `shown`, when given, is the list the others come from (app.js railSessions: what the old sidebar shows);
+  // the front agent is still looked up in all of `sessions`.
+  function railModel(sessions, chat, selected, on, shown) {
     const front = chat && chat.configured === true && typeof chat.session === "string" ? chat.session : "";
     const row = sessions.find((s) => s.name === front) || null;
     return {
       on: on === true,
       front: row,
       frontName: row && typeof chat.name === "string" && chat.name ? chat.name : row ? row.name : "",
-      others: sessions.filter((s) => s !== row),
+      others: (shown || sessions).filter((s) => s !== row),
       other: on === true && !!selected && selected !== front,
     };
   }
@@ -139,14 +140,15 @@
   }
 
   function paint() {
-    let sessions = [], chat = null, selected = null, on = false;
+    let sessions = [], shown = null, chat = null, selected = null, on = false;
     try {
       sessions = [...state.byName.values()];
+      shown = railSessions();   // app.js: the list the old sidebar shows by default (no back-role, Slack or sleeping session unless it is open)
       selected = state.selected || null;
       on = !!state.prefs && state.prefs.v3Advanced === true;
       chat = chatView.data && chatView.data.configured ? chatView.data : null;
     } catch { /* the page's state is not there yet: nothing to draw */ }
-    const m = railModel(sessions, chat, selected, on);
+    const m = railModel(sessions, chat, selected, on, shown);
     root.toggleAttribute("data-v3-advanced", m.on);
     root.toggleAttribute("data-advanced", m.other);
     who.hidden = !m.other;

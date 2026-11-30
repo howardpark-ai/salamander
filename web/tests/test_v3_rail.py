@@ -36,15 +36,15 @@ def client(tmp_path):
     return app_client(tmp_path)
 
 
-def run_model(sessions, chat, selected, on):
+def run_model(sessions, chat, selected, on, shown=None):
     """railModel(...) from the script's marked block, run in node; its answer as JSON (rows by name)."""
     src = RAIL_JS.read_text()
     m = re.search(r"// <rail-words>[^\n]*\n([\s\S]*?)// </rail-words>", src)
     assert m, "the marked block is gone"
     prog = (m.group(1) + "\nconst a = JSON.parse(process.argv[1]);\n"
-            "const m = railModel(a.sessions, a.chat, a.selected, a.on);\n"
+            "const m = railModel(a.sessions, a.chat, a.selected, a.on, a.shown);\n"
             "console.log(JSON.stringify({ on: m.on, front: m.front && m.front.name, frontName: m.frontName, others: m.others.map((s) => s.name), other: m.other }));\n")
-    out = subprocess.run([NODE, "-e", prog, json.dumps({"sessions": sessions, "chat": chat, "selected": selected, "on": on})],
+    out = subprocess.run([NODE, "-e", prog, json.dumps({"sessions": sessions, "chat": chat, "selected": selected, "on": on, "shown": shown})],
                          check=True, capture_output=True, text=True).stdout
     return json.loads(out)
 
@@ -66,6 +66,15 @@ def test_the_front_agent_is_first_by_its_display_name_and_the_others_keep_the_li
 def test_with_no_live_front_agent_every_session_is_an_other(chat):
     m = run_model(FLEET, chat, "peer-1", True)
     assert m["front"] is None and m["frontName"] == "" and m["others"] == ["peer-1", "front-1", "peer-2", "peer-3"]
+
+
+@needs_node
+def test_the_others_come_from_the_shown_list_and_the_front_agent_from_the_whole_one():
+    shown = [{"name": "peer-3"}, {"name": "peer-1"}]   # what the old sidebar shows: peer-2 is hidden (a background or sleeping session)
+    m = run_model(FLEET, CHAT, "peer-1", True, shown)
+    assert m["front"] == "front-1" and m["others"] == ["peer-3", "peer-1"]
+    m = run_model(FLEET, CHAT, "front-1", True, [])
+    assert m["front"] == "front-1" and m["others"] == []
 
 
 @needs_node
@@ -142,10 +151,10 @@ def test_app_js_gives_the_drawing_to_the_rail_on_v3_before_it_touches_the_old_li
     src = APP_JS.read_text()
     body = src[src.index("function renderSidebar()"):]
     body = body[:body.index("\n}\n")]
-    guard = body.index('document.documentElement.dataset.ui === "v3"')
+    guard = body.index("if (window.SalaV3Rail)")
     assert guard < body.index('$("#session-list")') and guard < body.index("nav.replaceChildren"), "the guard is before the old list is touched"
     assert "SalaV3Rail.paint()" in body[guard:guard + 200] and "return;" in body[guard:guard + 250]
-    assert body.count('dataset.ui === "v3"') == 1
+    assert "dataset.ui" not in body, "app.js reads the page's v3 mark in one place only (test_v3_bar.py); the rail is known by its own object"
 
 
 def test_every_word_the_script_names_is_in_both_tables_and_the_korean_is_escaped():
@@ -156,3 +165,12 @@ def test_every_word_the_script_names_is_in_both_tables_and_the_korean_is_escaped
     for k in (k for k in keys if k.startswith("v3.rail.")):
         assert EN[k].strip() and KO[k].strip() and EN[k] != KO[k], k
     assert re.search(r"[^\x00-\x7f]", (A.STATIC / "i18n-ko.js").read_text()) is None
+
+
+def test_the_rail_takes_its_others_from_the_pages_own_list_with_the_toggles_at_their_defaults_and_copies_no_rule():
+    app = APP_JS.read_text()
+    line = [l for l in app.splitlines() if l.startswith("const railSessions = ")]
+    assert line and "visibleSessions({ sessions: [...state.byName.values()] }, {})" in line[0], line
+    assert "p.showAll || !hiddenFromList(s)" in app and "sleepersKept(" in app[app.index("const visibleSessions"):app.index("const railSessions")]
+    js = RAIL_JS.read_text()
+    assert "railSessions()" in js and not re.search(r"hiddenFromList|HIDDEN_ROLES|\"slack\"|\"back\"|sleeping", re.sub(r"//[^\n]*|/\*.*?\*/", "", js, flags=re.S).replace("s.sleeping !== undefined", ""))

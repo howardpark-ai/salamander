@@ -64,11 +64,19 @@ PROCS: list = []
 def reap():
     """The peers' stand-in processes (one `sleep` each: a session's record needs a live process of its own, and two sessions on one process
     share a thread); ended by the handle that started each, on every exit."""
-    yield
-    while PROCS:
-        p = PROCS.pop()
-        p.terminate()
-        p.wait(timeout=10)
+    try:
+        yield
+    finally:
+        while PROCS:
+            p = PROCS.pop()
+            try:
+                p.terminate()
+                p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait(timeout=10)
+            except OSError:
+                pass
 
 
 def add_peers(served) -> None:
@@ -355,26 +363,71 @@ def test_the_text_and_the_count_read_at_4_5_to_1_in_both_schemes_and_the_palette
 # ── the cost ─────────────────────────────────────────────────────────────────
 FLEET60 = """(() => {
   const list = []; for (let i = 0; i < 60; i++) list.push({ pid: 1, sessionId: 's' + i, name: 'fleet-' + i, cwd: '/x', status: i %% 5 === 0 ? 'busy' : 'idle', tmux: 'x:@0.%%0', tmuxSession: 'fleet-' + i,
-    paneId: '%%0', role: i %% 3 === 0 ? 'back' : 'front', project: 'projects/demo' + (i %% 4), lane: 'subscription-1', unread_count: i %% 7 === 0 ? 2 : 0 });
+    paneId: '%%0', role: i %% 3 === 0 ? 'back' : 'front', ...(i %% 13 === 2 ? { surface: 'slack' } : {}), ...(i %% 10 === 4 ? { sleeping: 1700000000, pid: 0 } : {}), project: 'projects/demo' + (i %% 4), lane: 'subscription-1', unread_count: i %% 7 === 0 ? 2 : 0 });
   state.scopes = [{ key: 'example', title: 'example', groups: [{ key: 'projects/demo', title: 'demo', scope: 'example', sessions: list }] }];
   state.byName = new Map(list.map((s) => [s.name, s]));
-  state.prefs.showAll = true; state.prefs.v3Advanced = true;
+  state.prefs.showAll = %s; state.prefs.v3Advanced = true; state.selected = 'fleet-3';   // fleet-3 is a background session: open, so the rail keeps it
   window.__asked = 0; const real = window.fetch.bind(window); window.fetch = (...a) => { window.__asked++; return real(...a); };
   const once = () => { const t0 = performance.now(); (%s)(); return performance.now() - t0; };
   once(); const times = []; for (let i = 0; i < 25; i++) times.push(once());
-  times.sort((a, b) => a - b); return { median: times[12], asked: window.__asked, rows: document.querySelectorAll(%s).length };
+  times.sort((a, b) => a - b); return { median: times[12], asked: window.__asked, rows: document.querySelectorAll(%s).length, keys: [...document.querySelectorAll(%s)].map((r) => r.dataset.key || '') };
 })()"""
 
 
-def test_the_rail_paints_sixty_sessions_no_slower_than_the_old_sidebar_and_asks_for_nothing(served, browser, monkeypatch):
+def fleet_hidden(i: int, open_: str = "fleet-3") -> bool:
+    """What the old list hides with its toggles at their defaults: a background session (every third), a Slack one, a sleeper; the open one stays."""
+    return f"fleet-{i}" != open_ and (i % 3 == 0 or i % 13 == 2 or i % 10 == 4)
+
+
+def test_the_rail_paints_sixty_sessions_without_the_hidden_ones_no_slower_than_the_old_sidebar_and_asks_for_nothing(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch)
-    new = browser.evaluate(FLEET60 % ("() => SalaV3Rail.paint()", json.dumps("#v3-rail .v3-rail-row")))
-    assert new["rows"] == 60 and new["asked"] == 0, new
+    new = browser.evaluate(FLEET60 % ("false", "() => SalaV3Rail.paint()", json.dumps("#v3-rail .v3-rail-row"), json.dumps("#v3-rail .v3-rail-row")))
+    want = sorted(f"fleet-{i}" for i in range(60) if not fleet_hidden(i))
+    assert "fleet-3" in want and "fleet-6" not in want and "fleet-4" not in want and "fleet-2" not in want
+    assert sorted(new["keys"]) == want and new["asked"] == 0, (new["rows"], new["asked"], sorted(set(new["keys"]) ^ set(want)))
     rail_at(browser, served, monkeypatch, v3=False)
-    old = browser.evaluate(FLEET60 % ("renderSidebar", json.dumps("#session-list .sess")))
+    old = browser.evaluate(FLEET60 % ("true", "renderSidebar", json.dumps("#session-list .sess"), json.dumps("#session-list .sess")))
     assert old["rows"] >= 50 and old["asked"] == 0, old
     print(f"rail paint of 60 sessions: median {new['median']:.2f} ms; the old sidebar's: {old['median']:.2f} ms")
-    assert new["median"] <= old["median"] * 1.10 + 1.0, (new, old)
+    assert new["median"] <= old["median"] * 1.10 + 1.0, (new["median"], old["median"])
+
+
+def rail_others(browser) -> list:
+    return sorted(browser.evaluate("[...document.querySelectorAll('#v3-rail-list > a')].map((a) => a.dataset.key)"))
+
+
+def test_a_background_a_slack_and_a_sleeping_session_are_not_in_the_rail_unless_open_and_show_all_does_not_change_it(served, browser, monkeypatch):
+    rail_at(browser, served, monkeypatch)
+    hide = "state.byName.get('peer-6').role = 'back'; state.byName.get('peer-7').surface = 'slack'; state.byName.get('peer-9').sleeping = 1700000000;"
+    gone = {"peer-6", "peer-7", "peer-9"}
+    browser.evaluate(hide + " renderSidebar(); ''")
+    assert rail_others(browser) == sorted(set(PEERS) - gone)
+    assert browser.evaluate("document.querySelector('#v3-rail-others .v3-rail-n').textContent") == "6"
+    browser.evaluate("savePrefs({ showAll: true, showSleeping: true }); renderSidebar(); ''")
+    assert rail_others(browser) == sorted(set(PEERS) - gone), "Show all is not a rail control"
+    for name in sorted(gone):                                       # each of them, open, is there (and marked)
+        browser.evaluate(f"state.selected = {json.dumps(name)}; renderSidebar(); ''")
+        assert rail_others(browser) == sorted(set(PEERS) - gone | {name}), name
+        assert browser.evaluate("document.querySelector('#v3-rail a[aria-current=page]').dataset.key") == name
+    browser.evaluate(f"state.selected = {json.dumps(NAME)}; renderSidebar(); ''")
+    assert rail_others(browser) == sorted(set(PEERS) - gone)
+
+
+def test_when_the_phone_drawer_closes_the_focus_goes_back_to_the_bars_button(served, browser, monkeypatch):
+    rail_at(browser, served, monkeypatch, PHONE)
+    focus = "document.activeElement && document.activeElement.id"
+    for how in ("escape", "scrim", "row", "back"):
+        open_drawer(browser)
+        if how == "escape":
+            key(browser, "Escape", "Escape", 27)
+        elif how == "scrim":
+            press(browser, "#scrim")
+        elif how == "row":
+            press(browser, f"#v3-rail > a[data-key='{NAME}']")
+        else:
+            browser.evaluate("history.back(); ''")
+        assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0), how
+        assert wait_for(browser, f"{focus} === 'v3-rail-open'", 5.0), (how, browser.evaluate(focus))
 
 
 def test_the_old_page_draws_its_own_list_and_has_no_rail(served, browser, monkeypatch):
