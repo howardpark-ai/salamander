@@ -120,9 +120,7 @@ def test_a_multi_choice_is_the_same_card_with_its_checkboxes_and_one_send(served
 def test_the_box_stays_at_the_top_of_the_pane_when_the_thread_is_scrolled(served, browser, monkeypatch):
     open_v3(browser, served, monkeypatch, PHONE, choice(3))
     card_up(browser)
-    browser.evaluate("(() => { const s = document.createElement('div'); s.id = 'spacer'; s.style.height = '3000px'; document.getElementById('chat').append(s); })(); ''")
-    browser.evaluate("document.getElementById('chat-pane').scrollTop = 600; ''")
-    assert wait_for(browser, "document.getElementById('chat-pane').scrollTop > 100", 5.0)
+    scroll_thread_up(browser)
     top = browser.evaluate("document.getElementById('v3-choice').getBoundingClientRect().top - document.getElementById('chat-pane').getBoundingClientRect().top")
     assert abs(top) <= 1, top
 
@@ -134,9 +132,7 @@ def test_a_tap_on_an_option_answers_once_with_the_questions_words_and_the_card_g
     open_v3(browser, served, monkeypatch, size, card)
     card_up(browser)
     browser.evaluate("setText('my draft'); ''")
-    browser.evaluate("(() => { const s = document.createElement('div'); s.id = 'spacer'; s.style.height = '3000px'; document.getElementById('chat').append(s); })(); ''")
-    browser.evaluate("document.getElementById('chat-pane').scrollTop = 600; ''")
-    assert wait_for(browser, "document.getElementById('chat-pane').scrollTop > 100", 5.0)
+    scroll_thread_up(browser)
     # the place of the spacer's top in the window, which is what the reader sees of the thread
     seen = "document.getElementById('spacer').getBoundingClientRect().top"
     before = browser.evaluate(seen)
