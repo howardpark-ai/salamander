@@ -320,6 +320,8 @@ function markWrappedLinks(...roots) {
 const linkNodes = (text) => linkTokens(text).map((t) =>
   t.href ? el("a", { href: t.href, ...linkTarget(t.href), text: t.text }) : document.createTextNode(t.text));
 const linkedPre = (text) => el("pre", {}, ...linkNodes(text));
+// The owner's own message: its lists drawn as lists, the rest as typed (userlists.js); the sent bubble and the one from the transcript both come here
+const userNodes = (text) => SalaUserLists.nodes(text, linkNodes);
 
 /* ---------- prefs ---------- */
 async function loadPrefs() {
@@ -3800,7 +3802,7 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
   for (const b of m.blocks) {
     switch (b.kind) {
       case "text":
-        if (m.role === "user") box.append(el("div", { class: "bubble" }, ...SalaQuote.userParts(b.text, linkNodes)));
+        if (m.role === "user") box.append(el("div", { class: "bubble" }, ...SalaQuote.userParts(b.text, linkNodes, userNodes)));
         else box.append(...replyNodes(b.text, b === lastText, b.localImages));
         texts.push(b.text);
         if (b.truncated) box.append(truncNote(b));
@@ -3975,7 +3977,7 @@ function pendingNode(p) {
     el("div", { class: "sent-file", title: im.file.name }, SalaAttach.fileIcon(), el("span", { class: "sf-name", text: im.file.name }),
       im.file.size ? el("span", { class: "sf-size", text: SalaAttach.humanSize(im.file.size) }) : null))));
   const shown = p.sent || p.text;   // a reply shows the line it answers, quoted, as the transcript's copy will
-  if (shown.trim()) box.append(el("div", { class: "bubble" }, ...SalaQuote.userParts(shown, linkNodes)));
+  if (shown.trim()) box.append(el("div", { class: "bubble" }, ...SalaQuote.userParts(shown, linkNodes, userNodes)));
   if (waits && p.status !== "held") box.append(SalaWaiting.line(p));
   else if (p.status === "sending") box.append(el("div", { class: "note", text: tl("app.pend.sending") }));   // a "!" command from here on, until "held"
   else if (p.status === "sent" && p.late) box.append(el("div", { class: "note", text: tl("app.pend.late") }));
