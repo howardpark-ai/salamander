@@ -1128,7 +1128,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         now_s = time.time()
         reset = weekly_reset()
         record = lane_hours.get()
-        out["lanes"] = [{**x, **LD.periods(record, x["lane"], now_s, reset)} if x.get("lane") in SPD.LANES else x for x in lanes]
+        weeks = [usage.get(0), usage.get(1)]   # the Usage tab's saved count (nothing is counted here): the cards' weeks are the tab's weeks
+        out["lanes"] = [{**x, **LD.card_periods(record, x["lane"], now_s, reset, weeks)} if x.get("lane") in SPD.LANES else x for x in lanes]
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     async def get_usage(request: Request) -> Response:

@@ -871,5 +871,10 @@ window.SALA_I18N_EN = {
   "ui.hx.misfires": "Misfires",
   "ui.hx.owner": "Owner",
   "ui.hx.enforcedBy": "Enforced by",
-  "ui.hx.evidence": "Evidence"
+  "ui.hx.evidence": "Evidence",
+  "ov.c.weekNoCount": "Not counted yet",
+  "ov.c.weekNoReset": "Reset time unknown",
+  "ov.q.limitScoped": "{model} this week",
+  "ov.q.limitSession": "Current session",
+  "ov.q.limitWeek": "This week"
 };

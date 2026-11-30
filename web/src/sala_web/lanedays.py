@@ -90,6 +90,32 @@ def periods(doc: dict | None, lane: str, now: float, reset: float | None) -> dic
     return out
 
 
+def usage_weeks(answers: list, lane: str) -> dict:
+    """The lane's this-week and last-week dollars from the Usage tab's saved answers (answers[0] and answers[1], as usage.get gives them): the same
+    count and the same week windows the tab shows, so the card and the tab agree. weekUsd and lastWeekUsd are None where an answer is missing, still
+    to be counted or empty of weeks; weekStart and weekStartKnown are the current week's, when its answer has them."""
+    out: dict = {"weekUsd": None, "lastWeekUsd": None}
+    for name, a in zip(("weekUsd", "lastWeekUsd"), answers):
+        if not isinstance(a, dict) or a.get("noCount") or a.get("pending") or not a.get("weeks") or not isinstance(a.get("rows"), list):
+            continue
+        out[name] = round(sum(r[6] for r in a["rows"] if len(r) > 6 and r[1] == lane), 2)
+    cur = answers[0] if answers and isinstance(answers[0], dict) else {}
+    weeks = cur.get("weeks")
+    if out["weekUsd"] is not None and isinstance(weeks, list) and weeks and isinstance(weeks[0].get("start"), (int, float)):
+        out["weekStart"], out["weekStartKnown"] = int(weeks[0]["start"]), bool(cur.get("resetKnown"))
+    return out
+
+
+def card_periods(doc: dict | None, lane: str, now: float, reset: float | None, answers: list) -> dict:
+    """`periods`, with the two week figures taken from the Usage tab's count where it has them (the daily lane-hours record can be missing or a day
+    old). A week that neither knows is None with weekNote saying why: "noReset" (no weekly reset time to cut the week by) or "noCount" (not counted yet)."""
+    out = periods(doc, lane, now, reset)
+    out.update({k: v for k, v in usage_weeks(answers, lane).items() if v is not None})
+    if out["weekUsd"] is None or out["lastWeekUsd"] is None:
+        out["weekNote"] = "noCount" if out["weekStartKnown"] else "noReset"
+    return out
+
+
 def read(path: Path) -> dict | None:
     try:
         doc = json.loads(path.read_text())
