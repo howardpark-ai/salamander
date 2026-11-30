@@ -4,11 +4,12 @@ The rule: the chat session's thread holds the owner's messages and the replies t
 and every other session's page is the session view's.
 
 Held here, against the real server:
-  - only what GET api/chat/thread answers is drawn, on opening and as the transcript grows: no line between tool calls, no tool card, no subagent or task
-    notice, no kept-back line;
+  - only what GET api/chat/thread answers is drawn, on opening and as the transcript grows: the words an owner's turn writes on the way to a tool call (its
+    first line and its progress lines) as replies that stay above the final one, and no tool card, no subagent or task notice, no kept-back line, no line
+    that a turn something else started wrote on its way;
   - a sent message shows at once and gives way to the transcript's copy, and an older message with the same words does not take its place;
   - the link cards are the ones the session view draws, and what a reply writes in HTML is cut down to the same markup as there;
-  - the working mark: the open turn's words beside it only in the language of the owner's last message, else the bare mark;
+  - the working mark: the spinner alone, with the turn's words in the thread above it;
   - older messages come as the reader scrolls up, and the place is kept;
   - a failed read, a reconnect, a long absence, a language change, a reload, a session asleep, not running or gone from the list;
   - while the thread loads (a cold load, a reload, a switch inside the page, the open session opened again), no frame has the strip's rows above it, a message
@@ -23,9 +24,9 @@ Held here, against the real server:
   - a running "!" command has the session view's live block with its Stop button, with no sideways scroll at the four widths;
     it stays under the thread, and goes with the command's end, a reconnect or another session;
   - the images a reply sent (drawn as the session view draws them), the questions it asked with their numbered options, an API error and an interrupt are in the
-    thread, with no sideways scroll at the four widths; the interrupt line takes no pending bubble and sets no language;
+    thread, with no sideways scroll at the four widths; the interrupt line takes no pending bubble;
   - a "!" or slash command and its output are in the thread, the output taking the live block's place and the command's line its pending bubble's; a command's
-    output leaves the open turn's words beside the working mark;
+    output leaves the open turn's words where they are;
   - a sent file that is no image shows its name and caption with nothing to tap; a question says whether it takes several answers and, where the page never
     hears of a card, how to answer it until a message of the thread follows; the answers show on the owner's side and take no pending bubble; no sideways
     scroll at the four widths with any of these;
@@ -106,8 +107,8 @@ THREAD = """[...document.querySelectorAll('#chat > .msg')].map((m) => [
   m.classList.contains('user') ? 'me' : m.classList.contains('assistant') ? 'reply' : m.className,
   [...m.querySelectorAll(':scope > .bubble, :scope > .md')].map((n) => n.textContent.trim()).join(' / ')])"""
 
-MARK = """(() => { const m = document.querySelector('#chat > .cl-mark'); if (!m) return null; const t = m.querySelector('.cl-turn');
-  return { spinner: !!m.querySelector('.spinner'), turn: t.hidden ? '' : t.textContent, title: m.title,
+MARK = """(() => { const m = document.querySelector('#chat > .cl-mark'); if (!m) return null;
+  return { spinner: !!m.querySelector('.spinner'), turn: m.querySelector('.cl-turn') ? 'drawn' : '', title: m.title,
            after: [...document.querySelectorAll('#chat > .msg')].every((n) => !!(n.compareDocumentPosition(m) & Node.DOCUMENT_POSITION_FOLLOWING)),
            over: m.nextElementSibling === document.querySelector('#chat > .msg.waiting'),
            others: [...document.querySelectorAll('#chat > .inflight')].filter((n) => getComputedStyle(n).display !== 'none').length }; })()"""
@@ -194,8 +195,8 @@ def mixed() -> list[dict]:
             assistant(f"[for {OWNER}] A demo step needs your answer.", 5)]
 
 
-SHOWN = [["me", EN], ["reply", "The demo build passed."], ["reply", "A demo step needs your answer."]]
-NEVER = ["Reading the build log", "subagent is narrating", "Peer text", "Checking the peer", "Noted for the record", "Filed the finished job", "job finished",
+SHOWN = [["me", EN], ["reply", "Reading the build log first."], ["reply", "The demo build passed."], ["reply", "A demo step needs your answer."]]
+NEVER = ["subagent is narrating", "Peer text", "Checking the peer", "Noted for the record", "Filed the finished job", "job finished",
          "Second note"]
 
 
@@ -211,13 +212,13 @@ def test_only_the_owners_messages_and_the_replies_to_them_are_drawn_also_as_the_
     assert cards == 0 and not [w for w in NEVER if w in words], words
     browser.evaluate("window.__first = document.querySelector('#chat > .msg'); ''")
     append(served, human("And the tests?", 6), assistant("Running them now, one moment.", 6, stop="tool_use", tool=True), tool_result(6))
-    thread_is(browser, SHOWN + [["me", "And the tests?"]])
+    thread_is(browser, SHOWN + [["me", "And the tests?"], ["reply", "Running them now, one moment."]])
     append(served, assistant("All the tests passed.", 7))
-    thread_is(browser, SHOWN + [["me", "And the tests?"], ["reply", "All the tests passed."]])
+    thread_is(browser, SHOWN + [["me", "And the tests?"], ["reply", "Running them now, one moment."], ["reply", "All the tests passed."]])
     append(served, task(8), assistant("Another job was filed.", 8), human("Thanks.", 9))
-    thread_is(browser, SHOWN + [["me", "And the tests?"], ["reply", "All the tests passed."], ["me", "Thanks."]])
+    thread_is(browser, SHOWN + [["me", "And the tests?"], ["reply", "Running them now, one moment."], ["reply", "All the tests passed."], ["me", "Thanks."]])
     words, cards = browser.evaluate(clean)
-    assert cards == 0 and "Running them now" not in words and "Another job" not in words, words
+    assert cards == 0 and "Another job" not in words, words
     assert browser.evaluate("window.__first === document.querySelector('#chat > .msg')"), "a drawn message is not drawn again"
     assert browser.evaluate("!document.querySelector('#chat > .cl-mark')"), "an idle session has no working mark"
 
@@ -294,37 +295,35 @@ def test_the_composer_sends_the_session_views_request(served, browser, monkeypat
 
 # ── the working mark ─────────────────────────────────────────────────────────
 @pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
-@pytest.mark.parametrize("asked,turn,shown", [(EN, EN_TURN, True), (KO_OWNER, EN_TURN, False), (KO_OWNER, KO_TURN, True), (EN, KO_TURN, False)],
-                         ids=["latin-latin", "korean-latin", "korean-korean", "latin-korean"])
-def test_the_working_mark_shows_the_turns_words_only_in_the_language_of_the_owners_last_message(served, browser, monkeypatch, asked, turn, shown):
-    write(served, human(asked, 1), assistant(turn + "\n\nMore detail follows.", 1, stop="tool_use", tool=True), tool_result(1))
+@pytest.mark.parametrize("asked,turn", [(EN, EN_TURN), (KO_OWNER, EN_TURN), (KO_OWNER, KO_TURN)], ids=["latin-latin", "korean-latin", "korean-korean"])
+def test_the_turns_words_are_replies_in_the_thread_and_stay_when_it_ends_while_the_mark_is_the_spinner_alone(served, browser, monkeypatch, asked, turn):
+    write(served, human(asked, 1), assistant(turn, 1, stop="tool_use", tool=True), tool_result(1))
     open_chat(browser, served, monkeypatch)
-    thread_is(browser, [["me", asked]])
+    thread_is(browser, [["me", asked], ["reply", turn]])
     assert wait_for(browser, "!!document.querySelector('#chat > .cl-mark')", 20.0)
     m = browser.evaluate(MARK)
-    assert m["spinner"] and m["turn"] == (turn if shown else "") and m["after"] and m["others"] == 0 and m["title"], m
-    # the next line of the same turn takes its place under the same rule
+    assert m["spinner"] and m["turn"] == "" and m["after"] and m["others"] == 0 and m["title"], m
+    # a progress line between two tool calls is a reply too, below the first line
     second = turn.replace(".", " again.")
     append(served, assistant(second, 2, stop="tool_use", tool=True), tool_result(2))
-    if shown:
-        assert wait_for(browser, f"document.querySelector('#chat .cl-turn').textContent === {json.dumps(second)}", 20.0), browser.evaluate(MARK)
-    thread_is(browser, [["me", asked]])
-    assert browser.evaluate(MARK)["turn"] == (second if shown else "")
-    # the reply ends the turn: the mark goes
+    thread_is(browser, [["me", asked], ["reply", turn], ["reply", second]])
+    # the final reply ends the turn: the mark goes and the lines written on the way stay above the final reply, drawn as a reply is
     append(served, assistant("The reply.", 3))
     session_status(served, "idle")
     assert wait_for(browser, "!document.querySelector('#chat > .cl-mark')", 20.0)
-    thread_is(browser, [["me", asked], ["reply", "The reply."]])
+    thread_is(browser, [["me", asked], ["reply", turn], ["reply", second], ["reply", "The reply."]])
+    same = browser.evaluate("(() => { const r = [...document.querySelectorAll('#chat > .msg.assistant')].map((m) => { const c = getComputedStyle(m.querySelector(':scope > .md')); "
+                            "return [c.fontSize, c.color]; }); return r.length === 3 && r.every((x) => x[0] === r[0][0] && x[1] === r[0][1]); })()")
+    assert same, "the lines written on the way are drawn as a reply is"
 
 
 @pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
-def test_a_message_just_sent_sets_the_language_the_mark_is_held_against(served, browser, monkeypatch):
+def test_a_message_just_sent_takes_its_side_of_the_mark(served, browser, monkeypatch):
     write(served, human(KO_OWNER, 1), assistant(EN_TURN, 1, stop="tool_use", tool=True), tool_result(1))
     open_chat(browser, served, monkeypatch)
     assert wait_for(browser, "!!document.querySelector('#chat > .cl-mark')", 20.0)
-    assert browser.evaluate(MARK)["turn"] == ""
     send(browser, "go on in English please")
-    assert wait_for(browser, f"document.querySelector('#chat .cl-turn').textContent === {json.dumps(EN_TURN)}", 10.0), browser.evaluate(MARK)
+    assert wait_for(browser, "!!document.querySelector('#chat > .msg.local')", 10.0)
     m = browser.evaluate(MARK)
     assert m["over"], "the mark stands above the waiting bubble"
     # the turn's reply arrives and another turn starts: both are what reached Claude, so both go in above the mark
@@ -704,7 +703,7 @@ def hostile(served) -> list[dict]:
 
 # the layer's own tables, images, code blocks and bubbles: MEASURE leaves tables to sala's rule for every session, which the layer replaces
 INSIDE = """(() => { const vw = document.documentElement.clientWidth, out = [];
-  for (const n of document.querySelectorAll('#chat .md table, #chat .md table *, #chat img, #chat a.link-card, #chat .cl-mark, #chat .cl-turn')) {
+  for (const n of document.querySelectorAll('#chat .md table, #chat .md table *, #chat img, #chat a.link-card, #chat .cl-mark')) {
     if (!n.getClientRects().length) continue;
     const r = n.getBoundingClientRect();
     if (r.width && (r.right > vw + 0.5 || r.left < -0.5)) out.push(n.tagName + ' ' + (n.textContent || '').trim().slice(0, 24) + ' ' + Math.round(r.right));
@@ -715,7 +714,7 @@ INSIDE = """(() => { const vw = document.documentElement.clientWidth, out = [];
     stacked: t.classList.contains('cl-stacked') }));
   const images = [...document.querySelectorAll('#chat .msg img')];
   return { out: out.slice(0, 8), clipped: clipped.slice(0, 8), tables, images: images.length, loaded: images.every((i) => i.complete && i.naturalWidth > 0),
-           pending: document.querySelectorAll('#chat > .msg.local').length, mark: !!document.querySelector('#chat > .cl-mark .cl-turn:not([hidden])') }; })()"""
+           pending: document.querySelectorAll('#chat > .msg.local').length, mark: !!document.querySelector('#chat > .cl-mark') }; })()"""
 
 
 def check_layer(browser, width: int) -> dict:
@@ -730,7 +729,7 @@ def check_layer(browser, width: int) -> dict:
 
 
 def hostile_ready(browser) -> None:
-    assert wait_for(browser, "document.querySelectorAll('#chat > .msg').length >= 3 && !!document.querySelector('#chat .cl-turn:not([hidden])') && "
+    assert wait_for(browser, "document.querySelectorAll('#chat > .msg').length >= 3 && !!document.querySelector('#chat > .cl-mark') && "
                              "!!document.querySelector('#chat .msg img') && "
                              "[...document.querySelectorAll('#chat .msg img')].every((i) => i.complete && i.naturalWidth > 0) && "
                              "document.querySelectorAll('#chat-strip-wait-panel .wait-row').length === 2", 30.0), browser.evaluate(INSIDE)
@@ -856,7 +855,7 @@ def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, b
     if width < 700:
         browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
         assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
-    assert wait_for(browser, "document.querySelectorAll('#chat > .msg').length >= 3 && !!document.querySelector('#chat .cl-turn:not([hidden])') && "
+    assert wait_for(browser, "document.querySelectorAll('#chat > .msg').length >= 3 && !!document.querySelector('#chat > .cl-mark') && "
                              "!!document.querySelector('#chat .msg img') && "
                              "[...document.querySelectorAll('#chat .msg img')].every((i) => i.complete && i.naturalWidth > 0) && "
                              "document.querySelectorAll('#chat-strip-wait .wait-row').length === 24", 30.0), browser.evaluate(INSIDE)
@@ -999,14 +998,16 @@ def test_a_commands_line_and_output_are_in_the_layers_thread_and_the_output_take
 
 
 @pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
-def test_a_commands_output_leaves_the_open_turns_words_beside_the_mark(served, browser, monkeypatch):
+def test_a_commands_output_leaves_the_open_turns_words_in_the_thread(served, browser, monkeypatch):
     write(served, human(KO_OWNER, 1), assistant(KO_TURN, 2, stop="tool_use", tool=True), tool_result(2))
     open_chat(browser, served, monkeypatch)
-    assert wait_for(browser, f"(({MARK}) || {{}}).turn === {json.dumps(KO_TURN)}", 20.0), browser.evaluate(MARK)
+    thread_is(browser, [["me", KO_OWNER], ["reply", KO_TURN]])
+    assert wait_for(browser, "!!document.querySelector('#chat > .cl-mark')", 20.0)
     # the stream's append hands the line over as the transcript's page would
     output = {"uuid": "o-1", "role": "user", "blocks": [{"kind": "bang_output", "label": "command output", "text": "plain output", "truncated": False}]}
-    handed = f"SalaThreadLayer.append(state.byName.get(state.selected), {{ messages: [{json.dumps(output)}] }}); ({MARK}).turn"
-    assert browser.evaluate(handed) == KO_TURN
+    browser.evaluate(f"SalaThreadLayer.append(state.byName.get(state.selected), {{ messages: [{json.dumps(output)}] }}); ''")
+    thread_is(browser, [["me", KO_OWNER], ["reply", KO_TURN]])
+    assert browser.evaluate(MARK)["spinner"]
 
 
 HOW = "[...document.querySelectorAll('#chat .cl-ask-how')].map((n) => [n.textContent, n.getClientRects().length > 0])"
@@ -1353,11 +1354,10 @@ def test_a_replys_images_questions_api_error_and_interrupt_are_in_the_layers_thr
 
 
 @pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
-def test_the_interrupt_line_takes_no_pending_bubble_and_says_nothing_of_the_owners_language(served, browser, monkeypatch):
+def test_the_interrupt_line_takes_no_pending_bubble(served, browser, monkeypatch):
     write(served, human(KO_OWNER, 1), interrupt(1), assistant(KO_TURN, 2, stop="tool_use", tool=True), tool_result(2))
     open_chat(browser, served, monkeypatch)
     assert wait_for(browser, "document.querySelectorAll('#chat > .msg.user').length === 2 && !!document.querySelector('#chat > .cl-mark')", 20.0)
-    assert browser.evaluate(MARK)["turn"] == KO_TURN, "held against the owner's own last message, not the interrupt line"
     write(served, human("go on", 3))
     browser.evaluate("SalaThreadLayer.refresh()")
     thread_is(browser, [["me", "go on"]])

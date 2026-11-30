@@ -18,8 +18,8 @@
    `after` a cursor: `after` gives the turns that START at or after its cursor, so a reply of a turn that was open at the last read would never come.
    A newest page that does not reach what is held (a long time away) is followed back with `before` until it does.
 
-   THE WORKING MARK shows while the thread says `busy`. Beside its spinner is the first line of what the open turn wrote last (from the stream's appends),
-   only when that line is in the language of the owner's last message (langOf); otherwise the spinner is alone.
+   THE WORKING MARK shows while the thread says `busy`: the spinner alone. What the turn has written so far, its first line and its progress lines among
+   them, is in the thread above it as replies (chatthread.py), not beside the spinner.
 
    NO SIDEWAYS SCROLL: chatlayer.css wraps what can wrap, and a table that still does not fit its column is drawn row by row (fitTables).
 
@@ -29,32 +29,10 @@ window.SalaThreadLayer = (() => {
   const LIVE_N = 40;        // messages a live read asks for: what changed is at the end
   const GAP_PAGES = 10;     // older pages followed to reach what is held, before what is held is let go
   const FOCUS_PAGES = 40;   // older pages read to reach the entry a Search result names
-  const TURN_MAX = 200;
   const IN = "data-cl-in";  // on #chat while the thread is in, or its read failed: chatlayer.css shows the strip's rows only then
   const LOADING = '.empty[data-i18n="app.loadingTranscript"]';
 
   /* ---------- pure parts (held by web/tests/test_chat_layer.py in node) ---------- */
-  const CODE_BLOCK = /```[\s\S]*?(```|$)/g;
-  // "ko", "latin" or null, by words. Code and addresses say nothing about a language. Korean when three words in ten or more hold Hangul (Korean prose
-  // keeps its English names); Latin when seven in ten or more are Latin ones; else (no letters, another script) null, which matches nothing
-  function langOf(text) {
-    const words = String(text || "").replace(CODE_BLOCK, " ").replace(/`[^`]*`/g, " ").replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, " ")
-      .split(/\s+/).filter((w) => /\p{L}/u.test(w));
-    if (!words.length) return null;
-    const hangul = words.filter((w) => /\p{Script=Hangul}/u.test(w)).length;
-    if (hangul * 10 >= words.length * 3) return "ko";
-    const latin = words.filter((w) => /\p{Script=Latin}/u.test(w) && !/\p{Script=Hangul}/u.test(w)).length;
-    return latin * 10 >= words.length * 7 ? "latin" : null;
-  }
-  // the first line of a reply's markdown that says something, as plain words on one line
-  function firstLine(text) {
-    for (const raw of String(text || "").replace(CODE_BLOCK, "\n").split("\n")) {
-      const line = raw.replace(/^\s*(?:#{1,6}|>|[-*+]|\d+\.)\s+/, "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|__|`/g, "")
-        .replace(/\s+/g, " ").trim();
-      if (/[\p{L}\p{N}]/u.test(line)) return [...line].slice(0, TURN_MAX).join("");
-    }
-    return "";
-  }
   // `held` ({items, before, start}) joined with the newest messages (`page`, the same shape), by uuid. `before` and `start` are those of the oldest
   // message kept
   function mergePage(held, page) {
@@ -73,7 +51,7 @@ window.SalaThreadLayer = (() => {
 
   /* ---------- state ---------- */
   // one object per opened thread: a read that comes back for another one (`mine !== st`) is dropped
-  const fresh = () => ({ name: null, gone: false, sid: null, items: [], before: null, start: false, loaded: false, busy: false, turn: null, ending: null,
+  const fresh = () => ({ name: null, gone: false, sid: null, items: [], before: null, start: false, loaded: false, busy: false, ending: null,
     reading: false, again: false, soon: 0, retry: 0, delay: RETRY_MS, readAt: 0, failed: false,
     olderBusy: false, olderFailed: false, olderAt: 0, focusing: false, nodes: new Map() });
   let st = fresh();
@@ -129,37 +107,21 @@ window.SalaThreadLayer = (() => {
     applyLive(null);    // a reset takes the live block with it, as in the session view: the stream sends it again while the command runs
     olderReset(null);   // the session view's paging of the whole transcript stays off here
     noteModel(d.messages);
-    st.turn = null;
-    track(d.messages);
     render();
     refresh();
   }
   function append(s, d) {
     if (st.name !== s.name) return;
     noteModel(d.messages);
-    track(d.messages);
     // the output of a "!" command: its live block, named here by its title, goes when the output box is drawn (refresh)
     const block = $("#live-bang");
     if (block && d.messages.some(hasOutputBox)) st.ending = block.title;
-    paintMark();
     soon();
   }
   const hasOutputBox = (m) => m.blocks.some((b) => b.kind === "bang_output");
   function status(s) {
     if (st.name === s.name) soon();
   }
-  // the open turn's last written text: a message of the owner's, or a kept line (a turn something else started), ends it
-  const NO_WORDS = ["tool_result", "notice", "bang_output"];   // a line of these alone is a call's or a command's output, not a message
-  function track(msgs) {
-    for (const m of msgs) {
-      if (m.role === "kept" || (m.role === "user" && m.blocks.some((b) => !NO_WORDS.includes(b.kind)))) st.turn = null;
-      else if (m.role === "assistant") {
-        const text = m.blocks.filter((b) => b.kind === "text").map((b) => b.text).join("\n").trim();
-        if (text) st.turn = { uuid: m.uuid, text };
-      }
-    }
-  }
-
   /* ---------- reading the thread ---------- */
   async function read(name, query) {
     const url = "api/chat/thread" + query + (query ? "&" : "?") + "replies=1";
@@ -396,7 +358,6 @@ window.SalaThreadLayer = (() => {
     want.push(...pending.slice(0, at), ...(st.busy ? [ui.mark] : []), ...pending.slice(at));
     const marked = markIn(st.loaded || st.failed);   // before the scroll below, which then counts the strip's height
     paintOlder();
-    paintMark();
     const moved = place(chat, want), fitted = fitAsks();
     if (moved || fitted || marked) {
       if (pinned) { if (state.tab === "chat") scrollToBottom(); }
@@ -423,27 +384,6 @@ window.SalaThreadLayer = (() => {
   }
   // a message the owner wrote: the interrupt line, a command's output and a question's answer stand on their side of the thread and are none
   const ownWords = (m) => m.role === "user" && !m.interrupt && !m.output && !m.answer;
-  // the owner's last message: the one still on its way, else the newest in the thread
-  function ownerLast() {
-    const sent = state.pending.filter((p) => p.session === st.name && p.status !== "failed" && p.status !== "held" && p.state !== "held");
-    if (sent.length) return sent[sent.length - 1].text;
-    for (let i = st.items.length - 1; i >= 0; i--) {
-      if (ownWords(st.items[i])) return st.items[i].blocks.filter((b) => b.kind === "text").map((b) => b.text).join("\n");
-    }
-    return "";
-  }
-  function turnLine() {
-    const t = st.turn;
-    if (!st.busy || !t || st.items.some((m) => m.uuid === t.uuid)) return "";   // a reply that is in the thread is read there
-    const line = firstLine(t.text), lang = langOf(line);
-    return lang && lang === langOf(ownerLast()) ? line : "";
-  }
-  function paintMark() {
-    if (!ui) return;
-    const line = turnLine();
-    if (ui.turn.textContent !== line) ui.turn.textContent = line;
-    ui.turn.hidden = !line;
-  }
   // a table that does not fit its column is drawn row by row, each cell after its column's heading
   function fitTables() {
     const tables = [...$("#chat").querySelectorAll(".md table")];
@@ -477,15 +417,14 @@ window.SalaThreadLayer = (() => {
       older: el("div", { class: "cl-older", role: "status", "aria-live": "polite" }),
       fail: el("div", { class: "cl-fail", role: "status" }, el("span", tx("app.newer.failed")),
         el("button", { type: "button", ...tx("app.pend.retry"), onclick: () => refresh() })),
-      turn: el("span", { class: "cl-turn", hidden: true }),
       empty: new Map(),
       fitting: false,
       olderObs: new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && !st.olderFailed) loadOlderThread(); },
         { root: pane(), rootMargin: `${OLDER_MARGIN}px 0px 0px 0px` }),
     };
     ui.mark = el("div", { class: "cl-mark", role: "status", ...tx("app.working", null, "title"), ...tx("app.working", null, "aria-label") },
-      el("span", { class: "spinner" }), ui.turn);
-    // a bubble the composer's send adds takes its side of the working mark, and may change the language the mark is held against
+      el("span", { class: "spinner" }));
+    // a bubble the composer's send adds takes its side of the working mark
     new MutationObserver((records) => {
       if (st.name === null) return;
       // app.js putting its loading line here (the open session opened once more): not in again, also when a message sent right then takes the line away
@@ -495,7 +434,6 @@ window.SalaThreadLayer = (() => {
       let over = !!first && ui.mark.nextElementSibling !== first;
       for (let n = ui.mark.nextElementSibling; !first && n && !over; n = n.nextElementSibling) over = n.classList.contains("msg");
       if (over) chat.insertBefore(ui.mark, first);   // no waiting message: at the end
-      paintMark();
     }).observe(chat, { childList: true });
     new ResizeObserver(fitSoon).observe(chat);
     document.addEventListener("sala:question-card", cardChanged);
@@ -510,5 +448,5 @@ window.SalaThreadLayer = (() => {
     SalaI18n.onChange(paintOlder);   // every other word of the layer is rewritten by its data-i18n attribute
   }
 
-  return { takes, sync, reset, append, status, refresh, langOf, firstLine, mergePage, onCard, cardAnswers };
+  return { takes, sync, reset, append, status, refresh, mergePage, onCard, cardAnswers };
 })();

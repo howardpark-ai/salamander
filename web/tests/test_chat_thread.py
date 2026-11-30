@@ -4,9 +4,12 @@ Who wrote a line is chatturns.classify_user's decision (test_chatturns.py holds 
 thread does with them:
   - shown: every message the owner wrote (typed, typed while busy and queued, an accepted suggestion, no promptSource, a queued_command attachment, a slash
     command or a `!` shell command typed in the pane; text and image blocks), the final replies of the turns they started (whatever stop reason, cut off
-    included), and a reply of any other turn only when it opens with the owner's mark, without it;
-  - not shown: tool calls and results, thinking, narration, delivered messages (another session, a task notice, a hook, a line sala typed), command output
-    (without replies=1), sidechain, synthetic and compaction lines, text on the way to a tool call, a line still without a stop reason;
+    included), the words they wrote on the way to a tool call (the first line of a turn and its progress lines, as a text block or as a thinking block
+    labelled narration; they stay above the final reply, with the owner's mark off), and a reply of any other turn only when it opens with the owner's
+    mark, without it;
+  - not shown: tool calls and results, thinking (the kind that is not narration), delivered messages (another session, a task notice, a hook, a line sala
+    typed), command output (without replies=1), sidechain, synthetic and compaction lines, the words a turn something else started wrote on the way to a
+    tool call, a line still without a stop reason;
   - the owner speaking into a delivered turn takes it over; a turn is open until a reply closes it, an interrupt of the owner's turn ends it, their slash
     command turns out to have run locally (which leaves the turn as the command found it), or a `!` command that found no turn open gives its output, so a
     later delivered message's reply needs the mark; the session's answer to a `!` command is the owner's;
@@ -134,7 +137,8 @@ def follow_up(text: str, minute: int = 0) -> dict:
 
 
 def work(minute: int = 0) -> list[dict]:
-    return [assistant("On it.", minute, stop="tool_use", tool=True), tool_result(minute)]
+    """A tool call written with no words before it."""
+    return [assistant("", minute, stop="tool_use", tool=True), tool_result(minute)]
 
 
 def queued_peer(text: str, minute: int = 0) -> dict:
@@ -210,10 +214,12 @@ def scenario() -> list[dict]:
 
 THREAD = [
     ("user", "What is due on Friday?"),
+    ("assistant", "Let me look."),                    # written on the way to a tool call: shown, above the final reply
     ("assistant", "The deck is due at noon."),
     ("assistant", "demo#7 needs your answer today."),
     ("assistant", "The job finished."),
     ("user", "Draw slide 4"),
+    ("assistant", "On it."),
     ("assistant", "And the line is added."),
     ("user", "and slide 5?"),
     ("assistant", "Slide 5 is next."),
@@ -450,15 +456,57 @@ def test_a_final_reply_shows_whatever_stopped_it_and_closes_its_turn(tmp_path, s
     assert msgs == []
 
 
-@pytest.mark.parametrize("kind", ["tool_use", "no stop reason", "synthetic", "sidechain", "meta"])
+@pytest.mark.parametrize("kind", ["no stop reason", "synthetic", "sidechain", "meta"])
 def test_what_is_no_final_reply_is_not_shown_and_leaves_the_turn_open(tmp_path, kind):
-    line = assistant("not the answer", 2, stop={"tool_use": "tool_use", "no stop reason": None}.get(kind, "max_tokens"))
+    line = assistant("not the answer", 2, stop=None if kind == "no stop reason" else "max_tokens")
     if kind == "synthetic":
         line["message"]["model"] = "<synthetic>"
     if kind in ("sidechain", "meta"):
         line["isSidechain" if kind == "sidechain" else "isMeta"] = True
     msgs, sel = thread(tmp_path, [human("go", 1), line])
     assert said(msgs) == [("user", "go")] and sel.open is True
+
+
+# ── words written on the way to a tool call ──────────────────────────────────
+def on_the_way(text: str, minute: int, as_narration: bool = False) -> dict:
+    """A line that says `text` and then calls a tool: the text block Claude Code writes, or (as_narration) the thinking block it labels narration."""
+    d = assistant(text, minute, stop="tool_use", tool=True)
+    if as_narration:
+        d["message"]["content"][0] = {"type": "thinking", "thinking": text, "signature": narration_signature()}
+    return d
+
+
+@pytest.mark.parametrize("as_narration", [False, True], ids=["text block", "narration thinking block"])
+def test_words_before_the_first_tool_call_and_between_calls_stay_above_the_final_reply(tmp_path, as_narration):
+    lines = [human("Check the build", 1),
+             on_the_way("Opening the build log.", 1, as_narration), tool_result(1),
+             thinking("weighing the options", 2),
+             on_the_way("The log is long, reading the failure.", 3, as_narration), tool_result(3),
+             assistant("The build fails on one test.", 4)]
+    msgs, sel = thread(tmp_path, lines)
+    assert said(msgs) == [("user", "Check the build"), ("assistant", "Opening the build log."),
+                          ("assistant", "The log is long, reading the failure."), ("assistant", "The build fails on one test.")]
+    assert sel.open is False                         # they are still there once the turn has ended
+    assert all(b["kind"] == "text" for m in msgs for b in m["blocks"])
+    assert "weighing the options" not in json.dumps(msgs)      # real thinking is not words written to the owner
+    open_msgs, open_sel = thread(tmp_path, lines[:-1])         # and they show while the turn is still open
+    assert open_sel.open is True and said(open_msgs) == said(msgs)[:3]
+
+
+def test_words_on_the_way_to_a_tool_call_lose_the_owners_mark_and_keep_the_calls_out(tmp_path):
+    msgs, _ = thread(tmp_path, [human("go", 1), on_the_way("[for Rowan] Starting now.", 1), tool_result(1), assistant("Done.", 2)])
+    assert said(msgs) == [("user", "go"), ("assistant", "Starting now."), ("assistant", "Done.")]
+    assert all(b["kind"] == "text" for m in msgs for b in m["blocks"])
+
+
+def test_words_on_the_way_to_a_tool_call_of_a_turn_something_else_started_stay_hidden(tmp_path):
+    lines = [peer(PEER + "Please review.", 1), on_the_way("Looking at it.", 1), tool_result(1), on_the_way("Still reading.", 2, True), tool_result(2)]
+    assert thread(tmp_path, lines + [assistant("Reviewed.", 3)])[0] == []
+    msgs, _ = thread(tmp_path, lines + [assistant("[for Rowan] Reviewed, one thing to fix.", 3)])
+    assert said(msgs) == [("assistant", "Reviewed, one thing to fix.")]
+    # the owner speaking into it takes the turn over: what is written after that shows, what was written before stays hidden
+    msgs, _ = thread(tmp_path, lines + [human("what is it?", 3), on_the_way("Checking.", 3), tool_result(3), assistant("A review.", 4)])
+    assert said(msgs) == [("user", "what is it?"), ("assistant", "Checking."), ("assistant", "A review.")]
 
 
 # ── a turn with no reply ─────────────────────────────────────────────────────
@@ -708,11 +756,11 @@ def test_a_reply_before_a_refusal_in_an_earlier_turn_is_not_taken_by_the_owners_
 
 
 def test_a_refused_reply_that_made_a_tool_call_keeps_what_the_tool_row_drew(tmp_path):
-    """The thread draws no tool row (a line with a tool call is no final reply), so there is nothing of it to keep or lose: only the reply's text goes."""
+    """The thread draws no tool row, so there is nothing of it to keep or lose; the words written on the way to the call stay, only the refused reply goes."""
     lines = [human("go", 1), assistant("Checking.", 2, stop="tool_use", tool=True), tool_result(2), assistant("The answer.", 3), *refusal(4),
              assistant("The answer, again.", 5)]
     msgs, _ = thread(tmp_path, lines)
-    assert said(msgs) == [("user", "go"), ("assistant", "The answer, again.")]
+    assert said(msgs) == [("user", "go"), ("assistant", "Checking."), ("assistant", "The answer, again.")]
 
 
 def test_the_texts_never_decide_it(tmp_path):
