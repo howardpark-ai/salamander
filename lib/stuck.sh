@@ -334,12 +334,13 @@ sq_board_press() {  # <pane> <number> <preview 0|1> <label> → 0 when the key w
     return 0
 }
 sq_board_answer() {  # <session> <key prefix> <pane> <hash> — the item is open for this window: read the pick and press it when it is safe
-    local sess=$1 k=$2 pane=$3 hash=$4 item ans r i n="" lab want pv=0
+    local sess=$1 k=$2 pane=$3 hash=$4 item ans r i n="" lab want pv=0 raised
     sq_get_r item "$k.bitem"
     ans=$(sq_board_run POLL SALA_QUESTION_ITEM="$item" </dev/null) || return 0
     ans=${ans%%$'\n'*}; [ -n "$ans" ] || return 0   # not answered yet
     if pane_watched "$sess"; then sq_board_note "$k" "$sess: $item is answered ($ans), held: somebody is at the pane"; return 0; fi
-    r=$(sq_read "$pane") && [ "${r%%$'\t'*}" = "$hash" ] || { sq_board_note "$k" "$sess: $item is answered, held: the window is not the one it was raised for"; return 0; }
+    sq_get_r raised "$k.bhash"   # the window the item was raised for, as the state recorded it: the screen is read again right before the key
+    r=$(sq_read "$pane") && [ -n "$raised" ] && [ "${r%%$'\t'*}" = "$raised" ] || { sq_board_note "$k" "$sess: $item is answered, held: the window is not the one it was raised for"; return 0; }
     sq_opts_load "$pane" && [ "$SQ_OPT_STATUS" = ok ] || { sq_board_note "$k" "$sess: $item is answered, held: the window is not one the board path answers"; return 0; }
     want=${ans,,}; want=${want//[[:space:]]/ }
     for i in "${!SQ_OPT_L[@]}"; do lab=${SQ_OPT_L[i]}; [ "$lab" = "$ans" ] && { n=${SQ_OPT_N[i]}; break; }; done
