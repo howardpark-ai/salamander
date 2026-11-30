@@ -3,7 +3,8 @@
 Held:
   - the script's pure parts, run under node from the marked block: a board text is split into text and `[text](url)` links (http and https only, nothing
     else is read as markup, a script address is no link), a link of this site's `/mockup/<n>` is told from another origin's, a board's time is read as
-    seconds, ms or a date, and the parts of an item with words are told from the empty ones (a blank string is empty, a canvas needs an address or a number);
+    seconds, ms or a date, and the parts of an item with words are told from the empty ones (a blank string is empty, a canvas needs an address or a number), and the mover line shows the chat session's display name for the chat session's own name (or no mover) and any other
+    mover as the board's word;
   - the page at /v3 loads the script after the rail's and before app.js and the sheet after the rail's, the page at `/` loads neither, both files are served;
   - every rule of the sheet sits under html[data-ui="v3"], and the sheet sets no colour of its own (the page's variables, so both schemes and the menu's choice);
   - `node --check` passes; the script never writes HTML (no innerHTML, no insertAdjacentHTML), binds no hover listener, and every link it makes has `rel`;
@@ -78,6 +79,19 @@ def test_the_parts_of_an_item_with_words_are_told_from_the_empty_ones():
     empty = words("shape(a)", {"brief": "  \n", "description": "", "ask": None, "step": 5, "canvases": "x"})
     assert empty == {"brief": False, "description": False, "ask": False, "step": False, "canvases": []}
     assert words("shape(a)", None)["canvases"] == []
+
+
+@needs_node
+def test_the_mover_line_shows_the_chat_sessions_display_name_and_any_other_mover_as_the_board_words_it():
+    args = lambda mover, session="chat-main", display="Maple": {"m": mover, "s": session, "d": display}  # noqa: E731
+    word = lambda a: words("moverWord(a.m, a.s, a.d)", a)  # noqa: E731
+    assert word(args("chat-main")) == "Maple", "the chat session's own name on the board shows its display name"
+    assert word(args("  chat-main ")) == "Maple"
+    assert word(args("")) == "Maple" and word(args(None)) == "Maple", "no mover at all shows the display name too"
+    assert word(args("worker-two")) == "worker-two", "a mover with no known display name is the board's word as is"
+    assert word(args(" worker-two ")) == "worker-two"
+    assert word(args("chat-main", display="")) == "chat-main" and word(args("chat-main", session="")) == "chat-main", "no display name known"
+    assert word(args("", display="")) == ""
 
 
 def test_the_page_at_v3_loads_the_script_after_the_rails_and_before_app_js_and_the_old_page_loads_neither(client):

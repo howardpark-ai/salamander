@@ -19,7 +19,8 @@
    The sheet is a layer, as the sidebar drawer is: app.js defineLayer("item", SalaV3Item.layer(...)) gives it the page's one history stack, so the
    browser's Back, the OS's and the Back button close it, one entry per open, and the chat stays mounted underneath (made inert, never hidden or
    taken out), which keeps its scroll and the composer's draft. Escape is the page's (closeTopLayer). The focus stays in the sheet and goes back to
-   the title when it closes. The mover line is the board's word for who has the move, else the chat session's display name; never a tmux name. */
+   the title when it closes. The mover line shows the chat session's display name (chatView.data.name, the api/config chatName value) for
+   the chat session's own name on the board (chatView.data.session) and when the item names no mover; any other mover is the board's word as it is. */
 (function () {
   const root = document.documentElement;
   if (root.dataset.ui !== "v3" || typeof SalaI18n === "undefined") return;
@@ -62,6 +63,13 @@
       brief: has(it.brief), description: has(it.description), ask: has(it.ask), step: has(it.step),
       canvases: (Array.isArray(it.canvases) ? it.canvases : []).filter((c) => c && typeof c === "object" && (has(c.url) || c.number)),
     };
+  }
+  // Who has the move, as the sheet words it: the chat session's display name for the chat session's own name (or for no mover at all), else the board's word as is.
+  function moverWord(mover, session, display) {
+    const word = has(mover) ? mover.trim() : "";
+    const shown = has(display) ? display.trim() : "";
+    if (!word) return shown;
+    return shown && has(session) && word === session.trim() ? shown : word;
   }
   // </item-words>
 
@@ -137,8 +145,8 @@
     return a;
   }
   function paintFacts(item) {
-    const chat = typeof chatView !== "undefined" && chatView.data && typeof chatView.data.name === "string" ? chatView.data.name : "";
-    const who = has(item.mover) ? item.mover.trim() : chat;
+    const d = typeof chatView !== "undefined" && chatView.data ? chatView.data : {};
+    const who = moverWord(item.mover, d.session, d.name);
     const at = updatedMs(item.updated);
     whoNode.textContent = who;
     sinceNode.textContent = at && typeof relTime === "function" ? relTime(at, Date.now()) : "";
