@@ -36,6 +36,9 @@ import lanewords   # the lane words (lib/lanewords.py): an X-Model-Lane= still s
 RUNS_WITH = ("servers", "sessions", "home")
 UNPLACED = "unplaced"
 LANES = ("subscription-1", "bedrock", "aws-platform", "api", "subscription-2", "sdk", "none")
+# `add --lane L` runs the script as `salamander lane exec L -- …`; none (no model call) and api and sdk (a key read in a shell: lane exec has no environment to hand a job) stay bare
+WRAPPED_LANES = tuple(l for l in LANES if l not in ("none", "api", "sdk"))
+LANE_EXEC = "%%h/.local/bin/salamander lane exec %s -- "
 # a job's project, in the label the web UI's Agents table shows as an agent's name tooltip (sessions.py: scope + "/" + the project's title)
 PROJECT_RE = re.compile(r"^[a-z][a-z0-9-]*/[a-z0-9][a-z0-9._-]*$")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -57,7 +60,7 @@ USAGE = {
     "add": "usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule SCHEDULE …] --description \"…\" --lane LANE\n"
            "                    --project PROJECT [--runs-with PLACEMENT] [--note \"…\"] [--args \"…\"] [--scope user|system] [--checkout DIR]\n"
            "  REPO      %s\n  SCHEDULE  an OnCalendar expression (\"*-*-* 03:00:00 UTC\", \"daily\") or OnXxx=value (\"OnBootSec=5min\", \"OnUnitActiveSec=1h\")\n"
-           "  LANE      " + " | ".join(LANES) + "   (the model lane the script runs on; none = no model call)\n"
+           "  LANE      " + " | ".join(LANES) + "   (the model lane the script runs on; none = no model call; any lane but none, api and sdk runs it as `salamander lane exec LANE -- SCRIPT`, and the run clears the credentials and lane variables the unit set)\n"
            "  PROJECT   scope/project, as an agent's name tooltip on the Agents table shows it (for example team/demo, team/web-app)\n"
            "            (the job's category on the Overview's Schedules tab; kept as X-Project= in the service's [Unit])\n"
            "  --runs-with " + " | ".join(RUNS_WITH) + "   where the job runs when the fleet moves (kept as X-Runs-With=): servers = with the servers, sessions = with the\n"
@@ -241,6 +244,9 @@ def schedule_of(timer_text):
     return [f"{k}={v}" for k, v in unit_sections(timer_text).get("Timer", []) if k in ONKEYS and v]
 
 
+LANE_WRAPPER = re.compile(r"^\s*(?:\S*/)?salamander\s+lane\s+exec\s+\S+\s+--(?:\s+|$)")
+
+
 def find_script(service_text, repos):
     """The script a service runs: its ExecStart's first existing file that lies in a known repo, else in any git repo, else the first
     outside the system directories (schedules.py pick_script). A path is a token or a %h/~ path anywhere in the line (bash -c '…')."""
@@ -248,7 +254,7 @@ def find_script(service_text, repos):
     for k, v in unit_sections(service_text).get("Service", []):
         if k != "ExecStart":
             continue
-        v = v.lstrip("-@:+!")
+        v = LANE_WRAPPER.sub("", v.lstrip("-@:+!"), count=1)   # `salamander lane exec LANE --` is the launcher, not the job's script
         try:
             toks = shlex.split(v)
         except ValueError:
@@ -792,6 +798,8 @@ def cmd_add(args):
     ex = exec_line(script, args_text)
     if ex is None:
         die("--script %s is not executable and is neither .py nor .sh: chmod +x it" % tilde(script), "add")
+    if o["lane"] in WRAPPED_LANES:
+        ex = LANE_EXEC % o["lane"] + ex   # the run goes through the lane's login (salamander lane exec), not bare
     sched = []
     for s in o["schedule"]:
         line, err = valid_schedule(s)

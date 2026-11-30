@@ -1,0 +1,6 @@
+### `sala job add --lane` runs the job through the lane (`tests/jobs.sh`) (Mon Nov 30th 2026)
+
+Why: a scheduled job added with a lane recorded the lane in `X-Model-Lane=` but ran its script bare, so it did not use the lane's login. `add` now writes `ExecStart=%h/.local/bin/salamander lane exec LANE -- SCRIPT`, the form the other lane units use.
+Covered, in the `add` section of `tests/jobs.sh`: `--lane subscription-1` wraps a plain script; `--lane bedrock` keeps the `uv run --script` line and its arguments after the wrapper; `--lane max` is written with the current code, `subscription-1`; `--lane none` and `--lane sdk` (no environment to hand a job) and `--lane api` (the existing `.py` case) stay bare; an unknown lane is refused with the usual message and writes no file. Each wrapper assertion fails if `cmd_add` stops wrapping.
+Also in the `add` section: with `~/.local/bin/salamander` a symlink into one repo and the script in another, a `--lane bedrock` unit and a `--lane none` unit both scan to the script's path and the script's repo as owner (`find_script` skips the `lane exec LANE --` wrapper).
+Not covered, and why: `lane exec` itself and a unit actually started by systemd (the `lane` suite holds `lane exec`; the unit manager is a stub here). A unit already installed is not rewritten: `add` only writes new units.
