@@ -112,7 +112,7 @@ def test_the_chips_filter_the_rows_and_the_count_follows(served, browser):
 DETAIL = """((i) => { const li = document.querySelectorAll("#hx-rows .hx-row")[i], b = li.querySelector(".hx-more"), _s = b.scrollIntoView({ block: "center" }), p = document.getElementById(b.getAttribute("aria-controls")),
   r = p.getBoundingClientRect(), br = b.getBoundingClientRect();
   return { open: !p.hidden, expanded: b.getAttribute("aria-expanded"), x: br.left + br.width / 2, y: br.top + br.height / 2, left: r.left, right: r.right,
-    vw: document.documentElement.clientWidth, values: [...p.querySelectorAll(".hx-vl")].map((l) => [l.children[0].textContent, l.children[1].textContent]) }; })"""
+    vw: document.documentElement.clientWidth, values: [...p.querySelectorAll(".hx-vl:not(.hx-x)")].map((l) => [l.children[0].textContent, l.children[1].textContent]) }; })"""
 
 TIP = """(() => { const b = document.querySelector("#hx-tip-btn"), p = document.querySelector("#hx-tip"), r = p.getBoundingClientRect(), br = b.getBoundingClientRect();
   return { open: !p.hidden, expanded: b.getAttribute("aria-expanded"), x: br.left + br.width / 2, y: br.top + br.height / 2, left: r.left, right: r.right,
@@ -230,11 +230,11 @@ def test_a_rows_details_hold_its_virtues_and_open_on_a_click_only(served, browse
     assert d["open"] and d["values"] == [["Strength", "stops the step"], ["Token", "0"], ["Speed", "~20 ms per turn"], ["Compute", "0"],
                                          ["Availability", "every session"], ["Coherence", "agrees with 2 others"]], d
     assert d["left"] >= 0 and d["right"] <= d["vw"], d
-    other = browser.evaluate(f"{DETAIL}(1)")
-    click(browser, other["x"], other["y"])                           # opening another row's details shuts the first
-    assert browser.evaluate(f"{DETAIL}(1)")["open"] and not browser.evaluate(f"{DETAIL}(0)")["open"]
+    other = browser.evaluate(f"{DETAIL}(7)")
+    click(browser, other["x"], other["y"])                           # (a row far enough down that the first one's longer box does not cover it) opening another row's details shuts the first
+    assert browser.evaluate(f"{DETAIL}(7)")["open"] and not browser.evaluate(f"{DETAIL}(0)")["open"]
     click(browser, other["x"], other["y"])                           # a second click shuts it
-    assert not browser.evaluate(f"{DETAIL}(1)")["open"]
+    assert not browser.evaluate(f"{DETAIL}(7)")["open"]
     d = browser.evaluate(f"{DETAIL}(0)")                             # scrolled to it again: its place is new
     click(browser, d["x"], d["y"])
     assert browser.evaluate(f"{DETAIL}(0)")["open"]
@@ -273,3 +273,57 @@ def test_a_file_of_340_rows_with_the_newer_keys_draws_every_row_and_the_details_
     click(browser, d["x"], d["y"])
     d = browser.evaluate(f"{DETAIL}(0)")
     assert d["open"] and [v[1] for v in d["values"]] == [""] * 6
+
+
+# the optional fields of a row's Details (after the virtues): label, then each value line; the contrast of what is drawn, in the palette set
+EXTRA = """((i) => { const li = document.querySelectorAll("#hx-rows .hx-row")[i], p = document.getElementById(li.querySelector(".hx-more").getAttribute("aria-controls"));
+  const num = (s) => (s.match(/[\\d.]+/g) || []).map(Number);
+  const back = (n) => { for (; n; n = n.parentElement) { const c = num(getComputedStyle(n).backgroundColor); if (c.length === 3 || (c.length === 4 && c[3] > 0.99)) return c; } return [255, 255, 255]; };
+  const lum = (c) => { const f = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const of = (n) => +ratio(num(getComputedStyle(n).color).slice(0, 3), back(n)).toFixed(2);
+  const xs = [...p.querySelectorAll(".hx-vl.hx-x")];
+  return { open: !p.hidden, virtues: p.querySelectorAll(".hx-vl:not(.hx-x)").length,
+    extras: xs.map((l) => [l.children[0].textContent, [...l.children].slice(1).map((c) => c.textContent)]),
+    contrast: [...p.querySelectorAll(".hx-x .hx-l, .hx-x .hx-vv, .hx-x .hx-xid")].map(of),
+    sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth }; })"""
+
+
+def open_details(browser, i: int) -> dict:
+    d = browser.evaluate(f"{DETAIL}({i})")
+    click(browser, d["x"], d["y"])
+    return browser.evaluate(f"{EXTRA}({i})")
+
+
+def row_index(browser, name: str) -> int:
+    return browser.evaluate(f'[...document.querySelectorAll("#hx-rows .hx-name")].findIndex((n) => n.textContent === "{name}")')
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["desktop", "phone"])
+def test_a_rows_details_show_when_it_fired_its_misfires_its_owner_and_the_evidence(served, browser, size, scheme):
+    open_page(served, browser, size, scheme=scheme)
+    e = open_details(browser, row_index(browser, "reply-check.py"))
+    assert e["open"] and e["virtues"] == 6, e
+    assert e["extras"] == [["Last fired", ["2026-11-29T21:39:39+09:00"]], ["Misfires", ["2"]], ["Owner", ["rules-team"]],
+                           ["Enforced by", ["hook-reply-check", "hook-reply-check-stop"]],
+                           ["Evidence", ["hook-reply-check: named: reply-check.py", "hook-reply-check-stop: note: the Stop entry of reply-check.py"]]], e
+    assert e["contrast"] and min(e["contrast"]) >= 4.5 and e["sideways"] is False, e
+    shot(browser, f"harness-details-{size['width']}-{scheme}.png")
+
+
+def test_a_zero_count_is_shown_and_an_absent_or_null_field_shows_nothing(served, browser):
+    open_page(served, browser, DESKTOP)
+    e = open_details(browser, row_index(browser, "test-routing-guard.py"))
+    assert e["extras"] == [["Misfires", ["0"]], ["Owner", ["projects/tools"]]], e      # last_fired is null: no line
+    e = open_details(browser, row_index(browser, "RULES.md:32"))
+    assert e["open"] and e["virtues"] == 6 and e["extras"] == [], e
+
+
+def test_the_details_fields_follow_the_language(served, browser):
+    open_page(served, browser, DESKTOP)
+    browser.evaluate('SalaI18n.setLang("ko"); 1')
+    assert wait_for(browser, 'document.querySelector("#hx-line").textContent.includes("8\uc904 \ubcf4\uc784")', 10.0)
+    e = open_details(browser, row_index(browser, "reply-check.py"))
+    assert [x[0] for x in e["extras"]] == ["\ub9c8\uc9c0\ub9c9 \ubc1c\ub3d9", "\uc624\ubc1c\ub3d9 \ud69f\uc218", "\ub2f4\ub2f9",
+                                           "\uc9d1\ud589\ud558\ub294 \ud558\ub124\uc2a4", "\uadfc\uac70"], e

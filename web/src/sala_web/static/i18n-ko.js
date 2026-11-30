@@ -851,5 +851,10 @@ window.SALA_I18N_KO = {
   "v3.menu.settings": "\uc124\uc815",
   "v3.names.avatar": "{name}\uc758 \ud504\ub85c\ud544",
   "v3.strip.open": "{title} \uc5f4\uae30",
-  "v3.work.label": "\uc791\uc5c5 \uc911"
+  "v3.work.label": "\uc791\uc5c5 \uc911",
+  "ui.hx.lastFired": "\ub9c8\uc9c0\ub9c9 \ubc1c\ub3d9",
+  "ui.hx.misfires": "\uc624\ubc1c\ub3d9 \ud69f\uc218",
+  "ui.hx.owner": "\ub2f4\ub2f9",
+  "ui.hx.enforcedBy": "\uc9d1\ud589\ud558\ub294 \ud558\ub124\uc2a4",
+  "ui.hx.evidence": "\uadfc\uac70"
 };

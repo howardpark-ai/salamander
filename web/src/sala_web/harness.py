@@ -12,6 +12,11 @@ The file (docs/harness-catalog.md has the same description):
              "lead": str | null,    the lead session of the project that holds it; null or missing = none given
              "where": str,          where it lives
              "strength": "block" | "notify" | "report" | "text-only",
+             "last_fired": str | null,   when a hook last fired (ISO-8601 text, shown as written); null or missing = none given
+             "misfire_count": int | null,   how many firings were wrong (0 is kept: it is a count); anything else = none given
+             "owner": str | null,   who keeps it; null or missing = none given
+             "enforced_by": [str],   ids of the harnesses that enforce the rule (up to MAX_LIST)
+             "link_evidence": {id: str},   why each id is thought to enforce it (up to MAX_LIST entries)
              "virtues": {"strength": str, "token": str, "speed": str, "compute": str, "availability": str,
                                   "coherence": str}}]}   (short values, such as "0"; coherence: the harnesses agree with one another)
 
@@ -32,6 +37,7 @@ from typing import Any
 MAX_BYTES = 2_000_000   # a catalog is a few hundred short rows; anything bigger is not one
 MAX_ROWS = 5000
 LIMIT = 600
+MAX_LIST = 50   # enforced_by ids and link_evidence entries kept for one row
 DEFAULT_PATH = Path("~/.local/share/sala/harness-catalog.json")
 STRENGTHS = ("block", "notify", "report", "text-only")
 VIRTUES = ("strength", "token", "speed", "compute", "availability", "coherence")
@@ -50,6 +56,21 @@ def _text(v: Any) -> str:
     return v.strip()[:LIMIT] if isinstance(v, str) else ""
 
 
+def _count(v: Any) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else None
+
+
+def _ids(v: Any) -> list[str]:
+    return [t for t in (_text(x) for x in v[:MAX_LIST]) if t] if isinstance(v, list) else []
+
+
+def _evidence(v: Any) -> dict[str, str]:
+    if not isinstance(v, dict):
+        return {}
+    items = [(k[:LIMIT].strip(), _text(x)) for k, x in list(v.items())[:MAX_LIST] if isinstance(k, str)]
+    return {k: t for k, t in items if k and t}
+
+
 def _row(r: Any) -> dict | None:
     if not isinstance(r, dict):
         return None
@@ -62,6 +83,9 @@ def _row(r: Any) -> dict | None:
     return {"harness": harness, "rule": rule, "kind": _text(r.get("kind")),
             "is_code": r["is_code"] if isinstance(r.get("is_code"), bool) else None,
             "lead": lead or None, "where": _text(r.get("where")), "strength": _text(r.get("strength")),
+            "last_fired": _text(r.get("last_fired")) or None, "misfire_count": _count(r.get("misfire_count")),
+            "owner": _text(r.get("owner")) or None, "enforced_by": _ids(r.get("enforced_by")),
+            "link_evidence": _evidence(r.get("link_evidence")),
             "virtues": {k: _text(v.get(k)) for k in VIRTUES}}
 
 

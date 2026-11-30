@@ -19,6 +19,9 @@ from sala_web.app import create_app
 from sala_web.config import Settings
 
 SAMPLE = Path(__file__).parent / "fixtures" / "harness-catalog-sample.json"
+KEYS = {"harness", "rule", "kind", "is_code", "lead", "where", "strength", "virtues",
+        "last_fired", "misfire_count", "owner", "enforced_by", "link_evidence"}
+ABSENT = {"last_fired": None, "misfire_count": None, "owner": None, "enforced_by": [], "link_evidence": {}}   # a row that carries none of the details fields
 
 
 def write(tmp_path: Path, data) -> Path:
@@ -35,7 +38,7 @@ def client(tmp_path: Path, path: Path | str) -> TestClient:
 def test_the_sample_loads_with_every_column_and_a_null_lead_stays_none():
     d = H.load(SAMPLE)
     assert d["ok"] is True and d["skipped"] == 0 and d["generated_at"] == "2026-11-30T08:30:00Z" and d["path"] == str(SAMPLE)
-    assert len(d["rows"]) == 8 and set(d["rows"][0]) == {"harness", "rule", "kind", "is_code", "lead", "where", "strength", "virtues"}   # the extra keys are not carried
+    assert len(d["rows"]) == 8 and set(d["rows"][0]) == KEYS   # the other keys are not carried
     by = {r["harness"]: r for r in d["rows"]}
     assert by["reply-check.py"]["lead"] == "infra-lead" and by["reply-check.py"]["strength"] == "block"
     assert by["RULES.md:32"]["lead"] is None and by["RULES.md:32"]["strength"] == "text-only"
@@ -93,7 +96,7 @@ def test_rows_without_a_harness_or_a_rule_are_dropped_and_counted_and_unknown_va
     odd = d["rows"][1]
     assert odd["kind"] == "script" and odd["strength"] == "sometimes" and odd["lead"] is None     # kept as given; an empty lead is none
     assert odd["is_code"] is None and odd["virtues"] == {"strength": "", "token": "12", "speed": "", "compute": "", "availability": "", "coherence": "ok"}
-    assert d["rows"][2] == {"harness": "e", "rule": "bare", "kind": "", "is_code": None, "lead": None, "where": "", "strength": "", "virtues": dict.fromkeys(H.VIRTUES, "")}
+    assert d["rows"][2] == {"harness": "e", "rule": "bare", "kind": "", "is_code": None, "lead": None, "where": "", "strength": "", "virtues": dict.fromkeys(H.VIRTUES, ""), **ABSENT}
 
 
 def test_a_long_value_is_cut_and_a_huge_list_is_capped_and_counted(tmp_path, monkeypatch):
@@ -166,5 +169,47 @@ def big_catalog(n: int = 340) -> dict:
 def test_a_file_of_300_rows_with_the_newer_optional_keys_loads_whole_and_ignores_the_keys_it_does_not_show(tmp_path):
     d = client(tmp_path, write(tmp_path, big_catalog())).get("/api/harness").json()
     assert d["ok"] and len(d["rows"]) == 340 and d["skipped"] == 0
-    assert all(set(r) == {"harness", "rule", "kind", "is_code", "lead", "where", "strength", "virtues"} for r in d["rows"])
+    assert all(set(r) == KEYS for r in d["rows"])
+    assert [bool(r["owner"]) for r in d["rows"]] == [i % 3 == 0 for i in range(340)]
     assert all(r["lead"] is None and set(r["virtues"].values()) == {""} and len(r["virtues"]) == 6 for r in d["rows"])
+
+
+
+
+
+def test_the_details_fields_pass_through_and_a_zero_count_stays_zero():
+    by = {r["harness"]: r for r in H.load(SAMPLE)["rows"]}
+    first = by["reply-check.py"]
+    assert {k: first[k] for k in ABSENT} == {
+        "last_fired": "2026-11-29T21:39:39+09:00", "misfire_count": 2, "owner": "rules-team",
+        "enforced_by": ["hook-reply-check", "hook-reply-check-stop"],
+        "link_evidence": {"hook-reply-check": "named: reply-check.py", "hook-reply-check-stop": "note: the Stop entry of reply-check.py"}}
+    second = by["test-routing-guard.py"]
+    assert second["last_fired"] is None and second["misfire_count"] == 0 and second["owner"] == "projects/tools"
+
+
+def test_a_row_without_the_details_fields_gets_empty_values_not_missing_keys():
+    by = {r["harness"]: r for r in H.load(SAMPLE)["rows"]}
+    assert {k: by["RULES.md:32"][k] for k in ABSENT} == ABSENT
+
+
+def test_a_details_field_of_the_wrong_shape_is_empty_never_an_error(tmp_path):
+    row = {"harness": "h", "rule": "r", "last_fired": 12, "misfire_count": -1, "owner": ["x"], "enforced_by": "hook-a",
+           "link_evidence": ["hook-a"]}
+    bad = {"harness": "g", "rule": "r", "misfire_count": True, "last_fired": "", "owner": "  ",
+           "enforced_by": ["ok", 3, None, "", {"a": 1}], "link_evidence": {"ok": "why", "no": 5, "blank": " "}}
+    d = H.load(write(tmp_path, {"rows": [row, bad]}))
+    assert d["ok"] and d["skipped"] == 0
+    r, g = d["rows"]
+    assert r["last_fired"] == "12" and {k: r[k] for k in ("misfire_count", "owner", "enforced_by", "link_evidence")} == {
+        "misfire_count": None, "owner": None, "enforced_by": [], "link_evidence": {}}
+    assert {k: g[k] for k in ABSENT} == {"last_fired": None, "misfire_count": None, "owner": None,
+                                         "enforced_by": ["ok", "3"], "link_evidence": {"ok": "why", "no": "5"}}
+
+
+def test_the_details_lists_are_capped_and_their_values_cut(tmp_path):
+    row = {"harness": "h", "rule": "r", "enforced_by": [f"id-{i}" for i in range(H.MAX_LIST + 20)],
+           "link_evidence": {f"id-{i}": "x" * (H.LIMIT + 50) for i in range(H.MAX_LIST + 20)}}
+    r = H.load(write(tmp_path, {"rows": [row]}))["rows"][0]
+    assert len(r["enforced_by"]) == H.MAX_LIST and len(r["link_evidence"]) == H.MAX_LIST
+    assert {len(v) for v in r["link_evidence"].values()} == {H.LIMIT}
