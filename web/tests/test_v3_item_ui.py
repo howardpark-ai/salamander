@@ -26,7 +26,7 @@ import time
 
 import pytest
 
-from conftest import NAME
+from conftest import CHAT_READY, NAME
 from sala_web import itempanel as IP
 from test_board_items_ui import wait_for
 from test_chat_onit_ui import MOVE_TAB, click, key
@@ -97,15 +97,20 @@ def hist(browser) -> dict:
     return {**browser.evaluate(HIST), "len": len(h["entries"]), "at": h["currentIndex"]}
 
 # the chat pane: a thread long enough to scroll (a spacer after the messages), scrolled 600 px down; the draft in the composer
-TALL = """(() => { const c = document.getElementById('chat'), s = document.createElement('div'); s.id = 'spacer'; s.style.height = '3000px'; c.append(s);
-  const p = document.getElementById('chat-pane'); p.scrollTop = 600; chatScroll.pinned = false; setText('half a thought'); return p.scrollTop; })()"""
+# the thread is drawn: messages, or (this world has no transcript) the empty line that is not the loading line
+DRAWN = f"{CHAT_READY} || !!document.querySelector('#chat > .empty:not([data-i18n=\"app.loadingTranscript\"])')"
 PANE = "document.getElementById('chat-pane').scrollTop"
 
 
 def tall(browser) -> None:
-    assert browser.evaluate(TALL) == 600
+    """A late draw of the thread (the transcript answered after the page opens) replaces #chat, which drops the spacer, and scrolls to the bottom while the page is
+    pinned. This page gets no animation frames here, so its scroll handler (which unpins) never runs: the test unpins by hand, as the page does when a reader
+    scrolls up. So: wait for the thread to be drawn, add the spacer, scroll to 600 and unpin, and see the scroll and the spacer hold."""
+    assert wait_for(browser, DRAWN, 20.0), browser.evaluate("document.getElementById('chat').innerHTML.slice(0, 300)")
+    assert browser.evaluate("""(() => { const s = document.createElement('div'); s.id = 'spacer'; s.style.height = '3000px'; document.getElementById('chat').append(s);
+      const p = document.getElementById('chat-pane'); p.scrollTop = 600; chatScroll.pinned = false; setText('half a thought'); return p.scrollTop; })()""") == 600
     time.sleep(0.5)
-    assert browser.evaluate(PANE) == 600
+    assert browser.evaluate(PANE) == 600 and browser.evaluate("!!document.getElementById('spacer')")
 
 
 def test_the_event_opens_one_sheet_and_pushes_one_history_entry_and_a_second_event_does_nothing(served, browser, monkeypatch):
