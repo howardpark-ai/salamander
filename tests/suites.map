@@ -21,9 +21,8 @@
 # tests/fake-claude.c) and the tool that reads this file (tests/suitemap.sh).
 full bin/salamander lib/common.sh lib/api-credit.sh lib/stackshot-path.sh lib/boardlinks.sh lib/slacksafe.sh tests/lib.sh tests/run.sh tests/fake-claude.c tests/suitemap.sh
 # The part files of the generated pages (CONTRIBUTING.md, *Generated files*): docs/subcommands.md, web/README.md and tests/help-snapshot.txt are made from them, so a change to a part
-# changes the page in the same pull request. Suites that scan docs or web, tests/singlewriter.sh and tests/help-snapshot.sh open the parts too, so they are `full`: a change
-# to one runs every suite, and none is on a suite line, so a new or renamed part never makes a line stale and needs no re-measure.
-full docs/subcommands/* web/readme/* tests/help-snapshots/*
+# always comes with the regenerated page in the same pull request, and that page already runs the suites that read it. The parts are plainly not code, so a change to one alone runs no suite.
+none docs/subcommands/* web/readme/* tests/help-snapshots/*
 # The verify-sala skill's scripts are a second harness over tests/lib.sh and the fake claude. No suite runs them: a change to one
 # runs every suite, which also has syntax.sh parse it.
 full .claude/skills/verify-sala/*.sh

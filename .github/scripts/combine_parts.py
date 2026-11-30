@@ -8,9 +8,10 @@ conflict, and the page itself is made here: the bytes of the parts, in the order
     python3 .github/scripts/combine_parts.py --check    change nothing; exit 1, one line per combined file that is not what its parts make
 
 A part is `NNN-<words>.md`: the three digits set its place (010, 020, ... leave room: a new part takes a free number between two
-others, or the next one at the end), the words say what it is. A part holds whole lines and the last one ends with a newline.
+others, or the next one at the end), the words say what it is. Any other file in a parts folder (a README.md, say) stops the generator. A part holds whole lines and the last one ends with a newline.
 """
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -22,6 +23,9 @@ PAGES = {
 
 
 def made_from(parts_dir):
+    for p in sorted((ROOT / parts_dir).iterdir()):
+        if not re.fullmatch(r"[0-9]{3}-.+\.md", p.name):
+            sys.exit(f"combine_parts: {p.relative_to(ROOT)} is not named NNN-<words>.md; rename it or move it out of {parts_dir}/")
     parts = sorted(p for p in (ROOT / parts_dir).glob("*.md") if p.is_file())
     if not parts:
         sys.exit(f"combine_parts: no part in {parts_dir}/")

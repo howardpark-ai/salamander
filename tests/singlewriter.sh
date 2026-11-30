@@ -8,7 +8,7 @@
 #      the command, and the command makes it pass again
 #   3. a part edited, or a part added, without regenerating fails (the combined file is stale); with the command run it passes,
 #      and the combined file holds the new text at the new part's place
-#   4. a part with no final newline stops the generator; a list that names a path that is not there exits 2
+#   4. a part with no final newline, or a file in a parts folder not named NNN-<words>.md, stops the generator; a list that names a path that is not there exits 2
 # Usage: bash tests/singlewriter.sh
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -79,6 +79,12 @@ printf 'no newline at the end' > "$C/docs/subcommands/999-bad.md"
 out=$(python3 -I "$C/.github/scripts/combine_parts.py" 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$out" "newline" && ok "a part with no final newline stops the generator" || bad "bad part: rc=$rc $out"
 rm -f "$C/docs/subcommands/999-bad.md"
+for d in docs/subcommands web/readme; do
+    printf '# stray\n' > "$C/$d/README.md"
+    out=$(python3 -I "$C/.github/scripts/combine_parts.py" 2>&1); rc=$?
+    [ "$rc" != 0 ] && has "$out" "$d/README.md" && ok "a stray README.md in $d/ stops the generator and is named" || bad "stray $d/README.md: rc=$rc $out"
+    rm -f "$C/$d/README.md"
+done
 printf 'no/such/file\n' >> "$C/.github/single-writer-files"
 check; [ "$rc" = 2 ] && has "$out" "no/such/file" && ok "a listed path that is not there exits 2" || bad "bad list: rc=$rc $out"
 

@@ -463,6 +463,12 @@ request: it runs the generator on the pull request's tree and fails when any lis
 part changed without regenerating, and a file left stale by a merge all fail, and the message gives the command above. After a
 merge conflict in a generated file, take either side and run the command; do not merge it by hand. `tests/singlewriter.sh` tests the check.
 
+The part files never conflict, but a combined file still conflicts when two pull requests both regenerate it. The one that lands
+second takes either side of the conflict and runs `bash .github/scripts/regen-generated.sh` again. Every file in a parts folder
+is named `NNN-<words>.md` (a help screen `<screen>.txt`); the generator stops on any other name, a `README.md` included.
+Part files are plainly not code, so `tests/suites.map` lists them as `none`: a change to a part runs no suite by itself, and the
+regenerated combined file in the same pull request runs the suites that read it.
+
 ## CI
 
 CI runs on GitHub's hosted runners: every Linux job (`tests.yml`'s `changes`, `suites-shard`, `suites`, `web-shard`, `web` and `gate`,

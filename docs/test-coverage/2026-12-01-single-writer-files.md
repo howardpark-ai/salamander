@@ -1,4 +1,4 @@
-### `tests/singlewriter.sh`: new, 20 (Tue Dec 1st 2026)
+### `tests/singlewriter.sh`: new, 22 (Tue Dec 1st 2026)
 
 The three pages most pull requests edited (`docs/subcommands.md`, `web/README.md`, `tests/help-snapshot.txt`) are made from part
 files now (CONTRIBUTING.md, *Generated files*), and `.github/single-writer-files` lists them. The check that holds the list
@@ -13,7 +13,8 @@ drop it.
   makes the check pass.
 - a part edited, or a part added at its own number, without regenerating fails; with the command run it passes and the page holds the
   text at the part's place.
-- a part with no final newline stops the generator; a listed path the generator does not make exits 2.
+- a part with no final newline stops the generator, and so does a file in a parts folder not named `NNN-<words>.md` (a stray
+  `README.md` in each folder); a listed path the generator does not make exits 2.
 - `tests/help-snapshot.sh` also compares `tests/help-snapshots/` (one file per screen) with the regenerated help, and `--update` writes
   them with the combined file; the combined file's bytes did not change by the move.
 
