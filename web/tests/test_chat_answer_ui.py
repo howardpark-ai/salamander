@@ -897,6 +897,22 @@ def test_a_plain_row_is_drawn_as_the_items_card_is(served, browser, monkeypatch,
     assert got == ["13px", "600", "3px", "8px", "none", "underline", True], ("the card's size, weight, bar and corners; no dot; the title one underlined link", got)
 
 
+@pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
+def test_the_card_under_a_reply_is_as_wide_as_the_replys_text_and_its_id_is_drawn_as_its_title(served, browser, monkeypatch, frames, size):
+    open_answer(browser, served, monkeypatch, [], replies=("item#1 is ready.\n[card: item#1]",), size=size)
+    change(browser, waiting=[frames.row(1)])
+    wait(browser, f"{CARDS}.length === 1")
+    ready(frames, "1")
+    wait(browser, f"{card_frame(0)}.style.height === '200px'")
+    got = browser.evaluate(f"""(() => {{ const c = {card(0)}, a = c.previousElementSibling.querySelector('.md'), id = c.querySelector('.wait-id'), t = c.querySelector('a.wait-link'),
+      look = (n) => {{ const s = getComputedStyle(n); return [s.fontSize, s.fontWeight, s.color]; }};
+      return {{ label: window.SalaAnswerFrame.itemIdLabel('item#1'), shown: id.textContent, head: c.querySelector('.ans-head').textContent, card: c.querySelector('.ans-card').getBoundingClientRect().width, text: a.getBoundingClientRect().width, id: look(id), title: look(t) }}; }})()""")
+    assert abs(got["card"] - got["text"]) <= 1, ("the card is as wide as the reply's text column", got)
+    assert got["shown"] == got["label"] == "item#1", ("the id text is what itemIdLabel gives", got)
+    assert got["head"] == "item#1Approve the demo budget", ("the header is the id and the title, no owner name", got)
+    assert got["id"] == got["title"], ("the id's size, weight and color are the title's", got)
+
+
 # ── beside the strip's own tap and cut rules, and a running command ──────────
 # Every target of the open first list under a finger: the title link of a plain row, a card's own title (a button) and its link to the board. Each is scrolled
 # to the middle of the list, and at five places across it the run of pixels that elementFromPoint gives to it is counted upwards and downwards (`short`: the

@@ -90,6 +90,14 @@ The path guarded: a screenshot the owner copied on a phone reaches the message. 
 Held (a headless Chromium, `navigator.clipboard.read` replaced by a stub; GitHub CI runs it): with an Android user agent the menu's third entry reads "Paste image"; a clipboard of two items (a png beside text, a jpeg) makes two chips whose stored bytes are the images', and the menu closes; a clipboard with no image says "No image on the clipboard.", a refused read names the error (`NotAllowedError`), and no clipboard API says so, each with no chip. `window.__salaPasteLog` holds the paste and the `insertFromPaste` beforeinput as type, inputType and `kind:type` of each item, not a keystroke, no file bytes, and never more than 40 entries.
 Not covered, and why: what an Android phone's long-press Paste or Gboard's clipboard chip delivers (no phone here; the log is how to find out), the real permission bubble of `clipboard.read()`.
 
+### The card under a reply takes the reply text's width and draws its id as its title: `web/tests/test_chat_answer_ui.py` (browser) +1 at two sizes (Mon Nov 30th 2026)
+
+The card under a reply stopped at 560 px, narrower than the reply's text (68ch), and its item id was 12 px, regular weight, muted. The card is now 68ch at 15 px, the reply text's measure, and the id takes the title's size, weight and color.
+
+Kept (a headless Chromium; GitHub CI runs it): at 390 x 844 and 1280 x 800 the card is as wide as the reply's text column (within 1 px), and the id's computed font-size, font-weight and color equal the title link's; the id text is what `SalaAnswerFrame.itemIdLabel` returns (the one place the card's id text is written), and the header holds the id and the title and no owner name. Each assertion was seen failing with its rule put back (the width at 1280 only, as at 390 the column is narrower than either cap).
+
+Not covered, and why: stackshot's own card was not read (its pages need a sign-in); the id is drawn as this card's title is.
+
 ### The page at /v3 shows the open session's work as a spinner above the composer: `web/tests/test_v3_work_ui.py`, new, 19 (16 in a browser) (Mon Nov 30th 2026)
 
 The path guarded: on `/v3` the working cue is a spinner pinned between the thread and the composer, drawn from the status the header already writes; a change that left the header's badge or busy dot drawn, drew the spinner for a session that waits for the reader, let it scroll with the thread, left it off the composer's edge, or touched the page at `/` would be a regression.
