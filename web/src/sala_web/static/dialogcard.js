@@ -4,10 +4,13 @@
    sends it. A question that takes several is a checkbox row per option and one Send (the button, and the hint that names it, read Next when the question is not the last one): the server sets the marks, moves to the row under the options (Submit, or Next) and presses it, and
    refuses when the screen does not read as asked. The free-text row of such a question has no button (a button cannot type). Cancel sends Escape.
    Every answer carries the words of the question it was made for, so a card that has gone stale answers nothing.
+   A page may draw the card in a box of its own instead of at the end of #chat: SalaQuestionCard.mount(() => box) (the page at /v3, v3-choice.js). The card, its
+   polling and its answers are the same; only the place differs, and the thread is not scrolled to it.
    NO SIDEWAYS SCROLL: every box shrinks and every run of text breaks anywhere (dialogcard.css). Words are set as text, never as HTML. */
 (function () {
   const POLL_MS = 2000;
   const IDLE_POLL_MS = 5000;   // a session that does not wait: a choice window (a picker, a trust window) may still be open in its pane
+  let boxOf = null;   // /v3 (v3-choice.js): the box the card is drawn in, under the bar; null on every other page (the end of #chat)
   const cur = { pid: null, name: "", mode: "", timer: null, card: null, sig: "", node: null, picks: new Set(), busy: false, run: 0, read: false, told: "" };
 
   const kids = (n, ...c) => { for (const x of c) if (x != null) n.append(x); return n; };
@@ -84,8 +87,14 @@
     document.dispatchEvent(new Event("sala:question-card"));
   }
 
+  // where the card stands: in the box a page gave (mount), else at the end of #chat, under the newest message, however it got there
+  function place(chat, box) {
+    if (box) { if (cur.node.parentNode !== box) box.append(cur.node); return; }
+    if (chat.lastElementChild !== cur.node) chat.append(cur.node);
+  }
+
   function show(card) {
-    const chat = document.getElementById("chat");
+    const chat = document.getElementById("chat"), box = boxOf ? boxOf() : null;
     if (!card || !chat) { if (cur.node) { cur.node.remove(); cur.node = null; } cur.card = null; cur.sig = ""; return; }
     const sig = card.kind + "\n" + card.text;
     if (sig !== cur.sig || !cur.node) {
@@ -95,8 +104,8 @@
       if (cur.node) cur.node.replaceWith(node);
       cur.node = node;
     }
-    if (chat.lastElementChild !== cur.node) chat.append(cur.node);   // under the newest message, however it got there
-    if (chatScroll.pinned && state.tab === "chat") scrollToBottom();
+    place(chat, box);
+    if (!box && chatScroll.pinned && state.tab === "chat") scrollToBottom();
   }
 
   async function poll() {
@@ -140,7 +149,7 @@
     }
     if (cur.pid === s.pid) {   // the chat was drawn again (a reconnect, a reset): the card goes back under it
       const chat = document.getElementById("chat");
-      if (cur.node && chat && chat.lastElementChild !== cur.node) chat.append(cur.node);
+      if (cur.node && chat) place(chat, boxOf ? boxOf() : null);
       return;
     }
     stop();
@@ -149,5 +158,5 @@
     poll();
   }
 
-  window.SalaQuestionCard = { sync, poll, standing };
+  window.SalaQuestionCard = { sync, poll, standing, mount: (fn) => { boxOf = fn; } };
 })();

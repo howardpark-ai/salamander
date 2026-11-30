@@ -890,5 +890,6 @@ window.SALA_I18N_EN = {
   "v3.item.board": "Open on the board",
   "v3.item.loading": "Loading the item",
   "v3.item.failed": "This item could not be loaded.",
-  "v3.item.retry": "Try again"
+  "v3.item.retry": "Try again",
+  "v3.choice.from": "{name} is waiting for your choice"
 };
