@@ -166,6 +166,11 @@ none itself):
                                   minute in the background (4 at a time, the live sessions only), kept in
                                   state_dir/board-items.json (text only, never the token); "error" a plain string when
                                   the board cannot be read
+  GET  /api/v3/item/<key>         one board item for the v3 item panel (itempanel.py), <key> the item's number: {key, title, state,
+                                  mover, needs, ask, step, brief, description, canvases: [{number, title, url}], updated} (a missing
+                                  field is empty), plus "stale": true when the board could not be read and the last copy is
+                                  answered; 404 no such item, 400 a key that is no number, 502 {"ok": false, "error": a sentence}
+                                  for the board unreachable, slow or refusing; read only, no-store
   GET  /api/colors/combos         the color tool's saved combinations (colors.py): stackshot's one list on the
                                   account, not cached: {"combos": [{id, name, values: {the 14 colors}, saved, via}], "max"};
                                   a failure is {"error": a sentence, "field": the field at fault | null} (400 bad body, 403,
@@ -345,6 +350,7 @@ from . import chatpage as CP
 from . import motion as MO
 from . import chatthread as CTH
 from . import yourmove as YM
+from . import itempanel as IP
 from . import wheresight as WS
 from . import colors as CLR
 from . import apicredit as AC
@@ -792,6 +798,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                          settings.state_dir / "board-items.json")
     # the owner's whole Your move list for the chat session's strip (yourmove.py): one background read per 30 s with the same token
     your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json")
+    # one board item for the v3 item panel (itempanel.py): read on request with the same token, a copy kept per key
+    item_reader = IP.ItemReader(settings.stackshot_token, settings.stackshot_url)
     # the color tool's saved combinations (colors.py): stackshot's one list on the account, not cached, the same token
     color_calls = CLR.Calls(settings.stackshot_token, settings.stackshot_url)
     send_locks: dict[str, asyncio.Lock] = {}
@@ -3158,6 +3166,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
         status, out = PP.failure(rep, "agent")
         return JSONResponse(out, status_code=status)
 
+    # One board item for the v3 item panel (itempanel.py); nothing in either page calls it yet. GET only (the router answers 405 to
+    # the rest); the key is checked before it reaches a URL, so a bad one costs no request to the board.
+    async def get_v3_item(request: Request) -> Response:
+        status, body = await run_in_threadpool(item_reader.read, request.path_params["key"])
+        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
     # The color tool's saved combinations (colors.py; the panel is the pinned static/colortool.js): proxied to stackshot's one list with this
     # machine's token and the label sala-web, which this server sets (the browser sends a name and the 14 colors, or an id); not
     # cached; every answer is the list or {"error", "field"}
@@ -3338,6 +3351,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", get_lane),
         Route("/api/board-items", get_board_items),
+        Route("/api/v3/item/{key:path}", get_v3_item, methods=["GET"]),
         Route("/api/colors/combos", get_colors_combos),
         Route("/api/colors/combos", post_colors_combos, methods=["POST"]),
         Route("/api/colors/combos/delete", post_colors_combos_delete, methods=["POST"]),
@@ -3402,6 +3416,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.usage = usage
     app.state.board = board
     app.state.your_move = your_move_cache
+    app.state.item_reader = item_reader
     app.state.schedules = schedules
     app.state.outbox = outbox
     return app

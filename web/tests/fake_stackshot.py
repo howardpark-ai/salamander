@@ -88,6 +88,10 @@ class FakeStackshot:
         self.your_move: list[dict] = []
         self.your_move_reply: tuple[int, object] | None = None
         self.your_move_group: object = None     # the answer's "group" ({"en", "ko"}), whatever a test puts there; None leaves the key out (an older stackshot)
+        # one board item (`GET /client/items/<key>`, bodies keyed by the number as text), a forced answer and a delay; an unknown key is a 404
+        self.items: dict[str, object] = {}
+        self.item_reply: tuple[int, object] | None = None
+        self.item_delay = 0.0
         self._lock = threading.Lock()
         outer = self
 
@@ -123,6 +127,15 @@ class FakeStackshot:
                         if outer.your_move_group is not None:
                             body["group"] = outer.your_move_group
                         return self._send(200, body)
+                if u.path.startswith("/client/items/") and u.path.count("/") == 3:
+                    if outer.item_delay:
+                        time.sleep(outer.item_delay)
+                    if outer.item_reply:
+                        return self._send(*outer.item_reply)
+                    key = unquote(u.path.rsplit("/", 1)[1])
+                    if key not in outer.items:
+                        return self._send(404, {"error": f"no item {key}"})
+                    return self._send(200, outer.items[key])
                 if u.path == "/client/item-facts":
                     ids = [i for i in q.get("ids", "").split(",") if i]
                     return self._send(200, {"items": {i: outer.item_facts[i] for i in ids if i in outer.item_facts}})
