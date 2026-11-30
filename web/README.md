@@ -1154,6 +1154,18 @@ writing the title and the status into the hidden header. Where the chat pane has
 buttons alone. The thread has the header's height more than at `/`. `tests/test_v3_bar.py` holds the markup, the script (under node) and the
 sheet's scope; `tests/test_v3_bar_ui.py` holds the positions, sizes, the draft kept through a reload, the menu, and that nothing in the bar shifts over the load.
 
+**The menu.** On `/v3` the ⋯ menu holds five short groups, then the version line: Screens (Chat, Overview, Pages), Search (the sidebar's own `#side-search`
+form and `#side-q` input, moved, so Ctrl+K and `/` open the menu and put the cursor in the box, and Enter opens the results in place), View (Color mode, then
+Thinking & tool calls), Settings (Language, the sidebar foot's switch, moved) and Advanced (one switch). The session's facts and the Chat / Terminal switch
+are not drawn. `static/v3-menu.js` moves the page's elements with `append`, never a copy, and adds only the rows around them; `static/v3-menu.css` holds
+the sizes (every row and control is at least 44 px high) and the colours of what is new, set for the light and the dark scheme. Color mode is Auto, Light or
+Dark, kept in this browser (`localStorage`, `sala-v3-theme`) and applied as `<html data-theme>`, which the page's sheets already read. The Advanced switch is the
+saved setting `v3Advanced` (*Preferences*, `PUT api/prefs`, through the page's `savePrefs` as `showTools` is); no view reads it yet. Explanatory text is a
+tooltip: a small button after the label opens one box (`#v3-tip`), a second click on it, a click outside or Escape closes it (Escape leaves the menu open);
+nothing opens on a hover or on focus alone, and no native `title` is left on what moved in. `tests/test_v3_menu_ui.py` holds the setting, the files, the rows
+in order, the sizes, the switch across a reload and another client, the search keys, every tooltip's four ways in and out, the language and colour changes and
+the menu's cost.
+
 ## Back
 
 What the browser's Back does. Two modes, chosen at every decision from
@@ -2719,6 +2731,7 @@ directory, fsync, rename) under a lock, mode 0600.
 | `showAll` | the "Show all sessions" toggle (background agents) |
 | `showSleeping` | the "Show sleeping sessions" box: sleeping sessions are listed in the sidebar only when it is true (the open one always stays); false by default (*Sleeping sessions*). The Overview ignores it |
 | `unreadOnly` | the Unread entry's filter (*The Unread entry*): only the agents with an unread reply, plus the open one; false by default |
+| `v3Advanced` | the Advanced switch of the `/v3` menu (*The menu*), true or false (anything else is refused with a 400), false by default; kept on the server so every device agrees. It changes no view yet |
 | `shellHeight` | the shell drawer's height in pixels, an integer from 120 to 4000, default 300 (*The shell drawer*) |
 | `lang` | the interface language, `en` (default) or `ko` (*The language*); anything else is refused with a 400 and changes nothing |
 

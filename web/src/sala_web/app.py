@@ -264,7 +264,7 @@ none itself):
   POST /api/outbox/<name>/<id>/edit     {"text", "uploads"}: withdraw it (a queued one as in cancel), then the new text joins at the end (409 as
                                   above); a reply stays a reply to its line
   GET  /api/prefs                 the page's saved preferences (scopeOrder, groupOrder, sessionOrder, collapsed,
-                                  laneOrder, agentsGroup, agentsFolded, showAll, showSleeping, unreadOnly, showTools, shellHeight, lang)
+                                  laneOrder, agentsGroup, agentsFolded, showAll, showSleeping, unreadOnly, showTools, v3Advanced, shellHeight, lang)
   PUT  /api/prefs                 merge the given keys into them (state_dir/prefs.json, written atomically)
   POST /api/shell/open            make sure the Shell drawer's tmux session (SALA_SHELL_SESSION, default sala-shell) exists (a plain login bash in ~)
   POST /api/shell/keys            {"key"}: one key of the drawer's key row into the shell session, from a fixed list of key names
@@ -430,9 +430,9 @@ OUTBOX_GIVE_UP = 30 * 60      # a held message whose session is not listed, or w
 PREFS_MAX_BYTES = 64 * 1024
 PREFS_MAX_GROUPS = 500
 PREFS_DEFAULTS = {"scopeOrder": [], "groupOrder": [], "sessionOrder": [], "collapsed": [],
-                  "laneOrder": [], "agentsGroup": "", "agentsFolded": [], "showAll": False, "showSleeping": False, "unreadOnly": False, "showTools": False, "shellHeight": 300, "lang": "en"}
+                  "laneOrder": [], "agentsGroup": "", "agentsFolded": [], "showAll": False, "showSleeping": False, "unreadOnly": False, "showTools": False, "v3Advanced": False, "shellHeight": 300, "lang": "en"}
 PREFS_LISTS = ("scopeOrder", "groupOrder", "sessionOrder", "collapsed", "laneOrder", "agentsFolded")
-PREFS_BOOLS = ("showAll", "showSleeping", "unreadOnly", "showTools")
+PREFS_BOOLS = ("showAll", "showSleeping", "unreadOnly", "showTools", "v3Advanced")
 PREFS_AGENT_GROUPS = ("", "status", "lane", "role")   # how the Agents list is grouped ("" is the plain list); the page's AGENT_GROUPS (static/shared.js)
 PREFS_LANGS = ("en", "ko")        # the interface languages (static/i18n.js); English is the default
 SHELL_HEIGHT_RANGE = (120, 4000)   # px, the Shell drawer's height on a wide screen; the page keeps it inside the window

@@ -11,7 +11,7 @@ from sala_web.app import create_app
 from sala_web.config import Settings
 
 DEFAULTS = {"scopeOrder": [], "groupOrder": [], "sessionOrder": [], "collapsed": [], "laneOrder": [], "agentsGroup": "", "agentsFolded": [], "showAll": False, "showSleeping": False, "unreadOnly": False,
-            "showTools": False, "shellHeight": 300, "lang": "en"}
+            "showTools": False, "v3Advanced": False, "shellHeight": 300, "lang": "en"}
 
 
 @pytest.fixture
