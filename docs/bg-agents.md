@@ -2,7 +2,7 @@
 
 A project that lists a front agent and no background agent gets one from this job, not from the owner each time. Stackshot records the want and serves it as
 plain text (`client.py background-wanted`, one line `<project key> <name prefix> <front agent>`; empty when there is none or when its own switch is off).
-`sala bg-agents`, run from a timer, takes at most one of them per run: it lists the agent `<name prefix>-engineer` on the project and starts its pane. Later messages
+Here "front agent" is the entry the project record marks front, as stackshot's want list names it; sala itself has one front agent, the chat session, and a project's lead is a background agent. `sala bg-agents`, run from a timer, takes at most one of them per run: it lists the agent `<name prefix>-engineer` on the project and starts its pane. Later messages
 reach that agent through the project's normal routing; this job only creates it.
 
 ```

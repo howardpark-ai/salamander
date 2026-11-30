@@ -71,7 +71,7 @@
 #                                             model.sh relaunches it through `revive --force --only` (a busy one is handed to the retry
 #                                             worker and relaunched once idle); `op` tells the hearer so when it is the target.
 #   provision [--only STEP[,STEP…]] [HOST…]
-#   spawn NAME --project <page key> --role front|back|none [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
+#   spawn NAME --project <page key> --role back|none [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
 #                                             (--role none: a session to work with, on no agents map: nothing is registered, it starts in $HOME with the front rules and no mandate is required)
 #                                             a project agent's session (lib/spawn.sh): the one path a web request
 #                                             takes. Checked here before anything is written: the name (sala's rule: lowercase,
@@ -736,7 +736,7 @@ op_shapes() {
   model <model> [--effort <level>] <session>… | --clear <session>… | <session> <model> [--effort <level>] | <session> --clear
                                             the model (opus|sonnet|haiku|fable|claude-…) and effort (low|medium|high|xhigh|max) the sessions run on from now: each switched in place when idle with an empty input box, else relaunched (the relaunches together, in one sweep); ONE result notice for the lot, a line per session; a first word that is a model = the many-session form, else the session comes first (one session); --clear drops the records. Fable (fable|claude-fable-…) runs only on the Ultra lane (subscription-1): refused at queue time, in the plan, for a session on any other lane (a batch: refused whole). A lane move of a Fable session off Ultra puts it on opus first
   provision [--only STEP[,STEP…]] [HOST…]
-  spawn NAME --project <page key> --role front|back|none [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
+  spawn NAME --project <page key> --role back|none [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
                                             --role none: a session to work with, on no agents map (nothing registered, home folder, no mandate needed). Otherwise a project agent's session; the name must be registered with stackshot, on the project's agents map (the plan checks; exit 3 + REGISTER: with stackshot's register command when not); a back agent starts in the background brief's directory unless --cwd
   spawn NAME --side (--fork-of AGENT | --project <page key> --item board#N) [--item board#N] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
                                             a side conversation (NAME contains -side-; sala spawn --suggest-name --side … suggests one): a fork of AGENT, or a fresh session about the item; on no agents map
@@ -977,7 +977,7 @@ op_shape() {
     spawn)
         # a project agent's session (the header): the cheap checks here, the page checks in the plan (spawn --dry-run)
         local project="" role="" surface="" surface_set="" mandate="" mkind="" slane="" model="" effort="" cwd="" go="" side="" forkof="" item="" agents=""
-        [ $# -ge 1 ] || { op_bad "spawn needs a session name first: spawn NAME --project <page key> --role front|back [--mandate FILE|TEXT] … (or spawn NAME --side …)"; return 1; }
+        [ $# -ge 1 ] || { op_bad "spawn needs a session name first: spawn NAME --project <page key> --role back|none [--mandate FILE|TEXT] … (or spawn NAME --side …)"; return 1; }
         case "$1" in -*) op_bad "spawn needs a session name first, not '$1'"; return 1;; esac
         name="$1"; shift
         agent_name_ok "$name" || { op_bad "'$name' is not an agent name: lowercase letters, digits and dashes only, no dash at either end, at most $SALA_AGENT_NAME_MAX characters (salamander spawn --suggest-name --project <key> --role <role>, or --side …, suggests one)"; return 1; }

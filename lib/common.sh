@@ -1625,7 +1625,7 @@ rename_side_hub() {  # <OLD> <NEW> → rc 0: RL_HUB (the side record's project, 
     origin=$(side_val "$old" origin)
     [ -n "$RL_HUB" ] || { [ -z "$origin" ] || RL_HUB=$(side_origin_project "$origin"); }
     if [ -z "$RL_HUB" ]; then
-        RL_WHY="'$old' is a side session with no project on its record${origin:+ (nor has its origin '$origin' one)}, so sala cannot tell which project would list '$new': ask that project's -main agent to list '$new' first, or tag the project (sala sessions tag)"; return 1
+        RL_WHY="'$old' is a side session with no project on its record${origin:+ (nor has its origin '$origin' one)}, so sala cannot tell which project would list '$new': ask that project's lead to list '$new' first, or tag the project (sala sessions tag)"; return 1
     fi
     page_key_ok "$RL_HUB" || { RL_WHY="'$old' is a side session whose project '$RL_HUB' is not a hub page key (<dir>/<slug>, the dir one of ${SALA_PAGE_DIRS// /, }), so sala cannot list '$new' there"; return 1; }
 }

@@ -358,7 +358,7 @@ while [ $# -gt 0 ]; do
         --model)  MODEL="${2:-}";  shift 2 || die "--model needs an alias";;
         --effort) EFFORT="${2:-}"; shift 2 || die "--effort needs a level";;
         --project) PROJECT="${2:-}"; shift 2 || die "--project needs a page key (<dir>/<slug>, e.g. projects/demo)";;
-        --role)   ROLE="${2:-}";   shift 2 || die "--role needs front, back or none (with --project), or a role word for stackshot (a plain spawn, below)";;
+        --role)   ROLE="${2:-}";   shift 2 || die "--role needs back or none (with --project; front is the chat session's alone), or a role word for stackshot (a plain spawn, below)";;
         --front)  REG_SIDE=front; shift;;          # a plain spawn that registers its name with stackshot (THE SPAWN GATE, the header): which side; --back (the default) is a background agent
         --back)   REG_SIDE=back; shift;;
         --surface) SURFACE_OPT="${2:-}"; SURFACE_GIVEN=1; shift 2 || die "--surface needs sala or slack";;   # where a front agent talks with the owner (the header, THE SURFACE)
@@ -405,7 +405,7 @@ fi
 # THE PROJECT AGENT'S ARGUMENTS (the header): --project and --role go together; a back agent needs a mandate
 if [ "$SIDE" = 0 ] && { [ -n "$PROJECT" ] || [ -n "$ROLE" ] || [ "$SUGGEST" = 1 ]; }; then
     [ -n "$PROJECT" ] || die "--role needs --project <page key> (<dir>/<slug>, e.g. projects/demo): a project agent is a session of a project page"
-    [ -n "$ROLE" ] || die "--project needs --role front, back or none (none: a session to work with, on no agents map; front: a session ${SALA_OWNER_NAME} talks to, a top-level entry under agents:; back: a background agent, under background:)"
+    [ -n "$ROLE" ] || die "--project needs --role back or none (none: a session to work with, on no agents map; back: a background agent, under background:; front is the chat session's alone)"
     case "$ROLE" in front|back|none) ;; *) die "--role takes front, back or none, not '$ROLE'";; esac
     [ "$ROLE" != front ] || [ "$SUGGEST" = 1 ] || one_front_refuse "$NAME" || exit 1   # one front agent (SALA_CHAT_SESSION set): refused before any pane is made
     page_key_ok "$PROJECT" || die "'$PROJECT' is not a page key: <dir>/<slug> with the dir one of ${SALA_PAGE_DIRS// /, } and the slug lowercase letters, digits and dashes (projects/site-redesign, projects/demo)"
@@ -413,7 +413,7 @@ fi
 SURFACE=""   # slack only: a sala agent carries no surface (absent means sala), like stackshot's project record
 if [ "$SURFACE_GIVEN" = 1 ]; then
     case "$SURFACE_OPT" in sala|slack) ;; *) die "--surface takes sala or slack, not '$SURFACE_OPT'";; esac
-    [ -n "$PROJECT" ] && [ -n "$ROLE" ] || die "--surface goes with --project <page key> --role front: it says where a project's front agent talks with ${SALA_OWNER_NAME}"
+    [ -n "$PROJECT" ] && [ -n "$ROLE" ] || die "--surface goes with --project <page key> --role front: it says where the front agent talks with ${SALA_OWNER_NAME}"
     if [ "$SURFACE_OPT" = slack ]; then
         [ "$ROLE" = front ] || die "a slack agent is a front agent: --surface slack goes with --role front, not --role $ROLE"
         SURFACE=slack
@@ -570,7 +570,7 @@ spawn_register_do() {  # → stackshot lists NAME (the real yes) and the record 
 }
 spawn_refuse_plain() {  # <why the record did not list it> → the refusal of a plain spawn of a name that is not on the record: the reason and the register command, exit 3 (REGISTER marker as for a project spawn when the project is known)
     local hub why=$1 line cmd note="" pmain; line=$(mandate_line)
-    echo "✗ '$NAME' is not on stackshot's project record ($why): a session made for a project's work is registered with stackshot before its pane exists. Either spawn it with the registration (spawn $NAME --project <page key> --role front|back --mandate <one line>, or spawn $NAME --role <role word> [--front|--back] --mandate <one line>), or give it a throwaway's name (scratch-*, *-check-*, *-test-*, *-probe-*, or no name at all), or make it a side conversation (--side)." >&2
+    echo "✗ '$NAME' is not on stackshot's project record ($why): a session made for a project's work is registered with stackshot before its pane exists. Either spawn it with the registration (spawn $NAME --project <page key> --role back --mandate <one line>, or spawn $NAME --role <role word> [--front|--back] --mandate <one line>), or give it a throwaway's name (scratch-*, *-check-*, *-test-*, *-probe-*, or no name at all), or make it a side conversation (--side)." >&2
     if hub=$(project_for_name "$NAME"); then
         pmain=$(project_record_agent "$hub" "$NAME" 2>/dev/null | sed -n 2p)   # the project's contact: the role is the part of NAME after its name
         cmd=$(register_cmd "$hub" "" "$NAME" "$line" "$pmain")
@@ -642,7 +642,7 @@ elif [ -n "$PROJECT" ]; then
         if [ "${SALA_AGENT_CHECK:-on}" != off ]; then
             rec=$(project_record_agent "" "$NAME"); rrc=$?
             case "$rrc" in
-                0) spawn_log "refused: $rec"; die "'$NAME' is on a project's agents map ($(sed -n 1p <<< "$rec")): a session with no agent role takes a name the record does not list; spawn it with the role the record gives (--role front or back), or pick another name" ;;
+                0) spawn_log "refused: $rec"; die "'$NAME' is on a project's agents map ($(sed -n 1p <<< "$rec")): a session with no agent role takes a name the record does not list; spawn it with the role the record gives (--role back for a background agent), or pick another name" ;;
                 1) spawn_log "project record: no answer ($rec)"; spawn_record_refuse "$rec" "whether '$NAME' is an agent on a project's agents map (a session with no agent role must not take that name)" ;;
             esac
         fi
@@ -680,12 +680,12 @@ else
         case "$rrc" in
             0) GATE_NOTE=$(sed -n 1p <<< "$rec"); spawn_log "project record: '$NAME' is $GATE_NOTE" ;;
             3) if [ -n "$REG_ROLE" ] && spawn_can_register; then
-                   hub=$(project_for_name "$NAME") || spawn_gate_refuse 6 "'$NAME' is not on stackshot's project record and sala cannot tell which project to list it on ($hub): spawn it with --project <page key> --role front|back --mandate <one line>"
+                   hub=$(project_for_name "$NAME") || spawn_gate_refuse 6 "'$NAME' is not on stackshot's project record and sala cannot tell which project to list it on ($hub): spawn it with --project <page key> --role back --mandate <one line>"
                    spawn_register_plan "$hub" "$REG_ROLE" "${REG_SIDE:-back}"
                else spawn_refuse_plain "$(sed -n 1p <<< "$rec")"; fi ;;
             *) spawn_log "project record: no answer ($rec)"
                if [ -n "$REG_ROLE" ] && spawn_can_register; then   # the record cannot say which project owns the name, so the caller must
-                   spawn_gate_refuse 6 "'$NAME' cannot be registered: stackshot's project record cannot answer ($rec), so sala cannot tell which project to list it on; spawn it with --project <page key> --role front|back --mandate <one line>, or retry when the record is fresh"
+                   spawn_gate_refuse 6 "'$NAME' cannot be registered: stackshot's project record cannot answer ($rec), so sala cannot tell which project to list it on; spawn it with --project <page key> --role back --mandate <one line>, or retry when the record is fresh"
                fi
                spawn_record_refuse "$rec" "whether '$NAME' is registered" ;;
         esac

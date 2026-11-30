@@ -25,7 +25,7 @@
 #SALA_CHAT_NAME=                 # web UI: what the chat session's entry calls it (at most 40 characters). Default: the part of the session's name after its last hyphen, capitalized
 #SALA_CHAT_LAYER=               # retired: the chat session's thread is always drawn by its own layer (the owner's messages and the replies to them, GET /api/chat/thread). A leftover SALA_CHAT_LAYER line is ignored, never an error
 #SALA_OWNER_NAME=               # what runtime text calls the person running this machine ("the owner's words", "waiting for the owner's answer"). Default: "the owner". It is also the name inside the `[for <name>]` first line of a message to a front agent, which stackshot builds from its own [instance] owner: set the two to the same value or leave both unset
-#SALA_SPAWN_REGISTER=             # a project agent's register hook (`spawn NAME --project <page key> --role front|back`, lib/spawn.sh):
+#SALA_SPAWN_REGISTER=             # a project agent's register hook (`spawn NAME --project <page key> --role back`, lib/spawn.sh):
                                  #   run by `sh -c` once the session is up and mapped, with the name, page key, role and mandate file path as $1..$4
                                  #   (write it as `~/bin/register-agent "$@"` to receive them) and as SALA_SPAWN_NAME, SALA_SPAWN_PROJECT,
                                  #   SALA_SPAWN_ROLE, SALA_SPAWN_MANDATE_FILE, plus SALA_SPAWN_MANDATE_LINE, SALA_SPAWN_UUID, SALA_SPAWN_LANE; its
@@ -53,8 +53,8 @@
                                  #   (the suites, a box with no stackshot). `spawn --project` is the one command that needs stackshot, by design; SALA_AGENT_CHECK=off is the only bypass
 #SALA_SNAPSHOT_CMD=              # `snapshot` runs this instead of save.sh directly, e.g. systemctl --user start --no-block tmux-resurrect-save.service
 #SALA_SNAPSHOT_DELAY=4            # seconds `snapshot` waits to coalesce a burst of events into one save
-#SALA_PSET_TARGET=                # optional: a session name (a front agent, e.g. my-project-main) that hears a provision set's items, with
-                                 #   `[for <owner name>]` on its first line so a front agent's pane takes it, into its inbox.
+#SALA_PSET_TARGET=                # optional: a session name (the front agent) that hears a provision set's items, with
+                                 #   `[for <owner name>]` on its first line so the front agent's pane takes it, into its inbox.
                                  #   Unset, the target not live, or its push failing: the post to sala's alert destination (config BRIEFING_BOT_*) (the items count as told).
                                  #   Unset (the default) = exactly the behaviour without the knob
 #SALA_WATCH_COOLDOWN=600          # seconds before watch repeats the same heal
@@ -153,7 +153,7 @@
 #SALA_RETRY_WINDOW=7200          # … for this long, then defer (not give up) whoever is still pending
 #SALA_PAUSE_AFTER=60             # the pause (docs/recycle.md): a busy pane a relaunch must take down is sent a stop notice (stop, leave a note, end with sala ready); this many seconds later the turn is interrupted with ONE Escape,
                                  #   and the session relaunches with a note (written by the relaunch) of what it was doing; what the pause stops, and when it applies: docs/recycle.md. 0 or off = wait for idle as before; default 60
-#SALA_PAUSE_SCOPE=all            # whose turn may be paused: all (every session, front agents included; the default) · background (only the back agents; a front agent is never paused and waits for its turn to end) · off
+#SALA_PAUSE_SCOPE=all            # whose turn may be paused: all (every session, the front agent included; the default) · background (only the back agents; the front agent is never paused and waits for its turn to end) · off
 #SALA_STOP_NOTICE=on           # a busy pane a relaunch must take down is first sent a one-time stop notice (stop, leave a note, end with sala ready); off = no notice
 #SALA_NO_PAUSE=                  # tmux sessions (space-separated) whose turn is never interrupted: they hold work that cannot be redone and wait for idle as before
 #SALA_PAUSE_IDLE_WAIT=20         # seconds the one Escape gets to bring the pane out of its turn; past that nothing more is sent and the pane is waited for as before
@@ -268,7 +268,7 @@
 #SALA_PLUGIN_RELOAD_TRIES=3       # requests per plugin version with no confirmed reload, whatever came of them, before the pane is not asked again for it (until the next version, or its next start)
 #SALA_PLUGIN_RELOAD_WAIT=20       # seconds `sala watch --plugins --only <session>` waits for the answer
 #SALA_IDLE_SLEEP=off            # watch (lib/wrapup.sh sleep_tick): OFF by default; on|1|yes|true turns it on. When on, each watch run puts INACTIVE PROJECTS to sleep (`sala sleep --project`: every session of the
-                                 #   project, front agents too, has its claude ended; its tmux session and pane-map row stay, `sala wake NAME` resumes it). A project sleeps only when it is quiet (no external anchor
+                                 #   project, the front agent too, has its claude ended; its tmux session and pane-map row stay, `sala wake NAME` resumes it). A project sleeps only when it is quiet (no external anchor
                                  #   notice and no input from its owner for SALA_SLEEP_QUIET seconds, read from the activity source below), every one of its sessions has been idle for SALA_SLEEP_AFTER seconds
                                  #   with nothing in flight (no background work, dialog, typed text, scheduled job, queued operation or note, pending relaunch, stackshot message, limit or network stop, open
                                  #   question) and is a kind that can sleep (not the Remote Control session, a side session, the sdk lane or a SALA_NO_RELAUNCH session), and it is not pinned (`sala sleep --pin
@@ -339,7 +339,7 @@
 #SALA_STACKSHOT_CLIENT=~/stackshot/stackshot/fleet/client.py   # stackshot's shell client (default $SALA_STACKSHOT_DIR/stackshot/fleet/client.py). While SALA_QUESTION_FILE_CMD / _ANSWER_CMD are unset and this file
                                  #   exists, a parked question is filed on the board (`client.py post question`) and the owner's answer is read back
                                  #   (`client.py get answer`) by contrib/question-board-file.sh / -answer.sh. Not there: the post through the notify command
-#SALA_QUESTION_PROJECT=                       # the project page a filed question belongs to (its front agent owns the item), e.g. projects/example. NO default: empty = a parked question is not filed on the board (the setting is named in the log)
+#SALA_QUESTION_PROJECT=                       # the project page a filed question belongs to (its lead owns the item), e.g. projects/example. NO default: empty = a parked question is not filed on the board (the setting is named in the log)
 #SALA_QUESTION_FILE_CMD=         # the seam that files a parked question (sh -c; the question on stdin, SALA_QUESTION_ID / _SESSION / _LABEL / _RESUME and
                                  #   SALA_STATE_DIR in the environment; the first word of its first stdout line is kept as the item id; non-zero = not filed,
                                  #   tried again by `sala question sweep`). Unset: the board script above when the client exists, else a post through the

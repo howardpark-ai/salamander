@@ -23,7 +23,7 @@ about one project, driven from claude.ai on another machine. The failure modes t
 
 ```
 salamander spawn  scratch-docs --mandate ~/mandates/docs.md # a throwaway session, mandate read on start (--brief is its older name); with stackshot on the box any other name must be registered there first
-salamander spawn  demo-docs-main --project projects/demo-docs --role front --mandate ~/mandates/docs.md
+salamander spawn  demo-docs-lead --project projects/demo-docs --role back --mandate ~/mandates/docs.md
                                                        # a project agent: registered with stackshot first (sala does it when --role and --mandate are given)
 salamander spawn                                       # throwaway: scratch-20260101-oak
 salamander spawn  --list                               # every session, version, claude.ai URL
