@@ -23,7 +23,7 @@ second list is what the chat session has promised to report back and has not yet
   - NO SIDEWAYS SCROLL, at 1280, 390, 360 and 320 px, closed and on each tab, with long unbroken text in the lines, long ids, subjects and group names; open, the
     box stays within 40vh and the list scrolls inside it; on a touch screen the tabs, the chevron and every row give 44 px;
   - on a touch screen, 390 x 844 and 1280 x 800, a finger anywhere along a title link of the first list has 44 px of that link (read with elementFromPoint), no two
-    links' areas overlap, the rest of the row is no link and a one-line row is no taller; with a mouse the link has no padding of its own;
+    links' areas overlap, the rest of the row is no link and a row with a one-line title is no taller; with a mouse the link has no padding of its own;
   - under the bar a list scrolled to its end is cut 4 px below the selected tab's underline, never on it.
 
 What a wrong answer costs: a promise nobody sees, a bar that pushes the thread off a phone, a list the keyboard cannot reach, a page that scrolls sideways, a chat
@@ -220,9 +220,8 @@ ROWS = """(() => { const probe = (v) => { const i = document.createElement('i');
     list: shown(p.querySelector('.wait-list')), caps: p.querySelectorAll('.wait-cap').length,
     rows: [...p.querySelectorAll('.wait-row')].map((r) => { const a = r.querySelector('a'), id = r.querySelector('.wait-id'), t = r.querySelector('.wait-link, .wait-title');
       return { cls: r.className, id: id ? id.textContent : null, title: t.textContent, href: a ? a.getAttribute('href') : null, target: a ? a.target : null, tags: r.querySelectorAll('.new').length,
-        under: r.querySelector('.wait-meta').getBoundingClientRect().top >= r.querySelector('.wait-subj').getBoundingClientRect().bottom - 0.5,
-        inline: (() => { const m = r.querySelector('.wait-meta').getBoundingClientRect(), t = r.querySelector('.wait-subj').getBoundingClientRect(), b = r.querySelector('.wait-line').getBoundingClientRect();
-          return { beside: m.top < t.bottom - 0.5 && m.bottom > t.top + 0.5 && m.left >= t.right - 0.5, end: Math.abs(b.right - m.right) <= 1 }; })(),
+        inline: (() => { const m = r.querySelector('.wait-meta').getBoundingClientRect(), t = r.querySelector('.wait-link, .wait-title').getBoundingClientRect(), b = r.querySelector('.wait-line').getBoundingClientRect();
+          return { above: m.bottom <= t.top + 0.5, left: m.left >= b.left - 0.5 && m.right <= b.right + 0.5, atTitleStart: Math.abs(t.left - b.left) <= 1 }; })(),
         tip: r.title, meta: [...r.querySelectorAll('.wait-meta > span')].map((s) => ({ cls: s.className.trim(), text: s.textContent, tip: s.title, tone: tone(s) })) }; }) }; })()"""
 
 
@@ -238,7 +237,7 @@ def freeze(browser, now: int) -> None:
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_a_row_shows_the_topic_and_on_the_same_line_its_time_since_in_the_tone_of_its_age(served, browser, monkeypatch, size):
+def test_a_row_shows_its_time_since_on_its_first_row_above_the_topic_in_the_tone_of_its_age(served, browser, monkeypatch, size):
     base = int(time.time())
     open_strip(browser, served, monkeypatch, size, motion=aged(base))
     click(browser, ONIT_TAB)
@@ -249,10 +248,10 @@ def test_a_row_shows_the_topic_and_on_the_same_line_its_time_since_in_the_tone_o
     assert [r["cls"] for r in rows] == ["wait-row back-row late", "wait-row back-row red", "wait-row back-row", "wait-row back-row"], rows
     assert [(r["id"], r["title"], r["href"]) for r in rows] == [(None, f"Promise {n}", None) for n in (11, 12, 13, 14)], rows      # plain text: no id, no link
     assert all(r["tags"] == 0 for r in rows), rows
-    # the time is the page's own relative text, at the end of the title's own line (not under it); a late row's is in its tone, a fresh row's is muted
+    # the time is the page's own relative text, on the row's first row, above the title (which has the second row to itself); a late row's is in its tone, a fresh row's is muted
     assert [[(m["cls"], m["tone"], m["text"]) for m in r["meta"]] for r in rows] == [
         [("late", "amber", "5 hours ago")], [("red", "red", "2 days ago")], [("", "", "3 min ago")], [("", "", "just now")]], rows
-    assert all(r["inline"]["beside"] and r["inline"]["end"] and not r["under"] for r in rows), rows
+    assert all(r["inline"]["above"] and r["inline"]["left"] and r["inline"]["atTitleStart"] for r in rows), rows
     # the exact time in the zone the server names (SALA_TZ; conftest sets Asia/Dubai, so its label is not KST): the clock, the date on an older day, then the label
     assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", m["tip"]) for r in rows for m in r["meta"]), got
     # the exact time stays on every row's tooltip, fresh or late
@@ -269,22 +268,22 @@ def test_a_row_shows_the_topic_and_on_the_same_line_its_time_since_in_the_tone_o
 
 
 FIT = """(() => { const rows = [...document.querySelectorAll('#chat-strip-onit-panel .wait-row')], vw = document.documentElement.clientWidth;
-  return rows.map((r) => { const t = r.querySelector('.wait-subj'), ti = r.querySelector('.wait-link, .wait-title'), m = r.querySelector('.wait-meta > span').getBoundingClientRect(), tb = t.getBoundingClientRect(), b = r.getBoundingClientRect();
+  return rows.map((r) => { const t = r.querySelector('.wait-subj'), ti = r.querySelector('.wait-link, .wait-title'), m = r.querySelector('.wait-meta > span').getBoundingClientRect(), tb = ti.getBoundingClientRect(), b = r.getBoundingClientRect();
     return { text: t.textContent.slice(0, 12), height: b.height, ellipsis: getComputedStyle(ti).textOverflow, clipped: ti.scrollWidth > ti.clientWidth,
-      beside: m.top < tb.bottom - 0.5 && m.bottom > tb.top + 0.5 && m.left >= tb.right - 0.5, inside: m.right <= b.right + 0.5 && b.right <= vw + 0.5 && m.left >= b.left }; }); })()"""
+      above: m.bottom <= tb.top + 0.5, inside: m.right <= b.right + 0.5 && b.right <= vw + 0.5 && m.left >= b.left }; }); })()"""
 
 
 @pytest.mark.parametrize("width", [1280, 390, 360])
-def test_a_very_long_title_is_cut_with_an_ellipsis_and_the_row_stays_one_line_with_its_time_at_the_end(served, browser, monkeypatch, width):
+def test_a_very_long_title_is_cut_with_an_ellipsis_and_the_row_stays_two_rows_with_its_time_on_the_first(served, browser, monkeypatch, width):
     long_text = "a promise that keeps going and going " * 12
     open_strip(browser, served, monkeypatch, (width, 800 if width > 700 else 844), motion=[line("Short", 3600), line(long_text, 3600)])
     click(browser, ONIT_TAB)
     short, long = browser.evaluate(FIT)
-    # the long title is cut, not wrapped: clipped, with an ellipsis, in a row exactly as high as the short title's row (a second line would add 20 px)
+    # the long title is cut, not wrapped: clipped, with an ellipsis, in a row exactly as high as the short title's row (a third line would add 20 px)
     assert long["ellipsis"] == "ellipsis" and long["clipped"] and not short["clipped"], (short, long)
-    assert abs(long["height"] - short["height"]) <= 1 and long["height"] <= 46, (short, long)
-    # the time is right of the title on its line and inside the row, long title or short
-    assert short["beside"] and short["inside"] and long["beside"] and long["inside"], (short, long)
+    assert abs(long["height"] - short["height"]) <= 1 and long["height"] <= 66, (short, long)
+    # the time is above the title, on the first row, inside the row, long title or short
+    assert short["above"] and short["inside"] and long["above"] and long["inside"], (short, long)
 
 
 LINKED = """(() => { const sel = (id) => [...document.querySelectorAll('#' + id + ' .wait-row')].map((r) => { const a = r.querySelector('a'), id = r.querySelector('.wait-id');
@@ -682,7 +681,7 @@ def test_on_a_touch_screen_every_title_link_has_44px_of_its_own(served, browser,
     assert got["short"] == [], ("under 44 px of the link's own at these places (link, line, how far along, px)", got)
     assert got["overlap"] == [], got
     assert got["row"] and not any(got["row"]), ("only the link is the link, not its row", got)
-    assert len(got["heights"]) == 6 and max(got["heights"]) <= 46.5, got      # every row is one line: 44 and its rule
+    assert len(got["heights"]) == 6 and max(got["heights"]) <= 72, got      # every row is two rows (20 and the title's 44) and no more: a title of two lines would add 20 px
 
 
 def test_with_a_mouse_a_title_link_has_no_padding_of_its_own(served, browser, monkeypatch):
