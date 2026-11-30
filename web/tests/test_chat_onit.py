@@ -376,3 +376,20 @@ console.log(JSON.stringify([
     assert unlinked == [["wait-title", "Report (demo#12)"]]                              # no item, no link: the text as it is
     assert only_id == [["wait-link", "demo#12"]]                                        # nothing left of the text: the id is the title, once
     assert dotted == "Report and (axb#1)"                                                # the id is matched literally, not as a pattern
+
+
+def test_a_bare_number_item_shows_as_the_board_rows_id_on_open_and_done_lines():
+    """`sala motion add --item <number>` stores a bare number. The On it row and the done row must carry the id the board rows show (the older form, same link source)."""
+    from sala_web.chatpage import known_items, on_it, with_item
+    shown = lambda n: "board" + "#" + n   # built, so no real-looking item id sits in this public file
+    web = "https://web.example.com"
+    page = lambda n: web + "/it" + "ems/" + n
+    board = {"sessions": {"demo-a": {"items": [{"id": shown("9101"), "url": "https://example.com/things/a"}]}}}
+    lines = [{"text": "a", "at": 1, "item": "9101"}, {"text": "b", "at": 2, "item": "9102"}, {"text": "c", "at": 3, "item": "demo#9"}]
+    got = on_it(lines, board, None, web)
+    assert [x["item"] for x in got] == [
+        {"id": shown("9101"), "url": "https://example.com/things/a"},
+        {"id": shown("9102"), "url": page("9102")},
+        {"id": "demo#9", "url": page("9")}]
+    done = with_item({"text": "d", "at": 4, "done": 5, "item": "9102"}, known_items(board), web)
+    assert done["item"] == {"id": shown("9102"), "url": page("9102")}
