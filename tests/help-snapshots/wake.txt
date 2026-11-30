@@ -1,0 +1,7 @@
+
+### sala wake --help (exit 0)
+usage: salamander wake NAME… [--dry-run]
+       salamander wake --only NAME --cwd DIR [--dry-run]
+  resumes sleeping sessions by their conversation id; salamander sleep --list names them
+  --cwd DIR (exactly one --only NAME; an absolute, existing, readable directory): resumed in DIR, and DIR written into the pane-map row, so a later restore starts there (a back agent's: see below)
+  with no --cwd, a project's back agent wakes in SALA_BACK_CWD when that names a directory; every other session keeps its folder

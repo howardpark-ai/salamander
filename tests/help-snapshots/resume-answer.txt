@@ -1,0 +1,3 @@
+
+### sala resume-answer --help (exit 1)
+✗ usage: salamander resume-answer QID [--answer TEXT | --answer-file FILE|- | --decline [WHY]] [--free-text] [--dry-run] [-- claude args…]

@@ -1,0 +1,8 @@
+# Files only the generator writes (CONTRIBUTING.md, *Generated files*). One path a line; a folder stands for every file under it.
+# .github/scripts/single-writer.sh (the `changes` job of tests.yml, and tests/singlewriter.sh) runs the generator and fails when
+# any of these differs from what it made. To change one: edit or add its part files, run `bash .github/scripts/regen-generated.sh`,
+# commit the parts and the generated files together.
+docs/subcommands.md
+web/README.md
+tests/help-snapshot.txt
+tests/help-snapshots

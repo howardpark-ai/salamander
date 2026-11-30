@@ -1,0 +1,3 @@
+
+### sala note --help (exit 1)
+✗ usage: salamander note "<next step>" | --done [<id>] | --list [--archived]

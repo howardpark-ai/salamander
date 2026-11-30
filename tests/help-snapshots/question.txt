@@ -1,0 +1,17 @@
+
+### sala question --help (exit 0)
+Dispatched by bin/salamander as `salamander question …` and `salamander resume-answer`.
+
+  salamander question run [--cwd DIR] [--label TEXT] [--model M] [--json] [PROMPT… | < prompt] [-- claude args…]
+                          start `claude -p` the way a parkable run needs (below) and print its result text; exit 0 finished,
+                          10 parked on a question (the line says its id and the command that answers it), 1 failed
+  salamander resume-answer QID [--answer TEXT | --answer-file FILE|- | --decline [WHY]] [--free-text] [--dry-run] [-- claude args…]
+                          the owner's answer in, the run on: validate the words against the parked call, then `claude -p --resume`
+                          with the hook returning allow + the answer. No answer given → the answer seam (SALA_QUESTION_ANSWER_CMD);
+                          none yet → exit 3 and the run stays parked, nothing run, nothing granted. Exit 0 finished · 10 parked
+                          again (another question) · 3 no answer yet · 4 the words do not fit (the options are printed) · 2 no
+                          such question · 1 the run failed (the answer is kept; run it again to retry)
+  salamander question list | show QID | sweep | file QID
+                          the open questions · one record · every parked question that has an item and an answer seam is asked
+                          for its answer and resumed if it has one (the watch tick runs it, below, every SALA_QUESTION_SWEEP_EVERY seconds while a question is open) · (re)file one (what the
+                          hook runs; also for one whose filing failed)

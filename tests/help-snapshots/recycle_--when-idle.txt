@@ -1,0 +1,7 @@
+
+### sala recycle --when-idle --help (exit 0)
+
+  salamander recycle --when-idle [--from NAME] [--change REF] "<reason>"   record a request; any session may run it
+      (--change REF: the change it waits for, a commit sha or pr<N>, optionally <repo>:REF; nothing is recycled until it is in the checkout)
+  salamander recycle --when-idle --list                      the open requests
+  salamander recycle --when-idle --cancel [ID]               drop one request, or all of them

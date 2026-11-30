@@ -1,0 +1,71 @@
+## Addresses
+
+Every view has a path of its own: `/s/<name>` (a session), `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`,
+`/new`, `/side?<what to prefill>` and `/search?<query>`. The server answers each with the page it serves at `/`, by the same handler
+(`GET /s/` with no name, and any other path, is a 404), so a reload and a shared link open the view and a sign-in proxy treats them as
+it treats `/`. All of them are relative to the app's root, so a proxy may serve the app under a path prefix: the page carries a
+`<base href>` (`./`, or `../` on `s/<name>` and `lane/<id>`), which `static/address.js` fixes to the root's full address before the
+page's address changes. A link of before these paths (`/#s=<name>`, `/#sessions`, `/#side=<id>`, …) still opens its view: the server
+only sees `/`, and the page rewrites the address to the view's path in place, adding no history entry (`tests/test_addresses.py`,
+`tests/test_addresses_ui.py`).
+
+### The page at /v3
+
+A second page is built beside this one, one screen at a time, and is served at `/v3` and `/v3/<view>` (`/v3/s/<name>`, `/v3/overview`,
+`/v3/schedules`, `/v3/machines`, `/v3/usage`, `/v3/lane/<id>`, `/v3/new`, `/v3/side`, `/v3/search`; any other path is a 404, as for the old
+ones). It is this page, not a copy: the same `index.html` and `app.js`, with `<html data-ui="v3">`, the script `static/v3.js` and the style
+sheet `static/v3.css` added (the server writes the block between `<!--v3-->` and `<!--/v3-->` into the page at `/v3` and drops it from every
+other address, so the page at `/` is the same bytes as without it; `tests/test_v3_shell.py` compares them). Every rule in `v3.css` sits under
+`html[data-ui="v3"]`. `static/address.js` reads the attribute: on `/v3` a view's path has `v3/` in front (`v3/s/<name>`, and `v3` for the root)
+and a path without it is no view of that page; the `<base>` still climbs back to the app's root.
+
+`GET /api/config` carries `salaVersion`, the first line `sala --version` prints (for example `sala v0.1.0-39-g30121e9`, at most 40
+characters). The command (`SALA_WEB_SALA_CMD`, default `sala`, found on PATH or else in `~/.local/bin` as for every other sala call) runs once, at the first read of the config after the server starts, and again
+in the background when a read finds the last one older than 10 minutes, never for a request; when it fails, times out (5 s; the command and
+its children are stopped) or prints nothing the key is not there, and that result is kept for the same 10 minutes. `/v3` shows the line as the last row of the ⋯ menu (`v3.js` reads a copy of the page's own `api/config` answers, so it adds no request).
+
+**The sender line.** On `/v3` the first reply of each run of consecutive replies has a line above it with a small avatar (the name's first
+code point) and the sender's name; the owner's own messages have none and stay on the right. `static/v3-names.js` adds the line after the thread
+is drawn (a `MutationObserver` on `#chat`, one pass per batch of changes, the cost kept in the performance mark `v3-names:pass`); `renderMessage`
+and the chat layer's `nodeOf` are untouched. A message of tool calls and thinking alone (`.tools-only`) and a hidden one neither start nor end
+a run; an owner's bubble, one still on its way too, ends it. In daily mode the name is the chat session's display name, only in the chat
+session's own thread: `GET /api/config` carries it as `chatName` (`config.chat_name`: sala's `SALA_CHAT_NAME`, else the session's last word
+capitalized, at most 40 characters; the key is not there when no chat session is set, which is the one change to the old page's `api/config`
+answer; the old page ignores it). In advanced mode (the attribute `data-advanced` on `<html>`, which a later stage writes) it is the open
+session's name. The avatar's accessible text is `v3.names.avatar`. The look is `static/v3-names.css`, every rule under `html[data-ui="v3"]`.
+Tests: `tests/test_v3_names.py` (the config key, the page, the sheet's scope, the words) and `tests/test_v3_names_ui.py` (browser).
+
+`SALA_WEB_V3_LINK` (sala's config file or the environment; `1`, `on`, `yes` or `true`; off by default) adds a last row to the old page's ⋯
+menu, "Open the new page", a link to `/v3` in the same window. With it off the old page has no such row.
+
+On `/v3` the open session's work is one small spinner (`#v3-work`, `role="status"`, `aria-live="polite"`, labelled `v3.work.label`) between the
+thread and the composer (`static/v3-work.js`, `static/v3-work.css`). The thread (`#chat-pane`) is its own scroll box above it, so the spinner stays
+where it is when the thread scrolls, and its bottom is the composer's top edge. The script reads the status the header already writes (the
+"working" badge in `#top-status`, which `updateHeader` fills while the session is busy and empties when it is idle or waiting for the reader; a
+`MutationObserver`, no request and no timer) and draws or removes the row on that change. A session waiting for the reader shows none. On `/v3` the
+header's status badge and the busy colour of the dot are not drawn (here and in the lists: other sessions' work is not shown), nor is the page's own
+spinner at the end of the thread. With `prefers-reduced-motion` the spinner is a still dot. `/` is unchanged. Tests: `tests/test_v3_work_ui.py`.
+
+**The bar.** `/v3` has no header row. In its place `#v3-bar` (markup in `index.html`, in a v3 block) is the first thing under the status bar: the
+chat strip's tabs (Your move, On it; `#chat-strip-wait`, with the lists they open) at the left, then Reload (`#menu-reload`) and the ⋯ button
+(`#top-menu-btn`) at the right end, and the ⋯ menu (`#top-tools`) opening under the two buttons. `static/v3-bar.js` moves the page's own elements into
+the bar with `append`, never a copy, so every handler `app.js` wired (the draft saved before a reload, the menu's open and close, Escape, a click
+outside) stays on them; a rebuilt strip draws inside `#chat-strip-wait`, which is moved whole, so a rebuild leaves the buttons alone. `layoutHeader`
+in `app.js` returns first thing under `data-ui="v3"`, so Shell and Reload do not fold into the menu a second time. `static/v3-bar.css` hides `#top` (the
+sidebar toggle, the name, the status badge, the busy dot and the Shell button with it) and the menu's Session rows (the role chip); `app.js` goes on
+writing the title and the status into the hidden header. Where the chat pane has no box (the overview, a page, the terminal) the bar holds the two
+buttons alone. The thread has the header's height more than at `/`. `tests/test_v3_bar.py` holds the markup, the script (under node) and the
+sheet's scope; `tests/test_v3_bar_ui.py` holds the positions, sizes, the draft kept through a reload, the menu, and that nothing in the bar shifts over the load.
+
+**The menu.** On `/v3` the ⋯ menu holds five short groups, then the version line: Screens (Chat, Overview, Pages), Search (the sidebar's own `#side-search`
+form and `#side-q` input, moved, so Ctrl+K and `/` open the menu and put the cursor in the box, and Enter opens the results in place), View (Color mode, then
+Thinking & tool calls), Settings (Language, the sidebar foot's switch, moved) and Advanced (one switch). The session's facts and the Chat / Terminal switch
+are not drawn. `static/v3-menu.js` moves the page's elements with `append`, never a copy, and adds only the rows around them; `static/v3-menu.css` holds
+the sizes (every row and control is at least 44 px high) and the colours of what is new, set for the light and the dark scheme. Color mode is Auto, Light or
+Dark, kept in this browser (`localStorage`, `sala-v3-theme`) and applied as `<html data-theme>`, which the page's sheets already read. The Advanced switch is the
+saved setting `v3Advanced` (*Preferences*, `PUT api/prefs`, through the page's `savePrefs` as `showTools` is); no view reads it yet. Explanatory text is a
+tooltip: a small button after the label opens one box (`#v3-tip`), a second click on it, a click outside or Escape closes it (Escape leaves the menu open);
+nothing opens on a hover or on focus alone, and no native `title` is left on what moved in. `tests/test_v3_menu_ui.py` holds the setting, the files, the rows
+in order, the sizes, the switch across a reload and another client, the search keys, every tooltip's four ways in and out, the language and colour changes and
+the menu's cost.
+

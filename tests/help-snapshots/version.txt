@@ -1,0 +1,8 @@
+
+### sala version --help (exit 0)
+usage: sala version | --version
+
+  Prints `sala <version>`: the output of `git describe --tags --dirty` in sala's own checkout, for the newest v* tag it
+  contains. `sala v0.1.0` on a release commit, `sala v0.1.0-<n>-g<sha>` n commits after it. When no tag is reachable, git is
+  not installed or the checkout is not a git repository it prints `sala unknown`. Never uses the network (it reads the tags
+  already in the checkout; a deploy fetches them). Exit 0 · 2 usage.

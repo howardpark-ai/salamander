@@ -1,0 +1,12 @@
+
+### sala host --help (exit 0)
+usage: sala host ROLE [--field FIELD | --set HOST]
+
+  ROLE is sala or stackshot: the machine that hosts it now, from the host record.
+  sala host ROLE                 prints hostname|ipv4|ipv6|ssh alias, the way the holds script's `host ROLE` does.
+  sala host ROLE --field FIELD   prints that one value: hostname, ipv4, ipv6 or ssh.
+  sala host ROLE --set HOST      records HOST as the host (only a move of sala or stackshot does this, at the end). HOST must be a host the tailnet candidates list;
+                                 the script refuses any other, writes nothing and says why. It prints "ROLE: old -> new".
+  Both run the holds script (machine_holds.py, beside the other machine files under the folder of SALA_FLEET_NAMES) and pass its output and exit code through
+  unchanged; the script does the locking and the checks. Needs no running sala and no sala-web.
+  Exit: the script's own (0 done · 2 refused or unknown role or field), 2 here for a usage error or a missing script.

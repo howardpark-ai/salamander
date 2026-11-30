@@ -1,0 +1,11 @@
+
+### sala mq --help (exit 0)
+usage: salamander mq add N… [--flag recycle] [--repo OWNER/NAME]
+       salamander mq status [--json] [--repo OWNER/NAME]
+       salamander mq drop N [--repo OWNER/NAME]
+       salamander mq pause [--reason TEXT] [--repo OWNER/NAME]
+       salamander mq resume [--repo OWNER/NAME]
+       salamander mq wait N [--timeout SECS] [--repo OWNER/NAME]
+       salamander mq doctor [--repo OWNER/NAME]
+       salamander mq drive --repo OWNER/NAME        (internal: the driver, started for you)
+(sala mq --help --full: what each verb does, the modes, the rules of the repo, replay and the call budget)

@@ -1,0 +1,1 @@
+| `revive --save-map` | observe the pane map against the live registry (wire to resurrect's post-save hook): a mapped session whose live claude runs a different conversation than its row has the row follow; nothing is added or dropped — the map is a ledger (see *Design notes*) |

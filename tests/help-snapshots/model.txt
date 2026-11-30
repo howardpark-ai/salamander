@@ -1,0 +1,10 @@
+
+### sala model --help (exit 0)
+usage: salamander model                                                       the table (each recorded session: record, launched with, last turn)
+       salamander model <session> <model> [--effort <level>] [--dry-run]   record + switch it in place (idle, empty input box) or relaunch it (already on them: left alone)
+       salamander model <session> <model> [--effort <level>] --record-only [--dry-run]   record alone, no relaunch (it holds at the next one)
+       salamander model <session> --clear [--dry-run]          drop the record (the transcript decides at the next relaunch)
+       salamander model <model> [--effort <level>] <session>… [--dry-run]   the same for several sessions at once: one lock, one sweep for the relaunches, one summary (the first word a model = this shape)
+       salamander model --clear <session> <session>… [--dry-run]   drop the records of several sessions
+  models: opus sonnet haiku fable, or a full model id (claude-…) · efforts: low medium high xhigh max
+  Fable runs only on the Ultra lane (subscription-1): fable is refused, in every form and in the plan, for a session on any other lane (a batch is refused whole); move it first: salamander lane subscription-1 <session>

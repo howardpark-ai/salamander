@@ -1,0 +1,1 @@
+| `spawn --list` | live sessions (name, version, claude.ai URL) + tmux sessions whose claude has exited, with the resume hint. A **sleeping** session's pane (its claude ended on purpose; see *Sleeping sessions* below) is listed as `NAME (sleeping) sleeping — its claude ended on purpose; not revived`, never as an exited claude to revive |

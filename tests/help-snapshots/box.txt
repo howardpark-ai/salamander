@@ -1,0 +1,15 @@
+
+### sala box --help (exit 0)
+usage: sala box SESSION [--json]
+
+  Prints what is in the input box of SESSION's pane, as one of three states on the first line:
+    empty       nothing is in the box.
+    suggestion  only dim text: Claude Code's own suggested next prompt, which nobody typed. It counts as empty (typing over it
+                replaces it). The text follows on the next line, labelled as Claude Code's own suggestion, not typed by anyone.
+    typed       non-dim text: unsent words someone typed (or typed on claude.ai and not sent). The text follows on the next line.
+  --json    one object instead: {"session":"…","state":"empty|suggestion|typed","text":"…"} (text is "" when empty).
+
+  A session reads a pane's box with this command, never raw `tmux capture-pane`: a capture without the attributes shows the dim
+  suggestion exactly like typed text, and a session that takes it for someone's words refuses, quotes or relays text nobody wrote.
+  Read-only (no key is sent, nothing is logged); it works on the caller's own pane too.
+  Exit 0 read · 2 usage, no live session of that name, or no tmux pane · 3 no claude in the pane.

@@ -1,0 +1,7 @@
+
+### sala settings-apply --help (exit 0)
+  salamander settings-apply                   the state: the spec fingerprint, each box's last apply, what is behind
+  salamander settings-apply --check [HOST…]   the check alone, printed: what it would apply where; records and posts nothing
+  salamander settings-apply --run [HOST…]     (the unit sala-auto-settings; by hand in the web UI's Shell) check, then apply where the
+                                              check found drift, then log the changes; no HOST = this box and SALA_FLEET_HOSTS
+  salamander watch --settings                 the tick alone (settings_tick, below)

@@ -1,0 +1,46 @@
+
+### sala job --help (exit 0)
+usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedule SCHEDULE …] --description "…" --lane LANE
+                    --project PROJECT [--runs-with PLACEMENT] [--note "…"] [--args "…"] [--scope user|system] [--checkout DIR]
+       sala job list [--unplaced]
+       sala job set-project NAME PROJECT [--checkout DIR] [--quiet]
+       sala job set-runs-with NAME PLACEMENT [--checkout DIR] [--quiet]
+       sala job remove NAME [--checkout DIR]
+       sala job relink NAME
+       sala job check [--post] [--quiet]
+       sala job set-alert NAME [--checkout DIR] [--quiet]
+       sala job alert failed|ok UNIT
+
+  add     writes NAME.service and NAME.timer into REPO's unit folder (the repo table's user_dir, e.g. ops/NAME/systemd/; salamander: systemd/), with
+          Description=, X-Model-Lane= and X-Project= in the service's [Unit]; links them into ~/.config/systemd/user, daemon-reload, enable --now.
+          --scope system only writes the files and prints the root command (sala never uses sudo). It prints the git status and the
+          exact commit steps and commits nothing: a repo with flow main commits straight to main; salamander (and any repo with flow pr) goes by branch
+          and pull request, from a worktree given as --checkout. A repo with no unit folder (stackshot renders its units from templates)
+          is refused with the reason. Refused too: a missing or invalid --description, --lane or --project, an unknown REPO, a --script that is
+          not a file, a taken NAME. LANE: subscription-1 | bedrock | aws-platform | api | subscription-2 | sdk | none (max and team still work) (the model lane the script runs on;
+          none = no model call; any lane but none, api and sdk runs it as `salamander lane exec LANE -- SCRIPT`, through the lane's login, and the run clears the credentials and lane variables the unit set; api and sdk read a key in a shell, so they run bare). PROJECT: scope/project, written as an agent's name tooltip on the Agents table shows it (team/demo, team/web-app,
+          alpha/site, team/docs); it is the job's category on the Overview's Schedules tab. SCHEDULE: an OnCalendar expression ("*-*-* 03:00:00 UTC", "daily") or OnBootSec=5min /
+          OnUnitActiveSec=1h (repeat --schedule for several). --note: a few words shown beside the lane (X-Model-Note=).
+          PLACEMENT (--runs-with, kept as X-Runs-With= in [Unit]): servers | sessions | home, where the job runs when the fleet moves: servers = it goes with
+          the servers to another box, sessions = it stays with the Claude sessions and sala, home = only on the home box. Left out, the job is still added and
+          the output says it is unplaced; an invalid value is refused.
+  list    our timers (not a package's): name, repo, schedule, lane, project, runs with (servers, sessions, home, or unplaced when the job has no valid
+          placement), whether the unit files are in git, scope. --unplaced: only the jobs with no placement.
+  set-project  writes X-Project=PROJECT into a job's service file in git (replaces the line, or adds it after X-Model-Lane=) and prints what to
+          commit (--quiet: not that); a flow-pr repo (salamander) needs the worktree as --checkout. A system-scope job (its unit file in /etc/systemd/system links to the git file) is edited the same way, with no root. A unit rendered from a template (stackshot's) is refused: edit the template.
+  set-runs-with  writes X-Runs-With=PLACEMENT (servers | sessions | home) into a job's service file in git (replaces the line, or adds it after X-Project=) and
+          prints what to commit, as set-project does (--checkout, --quiet, system scope, a template-rendered unit refused); any other PLACEMENT is refused.
+  remove  disable and stop the timer, unlink the files, delete them from the repo checkout; prints what to commit.
+  relink  once a pull request that added a job is deployed, point its links at the production checkout.
+  check   the gap watcher's pass: our timers with no Description=, no X-Model-Lane=, no X-Project= or not in git. --post opens each gap as one board
+          item (client.py post job-gap open, once per timer and gap; its mover is the builder of the repo that owns the script)
+          and closes the item when the gap is fixed (post job-gap clear); it also runs from the sala-unit-gaps.path unit and
+          from the sala-watch tick.
+  set-alert  a failed run reaches stackshot, and the next success closes it: writes OnFailure=sala-job-failed@%n.service into [Unit] and
+          ExecStopPost=-%h/salamander/bin/salamander job alert ok %n into [Service] of an existing job's service file in git (`add` writes both into every
+          new job), and prints what to commit like set-project (--checkout, --quiet, system scope, a template-rendered unit refused). The template
+          unit systemd/sala-job-failed@.service must be linked beside the job's unit (install.sh does; docs/units.md).
+  alert   what those two lines run, never by hand: `alert failed UNIT` (the template: drops the marker failed/UNIT in the state folder and posts
+          client.py job-failed UNIT HOST TIME PROJECT, TIME = when the run ended, ISO UTC with a Z, PROJECT = the unit's X-Project= or a single -) and
+          `alert ok UNIT` (after every run: nothing unless the run succeeded and the marker exists, then client.py job-ok UNIT HOST TIME and the
+          marker is removed). Both fail soft: a client that is missing or refuses is one log line, exit 0, and the job does not fail for it.

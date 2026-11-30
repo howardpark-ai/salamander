@@ -1,0 +1,1 @@
+| `rc --archive ID…` / `--unarchive ID…` | archive (or restore) claude.ai sessions by web id, the unofficial endpoint the CLI itself uses; archive is refused for a session a live pane is bridged to — archiving one drops that pane's Remote Control bridge, and `--unarchive` restores the record but not the bridge (type `/remote-control` in the pane) |

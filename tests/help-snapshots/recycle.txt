@@ -1,0 +1,6 @@
+
+### sala recycle --help (exit 0)
+  salamander recycle [--update] [--force]   relaunch every pane, this one included, from one detached driver
+                                     (a Claude session's pane queues it with `sala op recycle`)
+                                     (--update: `claude update` first — the two halves of "recycle")
+                                     (--force: every idle pane, not only stale-binary ones — also reloads CLAUDE.md/settings)

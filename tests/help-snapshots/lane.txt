@@ -1,0 +1,10 @@
+
+### sala lane --help (exit 0)
+usage: salamander lane [--full]                                  the table (default lane; the lane fields; each session that differs from the default or has something to say)
+       salamander lane --list | --json                           the lane fields alone
+       salamander lane <lane> <session>… [--dry-run] [--rescue]   record + relaunch those sessions on the lane
+       salamander lane <lane> --all      [--dry-run]              every session and the default: one recycle --force
+       salamander lane default <lane>    [--dry-run]              the default alone
+  also: names, env, exec, pin, unpin, pins, dormant, active, fallback, --migrate
+  lanes: subscription-1 api subscription-2 sdk bedrock aws-platform
+(sala lane --help --full: every form, the pins, the dormant record, the fallback, Fable, the rescue and the stuck-process end)

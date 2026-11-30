@@ -1,0 +1,8 @@
+
+### sala reauth --help (exit 0)
+
+  salamander reauth NAME                               print the sign-in link for "claude.ai NAME", for the calling
+                                                       session to hand to the owner in its final message; any session
+  salamander reauth NAME --done [--from ME] [--dry-run]   once the owner has signed in: check the connector, then print the
+                                                       `sala op recycle --force` line that queues the forced recycle
+                                                       (--dry-run changes nothing: this verb queues nothing itself), exit 0
