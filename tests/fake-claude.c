@@ -202,19 +202,20 @@ static void footer(void) {   /* FAKE_FOOTER: its rows under the composer's row, 
     for (;;) { size_t n = strcspn(p, "\n"); printf("\n\r\033[K%.*s", (int)n, p); rows++; if (!p[n]) break; p += n + 1; }
     printf("\033[%dA", rows);
 }
-static char g_path[1024], g_sock[1024], g_sess[256], g_cwd[1024], g_sidbuf[64]; static const char *g_name, *g_tmux; static long g_started_s;
+static char g_path[1024], g_sock[1024], g_sess[256], g_cwd[1024], g_sidbuf[64]; static const char *g_name, *g_tmux, *g_src = ""; static long g_started_s;
 static void write_row(const char *sid, const char *status, long stamp_s) {   /* the registry row again (a /clear, a turn): temp file and rename, so a reader never sees half a row */
     char tmp[1100]; snprintf(tmp, sizeof tmp, "%s.tmp", g_path);
     FILE *f = fopen(tmp, "w"); if (!f) return;
-    fprintf(f, "{\"pid\":%d,\"sessionId\":\"%s\",\"name\":\"%s\",\"status\":\"%s\",\"startedAt\":%ld000,\"statusUpdatedAt\":%ld000,\"tmux\":\"%s:@%s.%s\",\"cwd\":\"%s\",\"bridgeSessionId\":\"session_01FAKE\",\"messagingSocketPath\":\"%s\",\"version\":\"9.9.9\"}\n",
-        (int)getpid(), sid, g_name ? g_name : "fake", status, g_started_s, stamp_s, g_sess, g_tmux ? g_tmux + 1 : "0", g_tmux ? g_tmux : "%0", g_cwd, g_sock);
+    fprintf(f, "{\"pid\":%d,\"sessionId\":\"%s\",\"name\":\"%s\",%s\"status\":\"%s\",\"startedAt\":%ld000,\"statusUpdatedAt\":%ld000,\"tmux\":\"%s:@%s.%s\",\"cwd\":\"%s\",\"bridgeSessionId\":\"session_01FAKE\",\"messagingSocketPath\":\"%s\",\"version\":\"9.9.9\"}\n",
+        (int)getpid(), sid, g_name ? g_name : "fake", g_src, status, g_started_s, stamp_s, g_sess, g_tmux ? g_tmux + 1 : "0", g_tmux ? g_tmux : "%0", g_cwd, g_sock);
     fclose(f); rename(tmp, g_path);
 }
 int main(int argc, char **argv) {
-    const char *sid = getenv("FAKE_SESSION_ID"); int resume = 0;
+    const char *sid = getenv("FAKE_SESSION_ID"); int resume = 0; const char *argname = NULL;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--version")) { puts("9.9.9 (Claude Code)"); return 0; }
         if (!strcmp(argv[i], "--resume") && i + 1 < argc) { sid = argv[++i]; resume = 1; }
+        if (!strcmp(argv[i], "--name") && i + 1 < argc) argname = argv[++i];
     }
     if (!sid) sid = "00000000-0000-4000-8000-000000000001";
     /* FAKE_RESUME_DELAY=<ms>: a --resume runs that long before it refuses or registers, as the CLI starts up for seconds
@@ -223,6 +224,11 @@ int main(int argc, char **argv) {
     if (resume && dl && atol(dl) > 0) { struct timespec ts = { atol(dl) / 1000, (atol(dl) % 1000) * 1000000L }; nanosleep(&ts, NULL); }
     if (resume && getenv("FAKE_RESUME_FAIL")) { fprintf(stderr, "fake claude: resume refused (FAKE_RESUME_FAIL)\n"); return 1; }
     const char *home = getenv("HOME"), *tmux = getenv("TMUX_PANE"), *name = getenv("FAKE_NAME");
+    /* the name the CLI registers (probed on 2.1.312): `--name X` registers X, a resume without it registers the transcript's stored title (FAKE_RESUME_TITLE),
+     * both with "nameSource":"user"; neither keeps FAKE_NAME and writes no nameSource */
+    { const char *rt = getenv("FAKE_RESUME_TITLE");
+      if (argname) { name = argname; g_src = "\"nameSource\":\"user\","; }
+      else if (resume && rt && *rt) { name = rt; g_src = "\"nameSource\":\"user\","; } }
     char *path = g_path, *sock = g_sock, *sess = g_sess; g_name = name; g_tmux = tmux; sock[0] = 0; sess[0] = 0;
     snprintf(g_path, sizeof g_path, "%s/.claude/sessions/%d.json", home, (int)getpid());
     if (tmux) { FILE *p = popen("tmux display -p '#{session_name}:@#{window_id}' 2>/dev/null | tr -d '@\\n'", "r"); if (p) { if (fgets(sess, sizeof g_sess, p)) {} pclose(p); } }
@@ -240,8 +246,8 @@ int main(int argc, char **argv) {
     /* startedAt, as the CLI's row carries it (the process's start, epoch ms); FAKE_STARTED_AT=<epoch s> places it elsewhere (the flag rule's suites) */
     long started_s = (long)time(NULL); { const char *fs = getenv("FAKE_STARTED_AT"); if (fs && *fs) started_s = atol(fs); }
     g_started_s = started_s; long idle_age = 60; { const char *ia = getenv("FAKE_IDLE_AGE"); if (ia && *ia) idle_age = atol(ia); }
-    fprintf(f, "{\"pid\":%d,\"sessionId\":\"%s\",\"name\":\"%s\",\"status\":\"idle\",\"startedAt\":%ld000,\"statusUpdatedAt\":%ld000,\"tmux\":\"%s:@%s.%s\",\"cwd\":\"%s\",\"bridgeSessionId\":\"session_01FAKE\",\"messagingSocketPath\":\"%s\",\"version\":\"9.9.9\"}\n",
-        (int)getpid(), sid, name ? name : "fake", started_s, (long)time(NULL) - idle_age, sess, tmux ? tmux + 1 : "0", tmux ? tmux : "%0", cwd, sock);
+    fprintf(f, "{\"pid\":%d,\"sessionId\":\"%s\",\"name\":\"%s\",%s\"status\":\"idle\",\"startedAt\":%ld000,\"statusUpdatedAt\":%ld000,\"tmux\":\"%s:@%s.%s\",\"cwd\":\"%s\",\"bridgeSessionId\":\"session_01FAKE\",\"messagingSocketPath\":\"%s\",\"version\":\"9.9.9\"}\n",
+        (int)getpid(), sid, name ? name : "fake", g_src, started_s, (long)time(NULL) - idle_age, sess, tmux ? tmux + 1 : "0", tmux ? tmux : "%0", cwd, sock);
     fclose(f);
     note("start", sid); child_start();
     { const char *el = getenv("FAKE_ENV_LOG"), *pd = getenv("CLAUDE_CODE_PLUGIN_DIRS");
