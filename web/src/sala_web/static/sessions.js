@@ -278,7 +278,15 @@ for (const b of document.querySelectorAll("#ag-bar [data-by]")) {
 }
 
 function render() {
-  const table = document.getElementById("sp-table");
+  const table = document.getElementById("sp-table");   // none on /v3 with Advanced off: the Agents table is not in the page (v3-advanced.js)
+  if (table) renderTable(table);
+  const working = sp.rows.filter((r) => r.status === "working").length;
+  document.getElementById("sp-count").textContent = tl("ov.row.count", { total: sp.rows.length, working });
+  const n = document.getElementById("ov-n-agents");
+  if (n) n.textContent = String(sp.rows.length);   // the Agents tab's count
+  if (window.SalaV3Advanced) SalaV3Advanced.fleet(sp.rows);   // /v3: the one line of the fleet, from the rows this load holds
+}
+function renderTable(table) {
   const rows = sorted();
   const by = groupBy();
   const held = table.contains(document.activeElement) && document.activeElement.dataset.gkey;   // a redraw keeps the focus on the heading it was on
@@ -296,9 +304,6 @@ function render() {
   for (const th of document.querySelectorAll("#sp-table th")) {
     th.setAttribute("aria-sort", th.dataset.key === sp.key ? (sp.dir > 0 ? "ascending" : "descending") : "none");
   }
-  const working = sp.rows.filter((r) => r.status === "working").length;
-  document.getElementById("sp-count").textContent = tl("ov.row.count", { total: sp.rows.length, working });
-  document.getElementById("ov-n-agents").textContent = String(sp.rows.length);   // the Agents tab's count
 }
 
 // the line above the table: what the last load said, kept as a key with its values so a language change words it again
@@ -425,7 +430,7 @@ function headEnd(lane, state, page) {
   const end = span("q-head-end", "");
   const chip = laneChip(state);
   if (chip) end.append(chip);
-  end.append(detailsLink(lane));
+  if (!(window.SalaV3Advanced && SalaV3Advanced.daily())) end.append(detailsLink(lane));   // /v3 with Advanced off: no link to a lane's page
   return end;
 }
 function headWith(head, lane, state, page) {   // append the head's right end, if the card has one
@@ -824,7 +829,7 @@ function spendCardBody(lane, a, opts = {}) {
       }
       list.append(spendRow(node, s.usd, s.share, s.name));
     }
-    if (shown.length < sess.length) {
+    if (shown.length < sess.length && !(window.SalaV3Advanced && SalaV3Advanced.daily())) {   // /v3 with Advanced off: no link to a lane's page
       const more = document.createElement("a");
       more.className = "s-more";
       more.href = "lane/" + encodeURIComponent(lane);
@@ -1197,5 +1202,7 @@ function stop() {
 }
 // app.js: the saved choice of grouping or folds has changed under the page (the prefs arrived, another device saved): draw the list again from what it holds
 function redraw() { if (sp.loaded) render(); }
-return { start, stop, showLane, laneId, redraw };
+// /v3: the cards are drawn again from the answers they hold (v3-advanced.js, when Advanced is switched: a card has its lane page's link only with it on)
+function recards() { if (sp.ccard) { buildCards(); drawCards(); } }
+return { start, stop, showLane, laneId, redraw, recards };
 })();

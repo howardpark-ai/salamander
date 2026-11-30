@@ -11,7 +11,7 @@ Held, no browser:
     what the page must not have); every word the script names is in both tables (test_i18n.py holds the rest).
 
 Held, in a browser (the chat session open, as the bar's tests have it):
-  - the rows, in order: Screens (Chat, Overview, Pages), Search with its box, View (Color mode, Thinking & tool calls), Settings (Language), Advanced, then
+  - the rows, in order: Screens (Chat, Overview), Search with its box, View (Color mode, Thinking & tool calls), Settings (Language), Advanced, then
     the version line; the session's facts and the Chat / Terminal switch are not drawn; `/` still draws them and keeps the search box in its sidebar;
   - the menu is inside the window at 390 px, and in a window 500 px high scrolls inside itself; every row, and every control in it, is at least 44 px high;
     the colours of the tooltip and the buttons are set for each scheme;
@@ -207,9 +207,9 @@ def test_the_menu_holds_five_groups_in_order_and_the_version_line_last(served, b
     m = browser.evaluate(ROWS)
     assert m["heads"] == ["Screens", "Search", "View", "Settings", "Advanced"], m["heads"]
     assert m["ids"] == ["v3-sec-screens", "v3-sec-search", "menu-view", "v3-sec-settings", "v3-sec-advanced", "v3-version"], m["ids"]
-    assert [r["cls"] for r in m["rows"]] == ["v3-link"] * 3 + ["v3-search", "v3-color", "v3-tools", "v3-lang", "v3-adv"], [r["cls"] for r in m["rows"]]
+    assert [r["cls"] for r in m["rows"]] == ["v3-link"] * 2 + ["v3-search", "v3-color", "v3-tools", "v3-lang", "v3-adv"], [r["cls"] for r in m["rows"]]
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
-    assert [r["text"] for r in m["rows"][:3]] == ["Chat", "Overview", "Pages"] and [r["id"] for r in m["rows"][:3]] == ["v3-go-chat", "v3-go-overview", "v3-go-pages"], m["rows"]
+    assert [r["text"] for r in m["rows"][:2]] == ["Chat", "Overview"] and [r["id"] for r in m["rows"][:2]] == ["v3-go-chat", "v3-go-overview"], m["rows"]
     assert by["v3-color"].startswith("Color mode") and by["v3-tools"] == "Thinking & tool calls" and by["v3-lang"].startswith("Language") and by["v3-adv"] == "Advanced", by
     tops = [r["t"] for r in m["rows"]]
     assert tops == sorted(tops) and len(set(tops)) == len(tops), "one row under the other, in the order named"
@@ -417,7 +417,7 @@ def test_the_language_switch_words_the_menu_at_once_with_no_reload(served, brows
     assert wait_for(browser, "document.documentElement.lang === 'ko'", 5.0)
     want = browser.evaluate("['v3.menu.screens', 'common.search', 'ui.hdr.view', 'v3.menu.settings', 'v3.menu.advanced'].map((k) => SalaI18n.t(k))")
     assert heads() == want and want[0] != "Screens", want
-    assert browser.evaluate("window.__same === true && document.getElementById('v3-go-pages').textContent === SalaI18n.t('v3.menu.pages')"), "no reload, the links worded again"
+    assert browser.evaluate("window.__same === true && document.getElementById('v3-go-overview').textContent === SalaI18n.t('common.overview')"), "no reload, the links worded again"
     click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
     assert tip_state(browser)["text"] == browser.evaluate("SalaI18n.t('v3.menu.advancedTip')")
     click(browser, ".side-lang [data-lang='en']")

@@ -1215,7 +1215,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(400, "That time range is not one a search can use.")
         params = SRC.Params(
             words=words, since=since, until=until,
-            agents={c for c in SRC.AGENT_CATS if on(c, True)},
+            agents={c for c in SRC.AGENT_CATS if on(c, SRC.agent_default(qp.get("scope"), c))},
             content={k for k, d in (("messages", True), ("tools", True), ("output", False), ("thinking", False)) if on(k, d)})
         if search_gate.locked():
             return _err(429, "Two searches are already running; try again in a moment.")

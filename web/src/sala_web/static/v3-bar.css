@@ -40,6 +40,4 @@ html[data-ui="v3"] #v3-bar #top-menu-btn:not([hidden]) {
 html[data-ui="v3"] #v3-bar #top-tools { top: calc(100% + 4px); right: 8px; }
 html[data-ui="v3"] body.top-menu-open #v3-bar #top-tools { display: flex; }
 
-/* the session's facts (role, lane, the tmux name) are the header's chips in the menu: not drawn in the everyday page */
-html[data-ui="v3"] #menu-session { display: none; }
-html[data-ui="v3"] #menu-session + .menu-sec { padding-top: 0; border-top: 0; }
+/* the session's facts (role, lane, the tmux name) are the header's chips in the menu: not in the page with Advanced off (v3-advanced.js takes the section out) */

@@ -58,8 +58,11 @@ html[data-ui="v3"] #top-tools .menu-sec { gap: 0; }
 html[data-ui="v3"] #top-tools .menu-sec + .menu-sec { padding-top: 8px; margin-top: 8px; }
 html[data-ui="v3"] #top-tools .menu-head { padding: 0 4px 4px; }
 
-/* the Chat / Terminal switch is not an everyday control (advanced shows it) */
-html[data-ui="v3"] #menu-view .tabs { display: none; }
+/* the Chat / Terminal switch is not an everyday control: v3-advanced.js takes it out of the page with Advanced off */
+
+/* the Fleet tools group (Advanced on): the Shell button is the page's own, moved into its row */
+html[data-ui="v3"] #top-tools #v3-shell-row { padding: 0; }
+html[data-ui="v3"] #top-tools #v3-shell-row .shell-btn { flex: 1 1 auto; }
 
 /* a row: 44 px at least */
 html[data-ui="v3"] #top-tools .v3-row {

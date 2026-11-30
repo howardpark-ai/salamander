@@ -2568,6 +2568,9 @@ function rememberView(h) { try { localStorage.setItem(LAST_VIEW, h); } catch { /
 function rememberedView() { try { return localStorage.getItem(LAST_VIEW) || ""; } catch { return ""; } }
 // the page for the address: the overview once, or a session (selectSession is a no-op for the open one)
 function route() {
+  // /v3: a view only Advanced shows, asked for with Advanced off, is replaced in place by the chat's address (v3-advanced.js); the gated pieces of the page are put in or out first
+  const away = window.SalaV3Advanced ? SalaV3Advanced.route(here()) : null;
+  if (away !== null) navWrite(nav.cur, away, false);
   if (newPageHash()) { showNewPage(); sdMode(); }
   else if (searchHash()) showSearchPage();
   else if (harnessHash()) showHarnessPage();
@@ -2882,6 +2885,7 @@ function setOverviewTab(tab) {
   $("#overview-pane").dataset.tab = tab;
   for (const t of OV_TABS) {
     const a = $("#ov-tab-" + t);
+    if (!a) continue;   // /v3 with Advanced off: the tabs are not in the page (v3-advanced.js)
     a.setAttribute("aria-selected", String(t === tab));
     a.tabIndex = t === tab ? 0 : -1;
   }
@@ -4878,6 +4882,7 @@ window.addEventListener("resize", () => { if (shell.open && !shell.drag) applySh
 
 function shellNote(text) {
   const n = $("#shell-note");
+  if (!n) return;   // /v3 with Advanced off: the drawer is not in the page (v3-advanced.js)
   n.textContent = text;
   clearTimeout(shell.noteTimer);
   if (text) shell.noteTimer = setTimeout(() => { n.textContent = ""; }, 6000);
@@ -4919,6 +4924,7 @@ async function ensureShellFrame() {
    full-size link; painted when the config arrives and again when the drawer opens */
 const shellTitle = () => (state.host ? tl("app.shell.titleOn", { host: state.host }) : tl("common.shell"));
 function paintShellNames() {
+  if (!shellDrawer.isConnected) return;   // /v3 with Advanced off: the drawer and its button are not in the page (v3-advanced.js)
   $("#shell-full").href = "terminal?arg=" + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
   $("#shell-chip").textContent = (state.host ? state.host + " \u00b7 " : "") + state.shellSession;
   paintShellTip();
@@ -4928,6 +4934,7 @@ function paintShellNames() {
 function paintShellTip() { shellBtn.title = state.host ? tl("app.shell.titleOn", { host: state.host }) + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
 
 function setShell(open, remember = true) {
+  if (open && !shellDrawer.isConnected) return;   // /v3 with Advanced off: no drawer to open (v3-advanced.js)
   shell.open = open;
   shellDrawer.hidden = !open;
   document.body.classList.toggle("shell-open", open);
