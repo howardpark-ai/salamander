@@ -85,7 +85,6 @@ html[data-ui="v3"] .v3-rail-title {
   padding: 8px 8px 4px;
   font-size: 12px;
   font-weight: 600;
-  letter-spacing: .02em;
   color: var(--muted);
 }
 html[data-ui="v3"] .v3-rail-row {
@@ -96,7 +95,7 @@ html[data-ui="v3"] .v3-rail-row {
   min-height: 44px;
   padding: 0 12px;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.2;
   color: var(--text);
   text-decoration: none;
@@ -114,12 +113,12 @@ html[data-ui="v3"] .v3-rail-count {
   flex: none;
   min-width: 20px;
   height: 20px;
-  padding: 0 6px;
+  padding: 0 8px;
   box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
+  border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
   line-height: 1;
@@ -142,7 +141,7 @@ html[data-ui="v3"] .v3-rail-others {
   border-radius: 8px;
   background: none;
   font: inherit;
-  font-size: 14px;
+  font-size: 15px;
   color: var(--text);
   text-align: left;
   cursor: pointer;
@@ -234,10 +233,10 @@ html[data-ui="v3"] .v3-rail-who {
   min-width: 0;
   align-self: center;
   margin: 0 8px;
-  padding: 3px 10px;
+  padding: 4px 8px;
   box-sizing: border-box;
   max-width: max-content;
-  border-radius: 10px;
+  border-radius: 999px;
   font-size: 12px;
   line-height: 1.3;
   color: var(--v3r-who-fg);
