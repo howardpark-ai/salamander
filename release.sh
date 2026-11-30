@@ -8,6 +8,14 @@
 #                                 main moved but the production checkout was not deployed) is found at step 1 and released the
 #                                 other way, below
 #   ./release.sh --merged <pr>    the same start, but the PR must already be merged: an open one is refused, never merged
+#   ./release.sh queue N [M ...]  for a caller that cannot wait (about 18 min a release, nearly all of it GitHub's merge queue running CI): each PR is checked as
+#                                 --run does (open, mergeable, no drift, its checks passing NOW, main has the merge queue; a PR whose checks are still
+#                                 pending is refused, not waited for), put in GitHub's merge queue and added to the release queue; returns when all are enqueued.
+#                                 ONE transient unit (salamander-release-queue-<epoch>) waits for the merge queue and deploys ONCE per batch (one sala-web
+#                                 restart when web/ changed). A later `queue` call adds to the running unit, or starts one when none runs; no two deploys run at
+#                                 once (deploy.sh's lock). Each PR's log has the same enqueued:, merged ... and done: <sha> lines as a release of one PR.
+#                                 No retry of a removal from the queue (that is --run's): the PR is reported FAILED and queued again by hand. `queue` alone
+#                                 shows the unit and the queued PRs. State: <state>/releases/queue, queue.heads, queue.unit, queue.lock
 #   ./release.sh --status [<pr>]  the unit's state and the log's tail (the latest release when no pr is given)
 #   ./release.sh --run [--merged] <pr>
 #                                 the steps themselves (what the unit runs):
@@ -528,7 +536,148 @@ except Exception: print("?")')"
     tell "[release] PR #$pr merged and deployed$via_note$([ "$mode" = merged ] && echo " (it was already merged; the checks on main passed)") — $title — main at $sha; changed: $changed$twice_note · log $log"
 }
 
+# ---- THE RELEASE QUEUE (`release.sh queue N [N...]`). A release of one PR waits for GitHub's merge queue (most of ~18 min is its CI on the merge group), so a caller that
+# cannot wait queues instead: the call checks each PR (open, mergeable, its checks passing now, main has the merge queue; no waiting), puts it in GitHub's merge queue
+# and returns. ONE transient unit (salamander-release-queue-<epoch>) then waits for the merge queue and deploys once per batch: the PRs in $QUEUE when it looks are
+# a batch, it reads each until merged or gone, deploys once if any merged, and looks again, so PRs queued meanwhile are the next batch. Same state and log as a
+# release of one PR: pr-<n>.log gets `enqueued:`, `merged ... as <sha>` and `done: <sha>`. Every change to the state is under flock on $QUEUE.lock (30 s at most).
+#   $QUEUE         PR numbers, one a line, in order: a PR stays until its batch is deployed or has failed (a killed unit leaves them; the next `queue` call starts a unit that takes them up)
+#   $QUEUE.heads   "<pr> <head> <epoch>" per enqueue (the head the checks passed on, the time of the enqueue the removal reason is read since)
+#   $QUEUE.unit    the unit's name while one runs; the unit removes it, under the lock, when it finds the queue empty, so a call that adds a PR after that starts a new unit
+QUEUE="$LOGDIR/queue"
+plog() { local pr="$1"; shift; echo "$(date -u +%FT%TZ) $*" >> "$LOGDIR/pr-$pr.log"; }
+q_locked() { ( flock -w 30 4 || { echo "the queue lock $QUEUE.lock was not free for 30 s" >&2; exit 3; }; "$@" ) 4>>"$QUEUE.lock"; }
+q_list() { grep -E '^[0-9]+$' "$QUEUE" 2>/dev/null; return 0; }
+q_add() { grep -qx "$1" "$QUEUE" 2>/dev/null || echo "$1" >> "$QUEUE"; echo "$1 $2 $3" >> "$QUEUE.heads"; }   # <pr> <head> <epoch>
+q_drop() {   # PR numbers
+    local pr t
+    for pr in "$@"; do
+        [ -f "$QUEUE" ] && { t="$QUEUE.$$"; grep -vx "$pr" "$QUEUE" > "$t"; mv -f "$t" "$QUEUE"; }
+        [ -f "$QUEUE.heads" ] && { t="$QUEUE.heads.$$"; grep -v "^$pr " "$QUEUE.heads" > "$t"; mv -f "$t" "$QUEUE.heads"; }
+    done
+    return 0
+}
+q_take() {   # the queue, one PR a line; empty: the state files go (the unit is about to end)
+    local l; l="$(q_list)"
+    if [ -z "$l" ]; then rm -f "$QUEUE" "$QUEUE.heads" "$QUEUE.unit"; else echo "$l"; fi
+}
+q_unit_running() { local u; u="$(cat "$QUEUE.unit" 2>/dev/null)"; [ -n "$u" ] && systemctl --user is-active --quiet "$u.service" 2>/dev/null; }
+q_ensure_unit() {   # under the lock: a unit that runs takes the new PRs up; else start one
+    local u
+    if q_unit_running; then echo "the release queue unit $(cat "$QUEUE.unit") is running: the PRs are added to it"; return 0; fi
+    u="salamander-release-queue-$(date +%s)"
+    if systemd-run --user --quiet --collect --unit "$u" -p WorkingDirectory="$HERE" \
+           --setenv=PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$HERE/release.sh" --queue-run; then   # gh and python3 as the shell sees them
+        echo "$u" > "$QUEUE.unit"; echo "started $u: waits for GitHub's merge queue and deploys once per batch"
+    else echo "could not start a unit for the release queue (systemd-run failed); the PRs stay queued, the next release.sh queue call tries again"; return 1; fi
+}
+
+# queue_one <pr>: in a subshell, output to the PR's log. The checks of `run`'s steps 1 to 3 as they stand now (no waiting), then the enqueue, then the PR is in $QUEUE.
+fail() { say "FAILED at $1: $2"; exit 1; }   # the queue call's own (a release's `fail` is defined inside run): no message to the project, the caller is here
+queue_one() {
+    local pr="$1" view tries=0 state mergeable head_sha checks verdict since out
+    exec >> "$LOGDIR/pr-$pr.log" 2>&1
+    say "release of PR #$pr starts in $HERE ($REPO), by release.sh queue: it is put in GitHub's merge queue now and deployed by the release queue's unit"
+    while :; do
+        view="$(gh pr view "$pr" --repo "$REPO" --json state,mergeable,title,headRefName,isCrossRepository 2>&1)" || fail "pr view" "$(echo "$view" | tail -1)"
+        echo "$view" | grep -q '"state":"OPEN"' && echo "$view" | grep -q '"mergeable":"UNKNOWN"' && [ "$tries" -lt 12 ] || break
+        tries=$((tries + 1)); sleep 10
+    done
+    state="$(echo "$view" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"; mergeable="$(echo "$view" | python3 -c 'import json,sys; print(json.load(sys.stdin)["mergeable"])')"
+    [ "$state" = OPEN ] || fail "pr state" "the PR is $state (release.sh --merged <pr> deploys one that is merged)"
+    [ "$mergeable" = MERGEABLE ] || fail "mergeable" "GitHub says $mergeable (a conflict with main, or still computing)"
+    say "PR #$pr: $(echo "$view" | python3 -c 'import json,sys; print(json.load(sys.stdin)["title"])')"
+    codex_review_start "$pr" || true
+    out="$(./deploy.sh --check 2>&1)" || { echo "$out"; fail "drift" "the production checkout has drifted, so nothing was merged: $(echo "$out" | sed -n 2p | sed 's/^ *//')"; }
+    say "production checkout clean"
+    head_sha="$(gh_read "repos/$REPO/pulls/$pr" | python3 -c '
+import json,sys
+try: print(json.load(sys.stdin)["head"]["sha"])
+except Exception: print("")')" || head_sha=""
+    [ -n "$head_sha" ] || fail "checks" "the PR's head commit cannot be read"
+    checks="$(checks_of "$head_sha")" || checks="[]"; verdict="$(echo "$checks" | checks_verdict)"
+    [ "$verdict" = pass ] || fail "checks" "not passing now ($verdict: $(echo "$checks" | python3 -c 'import json,sys; print(", ".join(c["name"]+"="+c["bucket"] for c in json.load(sys.stdin)))')); queue takes a PR whose checks have passed, release.sh <pr> waits for them"
+    say "checks pass: $(echo "$checks" | python3 -c 'import json,sys; print(", ".join(c["name"] for c in json.load(sys.stdin) if c["bucket"]=="pass"))')"
+    [ "$MERGE_MODE" != direct ] || fail "merge queue" "SALA_RELEASE_MERGE=direct: the queue verb only enqueues in GitHub's merge queue; release.sh <pr> merges directly"
+    gq_mq=""; gq_prid=""
+    for tries in 1 2 3; do ghq_target "$pr" && break; [ $tries = 3 ] || sleep "$((POLL < 10 ? POLL : 10))"; done
+    [ "$gq_mq" = 1 ] || fail "merge queue" "main has no merge queue, or GitHub's answer about it cannot be read; release.sh <pr> merges directly"
+    since="$(date +%s)"
+    enqueue "$pr" "$head_sha"
+    q_locked q_add "$pr" "$head_sha" "$since" || fail "queue" "the release queue's state could not be written"
+    say "in the release queue: the unit waits for GitHub to merge the PR and deploys the batch"
+}
+
+# queue_fail <pr> <step> <msg>: a PR of the unit's batch failed: its log and one message, as a release's `fail`
+queue_fail() { plog "$1" "FAILED at $2: $3"; tell "[release] PR #$1 FAILED at $2: $3 · log $LOGDIR/pr-$1.log"; }
+
+# queue_run: what the unit runs. Batch after batch until the queue is empty; one deploy per batch.
+queue_run() {
+    local batch pr head enq rc log merged=() mpr msha out sha changed branch nmsg
+    while :; do
+        batch="$(q_locked q_take)" || { echo "release queue: the state is locked, giving up" >&2; return 1; }
+        [ -n "$batch" ] || return 0
+        merged=()
+        for pr in $batch; do
+            log="$LOGDIR/pr-$pr.log"
+            read -r head enq < <(grep "^$pr " "$QUEUE.heads" 2>/dev/null | tail -1 | cut -d' ' -f2-) || true
+            plog "$pr" "release queue: waiting for GitHub's merge queue (up to $((QUEUE_WAIT/60)) min)"
+            merge_sha= removed_why=
+            wait_queue "$pr" "${enq:-0}" >> "$log" 2>&1; rc=$?
+            case "$rc" in
+                0) msha="${merge_sha:0:7}"; merged+=("$pr:$merge_sha")
+                   plog "$pr" "merged by GitHub's merge queue as $msha (the entry's checks ran on that commit); on to the batch's deploy"
+                   branch="$(gh pr view "$pr" --repo "$REPO" --json headRefName,isCrossRepository --jq 'select(.isCrossRepository|not)|.headRefName' 2>/dev/null)"
+                   if [ -n "$branch" ] && gh api "repos/$REPO/git/refs/heads/$branch" -X DELETE >/dev/null 2>&1; then plog "$pr" "deleted the head branch $branch"
+                   else plog "$pr" "head branch ${branch:-?} not deleted (GitHub refused, or it is gone)"; fi ;;
+                1) queue_fail "$pr" "merge queue" "$removed_why; nothing was merged or deployed" ;;
+                2) queue_fail "$pr" "pr state" "the PR was closed while it waited for the merge queue" ;;
+                *) queue_fail "$pr" "merge queue" "still in the queue or not merged $((QUEUE_WAIT/60)) min after the enqueue, which is as long as the release queue waits; if GitHub merges it later, release.sh --merged $pr deploys it" ;;
+            esac
+        done
+        if [ "${#merged[@]}" -gt 0 ]; then
+            out="$(SALA_RELEASE_RUN=1 SALA_DEPLOY_LOCK_WAIT=900 ./deploy.sh 2>&1)"; rc=$?
+            sha="$(git rev-parse --short HEAD)"
+            for mpr in "${merged[@]}"; do echo "$out" >> "$LOGDIR/pr-${mpr%%:*}.log"; done
+            if [ $rc -ne 0 ]; then
+                for mpr in "${merged[@]}"; do queue_fail "${mpr%%:*}" "deploy" "$(echo "$out" | tail -1) (main is merged; the production checkout is at $sha; run ./deploy.sh there once the cause is fixed)"; done
+            else
+                changed="$(echo "$out" | sed -n 's/^changed: //p' | tail -1)"; changed="${changed:-see the log}"
+                nmsg=""
+                for mpr in "${merged[@]}"; do
+                    plog "${mpr%%:*}" "done: $sha — $changed"
+                    report_live "${mpr%%:*}" "${mpr#*:}" >> "$LOGDIR/pr-${mpr%%:*}.log" 2>&1
+                    nmsg="$nmsg #${mpr%%:*}"
+                done
+                if [ "$changed" = nothing ]; then plog "${merged[0]%%:*}" "no message: the deploy changed nothing (the production checkout was already at main)"
+                else tell "[release] PR$([ "${#merged[@]}" -gt 1 ] && echo s)$nmsg merged and deployed through GitHub's merge queue (one deploy for the batch) — main at $sha; changed: $changed · logs $LOGDIR/pr-<n>.log"; fi
+            fi
+        fi
+        q_locked q_drop $batch
+    done
+}
+
+# queue_cmd [N...]: the verb
+queue_cmd() {
+    local pr bad=0 added=0 line
+    if [ $# -eq 0 ]; then
+        echo "release queue unit: $(q_unit_running && cat "$QUEUE.unit" || echo none running)"
+        echo "queued: $(q_list | paste -sd' ' -)"; return 0
+    fi
+    for pr in "$@"; do [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: release.sh queue [<pr>...]" >&2; return 2; }; done
+    for pr in "$@"; do
+        if systemctl --user is-active --quiet "salamander-release-$pr.service" 2>/dev/null; then echo "PR #$pr: a release of it is already running (release.sh --status $pr)"; bad=1; continue; fi
+        if q_list | grep -qx "$pr"; then echo "PR #$pr: already in the release queue"; continue; fi
+        if ( queue_one "$pr" ); then added=1; echo "PR #$pr: in GitHub's merge queue and in the release queue · log $LOGDIR/pr-$pr.log"
+        else bad=1; echo "PR #$pr: not queued: $(tail -n1 "$LOGDIR/pr-$pr.log" | sed 's/^[^ ]* //') · log $LOGDIR/pr-$pr.log"; fi
+    done
+    if [ "$added" = 1 ]; then line="$(q_locked q_ensure_unit)" || bad=1; echo "$line"; fi
+    return $bad
+}
+
 case "${1:-}" in
+    queue) shift; queue_cmd "$@"; exit $? ;;
+    --queue-run) queue_run; exit $? ;;
     --run)
         shift; want_merged=; [ "${1:-}" = --merged ] && { want_merged=1; shift; }
         [[ "${1:-}" =~ ^[0-9]+$ ]] || { echo "usage: release.sh --run [--merged] <pr>" >&2; exit 2; }; run "$1" "$want_merged" ;;
@@ -538,11 +687,12 @@ case "${1:-}" in
         st="$(systemctl --user is-active "salamander-release-$pr.service" 2>/dev/null)"   # prints "inactive" and exits 3 once the unit is gone
         case "$st" in active|activating|deactivating) ;; *) st=finished ;; esac
         echo "unit salamander-release-$pr: $st"
+        if q_list | grep -qx "$pr"; then echo "in the release queue (release.sh queue): unit $(q_unit_running && cat "$QUEUE.unit" || echo "none running; the next release.sh queue call starts one")"; fi
         tail -n 15 "$LOGDIR/pr-$pr.log" 2>/dev/null ;;
-    ''|-h|--help) sed -n '2,44p' "$0"; exit 2 ;;
+    ''|-h|--help) sed -n '2,53p' "$0"; exit 2 ;;
     *)
         flag=; [ "$1" = --merged ] && { flag=--merged; shift; }
-        pr="${1:-}"; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: release.sh [--merged] <pr> | --status [pr] | --run [--merged] <pr>" >&2; exit 2; }
+        pr="${1:-}"; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: release.sh [--merged] <pr> | queue <pr>... | --status [pr] | --run [--merged] <pr>" >&2; exit 2; }
         if systemctl --user is-active --quiet "salamander-release-$pr.service" 2>/dev/null; then echo "release of PR #$pr is already running (release.sh --status $pr)"; exit 1; fi
         systemd-run --user --quiet --collect --unit "salamander-release-$pr" -p WorkingDirectory="$HERE" \
             --setenv=PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$HERE/release.sh" --run $flag "$pr"     # gh and python3 as the shell sees them

@@ -109,7 +109,7 @@ with the task id, session, pull requests and reason (`delete`, `ask`, `skip`, `e
 and when. `python3 -I lib/pr_watcher_cleanup.py --dry-run` prints what it would delete or ask and writes nothing; `--only TASK_ID` (repeatable) limits a pass to the named tasks, for a check by hand.
 
 There is no separate `sala-release` timer: `release.sh` is run on demand by the maintainer, not by a timer, and the
-release watcher above is the briefing `sala-briefing-release`. `sala-op-<id>` units are transient (`systemd-run`) and have no file.
+release watcher above is the briefing `sala-briefing-release`. `sala-op-<id>` units are transient (`systemd-run`) and have no file, as are `salamander-release-<pr>` and the one `salamander-release-queue-<epoch>` that `release.sh queue` runs.
 
 Where a unit's result or alert is delivered is not in its name: the `sala-briefing-*` names and the `~/.config/sala-briefing` token folder are
 identifiers only. Every post goes to sala's alert destination, the Slack app's direct message that the config maps (`BRIEFING_BOT_APP_<NAME>` and

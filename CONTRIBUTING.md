@@ -42,6 +42,10 @@ does not have.
    `docs/merge-queues.md`, *The one retry*). The log and the report name the failed run, so a flaky test stays visible;
    a second such drop fails the release with both runs. No other failure is retried.
    `release.sh --status [<pr>]` shows a run; logs are under `~/.local/state/salamander/releases/`.
+   A caller that cannot wait (an unattended job; a release takes about 18 minutes, nearly all of it the merge queue's CI) runs `release.sh queue <pr> [<pr>...]`
+   instead: each PR is checked at once (open, mergeable, no drift, checks already passing, `main` has the queue; a PR whose checks are pending is refused, not waited for),
+   put in GitHub's merge queue, and the call returns. One transient unit (`salamander-release-queue-<epoch>`) waits for the merge queue and deploys once per batch of merged PRs,
+   so `sala-web` restarts once. A later call adds to the running unit. Each PR's log has the same `enqueued:`, `merged` and `done: <sha>` lines. `docs/merge-queues.md`, *The release queue*.
    A PR somebody already merged (by hand) is found at step 1: `release.sh <pr>` skips the merge, waits
    for the check runs on its merge commit on main (a failing one stops it before the deploy), then deploys and reports "merged
    and deployed (it was already merged)"; `release.sh --merged <pr>` is the same and refuses a PR that is still open.
