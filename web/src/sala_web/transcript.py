@@ -977,11 +977,13 @@ def count_replies_since(path: Path, since_ms: int, strict: bool = False, limit: 
 
 
 class ReplyCache:
-    """latest_reply per transcript, kept while the file's mtime and size are unchanged (ModelCache's way)."""
+    """latest_reply per transcript, kept while the file's mtime and size are unchanged (ModelCache's way). `latest(path)` and `count(path, since_ms,
+    strict)` replace latest_reply and count_replies_since for a session that counts fewer replies (the chat session, unread.py)."""
 
     MAX_ENTRIES = 500
 
-    def __init__(self):
+    def __init__(self, latest=None, count=None):
+        self._latest, self._count = latest, count
         self._entries: dict[Path, tuple[int, int, dict | None]] = {}
         self._counts: dict[Path, tuple[int, int, int, bool, int]] = {}   # path -> (mtime, size, since, strict, count)
 
@@ -994,7 +996,7 @@ class ReplyCache:
         hit = self._entries.get(path)
         if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
             return hit[2]
-        got = latest_reply(path)
+        got = (self._latest or latest_reply)(path)
         if len(self._entries) >= self.MAX_ENTRIES:
             self._entries.clear()
         self._entries[path] = (st.st_mtime_ns, st.st_size, got)
@@ -1011,7 +1013,7 @@ class ReplyCache:
         hit = self._counts.get(path)
         if hit and hit[:4] == (st.st_mtime_ns, st.st_size, since_ms, strict):
             return hit[4]
-        got = count_replies_since(path, since_ms, strict)
+        got = (self._count or count_replies_since)(path, since_ms, strict)
         if len(self._counts) >= self.MAX_ENTRIES:
             self._counts.clear()
         self._counts[path] = (st.st_mtime_ns, st.st_size, since_ms, strict, got)
