@@ -865,5 +865,6 @@ window.SALA_I18N_KO = {
   "ov.c.weekNoReset": "\ucd08\uae30\ud654 \uc2dc\uac01 \ubaa8\ub984",
   "ov.q.limitScoped": "{model} \uc774\ubc88 \uc8fc",
   "ov.q.limitSession": "\ud604\uc7ac \uc138\uc158",
-  "ov.q.limitWeek": "\uc774\ubc88 \uc8fc"
+  "ov.q.limitWeek": "\uc774\ubc88 \uc8fc",
+  "v3.choice.from": "{name} \ub2d8\uc774 \uc120\ud0dd\uc744 \uae30\ub2e4\ub9ac\uace0 \uc788\uc2b5\ub2c8\ub2e4"
 };

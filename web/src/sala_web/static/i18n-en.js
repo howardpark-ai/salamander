@@ -880,5 +880,6 @@ window.SALA_I18N_EN = {
   "ov.c.weekNoReset": "Reset time unknown",
   "ov.q.limitScoped": "{model} this week",
   "ov.q.limitSession": "Current session",
-  "ov.q.limitWeek": "This week"
+  "ov.q.limitWeek": "This week",
+  "v3.choice.from": "{name} is waiting for your choice"
 };
