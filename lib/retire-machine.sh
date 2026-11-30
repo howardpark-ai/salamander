@@ -10,7 +10,7 @@ usage: sala retire-machine NAME [--also WORD]... [--dry-run]
 
   Clears every trace of a retired machine from this box. NAME is the machine's fleet name; --also adds another name it goes by (its OS hostname or ssh alias,
   when no machine file gives it any more). The places are listed in docs/machine-places.tsv: the fleet record folder of its board letter, the follow state
-  files, machine-follow@HOST.service and its drop-in folder, SALA_FLEET_HOSTS (when the settings spell the list out; by default it is read from the names file by tag), and the rows in tailnet candidates, ssh fleet config, host
+  files, machine-follow@HOST.service and its drop-in folder, SALA_FLEET_HOSTS (host names the settings spell out; `@fleet-names` has none to strip), and the rows in tailnet candidates, ssh fleet config, host
   record and follow list. The fleet names file row is flipped to status `retired`, not removed: it reserves the letter and takes the machine out of the fleet list.
   Each hit is first copied to ~/.local/state/salamander/retire-backup/NAME-<date>/ (with MANIFEST.tsv), then cleared; last, every place is searched for every
   name and the verb exits 1, naming what is left, while a hit remains.

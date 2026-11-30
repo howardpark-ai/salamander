@@ -489,7 +489,7 @@ FLEET_HOST_TAG = "sala-fleet-host"   # the names file's tag for a machine `updat
 
 def cmd_fleet_hosts(argv: list[str]) -> int:
     """`fleet-hosts`: the ssh names (the ssh alias, else the fleet name; one a line, file order) of the machines the names file tags `sala-fleet-host` and does not mark retired:
-    the default of SALA_FLEET_HOSTS when the settings leave it unset. Nothing for no file or no tagged row."""
+    what the word `@fleet-names` in SALA_FLEET_HOSTS stands for. Nothing for no file or no tagged row."""
     if argv:
         print("usage: machines.py fleet-hosts", file=sys.stderr)
         return 2

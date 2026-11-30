@@ -167,6 +167,22 @@ out=$(SALA_FLEET_NAMES="$F" python3 "$ROOT/lib/machines.py" fleet-hosts 2>&1)
 ! has "$out" "gamma" && ! has "$out" "eps" && ok "the names file's fleet list no longer has a flipped machine" || bad "fleet-hosts after the flip: $out"
 build; printf 'eta-os\teta\tq\tactive\n' >> "$F"; echo 'SALA_FLEET_HOSTS="alpha-ssh eta beta-ssh"' >> "$CFG"
 rm_run eta; [ "$rc" = 0 ] && grep -q 'SALA_FLEET_HOSTS="alpha-ssh beta-ssh"' "$CFG" && ok "a SALA_FLEET_HOSTS line that spells the list out still loses the retired name" || bad "eta: rc=$rc $(grep HOSTS "$CFG")"
+build; printf 'theta-os\ttheta\tt\tactive\n' >> "$F"; echo 'SALA_FLEET_HOSTS="@fleet-names theta pre-host"' >> "$CFG"
+rm_run theta; [ "$rc" = 0 ] && grep -q 'SALA_FLEET_HOSTS="@fleet-names pre-host"' "$CFG" && ok "the word @fleet-names stays in the setting (it has no host name to strip), the retired name goes" || bad "theta: rc=$rc $(grep HOSTS "$CFG")"
+build; echo 'SALA_FLEET_HOSTS="@fleet-names"' >> "$CFG"; before=$(grep HOSTS "$CFG")
+rm_run box-d --also box-d-os --also box-d-ssh; [ "$rc" = 0 ] && [ "$(grep HOSTS "$CFG" | tail -1)" = 'SALA_FLEET_HOSTS="@fleet-names"' ] && ok "a setting that is only @fleet-names is left as it is" || bad "word only: rc=$rc $(grep HOSTS "$CFG")"
+
+echo "== a live row with a real letter and a record folder: one run removes the folder"
+build; printf 'xray-os\txray\tx\tactive\tsala-fleet-host\n' >> "$F"; mkdir -p "$LIVE/x"; echo '{"letter":"x"}' > "$LIVE/x/machine.json"
+rm_run xray; [ "$rc" = 0 ] && has "$out" "0 hits remain" && [ ! -e "$LIVE/x" ] && ok "retiring a live row of letter x removes fleet/x in the same run" || bad "xray: rc=$rc folder=$(ls "$LIVE") $out"
+grep -qx "xray-os${TAB}xray${TAB}x${TAB}retired${TAB}sala-fleet-host" "$F" && [ -e "$LIVE/a" ] && ok "its row is flipped, another machine's folder stays" || bad "xray row: $(grep xray "$F")"
+build; printf 'xray-os\txray\ta\tactive\n' >> "$F"
+rm_run xray; [ "$rc" = 0 ] && [ -e "$LIVE/a" ] && has "$out" "held by a live machine" && ok "a letter another live row holds is still kept" || bad "shared letter: rc=$rc $out"
+
+echo "== CRLF rows keep their line ending"
+build; printf 'iota-os\tiota\ti\tactive\tx\r\n' >> "$F"; printf 'kappa-os\tkappa\tk\r\n' >> "$F"
+rm_run iota; rm_run kappa
+[ "$rc" = 0 ] && grep -q "^iota-os${TAB}iota${TAB}i${TAB}retired${TAB}x"$'\r$' "$F" && grep -q "^kappa-os${TAB}kappa${TAB}k${TAB}retired"$'\r$' "$F" && ok "a CRLF row is flipped and still ends in CRLF (a 3-column one too)" || bad "crlf: rc=$rc $(grep -E 'iota|kappa' "$F" | od -c | head -4)"
 
 echo "== settings unset: no unbound variable, a refusal in words"
 build; : > "$T/empty-config"; before=$(tree)

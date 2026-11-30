@@ -63,7 +63,8 @@ RETIRED_RE = MACHINES._RETIRED   # the reader's own pattern for the names file's
 
 def read_text(p) -> str | None:
     try:
-        return Path(p).read_text(encoding="utf-8")
+        with open(p, encoding="utf-8", newline="") as f:   # newline="": a CRLF file is read as it is, so a rewrite keeps its line endings
+            return f.read()
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -176,7 +177,8 @@ class Ctx:
         return ""
 
     def live_letters(self) -> set[str]:
-        return ({r["letter"].lower() for r in self.name_rows()} | {os.environ.get("SALA_HEARTBEAT_LETTER", "").lower()}) - {""}
+        low = {n.lower() for n in self.needles}   # the machine being retired holds its own letter no longer: its row is flipped in this run
+        return ({r["letter"].lower() for r in self.name_rows() if r["name"].lower() not in low and r["hostname"].lower() not in low} | {os.environ.get("SALA_HEARTBEAT_LETTER", "").lower()}) - {""}
 
     def expand(self, tmpl: str, is_glob: bool = False) -> tuple[list[str], str]:
         """the paths a template stands for, and the reason it stands for none; is_glob escapes each substituted part"""
@@ -251,7 +253,8 @@ def clear_names_rows(txt: str, needles: list[str]) -> str:
     out = []
     for ln in txt.splitlines(keepends=True):
         if row_status(ln) == "active":
-            body, nl = (ln[:-1], "\n") if ln.endswith("\n") else (ln, "")
+            body = ln.rstrip("\r\n")
+            nl = ln[len(body):]   # the line ending as found (LF, CRLF or none)
             c = body.split("\t")
             if c[0].strip().lower() in low or c[1].strip().lower() in low:
                 c = (c + [""] * 4)[:max(len(c), 4)]
