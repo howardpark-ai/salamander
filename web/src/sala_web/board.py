@@ -112,6 +112,11 @@ def item_href(shown: str) -> str:
     return f"{prefix}-{n}" if prefix.startswith("board-tmp-") else n
 
 
+def shown_id(item: str) -> str:
+    """An item id as the board's rows show it: a bare number (what `sala motion add --item N` stores) is the older "board#N" form; every other form is as given."""
+    return f"board#{item}" if item.isascii() and item.isdigit() else item
+
+
 def item_url(web_base: str, shown: str) -> str:
     """The item's page address under the board's web address; "" when none is set (the item then carries no link)."""
     if not web_base.strip():

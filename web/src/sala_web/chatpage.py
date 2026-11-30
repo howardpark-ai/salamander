@@ -114,6 +114,8 @@ def with_item(x: dict, known: dict[str, str], web_base: str = "") -> dict:
     The text is kept as stored."""
     row = {k: v for k, v in x.items() if k != "item"}
     item = x.get("item")
+    if isinstance(item, str):
+        item = B.shown_id(item)   # one id format for every row: a bare number shows as board#N
     if item in known:
         row["item"] = {"id": item, "url": known[item]}
     elif item and B.item_url(web_base, item):
