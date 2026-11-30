@@ -234,7 +234,24 @@ window.SalaAnswerFrame = (() => {
     settle(it);
     if (it.row) keepPlace(it.row.li, () => paintRow(it));
     for (const c of cardsOf(it)) keepPlace(c.node, () => paintCard(c));
+    for (const b of boxesOf(it)) if (b.said) b.said(plain(it, b));
     layoutSoon();
+  }
+
+  /* ---------- a sheet's frame ---------- */
+  // The /v3 item sheet (v3-item.js) shows the answer of one item in a frame of its own: the same box a card makes, put in the slot the sheet gives (the
+  // strip's row keeps its frame where it is; no frame is ever moved). `key` is the item's number as digits; null when the page knows no item of that
+  // number (it was not on the first list). `said(plain)` is told each time the item's frame state changes, `plain` true when there is nothing to pick.
+  // The answer is the board's frame's own; nothing is written here. `detach()` takes the frame away.
+  function attach(key, slot, said) {
+    const found = [...items.values()].filter((it) => (/(\d+)$/.exec(it.id) || [])[1] === key);
+    const it = found.find((x) => x.listed) || found[0];
+    if (!it) return null;
+    wire();
+    const box = make(it);
+    box.said = said;
+    slot.append(box.frame);
+    return { frame: box.frame, detach() { drop(box); } };
   }
 
   /* ---------- the strip's rows ---------- */
@@ -452,5 +469,5 @@ window.SalaAnswerFrame = (() => {
     measure();
   }
 
-  return { strip, thread, timing, address, markers, hideMarks, read, itemIdLabel, legacyId };
+  return { strip, thread, attach, timing, address, markers, hideMarks, read, itemIdLabel, legacyId };
 })();

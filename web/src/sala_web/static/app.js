@@ -2719,6 +2719,7 @@ function showDrawer() { setDrawer(true); $("#side-close").focus({ preventScroll:
 function openDrawer() { showDrawer(); pushLayer("drawer"); }
 function closeDrawer() { setDrawer(false); popLayer("drawer"); }
 defineLayer("drawer", { isOpen: drawerIsOpen, show: () => { if (narrow()) showDrawer(); }, hide: () => setDrawer(false), close: closeDrawer });
+if (window.SalaV3Item) defineLayer("item", SalaV3Item.layer(pushLayer, popLayer));   // /v3 only: the item sheet (v3-item.js) is a layer, so Back, Escape and Forward are the page's
 
 // this entry's record, read before anything else runs: layers an earlier page left on it are not opened again (init
 // walks back over them), the entry is made for a first load
