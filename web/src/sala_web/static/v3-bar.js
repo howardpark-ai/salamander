@@ -1,0 +1,41 @@
+"use strict";
+/* The /v3 page's bar. The server puts this script in the page at /v3 only (index.html, <!--v3-->); the old page never loads it.
+
+   The page at /v3 has no header row (v3-bar.css hides #top). What the header held that the day needs, Reload and the ⋯ menu, goes into one row, the bar
+   (#v3-bar, in the markup after the header), at the right end of the thread's tabs (Your move, On it), which are in the row too:
+
+     #v3-bar
+       #v3-bar-strip   #chat-strip-wait: the tabs and the lists they open (app.js draws into it, as before)
+       #v3-bar-end     #menu-reload, #top-menu-btn, #top-tools (the menu, which opens under the two buttons)
+
+   Every element is the page's own, moved with `append` and never cloned, so each handler app.js wired stays on it: the draft saved before a reload,
+   the menu's open and close, Escape, a click outside, the hover. The strip is rebuilt by app.js (buildChatStrip / paintChatStrip) inside
+   #chat-strip-wait, which is moved whole, so a rebuild leaves the buttons where they are. The header itself stays in the page, hidden, and app.js
+   goes on writing the title, the badge and the status into it (updateHeader), for whatever reads the same source later.
+
+   Where the thread's pane is not drawn (the overview, a page, the terminal) the strip is not drawn either, and the bar holds the two buttons alone.
+   Loaded before app.js, so the move is done before the page's first paint of the bar. */
+(function () {
+  const $ = (s) => document.querySelector(s);
+  const bar = $("#v3-bar"), slot = $("#v3-bar-strip"), end = $("#v3-bar-end");
+  const strip = $("#chat-strip-wait"), reload = $("#menu-reload"), button = $("#top-menu-btn"), menu = $("#top-tools");
+  if (!bar || !slot || !end || !strip || !reload || !button || !menu) return;   // a page without them is left as it is
+
+  slot.append(strip);
+  end.append(reload, button, menu);
+
+  // the strip is the pane's: where the chat pane has no box (display: none under the overview, a page, the terminal) the bar shows the buttons alone
+  // the pane's box changes with the body's class (overview-open, new-open, ...) and its own (the Chat / Terminal switch); the observer of its size is the
+  // net for any other cause
+  const pane = $("#chat-pane");
+  if (pane) {
+    const sync = () => bar.classList.toggle("v3-nostrip", pane.getClientRects().length === 0);
+    if (window.MutationObserver) {
+      const marks = new window.MutationObserver(sync);
+      marks.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      marks.observe(pane, { attributes: true, attributeFilter: ["class"] });
+    }
+    if (window.ResizeObserver) new window.ResizeObserver(sync).observe(pane);
+    sync();
+  }
+})();

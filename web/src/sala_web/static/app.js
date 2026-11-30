@@ -1297,6 +1297,7 @@ function nameFits() {
   try { return n.getBoundingClientRect().width >= want - 0.01; } finally { title.classList.remove("fold-centred"); }
 }
 function layoutHeader() {
+  if (document.documentElement.dataset.ui === "v3") return;   // /v3 has no header: v3-bar.js moved Reload and the menu into its bar, and nothing folds there
   const end = $("#top-end"), menu = $("#top-tools"), btn = $("#top-menu-btn");
   // everything back into the bar first (no paint happens in between), then fold until the name fits; the ⋯ button is
   // always in the bar and takes its room before the fold is measured

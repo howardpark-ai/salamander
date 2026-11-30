@@ -8,8 +8,14 @@ import stat
 import pytest
 
 from conftest import CHAT_READY
-from test_header_fold import set_width
 from v3_probe import PREDICATES
+
+def set_width(browser, w: int) -> None:
+    """The window's width, and two frames for the layout to follow it. (test_header_fold.set_width also measures the old header, which /v3 does not draw.)"""
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": w, "height": 844, "deviceScaleFactor": 1, "mobile": w <= 760})
+    browser.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    assert browser.evaluate("innerWidth") == w
+
 
 FRONT = {"name": "demo", "role": "front", "lane": "subscription-1", "status": "idle"}
 

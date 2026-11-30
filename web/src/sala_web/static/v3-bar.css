@@ -1,0 +1,45 @@
+/* The /v3 page's bar (v3-bar.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
+   html[data-ui="v3"], so none can reach the old page.
+
+   The header row is not drawn. The bar takes its place at the top of #main: the thread's tabs (#chat-strip-wait, moved into #v3-bar-strip) at the
+   left, Reload and the ⋯ button (#v3-bar-end) at the right end, the menu under the two buttons. The row is as high as the tabs (36 px and the rule),
+   drawn or not, so the tabs coming in after the first read move nothing. */
+
+/* the header: hidden, not removed (app.js still writes the title and the status into it). Its sidebar toggle, the name, the status badge and the
+   busy dot are in it, so none is drawn, and neither is the Shell button, an advanced tool */
+html[data-ui="v3"] #top { display: none; }
+
+html[data-ui="v3"] #v3-bar {
+  position: relative;   /* the menu is placed from the buttons' box, the bar sits over the thread */
+  z-index: 26;
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  box-sizing: border-box;
+  min-height: 37px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+html[data-ui="v3"] #v3-bar-strip { flex: 1 1 auto; min-width: 0; }
+html[data-ui="v3"] #v3-bar.v3-nostrip #v3-bar-strip { display: none; }
+html[data-ui="v3"] #v3-bar.v3-nostrip #v3-bar-end { margin-left: auto; }
+html[data-ui="v3"] #v3-bar-end { position: relative; flex: none; display: flex; align-items: flex-start; padding: 0 8px 0 4px; }
+
+/* the strip, in the row: no longer sticky in the pane, so no shadow and no rule of its own (the bar has the rule); its open list stays inside it */
+html[data-ui="v3"] #v3-bar #chat-strip-wait { position: static; background: none; border-bottom: 0; box-shadow: none; }
+
+/* the two buttons: the same elements as the header's, a square each, both as high as a tab. The overview and the New session page hide them in
+   the header's own row (style.css); here they stay, and a page keeps the bar with these two */
+html[data-ui="v3"] #v3-bar #menu-reload:not([hidden]),
+html[data-ui="v3"] #v3-bar #top-menu-btn:not([hidden]) {
+  display: inline-flex; align-items: center; justify-content: center;
+  box-sizing: border-box; width: 36px; min-width: 36px; height: 36px; margin: 0; padding: 0;
+}
+
+/* the menu: the page's own, under the buttons and 8 px in from the bar's right edge, as the buttons are (also on the overview and the New session page, which hide it in the header) */
+html[data-ui="v3"] #v3-bar #top-tools { top: calc(100% + 4px); right: 8px; }
+html[data-ui="v3"] body.top-menu-open #v3-bar #top-tools { display: flex; }
+
+/* the session's facts (role, lane, the tmux name) are the header's chips in the menu: not drawn in the everyday page */
+html[data-ui="v3"] #menu-session { display: none; }
+html[data-ui="v3"] #menu-session + .menu-sec { padding-top: 0; border-top: 0; }
