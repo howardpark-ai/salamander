@@ -175,7 +175,7 @@ function load({ hash = '#s=demo-chat', session = 'demo-chat', body = null, narro
         if (s === '#chat > :first-child') return { getAttribute: () => page.first };
         if (s === '#title .name') return { textContent: page.name };
         if (s === '#side-chat') return { hidden: !page.answered };
-        if (s === 'body.overview-open, body.new-open, body.search-open') return page.elsewhere ? {} : null;
+        if (s === 'body.overview-open, body.new-open, body.search-open, body.harness-open') return page.elsewhere ? {} : null;
         if (s === '#title .dot.sleeping') return page.asleep ? {} : null;
         throw new Error('a selector the stand-in does not know: ' + s);
       },

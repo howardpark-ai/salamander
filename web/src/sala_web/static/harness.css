@@ -1,0 +1,43 @@
+/* The Harness page (index.html's #harness-pane; harness.js fills it): the rules sessions follow and the harness that enforces each. Colours and
+   fonts come from style.css's variables, which are set for the light and the dark theme (text tokens hold 4.5:1 on --bg and --panel in both);
+   every rule is scoped to #harness-pane, so none of it reaches the Overview, the chat, the sidebar or the composer. The page: a title with the
+   header line, four filter chips, the strength legend (its words open a box on a click) and one card per row. */
+
+#harness-pane { overflow-y: auto; overflow-x: hidden; }
+body.harness-open #chat-pane, body.harness-open #terminal-pane, body.harness-open #composer, body.harness-open #overview-pane,
+body.harness-open #menu-reload, body.harness-open #top-tools, body.harness-open #top-menu-btn, body.harness-open #title .dot { display: none; }
+body.harness-open #harness-pane { display: block; }
+#harness-pane [hidden] { display: none !important; }
+#harness-pane .hx-page { max-width: 920px; margin: 0 auto; padding: 16px 16px 48px; }
+#harness-pane .hx-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
+#harness-pane .hx-title { margin: 0; font-size: 17px; font-weight: 600; color: var(--text); }
+#harness-pane .hx-line { font-size: 13px; color: var(--muted); }
+#harness-pane .hx-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+#harness-pane .hx-chip { font: inherit; font-size: 13px; min-height: var(--ctl); padding: 4px 12px; border: 1px solid var(--faint); border-radius: 8px; background: transparent;
+  color: var(--text); cursor: pointer; }
+#harness-pane .hx-chip:hover { background: var(--hover); }
+#harness-pane .hx-chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); border-color: var(--accent); color: var(--link); font-weight: 600; }
+#harness-pane .hx-chip:focus-visible, #harness-pane .hx-tip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#harness-pane .hx-legend { margin: 8px 0 12px; font-size: 13px; color: var(--muted); }
+#harness-pane .hx-exp { position: relative; display: inline-block; }
+#harness-pane .hx-tip { font: inherit; padding: 2px 0; min-height: 24px; border: 0; border-bottom: 1px dotted var(--link); background: none; color: var(--link); cursor: pointer; }
+#harness-pane .hx-tip[aria-expanded="true"] { color: var(--text); border-bottom-color: var(--text); }
+@media (pointer: coarse) { #harness-pane .hx-tip { min-height: 44px; } #harness-pane .hx-chip { min-height: 44px; } }
+#harness-pane .hx-pop { left: 0; top: 100%; margin-top: 2px; }   /* .exp-pop (style.css) is the box; app.js explainPlace keeps it inside the pane */
+#harness-pane .hx-empty { margin: 24px 0; padding: 16px; border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); overflow-wrap: anywhere; }
+#harness-pane .hx-empty code { color: var(--text); }
+#harness-pane .hx-rows { list-style: none; margin: 0; padding: 0; }
+#harness-pane .hx-row { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 15px; }
+#harness-pane .hx-name { display: block; margin-bottom: 4px; font-weight: 600; overflow-wrap: anywhere; }
+#harness-pane .hx-f { display: block; margin: 2px 0; overflow-wrap: anywhere; }
+#harness-pane .hx-l { color: var(--muted); }
+#harness-pane .hx-l::after { content: ": "; }
+#harness-pane .hx-k { font-weight: 600; }
+#harness-pane .hx-row > .hx-exp { display: block; margin-top: 4px; }
+#harness-pane .hx-more { font-size: 13px; }
+#harness-pane .hx-vl { display: block; margin: 2px 0; white-space: normal; }
+#harness-pane .hx-vv { overflow-wrap: anywhere; }
+@media (min-width: 761px) {
+  #harness-pane .hx-fs { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 2px 16px; }
+  #harness-pane .hx-fs .hx-f:first-child { grid-column: 1 / -1; }
+}

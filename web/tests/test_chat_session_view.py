@@ -173,7 +173,7 @@ def test_the_entry_names_the_session_from_api_chat_and_the_drawer_closes_after_i
     assert 'a.setAttribute("href", "s/" + encodeURIComponent(d.session))' in paint
     assert 'a.classList.toggle("selected", here)' in paint and 'a.setAttribute("aria-current", "page")' in paint and 'a.removeAttribute("aria-current")' in paint
     assert "a.hidden = !on" in paint and "dot.hidden = !busy" in paint and "chip.hidden = !waiting" in paint
-    assert 'for (const id of ["#side-chat", "#side-ovw", "#side-new"])' in APP_JS
+    assert 'for (const id of ["#side-chat", "#side-ovw", "#side-new", "#side-harness"])' in APP_JS
 
 
 def test_the_switch_works_and_the_count_floors_with_a_plus():

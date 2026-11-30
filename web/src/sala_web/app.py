@@ -12,7 +12,7 @@ none itself):
   GET  /s/<name>, /overview,      the same page, by the same handler: each view of it has an address of its own (static/address.js): a session,
        /schedules, /machines,     the sessions overview (every live session's role, status, model and lane, with account usage and API spend
        /usage, /lane/<id>,        above them) and its other tabs, a lane's details, the New session page and its quick form, the search
-       /new, /side, /search       results. The page reads the view from the address. /s/ with no name is a 404. An address of before
+       /new, /side, /search,      results, and the Harness page (/harness). The page reads the view from the address. /s/ with no name is a 404. An address of before
                                   (/#s=<name>, /#sessions) reaches the server as "/"; the page rewrites it to the view's path
   GET  /terminal                  the full-size terminal: ttyd's page in a frame filling the window, ?arg=<tmux session> (static/terminal.html)
   GET  /chat                      an address kept for the chat session (SALA_CHAT_SESSION): a 302 to `./s/<session>` (sala's own view of it; web/README.md,
@@ -132,6 +132,11 @@ none itself):
                                   "cards": [{name, alert, rows: [{package, version, state: latest | update | offline | unknown, text}],
                                   alerts: [{kind: setup | update, detail, tip}], follow: {kind: publisher | follows | self | unknown, text, tip}}]}}.
                                   A source that is missing or unreadable gives "ok": false and a "reason" in plain words, still 200
+  GET  /api/harness               the Harness page (harness.py): the rules sessions follow and the harness that enforces each, from the JSON file
+                                  $SALA_HARNESS_CATALOG names (default: .local/share/sala/harness-catalog.json under the home
+                                  folder), parsed at each request, never written: {"ok", "path", "generated_at", "rows": [{harness, rule, kind,
+                                  lead (null when none), where, strength}], "skipped" (rows left out for a missing harness or rule), "reason" (when
+                                  ok is false: no catalog file yet, not valid JSON, ...)}. Still 200 when the file is missing or bad
   GET  /api/search                the Overview's Search tab (search.py): ?q=<words, every one must be in the same entry; "quoted" = a phrase>
                                   &hours=<N, default 24> | &from=&to= (epoch s, or 2026-11-01T09:00 in the page's zone; at most a year), switches 1/0: front, back, sub
                                   (subagents), unknown (a role nobody knows) default on; messages, tools default on; output, thinking default off.
@@ -363,6 +368,7 @@ from . import lanes as LN
 from . import lanestate as LS
 from . import machines as MCH
 from . import mockup as MK
+from . import harness as HX
 from . import modbox as MB
 from . import oplog as OL
 from . import outbox as OB
@@ -1171,6 +1177,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # the Machines tab (machines.py): stackshot's last reading of the machines' versions, a few small files read at each request
         # (in a thread), never cached, never a call to GitHub or to a machine; a missing file is "no reading yet"
         out = await run_in_threadpool(lambda: MCH.collect(settings))
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+    async def get_harness(request: Request) -> Response:
+        # the Harness page (harness.py): one small JSON file another program writes, parsed at each request (in a thread), never
+        # cached and never written; a missing or bad file is "ok": false with a reason, still 200
+        out = await run_in_threadpool(lambda: HX.collect(settings.harness_catalog))
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     search_gate = asyncio.Semaphore(SEARCH_PARALLEL)
@@ -3317,11 +3329,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
     routes = [
         Route("/", index),
         # the page's other views (static/address.js): one handler with "/", so they are served alike
-        *(Route(path, index) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search")),
+        *(Route(path, index) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
         Route("/s/{name:path}", session_page),
         # the same views under /v3 (static/address.js reads <html data-ui> and puts "v3/" in front of every view's path)
         Route("/v3", index_v3),
-        *(Route("/v3" + path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search")),
+        *(Route("/v3" + path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
         Route("/v3/s/{name:path}", session_page_v3),
         Route("/terminal", terminal_page),
         Route("/chat", chat_page),
@@ -3347,6 +3359,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/spend", get_spend),
         Route("/api/schedules", get_schedules),
         Route("/api/machines", get_machines),
+        Route("/api/harness", get_harness),
         Route("/api/usage", get_usage),
         Route("/api/usage/digest", get_usage_digest),
         Route("/api/usage/replies", get_usage_replies),

@@ -305,6 +305,8 @@ class Settings:
     sala_state_dir: Path = field(default_factory=lambda: Path(
         os.environ.get("SALA_WEB_SALA_STATE") or _state_home() / "salamander"))
     brain_dir: Path | None = field(default_factory=_brain_dir)
+    # THE HARNESS PAGE (harness.py): the catalog file another program writes, read-only; empty = harness.DEFAULT_PATH
+    harness_catalog: str = field(default_factory=lambda: _web_setting("SALA_HARNESS_CATALOG"))
     page_dirs: list[str] = field(default_factory=_page_dirs)
     # THE MACHINES TAB (machines.py): files other programs write, read-only here. stackshot's state folder holds the machines'
     # versions; the fleet names file and machine-follow's list and records say which machines there are and how each
