@@ -206,6 +206,7 @@ without raising the minimum here, in the README and in that check. On macOS that
 | `tests/help-snapshot.sh` | check 1 of the help-text gates: `sala --help` and each verb's own usage, regenerated in a clean environment, against the committed `tests/help-snapshot.txt`; drift fails with the diff and `--update` as the fix | seconds |
 | `tests/skills-flags.sh` | check 2: the verbs and flags the skills repository's files name exist in the regenerated help (`.github/scripts/skills-flags.py`); FAIL for a stale one with `file:line`, WARN for a flag no skill names; SKIP (exit 0) with no skills directory | seconds |
 | `tests/help-gates.sh` | the gates' own tests, each on a deliberate drift: the snapshot on an edited copy of the tree and the skills check on fixture skills | ~10 s |
+| `tests/singlewriter.sh` | the single-writer check (`.github/scripts/single-writer.sh`, `.github/single-writer-files`, the generator `.github/scripts/regen-generated.sh` with `combine_parts.py` and `tests/help-snapshot.sh --update`) on a throwaway copy: every combined file is its parts one after the other; a hand edit of `docs/subcommands.md`, `web/README.md`, `tests/help-snapshot.txt` or a help screen's file fails, names the file and the command, and the command makes it pass; a part edited or added without regenerating fails, with the command run it passes and the new text sits at its part's place; a part with no final newline stops the generator; a listed path that is not there exits 2 | ~20 s |
 | `tests/cleantext.sh` | the clean-text check (`.github/scripts/clean_text.py`, *Clean commit and PR text* below) against throwaway repos: each rule (a board id of both shapes; a name, a host and a domain, as made-up lines of the deny data; a word of `CLEAN_TEXT_DENY`) in the branch, title, body and commit messages; each attribution line and a session URL refused; the allowed forms (a bare `#123`, the repository's own org name, those words in ordinary prose) passing; the secret unset, empty and set; a merge commit skipped; the output never carrying a body; exit 2 on a call it cannot answer; `--local` | seconds |
 | `tests/prtitle.sh` | the advisory PR-title check (`.github/scripts/pr-title-version.sh`, *PR title and version* below): the bump each title implies (a `!` before the colon and `BREAKING CHANGE` minor, anything else patch, a title that is not `type(scope): subject` flagged), a `::warning::` only for that last kind, a newline in the title unable to start a workflow command, the one-line job summary, exit 0 for every title | seconds |
 | `tests/cipoll.sh` | the CI-run poller and its reader (`lib/cipoll.py`, `lib/cipoll.sh`, `lib/ci-repos`, `systemd/sala-cipoll.service`, `docs/ci-runs.md`) in a locked temporary HOME against a fake `gh` (ETag / 304, raw errors by ask number): the file written atomically with the eleven fields and a bumped `updated` on a 304, never torn under 60 rewrites, an error keeping the old file byte for byte and backing off by doubling to a cap, a rate limit waiting for its reset before any repo is read, no token in the log, the repo list (live, default, per-box), `salamander ci-runs`' exit codes (fresh 0, no file 3, stale 4, unreadable 5, usage 2) | ~15 s |
@@ -428,8 +429,8 @@ words or output carries, in the same PR, the CLI's help and messages and the mat
 1. **The help snapshot** (`tests/help-snapshot.sh`, a suite): `sala --help` and the usage each verb prints for its documented
    help call (`PROBES` in the file; a verb whose `--help` would run the verb is not probed, and is listed in the snapshot
    instead), regenerated in a clean environment and diffed against the tracked `tests/help-snapshot.txt`. Drift fails with
-   the diff. When the change is intended: `bash tests/help-snapshot.sh --update`, then commit the snapshot; **its diff is
-   the release note's what-changed line.** A new verb that answers `--help` is added to `PROBES`.
+   the diff. When the change is intended: `bash tests/help-snapshot.sh --update`, then commit the snapshot and the per-screen files in
+   `tests/help-snapshots/` it also writes (*Generated files*); **its diff is the release note's what-changed line.** A new verb that answers `--help` is added to `PROBES`.
 2. **Skills name only what exists** (`tests/skills-flags.sh`, a suite): every `sala <verb> --flag` the skills repository's files name,
    inside backticks or a code block, must exist in the regenerated help. The skills are read from `$SKILLS_DIR`; a machine without it skips with a message
    and exits 0. FAIL names the skill file and line; a flag in the help that no skill mentions is a WARN only.
@@ -439,6 +440,28 @@ No pull request check calls a model: the builder's own pre-merge reviewer reads 
 A skill reaches a session's pane only at its restart or `/reload-plugins` (the skills repository is a plugin, loaded at start): merging
 the skills change does not change a running pane, and the release note names the skill so the maintainer can say which panes
 need either. Change the skills in the skills repository in the same release as the sala change, not after it.
+
+## Generated files
+
+Three pages that most pull requests used to edit are made from part files, one file per entry, so two pull requests that each add
+or change a part never conflict (the same idea as `docs/test-coverage/`, whose entries nothing combines):
+
+| generated file | made from | by |
+|---|---|---|
+| `docs/subcommands.md` | `docs/subcommands/NNN-<words>.md`, one per row of the table (a row's bullets stay with it) | `.github/scripts/combine_parts.py` |
+| `web/README.md` | `web/readme/NNN-<words>.md`, one per `##` section (its `###` parts stay in it) | `.github/scripts/combine_parts.py` |
+| `tests/help-snapshot.txt` | `tests/help-snapshots/<screen>.txt`, one per help screen | `tests/help-snapshot.sh --update`, from sala's own help |
+
+**To change one,** edit the part that holds the text, or add a new part file (`NNN` is its place: parts are joined in the order of
+their names, so take a free number between two others, or the next after the last), then run
+
+    bash .github/scripts/regen-generated.sh
+
+and commit the parts and the regenerated files together. Never edit a generated file by hand. The generated files are listed in
+`.github/single-writer-files`, and the `changes` job of `tests.yml` runs `bash .github/scripts/single-writer.sh` on every pull
+request: it runs the generator on the pull request's tree and fails when any listed file differs afterwards, so a hand edit, a
+part changed without regenerating, and a file left stale by a merge all fail, and the message gives the command above. After a
+merge conflict in a generated file, take either side and run the command; do not merge it by hand. `tests/singlewriter.sh` tests the check.
 
 ## CI
 

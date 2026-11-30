@@ -68,6 +68,8 @@ jobs:
           fetch-depth: 0   # the diff needs its other end: the merge commit's first parent on a PR
       - name: tests/suites.map is honest (git and bash only, a second; every suite has its line, every file is covered or named)
         run: bash tests/suitemap.sh --check
+      - name: generated files are what the generator makes (.github/single-writer-files; a few seconds, no browser; CONTRIBUTING.md, *Generated files*)
+        run: bash .github/scripts/single-writer.sh
       - id: paths
         name: what the change touches (a PR, its merge commit against main; a queue entry, everything; a push to main, nothing; .github/scripts/changed.sh)
         env:
