@@ -813,5 +813,15 @@ window.SALA_I18N_EN = {
   "usx.tapRow": "Tap a row to see the replies behind it.",
   "usx.where": "WHERE",
   "v3.entry.open": "Open the new page",
+  "v3.menu.advanced": "Advanced",
+  "v3.menu.advancedTip": "Shows the tools for running several sessions. It is saved on the server, so every device you use follows it.",
+  "v3.menu.color": "Color mode",
+  "v3.menu.colorAuto": "Auto",
+  "v3.menu.colorDark": "Dark",
+  "v3.menu.colorLight": "Light",
+  "v3.menu.colorTip": "Auto follows this device's light or dark setting. Your choice is kept on this device only.",
+  "v3.menu.pages": "Pages",
+  "v3.menu.screens": "Screens",
+  "v3.menu.settings": "Settings",
   "v3.work.label": "Working"
 };

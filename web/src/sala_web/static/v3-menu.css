@@ -1,0 +1,144 @@
+/* The /v3 page's everyday menu (v3-menu.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
+   html[data-ui="v3"], so none can reach the old page.
+
+   Five groups (Screens, Search, View, Settings, Advanced), then the version line (v3.css). Every row is at least 44 px high, so a tap lands at 390 px wide.
+   The menu fits the window and scrolls inside itself where the window is shorter. The light and the dark colours of what is new here (the tooltip, the
+   switch, the colour buttons) are set below, for the system's scheme and for a choice made in the menu (<html data-theme>). */
+
+html[data-ui="v3"] {
+  --v3m-tip-bg: #1f1f21;
+  --v3m-tip-fg: #f4f4f2;
+  --v3m-tip-bd: #3a3a3c;
+  --v3m-btn-fg: #55544f;
+  --v3m-btn-bd: #b8b7b1;
+  --v3m-seg-on-bg: #ffffff;
+  --v3m-seg-on-fg: #1b1b1a;
+  --v3m-seg-off-fg: #55544f;
+  --v3m-seg-bg: #ecebe6;
+  --v3m-switch: #ad4608;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-ui="v3"]:not([data-theme="light"]) {
+    --v3m-tip-bg: #f4f4f2;
+    --v3m-tip-fg: #1b1b1a;
+    --v3m-tip-bd: #c9c8c2;
+    --v3m-btn-fg: #b9b8b3;
+    --v3m-btn-bd: #6b6a66;
+    --v3m-seg-on-bg: #3a3a3c;
+    --v3m-seg-on-fg: #f4f4f2;
+    --v3m-seg-off-fg: #b9b8b3;
+    --v3m-seg-bg: #2a2a2c;
+    --v3m-switch: #f0a06a;
+  }
+}
+html[data-ui="v3"][data-theme="dark"] {
+  --v3m-tip-bg: #f4f4f2;
+  --v3m-tip-fg: #1b1b1a;
+  --v3m-tip-bd: #c9c8c2;
+  --v3m-btn-fg: #b9b8b3;
+  --v3m-btn-bd: #6b6a66;
+  --v3m-seg-on-bg: #3a3a3c;
+  --v3m-seg-on-fg: #f4f4f2;
+  --v3m-seg-off-fg: #b9b8b3;
+  --v3m-seg-bg: #2a2a2c;
+  --v3m-switch: #f0a06a;
+}
+
+/* the menu: as wide as its rows need, never wider than the window, scrolling inside itself when the window is short */
+html[data-ui="v3"] #top-tools {
+  min-width: 260px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 60px);
+  max-height: calc(100dvh - 60px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  gap: 8px;
+}
+html[data-ui="v3"] #top-tools .menu-sec { gap: 0; }
+html[data-ui="v3"] #top-tools .menu-sec + .menu-sec { padding-top: 8px; margin-top: 8px; }
+html[data-ui="v3"] #top-tools .menu-head { padding: 0 4px 4px; }
+
+/* the Chat / Terminal switch is not an everyday control (advanced shows it) */
+html[data-ui="v3"] #menu-view .tabs { display: none; }
+
+/* a row: 44 px at least */
+html[data-ui="v3"] #top-tools .v3-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 4px;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.2;
+  color: var(--text);
+}
+html[data-ui="v3"] #top-tools a.v3-link { text-decoration: none; }
+html[data-ui="v3"] #top-tools a.v3-link:hover,
+html[data-ui="v3"] #top-tools a.v3-link:focus-visible { background: var(--hover); outline: none; }
+html[data-ui="v3"] #top-tools a.v3-link[aria-current="page"] { font-weight: 600; color: var(--link); }
+html[data-ui="v3"] #top-tools .v3-label { flex: 1 1 auto; min-width: 0; color: var(--text); }
+html[data-ui="v3"] #top-tools .v3-label + .v3-tip-btn { margin-left: -4px; }
+
+/* the box over the search: the sidebar's form, drawn as one row */
+html[data-ui="v3"] #top-tools .v3-search { padding: 0; }
+html[data-ui="v3"] #top-tools .v3-search #side-search {
+  flex: 1 1 auto; min-width: 0; margin: 0; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 8px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
+}
+html[data-ui="v3"] #top-tools .v3-search input#side-q { flex: 1 1 auto; min-width: 0; min-height: 42px; font-size: 16px; color: var(--text); background: transparent; border: 0; outline: none; }
+
+/* the thinking toggle: the label takes the row, 44 px high */
+html[data-ui="v3"] #top-tools .v3-tools { padding: 0 4px; }
+html[data-ui="v3"] #top-tools .v3-tools .top-toggle { flex: 1 1 auto; height: auto; min-height: 44px; font-size: 13px; color: var(--text); white-space: normal; }
+html[data-ui="v3"] #top-tools .v3-tools input { width: 20px; height: 20px; accent-color: var(--v3m-switch); }
+
+/* colour mode: three buttons, the pressed one filled */
+html[data-ui="v3"] #top-tools .v3-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--v3m-seg-bg); border: 1px solid var(--border); }
+html[data-ui="v3"] #top-tools .v3-seg-btn {
+  font: inherit; font-size: 13px; font-weight: 600; min-height: 44px; min-width: 44px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent;
+  color: var(--v3m-seg-off-fg); cursor: pointer;
+}
+html[data-ui="v3"] #top-tools .v3-seg-btn[aria-pressed="true"] { background: var(--v3m-seg-on-bg); color: var(--v3m-seg-on-fg); }
+html[data-ui="v3"] #top-tools .v3-seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* the language switch: the sidebar foot's, 44 px high here */
+html[data-ui="v3"] #top-tools .v3-lang .side-lang { margin: 0; }
+html[data-ui="v3"] #top-tools .v3-lang .side-lang button { min-height: 44px; min-width: 48px; color: var(--text); }
+html[data-ui="v3"] #top-tools .v3-lang .side-lang button[aria-pressed="true"] { color: var(--link); }
+
+/* the Advanced switch */
+html[data-ui="v3"] #top-tools .v3-adv .v3-adv-l { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+html[data-ui="v3"] #top-tools .v3-switch {
+  appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 44px; height: 26px; margin: 0 2px 0 0; border-radius: 999px;
+  background: var(--v3m-btn-bd); border: 0; cursor: pointer; transition: background .15s;
+}
+html[data-ui="v3"] #top-tools .v3-switch::after {
+  content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #ffffff; transition: transform .15s;
+}
+html[data-ui="v3"] #top-tools .v3-switch:checked { background: var(--v3m-switch); }
+html[data-ui="v3"] #top-tools .v3-switch:checked::after { transform: translateX(18px); }
+html[data-ui="v3"] #top-tools .v3-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* the tooltip's button: a 44 px square to tap, a small ring to see */
+html[data-ui="v3"] #top-tools .v3-tip-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 44px; height: 44px; padding: 0; border: 0;
+  background: transparent; cursor: pointer; border-radius: 8px;
+}
+html[data-ui="v3"] #top-tools .v3-tip-q {
+  display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--v3m-btn-bd);
+  color: var(--v3m-btn-fg); font-size: 12px; font-weight: 600; line-height: 1;
+}
+html[data-ui="v3"] #top-tools .v3-tip-btn[aria-expanded="true"] .v3-tip-q { background: var(--v3m-tip-bg); color: var(--v3m-tip-fg); border-color: var(--v3m-tip-bg); }
+html[data-ui="v3"] #top-tools .v3-tip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* the box: over the menu, placed by the script from its button, in the window; not part of any row, so it moves nothing */
+html[data-ui="v3"] #top-tools .v3-tip {
+  position: fixed; z-index: 40; box-sizing: border-box; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--v3m-tip-bd);
+  background: var(--v3m-tip-bg); color: var(--v3m-tip-fg); font-size: 13px; line-height: 1.4; box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
+}
+html[data-ui="v3"] #top-tools .v3-tip[hidden] { display: none; }
+
+/* the colour tool is not on this page (the menu's colour mode is) */
+html[data-ui="v3"] #side-colors { display: none !important; }
