@@ -33,6 +33,7 @@ PROMPT = "❯"  # ❯
 SHELL = "!"  # the box's first glyph after "!" is typed: Claude Code's shell mode draws "!" where "❯" stood
 BOX_GLYPHS = (PROMPT, SHELL)
 RULE_CHAR = "─"  # ─
+BLOCK_BORDER_RE = re.compile("[▁-█▔]+")   # the block-element border characters (see _is_block_border)
 CHIP_RE = re.compile(r"\[Image #\d+\]")
 # the label Claude Code draws in the rule above an input box that holds more lines than it shows ("──── ↑ 1 more ────"):
 # its first glyph line has scrolled out of view, and a "↓ N more" label shows in the rule below when the tail is cut off
@@ -311,6 +312,13 @@ def _is_rule(line: str) -> bool:
     return True
 
 
+def _is_block_border(line: str) -> bool:
+    """A line made only of block-element border characters (U+2581-U+2588 and U+2594, the upper one eighth block the startup banner
+    draws its box with): the end of whatever sits above a dialog on a fresh pane. lib/stuck.sh keeps the same set (BLOCK in sq_read)."""
+    s = plain(line).replace(" ", " ").strip()
+    return len(s) >= 3 and BLOCK_BORDER_RE.fullmatch(s) is not None
+
+
 def _glyph(line: str) -> str | None:
     """The box glyph a line starts with (❯, or ! in shell mode), or None."""
     t = plain(line).replace("\u00a0", " ").lstrip()
@@ -478,7 +486,7 @@ def dialog(captured: str) -> tuple[list[str], str]:
                     if lines[i].startswith(PROMPT) and OPTION_RE.match(lines[i])), None)
     if focused is None:
         return [], ""
-    top = next((i for i in range(focused - 1, -1, -1) if _is_rule(raw[i])), -1) + 1
+    top = next((i for i in range(focused - 1, -1, -1) if _is_rule(raw[i]) or _is_block_border(raw[i])), -1) + 1
     options: list[str] = []
     first = last = -1
     for i in range(top, len(lines)):

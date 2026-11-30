@@ -114,3 +114,15 @@ def test_a_numberless_picker_and_an_ordinary_screen_are_no_card(world):
         world["screen"] = screen
         r = world["get"](4242424, "?name=sala-new")
         assert r.status_code == 200 and r.json() == {"card": None}
+
+
+def test_a_picker_under_the_startup_banner_has_the_question_line_as_its_title(world):
+    # a fresh pane: the banner's box is drawn with U+2594 (upper one eighth block) and nothing else sits between it and the picker
+    border = chr(0x2594) * 60
+    world["screen"] = "\n".join([border, " Claude Code v2.1.332", " Opus 5.5 · Claude API  ~/project", border, "Select model",
+                                 "  1. Default     Use the default model (currently Opus 5.5)", "  2. Sonnet 5.5  Custom Sonnet model",
+                                 "❯ 3. Opus 5.5 ✔  Custom Opus model", "", "s to use this session only · Enter to save · Esc to cancel", ""])
+    card = world["get"](4242424, "?name=sala-new").json()["card"]
+    assert card["title"] == "Select model"
+    assert chr(0x2594) not in card["text"] and "Claude Code" not in card["text"]
+    assert [o["n"] for o in card["options"]] == [1, 2, 3]

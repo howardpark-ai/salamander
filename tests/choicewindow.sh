@@ -26,6 +26,11 @@ RULE=$(printf '─%.0s' $(seq 1 80))
   echo " ❯ 4. Opus 5.5 ✔             Most capable"; echo; echo " Enter to confirm · Esc to cancel"; } > "$D/model"
 { echo "● Done."; echo; echo; echo " Theme"; echo " Choose the text style that looks best with your terminal"; echo; echo " ❯ Dark mode ✔"; echo "   Light mode"; echo "   Dark mode (colorblind-friendly)"; echo
   echo " Enter to select · Esc to cancel"; } > "$D/theme"
+# a fresh pane: the startup banner (its box drawn with U+2594, the upper one eighth block) is still above the picker, no rule between
+EIGHTH=$(python3 -c 'print(chr(0x2594) * 60)')
+{ echo "$EIGHTH"; echo " Claude Code v2.1.332"; echo " Opus 5.5 · Claude API  ~/project"; echo "$EIGHTH"
+  echo "Select model"; echo "  1. Default     Use the default model (currently Opus 5.5)"; echo "  2. Sonnet 5.5  Custom Sonnet model"
+  echo "❯ 3. Opus 5.5 ✔  Custom Opus model"; echo; echo "s to use this session only · Enter to save · Esc to cancel"; } > "$D/fresh"
 { echo "● Done."; echo; echo; echo " Resume Session"; echo; echo " ❯ fix the login bug"; echo "   2 hours ago · main · 14 messages"; echo "   add a retry to the upload"; echo; echo " Esc to close"; } > "$D/resume"
 { echo "● Done."; echo; echo; echo " Settings"; echo; echo "   Auto-compact          true"; echo " ❯ Verbose output        false"; echo; echo " Esc to go back"; } > "$D/config"
 # a normal idle screen: the conversation quotes the footers and a numbered line, the prompt box and its hint line are below
@@ -35,15 +40,16 @@ RULE=$(printf '─%.0s' $(seq 1 80))
 { echo "● Esc to cancel"; for i in $(seq 1 4); do echo "● line $i"; done; echo "$RULE"; echo "❯ "; echo "$RULE"; echo "  ? for shortcuts"; } > "$D/idle2"
 { echo "❯ 2. my own numbered message"; echo "● Fine."; echo "$RULE"; echo "❯ "; echo "$RULE"; echo "  ? for shortcuts"; } > "$D/idle3"
 
-for w in model theme resume config idle idle2 idle3; do
+for w in model theme fresh resume config idle idle2 idle3; do
     $T new-session -d -s "w-$w" -x 100 -y 30 -c "$HOME" "cat $D/$w; sleep 600" || { echo "no tmux"; exit 1; }
 done
-for w in model theme resume config idle idle2 idle3; do waitfor "tmux capture-pane -p -t w-$w | grep -q ." 20; done
+for w in model theme fresh resume config idle idle2 idle3; do waitfor "tmux capture-pane -p -t w-$w | grep -q ." 20; done
 
 for w in model theme resume config; do
     pane_prompt "w-$w" && ok "pane_prompt reads the $w window as a prompt" || bad "pane_prompt misses the $w window: $(tmux capture-pane -p -t "w-$w" | tail -3)"
     r=$(sq_read "w-$w") && [ -n "${r#*$'\t'}" ] && [[ ${r#*$'\t'} != *Done* ]] && ok "sq_read reads the $w window: ${r#*$'\t'}" || bad "sq_read misses the $w window"
 done
+r=$(sq_read "w-fresh"); [ "${r#*$'\t'}" = "Select model" ] && ok "sq_read: a picker under the startup banner has the question line as its summary" || bad "sq_read on the fresh pane gave: ${r#*$'\t'}"
 for w in idle idle2; do
     pane_prompt "w-$w" && bad "pane_prompt reads the quiet screen $w as a prompt" || ok "pane_prompt: the screen $w is no prompt"
     sq_read "w-$w" >/dev/null && bad "sq_read reads the quiet screen $w as a prompt" || ok "sq_read: the screen $w is no prompt"

@@ -44,7 +44,8 @@ if not hits: sys.exit(1)
 m = hits[-1]; s = m
 box = lambda l: l.strip().strip("│┃║╭╮╰╯┌┐└┘─━═ ").strip()
 if any(box(l).startswith("❯") and not re.match(r"❯\s*\d+\.", box(l)) for l in raw[m + 1:]): sys.exit(1)   # the composer below it: no dialog holds the pane (a question quoted in output)
-rule = lambda l: re.fullmatch(r"[\s─━═╭╮┌┐]*", l)
+BLOCK = "▁-█▔"   # block-element border characters: the startup banner box is drawn with U+2594 (web/src/sala_web/tmuxio.py keeps the same set, BLOCK_BORDER_RE)
+rule = lambda l: re.fullmatch(r"[\s─━═╭╮┌┐" + BLOCK + "]*", l)
 while s > 0 and m - s < 14:
     if raw[s - 1].strip() and not rule(raw[s - 1]): s -= 1
     elif not raw[s - 1].strip() and s > 1 and raw[s - 2].strip() and not rule(raw[s - 2]): s -= 1   # one blank row inside the dialog (AskUserQuestion puts one between its question and its options)
@@ -52,7 +53,7 @@ while s > 0 and m - s < 14:
 # a line made only of box-drawing characters, dashes, equals, underscores, dots and spaces is a border or a rule ("╌╌╌╌", "- - - -"
 # the prompt box draws), never part of the question; a line with a letter or digit is never dropped, only its box sides are
 side = re.compile(r"^[\s\u2500-\u257f]+|[\s\u2500-\u257f]+$"); border = re.compile(r"[\s\-=_·\u2500-\u257f]*")
-lines = [re.sub(r"\s+", " ", side.sub("", l)) for l in raw[s:m + 1] if not border.fullmatch(l)]
+lines = [re.sub(r"\s+", " ", side.sub("", l)) for l in raw[s:m + 1] if not border.fullmatch(l) and not rule(l)]
 lines = [l for l in lines if l]
 if not lines: sys.exit(1)
 q = next((i for i, l in enumerate(lines) if ask.search(l)), None)
