@@ -36,7 +36,7 @@ unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 WLOG="$HOME/.claude/salamander-watch.log"; STATE="$HOME/.local/state/salamander/stuck.state"; ATTEMPTS="$HOME/attempts.txt"
 cleanup() {
     local p
-    $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
+    $T kill-server 2>/dev/null; [ -z "${SOCK2:-}" ] || { command tmux -L "$SOCK2" -f /dev/null kill-server 2>/dev/null; tmux_socket_rm "$SOCK2"; }; tmux_socket_rm; sleep 1
     for p in $(pgrep -x claude); do [ "$HOME/.local/share/claude/versions/9.9.9" -ef "/proc/$p/exe" ] && kill -9 "$p" 2>/dev/null; done
     rm -rf "$HOME" 2>/dev/null; true
 }; trap cleanup EXIT
@@ -352,6 +352,32 @@ for sc in 'ſecret=hunter2' 'paſſword=hunter2' 'authorizatıon: hunter2' 'cred
 done
 [ -z "$sc_bad" ] && ok "ſ and ı spellings of secret, password, authorization, credential are masked like the ASCII ones" || bad "not masked:$sc_bad"
 [ "$(printf '%s' 'plain 日本語 note' | scrub_text)" = 'plain 日本語 note' ] && [ "$(printf '%s' 'plain note' | scrub_text)" = 'plain note' ] && ok "text without a secret passes unchanged, with and without non-ASCII" || bad "plain text changed"
+
+echo "== a pane on another tmux server (a probe's) never posts to the owner or opens a board row; on the fleet's own server it does"
+SOCK2="sala-stuckpost-probe-$$"; T2="tmux -L $SOCK2 -f /dev/null"; MARK="$HOME/probe-marker.txt"; PLOG="$HOME/probe-log.txt"; PDLG="$HOME/probe-dialog.txt"
+bash_q "ls /srv/stp" "List it" > "$PDLG"
+$T2 new-session -d -s probe -x 160 -y 40 "cat $PDLG; sleep 120"
+waitfor "$T2 capture-pane -p -t probe | grep -q 'Do you want to proceed'" 20 || bad "the probe pane shows no dialog"
+: > "$FC/calls"
+probe() {  # <fleet socket> — what a probe's code does: source the libs, tmux reaching the probe's server, SALA_TMUX_SOCKET as given; prints the exit code of sq_send
+    ( unset TMUX; export SALA_TMUX_SOCKET="$1" SALA_NOTIFY_CMD="cat >> $MARK" WLOG="$PLOG" SALA_STACKSHOT_CLIENT="$FC/client.py"
+      eval "tmux() { command tmux -L $SOCK2 -f /dev/null \"\$@\"; }"
+      . "$ROOT/lib/common.sh"; . "$ROOT/lib/stuck.sh"
+      sq_send "probe headline" "a bullet"; echo "send=$?"
+      sq_row_open probe-sess s.probe %1 "Bash command · ls · Do you want to proceed?" )
+}
+rm -f "$MARK" "$PLOG"
+r=$(probe "${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK" 2>&1)
+[ "$r" = "send=0" ] && ok "sq_send on another server: returns 0 (counted as sent, no retry)" || bad "sq_send on another server: $r"
+[ ! -e "$MARK" ] && ok "sq_send on another server: the notify command did not run (no marker)" || bad "marker written: $(<"$MARK")"
+[ "$(grep -c 'not posted, the pane is on another tmux server' "$PLOG")" = 1 ] && grep -q "tmux-$EUID/$SOCK2" "$PLOG" && grep -q 'probe headline' "$PLOG" \
+    && ok "one log line names the socket seen and the headline" || bad "log: $(cat "$PLOG" 2>/dev/null)"
+[ "$(fcn open)" = 0 ] && ok "sq_row_open on another server: no board row opened" || bad "board calls: $(slurp "$FC/calls")"
+rm -f "$MARK" "$PLOG"
+r=$(probe "${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK2" 2>&1)
+[ "$r" = "send=0" ] && grep -q 'probe headline' "$MARK" 2>/dev/null && ok "the same call with the probe's socket as the fleet's: the notify command ran (marker written)" || bad "fleet socket: $r; marker: $(cat "$MARK" 2>/dev/null)"
+[ ! -s "$PLOG" ] || ! grep -q 'not posted' "$PLOG" && [ "$(fcn open)" = 1 ] && ok "and the board row was opened, no skip line" || bad "board calls: $(slurp "$FC/calls"); log: $(cat "$PLOG" 2>/dev/null)"
+$T2 kill-server 2>/dev/null; tmux_socket_rm "$SOCK2"
 
 echo "== nothing sensitive or alarming anywhere"
 ! grep -qF -- "$TOKEN" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$DUMMY" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HEX" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" && ! grep -qF -- "$HOOK" "$POSTS" "$WLOG" "$STATE" "$ATTEMPTS" \

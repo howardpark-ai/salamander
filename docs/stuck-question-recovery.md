@@ -43,7 +43,10 @@ the last non-blank one. AskUserQuestion puts one blank row between its question 
 `elicitation_url_dialog` (`SALA_STUCK_INSTANT_TYPES`) in a pane under tmux, it reads the pane's dialog exactly as the watch
 does and posts at once.
 
-- **Post path:** `sq_send`, the watch's own: `SALA_NOTIFY_CMD`, else `SALA_WATCH_NOTIFY_CMD`. The wording is the watch's
+- **Post path:** `sq_send`, the watch's own: `SALA_NOTIFY_CMD`, else `SALA_WATCH_NOTIFY_CMD`. It posts only for a pane on
+  the fleet's tmux server (`on_fleet_server`): from any other server (a test probe's private one) it sends nothing, writes one
+  log line naming the socket seen and the headline, and returns 0 so nobody retries; `sq_row_open` and `sq_board_step` skip
+  there too, so no board row or item is opened either. The wording is the watch's
   (`sq_compose`), so one question reads the same whichever sent it; the question text is built once, in `sq_read`, which drops
   border lines (only box-drawing characters, dashes, `=`, `_`, `·` and spaces, as in "╌╌╌╌" or "- - - -") before the
   200-character cut, so neither post starts with the prompt box's border.

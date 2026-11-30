@@ -84,6 +84,12 @@ line: measure from a shell outside a Claude session and re-measure it alone.
 
 ## Per suite
 
+### A stuck-prompt alert from a pane on another tmux server posts nothing: `tests/stuckpost.sh` +6, `tests/boardchoice.sh` sets its private server as the fleet (Mon Nov 30th 2026)
+
+The path guarded: a probe's pane on a private tmux server that showed a permission window sent the owner a real Slack message three times, because `sq_send` posted through the notify command whatever server the pane was on.
+Held (`tests/stuckpost.sh`, a second private server with a pane showing a dialog, a notify command that writes a marker file, the fake board client): with the fleet's socket set to another one, `sq_send` returns 0, the marker is not written, one log line names the socket seen and the headline, and `sq_row_open` opens no row; with the probe's own socket as the fleet's, the marker is written and the row is opened.
+Not covered, and why: the watch and the hook run end to end from another server (they reach `sq_send`, `sq_row_open` and `sq_board_step` only through the guarded calls, and the first two are checked directly).
+
 ### A copied screenshot can be attached on Android with "Paste image", and the composer keeps a paste trace: `web/tests/test_composer_attach.py` +3 (browser), `web/tests/test_attach_menu.py` follows the third entry (Mon Nov 30th 2026)
 
 The path guarded: a screenshot the owner copied on a phone reaches the message. The long-press Paste on Android Chrome did not attach it, so the attach menu has a third entry that reads the clipboard in the tap; a silent no-op there would look like a lost image.
