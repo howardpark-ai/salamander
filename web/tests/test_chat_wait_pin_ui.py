@@ -349,7 +349,7 @@ HANG = """(() => [...document.querySelectorAll('#chat-strip-wait .wait-row')].ma
   const r = row.getBoundingClientRect(), subj = row.querySelector('.wait-subj'), sr = subj.getBoundingClientRect(), id = row.querySelector('.wait-id'),
     link = row.querySelector('.wait-link') || row.querySelector('.wait-title');
   return { dot: getComputedStyle(row, '::before').content, h: r.height, subjH: sr.height, lines: link.getClientRects().length, cut: link.scrollWidth > link.clientWidth + 1,
-           idBefore: !id || id.getBoundingClientRect().right <= link.getBoundingClientRect().left + 0.5, over: sr.right > r.right + 0.5 || link.getBoundingClientRect().right > r.right + 0.5 }; }))()"""
+           idBefore: !id || id.getBoundingClientRect().bottom <= link.getBoundingClientRect().top + 0.5, over: sr.right > r.right + 0.5 || link.getBoundingClientRect().right > r.right + 0.5 }; }))()"""
 
 
 def hang_rows() -> list[dict]:
@@ -360,7 +360,7 @@ def hang_rows() -> list[dict]:
 
 
 @pytest.mark.parametrize("width", WIDTHS)
-def test_a_long_title_is_one_line_cut_with_an_ellipsis_and_every_row_is_as_tall_as_the_short_one(served, browser, monkeypatch, width):
+def test_a_long_title_is_one_line_cut_with_an_ellipsis_on_the_second_row_and_every_row_is_as_tall_as_the_short_one(served, browser, monkeypatch, width):
     open_pin(browser, served, monkeypatch, (width, 800 if width > 700 else 844), waiting=hang_rows())
     if width < 700:
         browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
@@ -371,7 +371,7 @@ def test_a_long_title_is_one_line_cut_with_an_ellipsis_and_every_row_is_as_tall_
     assert len(rows) == 4
     for i, g in enumerate(rows):
         where = f"{width} px, row {i}: {g}"
-        assert g["dot"] in ("none", "normal") and g["lines"] == 1 and g["subjH"] <= 20.5 and g["idBefore"] and not g["over"], where
+        assert g["dot"] in ("none", "normal") and g["lines"] == 1 and g["subjH"] <= 40.5 and g["idBefore"] and not g["over"], where
         assert abs(g["h"] - rows[2]["h"]) <= 0.5, where
     assert rows[0]["cut"] and rows[1]["cut"] and rows[3]["cut"] and not rows[2]["cut"], ("the long titles are cut, the short one is not", rows)
 
@@ -489,18 +489,18 @@ def test_a_list_that_scrolls_shows_a_band_at_its_bottom_edge_until_its_end_is_in
     check(browser.evaluate(MEASURE), f"{width} px, the band showing")
 
 
-# A row that is "new" (a move that came after the page's first answer) gets the tag. It stands after the title on the line, 8 px from the text, and never wraps: the title's text is
-# swapped for a short one and then for one far too long for the line, and the tag stays on the line, whole and inside the row, the title being cut instead.
-WRAP = """(() => { const tag = document.querySelector('#chat-strip-wait .wait-row .new'), row = tag.closest('.wait-row'), link = row.querySelector('.wait-link'), out = {};
-  const read = () => { const t = tag.getBoundingClientRect(), l = link.getBoundingClientRect(), r = row.getBoundingClientRect();
-    return { gap: t.left - l.right, level: Math.abs((t.top + t.bottom) / 2 - (l.top + l.bottom) / 2), inside: t.right <= r.right + 0.5, h: r.height, lines: link.getClientRects().length, cut: link.scrollWidth > link.clientWidth + 1 }; };
+# A row that is "new" (a move that came after the page's first answer) gets the tag. It stands on the first row after the number, 8 px from it, level with it, and never wraps: the title's text is
+# swapped for a short one and then for one far too long for the line, and the tag stays on the first row, whole and inside the row, above the title, the title being cut instead.
+WRAP = """(() => { const tag = document.querySelector('#chat-strip-wait .wait-row .new'), row = tag.closest('.wait-row'), link = row.querySelector('.wait-link'), id = row.querySelector('.wait-id'), out = {};
+  const read = () => { const t = tag.getBoundingClientRect(), l = id.getBoundingClientRect(), r = row.getBoundingClientRect();
+    return { gap: t.left - l.right, level: Math.abs((t.top + t.bottom) / 2 - (l.top + l.bottom) / 2), under: link.getBoundingClientRect().top >= t.bottom - 0.5, inside: t.right <= r.right + 0.5, h: r.height, lines: link.getClientRects().length, cut: link.scrollWidth > link.clientWidth + 1 }; };
   link.textContent = 'm'; out.short = read();
   link.textContent = 'm'.repeat(400); out.long = read();
   out.rows = document.querySelectorAll('#chat-strip-wait .wait-row').length; return out; })()"""
 
 
 @pytest.mark.parametrize("width", [390, 360, 320])
-def test_a_new_tag_stays_on_the_line_after_the_title_with_its_gap_and_a_long_title_is_cut_instead(served, browser, monkeypatch, width):
+def test_a_new_tag_stays_on_the_first_row_after_the_number_with_its_gap_and_a_long_title_is_cut_instead(served, browser, monkeypatch, width):
     open_pin(browser, served, monkeypatch, (width, 844))
     phone(browser, width)
     click(browser)
@@ -512,7 +512,7 @@ def test_a_new_tag_stays_on_the_line_after_the_title_with_its_gap_and_a_long_tit
     assert got["rows"] == 4, where
     for kind in ("short", "long"):
         g = got[kind]
-        assert 7 <= g["gap"] <= 9 and g["level"] <= 2 and g["inside"] and g["lines"] == 1, (kind, where)
+        assert 7 <= g["gap"] <= 9 and g["level"] <= 1 and g["inside"] and g["lines"] == 1 and g["under"], (kind, where)
     assert got["long"]["cut"] and not got["short"]["cut"] and abs(got["long"]["h"] - got["short"]["h"]) <= 0.5, where
     p = browser.evaluate(PIN_WIDTHS)
     assert p["vw"] == width and p["doc"][0] <= p["doc"][1] and p["pane"][0] <= p["pane"][1] and p["list"][0] <= p["list"][1] and p["over"] == [] and p["outRow"] == [], where

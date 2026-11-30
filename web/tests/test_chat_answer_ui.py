@@ -893,7 +893,7 @@ def test_a_plain_row_is_drawn_as_the_items_card_is(served, browser, monkeypatch,
     wait(browser, f"{row(1)}.classList.contains('ans-plain')")
     got = browser.evaluate(f"""(() => {{ const r = {row(1)}, s = r.querySelector(':scope > .wait-line > .wait-subj'), c = getComputedStyle(r);
       return [getComputedStyle(s).fontSize, getComputedStyle(s).fontWeight, c.borderLeftWidth, c.borderTopLeftRadius, getComputedStyle(r, '::before').content,
-        getComputedStyle(s.querySelector('a.wait-link')).textDecorationLine, r.getBoundingClientRect().height <= 46]; }})()""")
+        getComputedStyle(s.querySelector('a.wait-link')).textDecorationLine, r.getBoundingClientRect().height <= 72]; }})()""")
     assert got == ["13px", "600", "3px", "8px", "none", "underline", True], ("the card's size, weight, bar and corners; no dot; the title one underlined link", got)
 
 
@@ -937,7 +937,7 @@ def test_under_the_bar_of_tabs_every_target_gives_a_finger_44px_and_the_list_is_
     got = browser.evaluate(FINGER)
     assert got["kinds"] == {"link": 20, "head": 2, "board": 1}, got
     assert got["short"] == [], ("under 44 px of the target's own at these places (item, kind, how far across, px)", got)
-    assert len(got["flat"]) == 18 and max(got["flat"]) <= 46.5, got
+    assert len(got["flat"]) == 18 and max(got["flat"]) <= 72, got
     assert got["wide"][0] <= got["wide"][1], got
     for where in ("the list", "the keyboard"):
         if where == "the keyboard":
