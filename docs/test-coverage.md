@@ -6142,3 +6142,13 @@ Covered (`choicewindow.sh`, a private tmux server printing each window with the 
 Not covered: the real `/model` picker of a live claude (the screens are made after the probe's captures); the 90 s watch tick end to end for a picker (`sq_read` is what it calls); how a page learns of a session with no registry row (the list is registry-built, so the name path serves a row that is gone or not yet alive).
 
 Changed: `lib/common.sh` (`SALA_PROMPT_RE` `❯ [0-9]+\.`, `SALA_CHOICE_FOOTER_RE`, `pane_prompt`), `lib/stuck.sh` (`sq_read`), `web/src/sala_web/app.py` (`get_dialog`), `web/src/sala_web/static/dialogcard.js`, `docs/stuck-question-recovery.md`, `web/README.md`, `CONTRIBUTING.md`, `tests/suites.map`.
+
+### One parser of the fleet names file: `tests/fleet-list.sh`, extended (Sun Nov 29th 2026)
+
+The paths guarded: the names file is split into rows in one place, `lib/machines.py`; the shell side (`sessions_machine`, the heartbeat's own-row lookup, the update report's letter lookup) and the heartbeat's python read it through `machines.py self`, `machines.py letter` and `names_rows`, where each had an awk, a bash loop or a python loop of its own. A wrong answer is a box that finds its letter in one program and not in another (a row whose cells carry spaces, a row the reader skips).
+
+Covered, in `tests/fleet-list.sh`: a row whose cells carry spaces gives the box its letter in `sessions_machine` and in the heartbeat (the folder is written under it) and is live for `machines.py retired`; `fleet_self_row` and `fleet_letter` answer by hostname (any case) and by fleet name, nothing for a letterless row or an unknown name.
+
+Changed: `lib/machines.py` (`_names_items`, `names_rows`, the `self` and `letter` verbs), `lib/common.sh`, `lib/heartbeat.sh`, `lib/update.sh`, `tests/fleet-list.sh`.
+
+Not covered, and why: the `SALA_FLEET_HOSTS` list is still an operator's own setting; it has no default read from the names file (that would start a sweep and an update fleet on boxes that set it empty on purpose).

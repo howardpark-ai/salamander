@@ -4319,18 +4319,9 @@ if [ -n "${SALA_ROOT:-}" ]; then SALA_SESSIONS_PY="$SALA_ROOT/lib/sessions.py"; 
 : "${SALA_SESSIONS_KEEP_DAYS:=30}"
 sessions_on() { [ "${SALA_SESSIONS:-write}" != off ]; }
 sessions_machine() {  # → this box's letter in the fleet store (the heartbeat's), else its short hostname
-    local h l="${SALA_HEARTBEAT_LETTER:-}" f="${SALA_FLEET_NAMES:-}"
-    if [ -z "$l" ] && [ -n "$f" ] && [ -r "${f/#\~/$HOME}" ]; then   # (the hostname, the tr and the awk are the shell's own)
-        h=${_SALA_HN,,}; local ln a r r2
-        { while IFS= read -r ln || [ -n "$ln" ]; do
-              [[ $ln == \#* ]] && continue
-              a=${ln%%$'\t'*}; [ "${a,,}" = "$h" ] || continue
-              r=${ln#*$'\t'}; l=""
-              if [ "$r" != "$ln" ]; then r2=${r#*$'\t'}; [ "$r2" = "$r" ] || l=${r2%%$'\t'*}; fi
-              break
-          done < "${f/#\~/$HOME}"; } 2>/dev/null
-    fi
-    [ "$l" = "-" ] && l=""   # a machine with no board letter has a `-` there: it goes by its short hostname, never by a letter
+    local l="${SALA_HEARTBEAT_LETTER:-}"
+    [ -n "$l" ] || l=$(fleet_self_row "${_SALA_HN,,}" | cut -s -f2)   # the names file's row for this box, read by lib/machines.py
+    [ "$l" = "-" ] && l=""   # a machine with no board letter goes by its short hostname, never by a letter
     [ -n "$l" ] || { l=${_SALA_HN,,}; l=${l%%.*}; }
     echo "${l:-unknown}"
 }
@@ -7117,6 +7108,14 @@ SALA_SSH=(ssh -o ConnectTimeout=5 -o BatchMode=yes -o StrictHostKeyChecking=acce
 fleet_retired() {  # → the names (fleet name, OS hostname, ssh alias; lower case, a line each) of the machines the fleet names file marks retired; nothing when no file is named
     local f="${SALA_FLEET_NAMES:-}"; f="${f/#\~/$HOME}"; [ -n "$f" ] && [ -r "$f" ] || return 0
     SALA_FLEET_NAMES="$f" SALA_MACHINE_FOLLOW_MACHINES="${SALA_MACHINE_FOLLOW_MACHINES:-}" python3 "${SALA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/lib/machines.py" retired 2>/dev/null || true
+}
+fleet_self_row() {  # <os hostname> → "<fleet name> TAB <letter>" from the names file's row for it (lib/machines.py self; the letter empty for none); nothing when there is no file or no row
+    local f="${SALA_FLEET_NAMES:-}"; f="${f/#\~/$HOME}"; [ -n "$f" ] && [ -r "$f" ] || return 0
+    SALA_FLEET_NAMES="$f" SALA_MACHINE_FOLLOW_MACHINES="${SALA_MACHINE_FOLLOW_MACHINES:-}" python3 "${SALA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/lib/machines.py" self "$1" 2>/dev/null || true
+}
+fleet_letter() {  # <fleet name> → the board letter of the names file's row with that name (lib/machines.py letter); nothing for a letterless row, no row or no file
+    local f="${SALA_FLEET_NAMES:-}"; f="${f/#\~/$HOME}"; [ -n "$f" ] && [ -r "$f" ] || return 0
+    SALA_FLEET_NAMES="$f" SALA_MACHINE_FOLLOW_MACHINES="${SALA_MACHINE_FOLLOW_MACHINES:-}" python3 "${SALA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}/lib/machines.py" letter "$1" 2>/dev/null || true
 }
 fleet_host_retired() { local r; r=$(fleet_retired); [ -n "$r" ] && printf '%s\n' "$r" | grep -qxF -- "${1,,}"; }   # <host> → 0 when the names file marks it retired
 # fleet_hosts [HOST…] → the given hosts, else SALA_FLEET_HOSTS, minus this machine and the machines the fleet names file marks retired
