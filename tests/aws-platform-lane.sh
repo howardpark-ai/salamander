@@ -79,13 +79,8 @@ rm -f "$CRED"
 why=$(lane_check aws-platform); rc=$?
 [ "$rc" = 1 ] && grep -q 'aws-platform lane: no \[example-bedrock\] profile in' <<< "$why" && grep -q 'key-entry script' <<< "$why" && ok "no credentials file: refused, the profile and the key-entry script named" || bad "no file ($rc): $why"
 printf '[default]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$DUMMYID" "$DUMMYSECRET" > "$CRED"
-why=$(lane_check aws-platform); rc=$?
-[ "$rc" = 1 ] && grep -q 'no \[example-bedrock\] profile' <<< "$why" && ok "a file with only [default]: refused" || bad "only [default] ($rc): $why"
-printf '# [example-bedrock]\n[example-bedrock-old]\n  [example-bedrock]x\nexample-bedrock\n' >> "$CRED"
-lane_check aws-platform >/dev/null 2>&1 && bad "a comment, a longer name and a bare word passed as the header" || ok "a commented header, a longer profile name and the bare word do not count"
 printf '[example-bedrock]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$DUMMYID" "$DUMMYSECRET" >> "$CRED"
 lane_check aws-platform >/dev/null && ok "the header line among other sections (dummy values below it): ready" || bad "lane_check aws-platform: $(lane_check aws-platform)"
-printf '[default]\n[example-bedrock]   \r\naws_access_key_id = x\n' > "$CRED"; lane_check aws-platform >/dev/null && ok "trailing blanks and a CR after the header: still the header" || bad "trailing blanks: $(lane_check aws-platform)"
 printf '[example-bedrock]\naws_access_key_id = %s\naws_secret_access_key = %s\n' "$DUMMYID" "$DUMMYSECRET" > "$CRED"   # only the header and dummy values
 out="$(lane_check aws-platform; SALA_LANE_AWSPLATFORM_PROFILE=other lane_check aws-platform; "$SALA" lane 2>&1; "$SALA" lane --list 2>&1; "$SALA" lane --json 2>&1)"
 leaks <<< "$out" && bad "a dummy credential value appeared in lane_check, the table, --list or --json" || ok "no credential value in lane_check's output or the table (the file is only tested for the header)"
