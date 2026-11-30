@@ -492,6 +492,26 @@ run sleep sala-test-b-main
 run sleep sala-test-x-main
 [ "$RC" = 1 ] && has "$OUT" "a front agent" && hasclaude x-main && ! marked 14 && ok "a front agent named *-main is still refused" || bad "sleep x-main again: rc=$RC — $OUT"
 
+echo "== wake: the conversation takes the session's name, never its stored title (a woken lead once lost its -main to rename --sync); a hand rename after the wake is still followed"
+# w's transcript stores another title (FAKE_RESUME_TITLE: what a --resume with no --name registers, nameSource "user"; the fake takes --name over it)
+mk w 30 -e FAKE_IDLE_AGE=4000 -e FAKE_RESUME_TITLE=sala-test-wold
+fake_up sala-test-w || exit 1
+"$SALA" adopt sala-test-w >/dev/null 2>&1 || bad "adopt sala-test-w failed"
+stoprec 30; UW=$(uuid 30)
+regfile() { local pp cp; pp=$($T list-panes -t "=sala-test-$1" -F '#{pane_pid}' 2>/dev/null | head -1); cp=$(claude_pid_under "$pp" 2>/dev/null); echo "$HOME/.claude/sessions/$cp.json"; }   # <suffix> → the registry row of the claude in its pane
+regval() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$(regfile "$1")" "$2" 2>/dev/null; }   # <suffix> <key>
+run sleep sala-test-w
+[ "$RC" = 0 ] && is_sleeping sala-test-w && ok "w is asleep" || bad "sleep w: rc=$RC — $OUT"
+run wake sala-test-w
+[ "$RC" = 0 ] && has "$OUT" "awake" && ok "wake w: awake" || bad "wake w: rc=$RC — $OUT"
+waitfor 'hasclaude w' 40; hasclaude w && ok "a claude runs in w's pane again" || bad "no claude in w's pane after the wake"
+[ "$(regval w name)" = sala-test-w ] && ok "the woken conversation is registered under the session's name, not its stored title" || bad "w's registry name after the wake: '$(regval w name)' (stored title sala-test-wold)"
+run rename --sync
+$T has-session -t "=sala-test-w" 2>/dev/null && ! $T has-session -t "=sala-test-wold" 2>/dev/null && [ -n "$(row sala-test-w)" ] && ok "rename --sync leaves the tmux session and the pane-map row as they were" || bad "rename --sync renamed w: rc=$RC — $OUT; $($T list-sessions -F '#{session_name}' | tr '\n' ' ')"
+sed -i 's/"name":"sala-test-w"/"name":"sala-test-w-hand"/' "$(regfile w)"   # a /rename typed in the pane: the row's name changes, nameSource stays "user"
+run rename --sync
+$T has-session -t "=sala-test-w-hand" 2>/dev/null && ! $T has-session -t "=sala-test-w" 2>/dev/null && [ -n "$(row sala-test-w-hand)" ] && [ -z "$(row sala-test-w)" ] && ok "a hand rename after the wake is followed: tmux session and pane-map row renamed" || bad "rename --sync did not follow the hand rename: rc=$RC — $OUT; $($T list-sessions -F '#{session_name}' | tr '\n' ' ')"
+
 echo "== the teaching text names the verbs"
 run op --help --full
 has "$OUT" "op sleep --only NAME" && has "$OUT" "op wake --only NAME" && ok "sala op --help --full lists sleep and wake" || bad "op --help: $OUT"

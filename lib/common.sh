@@ -6580,7 +6580,8 @@ PYSET
 # --name X` registers the row as name X, nameSource "user", over the transcript's stored title. The same marker, "named",
 # comes from close_pane for an ordinary revive whose pane's current row has a name other than the tmux session's and a nameSource
 # other than "user" (a conversation that stored a job's title, "background-4a", would take it again; a hand rename, nameSource
-# "user", stays: lib/rename.sh follows it). Any other revive passes no --name (its transcript already carries the session's
+# "user", stays: lib/rename.sh follows it). A pane at a shell (a wake, a restore, a post-restore shell: revive's SHELL rows) has no row to read and always passes it:
+# the woken lead's stored title had no "-main", and the resume without --name registered it as a hand rename. Any other revive passes no --name (its transcript already carries the session's
 # name, and a /rename made in the pane since then stays); the sdk lane's pane program takes none (the driver starts the SDK's
 # CLI). A name outside [a-z0-9-] is not typed.
 resume_cmd() {

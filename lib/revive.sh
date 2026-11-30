@@ -1031,7 +1031,10 @@ check_pane() {
         lane_plan "$sess" ""   # a shell runs on no lane: never refused, the line still said
         if [ "$DRY" = 1 ]; then folder_plan "$sess"; emit ECHO "[dry-run] $label: would resume $uuid on $CURRENT_VER (post-restore shell) · $LANE_LINE$FPLAN"; emit WOULD ""; return; fi
         dedupe_ok "$uuid" "$label" || return 0
-        emit SHELL "$pane|$sess|$label|$uuid|$LANE_LINE|$(resume_cmd "$uuid" "$sess")"   # on the session's lane (common.sh, lanes); the resume line last: it may hold any character
+        # --name <session> always: a shell pane has no live registry row to read (a wake, a restore, a post-restore shell), and a resume without it registers the
+        # transcript's stored title as the name, nameSource "user" (the pre-"-main" title of a woken lead), which `rename --sync` then follows as a hand rename and
+        # renames the tmux session, pane map and notes. The session name is the one sala chose; a /rename typed after the resume still changes the row and is followed.
+        emit SHELL "$pane|$sess|$label|$uuid|$LANE_LINE|$(resume_cmd "$uuid" "$sess" named)"   # on the session's lane (common.sh, lanes); the resume line last: it may hold any character
         ;;
     *) SKIPPED+=("$label: running '$cmd' — left alone") ;;
     esac
