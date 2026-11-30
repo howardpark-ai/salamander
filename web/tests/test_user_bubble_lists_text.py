@@ -69,12 +69,35 @@ CASES = {
     "looks-like-markup": ("- snake_case 2*3*4\n- **x** `y` <b>z</b>\ntext _u_", 1),
     "empty-item": ("-\n- b", 1),
     "no-list": ("plain\ntext\n\nnot- a list: x\n1.5 and 2) more", 0),
+    # the indent typed before a marker (li.dataset.indent), for COPIED below
+    "indent-2-dash": ("  - a\n  - b", 1),
+    "indent-2-numbered": ("  1. a\n  2. b", 1),
+    "indent-2-under-prose": ("x\n  - a\n  - b", 1),
+    "indent-2-after-blank-line": ("x\n\n  1. a\n  2. b", 1),
+    "indent-2-with-a-nested-list-dash": ("  - a\n    - b", 2),
+    "indent-2-with-a-nested-list-numbered": ("  1. a\n     1. b", 2),
+    "indent-4-nested-dash": ("- a\n    - b", 2),
+    "indent-4-nested-numbered": ("1. a\n    1. b", 2),
+    "indent-2-and-4-three-deep": ("- a\n  - b\n    - c", 3),
+    "indent-tab-nested-dash": ("- a\n\t- b", 2),
+    "indent-tab-nested-numbered": ("1. a\n\t1. b", 2),
+    "indent-under-the-content-indent-dash": ("- a\n - b", 1),
+    "indent-under-the-content-indent-numbered": ("1. a\n 2. b", 1),
+    "indent-under-the-content-indent-nested": ("1. one\n  - b", 2),
+    "indent-under-the-content-indent-wide-number": ("10. a\n  - b\n  - c", 2),
 }
+
+# what a select-all copy of the bubble gives back (SalaUserLists.plain, the text the copy listener puts on the clipboard): the typed text,
+# marker and indent, for each case here. A tab typed before a nested marker is given back as the four columns it spans.
+COPIED = {id_: CASES[id_][0] for id_ in CASES if id_.startswith("indent-")}
+COPIED["indent-tab-nested-dash"] = "- a\n    - b"
+COPIED["indent-tab-nested-numbered"] = "1. a\n    1. b"
 
 HARNESS = r"""
 const MARKED = %(marked)s, MDPREP = %(mdprep)s, USERLISTS = %(userlists)s, CASES = %(cases)s, MODE = %(mode)s;
 globalThis.window = globalThis;
 const mk = (tag) => ({ nodeType: 1, localName: tag, className: "", dataset: {}, childNodes: [], attrs: {},
+  get children() { return this.childNodes; }, get firstChild() { return this.childNodes[0] || null; },
   append(...n) { this.childNodes.push(...n); }, setAttribute(k, v) { this.attrs[k] = v; } });
 globalThis.document = { createElement: mk, addEventListener() {} };
 globalThis.marked = require(MARKED);
@@ -126,9 +149,11 @@ const count = (nodes) => nodes.reduce((n, c) => n + (isList(c) ? 1 + c.childNode
 const shape = (nodes) => nodes.map((c) => !isList(c) ? c.data : { tag: c.localName, start: c.attrs.start || null,
   items: c.childNodes.map((li) => ({ mark: li.dataset.mark, kids: shape(li.childNodes) })) });
 const res = {};
+// a copy of the whole bubble: a range that holds every node, so SalaUserLists.plain gives the text a select-all copy puts on the clipboard
+const all = { intersectsNode: () => true, comparePoint: () => 0, startContainer: null, endContainer: null, startOffset: 0, endOffset: 0 };
 for (const [id, typed] of Object.entries(CASES)) {
   const nodes = SalaUserLists.nodes(typed, linkNodes);
-  res[id] = { why: check(typed, nodes), lists: count(nodes), shape: shape(nodes) };
+  res[id] = { why: check(typed, nodes), lists: count(nodes), shape: shape(nodes), copied: SalaUserLists.plain({ childNodes: nodes }, all) };
 }
 console.log(JSON.stringify(res));
 """
@@ -162,6 +187,13 @@ def test_the_check_sees_a_line_break_added_or_lost(mode):
     else:   # only the cases with a line break inside a piece have one to lose
         assert {"lazy-continuation", "three-lines-in-one-item", "blank-line-before", "no-blank-line-before", "blank-line-after",
                 "blank-lines-between-items", "no-list"} <= failing, sorted(failing)
+
+
+@needs_node
+@pytest.mark.parametrize("case", sorted(COPIED))
+def test_a_copy_of_the_bubble_gives_back_the_indent_typed_before_each_marker(case):
+    got = run()[case]
+    assert got["copied"] == COPIED[case], got
 
 
 def leaf(mark, *kids):
