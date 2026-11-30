@@ -28,6 +28,11 @@ from test_composer_touch import MODE, WAIT_SENT, tap_send, touch
 SEL = """(() => { const s = %s; s.sel = selectionOf(); s.focus = document.activeElement ? document.activeElement.id || document.activeElement.tagName : null;
   return s; })()""" % STATE
 
+# What a copy of the whole owner bubble gives. The bubble draws a list as ul/ol (userlists.js), so its textContent has no
+# markers; the copy gives the typed text back. What is SENT is asserted from __sent, not from the bubble.
+BUBBLE_COPY = """(() => { const b = document.querySelector('#chat .msg.user.local .bubble'), r = document.createRange(); r.selectNodeContents(b);
+  return SalaUserLists.plain(b, r); })()"""
+
 
 def tab(browser, shift: bool = False) -> None:
     key(browser, "Tab", "Tab", 9, modifiers=8 if shift else 0)
@@ -400,7 +405,7 @@ def test_a_plain_line_breaks_as_before_and_the_payload_is_the_text(served, brows
     enter(browser)
     s = sel(browser)
     assert s["sent"] == [{"text": "- a\n  - b\n1. c\n2. d\n\n  tail", "uploads": []}] and s["text"] == "" and s["empty"], s
-    assert browser.evaluate("document.querySelector('#chat .msg.user.local .bubble').textContent") == "- a\n  - b\n1. c\n2. d\n\n  tail"
+    assert browser.evaluate(BUBBLE_COPY) == "- a\n  - b\n1. c\n2. d\n\n  tail"
     # a trailing marker is sent as it stands
     assert browser.evaluate(WAIT_SENT)
     typed(browser, "- q")
@@ -437,7 +442,7 @@ def test_touch_mode_enter_continues_a_list_and_the_button_sends_the_text(served,
     tap_send(browser)
     s = sel(browser)
     assert s["sent"] == [{"text": "- a\n- b\nplain\n1. x\n2. y\n  1. z", "uploads": []}] and s["text"] == "" and s["empty"], s
-    assert browser.evaluate("document.querySelector('#chat .msg.user.local .bubble').textContent") == "- a\n- b\nplain\n1. x\n2. y\n  1. z"
+    assert browser.evaluate(BUBBLE_COPY) == "- a\n- b\nplain\n1. x\n2. y\n  1. z"
     # Ctrl+Enter sends the text as it stands, a trailing marker included. The tap on Send took the focus off the composer, as on a
     # phone, where the next thing is a tap on the composer: it is focused here (the placeholder is no longer in the
     # empty line, so the browser's selection after the reset is not left where this typing used to happen to land)
