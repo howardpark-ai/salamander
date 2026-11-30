@@ -154,6 +154,43 @@ limits as read from stackshot's `client.py` and `server.py`, so a script that wo
 A live run needs the owner's answer on the item (a button, or their words), then up to a minute for the watch tick's sweep (or
 `sala question sweep`, `sala resume-answer QID`) to see the run resume. The unit launch (`sala-auto-qsweep`) is tested with a stub `systemd-run`.
 
+## A choice window answered from the board
+
+The card path answers a numbered choice window from a card in sala's page. This path answers it from the board, for a pane that
+nobody is at. When a pane that shows a numbered, single-select choice window has had its question posted (the 90 s post or the instant alert),
+nobody is watching it (`pane_watched`: no client attached to its tmux session was active within `SALA_PAUSE_QUIET` seconds), and
+`SALA_CHOICE_BOARD` is `on` (off by default: the key it presses is a destructive step), sala raises ONE board item through the
+parked-question seam. Its options are the window's own labels in the window's order (a label is cut to 40 characters, a `=` in it
+turned to `-`; the description under the option is the item's line). The recommended one is the label that says "(Recommended)", else the first,
+which the board insists on; the ask says "Recommend: none, your call" either way.
+
+Each tick, sala reads the item's answer (`client.py get answer`; a comment is no answer) and presses the key ONLY IF both hold:
+nobody is watching the pane now, and the window's text hash is the one recorded when the item was raised and the answered label is
+one of the window's options as it is now, pressed as the number the window shows it at (never a stored index). A preview card gets the digit and then
+Enter, and Enter only while the same card is still drawn with the focus on that number. Otherwise nothing is pressed: a window that
+changed has its item closed as moot and a new one raised; a watched pane is held and looked at again next tick; a label the window
+does not offer waits for another answer. No wait ever ends in a press.
+
+Never answered here, never raised: a multi-select (`kind: multi`), a window whose option count does not match its numbers, more than
+6 options (the board takes 2 to 6), and a window with two labels that are alike once cut. It is logged once and skipped.
+
+After a press, or when the pane no longer shows the window (the owner answered by hand, or the session is gone), the item is closed
+without a press (the pane's record is dropped as before). One step does all of it (`sq_board_step` in `lib/stuck.sh`), called by the
+watch's tick and by `sq_instant` under the one stuck lock, so a window is raised once: the state keeps the window's hash and the item
+beside the row's keys (`.bitem`, `.breq`, `.bhash`, `.bpend`).
+
+**The close.** The item is retired with `client.py post question-close --request-id <token> [--reason "<why>"] [--sender <label>]`, keyed by the same
+(machine, sender, request id) as `post question` and idempotent (a repeat prints "already closed", an unknown token "nothing closed", both exit 0).
+The reason is `pressed: <label>` after a press, and a `moot: …` sentence for a window that changed or was answered in the terminal.
+**Pending stackshot's release of the verb.** A client without it fails the call: sala logs it, keeps the close waiting and tries again
+at the next tick, four tries at most, and never presses a key because of it.
+
+Seams (each `off`, or shell text; unset: `contrib/question-board.py` when the stackshot client exists): `SALA_CHOICE_RAISE_CMD` (the window
+as tab-separated rows on stdin; the item id is the first word of stdout), `SALA_CHOICE_POLL_CMD` (`SALA_QUESTION_ITEM` in the environment; the
+picked label on stdout, nothing for "not yet"), `SALA_CHOICE_CLOSE_CMD` (`SALA_CHOICE_REQUEST`, `SALA_CHOICE_ITEM`, `SALA_CHOICE_REASON`).
+Also `SALA_CHOICE_SENDER` (`sala-choice`), `SALA_CHOICE_TRIES` (3 raise attempts per window), `SALA_CHOICE_TIMEOUT`, `SALA_QUESTION_PROJECT` as for the
+parked question. Test: `tests/boardchoice.sh`.
+
 ## Settings entries needed
 
 One `Notification` entry (D) and, only for runs not started by `question run`, one `PreToolUse` entry (C).

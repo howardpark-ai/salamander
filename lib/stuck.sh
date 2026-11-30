@@ -96,8 +96,10 @@ sq_row_open() {  # <session> <key prefix> <pane id> <summary> — opens (or upda
     sq_row_run open --session "$1" --question "$q" || return 0
     sq_set "$2.row" 1; sq_set "$2.pane" "$3"; sq_set "$2.sess" "$1"
 }
-sq_settle() {  # <session> <key prefix> — the pane shows no question any more: close its row and drop its record (a failed clear keeps row, pane and sess for the next try, four at most)
-    local sess=$1 k=$2 row pane
+sq_settle() {  # <session> <key prefix> — the pane shows no question any more: close its row and its board item and drop its record (a failed clear or close keeps what the retry needs, four tries at most)
+    local sess=$1 k=$2 row pane bpend bpendn
+    sq_board_retire "$sess" "$k" "moot: the pane no longer shows the window (answered in the terminal)"; sq_board_flush "$sess" "$k"
+    sq_get_r bpend "$k.bpend"; sq_get_r bpendn "$k.bpendn"
     sq_get_r row "$k.row"; sq_get_r pane "$k.pane"
     if [ -n "$row" ]; then
         [[ $row =~ ^[0-9]+$ ]] || row=1
@@ -106,7 +108,9 @@ sq_settle() {  # <session> <key prefix> — the pane shows no question any more:
         else row=$(( row + 1 )); fi
     fi
     sq_drop "$k"
-    [ -z "$row" ] || { sq_set "$k.row" "$row"; sq_set "$k.pane" "$pane"; sq_set "$k.sess" "$sess"; }
+    [ -z "$row" ] || sq_set "$k.row" "$row"
+    [ -z "$bpend" ] || { sq_set "$k.bpend" "$bpend"; sq_set "$k.bpendn" "$bpendn"; }
+    [ -z "$row$bpend" ] || { sq_set "$k.pane" "$pane"; sq_set "$k.sess" "$sess"; }
 }
 sq_row_hook() {  # <pane id> — a PostToolUse / Stop hook ran in this pane (run under the stuck lock): when it holds a row and shows no question, settle it
     local l kk k="" r sess
@@ -136,6 +140,7 @@ sq_instant() {
     prev=$(sq_get "$k.hash"); posted=$(sq_get "$k.posted"); since=$(sq_get "$k.since"); tries=$(sq_get "$k.tries")
     if [ "$prev" = "$hash" ] && [ -n "$posted" ]; then
         [ -n "$dry" ] && echo "$sess: this question is posted already (by the watch or an earlier alert); nothing to send"
+        [ -n "$dry" ] || sq_board_step "$sess" "$k" "$pane" "$hash"
         return 0
     fi
     [ "$prev" = "$hash" ] || { since=$now; tries=0; }
@@ -144,9 +149,222 @@ sq_instant() {
     sq_set "$k.hash" "$hash"; sq_set "$k.since" "${since:-$now}"
     sq_send "$SQ_HL" "${SQ_B[@]}"; rc=$?
     case "$rc" in
-        0) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_set "$k.instant" "$now"; sq_log "stuck: instant alert for $sess ($ntype): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum" ;;
-        3) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_log "stuck: $sess shows a question ($ntype), but no notify command is configured (SALA_WATCH_NOTIFY_CMD): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum" ;;
+        0) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_set "$k.instant" "$now"; sq_log "stuck: instant alert for $sess ($ntype): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; sq_board_step "$sess" "$k" "$pane" "$hash" ;;
+        3) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_log "stuck: $sess shows a question ($ntype), but no notify command is configured (SALA_WATCH_NOTIFY_CMD): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; sq_board_step "$sess" "$k" "$pane" "$hash" ;;
         *) sq_set "$k.posted" ""; sq_set "$k.tries" $(( ${tries:-0} + 1 )); sq_log "stuck: the instant alert for $sess failed (exit $rc) — the watch tries again at its next tick" ;;
     esac
     return 0
+}
+
+# THE BOARD-DECISION PATH (docs/stuck-question-recovery.md, *A choice window answered from the board*). A pane stuck on a numbered,
+# single-select choice window that nobody is watching gets ONE board item whose options are the window's own labels, through the parked
+# question seam (contrib/question-board.py choice-raise / choice-answer / choice-close; stackshot's `post question`, `get answer` and
+# `post question-close`). The owner's pick is typed into the window as its number, and only when (a) nobody is at the pane now
+# (pane_watched) and (b) the window is the one the item was raised for (the same hash) and the label is one of the window's options as
+# it is now. Anything else presses nothing: a window that changed has its item closed and raised again, a watched pane is held and asked
+# again at the next tick, and no wait ever ends in a press. A pane that leaves the window by hand has its item closed (sq_settle).
+# Both the 90 s watch (sq_locked) and the instant alert (sq_instant) call the one step, sq_board_step, under the stuck lock.
+# State beside .row/.pane/.sess: .bitem (the open item), .breq (its request id), .bhash (the window it was raised for; kept after the
+# press, so one window is raised once), .bnonce, .btries, .bskip, .bnote, and .bpend/.bpendn (a close that has not gone through yet).
+# Off unless SALA_CHOICE_BOARD is on: the key is a destructive action.
+: "${SALA_CHOICE_BOARD:=off}"
+: "${SALA_CHOICE_SENDER:=sala-choice}"
+sq_board_on() { case "$SALA_CHOICE_BOARD" in 1|on|yes|true) return 0;; esac; return 1; }
+# sq_options <pane> → what the numbered window offers, as rows of tab-separated fields (nothing and exit 1 when the pane shows none):
+#   skip<TAB><why>                 a window the board path never answers: a multi-select, a count that does not match the numbers, fewer
+#                                   than 2 or more than 6 options, a label that is empty or collides with another after it is cut to 40
+#                                   characters
+#   ok<TAB>choice|preview          then focus<TAB><the focused number> and opt<TAB><number><TAB><label><TAB><its description> per option, in
+#                                   the order the window draws them (a label is cut to 40 characters, a "=" in it turned to "-")
+sq_options() {
+    tmux capture-pane -p -t "$1" 2>/dev/null | python3 -c '
+import re, sys
+P = "❯"; SIDES = "│┃|"; BLOCK = "▁-█▔"
+raw = sys.stdin.read().split("\n")
+lines = [l.replace(" ", " ").strip().strip(SIDES).strip() for l in raw]
+opt = re.compile(r"^(?:" + P + r"\s*)?([1-9])\.\s+\S")
+frame_re = re.compile(r"^(\s*(?:" + P + r"\s*)?1\.\s+\S.*?\s{3,})┌(─+)┐$")
+rule = lambda l: re.fullmatch(r"[\s─━═╭╮┌┐╰╯└┘" + BLOCK + r"]{3,}", l) is not None
+col = lambda s: re.sub(r"\s+", " ", s).strip()
+def skip(why):
+    print("skip\t" + why); sys.exit(0)
+if any(re.match(r"^(?:" + P + r"\s*)?[1-9]\.\s+\[[ ✔xX]\]\s*\S", l) for l in lines): skip("multi-select")
+focused = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith(P) and opt.match(lines[i])), None)
+if focused is None: sys.exit(1)
+top = next((i for i in range(focused - 1, -1, -1) if rule(raw[i].strip())), -1) + 1
+foot = []
+for l in reversed(lines):
+    if l: foot.insert(0, l)
+    elif foot: break
+words = " ".join(" ".join(foot).split())
+start, frame = None, None
+for i in range(top, len(raw)):
+    frame = frame_re.match(raw[i].rstrip())
+    if frame: start = i; break
+preview = frame is not None and words.startswith("Enter to select") and "n to add notes" in words
+if frame is not None and not preview: skip("a numbered row beside a box that is no question preview")
+idx, cells = [], {}
+if preview:
+    cut = len(frame.group(1))
+    for i in range(start, len(raw)):
+        left = raw[i][:cut].replace(" ", " ").strip().strip(SIDES).strip()
+        m = opt.match(left)
+        if m and m.group(1) == str(len(idx) + 1): idx.append(i); cells[i] = left
+        else: break
+    focus = next((str(n + 1) for n, i in enumerate(idx) if cells[i].startswith(P)), None)
+    if focus is None: sys.exit(1)
+    texts = [cells[i] for i in idx]; descs = [""] * len(idx)
+else:
+    for i in range(top, len(lines)):
+        m = opt.match(lines[i])
+        if not m: continue
+        if m.group(1) == str(len(idx) + 1): idx.append(i)
+        elif i <= focused: idx = [i] if m.group(1) == "1" else []
+        else: break
+    if not idx or focused not in idx: sys.exit(1)
+    if any(opt.match(lines[i]) and i not in idx for i in range(top, len(lines))): skip("the numbers do not match the options")
+    if any(lines[i].startswith(P) for i in range(idx[-1] + 1, len(lines))): skip("a prompt box under the window")
+    focus = str(idx.index(focused) + 1)
+    texts, descs = [], []
+    for n, i in enumerate(idx):
+        texts.append(lines[i]); d = []
+        end = idx[n + 1] if n + 1 < len(idx) else len(lines)
+        for j in range(i + 1, end):
+            if not lines[j] or rule(raw[j].strip()): break
+            d.append(lines[j])
+        descs.append(" ".join(d))
+if not 2 <= len(idx) <= 6: skip("%d options (the board takes 2 to 6)" % len(idx))
+rows, seen = [], set()
+for n, t in enumerate(texts):
+    body = re.sub(r"^(?:" + P + r"\s*)?[1-9]\.\s+", "", t)
+    parts = re.split(r"\s{2,}", body, maxsplit=1)
+    label = col(parts[0]).replace("=", "-")
+    desc = col((parts[1] if len(parts) > 1 else "") + " " + descs[n])
+    if len(label) > 40: label = label[:39].rstrip() + "…"
+    if not label or label.lower() in seen: skip("a label is empty or collides with another once cut to 40 characters")
+    seen.add(label.lower()); rows.append((str(n + 1), label, desc[:160]))
+print("ok\t" + ("preview" if preview else "choice")); print("focus\t" + focus)
+for n, label, desc in rows: print("opt\t%s\t%s\t%s" % (n, label, desc))
+'
+}
+sq_opts_load() {  # <pane> → SQ_OPT_STATUS (ok|skip), SQ_OPT_WHY, SQ_OPT_KIND, SQ_OPT_FOCUS, SQ_OPT_N[] and SQ_OPT_L[] (numbers and labels in the window's order), SQ_OPT_ROWS (the opt rows); 1 when the pane shows no numbered window
+    local out t a b c
+    SQ_OPT_STATUS=""; SQ_OPT_WHY=""; SQ_OPT_KIND=""; SQ_OPT_FOCUS=""; SQ_OPT_N=(); SQ_OPT_L=(); SQ_OPT_ROWS=""
+    out=$(sq_options "$1") && [ -n "$out" ] || return 1
+    while IFS=$'\t' read -r t a b c; do
+        case $t in
+            skip) SQ_OPT_STATUS=skip; SQ_OPT_WHY=$a ;;
+            ok) SQ_OPT_STATUS=ok; SQ_OPT_KIND=$a ;;
+            focus) SQ_OPT_FOCUS=$a ;;
+            opt) SQ_OPT_N+=("$a"); SQ_OPT_L+=("$b"); SQ_OPT_ROWS+="opt"$'\t'"$a"$'\t'"$b"$'\t'"$c"$'\n' ;;
+        esac
+    done <<< "$out"
+    [ -n "$SQ_OPT_STATUS" ]
+}
+# sq_board_cmd <RAISE|POLL|CLOSE> → the command text of that seam, 1 when there is none. SALA_CHOICE_<verb>_CMD names it (shell text), `off`
+# turns it off; unset or empty: the board script of contrib/question-board.py when the stackshot client exists.
+sq_board_cmd() {
+    local v m; eval "v=\${SALA_CHOICE_$1_CMD:-}"
+    case "$v" in off) return 1;; '') ;; *) printf '%s' "$v"; return 0;; esac
+    stackshot_client >/dev/null || return 1
+    case "$1" in RAISE) m=choice-raise;; POLL) m=choice-answer;; *) m=choice-close;; esac
+    printf "python3 -I -S '%s/contrib/question-board.py' %s" "$SALA_ROOT" "$m"
+}
+sq_board_run() {  # <RAISE|POLL|CLOSE> [VAR=value…] → the seam's output (stderr with it), its exit code; 3 when the seam has no command; stdin goes to it
+    local cmd verb=$1 scope; shift
+    cmd=$(sq_board_cmd "$verb") || return 3
+    scope=${SALA_QUESTION_SCOPE:-${SALA_DEFAULT_SCOPE:-${SALA_SCOPES:-}}}; scope=${scope%% *}
+    env "$@" SALA_QUESTION_SCOPE="$scope" SALA_CHOICE_SENDER="$SALA_CHOICE_SENDER" SALA_STATE_DIR="$SALA_STATE_DIR" timeout -k 5 "${SALA_CHOICE_TIMEOUT:-${SQ_SEND_TIMEOUT:-25}}" sh -c "$cmd" 2>&1
+}
+sq_board_note() {  # <key prefix> <text> — one log line per change of what the board path says about a pane (a held press is not logged every tick)
+    local old; sq_get_r old "$1.bnote"; [ "$old" != "$2" ] || return 0
+    sq_set "$1.bnote" "$2"; sq_log "choice: $2"
+}
+sq_board_flush() {  # <session> <key prefix> — tries the close that is waiting (one slot); done, or four failed tries, clears it. A client without the verb fails here: logged, tried again at the next tick, never a press
+    local sess=$1 k=$2 pend n req item why out rc
+    sq_get_r pend "$k.bpend"; [ -n "$pend" ] || return 0
+    req=${pend%%=*}; pend=${pend#*=}; item=${pend%%=*}; why=${pend#*=}
+    sq_get_r n "$k.bpendn"; n=$(( ${n:-0} + 1 ))
+    out=$(sq_board_run CLOSE SALA_CHOICE_REQUEST="$req" SALA_CHOICE_ITEM="$item" SALA_CHOICE_REASON="$why" SALA_CHOICE_SESSION="$sess" </dev/null); rc=$?
+    out=${out//$'\n'/ }; out=${out:0:300}
+    if [ "$rc" = 0 ]; then sq_log "choice: closed $item ($why)"; sq_set "$k.bpend" ""; sq_set "$k.bpendn" ""
+    elif [ "$rc" = 3 ]; then sq_log "choice: no close command (SALA_CHOICE_CLOSE_CMD is off); $item stays open"; sq_set "$k.bpend" ""; sq_set "$k.bpendn" ""
+    elif [ "$n" -ge 4 ]; then sq_log "choice: closing $item failed (exit $rc) $n times, given up${out:+: $out}"; sq_set "$k.bpend" ""; sq_set "$k.bpendn" ""
+    else sq_log "choice: closing $item failed (exit $rc), try $n of 4, again at the next tick${out:+: $out}"; sq_set "$k.bpendn" "$n"; fi
+    return 0
+}
+sq_board_retire() {  # <session> <key prefix> <reason> — the open item is answered or moot: forget it here and close it on the board (a close that fails waits in .bpend)
+    local k=$2 req item
+    sq_get_r req "$k.breq"; sq_get_r item "$k.bitem"
+    [ -n "$req" ] || return 0
+    sq_set "$k.bitem" ""; sq_set "$k.breq" ""
+    sq_board_flush "$1" "$k"   # an older close still waiting goes first; it is given up when this one takes its slot
+    sq_set "$k.bpend" "$req=${item:--}=${3//$'\n'/ }"; sq_set "$k.bpendn" 0
+    sq_board_flush "$1" "$k"
+}
+sq_board_raise() {  # <session> <key prefix> <pane> <hash> <summary> — raises the item for the window, once
+    local sess=$1 k=$2 pane=$3 hash=$4 sum=$5 skip t n=0 nonce req out rc item r
+    sq_get_r skip "$k.bskip"; [ "$skip" != "$hash" ] || return 0
+    pane_watched "$sess" && return 0   # somebody is at the pane: raise nothing, ask again at the next tick
+    r=$(sq_read "$pane") && [ "${r%%$'\t'*}" = "$hash" ] || return 0   # the screen moved on since this tick read it
+    sq_opts_load "$pane" || return 0
+    if [ "$SQ_OPT_STATUS" != ok ]; then sq_set "$k.bskip" "$hash"; sq_log "choice: $sess: no board item for this window (${SQ_OPT_WHY:-no options})"; return 0; fi
+    sq_get_r t "$k.btries"; [ "${t%%:*}" != "$hash" ] || n=${t#*:}
+    [ "$n" -lt "${SALA_CHOICE_TRIES:-3}" ] || return 0
+    sq_get_r nonce "$k.bnonce"; [ -n "$nonce" ] || { _now_r nonce; sq_set "$k.bnonce" "$nonce"; }
+    req="sc-$hash-$nonce"
+    out=$({ printf 'session\t%s\nrequest\t%s\nsummary\t%s\n' "$sess" "$req" "$sum"; printf '%s' "$SQ_OPT_ROWS"; } | sq_board_run RAISE); rc=$?
+    item=${out%%$'\n'*}; item=${item%% *}
+    if [ "$rc" = 0 ] && [[ $item =~ ^[A-Za-z0-9#_.:-]+$ ]]; then
+        sq_set "$k.bitem" "$item"; sq_set "$k.breq" "$req"; sq_set "$k.bhash" "$hash"; sq_set "$k.btries" ""
+        sq_set "$k.sess" "$sess"; sq_set "$k.pane" "$pane"
+        sq_log "choice: raised $item for $sess: $sum"
+    else
+        sq_set "$k.btries" "$hash:$(( n + 1 ))"; out=${out//$'\n'/ }
+        sq_log "choice: raising for $sess failed (exit $rc), try $(( n + 1 )) of ${SALA_CHOICE_TRIES:-3}${out:+: ${out:0:300}}"
+    fi
+}
+sq_board_press() {  # <pane> <number> <preview 0|1> <label> → 0 when the key went in. A preview card takes the digit (it only moves the focus), then Enter, and Enter only while the same card is still drawn with the focus on that number
+    tmux send-keys -t "$1" -l "$2" 2>/dev/null || return 1
+    [ "$3" = 1 ] || return 0
+    sleep "${SALA_CHOICE_SETTLE:-0.4}"
+    if sq_opts_load "$1" && [ "$SQ_OPT_STATUS" = ok ] && [ "$SQ_OPT_KIND" = preview ] && [ "$SQ_OPT_FOCUS" = "$2" ] && [ "${SQ_OPT_L[$(( $2 - 1 ))]:-}" = "$4" ]; then
+        tmux send-keys -t "$1" Enter 2>/dev/null
+    else sq_log "choice: the focus did not move to option $2 of the preview card; Enter not pressed"; fi
+    return 0
+}
+sq_board_answer() {  # <session> <key prefix> <pane> <hash> — the item is open for this window: read the pick and press it when it is safe
+    local sess=$1 k=$2 pane=$3 hash=$4 item ans r i n="" lab want pv=0
+    sq_get_r item "$k.bitem"
+    ans=$(sq_board_run POLL SALA_QUESTION_ITEM="$item" </dev/null) || return 0
+    ans=${ans%%$'\n'*}; [ -n "$ans" ] || return 0   # not answered yet
+    if pane_watched "$sess"; then sq_board_note "$k" "$sess: $item is answered ($ans), held: somebody is at the pane"; return 0; fi
+    r=$(sq_read "$pane") && [ "${r%%$'\t'*}" = "$hash" ] || { sq_board_note "$k" "$sess: $item is answered, held: the window is not the one it was raised for"; return 0; }
+    sq_opts_load "$pane" && [ "$SQ_OPT_STATUS" = ok ] || { sq_board_note "$k" "$sess: $item is answered, held: the window is not one the board path answers"; return 0; }
+    want=${ans,,}; want=${want//[[:space:]]/ }
+    for i in "${!SQ_OPT_L[@]}"; do lab=${SQ_OPT_L[i]}; [ "$lab" = "$ans" ] && { n=${SQ_OPT_N[i]}; break; }; done
+    if [ -z "$n" ]; then for i in "${!SQ_OPT_L[@]}"; do lab=${SQ_OPT_L[i]}; [ "${lab,,}" = "$want" ] && { n=${SQ_OPT_N[i]}; ans=$lab; break; }; done; fi
+    [ -n "$n" ] || { sq_board_note "$k" "$sess: $item is answered ($ans), held: that is not one of the window's options"; return 0; }
+    [ "$SQ_OPT_KIND" = preview ] && pv=1
+    if sq_board_press "$pane" "$n" "$pv" "$ans"; then
+        sq_log "choice: pressed $n ($ans) in $sess for $item"
+        sq_board_retire "$sess" "$k" "pressed: $ans"
+    else sq_board_note "$k" "$sess: $item is answered, but the key could not be sent"; fi
+}
+sq_board_step() {  # <session> <key prefix> <pane> <hash> [summary] — the one board step, under the stuck lock, for a pane whose question is posted
+    sq_board_on || return 0
+    local sess=$1 k=$2 pane=$3 hash=$4 sum=${5:-} item bhash r
+    [[ $hash =~ ^[0-9a-f]{16}$ ]] || return 0   # a question sq_read could not read (the instant alert's own hash): no window to answer
+    sq_board_flush "$sess" "$k"
+    sq_get_r item "$k.bitem"; sq_get_r bhash "$k.bhash"
+    if [ -n "$item" ] && [ "$bhash" != "$hash" ]; then
+        sq_log "choice: the window of $sess changed; closing $item and raising again"
+        sq_board_retire "$sess" "$k" "moot: the window changed"; item=""; bhash=""; sq_set "$k.bhash" ""; sq_set "$k.bnonce" ""
+    fi
+    if [ -z "$item" ]; then
+        [ "$bhash" != "$hash" ] || return 0   # this window was raised once and is answered: never again
+        if [ -z "$sum" ]; then r=$(sq_read "$pane") && sum=${r#*$'\t'}; fi
+        sq_board_raise "$sess" "$k" "$pane" "$hash" "$sum"; return 0
+    fi
+    sq_board_answer "$sess" "$k" "$pane" "$hash"
 }

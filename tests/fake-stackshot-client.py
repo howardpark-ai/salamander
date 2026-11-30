@@ -11,6 +11,9 @@ that would be refused by the board is refused here. No network, no board.
       same N and files nothing; N counts from 9001 (an invented range). FAKE_CLIENT_FAIL=1 refuses everything (exit 1, "refused").
   get answer board#N    prints $FAKE_CLIENT_DIR/answers/<N> as it is (one line, kind TAB label TAB text TAB when), nothing when the file
       is absent; FAKE_CLIENT_FAIL=1 exits 1.
+  post question-close --request-id T [--reason R] [--sender X]   (pending stackshot's release; FAKE_CLIENT_NOCLOSE=1 plays a client without it)
+      keyed by the same (sender, request id) as `post question`; prints "board#N closed", "board#N already closed" (a repeat) or "no question
+      for that token; nothing closed" (an unknown triple), exit 0 in all three; a misused call exits 1.
   event --kind recycle|fleet_op|job_run [--machine M] [--verb V] [--name N] [--sessions N] [--result R] [--text T]
       as event_waits.event_from_report takes it: refuses (exit 1) an unknown kind, a fleet_op with no verb of lower-case letters, digits, _ and -,
       a job_run with no name, a machine that is not a name, sessions that are not a whole number; result over 80 or text over 240 characters.
@@ -56,6 +59,27 @@ if a[:2] == ["get", "answer"]:
     p = os.path.join(D, "answers", re.sub(r"\D", "", a[2] if len(a) > 2 else ""))
     if os.path.isfile(p): sys.stdout.write(open(p).read())
     sys.exit(0)
+if a[:2] == ["post", "question-close"] and os.environ.get("FAKE_CLIENT_NOCLOSE") != "1":   # stackshot's verb (pending its release): keyed by (sender, request id), idempotent, exit 0 on both no-ops
+    o, rest = {}, a[2:]
+    while rest:
+        k = rest.pop(0)
+        if k not in ("--request-id", "--reason", "--sender") or not rest:
+            print("usage: client.py post question-close --request-id <token> [--reason \"<why>\"] [--sender <label>]", file=sys.stderr); sys.exit(1)
+        o[k[2:]] = rest.pop(0)
+    if not o.get("request-id", "").strip():
+        print("usage: client.py post question-close --request-id <token> [--reason \"<why>\"] [--sender <label>]", file=sys.stderr); sys.exit(1)
+    ip = os.path.join(D, "items.json")
+    items = json.load(open(ip)) if os.path.exists(ip) else {"map": {}, "n": 0}
+    key = "%s\x1f%s" % (o.get("sender", "client.py"), o["request-id"])
+    if key not in items["map"]:
+        print("no question for that token; nothing closed"); sys.exit(0)
+    shown = "board#%d" % (9000 + items["map"][key])
+    closed = items.setdefault("closed", {})
+    if key in closed:
+        print("%s already closed" % shown); sys.exit(0)
+    closed[key] = o.get("reason", "")
+    json.dump(items, open(ip, "w"))
+    print("%s closed" % shown); sys.exit(0)
 if a[:2] != ["post", "question"]:
     print("fake client: unknown verb", file=sys.stderr); sys.exit(2)
 opt, options, rest = {}, [], a[2:]
