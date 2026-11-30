@@ -80,7 +80,7 @@ def load(path: Path) -> dict:
     except OSError:
         out["reason"] = "the catalog file cannot be read"
         return out
-    except ValueError:
+    except (ValueError, RecursionError):   # RecursionError: a file of 100000 nested [ is no catalog
         out["reason"] = "the catalog file is not valid JSON"
         return out
     if not isinstance(data, dict) or not isinstance(data.get("rows"), list):

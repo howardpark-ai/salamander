@@ -63,6 +63,13 @@ def test_bad_json_and_the_wrong_shape_give_a_reason_not_an_error(tmp_path):
         assert d["ok"] is False and d["rows"] == [] and d["reason"] == "the catalog file has no list of rows", data
 
 
+def test_an_absurdly_deeply_nested_file_is_unreadable_not_a_crash(tmp_path):
+    p = write(tmp_path, "[" * 100000)
+    d = H.load(p)
+    assert d["ok"] is False and d["rows"] == [] and d["reason"] == "the catalog file is not valid JSON"
+    assert client(tmp_path, p).get("/api/harness").json()["ok"] is False
+
+
 def test_a_directory_or_a_file_too_big_is_unreadable_not_an_error(tmp_path, monkeypatch):
     assert H.load(tmp_path)["ok"] is False                       # a folder is not a file
     p = write(tmp_path, {"rows": []})
