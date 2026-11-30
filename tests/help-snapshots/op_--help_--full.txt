@@ -1,0 +1,64 @@
+
+### sala op --help --full --help (exit 0)
+  salamander op <verb> [args…] --from NAME --words "<the owner's words>" queue one operation (the verbs below)
+  salamander op <verb> [args…] --from NAME --stdin                      the words on stdin (a pane on another box, over ssh)
+  salamander op retire NAME --from YOU                                  NO words: only for a throwaway (tagged at spawn: any session; untagged: its spawner, or anyone when it has no live spawner and a throwaway's name; never a bypass flag, --keep-web or --id)
+  salamander op revive --only NAME… --item board#N --from YOU           NO words: a reason on the record instead (--why "<one line>" for --item; --force allowed): one or more live Claude sessions, never YOU, never a sweep, --rescue or --lane-default
+  salamander op restore --only NAME… --item board#N --from YOU          NO words: a reason on the record (as for revive): one or more pane-map sessions whose tmux session is gone, never YOU, never --missing or --force
+  salamander op sleep --only NAME… --item board#N --from YOU            NO words: a reason on the record (as for revive): put idle sessions to sleep, their claude ended, their pane and row kept (never a front agent or YOU)
+  salamander op sleep --project KEY --from YOU --words "<the owner's words>"   a whole project asleep NOW, front agents with it, with no quiet rule; YOU may be one of its sessions (it sleeps once its turn has ended)
+  salamander op wake --only NAME… --item board#N --from YOU             NO words: a reason on the record (as for revive): resume sleeping sessions by their conversation id
+  salamander op revive|wake --only NAME --cwd DIR [--force] --from YOU --words "<the owner's words>"   ONE session moved: relaunched in DIR, which is written into its pane-map row once the claude is up (common.sh, THE FOLDER OF A RELAUNCH); the owner's words only, never --item or --why (--force: revive only)
+  salamander op --plan <verb> [args…]                                   the plan alone: the verb's dry run, nothing queued
+  salamander op --list                                                  the queue (and what it is doing)
+  salamander op --status <id>                                           one operation's record, queued or archived
+  salamander op --cancel <id>                                           drop a queued one (a running one cannot be dropped)
+  salamander op --run <id> · --settle <id> <set> · --stuck <id>         (internal) the unit's runner; the waiter for a set; the stuck handler
+  salamander watch --ops                                                (lib/watch.sh) the queue alone, what `op` kicks
+verbs:
+  recycle [--update] [--force]              "recycle claude" = recycle --update --force
+  update [HOST…|--fleet]                    this box (= recycle --update --force), named fleet hosts, or the fleet then this box
+  reason path                               revive, restore, sleep --only and wake take a reason on the record in place of the owner's words:
+                                            `VERB --only NAME [--only NAME]… --item NAME#N (or board#N) --from YOU` (or --why "<one line, three words or more>" in place of --item): no --words, accepted only when
+                                            every NAME fits its verb row and is not YOU, and YOU is the session whose pane holds the call by process ancestry (not TMUX_PANE; a Claude Code exe, not a name;
+                                            SALA_OP_REASON_FROM, empty = any session, limits who). --item is a format check only (NAME#N, or the older board#N): sala does not ask the board whether the item exists.
+                                            The runner checks it all again before it relaunches, recreates or ends anything
+  revive [--only NAME]… [--force]           bring a session back (--only), or every pane on an older CLI. Needs the owner's words, EXCEPT the reason path above: every NAME is a live Claude session of the registry;
+                                            never a sweep (no --only), --rescue, --lane-default or any other flag; --force is allowed
+  revive --only NAME --cwd DIR [--force]    that one session relaunched in DIR (absolute, existing, readable; a missing tmux session is created there), and DIR written into its pane-map row once the claude is up, so a later restore
+                                            starts there (a back agent's starts in SALA_BACK_CWD when that names a directory). The owner's words only, never the reason path. A live claude on the current version needs --force; a pane that is busy is not retried: nothing is written and the operation says so
+  restore --only NAME [--only NAME]…        recreate a session whose tmux session is gone from its pane-map row (its tmux session in the row's directory, a back agent's in SALA_BACK_CWD when that names one, then its conversation resumed by revive: lane, model and effort kept; docs/subcommands.md `restore`). Needs the owner's words, EXCEPT the reason path above:
+                                            every NAME is a pane-map row with no tmux session whose conversation is live nowhere else; never a sweep (no --missing), --force or any other flag. The plan is `restore --dry-run`: it refuses (nothing queued) a name with no row, a live tmux session (use revive) or a conversation live elsewhere
+  sleep --only NAME [--only NAME]…          end the claude of an idle session with nothing in flight and keep its tmux session and pane-map row (a sleeping marker records it; docs/subcommands.md `sleep`); never a front agent. Needs the owner's words, EXCEPT the reason path above:
+                                            every NAME is a live Claude session of the registry; never a flag or a sweep. The plan is `sleep --dry-run`: it refuses (nothing queued) a session that is busy, not idle long enough or a front agent
+  sleep --project KEY                       every session of one project, front agents with them, asleep together NOW, with no quiet rule (the 2 days) and no settle time: the owner's words (--words "…"), never --item or --why. The project must not be pinned, its activity must be readable,
+                                            and every session must be idle with nothing in flight, nothing waiting in its inbox (the plan, `sleep --project KEY --asked --dry-run`, shows the first refusal). YOU may be one of its sessions (or, with `--only YOU --words`, the one session):
+                                            the asking session sleeps once idle: the runner waits for its turn to end (SALA_SLEEP_ASKER_WAIT, 90 s), then puts the whole project to sleep with it last; the post carries the result
+  wake --only NAME [--only NAME]…           resume a sleeping session by its conversation id (the marker off, then revive --only resumes it in its pane: lane, model and effort kept). Needs the owner's words, EXCEPT the reason path above:
+                                            every NAME is a sleeping session of the pane map; never a flag or a sweep. The plan is `wake --dry-run`; a name that is not asleep queues nothing
+  wake --only NAME --cwd DIR                one sleeper resumed in DIR (as for revive --cwd), and DIR written into its pane-map row. The owner's words only, never the reason path
+  retire NAME|--id ID [--keep-web] [--busy] [--skip-writeup] [--self] [--leave-items]
+                                            ends a Claude session for good: NAME is the exact tmux session name, --id names it by conversation id; a side session only after `side done` (--skip-writeup the bypass); --busy retires a pane that is not idle; --self the session this call runs in; --leave-items a session that moves open board items (asked of stackshot first); --force is refused. Needs the owner's words, EXCEPT
+                                            a throwaway: `retire NAME --from YOU` with no --words, accepted only when NAME's registry row has no project, no role,
+                                            no side flag, NAME is on no project's agents map and is not YOU, and the row carries the throwaway tag (a bare
+                                            `sala spawn` writes it): then any session may end it, between turns (a pane mid-turn is refused: retire's own idle check, never --busy).
+                                            A row without the tag (made before it) keeps the older rule: YOU is NAME's spawner, or any session when NAME has no live spawner and a throwaway's name
+                                            (scratch-*, *-check-*, *-test-*, *-probe-*);
+                                            never with a bypass flag, --keep-web or --id (add --words for those); for every door but the spawner's the project record
+                                            must confirm NAME is on no agents map, and with no answer the retire is refused;
+                                            YOU is the session whose pane holds the call by process ancestry (not TMUX_PANE; a Claude Code exe, not a name), and every process in NAME's panes carries the row's id (or none does, one is Claude Code, NAME is a throwaway's name and a fresh answer says it is unlisted); the runner checks it again before it ends anything
+  retire-machine NAME [--also WORD]…        clears a retired machine's traces from this box: its fleet record folder, follow state, units and drop-ins, host-list and machine-file rows (docs/machine-places.tsv), each backed up to
+                                            ~/.local/state/salamander/retire-backup/NAME-<date>/ first, then searched again; fails while a hit remains. Needs the owner's words. Flips the machine's fleet names row to status retired. Refused for a live machine (a host role, this box); the plan is `retire-machine --dry-run`; exit 75: another retire-machine holds the lock
+  close-shell NAME [--busy]                 ends a tmux session whose panes run no Claude (exact name; refused for the RC session and the caller's own session; --busy for a shell still running something). Needs the owner's words
+  forget-row NAME                           drops a pane-map row (and its lane and model rows) whose tmux session is gone. Needs the owner's words
+  rename OLD NEW
+  lane <lane> <session>… | <lane> --all | default <lane> | fallback <lane>
+                                            fallback <lane>: the dormant lane's sessions, default and jobs move to its fallback lane (SALA_LANE_FALLBACK), ONE notice with a line per session and any model change; the watch queues it by itself the moment a lane turns dormant (a monthly usage cap included, until the regain time; a pane mid-turn on such a lane gets one Escape first); nothing moves back unless a person says so
+  model <model> [--effort <level>] <session>… | --clear <session>… | <session> <model> [--effort <level>] | <session> --clear
+                                            the model (opus|sonnet|haiku|fable|claude-…) and effort (low|medium|high|xhigh|max) the sessions run on from now: each switched in place when idle with an empty input box, else relaunched (the relaunches together, in one sweep); ONE result notice for the lot, a line per session; a first word that is a model = the many-session form, else the session comes first (one session); --clear drops the records. Fable (fable|claude-fable-…) runs only on the Ultra lane (subscription-1): refused at queue time, in the plan, for a session on any other lane (a batch: refused whole). A lane move of a Fable session off Ultra puts it on opus first
+  provision [--only STEP[,STEP…]] [HOST…]
+  spawn NAME --project <page key> --role back|none [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
+                                            --role none: a session to work with, on no agents map (nothing registered, home folder, no mandate needed). Otherwise a project agent's session; the name must be registered with stackshot, on the project's agents map (the plan checks; exit 3 + REGISTER: with stackshot's register command when not); a back agent starts in the background brief's directory unless --cwd
+  spawn NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
+                                            a side conversation (NAME contains -side-; sala spawn --suggest-name --side … suggests one): a fork of AGENT, or a fresh session about the item; on no agents map
+  reboot                                    the clean reboot protocol (reboot --go): needs the owner's words; --plan shows reboot --status

@@ -1,0 +1,13 @@
+
+### sala codex-review --help (exit 0)
+usage: salamander codex-review <owner/repo> <pr>
+
+  Has OpenAI's Codex CLI review the head of pull request <pr> of <owner/repo> (read-only: the diff only) and posts the review as a comment
+  on the PR. A trial and a second opinion: it never blocks, delays or fails a merge or a release, so for a valid call it ALWAYS exits 0
+  and prints one short line; a start from a script is detached and never waited for. Only howardpark-ai/salamander and howardpark-ai/stackshot
+  are reviewed; any other repo is logged and left alone. One review per head sha. Exit 2 = a wrong call (this text on stderr).
+  Log: <state>/codex-review/<owner>__<repo>-pr-<n>.log (~/.local/state/salamander/...), times in UTC. docs/codex-review.md.
+  Settings (config file or environment): SALA_CODEX_REVIEW=off turns it off; SALA_CODEX_BIN (default ~/.local/bin/codex);
+  SALA_CODEX_HOME (default ~/.config/codex, never ~/.codex); SALA_CODEX_MAX_DIFF bytes (300000), over it the PR is skipped;
+  SALA_CODEX_TIMEOUT seconds (900); SALA_CODEX_PUBLIC_SCAN, the command of the privacy check a review passes before it is posted on a
+  public repo (unset: the review is withheld, never posted unchecked).

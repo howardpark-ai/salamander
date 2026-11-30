@@ -1,0 +1,3 @@
+
+### sala side --help (exit 1)
+✗ unknown side command '--help' — usage: salamander side done [--name NAME] [--item NAME#N (or board#N)] [--item-updated EPOCH|ISO] [--summary FILE|TEXT|-] [--summary-to NAME|projects/SLUG] [--dry-run]

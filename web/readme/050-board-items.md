@@ -1,0 +1,34 @@
+## Board items
+
+The page reads each live session's open stackshot items for one thing: the **New session** form's board item picker, which lists
+the open items of the running sessions (`sdItemRows` in `app.js`, one row per item, newest number first, with the owning session in
+brackets); any other id can be typed. There is no item count, button or sheet in the session header, the Overview or the sidebar
+rows (the sidebar rows show the unread reply count instead, *The unread reply count*); they were removed.
+`tests/test_board_items_ui.py` holds that the markup, the page's script and the stylesheets carry none of them, and that the
+picker still gets its items.
+
+**Where the data comes from.** `GET /api/board-items` reads stackshot's client API (`GET <server>/client/items?key=<session
+name>`, `Authorization: Bearer <token>`, the same read stackshot's `client.py` makes, from `$SALA_STACKSHOT_DIR`, `~/stackshot` unset) once per live session,
+at most 4 at a time, through the same serve-stale-while-revalidating cache as `api/quota` and `api/credit`: the page
+is answered at once from the last good answer (`pending` with none yet, `refreshing` while a round runs, `partial`
+when one session's read failed and its last answer is kept), rounds are at most one a minute, and the answer is kept
+in `state_dir/board-items.json` (ids, subjects, needs and the public link only; never the token or the server
+address). The token and the server address are read from stackshot's own files (`$XDG_CONFIG_HOME/stackshot/client.token`
+and `client.url`, 0600; `STACKSHOT_URL` in the environment wins over the file, as for the client), and the item's page
+is `SALA_WEB_STACKSHOT_WEB` + `/items/<n>` (`client.url` is the loopback address, which a phone cannot open): `<board name>#N`
+(`ops#9023`, or the older `board#N`; the page is the same) → `/items/N`, a temporary id as its dashed form, an older `sN` as it is. A missing file, a 401 and an
+unreachable server each give a plain `error` ("No stackshot token on this machine.", "stackshot refused this machine's
+token (HTTP 401)", "stackshot unreachable (…)") and nothing is retried before 30 s; the page then keeps the items it has.
+
+`board.py` passes through each row's `state` (a short string) and `list` (only when it is `your-move`, `agents` or `waiting`), its
+`mover` (`session` | `owner` | `outside`, `who`, and `via` when it waits after another item), the kind of `wait` (`after`, `failed`,
+`hold`, `wake`, `recycle`, `due`, `check`, `needs`, `end`, `idle`), `expected_by` (epoch seconds, kept only when positive) and
+`overdue`; an absent or malformed field is left out. An item in state `doing` is sent with `wait` `doing`, `expected_by` `null` and
+`overdue` `false`, so `board.py` leaves out the kind and the date. No page reads these fields now (the picker uses the id and the
+subject); the route keeps sending them as stackshot's interface describes (`docs/stackshot-contracts.md`).
+
+The page polls `api/board-items` once a minute while it is visible (and once on coming back after 5 s hidden), with a
+few quick follow-ups while a first answer is still `pending`. Nothing waits for it: the first paint does not, and the picker says
+"No open board items of the running sessions are known yet" until the first answer lands. Sessions' names are taken from the live
+registry, so a retired pane stops being asked on the next round.
+

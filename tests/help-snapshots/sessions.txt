@@ -1,0 +1,3 @@
+
+### sala sessions --help (exit 1)
+✗ usage: salamander sessions [--all] [--full] [--json] | --check [--dry-run] | --migrate [--dry-run] | transcript <ref> [--json] | record <id|name> --transcript T --why clear|resume|start | tag <id|name> [--project P] [--role front|back] [--surface slack|sala] | tag --auto [<id|name>] [--dry-run] | resolve <ref> [--live] [--json]

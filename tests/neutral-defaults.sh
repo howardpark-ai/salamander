@@ -394,11 +394,11 @@ TOKENS = [   # (path regex, tokens removed from a line before it is judged)
     (r"^lib/heartbeat\.sh$", ["master_session", '"master"', "`master`", "= master ]"]),
     (r"^config\.example$", ["`master`"]),
     (r"^docs/heartbeat-store\.md$", ["master_session", "`master`", "checked, master,"]),
-    (r"^docs/(subcommands|design-notes)\.md$", ["SALA_MASTER", "master_retired_warned"]),
+    (r"^docs/(subcommands/.*|subcommands|design-notes)\.md$", ["SALA_MASTER", "master_retired_warned"]),
     (r"^CONTRIBUTING\.md$", ["SALA_MASTER", "not-master", "nomaster"]),
     (r"^tests/", TESTS),
     (r"^tests/smoke\.sh$", ["SALA_HEARTBEAT_GIT=master", "git=master"]),
-    (r"^web/README\.md$", ["`main` or `master`"]),
+    (r"^web/(README\.md|readme/.*\.md)$", ["`main` or `master`"]),
     (r"^web/src/sala_web/schedules\.py$", ["main or master", '"master"']),
     (r"^web/tests/machines_world\.py$", ['"master"', "master_session"]),
 ]

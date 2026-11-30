@@ -1,0 +1,3 @@
+
+### sala restore --help (exit 0)
+usage: salamander restore (NAME… | --missing) [--dry-run]

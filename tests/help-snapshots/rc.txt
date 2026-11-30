@@ -1,0 +1,43 @@
+
+### sala rc --help (exit 0)
+sessions can be minted on this box from claude.ai / the mobile app without an SSH hop.
+
+Every pane already registers its own Remote Control session, but a pane can only be created
+FROM the box. `claude remote-control` lists the box on claude.ai under Remote Control ("alpha / box-a, N of 32
+sessions"; the API calls it an environment) so the app can mint
+sessions into. Those are headless children of the server (`claude --print --sdk-url …`), not
+panes, and differ in three ways this file absorbs:
+  - not covered by tmux-resurrect / `revive`;
+  - no reconnection record in their transcript, so a plain `claude --resume` of one forks a
+    TWIN on the same transcript (two writers, one file) — elevate with `spawn --fork` instead;
+  - the server exits after ~10 min without network; its sessions come back only within ~4 h
+    of a stop — hence the restart loop (--run).
+
+  rc [--ensure]      start the loop if not running (idempotent; honours the --stop marker)
+  rc --start         clear the marker, then --ensure
+  rc --status        server state + served sessions
+  rc --restart       SIGINT the server; the loop relaunches on the CURRENT binary (what
+                     `revive` does after a CLI update)
+  rc --stop          stop loop + tmux session, leave a marker so revive sweeps skip it
+  rc --archive ID…   archive claude.ai sessions by web id (session_… / cse_…) via the endpoint
+                     (refused for a session a live pane is bridged to); --unarchive ID… undoes it
+                     the CLI itself uses (POST /v1/code/sessions/<id>/archive, OAuth bearer from
+                     ~/.claude/.credentials.json — never printed). UNOFFICIAL: non-200 → do it on claude.ai.
+  rc --titles [--dry-run | --apply (--only NAME (repeatable) | --all)]
+                     claude.ai shows each pane's Remote Control session under a title written once, when the
+                     bridge session is made, and changed afterwards only by a rename inside the CLI: a pane started
+                     with --name never renames, so its title can stay an auto-generated name while its sala name is
+                     right everywhere else. Bare: a read-only table of the live bridged panes whose claude.ai title
+                     differs from the pane's name (exit 0 either way; a pane whose session is past the first 100
+                     is counted as "not listed", never guessed). --apply --only NAME (repeatable) sets just those panes' titles
+                     to their names (PUT /v1/code/sessions/<id> {"title": NAME}, the same UNOFFICIAL endpoint family
+                     as --archive), then re-reads and says ok or FAILED per pane; --apply alone is refused, --all
+                     applies to every differing pane (a pane not in the first 100 is FAILED, exit 1). Only a name in
+                     [a-z0-9-] with nameSource user; idempotent. --dry-run is the bare form spelled out; with --apply
+                     it is refused. A name two live panes carry is refused before any PUT.
+                     SALA_ANTHROPIC_API (default https://api.anthropic.com) moves the API for a test.
+  rc --run           (internal) the loop, inside the pane
+
+Env pins (emergency only; leave unset so served sessions follow settings.json like every pane):
+  RC_MODEL → ANTHROPIC_MODEL   RC_EFFORT → CLAUDE_CODE_EFFORT_LEVEL (hard override, also blocks
+  the effort control on claude.ai for that session)   RC_CAPACITY / RC_NAME / RC_RESTART_DELAY

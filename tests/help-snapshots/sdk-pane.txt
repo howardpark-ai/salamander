@@ -1,0 +1,3 @@
+
+### sala sdk-pane --help (exit 2)
+usage: salamander sdk-pane <uuid> [<session>|-] [--model <model>] [--effort <level>]

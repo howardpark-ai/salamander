@@ -1,0 +1,10 @@
+
+### sala op --help (exit 0)
+  salamander op <verb> [args…] --from NAME --words "<the owner's words>" queue one operation (the verbs below)
+  salamander op <verb> [args…] --from NAME --stdin                      the words on stdin (a pane on another box, over ssh)
+  salamander op --plan <verb> [args…]                                   the plan alone: the verb's dry run, nothing queued
+  salamander op --list                                                  the queue (and what it is doing)
+  salamander op --status <id>                                           one operation's record, queued or archived
+  salamander op --cancel <id>                                           drop a queued one (a running one cannot be dropped)
+verbs: recycle update revive restore sleep wake retire retire-machine close-shell forget-row rename lane model provision spawn reboot
+(sala op --help --full: each verb's shape, the forms that take no words, the reason path and the internal calls)
