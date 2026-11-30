@@ -2189,10 +2189,10 @@ function nsHide() { ns.open = false; }
    Either alone, or both (a fork about an item): sala's backend needs one of the two to know what the talk is about (a start with
    neither has no page to scope it to and no conversation to continue; lib/spawn.sh), so the form says so and keeps Start off until
    one is chosen. The Discuss link of stackshot, <sala's address>/side?<id> (e.g. https://sala.example.com/side?item%2338), opens the form with the item chosen. The id is
-   everything after "side?" up to the first "&", whatever it looks like: board#N, an older sN, a temporary board-tmp-box#N (it may itself hold a
+   everything after "side?" up to the first "&", whatever it looks like: <board name>#N (ops#9023), the older board#N, an older sN, a temporary board-tmp-box#N (it may itself hold a
    "#", written %23; a bare one is read too, and so is the older link /#side=<id>). The link side?from:<name> opens it with that session chosen (no button in the session header: its fold is measured to the
    pixel). A blank name is the suggested one (<prefix>-side-<word><nn>, api/spawn/suggest?side=1). */
-const SD_ITEM_RE = /^(?:board#\d+|board-tmp-[a-z0-9]+(?:-[a-z0-9]+)*#\d+|[a-z]\d+)$/;
+const SD_ITEM_RE = /^(?:[A-Za-z][A-Za-z0-9_-]*#\d+|[a-z]\d+)$/;   // <board name>#N (ops#9023, the older board#N, a temporary board-tmp-box#N) or an older sN
 const SD_NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SD_PROJECT_RE = /^[a-z]+\/[a-z0-9]/;
 const sdEl = { form: $("#sd-form"), item: $("#sd-item"), project: $("#sd-project"), agents: $("#sd-agents"), fork: $("#sd-fork"),

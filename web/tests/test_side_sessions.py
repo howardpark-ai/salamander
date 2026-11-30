@@ -52,7 +52,7 @@ def test_a_fork_is_queued_with_fork_of_and_no_project(env):
     assert "(a fork of demo-main, about s9)" in argv[-1]
 
 
-@pytest.mark.parametrize("item", ["board#38", "s9", "board-tmp-box#3", "a5"])
+@pytest.mark.parametrize("item", ["board#38", "ops#38", "s9", "board-tmp-box#3", "a5"])
 def test_every_form_of_the_item_id_is_passed_whole(env, item):
     """The id may itself hold a "#": it reaches sala as one argument, unchanged."""
     r = env["client"].post("/api/spawn", json={"side": True, "project": "projects/demo", "item": item, "name": "demo-side-wren42"})
@@ -116,6 +116,11 @@ def test_the_item_lookup_fills_the_project_and_owner(env):
     assert r.json() == {"ok": True, "item": "board#38", "project": "projects/demo", "owner": "demo-builder", "status": "open"}
     q = [x for x in ss.requests if x["path"] == "/client/item-facts"][-1]["query"]
     assert q["ids"] == "g38" and q["key"] == "sala-web"            # the store id: board#N -> gN
+    r = c.get("/api/spawn/item", params={"id": "ops#38"})      # the board's name in front: the same item, asked for by the same store id
+    assert r.status_code == 200 and r.json()["project"] == "projects/demo" and r.json()["owner"] == "demo-builder"
+    assert [x for x in ss.requests if x["path"] == "/client/item-facts"][-1]["query"]["ids"] == "g38"
+    assert c.get("/api/spawn/item", params={"id": "ops#x"}).status_code == 400
+    assert c.get("/api/spawn/item", params={"id": "owner/repo#38"}).status_code == 400
     assert c.get("/api/spawn/item", params={"id": "s9"}).json()["project"] == "projects/gamma-harbor"
     assert [x for x in ss.requests if x["path"] == "/client/item-facts"][-1]["query"]["ids"] == "s9"
     r = c.get("/api/spawn/item", params={"id": "board-tmp-box#3"}).json()
@@ -199,6 +204,7 @@ def rows(browser, which: str) -> list[dict]:
 
 @pytest.mark.parametrize("item, project, owner", [
     ("board#38", "projects/demo", "demo-builder"),
+    ("ops#38", "projects/demo", "demo-builder"),
     ("s9", "projects/gamma-harbor", ""),
     ("board-tmp-box#3", "projects/beta-web", ""),
 ])

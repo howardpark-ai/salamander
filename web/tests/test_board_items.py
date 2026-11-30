@@ -487,3 +487,12 @@ def test_fetch_items_request_and_errors(monkeypatch):
     with pytest.raises(RuntimeError, match="unreachable") as e:
         B.fetch_items(URL, TOKEN, "k")
     assert TOKEN not in str(e.value)
+
+
+def test_item_addresses_do_not_depend_on_the_board_name():
+    """ops#25 and the older board#25 are the same page, /items/25; a temporary id keeps its prefix."""
+    for shown in ("ops#25", "board#25", "desk-2#25", "Ops_1#25"):
+        assert B.item_href(shown) == "25", shown
+        assert B.item_url("https://stackshot.example/", shown) == "https://stackshot.example/items/25", shown
+    assert B.item_href("board-tmp-box#3") == "board-tmp-box-3"
+    assert B.item_href("g46") == "g46" and B.item_href("25") == "25"

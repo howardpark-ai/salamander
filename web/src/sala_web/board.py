@@ -45,7 +45,7 @@ WHO_MAX = 200
 STATE_MAX = 40
 LISTS = ("your-move", "agents", "waiting")   # stackshot's home page lists (home.list_of), in its order
 WAIT_KINDS = ("after", "failed", "hold", "wake", "recycle", "due", "check", "needs", "end", "idle")   # "end": a verifying item's end date
-_SHOWN_RE = re.compile(r"^([A-Za-z][A-Za-z0-9-]*)#(\d+)$")
+_SHOWN_RE = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*)#(\d+)$")
 
 
 class ConfigError(Exception):
@@ -102,13 +102,14 @@ def fetch_items(url: str, token: str, key: str) -> dict:
 
 
 def item_href(shown: str) -> str:
-    """The id in an item's page address, as stackshot's ghsync.href_id writes it: "board#N" → "N" (its page is
-    /items/N), a temporary "board-tmp-box#N" → "board-tmp-box-N", an older "sN" → "sN"."""
+    """The id in an item's page address, as stackshot's ghsync.href_id writes it: "<board name>#N" → "N" for every name
+    ("ops#N" and the older "board#N" are both /items/<number>), a temporary "board-tmp-box#N" → "board-tmp-box-N", an
+    older "sN" → "sN"."""
     m = _SHOWN_RE.match(shown)
     if not m:
         return shown
     prefix, n = m.groups()
-    return n if prefix == "board" else f"{prefix}-{n}"
+    return f"{prefix}-{n}" if prefix.startswith("board-tmp-") else n
 
 
 def item_url(web_base: str, shown: str) -> str:

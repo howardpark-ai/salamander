@@ -18,7 +18,7 @@
 # no output. A Slack error prints Slack's error code only.
 # THE MESSAGE: an argument is written to a file as it came, and the stdin form is the safe one for anything with quotes or backticks; the
 # JSON body is built by python3 from that file, so no text is ever parsed as shell or spliced into a command.
-# THE LINKS: like every other sala post, each board item id (board#N) and each live or registered session name in the text leaves as a Slack link
+# THE LINKS: like every other sala post, each board item id (<board name>#N, or the older board#N) and each live or registered session name in the text leaves as a Slack link
 # (dm_link_text, below: sala_board_links and the briefings' session matcher, one implementation each); code spans, Slack links and URLs stay as they are.
 # THE CHANNEL: conversations.open's answer is cached per app ($SALA_STATE_DIR/dm/<app>.channel) together with the member id and the API base it
 # was opened for (`<user id> <api base> <channel>`, tab-separated): a changed SALA_DM_USER_ID or SALA_DM_API_BASE, or an old file that holds a
@@ -41,7 +41,7 @@ TEXT is the message, as one argument; with `-` or with no TEXT the message is re
 backticks or $( ). --thread <ts> (or --thread=<ts>) replies in the thread of the message with that ts; options come before TEXT, and a TEXT that starts with -- is refused
 unless it comes after a -- (sala dm <app> -- "--text"), or is sent on stdin.
 A digit run between colons, as in a time like 04:00:, gets an invisible zero-width space before its closing colon so Slack shows it as typed rather than as an emoji code.
-Like every other sala post, a board item id (board#N) and the name of a live or registered session in the text are posted as links (code spans, Slack links and URLs are left as they are).
+Like every other sala post, a board item id (<board name>#N such as ops#9023, or the older board#N) and the name of a live or registered session in the text are posted as links (code spans, Slack links and URLs are left as they are).
 On success the posted message's ts is printed on stdout, so a caller can thread under it. A message over 39000 characters is refused.
 <app> is one of the names in SALA_DM_APPS (letters, digits and dashes, not starting with a dash). Settings, in ~/.config/salamander/config:
   SALA_DM_APPS       the app names allowed, space-separated (no default: none is allowed until it is set)
@@ -247,7 +247,7 @@ dm_session_links() {
     )
 }
 
-# dm_link_text <text file>: every board item id (board#N, as sala_board_links links it for every other post: the address is SALA_STACKSHOT_WEB) and
+# dm_link_text <text file>: every board item id (<board name>#N, or the older board#N, as sala_board_links links it for every other post: the address is SALA_STACKSHOT_WEB) and
 # every session name in the message becomes a Slack link, in place. A code span, an existing Slack link and a bare URL are left alone, so a
 # second pass changes nothing; a text with neither is not rewritten (the same bytes go out). Never costs the post: a linker that fails, a NUL in
 # the text, or a linked text over Slack's 40000 characters leaves the file as it was.

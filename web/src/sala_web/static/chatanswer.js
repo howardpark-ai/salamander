@@ -50,6 +50,13 @@ window.SalaAnswerFrame = (() => {
     try { item = decodeURIComponent(item); } catch { /* as written */ }
     return { origin: u.origin, item, page: u.origin + m[1] };
   }
+  // a marker written as the older board#N (an old reply's) names the one of `ids` that carries its number under a board's name (ops#N); null when none or several do
+  function legacyId(id, ids) {
+    const m = /^board#(\d+)$/.exec(String(id || ""));
+    if (!m) return null;
+    const same = ids.filter((x) => (/^[A-Za-z][A-Za-z0-9_-]*#(\d+)$/.exec(x) || [])[1] === m[1]);
+    return same.length === 1 ? same[0] : null;
+  }
   // the marker lines of a reply, in order: {i: the line's index, id} or {i, url}. A marker is a line of its own (up to three spaces in), outside a fenced
   // block; a line in a quote, a list or an inline code span, or a marker with a letter missing, is not one. A line that is still being written is not one either
   const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/, MARK = /^ {0,3}\[card: (?:\[[^\]\n]*\]\((https?:\/\/[^\s)]+)\)|([^\s[\]()`]+))\]\s*$/;
@@ -352,7 +359,7 @@ window.SalaAnswerFrame = (() => {
      newest reply that marks it; no other reply has anything of it, but for a card still sending, kept unseen where it was. */
   // a marker names its item by the id, or by the address of the item's page (an id need not be the last part of that address)
   const markedItem = (k) => {
-    if (!k.url) return items.get(k.id) || null;
+    if (!k.url) return items.get(k.id) || items.get(legacyId(k.id, [...items.values()].filter((it) => it.listed).map((it) => it.id))) || null;
     const at = address(k.url), same = at ? [...items.values()].filter((it) => it.at.page === at.page) : [];
     return same.find((it) => it.listed) || same[0] || null;
   };
@@ -445,5 +452,5 @@ window.SalaAnswerFrame = (() => {
     measure();
   }
 
-  return { strip, thread, timing, address, markers, hideMarks, read, itemIdLabel };
+  return { strip, thread, timing, address, markers, hideMarks, read, itemIdLabel, legacyId };
 })();

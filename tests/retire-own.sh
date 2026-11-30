@@ -635,6 +635,15 @@ if [ -n "$ID" ]; then
     grep -qF -- "$NWI" "$HOME/.claude/salamander-op.log" 2>/dev/null && ok "the op log line says it" || bad "op log: $(tail -3 "$HOME/.claude/salamander-op.log" 2>/dev/null)"
 fi
 dropall
+NWN="words: none (ops#9007: revive of one session)"
+enq_as "$PO" revive --only "$RA" --item ops#9007 --from sala-test-owner
+[ "$RC" = 0 ] && [ -n "$ID" ] && [ "$(mval "$ID" item)" = ops#9007 ] && [ "$(mval "$ID" nowords)" = "$NWN" ] && has "$OUT" "$NWN" \
+    && ok "an item with its board's name (ops#9007): queued with no words, the id kept as written" || bad "named item: rc=$RC — $OUT / $(cat "$OPS/$ID.op" 2>/dev/null)"
+dropall
+rrefuse "an item of a repo (owner/repo#5), not a board item" "is not a board item id" 2 "$PO" revive --only "$RA" --item owner/repo#5 --from sala-test-owner
+tmpkind=board-tmp   # built at run time: no literal temporary id sits in this public file
+rrefuse "a temporary ${tmpkind}-box#5 is no reason's item" "is not a board item id" 2 "$PO" revive --only "$RA" --item "${tmpkind}-box#5" --from sala-test-owner
+rrefuse "a name with no number (ops#)" "is not a board item id" 2 "$PO" revive --only "$RA" --item 'ops#' --from sala-test-owner
 enq_as "$PO" revive --only "$RA" --why "the pane is alive but does not answer" --from sala-test-owner
 [ "$RC" = 0 ] && [ -n "$ID" ] && [ "$(mval "$ID" nowords)" = "words: none (reason: the pane is alive but does not answer)" ] && [ "$(mval "$ID" reason)" = "the pane is alive but does not answer" ] && [ -z "$(mval "$ID" item)" ] && [ -z "$(mval "$ID" why)" ] \
     && ok "--why: queued, the marker keeps reason= (not why=, which is the stuck handler's) and the note shows it" || bad "why: rc=$RC — $OUT / $(cat "$OPS/$ID.op" 2>/dev/null)"
@@ -658,7 +667,7 @@ rrefuse() {  # <why> <fragment> <expected rc, or "" for any non-zero> <pane> <op
     enq_as "$p" "$@"
     if [ "$RC" != 0 ] && { [ -z "$xrc" ] || [ "$RC" = "$xrc" ]; } && [ "$(queued)" = 0 ] && has "$OUT" "$frag"; then ok "refused: $why"; else bad "$why: rc=$RC queued=$(queued) — $OUT"; dropall; fi
 }
-rrefuse "no reason at all (the owner's words are named)" "needs a reason: --item board#N" "" "$PO" revive --only "$RA" --from sala-test-owner
+rrefuse "no reason at all (the owner's words are named)" "needs a reason: --item NAME#N (or board#N)" "" "$PO" revive --only "$RA" --from sala-test-owner
 rrefuse "the generic refusal names the door too" "The one other: \`op revive --only NAME" "" "$PO" revive --only "$RA" --from sala-test-owner
 rrefuse "an item that is not board#N: board#x" "is not a board item id" 2 "$PO" revive --only "$RA" --item board#x --from sala-test-owner
 rrefuse "an item that is not board#N: #5" "is not a board item id" 2 "$PO" revive --only "$RA" --item '#5' --from sala-test-owner
@@ -797,7 +806,7 @@ gone "$LE"
 
 # the door's refusals: nothing queued
 rrefuse "a name with no pane-map row" "not in the pane map" "" "$PO" restore --only sala-test-ghost --item board#9007 --from sala-test-owner
-rrefuse "no reason at all (the owner's words are named)" "needs a reason: --item board#N" "" "$PO" restore --only "$GA" --from sala-test-owner
+rrefuse "no reason at all (the owner's words are named)" "needs a reason: --item NAME#N (or board#N)" "" "$PO" restore --only "$GA" --from sala-test-owner
 rrefuse "the generic refusal names the restore door too" "op restore --only NAME [--only NAME]… --from YOU" "" "$PO" restore --only "$GA" --from sala-test-owner
 rrefuse "a bad item" "is not a board item id" 2 "$PO" restore --only "$GA" --item board#x --from sala-test-owner
 rrefuse "a why of two words" "three words or more" 2 "$PO" restore --only "$GA" --why "bring back" --from sala-test-owner

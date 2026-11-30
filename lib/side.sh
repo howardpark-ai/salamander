@@ -41,14 +41,14 @@ stackshot_prog_r _SIDE_CLIENT "${SALA_STACKSHOT_DIR-}" client   # the client und
 : "${SALA_SIDE_TIMEOUT:=30}"                                                  # seconds for each of those commands but the message's
 : "${SALA_SIDE_MSG_TIMEOUT:=150}"                                             # the message is delivered before the server answers (client.py: up to 130 s)
 
-usage="usage: salamander side done [--name NAME] [--item board#N] [--item-updated EPOCH|ISO] [--summary FILE|TEXT|-] [--summary-to NAME|projects/SLUG] [--dry-run]"
+usage="usage: salamander side done [--name NAME] [--item NAME#N (or board#N)] [--item-updated EPOCH|ISO] [--summary FILE|TEXT|-] [--summary-to NAME|projects/SLUG] [--dry-run]"
 sub="${1:-}"; [ -n "$sub" ] || die "$usage"
 [ "$sub" = done ] || die "unknown side command '$sub' — $usage"
 shift
 NAME=""; ITEM=""; ITEM_UPDATED=""; SUMMARY=""; SUMMARY_SET=0; SUMMARY_TO=""; DRY=0
 while [ $# -gt 0 ]; do case "$1" in
     --name) NAME="${2:-}"; shift 2 || die "--name needs the side session's name" ;;
-    --item) ITEM="${2:-}"; shift 2 || die "--item needs board#N" ;;
+    --item) ITEM="${2:-}"; shift 2 || die "--item needs NAME#N (or board#N)" ;;
     --item-updated) ITEM_UPDATED="${2:-}"; shift 2 || die "--item-updated needs an epoch or an ISO time" ;;
     --summary) SUMMARY="${2-}"; SUMMARY_SET=1; shift 2 || die "--summary needs a file, text, or - for stdin" ;;
     --summary-to) SUMMARY_TO="${2:-}"; shift 2 || die "--summary-to needs an agent's session name or projects/<slug>" ;;
@@ -61,7 +61,7 @@ if [ -z "$NAME" ]; then   # the caller's own session: the tmux session of its pa
     [ -n "$NAME" ] || die "which session? run it from the side session's own pane, or pass --name NAME"
 fi
 side_is "$NAME" || die "'$NAME' is not a side session: no record at $(side_file "$NAME") (spawn --side writes it)"
-[ -z "$ITEM" ] || item_id_ok "$ITEM" || die "--item takes a board item id as shown (board#N, sN, board-tmp-box#N), not '$ITEM'"
+[ -z "$ITEM" ] || item_id_ok "$ITEM" || die "--item takes a board item id as shown (<board name>#N such as ops#9023 or board#N, sN, board-tmp-box#N), not '$ITEM'"
 case "$SUMMARY_TO" in   # a session name, or a project's key (<dir>/<slug>, e.g. projects/demo): /-separated parts of letters, digits . _ -
     *[!A-Za-z0-9._/-]*|-*|/*|*/|*//*|*..*) die "--summary-to needs an agent's session name or a project key (<dir>/<slug>, e.g. projects/demo), not '$SUMMARY_TO'";;
 esac

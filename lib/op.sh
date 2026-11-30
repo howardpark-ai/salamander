@@ -495,8 +495,8 @@ op_own_note() {  # → the note a no-words retire carries, by the rule that allo
         *) echo "words: none (throwaway with no tag, retired by any session: no live spawner)" ;;
     esac
 }
-op_item_ok() {  # <item> → 0 when it is a board item id, board#N and nothing else (a FORMAT check only: stackshot is not asked whether the item exists, THE WORDS POLICY, the header)
-    local re='^board#[0-9]+$'; [[ $1 =~ $re ]]
+op_item_ok() {  # <item> → 0 when it is a board item id, <board name>#N (ops#9023, or the older board#N) and nothing else (a FORMAT check only: stackshot is not asked whether the item exists, THE WORDS POLICY, the header)
+    local re='^[A-Za-z][A-Za-z0-9_-]*#[0-9]+$'; [[ $1 =~ $re && $1 != board-tmp-* ]]
 }
 op_why_ok() {  # <text> → 0 when it is a usable --why: one line with no control character, three words or more, at most 200 characters; else 1, the reason in OP_REASON_WHY
     local t=$1 w; OP_REASON_WHY=""
@@ -549,7 +549,7 @@ op_reason_revive_ok() {  # <from> <item or ""> <why or ""> <revive's args…> �
     # AND the session this call runs in by process ancestry (op_caller_is: a plain shell, a detached job or --auto never passes); every NAME a live registry row, not <from>.
     local f=$1 it=$2 wy=$3 n; shift 3
     OP_REASON_WHY=""; OP_REASON_ROWIDS=()
-    if [ -z "$it" ] && [ -z "$wy" ]; then OP_REASON_WHY="a revive with no words needs a reason: --item board#N (the board item that found the session unable to work) or --why \"<one line, three words or more>\"; without one ${SALA_OWNER_NAME}'s words are needed: add --words \"…\""; return 1; fi
+    if [ -z "$it" ] && [ -z "$wy" ]; then OP_REASON_WHY="a revive with no words needs a reason: --item NAME#N (or board#N) (the board item that found the session unable to work) or --why \"<one line, three words or more>\"; without one ${SALA_OWNER_NAME}'s words are needed: add --words \"…\""; return 1; fi
     op_reason_args_ok revive "$@" || return 1
     if ! op_reason_from_ok "$f"; then OP_REASON_WHY="--from '$f' may not revive with no words: only ${SALA_OP_REASON_FROM} (SALA_OP_REASON_FROM) may; anyone else needs ${SALA_OWNER_NAME}'s words (--words \"…\")"; return 1; fi
     op_caller_is "$f" || { OP_REASON_WHY=$OP_CALLER_WHY; return 1; }
@@ -577,7 +577,7 @@ op_reason_restore_ok() {  # <from> <item or ""> <why or ""> <restore's args…> 
     # SALA_OP_REASON_FROM is empty AND the session this call runs in by process ancestry (op_caller_is); every NAME a pane-map row with no tmux session (op_restore_target_ok), not <from>.
     local f=$1 it=$2 wy=$3 n; shift 3
     OP_REASON_WHY=""; OP_REASON_ROWIDS=()
-    if [ -z "$it" ] && [ -z "$wy" ]; then OP_REASON_WHY="a restore with no words needs a reason: --item board#N (the board item that found the session gone) or --why \"<one line, three words or more>\"; without one ${SALA_OWNER_NAME}'s words are needed: add --words \"…\""; return 1; fi
+    if [ -z "$it" ] && [ -z "$wy" ]; then OP_REASON_WHY="a restore with no words needs a reason: --item NAME#N (or board#N) (the board item that found the session gone) or --why \"<one line, three words or more>\"; without one ${SALA_OWNER_NAME}'s words are needed: add --words \"…\""; return 1; fi
     op_reason_args_ok restore "$@" || return 1
     if ! op_reason_from_ok "$f"; then OP_REASON_WHY="--from '$f' may not restore with no words: only ${SALA_OP_REASON_FROM} (SALA_OP_REASON_FROM) may; anyone else needs ${SALA_OWNER_NAME}'s words (--words \"…\")"; return 1; fi
     op_caller_is "$f" || { OP_REASON_WHY=$OP_CALLER_WHY; return 1; }
@@ -621,7 +621,7 @@ op_reason_sw_ok() {  # <sleep|wake> <from> <item or ""> <why or ""> <the verb's 
     # AND the session this call runs in by process ancestry (op_caller_is); every NAME a target of its verb (op_sleep_target_ok, op_wake_target_ok).
     local v=$1 f=$2 it=$3 wy=$4 n; shift 4
     OP_REASON_WHY=""; OP_REASON_ROWIDS=()
-    if [ -z "$it" ] && [ -z "$wy" ]; then OP_REASON_WHY="a $v with no words needs a reason: --item board#N (the board item it is for) or --why \"<one line, three words or more>\"; without one ${SALA_OWNER_NAME}'s words are needed: add --words \"…\""; return 1; fi
+    if [ -z "$it" ] && [ -z "$wy" ]; then OP_REASON_WHY="a $v with no words needs a reason: --item NAME#N (or board#N) (the board item it is for) or --why \"<one line, three words or more>\"; without one ${SALA_OWNER_NAME}'s words are needed: add --words \"…\""; return 1; fi
     op_reason_args_ok "$v" "$@" || return 1
     if ! op_reason_from_ok "$f"; then OP_REASON_WHY="--from '$f' may not $v with no words: only ${SALA_OP_REASON_FROM} (SALA_OP_REASON_FROM) may; anyone else needs ${SALA_OWNER_NAME}'s words (--words \"…\")"; return 1; fi
     op_caller_is "$f" || { OP_REASON_WHY=$OP_CALLER_WHY; return 1; }
@@ -698,9 +698,9 @@ op_shapes() {
   recycle [--update] [--force]              "recycle claude" = recycle --update --force
   update [HOST…|--fleet]                    this box (= recycle --update --force), named fleet hosts, or the fleet then this box
   reason path                               revive, restore, sleep --only and wake take a reason on the record in place of the owner's words:
-                                            `VERB --only NAME [--only NAME]… --item board#N --from YOU` (or --why "<one line, three words or more>" in place of --item): no --words, accepted only when
+                                            `VERB --only NAME [--only NAME]… --item NAME#N (or board#N) --from YOU` (or --why "<one line, three words or more>" in place of --item): no --words, accepted only when
                                             every NAME fits its verb row and is not YOU, and YOU is the session whose pane holds the call by process ancestry (not TMUX_PANE; a Claude Code exe, not a name;
-                                            SALA_OP_REASON_FROM, empty = any session, limits who). --item is a format check only (board#N): sala does not ask the board whether the item exists.
+                                            SALA_OP_REASON_FROM, empty = any session, limits who). --item is a format check only (NAME#N, or the older board#N): sala does not ask the board whether the item exists.
                                             The runner checks it all again before it relaunches, recreates or ends anything
   revive [--only NAME]… [--force]           bring a session back (--only), or every pane on an older CLI. Needs the owner's words, EXCEPT the reason path above: every NAME is a live Claude session of the registry;
                                             never a sweep (no --only), --rescue, --lane-default or any other flag; --force is allowed
@@ -738,7 +738,7 @@ op_shapes() {
   provision [--only STEP[,STEP…]] [HOST…]
   spawn NAME --project <page key> --role back|none [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
                                             --role none: a session to work with, on no agents map (nothing registered, home folder, no mandate needed). Otherwise a project agent's session; the name must be registered with stackshot, on the project's agents map (the plan checks; exit 3 + REGISTER: with stackshot's register command when not); a back agent starts in the background brief's directory unless --cwd
-  spawn NAME --side (--fork-of AGENT | --project <page key> --item board#N) [--item board#N] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
+  spawn NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
                                             a side conversation (NAME contains -side-; sala spawn --suggest-name --side … suggests one): a fork of AGENT, or a fresh session about the item; on no agents map
   reboot                                    the clean reboot protocol (reboot --go): needs the owner's words; --plan shows reboot --status
 EOF
@@ -1008,7 +1008,7 @@ op_shape() {
                 page_key_ok "$project" || { op_bad "a side conversation needs --fork-of AGENT, or --project <page key> --item board#N — <dir>/<slug> with the dir one of ${SALA_PAGE_DIRS// /, } — not '${project:-nothing}'"; return 1; }
                 [ -n "$item" ] || { op_bad "a side conversation about a project needs --item board#N: the item it is about"; return 1; }
             fi
-            [ -z "$item" ] || item_id_ok "$item" || { op_bad "--item takes a board item id as shown (board#N, sN, board-tmp-box#N), not '$item'"; return 1; }
+            [ -z "$item" ] || item_id_ok "$item" || { op_bad "--item takes a board item id as shown (<board name>#N such as ops#9023 or board#N, sN, board-tmp-box#N), not '$item'"; return 1; }
             [ -z "$agents" ] || [[ "$agents" =~ ^[a-z0-9-]+(,[a-z0-9-]+)*$ ]] || { op_bad "--agents takes agent names joined by commas (lowercase letters, digits, dashes), not '$agents'"; return 1; }
         else
             [ -z "$forkof$item$agents" ] || { op_bad "--fork-of, --item and --agents go with --side"; return 1; }
@@ -1174,7 +1174,7 @@ op_main() {
             case "${args[_i]}" in
                 --item) [ -z "$item" ] || { op_bad "--item given twice"; return 2; }
                         item="${args[_i+1]-}"; _i=$((_i+1))
-                        [ -n "$item" ] || { op_bad "--item needs a board item id (board#N)"; return 2; } ;;
+                        [ -n "$item" ] || { op_bad "--item needs a board item id (board#N or <board name>#N)"; return 2; } ;;
                 --why)  [ -z "$why" ] || { op_bad "--why given twice"; return 2; }
                         why="${args[_i+1]-}"; _i=$((_i+1))
                         [ -n "$why" ] || { op_bad "--why needs a reason in words (one line, three words or more)"; return 2; } ;;
@@ -1186,7 +1186,7 @@ op_main() {
     if [ -n "$item" ] || [ -n "$why" ]; then
         case "$verb" in revive|restore|sleep|wake) ;; *) op_bad "--item and --why are accepted only with revive, restore, sleep and wake (\`op revive --only NAME --item board#N\`, \`op restore --only NAME --why \"<reason>\"\`), not with $verb: every other verb needs ${SALA_OWNER_NAME}'s words (--words \"…\")"; return 2 ;; esac
         { [ -z "$item" ] || [ -z "$why" ]; } || { op_bad "give the reason as --item board#N or --why \"…\", not both"; return 2; }
-        if [ -n "$item" ]; then op_item_ok "$item" || { op_bad "'$item' is not a board item id (board#N, digits only)"; return 2; }
+        if [ -n "$item" ]; then op_item_ok "$item" || { op_bad "'$item' is not a board item id (<board name>#N such as ops#9023 or board#N, digits only after the #)"; return 2; }
         else op_why_ok "$why" || { op_bad "$OP_REASON_WHY"; return 2; }; why=$(op_one_line "$why"); fi
     fi
     ep=$(date +%s); id="$ep-$$"; OP_MANDATE_FILE=""

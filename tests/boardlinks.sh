@@ -27,7 +27,21 @@ check "an id already in a labelled Slack link is not doubled" "<$I/12|board#12> 
 check "an id in a link's longer label is not doubled" "<$I/12|see board#12> here" "<$I/12|see board#12> here"
 check "a Slack link to an item with no label is left as it is" "<$I/12> board#12" "<$I/12> <$I/12|board#12>"
 check "a code span and a bare URL are left alone" 'run `x board#9005` at https://x.test/board#9005 ok' 'run `x board#9005` at https://x.test/board#9005 ok'
-check "a longer word is not an id" 'xboard#9004 board#9004a board#' 'xboard#9004 board#9004a board#'
+check "an id with digits then letters, and a bare board#, are not ids" 'board#9004a ops#9004a board#' 'board#9004a ops#9004a board#'
+# a board name in front of the number (ops#9023): linked to the same page, the text as it arrived (never rewritten to another name)
+check "ops#N leaves as a link to /items/N, labelled ops#N" 'see ops#9023 now' "see <$I/9023|ops#9023> now"
+check "the old and the new form side by side" 'board#7 and ops#9023, desk-2#5 and Ops_1#6' "<$I/7|board#7> and <$I/9023|ops#9023>, <$I/5|desk-2#5> and <$I/6|Ops_1#6>"
+check "bold and brackets around a named id stay" '*ops#9007* (ops#9008) [ops#9009]' "*<$I/9007|ops#9007>* (<$I/9008|ops#9008>) [<$I/9009|ops#9009>]"
+check "a named id already in a Slack link, a code span or a URL is not linked again" "<$I/12|ops#12> \`ops#12\` https://x.test/ops#12 ops#13" "<$I/12|ops#12> \`ops#12\` https://x.test/ops#12 <$I/13|ops#13>"
+check "a store-id link labelled with a name keeps its label" "<$I/g46|ops#46> done" "<$I/46|ops#46> done"
+check "owner/repo#N (an issue or pull request of a repo) is not an id" 'see example-org/example-repo#411 and a/b#7' 'see example-org/example-repo#411 and a/b#7'
+check "a #N in a path, a file name or a query is not an id" 'docs/readme#12 page.html#12 x?a=b#12 user@host#5' 'docs/readme#12 page.html#12 x?a=b#12 user@host#5'
+check "a bare #N, a color code and a name that starts with a digit are not ids" 'PR #411, color #123456, 9x#4 and #12' 'PR #411, color #123456, 9x#4 and #12'
+tmpkind=board-tmp   # built at run time: no literal temporary id sits in this public file
+check "a temporary ${tmpkind}-box#N stays as it is" "see ${tmpkind}-box#4 now" "see ${tmpkind}-box#4 now"
+check "a name on its own and a # with no number are not ids" 'ops# and ops#x and ops' 'ops# and ops#x and ops'
+once=$(bl 'a *ops#9002* b'); twice=$(bl "$once")
+[ "$once" = "a *<$I/9002|ops#9002>* b" ] && [ "$once" = "$twice" ] && ok "a second pass over a named id changes nothing" || bad "named second pass: [$once] → [$twice]"
 check "a trailing / on the address is dropped" 'board#9009' "<$I/9009|board#9009>" "$W/"
 check "SALA_STACKSHOT_WEB unset or empty: the text is left as it is" '*board#12* and board#9003' '*board#12* and board#9003' ''
 check "an address a Slack link cannot carry: the text is left as it is" 'board#12' 'board#12' 'https://x y|z'

@@ -662,3 +662,20 @@ def test_a_footer_link_is_marked_again_when_a_web_font_swaps_in(served, browser)
         assert_footer_link_target("after the font swap", a)
     assert any(len(after[i]["frags"]) > 1 for i in one_line), ("the swap broke no link that was on one line: it proves nothing", after)
 
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_a_board_note_leads_with_either_form_of_the_item_id():
+    """A note that names its item as <board name>#N (ops#26) is a Board note, as the older board#N is; "Board" before prose is not."""
+    cases = [
+        "Deployed.\nBoard ops#26: no change.",
+        "Deployed.\nBoard board#26: no change.",
+        f"Deployed.\nBoard [ops#26]({WEB}/items/26): no change.",
+        "Deployed.\n**Board** desk-2#9: no change.",
+        "Some news.\n\nBoard members meet on Friday.",
+        "Some news.\n\nBoard meeting #4 is on Friday.",
+    ]
+    got = split(cases)
+    assert [r["footer"] is not None for r in got] == [True, True, True, True, False, False]
+    assert got[0]["notes"] == ["Board ops#26: no change."] and got[0]["body"] == "Deployed."
+    assert got[3]["notes"] == ["**Board** desk-2#9: no change."]

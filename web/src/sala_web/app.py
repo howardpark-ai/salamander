@@ -286,7 +286,7 @@ none itself):
                                   read from stackshot's pages checkout, the page dirs, the lanes a session can be spawned
                                   on, the effort levels, the name and mandate limits
   GET  /api/spawn/suggest         ?project=<key>&role=back|none[&prefix=<agent-name prefix>][&new=1] (or ?side=1&fork_of=<agent> | &project=<key>) -> {"name"}, from `sala spawn --suggest-name`
-  GET  /api/spawn/item            ?id=<board#N | board-tmp-box#N | sN> -> {"ok", "item", "project", "owner", "status"} from stackshot's item-facts:
+  GET  /api/spawn/item            ?id=<name#N, as ops#9023 or board#N | board-tmp-box#N | sN> -> {"ok", "item", "project", "owner", "status"} from stackshot's item-facts:
                                   what the Discuss link (side?<id>) prefills a side conversation's form with
   GET  /api/spawn/projects        ?scope=<one of the scopes>|all[&q=<text>] -> the scope's listed projects (all: every
                                   scope's, each row with its own scope), and with q its hidden matches too, from
@@ -3018,7 +3018,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         raw = (request.query_params.get("id") or "").strip()
         sid = SP.store_id(raw)
         if not sid:
-            return _err(400, "id must be a board item id as stackshot shows it (board#N, board-tmp-box#N, sN)")
+            return _err(400, "id must be a board item id as stackshot shows it (<board name>#N such as ops#9023, board#N, board-tmp-box#N, sN)")
         rep = await run_in_threadpool(stackshot.item_facts, sid)
         rows = rep.data.get("items") if rep.status == 200 and isinstance(rep.data, dict) else None
         if not isinstance(rows, dict):

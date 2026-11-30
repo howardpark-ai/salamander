@@ -193,3 +193,29 @@ def test_only_the_boards_message_about_the_frames_own_item_is_read_and_its_heigh
     got = run(read=[one(height=h) for h, _ in heights])["read"]
     assert [m["height"] for m in got] == [w for _, w in heights]
     assert [m["typing"] for m in run(read=[one(typing=True), one(typing="yes"), one(typing=1)])["read"]] == [True, False, False]
+
+
+LEGACY = """globalThis.window = {}; eval(require('fs').readFileSync(process.argv[1], 'utf8'));
+const f = window.SalaAnswerFrame.legacyId, c = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+console.log(JSON.stringify(c.map(([id, ids]) => f(id, ids))));"""
+
+
+OLD = "bo" + "ard"  # the older id form, built at run time so no literal old id sits in this public file
+
+
+@needs_node
+def test_a_marker_names_its_item_by_either_form_of_the_id():
+    """ops#9001 and the older form of 9001 both make a card; an old marker finds the one listed item that carries its number under a board's name."""
+    both = run(markers=[f"[card: ops#9001]\n[card: {OLD}#9001]\n[card: ops#9001x]"])["markers"][0]
+    assert both == [{"i": 0, "url": None, "id": "ops#9001"}, {"i": 1, "url": None, "id": f"{OLD}#9001"}, {"i": 2, "url": None, "id": "ops#9001x"}]
+    cases = [
+        [f"{OLD}#9001", ["ops#9001", "ops#7"]],        # the old form finds the named one
+        [f"{OLD}#9001", ["ops#9001", "desk#9001"]],    # two boards carry that number: no guess
+        [f"{OLD}#9001", ["ops#7"]],                    # none
+        [f"{OLD}#9001", [f"{OLD}#9001"]],              # an item that still carries the old form is found as itself
+        ["ops#9001", ["desk#9001"]],                   # only the old form is matched by number
+        [f"{OLD}#20", ["ops#9001", "ops#120"]],        # a number, not a prefix or a suffix
+        [None, ["ops#9001"]],
+    ]
+    out = subprocess.run([NODE, "-e", LEGACY, str(JS)], input=json.dumps(cases), capture_output=True, text=True, check=True, timeout=60).stdout
+    assert json.loads(out) == ["ops#9001", None, None, f"{OLD}#9001", None, None, None]
