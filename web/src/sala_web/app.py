@@ -166,14 +166,6 @@ none itself):
                                   minute in the background (4 at a time, the live sessions only), kept in
                                   state_dir/board-items.json (text only, never the token); "error" a plain string when
                                   the board cannot be read
-  GET  /api/for-you               stackshot's For you list (foryou.py): {"rows": [{id, kind, item, project,
-                                  what, url, urgent, ts, when, slacked}], "flags": {"board#N": "watch" | "mute"},
-                                  "generated", "fetchedAt"}, "error" a plain sentence when it cannot be read; the last
-                                  answer at once, one read a minute in the background, in memory only
-  POST /api/for-you/seen          {"id": <entry number> | "all"} -> {"ok", "seen", "rows", "flags"}: the entry (or all)
-                                  marked seen at stackshot, the list now; a refusal as {"ok": false, "error": a sentence}
-  POST /api/items/<key>/watch     {"state": "watch" | "mute" | "default"} for board#N (or its number) -> {"ok", "item",
-                                  "state", "flags"}; the same origin and content-type checks as the other POSTs
   GET  /api/colors/combos         the color tool's saved combinations (colors.py): stackshot's one list on the
                                   account, not cached: {"combos": [{id, name, values: {the 14 colors}, saved, via}], "max"};
                                   a failure is {"error": a sentence, "field": the field at fault | null} (400 bad body, 403,
@@ -358,7 +350,6 @@ from . import colors as CLR
 from . import apicredit as AC
 from . import credit as CR
 from . import debuglog as DL
-from . import foryou as FY
 from . import keylog as KL
 from . import lanedays as LD
 from . import lanenames as LNM
@@ -801,9 +792,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
                          settings.state_dir / "board-items.json")
     # the owner's whole Your move list for the chat session's strip (yourmove.py): one background read per 30 s with the same token
     your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json")
-    # stackshot's For you list (foryou.py): one read a minute, Seen and Watch / Mute through the same token
-    foryou_calls = FY.Calls(settings.stackshot_token, settings.stackshot_url)
-    foryou = FY.ForYouCache(foryou_calls)
     # the color tool's saved combinations (colors.py): stackshot's one list on the account, not cached, the same token
     color_calls = CLR.Calls(settings.stackshot_token, settings.stackshot_url)
     send_locks: dict[str, asyncio.Lock] = {}
@@ -3170,58 +3158,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         status, out = PP.failure(rep, "agent")
         return JSONResponse(out, status_code=status)
 
-    # stackshot's For you list (foryou.py): the list from the cache, and Seen and Watch / Mute as POSTs with the
-    # same origin and content-type guards; a refusal of stackshot's comes back as a plain sentence, never a trace
-    async def get_for_you(request: Request) -> Response:
-        return JSONResponse(foryou.get(), headers={"Cache-Control": "no-store"})
-
-    async def post_for_you_seen(request: Request) -> Response:
-        body = await read_json_post(request)
-        if isinstance(body, Response):
-            return body
-        req = FY.validate_seen(body)
-        if isinstance(req, tuple):
-            return _err(*req)
-        rep = await run_in_threadpool(foryou_calls.seen, req)
-        if rep.status == 200:
-            try:
-                got = FY.parse_seen(rep.data)
-            except RuntimeError as e:
-                return _err(502, str(e))
-            snap = foryou.apply(rows=got["rows"], drop=got["seen"] if got["rows"] is None else None)
-            return JSONResponse({"ok": True, "seen": got["seen"], **snap}, headers={"Cache-Control": "no-store"})
-        if rep.status == 404 and req["id"] != "all":
-            # stackshot: not on the list, one already marked seen included (a second tap, another page): it is gone, which is
-            # what was asked; the list is dropped of it here and the answer is the list as it is
-            snap = foryou.apply(drop=[req["id"]])
-            return JSONResponse({"ok": True, "seen": [], **snap}, headers={"Cache-Control": "no-store"})
-        status, msg = FY.sentence(rep, "mark it seen", "That entry is not on the list any more; it may have been seen already.")
-        return _err(status, msg)
-
-    async def post_item_watch(request: Request) -> Response:
-        body = await read_json_post(request)
-        if isinstance(body, Response):
-            return body
-        req = FY.validate_watch(request.path_params["key"], body)
-        if isinstance(req[0], int):
-            return _err(*req)
-        shown, out = req
-        rep = await run_in_threadpool(foryou_calls.watch, shown, out)
-        if rep.status == 200:
-            try:
-                got = FY.parse_watch(rep.data, shown, out["state"])
-            except RuntimeError as e:
-                return _err(502, str(e))
-            flags = got["flags"]
-            if flags is None:   # no map in the answer: ours, with this one item set
-                flags = {k: v for k, v in (foryou.snapshot().get("flags") or {}).items() if k != got["item"]}
-                if got["state"] in FY.FLAG_STATES:
-                    flags[got["item"]] = got["state"]
-            snap = foryou.apply(flags=flags)
-            return JSONResponse({"ok": True, "item": got["item"], "state": got["state"], **snap}, headers={"Cache-Control": "no-store"})
-        status, msg = FY.sentence(rep, "change the flag", "stackshot does not know that item.")
-        return _err(status, msg)
-
     # The color tool's saved combinations (colors.py; the panel is the pinned static/colortool.js): proxied to stackshot's one list with this
     # machine's token and the label sala-web, which this server sets (the browser sends a name and the 14 colors, or an id); not
     # cached; every answer is the list or {"error", "field"}
@@ -3402,9 +3338,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", get_lane),
         Route("/api/board-items", get_board_items),
-        Route("/api/for-you", get_for_you),
-        Route("/api/for-you/seen", post_for_you_seen, methods=["POST"]),
-        Route("/api/items/{key}/watch", post_item_watch, methods=["POST"]),
         Route("/api/colors/combos", get_colors_combos),
         Route("/api/colors/combos", post_colors_combos, methods=["POST"]),
         Route("/api/colors/combos/delete", post_colors_combos_delete, methods=["POST"]),
@@ -3469,7 +3402,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.usage = usage
     app.state.board = board
     app.state.your_move = your_move_cache
-    app.state.foryou = foryou
     app.state.schedules = schedules
     app.state.outbox = outbox
     return app

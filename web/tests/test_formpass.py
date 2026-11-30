@@ -1,4 +1,4 @@
-"""The pass the New session form's calls carry (formpass.py, and `form=True` in projpick._request): the agent add, the For you list's two writes and the color combos writes go with
+"""The pass the New session form's calls carry (formpass.py, and `form=True` in projpick._request): the agent add and the color combos writes go with
 sala's pass when lib/stackshot_key.py has one, and with the machine token otherwise; every other call keeps the machine token.
 
 A stand-in for the key script (SALA_STACKSHOT_KEY_PY) answers `form-pass` with a made-up pass, or with nothing, and records `forget-pass`; a stand-in server on 127.0.0.1 records the
@@ -15,7 +15,6 @@ from pathlib import Path
 import pytest
 
 from sala_web import colors as CO
-from sala_web import foryou as FY
 from sala_web import projpick as PP
 
 TOKEN = "machine-token-for-the-test"
@@ -101,13 +100,11 @@ def test_the_agent_add_goes_with_the_pass_and_everything_else_with_the_token(wor
     assert standin_log(log) == ["form-pass url=" + srv.url]       # the claim's audience is the address the call goes to
 
 
-def test_the_for_you_writes_and_the_color_writes_go_with_the_pass_and_their_reads_with_the_token(world):
+def test_the_color_writes_go_with_the_pass_and_their_reads_with_the_token(world):
     srv, tok, url, log = world
-    fy, co = FY.Calls(tok, url), CO.Calls(tok, url)
-    fy.list(); fy.seen({"id": 3, "sender": "sala-web"}); fy.watch("item#9", {"state": "watch", "sender": "sala-web"})
+    co = CO.Calls(tok, url)
     co.list(); co.save({"name": "n", "values": {}, "sender": "sala-web"}); co.delete({"id": "c1", "sender": "sala-web"})
     assert [(m, p, b) for m, p, b in srv.calls] == [
-        ("GET", "/client/for-you", TOKEN), ("POST", "/client/for-you/seen", PASS), ("POST", "/client/items/item%239/watch", PASS),
         ("GET", "/client/colors/combos", TOKEN), ("POST", "/client/colors/combos", PASS), ("POST", "/client/colors/combos/delete", PASS)]
 
 

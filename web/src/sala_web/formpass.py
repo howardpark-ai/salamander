@@ -1,7 +1,7 @@
 """The pass the New session form's calls carry in place of the machine token (docs/stackshot-contracts.md, "A caller's own key").
 
 sala keeps a key of its own for stackshot (`sala stackshot-key enroll`, lib/stackshot_key.py) and trades a signed claim for a pass that lasts ten minutes. The form's calls
-(`POST /client/project-agent`, the For you list's two writes and the color combos writes) go with that pass where the machine token went; nothing else does.
+(`POST /client/project-agent`, the color combos writes) go with that pass where the machine token went; nothing else does.
 
 The signing needs the `cryptography` package, which this app's own environment does not carry, so the pass is asked of lib/stackshot_key.py through the system python3
 (`stackshot_key.py form-pass`, its answer read from a pipe: the pass is never on a command line, in a log, in a page or in an error text). The cache that script keeps

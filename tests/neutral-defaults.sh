@@ -399,7 +399,6 @@ TOKENS = [   # (path regex, tokens removed from a line before it is judged)
     (r"^tests/", TESTS),
     (r"^tests/smoke\.sh$", ["SALA_HEARTBEAT_GIT=master", "git=master"]),
     (r"^web/README\.md$", ["`main` or `master`"]),
-    (r"^web/src/sala_web/foryou\.py$", ["the master box"]),
     (r"^web/src/sala_web/schedules\.py$", ["main or master", '"master"']),
     (r"^web/tests/machines_world\.py$", ['"master"', "master_session"]),
 ]
