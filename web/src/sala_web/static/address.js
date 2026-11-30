@@ -4,7 +4,7 @@
      view form                  address
      #sessions                  overview
      #schedules, #machines,     schedules, machines,
-     #usage, #new               usage, new
+     #usage, #new, #harness     usage, new, harness
      #s=<name>                  s/<name>
      #lane=<id>                 lane/<id>
      #search?<query>            search?<query>
@@ -28,7 +28,7 @@
 
   const html = document.documentElement;
   const PRE = html && html.dataset && html.dataset.ui === "v3" ? "v3" : "";   // the address prefix of this page's views ("" on the old page)
-  const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"]]);
+  const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"]]);
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
   const hasPayload = (view) => /^#(search|side=)/.test(view);   // a view whose address has a query of its own

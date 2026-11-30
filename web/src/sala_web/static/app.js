@@ -2536,7 +2536,8 @@ function hashName(h = here()) {
 const schedulesHash = (h = here()) => h === "#schedules";        // the Overview's Schedules tab (it was a page of its own once, so an old link lands here)
 // /search?q=…: the Search results page, a page of its own (search.js); the query and the filters are in the address
 const searchHash = (h = here()) => h === "#search" || h.startsWith("#search?");
-const machinesHash = (h = here()) => h === "#machines";              // the Overview's Machines tab
+const harnessHash = (h = here()) => h === "#harness";                // the Harness page, a page of its own (harness.js)
+const machinesHash = (h = here()) => h === "#machines";            // the Overview's Machines tab
 const usageHash = (h = here()) => h === "#usage";                    // the Overview's Usage analysis tab
 const overviewHash = () => here() === "#sessions" || schedulesHash() || machinesHash() || usageHash();   // any of the Overview's four tabs
 const TAB_HASH = { sessions: "#sessions", schedules: "#schedules", machines: "#machines", usage: "#usage" };    // each tab's link
@@ -2560,6 +2561,7 @@ function rememberedView() { try { return localStorage.getItem(LAST_VIEW) || ""; 
 function route() {
   if (newPageHash()) { showNewPage(); sdMode(); }
   else if (searchHash()) showSearchPage();
+  else if (harnessHash()) showHarnessPage();
   else if (overviewFamily()) {
     if (!document.body.classList.contains("overview-open")) showOverview();
     overview.showLane(laneHashId());  // a lane's details page, or (null) the Overview itself
@@ -2655,6 +2657,7 @@ function syncLayers(st, back) {
 }
 // the view of the page shown now (what route() last drew)
 const shownHash = () => (document.body.classList.contains("new-open") ? (sideHash() ? here() : "#new") : document.body.classList.contains("search-open") ? searchAt
+  : document.body.classList.contains("harness-open") ? "#harness"
   : document.body.classList.contains("overview-open")
   ? (overview.laneId() !== null ? "#lane=" + encodeURIComponent(overview.laneId()) : TAB_HASH[overviewTab] || "#sessions")
   : (state.selected ? "#s=" + encodeURIComponent(state.selected) : ""));
@@ -2740,6 +2743,7 @@ function showOverview() {
   leaveSession();
   setNewPage(false);
   setSearchPage(false);
+  setHarnessPage(false);
   setOverview(true);
   renderSidebar();
   setTitle(tl("common.overview"));
@@ -2756,6 +2760,7 @@ function showNewPage() {
   leaveSession();
   setOverview(false);
   setSearchPage(false);
+  setHarnessPage(false);
   setNewPage(true);
   renderSidebar();
   setTitle(tl("ui.newSession"));
@@ -2774,6 +2779,7 @@ function showSearchPage() {
     leaveSession();
     setOverview(false);
     setNewPage(false);
+    setHarnessPage(false);
     setSearchPage(true);
     renderSidebar();
     setTitle(tl("common.search"));
@@ -2783,6 +2789,30 @@ function showSearchPage() {
     updateJump();
   }
   search.show(here());
+}
+// the Harness page (/harness): the rules and the harness that enforces each (harness.js); a view of the main area like Search, with a
+// link of its own and a sidebar entry (#side-harness) beside Overview
+function showHarnessPage() {
+  if (document.body.classList.contains("harness-open")) { harness.show(); return; }
+  perfMark("harness");
+  leaveSession();
+  setOverview(false);
+  setNewPage(false);
+  setSearchPage(false);
+  setHarnessPage(true);
+  renderSidebar();
+  setTitle(tl("ui.hx.title"));
+  $("#title .name").textContent = tl("ui.hx.title");
+  clearHeaderBadges();
+  layoutHeader();
+  updateJump();
+}
+function setHarnessPage(on) {
+  if (document.body.classList.contains("harness-open") === on) return;
+  document.body.classList.toggle("harness-open", on);
+  $("#side-harness").classList.toggle("selected", on);
+  if (on) { $("#side-harness").setAttribute("aria-current", "page"); setTopMenu(false); harness.show(); }
+  else { $("#side-harness").removeAttribute("aria-current"); harness.hide(); }
 }
 function setSearchPage(on) {
   if (document.body.classList.contains("search-open") === on) return;
@@ -2808,6 +2838,7 @@ function retitle() {
   const on = (c) => document.body.classList.contains(c);
   if (on("overview-open")) setOverviewTitle();
   else if (on("new-open")) sdMode();
+  else if (on("harness-open")) { setTitle(tl("ui.hx.title")); $("#title .name").textContent = tl("ui.hx.title"); }
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
   else {
@@ -2869,6 +2900,7 @@ function selectSession(name, { force = false } = {}) {
   setOverview(false);
   setNewPage(false);
   setSearchPage(false);
+  setHarnessPage(false);
   if (!force && name === state.selected && state.es) return;
   aheadStop();   // a chat opened far back (a Search result) ends with its stream
   const switching = name !== state.selected;
@@ -4750,7 +4782,7 @@ window.matchMedia("(max-width: 760px)").addEventListener("change", (e) => {   //
   sideApply();
 });
 // the overview row closes the sliding sidebar as a session row does (also when the overview is already open)
-for (const id of ["#side-chat", "#side-ovw", "#side-new"]) $(id).addEventListener("click", (e) => { if (!(e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0)) setDrawer(false); });
+for (const id of ["#side-chat", "#side-ovw", "#side-new", "#side-harness"]) $(id).addEventListener("click", (e) => { if (!(e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0)) setDrawer(false); });
 
 /* ---------- the sidebar's search box ----------
    At the top of the sidebar on every page (the drawer's top on a phone). Enter opens the Search results page with the box's
@@ -5068,11 +5100,11 @@ paintShellTip();
   restoreHeld();   // what a reload left held for a sleeping session comes back before the chat is drawn
   const name = hashName();
   if (name) perfMark("restore", { session: name });
-  if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash()) {
+  if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash()) {
     // a phone or the installed app launched with no view: the view it was last on (a session still live), else the Overview
     const last = rememberedView(), lastName = hashName(last);
     navWrite(nav.cur, lastName !== null && state.byName.has(lastName) ? last : "#sessions", false);
-  } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash()) {
+  } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash()) {
     // a wide browser launched with no view: the Overview, not an empty "Select a session" page; the launch entry is
     // rewritten (replaceState), so Back is what it is for an /overview deep link
     navWrite(nav.cur, "#sessions", false);

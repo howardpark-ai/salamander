@@ -43,7 +43,7 @@
     const first = find("#chat > :first-child"), name = find("#title .name"), entry = find("#side-chat");
     if (!chatBootHolds(session, {
       drawn: !!first && first.getAttribute("data-i18n") !== "ui.chat.pick",   // the markup's own placeholder is gone
-      elsewhere: !!find("body.overview-open, body.new-open, body.search-open"),
+      elsewhere: !!find("body.overview-open, body.new-open, body.search-open, body.harness-open"),
       asleep: !!find("#title .dot.sleeping"),
       answered: !!entry && !entry.hidden,
       name: name ? name.textContent : "",

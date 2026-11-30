@@ -181,7 +181,7 @@ def test_the_entry_sits_under_overview_with_the_total_and_a_tap_filters_the_list
     put_prefs(served, {"collapsed": ["projects/gamma"], "showAll": True})                    # the gamma project is folded; background agents are shown
     open_panel(browser, served, width)
     e = browser.evaluate(ENTRY)
-    assert e["top"] == ["side-new", "side-ovw", "side-unread"] and e["tag"] == "BUTTON", e   # under Overview, a toggle and not a link
+    assert e["top"] == ["side-new", "side-ovw", "side-harness", "side-unread"] and e["tag"] == "BUTTON", e   # under Overview, a toggle and not a link
     assert (e["pressed"], e["label"], e["selected"], e["count"]) == ("false", "Unread", False, "6"), e
     assert e["countLabel"] == "6 unread replies in all agents", e
     # off: every row of the open projects, background agents too (Show all sessions is on), gamma folded to its heading

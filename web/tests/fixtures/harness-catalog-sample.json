@@ -1,0 +1,29 @@
+{
+  "generated_at": "2026-11-30T08:30:00Z",
+  "rows": [
+    {"harness": "reply-check.py", "rule": "Answer in the language the owner wrote in.", "kind": "hook", "is_code": true, "lead": "infra-lead",
+     "where": "scripts/ (Stop, PreToolUse, UserPromptSubmit)", "strength": "block",
+     "virtues": {"strength": "stops the step", "token": "0", "speed": "~20 ms per turn", "compute": "0", "availability": "every session", "coherence": "agrees with 2 others"}},
+    {"harness": "test-routing-guard.py", "rule": "Run tests on the build machine, never in the session's own pane.", "kind": "hook", "is_code": true, "lead": "infra-lead",
+     "where": "scripts/ (PreToolUse, Bash)", "strength": "block",
+     "virtues": {"strength": "stops the step", "token": "0", "speed": "~10 ms per command", "compute": "0", "availability": "every session", "coherence": "agrees"}},
+    {"harness": "write-up-check", "rule": "Leave a write-up at the moment something is recorded.", "kind": "mod", "is_code": true, "lead": "rules-lead",
+     "where": "session mod", "strength": "notify",
+     "virtues": {"strength": "tells the session", "token": "~300 per turn", "speed": "0", "compute": "0", "availability": "sessions with the mod", "coherence": "agrees"}},
+    {"harness": "rules-sweep", "rule": "Check the rule book for duplicates and contradictions once a day.", "kind": "job", "is_code": true, "lead": "rules-lead",
+     "where": "scheduled job, daily", "strength": "report",
+     "virtues": {"strength": "posts a report", "token": "~40000 per run", "speed": "minutes", "compute": "one headless run", "availability": "daily", "coherence": "agrees"}},
+    {"harness": "board-audit", "rule": "Check board items for stale and mismatched state twice a day.", "kind": "server-check", "is_code": true, "lead": "board-lead",
+     "where": "server, twice a day", "strength": "report",
+     "virtues": {"strength": "posts a report", "token": "0", "speed": "seconds", "compute": "server", "availability": "twice a day", "coherence": "agrees"}},
+    {"harness": "RULES.md:72", "rule": "Keep the notes short and dated.", "kind": "rulebook", "is_code": false, "lead": "rules-lead",
+     "where": "rule book", "strength": "notify",
+     "virtues": {"strength": "read at start", "token": "~60 per start", "speed": "0", "compute": "0", "availability": "every session", "coherence": "agrees"}},
+    {"harness": "RULES.md:32", "rule": "Write only what the owner needs in a reply to the owner.", "kind": "rulebook", "is_code": false, "lead": null,
+     "where": "rule book", "strength": "text-only", "note": "extra keys are ignored"},
+    {"harness": "rules skill", "rule": "A repeated problem moves down the ladder: spoken, written, code.", "kind": "skill", "is_code": false, "lead": "rules-lead",
+     "where": "rule book and the rules skill", "strength": "text-only",
+     "virtues": {"strength": "none", "token": "~900 when loaded", "speed": "0", "compute": "0", "availability": "when the skill is read", "coherence": "agrees"}}
+  ],
+  "source_count": 3
+}

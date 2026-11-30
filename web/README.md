@@ -1565,6 +1565,27 @@ server sends back only the matches, as short snippets, never a transcript.
 Same access as every other `/api` route (sala-web has no login of its own; it listens on a unix socket behind the access proxy).
 Tests: `tests/test_search.py` (the core over a fixture tree), `tests/test_search_api.py`, `tests/test_search_ui.py`.
 
+## Harness
+
+The **Harness** page (`/harness`, the sidebar entry between *Overview* and *Unread*) lists the rules sessions must follow and the
+harness (a hook, a scheduled job, an audit, or only text) that enforces each. It writes nothing and holds no text of its own: it
+draws the rows of one JSON file that another program generates (`harness.py`, `GET /api/harness`, `static/harness.js`,
+`static/harness.css`). The file is read again on each request. The format is in [`docs/harness-catalog.md`](../docs/harness-catalog.md);
+the sample in `tests/fixtures/harness-catalog-sample.json` follows it.
+
+- **The data path** is `$SALA_HARNESS_CATALOG` (also a line `SALA_HARNESS_CATALOG=...` in sala's config file); when unset,
+  `~/.local/share/sala/harness-catalog.json`. A missing or unreadable file gives the page an empty state ("No catalog
+  file yet" and the path), never an error page.
+- **The page** has a header line (*generated from sources*, the file's `generated_at`, the number of rows shown), the chips
+  *All*, *Text* (`is_code` false), *Code* (`is_code` true) and *Text only* (`strength` `text-only`), the strength legend and one card
+  per row: harness, rule, kind, lead, where, strength. A lead the file does not give is a dash; the page never works one out. A row's
+  *Details* button opens its virtues (strength, token, speed, compute, availability, coherence; a missing value is blank).
+- **Tips open on a click only**: the legend and each *Details* box open on a click or a tap and shut on a second click, a press
+  elsewhere or Escape. Hover and focus alone never open them.
+
+Tests: `tests/test_harness.py` (the loader and the endpoint), `tests/test_harness_ui.py` (a headless Chromium: the sidebar entry,
+the chips, the click-only tips, the empty state, both palettes, a phone's width).
+
 ## Machines
 
 The third Overview tab (`/machines`, next to Agents and Schedules) shows which version of each tool every machine runs: **Machines**, one card per machine, with a
