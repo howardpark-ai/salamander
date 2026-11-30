@@ -89,7 +89,7 @@ def test_android_tap_opens_the_menu_and_each_entry_opens_its_input(served, brows
     opened = browser.evaluate(STATE)
     assert opened["shown"] is True and opened["expanded"] == "true", opened
     assert opened["role"] == "menu" and opened["label"] == "Attach menu"
-    assert [(i["text"], i["role"]) for i in opened["items"]] == [("Photos and videos", "menuitem"), ("Files and camera", "menuitem")]
+    assert [(i["text"], i["role"]) for i in opened["items"]] == [("Photos and videos", "menuitem"), ("Files and camera", "menuitem"), ("Paste image", "menuitem")]
     assert all(i["h"] >= 44 for i in opened["items"]), opened["items"]
     # the composer and the chat do not move when the menu opens
     assert opened["composer"] == before["composer"] and opened["chat"] == before["chat"] and opened["input"] == before["input"], (before, opened)
@@ -153,6 +153,8 @@ def test_menu_closes_on_a_tap_outside_escape_and_focus_leaving_it(served, browse
     assert browser.evaluate(STATE)["shown"] is True
     browser.evaluate("document.getElementById('attach-menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))")
     assert browser.evaluate(STATE)["active"] == "attach-files"
+    browser.evaluate("document.getElementById('attach-menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))")
+    assert browser.evaluate(STATE)["active"] == "attach-paste"
     browser.evaluate("document.getElementById('attach-menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))")
     assert browser.evaluate(STATE)["active"] == "attach-photos"
 

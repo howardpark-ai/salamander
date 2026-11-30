@@ -4306,10 +4306,33 @@ function send() {
 // The editor's own handlers run after these (EditorView.domEventHandlers, returning true cancels them): a paste of text,
 // plain or with an HTML flavour, is the editor's, which inserts its plain text as one undo step; images never reach it
 // (an image-only paste would otherwise replace the selection with nothing).
+// A passive trace of what the composer receives on a paste, readable in the console as window.__salaPasteLog: the last
+// PASTE_LOG_MAX events (paste, beforeinput, input), each with its type, inputType, the kind and type of every dataTransfer item
+// and the number of <img> in the editable; no file bytes, no network, no storage. It reads `items`, not `files`: Chromium
+// encodes a clipboard image when `files` is first read. It exists to show what a phone's long-press Paste delivers.
+const PASTE_LOG_MAX = 40;
+window.__salaPasteLog = [];
+function logPasteEvent(e) {
+  try {
+    const dt = e.clipboardData || e.dataTransfer;
+    // a keystroke is no paste: beforeinput and input are logged only when they carry a DataTransfer or a paste, drop or replacement
+    if (e.type !== "paste" && !dt && !/^insert(FromPaste|FromDrop|ReplacementText)/.test(e.inputType || "")) return false;
+    window.__salaPasteLog.push({
+      at: Math.round(performance.now()), type: e.type, inputType: e.inputType || "",
+      items: dt ? [...(dt.items || [])].map((i) => i.kind + ":" + i.type) : null,
+      types: dt ? [...(dt.types || [])] : null,
+      data: typeof e.data === "string" ? e.data.length : null,
+      imgs: document.querySelectorAll("#input img:not(.cm-widgetBuffer)").length,
+    });
+    if (window.__salaPasteLog.length > PASTE_LOG_MAX) window.__salaPasteLog.splice(0, window.__salaPasteLog.length - PASTE_LOG_MAX);
+  } catch (err) { /* a trace never breaks a paste */ }
+  return false;
+}
 function composerImageHandlers() {
   return cm6Composer.EditorView.domEventHandlers({
-    paste: (e) => attach.handlePaste(e),
-    beforeinput: (e) => attach.handleBeforeInput(e),
+    paste: (e) => logPasteEvent(e) || attach.handlePaste(e),
+    beforeinput: (e) => logPasteEvent(e) || attach.handleBeforeInput(e),
+    input: logPasteEvent,
     // files dropped on the editor are the window's drop handler's (below); the editor must not read them as text
     drop(e) { return !!(e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length); },
   });

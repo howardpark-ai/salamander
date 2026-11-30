@@ -197,3 +197,87 @@ def test_a_file_chip_shows_progress_and_an_error_and_remove_stops_the_upload(ser
     assert got["bad"] == "chip file failed" and got["badMeta"] == "Failed: file too large (limit 500 MB)", got
     assert "file too large" in got["badTitle"] and got["aborted"] == 1 and got["left"] == [902], got
     assert got["sendWithOnlyAnError"] is True, got  # a chip that failed is nothing to send
+
+
+# ---- "Paste image" in the Android attach menu, and the paste log ----
+ANDROID_UA = ("Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36")
+
+WAIT_STATUS = """
+new Promise((res) => { const t0 = Date.now(); (function poll() {
+  const s = document.querySelector("#send-status").textContent;
+  if (s || Date.now() - t0 > 5000) res({ status: s, chips: document.querySelectorAll("#chips .chip").length });
+  else setTimeout(poll, 50);
+})(); })
+"""
+
+
+def open_android(served, browser) -> None:
+    browser.send("Emulation.setUserAgentOverride", {"userAgent": ANDROID_UA})
+    browser.open(f"{served['url']}/#s={NAME}")
+    browser.wait_ready(CHAT_READY)
+
+
+def mock_clipboard(browser, body: str) -> None:
+    """Replace navigator.clipboard with an object whose read() is `body` (a headless page has no real clipboard to fill)."""
+    browser.evaluate(f"(() => {{ Object.defineProperty(navigator, 'clipboard', {{ configurable: true, value: {{ read: async () => {{ {body} }} }} }}); return true; }})()")
+
+
+def tap_paste_entry(browser) -> None:
+    browser.evaluate("(() => { const a = document.getElementById('attach'); a.focus(); a.click(); "
+                     "document.getElementById('attach-paste').click(); return true; })()")
+
+
+def test_the_android_menu_has_a_paste_image_entry_that_attaches_a_clipboard_image(served, browser):
+    open_android(served, browser)
+    jpeg = bytes([255, 216, 255, 1, 2, 3])
+    b64 = base64.b64encode(PNG).decode()
+    mock_clipboard(browser, f"""const bytes = Uint8Array.from(atob({json.dumps(b64)}), (c) => c.charCodeAt(0));
+      return [{{ types: ["text/plain", "image/png"], getType: async (t) => new Blob([t === "image/png" ? bytes : "x"], {{ type: t }}) }},
+              {{ types: ["image/jpeg"], getType: async (t) => new Blob([new Uint8Array({list(jpeg)})], {{ type: t }}) }}];""")
+    assert browser.evaluate("document.getElementById('attach-paste').textContent") == "Paste image"
+    tap_paste_entry(browser)
+    got = browser.evaluate(WAIT_CHIPS % 2)
+    assert got["chips"] == 2 and got["uploading"] == 0 and got["status"] == "", got   # one chip per ClipboardItem
+    uploads = served["settings"].uploads_dir
+    stored = sorted((uploads / n).read_bytes() for n in got["names"])
+    assert stored == sorted([PNG, jpeg]), stored
+    assert browser.evaluate("document.getElementById('attach-menu').classList.contains('on')") is False
+
+
+def test_paste_image_with_no_image_a_refusal_or_no_api_says_so(served, browser):
+    open_android(served, browser)
+    mock_clipboard(browser, 'return [{ types: ["text/plain"], getType: async () => new Blob(["hi"], { type: "text/plain" }) }];')
+    tap_paste_entry(browser)
+    got = browser.evaluate(WAIT_STATUS)
+    assert got == {"status": "No image on the clipboard.", "chips": 0}, got
+    browser.evaluate("(() => { document.getElementById('send-status').textContent = ''; return 1; })()")
+    mock_clipboard(browser, 'throw new DOMException("denied", "NotAllowedError");')
+    tap_paste_entry(browser)
+    got = browser.evaluate(WAIT_STATUS)
+    assert got["status"] == "The clipboard could not be read (NotAllowedError)." and got["chips"] == 0, got
+    browser.evaluate("(() => { document.getElementById('send-status').textContent = ''; "
+                     "Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }); return 1; })()")
+    tap_paste_entry(browser)
+    got = browser.evaluate(WAIT_STATUS)
+    assert got == {"status": "This browser cannot read the clipboard from a page.", "chips": 0}, got
+
+
+def test_a_paste_log_keeps_the_kinds_of_what_the_composer_received_and_no_bytes(served, browser):
+    browser.open(f"{served['url']}/#s={NAME}")
+    browser.wait_ready(CHAT_READY)
+    browser.evaluate("""(() => { const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array(16)], "pasted.png", { type: "image/png" }));
+      document.querySelector("#input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      const bi = new DataTransfer(); bi.items.add(new File([new Uint8Array(16)], "k.png", { type: "image/png" }));
+      document.querySelector("#input").dispatchEvent(new InputEvent("beforeinput", { inputType: "insertFromPaste", dataTransfer: bi, bubbles: true, cancelable: true }));
+      document.querySelector("#input").dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "a", bubbles: true, cancelable: true }));
+      return 1; })()""")
+    log = browser.evaluate("window.__salaPasteLog")
+    assert [(e["type"], e["inputType"], e["items"]) for e in log] == [
+        ("paste", "", ["file:image/png"]), ("beforeinput", "insertFromPaste", ["file:image/png"])], log   # the keystroke is not logged
+    assert all(set(e) == {"at", "type", "inputType", "items", "types", "data", "imgs"} for e in log), log
+    # bounded: text pastes past the limit drop the oldest
+    browser.evaluate("""(() => { for (let i = 0; i < 60; i++) { const dt = new DataTransfer(); dt.setData("text/plain", "x");
+      document.querySelector("#input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true })); }
+      return 1; })()""")
+    assert browser.evaluate("window.__salaPasteLog.length") == 40

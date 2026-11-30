@@ -598,6 +598,7 @@ window.SALA_I18N_EN = {
   "ui.cmp.indent": "Indent",
   "ui.cmp.menu": "Attach menu",
   "ui.cmp.outdent": "Outdent",
+  "ui.cmp.paste": "Paste image",
   "ui.cmp.photos": "Photos and videos",
   "ui.cmp.reply": "Replying to",
   "ui.cmp.replyDrop": "Stop replying to this line",

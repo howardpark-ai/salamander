@@ -84,6 +84,12 @@ line: measure from a shell outside a Claude session and re-measure it alone.
 
 ## Per suite
 
+### A copied screenshot can be attached on Android with "Paste image", and the composer keeps a paste trace: `web/tests/test_composer_attach.py` +3 (browser), `web/tests/test_attach_menu.py` follows the third entry (Mon Nov 30th 2026)
+
+The path guarded: a screenshot the owner copied on a phone reaches the message. The long-press Paste on Android Chrome did not attach it, so the attach menu has a third entry that reads the clipboard in the tap; a silent no-op there would look like a lost image.
+Held (a headless Chromium, `navigator.clipboard.read` replaced by a stub; GitHub CI runs it): with an Android user agent the menu's third entry reads "Paste image"; a clipboard of two items (a png beside text, a jpeg) makes two chips whose stored bytes are the images', and the menu closes; a clipboard with no image says "No image on the clipboard.", a refused read names the error (`NotAllowedError`), and no clipboard API says so, each with no chip. `window.__salaPasteLog` holds the paste and the `insertFromPaste` beforeinput as type, inputType and `kind:type` of each item, not a keystroke, no file bytes, and never more than 40 entries.
+Not covered, and why: what an Android phone's long-press Paste or Gboard's clipboard chip delivers (no phone here; the log is how to find out), the real permission bubble of `clipboard.read()`.
+
 ### The page at /v3 shows the open session's work as a spinner above the composer: `web/tests/test_v3_work_ui.py`, new, 19 (16 in a browser) (Mon Nov 30th 2026)
 
 The path guarded: on `/v3` the working cue is a spinner pinned between the thread and the composer, drawn from the status the header already writes; a change that left the header's badge or busy dot drawn, drew the spinner for a session that waits for the reader, let it scroll with the thread, left it off the composer's edge, or touched the page at `/` would be a regression.

@@ -194,11 +194,16 @@ sala is, *Deploying* below.
     box in the pane"), and the terminal tab is the way to type to it.
 - Sending is allowed while the session is busy: Claude Code queues the prompt.
 - Images and files: pasted into the composer, dropped on the page, or picked with the attach button beside it (a file chooser
-  for any file; on Android the attach button opens a two-entry menu instead: "Photos and videos" (`#photo-input`,
-  `accept="image/*,video/*"`, which Chrome shows as the photo picker) and "Files and camera" (`#file-input`, no accept
-  list, the chooser with the camera). The menu (`#attach-menu`, `role="menu"`) is a popup over the composer that closes on an
+  for any file; on Android the attach button opens a three-entry menu instead: "Photos and videos" (`#photo-input`,
+  `accept="image/*,video/*"`, which Chrome shows as the photo picker), "Files and camera" (`#file-input`, no accept
+  list, the chooser with the camera) and "Paste image" (`#attach-paste`: `navigator.clipboard.read()` inside the tap, one
+  picture per clipboard item, the same upload path; an empty clipboard, a refused read and a browser with no clipboard API each
+  say so in the status line). The menu (`#attach-menu`, `role="menu"`) is a popup over the composer that closes on an
   outside tap, Escape or focus leaving it, and does not move the composer. Android is detected by the user agent
-  (`/\bAndroid\b/` on `navigator.userAgent`); every other platform's tap goes straight to the chooser, as before. A paste
+  (`/\bAndroid\b/` on `navigator.userAgent`); every other platform's tap goes straight to the chooser, as before.
+  `window.__salaPasteLog` (in the browser console) lists the last 40 `paste`, `beforeinput` and `input` events that carried a
+  paste, a drop or a replacement: type, `inputType`, the `kind:type` of each `dataTransfer` item and the number of `<img>` in the editable (no
+  file bytes; kept in memory only). It shows what a phone's long-press Paste delivers to the composer. A paste
   or a drop does not reach the composer there). A paste takes its images from `clipboardData.files`, and reads `.items` only when
   files is empty: Chromium makes a new `File` for every `getAsFile()` call (`image.png`, `lastModified` = now), so
   reading both attached two chips for one paste. One gesture is one chip whichever
