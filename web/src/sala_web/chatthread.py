@@ -56,6 +56,11 @@ needs the mark. A message the owner types afterwards is theirs as always, and an
 The transcript does not say that a turn ended when there is no such line (an interrupt that wrote none, a command with neither output nor reply, a turn an
 API error or a restart cut off): it stays open, and the next delivered message's reply counts as that turn's.
 
+A SEARCH RESULT'S MESSAGE (`entry=<pos>`, entry_answer): the thread above keeps back whatever is no part of it, yet Search finds every text of every
+transcript. The one message at the result's line is read on its own, as the session's page draws it, from the session's transcript or, with `session`,
+another one in the same folder (before a /clear), and the page draws it in place. Pages across a compaction need nothing of the kind: a compaction
+boundary is a line like any other, every cursor is a byte offset in one file, and `before` and `around` read straight through it.
+
 PAGES hold whole turns and every cursor is a line's start, as in chatkeep. A read starts at a line that starts a turn whatever came before it (the first user
 or queued line after a closing reply that is neither a hook's follow-up, which belongs to the turn before, nor a command's caveat), so a page, an older page
 and the live appends (read_from) give the same thread. The end of the file is read in segments, newest first, none read twice, and a page that holds a message
@@ -493,6 +498,25 @@ def tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool = Fal
             cache.clear()
         cache[key] = hit = (stamp, (msgs, cursor, end, sel.open))
     return hit[1]
+
+
+def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None, host: str) -> dict:
+    """The answer of GET /api/chat/thread?entry=<pos>[&session=<claude session id>]: the one message a Search result names, as the session's own page draws
+    it, whether or not the thread keeps it (a reply to a delivered turn, text on the way to a tool call, a line before a compaction, a line of an earlier
+    transcript of the session). `session` names another transcript in the folder of the session's own (a /clear starts one); any other id, or one whose file
+    is not there, gives no message. Nothing is added to the thread: the page shows the message where its time puts it."""
+    path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
+    msgs: list[dict] = []
+    if path is not None:
+        sid = sess.session_id
+        if session and session != sid:
+            other = path.parent / f"{session}.jsonl" if TR.UUID_RE.match(session) else None
+            path, sid = (other, session) if other is not None and other.is_file() else (None, sid)
+        m = TR.read_entry(path, sid, at) if path is not None else None
+        if m is not None:
+            msgs = CK.with_cards([dict(m)], host)
+    return {"session": name, "messages": msgs, "entry": True, "busy": False,
+            "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}
 
 
 def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, around, after, host: str, cache: dict,

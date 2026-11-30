@@ -462,6 +462,16 @@ def _parse_raw(line: bytes, session_id: str, path: Path, at: int) -> dict | None
     return parse_line(as_delivered(path, at, d), session_id) if isinstance(d, dict) else None
 
 
+def read_entry(path: Path, session_id: str, at: object) -> dict | None:
+    """The display message of the one line that starts at byte `at` (a search result's `pos`), whatever a thread would keep back; None when that line
+    shows nothing. A bad cursor raises BadCursor."""
+    at = check_cursor(path, at)
+    with path.open("rb") as f:
+        f.seek(at)
+        line = f.readline()
+    return _parse_raw(line, session_id, path, at) if line.endswith(b"\n") else None
+
+
 def complete_end(path: Path) -> int:
     """Offset just past the last newline (a line still being written is left for the next read)."""
     size = path.stat().st_size
