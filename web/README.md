@@ -1123,6 +1123,17 @@ characters). The command (`SALA_WEB_SALA_CMD`, default `sala`, found on PATH or 
 in the background when a read finds the last one older than 10 minutes, never for a request; when it fails, times out (5 s; the command and
 its children are stopped) or prints nothing the key is not there, and that result is kept for the same 10 minutes. `/v3` shows the line as the last row of the ⋯ menu (`v3.js` reads a copy of the page's own `api/config` answers, so it adds no request).
 
+**The sender line.** On `/v3` the first reply of each run of consecutive replies has a line above it with a small avatar (the name's first
+code point) and the sender's name; the owner's own messages have none and stay on the right. `static/v3-names.js` adds the line after the thread
+is drawn (a `MutationObserver` on `#chat`, one pass per batch of changes, the cost kept in the performance mark `v3-names:pass`); `renderMessage`
+and the chat layer's `nodeOf` are untouched. A message of tool calls and thinking alone (`.tools-only`) and a hidden one neither start nor end
+a run; an owner's bubble, one still on its way too, ends it. In daily mode the name is the chat session's display name, only in the chat
+session's own thread: `GET /api/config` carries it as `chatName` (`config.chat_name`: sala's `SALA_CHAT_NAME`, else the session's last word
+capitalized, at most 40 characters; the key is not there when no chat session is set, which is the one change to the old page's `api/config`
+answer; the old page ignores it). In advanced mode (the attribute `data-advanced` on `<html>`, which a later stage writes) it is the open
+session's name. The avatar's accessible text is `v3.names.avatar`. The look is `static/v3-names.css`, every rule under `html[data-ui="v3"]`.
+Tests: `tests/test_v3_names.py` (the config key, the page, the sheet's scope, the words) and `tests/test_v3_names_ui.py` (browser).
+
 `SALA_WEB_V3_LINK` (sala's config file or the environment; `1`, `on`, `yes` or `true`; off by default) adds a last row to the old page's ⋯
 menu, "Open the new page", a link to `/v3` in the same window. With it off the old page has no such row.
 

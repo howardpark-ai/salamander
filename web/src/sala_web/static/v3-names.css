@@ -1,0 +1,36 @@
+/* The /v3 page's sender line (v3-names.js): a small avatar and the name above the first reply of a run of replies. The server puts this sheet in
+   the page at /v3 only, and every rule sits under html[data-ui="v3"], so none can reach the old page. The line sits at the left edge of the reply
+   under it; the colours are the page's own (--muted on --bg is above 4.5:1 in both palettes). */
+html[data-ui="v3"] #chat .msg.assistant > .v3-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--muted);
+}
+/* a reply whose every other part the page has hidden (an open question its card carries) shows no line either */
+html[data-ui="v3"] #chat .msg.assistant > .v3-who:not(:has(~ :not([hidden]))) { display: none; }
+html[data-ui="v3"] #chat .v3-avatar {
+  flex: none;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 12px;
+  line-height: 1;
+  font-weight: 600;
+}
+html[data-ui="v3"] #chat .v3-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

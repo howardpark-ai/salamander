@@ -810,5 +810,6 @@ window.SALA_I18N_KO = {
   "v3.menu.pages": "\ud398\uc774\uc9c0",
   "v3.menu.screens": "\ud654\uba74",
   "v3.menu.settings": "\uc124\uc815",
+  "v3.names.avatar": "{name}\uc758 \ud504\ub85c\ud544",
   "v3.work.label": "\uc791\uc5c5 \uc911"
 };
