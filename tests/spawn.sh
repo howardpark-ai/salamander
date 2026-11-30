@@ -139,7 +139,7 @@ sessions() { tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -v '^kee
 fakeenv() { tmux set-environment -g FAKE_SESSION_ID "$1"; tmux set-environment -g FAKE_NAME "$2"; }   # what the next spawned fake claude registers as
 list() { printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "${4:-}" >> "$HOME/listed.txt"; rebuild_rec; }   # <page key> <name> <mandate> [front|back]: the record's agents map (front unless the name ends -main/-press/-fr/-sl/-rs/-slq/-plan is the default)
 unlist() { sed -i "/\t$1\t/d" "$HOME/listed.txt"; rebuild_rec; }
-cmdline() { grep -m1 '^python3 ~/stackshot/stackshot/fleet/client.py post project-agent ' <<< "$1"; }   # <output> → the register command, the stdout line at column 0 (the refusal's own copy on stderr is not at column 0)
+cmdline() { grep -m1 '^python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent ' <<< "$1"; }   # <output> → the register command, the stdout line at column 0 (the refusal's own copy on stderr is not at column 0)
 noaddpage() { ! grep -qE 'ADD-TO-PAGE|^agents:|^ +background:|Add the line|add the line|Please add this' <<< "$1"; }   # <text> → true when it holds no page-edit instruction or YAML block
 touch "$HOME/pages/projects/foo.md" "$HOME/pages/projects/demo-docs.md" "$HOME/pages/example/ops.md"
 : > "$HOME/listed.txt"; rebuild_rec
@@ -200,12 +200,13 @@ rebuild_rec
 echo "== not listed: exit 3, the register command (no page edit), nobody messaged"
 run gamma-foo-main --project projects/foo --role front --dry-run
 [ "$RC" = 3 ] && has "$OUT" "'gamma-foo-main' is not on the agents map of projects/foo" && ok "a front agent not listed: exit 3" || bad "unlisted front: rc=$RC — $OUT"
-[ "$(sed -n '/^REGISTER: /,$p' <<< "$OUT" | grep -v '^   ' | paste -sd'|' -)" = 'REGISTER: projects/foo|python3 ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-main --role <role> --front --mandate "<one line>"' ] && ok "stdout: REGISTER: projects/foo, then the post project-agent command (project, name, role, --front, the mandate placeholder)" || bad "block: $OUT"
-noaddpage "$OUT" && has "$OUT" "Register it, then spawn again: python3 ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-main" && ok "the refusal names only the register command: no ADD-TO-PAGE, no YAML block, no instruction to edit the page" || bad "page edit in the refusal: $OUT"
+[ "$(sed -n '/^REGISTER: /,$p' <<< "$OUT" | grep -v '^   ' | paste -sd'|' -)" = 'REGISTER: projects/foo|python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-main --role <role> --front --mandate "<one line>"' ] && ok "stdout: REGISTER: projects/foo, then the post project-agent command (project, name, role, --front, the mandate placeholder)" || bad "block: $OUT"
+noaddpage "$OUT" && has "$OUT" "Register it, then spawn again: python3 $ROOT/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-main" && ok "the refusal names only the register command: no ADD-TO-PAGE, no YAML block, no instruction to edit the page" || bad "page edit in the refusal: $OUT"
 L77="Title: $(printf '%*s' 70 '' | tr ' ' x)"
 run gamma-foo-worker --project projects/foo --role back --mandate "# $L77"$'\n'"second line" --dry-run
 [ "$RC" = 3 ] && [ "$(sed -n '/^REGISTER: /,$p' <<< "$OUT" | grep -v '^   ' | sed -n 1p)" = "REGISTER: projects/foo" ] && cmdline "$OUT" | grep -q -- ' gamma-foo-worker --role <role> --back --mandate ' && noaddpage "$OUT" && ok "a back agent: the command says --back" || bad "back block: $OUT"
-[ "$(cmdline "$OUT")" = "python3 ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-worker --role <role> --back --mandate \"${L77:0:70}\"" ] && ok "the mandate line: the heading's # stripped, cut to 70 characters, double-quoted as the command's --mandate" || bad "value: '$(cmdline "$OUT")'"
+[ "$(cmdline "$OUT")" = "python3 $ROOT/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-worker --role <role> --back --mandate \"${L77:0:70}\"" ] && ok "the mandate line: the heading's # stripped, cut to 70 characters, double-quoted as the command's --mandate" || bad "value: '$(cmdline "$OUT")'"
+[ -n "$(cmdline "$OUT")" ] && grep -qF "run ~/stackshot/stackshot/fleet/client.py post project-agent " <<< "$(cmdline "$OUT")" && ! grep -qE "python3 [^ ]+ post project-agent" <<< "$(cmdline "$OUT")" && ok "the REGISTER command runs through the key wrapper (run <client> post ...), not the bare client" || bad "REGISTER command is bare: $(cmdline "$OUT")"
 K75=$(python3 -c 'print("あ"*75)')
 run gamma-foo-k --project projects/foo --role back --mandate "$K75" --dry-run
 V=$(cmdline "$OUT" | sed 's/.* --mandate "\(.*\)"$/\1/'); [ "$RC" = 3 ] && [ "$(python3 -c 'import sys; print(len(sys.argv[1]))' "$V")" = 70 ] && [ "$V" = "${K75:0:70}" ] && ok "a Japanese line is cut at 70 characters, never mid-character" || bad "korean: '$V'"
@@ -441,7 +442,7 @@ SALA_SLACK_CWD="$SLACKD" run gamma-foo-sl --side --fork-of gamma-foo-fr --surfac
 [ "$RC" != 0 ] && has "$OUT" "--side takes no --surface" && ok "a side session takes no --surface" || bad "side surface: rc=$RC — $OUT"
 unlist gamma-foo-sl
 SALA_SLACK_CWD="$SLACKD" run gamma-foo-sl --project projects/foo --role front --surface slack --dry-run
-[ "$RC" = 3 ] && grep -qx 'python3 ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-sl --role sl --front --surface slack --mandate "<one line>"' <<< "$OUT" && ok "an unlisted slack agent: the register command it prints carries --surface slack" || bad "slack register: rc=$RC — $OUT"
+[ "$RC" = 3 ] && grep -qx 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-sl --role sl --front --surface slack --mandate "<one line>"' <<< "$OUT" && ok "an unlisted slack agent: the register command it prints carries --surface slack" || bad "slack register: rc=$RC — $OUT"
 run gamma-foo-sl --project projects/foo --role front --dry-run
 [ "$RC" = 3 ] && ! has "$OUT" "--surface" && ok "an unlisted sala agent: the register command carries no --surface" || bad "sala register: rc=$RC — $OUT"
 list projects/foo gamma-foo-sl "chat front"
@@ -596,7 +597,7 @@ enq --plan spawn gamma-foo-plan --project projects/foo --role front --mandate $'
 
 echo "== the queue, a refusal at queue time: not listed → exit 3 with the register command unindented, nothing queued, no file; a record that cannot answer → exit 6"
 enq spawn gamma-foo-new --project projects/foo --role back --mandate "new work" --from sala-test-h --words "make gamma-foo-new"
-[ "$RC" = 3 ] && has "$OUT" "did not pass (exit 3) — nothing queued" && grep -qx 'REGISTER: projects/foo' <<< "$OUT" && grep -qxF 'python3 ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-new --role new --back --mandate "new work"' <<< "$OUT" && noaddpage "$OUT" && ok "exit 3, the REGISTER: line and the command once more at column 0 (the web layer reads it), no ADD-TO-PAGE" || bad "unlisted at queue: rc=$RC — $OUT"
+[ "$RC" = 3 ] && has "$OUT" "did not pass (exit 3) — nothing queued" && grep -qx 'REGISTER: projects/foo' <<< "$OUT" && grep -qxF 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-foo-new --role new --back --mandate "new work"' <<< "$OUT" && noaddpage "$OUT" && ok "exit 3, the REGISTER: line and the command once more at column 0 (the web layer reads it), no ADD-TO-PAGE" || bad "unlisted at queue: rc=$RC — $OUT"
 [ "$(queued)" = 0 ] && [ "$(nmandates)" = 0 ] && ok "nothing queued, the mandate file removed" || bad "left: $(ls "$OPS" "$MANDATES" 2>/dev/null)"
 enq spawn gamma-nope-main --project projects/nope --role front --from t --words w
 [ "$RC" = 1 ] && has "$OUT" "did not pass (exit 6)" && has "$OUT" "has no project projects/nope" && [ "$(queued)" = 0 ] && ! grep -q "^NO-PAGE" <<< "$OUT" && ok "a project the record does not have, at queue time: the plan fails (exit 6), nothing queued, no NO-PAGE line" || bad "no project at queue: rc=$RC — $OUT"
@@ -701,9 +702,9 @@ run gamma-bar-main --project projects/foo --role front --dry-run
 has "$OUT" "client.py post project-agent projects/foo gamma-bar-main --role <role> --front" && ok "the refusal names stackshot's register command (post project-agent)" || bad "register hint: $OUT"
 # the role is the part of the name after the project's name, cut by the -main agent the record gives (gamma-rec-main gives gamma-rec-)
 run gamma-rec-scout --project projects/foo --role back --mandate "scout the queue" --dry-run
-[ "$RC" = 3 ] && [ "$(cmdline "$OUT")" = 'python3 ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-rec-scout --role scout --back --mandate "scout the queue"' ] && [ "$(sed -n '/^REGISTER: /,$p' <<< "$OUT" | grep -v '^   ' | grep -c .)" = 2 ] && noaddpage "$OUT" && ok "an unlisted back agent of a project with a -main agent: the command carries --role scout (the part after gamma-rec-), --back and the mandate; stdout is the two lines only" || bad "role cut: rc=$RC — $OUT"
+[ "$RC" = 3 ] && [ "$(cmdline "$OUT")" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-rec-scout --role scout --back --mandate "scout the queue"' ] && [ "$(sed -n '/^REGISTER: /,$p' <<< "$OUT" | grep -v '^   ' | grep -c .)" = 2 ] && noaddpage "$OUT" && ok "an unlisted back agent of a project with a -main agent: the command carries --role scout (the part after gamma-rec-), --back and the mandate; stdout is the two lines only" || bad "role cut: rc=$RC — $OUT"
 run gamma-rec-main2 --project projects/foo --role front --dry-run
-[ "$RC" = 3 ] && [ "$(cmdline "$OUT")" = 'python3 ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-rec-main2 --role main2 --front --mandate "<one line>"' ] && ok "a front agent with no mandate: --role cut the same way, the mandate placeholder" || bad "role cut front: rc=$RC — $OUT"
+[ "$RC" = 3 ] && [ "$(cmdline "$OUT")" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo gamma-rec-main2 --role main2 --front --mandate "<one line>"' ] && ok "a front agent with no mandate: --role cut the same way, the mandate placeholder" || bad "role cut front: rc=$RC — $OUT"
 mkrec 5 '{"projects/foo": {"gamma-rec-solo": [true, "a"], "gamma-rec-b-main": [true, "b"], "gamma-rec-a-main": [true, "a main"], "gamma-rec-0-main": [false, "a back entry ending in -main"]}}'
 run gamma-rec-new --project projects/foo --role front --dry-run
 [ "$RC" = 3 ] && has "$OUT" "main agent: gamma-rec-a-main" && ok "the project's main is a front entry ending in -main (the first of two by name; a back entry ending so does not count)" || bad "main: rc=$RC — $OUT"

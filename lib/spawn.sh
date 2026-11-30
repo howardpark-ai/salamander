@@ -509,7 +509,7 @@ register_cmd() {  # <page key> <front|back, or empty for either> <name> <mandate
     pre=$(contact_stem "$pmain")   # the project's name is its contact's without the ending; the role is the part of NAME after it
     if [ -n "$pre" ] && [ "${name#"$pre"-}" != "$name" ] && [ -n "${name#"$pre"-}" ]; then role=${name#"$pre"-}; fi
     case "$r" in front) flag=--front ;; back) flag=--back ;; *) flag='--front|--back' ;; esac
-    printf 'python3 ~/stackshot/%s post project-agent %s %s --role %s %s%s --mandate %s' "$rel" "$key" "$name" "$role" "$flag" "${sf:+ --surface $sf}" "$([ -n "$line" ] && shell_dq "$line" || echo '"<one line>"')"
+    printf 'python3 %s run ~/stackshot/%s post project-agent %s %s --role %s %s%s --mandate %s' "$SALA_FORM_PY" "$rel" "$key" "$name" "$role" "$flag" "${sf:+ --surface $sf}" "$([ -n "$line" ] && shell_dq "$line" || echo '"<one line>"')"
 }
 refuse_unlisted() {  # <page key> <role> <what the record said> [the project's contact] — the refusal (stderr), the marker and the register command (stdout), exit 3; nobody is messaged
     local line cmd; line=$(mandate_line); cmd=$(register_cmd "$1" "$2" "$NAME" "$line" "${4:-}" "$SURFACE")

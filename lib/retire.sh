@@ -188,7 +188,7 @@ retire_gate_exempt() {  # → 0 when this session is on the closed exceptions li
     agent_gate_exempt "$name" "$(if side_is "$name"; then echo 1; else echo 0; fi)" 0 "$(_row_no_role "$name")"
 }
 retire_blind_warn() {  # → the loud line for a non-exempt session whose project could not be found because stackshot's project record could not answer: nobody was asked, the entry may stay on a project
-    echo "⚠ stackshot was NOT asked to take '$name' off a project: no project is known for it and $RETIRE_PROJ_BLIND. If '$name' is a project agent its entry stays on the project's record: once the record is fresh, take it off with: python3 $(stackshot_client 2>/dev/null || echo '<stackshot client.py>') post project-agent-retire <project page key> $name --sender $SALA_RETIRE_SENDER"
+    echo "⚠ stackshot was NOT asked to take '$name' off a project: no project is known for it and $RETIRE_PROJ_BLIND. If '$name' is a project agent its entry stays on the project's record: once the record is fresh, take it off with: python3 $SALA_FORM_PY run $(stackshot_client 2>/dev/null || echo '<stackshot client.py>') post project-agent-retire <project page key> $name --sender $SALA_RETIRE_SENDER"
 }
 agent_dry_line() {  # the stackshot call a real retire makes BEFORE it closes the pane (THE RETIRE ASKS STACKSHOT FIRST, common.sh), for the dry run: said, never made
     local ex

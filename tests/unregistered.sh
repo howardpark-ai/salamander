@@ -87,6 +87,7 @@ done; ok "no post names a listed pane, a throwaway's name, a side session (by na
 grep -q "unregistered: '$B' is live and on no project's agents map" "$WLOG" && ok "the log line says it" || bad "log: $(tail -3 "$WLOG")"
 grep -q 'Unregistered' "$POSTS" && grep -q "post project-agent projects/delta-demo $B --role builder --front|--back --mandate" "$POSTS" && grep -q 'rename it to a name its project already lists' "$POSTS" && grep -q 'its name starts like the project projects/delta-demo' "$POSTS" \
     && ok "the post says what it means, which project it belongs to, the register command's shape and the rename route" || bad "post text: $(slurp "$POSTS")"
+grep -qF "stackshot_form.py run ~/stackshot/" "$POSTS" && grep -qF " post project-agent projects/delta-demo $B " "$POSTS" && ! grep -qE "python3 [^ ]+ post project-agent" "$POSTS" && ok "the post's register command runs through the key wrapper, not the bare client" || bad "post register command is bare: $(slurp "$POSTS")"
 ! grep -qE '[0-9]{1,2}:[0-9]{2}|UTC|KST|20[0-9]{2}' "$POSTS" && ok "no time of day, zone or year in the post" || bad "a time in the post: $(slurp "$POSTS")"
 ! grep -qiE 'leak|breach|kill|quota|credential|exposed' "$POSTS" && ok "no alarming word" || bad "alarming word: $(slurp "$POSTS")"
 [ "$(grep -c "$B" "$POSTS")" -ge 1 ] && ! grep -qiE 'token|secret|key=' "$POSTS" && ok "no secret" || bad "post: $(slurp "$POSTS")"

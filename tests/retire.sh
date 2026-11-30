@@ -233,6 +233,8 @@ mkfresh 0
 mode() { printf '%s\n' "$1" > "$HOME/client-mode"; }
 ncalls() { wc -l < "$CALLS" | tr -d ' '; }
 lastcall() { tail -1 "$CALLS" | tr '\037' ' '; }
+# <printed text> → 0 when its retire command runs through the key wrapper (`python3 <lib/stackshot_form.py> run <client> post project-agent-retire`), never the bare `python3 <client> post project-agent-retire` (that goes out on the machine token)
+wrapped_hint() { grep -qF "python3 $ROOT/lib/stackshot_form.py run " <<< "$1" && grep -qF " post project-agent-retire " <<< "$1" && ! grep -qE 'python3 [^ ]+ post project-agent-retire' <<< "$1"; }
 UQ1=0a000011-0000-4000-8000-000000000091 UQ2=0a000012-0000-4000-8000-000000000092 UQ3=0a000013-0000-4000-8000-000000000093
 UQ4=0a000014-0000-4000-8000-000000000094 UQ5=0a000015-0000-4000-8000-000000000095 UQ6=0a000016-0000-4000-8000-000000000096
 tagged() {  # <session> <uuid> [project] — a session by hand with a registry row (adopt), tagged with a project unless none is given
@@ -351,6 +353,12 @@ out=$("$SALA" forget-row sala-rq6 --dry-run 2>&1); rc=$?
 untouched "$s0" "forget-row sala-rq6 --dry-run"
 out=$("$SALA" forget-row sala-rq6 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -z "$(row sala-rq6)" ] && [ "$(ncalls)" = $((n0 + 1)) ] && echo "$out" | grep -q "^ℹ stackshot removed 'sala-rq6' from projects/foo's agents" && ok "orphan forget-row: row gone, one call after it" || bad "orphan forget-row: rc=$rc calls=$(ncalls) $out"
+UQ6B=0a000016-0000-4000-8000-0000000000f6
+mode 502; ledger_write add sala-rq6b "$UQ6B" sala-rq6b "$HOME/work" >/dev/null 2>&1; "$SALA" sessions tag sala-rq6b --project projects/foo --role front >/dev/null 2>&1
+out=$("$SALA" forget-row sala-rq6b 2>&1); rc=$?
+hint=$(grep -F "ask again: " <<< "$out")
+[ "$rc" = 0 ] && [ -z "$(row sala-rq6b)" ] && grep -qF "stackshot could not finish taking 'sala-rq6b' off projects/foo's agents (502: " <<< "$out" && wrapped_hint "$hint" && ok "forget-row, stackshot answers 502: the 'ask again' command runs through the key wrapper, not the bare client" || bad "502 forget-row hint: rc=$rc $out"
+mode ok
 
 echo "== the agent entry: asked once, and FIRST (no second call after the pane is gone); not listed goes on, a 404 does not; the closed exceptions are not asked"
 mode ok; : > "$CALLS"; kill_wait sala-rq2
@@ -566,7 +574,7 @@ for how in missing stale; do
     [ "$rc" = 0 ] && echo "$out" | grep -qF "would WARN, not refuse: stackshot cannot be asked to take 'sala-rq19' off a project" && ok "(4c) record $how, --dry-run: the warning said, nothing refused" || bad "(4c) dry run, record $how: rc=$rc $out"
     untouched "$s0" "retire sala-rq19 --dry-run (record $how)"
     out=$(SALA_ROLES_FILE="$HOME/no-such-roles.json" "$SALA" retire sala-rq19 --keep-web 2>&1); rc=$?; echo "$out" | sed 's/^/    /'
-    [ "$rc" = 0 ] && [ "$(ncalls)" = 0 ] && ! tmux has-session -t =sala-rq19 2>/dev/null && echo "$out" | grep -qF "⚠ stackshot was NOT asked to take 'sala-rq19' off a project: no project is known for it and stackshot's project record cannot say which project lists it" && echo "$out" | grep -qF "post project-agent-retire <project page key> sala-rq19" \
+    [ "$rc" = 0 ] && [ "$(ncalls)" = 0 ] && ! tmux has-session -t =sala-rq19 2>/dev/null && echo "$out" | grep -qF "⚠ stackshot was NOT asked to take 'sala-rq19' off a project: no project is known for it and stackshot's project record cannot say which project lists it" && echo "$out" | grep -qF "post project-agent-retire <project page key> sala-rq19" && wrapped_hint "$(grep -F "take it off with: " <<< "$out")" \
         && tail -n +$((l0 + 1)) "$RLOGF" | grep -qF "sala-rq19: WARNING: the retire goes on although stackshot's project record could not say whether 'sala-rq19' is on a project" \
         && ok "(4c) record $how: the retire goes on, no call, a ⚠ line on stdout with the command to run later, a WARNING line in the retire log" || bad "(4c) record $how: rc=$rc calls=$(ncalls) $out"
 done
@@ -597,7 +605,7 @@ ledger_write add sala-rq21 "$UQ21" sala-rq21 "$HOME/work" >/dev/null 2>&1; : > "
 out=$(SALA_ROLES_FILE="$HOME/no-such-roles.json" "$SALA" forget-row sala-rq21 --dry-run 2>&1); rc=$?
 [ "$rc" = 0 ] && echo "$out" | grep -qF "would WARN, not refuse: stackshot cannot be asked to take 'sala-rq21' off a project" && [ -n "$(row sala-rq21)" ] && ok "(4c forget-row) --dry-run: the warning said, the row kept" || bad "(4c forget-row dry) rc=$rc $out"
 out=$(SALA_ROLES_FILE="$HOME/no-such-roles.json" "$SALA" forget-row sala-rq21 2>&1); rc=$?
-[ "$rc" = 0 ] && [ -z "$(row sala-rq21)" ] && [ "$(ncalls)" = 0 ] && echo "$out" | grep -qF "⚠ stackshot was NOT asked to take 'sala-rq21' off a project" && ok "(4c forget-row) real: the row forgotten, a ⚠ line says stackshot was not asked" || bad "(4c forget-row) rc=$rc calls=$(ncalls) $out"
+[ "$rc" = 0 ] && [ -z "$(row sala-rq21)" ] && [ "$(ncalls)" = 0 ] && echo "$out" | grep -qF "⚠ stackshot was NOT asked to take 'sala-rq21' off a project" && wrapped_hint "$(grep -F "NOT asked" <<< "$out")" && ok "(4c forget-row) real: the row forgotten, a ⚠ line says stackshot was not asked" || bad "(4c forget-row) rc=$rc calls=$(ncalls) $out"
 # the same orphan row with the no_role mark: no warning (the gate does not apply to it)
 UQ24=0a000028-0000-4000-8000-0000000000ae
 ledger_write add sala-rq24 "$UQ24" sala-rq24 "$HOME/work" >/dev/null 2>&1; sessions_set sala-rq24 no_role=1 >/dev/null 2>&1; : > "$CALLS"

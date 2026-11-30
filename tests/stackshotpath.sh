@@ -107,9 +107,9 @@ reg() {  # <dir> → the command register_cmd prints for one agent
         eval "$(sed -n "/^shell_dq() {/,/^}/p; /^register_cmd() {/,/^}/p" "$SALA_ROOT/lib/spawn.sh")"
         register_cmd projects/foo back example-foo-worker "" example-foo-main' 2>&1
 }
-got=$(reg "$T/ss-new"); [ "$got" = 'python3 ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "layout new: ~/stackshot/stackshot/fleet/client.py" || bad "register new: '$got'"
-got=$(reg "$T/ss-old"); [ "$got" = 'python3 ~/stackshot/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "layout old: ~/stackshot/client.py" || bad "register old: '$got'"
-got=$(reg "$T/ss-none"); [ "$got" = 'python3 ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "no checkout: the package path (what the box will have)" || bad "register none: '$got'"
+got=$(reg "$T/ss-new"); [ "$got" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "layout new: ~/stackshot/stackshot/fleet/client.py" || bad "register new: '$got'"
+got=$(reg "$T/ss-old"); [ "$got" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "layout old: ~/stackshot/client.py" || bad "register old: '$got'"
+got=$(reg "$T/ss-none"); [ "$got" = 'python3 '"$ROOT"'/lib/stackshot_form.py run ~/stackshot/stackshot/fleet/client.py post project-agent projects/foo example-foo-worker --role worker --back --mandate "<one line>"' ] && ok "no checkout: the package path (what the box will have)" || bad "register none: '$got'"
 
 echo "== release.sh: its client follows the same probe, STACKSHOT_CLIENT wins"
 # release.sh's own lines, run as written against each layout (the script itself is not started: it merges and deploys)
