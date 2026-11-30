@@ -80,6 +80,7 @@ window.SalaUserLists = (() => {
     const m = MARK.exec(first) || bad("marker");
     const li = document.createElement("li");
     li.dataset.mark = m[2];
+    if (m[1]) li.dataset.indent = m[1];   // the indent typed before the marker, so a copy gives it back
     const after = first.slice(m[1].length + m[2].length), gap = / */.exec(after)[0].length;
     const w = m[1].replace(/\t/g, "    ").length + m[2].length + (gap >= 1 && gap <= 4 && after.trim() ? gap : 1);
     const lines = [first.slice(m[0].length)];
@@ -153,10 +154,10 @@ window.SalaUserLists = (() => {
       if (!r.intersectsNode(li)) continue;
       const mark = li.dataset.mark || (list.localName === "ol" ? "1." : "-");
       const first = li.firstChild && li.firstChild.nodeType === 3 ? li.firstChild : li;
-      if (r.comparePoint(first, 0) >= 0) out += " ".repeat(indent) + mark + " ";
+      if (r.comparePoint(first, 0) >= 0) out += " ".repeat(indent) + (li.dataset.indent || "") + mark + " ";
       for (const c of li.childNodes) {
         if (!isList(c)) out += clip(c, r);
-        else if (r.intersectsNode(c)) out += listText(c, r, c === li.firstChild ? 0 : indent + mark.length + 1);
+        else if (r.intersectsNode(c)) out += listText(c, r, c === li.firstChild ? 0 : indent + (li.dataset.indent || "").length + mark.length + 1);
       }
     }
     return out;
