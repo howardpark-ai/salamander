@@ -563,6 +563,9 @@ body.side-mode #sd-form { display: block; }
 .msg.user .bubble blockquote { margin: 0 0 8px; padding: 8px 12px; border-left: 4px solid var(--accent); border-radius: 8px;
   background: color-mix(in srgb, var(--accent) 10%, transparent); font-size: 13px; color: var(--text); }
 .msg.user .bubble blockquote:last-child { margin-bottom: 0; }
+/* a list typed in a message (userlists.js): bullets and numbers outside the text but inside the bubble, no space above or below (the text around it is lines, not paragraphs) */
+.msg.user .bubble .user-list { margin: 0; padding-inline-start: 1.6em; }
+.msg.user .bubble ol.user-list { padding-inline-start: 2.2em; }
 /* the quote button (desktop) and the quote chip (touch): placed in the viewport by chatquote.js, over the reply text */
 .quote-btn, .quote-chip { position: fixed; z-index: 60; margin: 0; border: 0; background: none; padding: 0; cursor: pointer;
   font: 13px var(--font); touch-action: manipulation; -webkit-user-select: none; user-select: none; }

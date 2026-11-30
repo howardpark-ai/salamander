@@ -225,8 +225,9 @@ window.SalaQuote = (() => {
   }
 
   /* a user's message as nodes: runs of "> " lines become a blockquote, other lines stay outside it; a run of only empty
-     lines (the gap between two quotes) is not drawn. linkNodes gives the inline nodes of a run (links kept) */
-  function userParts(text, linkNodes) {
+     lines (the gap between two quotes) is not drawn. linkNodes gives the inline nodes of a quote run (links kept); listNodes the nodes of
+     the text outside a quote (lists drawn as lists: userlists.js), linkNodes when none is given */
+  function userParts(text, linkNodes, listNodes = linkNodes) {
     const runs = [];
     text.split("\n").forEach((line) => {
       const q = QUOTE_LINE.test(line);
@@ -234,10 +235,10 @@ window.SalaQuote = (() => {
       if (!run || run.q !== q) runs.push(run = { q, lines: [] });
       run.lines.push(q ? line.replace(/^ {0,3}> ?/, "") : line);
     });
-    if (!runs.some((r) => r.q)) return linkNodes(text);
+    if (!runs.some((r) => r.q)) return listNodes(text);
     return runs.filter((r) => r.q || r.lines.join("").trim()).map((r) => {
       const node = document.createElement(r.q ? "blockquote" : "div");
-      linkNodes(r.lines.join("\n")).forEach((n) => node.appendChild(n));
+      (r.q ? linkNodes : listNodes)(r.lines.join("\n")).forEach((n) => node.appendChild(n));
       return node;
     });
   }

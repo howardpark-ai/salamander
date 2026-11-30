@@ -43,6 +43,12 @@ LEVELS = "[...input.querySelectorAll('.cm-line.cm-li')].map((l) => l.style.getPr
 
 # ---------- the bundle: vendored, pinned, served from /static, loaded before the app ----------
 
+# What a copy of the whole owner bubble gives. The bubble draws a list as ul/ol (userlists.js), so its textContent has no
+# markers; the copy gives the typed text back. What is SENT is asserted from __sent, not from the bubble.
+BUBBLE_COPY = """(() => { const b = document.querySelector('#chat .msg.user.local .bubble'), r = document.createRange(); r.selectNodeContents(b);
+  return SalaUserLists.plain(b, r); })()"""
+
+
 def test_the_bundle_is_vendored_pinned_and_loaded_before_the_app():
     head = BUNDLE.read_bytes()[:1500].decode()
     assert head.startswith("/*!") and "MIT" in head and "CodeMirror" in head and "web/vendor-src/cm6-composer/LICENSE" in head
@@ -121,7 +127,7 @@ def test_a_list_line_is_drawn_with_a_dot_and_the_text_sent_stays_markdown(served
     sent = browser.evaluate("__sent")
     assert sent == [{"text": want, "uploads": []}], sent
     assert "•" not in want and "•" not in sent[0]["text"]   # no glyph in what is sent
-    assert browser.evaluate("document.querySelector('#chat .msg.user.local .bubble').textContent") == want
+    assert browser.evaluate(BUBBLE_COPY) == want
 
 
 def test_ordered_items_keep_their_number_and_are_styled_as_a_list(served, browser):
