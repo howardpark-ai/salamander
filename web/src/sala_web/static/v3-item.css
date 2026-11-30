@@ -1,0 +1,112 @@
+/* The /v3 page's item sheet (v3-item.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
+   html[data-ui="v3"], so none can reach the old page.
+
+   The sheet is the whole window (fixed, inset 0) over the chat, which stays mounted under it. Its top row holds the Back button (44 px square at least,
+   at the left); under it the item scrolls inside the sheet, in one column of at most 920 px. The colours are the page's own variables, so light, dark
+   and a chosen dark are the page's. A part with nothing to say is `hidden`, its heading with it. */
+
+html[data-ui="v3"] .v3-item[hidden],
+html[data-ui="v3"] .v3-item [hidden] { display: none !important; }
+
+html[data-ui="v3"] .v3-item {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top);
+  background: var(--bg);
+  color: var(--text);
+  animation: v3-item-up 160ms ease-out;
+}
+@keyframes v3-item-up { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { html[data-ui="v3"] .v3-item { animation: none; } }
+
+html[data-ui="v3"] .v3-item-top {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+}
+html[data-ui="v3"] .v3-item-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 12px 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  font-size: 15px;
+  color: var(--link);
+  cursor: pointer;
+}
+html[data-ui="v3"] .v3-item-back:hover { background: var(--hover); }
+html[data-ui="v3"] .v3-item-back:focus-visible,
+html[data-ui="v3"] .v3-item-retry:focus-visible,
+html[data-ui="v3"] .v3-item-board:focus-visible,
+html[data-ui="v3"] .v3-item-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-ui="v3"] .v3-item-chev {
+  width: 12px;
+  height: 12px;
+  margin-inline-start: 12px;
+  border-left: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+
+html[data-ui="v3"] .v3-item-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+html[data-ui="v3"] .v3-item-col {
+  box-sizing: border-box;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 16px 16px 32px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+html[data-ui="v3"] .v3-item-id { margin: 0 0 4px; font-size: 13px; line-height: 20px; color: var(--muted); }
+html[data-ui="v3"] .v3-item-title { margin: 0 0 8px; font-size: 22px; line-height: 28px; font-weight: 600; }
+html[data-ui="v3"] .v3-item-facts { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 16px; font-size: 13px; line-height: 20px; color: var(--muted); }
+html[data-ui="v3"] .v3-item-facts .v3-item-who:not([hidden]) + .v3-item-since:not([hidden])::before { content: "\00b7"; margin-inline-end: 4px; }
+html[data-ui="v3"] .v3-item-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 16px; font-size: 13px; line-height: 20px; color: var(--muted); }
+html[data-ui="v3"] .v3-item-retry {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+html[data-ui="v3"] .v3-item-sec { margin: 0 0 24px; }
+html[data-ui="v3"] .v3-item-h { margin: 0 0 8px; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--muted); }
+html[data-ui="v3"] .v3-item-text,
+html[data-ui="v3"] .v3-item-ask { margin: 0; font-size: 15px; line-height: 24px; white-space: pre-wrap; }
+html[data-ui="v3"] .v3-item-ask { margin-bottom: 12px; }
+html[data-ui="v3"] .v3-item-cards { display: flex; flex-direction: column; gap: 8px; }
+html[data-ui="v3"] .v3-item-link,
+html[data-ui="v3"] .v3-item-board { color: var(--link); text-underline-offset: 4px; }
+html[data-ui="v3"] .v3-item-cards > .v3-item-link { display: block; padding: 12px 0; }
+html[data-ui="v3"] .v3-item-slot { min-width: 0; }
+html[data-ui="v3"] .v3-item-slot .ans-frame { display: block; width: 100%; max-width: 100%; border: 0; }
+html[data-ui="v3"] .v3-item-more { margin: 0; font-size: 15px; line-height: 24px; }
+html[data-ui="v3"] .v3-item-board { display: inline-block; padding: 12px 0; }

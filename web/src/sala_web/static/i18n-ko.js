@@ -865,5 +865,15 @@ window.SALA_I18N_KO = {
   "ov.c.weekNoReset": "\ucd08\uae30\ud654 \uc2dc\uac01 \ubaa8\ub984",
   "ov.q.limitScoped": "{model} \uc774\ubc88 \uc8fc",
   "ov.q.limitSession": "\ud604\uc7ac \uc138\uc158",
-  "ov.q.limitWeek": "\uc774\ubc88 \uc8fc"
+  "ov.q.limitWeek": "\uc774\ubc88 \uc8fc",
+  "v3.item.back": "\ub4a4\ub85c",
+  "v3.item.brief": "\ube0c\ub9ac\ud504",
+  "v3.item.description": "\uc124\uba85",
+  "v3.item.canvas": "\uce94\ubc84\uc2a4",
+  "v3.item.ask": "\uc9c8\ubb38",
+  "v3.item.step": "\ub2e8\uacc4",
+  "v3.item.board": "\ubcf4\ub4dc\uc5d0\uc11c \uc5f4\uae30",
+  "v3.item.loading": "\ud56d\ubaa9\uc744 \ubd88\ub7ec\uc624\ub294 \uc911",
+  "v3.item.failed": "\uc774 \ud56d\ubaa9\uc744 \ubd88\ub7ec\uc624\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4.",
+  "v3.item.retry": "\ub2e4\uc2dc \uc2dc\ub3c4"
 };

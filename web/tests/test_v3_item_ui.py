@@ -1,0 +1,342 @@
+"""The item sheet at /v3 in a headless Chromium (skipped when none is installed; GitHub CI runs it). The pure parts, the files and the sheet's scope are
+test_v3_item.py; the route is test_v3_item_read.py. All names are invented.
+
+The world: test_v3_strip_ui's (api/chat answered by a stand-in: two moves, the first with a board address a frame can load, three lines of the second list) and
+api/v3/item/<key> answered by a stand-in from the PR 7 recorded sample (the board's endpoint is not live: this is the sample, not a real answer). Held:
+  - the strip's event opens exactly one sheet and pushes one history entry (the page's layer stack: `{ item: <key> }`); a second event while it is open
+    does nothing; history.back(), the Back button and Escape each close it and pop the entry (none leaves one more), and history.forward() opens it again;
+  - the chat's scroll (600 px down a long thread) and the composer's draft are as they were after each way of closing; the chat is made inert while the
+    sheet is open (not removed), and the focus goes to the Back button and back to the title;
+  - the answer frame is made once, is the board's own answer-frame page, and is the same node after the strip underneath is drawn again;
+  - every field present is shown and every empty one is not, heading and all; a failed read shows the failed line and Try again, which reads again; a failed
+    read over a copy shows the copy; a canvas link on this site is the page's link card and another link a plain link with rel noopener; a link in a board
+    text is a link with rel noopener; the open-on-board link opens a new tab with rel noopener;
+  - one read opens the sheet, a second open within 15 s asks for nothing and shows the copy at once, and an open sheet makes no further request;
+  - at 390 x 844 and 1280 x 800, light and dark: the sheet is the window (fixed, its box the viewport), the Back button is at least 44 x 44 at the top
+    left, the sheet scrolls inside itself (400 px) while the chat does not move, nothing is wider than the window, the title's contrast is at least 4.5:1;
+  - first content shows within 1.5 s of the tap with nothing cached and within 100 ms with a copy;
+  - `/` has no sheet and no layer called item.
+Not held here: the installed app's swipe-back and the home-indicator inset (history is emulated), the board's real endpoint, and an answer sent from the
+sheet (the frame's page is not served here: nothing listens at its address); v3_probe.py prints the request counts and first-content marks."""
+
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+
+from conftest import CHAT_READY, NAME
+from sala_web import itempanel as IP
+from test_board_items_ui import wait_for
+from test_chat_onit_ui import MOVE_TAB, click, key
+from test_v3_strip_ui import DESKTOP, FRAME_ORIGIN, PHONE, SCHEMES, SIZES, open_list, open_v3, scheme  # noqa: F401
+from test_v3_item_read import SAMPLE
+from test_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+
+# the sample's item as the route answers it, as the world's first move (the page's id "demo#5": the number is 5), the canvas links on this site and off it
+ITEM = {**IP.parse(SAMPLE, "5"), "key": "5", "title": "Approve the demo budget"}
+ITEM["canvases"] = [{"number": 12, "title": "Pier lighting sketch", "url": "@ORIGIN@/mockup/12"},
+                    {"number": 13, "title": "Lantern designs side by side", "url": "https://other.example.test/mockup/13"}]
+ONLY_A_BRIEF = {"key": "6", "title": "Pick a venue", "state": "open", "mover": "", "needs": "", "ask": "", "step": "", "brief": "Two venues are left.",
+                "description": "", "canvases": [], "updated": ""}
+
+# api/v3/item/<key> is answered from window.__items (an item, or { __status: 404 }); each read is counted in window.__reads; window.__delay holds an answer back
+STUB = """(() => { if (window.top !== window) return; const real = window.fetch.bind(window); window.__items = {}; window.__reads = []; window.__delay = 0;
+  window.fetch = (u, o) => { const m = /^api\\/v3\\/item\\/(\\d+)$/.exec(String(u)); if (!m) return real(u, o);
+    window.__reads.push({ key: m[1], at: performance.now() });
+    const it = window.__items[m[1]];
+    return new Promise((res) => setTimeout(() => res(!it || it.__status ? new Response(JSON.stringify({ ok: false }), { status: (it && it.__status) || 404 })
+      : new Response(JSON.stringify(it), { headers: { 'Content-Type': 'application/json' } })), window.__delay)); }; })()"""
+
+
+def put(browser, key_: str, item) -> None:
+    """The stand-in answers `item` for `key_` ('@ORIGIN@' in it is this page's origin)."""
+    browser.evaluate("(() => { window.__items[%s] = JSON.parse(%s.replace(/@ORIGIN@/g, location.origin)); return ''; })()" % (json.dumps(key_), json.dumps(json.dumps(item))))
+
+
+def open_item_page(browser, served, monkeypatch, size, dark=False) -> None:
+    """The /v3 page with the stand-in for the item route in place, both items put and the first list shown."""
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
+    open_v3(browser, served, monkeypatch, size, dark=dark)
+    put(browser, "5", ITEM)
+    put(browser, "6", ONLY_A_BRIEF)
+    open_list(browser, MOVE_TAB)
+
+
+def title_of(k: str) -> str:
+    return f"[...document.querySelectorAll('#chat-strip-wait .v3-title')].find((b) => b.dataset.key === '{k}')"
+
+
+def press(browser, k: str) -> None:
+    """A real tap on the title (a mouse press and release at its centre): the browser pushes a history entry only for a gesture of the person, as the page notes."""
+    x, y = browser.evaluate("(() => { const b = %s; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" % title_of(k))
+    for t in ("mousePressed", "mouseReleased"):
+        browser.send("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "clickCount": 1})
+
+
+def sheet_open(browser) -> bool:
+    return browser.evaluate("(() => { const s = document.getElementById('v3-item'); return !!s && !s.hidden && s.getClientRects().length > 0; })()")
+
+
+def wait_open(browser, want=True) -> None:
+    assert wait_for(browser, f"(() => {{ const s = document.getElementById('v3-item'); return {str(want).lower()} === (!!s && !s.hidden); }})()", 10.0), browser.evaluate("document.getElementById('v3-item') && document.getElementById('v3-item').hidden")
+
+
+def wait_content(browser, text: str = "Pick one design.") -> None:
+    assert wait_for(browser, f"document.getElementById('v3-item').innerText.includes({json.dumps(text)})", 10.0), browser.evaluate("document.getElementById('v3-item').innerText")
+
+
+HIST = "({ layers: (history.state && history.state.sala ? history.state.sala.layers : null), idx: history.state && history.state.sala ? history.state.sala.idx : null })"
+
+
+def hist(browser) -> dict:
+    """The page's own record of the entry (its layers and number) and the browser's list of entries (its length and where it stands)."""
+    h = browser.send("Page.getNavigationHistory")
+    return {**browser.evaluate(HIST), "len": len(h["entries"]), "at": h["currentIndex"]}
+
+# the chat pane: a thread long enough to scroll (a spacer after the messages), scrolled 600 px down; the draft in the composer
+# the thread is drawn: messages, or (this world has no transcript) the empty line that is not the loading line
+DRAWN = f"{CHAT_READY} || !!document.querySelector('#chat > .empty:not([data-i18n=\"app.loadingTranscript\"])')"
+PANE = "document.getElementById('chat-pane').scrollTop"
+
+
+def tall(browser) -> None:
+    """A late draw of the thread (the transcript answered after the page opens) replaces #chat, which drops the spacer, and scrolls to the bottom while the page is
+    pinned. This page gets no animation frames here, so its scroll handler (which unpins) never runs: the test unpins by hand, as the page does when a reader
+    scrolls up. So: wait for the thread to be drawn, add the spacer, scroll to 600 and unpin, and see the scroll and the spacer hold."""
+    assert wait_for(browser, DRAWN, 20.0), browser.evaluate("document.getElementById('chat').innerHTML.slice(0, 300)")
+    assert browser.evaluate("""(() => { const s = document.createElement('div'); s.id = 'spacer'; s.style.height = '3000px'; document.getElementById('chat').append(s);
+      const p = document.getElementById('chat-pane'); p.scrollTop = 600; chatScroll.pinned = false; setText('half a thought'); return p.scrollTop; })()""") == 600
+    time.sleep(0.5)
+    assert browser.evaluate(PANE) == 600 and browser.evaluate("!!document.getElementById('spacer')")
+
+
+def test_the_event_opens_one_sheet_and_pushes_one_history_entry_and_a_second_event_does_nothing(served, browser, monkeypatch):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    before = hist(browser)
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser)
+    after = hist(browser)
+    assert after["len"] == before["len"] + 1 and after["at"] == before["at"] + 1 and after["layers"] == [{"item": "5"}] and after["idx"] == before["idx"] + 1, (before, after)
+    assert browser.evaluate("document.querySelectorAll('#v3-item').length") == 1
+    browser.evaluate("document.dispatchEvent(new CustomEvent('v3:open-item', { detail: { key: '6', id: 'demo#6', url: '', title: 'x' } })); ''")
+    time.sleep(0.3)
+    assert hist(browser) == after and browser.evaluate("document.getElementById('v3-item-title').textContent") == "Approve the demo budget"
+
+
+@pytest.mark.parametrize("how", ["history", "button", "escape"])
+def test_each_way_of_closing_returns_to_the_chat_with_its_scroll_and_draft_and_pops_the_entry(served, browser, monkeypatch, how):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    tall(browser)
+    before = hist(browser)
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser)
+    assert browser.evaluate("document.getElementById('app').inert") is True and browser.evaluate("!!document.getElementById('chat')"), "the chat stays mounted, made inert"
+    if how == "history":
+        browser.evaluate("history.back(); ''")
+    elif how == "button":
+        click(browser, "document.querySelector('#v3-item .v3-item-back')")
+    else:
+        key(browser, "Escape", "Escape", 27)
+    wait_open(browser, False)
+    assert wait_for(browser, "history.state && history.state.sala && history.state.sala.layers.length === 0", 10.0), hist(browser)
+    after = hist(browser)
+    assert after["idx"] == before["idx"] and after["layers"] == [], (before, after)   # the entry is popped (it stays ahead as a Forward entry, as after any Back)
+    assert browser.evaluate(PANE) == 600 and browser.evaluate("getText()") == "half a thought"
+    assert browser.evaluate("document.getElementById('app').inert") is False
+    assert browser.evaluate("document.activeElement === (" + title_of("5") + ")"), "the focus goes back to the title"
+
+
+def test_forward_opens_the_sheet_again(served, browser, monkeypatch):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    press(browser, "5")
+    wait_open(browser)
+    browser.evaluate("history.back(); ''")
+    wait_open(browser, False)
+    browser.evaluate("history.forward(); ''")
+    wait_open(browser)
+    wait_content(browser)
+    assert browser.evaluate("document.getElementById('v3-item-title').textContent") == "Approve the demo budget"
+
+
+def test_the_answer_frame_is_made_once_is_the_boards_own_and_is_the_same_node_after_the_strip_is_drawn_again(served, browser, monkeypatch):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    press(browser, "5")
+    wait_open(browser)
+    assert wait_for(browser, "document.querySelectorAll('#v3-item iframe').length === 1", 10.0)
+    src = browser.evaluate("document.querySelector('#v3-item iframe').getAttribute('src')")
+    assert src.startswith(FRAME_ORIGIN + "/items/5/answer-frame?"), src
+    browser.evaluate("window.__frame = document.querySelector('#v3-item iframe'); ''")
+    now = int(time.time())
+    browser.evaluate("(() => { window.__chat = Object.assign({}, window.__chat, { motion: window.__chat.motion.concat([{ text: 'One more', at: %d }]) }); loadChatMarks(); return ''; })()" % now)
+    assert wait_for(browser, "document.querySelectorAll('#chat-strip-onit-panel .wait-row').length === 4", 10.0)
+    assert browser.evaluate("document.querySelectorAll('#v3-item iframe').length === 1 && document.querySelector('#v3-item iframe') === window.__frame")
+    assert browser.evaluate("document.querySelectorAll('#chat-strip-wait-panel .ans-slot iframe').length") == 0, "the row made none: the sheet has its own"
+    # closing takes the frame away; opening again makes one
+    click(browser, "document.querySelector('#v3-item .v3-item-back')")
+    wait_open(browser, False)
+    assert browser.evaluate("document.querySelectorAll('iframe.ans-frame').length") == 0
+    press(browser, "5")
+    assert wait_for(browser, "document.querySelectorAll('#v3-item iframe').length === 1 && document.querySelector('#v3-item iframe') !== window.__frame", 10.0)
+
+
+VISIBLE = """(() => { const s = document.getElementById('v3-item'), shown = (n) => n.getClientRects().length > 0;
+  return { sections: [...s.querySelectorAll('.v3-item-sec')].filter(shown).map((e) => e.dataset.sec),
+    heads: [...s.querySelectorAll('.v3-item-h')].filter(shown).map((h) => [h.textContent, h.parentElement.innerText.replace(h.textContent, '').trim().length > 0 || !!h.parentElement.querySelector('iframe')]),
+    id: s.querySelector('.v3-item-id').textContent, title: s.querySelector('.v3-item-title').textContent, facts: shown(s.querySelector('.v3-item-facts')) ? s.querySelector('.v3-item-facts').innerText : null,
+    board: shown(s.querySelector('.v3-item-board')) ? s.querySelector('.v3-item-board').getAttribute('href') : null, note: shown(s.querySelector('.v3-item-note')) }; })()"""
+
+
+def test_the_sheet_shows_every_field_present_and_hides_the_empty_ones_headings_and_all(served, browser, monkeypatch):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser)
+    got = browser.evaluate(VISIBLE)
+    assert got["sections"] == ["brief", "description", "canvas", "ask", "step"], got
+    assert [h[0] for h in got["heads"]] == ["Brief", "Description", "Canvas", "Ask", "Step"] and all(h[1] for h in got["heads"]), got
+    assert got["id"] == "demo#5" and got["title"] == "Approve the demo budget" and got["note"] is False, got
+    assert got["facts"].startswith("Rowan") and "ago" in got["facts"], got
+    assert got["board"] == FRAME_ORIGIN + "/items/5", got   # the title's own link: the item's page on the board
+    text = browser.evaluate("document.getElementById('v3-item').innerText")
+    assert "Which of the two lantern designs" in text and "Waiting for the lantern pick" in text and "The harbor festival needs lighting" in text
+    # an item with only a brief: no other heading, no empty part
+    click(browser, "document.querySelector('#v3-item .v3-item-back')")
+    wait_open(browser, False)
+    press(browser, "6")
+    wait_open(browser)
+    wait_content(browser, "Two venues are left.")
+    got = browser.evaluate(VISIBLE)
+    assert got["sections"] == ["brief"] and [h[0] for h in got["heads"]] == ["Brief"] and got["facts"] is not None and got["id"] == "demo#6", got
+
+
+def test_a_failed_read_shows_the_failed_line_and_try_again_reads_again(served, browser, monkeypatch):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    browser.evaluate("window.__items['5'] = { __status: 404 }; ''")
+    press(browser, "5")
+    wait_open(browser)
+    assert wait_for(browser, "document.querySelector('#v3-item .v3-item-note').getClientRects().length > 0 && document.querySelector('#v3-item .v3-item-retry').getClientRects().length > 0", 10.0)
+    got = browser.evaluate(VISIBLE)
+    assert got["sections"] == ["ask"] and got["title"] == "Approve the demo budget", got      # the row's id and title, and the board's own frame (it needs no read); no invented text
+    assert browser.evaluate("document.querySelector('#v3-item .v3-item-ask').textContent") == ""
+    assert browser.evaluate("document.querySelector('#v3-item .v3-item-note-text').textContent") == "This item could not be loaded."
+    put(browser, "5", ITEM)
+    click(browser, "document.querySelector('#v3-item .v3-item-retry')")
+    wait_content(browser)
+    assert browser.evaluate(VISIBLE)["note"] is False and browser.evaluate("window.__reads.length") == 2
+
+
+def test_a_failed_read_over_a_copy_shows_the_copy_and_the_line(served, browser, monkeypatch):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser)
+    click(browser, "document.querySelector('#v3-item .v3-item-back')")
+    wait_open(browser, False)
+    # the copy is older than 15 s: the clock the page reads moves on, and the board answers an error
+    browser.evaluate("(() => { const d = Date.now; window.__skew = 20000; Date.now = () => d() + window.__skew; window.__items['5'] = { __status: 500 }; return ''; })()")
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser)                                                                      # the copy, at once
+    assert wait_for(browser, "document.querySelector('#v3-item .v3-item-note').getClientRects().length > 0", 10.0)
+    assert browser.evaluate("document.getElementById('v3-item').innerText.includes('Pick one design.')")
+    assert browser.evaluate("window.__reads.length") == 2
+
+
+def test_links_a_canvas_on_this_site_is_the_link_card_another_is_a_plain_link_and_all_have_rel(served, browser, monkeypatch):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser)
+    got = browser.evaluate("""(() => { const s = document.getElementById('v3-item'), origin = location.origin, a = (n) => ({ href: n.getAttribute('href'), target: n.getAttribute('target'), rel: n.getAttribute('rel'), cls: n.className, text: n.textContent });
+      return { cards: [...s.querySelectorAll('.v3-item-cards > a')].map(a), text: [...s.querySelectorAll('.v3-item-text a')].map(a), board: a(s.querySelector('.v3-item-board')), origin }; })()""")
+    site, foreign = got["cards"]
+    assert site["cls"] == "link-card" and site["href"] == "mockup/12" and "Pier lighting sketch" in site["text"] and "noopener" in (site["rel"] or ""), got
+    assert foreign["cls"] == "v3-item-link" and foreign["href"] == "https://other.example.test/mockup/13" and foreign["target"] == "_blank" and "noopener" in foreign["rel"], got
+    assert got["text"] == [{"href": "https://items.example.test/4390", "target": "_blank", "rel": "noopener noreferrer", "cls": "v3-item-link", "text": "the supplier sheet"}], got
+    assert got["board"]["target"] == "_blank" and "noopener" in got["board"]["rel"] and got["board"]["href"].endswith("/items/5"), got
+
+
+def test_one_read_opens_the_sheet_a_second_open_within_15_s_asks_for_nothing_and_an_open_sheet_makes_no_request(served, browser, monkeypatch):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser)
+    time.sleep(3.0)
+    assert browser.evaluate("window.__reads.length") == 1, "an open sheet polls nothing"
+    click(browser, "document.querySelector('#v3-item .v3-item-back')")
+    wait_open(browser, False)
+    browser.evaluate("window.__delay = 5000; ''")                  # a read now would be held back 5 s: the copy must not wait for it
+    t = browser.evaluate("""(async () => { const t0 = performance.now(); (%s).click();
+      while (!document.getElementById('v3-item').innerText.includes('Pick one design.')) await new Promise((r) => requestAnimationFrame(r)); return performance.now() - t0; })()""" % title_of("5"))
+    assert t < 100, t
+    assert browser.evaluate("window.__reads.length") == 1
+
+
+def test_first_content_is_within_1500_ms_of_the_tap_with_nothing_cached(served, browser, monkeypatch):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    times = []
+    for _ in range(3):
+        press(browser, "5")
+        wait_open(browser)
+        wait_content(browser)
+        times.append(browser.evaluate("""(() => { const at = (n) => performance.getEntriesByName(n).at(-1).startTime; return at('v3-item:content') - at('v3-item:open'); })()"""))
+        click(browser, "document.querySelector('#v3-item .v3-item-back')")
+        wait_open(browser, False)
+        assert wait_for(browser, "history.state.sala.layers.length === 0", 10.0)
+        browser.evaluate("(() => { const d = Date.now; Date.now = () => d() + 20000; return ''; })()")   # the copy is old: the next open reads again
+    assert browser.evaluate("window.__reads.length") == 3
+    assert sorted(times)[1] < 1500, times
+
+
+LOOK = """(() => { const s = document.getElementById('v3-item'), r = s.getBoundingClientRect(), b = s.querySelector('.v3-item-back').getBoundingClientRect(), vw = document.documentElement.clientWidth;
+  const num = (c) => (c.match(/[\\d.]+/g) || []).slice(0, 4).map(Number);
+  const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const ratio = (a, c) => { const [x, y] = [lum(a), lum(c)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const t = s.querySelector('.v3-item-title'), sc = s.querySelector('.v3-item-scroll');
+  return { pos: getComputedStyle(s).position, box: [r.left, r.top, r.width, r.height], vp: [0, 0, vw, innerHeight], back: [b.left, b.top, b.width, b.height],
+    wide: Math.max(document.documentElement.scrollWidth, sc.scrollWidth) > vw, title: ratio(num(getComputedStyle(t).color), num(getComputedStyle(s).backgroundColor)),
+    frame: (() => { const f = s.querySelector('iframe'); return f ? f.getBoundingClientRect().right <= vw : true; })() }; })()"""
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("dark", SCHEMES)
+def test_the_sheet_is_the_window_has_a_44_px_back_button_scrolls_inside_itself_and_reads_well(served, browser, monkeypatch, size, dark):
+    open_item_page(browser, served, monkeypatch, size, dark=dark)
+    long_item = {**ITEM, "description": "\n".join(f"- line {i} of a long description that goes on" for i in range(120))}
+    put(browser, "5", long_item)
+    tall(browser)
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser)
+    browser.evaluate("document.getAnimations().forEach((a) => a.finish()); ''")   # a headless page may hold the slide-up at its start
+    got = browser.evaluate(LOOK)
+    assert got["pos"] == "fixed" and [round(x) for x in got["box"]] == got["vp"], got
+    assert got["back"][2] >= 44 and got["back"][3] >= 44 and got["back"][0] <= 16 and got["back"][1] <= 16, got
+    assert not got["wide"] and got["frame"] and got["title"] >= 4.5, got
+    moved = browser.evaluate("(() => { const sc = document.querySelector('#v3-item .v3-item-scroll'); sc.scrollTop = 400; return sc.scrollTop; })()")
+    assert moved == 400 and browser.evaluate(PANE) == 600, (moved, browser.evaluate(PANE))
+    # a wheel over the sheet does not move the chat either
+    browser.send("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": size[0] // 2, "y": size[1] // 2, "deltaX": 0, "deltaY": 300})
+    time.sleep(0.3)
+    assert browser.evaluate(PANE) == 600
+
+
+def test_the_focus_starts_on_the_back_button_and_tab_never_leaves_the_sheet(served, browser, monkeypatch):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser)
+    assert browser.evaluate("document.activeElement === document.querySelector('#v3-item .v3-item-back')")
+    for _ in range(12):
+        key(browser, "Tab", "Tab", 9)
+        assert browser.evaluate("document.getElementById('v3-item').contains(document.activeElement) || document.activeElement.tagName === 'IFRAME' && document.getElementById('v3-item').contains(document.activeElement)"), browser.evaluate("document.activeElement.outerHTML.slice(0, 80)")
+
+
+def test_the_old_page_has_no_sheet_and_no_item_layer(served, browser, monkeypatch):
+    open_v3(browser, served, monkeypatch, DESKTOP, path="#s=" + NAME)
+    assert browser.evaluate("({ sheet: document.getElementById('v3-item'), api: typeof window.SalaV3Item, scripts: document.querySelectorAll('script[src*=\"v3-item\"]').length })") == {"sheet": None, "api": "undefined", "scripts": 0}

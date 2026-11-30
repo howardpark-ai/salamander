@@ -880,5 +880,15 @@ window.SALA_I18N_EN = {
   "ov.c.weekNoReset": "Reset time unknown",
   "ov.q.limitScoped": "{model} this week",
   "ov.q.limitSession": "Current session",
-  "ov.q.limitWeek": "This week"
+  "ov.q.limitWeek": "This week",
+  "v3.item.back": "Back",
+  "v3.item.brief": "Brief",
+  "v3.item.description": "Description",
+  "v3.item.canvas": "Canvas",
+  "v3.item.ask": "Ask",
+  "v3.item.step": "Step",
+  "v3.item.board": "Open on the board",
+  "v3.item.loading": "Loading the item",
+  "v3.item.failed": "This item could not be loaded.",
+  "v3.item.retry": "Try again"
 };

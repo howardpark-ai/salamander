@@ -1,0 +1,274 @@
+"use strict";
+/* The /v3 page's item sheet. The server puts this script in the page at /v3 only (index.html, <!--v3-->); the old page never loads it.
+
+   A press on a title of the strip raises `v3:open-item` (v3-strip.js; detail { key, id, url, title }). This script answers it: the item opens as a
+   full-screen sheet over the chat, with its own Back button. The sheet shows, from the page's own api/v3/item/<key> (itempanel.py):
+
+     Back, the item's id and title, who has the move and since when,
+     Brief, Description        the board's text, its [text](url) links as links, the rest as written
+     Canvas                    one card per canvas link: a page of this site (/mockup/<n>) is the page's own link card (linkCard), another link a plain link
+     Ask                       the ask's words and, under them, the board's answer frame (chatanswer.js attach: the same frame a strip row makes, a
+                               frame of its own, so no frame is moved), while the item has something to pick
+     Step                      the words
+     Open on the board         the item's page, in a new tab
+
+   A part with nothing to say is not drawn, its heading with it. The id and title show at once from the strip's row; the rest comes with the read (a
+   copy read less than 15 s ago is shown with no new request, an older one is shown first and read again; nothing polls). A failed read shows a line and
+   Try again, over the last good copy when there is one.
+
+   The sheet is a layer, as the sidebar drawer is: app.js defineLayer("item", SalaV3Item.layer(...)) gives it the page's one history stack, so the
+   browser's Back, the OS's and the Back button close it, one entry per open, and the chat stays mounted underneath (made inert, never hidden or
+   taken out), which keeps its scroll and the composer's draft. Escape is the page's (closeTopLayer). The focus stays in the sheet and goes back to
+   the title when it closes. The mover line shows the chat session's display name (chatView.data.name, the api/config chatName value) for
+   the chat session's own name on the board (chatView.data.session) and when the item names no mover; any other mover is the board's word as it is. */
+(function () {
+  const root = document.documentElement;
+  if (root.dataset.ui !== "v3" || typeof SalaI18n === "undefined") return;
+  const I = SalaI18n;
+  const FRESH = 15000;   // a copy read less than this long ago is shown with no new read (the server's own cache is the same length)
+
+  // <item-words> (the tests run what is between these two markers in node)
+  // The pieces of a board text: [{ text }] and [{ text, url }] for each [text](url) with an http(s) address, in order. Nothing else is read as markup.
+  function textParts(text) {
+    const out = [];
+    const re = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g;
+    let at = 0, m;
+    const s = typeof text === "string" ? text : "";
+    while ((m = re.exec(s))) {
+      if (m.index > at) out.push({ text: s.slice(at, m.index) });
+      out.push({ text: m[1], url: m[2] });
+      at = m.index + m[0].length;
+    }
+    if (at < s.length) out.push({ text: s.slice(at) });
+    return out;
+  }
+  // The canvas number of a link to a page of this site (`origin`'s own /mockup/<n>), else 0.
+  function mockupOf(url, origin) {
+    let u;
+    try { u = new URL(String(url || ""), origin); } catch { return 0; }
+    const m = u.origin === origin ? /(?:^|\/)mockup\/([1-9][0-9]{0,8})\/*$/.exec(u.pathname) : null;
+    return m ? Number(m[1]) : 0;
+  }
+  // The time an item was updated, in ms: a number is seconds (or ms from 1e12 on), a string a date; 0 when it says none.
+  function updatedMs(v) {
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) return v < 1e12 ? v * 1000 : v;
+    const t = typeof v === "string" ? Date.parse(v) : NaN;
+    return Number.isFinite(t) && t > 0 ? t : 0;
+  }
+  const has = (v) => typeof v === "string" && v.trim() !== "";
+  // What the sheet draws of an item: which parts have words.
+  function shape(item) {
+    const it = item && typeof item === "object" ? item : {};
+    return {
+      brief: has(it.brief), description: has(it.description), ask: has(it.ask), step: has(it.step),
+      canvases: (Array.isArray(it.canvases) ? it.canvases : []).filter((c) => c && typeof c === "object" && (has(c.url) || c.number)),
+    };
+  }
+  // Who has the move, as the sheet words it: the chat session's display name for the chat session's own name (or for no mover at all), else the board's word as is.
+  function moverWord(mover, session, display) {
+    const word = has(mover) ? mover.trim() : "";
+    const shown = has(display) ? display.trim() : "";
+    if (!word) return shown;
+    return shown && has(session) && word === session.trim() ? shown : word;
+  }
+  // </item-words>
+
+  const $ = (s, r = document) => r.querySelector(s);
+  function el(tag, props, ...kids) {
+    const n = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (k === "class") n.className = v;
+      else if (k === "text") { n.textContent = I.t(v); n.setAttribute("data-i18n", v); }
+      else if (k === "label") { n.setAttribute("aria-label", I.t(v)); n.setAttribute("data-i18n-aria-label", v); }
+      else if (k === "raw") n.textContent = v;
+      else n.setAttribute(k, v);
+    }
+    n.append(...kids);
+    return n;
+  }
+  const mark = (name, detail) => { if (typeof perfMark === "function") perfMark(name, detail); };
+
+  /* ---- the sheet, drawn once ---- */
+  const HEADS = { brief: "v3.item.brief", description: "v3.item.description", canvas: "v3.item.canvas", ask: "v3.item.ask", step: "v3.item.step" };
+  const SECTIONS = Object.keys(HEADS);
+  const parts = {};
+  const back = el("button", { type: "button", class: "v3-item-back", "data-v3-back": "" },
+    el("span", { class: "v3-item-chev", "aria-hidden": "true" }), el("span", { text: "v3.item.back" }));
+  const idNode = el("p", { class: "v3-item-id" }), titleNode = el("h2", { id: "v3-item-title", class: "v3-item-title" });
+  const whoNode = el("span", { class: "v3-item-who" }), sinceNode = el("span", { class: "v3-item-since" });
+  const facts = el("p", { class: "v3-item-facts" }, whoNode, sinceNode);
+  const retry = el("button", { type: "button", class: "v3-item-retry", text: "v3.item.retry", hidden: "" });
+  const noteText = el("span", { class: "v3-item-note-text" });
+  const note = el("p", { class: "v3-item-note", role: "status", hidden: "" }, noteText, retry);
+  const column = el("div", { class: "v3-item-col" }, idNode, titleNode, facts, note);
+  for (const k of SECTIONS) {
+    const head = el("h3", { class: "v3-item-h", text: HEADS[k] });
+    let sec, body;
+    if (k === "ask") {
+      parts.askText = el("p", { class: "v3-item-ask" });
+      parts.slot = el("div", { class: "v3-item-slot" });
+      sec = el("section", { class: "v3-item-sec", "data-sec": k, hidden: "" }, head, parts.askText, parts.slot);
+    } else {
+      body = el("div", { class: k === "canvas" ? "v3-item-cards" : "v3-item-text" });
+      sec = el("section", { class: "v3-item-sec", "data-sec": k, hidden: "" }, head, body);
+      parts[k] = body;
+    }
+    parts[k + "Sec"] = sec;
+    column.append(sec);
+  }
+  const board = el("a", { class: "v3-item-board", target: "_blank", rel: "noopener noreferrer", text: "v3.item.board", hidden: "" });
+  column.append(el("p", { class: "v3-item-more" }, board));
+  const sheet = el("div", { id: "v3-item", class: "v3-item", role: "dialog", "aria-modal": "true", "aria-labelledby": "v3-item-title", hidden: "" },
+    el("div", { class: "v3-item-top" }, back), el("div", { class: "v3-item-scroll" }, column));
+  document.body.append(sheet);
+  const scroller = $(".v3-item-scroll", sheet);
+
+  /* ---- what is open ---- */
+  const cache = new Map();   // key -> { item, at, url }: the last good copy of each item read
+  let cur = null;            // the open item: { key, url, opener, token, ctl, frame }
+  let push = () => {}, pop = () => {};
+
+  const setHidden = (n, h) => { if (n.hidden !== h) n.hidden = h; };
+  function fill(node, text) {
+    node.replaceChildren(...textParts(text).map((p) => {
+      if (!p.url) return document.createTextNode(p.text);
+      return el("a", { class: "v3-item-link", href: p.url, target: "_blank", rel: "noopener noreferrer", raw: p.text });
+    }));
+  }
+  function card(c) {
+    const n = mockupOf(c.url, location.origin) || (Number.isSafeInteger(c.number) && c.number > 0 && !has(c.url) ? c.number : 0);
+    if (n && typeof linkCard === "function") {
+      const k = linkCard({ kind: "mockup", n, title: has(c.title) ? c.title.trim() : "" });
+      if (k) return k;
+    }
+    const a = el("a", { class: "v3-item-link", href: c.url, target: "_blank", rel: "noopener noreferrer", raw: has(c.title) ? c.title.trim() : c.url });
+    return a;
+  }
+  function paintFacts(item) {
+    const d = typeof chatView !== "undefined" && chatView.data ? chatView.data : {};
+    const who = moverWord(item.mover, d.session, d.name);
+    const at = updatedMs(item.updated);
+    whoNode.textContent = who;
+    sinceNode.textContent = at && typeof relTime === "function" ? relTime(at, Date.now()) : "";
+    setHidden(whoNode, !who);
+    setHidden(sinceNode, !sinceNode.textContent);
+    setHidden(facts, !who && !sinceNode.textContent);
+  }
+  function paint(item) {
+    const s = shape(item);
+    if (has(item.title)) titleNode.textContent = item.title;
+    paintFacts(item);
+    for (const k of ["brief", "description", "step"]) {
+      setHidden(parts[k + "Sec"], !s[k]);
+      if (s[k]) fill(parts[k], item[k]);
+    }
+    setHidden(parts.canvasSec, !s.canvases.length);
+    parts.canvas.replaceChildren(...s.canvases.map(card).filter(Boolean));
+    parts.askText.textContent = has(item.ask) ? item.ask.trim() : "";
+    setHidden(parts.askText, !s.ask);
+    showAsk();
+    if (cur) mark("v3-item:content", { key: cur.key });
+  }
+  // the ask part is drawn while it has words or a frame with something to pick
+  function showAsk() {
+    const words = !parts.askText.hidden, frame = !!(cur && cur.frame && !cur.plain);
+    setHidden(parts.askSec, !words && !frame);
+    setHidden(parts.slot, !(cur && cur.frame) || cur.plain);
+  }
+  function say(key) {
+    setHidden(note, !key);
+    setHidden(retry, key !== "v3.item.failed");
+    if (key) { noteText.textContent = I.t(key); noteText.setAttribute("data-i18n", key); } else { noteText.textContent = ""; noteText.removeAttribute("data-i18n"); }
+  }
+
+  async function load(force) {
+    const s = cur;
+    if (!s || !s.key) return;
+    const hit = cache.get(s.key);
+    if (hit) paint(hit.item);
+    if (hit && !force && Date.now() - hit.at < FRESH) { say(""); return; }
+    say(hit ? "" : "v3.item.loading");
+    s.ctl && s.ctl.abort();
+    const ctl = (s.ctl = typeof AbortController === "function" ? new AbortController() : null);
+    try {
+      const r = await apiFetch("api/v3/item/" + s.key, { cache: "no-store", signal: ctl ? ctl.signal : undefined }, { tries: 1 });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const item = await r.json();
+      if (!item || typeof item !== "object") throw new Error("no item");
+      if (cur !== s) return;
+      cache.set(s.key, { item, at: Date.now(), url: s.url });
+      say("");
+      paint(item);
+    } catch (e) {
+      if (cur !== s || (e && e.name === "AbortError")) return;
+      say("v3.item.failed");
+    }
+  }
+
+  function openSheet(d) {
+    const key = String(d.key || "");
+    const url = typeof d.url === "string" && /^https?:\/\//.test(d.url) ? d.url : (cache.get(key) || {}).url || "";
+    cur = { key, url, opener: document.activeElement, ctl: null, frame: null, plain: false };
+    mark("v3-item:open", { key });
+    idNode.textContent = d.id || (key ? "#" + key : "");
+    setHidden(idNode, !idNode.textContent);
+    titleNode.textContent = d.title || "";
+    for (const k of SECTIONS) setHidden(parts[k + "Sec"], true);
+    parts.askText.textContent = "";
+    setHidden(facts, true);
+    say("");
+    setHidden(board, !url);
+    if (url) board.setAttribute("href", url); else board.removeAttribute("href");
+    sheet.hidden = false;
+    $("#app").inert = true;
+    scroller.scrollTop = 0;
+    // the board's frame for this item, when the page knows it as one on the first list
+    const a = window.SalaAnswerFrame && typeof SalaAnswerFrame.attach === "function" ? SalaAnswerFrame.attach(key, parts.slot, (plain) => { if (cur) { cur.plain = plain; showAsk(); } }) : null;
+    if (a) { cur.frame = a; showAsk(); }
+    back.focus({ preventScroll: true });
+    load(false);
+  }
+  function closeSheet() {
+    const s = cur;
+    if (!s) return;
+    cur = null;
+    if (s.ctl) s.ctl.abort();
+    if (s.frame) s.frame.detach();
+    parts.slot.replaceChildren();
+    sheet.hidden = true;
+    $("#app").inert = false;
+    if (s.opener && s.opener.isConnected && typeof s.opener.focus === "function") s.opener.focus({ preventScroll: true });
+  }
+
+  document.addEventListener("v3:open-item", (e) => {
+    const d = e.detail;
+    if (cur || !d || !/^[1-9][0-9]{0,8}$/.test(String(d.key || ""))) return;
+    openSheet(d);
+    push(d.key);
+  });
+  back.addEventListener("click", () => { closeSheet(); pop(); });
+  retry.addEventListener("click", () => load(true));
+  // the focus stays in the sheet: Tab from its last control goes to the first and Shift+Tab the other way
+  sheet.addEventListener("keydown", (e) => {
+    if (e.key !== "Tab" || e.isComposing) return;
+    const list = [...sheet.querySelectorAll("button, a[href], iframe")].filter((n) => n.getClientRects().length && getComputedStyle(n).visibility !== "hidden");
+    if (!list.length) return;
+    const first = list[0], last = list[list.length - 1], at = document.activeElement;
+    if (e.shiftKey && (at === first || !sheet.contains(at))) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (at === last || !sheet.contains(at))) { e.preventDefault(); first.focus(); }
+  });
+
+  // app.js defineLayer("item", SalaV3Item.layer(pushLayer, popLayer)): the page's history stack opens, closes and re-opens the sheet. The record is { item: <key> }
+  window.SalaV3Item = {
+    layer(pushRec, popKind) {
+      push = (key) => pushRec({ item: key });
+      pop = () => popKind("item");
+      return {
+        isOpen: () => !!cur,
+        show: (rec) => { const key = rec && typeof rec === "object" ? String(rec.item || "") : ""; if (!cur && /^[1-9][0-9]{0,8}$/.test(key)) openSheet({ key, id: "", url: "", title: "" }); },
+        hide: () => closeSheet(),
+        close: () => { closeSheet(); pop(); },
+      };
+    },
+  };
+})();
