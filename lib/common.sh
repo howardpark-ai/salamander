@@ -3219,8 +3219,16 @@ pane_runs_op() {  # <claude-pid> → 0 when a process under this claude is a `sa
         { p=$1; pp[p]=$2; a=$0; sub(/^[ ]*[0-9]+[ ]+[0-9]+[ ]+/, "", a); args[p]=a }
         END { for (p in pp) { q=p; n=0; while (q != "" && q > 1 && n++ < 40) { if (q == root) { if (p != root && args[p] ~ /(^|[ \/])(sala|salamander)[ ]+op([ ]|$)/) f=1; break } q=pp[q] } } exit !f }'
 }
+# pane_watched <tmux session> → 0 when a person is at the pane: a client attached to the session was active within SALA_PAUSE_QUIET
+# seconds (its age in seconds in PANE_WATCHED_AGO); 1 otherwise. The one test pause_refusal_r and the stuck watch's board press share.
+pane_watched() {
+    local act n; _now_r n; PANE_WATCHED_AGO=""
+    act=$(tmux list-clients -F '#{client_session} #{client_activity}' 2>/dev/null | awk -v s="$1" '$1==s && $2>m {m=$2} END {print m+0}')
+    [ "$act" -gt 0 ] && [ $(( n - act )) -le "$SALA_PAUSE_QUIET" ] || return 1
+    PANE_WATCHED_AGO=$(( n - act )); return 0
+}
 pause_refusal_r() {  # <var> <pane> <tmux session> <claude-pid> → why this pane must not be interrupted, in <var>; empty when it may be
-    local _r="" d act n; _now_r n
+    local _r="" d
     if [ -n "${SALA_SKIP_PANE:-}" ] && [ "$2" = "$SALA_SKIP_PANE" ]; then _r="it is the pane this recycle runs from"
     elif [ -n "${SALA_NO_PAUSE_PANE:-}" ] && [ "$2" = "$SALA_NO_PAUSE_PANE" ]; then _r="it is the pane that asked for this relaunch"
     elif pause_no "$3"; then _r="it is in SALA_NO_PAUSE (work that cannot be redone)"
@@ -3229,8 +3237,7 @@ pause_refusal_r() {  # <var> <pane> <tmux session> <claude-pid> → why this pan
     elif pane_runs_op "$4"; then _r="it is in the middle of a sala op of its own"
     else
         # a person at the pane: any client attached to the session that was active within SALA_PAUSE_QUIET seconds
-        act=$(tmux list-clients -F '#{client_session} #{client_activity}' 2>/dev/null | awk -v s="$3" '$1==s && $2>m {m=$2} END {print m+0}')
-        if [ "$act" -gt 0 ] && [ $(( n - act )) -le "$SALA_PAUSE_QUIET" ]; then _r="a client is attached and was active $(( n - act )) s ago"; fi
+        if pane_watched "$3"; then _r="a client is attached and was active $PANE_WATCHED_AGO s ago"; fi
     fi
     printf -v "$1" '%s' "$_r"
 }

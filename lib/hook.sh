@@ -206,7 +206,8 @@ case "${1:-}" in
         # the Notification hook (Thu Oct 22nd 2026): Claude Code raises permission_prompt (and the elicitation
         # types) once a dialog has waited about 6 s with no keystroke. sala alerts at once, once per question, through the stuck
         # watch's own path and state (lib/stuck.sh sq_instant): the 90 s post then finds the question posted and stays silent.
-        # Never blocks, never fails the turn: exit 0 whatever happens, nothing on stdout (but --dry-run's print).
+        # Bounded, never fails the turn: exit 0 whatever happens, nothing on stdout (but --dry-run's print). The wait is the lock (10 s) plus
+        # the one post (SALA_STUCK_INSTANT_TIMEOUT, 15 s). The board step of a choice window is not run here (SQ_BOARD_DEFER): the watch's next tick takes it.
         [ -t 0 ] && { echo "salamander hook notify reads the Notification hook input on stdin (a settings.json hook)" >&2; exit 2; }
         _in=$(cat) || exit 0
         _dry=""; [ "${2:-}" = --dry-run ] && _dry=1
@@ -223,7 +224,7 @@ case "${1:-}" in
         IFS='|' read -r _sess _pane _pid <<< "$_row"
         [ -n "$_sess" ] && [ "$_sess" != "${SALA_RC_SESSION:-}" ] || exit 0
         mkdir -p "$SALA_STATE_DIR" 2>/dev/null; touch "$SQ_STATE" 2>/dev/null
-        SQ_SEND_TIMEOUT="${SALA_STUCK_INSTANT_TIMEOUT:-15}"
+        SQ_SEND_TIMEOUT="${SALA_STUCK_INSTANT_TIMEOUT:-15}"; SQ_BOARD_DEFER=1
         ( flock -w 10 8 || exit 0; sq_instant "$_sess" "$_pane" "$_pid" "$_ty" "$_msg" "$_dry" ) 8>>"$SQ_STATE.lock" || true
         exit 0 ;;
     ask)
