@@ -16,11 +16,18 @@ says it ended its turn counts, so the text being written at this moment is left 
 ended stay counted. A session with no entry yet is on first sight: its entry is made at the latest reply's time, so
 nothing is unread on the first list after a deploy, and only a reply after that is.
 
-The count is read from the transcript's tail (transcript.count_replies_since) and capped at COUNT_MAX = transcript.REPLY_COUNT_MAX
-(10): the scan stops there, so `10` means "10 or more" and the page shows 9+ for anything above 9. A session so far behind that
-10 replies lie past the scan's byte limit (16 MB of tail) shows fewer; 9+ is a floor, never an exact number.
+The CHAT SESSION (SALA_CHAT_SESSION) is the one exception. Its page keeps back every turn the owner did not start (chatturns.py, chatkeep.py), and a reply to
+such a turn shows only when it opens with the owner's mark, `[for <owner>]`; a reply the page does not show is not unread, so for that session alone `unread_count`
+counts, and "read" moves to, only the replies the owner would see (chatunread.py: the same Keeper the page runs, the same owner name). An unmarked reply to a
+turn another session, the board, sala, a task notice or a hook started shows nothing: no count, no marker move. Every other session keeps the plain rule above.
 
-Opening a session in the UI posts POST /api/read, which moves "read" up to the session's latest reply (never down). The server
+The count is read from the transcript's tail (transcript.count_replies_since; the chat session's: chatunread.count_since) and capped at COUNT_MAX = transcript.REPLY_COUNT_MAX
+(10): the scan stops there, so `10` means "10 or more" and the page shows 9+ for anything above 9. A session so far behind that
+10 replies lie past the scan's byte limit (16 MB of tail) shows fewer; 9+ is a floor, never an exact number. The chat session's scan that had to widen
+past the first window (its marker lags behind hidden turns) is reused for 15 s (chatunread.CHAT_TTL) even when the file changed, so its count is at most
+15 s stale and a poll storm costs one wide scan per 15 s; a scan inside the first window is exact on every poll.
+
+Opening a session in the UI posts POST /api/read, which moves "read" up to the session's latest reply (never down; the chat session's: its latest reply the owner would see). The server
 computes the time itself from the transcript, so a page cannot mark a reply it has not been shown by sending a time. For a Slack
 agent the endpoint answers `moved: false` and writes nothing, so the page's post on opening one is harmless (it ignores the body).
 """
@@ -35,6 +42,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import chatunread as CU
+from . import config as CFG
 from . import transcript as TR
 
 FILE_NAME = "read-state.json"
@@ -75,13 +84,29 @@ def counts_unread(s: dict) -> bool:
 class ReadState:
     """The per-session read markers (see the module docstring); safe to call from several threads."""
 
-    def __init__(self, path: Path, projects_dir: Path):
+    def __init__(self, path: Path, projects_dir: Path, chat=None, owner=None):
+        """`chat` and `owner` return the chat session's name (SALA_CHAT_SESSION, "" = none) and its owner's name; read on each use, as the page reads them."""
         self.path = path
         self.projects_dir = projects_dir
+        self._chat = chat or CFG.chat_session
+        self._owner = owner or CFG.owner_name
         self.replies = TR.ReplyCache()
+        # the chat session counts only the replies its owner would see (chatunread.py), so its replies are read through the chat view's rule
+        # a widened scan is kept CU.CHAT_TTL seconds (at most that stale) and the owner name is in the key; `now` is the TTL clock (tests replace it)
+        self.chat_now = time.monotonic
+        self.chat_replies = TR.ReplyCache(latest=self._chat_latest, count=self._chat_count, salt=lambda: self._owner(), ttl=CU.CHAT_TTL,
+                                          now=lambda: self.chat_now())
         self._paths: dict[tuple[str, str], tuple[Path | None, float]] = {}
         self._lock = threading.Lock()
         self._sessions: dict[str, dict] | None = None   # loaded on first use
+
+    def _chat_latest(self, path: Path):
+        stats: dict = {}
+        return CU.latest(path, self._owner(), stats), bool(stats.get("widened"))
+
+    def _chat_count(self, path: Path, since: int, strict: bool):
+        stats: dict = {}
+        return CU.count_since(path, self._owner(), since, strict, stats=stats), bool(stats.get("widened"))
 
     def _load(self) -> dict[str, dict]:
         if self._sessions is None:
@@ -126,17 +151,21 @@ class ReadState:
         self._paths[key] = (path, time.monotonic())
         return path
 
-    def reply_ts(self, cwd: str, session_id: str, fresh: bool = False) -> int | None:
-        """The time (epoch ms) of the session's latest reply, None when it has none (or no transcript). `fresh` looks for
-        a transcript again even when a recent look found none (opening a session is not a poll)."""
+    def _cache(self, name: str) -> TR.ReplyCache:
+        chat = self._chat()
+        return self.chat_replies if chat and name == chat else self.replies
+
+    def reply_ts(self, cwd: str, session_id: str, fresh: bool = False, name: str = "") -> int | None:
+        """The time (epoch ms) of the session's latest reply (for the chat session `name`: the latest the owner would see), None when it has none (or no
+        transcript). `fresh` looks for a transcript again even when a recent look found none (opening a session is not a poll)."""
         path = self._path(cwd, session_id, fresh)
-        got = self.replies.get(path) if path else None
+        got = self._cache(name).get(path) if path else None
         return got["ts"] if got else None
 
-    def reply_count(self, cwd: str, session_id: str, since_ms: int, strict: bool = False) -> int:
-        """The replies of the session newer than `since_ms`, at most COUNT_MAX; 0 with no transcript."""
+    def reply_count(self, cwd: str, session_id: str, since_ms: int, strict: bool = False, name: str = "") -> int:
+        """The replies of the session newer than `since_ms` (for the chat session `name`: those the owner would see), at most COUNT_MAX; 0 with no transcript."""
         path = self._path(cwd, session_id)
-        return self.replies.count_since(path, since_ms, strict) if path else 0
+        return self._cache(name).count_since(path, since_ms, strict) if path else 0
 
     def annotate(self, scopes: list[dict], now_ms: int | None = None) -> None:
         """Set `unread_count` (an int) and `unread` (a bool, count > 0) on every session dict of group_sessions()'s result,
@@ -155,24 +184,24 @@ class ReadState:
                         cwd, sid = s.get("cwd") or "", s.get("sessionId") or ""
                         e = rows.get(s["name"])
                         if e is None:
-                            rows[s["name"]] = {"read": self.reply_ts(cwd, sid) or 0, "seen": now}
+                            rows[s["name"]] = {"read": self.reply_ts(cwd, sid, name=s["name"]) or 0, "seen": now}
                             dirty = True
                             continue
                         if now - e["seen"] > SEEN_REFRESH_MS:
                             e["seen"] = now
                             dirty = True
-                        n = self.reply_count(cwd, sid, e["read"], strict=s.get("status") != "idle")
+                        n = self.reply_count(cwd, sid, e["read"], strict=s.get("status") != "idle", name=s["name"])
                         s["unread_count"] = n
                         s["unread"] = n > 0
             if dirty:
                 self._save(rows, now)
 
     def mark_read(self, name: str, cwd: str, session_id: str, now_ms: int | None = None) -> bool:
-        """The session's marker moves up to its latest reply; True when it moved (or was made)."""
+        """The session's marker moves up to its latest reply (the chat session's: its latest one the owner would see); True when it moved (or was made)."""
         now = int(time.time() * 1000) if now_ms is None else now_ms
         with self._lock:
             rows = self._load()
-            ts = self.reply_ts(cwd, session_id, fresh=True) or 0
+            ts = self.reply_ts(cwd, session_id, fresh=True, name=name) or 0
             e = rows.get(name)
             if e is not None and ts <= e["read"]:
                 return False

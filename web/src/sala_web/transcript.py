@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -977,13 +978,31 @@ def count_replies_since(path: Path, since_ms: int, strict: bool = False, limit: 
 
 
 class ReplyCache:
-    """latest_reply per transcript, kept while the file's mtime and size are unchanged (ModelCache's way)."""
+    """latest_reply per transcript, kept while the file's mtime and size are unchanged (ModelCache's way). `latest(path)` and `count(path, since_ms,
+    strict)` replace latest_reply and count_replies_since for a session that counts fewer replies (the chat session, unread.py).
+
+    `salt()` is part of the key (the chat session's owner name: a changed name is a changed answer with the file untouched). With `ttl` > 0 the two
+    callables return (answer, widened); an answer that took a scan wider than the first window (a reader far behind) is kept for `ttl` seconds
+    (`now()`, injectable) even when the file changed, so a poll storm rescans at most once per ttl and the count is at most `ttl` seconds stale.
+    An answer from the first window is exact on every call."""
 
     MAX_ENTRIES = 500
 
-    def __init__(self):
-        self._entries: dict[Path, tuple[int, int, dict | None]] = {}
-        self._counts: dict[Path, tuple[int, int, int, bool, int]] = {}   # path -> (mtime, size, since, strict, count)
+    def __init__(self, latest=None, count=None, salt=None, ttl: float = 0, now=None):
+        self._latest, self._count = latest, count
+        self._salt, self._ttl, self._now = salt or (lambda: None), ttl, now or time.monotonic
+        self._entries: dict[Path, tuple] = {}   # path -> (mtime, size, salt, answer, widened_at | None)
+        self._counts: dict[Path, tuple] = {}    # path -> (mtime, size, since, strict, salt, count, widened_at | None)
+
+    def _scan(self, fn, *args):
+        got = fn(*args)
+        if not self._ttl:
+            return got, None
+        got, widened = got
+        return got, (self._now() if widened else None)
+
+    def _fresh(self, widened_at, salt_then) -> bool:
+        return widened_at is not None and salt_then == self._salt() and self._now() - widened_at < self._ttl
 
     def get(self, path: Path) -> dict | None:
         try:
@@ -991,13 +1010,13 @@ class ReplyCache:
         except OSError:
             self._entries.pop(path, None)
             return None
-        hit = self._entries.get(path)
-        if hit and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
-            return hit[2]
-        got = latest_reply(path)
+        hit, salt = self._entries.get(path), self._salt()
+        if hit and hit[2] == salt and (hit[:2] == (st.st_mtime_ns, st.st_size) or self._fresh(hit[4], hit[2])):
+            return hit[3]
+        got, at = self._scan(self._latest or latest_reply, path)
         if len(self._entries) >= self.MAX_ENTRIES:
             self._entries.clear()
-        self._entries[path] = (st.st_mtime_ns, st.st_size, got)
+        self._entries[path] = (st.st_mtime_ns, st.st_size, salt, got, at)
         return got
 
     def count_since(self, path: Path, since_ms: int, strict: bool = False) -> int:
@@ -1008,11 +1027,11 @@ class ReplyCache:
         except OSError:
             self._counts.pop(path, None)
             return 0
-        hit = self._counts.get(path)
-        if hit and hit[:4] == (st.st_mtime_ns, st.st_size, since_ms, strict):
-            return hit[4]
-        got = count_replies_since(path, since_ms, strict)
+        hit, salt = self._counts.get(path), self._salt()
+        if hit and hit[2:5] == (since_ms, strict, salt) and (hit[:2] == (st.st_mtime_ns, st.st_size) or self._fresh(hit[6], hit[4])):
+            return hit[5]
+        got, at = self._scan(self._count or count_replies_since, path, since_ms, strict)
         if len(self._counts) >= self.MAX_ENTRIES:
             self._counts.clear()
-        self._counts[path] = (st.st_mtime_ns, st.st_size, since_ms, strict, got)
+        self._counts[path] = (st.st_mtime_ns, st.st_size, since_ms, strict, salt, got, at)
         return got
