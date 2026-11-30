@@ -165,6 +165,26 @@ def test_a_language_change_while_a_piece_is_out_words_it_when_it_comes_back(serv
     assert browser.evaluate("document.getElementById('v3-h-fleet').textContent === SalaI18n.t('v3.adv.fleetTools') && SalaI18n.t('v3.adv.fleetTools') !== 'Fleet tools'")
 
 
+def test_the_switch_off_with_the_terminal_tab_shown_returns_to_the_chat(served, browser, monkeypatch):
+    page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", True)
+    browser.evaluate("document.querySelector('#menu-view .tab[data-tab=terminal]').click(); ''")
+    assert wait_for(browser, "document.getElementById('terminal-pane').classList.contains('active')", 10.0)
+    flip(browser)
+    assert wait_for(browser, "document.querySelector('#menu-view .tabs') === null", 10.0)
+    assert wait_for(browser, "document.getElementById('chat-pane').classList.contains('active') && !document.getElementById('terminal-pane').classList.contains('active')", 10.0), browser.evaluate(
+        "[document.getElementById('chat-pane').className, document.getElementById('terminal-pane').className]")
+    assert browser.evaluate("state.tab") == "chat"
+
+
+def test_the_switch_off_with_the_shell_drawer_open_gives_its_space_back(served, browser, monkeypatch):
+    page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", True)
+    browser.evaluate("setShell(true, false); ''")
+    assert wait_for(browser, "document.body.classList.contains('shell-open') && shell.open === true", 10.0)
+    flip(browser)
+    assert wait_for(browser, "document.getElementById('shell-drawer') === null", 10.0)
+    assert wait_for(browser, "!document.body.classList.contains('shell-open') && shell.open === false", 10.0), browser.evaluate("[document.body.className, shell.open]")
+
+
 # ── the fleet line ───────────────────────────────────────────────────────────
 @pytest.mark.parametrize("n, text", [(0, "No session is waiting for you."), (1, "1 session is waiting for you."), (3, "3 sessions are waiting for you.")])
 def test_the_fleet_line_says_how_many_sessions_wait_from_the_rows_the_overview_loaded_and_follows_the_language(served, browser, monkeypatch, n, text):
@@ -176,6 +196,14 @@ def test_the_fleet_line_says_how_many_sessions_wait_from_the_rows_the_overview_l
     key = "v3.fleet.blocked" if n else "v3.fleet.normal"
     assert wait_for(browser, f"document.documentElement.lang === 'ko' && document.getElementById('v3-fleet').textContent === SalaI18n.t({json.dumps(key)}, {{ n: {n} }})", 10.0)
     assert browser.evaluate("document.getElementById('v3-fleet').textContent") != text
+
+
+def test_the_daily_overview_draws_the_fleet_line_and_the_count_with_the_agents_panel_out_of_the_page(served, browser, monkeypatch):
+    page_at(browser, served, monkeypatch, "/v3/overview", False, ready="", scripts=[OVERVIEW_STUB % 2])
+    overview_up(browser)
+    assert browser.evaluate("document.getElementById('ov-agents') === null && document.getElementById('sp-note') === null")
+    assert wait_for(browser, "document.getElementById('sp-count').textContent.trim() !== '' && document.getElementById('v3-fleet').textContent === '2 sessions are waiting for you.'", 15.0), browser.evaluate(
+        "[document.getElementById('sp-count').textContent, document.getElementById('v3-fleet').textContent]")
 
 
 # ── the Search page ──────────────────────────────────────────────────────────

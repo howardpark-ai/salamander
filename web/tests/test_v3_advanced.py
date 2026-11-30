@@ -141,6 +141,66 @@ def test_sessions_js_hands_the_rows_it_loaded_to_the_fleet_line_and_asks_for_not
     assert len(re.findall(r"\bfetch\b", adv)) <= 3, "the only fetch the script touches is the search wrapper"
 
 
+# ── what the gate leaves behind ───────────────────────────────────────────────
+SESSIONS_JS = A.STATIC / "sessions.js"
+
+
+def node_json(program: str):
+    return json.loads(subprocess.run([NODE, "-e", program], check=True, capture_output=True, text=True).stdout)
+
+
+@needs_node
+def test_the_overview_s_note_line_is_not_drawn_when_the_agents_panel_is_out_of_the_page():
+    """#sp-note sits in #ov-agents, which the gate takes out with Advanced off: load() must still reach render() and laneRender() (the fleet line, the count)."""
+    src = SESSIONS_JS.read_text()
+    m = re.search(r"function renderNote\(\) \{[\s\S]*?\n\}\n", src)
+    assert m, "renderNote is gone"
+    got = node_json(
+        "const tl = (k) => k; const sp = { note: { key: 'ov.err.roles', vars: {} } };\n"
+        "const document = { getElementById: (id) => null };\n"
+        + m.group(0) + "\nlet err = null; try { renderNote(); } catch (e) { err = String(e); } console.log(JSON.stringify({ err }));")
+    assert got == {"err": None}, got
+    got = node_json(
+        "const tl = (k) => 'text:' + k; const sp = { note: { key: 'ov.err.roles', vars: {}, bad: true } };\n"
+        "const n = { className: '', textContent: '' }; const document = { getElementById: (id) => id === 'sp-note' ? n : null };\n"
+        + m.group(0) + "\nrenderNote(); console.log(JSON.stringify(n));")
+    assert got == {"className": "sp-note error", "textContent": "text:ov.err.roles"}, "with the panel in the page the line is drawn as it was"
+
+
+def leave_program(body: str) -> str:
+    src = ADV_JS.read_text()
+    m = re.search(r"// <leave-closed>[^\n]*\n([\s\S]*?)// </leave-closed>", src)
+    assert m, "the marked block is gone"
+    return table_program("const calls = [];\n" + m.group(1) + "\n" + body)
+
+
+@needs_node
+def test_with_advanced_off_a_shown_terminal_tab_returns_to_the_chat_and_with_it_on_it_stays():
+    prog = ("const state = { tab: 'terminal' }; const shell = { open: false }; const setTab = (t) => { calls.push(['tab', t]); state.tab = t; }; const setShell = () => {};\n"
+            "const r = {}; for (const on of [false, true]) { calls.length = 0; state.tab = 'terminal'; leaveClosed(on); r[on] = [state.tab, calls.length]; }\n"
+            "state.tab = 'chat'; calls.length = 0; leaveClosed(false); r.chat = calls.length; console.log(JSON.stringify(r));")
+    got = node_json(leave_program(prog))
+    assert got == {"false": ["chat", 1], "true": ["terminal", 0], "chat": 0}, got
+
+
+@needs_node
+def test_with_advanced_off_an_open_shell_drawer_is_closed_without_forgetting_the_saved_choice_and_with_it_on_it_stays():
+    prog = ("const state = { tab: 'chat' }; const shell = { open: true }; const setTab = () => {};\n"
+            "const setShell = (open, remember) => { calls.push([open, remember]); shell.open = open; };\n"
+            "const r = {}; for (const on of [false, true]) { calls.length = 0; shell.open = true; leaveClosed(on); r[on] = [shell.open, [...calls]]; }\n"
+            "shell.open = false; calls.length = 0; leaveClosed(false); r.shut = calls.length; console.log(JSON.stringify(r));")
+    got = node_json(leave_program(prog))
+    assert got == {"false": [False, [[False, False]]], "true": [True, []], "shut": 0}, got
+
+
+def test_the_gate_leaves_a_closed_tab_and_drawer_from_sync_while_their_buttons_are_still_in_the_page():
+    src = ADV_JS.read_text()
+    sync = src[src.index("function sync()"):src.index("// the address a closed view")]
+    assert sync.index("leaveClosed(now)") < sync.index("for (const row of GATE)"), "the drawer closes before it is taken out (setShell reads its buttons)"
+    assert sync.index("leaveClosed(now)") > sync.index("applied = now;")
+    assert sync.index("leaveClosed(now)") < sync.index("if (first) return;"), "also on the first draw"
+
+
 # ── the Search scope ──────────────────────────────────────────────────────────
 def test_the_scope_names_the_agent_boxes_a_request_leaves_out():
     for cat in SR.AGENT_CATS:
