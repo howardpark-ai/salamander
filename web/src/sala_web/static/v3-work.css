@@ -1,0 +1,40 @@
+/* The /v3 page's working indicator (v3-work.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here
+   sits under html[data-ui="v3"], so none can reach the old page. */
+
+/* the header's cues for the session's work are not drawn: the status badge (also where the header fold put it, in the ⋯ menu) and the busy
+   colour of the dot, here and in the lists (other sessions' work is not shown on this page) */
+html[data-ui="v3"] #top-status { display: none; }
+html[data-ui="v3"] .dot.busy { background: var(--other); box-shadow: none; }
+/* the page's own spinner at the end of the thread: the one above the composer replaces it */
+html[data-ui="v3"] #chat > .inflight { display: none; }
+
+/* the spinner row: between the thread (its own scroll box, #chat-pane) and the composer, so it does not move when the thread scrolls and sits
+   on the composer's top edge. It takes its height from the layout only while the session works */
+html[data-ui="v3"] #v3-work {
+  flex: none;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 920px;
+  min-width: 0;
+  margin: 0 auto;
+  padding: 4px 16px;
+  line-height: 0;
+}
+html[data-ui="v3"] #chat-pane:not(.active) ~ #v3-work { display: none; }
+html[data-ui="v3"] #v3-work .v3-work-spin {
+  flex: none;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-top-color: var(--accent);
+  animation: v3-work-spin .8s linear infinite;
+}
+@keyframes v3-work-spin { to { transform: rotate(360deg); } }
+/* reduced motion: a still dot */
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="v3"] #v3-work .v3-work-spin { animation: none; background: var(--accent); border-color: var(--accent); width: 8px; height: 8px; margin: 4px; }
+}

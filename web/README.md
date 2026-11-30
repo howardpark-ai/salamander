@@ -1130,6 +1130,14 @@ its children are stopped) or prints nothing the key is not there, and that resul
 `SALA_WEB_V3_LINK` (sala's config file or the environment; `1`, `on`, `yes` or `true`; off by default) adds a last row to the old page's ⋯
 menu, "Open the new page", a link to `/v3` in the same window. With it off the old page has no such row.
 
+On `/v3` the open session's work is one small spinner (`#v3-work`, `role="status"`, `aria-live="polite"`, labelled `v3.work.label`) between the
+thread and the composer (`static/v3-work.js`, `static/v3-work.css`). The thread (`#chat-pane`) is its own scroll box above it, so the spinner stays
+where it is when the thread scrolls, and its bottom is the composer's top edge. The script reads the status the header already writes (the
+"working" badge in `#top-status`, which `updateHeader` fills while the session is busy and empties when it is idle or waiting for the reader; a
+`MutationObserver`, no request and no timer) and draws or removes the row on that change. A session waiting for the reader shows none. On `/v3` the
+header's status badge and the busy colour of the dot are not drawn (here and in the lists: other sessions' work is not shown), nor is the page's own
+spinner at the end of the thread. With `prefers-reduced-motion` the spinner is a still dot. `/` is unchanged. Tests: `tests/test_v3_work_ui.py`.
+
 ## Back
 
 What the browser's Back does. Two modes, chosen at every decision from
