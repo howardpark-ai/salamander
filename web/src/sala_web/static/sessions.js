@@ -309,6 +309,7 @@ function renderTable(table) {
 // the line above the table: what the last load said, kept as a key with its values so a language change words it again
 function renderNote() {
   const note = document.getElementById("sp-note");
+  if (!note) return;   // none on /v3 with Advanced off: the line sits in the Agents panel, which is not in the page (v3-advanced.js)
   note.className = "sp-note" + (sp.note && sp.note.bad ? " error" : "");
   note.textContent = sp.note ? tl(sp.note.key, sp.note.vars) : "";
 }

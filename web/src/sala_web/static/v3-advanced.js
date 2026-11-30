@@ -56,6 +56,16 @@
   const closed = (view, on) => GATE.find((r) => r.kind === "view" && new RegExp(r.at).test(view) && !shown(r, on)) || null;
   // </gate-table>
 
+  // <leave-closed> (the tests run what is between these two markers in node)
+  // what the page still shows of a piece the gate took out: the Terminal tab (back to the chat, by the page's own setTab) and the Shell drawer's room
+  // (setShell, not asked to forget the saved choice: with Advanced on again the drawer is what the reader left it)
+  function leaveClosed(now) {
+    const open = (name) => shown(GATE.find((r) => r.name === name), now);
+    if (!open("terminal-tab") && state.tab === "terminal") setTab("chat");
+    if (!open("shell-drawer") && shell.open) setShell(false, false);
+  }
+  // </leave-closed>
+
   const $ = (s, r = document) => r.querySelector(s);
   function el(tag, props, ...kids) {
     const n = document.createElement(tag);
@@ -118,6 +128,7 @@
     if (now === applied) return;
     const first = applied === null;
     applied = now;
+    leaveClosed(now);   // before the pieces go: the drawer closes with its own buttons in the page
     for (const row of GATE) {
       if (row.kind !== "element") continue;
       const h = keep(row), into = row.into && $(row.into);
