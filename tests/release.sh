@@ -739,7 +739,23 @@ release queue 33
     && ok "a second queue call while the unit runs adds to it: no second unit, 33 in the state" || bad "second call: rc=$rc units=$(nunits) queue=$(cat "$RL/queue") $out"
 release queue 33
 [[ "$out" == *"PR #33: already in the release queue"* ]] && [ "$(grep -c enqueuePullRequest "$FAKE_DIR/calls")" = 3 ] && ok "a PR already queued is not enqueued twice" || bad "twice: $out"
-rm -f "$FAKE_DIR/active.$UNIT"; gqmerged 33 "$SHA"
+# queue N for a PR already queued: a dead unit is restarted (one unit), a live one is left alone, and `queue` alone starts nothing
+qcalls=$(nunits); rm -f "$FAKE_DIR/active.$UNIT"
+release queue 33
+[ "$rc" = 0 ] && [[ "$out" == *"PR #33: already in the release queue"* ]] && [ "$(nunits)" = $((qcalls + 1)) ] && [ "$(grep -c enqueuePullRequest "$FAKE_DIR/calls")" = 3 ] \
+    && ok "a queued PR again, its unit dead: exactly one unit started, nothing enqueued twice" || bad "dead unit: rc=$rc units=$(nunits) $out"
+UNIT="$(cat "$RL/queue.unit")"; touch "$FAKE_DIR/active.$UNIT"; qcalls=$(nunits)
+release queue 33
+[ "$rc" = 0 ] && [ "$(nunits)" = "$qcalls" ] && ok "a queued PR again, its unit running: no unit started" || bad "live unit: units=$(nunits) $out"
+rm -f "$FAKE_DIR/active.$UNIT"; qcalls=$(nunits)
+release queue
+[ "$rc" = 0 ] && [ "$(nunits)" = "$qcalls" ] && ok "queue with no argument only shows state: no unit started" || bad "queue alone: units=$(nunits) $out"
+# a single release of a queued PR is refused
+release 33
+[ "$rc" = 1 ] && [[ "$out" == *"PR #33 is in the release queue; wait for its unit or drop it from the queue file"* ]] && ! called "systemd-run .*--unit salamander-release-33 " \
+    && ok "release.sh 33 for a queued PR: refused in one line, no unit" || bad "single of queued: rc=$rc $out"
+qcalls=$(nunits)
+gqmerged 33 "$SHA"
 release queue 34
 [ "$(nunits)" = $((qcalls + 1)) ] && ok "the unit gone with PRs still queued (killed): the next call starts a new one" || bad "restart: units=$(nunits) $out"
 rm -f "$FAKE_DIR/active.$UNIT"; gqmerged 34 "$SHA2"

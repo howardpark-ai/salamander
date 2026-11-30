@@ -15,7 +15,9 @@
 #                                 restart when web/ changed). A later `queue` call adds to the running unit, or starts one when none runs; no two deploys run at
 #                                 once (deploy.sh's lock). Each PR's log has the same enqueued:, merged ... and done: <sha> lines as a release of one PR.
 #                                 No retry of a removal from the queue (that is --run's): the PR is reported FAILED and queued again by hand. `queue` alone
-#                                 shows the unit and the queued PRs. State: <state>/releases/queue, queue.heads, queue.unit, queue.lock
+#                                 shows the unit and the queued PRs, and starts nothing. A `queue N` for a PR already queued
+#                                 adds nothing but restarts a dead unit. State files in <state>/releases/: queue (the PRs), queue.heads (<pr> <head> <epoch>), queue.lock,
+#                                 queue.unit (the unit's name); there is no queue log: the unit's output is in the journal and each PR's own pr-<n>.log
 #   ./release.sh --status [<pr>]  the unit's state and the log's tail (the latest release when no pr is given)
 #   ./release.sh --run [--merged] <pr>
 #                                 the steps themselves (what the unit runs):
@@ -659,7 +661,7 @@ queue_run() {
 
 # queue_cmd [N...]: the verb
 queue_cmd() {
-    local pr bad=0 added=0 line
+    local pr bad=0 line
     if [ $# -eq 0 ]; then
         echo "release queue unit: $(q_unit_running && cat "$QUEUE.unit" || echo none running)"
         echo "queued: $(q_list | paste -sd' ' -)"; return 0
@@ -668,10 +670,11 @@ queue_cmd() {
     for pr in "$@"; do
         if systemctl --user is-active --quiet "salamander-release-$pr.service" 2>/dev/null; then echo "PR #$pr: a release of it is already running (release.sh --status $pr)"; bad=1; continue; fi
         if q_list | grep -qx "$pr"; then echo "PR #$pr: already in the release queue"; continue; fi
-        if ( queue_one "$pr" ); then added=1; echo "PR #$pr: in GitHub's merge queue and in the release queue · log $LOGDIR/pr-$pr.log"
+        if ( queue_one "$pr" ); then echo "PR #$pr: in GitHub's merge queue and in the release queue · log $LOGDIR/pr-$pr.log"
         else bad=1; echo "PR #$pr: not queued: $(tail -n1 "$LOGDIR/pr-$pr.log" | sed 's/^[^ ]* //') · log $LOGDIR/pr-$pr.log"; fi
     done
-    if [ "$added" = 1 ]; then line="$(q_locked q_ensure_unit)" || bad=1; echo "$line"; fi
+    # a unit for whatever is queued, also when this call added nothing (a PR already queued whose unit died): a live unit is left alone
+    if [ -n "$(q_list)" ]; then line="$(q_locked q_ensure_unit)" || bad=1; echo "$line"; fi
     return $bad
 }
 
@@ -689,11 +692,12 @@ case "${1:-}" in
         echo "unit salamander-release-$pr: $st"
         if q_list | grep -qx "$pr"; then echo "in the release queue (release.sh queue): unit $(q_unit_running && cat "$QUEUE.unit" || echo "none running; the next release.sh queue call starts one")"; fi
         tail -n 15 "$LOGDIR/pr-$pr.log" 2>/dev/null ;;
-    ''|-h|--help) sed -n '2,53p' "$0"; exit 2 ;;
+    ''|-h|--help) sed -n '2,55p' "$0"; exit 2 ;;
     *)
         flag=; [ "$1" = --merged ] && { flag=--merged; shift; }
         pr="${1:-}"; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: release.sh [--merged] <pr> | queue <pr>... | --status [pr] | --run [--merged] <pr>" >&2; exit 2; }
         if systemctl --user is-active --quiet "salamander-release-$pr.service" 2>/dev/null; then echo "release of PR #$pr is already running (release.sh --status $pr)"; exit 1; fi
+        if q_list | grep -qx "$pr"; then echo "PR #$pr is in the release queue; wait for its unit or drop it from the queue file"; exit 1; fi
         systemd-run --user --quiet --collect --unit "salamander-release-$pr" -p WorkingDirectory="$HERE" \
             --setenv=PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$HERE/release.sh" --run $flag "$pr"     # gh and python3 as the shell sees them
         echo "started salamander-release-$pr: $([ -n "$flag" ] && echo "deploys the already merged PR #$pr once the checks on main pass" || echo "merges PR #$pr when its checks pass (an already merged one is only deployed)"), and reports to projects/salamander · log $LOGDIR/pr-$pr.log" ;;
