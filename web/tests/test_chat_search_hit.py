@@ -137,3 +137,62 @@ def test_the_entry_route_takes_no_other_cursor_and_refuses_a_bad_one(served, mon
     status, _, d = get(f"{base(served)}?entry={start}")
     assert status == 200 and d["messages"] == [], "a line that shows nothing answers none"
     assert os.path.exists(p)
+
+
+def _sibling_transcript(served, uuid: str):
+    """A transcript of another project's folder (a sibling of the chat session's own), holding one findable answer. Returns (path, its search hit)."""
+    sibling = served["settings"].claude_dir / "projects" / "-srv-demo-other-project"
+    sibling.mkdir(parents=True, exist_ok=True)
+    path = sibling / f"{uuid}.jsonl"
+    write(path, [human("A question for the other project.", 1), assistant("The spare key of the other project hangs in shed 9.", 2)])
+    return path, only(served, "shed 9")
+
+
+def _spy_reads(monkeypatch) -> list:
+    """Every file the one-message read opens, recorded as it is asked for (the read itself still runs)."""
+    from sala_web import chatthread as CTH
+    seen: list = []
+    real = CTH.TR.read_entry
+
+    def spy(path, session_id, at):
+        seen.append(path)
+        return real(path, session_id, at)
+    monkeypatch.setattr(CTH.TR, "read_entry", spy)
+    return seen
+
+
+def test_a_session_value_that_climbs_out_of_the_folder_reads_no_file_outside_it(served, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
+    current = transcript_file(served)
+    write(current, lines())
+    sibling_id = "dddddddd-0000-4000-8000-000000000004"
+    sibling, hit = _sibling_transcript(served, sibling_id)
+    folder = sibling.parent.name
+    assert hit["session"] == sibling_id and hit["uuid"]
+    seen = _spy_reads(monkeypatch)
+    for session in (f"../{folder}/{sibling_id}", f"%2e%2e%2f{folder}%2f{sibling_id}", f"..%2f{folder}%2f{sibling_id}", f"%2e%2e/{folder}/{sibling_id}",
+                    f"../{folder}/{sibling_id}.jsonl", f"{folder}/{sibling_id}"):
+        status, _, d = get(f"{base(served)}?entry={hit['pos']}&session={session}")
+        assert status == 200 and d["messages"] == [], session
+    assert all(p.parent == current.parent for p in seen), [str(p) for p in seen]
+    assert sibling not in seen
+
+
+def test_a_uuid_whose_transcript_is_only_in_a_sibling_project_folder_is_not_found(served, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
+    current = transcript_file(served)
+    write(current, lines())
+    sibling_id = "eeeeeeee-0000-4000-8000-000000000005"
+    sibling, hit = _sibling_transcript(served, sibling_id)
+    assert not (current.parent / f"{sibling_id}.jsonl").exists()
+    seen = _spy_reads(monkeypatch)
+    status, _, d = get(f"{base(served)}?entry={hit['pos']}&session={sibling_id}")
+    assert status == 200 and d["entry"] is True and d["messages"] == [] and d["session"] == NAME
+    assert sibling not in seen and all(p.parent == current.parent for p in seen)
+    # the session's own folder holding the file is what makes the same id answer
+    shutil.copy(sibling, current.parent / f"{sibling_id}.jsonl")
+    d = get(f"{base(served)}?entry={hit['pos']}&session={sibling_id}")[2]
+    assert said(d["messages"]) == [("assistant", "The spare key of the other project hangs in shed 9.")]
+    assert (current.parent / f"{sibling_id}.jsonl") in seen, "the spy sees a read when there is one"

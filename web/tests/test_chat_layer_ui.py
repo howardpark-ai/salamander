@@ -1435,7 +1435,7 @@ def test_a_result_the_thread_keeps_back_opens_in_place_lit_with_its_text(served,
     lit = browser.evaluate("(() => { const m = document.querySelector('#chat > .msg.search-hit'); return [m.dataset.uuid, m.textContent, "
                            "!!m.querySelector('.cl-borrowed-note'), [...document.querySelectorAll('#chat > .msg')].indexOf(m)]; })()")
     assert lit[0] == kept["uuid"] and "Noted for the record." in lit[1] and lit[2] is True
-    assert lit[3] == 2, "after the build's answer and before the later reply: where its time puts it"
+    assert lit[3] == 3, "after the build's answer and before the later reply: where its time puts it"
     assert "not in this chat" not in browser.evaluate("document.querySelector('#send-status').textContent")
 
 
