@@ -1,0 +1,268 @@
+/* The /v3 page's rail (v3-rail.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
+   html[data-ui="v3"], so none can reach the old page.
+
+   The page's sidebar element is the rail: the old list's parts (the brand line, the views, the project list, the two filters, the note, the foot) are not
+   drawn. With Advanced off (no data-v3-advanced on <html>) the sidebar, its edge strip, its scrim and the bar's button are display: none, so nothing of
+   them takes a tab stop. With it on, a wide screen docks the rail beside the thread (260 px) and a phone keeps the page's own drawer, opened by the
+   button in the bar. Every row is at least 44 px high. The colours of what is new here are set below for each scheme (the system's, and a choice made in
+   the menu: <html data-theme>). */
+
+html[data-ui="v3"] {
+  --v3r-dot: #1a7f37;
+  --v3r-sel-bg: #e6e5df;
+  --v3r-sel-fg: #1b1b1a;
+  --v3r-count-bg: #ad4608;
+  --v3r-count-fg: #ffffff;
+  --v3r-tip-bg: #1f1f21;
+  --v3r-tip-fg: #f4f4f2;
+  --v3r-tip-bd: #3a3a3c;
+  --v3r-btn-fg: #55544f;
+  --v3r-btn-bd: #b8b7b1;
+  --v3r-who-fg: #55544f;
+  --v3r-who-bg: #ecebe6;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-ui="v3"]:not([data-theme="light"]) {
+    --v3r-dot: #4cc38a;
+    --v3r-sel-bg: #2f2f31;
+    --v3r-sel-fg: #f4f4f2;
+    --v3r-count-bg: #f0a06a;
+    --v3r-count-fg: #1b1b1a;
+    --v3r-tip-bg: #f4f4f2;
+    --v3r-tip-fg: #1b1b1a;
+    --v3r-tip-bd: #c9c8c2;
+    --v3r-btn-fg: #b9b8b3;
+    --v3r-btn-bd: #6b6a66;
+    --v3r-who-fg: #c9c8c2;
+    --v3r-who-bg: #2a2a2c;
+  }
+}
+html[data-ui="v3"][data-theme="dark"] {
+  --v3r-dot: #4cc38a;
+  --v3r-sel-bg: #2f2f31;
+  --v3r-sel-fg: #f4f4f2;
+  --v3r-count-bg: #f0a06a;
+  --v3r-count-fg: #1b1b1a;
+  --v3r-tip-bg: #f4f4f2;
+  --v3r-tip-fg: #1b1b1a;
+  --v3r-tip-bd: #c9c8c2;
+  --v3r-btn-fg: #b9b8b3;
+  --v3r-btn-bd: #6b6a66;
+  --v3r-who-fg: #c9c8c2;
+  --v3r-who-bg: #2a2a2c;
+}
+
+/* what the old sidebar held and the rail does not: never drawn on /v3 */
+html[data-ui="v3"] #sidebar .brand-line,
+html[data-ui="v3"] #sidebar .side-top,
+html[data-ui="v3"] #sidebar #session-list,
+html[data-ui="v3"] #sidebar .toggle,
+html[data-ui="v3"] #sidebar #side-note,
+html[data-ui="v3"] #sidebar #side-foot,
+html[data-ui="v3"] #side-open,
+html[data-ui="v3"] #side-edge { display: none; }
+
+/* Advanced off: no rail and no drawer */
+html[data-ui="v3"]:not([data-v3-advanced]) #sidebar,
+html[data-ui="v3"]:not([data-v3-advanced]) #scrim,
+html[data-ui="v3"]:not([data-v3-advanced]) #v3-rail-open { display: none; }
+
+/* the rail */
+html[data-ui="v3"] #sidebar { box-sizing: border-box; }
+html[data-ui="v3"] #sidebar .side-head { padding: 8px 8px 0; justify-content: flex-end; }
+html[data-ui="v3"] #v3-rail {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+html[data-ui="v3"] .v3-rail-title {
+  margin: 0;
+  padding: 8px 8px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+html[data-ui="v3"] .v3-rail-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 15px;
+  line-height: 1.2;
+  color: var(--text);
+  text-decoration: none;
+}
+html[data-ui="v3"] .v3-rail-row:hover,
+html[data-ui="v3"] .v3-rail-row:focus-visible { background: var(--hover); outline: none; }
+html[data-ui="v3"] .v3-rail-row[aria-current="page"] { background: var(--v3r-sel-bg); color: var(--v3r-sel-fg); font-weight: 600; }
+html[data-ui="v3"] .v3-rail-front { font-weight: 600; }
+html[data-ui="v3"] .v3-rail-asleep .v3-rail-name { color: var(--muted); }
+html[data-ui="v3"] .v3-rail-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-ui="v3"] .v3-rail-dot,
+html[data-ui="v3"] .v3-rail-any { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--v3r-dot); }
+html[data-ui="v3"] .v3-rail-any[hidden] { display: none; }
+html[data-ui="v3"] .v3-rail-count {
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  background: var(--v3r-count-bg);
+  color: var(--v3r-count-fg);
+}
+
+/* the group: its name and number as one button, the tooltip's button beside it */
+html[data-ui="v3"] .v3-rail-head { display: flex; align-items: center; gap: 2px; margin-top: 4px; }
+html[data-ui="v3"] .v3-rail-others {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  font: inherit;
+  font-size: 15px;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+html[data-ui="v3"] .v3-rail-others:hover,
+html[data-ui="v3"] .v3-rail-others:focus-visible { background: var(--hover); outline: none; }
+html[data-ui="v3"] .v3-rail-chev {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform .12s ease;
+}
+html[data-ui="v3"] .v3-rail-others[aria-expanded="true"] .v3-rail-chev { transform: rotate(45deg); }
+html[data-ui="v3"] .v3-rail-others-l { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-ui="v3"] .v3-rail-n { flex: none; font-size: 12px; color: var(--muted); }
+html[data-ui="v3"] .v3-rail-list[hidden] { display: none; }
+html[data-ui="v3"] .v3-rail-list { display: flex; flex-direction: column; gap: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="v3"] .v3-rail-chev { transition: none; }
+}
+
+/* the tooltip's button and its box (opened by a press, never by hover) */
+html[data-ui="v3"] .v3-rail-tip-btn {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+html[data-ui="v3"] .v3-rail-q {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 1px solid var(--v3r-btn-bd);
+  border-radius: 50%;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--v3r-btn-fg);
+}
+html[data-ui="v3"] .v3-rail-tip-btn:focus-visible .v3-rail-q { outline: 2px solid var(--v3r-btn-fg); outline-offset: 2px; }
+html[data-ui="v3"] .v3-rail-tip {
+  position: fixed;
+  z-index: 61;
+  box-sizing: border-box;
+  padding: 8px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--v3r-tip-fg);
+  background: var(--v3r-tip-bg);
+  border: 1px solid var(--v3r-tip-bd);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .16);
+  overflow-wrap: anywhere;
+}
+html[data-ui="v3"] .v3-rail-tip[hidden] { display: none; }
+
+/* the bar's two additions: the drawer's button (a phone only) and the label of the open session (advanced, a session other than the front agent) */
+html[data-ui="v3"] #v3-bar #v3-rail-open {
+  display: none;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  margin: 0 0 0 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  cursor: pointer;
+}
+html[data-ui="v3"] #v3-bar #v3-rail-open svg { display: block; }
+html[data-ui="v3"] #v3-bar #v3-rail-open:focus-visible { outline: 2px solid var(--v3r-btn-fg); outline-offset: -2px; border-radius: 8px; }
+html[data-ui="v3"] .v3-rail-who {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: center;
+  margin: 0 8px;
+  padding: 4px 8px;
+  box-sizing: border-box;
+  max-width: max-content;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--v3r-who-fg);
+  background: var(--v3r-who-bg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-ui="v3"] .v3-rail-who[hidden] { display: none; }
+html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
+
+/* a wide screen: docked beside the thread, 260 px, where the page's own sidebar would peek over it */
+@media (min-width: 761px) {
+  html[data-ui="v3"][data-v3-advanced] #sidebar,
+  html[data-ui="v3"][data-v3-advanced] #sidebar:has(:focus-visible) {
+    position: static;
+    z-index: auto;
+    width: 260px;
+    height: auto;
+    padding-top: env(safe-area-inset-top);
+    box-shadow: none;
+    transition: none;
+  }
+  html[data-ui="v3"] #sidebar .side-head { display: none; }
+}
+/* a phone: the page's own drawer (its scrim, its Back entry, its close button); the button in the bar opens it */
+@media (max-width: 760px) {
+  html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-rail-open { display: inline-flex; }
+}

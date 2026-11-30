@@ -848,11 +848,13 @@ async function loadSessions() {
 // sessions all sleep leaves the list with them (renderSidebar drops a group with nothing to show). The Overview lists every session.
 const HIDDEN_ROLES = new Set(["back"]);
 const hiddenFromList = (s) => HIDDEN_ROLES.has(s.role) || s.surface === "slack";
-const visibleSessions = (g) => {
+const visibleSessions = (g, p = state.prefs) => {
   // the chat session's own row is never here while its entry exists (the open one included): the entry stands for it
-  const shown = sleepersKept(orderedSessions(g).filter((s) => !isChatRow(s) && (state.prefs.showAll || !hiddenFromList(s) || s.name === state.selected)), state.selected, state.prefs.showSleeping);
-  return state.prefs.unreadOnly ? unreadKept(shown, state.selected) : shown;   // "Unread only": the Unread entry, below
+  const shown = sleepersKept(orderedSessions(g).filter((s) => !isChatRow(s) && (p.showAll || !hiddenFromList(s) || s.name === state.selected)), state.selected, p.showSleeping);
+  return p.unreadOnly ? unreadKept(shown, state.selected) : shown;   // "Unread only": the Unread entry, below
 };
+// the /v3 rail's list: what the list above shows with its toggles at their defaults (no Show all, no sleepers, no Unread only), the open session kept
+const railSessions = () => visibleSessions({ sessions: [...state.byName.values()] }, {});
 
 /* ---------- the unread reply count (which replaced the "New" chip) ----------
    A front agent's row carries a filled orange count at its right end: the replies it has written since the owner last opened it.
@@ -1072,6 +1074,8 @@ let sidebarDirty = false;
 function renderSidebar() {
   if (drag) { sidebarDirty = true; return; }  // never redraw under a drag; the drop redraws
   sidebarDirty = false;
+  // /v3: the rail (v3-rail.js) draws the list from state.byName; the project grouping, the drag, the fold and the filters are not drawn there
+  if (window.SalaV3Rail) { SalaV3Rail.paint(); markSessionsPainted(); return; }   // only /v3 loads v3-rail.js, and it answers for the drawing there
   const nav = $("#session-list");
   const keepTop = nav.scrollTop;
   nav.replaceChildren();
@@ -1105,12 +1109,15 @@ function renderSidebar() {
   paintUnreadEntry();
   paintChatEntry();
   if (rowMenu && !rowButton(rowMenu.name)) closeRowMenu();  // its session is gone (or folded away): the menu goes with it
+  markSessionsPainted();
+}
+let listPainted = false;
+function markSessionsPainted() {
   if (!listPainted) {  // the first paint of the list: after the next frame has been drawn (timing, above)
     listPainted = true;
     requestAnimationFrame(() => requestAnimationFrame(() => perfMark("sessions:painted", { count: state.byName.size })));
   }
 }
-let listPainted = false;
 const dotClass = (st) => (["busy", "idle", "shell", "waiting", "sleeping"].includes(st) ? st : "");
 // a sleeping session (sala ended its claude on purpose, its pane stays): the server lists it with `sleeping` (the time it went to sleep) and pid 0
 const isSleeping = (s) => !!s && s.sleeping !== undefined;
@@ -2706,7 +2713,7 @@ const drawerIsOpen = () => document.body.classList.contains("side-open");
 function setDrawer(on) {
   const was = drawerIsOpen();
   document.body.classList.toggle("side-open", on);
-  if (!on && was && $("#sidebar").contains(document.activeElement) && $("#side-open").offsetParent) $("#side-open").focus({ preventScroll: true });
+  if (!on && was && $("#sidebar").contains(document.activeElement)) { const back = [$("#side-open"), $("#v3-rail-open")].find((b) => b && b.offsetParent); if (back) back.focus({ preventScroll: true }); }   // /v3 hides #side-open: its button in the bar takes the focus
 }
 function showDrawer() { setDrawer(true); $("#side-close").focus({ preventScroll: true }); }
 function openDrawer() { showDrawer(); pushLayer("drawer"); }
