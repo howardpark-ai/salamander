@@ -1,0 +1,12 @@
+### One orange in the whole app: `web/tests/test_theme_contrast.py` +3 tests, 2 changed, the pair list one name changed (Thu Nov 5th 2026)
+
+The orange is stronger and there is only one: `#ad4608` in the light theme and `#ec8a47` in the dark one, for `--accent`, `--link`, `--call` (the metered lane, the front badge's fill, a pending update),
+`--role-front-text`, the `/v2` layer's copies of the accent and the terminal page's fallback. Before, the light theme had three near-oranges (`#a34a14`, `#a44d1b`, `#944312`) and the dark one a lighter `#f0a06a`. The app icons and the two inline
+tab icons keep `#f0a06a`, and the amber statuses (`--busy`, `--warn`, the yellow lane) stay. A wrong answer is an orange left in a page file that is neither of the two (an old value in `style.css`, a rogue
+faint orange in a rule, a copy in the `/v2` stylesheet, a hex in a script), the icons' orange outside an icon, or text on the orange under 4.5:1. New: every colour in the orange band (hue 15 to 40 degrees,
+saturation above 40%, read from hex, rgb and hsl forms, 3- or 6-digit, and the `%23` form) in `static/` and `v2/` (css, html, js, py; the inline tab icons cut out first) must be one of the two oranges or an amber on the
+allow-list by name (`#a16207`, the light theme's yellow lane, with its reason); both oranges and the allow-listed amber must still be in use (so a dead allow-list entry fails); `#f0a06a` appears in the two tab icons and `tools/make_icons.py` and nowhere
+else; the scan itself is tested on `#f0a06a`, `#A34A14`, `rgb(240 160 106)`, `hsl(24 80% 60%)`, `#e82` and `%23c96442`, which it must find, and on a blue, `#e3b341` and a grey, which it must pass. Changed: the palette spot check and the accent
+test hold the new values, and the "front and metered use `--call`" test no longer asks that `--call` differs from the accent (it is the same orange now). The light front badge on its 20% tint measured 4.10:1 with the new orange,
+so its fill is the orange at 12% over the page now (4.61:1 light, 5.94:1 dark; the pair is named `--role-front-text on --call 12%`), in `style.css` and `search.css`, and the layout test holds the 12%. The other pairs hold: the orange as text
+on the tightest surface, the selected row, measures 4.68:1 light and 5.50:1 dark; white on the light orange 5.74:1, the panel dark on the dark one 6.50:1. Not covered, and why: how the stronger orange looks to a person (by eye).

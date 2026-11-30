@@ -1,0 +1,11 @@
+### `tests/stackshotpath.sh`: new, 40; `tests/release.sh` +3; `tests/boardseam.sh` +2; `web/tests/test_roles_cmd.py` +1 (Mon Nov 9th 2026)
+
+stackshot moved its programs into a package and keeps a forwarder at each old root path for two weeks. A wrong answer here is a sala default that names a path the checkout does not have: the board client or the agents-map script silently missing, every retire, rename and spawn check failing closed, the end-of-operation report and the release report dropped.
+
+Fakes only, in an isolated, locked and removed temp folder: fake stackshot checkouts of empty files in four layouts (the package only, the old root only, both, neither); no tmux and no process but bash and python3.
+
+Covered: the shell helper for each of the four programs on each layout (the package path wins when it exists, the old root path when it is the only one, the package path when neither exists), an empty dir (status 1, nothing printed), an unknown name, a trailing slash; `stackshot_client` and `agent_check_script` on each layout, a named `SALA_STACKSHOT_CLIENT` or `SALA_AGENT_CHECK_SCRIPT` winning over a directory that has both files and not being replaced when its file is missing, `SALA_STACKSHOT_DIR` empty meaning none, unset meaning `~/stackshot`; the default commands of `lib/side.sh` and `lib/spawn.sh`, run as written from their own lines, a set command staying as set; the register command `spawn --project` prints; `release.sh`'s client (and, in `tests/release.sh`, a real report through the client the probe found on each layout); the board seam's client in `tests/boardseam.sh` on a new and a both layout; the three Python modules (`lib/unitjob.py`, `lib/pr_watcher_cleanup.py`, `contrib/question-board.py`) on each layout, the explicit client winning, an empty dir meaning none; sala-web's roles command on each layout (`web/tests/test_roles_cmd.py`).
+
+Changed: the register-command literals in `tests/spawn.sh` and `web/tests/test_new_session.py` name the package path; the real-client parser check in `tests/stuckpost.sh` loads the package's client when the checkout has one (the root file of a new checkout is a forwarder, which would swap out the module the test patches).
+
+Not covered, and why: the forwarders themselves (stackshot's own tests); a real board answering through either path.

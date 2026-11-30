@@ -1,0 +1,9 @@
+### The card of a question with previews or with a Next row: `web/tests/test_question_card.py`, `test_question_card_ui.py` (browser), `test_chat_layer.py`, `test_chat_layer_ui.py` (browser) changed (Fri Nov 27th 2026)
+
+The path guarded: a key the card sends can approve a permission request nobody saw. A dialog read as a question with previews gets Enter after the option's number, and a permission dialog's number already chooses, so an identical request that followed at once would take the Enter.
+
+Covered (`test_question_card.py`, no browser, made-up screens against a simulated pane): a preview is read only from the question's footer with `n to add notes` and the box's two borders, so runs of spaces, half a frame or a box drawn in a permission dialog are none and the labels stay whole; a permission dialog gets exactly one key, also when an identical one follows with the focus on the number; a preview question gets the number and then Enter only while the same question shows the focus there; no preview line is read as an option (numbered rows and a `Submit` in the box, wrapped and wide labels, a narrow box, a wrapped footer); a question of several answers that is not the last walks to its `Next` row and presses Enter, and stops with no Enter when the row cannot be reached.
+
+Covered (the browser files, a stubbed card route; GitHub CI runs them): the Send button of a question that is not the last and the hint above it say Next, not Send, in English and in Korean (and Send, not Next, on the last question); in the chat session's own layer the thread draws no second copy of the question that is not the last, and its tap posts the picks. A question with previews has no line on how to answer beside the card that answers it, and has the line beside a card not read as that layout, or none.
+
+Not covered, and why: a real pane with a preview or a `Next` row drawn (the screens are made up from the layout the CLI 2.1.332 binary draws).

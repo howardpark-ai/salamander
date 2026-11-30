@@ -1,0 +1,11 @@
+### The project record is read with stackshot's record-only verb, and an older stackshot still works: `tests/recordlive.sh`, 11 added (now 55) (Mon Nov 23rd 2026)
+
+The ask for the project record was `client.py get state-files`, which carries the record under its `projects` key among about 700 KB of other files; stackshot now has `get projects-record`, which returns the record alone. The reader (`lib/stackshot_record.py`) asks that verb and takes the answer as the record itself (no `projects` key to unwrap; the roles list is unchanged). A stackshot that predates the verb answers 404 `no such read`: the reader then asks `get state-files` once and unwraps its `projects` key as before, and says so in the one line of `salamander-record.log` it already writes, never as an error. The contract is at version 56 (interface 20).
+
+The suite's stub client answers `get projects-record` with the record itself and `get state-files` with the old wrapper, and has two new modes: `old` (the client's own `[404] no such read` line and exit 1 for the new verb, `state-files` answers) and `olddown` (as `old`, and `state-files` is not reached either).
+
+Covered: every existing check now counts `get projects-record` asks (the stdin-closed check, the keeping time, the failed ask kept as long, the rename's one answer, SALA_RECORD_LIVE=off); with an older stackshot, a name only stackshot lists is listed and the file copy is not read, each read asks the new verb and then `state-files` once and neither again, the note is empty, one log line says the older read was used and is not worded as a failure, inside the keeping time each verb is asked once, the command prints source live and writes the record itself (schema 1, not the `state-files` wrapper), and the roles list is read as before; an older stackshot that is also down gives the file copy and a note naming both asks; a stackshot that is merely down (not a 404) is asked once and never with the older read.
+
+Changed: `tests/rename.sh` and `tests/retire.sh` (their stub client answers `get projects-record` as it answered `get state-files`: not reached, not counted).
+
+Not covered, and why: the real client against a real older stackshot (the stub prints the line the client prints for a 404; the client's own tests are stackshot's).

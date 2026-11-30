@@ -1,0 +1,7 @@
+### A woken session keeps the name sala gave it: `tests/sleepverbs.sh` +6, `tests/fake-claude.c` (Mon Nov 30th 2026)
+
+The path guarded: `wake` (and any revive of a pane that sits at a shell: a restore, a post-restore shell) resumed the conversation without `--name`, so the CLI registered the transcript's stored title (a lead's name from before `-main`) with nameSource "user", and `rename --sync` followed it minutes later as a hand rename: tmux session, pane map, revive map and notes took the old name. Every SHELL row of `revive` now passes `--name <session>` (`resume_cmd ... named`).
+
+Covered, in `sleepverbs` (private tmux server, the compiled fake claude): a sleeper whose transcript stores another title (`FAKE_RESUME_TITLE`) is woken and its registry row carries the session name; `rename --sync` then leaves the tmux session and the pane-map row alone; a `/rename` typed in the pane afterwards (the row's name changed, nameSource "user") is still followed. Mutation: the fix removed once, the woken row takes the stored title and `rename --sync` renames the session (3 failures); restored, all pass. The fake takes `--name X` over a stored title and writes nameSource "user" for either.
+
+Not covered, and why: the real CLI's title handling (the fake models the behavior probed on CLI 2.1.312, it does not run the CLI); a hand rename typed in the minutes before a sleep that `rename --sync` had not followed yet (the resume now takes the session name).

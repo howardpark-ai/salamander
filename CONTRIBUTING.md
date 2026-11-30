@@ -229,6 +229,14 @@ without raising the minimum here, in the README and in that check. On macOS that
 
 What each suite keeps and drops, and why: [`docs/test-coverage.md`](docs/test-coverage.md).
 
+**Adding a test-coverage entry.** The page's head (the rule, the totals, what the suites share) is
+[`docs/test-coverage.md`](docs/test-coverage.md); each entry is its own file in `docs/test-coverage/`, named
+`YYYY-MM-DD-<suite or topic>.md` with the date of the change. Add your entry as a new file, starting with a `###` heading that
+names the change and ends with its date, and leave `docs/test-coverage.md` alone unless the rule, the totals or the shared
+costs change. Two open pull requests that each add a file never conflict, which is the point: one file for every entry made
+every merge dirty every other open pull request. Edit an old entry's file when you change that suite's checks. Do not add an index or
+list of entries anywhere; it would be one more file every pull request edits.
+
 The times are each suite's own when all run side by side; the wall time is the slowest suite's, so a suite that grows
 past the others is split in two files (`lanes` / `lanes-revive`, `ledger` / `ledger-recycle`). Run them from your
 worktree with `tests/run.sh` (about 100 s for the whole set on the coordinator machine):
@@ -544,7 +552,7 @@ Two rules keep the suites from growing without anyone looking:
 - **A PR that retires a feature deletes that feature's tests in the same PR.** The suites, and the check lines inside a shared suite,
   that only exercised the retired behaviour go with it, not in a later cleanup (a test of a feature that is gone either fails or, worse,
   keeps passing against nothing, and every run pays for it). Its entry in `tests/suites.map` and its row in
-  `docs/test-coverage.md` go with a deleted suite. The PR text names the tests that went: the suites by name, and the check lines
+  `docs/test-coverage/` go with a deleted suite. The PR text names the tests that went: the suites by name, and the check lines
   removed from shared suites (the suite and what the lines checked).
 - **Size is watched by a weekly report, and a cleanup pass runs only when the report asks for one.** `python3 -I
   .github/scripts/trim_report.py` (standard library only, it changes nothing in the checkout; run from a checkout or with `--root`)

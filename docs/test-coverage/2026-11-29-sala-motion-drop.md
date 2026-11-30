@@ -1,0 +1,5 @@
+### `sala motion drop`: a line taken off outright, with a reason: `tests/motion.sh` +19 (Sun Nov 29th 2026)
+
+The path guarded: only `done` took a line off an "On it" list, and in the chat session a done line waits in the owner's "my turn" list for a confirm, so a line put there by mistake, or one whose answer goes to a board item, handed the owner a confirm task he never wanted.
+Held (`tests/motion.sh`, a temporary tree, no board, no tmux): `drop` takes an open line off, and a done line waiting for the owner in the chat session, by exact text or by its number in `list`; the other lines keep their order; `--why` is required (3 to 200 characters, 2 and 201 refused, 3 and 200 taken, white space only refused) and is printed in the result, never stored in the file; an unknown line or number is one sentence with exit 1 and the file is unchanged; `--link` on `drop` and `--why` on `done` are refused; no temporary file is left, the file keeps mode 600, a held exclusive lock holds the write back until it is released; another session's line goes the same way.
+Not covered, and why: the page's next refresh (sala-web reads the file whole, as after `clear`; no web change).
