@@ -38,6 +38,8 @@ window.SalaAnswerFrame = (() => {
   const SHORT = { ...LINES, changed: "chat.answer.changedShort" };                                                    // at the end of a row's line
 
   /* ---------- pure parts (held by web/tests/test_chat_answer.py in node) ---------- */
+  // the id text a card shows for an item: the one place that says how it is written, today the id exactly as the board names it
+  const itemIdLabel = (id) => id;
   // the frame of an item: from the address of its page on a web server (.../items/<n>); null for any other address
   function address(url) {
     let u;
@@ -211,7 +213,7 @@ window.SalaAnswerFrame = (() => {
     const words = it.id + "\n" + it.subject + "\n" + it.url;
     if (c.words !== words) {
       c.words = words;
-      c.title.replaceChildren(...(it.subject ? [el("span", { class: "wait-id", text: it.id })] : []), link("wait-link", it.url, { text: it.subject || it.id }));
+      c.title.replaceChildren(...(it.subject ? [el("span", { class: "wait-id", text: itemIdLabel(it.id) })] : []), link("wait-link", it.url, { text: it.subject || it.id }));
     }
     say(c.line, !off && s === "changed" ? LINES.changed : null);
   }
@@ -443,5 +445,5 @@ window.SalaAnswerFrame = (() => {
     measure();
   }
 
-  return { strip, thread, timing, address, markers, hideMarks, read };
+  return { strip, thread, timing, address, markers, hideMarks, read, itemIdLabel };
 })();
