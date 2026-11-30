@@ -1,6 +1,7 @@
 """The /v3 page's choice card in a headless Chromium (the sixth stage of the second page; test_v3_choice.py holds what needs no browser).
 
-What is held (390 x 844 and 1280 x 800, light and dark, against the real server with api/s/<pid>/dialog and api/chat answered by a stand-in):
+What is held (390 x 844 and 1280 x 800, light and dark, against the real server with api/s/<pid>/dialog and api/chat answered by a stand-in, the thread the
+server's own of a transcript with a message of the owner's):
   - a session that waits on a choice has its card in a box that is the first child of the thread's pane, under the bar and above the thread, with the
     session's name over it: a button for each option, none of them under 44 px, all inside the window, no sideways scroll; the thread has no card;
   - the box stays at the top of the pane when the thread is scrolled; one tap on an option sends that option's number with the words of the question
@@ -21,9 +22,9 @@ import time
 
 import pytest
 
-from conftest import CHAT_READY, NAME
+from conftest import CHAT_READY, NAME, transcript_file
 from test_board_items_ui import wait_for
-from test_chat_session_view_ui import api_chat, open_page
+from test_chat_session_view_ui import api_chat, code_transcript, open_page
 from test_question_card_ui import choice, multi
 
 PHONE, DESKTOP = (390, 844), (1280, 800)
@@ -32,13 +33,16 @@ SCHEMES = [pytest.param(False, id="light"), pytest.param(True, id="dark")]
 WAITING = pytest.mark.parametrize("served", [{"status": "waiting"}], indirect=True)
 IDLE = pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
 
-# api/s/<pid>/dialog answers `window.__card` and a post answers `window.__reply` ({status, body}); a post that is taken (ok) ends the question. Every read is
-# kept with its time in `window.__gets`, every post in `window.__posts`, every address asked in `window.__pids`
+# api/chat (the strip) answers `chat`, nothing waiting; api/chat/thread stays the server's. api/s/<pid>/dialog answers `window.__card` and a post answers
+# `window.__reply` ({status, body}); a post that is taken (ok) ends the question. Every read is kept with its time in `window.__gets`, every post in
+# `window.__posts`, every address asked in `window.__pids`
 STUB = """(() => {
   if (window.top !== window) return;
   const real = window.fetch.bind(window), json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
+  const chat = %s;
   window.__card = %s; window.__posts = []; window.__gets = []; window.__pids = new Set(); window.__reply = { status: 200, body: { ok: true, sent: [] } };
   window.fetch = (url, opts) => {
+    if (String(url) === "api/chat") return Promise.resolve(json(chat));
     const m = /^api\\/s\\/(\\d+)\\/dialog/.exec(String(url));
     if (m) {
       window.__pids.add(m[1]);
@@ -56,10 +60,12 @@ STUB = """(() => {
 
 
 def open_v3(browser, served, monkeypatch, size, card, dark=False, path="v3/s/" + NAME) -> None:
-    """The page at `path` (`/` form: the old page) at `size`, the chat session's own layer on, its dialog answered by `card` (None: no question)."""
+    """The page at `path` (`/` form: the old page) at `size`, the chat session's own layer on, its transcript a message of the owner's and a reply,
+    its dialog answered by `card` (None: no question)."""
+    transcript_file(served).write_text(code_transcript(), encoding="utf-8")
     browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB % json.dumps(card)})
-    open_page(browser, served, monkeypatch, size, api_chat(waiting=[]), hash_=path, layer=True, ready=False)
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB % (json.dumps(api_chat(waiting=[])), json.dumps(card))})
+    open_page(browser, served, monkeypatch, size, hash_=path, layer=True, ready=False)
     browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark" if dark else "light"}]})
 
 
@@ -67,15 +73,11 @@ def card_up(browser) -> None:
     assert wait_for(browser, "!!document.querySelector('#v3-choice > .q-card') && !document.getElementById('v3-choice').hidden", 20.0)
 
 
-# the thread is drawn: messages, or (this world has no transcript) the empty line that is not the loading line
-DRAWN = f"{CHAT_READY} || !!document.querySelector('#chat > .empty:not([data-i18n=\"app.loadingTranscript\"])')"
-
-
 def scroll_thread_up(browser) -> None:
-    """Long thread, the reader scrolled up from the bottom. A late draw of the thread replaces #chat, which drops the spacer, and scrolls to the bottom while the
-    page is pinned; this page gets no animation frames here, so its scroll handler (which unpins) never runs and the test unpins by hand, as the page does when a
-    reader scrolls up. So: wait for the thread to be drawn, add the spacer, scroll to 600 and unpin, and see the scroll and the spacer hold."""
-    assert wait_for(browser, DRAWN, 20.0), browser.evaluate("document.getElementById('chat').innerHTML.slice(0, 300)")
+    """Long thread, the reader scrolled up from the bottom. A draw of the thread puts #chat's children back, which drops the spacer, and scrolls to the bottom
+    while the page is pinned; the phone page gets no animation frames here, so its scroll handler (which unpins) never runs and the test unpins by hand, as the
+    page does when a reader scrolls up. So: wait for the thread's messages, add the spacer, scroll to 600 and unpin, and see the scroll and the spacer hold."""
+    assert wait_for(browser, CHAT_READY, 20.0), browser.evaluate("document.getElementById('chat').innerHTML.slice(0, 300)")
     assert browser.evaluate("""(() => { const s = document.createElement('div'); s.id = 'spacer'; s.style.height = '3000px'; document.getElementById('chat').append(s);
       const p = document.getElementById('chat-pane'); p.scrollTop = 600; chatScroll.pinned = false; return p.scrollTop; })()""") == 600
     time.sleep(0.5)
