@@ -153,7 +153,7 @@ window.SalaThreadLayer = (() => {
   function track(msgs) {
     for (const m of msgs) {
       if (m.role === "kept" || (m.role === "user" && m.blocks.some((b) => !NO_WORDS.includes(b.kind)))) st.turn = null;
-      else if (m.role === "assistant") {
+      else if (m.role === "assistant" && !isQuietMessage(m)) {   // a [quiet] reply is not the turn's last word
         const text = m.blocks.filter((b) => b.kind === "text").map((b) => b.text).join("\n").trim();
         if (text) st.turn = { uuid: m.uuid, text };
       }
@@ -191,13 +191,13 @@ window.SalaThreadLayer = (() => {
         if (mine !== st) return;
         messages = back.messages.concat(messages);
       }
-      const had = new Set(mine.items.map((m) => m.uuid)), first = !mine.loaded, last = mine.items.length ? mine.items[mine.items.length - 1].uuid : null;
+      const had = new Set(mine.items.map((m) => m.uuid)), first = !mine.loaded, last = loudEnd(mine.items);
       // an answer with no transcript behind it (the session just left sala's list) says nothing about what is held
       if (messages.length || page.offset || !mine.items.length) Object.assign(mine, mergePage(mine, { messages, before: back.before, start: !!back.start }));
       mine.busy = !!page.busy; mine.loaded = true; mine.failed = false; mine.delay = RETRY_MS;
       // the transcript's copy of a message takes its pending bubble's place
       for (const m of mine.items) if (ownWords(m) && !had.has(m.uuid)) { const p = matchPending(m, !first); if (p) dropPending(p); }
-      const end = mine.items.length ? mine.items[mine.items.length - 1].uuid : null;
+      const end = loudEnd(mine.items);
       if (!first && end !== last && !chatScroll.pinned) chatScroll.unseen = true;
       render();
       // the output box takes the live block's place, as in the session view; a block the next command has since taken stays
@@ -375,12 +375,27 @@ window.SalaThreadLayer = (() => {
     if (!ui.empty.has(key)) ui.empty.set(key, el("div", { class: "empty", ...tx(key) }));
     return ui.empty.get(key);
   }
+  // the uuid of the newest message that is not a [quiet] reply: a quiet reply is no news, so it sets no "new messages" mark
+  const loudEnd = (items) => { for (let i = items.length - 1; i >= 0; i--) if (!isQuietMessage(items[i])) return items[i].uuid; return null; };
+  // consecutive [quiet] replies (isQuietMessage) are one line with a count: the first one's node stands for the run, the rest are left out
+  function quietRuns(drawn) {
+    const out = [];
+    let run = null, ids = [];
+    for (const [m, node] of drawn) {
+      if (!node.classList.contains("quiet")) { run = null; out.push([m, node]); continue; }
+      if (!run) { run = node; ids = []; out.push([m, node]); }
+      ids.push(m.uuid);
+      run.dataset.uuids = ids.join(" ");
+      paintQuiet(run);
+    }
+    return out;
+  }
   function render() {
     if (st.name === null || !ui) return;
     const chat = $("#chat"), pinned = chatScroll.pinned;
     const keep = !pinned && state.tab === "chat" ? scrollAnchor() : null;
     const pending = state.pending.filter((p) => p.session === st.name && p.node).map((p) => p.node);
-    const drawn = st.items.map((m) => [m, nodeOf(m)]).filter(([, node]) => node);
+    const drawn = quietRuns(st.items.map((m) => [m, nodeOf(m)]).filter(([, node]) => node));
     // what the answer frames' part (chatanswer.js) puts under a reply that asks for a card of a waiting item (a card marker line): elements of their own, after the message's
     const under = window.SalaAnswerFrame ? SalaAnswerFrame.thread(drawn.map(([m]) => m), redraw) : null;
     const messages = drawn.flatMap(([m, node]) => [node, ...((under && under.get(m.uuid)) || [])]);

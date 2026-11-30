@@ -872,6 +872,14 @@ def _iso_ms(ts: object) -> int | None:
         return None
 
 
+QUIET = "[quiet]"   # a background agent's whole reply when it has nothing for the owner (the page draws one dim line, app.js isQuietMessage is the same rule)
+
+
+def is_quiet(text: str) -> bool:
+    """True when the reply's whole text, trimmed, is exactly QUIET. A reply that only contains it somewhere is a reply."""
+    return text.strip() == QUIET
+
+
 def _reply_of(d: object) -> dict | None:
     """{"uuid", "ts"} when a transcript line is a reply the owner can read: a main-thread assistant line with a non-empty text
     block (a tool call or thinking alone is not one; neither is a synthetic line, which the CLI writes for an interrupt or
@@ -886,6 +894,8 @@ def _reply_of(d: object) -> dict | None:
         b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text"] if isinstance(content, list) else []
     if not any(isinstance(t, str) and t.strip() for t in texts):
         return None
+    if is_quiet("\n".join(t for t in texts if isinstance(t, str))):
+        return None   # a reply of exactly "[quiet]" says nothing to the owner: no unread count
     ts = _iso_ms(d.get("timestamp"))
     return {"uuid": d.get("uuid") or "", "ts": ts} if ts is not None else None
 

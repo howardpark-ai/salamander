@@ -3789,6 +3789,7 @@ function updateModelLine() {
 function renderMessage(m, { live = false, into = null, tools = null, older = false } = {}) {
   if (m.role === "kept") return renderKept(m, into);
   if (!older && m.role === "assistant" && m.model) { state.modelInfo = { model: m.model, effort: m.effort || "" }; updateModelLine(); }
+  if (isQuietMessage(m)) return renderQuiet(m, into);
   const host = into || $("#chat");
   if (!older && m.role === "user") { const p = matchPending(m, live); if (p) dropPending(p); }
   // a message made only of thinking and tool calls/results disappears whole when they are hidden (no empty gap)
@@ -3903,6 +3904,28 @@ function renderKept(m, into) {
   else if (k.did) kids.push(el("span", { class: "did", text: k.did }));
   const box = el("div", { class: "msg kept", "data-uuid": m.uuid }, ...kids);
   if (old) old.replaceWith(box); else appendToChat(box, into);
+  return false;
+}
+
+// A reply that is only [quiet] (isQuietMessage): one dim line, "· no news"; the quiet replies that follow one another (a hidden kept line between them does not part them) are one line,
+// "· no news ×3". There is nothing to open, so it is a plain element: no click, no tooltip. It is never a new message (false: no "new" jump, no count).
+function paintQuiet(node) {
+  const n = node.dataset.uuids.split(" ").length;
+  node.replaceChildren(el("span", { class: "dot", text: "·" }), el("span", { class: "lbl", ...(n > 1 ? tx("chat.quiet.n", { n }) : tx("chat.quiet")) }));
+}
+function renderQuiet(m, into) {
+  const host = into || $("#chat");
+  let prev = into ? host.lastElementChild : (() => { const stop = host.querySelector(":scope > .msg.pending, :scope > .inflight, :scope > .live-bang, :scope > .q-card"); return stop ? stop.previousElementSibling : host.lastElementChild; })();
+  while (prev && prev.classList.contains("kept")) prev = prev.previousElementSibling;
+  if (prev && prev.classList.contains("quiet")) {
+    const have = prev.dataset.uuids.split(" ");
+    if (!have.includes(m.uuid)) { prev.dataset.uuids = [...have, m.uuid].join(" "); paintQuiet(prev); }
+    return false;
+  }
+  const box = el("div", { class: "msg assistant quiet", "data-uuid": m.uuid });
+  box.dataset.uuids = m.uuid;
+  paintQuiet(box);
+  appendToChat(box, into);
   return false;
 }
 

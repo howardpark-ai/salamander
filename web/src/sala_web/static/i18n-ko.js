@@ -321,6 +321,8 @@ window.SALA_I18N_KO = {
   "chat.kept.floor": "\uc624\ub298 \ubcf4\ub958 {n}\uac74 \uc774\uc0c1",
   "chat.kept.open": "\uc544\uc9c1 \uc9c4\ud589 \uc911",
   "chat.kept.toggle": "{name} \uc138\uc158\uc774 \ubcf4\ub958\ud55c \ub0b4\uc6a9 \ubcf4\uae30",
+  "chat.quiet": "\uc18c\uc2dd \uc5c6\uc74c",
+  "chat.quiet.n": "\uc18c\uc2dd \uc5c6\uc74c \u00d7{n}",
   "chat.mine.confirm": "\ud655\uc778",
   "chat.mine.done": "\uc644\ub8cc",
   "chat.mine.fail": "\ud655\uc778\ud558\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \ubaa9\ub85d\uc744 \ub2e4\uc2dc \uc77d\uc5c8\uc2b5\ub2c8\ub2e4.",

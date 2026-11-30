@@ -2789,7 +2789,7 @@ alone, that run is the footer and the paragraph its *tail*, rendered as body tex
 size, the text colour, a 10px gap, no rule). A note followed by anything else (two paragraphs, a paragraph that begins
 with a note line, a run of page notes alone before a paragraph) stays body. A run of page notes alone at the
 end counts only when it has two or more notes, starts the reply, or follows a blank line, so a body paragraph that merely
-begins with `Page …` stays body. A reply without a footer renders as plain markdown; when the footer starts the reply
+begins with `Page …` stays body. A reply whose whole text, trimmed, is exactly `[quiet]` (what a background agent says when it has nothing for the owner) is not a bubble: it shows as one dim collapsed line, "no news" (consecutive ones merge into "no news ×3"), adds no unread count (`transcript.is_quiet`) and is no new message; a reply that merely contains the marker is drawn as any reply. A reply without a footer renders as plain markdown; when the footer starts the reply
 there is no rule above it; the copy button copies the text as written, footer, tail and all. Text shown as written, the owner's own prompt bubble, a
 message from another session (a notice fold) and a tool result, is not markdown-rendered, but its `[label](https://…)`
 links and bare `http(s)` URLs are made tappable (`linkTokens` in `shared.js`, text nodes and `<a>` elements, never

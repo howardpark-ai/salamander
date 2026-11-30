@@ -11,6 +11,7 @@ listed (entries not seen for SEEN_KEEP_DAYS are dropped, so the file does not gr
 assistant line with text that is not followed by a tool call; narration between tool calls is not one). Only a front
 agent (stackshot's role `front`) and a session with a project and no role at all (the owner's own, made with `sala spawn --role none`) have a count; a background agent, a Slack agent (`surface` "slack": the owner reads it in Slack,
 so it has no read-marker row either), a quick session and a session with no project have 0.
+A reply whose whole text is `[quiet]` (transcript.is_quiet) is not a reply here: the page draws it as one dim line.
 A turn still running does not count yet: while the session is not `idle` (busy, or waiting for an answer) only a line that
 says it ended its turn counts, so the text being written at this moment is left out, and the replies of turns that already
 ended stay counted. A session with no entry yet is on first sight: its entry is made at the latest reply's time, so

@@ -324,6 +324,8 @@ window.SALA_I18N_EN = {
   "chat.kept.floor": "{n}+ kept back today",
   "chat.kept.open": "still working",
   "chat.kept.toggle": "Show what {name} kept back",
+  "chat.quiet": "no news",
+  "chat.quiet.n": "no news ×{n}",
   "chat.mine.confirm": "Confirm",
   "chat.mine.done": "Done",
   "chat.mine.fail": "Could not confirm. The list was read again.",

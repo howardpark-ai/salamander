@@ -39,6 +39,14 @@ const unreadTotal = (sessions, selected) => sessions.reduce((t, s) => t + unread
 // owner leaves it (its replies count as read the moment it opens, so without this the row would vanish under the pointer).
 const unreadKept = (sessions, selected) => sessions.filter((s) => s.name === selected || unreadOfSession(s, selected) > 0);
 // </unread-words>
+// <quiet-words> (the tests run what is between these two markers in node)
+// A reply a background agent marks as having nothing for the owner: its whole text, trimmed, is exactly [quiet] (transcript.py is_quiet is the same rule, and
+// keeps it out of the unread count). Only text and thinking blocks may be in the message; a reply that merely contains the marker is drawn as any reply.
+const QUIET_TEXT = "[quiet]";
+const isQuietMessage = (m) => !!m && m.role === "assistant" && Array.isArray(m.blocks) && m.blocks.some((b) => b.kind === "text")
+  && m.blocks.every((b) => b.kind === "text" || b.kind === "thinking")
+  && m.blocks.filter((b) => b.kind === "text").map((b) => String(b.text)).join("\n").trim() === QUIET_TEXT;
+// </quiet-words>
 // <label-words> (the tests run what is between these two markers in node)
 // The name the header and the tab title draw for the open session: ONLY the chat session wears a label, the one api/chat gives it (`chat`, its last answer:
 // SALA_CHAT_NAME, else the last word of its name, capitalized), the same text the sidebar's entry shows. Every other session, and the chat session while
