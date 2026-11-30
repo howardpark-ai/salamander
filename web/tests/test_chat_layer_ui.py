@@ -1420,7 +1420,7 @@ def line_start(served, uuid: str, path=None) -> int:
     raise AssertionError(uuid)
 
 
-def open_at(browser, uuid: str, pos: int, session: str) -> None:
+def open_entry(browser, uuid: str, pos: int, session: str) -> None:
     browser.evaluate("openAt(%s, %s, { pos: %d, session: %s })" % (json.dumps(NAME), json.dumps(uuid), pos, json.dumps(session)))
 
 
@@ -1430,7 +1430,7 @@ def test_a_result_the_thread_keeps_back_opens_in_place_lit_with_its_text(served,
     kept = next(d for d in lines if "Noted for the record." in json.dumps(d))
     open_chat(browser, served, monkeypatch, DESKTOP)
     thread_is(browser, SHOWN)
-    open_at(browser, kept["uuid"], line_start(served, kept["uuid"]), SID)
+    open_entry(browser, kept["uuid"], line_start(served, kept["uuid"]), SID)
     assert wait_for(browser, "!!document.querySelector('#chat > .msg.search-hit')", 20.0), browser.evaluate("document.querySelector('#send-status').textContent")
     lit = browser.evaluate("(() => { const m = document.querySelector('#chat > .msg.search-hit'); return [m.dataset.uuid, m.textContent, "
                            "!!m.querySelector('.cl-borrowed-note'), [...document.querySelectorAll('#chat > .msg')].indexOf(m)]; })()")
@@ -1447,7 +1447,7 @@ def test_a_result_of_an_earlier_transcript_of_the_session_opens_in_place_too(ser
     write(served, *mixed())
     open_chat(browser, served, monkeypatch, DESKTOP)
     thread_is(browser, SHOWN)
-    open_at(browser, old[1]["uuid"], line_start(served, old[1]["uuid"], other), earlier)
+    open_entry(browser, old[1]["uuid"], line_start(served, old[1]["uuid"], other), earlier)
     assert wait_for(browser, "!!document.querySelector('#chat > .msg.search-hit')", 20.0), browser.evaluate("document.querySelector('#send-status').textContent")
     lit = browser.evaluate("(() => { const m = document.querySelector('#chat > .msg.search-hit'); return [m.dataset.uuid, m.textContent, "
                            "[...document.querySelectorAll('#chat > .msg')].indexOf(m)]; })()")
