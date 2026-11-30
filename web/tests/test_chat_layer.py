@@ -5,12 +5,11 @@ What is held:
     leftover SALA_CHAT_LAYER (the retired switch) in the environment or sala's config file changes nothing;
   - app.js hands over in the places web/README.md names and nowhere else;
   - a running "!" command's live block is the session view's own: the event reaches it, and the layer holds no copy of it;
-  - the layer's pure functions, run in node: which language a text is in, the first line of a reply, how a newer read joins what is held, and whether
+  - the layer's pure functions, run in node: how a newer read joins what is held, and whether
     the card read from a pane carries a question of the transcript (what the layer then draws no second time);
   - why the layer reads the newest page and not `after`: `after` leaves out the later reply of a turn that was open at that cursor.
 
-What a wrong answer costs: a layer missing from the page, another session's page or answers changing, turn text shown in a language the
-owner did not write, messages lost or doubled as the thread grows, a reply that never arrives. Names and texts are invented; every temporary folder is
+What a wrong answer costs: a layer missing from the page, another session's page or answers changing, messages lost or doubled as the thread grows, a reply that never arrives. Names and texts are invented; every temporary folder is
 removed as the test ends."""
 
 from __future__ import annotations
@@ -138,55 +137,16 @@ PROGRAM = r"""
 const fs = require('fs');
 globalThis.window = {};
 eval(fs.readFileSync(process.argv[1], 'utf8'));
-const { langOf, firstLine, mergePage } = window.SalaThreadLayer;
+const { mergePage } = window.SalaThreadLayer;
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
-console.log(JSON.stringify({ lang: cases.lang.map(langOf), line: cases.line.map(firstLine), merge: cases.merge.map(([h, p]) => mergePage(h, p)) }));
+console.log(JSON.stringify({ merge: cases.merge.map(([h, p]) => mergePage(h, p)) }));
 """
 
 
-def run(lang=(), line=(), merge=()) -> dict:
-    out = subprocess.run([NODE, "-e", PROGRAM, str(LAYER_JS)], input=json.dumps({"lang": list(lang), "line": list(line), "merge": list(merge)}),
+def run(merge=()) -> dict:
+    out = subprocess.run([NODE, "-e", PROGRAM, str(LAYER_JS)], input=json.dumps({"merge": list(merge)}),
                          capture_output=True, text=True, check=True, timeout=60).stdout
     return json.loads(out)
-
-
-KO = "\uc9c0\uae08 \uc124\uc815 \ud30c\uc77c\uc744 \uc77d\uace0 \uc788\uc2b5\ub2c8\ub2e4."
-KO_WITH_NAMES = "sala \uc124\uc815\uc744 \ud655\uc778\ud558\uace0 README \ub3c4 \uc77d\uaca0\uc2b5\ub2c8\ub2e4"
-
-
-@needs_node
-def test_the_language_of_a_text_is_korean_latin_or_neither():
-    cases = [
-        ("Reading the settings file now.", "latin"),
-        (KO, "ko"),
-        (KO_WITH_NAMES, "ko"),
-        ("Please check the \ud30c\uc77c now and then go on", "latin"),                          # one Korean word in many
-        ("Please check \ud30c\uc77c \uc124\uc815 \ud655\uc778 now", "ko"),                      # half of them
-        ("```py\nprint('hello world, this is code')\n```\n" + KO, "ko"),                        # code says nothing
-        (KO + " `npm run build` https://example.com/a/long/address", "ko"),                    # neither do addresses
-        ("\u3053\u308c\u306f\u30c6\u30b9\u30c8\u3067\u3059", None),                              # another script
-        ("1234 !! 56%", None),
-        ("`only = code`", None),
-        ("https://example.com/only/an/address", None),
-        ("", None),
-    ]
-    assert run(lang=[c for c, _ in cases])["lang"] == [want for _, want in cases]
-
-
-@needs_node
-def test_the_first_line_of_a_reply_is_plain_words_on_one_line():
-    cases = [
-        ("## The plan\n- first step", "The plan"),
-        ("```sh\nsala ls\n```\nDone with the list.", "Done with the list."),
-        ("---\n\n> quoted  words\there", "quoted words here"),
-        ("See [the page](https://example.com/x) in **bold** `now`", "See the page in bold now"),
-        ("1. count the rows", "count the rows"),
-        ("\n\n   \n", ""),
-        ("```\nonly code, never closed", ""),
-        ("x" * 500, "x" * 200),
-        ("\U0001F600" * 150 + "y" * 100, "\U0001F600" * 150 + "y" * 50),                       # cut by characters, never inside one
-    ]
-    assert run(line=[c for c, _ in cases])["line"] == [want for _, want in cases]
 
 
 def held(ids: str, before: int | None, start: bool = False) -> dict:
@@ -296,8 +256,8 @@ def test_after_a_cursor_leaves_out_the_later_reply_of_an_open_turn_and_the_newes
     write(path, [human("go", 1), assistant("Working.", 1, stop="tool_use", tool=True), tool_result(1)])
     base = served["url"] + "/api/chat/thread"
     first = get(base)[2]
-    assert said(first["messages"]) == [("user", "go")]
+    assert said(first["messages"]) == [("user", "go"), ("assistant", "Working.")]
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(assistant("Done.", 2)) + "\n")
     assert said(get(f"{base}?after={first['offset']}")[2]["messages"]) == []
-    assert said(get(base + "?n=40")[2]["messages"]) == [("user", "go"), ("assistant", "Done.")]
+    assert said(get(base + "?n=40")[2]["messages"]) == [("user", "go"), ("assistant", "Working."), ("assistant", "Done.")]

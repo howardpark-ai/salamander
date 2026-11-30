@@ -14,7 +14,6 @@ body.chat-layer #chat .cl-fail button { font-size: 12px; background: var(--panel
   padding: 4px 12px; color: var(--text); cursor: pointer; }
 body.chat-layer #chat > .cl-mark { display: flex; align-items: center; gap: 8px; padding: 8px 0 0; min-width: 0; }
 body.chat-layer #chat .cl-mark .spinner { flex: none; }
-body.chat-layer #chat .cl-turn { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; color: var(--muted); }
 body.chat-layer #chat .live-note { overflow-wrap: anywhere; }   /* what Stop answered, under a running command: it may hold a long word */
 
 /* a question the session asks (chatlayer.js askedNode), as written, every run of text wrapping */

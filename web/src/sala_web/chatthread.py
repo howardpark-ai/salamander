@@ -3,21 +3,25 @@ session's transcript: it writes nothing, stores nothing, and changes no other re
 
 WHAT IS IN IT. Who wrote a line is chatturns.classify_user's decision alone (there is no second list here), so this thread and the chat session's own page
 agree on what the owner wrote; the turn a transcript is in (who started it, the owner speaking into a delivered turn takes it over) is chatkeep.Keeper's,
-with the two endings below; what a final reply is, chatturns.reply_of's (strict). Lines are read in file order. Three things show:
+with the two endings below; what a final reply is, chatturns.reply_of's (strict). Lines are read in file order. Four things show:
 
   1. what the owner wrote: every user or queued_command line classify_user calls the person's ("by": "human"). That is a line with origin human (not meta,
      not a compaction summary, not carrying sala's mark) whatever its promptSource (typed, queued, any other, or none), the queued_command attachment of a
      message typed while the session was busy, and a slash command or a `!` shell command typed in the pane. Each is drawn as the session's page draws it
      (transcript.parse_line: text and image blocks, a command's command block);
-  2. the final replies of a turn the owner started: an assistant line reply_of calls final (a text block; a stop reason that is there and is not
+  2. the words a turn the owner started wrote on the way to a tool call (the first line of the turn, the progress lines between calls): an assistant line
+     whose stop reason is "tool_use", its text blocks only. Claude Code stores such a line either as a `text` block or as a `thinking` block that the API labels
+     narration, which transcript.parse_line already draws as text; real thinking is a `thinking` block and stays out. They keep their place in file order, so
+     they stand above the turn's final reply and stay when the turn ends. A leading [for <owner>] mark is taken off, as for a final reply;
+  3. the final replies of a turn the owner started: an assistant line reply_of calls final (a text block; a stop reason that is there and is not
      "tool_use", so a reply cut off at max_tokens counts; not a sidechain, not meta, not synthetic), its text blocks only. A leading [for <owner>] mark is
      taken off (a reply that is only the mark keeps its text). A hook that sends such a turn back for one more reply (a user line, meta, "Stop hook feedback:") gives two replies, and only the later shows: the
      reply or replies of the turn that stand directly before a refusal are left out once a reply follows it (several refusals in a row: the last reply
      only; no reply after it yet: the earlier one stays). Only the refusal line decides, never what the texts say;
-  3. a reply of a turn something else started (another session, a background task, a hook or a plugin, the board, a line sala typed) only when it opens with
+  4. a reply of a turn something else started (another session, a background task, a hook or a plugin, the board, a line sala typed) only when it opens with
      that mark and says something after it; it shows without the mark. A reply that belongs to no turn the read knows of is held to the same rule.
 
-Everything else yields nothing: tool calls and their results, thinking (the kind labelled narration too), text written on the way to a tool call, the
+Everything else yields nothing: tool calls and their results, thinking, the words a turn something else started wrote on the way to a tool call, the
 delivered messages themselves, hook and plugin lines, and (without `replies=1`) a command's own output. There are no kept lines.
 
 THE REST OF A REPLY (`replies=1` on the route, which the page's layer sends; without it the answer holds the three above alone). These show too, the
@@ -83,7 +87,7 @@ _OUTPUT = ("<local-command-stdout>", "<local-command-stderr>")
 
 def _words_only(d: dict) -> dict:
     """An assistant line with every content block that is not text replaced by an empty one, so that a block keeps its index (an image's address is built
-    from it). A thinking block labelled narration is one parse_line would draw as text: it is not part of the reply here."""
+    from it). A thinking block labelled narration is one parse_line would draw as text: it is not part of the final reply here (_rest_of takes it)."""
     msg = d.get("message")
     content = msg.get("content") if isinstance(msg, dict) else None
     if not isinstance(content, list):
@@ -262,7 +266,7 @@ class Selector(CK.Keeper):
             self._resume(d)
         r = CT.reply_of(d, True)
         if r is None:                    # narration, a tool call, thinking, an API error: the turn goes on
-            return self._rest_of(d) if self.rest else []
+            return self._rest_of(d)
         unplaced = self.by is None
         out = super().feed(_words_only(d), True)
         if unplaced and not (self.mark.match(r["text"]) and self.mark.sub("", r["text"], count=1).strip()):
@@ -275,16 +279,21 @@ class Selector(CK.Keeper):
         return replies
 
     def _rest_of(self, d: dict) -> list[dict]:
-        """What a line that is no final reply still shows of a reply to the owner: the files and questions of its calls, or an API error's words."""
+        """What a line that is no final reply still shows of a reply to the owner: the words written on the way to a tool call, and with `rest` the files
+        and questions of its calls, or an API error's words."""
         m = TR.parse_line(d, self.sid) if self.by == "human" else None      # None for a sidechain or a meta line too
         if m is None:
             return []
         msg = d["message"]
         if msg.get("model") == "<synthetic>":
-            blocks = [b for b in m["blocks"] if b["kind"] == "text"] if d.get("isApiErrorMessage") is True else []
+            blocks = [b for b in m["blocks"] if b["kind"] == "text"] if self.rest and d.get("isApiErrorMessage") is True else []
         else:
-            blocks = [b for b in m["blocks"] if b["kind"] == "file_image"] + _files(msg.get("content")) + _questions(msg.get("content"))
-        return [{**m, "blocks": blocks}] if blocks else []
+            # the words written on the way to a tool call stand as a reply: the first line of a turn and its progress lines. Claude Code stores them as a
+            # text block or as a thinking block labelled narration (parse_line draws that as text); real thinking stays out (it is a "thinking" block)
+            blocks = [b for b in m["blocks"] if b["kind"] == "text"] if msg.get("stop_reason") == "tool_use" else []
+            if self.rest:
+                blocks += [b for b in m["blocks"] if b["kind"] == "file_image"] + _files(msg.get("content")) + _questions(msg.get("content"))
+        return [CK._strip_mark({**m, "blocks": blocks}, self.mark)] if blocks else []
 
 
 # ── reading ──────────────────────────────────────────────────────────────────
