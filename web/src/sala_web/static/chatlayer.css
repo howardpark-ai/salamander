@@ -27,6 +27,7 @@ body.chat-layer #chat .cl-ask-desc { font-size: 13px; color: var(--muted); }
 body.chat-layer #chat .cl-ask pre.cl-ask-preview { margin: 4px 0 0; font: 12px/1.45 var(--mono); }
 body.chat-layer #chat :is(.cl-ask-multi, .cl-ask-how) { font-size: 12px; color: var(--muted); }
 body.chat-layer #chat .cl-ask-how { overflow-wrap: anywhere; }
+body.chat-layer #chat .cl-borrowed-note { font-size: 12px; color: var(--muted); margin-bottom: 4px; }   /* a Search result's message the thread keeps back (chatlayer.js borrowEntry) */
 body.chat-layer #chat > .msg:has(~ .msg:not(.local)) .cl-ask-how { display: none; }   /* answered, cancelled or moved past */
 body.chat-layer :is(#chat > .msg, .cl-ask, .cl-ask-how)[hidden] { display: none; }   /* the card under the thread shows it (chatlayer.js fitAsks) */
 

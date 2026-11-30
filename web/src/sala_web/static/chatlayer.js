@@ -49,11 +49,19 @@ window.SalaThreadLayer = (() => {
     return { items: held.items.slice(0, i - k).concat(next), before: held.before, start: held.start };
   }
 
+  // `items` with the message a Search result named (`hit`, fetched on its own: the thread keeps it back, or it is of an earlier transcript) put where its
+  // time puts it; unchanged when the thread holds it or there is none
+  function withHit(items, hit) {
+    if (!hit || items.some((m) => m.uuid === hit.uuid)) return items;
+    const at = items.findIndex((m) => String(m.ts || "") > String(hit.ts || ""));
+    return at < 0 ? items.concat([hit]) : items.slice(0, at).concat([hit], items.slice(at));
+  }
+
   /* ---------- state ---------- */
   // one object per opened thread: a read that comes back for another one (`mine !== st`) is dropped
   const fresh = () => ({ name: null, gone: false, sid: null, items: [], before: null, start: false, loaded: false, busy: false, ending: null,
     reading: false, again: false, soon: 0, retry: 0, delay: RETRY_MS, readAt: 0, failed: false,
-    olderBusy: false, olderFailed: false, olderAt: 0, focusing: false, nodes: new Map() });
+    olderBusy: false, olderFailed: false, olderAt: 0, focusing: false, hit: null, nodes: new Map() });
   let st = fresh();
   let ui = null;     // the layer's own elements and observers, made once
   // the selected session and its chat flag at the last sync. A copy of this file asked for again after its first request failed (index.html's first
@@ -212,9 +220,20 @@ window.SalaThreadLayer = (() => {
       if (mine !== st) return;
       if (!added) break;
     }
+    // not in the thread however far it was read (a reply to a turn something else started, a line of an earlier transcript): its own text, shown in place
+    if (!here() && Number.isInteger(f.pos)) await borrowEntry(mine, f);
+    if (mine !== st) return;
     mine.focusing = false;
     state.focusAt = f;
     focusEntry($("#chat"));
+  }
+  // GET api/chat/thread?entry=: the one message at the Search result's line, drawn with the thread (render puts it where its time does) and marked
+  async function borrowEntry(mine, f) {
+    let page = null;
+    try { page = await read(mine.name, "?entry=" + f.pos + (f.session && f.session !== mine.sid ? "&session=" + encodeURIComponent(f.session) : "")); } catch { /* the note says so */ }
+    if (mine !== st || !page || !page.messages.length) return;
+    mine.hit = { ...page.messages[0], borrowed: true };
+    render();
   }
 
   /* ---------- drawing ---------- */
@@ -255,6 +274,10 @@ window.SalaThreadLayer = (() => {
         node.clAsks = { questions, nodes: [...node.querySelectorAll(":scope > .cl-ask")], how };
         node.append(how);
       }
+    }
+    if (m.borrowed && node) {   // not a message of the thread: the note says why it stands here
+      node.classList.add("cl-borrowed");
+      node.prepend(el("div", { class: "cl-borrowed-note", ...tx("chat.hit.borrowed") }));
     }
     st.nodes.set(m.uuid, { sig, node });
     return node;
@@ -342,7 +365,7 @@ window.SalaThreadLayer = (() => {
     const chat = $("#chat"), pinned = chatScroll.pinned;
     const keep = !pinned && state.tab === "chat" ? scrollAnchor() : null;
     const pending = state.pending.filter((p) => p.session === st.name && p.node).map((p) => p.node);
-    const drawn = st.items.map((m) => [m, nodeOf(m)]).filter(([, node]) => node);
+    const drawn = withHit(st.items, st.hit).map((m) => [m, nodeOf(m)]).filter(([, node]) => node);
     // what the answer frames' part (chatanswer.js) puts under a reply that asks for a card of a waiting item (a card marker line): elements of their own, after the message's
     const under = window.SalaAnswerFrame ? SalaAnswerFrame.thread(drawn.map(([m]) => m), redraw) : null;
     const messages = drawn.flatMap(([m, node]) => [node, ...((under && under.get(m.uuid)) || [])]);
@@ -448,5 +471,5 @@ window.SalaThreadLayer = (() => {
     SalaI18n.onChange(paintOlder);   // every other word of the layer is rewritten by its data-i18n attribute
   }
 
-  return { takes, sync, reset, append, status, refresh, mergePage, onCard, cardAnswers };
+  return { takes, sync, reset, append, status, refresh, mergePage, withHit, onCard, cardAnswers };
 })();

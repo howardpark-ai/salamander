@@ -137,14 +137,14 @@ PROGRAM = r"""
 const fs = require('fs');
 globalThis.window = {};
 eval(fs.readFileSync(process.argv[1], 'utf8'));
-const { mergePage } = window.SalaThreadLayer;
+const { mergePage, withHit } = window.SalaThreadLayer;
 const cases = JSON.parse(fs.readFileSync(0, 'utf8'));
-console.log(JSON.stringify({ merge: cases.merge.map(([h, p]) => mergePage(h, p)) }));
+console.log(JSON.stringify({ merge: cases.merge.map(([h, p]) => mergePage(h, p)), hit: (cases.hit || []).map(([items, hit]) => withHit(items, hit)) }));
 """
 
 
-def run(merge=()) -> dict:
-    out = subprocess.run([NODE, "-e", PROGRAM, str(LAYER_JS)], input=json.dumps({"merge": list(merge)}),
+def run(merge=(), hit=()) -> dict:
+    out = subprocess.run([NODE, "-e", PROGRAM, str(LAYER_JS)], input=json.dumps({"merge": list(merge), "hit": list(hit)}),
                          capture_output=True, text=True, check=True, timeout=60).stdout
     return json.loads(out)
 
@@ -261,3 +261,22 @@ def test_after_a_cursor_leaves_out_the_later_reply_of_an_open_turn_and_the_newes
         f.write(json.dumps(assistant("Done.", 2)) + "\n")
     assert said(get(f"{base}?after={first['offset']}")[2]["messages"]) == []
     assert said(get(base + "?n=40")[2]["messages"]) == [("user", "go"), ("assistant", "Working."), ("assistant", "Done.")]
+
+
+
+@needs_node
+def test_a_message_a_search_result_named_is_put_where_its_time_puts_it():
+    def m(uuid, ts):
+        return {"uuid": uuid, "ts": ts}
+    items = [m("a", "2026-10-14T10:01:00.000Z"), m("b", "2026-10-14T10:05:00.000Z"), m("c", "2026-10-14T10:09:00.000Z")]
+    cases = [
+        (items, m("x", "2026-10-14T10:06:00.000Z")),     # between two
+        (items, m("x", "2026-10-13T08:00:00.000Z")),     # older than all: first
+        (items, m("x", "2026-10-15T08:00:00.000Z")),     # newer than all: last
+        (items, m("b", "2026-10-14T10:05:00.000Z")),     # the thread holds it: unchanged
+        (items, None),                                   # none
+        ([], m("x", "2026-10-14T10:06:00.000Z")),        # an empty thread
+    ]
+    got = run(hit=cases)["hit"]
+    ids = [[x["uuid"] for x in g] for g in got]
+    assert ids == [["a", "b", "x", "c"], ["x", "a", "b", "c"], ["a", "b", "c", "x"], ["a", "b", "c"], ["a", "b", "c"], ["x"]]

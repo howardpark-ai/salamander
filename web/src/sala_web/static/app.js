@@ -3268,7 +3268,8 @@ function scheduleReopen(name) {
    scrolled up, newer ones below as it is scrolled down, until they meet the live end and live updates show again). An entry in an
    earlier conversation of the session (before a /clear: another transcript) is not in its chat: the chat opens at its latest message
    and a line in the status strip says so; an entry the chat never shows (the page around it loaded, but it is not among the
-   messages) says "not shown in this chat; it opens where it was". A tool call the chat hides (Show tools off) leaves the view at the message before it. The
+   messages) says "not shown in this chat; it opens where it was". The chat session's own layer (chatlayer.js) does neither: an entry its thread does
+   not hold (kept back, or of an earlier transcript) is read on its own (GET api/chat/thread?entry=) and drawn in place, marked, then lit. A tool call the chat hides (Show tools off) leaves the view at the message before it. The
    entry is scrolled to the middle, unpinned, and lit for a few seconds (.search-hit). */
 function openAt(name, uuid, place = null) {
   if (!uuid) { state.focusAt = null; go("#s=" + encodeURIComponent(name), { push: !!(place && place.push) }); return; }   // no entry to find: just the chat
@@ -3279,7 +3280,8 @@ function openAt(name, uuid, place = null) {
   if (open && state.focusAt === f) {
     const s = state.current;
     const here = $("#chat").querySelector(`:scope > .msg[data-uuid="${CSS.escape(uuid)}"]`);
-    if (!here && pos !== null && s && s.sessionId === f.session) selectSession(name, { force: true });   // a fresh reset, then openAround
+    // a fresh reset, then openAround; the chat session's own layer reads any entry itself (what its thread keeps back, an earlier transcript's too)
+    if (!here && pos !== null && s && (s.sessionId === f.session || (state.byName.get(name) || {}).chat === true)) selectSession(name, { force: true });
     else focusEntry($("#chat"));
     return;
   }

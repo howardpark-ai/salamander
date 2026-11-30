@@ -33,7 +33,9 @@ none itself):
                                   -> {session, messages, offset, before, start, busy, cards} (an older, newer or around page carries that read's own paging
                                   keys in place of offset); {configured: false} with no session set. The session is the configured one alone: nothing of the
                                   request names a session. ?replies=1 adds the rest of a reply (the page's layer sends it): sent images, asked questions,
-                                  an API error's line and an interrupt. Read-only
+                                  an API error's line and an interrupt. ?entry=<pos>[&session=<claude session id>] (alone) gives the one message at a Search
+                                  result's line, kept back or not, from the session's transcript or another of its folder -> {session, messages: [it] or [], entry: true}.
+                                  Read-only
   GET  /manifest.webmanifest      the web app manifest (the page is installable as an app; static/manifest.webmanifest)
   GET  /sw.js                     the service worker, at the root so its scope is the whole site (static/sw.js)
   GET  /mockup/<n>                the old address of a design page (mockup.py): a 302 to the canvas on the board when SALA_CANVAS_FORWARD is on and
@@ -3310,13 +3312,20 @@ def create_app(settings: Settings | None = None) -> Starlette:
             n = max(1, min(int(request.query_params.get("n", TAIL_N)), 2000))
         except ValueError:
             return _err(400, "n is not an integer")
-        before, around, after = (request.query_params.get(k) for k in ("before", "around", "after"))
-        if sum(x is not None for x in (before, around, after)) > 1:
-            return _err(400, "give one of before, around and after")
+        before, around, after, entry = (request.query_params.get(k) for k in ("before", "around", "after", "entry"))
+        if sum(x is not None for x in (before, around, after, entry)) > 1:
+            return _err(400, "give one of before, around, after and entry")
         rest = request.query_params.get("replies") == "1"   # the images, questions, API errors and interrupts of the replies too
         host = request.headers.get("host", "")   # a link to a mockup page "on this site" is read against it (the reply's cards)
         rows = await run_in_threadpool(_live_and_sleeping)
         sess = next((x for x in rows if x.name == name), None)
+        if entry is not None:   # one message a Search result names, kept back or not (chatthread.entry_answer)
+            try:
+                doc = await run_in_threadpool(lambda: CTH.entry_answer(
+                    name=name, sess=sess, projects_dir=settings.projects_dir, at=entry, session=request.query_params.get("session"), host=host))
+            except TR.BadCursor as e:
+                return _err(400, str(e))
+            return JSONResponse(doc, headers={"Cache-Control": "no-store"})
         try:
             doc = await run_in_threadpool(lambda: CTH.answer(
                 name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,

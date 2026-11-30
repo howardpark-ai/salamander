@@ -1407,3 +1407,48 @@ def test_no_sideways_scroll_with_sent_images_questions_an_api_error_and_an_inter
     assert m["vw"] == width, m
     check(m, f"{width} px with the rest of the replies")
     assert rest == {"out": [], "wide": [], "asked": 1, "images": 1, "missing": 1}, (width, rest)
+
+
+# ── a Search result the thread does not hold ─────────────────────────────────
+def line_start(served, uuid: str, path=None) -> int:
+    """The offset of the line with `uuid` in the transcript."""
+    pos = 0
+    for line in (path or transcript_file(served)).read_bytes().split(b"\n"):
+        if json.loads(line or b"{}").get("uuid") == uuid:
+            return pos
+        pos += len(line) + 1
+    raise AssertionError(uuid)
+
+
+def open_entry(browser, uuid: str, pos: int, session: str) -> None:
+    browser.evaluate("openAt(%s, %s, { pos: %d, session: %s })" % (json.dumps(NAME), json.dumps(uuid), pos, json.dumps(session)))
+
+
+def test_a_result_the_thread_keeps_back_opens_in_place_lit_with_its_text(served, browser, monkeypatch):
+    lines = mixed()
+    write(served, *lines)
+    kept = next(d for d in lines if "Noted for the record." in json.dumps(d))
+    open_chat(browser, served, monkeypatch, DESKTOP)
+    thread_is(browser, SHOWN)
+    open_entry(browser, kept["uuid"], line_start(served, kept["uuid"]), SID)
+    assert wait_for(browser, "!!document.querySelector('#chat > .msg.search-hit')", 20.0), browser.evaluate("document.querySelector('#send-status').textContent")
+    lit = browser.evaluate("(() => { const m = document.querySelector('#chat > .msg.search-hit'); return [m.dataset.uuid, m.textContent, "
+                           "!!m.querySelector('.cl-borrowed-note'), [...document.querySelectorAll('#chat > .msg')].indexOf(m)]; })()")
+    assert lit[0] == kept["uuid"] and "Noted for the record." in lit[1] and lit[2] is True
+    assert lit[3] == 3, "after the build's answer and before the later reply: where its time puts it"
+    assert "not in this chat" not in browser.evaluate("document.querySelector('#send-status').textContent")
+
+
+def test_a_result_of_an_earlier_transcript_of_the_session_opens_in_place_too(served, browser, monkeypatch):
+    earlier = "bbbbbbbb-0000-4000-8000-000000000002"
+    old = [{**d, "timestamp": f"2026-10-13T09:0{i}:00.000Z"} for i, d in enumerate([human("An older question.", 0), assistant("The older answer about charging.", 0)])]
+    other = transcript_file(served).parent / f"{earlier}.jsonl"
+    other.write_text("".join(json.dumps(d) + "\n" for d in old), encoding="utf-8")
+    write(served, *mixed())
+    open_chat(browser, served, monkeypatch, DESKTOP)
+    thread_is(browser, SHOWN)
+    open_entry(browser, old[1]["uuid"], line_start(served, old[1]["uuid"], other), earlier)
+    assert wait_for(browser, "!!document.querySelector('#chat > .msg.search-hit')", 20.0), browser.evaluate("document.querySelector('#send-status').textContent")
+    lit = browser.evaluate("(() => { const m = document.querySelector('#chat > .msg.search-hit'); return [m.dataset.uuid, m.textContent, "
+                           "[...document.querySelectorAll('#chat > .msg')].indexOf(m)]; })()")
+    assert lit[0] == old[1]["uuid"] and "The older answer about charging." in lit[1] and lit[2] == 0
