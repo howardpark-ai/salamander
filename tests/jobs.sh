@@ -134,6 +134,28 @@ case "$out" in *"note: nightly is unplaced: no --runs-with (servers | sessions |
 ! grep -q '^X-Runs-With=' "$SVC" && ok "add without --runs-with: no X-Runs-With= line written" || bad "an X-Runs-With= line without the flag: $(cat "$SVC")"
 [ "$($G -C "$T/hub" log --oneline | wc -l)" = 1 ] && [ -z "$($G -C "$T/hub" diff --cached --name-only)" ] && ok "nothing committed, nothing staged" || bad "add committed or staged something"
 refused "a taken name" 1 "is taken" nightly "${ADD[@]}"
+# --lane wraps ExecStart in `salamander lane exec LANE --`; none, api and sdk (no environment for a job) stay bare; max is read as subscription-1
+LANEARGS=(--repo hub --script "$T/hub/scripts/job.sh" --schedule daily --description 'lane thing' --project projects/example --runs-with home)
+$S job add laned "${LANEARGS[@]}" --lane subscription-1 >/dev/null 2>&1; LS=$T/hub/units/laned/systemd/laned.service
+grep -qx "ExecStart=%h/.local/bin/salamander lane exec subscription-1 -- $T/hub/scripts/job.sh" "$LS" && grep -qx 'X-Model-Lane=subscription-1' "$LS" && ok "add --lane subscription-1: ExecStart runs the script through salamander lane exec" || bad "laned ExecStart: $(grep -E 'ExecStart|X-Model' "$LS" 2>&1)"
+$S job add laned-py --repo hub --script "$T/hub/scripts/run.py" --schedule daily --description 'lane py' --project projects/example --runs-with home --lane bedrock --args merge >/dev/null 2>&1
+grep -qx "ExecStart=%h/.local/bin/salamander lane exec bedrock -- %h/.local/bin/uv run --script $T/hub/scripts/run.py merge" "$T/hub/units/laned-py/systemd/laned-py.service" && ok "add --lane bedrock: the uv line and its arguments follow the wrapper" || bad "laned-py ExecStart: $(grep ExecStart "$T/hub/units/laned-py/systemd/laned-py.service" 2>&1)"
+$S job add laned-max "${LANEARGS[@]}" --lane max >/dev/null 2>&1
+grep -qx "ExecStart=%h/.local/bin/salamander lane exec subscription-1 -- $T/hub/scripts/job.sh" "$T/hub/units/laned-max/systemd/laned-max.service" && ok "add --lane max: the wrapper names the current lane code" || bad "laned-max: $(grep ExecStart "$T/hub/units/laned-max/systemd/laned-max.service" 2>&1)"
+! grep -q 'lane exec' "$SVC" && ok "add --lane none: ExecStart has no lane wrapper" || bad "lane none was wrapped: $(grep ExecStart "$SVC")"
+$S job add laned-sdk "${LANEARGS[@]}" --lane sdk >/dev/null 2>&1
+! grep -q 'lane exec' "$T/hub/units/laned-sdk/systemd/laned-sdk.service" && grep -qx 'X-Model-Lane=sdk' "$T/hub/units/laned-sdk/systemd/laned-sdk.service" && ok "add --lane sdk: no wrapper (lane exec has no environment for it)" || bad "sdk: $(cat "$T/hub/units/laned-sdk/systemd/laned-sdk.service" 2>&1)"
+refused "an unknown lane writes no unit" 2 "--lane 'nolane' is none of" laned-bad "${LANEARGS[@]}" --lane nolane
+# the wrapper is not the script: ~/.local/bin/salamander links into repo sal, the job's script is in hub; wrapped or bare, the scan names hub's script and hub as owner
+mkdir -p "$HOME/.local/bin"; printf '#!/bin/sh\n' > "$T/sal/bin/salamander"; chmod +x "$T/sal/bin/salamander"; ln -s "$T/sal/bin/salamander" "$HOME/.local/bin/salamander"
+$S job add own-wrapped "${LANEARGS[@]}" --lane bedrock >/dev/null 2>&1; $S job add own-bare "${LANEARGS[@]}" --lane none >/dev/null 2>&1
+own=$(PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
+r = unitjob.load_repos()
+for row in unitjob.scan(r):
+    if row["timer"] in ("own-wrapped.timer", "own-bare.timer"): print(row["timer"], row["script"], unitjob.owner_of(row, r)[0])' "$ROOT/lib" | sort)
+want="own-bare.timer $T/hub/scripts/job.sh hub
+own-wrapped.timer $T/hub/scripts/job.sh hub"
+[ "$own" = "$want" ] && ok "a lane-wrapped unit's script and owner are the job's, not the salamander launcher's repo (same as --lane none)" || bad "wrapped owner: $own"
 # a python script and the other schedule forms
 out=$($S job add pyjob --repo hub --script "$T/hub/scripts/run.py" --schedule OnBootSec=5min --schedule OnUnitActiveSec=1h --description 'py thing' --lane api --project projects/example --args 'merge' 2>&1)
 PYS=$T/hub/units/pyjob/systemd
