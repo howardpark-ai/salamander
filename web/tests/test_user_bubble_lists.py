@@ -71,19 +71,21 @@ def sent(browser, served, monkeypatch, text: str, size=DESKTOP) -> str:
 
 
 def ul(*items: str, mark: str = "-") -> str:
-    return '<ul class="user-list">' + "".join(f'<li data-mark="{mark}">{i}</li>' for i in items) + "</ul>"
+    # an item keeps the line break that ends its line (a block's last break shows as nothing); the last item of a list has none
+    return '<ul class="user-list">' + "".join(f'<li data-mark="{mark}">{i}{"" if n == len(items) - 1 else chr(10)}</li>' for n, i in enumerate(items)) + "</ul>"
 
 
 # ── lists are drawn ──────────────────────────────────────────────────────────
 @pytest.mark.parametrize("text,want", [
-    pytest.param(DASH, "Shopping:" + ul("milk", "eggs"), id="dash"),
+    pytest.param(DASH, "Shopping:\n" + ul("milk", "eggs"), id="dash"),
     pytest.param(STAR, ul("red", "blue", mark="*"), id="star"),
-    pytest.param(NUM, '<ol class="user-list"><li data-mark="1.">one</li><li data-mark="2.">two</li><li data-mark="3.">three</li></ol>', id="numbered"),
-    pytest.param(NUM3, '<ol class="user-list" start="3"><li data-mark="3.">three</li><li data-mark="4.">four</li></ol>', id="numbered-from-3"),
-    pytest.param(NESTED, '<ul class="user-list"><li data-mark="-">a<ul class="user-list"><li data-mark="-">b</li><li data-mark="-">c</li></ul></li>'
+    pytest.param(NUM, '<ol class="user-list"><li data-mark="1.">one\n</li><li data-mark="2.">two\n</li><li data-mark="3.">three</li></ol>', id="numbered"),
+    pytest.param(NUM3, '<ol class="user-list" start="3"><li data-mark="3.">three\n</li><li data-mark="4.">four</li></ol>', id="numbered-from-3"),
+    pytest.param(NESTED, '<ul class="user-list"><li data-mark="-">a\n<ul class="user-list"><li data-mark="-">b\n</li><li data-mark="-">c\n</li></ul></li>'
                  '<li data-mark="-">d</li></ul>', id="nested"),
-    pytest.param(MIXED, 'Intro line\n<ol class="user-list"><li data-mark="1.">first<ul class="user-list"><li data-mark="-">inner</li></ul></li>'
-                 '<li data-mark="2.">second</li></ol>\nOutro line\nlast', id="text-around"),
+    # the typed text exactly: the blank line before the list is there, and so is the one break after it
+    pytest.param(MIXED, 'Intro line\n\n<ol class="user-list"><li data-mark="1.">first\n<ul class="user-list"><li data-mark="-">inner\n</li></ul></li>'
+                 '<li data-mark="2.">second\n</li></ol>\nOutro line\nlast', id="text-around"),
 ])
 def test_a_typed_list_is_a_list_in_the_bubble(served, browser, monkeypatch, text, want):
     assert reloaded(browser, served, monkeypatch, text) == want
@@ -107,7 +109,7 @@ def test_text_that_looks_like_markup_inside_an_item_stays_as_typed(served, brows
     text = "- snake_case_word 2*3*4\n- **not bold** `not code`\n- # not a heading <b>x</b>"
     reloaded(browser, served, monkeypatch, text)
     assert browser.evaluate("[...%s.querySelectorAll('li')].map((l) => l.textContent)" % BUBBLE) == [
-        "snake_case_word 2*3*4", "**not bold** `not code`", "# not a heading <b>x</b>"]
+        "snake_case_word 2*3*4\n", "**not bold** `not code`\n", "# not a heading <b>x</b>"]
     assert browser.evaluate("%s.querySelector('strong, em, code, h1, b') === null" % BUBBLE)
 
 
@@ -156,12 +158,16 @@ def test_the_copy_button_gives_the_raw_text(served, browser, monkeypatch, text):
 
 
 def test_a_bubble_with_a_quote_keeps_the_browsers_own_copy(served, browser, monkeypatch):
+    reloaded(browser, served, monkeypatch, "- one\n- two")
+    browser.evaluate(SELECT_ALL)
+    assert browser.evaluate(COPIED)["prevented"] is True       # what the listener does without a quote ...
     reloaded(browser, served, monkeypatch, "> quoted\n- one\n- two")
     browser.evaluate(SELECT_ALL)
-    assert browser.evaluate(COPIED)["prevented"] is False
+    assert browser.evaluate(COPIED)["prevented"] is False      # ... and does not with one
 
 
-def test_plain_text_selection_is_not_touched(served, browser, monkeypatch):
+def test_guard_plain_text_selection_is_left_to_the_browser(served, browser, monkeypatch):
+    # a guard, not a proof of the feature: it holds with the feature absent too, and fails if the listener ever takes a list-less bubble
     reloaded(browser, served, monkeypatch, PLAIN)
     browser.evaluate(SELECT_ALL)
     assert browser.evaluate(COPIED)["prevented"] is False
@@ -196,3 +202,31 @@ def test_lists_sit_inside_the_bubble_with_no_extra_space(served, browser, monkey
     lines = browser.evaluate("""(() => { const l = %s.querySelector('ul'), prev = document.createRange(); prev.selectNodeContents(l.previousSibling);
       return [prev.getBoundingClientRect().bottom, l.getBoundingClientRect().top]; })()""" % BUBBLE)
     assert 0 <= lines[1] - lines[0] <= 4, lines   # the half-leading of a line, not a paragraph's 8px or more
+
+
+# ── the gaps around a list are the gaps the same text has with plain text there ─────────────────────────────────────
+def gap(browser, a: str, b: str) -> float:
+    """Pixels from the bottom of the characters a to the top of the characters b (each "[node, from, to]" in the last bubble)."""
+    return browser.evaluate("""(() => { const bub = %s, rc = (n, s, e) => { const r = document.createRange(); r.setStart(n, s); r.setEnd(n, e); return r.getBoundingClientRect(); };
+      const A = %s, B = %s; return rc(...B).top - rc(...A).bottom; })()""" % (BUBBLE, a, b))
+
+
+LI = "bub.querySelectorAll('li')"
+# typed text with a list, where its two lines are; the same lines as plain text, where they are
+GAPS = [
+    pytest.param("before\n\n- a", "[bub.firstChild, 0, 6]", f"[{LI}[0].firstChild, 0, 1]", "before\n\nplain", (0, 6), (8, 13), True, id="blank-line-before"),
+    pytest.param("before\n- a", "[bub.firstChild, 0, 6]", f"[{LI}[0].firstChild, 0, 1]", "before\nplain", (0, 6), (7, 12), False, id="no-blank-line-before"),
+    pytest.param("- a\n\nafter", f"[{LI}[0].firstChild, 0, 1]", "[bub.lastChild, 1, 6]", "a\n\nafter", (0, 1), (3, 8), True, id="blank-line-after"),
+    pytest.param("- a\n\n- b", f"[{LI}[0].firstChild, 0, 1]", f"[{LI}[1].firstChild, 0, 1]", "a\n\nb", (0, 1), (3, 4), True, id="blank-line-between-items"),
+    pytest.param("- a\n- b", f"[{LI}[0].firstChild, 0, 1]", f"[{LI}[1].firstChild, 0, 1]", "a\nb", (0, 1), (2, 3), False, id="no-blank-line-between-items"),
+]
+
+
+@pytest.mark.parametrize("text,a,b,plain,pa,pb,blank", GAPS)
+def test_the_gap_around_a_list_is_the_gap_plain_text_has(served, browser, monkeypatch, text, a, b, plain, pa, pb, blank):
+    reloaded(browser, served, monkeypatch, text)
+    listed = gap(browser, a, b)
+    reloaded(browser, served, monkeypatch, plain)
+    ref = gap(browser, f"[bub.firstChild, {pa[0]}, {pa[1]}]", f"[bub.firstChild, {pb[0]}, {pb[1]}]")
+    assert abs(listed - ref) <= 1, (listed, ref)             # the same gap, to the pixel
+    assert (ref > 15) is blank, (ref, blank)      # a typed blank line is a whole line of gap; without one only the half-leading of the next line (5px)

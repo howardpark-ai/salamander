@@ -481,14 +481,14 @@ the selection, off the text that follows it.
 A list typed in the composer ("- " or "* " bullets, "1. " numbers, nested by indent) is drawn as a list in the owner's own bubble, the
 same way a reply's list is: `static/userlists.js` (`window.SalaUserLists`) finds the lists with marked's lexer (after `mdPrep`, so a
 numbered run under a line of prose is a list there too) and builds `<ul>`/`<ol class="user-list">` nodes. Only lists are drawn: the
-text between them and the text of each item are the source as typed, through the same text-and-links nodes as before, so line breaks,
+text between them and the text of each item are the source as typed (cut from the source at the positions marked's lexer gives, never from its tokens' own text, so no line break is added or lost; an item loses only its marker, the one space after it and its content indent, and keeps the line break that ends its last line), through the same text-and-links nodes as before, so line breaks,
 "[Image #N]", `snake_case`, `2*3*4`, "# x", backticks, bold and HTML keep their characters (HTML is never parsed). The sent bubble
 (`pendingNode`) and the transcript's (`renderMessage`) both go through `userNodes` in `app.js`, `SalaQuote.userParts` takes it for
 the text outside a "> " quote; a list inside a quote stays text. Copying: the message's copy button copies the raw text; a selection
 copied from a bubble that has a list is rewritten by a `copy` listener (`userlists.js`) to the typed text, each item getting back its
 marker as typed (`data-mark`) when the selection covers the item's start, nested lists indented by their parent's marker width. A
 bubble with a quote keeps the browser's copy. The look is in `style.css` (`.msg.user .bubble .user-list`: no margin, 1.6em of padding,
-2.2em for numbers). `tests/test_user_bubble_lists.py` holds the cases.
+2.2em for numbers). `tests/test_user_bubble_lists.py` (browser) and `tests/test_user_bubble_lists_text.py` (node) hold the cases.
 
 ### The placeholder
 
