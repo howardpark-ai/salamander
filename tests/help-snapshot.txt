@@ -752,11 +752,11 @@ usage: sala version | --version
   salamander op <verb> [args…] --from NAME --words "<the owner's words>" queue one operation (the verbs below)
   salamander op <verb> [args…] --from NAME --stdin                      the words on stdin (a pane on another box, over ssh)
   salamander op retire NAME --from YOU                                  NO words: only for a throwaway (tagged at spawn: any session; untagged: its spawner, or anyone when it has no live spawner and a throwaway's name; never a bypass flag, --keep-web or --id)
-  salamander op revive --only NAME… --item board#N --from YOU           NO words: a reason on the record instead (--why "<one line>" for --item; --force allowed): one or more live Claude sessions, never YOU, never a sweep, --rescue or --lane-default
-  salamander op restore --only NAME… --item board#N --from YOU          NO words: a reason on the record (as for revive): one or more pane-map sessions whose tmux session is gone, never YOU, never --missing or --force
-  salamander op sleep --only NAME… --item board#N --from YOU            NO words: a reason on the record (as for revive): put idle sessions to sleep, their claude ended, their pane and row kept (never a front agent or YOU)
+  salamander op revive --only NAME… --item NAME#N (or board#N) --from YOU           NO words: a reason on the record instead (--why "<one line>" for --item; --force allowed): one or more live Claude sessions, never YOU, never a sweep, --rescue or --lane-default
+  salamander op restore --only NAME… --item NAME#N (or board#N) --from YOU          NO words: a reason on the record (as for revive): one or more pane-map sessions whose tmux session is gone, never YOU, never --missing or --force
+  salamander op sleep --only NAME… --item NAME#N (or board#N) --from YOU            NO words: a reason on the record (as for revive): put idle sessions to sleep, their claude ended, their pane and row kept (never a front agent or YOU)
   salamander op sleep --project KEY --from YOU --words "<the owner's words>"   a whole project asleep NOW, front agents with it, with no quiet rule; YOU may be one of its sessions (it sleeps once its turn has ended)
-  salamander op wake --only NAME… --item board#N --from YOU             NO words: a reason on the record (as for revive): resume sleeping sessions by their conversation id
+  salamander op wake --only NAME… --item NAME#N (or board#N) --from YOU             NO words: a reason on the record (as for revive): resume sleeping sessions by their conversation id
   salamander op revive|wake --only NAME --cwd DIR [--force] --from YOU --words "<the owner's words>"   ONE session moved: relaunched in DIR, which is written into its pane-map row once the claude is up (common.sh, THE FOLDER OF A RELAUNCH); the owner's words only, never --item or --why (--force: revive only)
   salamander op --plan <verb> [args…]                                   the plan alone: the verb's dry run, nothing queued
   salamander op --list                                                  the queue (and what it is doing)

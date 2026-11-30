@@ -27,7 +27,7 @@
 # not, the marker is taken off again, the claude is left as it is and the command says so (nothing is ever signalled: a claude that ignores /exit is not
 # a sleeper). The hold is released at the end, whatever the result.
 #
-# THE QUEUE: a session asks with `sala op sleep --only NAME… (--item board#N | --why "<reason>") --from YOU` (lib/op.sh); the queue's runner, a
+# THE QUEUE: a session asks with `sala op sleep --only NAME… (--item NAME#N (or board#N) | --why "<reason>") --from YOU` (lib/op.sh); the queue's runner, a
 # sala-op-<id> unit, passes ops_guard like every queued verb. Run raw from a Claude session this verb is refused and points there.
 #
 # THE ASKED SLEEP (the owner wants a project asleep now): `sala op sleep --project KEY --from YOU --words "<the owner's words>"` queues `sleep --project KEY --asked`, which is
@@ -153,7 +153,7 @@ if [ "$LIST" = 1 ]; then
 fi
 [ "${#NAMES[@]}" -gt 0 ] || [ -n "$PROJ" ] || die "$usage"
 if [ -n "$PROJ" ] && [ "$DRY" = 0 ] && ! op_unit_caller && claude_caller; then
-    die "sleep --project is the watch's own routine (SALA_IDLE_SLEEP, off by default), not a verb a session runs: \`sala sleep --project $PROJ --dry-run\` shows what it would do, and a session asks the queue: \`sala op sleep --project $PROJ --from YOU --words \"<${SALA_OWNER_NAME}'s words>\"\` puts the whole project to sleep now, yours included once your turn has ended (\`sala op sleep --only NAME (--item board#N | --why \"<one line>\") --from YOU\` queues one other session)"
+    die "sleep --project is the watch's own routine (SALA_IDLE_SLEEP, off by default), not a verb a session runs: \`sala sleep --project $PROJ --dry-run\` shows what it would do, and a session asks the queue: \`sala op sleep --project $PROJ --from YOU --words \"<${SALA_OWNER_NAME}'s words>\"\` puts the whole project to sleep now, yours included once your turn has ended (\`sala op sleep --only NAME (--item NAME#N (or board#N) | --why \"<one line>\") --from YOU\` queues one other session)"
 fi
 ops_guard sleep "${PROJ:-${NAMES[0]}}" $DRYFLAG
 dry() { echo "[dry-run] $*"; }

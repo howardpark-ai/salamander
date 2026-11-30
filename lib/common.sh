@@ -1681,7 +1681,7 @@ rename_side_end() {
 }
 # THE SIDE SESSIONS (quick side conversations; docs/side-sessions.md; lib/spawn.sh --side, lib/side.sh, lib/retire.sh).
 # A side session is a short-lived session of the owner's, started in one step: forked from a running agent (`spawn --side --fork-of
-# AGENT`, named <agent>-side-<word><nn>) or a fresh one about a board item (`spawn --side --project KEY --item board#N`, named
+# AGENT`, named <agent>-side-<word><nn>) or a fresh one about a board item (`spawn --side --project KEY --item NAME#N (or board#N)`, named
 # <project prefix>-side-<word><nn>). It is on no page's agents map (the spawn gate lets any *-side-* name pass: agent_gate_exempt), has no quiet watch,
 # no auto-retire and no cap, and retires only on the owner's word, through `sala op retire`. Its record is one file under
 # $SALA_STATE_DIR/side/: <name>.side (key=value, written by spawn once the session is up) and, once `sala side done` found the
@@ -7032,9 +7032,9 @@ fleet_guard() {
         reboot)
             die "reboot is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op reboot --from ${here:-<you>} --words \"<${SALA_OWNER_NAME}'s words>\" — and sala's watch runs the clean reboot protocol; sala op --plan reboot shows \`reboot --status\` first" ;;
         restore)
-            die "restore is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op restore --only NAME --why \"<one line: why it is needed>\" --from ${here:-<you>} (or --item board#N for --why; ${SALA_OWNER_NAME}'s words are needed only for yourself or a sweep) — and sala's watch runs it; sala op --plan restore --only NAME shows what it would do first" ;;
+            die "restore is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op restore --only NAME --why \"<one line: why it is needed>\" --from ${here:-<you>} (or --item NAME#N, or board#N, for --why; ${SALA_OWNER_NAME}'s words are needed only for yourself or a sweep) — and sala's watch runs it; sala op --plan restore --only NAME shows what it would do first" ;;
         sleep|wake)
-            die "$verb is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op $verb --only NAME (--item board#N | --why \"<one line: why>\") --from ${here:-<you>} (no ${SALA_OWNER_NAME}'s words needed)$([ "$verb" = sleep ] && echo "; to put a whole project to sleep now, your own included (it sleeps once your turn has ended), ${SALA_OWNER_NAME} has to ask: sala op sleep --project KEY --from ${here:-<you>} --words \"<${SALA_OWNER_NAME}'s words>\"") — and sala's watch runs it; sala op --plan $verb --only NAME shows what it would do first" ;;
+            die "$verb is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op $verb --only NAME (--item NAME#N (or board#N) | --why \"<one line: why>\") --from ${here:-<you>} (no ${SALA_OWNER_NAME}'s words needed)$([ "$verb" = sleep ] && echo "; to put a whole project to sleep now, your own included (it sleeps once your turn has ended), ${SALA_OWNER_NAME} has to ask: sala op sleep --project KEY --from ${here:-<you>} --words \"<${SALA_OWNER_NAME}'s words>\"") — and sala's watch runs it; sala op --plan $verb --only NAME shows what it would do first" ;;
         recycle|update|revive|retire|retire-machine|close-shell|forget-row|rename|lane|model|provision)
             die "$verb is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op $verb … --from ${here:-<you>} --words \"<${SALA_OWNER_NAME}'s words>\" — and sala's watch runs it, one operation at a time; sala op --plan $verb … shows the plan first (the recycle procedure does exactly that)" ;;
         *)  die "$verb is a fleet operation, and a session never runs one itself, and the operation queue has no '$verb' verb yet (lib/op.sh, THE VERBS). Ask ${SALA_OWNER_NAME} to run it from a plain shell" ;;
