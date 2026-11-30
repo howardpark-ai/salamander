@@ -16,7 +16,7 @@
 #      rules and the owner's deny list, plus Korean, home paths, a mention and a token). A title that fails is left out of the
 #      notes and named in the log; it still counts for the version. No deny list on this box: a real run stops (a dry run says so).
 #   7. `gh release create <tag> --target <sha>` makes the tag and the release in one call, as the identity `gh` has. The job
-#      never commits and never pushes a branch. On this box `gh` on PATH is the agents' GitHub App bot for howardpark-ai (the one
+#      never commits and never pushes a branch. On this box `gh` on PATH is the agents' GitHub App bot (the one
 #      that tagged v0.1.0, which the bot-only-tags ruleset lets create tags); a GH_TOKEN, GITHUB_TOKEN or GH_ENTERPRISE_TOKEN in the
 #      environment would override that, so the job refuses to run with one (SALA_RELEASE_ALLOW_TOKEN=1 lifts it).
 # It is idempotent: a second run finds the tag on the deployed commit (nothing merged since) or today's release (one a day) and does nothing.
