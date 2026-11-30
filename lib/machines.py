@@ -23,7 +23,7 @@ missing from another is listed with the missing parts empty, never an error; a f
   roles      the host roles it holds, from `[[hosts]]`: "sala-host", "stackshot-host"
   retired    true where the names file says so (the status column, or its comment line for the machine's letter)
   sources    the files it came from, in the order above: fleet-names.tsv, candidates.conf, fleet.conf, machine-holds.toml, machines.toml
-  tags       the names file's tags column as a list ([] for none; a `-` is none); nothing reads it
+  tags       the names file's tags column as a list ([] for none; a `-` is none); `fleet-hosts` reads `sala-fleet-host`
 
 A second, separate call adds readings to each entry (`read_with_readings`: what the heartbeat posts and `sala machines --json` prints; `machine_list()` itself runs no program, so the
 web tab and `sala host` are untouched). Four keys, after the ones above, each optional for a reader (absent or null means unknown):
@@ -35,7 +35,7 @@ web tab and `sala host` are untouched). Four keys, after the ones above, each op
 
 The machines are in the names file's order (retired ones after the others), then those only the other files name, in the order the files are read. Names meet
 without regard to case, and a hostname the names file lists (`HOST-OS10`) meets its fleet name. Standard library only; nothing is ever written here.
-The names file has this one parser (`_names_items`): `machine_list`, `names_rows(path)` (its rows alone, for the heartbeat) and `machines.py retired` / `self HOSTNAME`
+The names file has this one parser (`_names_items`): `machine_list`, `names_rows(path)` (its rows alone, for the heartbeat) and `machines.py retired` / `fleet-hosts` / `self HOSTNAME`
 (a box's own row as `<fleet name> TAB <letter>`) / `letter FLEETNAME` (what the shell side and the heartbeat ask) all read it, so no other code splits that file's lines.
 `python3 lib/machines.py list [--json]` and `host ...` are what the two CLI verbs run; the paths come from SALA_FLEET_NAMES and SALA_MACHINE_FOLLOW_MACHINES
 in the environment (the shell side passes sala's settings), and MACHINE_HOLDS_TOML, MACHINE_HOLDS_CANDIDATES (else TNR_CONF) move the two files the holds script
@@ -484,6 +484,21 @@ def cmd_retired(argv: list[str]) -> int:
     return 0
 
 
+FLEET_HOST_TAG = "sala-fleet-host"   # the names file's tag for a machine `update --fleet`, the heartbeat sweep and `sala op` reach over ssh
+
+
+def cmd_fleet_hosts(argv: list[str]) -> int:
+    """`fleet-hosts`: the ssh names (the ssh alias, else the fleet name; one a line, file order) of the machines the names file tags `sala-fleet-host` and does not mark retired:
+    what the word `@fleet-names` in SALA_FLEET_HOSTS stands for. Nothing for no file or no tagged row."""
+    if argv:
+        print("usage: machines.py fleet-hosts", file=sys.stderr)
+        return 2
+    for m in _list(_env_paths())[0]:
+        if FLEET_HOST_TAG in m["tags"] and not m["retired"]:
+            print(m["ssh"] or m["name"])
+    return 0
+
+
 def cmd_self(argv: list[str]) -> int:
     """`self HOST`: the names file's row for this OS hostname (case-insensitive), as `<fleet name> TAB <letter>` (the letter empty for none); exit 1 and nothing for no row."""
     if len(argv) != 1:
@@ -564,11 +579,13 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_host(argv)
     if verb == "retired":
         return cmd_retired(argv)
+    if verb == "fleet-hosts":
+        return cmd_fleet_hosts(argv)
     if verb == "self":
         return cmd_self(argv)
     if verb == "letter":
         return cmd_letter(argv)
-    print("usage: machines.py list [--json] | host ROLE [--field F | --set HOST] | retired | self HOSTNAME | letter FLEETNAME", file=sys.stderr)
+    print("usage: machines.py list [--json] | host ROLE [--field F | --set HOST] | retired | fleet-hosts | self HOSTNAME | letter FLEETNAME", file=sys.stderr)
     return 2
 
 

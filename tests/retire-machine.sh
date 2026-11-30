@@ -130,21 +130,59 @@ rm_run "${ARGS[@]}"
 echo "== a live machine is refused, nothing touched"
 build; before=$(tree)
 rm_run alpha; r1=$rc; o1=$out
-[ "$r1" = 3 ] && has "$o1" "live row" && ok "a machine with a row in the names file: exit 3" || bad "alpha: rc=$r1 $o1"
+[ "$r1" = 3 ] && has "$o1" "host role" && ok "a machine with a row that holds a host role: exit 3" || bad "alpha: rc=$r1 $o1"
 rm_run alpha-os; [ "$rc" = 3 ] && ok "refused by its hostname too" || bad "alpha-os: rc=$rc $out"
 rm_run box-self; [ "$rc" = 3 ] && has "$out" "this box" && ok "this box by the test's host name: exit 3" || bad "this box: rc=$rc $out"
 echo '# h = box-h, retired' >> "$D/fleet-names.tsv"
 printf '%s\n' '' '[[hosts]]' 'role = "stackshot-host"' 'host = "box-h"' 'name = "box-h"' >> "$D/claude/host-move/machine-holds.toml"
 before=$(tree); rm_run box-h; [ "$rc" = 3 ] && has "$out" "host role" && ok "a host-role holder: exit 3" || bad "box-h: rc=$rc $out"
 echo 'host box-e 100.64.0.9 fd7a::9' >> "$D/claude/tailnet-route/candidates.conf"
-before=$(tree); rm_run box-e; [ "$rc" = 3 ] && has "$out" "does not mark it retired" && ok "a machine the files name, not marked retired: exit 3" || bad "box-e: rc=$rc $out"
+before=$(tree); rm_run box-e; [ "$rc" = 3 ] && has "$out" "does not know it" && ok "a machine the files name that the names file does not know: exit 3" || bad "box-e: rc=$rc $out"
 [ "$(tree)" = "$before" ] && [ ! -e "$BK" ] && ok "nothing touched, no backup made" || bad "a refusal changed something"
-printf '%s\t%s\t%s\n' gamma-os gamma - >> "$D/fleet-names.tsv"; printf '%s\t%s\t%s\t%s\n' delta-os delta - active >> "$D/fleet-names.tsv"
-before=$(tree); rm_run gamma; r1=$rc; o1=$out; rm_run delta-os
-[ "$r1" = 3 ] && has "$o1" "live row" && [ "$rc" = 3 ] && ok "a letterless live row (letter -, with or without a status) is refused" || bad "letterless rows: rc=$r1/$rc $o1"
-[ "$(tree)" = "$before" ] && ok "nothing touched by a letterless refusal" || bad "a letterless refusal changed something"
 rm_run 'bad name'; [ "$rc" = 2 ] && ok "a bad name is a usage error (exit 2)" || bad "bad name: rc=$rc $out"
 rm_run; [ "$rc" = 2 ] && has "$out" "usage: sala retire-machine" && ok "no name: usage, exit 2" || bad "no name: rc=$rc $out"
+
+echo "== a live row is flipped to retired, never dropped (status column; letter - and 3-, 4- and 5-column rows)"
+build
+F=$D/fleet-names.tsv; TAB=$'\t'
+printf 'gamma-os\tgamma\t-\tactive\tsala-fleet-host,ci-runner\n' >> "$F"
+printf 'delta-os\tdelta\t-\n' >> "$F"
+printf 'eps-os\teps\te\tretired\tsala-fleet-host\n' >> "$F"
+printf 'zeta-os\tzeta\tz\tactive\t-\n' >> "$F"
+before=$(cat "$F")
+rm_run gamma --dry-run
+[ "$rc" = 0 ] && has "$out" "fleet-names-file" && [ "$(cat "$F")" = "$before" ] && ok "the dry run names the row and writes nothing" || bad "dry run on a live row: rc=$rc $out"
+rm_run gamma
+[ "$rc" = 0 ] && has "$out" "0 hits remain" && ok "a live row with letter - and tags: exit 0, no hit left" || bad "gamma: rc=$rc $out"
+grep -qx "gamma-os${TAB}gamma${TAB}-${TAB}retired${TAB}sala-fleet-host,ci-runner" "$F" && ok "its row stays, only the status column reads retired (letter and tags kept)" || bad "gamma row: $(grep gamma "$F")"
+b=$(ls -d "$BK"/gamma-* 2>/dev/null | head -1)
+[ -n "$b" ] && grep -qx "gamma-os${TAB}gamma${TAB}-${TAB}active${TAB}sala-fleet-host,ci-runner" "$b$F" && ok "the row as it was (active) is in the backup" || bad "no backup of the names file before the flip: $(ls "$BK")"
+rm_run delta; [ "$rc" = 0 ] && grep -qx "delta-os${TAB}delta${TAB}-${TAB}retired" "$F" && ok "a 3-column row gains a retired status" || bad "delta: rc=$rc $(grep delta "$F")"
+rm_run zeta; [ "$rc" = 0 ] && grep -qx "zeta-os${TAB}zeta${TAB}z${TAB}retired${TAB}-" "$F" && ok "a row with tags - keeps them" || bad "zeta: rc=$rc $(grep zeta "$F")"
+grep -qx "alpha-os${TAB}alpha${TAB}a" "$F" && grep -qx "beta-os${TAB}beta${TAB}b" "$F" && grep -q '^# d = box-d, retired' "$F" && ok "the other rows and the retired comment are as they were" || bad "other rows changed: $(cat "$F")"
+before=$(cat "$F"); rm_run gamma
+[ "$rc" = 0 ] && has "$out" "nothing to clear" && [ "$(cat "$F")" = "$before" ] && ok "a second run on the flipped row: nothing to clear, file untouched" || bad "second gamma run: rc=$rc $out"
+rm_run eps-os; [ "$rc" = 0 ] && has "$out" "nothing to clear" && [ "$(cat "$F")" = "$before" ] && ok "a row already retired is allowed, is no hit and stays as it is" || bad "eps: rc=$rc $out"
+out=$(SALA_FLEET_NAMES="$F" python3 "$ROOT/lib/machines.py" fleet-hosts 2>&1)
+! has "$out" "gamma" && ! has "$out" "eps" && ok "the names file's fleet list no longer has a flipped machine" || bad "fleet-hosts after the flip: $out"
+build; printf 'eta-os\teta\tq\tactive\n' >> "$F"; echo 'SALA_FLEET_HOSTS="alpha-ssh eta beta-ssh"' >> "$CFG"
+rm_run eta; [ "$rc" = 0 ] && grep -q 'SALA_FLEET_HOSTS="alpha-ssh beta-ssh"' "$CFG" && ok "a SALA_FLEET_HOSTS line that spells the list out still loses the retired name" || bad "eta: rc=$rc $(grep HOSTS "$CFG")"
+build; printf 'theta-os\ttheta\tt\tactive\n' >> "$F"; echo 'SALA_FLEET_HOSTS="@fleet-names theta pre-host"' >> "$CFG"
+rm_run theta; [ "$rc" = 0 ] && grep -q 'SALA_FLEET_HOSTS="@fleet-names pre-host"' "$CFG" && ok "the word @fleet-names stays in the setting (it has no host name to strip), the retired name goes" || bad "theta: rc=$rc $(grep HOSTS "$CFG")"
+build; echo 'SALA_FLEET_HOSTS="@fleet-names"' >> "$CFG"; before=$(grep HOSTS "$CFG")
+rm_run box-d --also box-d-os --also box-d-ssh; [ "$rc" = 0 ] && [ "$(grep HOSTS "$CFG" | tail -1)" = 'SALA_FLEET_HOSTS="@fleet-names"' ] && ok "a setting that is only @fleet-names is left as it is" || bad "word only: rc=$rc $(grep HOSTS "$CFG")"
+
+echo "== a live row with a real letter and a record folder: one run removes the folder"
+build; printf 'xray-os\txray\tx\tactive\tsala-fleet-host\n' >> "$F"; mkdir -p "$LIVE/x"; echo '{"letter":"x"}' > "$LIVE/x/machine.json"
+rm_run xray; [ "$rc" = 0 ] && has "$out" "0 hits remain" && [ ! -e "$LIVE/x" ] && ok "retiring a live row of letter x removes fleet/x in the same run" || bad "xray: rc=$rc folder=$(ls "$LIVE") $out"
+grep -qx "xray-os${TAB}xray${TAB}x${TAB}retired${TAB}sala-fleet-host" "$F" && [ -e "$LIVE/a" ] && ok "its row is flipped, another machine's folder stays" || bad "xray row: $(grep xray "$F")"
+build; printf 'xray-os\txray\ta\tactive\n' >> "$F"
+rm_run xray; [ "$rc" = 0 ] && [ -e "$LIVE/a" ] && has "$out" "held by a live machine" && ok "a letter another live row holds is still kept" || bad "shared letter: rc=$rc $out"
+
+echo "== CRLF rows keep their line ending"
+build; printf 'iota-os\tiota\ti\tactive\tx\r\n' >> "$F"; printf 'kappa-os\tkappa\tk\r\n' >> "$F"
+rm_run iota; rm_run kappa
+[ "$rc" = 0 ] && grep -q "^iota-os${TAB}iota${TAB}i${TAB}retired${TAB}x"$'\r$' "$F" && grep -q "^kappa-os${TAB}kappa${TAB}k${TAB}retired"$'\r$' "$F" && ok "a CRLF row is flipped and still ends in CRLF (a 3-column one too)" || bad "crlf: rc=$rc $(grep -E 'iota|kappa' "$F" | od -c | head -4)"
 
 echo "== settings unset: no unbound variable, a refusal in words"
 build; : > "$T/empty-config"; before=$(tree)

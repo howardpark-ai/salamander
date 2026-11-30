@@ -10,12 +10,12 @@ usage: sala retire-machine NAME [--also WORD]... [--dry-run]
 
   Clears every trace of a retired machine from this box. NAME is the machine's fleet name; --also adds another name it goes by (its OS hostname or ssh alias,
   when no machine file gives it any more). The places are listed in docs/machine-places.tsv: the fleet record folder of its board letter, the follow state
-  files, machine-follow@HOST.service and its drop-in folder, SALA_FLEET_HOSTS, and the rows in the fleet names file, tailnet candidates, ssh fleet config, host
-  record and follow list. The `# <letter> = <name>, retired` comment of the names file stays: it reserves the letter.
+  files, machine-follow@HOST.service and its drop-in folder, SALA_FLEET_HOSTS (host names the settings spell out; `@fleet-names` has none to strip), and the rows in tailnet candidates, ssh fleet config, host
+  record and follow list. The fleet names file row is flipped to status `retired`, not removed: it reserves the letter and takes the machine out of the fleet list.
   Each hit is first copied to ~/.local/state/salamander/retire-backup/NAME-<date>/ (with MANIFEST.tsv), then cleared; last, every place is searched for every
   name and the verb exits 1, naming what is left, while a hit remains.
-  Refused (exit 3) for this box, for a machine the names file still lists as a row, for one that holds a host role, and for one the machine files name while the
-  names file does not mark it retired.
+  Refused (exit 3) for this box, for one that holds a host role, and for one the machine files name while the
+  names file does not know it (no row, no retired comment).
   NAME and each --also WORD are at least 3 characters (letters, digits, . _ -).
   --dry-run   print the plan (the hits, and the folder the backup would go to) and write nothing.
   A session queues it: sala op retire-machine NAME [--also WORD]... --from ME --words "<the owner's words>" (the plan runs first and is shown).
