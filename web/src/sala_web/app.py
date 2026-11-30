@@ -387,7 +387,7 @@ from . import transcript as TR
 from . import unread as UR
 from . import usage as USG
 from . import usage_digest as USGD
-from .config import SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting, v3_link
+from .config import SESSION_NAME_RE, SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting, v3_link
 
 STATIC = Path(__file__).parent / "static"
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
@@ -1960,8 +1960,26 @@ def create_app(settings: Settings | None = None) -> Starlette:
         title, options: [{n, label, description, checked}]}} (T.card). Read from the screen at each request; nothing is sent to the pane."""
         s = _session(request)
         if not s:
-            return _err(404, "no live session with that pid")
-        pane = await _own_pane(s)
+            # no registry row (a window shown before the CLI wrote it): `?name=` finds the pane by the session's tmux name. Read-only, so the pane
+            # needs no process check; the shell drawer's session is never one
+            name = request.query_params.get("name") or ""
+            pane = None
+            # tmux's `=` does not force an exact match (a prefix, `*`, `$id` and `name:window` all resolve), so the name is checked by shape
+            # before tmux sees it, and the session tmux answers with must be the name asked for, letter for letter (the shell drawer's too)
+            if SESSION_NAME_RE.fullmatch(name) and name != S.SHELL_SESSION:
+                try:
+                    out = await T.run_tmux(settings, "list-panes", "-t", "=" + name, "-F", "#{session_name}\t#{pane_id}")
+                    for ln in out.splitlines():
+                        got, _, pid_ = ln.strip().partition("\t")
+                        if got == name and got != S.SHELL_SESSION and T.PANE_RE.match(pid_):
+                            pane = pid_
+                            break
+                except (T.TmuxError, asyncio.TimeoutError):
+                    pane = None
+            if not pane:
+                return _err(404, "no live session with that pid")
+        else:
+            pane = await _own_pane(s)
         if not pane:
             return JSONResponse({"card": None}, headers={"Cache-Control": "no-store"})
         try:

@@ -154,8 +154,8 @@ def test_the_card_goes_when_the_pane_shows_no_question(served, browser, monkeypa
     assert wait_for(browser, "!document.querySelector('#chat > .q-card')", 10.0)
 
 
-@pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
-def test_a_session_that_does_not_wait_has_no_card(served, browser, monkeypatch):
+@pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
+def test_a_session_that_is_busy_has_no_card(served, browser, monkeypatch):
     serve_card(browser, choice(2))
     open_page(browser, served, monkeypatch, (390, 844), None, chat=None)
     assert browser.evaluate("document.querySelectorAll('#chat > .q-card').length") == 0
