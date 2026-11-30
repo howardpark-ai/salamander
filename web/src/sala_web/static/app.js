@@ -3858,7 +3858,7 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
 }
 
 // A link card under a chat-session reply (chatkeep.with_cards): a /mockup/<n> page of this site or a claude.ai artifact the reply links. It is one <a>, so it takes
-// the keyboard's focus, and opens in a new tab with rel noopener (a Canvas page too). What it shows is what the server sent (the title, from the local mockup store or the link text,
+// the keyboard's focus, and opens in a new tab with rel noopener (a Canvas page too). What it shows is what the server sent (the artifact link text for an artifact, none for a Canvas: its title is "Canvas <n>",
 // and what kind of page it is); nothing is fetched here. A card whose address is neither shape is not drawn and the link stays the plain link in the text.
 // Its words are the strings chat.card.*; `tx` words them again in place when the language changes.
 function linkCard(c) {

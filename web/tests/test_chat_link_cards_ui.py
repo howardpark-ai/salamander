@@ -37,12 +37,6 @@ def _rm_tmp(tmp_path):
     shutil.rmtree(tmp_path, ignore_errors=True)
 
 
-def mockup(served, n: int, title: str) -> None:
-    root = served["settings"].mockups_dir
-    root.mkdir(parents=True, exist_ok=True)
-    (root / f"{n}.html").write_text(f"<!doctype html><title>{title}</title><p>x</p>", encoding="utf-8")
-
-
 def reply_text() -> str:
     return (f"Both pages are up: [the pricing page](/mockup/3) and [the plan]({ART}), and the bare {ART_LONG}.\n\n"
             f"Not a card: {PLAIN}, and [a docs page](https://docs.example.test/guide/start).")
@@ -82,14 +76,13 @@ CARDS = """(() => { const reply = document.querySelector('#chat .msg.assistant')
 # ── the cards ────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
 def test_each_mockup_and_artifact_link_has_a_card_under_the_text_and_a_plain_link_has_none(served, browser, monkeypatch, size):
-    mockup(served, 3, "Pricing page")
     write(served, *thread())
     open_real(browser, served, monkeypatch, size)
     assert wait_for(browser, "document.querySelectorAll('#chat .link-card').length === 3", 15.0)
     d = browser.evaluate(CARDS)
     assert d["count"] == 3 and d["all"] == 3 and d["cardsInMd"] == 0, d
     mock, art, bare = d["cards"]
-    assert (mock["href"], mock["title"], mock["kind"]) == ("mockup/3", "Pricing page", "Canvas 3"), mock
+    assert (mock["href"], mock["title"], mock["kind"]) == ("mockup/3", "Canvas 3", None), mock   # a Canvas card has no title of its own: the generic one
     assert (art["href"], art["title"], art["kind"]) == (ART, "the plan", "Claude artifact"), art
     assert (bare["href"], bare["title"], bare["kind"]) == (ART_LONG, "Claude artifact", None), bare   # no link text: the kind is the title
     for c in d["cards"]:
@@ -113,7 +106,6 @@ def test_a_card_takes_the_keyboards_focus_and_shows_the_ring(served, browser, mo
 
 
 def test_a_card_is_sala_s_own_in_the_dark_and_the_light_palette_and_readable_in_both(served, browser, monkeypatch):
-    mockup(served, 3, "Pricing page")
     write(served, *thread())
     open_real(browser, served, monkeypatch, DESKTOP)
     assert wait_for(browser, "document.querySelectorAll('#chat .link-card').length === 3", 15.0)
@@ -127,7 +119,7 @@ def test_a_card_is_sala_s_own_in_the_dark_and_the_light_palette_and_readable_in_
                     foldRadius: fs.borderTopLeftRadius, foldBg: fs.backgroundColor, foldBorder: fs.borderTopColor, dark: matchMedia('(prefers-color-scheme: dark)').matches,
                     page: getComputedStyle(document.body).backgroundColor, text: {} };
       fold.remove();
-      for (const k of ['lc-t', 'lc-l', 'lc-o']) { const c = getComputedStyle(card.querySelector('.' + k)).color; out.text[k] = [c, Math.round(ratio(c, cs.backgroundColor) * 100) / 100]; }
+      for (const k of ['lc-t', 'lc-l', 'lc-o']) { const c = getComputedStyle(document.querySelector('#chat .link-card .' + k)).color; out.text[k] = [c, Math.round(ratio(c, cs.backgroundColor) * 100) / 100]; }
       return out; })()"""
     seen = {}
     for scheme in ("dark", "light"):
@@ -144,19 +136,17 @@ def test_a_card_is_sala_s_own_in_the_dark_and_the_light_palette_and_readable_in_
 
 
 def test_a_card_follows_the_interface_language_in_place(served, browser, monkeypatch):
-    mockup(served, 3, "Pricing page")
     write(served, *thread())
     open_real(browser, served, monkeypatch, DESKTOP)
     assert wait_for(browser, "document.querySelectorAll('#chat .link-card').length === 3", 15.0)
-    words = "(() => { const a = document.querySelector('#chat .link-card'); return [a.querySelector('.lc-l').textContent, a.querySelector('.lc-o').textContent, a.querySelector('.lc-t').textContent]; })()"
+    words = "(() => { const a = document.querySelector('#chat .link-card'); return [a.querySelector('.lc-t').textContent, a.querySelector('.lc-o').textContent]; })()"
     en = browser.evaluate(words)
-    assert en[0] == "Canvas 3" and en[2] == "Pricing page"
+    assert en[0] == "Canvas 3"
     browser.evaluate("SalaI18n.setLang('ko'); ''")
     try:
         assert wait_for(browser, f"document.querySelector('#chat .link-card .lc-o').textContent !== {json.dumps(en[1])}", 5.0)
         ko = browser.evaluate(words)
         assert ko[1] == browser.evaluate("tl('chat.card.opens')") and ko[0] == browser.evaluate("tl('chat.card.mockup', { n: 3 })") and ko[0] != en[0]
-        assert ko[2] == "Pricing page", "the title is the page's own text, not an interface word"
     finally:
         browser.evaluate("SalaI18n.setLang('en'); ''")
 
@@ -166,12 +156,11 @@ def test_a_reply_that_arrives_while_the_page_is_open_gets_its_cards(served, brow
     write(served, *thread("Nothing yet."))
     open_real(browser, served, monkeypatch, size)
     assert browser.evaluate("document.querySelectorAll('#chat .link-card').length") == 0
-    mockup(served, 5, "Second page")
     append(served, transcript_line("user", [{"type": "text", "text": "and another"}], "c-3", human=True),
            transcript_line("assistant", [{"type": "text", "text": "Here: [second](/mockup/5)"}], "c-4", model="claude-opus-5-5"))
     assert wait_for(browser, "document.querySelectorAll('#chat .link-card').length === 1", 15.0)
     d = browser.evaluate("(() => { const a = document.querySelector('#chat .link-card'); return [a.getAttribute('href'), a.querySelector('.lc-t').textContent, a.closest('.msg').dataset.uuid]; })()")
-    assert d == ["mockup/5", "Second page", "c-4"], d
+    assert d == ["mockup/5", "Canvas 5", "c-4"], d
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -201,7 +190,6 @@ CARD_BOXES = """(() => { const vw = document.documentElement.clientWidth, out = 
 @pytest.mark.parametrize("width", [1280, 390, 360, 320])
 @pytest.mark.parametrize("drawer", [False, True], ids=["drawer-shut", "drawer-open"])
 def test_no_sideways_scroll_with_hostile_text_in_the_cards_and_the_reply(served, browser, monkeypatch, width, drawer):
-    mockup(served, 3, "T" * 300)
     write(served, *thread(hostile_reply()))
     open_real(browser, served, monkeypatch, (width, 800 if width > 700 else 844))
     assert wait_for(browser, "document.querySelectorAll('#chat .link-card').length === 4", 15.0)

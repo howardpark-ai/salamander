@@ -36,10 +36,10 @@ none itself):
                                   an API error's line and an interrupt. Read-only
   GET  /manifest.webmanifest      the web app manifest (the page is installable as an app; static/manifest.webmanifest)
   GET  /sw.js                     the service worker, at the root so its scope is the whole site (static/sw.js)
-  GET  /mockup/<n>                a page `sala mockup add` stored under that number (mockup.py; 404 for any other address under /mockup), as
-                                  text/html; charset=utf-8 in a sandbox: every answer under /mockup carries a Content-Security-Policy
-                                  `sandbox allow-scripts` (an opaque origin: no cookies, no sala API) with connect-src 'none', nosniff and
-                                  Referrer-Policy no-referrer; read-only, behind the same sign-in as the rest of the site (the proxy's)
+  GET  /mockup/<n>                the old address of a design page (mockup.py): a 302 to the canvas on the board when SALA_CANVAS_FORWARD is on and
+                                  <n> is a plain number, else 404 (405 for any method but GET and HEAD); every answer under /mockup carries the
+                                  headers of mockup.py (a sandbox Content-Security-Policy, nosniff, Referrer-Policy no-referrer); nothing is stored
+                                  or read here; behind the same sign-in as the rest of the site (the proxy's)
   GET  /op/<id>                   the log of one `sala op` operation (oplog.py; <log dir>/salamander-op-<id>.log, the last 256 KB, text/plain;
                                   charset=utf-8; 404 for any other address under /op, a missing log, a link or a file that is not a regular
                                   one; 405 for any method but GET and HEAD): shown as the file is, not parsed or redacted, behind the same
@@ -976,13 +976,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return FileResponse(STATIC / "sw.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
 
     async def mockup_page(request: Request) -> Response:
-        # A page `sala mockup add` stored, served at the terminal's own address, so EVERY answer here (a page, a 404, a 405) carries the
-        # sandbox headers of mockup.py. Read-only; the sign-in is the proxy's, as for every route. "n" is the number as written in the address.
+        # The old address of a design page: a redirect to the canvas on the board, a 404 for anything else. EVERY answer here (a 302, a 404, a 405)
+        # carries the headers of mockup.py. The sign-in is the proxy's, as for every route. "n" is the number as written in the address.
         if request.method not in ("GET", "HEAD"):
             return Response("method not allowed", status_code=405, media_type="text/plain",
                             headers={**MK.HEADERS, "Allow": "GET, HEAD"})
         raw = request.path_params.get("n", "")
-        # Forwarding to the board, off unless SALA_CANVAS_FORWARD is on (docs/mockup.md). Here, after the proxy's sign-in like every answer of this
+        # Forwarding to the board, off unless SALA_CANVAS_FORWARD is on. Here, after the proxy's sign-in like every answer of this
         # route, and only for GET/HEAD (the 405 above is first). The target is mockup.forward_target's: the configured base and the integer, nothing else.
         if MK.forward_on(await run_in_threadpool(sala_setting, "SALA_CANVAS_FORWARD")):
             url, why = MK.forward_target(raw, await run_in_threadpool(sala_setting, "SALA_CANVAS_FORWARD_URL"))
@@ -990,24 +990,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 log.warning("canvas forward is on but not used: %s", why)
             if url:
                 return Response(status_code=302, headers={**MK.HEADERS, "Location": url})
-        # <n>/versions/<id> is a saved version of page n, read-only, with a way back to the current page; anything else is the current page
-        va = MK.VERSION_ADDR_RE.fullmatch(raw)
-        if va:
-            body = await run_in_threadpool(MK.read_version, settings.mockups_dir, va.group(1), va.group(2))
-        else:
-            body = await run_in_threadpool(MK.read_page, settings.mockups_dir, raw)
-        if body is None:
-            return Response("no such Canvas", status_code=404, media_type="text/plain", headers=MK.HEADERS)
-        try:
-            text = body.decode("utf-8")
-        except UnicodeDecodeError:   # the CLI only stores UTF-8; a file put there by hand that is not is not served as if it were
-            return Response("this Canvas is not UTF-8 text", status_code=415, media_type="text/plain", headers=MK.HEADERS)
-        if va:   # a version: read-only, with a way back to the current page
-            bar = MK.version_block(int(va.group(1)), va.group(2))
-        else:    # the current page: the back link, and the history icon when there is a saved earlier version
-            ids = await run_in_threadpool(MK.list_versions, settings.mockups_dir, raw)
-            bar = MK.history_block(int(raw), ids)
-        return HTMLResponse(MK.with_back_link(text, bar), headers=MK.HEADERS)   # text/html; charset=utf-8; the stored file is not changed
+        return Response("no such Canvas", status_code=404, media_type="text/plain", headers=MK.HEADERS)
 
     async def op_log_page(request: Request) -> Response:
         # The log of one `sala op` operation (oplog.py), linked from the operation's Slack post. EVERY answer here (a log, a 404, a 405) carries
@@ -1366,19 +1349,19 @@ def create_app(settings: Settings | None = None) -> Starlette:
         try:
             if around is not None:
                 d = await run_in_threadpool(CK.read_around, path, s.session_id, owner, around, n, strict)
-                await run_in_threadpool(CK.with_cards, d["messages"], host, settings.mockups_dir)
+                await run_in_threadpool(CK.with_cards, d["messages"], host)
                 return JSONResponse({"session": s.to_json(), **d})
             if after is not None:
                 msgs, cursor, at_end = await run_in_threadpool(CK.read_after, path, s.session_id, owner, after, n, strict)
-                await run_in_threadpool(CK.with_cards, msgs, host, settings.mockups_dir)
+                await run_in_threadpool(CK.with_cards, msgs, host)
                 return JSONResponse({"session": s.to_json(), "messages": msgs, "after": cursor, "end": at_end})
             if before is None:
                 msgs, cursor, off, _kp = await run_in_threadpool(CK.read_tail_page, path, s.session_id, owner, n, strict)
-                await run_in_threadpool(CK.with_cards, msgs, host, settings.mockups_dir)
+                await run_in_threadpool(CK.with_cards, msgs, host)
                 return JSONResponse({"session": s.to_json(), "messages": msgs, "offset": off, "path": str(path),
                                      "before": cursor, "start": cursor == 0})
             msgs, cursor, at_start = await run_in_threadpool(CK.read_before, path, s.session_id, owner, before, n, strict)
-            await run_in_threadpool(CK.with_cards, msgs, host, settings.mockups_dir)
+            await run_in_threadpool(CK.with_cards, msgs, host)
         except TR.BadCursor as e:
             return _err(400, str(e))
         return JSONResponse({"session": s.to_json(), "messages": msgs, "before": cursor, "start": at_start})
@@ -1441,7 +1424,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                             if _is_chat(s):
                                 msgs, cursor, off, keeper = await run_in_threadpool(
                                     CK.read_tail_page, path, s.session_id, owner_name(), TAIL_N, status in ("busy", "waiting"))
-                                await run_in_threadpool(CK.with_cards, msgs, host, settings.mockups_dir)
+                                await run_in_threadpool(CK.with_cards, msgs, host)
                             else:
                                 keeper = None
                                 msgs, cursor, off = await run_in_threadpool(TR.read_tail_page, path, s.session_id, TAIL_N)
@@ -1467,7 +1450,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                         before = off
                         if keeper is not None:
                             msgs, off = await run_in_threadpool(CK.read_from, path, keeper, off, status in ("busy", "waiting"))
-                            await run_in_threadpool(CK.with_cards, msgs, host, settings.mockups_dir)
+                            await run_in_threadpool(CK.with_cards, msgs, host)
                         else:
                             msgs, off = await run_in_threadpool(TR.read_from, path, s.session_id, off)
                         if msgs:
@@ -3374,7 +3357,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         try:
             doc = await run_in_threadpool(lambda: CTH.answer(
                 name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
-                host=host, mockups_dir=settings.mockups_dir, cache=thread_cache, rest=rest))
+                host=host, cache=thread_cache, rest=rest))
         except TR.BadCursor as e:
             return _err(400, str(e))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})

@@ -231,20 +231,6 @@
 #                                      our own merge queue for a repo without GitHub's (lib/mq.sh, lib/mq/, docs/mq.md): PRs wait in a line, each one is
 #                                      an entry stacked on the entry ahead, pushed as a queue/main/g<seq> branch and tested at once, a failed one is failed alone. Host file mode = "shadow" tests and writes
 #                                      the verdict down, merging nothing; mode = "on" merges; off is the default. `mq --help --full` has the rest; `mq drive` is internal
-#   salamander mockup add FILE|-       store an HTML file as the next numbered page and print its address, https://<sala's address>/mockup/<n>: sala-web
-#                                      serves it behind the same sign-in, in a sandbox (the page's scripts and styles run; no sala API, cookies or network); a session
-#                                      without the Artifact tool hands a reader the link (lib/mockup.sh, lib/mockup.py, docs/mockup.md); `sala mockup FILE` is the same
-#   (with SALA_CANVAS_FORWARD on, add, update, undo and remove refuse: use stackshot's `canvas` tool; list, history and export still work)
-#   salamander mockup update N FILE|- | history N | undo N   a revision replaces page N in place (same number and address; the page it replaces is
-#                                      saved as a version first); history lists the saved versions, newest first; undo restores the newest one (what it
-#                                      replaces is saved too, so nothing is lost); a new page is add, never update (docs/mockup.md)
-#   salamander mockup list [--json] | remove [--force] N | clean [--dry-run] [--days N] [--max-bytes N]   the stored pages · delete one (refused while an
-#                                      open board item links it, unless --force) · the daily pass (sala-mockup-clean.timer): pages older than SALA_MOCKUP_KEEP_DAYS (7)
-#                                      that no open board item links, then the oldest first until the folder is under SALA_MOCKUP_MAX_BYTES (1 GB), linked pages last
-#                                      (SALA_MOCKUP_REFERENCES says how to tell what is linked; unset keeps all)
-#   salamander mockup export-to-stackshot [--dry-run]   for the move of the pages to the board only, run by hand: copy every page and saved version (same number,
-#                                      version id, bytes and file time) to stackshot's canvas import and check the hash it reports; a rerun changes nothing and says so;
-#                                      with the import off it sends nothing and says so; sala's own files are only read; --dry-run sends nothing (lib/mockup.py)
 #   salamander motion add "<line>" [--item ID] | done "<line>"|N [--link URL] | clear | list [--json] | notify [--dry-run]   [--for NAME]
 #                                      the short topics a session has said it will look into and not answered yet (lib/motion.sh, lib/motion.py): a line is for the short wait between "I will look
 #                                      into it" and the next answer of any kind; give the answer in the chat and mark it done in the same turn, and never hang a long job or a whole
@@ -302,7 +288,6 @@ case "$sub" in
     retire-machine) . "$SALA_ROOT/lib/retire-machine.sh"; retire_machine_main "$@"; exit $? ;;   # a retired machine leaves no trace: the places in docs/machine-places.tsv backed up and cleared (docs/subcommands.md)
     stackshot-key) . "$SALA_ROOT/lib/stackshot-key.sh" ;;   # sala's own key for stackshot and the pass it trades for (docs/stackshot-contracts.md)
     motion) . "$SALA_ROOT/lib/motion.sh" ;;   # the topics a session has promised to report back, for the chat session's "On it" (docs/subcommands.md)
-    mockup) . "$SALA_ROOT/lib/mockup.sh" ;;   # an HTML mockup as a numbered sala-web page (docs/mockup.md)
     config) cs_print_config ;;
     -h|--help|'') sed -n '2,/^#   salamander config/p' "$SALA_BIN" | sed 's/^# \{0,1\}//'; [ -n "$sub" ] || exit 2 ;;
     *) echo "salamander: unknown subcommand '$sub'" >&2; exit 2 ;;

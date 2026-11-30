@@ -69,15 +69,15 @@ def _strip_mark(m: dict, mark) -> dict:
     return m
 
 
-def with_cards(msgs: list[dict], host: str, mockups_dir: Path) -> list[dict]:
+def with_cards(msgs: list[dict], host: str) -> list[dict]:
     """`msgs` (a read's messages, built fresh by each read) with `cards` added to every reply that holds a link to a mockup page of this site (`host`) or to a
-    claude.ai artifact: chatpage.cards over the reply's text blocks, in order, each address once, at most CARDS_MAX. A mockup's title is read from the local store
-    (`mockups_dir`), an artifact's is its link text; nothing is fetched. Only a reply (role "assistant") gets cards, and a reply with no such link has no key."""
+    claude.ai artifact: chatpage.cards over the reply's text blocks, in order, each address once, at most CARDS_MAX. A mockup card has no title (the page
+    words it "Canvas <n>"), an artifact's is its link text; nothing is fetched. Only a reply (role "assistant") gets cards, and a reply with no such link has no key."""
     for m in msgs:
         if m.get("role") != "assistant":
             continue
         text = "\n".join(b.get("text") or "" for b in m.get("blocks", []) if b.get("kind") == "text")
-        c = CP.cards(text, host, mockups_dir) if text else []
+        c = CP.cards(text, host) if text else []
         if c:
             m["cards"] = c
     return msgs

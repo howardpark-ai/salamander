@@ -1140,7 +1140,7 @@ def test_the_cards_follow_the_host_of_each_request_and_leave_the_cached_page_alo
 
     def ask(host: str) -> dict:
         return T.answer(name="demo-chat", sess=sess, projects_dir=tmp_path / "projects", owner=OWNER, n=10, before=None, around=None, after=None,
-                        host=host, mockups_dir=tmp_path / "mockups", cache=cache)
+                        host=host, cache=cache)
 
     assert [c["url"] for c in ask("here.example.test")["messages"][1]["cards"]]
     other = ask("other.example.test")

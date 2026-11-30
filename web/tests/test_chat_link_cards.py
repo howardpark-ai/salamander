@@ -2,8 +2,8 @@
 
 The chat session (SALA_CHAT_SESSION) is sala's own view of a session. A reply of that session that links a /mockup/<n> page of this site or a claude.ai artifact is drawn with a
 card under it, by the one renderer every session uses (renderMessage), from data the server put on the message. Held here:
-  - chatkeep.with_cards: a reply's `cards` are chatpage.cards's rule over the reply's text blocks: the two kinds, each address once, at most six, a mockup's
-    title from the local store, an artifact's from the link text, no other link a card, a message that is not a reply and a reply with no such link have no `cards` key, and
+  - chatkeep.with_cards: a reply's `cards` are chatpage.cards's rule over the reply's text blocks: the two kinds, each address once, at most six, a Canvas
+    card has no title (the page says "Canvas <n>"), an artifact's from the link text, no other link a card, a message that is not a reply and a reply with no such link have no `cards` key, and
     nothing is fetched;
   - over HTTP (the real server): the chat session's transcript (the last page, an older page, a newer page, a page around a line) and its stream (the reset and each append)
     carry `cards`, another session's transcript and stream carry none and are as they were, a reply for the owner (his mark taken off) carries them too;
@@ -51,11 +51,6 @@ def _rm_tmp(tmp_path):
     shutil.rmtree(tmp_path, ignore_errors=True)
 
 
-def store(root, n: int, title: str) -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    (root / f"{n}.html").write_text(f"<!doctype html><title>{title}</title><p>x</p>", encoding="utf-8")
-
-
 def reply(*texts: str, uuid: str = "a-1", role: str = "assistant") -> dict:
     """A display message as transcript.parse_line makes it: the given strings as text blocks."""
     blocks: list[dict] = []
@@ -65,65 +60,62 @@ def reply(*texts: str, uuid: str = "a-1", role: str = "assistant") -> dict:
 
 
 # ── with_cards ───────────────────────────────────────────────────────────────
-def test_a_reply_that_links_a_mockup_and_an_artifact_carries_both_cards_in_order(tmp_path):
-    store(tmp_path / "m", 7, "Pricing &amp; plans")
+def test_a_reply_that_links_a_mockup_and_an_artifact_carries_both_cards_in_order():
     m = reply(f"Here are the pages: [pricing](/mockup/7), then [the plan]({ART}).")
-    CK.with_cards([m], HOST, tmp_path / "m")
-    assert m["cards"] == [{"kind": "mockup", "url": "/mockup/7", "n": 7, "title": "Pricing & plans"},
+    CK.with_cards([m], HOST)
+    assert m["cards"] == [{"kind": "mockup", "url": "/mockup/7", "n": 7, "title": ""},
                           {"kind": "artifact", "url": ART, "title": "the plan"}]
 
 
-def test_the_cards_are_chatpages_rule_over_the_replys_text_blocks(tmp_path):
-    store(tmp_path / "m", 3, "Three")
+def test_the_cards_are_chatpages_rule_over_the_replys_text_blocks():
     text = "[a](/mockup/3) and /mockup/3 again, https://elsewhere.example.test/mockup/3, https://example.com/page, [x](https://claude.ai/chat/abc)"
     m = reply(text, "and a second block with " + ART)
     m["blocks"].insert(1, {"kind": "tool_use", "name": "Bash", "summary": "", "input": "see /mockup/9"})   # a tool call's text is not a link of the reply
-    CK.with_cards([m], HOST, tmp_path / "m")
+    CK.with_cards([m], HOST)
     assert [c["url"] for c in m["cards"]] == ["/mockup/3", ART]
-    assert m["cards"] == CP.cards(text + "\nand a second block with " + ART, HOST, tmp_path / "m")
+    assert m["cards"] == CP.cards(text + "\nand a second block with " + ART, HOST)
 
 
-def test_a_full_address_on_this_site_is_a_card_and_one_on_another_site_is_not(tmp_path):
-    store(tmp_path / "m", 4, "Four")
+def test_a_full_address_on_this_site_is_a_card_and_one_on_another_site_is_not():
     m = reply(f"https://{HOST}/mockup/4 and https://other.example.test/mockup/5")
-    CK.with_cards([m], HOST, tmp_path / "m")
+    CK.with_cards([m], HOST)
     assert [c["n"] for c in m["cards"]] == [4]
     m = reply(f"https://{HOST}/mockup/4")
-    CK.with_cards([m], "another.example.test", tmp_path / "m")
+    CK.with_cards([m], "another.example.test")
     assert "cards" not in m, "the host a request came to decides which addresses are this site's"
 
 
 @pytest.mark.parametrize("role", ["user", "kept"])
-def test_only_a_reply_gets_cards(tmp_path, role):
+def test_only_a_reply_gets_cards(role):
     m = reply(f"see {ART} and /mockup/2", role=role)
-    CK.with_cards([m], HOST, tmp_path)
+    CK.with_cards([m], HOST)
     assert "cards" not in m
 
 
-def test_a_reply_with_no_such_link_has_no_cards_key_and_nothing_else_changes(tmp_path):
+def test_a_reply_with_no_such_link_has_no_cards_key_and_nothing_else_changes():
     m = reply("see https://example.com/a and [b](https://claude.ai/chat/xyz)", "plain")
     before = json.dumps(m, sort_keys=True)
-    CK.with_cards([m, reply("")], HOST, tmp_path)
+    CK.with_cards([m, reply("")], HOST)
     assert json.dumps(m, sort_keys=True) == before
     empty = {"uuid": "x", "role": "assistant", "blocks": []}
-    CK.with_cards([empty], HOST, tmp_path)
+    CK.with_cards([empty], HOST)
     assert "cards" not in empty
 
 
-def test_no_more_than_six_cards_and_nothing_is_fetched(tmp_path, monkeypatch):
+def test_no_more_than_six_cards_and_nothing_is_fetched(monkeypatch):
     def boom(*a, **k):
         raise AssertionError("a card must never fetch anything")
     monkeypatch.setattr(urllib.request, "urlopen", boom)
     monkeypatch.setattr(socket, "create_connection", boom)
     m = reply(" ".join(f"https://claude.ai/artifact/id{i}" for i in range(12)))
-    CK.with_cards([m], HOST, tmp_path)
+    CK.with_cards([m], HOST)
     assert len(m["cards"]) == CP.CARDS_MAX
 
 
-def test_hostile_link_text_is_cut_to_a_title_and_kept_as_text(tmp_path):
+def test_hostile_link_text_is_cut_to_a_title_and_kept_as_text():
     label = "<img src=x onerror=alert(1)> " + "w" * 300
     m = reply(f"[{label}]({ART})")
-    CK.with_cards([m], HOST, tmp_path)
+    CK.with_cards([m], HOST)
     t = m["cards"][0]["title"]
     assert len(t) <= CP.TITLE_MAX and t.startswith("<img src=x"), "a title is a string the page sets as text, never markup"
 
@@ -142,7 +134,6 @@ def messages(d: dict) -> list[dict]:
 
 def test_the_chat_sessions_transcript_carries_the_cards_and_another_sessions_does_not(served, monkeypatch):
     monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
-    store(served["settings"].mockups_dir, 3, "Pricing page")
     write(transcript_file(served), lines_with_links(served["url"]))
     base = f"{served['url']}/api/s/{pid()}/transcript"
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
@@ -150,9 +141,9 @@ def test_the_chat_sessions_transcript_carries_the_cards_and_another_sessions_doe
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     d = get_json(base)
     first, owned = messages(d)
-    assert first["cards"] == [{"kind": "mockup", "url": "/mockup/3", "n": 3, "title": "Pricing page"},
+    assert first["cards"] == [{"kind": "mockup", "url": "/mockup/3", "n": 3, "title": ""},
                               {"kind": "artifact", "url": ART, "title": "the plan"}], "each address once, the card of a link on this site by its full address too"
-    assert owned["cards"] == [{"kind": "mockup", "url": "/mockup/4", "n": 4, "title": "slides"}] and "[for" not in json.dumps(owned["blocks"]), "a reply for the owner has its cards, its mark off"
+    assert owned["cards"] == [{"kind": "mockup", "url": "/mockup/4", "n": 4, "title": ""}] and "[for" not in json.dumps(owned["blocks"]), "a reply for the owner has its cards, its mark off"
     assert all("cards" not in m for m in d["messages"] if m["role"] != "assistant")
     for q in ("after=0&n=1000", "around=0&n=6"):
         got = [m for m in get_json(f"{base}?{q}")["messages"] if m["role"] == "assistant"]
@@ -164,7 +155,6 @@ def test_the_chat_sessions_transcript_carries_the_cards_and_another_sessions_doe
 def test_the_chat_sessions_stream_carries_the_cards_in_the_reset_and_in_each_append(served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
-    store(served["settings"].mockups_dir, 3, "Pricing page")
     path = transcript_file(served)
     lines = lines_with_links(served["url"])
     write(path, lines[:2])
