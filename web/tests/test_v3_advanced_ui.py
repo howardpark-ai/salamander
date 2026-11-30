@@ -131,6 +131,9 @@ def test_with_advanced_on_the_fleet_views_open(served, browser, monkeypatch, pat
 
 # ── the switch ───────────────────────────────────────────────────────────────
 def flip(browser) -> None:
+    """The reader's press on the switch: the menu is opened first (the switch shows the saved value when the menu opens, v3-menu.js `onOpen`), then it is pressed."""
+    browser.evaluate("if (!document.body.classList.contains('top-menu-open')) document.getElementById('top-menu-btn').click(); ''")
+    assert wait_for(browser, "document.body.classList.contains('top-menu-open') && document.getElementById('v3-advanced').checked === (state.prefs.v3Advanced === true)", 10.0)
     browser.evaluate("document.getElementById('v3-advanced').click(); ''")
 
 

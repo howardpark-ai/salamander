@@ -219,7 +219,7 @@ if (typeof ResizeObserver === "function") {
   const watch = new ResizeObserver((entries) => { for (const e of entries) fitTable(e.target.querySelector("table"), false); });
   for (const id of ["sp-table", "ld-table"]) watch.observe(document.getElementById(id).parentElement);
 }
-PHONE.addEventListener("change", () => { for (const id of ["sp-table", "ld-table"]) fitTable(document.getElementById(id)); });
+PHONE.addEventListener("change", () => { for (const id of ["sp-table", "ld-table"]) { const t = document.getElementById(id); if (t) fitTable(t); } });   // the Overview table is out of the page with Advanced off (v3-advanced.js)
 function emptyRow(text) {
   const tr = document.createElement("tr");
   const c = td(text);

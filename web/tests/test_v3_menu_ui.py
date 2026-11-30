@@ -289,7 +289,8 @@ def test_the_advanced_switch_is_off_saves_on_the_server_and_is_there_after_a_rel
         time.sleep(0.1)
     assert prefs_of(served)["v3Advanced"] is True, "saved on the server"
     assert json.loads((served["settings"].state_dir / "prefs.json").read_text())["v3Advanced"] is True
-    assert browser.evaluate(ROWS)["ids"] == before, "no other view is changed by the switch yet"
+    # the switch now brings back what Advanced holds (v3-advanced.js GATE): the session's facts above the groups and the Fleet tools group after Advanced; nothing else moves
+    assert browser.evaluate(ROWS)["ids"] == ["menu-session", *before[:-1], "v3-sec-fleet", before[-1]], "with Advanced on the menu gains the session's facts and the Fleet tools group"
     browser.evaluate("window.__stale = true; location.reload(); ''")
     browser.wait_ready(f"{CHAT_READY} && !window.__stale")
     assert wait_for(browser, "state.prefs.v3Advanced === true", 10.0), "a saved value is in the page after the reload"
