@@ -1072,6 +1072,8 @@ let sidebarDirty = false;
 function renderSidebar() {
   if (drag) { sidebarDirty = true; return; }  // never redraw under a drag; the drop redraws
   sidebarDirty = false;
+  // /v3: the rail (v3-rail.js) draws the list from state.byName; the project grouping, the drag, the fold and the filters are not drawn there
+  if (document.documentElement.dataset.ui === "v3") { if (window.SalaV3Rail) SalaV3Rail.paint(); markSessionsPainted(); return; }
   const nav = $("#session-list");
   const keepTop = nav.scrollTop;
   nav.replaceChildren();
@@ -1105,12 +1107,15 @@ function renderSidebar() {
   paintUnreadEntry();
   paintChatEntry();
   if (rowMenu && !rowButton(rowMenu.name)) closeRowMenu();  // its session is gone (or folded away): the menu goes with it
+  markSessionsPainted();
+}
+let listPainted = false;
+function markSessionsPainted() {
   if (!listPainted) {  // the first paint of the list: after the next frame has been drawn (timing, above)
     listPainted = true;
     requestAnimationFrame(() => requestAnimationFrame(() => perfMark("sessions:painted", { count: state.byName.size })));
   }
 }
-let listPainted = false;
 const dotClass = (st) => (["busy", "idle", "shell", "waiting", "sleeping"].includes(st) ? st : "");
 // a sleeping session (sala ended its claude on purpose, its pane stays): the server lists it with `sleeping` (the time it went to sleep) and pid 0
 const isSleeping = (s) => !!s && s.sleeping !== undefined;
