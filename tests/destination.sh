@@ -50,7 +50,7 @@ q=$(grep -c 'the result is also posted: \$(sala_post_destination)' "$ROOT/lib/op
 # ── the scan ──
 cd "$ROOT" || exit 1
 files=$( { git ls-files docs bin lib contrib README.md CONTRIBUTING.md config.example tests/help-snapshot.txt 2>/dev/null \
-    || find docs bin lib contrib -type f; } | grep -v -E '^docs/test-coverage\.md$|\.(png|svg|ico|woff2?)$' | sort -u)
+    || find docs bin lib contrib -type f; } | grep -v -E '^docs/test-coverage(\.md|/)|\.(png|svg|ico|woff2?)$' | sort -u)
 [ -n "$files" ] && ok "scan: $(echo "$files" | wc -l) files" || bad "scan: no files"
 
 # apps the shipped config.example itself names, plus a tiny generic list

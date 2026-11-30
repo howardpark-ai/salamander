@@ -1,0 +1,3 @@
+### `web/tests/test_side_grouping.py` new, 11
+
+A quick (side) session in the sidebar and the overview, grouped by its side record: a fork under its origin's current group (and, with the origin gone, the project the record kept; a fork of a fork up the chain), a discuss session under its item's project, no role, the `side` marker on its entry; no record, an origin on no page, no origin, no project, a loop of forks and a junk file all stay Unregistered; a session stackshot knows keeps its own project and role; the overview rows group the same way; both endpoints read the record from `SALA_WEB_SALA_STATE`. Not checked: a real fork (the records here are written by the test in the format of `lib/spawn.sh` `side_record`).

@@ -31,7 +31,7 @@ full .claude/skills/verify-sala/*.sh
 # tests/lanefields.sh greps docs/lanes.md for the lane-fields section and tests/neutral-defaults.sh reads them all. A new docs page is
 # unmapped until it is listed here or a suite opens it, so --check makes its author decide.
 # tests/destination.sh scans every docs page and CONTRIBUTING.md for a stale channel name, so those pages are measured on its line, not none.
-none docs/test-coverage.md LICENSE .gitignore */.gitignore launchd/*
+none docs/test-coverage.md docs/test-coverage/* LICENSE .gitignore */.gitignore launchd/*
 # The verify-sala skill's pages: prose that an agent reads and no suite parses.
 none .claude/skills/verify-sala/*.md
 # text: the suites that read most of the repo as data.

@@ -1,0 +1,4 @@
+### Removed: `web/tests/test_mockup.py` (the page, version and history views of `/mockup/<n>`) (Sun Nov 29th 2026)
+
+Why: `GET /mockup/<n>` no longer reads any store. Its page, its back link, its history icon, its version views, its 415 for a file that is not UTF-8 and the real-browser checks of the sandbox (a page's script could not reach sala's API or cookies) went with the code they held. `web/tests/timings.json` loses its line.
+Kept, moved to `web/tests/test_mockup_redirect.py`: the open-redirect guard (nothing but a bare integer is ever redirected), the 302 with the route's headers, forwarding off and an invalid base, the 405 for any method but GET and HEAD, the settings read at each request, one route for the whole prefix (behind the proxy's sign-in like the rest), `forward_target`, and the service worker having no fetch handler.

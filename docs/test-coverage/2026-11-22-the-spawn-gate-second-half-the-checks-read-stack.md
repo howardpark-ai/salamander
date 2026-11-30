@@ -1,0 +1,19 @@
+### The spawn gate, second half: the checks read stackshot's project record alone (Sun Nov 22nd 2026)
+
+sala asks no `pages.py` any more and a record that cannot answer refuses a spawn of a name the exceptions list does not cover. Every suite that used to stub `pages.py` (`SALA_AGENT_CHECK_SCRIPT`) now writes the project record
+(`SALA_PROJECT_RECORD`) or leaves a `pages.py` tripwire that fails the run if anything calls it. Stubs only, a private tmux socket, no network. Counts are the `ok` lines of each suite's last run.
+
+- **`tests/spawn.sh` (336 ok), rewritten on the record.** The setup writes the record from a `key, name, mandate, front|back` list (`rebuild_rec`) or from a file with an age (`mkrec`); no `pages.py` stub, no keeper message. New section "the record cannot answer":
+  a record that is missing, stale, unreadable or of another schema, and a project the record does not have, refuse a project spawn of a non-exempt name with exit 6 and no plan (the reason and the way out in the message), and a plain spawn of one
+  the same; a `*-test-*` name, `SALA_AGENT_CHECK=off` and a box with no record and no client (no stackshot) are not checked. A spawn with no NAME and no record names `gamma-foo-main` and is refused for it (exit 6); with the check off it starts.
+  A registration with `--role` and `--mandate` whose read-back cannot be made because the published record is an hour old and does not list the name: exit 6, no pane, one registration call, and the message says the name IS registered and to
+  run the same spawn again. The gate through the queue: exit 3 and exit 6 are stuck with no `claude -p`. Existing checks changed: a registered name's register command now carries the role cut from the project's -main agent
+  (`--role sl`, `--role new`), the record carries `surface: slack` for the slack names so `--surface sala` is tried on a sala agent, and the `NO-PAGE` (exit 4) and keeper-message checks are gone with the code.
+- **`tests/retire.sh` (114 ok), the three review points.** 4a: a second claude that appears in another pane of the session while stackshot is being asked is refused after the ask ("another pane of it now runs a claude"), the pane is left as it is, the
+  message says the record is already off and a retry is safe. 4b: the registry row gave the conversation at the start and gives none after the ask: refused ("can no longer be read from the registry row"); a row that never had a conversation
+  is retired as before. 4c: with no project known because the record cannot answer (missing or stale) and a non-exempt name: the dry run says `would WARN, not refuse`, the real run goes on and prints the "stackshot was NOT asked" line with the
+  command to run later and writes a WARNING line to the retire log; a fresh record that places no project, an exempt name and a box with no stackshot say nothing; `forget-row` warns the same way.
+- **`tests/rename.sh` (100 ok), `tests/side.sh` (106), `tests/opparallel.sh`, `tests/retire-own.sh` (277), `tests/backlane.sh` (218), `tests/stackshotpath.sh` (41).** The `pages.py` stub is a tripwire (side, opparallel, retire-own: one run is a failure) or gone (rename, backlane);
+  rename gains "a stale record refuses a side session's rename to an agent name"; side: a project the record does not list is no refusal of a side discussion any more (the page-exists check is gone); retire-own: a stale record with a `pages.py`
+  that says "unlisted" still refuses the no-words retire; stackshotpath: `pages` is no name of the path helper and `agent_check_script` is gone.
+- **`tests/bgagents.sh` (272 ok).** A spawn that exits 6 (the record cannot answer) is a failed start at once with the record's reason, never waited out as a lag, and no start time is recorded; the placement read counts an agent as not placed and says why.
