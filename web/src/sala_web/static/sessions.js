@@ -534,13 +534,14 @@ function quotaCardBody(q, known, opts = {}) {
     const sev = q.stale || !l.severity || l.severity === "normal" ? "" : l.severity === "warning" ? " warning" : " bad";
     const row = div("q-row" + sev);
     const name = div("");
-    name.append(div("q-name", l.label), div("q-reset", resetsText(l.resetsAt)));
+    const shown = limitLabel(l.label);
+    name.append(div("q-name", shown), div("q-reset", resetsText(l.resetsAt)));
     const bar = div("q-bar");
     const fill = div("q-fill");
     fill.style.width = (pct ?? 0) + "%";
     bar.append(fill);
     bar.setAttribute("role", "progressbar");
-    bar.setAttribute("aria-label", l.label);
+    bar.setAttribute("aria-label", shown);
     if (pct != null) bar.setAttribute("aria-valuenow", String(Math.round(pct)));
     row.append(name, bar, div("q-pct", q.stale ? tl("ov.q.stale") : pct == null ? tl("ov.common.unknown") : tl("ov.q.used", { pct: Math.round(pct) })));
     if (pct != null) row.lastChild.dataset.short = Math.round(pct) + "%";   // the phone's chip strip shows the figure alone
@@ -577,13 +578,16 @@ function whenText(iso) {
 // The API cards' period rows (metered and sdk, aws-platform, bedrock): "This week", "Last week", "This month to date" and "Last month", one
 // c-k / c-v pair each, a dash where the figure is not there (never measured, or an answer from before the rows existed): extra is the rows above
 // them ("Spent today"). d: the answer's weekUsd, lastWeekUsd, monthUsd and lastMonthUsd.
+const WEEK_WHY = { noCount: "ov.c.weekNoCount", noReset: "ov.c.weekNoReset" };
 function periodFigs(d, fmt, has, extra = []) {
   const figs = div("c-figs c-periods");
   const rows = [...extra, [tl("ov.c.thisWeek"), d.weekUsd, "c-week"], [tl("ov.c.lastWeek"), d.lastWeekUsd, "c-lastweek"],
     [tl("ov.c.monthToDate"), d.monthUsd, "c-month"], [tl("ov.c.lastMonth"), d.lastMonthUsd, "c-lastmonth"]];
   for (const [k, v, cls] of rows) {
     const f = div("c-fig " + cls);
-    f.append(span("c-k", k), span("c-v", has && typeof v === "number" ? fmt(v) : "—"));
+    // a week the server could not know says why (weekNote), in place of the dash
+    const why = !(has && typeof v === "number") && (cls === "c-week" || cls === "c-lastweek") && WEEK_WHY[d.weekNote];
+    f.append(span("c-k", k), span("c-v", has && typeof v === "number" ? fmt(v) : why ? tl(why) : "—"));
     figs.append(f);
   }
   return figs;
@@ -596,6 +600,14 @@ function weeksLine(d) {
   const line = div("c-line c-foot c-weeks", tl("ov.c.weeksStart", { when: weekdayOnly(at) + " " + zoneTime.format(at) }));
   line.title = line.textContent;
   return line;
+}
+
+// The quota limits' names come from the server in English ("This week", "Fable this week", "Current session"): said in the page's language here
+function limitLabel(label) {
+  if (label === "This week") return tl("ov.q.limitWeek");
+  if (label === "Current session") return tl("ov.q.limitSession");
+  const m = /^(.+) this week$/.exec(label || "");
+  return m && m[1] !== "Scoped" ? tl("ov.q.limitScoped", { model: m[1] }) : label;
 }
 
 function creditCardBody(c, opts = {}) {  // opts.known: the lane's state from its details page, when that page draws the card; opts.plan: the plan name beside the pills (the details page's)

@@ -17,6 +17,7 @@ import pytest
 
 from sala_web import lanedays as LD
 from sala_web import sessions as S
+from sala_web import usage as USG
 from test_usage import A, B, C, D, NOW, SECRET, World, at, iso, reply
 
 OPUS = "claude-opus-5-5"   # output $20 per MTok: 1M output tokens are $20.00
@@ -226,3 +227,43 @@ def test_the_job_writes_the_record_atomically_and_a_second_run_leaves_the_same_h
     assert LD.read(w.state / LD.HOURS_FILE)["hours"] == first["hours"]
     assert [p.name for p in w.state.iterdir() if p.name.endswith(".tmp")] == []     # no half-written file left
     assert not any(SECRET in p.read_text(errors="ignore") for p in w.state.iterdir() if p.is_file())     # no reply text, no tool input
+
+
+# ── the card's weeks from the Usage tab's count ───────────────────────────────
+def usage_answers(w):
+    got = w.count(anchor=RESET)
+    return [USG.select_week(got, 0), USG.select_week(got, 1)]
+
+
+def test_a_usage_billed_lane_gets_this_week_and_last_week_from_the_usage_count_with_no_daily_record(w):
+    w.registry("bed-one", A, lane="bedrock")
+    w.transcript(A, reply("w0", "claude-sonnet-5-5", at(22, 1), out=100_000),     # this week (reset Wed Oct 21st 14:00 KST): $1.00
+                 reply("w0b", "claude-sonnet-5-5", at(22, 2), out=200_000),       # $2.00
+                 reply("w1", "claude-sonnet-5-5", at(15, 1), out=300_000))        # last week: $3.00
+    answers = usage_answers(w)
+    got = LD.card_periods(None, "bedrock", NOW, RESET, answers)                      # no lane-hours.json at all
+    assert got["weekUsd"] == 3.0 and got["lastWeekUsd"] == 3.0 and "weekNote" not in got
+    assert got["weekStart"] == answers[0]["weeks"][0]["start"] and got["weekStartKnown"] is True   # the tab's own window
+    # the same figure the Usage tab shows for the lane
+    assert got["weekUsd"] == round(sum(r[6] for r in answers[0]["rows"] if r[1] == "bedrock"), 2)
+    # a lane with no reply that week is a counted $0.00, not a dash
+    assert LD.card_periods(None, "aws-platform", NOW, RESET, answers)["weekUsd"] == 0.0
+
+
+def test_the_usage_count_wins_over_a_lagging_record_and_the_record_fills_in_when_there_is_no_count():
+    answers = [{"weeks": [{"start": 100}], "rows": [["2026-10-22", "bedrock", "m", "p", "a", "f", 5.0, 1, []]], "resetKnown": True},
+               {"weeks": [{"start": 50}], "rows": [], "resetKnown": True}]
+    got = LD.card_periods(DOC, "bedrock", NOW, RESET, answers)
+    assert got["weekUsd"] == 5.0 and got["lastWeekUsd"] == 0.0                       # not the record's 6.0 and 15.0
+    got = LD.card_periods(DOC, "bedrock", NOW, RESET, [{"noCount": True, "rows": []}, {"pending": True, "rows": []}])
+    record = LD.periods(DOC, "bedrock", NOW, RESET)
+    assert got["weekUsd"] == record["weekUsd"] == 6.0 and got["lastWeekUsd"] == record["lastWeekUsd"] and "weekNote" not in got
+
+
+def test_a_week_with_no_count_and_no_record_says_why_instead_of_a_dash():
+    none = [{"noCount": True, "rows": []}, {"noCount": True, "rows": []}]
+    got = LD.card_periods(None, "bedrock", NOW, RESET, none)
+    assert got["weekUsd"] is None and got["lastWeekUsd"] is None and got["weekNote"] == "noCount"
+    got = LD.card_periods(None, "bedrock", NOW, None, none)                          # no weekly reset to cut the week by either
+    assert got["weekNote"] == "noReset" and got["weekStartKnown"] is False
+    assert LD.card_periods(None, "bedrock", NOW, RESET, [None, None])["weekNote"] == "noCount"

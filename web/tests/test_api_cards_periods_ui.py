@@ -99,3 +99,46 @@ def test_an_answer_from_before_the_rows_existed_shows_dashes_and_a_blank_week_li
     assert got["api"]["rows"] == [["Spent today", "$1.50"], ["This week", "—"], ["Last week", "—"], ["This month to date", "$20.25"], ["Last month", "—"]]
     assert [r[1] for r in got["aws-platform"]["rows"]] == ["—", "—", "$12.50", "—"]
     assert got["api"]["weeks"].strip() == "" and got["bedrock"]["weeks"].strip() == ""
+
+
+# a week nobody could count says why in place of the dash; the Ultra card's limit names follow the page's language
+def stub_all(answers: dict) -> str:
+    return """(() => { const real = window.fetch.bind(window), A = %s;
+      const answer = (o) => Promise.resolve(new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } }));
+      window.fetch = (url, opts) => { const k = Object.keys(A).find((p) => String(url).startsWith(p)); return k ? answer(A[k]) : real(url, opts); };
+    })();""" % json.dumps(answers)
+
+
+def test_a_week_nobody_could_count_says_why_and_the_ultra_limits_are_korean_on_the_korean_page(world, page, browser):
+    spend = {**SPEND, "lanes": [lane("aws-platform", weekUsd=None, lastWeekUsd=None, lastMonthUsd=None, weekNote="noCount"),
+                                lane("bedrock", weekUsd=2514.34, lastWeekUsd=1982.87, lastMonthUsd=None)]}
+    reset = "2035-05-30T06:44:00Z"
+    quota = {"lanes": [{"lane": "subscription-1", "plan": "Max (20x)", "fetchedAt": NOW_MS, "limits": [
+        {"label": "Current session", "percent": 10, "severity": "normal", "resetsAt": reset},
+        {"label": "This week", "percent": 60, "severity": "normal", "resetsAt": reset},
+        {"label": "Fable this week", "percent": 30, "severity": "normal", "resetsAt": reset}]}]}
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub_all({"api/quota": quota, "api/credit": CREDIT, "api/spend": spend})})
+    open_overview(browser, page(), width=1280)
+    viewport(browser, 1280)
+    assert wait_for(browser, READY)
+    got = browser.evaluate(READ)
+    assert [r[1] for r in got["aws-platform"]["rows"][:2]] == ["Not counted yet"] * 2, got["aws-platform"]
+    assert [r[1] for r in got["bedrock"]["rows"][:2]] == ["$2514.34", "$1982.87"], got["bedrock"]
+    names = "JSON.stringify([...document.querySelectorAll('#q-cards > .lane-subscription-1 .q-name')].map((e) => e.textContent))"
+    assert wait_for(browser, f"{names}.includes('Fable this week')")
+    assert json.loads(browser.evaluate(names)) == ["Current session", "This week", "Fable this week"]
+    browser.evaluate("SalaI18n.setLang('ko'); ''")
+    # the words are the page's ko table's (read from it here); the test pins that the card uses them and that the English is gone
+    ko = browser.evaluate("SalaI18n.tables.ko")
+    week, session, scoped = ko["ov.q.limitWeek"], ko["ov.q.limitSession"], ko["ov.q.limitScoped"].replace("{model}", "Fable")
+    assert wait_for(browser, f"{names} === {json.dumps(json.dumps([session, week, scoped], ensure_ascii=False, separators=(',', ':')), ensure_ascii=False)}")
+    assert "Fable" in scoped and "this week" not in scoped.lower() and week != "This week" and session != "Current session"
+    got = browser.evaluate(READ)
+    assert [r[1] for r in got["aws-platform"]["rows"][:2]] == [ko["ov.c.weekNoCount"]] * 2, got["aws-platform"]
+    assert ko["ov.c.weekNoCount"] != "Not counted yet"
+    # the Korean labels keep their spacing: this week and this month apart, last week and last month one word
+    labels = [r[0] for r in got["bedrock"]["rows"]]
+    assert labels == [ko["ov.c.thisWeek"], ko["ov.c.lastWeek"], ko["ov.c.monthToDate"], ko["ov.c.lastMonth"]], labels
+    assert " " in labels[0] and " " not in labels[1] and " " in labels[2] and " " not in labels[3], labels
+    assert week == ko["ov.c.thisWeek"], (week, labels)
