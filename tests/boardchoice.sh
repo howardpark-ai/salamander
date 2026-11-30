@@ -16,7 +16,8 @@
 # (the item closed as moot and a new one raised); the label pressed as the number the window shows it at now, whatever order it lists
 # them in; a label the window does not offer pressed as nothing; a preview card takes the digit and then Enter; a pane answered by hand has
 # its item closed and nothing pressed; a press closes the item with the option as its reason; a client without the close verb is logged
-# and the close tried again at the next ticks, never pressing twice, and gets it once the verb is there.
+# and the close tried again at the next ticks, never pressing twice, and gets it once the verb is there; a moot close is one try per tick, four
+# ticks, then given up; the hook leaves the board step to the watch tick; the default close command survives a quote in SALA_ROOT.
 # Usage: bash tests/boardchoice.sh   (exit 0 = pass)
 set -u
 unset TMUX TMUX_PANE XDG_STATE_HOME SALA_STUCK_POST SALA_RC_SESSION SALA_CHOICE_BOARD SALA_CHOICE_RAISE_CMD SALA_CHOICE_POLL_CMD SALA_CHOICE_CLOSE_CMD SALA_STACKSHOT_DIR SALA_SCOPES FAKE_CLIENT_FAIL FAKE_CLIENT_NOCLOSE
@@ -255,6 +256,35 @@ out=$(python3 "$HOME/fc/client.py" post question-close --request-id never-filed 
 [ "$rc" = 0 ] && [ "$out" = "no question for that token; nothing closed" ] && ok "an unknown token: exit 0, nothing closed" || bad "unknown: rc $rc '$out'"
 rq=$(lastq 'o["request-id"]'); python3 "$HOME/fc/client.py" post question-close --request-id "$rq" --sender sala-choice >/dev/null
 out=$(python3 "$HOME/fc/client.py" post question-close --request-id "$rq" --sender sala-choice); [ "$?" = 0 ] && case "$out" in *"already closed") ok "a repeat: already closed, exit 0";; *) bad "repeat: '$out'";; esac
+
+echo "== a moot close the client cannot take: one try per tick, four ticks, then given up"
+export FAKE_CLIENT_NOCLOSE=1
+mkwin mt "$S/fruit"; inst mt; MI=$(sk mt bitem); sendkey mt x; c0=$(cn); wtick mt
+[ "$(cn)" = $((c0 + 1)) ] && ok "the first tick makes one close call, not two" || bad "moot tick 1: $(( $(cn) - c0 )) close calls"
+wtick mt; wtick mt; wtick mt
+[ "$(cn)" = $((c0 + 4)) ] && ok "four ticks, four calls" || bad "moot, 4 ticks: $(( $(cn) - c0 )) close calls"
+[ "$(grep -c "choice: closing $MI failed (exit 1), try . of 4" "$WLOG")" = 3 ] && grep -q "choice: closing $MI failed (exit 1) 4 times, given up" "$WLOG" && ok "tries 1 to 3 logged, the fourth is the give-up" || bad "moot log: $(grep "closing $MI" "$WLOG" | tail -5)"
+[ -z "$(sk mt bpend)" ] && ok "the queue is empty after the give-up" || bad "moot: bpend '$(sk mt bpend)'"
+unset FAKE_CLIENT_NOCLOSE; wtick mt; wtick mt
+[ "$(cn)" = $((c0 + 4)) ] && ok "given up means given up: the verb arriving later closes nothing for that item (it stays open on the board)" || bad "moot after give-up: $(( $(cn) - c0 )) close calls"
+echo "-- the verb appears before the fourth try"
+export FAKE_CLIENT_NOCLOSE=1
+mkwin mu "$S/fruit"; inst mu; sendkey mu x; c0=$(cn); wtick mu; wtick mu
+unset FAKE_CLIENT_NOCLOSE; wtick mu
+[ "$(cn)" = $((c0 + 3))  ] && [ -z "$(sk mu bpend)" ] && [ "$(lastclose --reason)" = "moot: the pane no longer shows the window (answered in the terminal)" ] && ok "two failed ticks, then the close goes through" || bad "moot late: $(( $(cn) - c0 )) calls, bpend '$(sk mu bpend)'"
+
+echo "== the hook leaves the board step to the watch tick"
+mkwin hd "$S/fruit"; q0=$(qn); SQ_BOARD_DEFER=1 inst hd
+[ "$(qn)" = "$q0" ] && [ -z "$(sk hd bitem)" ] && [ -n "$(sk hd posted)" ] && ok "the instant alert posts and raises no board item" || bad "defer: items $(( $(qn) - q0 )), bitem '$(sk hd bitem)'"
+wtick hd
+[ "$(qn)" = $((q0 + 1)) ] && [ -n "$(sk hd bitem)" ] && ok "the watch's next tick raises it" || bad "defer tick: items $(( $(qn) - q0 ))"
+grep -q 'SQ_BOARD_DEFER=1' "$ROOT/lib/hook.sh" && ok "hook notify sets it" || bad "hook.sh does not set SQ_BOARD_DEFER"
+
+echo "== a path with a quote in it"
+Q="$HOME/it's here"; ln -s "$ROOT" "$Q"; c0=$(cn)
+out=$(SALA_ROOT="$Q" sq_board_run CLOSE SALA_CHOICE_REQUEST=never-filed SALA_CHOICE_ITEM=- SALA_CHOICE_REASON=t SALA_CHOICE_SESSION=q </dev/null); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && [ "$(cn)" = $((c0 + 1)) ] && [ "$(lastclose --request-id)" = never-filed ] && ok "the default close command runs from a SALA_ROOT with a quote in it" || bad "quote path: rc $rc '$out'"
+rm -f "$Q"
 
 echo "== a failing raise is retried a few times, then left"
 mkwin f "$S/fruit"; export FAKE_CLIENT_FAIL=1; q0=$(qn); inst f; wtick f; wtick f; wtick f; wtick f

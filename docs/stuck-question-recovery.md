@@ -183,7 +183,10 @@ beside the row's keys (`.bitem`, `.breq`, `.bhash`, `.bpend`).
 (machine, sender, request id) as `post question` and idempotent (a repeat prints "already closed", an unknown token "nothing closed", both exit 0).
 The reason is `pressed: <label>` after a press, and a `moot: …` sentence for a window that changed or was answered in the terminal.
 **Pending stackshot's release of the verb.** A client without it fails the call: sala logs it, keeps the close waiting and tries again
-at the next tick, four tries at most, and never presses a key because of it.
+at the next tick (one try per tick, four ticks at most), and never presses a key because of it. Giving up means the close is dropped from the
+queue and the item stays open on the board: a verb that arrives after the fourth try closes nothing for that item, one that arrives before it
+closes it. The instant alert (the Notification hook) only posts: it leaves the board step to the watch's next tick, so the hook never waits
+on the board's client (its own wait is the lock, 10 s, plus the one post, `SALA_STUCK_INSTANT_TIMEOUT`, 15 s).
 
 Seams (each `off`, or shell text; unset: `contrib/question-board.py` when the stackshot client exists): `SALA_CHOICE_RAISE_CMD` (the window
 as tab-separated rows on stdin; the item id is the first word of stdout), `SALA_CHOICE_POLL_CMD` (`SALA_QUESTION_ITEM` in the environment; the

@@ -98,7 +98,7 @@ sq_row_open() {  # <session> <key prefix> <pane id> <summary> — opens (or upda
 }
 sq_settle() {  # <session> <key prefix> — the pane shows no question any more: close its row and its board item and drop its record (a failed clear or close keeps what the retry needs, four tries at most)
     local sess=$1 k=$2 row pane bpend bpendn
-    sq_board_retire "$sess" "$k" "moot: the pane no longer shows the window (answered in the terminal)"; sq_board_flush "$sess" "$k"
+    sq_board_retire "$sess" "$k" "moot: the pane no longer shows the window (answered in the terminal)"   # one flush of the close per tick, made inside the retire
     sq_get_r bpend "$k.bpend"; sq_get_r bpendn "$k.bpendn"
     sq_get_r row "$k.row"; sq_get_r pane "$k.pane"
     if [ -n "$row" ]; then
@@ -128,7 +128,8 @@ sq_row_hook() {  # <pane id> — a PostToolUse / Stop hook ran in this pane (run
 # episode is the watch's own: this writes the same keys (hash, since, posted, tries) and the watch, finding the question
 # posted, stays silent. The post goes out through the path the watch uses (sq_send: SALA_NOTIFY_CMD, else SALA_WATCH_NOTIFY_CMD).
 # A screen sq_read cannot read (a dialog SALA_PROMPT_RE does not know) is still alerted, on the notification's own words, under a
-# hash of its own. A post the notify command refuses is left as the watch's retry (posted empty, tries 1): its next tick sends it.
+# hash of its own. With SQ_BOARD_DEFER set (the hook sets it) the board step is not run here: the post is the alert, and the watch's next
+# tick, finding the question posted, takes the board step, so the hook never waits on the board's client. A post the notify command refuses is left as the watch's retry (posted empty, tries 1): its next tick sends it.
 sq_instant() {
     local sess="$1" pane="$2" pid="$3" ntype="$4" msg="$5" dry="${6:-}" now k r hash sum prev since posted tries rc
     now=$(date +%s); k=$(sq_key "$sess")
@@ -140,7 +141,7 @@ sq_instant() {
     prev=$(sq_get "$k.hash"); posted=$(sq_get "$k.posted"); since=$(sq_get "$k.since"); tries=$(sq_get "$k.tries")
     if [ "$prev" = "$hash" ] && [ -n "$posted" ]; then
         [ -n "$dry" ] && echo "$sess: this question is posted already (by the watch or an earlier alert); nothing to send"
-        [ -n "$dry" ] || sq_board_step "$sess" "$k" "$pane" "$hash"
+        [ -n "$dry" ] || [ -n "${SQ_BOARD_DEFER:-}" ] || sq_board_step "$sess" "$k" "$pane" "$hash"
         return 0
     fi
     [ "$prev" = "$hash" ] || { since=$now; tries=0; }
@@ -149,8 +150,8 @@ sq_instant() {
     sq_set "$k.hash" "$hash"; sq_set "$k.since" "${since:-$now}"
     sq_send "$SQ_HL" "${SQ_B[@]}"; rc=$?
     case "$rc" in
-        0) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_set "$k.instant" "$now"; sq_log "stuck: instant alert for $sess ($ntype): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; sq_board_step "$sess" "$k" "$pane" "$hash" ;;
-        3) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_log "stuck: $sess shows a question ($ntype), but no notify command is configured (SALA_WATCH_NOTIFY_CMD): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; sq_board_step "$sess" "$k" "$pane" "$hash" ;;
+        0) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_set "$k.instant" "$now"; sq_log "stuck: instant alert for $sess ($ntype): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; [ -n "${SQ_BOARD_DEFER:-}" ] || sq_board_step "$sess" "$k" "$pane" "$hash" ;;
+        3) sq_set "$k.posted" "$now"; sq_set "$k.tries" 0; sq_log "stuck: $sess shows a question ($ntype), but no notify command is configured (SALA_WATCH_NOTIFY_CMD): $sum"; sq_row_open "$sess" "$k" "$pane" "$sum"; [ -n "${SQ_BOARD_DEFER:-}" ] || sq_board_step "$sess" "$k" "$pane" "$hash" ;;
         *) sq_set "$k.posted" ""; sq_set "$k.tries" $(( ${tries:-0} + 1 )); sq_log "stuck: the instant alert for $sess failed (exit $rc) — the watch tries again at its next tick" ;;
     esac
     return 0
@@ -268,13 +269,13 @@ sq_board_cmd() {
     case "$v" in off) return 1;; '') ;; *) printf '%s' "$v"; return 0;; esac
     stackshot_client >/dev/null || return 1
     case "$1" in RAISE) m=choice-raise;; POLL) m=choice-answer;; *) m=choice-close;; esac
-    printf "python3 -I -S '%s/contrib/question-board.py' %s" "$SALA_ROOT" "$m"
+    printf 'python3 -I -S "$SALA_ROOT/contrib/question-board.py" %s' "$m"   # SALA_ROOT reaches the shell as an env value (sq_board_run), so no path is ever spliced into shell text
 }
 sq_board_run() {  # <RAISE|POLL|CLOSE> [VAR=value…] → the seam's output (stderr with it), its exit code; 3 when the seam has no command; stdin goes to it
     local cmd verb=$1 scope; shift
     cmd=$(sq_board_cmd "$verb") || return 3
     scope=${SALA_QUESTION_SCOPE:-${SALA_DEFAULT_SCOPE:-${SALA_SCOPES:-}}}; scope=${scope%% *}
-    env "$@" SALA_QUESTION_SCOPE="$scope" SALA_CHOICE_SENDER="$SALA_CHOICE_SENDER" SALA_STATE_DIR="$SALA_STATE_DIR" timeout -k 5 "${SALA_CHOICE_TIMEOUT:-${SQ_SEND_TIMEOUT:-25}}" sh -c "$cmd" 2>&1
+    env "$@" SALA_ROOT="$SALA_ROOT" SALA_QUESTION_SCOPE="$scope" SALA_CHOICE_SENDER="$SALA_CHOICE_SENDER" SALA_STATE_DIR="$SALA_STATE_DIR" timeout -k 5 "${SALA_CHOICE_TIMEOUT:-${SQ_SEND_TIMEOUT:-25}}" sh -c "$cmd" 2>&1
 }
 sq_board_note() {  # <key prefix> <text> — one log line per change of what the board path says about a pane (a held press is not logged every tick)
     local old; sq_get_r old "$1.bnote"; [ "$old" != "$2" ] || return 0
@@ -288,7 +289,7 @@ sq_board_flush() {  # <session> <key prefix> — tries the close that is waiting
     out=$(sq_board_run CLOSE SALA_CHOICE_REQUEST="$req" SALA_CHOICE_ITEM="$item" SALA_CHOICE_REASON="$why" SALA_CHOICE_SESSION="$sess" </dev/null); rc=$?
     out=${out//$'\n'/ }; out=${out:0:300}
     if [ "$rc" = 0 ]; then sq_log "choice: closed $item ($why)"; sq_set "$k.bpend" ""; sq_set "$k.bpendn" ""
-    elif [ "$rc" = 3 ]; then sq_log "choice: no close command (SALA_CHOICE_CLOSE_CMD is off); $item stays open"; sq_set "$k.bpend" ""; sq_set "$k.bpendn" ""
+    elif [ "$rc" = 3 ]; then sq_log "choice: no close command (SALA_CHOICE_CLOSE_CMD is off, or there is no stackshot client); $item stays open"; sq_set "$k.bpend" ""; sq_set "$k.bpendn" ""
     elif [ "$n" -ge 4 ]; then sq_log "choice: closing $item failed (exit $rc) $n times, given up${out:+: $out}"; sq_set "$k.bpend" ""; sq_set "$k.bpendn" ""
     else sq_log "choice: closing $item failed (exit $rc), try $n of 4, again at the next tick${out:+: $out}"; sq_set "$k.bpendn" "$n"; fi
     return 0
@@ -296,7 +297,7 @@ sq_board_flush() {  # <session> <key prefix> — tries the close that is waiting
 sq_board_retire() {  # <session> <key prefix> <reason> — the open item is answered or moot: forget it here and close it on the board (a close that fails waits in .bpend)
     local k=$2 req item
     sq_get_r req "$k.breq"; sq_get_r item "$k.bitem"
-    [ -n "$req" ] || return 0
+    [ -n "$req" ] || { sq_board_flush "$1" "$k"; return 0; }   # nothing new to close: the close still waiting gets this tick's one try
     sq_set "$k.bitem" ""; sq_set "$k.breq" ""
     sq_board_flush "$1" "$k"   # an older close still waiting goes first; it is given up when this one takes its slot
     sq_set "$k.bpend" "$req=${item:--}=${3//$'\n'/ }"; sq_set "$k.bpendn" 0
