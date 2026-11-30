@@ -205,6 +205,11 @@ out=$(PATH="$T/bin:$PATH" SALA_FLEET_NAMES="$TAGS" "$SALA" update --fleet --chec
 has "$out" "SALA_FLEET_HOSTS is empty" && ok "update --fleet with no setting stays empty: a names file alone starts nothing" || bad "update --fleet unset: rc=$rc $out"
 out=$(PATH="$T/bin:$PATH" SALA_FLEET_HOSTS="@fleet-names" SALA_FLEET_NAMES="$TAGS" "$SALA" update --fleet --check 2>&1 </dev/null); rc=$?
 ! has "$out" "SALA_FLEET_HOSTS is empty" && ok "update --fleet with @fleet-names finds the tagged hosts" || bad "update --fleet word: rc=$rc $out"
+mkdir -p "$T/glob" && : > "$T/glob/host-a" && : > "$T/glob/node-c" && : > "$T/glob/x-1"
+for pre in off on; do
+    gl_out=$(cd "$T/glob" && SALA_FLEET_HOSTS='@fleet-names *' SALA_FLEET_NAMES="$TAGS" bash -c '[ "$2" = on ] && set -f; . "$1/lib/common.sh" >/dev/null 2>&1; case $- in *f*) echo "noglob=on";; *) echo "noglob=off";; esac; echo "hosts=[$SALA_FLEET_HOSTS]"' _ "$ROOT" "$pre")
+    [ "$gl_out" = "$(printf 'noglob=%s\nhosts=[node-a node-c *]' "$pre")" ] && ok "a * in SALA_FLEET_HOSTS stays a literal word, no file names; the caller's set -f stays $pre" || bad "glob ($pre): $gl_out"
+done
 
 [ "$fail" = 0 ] && echo "fleet-list: pass" || echo "fleet-list: FAIL"
 exit $fail

@@ -51,11 +51,13 @@ case " $SALA_FLEET_HOSTS " in *" @fleet-names "*)
         _sala_exp=$(SALA_FLEET_NAMES="$_sala_fn" SALA_MACHINE_FOLLOW_MACHINES="${SALA_MACHINE_FOLLOW_MACHINES:-}" python3 "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/lib/machines.py" fleet-hosts 2>/dev/null | tr '\n' ' ') || _sala_exp=""
     fi
     _sala_new=""
+    case $- in *f*) _sala_noglob=1;; *) _sala_noglob=0; set -f;; esac   # a `*` in the setting stays a word, not the folder's file names
     for _sala_w in $SALA_FLEET_HOSTS; do
         if [ "$_sala_w" = "@fleet-names" ]; then _sala_new+="$_sala_exp"; else _sala_new+="$_sala_w "; fi
     done
+    [ "$_sala_noglob" = 1 ] || set +f
     SALA_FLEET_HOSTS="${_sala_new% }"
-    unset _sala_fn _sala_exp _sala_new _sala_w ;;
+    unset _sala_fn _sala_exp _sala_new _sala_w _sala_noglob ;;
 esac
 : "${SALA_FLEET_POST_CMD:=}"                      # (older name; SALA_POST_UPDATE_CMD supersedes it)
 : "${SALA_POST_UPDATE_CMD:=$SALA_FLEET_POST_CMD}"  # run after ANY CLI update attempt (local recycle --update, update --fleet, provision): e.g. bump a version dashboard
