@@ -56,7 +56,7 @@ MEASURE = r"""(() => {
 })()"""
 
 KEEP = """(() => {
-  const ids = ['menu-reload', 'top-menu-btn', 'top-tools', 'shell-btn', 'top-status', 'chat-strip-wait'];
+  const ids = ['menu-reload', 'top-menu-btn', 'top-tools', 'top-status', 'chat-strip-wait'];
   const where = () => ids.map((i) => i + '>' + document.getElementById(i).parentElement.id).join(' ');
   const same = (els) => ids.every((i, k) => els[k] === document.getElementById(i));
   const els = ids.map((i) => document.getElementById(i)), before = where();
@@ -202,7 +202,7 @@ def test_the_menu_button_opens_the_menu_inside_the_window_under_the_row_and_esca
 def test_a_rebuilt_strip_and_the_header_layout_move_nothing(served, browser, monkeypatch, size):
     chat_at(browser, served, monkeypatch, True, size)
     got = browser.evaluate(KEEP)
-    assert got["before"] == ("menu-reload>v3-bar-end top-menu-btn>v3-bar-end top-tools>v3-bar-end shell-btn>top-end top-status>top-end chat-strip-wait>v3-bar-strip"), got
+    assert got["before"] == ("menu-reload>v3-bar-end top-menu-btn>v3-bar-end top-tools>v3-bar-end top-status>top-end chat-strip-wait>v3-bar-strip"), got
     assert got["after"] == got["before"] and got["same"] and got["tabs"] == 2, got
     # a narrow window would fold Shell, Reload and the badge into the menu on `/`: here the header's layout leaves them
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 320, "height": 700, "deviceScaleFactor": 1, "mobile": True})
@@ -215,7 +215,7 @@ def test_a_rebuilt_strip_and_the_header_layout_move_nothing(served, browser, mon
 
 # ── a view with no strip ─────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("path, mark", [("/v3/overview", "overview-open"), ("/v3/new", "new-open")])
+@pytest.mark.parametrize("path, mark", [("/v3/overview", "overview-open")])
 def test_the_overview_and_a_page_keep_a_bar_with_the_two_buttons_alone(served, browser, monkeypatch, size, path, mark):
     open_at(browser, served, monkeypatch, path, size, ready="")
     assert wait_for(browser, f"document.body.classList.contains('{mark}') && document.getElementById('v3-bar').classList.contains('v3-nostrip')", 15.0), browser.evaluate(

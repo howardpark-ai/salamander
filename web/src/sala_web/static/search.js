@@ -23,7 +23,8 @@
 const search = (() => {
 const PAGE = 25;                      // results shown at first, and each "Show more"
 const BOXES = ["front", "back", "sub", "unknown", "messages", "tools", "output", "thinking"];
-const DEFAULT_ON = new Set(["front", "messages"]);   // a search started from the box: front agents' messages
+// a search started from the box: front agents' messages; on /v3 the background agents' too (v3-advanced.js adds `scope=all` to the request)
+const DEFAULT_ON = new Set(document.documentElement.dataset.ui === "v3" ? ["front", "back", "messages"] : ["front", "messages"]);
 const DEFAULT_HOURS = "6";                           // ... of the last 6 hours (an address that names its hours keeps them)
 const HOURS = ["1", "6", "24", "72", "168"];
 const ROLE_WORD = { front: "srch.role.front", back: "srch.role.back", unknown: "srch.role.unknown" };
