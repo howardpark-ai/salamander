@@ -586,6 +586,7 @@ window.SALA_I18N_KO = {
   "ui.cmp.indent": "\ub4e4\uc5ec\uc4f0\uae30",
   "ui.cmp.menu": "\ucca8\ubd80 \uba54\ub274",
   "ui.cmp.outdent": "\ub0b4\uc5b4\uc4f0\uae30",
+  "ui.cmp.paste": "\uc774\ubbf8\uc9c0 \ubd99\uc5ec\ub123\uae30",
   "ui.cmp.photos": "\uc0ac\uc9c4\u00b7\ub3d9\uc601\uc0c1",
   "ui.cmp.reply": "\ub2f5\uc7a5 \ub300\uc0c1",
   "ui.cmp.replyDrop": "\uc774 \ud56d\ubaa9\uc5d0 \ub2f5\uc7a5\ud558\uc9c0 \uc54a\uae30",

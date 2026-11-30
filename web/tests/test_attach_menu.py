@@ -58,10 +58,22 @@ def pick_into(browser, input_id: str, name: str, mime: str, data: bytes) -> None
       fi.dispatchEvent(new Event("change", {{ bubbles: true }})); return fi.files.length; }})()""")
 
 
+# The chat is as tall as its messages, so a late web font (the Pretendard subsets come from a CDN) re-wraps it by a fraction of a pixel
+# after the page is "ready"; the "nothing moves" check reads rects before and after a tap, so it waits until the chat's box has been
+# the same for 500 ms and the fonts are loaded (timers, not frames: a page without a drawn frame never calls requestAnimationFrame).
+CHAT_STILL = """new Promise((res) => { const t0 = Date.now(); let last = "", since = Date.now();
+  (function poll() {
+    const b = document.getElementById("chat").getBoundingClientRect(), key = [b.top, b.height, b.width, document.fonts.status].join();
+    if (key !== last) { last = key; since = Date.now(); }
+    if ((document.fonts.status === "loaded" && Date.now() - since >= 500) || Date.now() - t0 > 20000) res(key); else setTimeout(poll, 50);
+  })(); })"""
+
+
 def open_page(served, browser, ua: str) -> None:
     browser.send("Emulation.setUserAgentOverride", {"userAgent": ua})
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
+    browser.evaluate(CHAT_STILL)
     browser.evaluate(SPY)
 
 
@@ -89,7 +101,7 @@ def test_android_tap_opens_the_menu_and_each_entry_opens_its_input(served, brows
     opened = browser.evaluate(STATE)
     assert opened["shown"] is True and opened["expanded"] == "true", opened
     assert opened["role"] == "menu" and opened["label"] == "Attach menu"
-    assert [(i["text"], i["role"]) for i in opened["items"]] == [("Photos and videos", "menuitem"), ("Files and camera", "menuitem")]
+    assert [(i["text"], i["role"]) for i in opened["items"]] == [("Photos and videos", "menuitem"), ("Files and camera", "menuitem"), ("Paste image", "menuitem")]
     assert all(i["h"] >= 44 for i in opened["items"]), opened["items"]
     # the composer and the chat do not move when the menu opens
     assert opened["composer"] == before["composer"] and opened["chat"] == before["chat"] and opened["input"] == before["input"], (before, opened)
@@ -153,6 +165,8 @@ def test_menu_closes_on_a_tap_outside_escape_and_focus_leaving_it(served, browse
     assert browser.evaluate(STATE)["shown"] is True
     browser.evaluate("document.getElementById('attach-menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))")
     assert browser.evaluate(STATE)["active"] == "attach-files"
+    browser.evaluate("document.getElementById('attach-menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))")
+    assert browser.evaluate(STATE)["active"] == "attach-paste"
     browser.evaluate("document.getElementById('attach-menu').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))")
     assert browser.evaluate(STATE)["active"] == "attach-photos"
 
