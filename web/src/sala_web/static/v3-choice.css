@@ -1,0 +1,43 @@
+/* The /v3 page's choice card (v3-choice.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
+   html[data-ui="v3"], so none can reach the old page.
+
+   The card is dialogcard.js's own (its rules, dialogcard.css, name #v3-choice as well as #chat); this sheet is the box it stands in: the first thing in
+   the thread's pane, under the bar, pinned to the top of the pane so it stays in view whatever the thread's scroll. A box no taller than the window
+   (the card's own rows scroll inside it) so the thread and the composer are never pushed out. NO SIDEWAYS SCROLL at any width. */
+
+html[data-ui="v3"] #v3-choice {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 920px;
+  min-width: 0;
+  max-height: min(60vh, 520px);
+  margin: 0 auto;
+  padding: 8px 16px 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+html[data-ui="v3"] #v3-choice[hidden] { display: none; }
+
+/* whose choice it is: one line above the card */
+html[data-ui="v3"] #v3-choice > .v3-choice-name {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+html[data-ui="v3"] #v3-choice > .q-card { margin-top: 4px; }
+
+/* a session that is not the chat session has its thread beside nothing (the pane lays its children in a row): with a card shown the pane stacks them */
+html[data-ui="v3"] #chat-pane:has(> #v3-choice:not([hidden])) { flex-direction: column; }
+html[data-ui="v3"] #chat-pane:has(> #v3-choice:not([hidden])) > #chat { flex: none; }
+
+/* the pane is the thread's scroll box and the bar's neighbour: where it is not drawn (the overview, a page) the card is not either */
+html[data-ui="v3"] #chat-pane:not(.active) > #v3-choice { display: none; }
