@@ -39,7 +39,14 @@
 
   function paint() {
     const card = box.querySelector(":scope > .q-card");
-    if (box.hidden === !!card) box.hidden = !card;
+    if (box.hidden === !!card) {
+      // the box is in the pane's flow: when it goes, the thread would move up by its height. A reader who scrolled up keeps the place (the browser's own
+      // anchoring may already have moved the scroll: only what it left is taken up).
+      const keep = !card && pane.scrollTop > 0 && !(typeof chatScroll !== "undefined" && chatScroll.pinned);
+      const h = box.offsetHeight, was = pane.scrollTop;
+      box.hidden = !card;
+      if (keep && h) pane.scrollTop = Math.max(0, pane.scrollTop - Math.max(0, h - (was - pane.scrollTop)));
+    }
     if (!card) return;
     const name = nameNow();
     const vars = JSON.stringify({ name });
