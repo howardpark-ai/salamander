@@ -10,6 +10,11 @@ when those are unset and the client exists (docs/stuck-question-recovery.md).
   answer   SALA_QUESTION_ID and SALA_QUESTION_ITEM in the environment. Reads `client.py get answer <item>` and prints the owner's answer
            only when it is a DECISION (never a comment) and fits the parked call; otherwise nothing and exit 1 ("not yet").
 
+  choice-raise / choice-answer / choice-close
+           the board-decision path for a pane stuck on a numbered choice window (lib/stuck.sh sq_board_step, docs/stuck-question-recovery.md):
+           raise files an item whose options are the window's labels (TSV on stdin), answer prints the label the owner picked, close
+           retires the item (`post question-close`, once stackshot ships it).
+
 Settings: SALA_STACKSHOT_CLIENT (default stackshot/fleet/client.py under SALA_STACKSHOT_DIR, client.py there on a checkout from before stackshot's package; ~/stackshot when that is unset, no client when it is empty), SALA_QUESTION_PROJECT (the project page the item belongs to; no default, the filer refuses with none), SALA_QUESTION_SCOPE (the subject bracket; lib/question.sh sets it from SALA_DEFAULT_SCOPE).
 Needs SALA_STATE_DIR in the environment (lib/question.sh sets it) to find the parked record; without it the XDG default is used.
 
@@ -226,6 +231,104 @@ def mode_answer():
     return 1
 
 
+# ---- the board-decision path: a pane stuck on a numbered choice window (lib/stuck.sh sq_board_step) --------------------------------
+
+CHOICE_SENDER = "sala-choice"
+
+
+def choice_sender():
+    return trim(os.environ.get("SALA_CHOICE_SENDER") or CHOICE_SENDER, SENDER_MAX)
+
+
+def read_choice_input():
+    """The TSV lib/stuck.sh writes: session, request, summary, then one `opt<TAB>n<TAB>label<TAB>line` per option (sq_options' own rows)."""
+    meta, opts = {}, []
+    for raw in sys.stdin.read().splitlines():
+        f = raw.split("\t")
+        if f[0] == "opt" and len(f) >= 4:
+            opts.append((f[2], f[3]))
+        elif f[0] in ("session", "request", "summary") and len(f) >= 2:
+            meta[f[0]] = f[1]
+    return meta, opts
+
+
+def mode_choice_raise():
+    """Files one item for a choice window: its options are the window's labels, the recommended one is the label that says
+    "(Recommended)", else the first (the server insists on one; the ask says "Recommend: none, your call" either way). Prints the item id."""
+    meta, opts = read_choice_input()
+    project = os.environ.get("SALA_QUESTION_PROJECT", "").strip()
+    if not project or not meta.get("request") or not meta.get("session"):
+        print("question-board choice-raise: SALA_QUESTION_PROJECT, a session and a request id are needed", file=sys.stderr)
+        return 2
+    labels = [l for l, _ in opts]
+    if not 2 <= len(opts) <= 6 or any(not l or len(l) > LABEL_MAX or "=" in l for l in labels) or len({l.lower() for l in labels}) != len(labels):
+        print("question-board choice-raise: the options are not ones the board takes", file=sys.stderr)
+        return 2
+    sess, question = meta["session"], one_line(meta.get("summary")) or "a choice window"
+    rec_i = next((i for i, l in enumerate(labels) if "(recommended)" in l.lower()), 0)
+    text = "\n".join(fit_text(["The pane of %s waits on a choice window: %s" % (sess, question),
+                               "Your pick is typed into the window as its number, only when nobody is at the pane and the window is unchanged."],
+                              [], meta["request"]))
+    args = ["post", "question", "--project", project,
+            "--subject", trim("%s%s: %s" % (subject_prefix(), trim(sess, SUBJECT_LABEL_MAX), question), SUBJECT_MAX), "--request-id", meta["request"],
+            "--ask", build_ask(question, 0), "--sender", choice_sender()]
+    for l, line in opts:
+        args += ["--option", "%s=%s" % (l, trim(line, OPT_LINE_MAX) or "Pick “%s”." % l)]
+    args += ["--recommended", labels[rec_i]]
+    r = run_client(args, text, 20)
+    if r is None:
+        return 1
+    item = (r.stdout.split() or [""])[0]
+    if r.returncode != 0 or not item:
+        print("question-board choice-raise: the board did not take it (client exit %s): %s" % (r.returncode, one_line(r.stderr)[:600]), file=sys.stderr)
+        return 1
+    print(item)
+    return 0
+
+
+def mode_choice_answer():
+    """SALA_QUESTION_ITEM in the environment: prints the label the owner picked on the item (else his words) when it is a decision; nothing
+    and exit 1 otherwise. lib/stuck.sh maps it to a number of the window as it is now."""
+    item = os.environ.get("SALA_QUESTION_ITEM", "").strip()
+    if not item or item == "-":
+        return 1
+    r = run_client(["get", "answer", item], None, 25)
+    if r is None or r.returncode != 0:
+        if r is not None:
+            print("question-board choice-answer: client exit %s: %s" % (r.returncode, one_line(r.stderr)[:300]), file=sys.stderr)
+        return 1
+    f = (r.stdout.strip("\n").split("\t") + ["", "", "", ""])[:4]
+    if f[0].strip() != "decision":
+        return 1   # a comment is never an answer
+    pick = f[1].strip() or f[2].strip()
+    if not pick:
+        return 1
+    print(pick)
+    return 0
+
+
+def mode_choice_close():
+    """Retires the item filed for SALA_CHOICE_REQUEST: `client.py post question-close --request-id <token> --reason <why> --sender <label>`
+    (stackshot's verb, keyed by the same machine, sender and request id as `post question`; idempotent). A client that does not have
+    the verb yet exits non-zero here, and lib/stuck.sh logs it and tries again at the next tick."""
+    req = os.environ.get("SALA_CHOICE_REQUEST", "").strip()
+    if not req:
+        print("question-board choice-close: SALA_CHOICE_REQUEST is not set", file=sys.stderr)
+        return 2
+    args = ["post", "question-close", "--request-id", req, "--sender", choice_sender()]
+    why = trim(os.environ.get("SALA_CHOICE_REASON", ""), OPT_LINE_MAX)
+    if why:
+        args += ["--reason", why]
+    r = run_client(args, None, 20)
+    if r is None:
+        return 1
+    if r.returncode != 0:
+        print("question-board choice-close: client exit %s: %s" % (r.returncode, one_line(r.stderr)[:300]), file=sys.stderr)
+        return 1
+    return 0
+
+
 if __name__ == "__main__":
     m = sys.argv[1] if len(sys.argv) > 1 else ""
-    sys.exit(mode_file() if m == "file" else mode_answer() if m == "answer" else (print(__doc__, file=sys.stderr) or 2))
+    modes = {"file": mode_file, "answer": mode_answer, "choice-raise": mode_choice_raise, "choice-answer": mode_choice_answer, "choice-close": mode_choice_close}
+    sys.exit(modes[m]() if m in modes else (print(__doc__, file=sys.stderr) or 2))
