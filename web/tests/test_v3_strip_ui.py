@@ -251,10 +251,15 @@ def test_the_old_page_keeps_its_links_and_has_no_button_or_facts(served, browser
 
 # the colours of the open list: each title against the text colour, and a row against the panel's colour; the first title is hovered
 PAINT = """(() => { const t = document.querySelector('#chat-strip-wait .wait-row .v3-title'), r = t.closest('.wait-row'), p = document.createElement('i');
-  p.style.color = 'var(--text)'; document.body.append(p); const text = getComputedStyle(p).color; p.style.color = 'var(--link)'; const link = getComputedStyle(p).color; p.style.color = 'var(--panel)'; const panel = getComputedStyle(p).color; p.remove();
+  p.style.color = 'var(--text)'; document.body.append(p); const text = getComputedStyle(p).color; p.style.color = 'var(--link)'; const link = getComputedStyle(p).color; p.remove();
+  // the colour the row sits on: the first ancestor with a fill of its own (the bar's or the strip's), and the contrast of the row's fill against it
+  const num = (c) => { const v = (c.match(/[\\d.e-]+/g) || []).map(Number); return c.startsWith('color(') ? v.slice(0, 3).map((x) => x * 255) : v.slice(0, 3); };
+  const lum = ([a, b, c]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(a) + 0.7152 * f(b) + 0.0722 * f(c); };
+  let up = r.parentElement; while (up && /rgba\\(.*, 0\\)$|^transparent$/.test(getComputedStyle(up).backgroundColor)) up = up.parentElement;
+  const panel = getComputedStyle(up).backgroundColor, [hi, lo] = [lum(num(getComputedStyle(r).backgroundColor)), lum(num(panel))].sort((m, n) => n - m), contrast = (hi + 0.05) / (lo + 0.05);
   const b = t.getBoundingClientRect();
   return { titles: [...document.querySelectorAll('#chat-strip-wait .wait-row')].filter((x) => x.getClientRects().length && x.querySelector('.v3-title'))
-      .map((x) => getComputedStyle(x.querySelector('.v3-title')).color), text, link, row: getComputedStyle(r).backgroundColor, panel,
+      .map((x) => getComputedStyle(x.querySelector('.v3-title')).color), text, link, row: getComputedStyle(r).backgroundColor, panel, contrast,
     x: b.left + 10, y: b.top + b.height / 2 }; })()"""
 
 
@@ -265,7 +270,7 @@ def test_titles_are_the_text_colour_with_no_line_on_hover_and_a_row_is_a_card_of
     got = browser.evaluate(PAINT)
     assert got["titles"] and set(got["titles"]) == {got["text"]}, got   # not the link's orange
     assert got["text"] != got["link"], got
-    assert got["row"] != got["panel"], got                               # a row is a card a shade off the panel, not the same colour
+    assert got["contrast"] >= 1.2, got                                   # a row is a card the eye tells from the panel (about 1.22:1 in light, 1.3:1 in dark), not a shade off
     browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": got["x"], "y": got["y"]})
     line = browser.evaluate("getComputedStyle(document.querySelector('#chat-strip-wait .wait-row .v3-title')).textDecorationLine")
     assert line == "none", line
