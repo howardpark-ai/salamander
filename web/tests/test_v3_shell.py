@@ -100,7 +100,7 @@ def test_the_v3_script_comes_before_app_js_and_its_sheet_after_the_page_s(client
     ("/v3/nope", "/nope", 404), ("/v3/s", "/s", 307), ("/v3/s/", "/s/", 404), ("/v3/lane", "/lane", 404), ("/v3/lane/", "/lane/", 404),
     ("/v3/lane/a/b", "/lane/a/b", 404), ("/v3/overview/x", "/overview/x", 404), ("/v3/new/x", "/new/x", 404),
     ("/v3/Overview", "/Overview", 404), ("/v3/v3", "/v3", 200), ("/v3x", "/x", 404), ("/v3/static/app.js", "/static/app.js", 200),
-    ("/v3/chat", "/chat", 302), ("/v3/terminal", "/terminal", 200)])
+    ("/v3/terminal", "/terminal", 200)])
 def test_a_v3_path_that_is_no_view_is_not_found_whatever_the_old_path_under_it_answers(client, path, old, old_status):
     assert client.get(path).status_code == 404
     assert client.get(old, follow_redirects=False).status_code == old_status   # the old path's own answer (test_addresses.py has the rest)

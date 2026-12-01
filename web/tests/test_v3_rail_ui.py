@@ -107,7 +107,7 @@ def rail_at(browser, served, monkeypatch, size=DESKTOP, scheme="dark", path=None
     """The page at `path` (default: the front agent's) in `size` and `scheme`, Advanced saved `on`; with it on, waits until the rail has its ten rows."""
     add_peers(served)
     save_advanced(served, on)
-    open_at(browser, served, monkeypatch, path or f"{'/v3' if v3 else ''}/s/{NAME}", size, scheme, doc=api_chat(), scripts=[SESSIONS_STUB], ready=ready)
+    open_at(browser, served, monkeypatch, path or ("/v3/chat" if v3 else f"/s/{NAME}"), size, scheme, doc=api_chat(), scripts=[SESSIONS_STUB], ready=ready)
     if v3 and on:
         assert wait_for(browser, f"{ROWS}.length === 10", 20.0), browser.evaluate(f"JSON.stringify({ROWS}.map((r) => r.dataset.key))")
 
@@ -202,7 +202,7 @@ def test_a_row_opens_its_session_in_the_same_page_and_the_front_agents_row_bring
     assert got["sel"] == "peer-3" and got["calls"] == ["peer-3"] and got["stream"] and got["composer"] and not got["thread"], got
     assert got["mark"] == "peer-3" and got["advanced"] is True and got["who"] == "peer-3" and got["shown"], got
     press(browser, f"#v3-rail a[data-key='{NAME}']")
-    assert wait_for(browser, f"location.pathname.endsWith('/v3/s/{NAME}') && state.selected === {json.dumps(NAME)}", 10.0)
+    assert wait_for(browser, f"location.pathname.endsWith('/v3/chat') && state.selected === {json.dumps(NAME)}", 10.0)
     assert wait_for(browser, "!document.documentElement.hasAttribute('data-advanced') && document.getElementById('v3-rail-who').hidden", 5.0)
     assert browser.evaluate("document.documentElement.hasAttribute('data-v3-advanced')"), "the rail stays; only the look is the daily one"
 
@@ -243,7 +243,7 @@ def test_the_switch_in_the_menu_brings_the_rail_and_takes_it_away_in_place_twice
         assert wait_for(browser, f"{SAVED} && {ROWS}.length === 10 && {SHOWN}(document.getElementById('sidebar'))", 10.0), browser.evaluate(f"{SAVED}")
         press(browser, "#v3-advanced")
         assert wait_for(browser, f"!{SAVED} && {ROWS}.length === 0 && !{SHOWN}(document.getElementById('sidebar'))", 10.0)
-    assert browser.evaluate("location.pathname").endswith(f"/v3/s/{NAME}"), "no reload, no navigation"
+    assert browser.evaluate("location.pathname").endswith("/v3/chat"), "no reload, no navigation"
 
 
 # ── where it sits ────────────────────────────────────────────────────────────

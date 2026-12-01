@@ -45,6 +45,12 @@ const unreadKept = (sessions, selected) => sessions.filter((s) => s.name === sel
 // api/chat has not answered or has none configured, is drawn under its own name. The real name stays the key of every route and call.
 const sessionLabelFrom = (chat, name) => (chat && chat.configured === true && chat.session === name && typeof chat.name === "string" && chat.name ? chat.name : name);
 // </label-words>
+// <chat-view-words> (the tests run what is between these two markers in node)
+// Is the open session shown as the chat view (the strip and panel, the held-back replies, the chat layer, the header's label)? Only the chat session (the server's `chat` flag)
+// can be. On the /v3 page it is the chat view only while it was opened at "#chat" (`open`); opened at "#s=<name>" it is a plain session, as any other. On the old page,
+// where "#chat" names no view, the session's own address is the chat view.
+const chatViewShown = (s, v3, open) => !!s && s.chat === true && (!v3 || open === true);
+// </chat-view-words>
 // <sleeping-words> (the tests run what is between these two markers in node)
 // The "Show sleeping sessions" box: of the sessions of one project, a sleeper (the server's `sleeping` key, the time it went to sleep) is
 // listed only with the box checked, or while it is the open session (so the open one never vanishes). A project left with nothing to list

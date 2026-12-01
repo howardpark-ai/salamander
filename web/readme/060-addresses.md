@@ -19,6 +19,14 @@ other address, so the page at `/` is the same bytes as without it; `tests/test_v
 `html[data-ui="v3"]`. `static/address.js` reads the attribute: on `/v3` a view's path has `v3/` in front (`v3/s/<name>`, and `v3` for the root)
 and a path without it is no view of that page; the `<base>` still climbs back to the app's root.
 
+The bare `/v3` (no view in its path or hash) is the same page for every launch, and the page opens its default view: the chat view (`/v3/chat`) when a chat session is set, else the Overview as before. The default is one function, `SalaAddress.fallback` in `address.js`, and the server's bare `/v3` route stays a plain 200 of the page (no redirect), so when `/v3` later becomes the root only those two places move. An address (`/v3/overview`, `#sessions`) and a saved view (the phone's or the installed app's last one, `salaweb.lastView`) win over the default, and the menu's Overview row still opens the Overview. The old page `/` is unchanged.
+
+`/v3/chat` is the one view of `/v3` with no old-page twin: the chat session's chat view (*The chat session*, below), written `#chat` in the page's code
+(`#chat` <-> `chat` in `address.js`; on the old page `#chat` names no view). It is served when `SALA_CHAT_SESSION` is set, and is a relative 302 to the `/v3`
+root (`../v3`) when none is. `/v3/s/<chat session>` is no redirect: it is the same session as a plain session view, with no strip and no panel, every
+turn shown (the page asks the transcript and the stream for `?all=1`), exactly as any other session looks at `/v3`. The old page is as it was: `/chat` is
+still a 302 to `./s/<chat session>`, which is the chat view there (`tests/test_addresses.py`, `tests/test_chat_view_address.py`).
+
 `GET /api/config` carries `salaVersion`, the first line `sala --version` prints (for example `sala v0.1.0-39-g30121e9`, at most 40
 characters). The command (`SALA_WEB_SALA_CMD`, default `sala`, found on PATH or else in `~/.local/bin` as for every other sala call) runs once, at the first read of the config after the server starts, and again
 in the background when a read finds the last one older than 10 minutes, never for a request; when it fails, times out (5 s; the command and

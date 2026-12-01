@@ -78,7 +78,7 @@ def test_the_label_function_has_one_definition_and_one_call_in_the_header():
             assert "sessionLabelFrom" not in f.read_text(encoding="utf-8"), f.name     # no other script draws a label
     assert APP_JS.count("sessionLabelFrom(") == 1
     header = body_of(APP_JS, "function updateHeader(s)")
-    assert "const shown = isChatRow(s) ? sessionLabelFrom(chatView.data, s.name) : s.name;" in header     # gated: the chat session's own row only
+    assert "const shown = isChatHere(s) ? sessionLabelFrom(chatView.data, s.name) : s.name;" in header     # gated: the chat session's own chat view only
     assert "setTitle(shown);" in header and '$("#title .name").textContent = s.name;' in header           # the tab title; the old line stays as it was
     assert APP_JS.count('el("span", { title: s.name, text: shown })') == 1                                # the tooltip is the real name, text only
 
@@ -93,15 +93,15 @@ def test_every_other_view_and_session_keeps_its_old_header_and_title_code():
 
 
 def test_the_real_name_stays_the_key_of_the_route_and_the_entry_link():
-    assert 'a.setAttribute("href", "s/" + encodeURIComponent(d.session));' in body_of(APP_JS, "function paintChatEntry()")
+    assert '"s/" + encodeURIComponent(d.session));' in body_of(APP_JS, "function paintChatEntry()")
     assert "state.current = s;" in body_of(APP_JS, "function updateHeader(s)")                           # the session object is the real one
 
 
 # ── a label that changes while the page is open ──────────────────────────────
 def test_a_label_that_comes_changes_or_goes_redraws_the_header_of_the_open_chat_session_only():
     marks = body_of(APP_JS, "function chatMarks(d)")
-    assert "const was = chatEntryOn(), label = chatLabelKey(), wasHere = isChatRow(state.current);" in marks     # taken before the answer replaces the data: a label that goes leaves isChatRow false
-    assert "if (chatLabelKey() !== label && (wasHere || isChatRow(state.current))) updateHeader(state.current);" in marks
+    assert "const was = chatEntryOn(), label = chatLabelKey(), wasHere = isChatHere(state.current);" in marks     # taken before the answer replaces the data: a label that goes leaves isChatRow false
+    assert "if (chatLabelKey() !== label && (wasHere || isChatHere(state.current))) updateHeader(state.current);" in marks
     assert 'const chatLabelKey = () => (chatEntryOn() ? chatView.data.session + "\\n" + chatView.data.name : "");' in APP_JS
     assert APP_JS.count("chatLabelKey()") == 2                                                           # the one read of api/chat carries the rename
     assert "function pollChatMarks() { if (!document.hidden) loadChatMarks(); }" in APP_JS and "setInterval(pollChatMarks, CHAT_MARKS_MS);" in APP_JS

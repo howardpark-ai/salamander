@@ -183,10 +183,10 @@
     adv.checked = known();
     // Chat is the chat session's own view (the page's api/chat names it); with none named, the root, which the address opens as the chat
     const chat = typeof chatView !== "undefined" && chatView.data && chatView.data.session;
-    if (addr) links[0].setAttribute("href", addr.path(chat ? "#s=" + encodeURIComponent(chat) : "") || "v3");
+    if (addr) links[0].setAttribute("href", addr.path(chat ? "#chat" : "") || "v3");   // the chat session's chat view (#chat), not its plain session view
     paintMode();
     const here = addr ? addr.here() : "";
-    const on = here === "" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#schedules" ? "pages" : "";
+    const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#schedules" ? "pages" : "";
     for (const a of links) { if (a.id === "v3-go-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   }
   function sync() {

@@ -34,7 +34,7 @@
     const cur = typeof state !== "undefined" && state.current ? state.current : null;
     if (!cur) return "";
     const d = typeof chatView !== "undefined" ? chatView.data : null;
-    return cur.chat === true && d && typeof d.name === "string" && d.name ? d.name : (cur.name || "");
+    return typeof inChatView === "function" && inChatView(cur) && d && typeof d.name === "string" && d.name ? d.name : (cur.name || "");
   }
 
   function paint() {

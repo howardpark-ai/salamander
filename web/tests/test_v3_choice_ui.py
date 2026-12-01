@@ -59,7 +59,7 @@ STUB = """(() => {
 })()"""
 
 
-def open_v3(browser, served, monkeypatch, size, card, dark=False, path="v3/s/" + NAME) -> None:
+def open_v3(browser, served, monkeypatch, size, card, dark=False, path="v3/chat") -> None:
     """The page at `path` (`/` form: the old page) at `size`, the chat session's own layer on, its transcript a message of the owner's and a reply,
     its dialog answered by `card` (None: no question)."""
     transcript_file(served).write_text(code_transcript(), encoding="utf-8")
