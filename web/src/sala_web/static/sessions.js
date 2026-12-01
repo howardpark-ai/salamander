@@ -718,7 +718,7 @@ function unratedCard(c) {
 
 // THE AWS LANES' SPEND: the aws-platform and bedrock lanes have no usage or cost API we can read, so the server
 // counts the month's spend from this machine's own transcripts (spend.py) and the card says what it is: an ESTIMATE AT LIST
-// PRICES, the UTC month from the day shown. The real bill can differ. One card per lane: the figure, the models (name, $,
+// PRICES, the KST month from the day shown. The real bill can differ. One card per lane: the figure, the models (name, $,
 // share), the sessions on the lane (name linked while it runs, $, share; the top few on the Overview, all on the details
 // page), what could not be counted in plain words, and when it was counted. A lane that cannot be counted says so in the card.
 const usdEst = (n) => (n > 0 && n < 0.005 ? "<$0.01" : usd(n));

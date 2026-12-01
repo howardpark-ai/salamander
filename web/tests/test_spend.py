@@ -18,7 +18,7 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from starlette.testclient import TestClient
@@ -198,7 +198,7 @@ def test_a_streamed_reply_is_counted_once_with_its_complete_usage_and_the_cache_
     assert aws["monthUsd"] == pytest.approx(0.0436) and aws["calls"] == 2
     assert [(m["model"], m["usd"], m["calls"]) for m in aws["models"]] == [("claude-sonnet-5-5", 0.0244, 1), ("claude-opus-5-5", 0.0192, 1)]
     assert w.lane(got, "bedrock")["monthUsd"] == 0 and w.lane(got, "bedrock")["sessions"] == []
-    assert got["month"] == "2026-10" and got["since"] == "2026-10-01T00:00:00Z"
+    assert got["month"] == "2026-10" and got["since"] == "2026-09-30T15:00:00Z"
 
 
 def test_a_session_is_listed_with_its_share_and_whether_it_runs(w):
@@ -213,25 +213,54 @@ def test_a_session_is_listed_with_its_share_and_whether_it_runs(w):
     assert abs(sum(s["share"] for s in b["sessions"]) - 1) < 1e-9
 
 
-def test_the_month_is_the_utc_calendar_month(w):
+def test_the_month_is_the_kst_calendar_month(w):
     w.registry("aws-one", A, lane="aws-platform")
     p = w.transcript(A,
-                 line("old", "claude-sonnet-5-5", "2026-09-30T23:59:59.999Z", out=1_000_000),     # September: not counted
-                 line("first", "claude-sonnet-5-5", "2026-10-01T00:00:00.000Z", out=100_000),     # the first instant of October: counted, $1.00
+                 line("old", "claude-sonnet-5-5", "2026-09-30T14:59:59.999Z", out=1_000_000),     # Sep 30th 23:59:59 KST: September, not counted
+                 line("first", "claude-sonnet-5-5", "2026-09-30T15:00:00.000Z", out=100_000),     # Oct 1st 00:00 KST, the first instant of October: counted, $1.00
+                 line("early", "claude-sonnet-5-5", "2026-09-30T23:00:00.000Z", out=100_000),     # Oct 1st 08:00 KST: the hour a UTC cut left out, counted, $1.00
                  line("last", "claude-sonnet-5-5", "2026-10-23T11:59:59.000Z", out=100_000))      # $1.00
     got = w.count()
-    assert w.lane(got, "aws-platform")["monthUsd"] == pytest.approx(2.0) and w.lane(got, "aws-platform")["calls"] == 2
-    # the Console resets on the 1st, UTC: on Nov 1st 00:00:01 UTC October's usage is gone and the month starts again
-    touch(p, datetime(2026, 11, 1, 0, 0, 1, tzinfo=timezone.utc))
-    nov = w.count(now=datetime(2026, 11, 1, 0, 0, 1, tzinfo=timezone.utc))
-    assert nov["month"] == "2026-11" and nov["since"] == "2026-11-01T00:00:00Z"
+    assert w.lane(got, "aws-platform")["monthUsd"] == pytest.approx(3.0) and w.lane(got, "aws-platform")["calls"] == 3
+    # the owner's months are KST: on Nov 1st 00:00:01 KST (Oct 31st 15:00:01 UTC) October's usage is gone and the month starts again
+    touch(p, datetime(2026, 10, 31, 15, 0, 1, tzinfo=timezone.utc))
+    nov = w.count(now=datetime(2026, 10, 31, 15, 0, 1, tzinfo=timezone.utc))
+    assert nov["month"] == "2026-11" and nov["since"] == "2026-10-31T15:00:00Z"
     assert w.lane(nov, "aws-platform")["monthUsd"] == 0
-    w.transcript(A, line("nov1", "claude-sonnet-5-5", "2026-11-01T00:00:00.500Z", out=100_000))
-    touch(p, datetime(2026, 11, 1, 0, 0, 2, tzinfo=timezone.utc))
-    nov = w.count(now=datetime(2026, 11, 1, 0, 0, 2, tzinfo=timezone.utc))
+    w.transcript(A, line("nov1", "claude-sonnet-5-5", "2026-10-31T15:00:00.500Z", out=100_000))
+    touch(p, datetime(2026, 10, 31, 15, 0, 2, tzinfo=timezone.utc))
+    nov = w.count(now=datetime(2026, 10, 31, 15, 0, 2, tzinfo=timezone.utc))
     assert w.lane(nov, "aws-platform")["monthUsd"] == pytest.approx(1.0)
-    # the 23:30 UTC / 03:30 +04 case: an early morning of Nov 1st in a zone ahead of UTC is still October's last UTC hours
-    assert w.count(now=datetime(2026, 10, 31, 23, 30, tzinfo=timezone.utc))["month"] == "2026-10"
+    # 23:30 UTC on Oct 31st is already Nov 1st 08:30 KST
+    assert w.count(now=datetime(2026, 10, 31, 23, 30, tzinfo=timezone.utc))["month"] == "2026-11"
+    assert w.count(now=datetime(2026, 10, 31, 14, 59, tzinfo=timezone.utc))["month"] == "2026-10"
+
+
+def test_the_first_hours_of_a_kst_month_are_this_months_and_the_month_starts_are_the_kst_firsts():
+    kst = timezone(timedelta(hours=9))
+    now = datetime(2026, 12, 1, 0, 30, tzinfo=kst)        # = 2026-11-30 15:30 UTC
+    assert now == datetime(2026, 11, 30, 15, 30, tzinfo=timezone.utc)
+    assert SPD.month_start(now) == datetime(2026, 12, 1, tzinfo=kst) == datetime(2026, 11, 30, 15, tzinfo=timezone.utc)
+    assert SPD.month_start(now, 1) == datetime(2026, 11, 1, tzinfo=kst) == datetime(2026, 10, 31, 15, tzinfo=timezone.utc)
+    assert SPD.month_start(now, 12) == datetime(2025, 12, 1, tzinfo=kst)
+    # a 31-day month (October) to a 30-day one (November) and back: the cut follows the calendar, not a fixed length
+    nov, dec = SPD.month_start(datetime(2026, 11, 15, tzinfo=kst)), SPD.month_start(datetime(2026, 12, 15, tzinfo=kst))
+    octo = SPD.month_start(datetime(2026, 10, 15, tzinfo=kst))
+    assert (nov - octo, dec - nov) == (timedelta(days=31), timedelta(days=30))
+    assert SPD.month_start(datetime(2026, 1, 31, 23, 59, tzinfo=kst), 1) == datetime(2025, 12, 1, tzinfo=kst)
+    # the same instant read in another zone is the same KST month
+    assert SPD.month_start(now.astimezone(timezone.utc)) == SPD.month_start(now)
+
+
+def test_an_hour_between_midnight_and_nine_in_kst_on_the_1st_is_this_months(w):
+    w.registry("aws-one", A, lane="aws-platform")
+    p = w.transcript(A, line("nov", "claude-sonnet-5-5", "2026-11-30T14:00:00Z", out=1_000_000),     # Nov 30th 23:00 KST: last month
+                 line("dec", "claude-sonnet-5-5", "2026-11-30T16:00:00Z", out=100_000))          # Dec 1st 01:00 KST: this month, $1.00
+    now = datetime(2026, 12, 1, 3, 42, tzinfo=timezone(timedelta(hours=9)))
+    touch(p, now)
+    got = w.count(now=now)
+    assert got["month"] == "2026-12" and got["since"] == "2026-11-30T15:00:00Z"
+    assert w.lane(got, "aws-platform")["monthUsd"] == pytest.approx(1.0)
 
 
 def test_a_model_without_a_price_is_listed_not_counted_as_zero(w):

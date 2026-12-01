@@ -17,7 +17,7 @@ THE METHOD (the same rates and the same dedupe as a separate fleet spend report 
 - 5-minute and 1-hour cache writes are priced apart (usage.cache_creation.ephemeral_{5m,1h}_input_tokens; an older row with
   only cache_creation_input_tokens is taken as 5-minute); cache reads at the cache-read rate;
 - a model with no rate is listed as unpriced, never counted as $0 silently;
-- the month is the UTC calendar month (the Console resets on the 1st, UTC); a message counts when its timestamp is in it.
+- the month is the KST calendar month (the owner's, Asia/Seoul, from 00:00 on the 1st); a message counts when its timestamp is in it.
 
 WHICH LANE A MESSAGE WAS ON. The two AWS lanes run with the default config directory (no CLAUDE_CONFIG_DIR), so a transcript's
 folder says nothing about the lane: the lane is read from sala's records, per session and per message time.
@@ -50,7 +50,7 @@ into the message it belongs to (the largest of each count), not counted twice. A
 the AWS sessions' (rare: transcripts only grow) cannot be taken out of totals the copies' dedupe rests on: the month is then read again
 from the first byte. The one thing that can grow without end is the set of ids, on disk (about 60 bytes a message); the file is held under
 MAX_STORE_BYTES, which is a disk limit about a hundred months' messages away, not a count of messages. The cache an earlier release kept
-as JSON (spend-scan.json) is read once into the new file and removed; one that cannot be read is dropped and the month is read again.
+as JSON (spend-scan.json) is removed when found, and a SQLite cache of an earlier SCAN_VERSION is emptied: both counted a UTC month, and the month is read again.
 The first read of a big session can take a while: the answer is "pending" until it lands (swr.py), and it runs in a thread.
 """
 
@@ -64,7 +64,7 @@ import re
 import sqlite3
 from bisect import bisect_right
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -74,10 +74,9 @@ from . import swr as SWR
 LANES = ("aws-platform", "bedrock")
 TTL = 300.0           # one count per 5 minutes, however many pages ask
 ERROR_RETRY = 60.0    # a count that failed is tried again a minute later
-SCAN_VERSION = 2      # the SQLite cache's layout; the JSON cache of version 1 is only ever read to be converted
+SCAN_VERSION = 3      # the SQLite cache's layout and the month it counts (3: the KST month; 2 counted the UTC month, and is read again)
 SCAN_FILE = "spend-scan.sqlite3"
-LEGACY_SCAN_FILE = "spend-scan.json"   # the cache before SCAN_VERSION 2: converted once, then removed
-LEGACY_MAX_BYTES = 64_000_000          # an old cache past this (it held 27 MB at its own cap) is not read whole: the month is read again
+LEGACY_SCAN_FILE = "spend-scan.json"   # the cache before SCAN_VERSION 2: removed when found
 MAX_STORE_BYTES = 2 << 30   # what the cache file may grow to: a disk limit (the id set is most of it, about 60 bytes a message), not a count of messages
 PENDING_MAX = 64            # messages of one transcript held at once while it is read; the oldest is closed into the totals
 TAIL_KEEP = 4               # the newest messages of a transcript stay open between two reads (see KEEPING IT CHEAP)
@@ -134,9 +133,14 @@ def price(model: str, tok: list[int | float]) -> float | None:
     return sum(t * r for t, r in zip(tok, p)) / 1e6
 
 
-def month_start(now: datetime) -> datetime:
-    n = now.astimezone(timezone.utc)
-    return datetime(n.year, n.month, 1, tzinfo=timezone.utc)
+KST = timezone(timedelta(hours=9))   # Asia/Seoul: the owner's months (no daylight rule)
+
+
+def month_start(now: datetime, back: int = 0) -> datetime:
+    """The first instant of the KST calendar month `back` months before the one `now` is in (an aware datetime in KST)."""
+    n = now.astimezone(KST)
+    i = n.year * 12 + n.month - 1 - back
+    return datetime(i // 12, i % 12 + 1, 1, tzinfo=KST)
 
 
 def parse_iso(s: object) -> float | None:
@@ -518,53 +522,6 @@ class ScanStore:
             self.db.execute("UPDATE files SET off = ? WHERE fid = ?", (pos, fid))
         return pos - off
 
-    def adopt_legacy(self, legacy: Path, wanted: dict[str, str], timelines: dict[str, "Timeline"]) -> bool:
-        """Read the cache an earlier release kept as JSON ({"v": 1, "month", "files": {path: {"ino", "off", "recs": {id: [ms, model, five counts]}}}})
-        into this one, once, and remove it: its transcripts keep the offset they were read to, so nothing is read again. Only for a cache with
-        nothing in it yet. The file is read whole (the old release held it whole too, under its own cap), but one past LEGACY_MAX_BYTES is not:
-        it is dropped and the month is read again; so is one of another month or version or that is not JSON. True when messages were adopted."""
-        if not self.fresh:
-            return False
-        adopted = False
-        try:
-            size = legacy.stat().st_size
-        except OSError:
-            return False
-        doc = None
-        if size <= LEGACY_MAX_BYTES:
-            try:
-                doc = json.loads(legacy.read_text())
-            except (OSError, ValueError, RecursionError):
-                doc = None
-        files = doc.get("files") if isinstance(doc, dict) and doc.get("v") == 1 and doc.get("month") == self.month else None
-        if isinstance(files, dict):
-            with self.tx():
-                for key in sorted(files):   # the first transcript by path keeps a message, as the old release counted it
-                    e = files[key]
-                    sid = wanted.get(key)
-                    recs = e.get("recs") if isinstance(e, dict) else None
-                    if sid is None or not isinstance(recs, dict) or not isinstance(e.get("ino"), int) or not isinstance(e.get("off"), int):
-                        continue
-                    fid = self.db.execute("INSERT INTO files(path, ino, off) VALUES (?, ?, ?)", (key, e["ino"], e["off"])).lastrowid
-                    fold = _Folder(self.db, fid, timelines[sid])
-                    pending = {}
-                    for mid, r in recs.items():
-                        if (isinstance(mid, str) and isinstance(r, list) and len(r) == 7 and isinstance(r[1], str)
-                                and all(isinstance(x, (int, float)) and 0 <= x < _TOKEN_MAX for x in (r[0], *r[2:]))):
-                            pending[mid] = [int(r[0]), r[1], *[int(x) for x in r[2:]]]
-                            adopted = True
-                            while len(pending) > PENDING_MAX:
-                                k = next(iter(pending))
-                                fold(k, pending.pop(k))
-                    fold.keep_open(pending)
-        doc = files = None
-        try:
-            legacy.unlink()
-        except OSError:
-            pass
-        self.fresh = False
-        return adopted
-
     def check_size(self) -> None:
         """The cache file is held under MAX_STORE_BYTES: past it the count says so in plain words rather than fill the disk."""
         pages = self.db.execute("PRAGMA page_count").fetchone()[0] - self.db.execute("PRAGMA freelist_count").fetchone()[0]
@@ -738,7 +695,9 @@ def _count(scan_path: Path | None, month: str, since_ms: float, sids: list[str],
     store = ScanStore(scan_path, month)
     try:
         if scan_path is not None:
-            store.adopt_legacy(scan_path.with_name(LEGACY_SCAN_FILE), wanted, lanes_of_sid)
+            # the JSON cache of an earlier release counted a UTC month, so its totals miss the first hours of a KST month: dropped, not read
+            with contextlib.suppress(OSError):
+                scan_path.with_name(LEGACY_SCAN_FILE).unlink()
         store.settle(wanted)
         scanned = 0
         found: set[str] = set()
@@ -838,7 +797,7 @@ def compute(settings, live: list, configured: dict[str, bool | None], now: datet
                                key=lambda x: (-x["calls"], x["model"])),
             "unmatched": sorted(unmatched[lane]),
         })
-    return {"month": month, "since": start.strftime("%Y-%m-%dT%H:%M:%SZ"), "lanes": out,
+    return {"month": month, "since": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "lanes": out,
             "scannedBytes": scanned, "sessionsRead": len(found)}
 
 

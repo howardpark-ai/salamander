@@ -1,18 +1,18 @@
 """What the aws-platform and bedrock lanes cost in time slices: the record behind the lane cards' "This week", "Last week" and "Last month".
 
-spend.py counts the UTC month and keeps no times (its cache holds totals per transcript, lane and model), so it cannot give a week or a
+spend.py counts the KST month and keeps no times (its cache holds totals per transcript, lane and model), so it cannot give a week or a
 past month. This module keeps one small record for those: `lane-hours.json` in the state dir, written by the daily job (usage_job.py) after
 its count, read by the app at each /api/spend ask (a stat when nothing changed; no transcript is opened and nothing is asked of anyone).
 
 THE RECORD. `{"v": 1, "generated": epoch s, "from": epoch s, "hours": {"2026-11-26T05": {"bedrock": 1.23, "aws-platform": 4.56}}}`: dollars at
 LIST PRICES (spend.PRICES, the one table; a model with no price counts $0, as in the Usage tab) per UTC hour and lane, for every reply of the
-window (the whole previous UTC month and this one) on one of spend.LANES. The same reading as the Usage tab's count: a reply once (the first file
+window (the whole previous KST month and this one) on one of spend.LANES. The same reading as the Usage tab's count: a reply once (the first file
 by path keeps it, the largest of each count), the lane at the reply's time (spend.Facts), only this machine's default transcripts folder (spend.py's
 reach), only sessions that are or were on an AWS lane. Hours with no spend are absent. `from` says how far back the transcripts on disk are
 known to reach: the start of the window, or when the oldest transcript on this machine is younger than that (Claude Code deletes old ones), the hour
 after its time. A period that begins before `from` was not measured and has no figure (None; the card shows a dash), never $0.
 
-THE PERIODS. Month: the UTC calendar month, as spend.py's. Week: from the subscription lane's weekly reset (the week the ultra card and the Usage tab
+THE PERIODS. Month: the KST calendar month, as spend.py's. Week: from the subscription lane's weekly reset (the week the ultra card and the Usage tab
 use, `usage.week_bounds`); with no reset known, from Monday 00:00 in KST. An hour is the unit, so a week edge that is not on the hour is moved to the
 nearest hour.
 """
@@ -33,7 +33,7 @@ HOURS_FILE = "lane-hours.json"
 SCAN_FILE = "lane-hours-scan.json"   # the reply cache of this count (usage.ScanCache), only for the sessions of the AWS lanes
 VERSION = 1
 HOUR = 3600
-KST = timezone(timedelta(hours=9))
+KST = SPD.KST
 
 
 def hour_key(t: float) -> str:
@@ -45,11 +45,7 @@ def snap(t: float) -> int:
     return int(math.floor(t / HOUR + 0.5)) * HOUR
 
 
-def month_start(now: datetime, back: int = 0) -> datetime:
-    """The first instant of the UTC month `back` months before the one `now` is in."""
-    n = now.astimezone(timezone.utc)
-    i = n.year * 12 + n.month - 1 - back
-    return datetime(i // 12, i % 12 + 1, 1, tzinfo=timezone.utc)
+month_start = SPD.month_start   # the first instant of the KST month `back` months before the one `now` is in
 
 
 def week_edges(reset: float | None, now: float) -> tuple[float, float, bool]:
