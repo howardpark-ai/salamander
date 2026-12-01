@@ -37,7 +37,7 @@ state with the path, and `GET /api/harness` answers `{"ok": false, "reason": ...
 
 | key | meaning |
 |---|---|
-| `generated_at` | ISO-8601 UTC time the file was made; shown as written |
+| `generated_at` | ISO-8601 time the file was made (`Z` or an explicit offset such as `+09:00`); the page shows it in KST as `Mon Nov 30th 19:59`, and a value that does not parse as written |
 | `harness` | a `file:line` or a job name (required) |
 | `rule` | what it enforces, one line (required) |
 | `kind` | `mod`, `hook`, `tool`, `server-check`, `job`, `skill` or `rulebook`; any other word is shown as written, the row is never dropped |

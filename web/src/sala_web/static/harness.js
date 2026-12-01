@@ -20,6 +20,27 @@ const VIRTUE_WORD = { strength: "ui.hx.v.strength", token: "ui.hx.v.token", spee
   coherence: "ui.hx.v.coherence" };
 const word = (table, v) => (table[v] ? tl(table[v]) : v || "—");   // a value the page knows is worded; any other is shown as given
 
+// <harness-words>
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const ISO_AT = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(Z|[+-]\d\d:?\d\d)$/;
+// an ISO-8601 instant (Z or an offset) in KST as "Mon Nov 30th 19:59"; any other text comes back as it was
+function kstWords(s) {
+  if (typeof s !== "string") return s;
+  const t = s.trim(), m = ISO_AT.exec(t);
+  const ms = m ? Date.parse(m[1] === "Z" ? t : t.replace(/([+-]\d\d)(\d\d)$/, "$1:$2")) : NaN;
+  if (Number.isNaN(ms)) return s;
+  const d = new Date(ms + 9 * 3600 * 1000), n = d.getUTCDate();
+  const suffix = n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th");
+  const two = (v) => String(v).padStart(2, "0");
+  return DAYS[d.getUTCDay()] + " " + MONTHS[d.getUTCMonth()] + " " + n + suffix + " " + two(d.getUTCHours()) + ":" + two(d.getUTCMinutes());
+}
+// a path cut after each "/" (the slash stays with the piece before it): the places a long path may break
+const slashParts = (s) => String(s).split(/(?<=\/)/);
+// </harness-words>
+// a path as text nodes with a <wbr> after each "/": a long one breaks at a slash only, never mid-word
+const pathNodes = (s) => slashParts(s).flatMap((p, i, a) => (i < a.length - 1 ? [p, el("wbr")] : [p]));
+
 function visible(rows) {
   if (hx.filter === "text") return rows.filter((r) => r.is_code === false);
   if (hx.filter === "code") return rows.filter((r) => r.is_code === true);
@@ -50,12 +71,12 @@ function extras(r) {
 }
 function rowNode(r, i) {
   return el("li", { class: "hx-row", "data-strength": r.strength, "data-kind": r.kind, "data-code": String(r.is_code) },
-    el("b", { class: "hx-name", text: r.harness }),
+    el("b", { class: "hx-name" }, ...pathNodes(r.harness)),
     el("span", { class: "hx-fs" },
       field("ui.hx.rule", r.rule),
       field("ui.hx.kind", r.kind || "—", "hx-k"),
       field("ui.hx.lead", r.lead || "—"),
-      field("ui.hx.where", r.where || "—"),
+      ...(r.where === r.harness ? [] : [field("ui.hx.where", r.where || "—")]),   // the same path as the title is shown once, as the title
       field("ui.hx.strengthL", word(STRENGTH_WORD, r.strength), "hx-k")),
     detail(r, "hx-d-" + i));
 }
@@ -74,7 +95,7 @@ function render() {
     return;
   }
   const shown = visible(d.rows);
-  line.textContent = [tl("ui.hx.generated"), d.generated_at || "—", tl("ui.hx.rowsShown", { n: shown.length })]
+  line.textContent = [tl("ui.hx.generated"), kstWords(d.generated_at) || "—", tl("ui.hx.rowsShown", { n: shown.length })]
     .concat(d.skipped ? [tl("ui.hx.skipped", { n: d.skipped })] : []).join(" · ");
   shown.forEach((r, i) => rows.append(rowNode(r, i)));
   if (!shown.length) { empty.hidden = false; empty.textContent = tl("ui.hx.noRows"); }

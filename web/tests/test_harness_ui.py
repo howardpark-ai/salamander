@@ -78,7 +78,7 @@ def test_the_sidebar_entry_sits_between_overview_and_unread_and_opens_the_page_w
     assert order.index("side-harness") == order.index("side-ovw") + 1 and order.index("side-harness") < order.index("side-unread"), order
     s = browser.evaluate(SHOWN)
     assert s["href"].endswith("/harness") and s["title"] == "Harness" and s["pressed"] == ["all"]
-    assert s["line"] == "generated from sources · 2026-11-30T08:30:00Z · 8 rows shown", s["line"]
+    assert s["line"] == "generated from sources · Mon Nov 30th 17:30 · 8 rows shown", s["line"]
     assert names(s)[:2] == ["reply-check.py", "test-routing-guard.py"] and len(s["rows"]) == 8
     first = dict(s["rows"][0]["fields"])
     assert first == {"Rule": "Answer in the language the owner wrote in.", "Kind": "hook", "Lead": "infra-lead",
@@ -310,6 +310,24 @@ def test_a_rows_details_show_when_it_fired_its_misfires_its_owner_and_the_eviden
                            ["Evidence", ["hook-reply-check: named: reply-check.py", "hook-reply-check-stop: note: the Stop entry of reply-check.py"]]], e
     assert e["contrast"] and min(e["contrast"]) >= 4.5 and e["sideways"] is False, e
     shot(browser, f"harness-details-{size['width']}-{scheme}.png")
+
+
+def test_a_row_shows_its_path_once_broken_at_slashes_and_the_header_time_is_kst(served, browser, tmp_path):
+    path = "projects/a-long-directory-name/scripts/another-long-directory-name/some-quite-long-file-name.py"
+    rows = [{"harness": path, "rule": "Keep it short.", "kind": "hook", "is_code": True, "where": path, "strength": "block"},
+            {"harness": "write-up-check", "rule": "Another.", "kind": "mod", "is_code": True, "where": "session mod", "strength": "notify"}]
+    f = tmp_path / "catalog.json"
+    f.write_text(json.dumps({"generated_at": "2026-11-30T19:59:48+09:00", "rows": rows}))
+    open_page(served, browser, PHONE, path=f)
+    s = browser.evaluate(SHOWN)
+    assert s["line"] == "generated from sources · Mon Nov 30th 19:59 · 2 rows shown", s["line"]
+    first, second = s["rows"]
+    assert first["name"] == path and "Where" not in dict(first["fields"]), first       # the path is the title only
+    assert dict(second["fields"])["Where"] == "session mod"                              # a different location is kept
+    got = browser.evaluate('(() => { const n = document.querySelector("#hx-rows .hx-name"); return { wbr: n.querySelectorAll("wbr").length, html: n.innerHTML.replace(/<wbr>/g, "|") }; })()')
+    assert got["wbr"] == path.count("/") and got["html"] == path.replace("/", "/|"), got
+    assert browser.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    assert browser.evaluate("document.querySelector('#hx-rows .hx-row').textContent.split(" + json.dumps(path) + ").length - 1") == 1
 
 
 def test_a_zero_count_is_shown_and_an_absent_or_null_field_shows_nothing(served, browser):
