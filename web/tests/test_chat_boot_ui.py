@@ -86,7 +86,7 @@ SLOW = """(() => {
   };
 })();"""
 
-LAST_VIEW = "try { if (location.protocol === 'http:') localStorage.setItem('salaweb.lastView', %s); } catch (e) {}"
+LAST_VIEW = "try { if (location.protocol === 'http:') localStorage.setItem('salaweb.lastView3', %s); } catch (e) {}"
 
 
 def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=None, reads=READS, stream_ms=STREAM_MS, in_turn=False, layer=False) -> None:
