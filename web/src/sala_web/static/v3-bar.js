@@ -22,6 +22,15 @@
   if (!bar || !slot || !end || !strip || !reload || !button || !menu) return;   // a page without them is left as it is
 
   slot.append(strip);
+  // the Shell button (the page's own, moved) goes first, next to Reload: an icon button on the bar, shown whatever Advanced says. The page's `common.shell`
+  // word stays on the old page; the bar's button has its own name (v3.bar.shell)
+  const shellBtn = $("#shell-btn");
+  if (shellBtn) {
+    shellBtn.removeAttribute("title");
+    shellBtn.removeAttribute("data-i18n-title");
+    shellBtn.setAttribute("data-i18n-aria-label", "v3.bar.shell");
+    end.append(shellBtn);
+  }
   end.append(reload, button, menu);
 
   // the strip is the pane's: where the chat pane has no box (display: none under the overview, a page, the terminal) the bar shows the buttons alone

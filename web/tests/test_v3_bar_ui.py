@@ -46,12 +46,13 @@ MEASURE = r"""(() => {
     ui: document.documentElement.dataset.ui || null, bar: box(bar), barScroll: bar ? [bar.scrollWidth, bar.clientWidth] : null,
     top: top ? { display: getComputedStyle(top).display, h: top.getBoundingClientRect().height } : null,
     reload: box(q('#menu-reload')), more: box(q('#top-menu-btn')), tabs: tabs.map(box), tabText: tabs.map((t) => t.textContent.trim()), chev: box(q('#chat-strip-wait .wait-chev')),
-    inBar: bar ? { reload: bar.contains(q('#menu-reload')), more: bar.contains(q('#top-menu-btn')), menu: bar.contains(q('#top-tools')), strip: bar.contains(wait) } : null,
-    hit: { reload: hit(q('#menu-reload')), more: hit(q('#top-menu-btn')), tabs: tabs.every(hit) },
+    inBar: bar ? { shell: bar.contains(q('#shell-btn')), reload: bar.contains(q('#menu-reload')), more: bar.contains(q('#top-menu-btn')), menu: bar.contains(q('#top-tools')), strip: bar.contains(wait) } : null,
+    hit: { shell: hit(q('#shell-btn')), reload: hit(q('#menu-reload')), more: hit(q('#top-menu-btn')), tabs: tabs.every(hit) },
     pane: box(pane), paneH: pane.clientHeight, stripInPane: pane.contains(wait) && shown(wait) ? wait.getBoundingClientRect().height : 0,
     stripShown: shown(q('#v3-bar-strip')), inset: parseFloat(getComputedStyle(main).paddingTop) || 0,
     scrollW: document.documentElement.scrollWidth, innerW: innerWidth, innerH: innerHeight,
-    drawn: { shell: shown(q('#shell-btn')), status: shown(q('#top-status')), dot: shown(q('#title .dot')), name: shown(q('#title .name')), side: shown(q('#side-open')), role: shown(q('#menu-session')) },
+    shell: box(q('#shell-btn')), shellShown: shown(q('#shell-btn')), shellWord: shown(q('#shell-btn .shell-label')),
+    drawn: { status: shown(q('#top-status')), dot: shown(q('#title .dot')), name: shown(q('#title .name')), side: shown(q('#side-open')), role: shown(q('#menu-session')) },
     reloadShown: shown(q('#menu-reload')), moreShown: shown(q('#top-menu-btn')) };
 })()"""
 
@@ -130,15 +131,16 @@ def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu
     assert old["drawn"]["name"] and old["reloadShown"] and old["moreShown"], old
     m = chat_at(browser, served, monkeypatch, True, size, scheme)
     assert m["ui"] == "v3" and m["top"]["display"] == "none" and not any(m["drawn"].values()), m
-    assert m["inBar"] == {"reload": True, "more": True, "menu": True, "strip": True}, m
-    # (1) the first thing on the page; the tabs, then Reload, then ⋯, one row
+    assert m["inBar"] == {"shell": True, "reload": True, "more": True, "menu": True, "strip": True}, m
+    assert m["shellShown"] and not m["shellWord"], "the Shell button is drawn on the bar, as an icon only"
+    # (1) the first thing on the page; the tabs, then Shell, then Reload, then ⋯, one row
     assert 0 <= m["bar"]["t"] - m["inset"] <= 8 and m["bar"]["l"] == 0 and abs(m["bar"]["r"] - m["innerW"]) < 0.5, m
     assert [t.split(" · ")[0] for t in m["tabText"]] == ["Your move", "On it"] and len(m["tabs"]) == 2, m
-    assert max(t["r"] for t in m["tabs"]) <= m["reload"]["l"] + 0.5 and m["reload"]["r"] <= m["more"]["l"] + 0.5 and m["more"]["r"] <= m["innerW"] + 0.5, m
-    tops = [t["t"] for t in m["tabs"]] + [m["reload"]["t"], m["more"]["t"]]
-    assert max(tops) - min(tops) <= 2 and min(tops) >= m["bar"]["t"] - 0.5 and max(t["b"] for t in m["tabs"] + [m["reload"], m["more"]]) <= m["bar"]["b"] + 0.5, m
+    assert max(t["r"] for t in m["tabs"]) <= m["shell"]["l"] + 0.5 and m["shell"]["r"] <= m["reload"]["l"] + 0.5 and m["reload"]["r"] <= m["more"]["l"] + 0.5 and m["more"]["r"] <= m["innerW"] + 0.5, m
+    tops = [t["t"] for t in m["tabs"]] + [m["shell"]["t"], m["reload"]["t"], m["more"]["t"]]
+    assert max(tops) - min(tops) <= 2 and min(tops) >= m["bar"]["t"] - 0.5 and max(t["b"] for t in m["tabs"] + [m["shell"], m["reload"], m["more"]]) <= m["bar"]["b"] + 0.5, m
     # (2) every control is at least 32 x 32 and takes a tap at its centre
-    for k in ("reload", "more", "chev"):
+    for k in ("shell", "reload", "more", "chev"):
         assert m[k]["w"] >= 32 and m[k]["h"] >= 32, (k, m[k])
     assert all(t["h"] >= 32 and t["w"] >= 32 for t in m["tabs"]) and all(m["hit"].values()), m
     # (3) the thread starts at the bar's bottom and has the header's height more than at `/`

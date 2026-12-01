@@ -11,16 +11,21 @@ Held, no browser:
     what the page must not have); every word the script names is in both tables (test_i18n.py holds the rest).
 
 Held, in a browser (the chat session open, as the bar's tests have it):
-  - the rows, in order: Screens (Chat, Overview), Search with its box, View (Color mode, Thinking & tool calls), Settings (Language), Advanced, then
+  - the sections, in order: Screens (Chat, Overview), the search box (no title), View (Theme), Settings (Language), Advanced (no title), then
     the version line; the session's facts and the Chat / Terminal switch are not drawn; `/` still draws them and keeps the search box in its sidebar;
-  - the menu is inside the window at 390 px, and in a window 500 px high scrolls inside itself; every row, and every control in it, is at least 44 px high;
+  - a title is never said again: no word is both a section's title and its first row's label, and no label is in the menu twice; each section's rows sit
+    in ONE box, the gap between two sections is wider than the gap between two rows; Theme is one button; Advanced is said once;
+  - the thinking and tool-call toggle is not in the menu, and /v3 hides thinking and tool folds even with showTools saved true (the old page keeps its
+    toggle and its saved choice);
+  - the menu is inside the window at 390 px, and in a window 500 px high scrolls inside itself; every row, and every control in it, is at least 44 px high
+    (the language segment is drawn small and takes its 44 px tap through its ::after);
     the colours of the tooltip and the buttons are set for each scheme;
   - the switch: a tap saves `v3Advanced` on the server, it is checked after a reload, and another client reads it; a saved value is in the page after a
     reload; the switch changes no view yet;
   - Ctrl+K (and "/") opens the menu and puts the cursor in its box; Enter opens the Search view; Escape leaves the box;
   - every tooltip: a mouse moved over its button leaves it closed; a click opens it (inside the window, the table's words); a second click, a click outside
     and Escape each close it, Escape leaving the menu open; none of its words is in the menu's text while closed;
-  - Language changes the menu's words at once, with no reload; Color mode sets <html data-theme> and keeps it across a reload;
+  - Language changes the menu's words at once, with no reload; the Theme button steps Auto, Light, Dark, sets <html data-theme> and keeps it across a reload;
   - the menu costs no request, and opening it takes at most one frame more than at `/` (the plan's 16 ms, in the median of ten opens).
 Not held here: Ctrl+K on a phone (it has no key), keyboard shortcuts in the installed app, a real device's tap."""
 
@@ -133,9 +138,21 @@ def test_the_script_passes_node_check_and_binds_no_hover_or_focus_listener():
 def test_every_word_the_script_names_is_in_both_tables():
     en, ko = (A.STATIC / "i18n-en.js").read_text(), (A.STATIC / "i18n-ko.js").read_text()
     keys = set(re.findall(r"""["']((?:v3\.menu|ui\.hdr|ui\.side|common|side|ui)\.[A-Za-z0-9_.]*[A-Za-z0-9_])["']""", MENU_JS.read_text()))
-    assert {"v3.menu.advanced", "v3.menu.advancedTip", "v3.menu.color", "v3.menu.colorTip", "v3.menu.pages", "v3.menu.screens", "v3.menu.settings", "ui.explain"} <= keys, keys
+    assert {"v3.menu.advanced", "v3.menu.advancedTip", "v3.menu.color", "v3.menu.colorAuto", "v3.menu.colorLight", "v3.menu.colorDark", "v3.menu.pages", "v3.menu.screens", "v3.menu.settings", "ui.explain"} <= keys, keys
+    assert not {"ui.hdr.tools", "ui.hdr.toolsTip", "v3.menu.colorTip"} & keys, "the thinking toggle and the theme tip are not in the menu"
     for k in keys:
         assert f'"{k}"' in en and f'"{k}"' in ko, k
+    for table in (en, ko):   # the old page keeps its toggle's words; the menu drops the theme tip; the bar's button has its own name
+        assert '"ui.hdr.tools"' in table and '"ui.hdr.toolsTip"' in table and '"v3.bar.shell"' in table and '"v3.menu.colorTip"' not in table
+
+
+def test_the_menu_has_no_thinking_toggle_and_keeps_the_page_s_class_on_hide_tools():
+    src = re.sub(r"/\*.*?\*/", "", MENU_JS.read_text(), flags=re.S)
+    assert "show-tools" not in src and "tipButton(\"ui.hdr.toolsTip\")" not in src and "v3-tools" not in src
+    assert 'classList.add("hide-tools")' in src and "MutationObserver" in src, "the class is put back whenever the page changes the body's classes"
+    css = re.sub(r"/\*.*?\*/", "", MENU_CSS.read_text(), flags=re.S)
+    assert re.search(r"#top-tools #show-tools[^{]*\{[^}]*display: none", css), "the page's own checkbox stays in the document, out of sight"
+    assert 'id="show-tools"' in INDEX.read_text(), "the old page keeps its toggle"
 
 
 # ── the menu, drawn ──────────────────────────────────────────────────────────
@@ -192,7 +209,7 @@ ROWS = r"""(() => {
   const rows = [...menu.querySelectorAll('.v3-row')].filter(shown).map((e) => ({ text: txt(e), id: e.id, cls: [...e.classList].find((c) => c !== 'v3-row'), ...box(e) }));
   const controls = [...menu.querySelectorAll('a, button, input, select, label')].filter(shown).filter((e) => !e.closest('#v3-tip')).map((e) => {
     const t = e.matches('input[type=checkbox]') ? (e.labels && e.labels[0]) || e : e;
-    return { tag: e.tagName.toLowerCase(), id: e.id, text: txt(t).slice(0, 30), h: t.getBoundingClientRect().height, w: t.getBoundingClientRect().width };
+    return { seg: !!e.closest('.side-lang'), tag: e.tagName.toLowerCase(), id: e.id, text: txt(t).slice(0, 30), h: t.getBoundingClientRect().height, w: t.getBoundingClientRect().width };
   });
   const mb = menu.getBoundingClientRect();
   return { ids: kids.map((e) => e.id), heads, rows, controls, menu: { t: mb.top, b: mb.bottom, l: mb.left, r: mb.right, sh: menu.scrollHeight, ch: menu.clientHeight, oy: getComputedStyle(menu).overflowY },
@@ -202,15 +219,16 @@ ROWS = r"""(() => {
 
 @pytest.mark.parametrize("scheme", SCHEMES)
 @pytest.mark.parametrize("size", SIZES)
-def test_the_menu_holds_five_groups_in_order_and_the_version_line_last(served, browser, monkeypatch, size, scheme):
+def test_the_menu_holds_five_sections_in_order_and_the_version_line_last(served, browser, monkeypatch, size, scheme):
     menu_at(browser, served, monkeypatch, size, scheme)
     m = browser.evaluate(ROWS)
-    assert m["heads"] == ["Screens", "Search", "View", "Settings", "Advanced"], m["heads"]
+    assert m["heads"] == ["Screens", "View", "Settings"], m["heads"]   # the search box and the Advanced switch are rows with no title over them
     assert m["ids"] == ["v3-sec-screens", "v3-sec-search", "menu-view", "v3-sec-settings", "v3-sec-advanced", "v3-version"], m["ids"]
-    assert [r["cls"] for r in m["rows"]] == ["v3-link"] * 2 + ["v3-search", "v3-color", "v3-tools", "v3-lang", "v3-adv"], [r["cls"] for r in m["rows"]]
+    assert [r["cls"] for r in m["rows"]] == ["v3-link"] * 2 + ["v3-search", "v3-color", "v3-lang", "v3-adv"], [r["cls"] for r in m["rows"]]
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
     assert [r["text"] for r in m["rows"][:2]] == ["Chat", "Overview"] and [r["id"] for r in m["rows"][:2]] == ["v3-go-chat", "v3-go-overview"], m["rows"]
-    assert by["v3-color"].startswith("Color mode") and by["v3-tools"] == "Thinking & tool calls" and by["v3-lang"].startswith("Language") and by["v3-adv"] == "Advanced", by
+    assert by["v3-color"] == "Theme" and by["v3-lang"].startswith("Language") and by["v3-adv"] == "Advanced", by
+    assert "Thinking" not in browser.evaluate("document.getElementById('top-tools').innerText"), "the thinking and tool-call toggle is not in the menu"
     tops = [r["t"] for r in m["rows"]]
     assert tops == sorted(tops) and len(set(tops)) == len(tops), "one row under the other, in the order named"
     assert m["version"] == [VERSION] and m["rows"][-1]["b"] <= browser.evaluate("document.getElementById('v3-version').getBoundingClientRect().top") + 0.5, m
@@ -236,8 +254,12 @@ def test_at_390_the_menu_fits_the_window_and_every_row_and_control_is_44_px_high
     assert m["menu"]["l"] >= 0 and m["menu"]["r"] <= m["w"] and m["menu"]["b"] <= m["h"] and m["scrollW"] <= m["w"], m["menu"]
     short = [r for r in m["rows"] if r["h"] < 43.9]
     assert not short, short
-    small = [c for c in m["controls"] if c["tag"] in ("a", "button") and c["h"] < 43.9]
+    small = [c for c in m["controls"] if c["tag"] in ("a", "button") and c["h"] < 43.9 and not c["seg"]]
     assert not small, small
+    # the language segment is drawn small (a tab inside a 36 px track); each button takes a press 20 px above and below its centre (its ::after is 44 px high)
+    taps = browser.evaluate("""[...document.querySelectorAll('#top-tools .side-lang button')].map((b) => { const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return [-20, 0, 20].map((d) => { const n = document.elementFromPoint(x, y + d); return !!n && b.contains(n); }); })""")
+    assert len(taps) == 2 and all(all(t) for t in taps), taps
     search = [c for c in m["controls"] if c["id"] in ("side-q", "side-search")]
     assert search and all(c["h"] >= 43.9 for c in search), search
     assert all(c["h"] >= 43.9 for c in m["controls"] if c["tag"] == "label"), [c for c in m["controls"] if c["tag"] == "label"]
@@ -260,14 +282,16 @@ def test_the_colours_of_what_is_new_are_set_for_the_scheme(served, browser, monk
     menu_at(browser, served, monkeypatch, PHONE, scheme)
     click(browser, ".v3-tip-btn")
     got = browser.evaluate("""(() => { const s = (e, p) => getComputedStyle(e)[p], t = document.getElementById('v3-tip'), q = document.querySelector('.v3-tip-q'),
-      on = document.querySelector('.v3-seg-btn[aria-pressed=true]'), sw = document.getElementById('v3-advanced');
-      return { tip: [s(t, 'backgroundColor'), s(t, 'color')], q: s(q, 'borderTopColor'), seg: [s(on, 'backgroundColor'), s(on, 'color')], sw: s(sw, 'backgroundColor'), menu: s(document.getElementById('top-tools'), 'backgroundColor') }; })()""")
+      on = document.querySelector('#top-tools .side-lang button[aria-pressed=true]'), sw = document.getElementById('v3-advanced'), th = document.getElementById('v3-theme');
+      return { tip: [s(t, 'backgroundColor'), s(t, 'color')], q: s(q, 'borderTopColor'), seg: [s(on, 'backgroundColor'), s(on, 'color')], sw: s(sw, 'backgroundColor'), menu: s(document.getElementById('top-tools'), 'backgroundColor'),
+               theme: s(th, 'color'), box: s(document.querySelector('#top-tools .v3-grp'), 'backgroundColor') }; })()""")
     rgb = lambda c: [float(x) for x in re.findall(r"[\d.]+", c)[:3]]  # noqa: E731
     lum = lambda c: sum(rgb(c)) / 3  # noqa: E731
     assert all(c.startswith("rgb") and "0, 0, 0, 0" not in c for c in [got["tip"][0], got["tip"][1], got["seg"][0], got["seg"][1], got["sw"], got["q"]]), got
     # the box stands out of the menu: a light box over a dark menu and the other way round
     assert abs(lum(got["tip"][0]) - lum(got["menu"])) > 60 and abs(lum(got["tip"][0]) - lum(got["tip"][1])) > 120, got
     assert abs(lum(got["seg"][0]) - lum(got["seg"][1])) > 120, got
+    assert abs(lum(got["theme"]) - lum(got["box"])) > 60, "the theme icon reads on the box"
 
 
 # ── the switch ───────────────────────────────────────────────────────────────
@@ -354,7 +378,7 @@ def tip_state(browser) -> dict:
 def test_every_tooltip_opens_on_a_click_and_closes_on_a_second_click_a_click_outside_and_escape_and_never_on_a_hover(served, browser, monkeypatch, size, scheme):
     menu_at(browser, served, monkeypatch, size, scheme)
     keys = browser.evaluate(f"{TIPS}.map((b) => b.dataset.tip)")
-    assert keys == ["ui.side.searchTip", "v3.menu.colorTip", "ui.hdr.toolsTip", "v3.menu.advancedTip"], keys
+    assert keys == ["ui.side.searchTip", "v3.menu.advancedTip"], keys
     assert browser.evaluate(f"{TIPS}.every((b) => b.getAttribute('aria-expanded') === 'false' && b.getAttribute('aria-controls') === 'v3-tip' && !!b.getAttribute('aria-label'))")
     assert not browser.evaluate("document.querySelector('#top-tools [title]')"), "no native title tip in the menu"
     for i, k in enumerate(keys):
@@ -398,7 +422,7 @@ def test_every_tooltip_opens_on_a_click_and_closes_on_a_second_click_a_click_out
 
 def test_opening_one_tooltip_closes_the_other_and_the_menu_closing_closes_the_box(served, browser, monkeypatch):
     menu_at(browser, served, monkeypatch, PHONE)
-    click(browser, ".v3-tip-btn[data-tip='v3.menu.colorTip']")
+    click(browser, ".v3-tip-btn[data-tip='ui.side.searchTip']")
     click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
     s = tip_state(browser)
     assert s["open"] == ["v3.menu.advancedTip"] and s["shown"], s
@@ -416,8 +440,10 @@ def test_the_language_switch_words_the_menu_at_once_with_no_reload(served, brows
     assert heads()[0] == "Screens"
     click(browser, ".side-lang [data-lang='ko']")
     assert wait_for(browser, "document.documentElement.lang === 'ko'", 5.0)
-    want = browser.evaluate("['v3.menu.screens', 'common.search', 'ui.hdr.view', 'v3.menu.settings', 'v3.menu.advanced'].map((k) => SalaI18n.t(k))")
+    want = browser.evaluate("['v3.menu.screens', 'ui.hdr.view', 'v3.menu.settings'].map((k) => SalaI18n.t(k))")
     assert heads() == want and want[0] != "Screens", want
+    assert browser.evaluate("document.getElementById('v3-theme').getAttribute('aria-label').startsWith(SalaI18n.t('v3.menu.color'))") and browser.evaluate("document.getElementById('v3-color-l').textContent") == browser.evaluate("SalaI18n.t('v3.menu.color')")
+    assert browser.evaluate("document.getElementById('shell-btn').getAttribute('aria-label')") == browser.evaluate("SalaI18n.t('v3.bar.shell')")
     assert browser.evaluate("window.__same === true && document.getElementById('v3-go-overview').textContent === SalaI18n.t('common.overview')"), "no reload, the links worded again"
     click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
     assert tip_state(browser)["text"] == browser.evaluate("SalaI18n.t('v3.menu.advancedTip')")
@@ -426,22 +452,170 @@ def test_the_language_switch_words_the_menu_at_once_with_no_reload(served, brows
     assert tip_state(browser)["text"] == "Shows the tools for running several sessions. It is saved on the server, so every device you use follows it."
 
 
-def test_color_mode_sets_the_page_s_theme_and_keeps_it_across_a_reload(served, browser, monkeypatch):
+def test_the_theme_button_steps_auto_light_dark_sets_the_page_s_theme_and_keeps_it_across_a_reload(served, browser, monkeypatch):
     menu_at(browser, served, monkeypatch, PHONE, "light")
     bg = lambda: browser.evaluate("getComputedStyle(document.body).backgroundColor")  # noqa: E731
+    state_of = lambda: browser.evaluate("(() => { const b = document.getElementById('v3-theme'); return [b.dataset.pref, b.getAttribute('aria-label')]; })()")  # noqa: E731
     light = bg()
+    assert browser.evaluate("document.querySelectorAll('#top-tools .v3-theme-btn').length") == 1, "one button, not three"
+    assert browser.evaluate("document.getElementById('top-tools').querySelector('.v3-seg, .v3-seg-btn') === null")
     assert browser.evaluate("document.documentElement.getAttribute('data-theme')") is None
-    assert browser.evaluate("[...document.querySelectorAll('.v3-seg-btn')].map((b) => b.textContent + ':' + b.getAttribute('aria-pressed'))") == ["Auto:true", "Light:false", "Dark:false"]
-    click(browser, ".v3-seg-btn[data-mode='dark']")
+    assert state_of() == ["system", "Theme: Auto"]
+    click(browser, "#v3-theme")
+    assert wait_for(browser, "document.documentElement.getAttribute('data-theme') === 'light'", 5.0)
+    assert state_of() == ["light", "Theme: Light"] and bg() == light
+    assert browser.evaluate(IS_OPEN), "a press on the theme button leaves the menu open (its icon is not swapped out from under the page's click-outside check)"
+    click(browser, "#v3-theme")
     assert wait_for(browser, "document.documentElement.getAttribute('data-theme') === 'dark'", 5.0)
-    assert bg() != light, "the page took the dark colours in a light scheme"
+    assert state_of() == ["dark", "Theme: Dark"] and bg() != light, "the page took the dark colours in a light scheme"
     browser.evaluate("window.__stale = true; location.reload(); ''")
     browser.wait_ready(f"{CHAT_READY} && !window.__stale")
     assert browser.evaluate("document.documentElement.getAttribute('data-theme')") == "dark" and bg() != light
     open_menu(browser)
-    assert browser.evaluate("document.querySelector('.v3-seg-btn[data-mode=dark]').getAttribute('aria-pressed')") == "true"
-    click(browser, ".v3-seg-btn[data-mode='']")
+    assert state_of() == ["dark", "Theme: Dark"]
+    click(browser, "#v3-theme")   # and round to Auto
     assert wait_for(browser, "document.documentElement.getAttribute('data-theme') === null", 5.0) and bg() == light
+    assert state_of() == ["system", "Theme: Auto"]
+
+
+# ── the redesign: what belongs to what ───────────────────────────────────────
+STRUCT = r"""(() => {
+  const menu = document.getElementById('top-tools'), shown = (e) => !!e && e.getClientRects().length > 0;
+  const txt = (e) => e.textContent.replace(/\s+/g, ' ').replace(/\?$/, '').trim();
+  const box = (e) => { const b = e.getBoundingClientRect(); return { t: b.top, b: b.bottom, l: b.left, r: b.right }; };
+  const secs = [...menu.querySelectorAll('section.v3-sec')].filter(shown).map((s) => {
+    const h = s.querySelector(':scope > h3.menu-head'), grps = [...s.querySelectorAll('.v3-grp')], rows = [...s.querySelectorAll('.v3-row')].filter(shown);
+    return { id: s.id, title: h ? txt(h) : null, grps: grps.length, rowsInGrp: rows.every((r) => grps.length === 1 && grps[0].contains(r)), rows: rows.map((r) => txt(r.querySelector('.v3-grow') || r)),
+             first: rows.length ? txt(rows[0].querySelector('.v3-grow') || rows[0]) : null, box: box(s), grp: grps.length ? box(grps[0]) : null, rowBoxes: rows.map(box), head: h ? box(h) : null,
+             rowsInside: grps.length === 1 && rows.every((r) => { const b = box(r), g = box(grps[0]); return b.t >= g.t - 0.5 && b.b <= g.b + 0.5 && b.l >= g.l - 0.5 && b.r <= g.r + 0.5; }) };
+  });
+  const view = document.getElementById('menu-view'), vh = view.querySelector(':scope > h3.menu-head'), vg = view.querySelectorAll('.v3-grp');
+  return { secs, view: { title: vh ? txt(vh) : null, grps: vg.length, first: txt(view.querySelector('.v3-row .v3-grow')), inside: [...view.querySelectorAll('.v3-row')].every((r) => vg[0] && vg[0].contains(r)),
+    head: vh && box(vh), grp: vg[0] && box(vg[0]), rows: [...view.querySelectorAll('.v3-row')].filter(shown).map(box) } };
+})()"""
+
+
+def all_sections(browser) -> list[dict]:
+    got = browser.evaluate(STRUCT)
+    v = got["view"]
+    view = {"id": "menu-view", "title": v["title"], "grps": v["grps"], "rowsInGrp": v["inside"], "first": v["first"], "grp": v["grp"], "head": v["head"], "rowBoxes": v["rows"], "rowsInside": True, "rows": [v["first"]], "box": v["grp"]}
+    out = [*got["secs"]]
+    out.insert(next((i for i, s in enumerate(out) if s["id"] in ("v3-sec-settings",)), len(out)), view)
+    return out
+
+
+def words(s: str) -> set[str]:
+    return {w for w in re.findall(r"[A-Za-zÀ-￿]+", s.lower()) if len(w) > 1}
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("size", SIZES)
+def test_a_title_is_never_said_again_by_its_first_row_and_no_label_is_in_the_menu_twice(served, browser, monkeypatch, size, scheme):
+    menu_at(browser, served, monkeypatch, size, scheme)
+    secs = all_sections(browser)
+    titled = [s for s in secs if s["title"]]
+    assert [s["title"] for s in titled] == ["Screens", "View", "Settings"], titled
+    for s in titled:
+        assert s["first"] and words(s["title"]).isdisjoint(words(s["first"])), f"the title {s['title']!r} is said again by its first row {s['first']!r}"
+        assert s["title"].lower() != s["first"].lower()
+    labels = [s["title"] for s in secs if s["title"]] + [r for s in secs for r in s["rows"]]
+    labels = [x.replace("?", "").strip() for x in labels if x and not x.startswith("Search")]
+    low = [x.lower() for x in labels]
+    assert len(low) == len(set(low)), f"a label is in the menu twice: {labels}"
+    assert sum(1 for x in low if x == "advanced") == 1 and browser.evaluate("document.querySelector('#v3-sec-advanced h3') === null"), "Advanced is said once"
+    # a word of a title that a row says again (checked on the real text in the page, in both languages: the tables hold the words)
+    en = browser.evaluate("['v3.menu.screens', 'ui.hdr.view', 'v3.menu.settings'].map((k) => SalaI18n.t(k))")
+    assert en == ["Screens", "View", "Settings"]
+
+
+def test_a_title_is_not_said_again_by_its_first_row_with_advanced_on_and_in_korean(served, browser, monkeypatch):
+    urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=b'{"v3Advanced": true}', method="PUT", headers={"Content-Type": "application/json"}), timeout=10).read()
+    menu_at(browser, served, monkeypatch, PHONE)
+    for lang in ("en", "ko"):
+        if lang == "ko":
+            click(browser, ".side-lang [data-lang='ko']")
+            assert wait_for(browser, "document.documentElement.lang === 'ko'", 5.0)
+        secs = [s for s in all_sections(browser) if s["title"]]
+        assert "v3-sec-fleet" in [s["id"] for s in secs], [s["id"] for s in secs]
+        for s in secs:
+            assert s["first"] and words(s["title"]).isdisjoint(words(s["first"])) and s["title"] != s["first"], (lang, s["title"], s["first"])
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("size", SIZES)
+def test_each_section_s_rows_sit_in_one_box_and_the_gap_between_sections_is_wider_than_between_rows(served, browser, monkeypatch, size, scheme):
+    menu_at(browser, served, monkeypatch, size, scheme)
+    secs = all_sections(browser)
+    assert len(secs) == 5, [s["id"] for s in secs]
+    for s in secs:
+        assert s["grps"] == 1 and s["rowsInGrp"] and s["rowsInside"], s
+        if s["title"]:
+            assert 0 < s["grp"]["t"] - s["head"]["b"] <= 10, ("the title sits just over its box", s["id"], s["head"], s["grp"])
+    rows_gap = [b["t"] - a["b"] for s in secs for a, b in zip(s["rowBoxes"], s["rowBoxes"][1:])]
+    assert rows_gap and max(rows_gap) <= 1.5, f"two rows of one box touch (a hairline between): {rows_gap}"
+    gaps = []
+    for a, b in zip(secs, secs[1:]):
+        top = b["head"]["t"] if b.get("head") else b["grp"]["t"]
+        gaps.append(top - a["grp"]["b"])
+    assert min(gaps) >= 12 and min(gaps) > max(rows_gap) + 8, f"sections are further apart than rows: {gaps} vs {rows_gap}"
+
+
+def test_the_theme_is_one_button_and_the_old_three_buttons_are_gone(served, browser, monkeypatch):
+    menu_at(browser, served, monkeypatch, PHONE)
+    got = browser.evaluate("""(() => { const m = document.getElementById('top-tools'), row = m.querySelector('.v3-color');
+      return { buttons: [...row.querySelectorAll('button')].map((b) => b.id), text: row.textContent.replace(/\\s+/g, ' ').trim(),
+               words: [...m.querySelectorAll('button')].map((b) => b.textContent.trim()).filter((t) => ['Auto', 'Light', 'Dark'].includes(t)), svg: row.querySelectorAll('button svg').length }; })()""")
+    assert got == {"buttons": ["v3-theme"], "text": "Theme", "words": [], "svg": 3}, got
+    assert browser.evaluate("[...document.querySelectorAll('#v3-theme svg')].filter((s) => getComputedStyle(s).display !== 'none').length") == 1, "one icon shown, the one for where it stands"
+
+
+def test_the_shell_button_is_on_the_bar_with_advanced_off_and_opens_and_closes_the_drawer(served, browser, monkeypatch):
+    menu_at(browser, served, monkeypatch, PHONE)
+    got = browser.evaluate("""(() => { const b = document.getElementById('shell-btn'), r = b.getBoundingClientRect(), bar = document.getElementById('v3-bar').getBoundingClientRect(),
+      n = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), up = document.elementFromPoint(r.left + r.width / 2, r.top + 2);
+      return { inBar: document.getElementById('v3-bar').contains(b), shown: r.width > 0 && r.height > 0, inside: r.top >= bar.top - 0.5 && r.bottom <= bar.bottom + 0.5 && r.right <= innerWidth,
+               hit: b.contains(n), word: getComputedStyle(b.querySelector('.shell-label')).display, adv: state.prefs.v3Advanced === true, menuHas: document.getElementById('top-tools').contains(b),
+               label: b.getAttribute('aria-label'), w: r.width, h: r.height }; })()""")
+    assert got["inBar"] and got["shown"] and got["inside"] and got["hit"] and got["word"] == "none" and not got["adv"] and not got["menuHas"], got
+    assert got["label"] == "Shell" and got["w"] >= 32 and got["h"] >= 32, got
+    click(browser, "#top-menu-btn")   # close the menu so the bar is clear
+    assert wait_for(browser, f"!{IS_OPEN}", 5.0)
+    click(browser, "#shell-btn")
+    assert wait_for(browser, "shell.open === true && document.body.classList.contains('shell-open') && !document.getElementById('shell-drawer').hidden && document.getElementById('shell-btn').getAttribute('aria-expanded') === 'true'", 10.0), browser.evaluate(
+        "[shell.open, document.body.className, document.getElementById('shell-drawer').hidden]")
+    click(browser, "#shell-btn")
+    assert wait_for(browser, "shell.open === false && !document.body.classList.contains('shell-open')", 10.0)
+
+
+def put_pref(served, body: dict) -> None:
+    urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps(body).encode(), method="PUT", headers={"Content-Type": "application/json"}), timeout=10).read()
+
+
+FOLDS = """(() => { for (const c of ['tool', 'thinking']) { if (document.getElementById('t-' + c)) continue; const d = document.createElement('details'); d.className = 'fold ' + c; d.id = 't-' + c; d.textContent = 'x';
+  document.getElementById('chat-pane').append(d); } return ['tool', 'thinking'].map((c) => getComputedStyle(document.getElementById('t-' + c)).display); })()"""
+
+
+def test_v3_hides_thinking_and_tool_folds_with_show_tools_saved_true_and_leaves_the_saved_choice_alone(served, browser, monkeypatch):
+    put_pref(served, {"showTools": True})
+    menu_at(browser, served, monkeypatch, PHONE)
+    assert wait_for(browser, "state.prefs.showTools === true", 10.0)
+    assert browser.evaluate("document.body.classList.contains('hide-tools')"), "the saved choice does not show them on /v3"
+    assert browser.evaluate(FOLDS) == ["none", "none"]
+    assert browser.evaluate("getComputedStyle(document.getElementById('show-tools').closest('label')).display") == "none" and "Thinking" not in browser.evaluate("document.getElementById('top-tools').innerText")
+    # the page's own code writing the choice again (applyShowTools clears the class): the class comes back
+    browser.evaluate("state.prefs.showTools = true; applyShowTools(); ''")
+    assert wait_for(browser, "document.body.classList.contains('hide-tools')", 5.0)
+    assert browser.evaluate(FOLDS) == ["none", "none"]
+    assert prefs_of(served)["showTools"] is True, "the saved choice is not changed by the page at /v3"
+
+
+def test_the_old_page_keeps_its_toggle_and_shows_the_folds_with_show_tools_saved_true(served, browser, monkeypatch):
+    put_pref(served, {"showTools": True})
+    menu_at(browser, served, monkeypatch, PHONE, v3=False)
+    assert wait_for(browser, "state.prefs.showTools === true", 10.0)
+    assert browser.evaluate("!document.body.classList.contains('hide-tools') && document.getElementById('show-tools').checked === true")
+    assert browser.evaluate("document.getElementById('show-tools').closest('label').getClientRects().length > 0"), "the toggle is in the old page's menu"
+    assert "none" not in browser.evaluate(FOLDS), "the folds are drawn on the old page"
 
 
 def test_a_screen_row_opens_its_view_in_place_and_closes_the_menu(served, browser, monkeypatch):

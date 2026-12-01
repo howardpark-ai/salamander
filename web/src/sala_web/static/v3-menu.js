@@ -1,13 +1,18 @@
 "use strict";
 /* The /v3 page's everyday menu. The server puts this script in the page at /v3 only (index.html, <!--v3-->); the old page never loads it.
 
-   The ⋯ menu (#top-tools, which v3-bar.js put under the bar's buttons) holds, top to bottom, five short groups and the version line (v3.js):
+   The ⋯ menu (#top-tools, which v3-bar.js put under the bar's buttons) holds, top to bottom, short sections and the version line (v3.js). A section is a small
+   dim title over ONE box that holds its rows, and the gap between two sections is wider than the gap between two rows, so what belongs to what shows at a
+   glance. A title is never said again by its first row:
 
-     Screens     Chat, Overview, Pages            links to the page's own views (app.js goes to them in place)
-     Search      the sidebar's box, #side-q       the same form and input, moved: Ctrl+K and "/" and Enter work as they did
-     View        Color mode, Thinking & tool calls   (the page's own #menu-view, less its Chat / Terminal switch)
-     Settings    Language                         the sidebar foot's switch, moved
-     Advanced    one switch, the saved setting v3Advanced (api/prefs, saved by the page's savePrefs, as showTools is)
+     Screens     Chat, Overview, Pages            links to the page's own views (app.js goes to them in place); the open one has a tick
+     (search)    the sidebar's box, #side-q       no title: the box is the row. The same form and input, moved: Ctrl+K and "/" and Enter work as they did
+     View        Theme                            one icon button that steps Auto, Light, Dark (the page's own #menu-view keeps its Chat / Terminal switch for Advanced)
+     Settings    Language                         the sidebar foot's switch, moved, drawn small
+     (advanced)  one switch, no title             the saved setting v3Advanced (api/prefs, saved by the page's savePrefs)
+
+   The Shell button is not in the menu: it is an icon button on the bar, next to Reload (v3-bar.js). The page's thinking and tool-call toggle is not in the menu
+   either: /v3 always hides them (body.hide-tools is kept on below), and the toggle stays in the page, out of sight, because app.js reads and writes it.
 
    The session's facts (role, lane, tmux name) are hidden by v3-bar.css, and the Chat / Terminal switch by v3-menu.css. Every element the page wired is
    moved with `append`, never cloned, so its handlers stay on it.
@@ -19,8 +24,8 @@
 (function () {
   const $ = (s, r = document) => r.querySelector(s);
   const menu = $("#top-tools"), menuBtn = $("#top-menu-btn"), view = $("#menu-view");
-  const form = $("#side-search"), input = $("#side-q"), lang = $(".side-lang"), tools = $("#show-tools");
-  if (!menu || !menuBtn || !view || !form || !input || !lang || !tools || typeof SalaI18n === "undefined") return;   // a page without them is left as it is
+  const form = $("#side-search"), input = $("#side-q"), lang = $(".side-lang");
+  if (!menu || !menuBtn || !view || !form || !input || !lang || typeof SalaI18n === "undefined") return;   // a page without them is left as it is
   const I = SalaI18n;
 
   // an element whose words follow the language in place (data-i18n*, which SalaI18n.apply words again)
@@ -35,11 +40,22 @@
     n.append(...kids);
     return n;
   }
-  const head = (key, id) => el("h3", { class: "menu-head", id, text: key });
-  const section = (name, key, ...kids) => {
-    const h = head(key, "v3-h-" + name);
-    return el("section", { class: "menu-sec v3-sec", id: "v3-sec-" + name, "aria-labelledby": h.id }, h, ...kids);
+  // a section: a small title over one box (`v3-grp`) that holds its rows. With no title key the section is named for a screen reader only (aria-label)
+  const grp = (...rows) => el("div", { class: "v3-grp" }, ...rows);
+  const section = (name, key, ...rows) => {
+    if (!key) return el("section", { class: "menu-sec v3-sec", id: "v3-sec-" + name }, grp(...rows));
+    const h = el("h3", { class: "menu-head", id: "v3-h-" + name, text: key });
+    return el("section", { class: "menu-sec v3-sec", id: "v3-sec-" + name, "aria-labelledby": h.id }, h, grp(...rows));
   };
+  const named = (sec, key) => { sec.setAttribute("aria-label", I.t(key)); sec.setAttribute("data-i18n-aria-label", key); return sec; };
+  // small line icons (static markup of our own, on a 24 x 24 grid)
+  const TICK = '<svg class="v3-ck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  const ICON = {
+    "": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    light: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+    dark: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+  };
+  const svg = (inner) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + "</svg>";
 
   /* ---- the tooltip: one box, opened by the small button that names it ---- */
   const tip = el("div", { id: "v3-tip", class: "v3-tip", role: "note", hidden: "" });
@@ -99,7 +115,8 @@
   const addr = window.SalaAddress;
   const screens = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions"], ["pages", "v3.menu.pages", "#schedules"]];
   const links = screens.map(([name, key, hash]) => {
-    const a = el("a", { class: "v3-row v3-link", id: "v3-go-" + name, href: addr ? addr.path(hash) || "v3" : "v3", text: key });
+    const a = el("a", { class: "v3-row v3-link", id: "v3-go-" + name, href: addr ? addr.path(hash) || "v3" : "v3" }, el("span", { class: "v3-grow", text: key }));
+    a.insertAdjacentHTML("beforeend", TICK);
     a.addEventListener("click", () => { if (typeof setTopMenu === "function") setTopMenu(false); });
     return a;
   });
@@ -108,7 +125,7 @@
   /* ---- Search: the sidebar's own form, moved. No native title (the tooltip says it) ---- */
   input.removeAttribute("title");
   input.removeAttribute("data-i18n-title");
-  const sSearch = section("search", "common.search", el("div", { class: "v3-row v3-search" }, form, tipButton("ui.side.searchTip")));
+  const sSearch = named(section("search", null, el("div", { class: "v3-row v3-search" }, form, tipButton("ui.side.searchTip"))), "common.search");
   // Enter opens the results in place (the sidebar's own submit opens a new tab on a wide screen: that is the old page's way, and a tab leaves the app)
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -131,48 +148,44 @@
     input.select();
   }, true);
 
-  /* ---- View: the page's own section, less the Chat / Terminal switch (v3-menu.css); Color mode first, the thinking toggle with a tooltip ---- */
-  const toggle = tools.closest("label");
-  toggle.removeAttribute("title");
-  toggle.removeAttribute("data-i18n-title");
+  /* ---- View: the page's own section; its box holds one row, Theme, with one icon button (the Chat / Terminal switch stays above the box, for Advanced) ---- */
   const THEME = "sala-v3-theme", MODES = [["", "v3.menu.colorAuto"], ["light", "v3.menu.colorLight"], ["dark", "v3.menu.colorDark"]];
   const stored = () => { try { const v = localStorage.getItem(THEME); return v === "light" || v === "dark" ? v : ""; } catch { return ""; } };
   function paintMode() {
     const now = stored();
-    for (const b of colorRow.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.mode === now));
+    themeBtn.dataset.pref = now || "system";   // the icon shown follows it (v3-menu.css); the three icons stay in the button, so a press on one is never on a node that left the page
+    themeBtn.setAttribute("aria-label", I.t("v3.menu.color") + ": " + I.t(MODES.find(([m]) => m === now)[1]));
   }
   function setMode(mode) {
     try { if (mode) localStorage.setItem(THEME, mode); else localStorage.removeItem(THEME); } catch { /* not kept; it still applies to this page */ }
     if (mode) document.documentElement.setAttribute("data-theme", mode); else document.documentElement.removeAttribute("data-theme");
     paintMode();
   }
-  const seg = el("div", { class: "v3-seg", role: "group", label: "v3.menu.color" },
-    ...MODES.map(([mode, key]) => {
-      const b = el("button", { type: "button", class: "v3-seg-btn", text: key, "aria-pressed": "false" });
-      b.dataset.mode = mode;
-      b.addEventListener("click", () => setMode(mode));
-      return b;
-    }));
-  const colorRow = el("div", { class: "v3-row v3-color" }, el("span", { class: "v3-label", id: "v3-color-l", text: "v3.menu.color" }), tipButton("v3.menu.colorTip"), seg);
-  const toolsRow = el("div", { class: "v3-row v3-tools" });
-  toggle.before(colorRow);
-  toggle.before(toolsRow);
-  toolsRow.append(toggle, tipButton("ui.hdr.toolsTip"));
+  // one button: Auto, then Light, then Dark, then Auto again; its icon and its name say where it stands
+  const themeBtn = el("button", { type: "button", class: "v3-theme-btn", id: "v3-theme" });
+  themeBtn.innerHTML = Object.entries(ICON).map(([mode, inner]) => svg(inner).replace("<svg ", '<svg data-m="' + (mode || "system") + '" ')).join("");
+  themeBtn.addEventListener("click", () => { const i = MODES.findIndex(([m]) => m === stored()); setMode(MODES[(i + 1) % MODES.length][0]); });
+  view.append(grp(el("div", { class: "v3-row v3-color" }, el("span", { class: "v3-grow", id: "v3-color-l", text: "v3.menu.color" }), themeBtn)));
   setMode(stored());
+  I.onChange(paintMode);
+
+  /* ---- Thinking and tool calls are never shown on /v3: the page's class stays on whatever app.js does with the saved choice (the page's toggle is out of sight, v3-menu.css) ---- */
+  const pinHidden = () => { if (!document.body.classList.contains("hide-tools")) document.body.classList.add("hide-tools"); };
+  pinHidden();
 
   /* ---- Settings: the language switch, moved ---- */
-  const sSettings = section("settings", "v3.menu.settings", el("div", { class: "v3-row v3-lang" }, el("span", { class: "v3-label", id: "v3-lang-l", text: "side.lang" }), lang));
+  const sSettings = section("settings", "v3.menu.settings", el("div", { class: "v3-row v3-lang" }, el("span", { class: "v3-grow", id: "v3-lang-l", text: "side.lang" }), lang));
 
-  /* ---- Advanced: one switch, saved on the server (v3Advanced) ---- */
+  /* ---- Advanced: one switch, no title, saved on the server (v3Advanced) ---- */
   const adv = el("input", { type: "checkbox", id: "v3-advanced", role: "switch", class: "v3-switch" });
-  const sAdvanced = section("advanced", "v3.menu.advanced",
-    el("div", { class: "v3-row v3-adv" }, el("label", { class: "v3-label v3-adv-l", for: "v3-advanced", text: "v3.menu.advanced" }), tipButton("v3.menu.advancedTip"), adv));
+  const sAdvanced = named(section("advanced", null,
+    el("div", { class: "v3-row v3-adv" }, el("label", { class: "v3-grow v3-adv-l", for: "v3-advanced", text: "v3.menu.advanced" }), tipButton("v3.menu.advancedTip"), adv)), "v3.menu.advanced");
   const known = () => typeof state !== "undefined" && state.prefs && state.prefs.v3Advanced === true;
   adv.addEventListener("change", () => {
     if (typeof savePrefs === "function") savePrefs({ v3Advanced: adv.checked });
   });
 
-  /* ---- the order: Screens, Search, View, Settings, Advanced; the version line is last (v3.css) ---- */
+  /* ---- the order: Screens, Search, View, Settings, Advanced; the version line is last (v3-menu.css) ---- */
   menu.insertBefore(sScreens, view);   // after the hidden Session section: the first group has no rule above it (v3-bar.css)
   menu.insertBefore(sSearch, view);
   view.after(sSettings, sAdvanced);
@@ -190,6 +203,7 @@
     for (const a of links) { if (a.id === "v3-go-" + on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
   }
   function sync() {
+    pinHidden();
     if (document.body.classList.contains("top-menu-open")) onOpen(); else closeTip();
   }
   if (window.MutationObserver) new window.MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ["class"] });

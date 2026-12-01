@@ -1168,27 +1168,40 @@ header's status badge and the busy colour of the dot are not drawn (here and in 
 spinner at the end of the thread, nor the chat layer's working mark (`#chat > .cl-mark`), so a working session shows exactly one spinner in every view (`tests/test_v3_one_spinner_ui.py`). With `prefers-reduced-motion` the spinner is a still dot. `/` is unchanged. Tests: `tests/test_v3_work_ui.py`.
 
 **The bar.** `/v3` has no header row. In its place `#v3-bar` (markup in `index.html`, in a v3 block) is the first thing under the status bar: the
-chat strip's tabs (Your move, On it; `#chat-strip-wait`, with the lists they open) at the left, then Reload (`#menu-reload`) and the ⋯ button
-(`#top-menu-btn`) at the right end, and the ⋯ menu (`#top-tools`) opening under the two buttons. `static/v3-bar.js` moves the page's own elements into
-the bar with `append`, never a copy, so every handler `app.js` wired (the draft saved before a reload, the menu's open and close, Escape, a click
-outside) stays on them; a rebuilt strip draws inside `#chat-strip-wait`, which is moved whole, so a rebuild leaves the buttons alone. `layoutHeader`
-in `app.js` returns first thing under `data-ui="v3"`, so Shell and Reload do not fold into the menu a second time. `static/v3-bar.css` hides `#top` (the
-sidebar toggle, the name, the status badge, the busy dot and the Shell button with it) and the menu's Session rows (the role chip); `app.js` goes on
-writing the title and the status into the hidden header. Where the chat pane has no box (the overview, a page, the terminal) the bar holds the two
-buttons alone. The thread has the header's height more than at `/`. `tests/test_v3_bar.py` holds the markup, the script (under node) and the
-sheet's scope; `tests/test_v3_bar_ui.py` holds the positions, sizes, the draft kept through a reload, the menu, and that nothing in the bar shifts over the load.
+chat strip's tabs (Your move, On it; `#chat-strip-wait`, with the lists they open) at the left, then the Shell button (`#shell-btn`, an icon button), Reload
+(`#menu-reload`) and the ⋯ button (`#top-menu-btn`) at the right end, and the ⋯ menu (`#top-tools`) opening under the buttons. `static/v3-bar.js` moves the
+page's own elements into the bar with `append`, never a copy, so every handler `app.js` wired (the draft saved before a reload, the menu's open and close,
+Escape, a click outside, the shell drawer's open and close) stays on them; a rebuilt strip draws inside `#chat-strip-wait`, which is moved whole, so a rebuild
+leaves the buttons alone. The Shell button is on the bar with Advanced off as well as on: it is not gated, and neither is its drawer (the drawer loads its
+terminal only when it opens). It is drawn as an icon, 36 px square like the other two, with a 44 px tap area (`::after`); its name is its `aria-label`
+(`v3.bar.shell`), and the native `title` is dropped. `layoutHeader` in `app.js` returns first thing under `data-ui="v3"`, so Shell and Reload do not fold into
+the menu a second time. `static/v3-bar.css` hides `#top` (the sidebar toggle, the name, the status badge and the busy dot with it) and the menu's Session
+rows (the role chip); `app.js` goes on writing the title and the status into the hidden header. Where the chat pane has no box (the overview, a page, the
+terminal) the bar holds the three buttons alone. The thread has the header's height more than at `/`. `tests/test_v3_bar.py` holds the markup, the script
+(under node) and the sheet's scope; `tests/test_v3_bar_ui.py` holds the positions, sizes, the draft kept through a reload, the menu, and that nothing in the
+bar shifts over the load.
 
-**The menu.** On `/v3` the ⋯ menu holds five short groups, then the version line: Screens (Chat, Overview, Pages), Search (the sidebar's own `#side-search`
-form and `#side-q` input, moved, so Ctrl+K and `/` open the menu and put the cursor in the box, and Enter opens the results in place), View (Color mode, then
-Thinking & tool calls), Settings (Language, the sidebar foot's switch, moved) and Advanced (one switch). The session's facts and the Chat / Terminal switch
-are not drawn. `static/v3-menu.js` moves the page's elements with `append`, never a copy, and adds only the rows around them; `static/v3-menu.css` holds
-the sizes (every row and control is at least 44 px high) and the colours of what is new, set for the light and the dark scheme. The menu is one box, `width: max-content` (never wider than the window), over the thread with an opaque background; every row sits on one three-column grid (label, control, tooltip button), so the controls end on one line and the tooltip buttons on another, and no label wraps (the language switch is drawn as Color mode's segments). `tests/test_v3_menu_layout_ui.py` holds it at 1440 and 390 px, light and dark, in both languages. Color mode is Auto, Light or
-Dark, kept in this browser (`localStorage`, `sala-v3-theme`) and applied as `<html data-theme>`, which the page's sheets already read. The Advanced switch is the
-saved setting `v3Advanced` (*Preferences*, `PUT api/prefs`, through the page's `savePrefs` as `showTools` is); no view reads it yet. Explanatory text is a
-tooltip: a small button after the label opens one box (`#v3-tip`), a second click on it, a click outside or Escape closes it (Escape leaves the menu open);
-nothing opens on a hover or on focus alone, and no native `title` is left on what moved in. `tests/test_v3_menu_ui.py` holds the setting, the files, the rows
-in order, the sizes, the switch across a reload and another client, the search keys, every tooltip's four ways in and out, the language and colour changes and
-the menu's cost.
+**The menu.** On `/v3` the ⋯ menu holds five short sections, then the version line. A section is a small dim title over ONE rounded box that holds its
+rows, with a hairline between two rows; the gap between two sections (16 px) is wider than the gap between a title and its box (6 px), so what belongs to
+what shows at a glance, and a title is never said again by its first row. The sections: Screens (Chat, Overview, Pages; the open one has a tick), the search
+box (no title: the sidebar's own `#side-search` form and `#side-q` input, moved, so Ctrl+K and `/` open the menu and put the cursor in the box, and Enter opens
+the results in place), View (one row, Theme), Settings (Language, the sidebar foot's switch, moved and drawn small) and Advanced (one switch, no title). The
+session's facts and the Chat / Terminal switch are not drawn (with Advanced on they come back above the groups). The Shell button is on the bar, not in
+the menu. The page's *Thinking & tool calls* toggle is not in the menu either: `/v3` always hides thinking and tool folds, whatever `showTools` is saved as.
+`static/v3-menu.js` keeps `body.hide-tools` on (a `MutationObserver` over the body's classes puts it back when `applyShowTools` clears it) and
+`static/v3-menu.css` keeps the page's own `#show-tools` checkbox in the document, out of sight, because `app.js` reads and writes it; the saved `showTools`
+is not changed, and the old page keeps its toggle and its choice exactly as before. `static/v3-menu.js` moves the page's elements with `append`, never a copy,
+and adds only the rows around them; `static/v3-menu.css` holds the sizes (every row and control is at least 44 px high; the small EN / KO segment takes its 44 px
+tap area through `::after`) and the colours of what is new, set for the light and the dark scheme. The menu is a fixed 300 px (never wider than the window),
+over the thread with an opaque background. `tests/test_v3_menu_layout_ui.py` holds it at 1440 and 390 px, light and dark, in both languages. Theme is one icon
+button that steps Auto, Light, Dark and round (the icon and its `aria-label` say where it stands), kept in this browser (`localStorage`, `sala-v3-theme`) and
+applied as `<html data-theme>`, which the page's sheets already read. The Advanced switch is the saved setting `v3Advanced` (*Preferences*, `PUT api/prefs`,
+through the page's `savePrefs` as `showTools` is); with it on, the menu gains the Fleet tools section (Schedules, Machines, Usage analysis). Explanatory text
+is a tooltip: a small button after the label opens one box (`#v3-tip`), a second click on it, a click outside or Escape closes it (Escape leaves the menu
+open); nothing opens on a hover or on focus alone, and no native `title` is left on what moved in. `tests/test_v3_menu_ui.py` holds the setting, the files,
+the sections in order, that no title is said again and no label is in the menu twice, the one box per section, the one Theme button, the shell button on the
+bar with Advanced off, the folds hidden with `showTools` saved true, the sizes, the switch across a reload and another client, the search keys, every
+tooltip's four ways in and out, the language and theme changes and the menu's cost.
 
 ## Back
 

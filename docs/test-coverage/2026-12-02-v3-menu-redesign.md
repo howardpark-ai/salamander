@@ -1,0 +1,15 @@
+### The /v3 menu redesign and the Shell button on the bar: `web/tests/test_v3_menu_ui.py`, `test_v3_menu_layout_ui.py`, `test_v3_bar.py`, `test_v3_bar_ui.py`, `test_v3_advanced.py`, `test_v3_advanced_ui.py` (Wed Dec 2nd 2026)
+
+Why: the menu was reported as a mess that needed a redesign, and the earlier fix was reported done without anyone looking at the open menu. Titles said what their first row said again (View over "Color mode", Advanced over Advanced), rows of one group stood on the bare panel with nothing to say which belonged together, Color mode was three buttons plus a tip, the thinking toggle was a row nobody asked for, and the Shell button was an Advanced-only row of a menu. Now a section is a small title over one box that holds its rows, Theme is one button, Advanced is said once, the thinking and tool-call toggle is gone from the menu (`/v3` always hides them), and Shell is an icon button on the bar next to Reload with Advanced on or off.
+
+Added or changed (browser, 390 x 844 and 1000 or 1280 wide, light and dark):
+- no word is both a section's title and its first row's label, with Advanced off and on, in English and in Korean; no label is in the menu twice; Advanced is said once;
+- every section has exactly one box and every row of it is inside it; two rows of one box touch (a hairline), two sections are at least 12 px apart and further apart than two rows; a title is within 10 px over its box;
+- Theme is one button with one visible icon that steps Auto, Light, Dark and back, sets `<html data-theme>`, keeps it across a reload, and leaves the menu open on a press;
+- the Shell button is in the bar (not in the menu) with Advanced off, is drawn as an icon at least 32 px square with a hit at its centre, and opens and closes the drawer; with Advanced switched off while the drawer is open, the drawer stays open;
+- with `showTools` saved true, `/v3` still has `body.hide-tools`, tool and thinking folds are `display: none`, the page's toggle is out of sight, the menu has no "Thinking" text, and the saved value is unchanged; the old page keeps its toggle and shows the folds;
+- the EN / KO segment is small but each button takes a press 20 px above and below its centre; every other link, button and label in the menu is at least 44 px high.
+
+Held, no browser: the sheet's rules all sit under `html[data-ui="v3"]`; the menu script names no thinking-toggle word and keeps `hide-tools` on; both tables have `v3.bar.shell` and keep `ui.hdr.tools` for the old page, and neither has `v3.menu.colorTip`; the bar script puts the Shell button first in the bar with its own name and no `title`, and leaves a page without one alone; no gate row names the shell button or its drawer.
+
+Not covered, and why: the Shell terminal's own content (an iframe to ttyd, held by `test_v3_shell_ui.py` and `test_shell_drawer.py`); a real phone's tap on the 44 px area drawn by `::after` (the test presses 20 px off the centre in Chromium); the theme tip that said the choice is kept on this device only (dropped with the three buttons, as designed).

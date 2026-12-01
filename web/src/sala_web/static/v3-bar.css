@@ -2,11 +2,11 @@
    html[data-ui="v3"], so none can reach the old page.
 
    The header row is not drawn. The bar takes its place at the top of #main: the thread's tabs (#chat-strip-wait, moved into #v3-bar-strip) at the
-   left, Reload and the ⋯ button (#v3-bar-end) at the right end, the menu under the two buttons. The row is as high as the tabs (36 px and the rule),
+   left, Shell, Reload and the ⋯ button (#v3-bar-end) at the right end, the menu under the two buttons. The row is as high as the tabs (36 px and the rule),
    drawn or not, so the tabs coming in after the first read move nothing. */
 
 /* the header: hidden, not removed (app.js still writes the title and the status into it). Its sidebar toggle, the name, the status badge and the
-   busy dot are in it, so none is drawn, and neither is the Shell button, an advanced tool */
+   busy dot are in it, so none is drawn (the Shell button was moved out of it, to the bar: v3-bar.js) */
 html[data-ui="v3"] #top { display: none; }
 
 html[data-ui="v3"] #v3-bar {
@@ -35,6 +35,19 @@ html[data-ui="v3"] #v3-bar #top-menu-btn:not([hidden]) {
   display: inline-flex; align-items: center; justify-content: center;
   box-sizing: border-box; width: 36px; min-width: 36px; height: 36px; margin: 0; padding: 0;
 }
+
+/* the Shell button: the page's own, moved to the left of Reload; an icon only (its word is the aria-label), the same 36 px square as the two, with a 44 px tap
+   area (the bar is 37 px high, so the extra is drawn by ::after, which a press reaches). It is open-marked by the page's own aria-expanded. Not gated by Advanced */
+html[data-ui="v3"] #v3-bar #shell-btn {
+  order: 0; position: relative; display: inline-flex; align-items: center; justify-content: center;
+  box-sizing: border-box; width: 36px; min-width: 36px; height: 36px; margin: 0; padding: 0; isolation: auto;
+  border: 0; border-radius: 8px; background: none; color: var(--muted);
+}
+html[data-ui="v3"] #v3-bar #shell-btn::before { display: none; }
+html[data-ui="v3"] #v3-bar #shell-btn::after { content: ""; position: absolute; left: -4px; right: -4px; top: 50%; height: 44px; transform: translateY(-50%); }
+html[data-ui="v3"] #v3-bar #shell-btn .shell-label { display: none; }
+html[data-ui="v3"] #v3-bar #shell-btn:hover { background: var(--hover); color: var(--text); }
+html[data-ui="v3"] #v3-bar #shell-btn[aria-expanded="true"] { background: var(--hover); color: var(--accent); }
 
 /* the menu: the page's own, under the buttons and 8 px in from the bar's right edge, as the buttons are (also on the overview and the New session page, which hide it in the header) */
 html[data-ui="v3"] #v3-bar #top-tools { top: calc(100% + 4px); right: 8px; }
