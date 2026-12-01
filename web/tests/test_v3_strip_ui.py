@@ -24,7 +24,7 @@ import pytest
 
 from conftest import NAME
 from test_board_items_ui import wait_for
-from test_chat_onit_ui import MOVE_TAB, ONIT_TAB, click, key
+from test_chat_onit_ui import MOVE_TAB, ONIT_TAB, click, key, press_at
 from test_chat_session_view_ui import api_chat, open_page
 from test_i18n import EN, KO
 from test_v3_shell import INDEX, app_client, visits  # noqa: F401  (visits is an autouse fixture)
@@ -247,3 +247,24 @@ def test_the_old_page_keeps_its_links_and_has_no_button_or_facts(served, browser
     got = browser.evaluate("""({ buttons: document.querySelectorAll('#chat-strip-wait .v3-title').length, facts: document.querySelectorAll('#chat-strip-wait .v3-facts').length,
       links: [...document.querySelectorAll('#chat-strip-wait .wait-subj a.wait-link')].map((a) => [a.getAttribute('target'), a.getAttribute('href')]) })""")
     assert got["buttons"] == 0 and got["facts"] == 0 and len(got["links"]) == 4 and all(t == "_blank" and h for t, h in got["links"]), got
+
+
+BOXES = """(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
+  return { pin: r('#chat-strip-wait'), bar: r('#v3-bar'), end: r('#v3-bar-end') }; })()"""
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_press_anywhere_in_the_open_panels_box_keeps_it_and_a_press_in_the_chat_area_closes_it(served, browser, monkeypatch, size):
+    open_v3(browser, served, monkeypatch, size)
+    open_list(browser, MOVE_TAB)
+    b = browser.evaluate(BOXES)
+    pin, bar, mid = b["pin"], b["bar"], (b["pin"]["top"] + b["pin"]["bottom"]) / 2
+    # beside a row at the strip's right end, in the open list level with the bar's buttons (Reload and the menu: their own press is theirs), and the bar's width
+    # past the strip, level with the bottom of the list
+    for x, y in ((pin["right"] - 4, mid), ((bar["right"] + pin["right"]) / 2, pin["bottom"] - 6), (bar["right"] - 3, mid), (pin["left"] + 2, mid)):
+        press_at(browser, x, y)
+        assert browser.evaluate("!document.getElementById('chat-strip-wait-panel').hidden"), (x, y, b)
+    # a press in the chat area, below the open list, closes it
+    press_at(browser, (bar["left"] + bar["right"]) / 2, pin["bottom"] + 12)
+    assert browser.evaluate("document.getElementById('chat-strip-wait-panel').hidden"), b
+
