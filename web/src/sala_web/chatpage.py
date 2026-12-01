@@ -236,13 +236,36 @@ def _reply_since(path: Path, start: int, done_ms: int, strict: bool) -> tuple[tu
     return None, off
 
 
+RELEASED_ROW_S = 600   # a released ready row stays listed (gray, with Undo) this long after the click; a page that loads later does not draw it either
+
+
+def _gone(row: dict, released: dict[str, int], now: int) -> bool:
+    """Whether a ready row's reply was released long enough ago that the row is no longer listed."""
+    at = released.get(row.get("jump", {}).get("uuid"))
+    return at is not None and now - at > RELEASED_ROW_S
+
+
+def ready_uuids(lines: list[dict], path: Path | None, strict: bool, cache: dict) -> set[str]:
+    """The uuids of the replies the open ready lines point at (the same find as assemble's `jump`): the replies a click may release."""
+    out: set[str] = set()
+    for r in lines:
+        if "ready" in r and "done" not in r and path is not None:
+            hit = reply_pos(path, r["ready"] * 1000, strict, cache)
+            if hit is not None:
+                out.add(hit[1])
+    return out
+
+
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int,
-             motion_dir: Path, board_doc: dict, cache: dict, your_move: list[dict] | None = None, group: dict | None = None, web_base: str = "") -> dict:
+             motion_dir: Path, board_doc: dict, cache: dict, your_move: list[dict] | None = None, group: dict | None = None, web_base: str = "",
+             released: dict[str, int] | None = None) -> dict:
     """The whole answer of GET /api/chat for the configured session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts), and apart from it, what reply_pos found for each done line. `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
     `group`: stackshot's own name for that group, {"en", "ko"}, when its answer carried one (yourmove.py), else None: the strip's words use it in place of sala's own.
-    `motion` in the answer: the lines of `name` alone, the configured chat session (motion.py)."""
+    `motion` in the answer: the lines of `name` alone, the configured chat session (motion.py). `released`: the owner's released replies, {uuid: epoch seconds}
+    (released.py): a ready row whose reply is in it carries `released` (that time) and stays listed RELEASED_ROW_S after it (the gray row with Undo that every
+    tab polls), then is left out."""
     kept_today, kept_lines, floor, ask = 0, 0, False, None
     counts, replies = cache.setdefault("counts", {}), cache.setdefault("replies", {})   # apart: emptying the one leaves the other
     present = "absent"
@@ -290,6 +313,11 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
             hit = reply_pos(path, row["ready"] * 1000, status in ("busy", "waiting"), replies)
             if hit is not None:
                 row["jump"] = {"pos": hit[0], "uuid": hit[1], "session": sess.session_id}
+    motion = [r for r in motion if not _gone(r, released or {}, now_ms // 1000)]
+    for row in motion:
+        at = (released or {}).get(row.get("jump", {}).get("uuid"))
+        if at is not None:
+            row["released"] = at
     derived = PD.row(ask, status in ("busy", "waiting"), lines, now_ms)   # never stored, outside the 8-line limit of real lines
     if derived is not None:
         motion.append(derived)

@@ -426,29 +426,84 @@ console.log(JSON.stringify([chatBackShow({ text: "t", ready: 5, jump }, "chat-te
 
 
 @needs_node
-def test_a_press_on_a_ready_row_opens_its_reply_the_keys_on_the_row_do_the_same_and_a_link_or_a_row_without_a_jump_does_not():
+def test_a_press_on_a_ready_row_sends_its_reply_to_the_chat_then_opens_it_the_keys_do_the_same_and_a_link_or_a_row_without_a_jump_does_not():
     got = helpers(r"""
-const opened = [];
+const opened = [], posts = [], marks = [];
 const openAt = (...a) => opened.push(a);
+const loadChatMarks = () => marks.push(1);
+let answer = { ok: true };
+const apiFetch = async (url, opts) => { posts.push([url, opts.method, JSON.parse(opts.body)]); return answer; };
+chatView.confirming = new Set(); chatView.ui = { waitNote: { textContent: "" } };
 const jump = { pos: 4096, uuid: "u-1", session: "sid-1" };
 const row = chatBackRow({ text: "t", at: 1, ready: 5, jump }, 2000), none = chatBackRow({ text: "t", at: 1, ready: 5 }, 2000), work = chatBackRow({ text: "t", at: 1, jump }, 2000);
 const link = { closest: (s) => (s === "a, button" ? {} : null) }, plainKid = { closest: () => null };
 const fire = (r, t, e) => (r.listeners[t] || []).forEach((f) => f(e));
-const out = {};
-fire(row, "click", { target: plainKid }); out.click = opened.length;
-fire(row, "click", { target: link }); out.link = opened.length;
-let prevented = 0;
-fire(row, "keydown", { target: row, key: "Enter", preventDefault() { prevented++; } }); out.enter = opened.length;
-fire(row, "keydown", { target: row, key: " ", preventDefault() { prevented++; } }); out.space = opened.length;
-fire(row, "keydown", { target: link, key: "Enter", preventDefault() { prevented++; } }); fire(row, "keydown", { target: row, key: "a", preventDefault() { prevented++; } }); out.other = opened.length;
-out.prevented = prevented;
-fire(none, "click", { target: plainKid }); fire(none, "keydown", { target: none, key: "Enter", preventDefault() {} }); out.noJump = opened.length;
-out.working = (work.listeners.click || []).length + (work.listeners.keydown || []).length;
-console.log(JSON.stringify([opened, out]));
+const settle = () => new Promise((r) => setImmediate(r));
+(async () => {
+  const out = {};
+  fire(row, "click", { target: plainKid }); await settle(); out.click = [posts.length, opened.length];
+  fire(row, "click", { target: link }); await settle(); out.link = [posts.length, opened.length];
+  let prevented = 0;
+  fire(row, "keydown", { target: row, key: "Enter", preventDefault() { prevented++; } }); await settle(); out.enter = [posts.length, opened.length];
+  fire(row, "keydown", { target: row, key: " ", preventDefault() { prevented++; } }); await settle(); out.space = [posts.length, opened.length];
+  fire(row, "keydown", { target: link, key: "Enter", preventDefault() { prevented++; } }); fire(row, "keydown", { target: row, key: "a", preventDefault() { prevented++; } }); await settle(); out.other = [posts.length, opened.length];
+  out.prevented = prevented;
+  fire(none, "click", { target: plainKid }); fire(none, "keydown", { target: none, key: "Enter", preventDefault() {} }); await settle(); out.noJump = [posts.length, opened.length];
+  out.working = (work.listeners.click || []).length + (work.listeners.keydown || []).length;
+  answer = { ok: false }; fire(row, "click", { target: plainKid }); await settle();
+  out.refused = [posts.length, opened.length, chatView.ui.waitNote.textContent, marks.length];
+  console.log(JSON.stringify([opened, posts, out]));
+})();
 """)
-    opened, out = got
+    opened, posts, out = got
     assert opened == [["chat-test-ada", "u-1", {"pos": 4096, "session": "sid-1"}]] * 3
-    assert out == {"click": 1, "link": 1, "enter": 2, "space": 3, "other": 3, "prevented": 2, "noJump": 3, "working": 1}   # a working row has only the long press's own click guard
+    assert posts == [["api/chat/released", "POST", {"session": "chat-test-ada", "uuid": "u-1", "undo": False}]] * 4
+    # a working row has only the long press's own click guard; a refusal opens nothing and reads the list again
+    assert out == {"click": [1, 1], "link": [1, 1], "enter": [2, 2], "space": [3, 3], "other": [3, 3], "prevented": 2, "noJump": [3, 3], "working": 1,
+                   "refused": [4, 3, "Could not change that. The list was read again.", 4]}
+
+
+@needs_node
+def test_a_released_row_is_gray_has_no_press_of_its_own_and_an_undo_button_that_takes_the_reply_out_again():
+    got = helpers(r"""
+const posts = [], marks = [], layer = [];
+const loadChatMarks = () => marks.push(1);
+globalThis.SalaThreadLayer = { refresh: () => layer.push(1) };
+const apiFetch = async (url, opts) => { posts.push([url, JSON.parse(opts.body)]); return { ok: true }; };
+const openAt = () => { throw new Error("an undo opens nothing"); };
+chatView.confirming = new Set(); chatView.ui = { waitNote: { textContent: "" } };
+const jump = { pos: 4096, uuid: "u-1", session: "sid-1" };
+const sent = chatBackRow({ text: "t", at: 1, ready: 5, jump, released: 9 }, 2000);
+const line = sent.kids[0], state = line.kids.filter((k) => k.cls.startsWith("back-state")).map((k) => [k.cls, k.text]), undo = line.kids.find((k) => k.cls === "back-undo");
+(async () => {
+  undo.listeners.click.forEach((f) => f({}));
+  await new Promise((r) => setImmediate(r));
+  console.log(JSON.stringify([sent.cls, sent.attrs, (sent.listeners.keydown || []).length, state, undo.tag, undo.attrs.type, undo.text, posts, layer.length, marks.length]));
+})();
+""")
+    # gray (the `released` class, never `ready`), not a button itself (no role, no key), the state word, and one Undo button that posts the undo, reads the thread and the list again
+    assert got[:4] == ["wait-row back-row released", {}, 0, [["back-state released", "In chat"]]]
+    assert got[4] == "button" and got[6] == "Undo" and got[7:] == [[["api/chat/released", {"session": "chat-test-ada", "uuid": "u-1", "undo": True}]], 1, 1]
+
+
+@needs_node
+def test_the_rows_of_replies_released_before_this_page_loaded_are_not_drawn_and_a_change_made_elsewhere_reads_the_thread_again():
+    got = helpers(r"""
+const layer = [];
+globalThis.SalaThreadLayer = { refresh: () => layer.push(1) };
+chatView.boot = null; chatView.rel = null;
+const row = (u, released) => ({ text: u, at: 1, ready: 5, jump: { pos: 1, uuid: u, session: "s" }, ...(released ? { released } : {}) });
+const step = (motion) => { const d = { motion }; chatReleased(d); return [d.motion.map((m) => m.text), layer.length]; };
+const w = { text: "w", at: 1 };
+console.log(JSON.stringify([
+  step([row("a", 9), row("b"), w]),        // the page's first answer: "a" was released before it loaded
+  step([row("a", 9), row("b", 12), w]),    // "b" released in another tab
+  step([row("a", 9), row("b"), w]),        // and undone there
+  step([row("a"), row("b"), w]),           // "a" undone: its row shows again
+  step([row("a"), row("b"), w]),           // nothing changed: nothing read
+]));
+""")
+    assert got == [[["b", "w"], 0], [["b", "w"], 1], [["b", "w"], 2], [["a", "b", "w"], 3], [["a", "b", "w"], 3]]
 
 @needs_node
 def test_a_tap_closes_the_open_list_only_when_it_lands_outside_the_pinned_part_on_a_node_still_in_the_page():
