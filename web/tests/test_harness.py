@@ -19,7 +19,7 @@ from sala_web.app import create_app
 from sala_web.config import Settings
 
 SAMPLE = Path(__file__).parent / "fixtures" / "harness-catalog-sample.json"
-KEYS = {"harness", "rule", "kind", "is_code", "lead", "where", "strength", "virtues",
+KEYS = {"harness", "rule", "rule_ko", "kind", "is_code", "lead", "where", "strength", "virtues",
         "last_fired", "misfire_count", "owner", "enforced_by", "link_evidence"}
 ABSENT = {"last_fired": None, "misfire_count": None, "owner": None, "enforced_by": [], "link_evidence": {}}   # a row that carries none of the details fields
 
@@ -96,7 +96,7 @@ def test_rows_without_a_harness_or_a_rule_are_dropped_and_counted_and_unknown_va
     odd = d["rows"][1]
     assert odd["kind"] == "script" and odd["strength"] == "sometimes" and odd["lead"] is None     # kept as given; an empty lead is none
     assert odd["is_code"] is None and odd["virtues"] == {"strength": "", "token": "12", "speed": "", "compute": "", "availability": "", "coherence": "ok"}
-    assert d["rows"][2] == {"harness": "e", "rule": "bare", "kind": "", "is_code": None, "lead": None, "where": "", "strength": "", "virtues": dict.fromkeys(H.VIRTUES, ""), **ABSENT}
+    assert d["rows"][2] == {"harness": "e", "rule": "bare", "rule_ko": None, "kind": "", "is_code": None, "lead": None, "where": "", "strength": "", "virtues": dict.fromkeys(H.VIRTUES, ""), **ABSENT}
 
 
 def test_a_long_value_is_cut_and_a_huge_list_is_capped_and_counted(tmp_path, monkeypatch):
@@ -213,3 +213,15 @@ def test_the_details_lists_are_capped_and_their_values_cut(tmp_path):
     r = H.load(write(tmp_path, {"rows": [row]}))["rows"][0]
     assert len(r["enforced_by"]) == H.MAX_LIST and len(r["link_evidence"]) == H.MAX_LIST
     assert {len(v) for v in r["link_evidence"].values()} == {H.LIMIT}
+
+
+KO_RULE = ("\uba54\ubaa8\ub294 \uc9e7\uac8c \uc4f0\uace0 \ub0a0\uc9dc\ub97c \ubd99\uc774\uba70, \uc624\ub798\ub418\uc5b4 \ub354\ub294 \uc4f0\uc774\uc9c0 \uc54a\ub294 \uae30\ub85d\uc740 "
+           "\uaddc\uce59 \ub2f4\ub2f9\uc790\uac00 \uc815\ub9ac\ud55c \ub4a4\uc5d0 \uc9c0\uc6c1\ub2c8\ub2e4.")
+
+
+def test_rule_ko_is_passed_through_as_text_and_a_missing_or_empty_one_is_none(tmp_path):
+    by = {r["harness"]: r for r in H.load(SAMPLE)["rows"]}
+    assert by["RULES.md:72"]["rule_ko"] == KO_RULE
+    assert by["RULES.md:32"]["rule_ko"] is None and by["reply-check.py"]["rule_ko"] is None     # null in the file; a code row has no key
+    p = write(tmp_path, {"rows": [{"harness": "a", "rule": "r", "rule_ko": "  x  "}, {"harness": "b", "rule": "r", "rule_ko": ""}, {"harness": "c", "rule": "r", "rule_ko": []}]})
+    assert [r["rule_ko"] for r in H.load(p)["rows"]] == ["x", None, None]

@@ -40,6 +40,7 @@ state with the path, and `GET /api/harness` answers `{"ok": false, "reason": ...
 | `generated_at` | ISO-8601 time the file was made, with an explicit offset (KST at present, such as `+09:00`; a `Z` form is read too); the page shows it in KST as `Mon Nov 30th 19:59`, and a value that does not parse as written |
 | `harness` | a `file:line` or a job name (required) |
 | `rule` | what it enforces, one line (required) |
+| `rule_ko` | a Korean summary line of the rule, on `rulebook` rows; a string or `null`, and code rows may leave the key out. The page shows it as the row's main line with the English `rule` under it, smaller; `null` or absent: the English rule alone |
 | `kind` | `mod`, `hook`, `tool`, `server-check`, `job`, `skill` or `rulebook`; any other word is shown as written, the row is never dropped |
 | `is_code` | `true` when code enforces the rule (the *Mechanisms* chip), `false` otherwise (the *Rules* chip); absent, the row is in neither chip |
 | `lead` | the lead session of the project that holds it; `null` or absent: the page shows a dash and never infers one |
