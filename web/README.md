@@ -2114,6 +2114,24 @@ In the chat session's own layer the transcript's copy of a question is not drawn
 
 The two routes: `GET /api/s/<pid>/dialog` is `{"card": null}` or `{"card": {"kind": "choice" | "multi", "text", "title", "options": [{"n", "label", "description", "checked"}], "focus"}}`, with `"button": "Submit" | "Next"` on a multi-select card (the row under the options: "Next" on a question that is not the last one, where the card's Send button reads Next too) and `"preview": true | false` on a choice card (see **A question with previews** below). `POST /api/s/<pid>/dialog` takes `{"expect": "<text>", "key": "<option number>" | "esc"}` for a choice or `{"expect": "<text>", "picks": [<option numbers>]}` for a multi-select question and answers `{ok, sent: [keys]}`. A choice gets exactly one key, except on a question with previews: there a digit only moves the focus, so the route sends Enter after it, and only when the screen then shows that same question, still with its preview, with the focus on that number (a focus elsewhere is a 409 and no Enter; any other screen gets no Enter). The multi-select route walks Down to the row it reads as the button (Submit or Next) and presses Enter there. Only a digit, Escape, Down and Enter are ever sent, and only under the pane's send lock to the session's own pane. The side-by-side preview layout and the Next row are read from the CLI 2.1.332 binary and from synthetic screens (`tests/fixtures/synthetic-ask-*.txt`), not yet from a real pane. Tests: `tests/test_question_card.py` (the screen's reading and the answers against a simulated pane), `tests/test_question_card_ui.py` (the card, its taps and no sideways scroll at 1280, 390, 360 and 320 px).
 
+## Said vouch
+
+The board lets a front agent's relay of the owner's words lift a wait only when the words are proven to be typed by him. The board cannot read a transcript; sala-web can, so it
+tells the board over sala's own key (`vouch.py`).
+
+- **What is vouched.** For each live front agent (the roles map says `front`; a Slack agent is left out) a message the owner typed, as `chatturns.classify_user` says (the chat view's rule: not a line sala typed, a peer's message, a task
+  notice, a hook's or sdk prompt, nor a `!` command), of at most 4000 characters and at least 8 that are not spaces, and not older than 15 minutes. It is posted as `POST /client/said-vouch`
+  `{"sender": "sala", "agent", "text", "ts"}` with the message's own time in epoch seconds. A message vouched twice is harmless (the board keeps one entry).
+- **To whom.** Only the board address the other calls use (`client.url`), with sala's pass (`formpass.py`; with no pass nothing is sent: the machine token is never used for this call).
+- **When.** The transcripts are statted every 4 seconds and only a file that grew is read, from a byte offset kept for it, so a message is vouched within about 10 seconds. The front list is read on each cycle.
+- **State.** `$XDG_STATE_HOME/salamander/said-vouch.json` (`SALA_WEB_SALA_STATE`) holds, per agent, the transcript's file name, the offset read and the last uuids vouched: no text. After a restart nothing is replayed.
+- **The switch.** `SALA_WEB_SAID_VOUCH=off` (environment or sala's config file); on by default.
+- **When the board does not take it.** A 404 (the endpoint is not live), a 5xx, a network error or no pass: the message waits and the task backs off 30 s, doubling to 10 minutes, and goes on when the board answers; a 403 the same; a 400 skips only that
+  message (no wait; the other messages and agents go on in the same cycle). The page and the rest of the app are never held up.
+- **What is logged.** One line per cause (the status, or "not reached", or "no pass") until a call succeeds, in the service's journal. Never the text, the pass or the address.
+
+`tests/test_vouch.py` runs it against a stand-in board and key script.
+
 ## Operation log pages
 
 `GET /op/<id>` serves the log of one `sala op` operation (salamander's `lib/op.sh`), as `text/plain; charset=utf-8`. The operation's Slack post ends in a link to it, `<https://<host>/op/<id>|log>`, when sala's web
@@ -2486,6 +2504,7 @@ Settings (environment):
 | `SALA_WEB_STACKSHOT_WEB` | the board as a phone reaches it; an item's page is `<this>/items/<n>`. Unset: `[instance] board_url` in `~/.config/stackshot/stackshot.toml`, else empty, and an item in `api/board-items` carries no link. Set to an empty string to turn the links off |
 | `SALA_WEB_SALA_CMD` | `sala`: the command the New session form queues through (`<this> op spawn …`, `<this> spawn --suggest-name …`), split on spaces; a bare name is looked for on PATH, then at `~/.local/bin/sala` and `~/salamander/bin/salamander` |
 | `SALA_WEB_V3_LINK` | off. Also read from sala's config file. `1`, `on`, `yes` or `true` adds the row that opens `/v3` to the old page's ⋯ menu (*The page at /v3*) |
+| `SALA_WEB_SAID_VOUCH` | on. Also read from sala's config file. `0`, `off`, `no` or `false` turns the said-vouch task off (*Said vouch*); read on each cycle, so no restart is needed |
 | `SALA_WEB_SALA_STATE` | `$XDG_STATE_HOME/salamander`: sala's state, where the queue's markers are read (`ops/<id>.op`) |
 | `SALA_WEB_STACKSHOT_STATE` | `[paths] state` in `stackshot.toml`, else `$XDG_STATE_HOME/stackshot`: stackshot's state folder, where the Machines tab reads `site/versions.json` and `clients/fleet/<letter>/machine.json` (*Machines*) |
 | `SALA_WEB_FLEET_NAMES` | `[paths] fleet_names` in `stackshot.toml`, else none: the fleet's names file (a TSV of OS hostname, fleet name, board letter) that gives the Machines tab its names (read through sala's machine list, which also reads the files beside it) |
