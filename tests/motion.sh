@@ -484,19 +484,19 @@ out=$($S add "Asked, worker" --item "demo#31" --asked --for chat-test 2>&1); rc=
 $S done "x" --asked --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--asked on done: exit 2" || bad "asked on done"
 # a bare number given to --item is the board's item of that number: it is read, refused and stored as board#N
 rm -rf "$D"
-echo open > "$T/items/board_2170"; echo demo-engineer > "$T/movers/board_2170"
-echo open > "$T/items/board_2171"; echo demo-worker > "$T/movers/board_2171"
+echo open > "$T/items/board_51"; echo demo-engineer > "$T/movers/board_51"
+echo open > "$T/items/board_52"; echo demo-worker > "$T/movers/board_52"
 $S add "Plain line" --for chat-test >/dev/null; before=$(cat "$D/chat-test.json")
-out=$($S add "Bare lead line" --item 2170 --for chat-test 2>"$T/err"); rc=$?
-[ "$rc" = 2 ] && [ -z "$out" ] && has "$(cat "$T/err")" "refused: item board#2170 is a build item moved by a lead session" && [ "$(cat "$D/chat-test.json")" = "$before" ] \
-    && ok "add --item 2170: a bare number on an open lead-moved item is refused (exit 2) and nothing is written" || bad "bare lead refusal: rc=$rc out=[$out] err=[$(cat "$T/err")]"
-out=$($S add "Bare lead line" --item 2170 --asked --for chat-test 2>&1); rc=$?
-[ "$rc" = 0 ] && has "$out" "added" && $S list --json --for chat-test | grep -q '"item": "board#2170"' && ! $S list --json --for chat-test | grep -q '"item": "2170"' \
-    && ok "add --item 2170 --asked: the line is added and stored as board#2170" || bad "bare lead --asked: rc=$rc [$out]"
-out=$($S add "Bare worker line" --item 2171 --for chat-test 2>&1); rc=$?
-[ "$rc" = 0 ] && has "$out" "added" && ! has "$out" "refused" && $S list --json --for chat-test | grep -q '"item": "board#2171"' \
-    && ok "add --item 2171: a bare number on a non-lead item is added and stored as board#2171" || bad "bare worker: rc=$rc [$out]"
-out=$($S add "Form line" --item board#2170 --for chat-test 2>"$T/err"); rc=$?; out2=$($S add "Form line" --item 2170 --for chat-test 2>"$T/err2"); rc2=$?
+out=$($S add "Bare lead line" --item 51 --for chat-test 2>"$T/err"); rc=$?
+[ "$rc" = 2 ] && [ -z "$out" ] && has "$(cat "$T/err")" "refused: item board#51 is a build item moved by a lead session" && [ "$(cat "$D/chat-test.json")" = "$before" ] \
+    && ok "add --item 51: a bare number on an open lead-moved item is refused (exit 2) and nothing is written" || bad "bare lead refusal: rc=$rc out=[$out] err=[$(cat "$T/err")]"
+out=$($S add "Bare lead line" --item 51 --asked --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "added" && $S list --json --for chat-test | grep -q '"item": "board#51"' && ! $S list --json --for chat-test | grep -q '"item": "51"' \
+    && ok "add --item 51 --asked: the line is added and stored as board#51" || bad "bare lead --asked: rc=$rc [$out]"
+out=$($S add "Bare worker line" --item 52 --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "added" && ! has "$out" "refused" && $S list --json --for chat-test | grep -q '"item": "board#52"' \
+    && ok "add --item 52: a bare number on a non-lead item is added and stored as board#52" || bad "bare worker: rc=$rc [$out]"
+out=$($S add "Form line" --item board#51 --for chat-test 2>"$T/err"); rc=$?; out2=$($S add "Form line" --item 51 --for chat-test 2>"$T/err2"); rc2=$?
 [ "$rc" = 2 ] && [ "$rc2" = 2 ] && [ "$out" = "$out2" ] && [ "$(cat "$T/err")" = "$(cat "$T/err2")" ] \
     && ok "add --item: a bare number and board#N give the same answer" || bad "bare vs board#: rc=$rc/$rc2 [$out] [$out2]"
 out=$($S add "Seven digits" --item 1234567 --for chat-test 2>&1); rc=$?
