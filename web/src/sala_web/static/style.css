@@ -472,6 +472,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .wait-subj :is(.wait-title, .wait-link) { grid-column: 1 / -1; grid-row: 2; display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #chat-strip-wait .wait-link { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: 2px; }
 #chat-strip-wait .wait-link:hover { text-decoration-color: currentColor; }
+#chat-strip-wait .wait-subj .wait-link, #chat-strip-wait .wait-subj .wait-link:hover { text-decoration: none; }   /* a row's title is a link by its place and its cursor, with no line under it; the result link keeps its line */
 #chat-strip-wait .new { grid-column: 2; grid-row: 1; margin-inline-end: 8px; display: inline-block; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 20px; padding: 0 8px; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
 #chat-strip-wait .wait-err { font-size: 12px; color: var(--warn); overflow-wrap: anywhere; }
 /* what a row says or does at the end of its line: a done line's mark, its result (a link or a jump), and its reply and confirm buttons; the second list's since text */
