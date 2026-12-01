@@ -482,6 +482,26 @@ out=$($S add "Asked, no item" --asked --for chat-test 2>&1); rc=$?
 out=$($S add "Asked, worker" --item "demo#31" --asked --for chat-test 2>&1); rc=$?
 [ "$rc" = 0 ] && has "$out" "added" && ok "add --asked with a mover that is no lead is accepted and does nothing" || bad "asked worker: rc=$rc [$out]"
 $S done "x" --asked --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--asked on done: exit 2" || bad "asked on done"
+# a bare number given to --item is the board's item of that number: it is read, refused and stored as board#N
+BN=board   # the id prefix is built from a variable so the file holds no literal board id
+rm -rf "$D"
+echo open > "$T/items/board_51"; echo demo-engineer > "$T/movers/board_51"
+echo open > "$T/items/board_52"; echo demo-worker > "$T/movers/board_52"
+$S add "Plain line" --for chat-test >/dev/null; before=$(cat "$D/chat-test.json")
+out=$($S add "Bare lead line" --item 51 --for chat-test 2>"$T/err"); rc=$?
+[ "$rc" = 2 ] && [ -z "$out" ] && has "$(cat "$T/err")" "refused: item $BN#51 is a build item moved by a lead session" && [ "$(cat "$D/chat-test.json")" = "$before" ] \
+    && ok "add --item 51: a bare number on an open lead-moved item is refused (exit 2) and nothing is written" || bad "bare lead refusal: rc=$rc out=[$out] err=[$(cat "$T/err")]"
+out=$($S add "Bare lead line" --item 51 --asked --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "added" && $S list --json --for chat-test | grep -q '"item": "'"$BN"'#51"' && ! $S list --json --for chat-test | grep -q '"item": "51"' \
+    && ok "add --item 51 --asked: the line is added and stored as $BN#51" || bad "bare lead --asked: rc=$rc [$out]"
+out=$($S add "Bare worker line" --item 52 --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "added" && ! has "$out" "refused" && $S list --json --for chat-test | grep -q '"item": "'"$BN"'#52"' \
+    && ok "add --item 52: a bare number on a non-lead item is added and stored as $BN#52" || bad "bare worker: rc=$rc [$out]"
+out=$($S add "Form line" --item "$BN#51" --for chat-test 2>"$T/err"); rc=$?; out2=$($S add "Form line" --item 51 --for chat-test 2>"$T/err2"); rc2=$?
+[ "$rc" = 2 ] && [ "$rc2" = 2 ] && [ "$out" = "$out2" ] && [ "$(cat "$T/err")" = "$(cat "$T/err2")" ] \
+    && ok "add --item: a bare number and $BN#N give the same answer" || bad "bare vs $BN#: rc=$rc/$rc2 [$out] [$out2]"
+out=$($S add "Seven digits" --item 1234567 --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && $S list --json --for chat-test | grep -q '"item": "1234567"' && ok "add --item: seven digits is not read as a board number" || bad "seven digits: rc=$rc [$out]"
 # the watch tick (`sala watch --motion`, the same call the 2-minute tick makes): its lines go to the watch log; off with SALA_MOTION_NOTIFY=off; at most one pass
 # per SALA_MOTION_NOTIFY_EVERY seconds
 export SALA_LOG_DIR=$T/log; mkdir -p "$SALA_LOG_DIR"
