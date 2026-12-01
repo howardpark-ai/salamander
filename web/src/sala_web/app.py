@@ -14,6 +14,8 @@ none itself):
        /usage, /lane/<id>,        above them) and its other tabs, a lane's details, the New session page and its quick form, the search
        /new, /side, /search,      results, and the Harness page (/harness). The page reads the view from the address. /s/ with no name is a 404. An address of before
                                   (/#s=<name>, /#sessions) reaches the server as "/"; the page rewrites it to the view's path
+  GET  /v3/chat                   the /v3 page opened on the chat session's chat view (the strip and panel, the kept-back replies); a 302 to `../v3` (the /v3
+                                  root) when no chat session is set. /v3/s/<chat session> is the same session as a plain session view (every turn, no strip)
   GET  /terminal                  the full-size terminal: ttyd's page in a frame filling the window, ?arg=<tmux session> (static/terminal.html)
   GET  /chat                      an address kept for the chat session (SALA_CHAT_SESSION): a 302 to `./s/<session>` (sala's own view of it; web/README.md,
                                   *The chat session in sala's own view*), or to `./` when no session is set. Relative, so it resolves against the host and
@@ -193,7 +195,8 @@ none itself):
                                   and the rest from it on, with `before`/`start` and `after` (the cursor for the next newer page)/`end`
                                   (true: the end of the file is in); ?after=<cursor> gives the n messages from it on, `after` and
                                   `end`. One of before, around and after; each cursor is checked the same way (400 when bad).
-                                  For the chat session (SALA_CHAT_SESSION) alone the turns its owner did not start are kept back
+                                  For the chat session (SALA_CHAT_SESSION) alone, and not with ?all=1 (the plain session view at
+                                  /v3/s/<name> asks every turn, as for any session), the turns its owner did not start are kept back
                                   (chatkeep.py; web/README.md, *The chat session in sala's own view*): each is ONE message {uuid,
                                   role "kept", ts, blocks [], kept: {src: {kind, name}, what, did, open}} in place of its lines, a page holds
                                   whole turns (every cursor is the start of a turn), and a turn he started is whole. A page may also
@@ -202,7 +205,7 @@ none itself):
                                   carries `cards` (chatkeep.with_cards, chatpage.cards's rule): [{kind: "mockup" | "artifact",
                                   url, title, n (mockup only)}], at most 6, each address once; nothing is fetched
   GET  /api/s/<pid>/stream        SSE: "version", "reset" with the last 200 messages, then "append", "status" and "live" events
-                                  (the chat session's carry the same kept lines as its transcript: a kept message sent again with its
+                                  (also ?all=1: every turn, none kept back; the chat session's carry the same kept lines as its transcript: a kept message sent again with its
                                   uuid replaces the first, one with "gone" withdraws it; a reply that links a mockup or an artifact
                                   carries its `cards`, as in the transcript).
                                   "live" is the pane of a running `!` command: Claude Code writes a `!` command's
@@ -875,6 +878,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def session_page_v3(request: Request) -> Response:
         return await session_page(request, ui="v3")
 
+    async def chat_page_v3(request: Request) -> Response:
+        # /v3/chat is the chat session's chat view (the page reads the address "#chat", static/address.js); /v3/s/<name> is the same session as a plain session view.
+        # With no chat session set there is no chat view: the /v3 root (relative, like /chat below, so a path prefix is kept)
+        if not chat_session():
+            return RedirectResponse("../v3", status_code=302)
+        return await index(request, ui="v3")
+
     async def terminal_page(request: Request) -> Response:
         # the full-size terminal (the Shell drawer's "Open full size", the old /?arg= links): ttyd's page in a frame that fills the
         # window, so that the clipboard code (static/termclip.js) is on it; bare /tty/ in a tab has none. Under the same login as
@@ -1325,7 +1335,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         after = request.query_params.get("after")
         if sum(x is not None for x in (before, around, after)) > 1:
             return _err(400, "give one of before, around and after")
-        if _is_chat(s):   # the chat session: the turns its owner did not start are kept back (chatkeep.py), the same pages otherwise
+        if _keeps_back(request, s):   # the chat session's chat view: the turns its owner did not start are kept back (chatkeep.py), the same pages otherwise
             return await _chat_transcript_reply(s, path, n, before, around, after, request.headers.get("host", ""))
         # a page around a line (a Search result's pos) or after a cursor a page gave: a byte offset into this session's own
         # transcript, checked as `before` is; `after` is the cursor for the next newer page, `end` that the live end is in
@@ -1355,6 +1365,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     def _is_chat(s: S.Session) -> bool:
         return bool(s.name) and s.name == chat_session()
+
+    def _keeps_back(request: Request, s: S.Session) -> bool:
+        """The chat session's reads keep back the turns its owner did not start, unless the page asks for every turn (?all=1: the plain session view at /v3/s/<name>)."""
+        return _is_chat(s) and request.query_params.get("all") != "1"
 
     async def _chat_transcript_reply(s: S.Session, path: Path, n: int, before, around, after, host: str = "") -> Response:
         """_transcript_reply for the chat session: the same JSON, from chatkeep (whole turns per page, a hidden turn one "kept" message), a reply that links a
@@ -1410,7 +1424,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             # given (None: the page shows nothing); live_every = seconds between two captures (slow again after three looks
             # that find nothing though the record says a command runs, a stale record)
             bang: dict | None = None
-            keeper: CK.Keeper | None = None   # the chat session's state (chatkeep.py): the turns its owner did not start are kept back
+            keeper: CK.Keeper | None = None   # the chat session's state (chatkeep.py): the turns its owner did not start are kept back (not with ?all=1)
             pane: str | None = None
             live_sent: dict | None = None
             last_live = 0.0
@@ -1435,7 +1449,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                         s = cur
                         path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
                         if path is not None:
-                            if _is_chat(s):
+                            if _keeps_back(request, s):
                                 msgs, cursor, off, keeper = await run_in_threadpool(
                                     CK.read_tail_page, path, s.session_id, owner_name(), TAIL_N, status in ("busy", "waiting"))
                                 await run_in_threadpool(CK.with_cards, msgs, host)
@@ -3343,9 +3357,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *(Route(path, index) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
         Route("/s/{name:path}", session_page),
         # the same views under /v3 (static/address.js reads <html data-ui> and puts "v3/" in front of every view's path)
+        # the bare /v3 is this same page for every launch; the page opens its default view (static/address.js fallback: the chat view when a chat
+        # session is set, else the Overview) by rewriting the address in place, so a saved view (the phone's last one) can still win. No redirect here.
         Route("/v3", index_v3),
         *(Route("/v3" + path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
         Route("/v3/s/{name:path}", session_page_v3),
+        Route("/v3/chat", chat_page_v3),
         Route("/terminal", terminal_page),
         Route("/chat", chat_page),
         Route("/api/chat", api_chat),

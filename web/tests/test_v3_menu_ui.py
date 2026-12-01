@@ -318,7 +318,7 @@ def ctrl_k(browser) -> None:
 
 @pytest.mark.parametrize("size", [pytest.param(DESKTOP, id="desktop")])
 def test_ctrl_k_and_slash_put_the_cursor_in_the_box_inside_the_open_menu_and_enter_opens_the_search_view(served, browser, monkeypatch, size):
-    open_at(browser, served, monkeypatch, f"/v3/s/{NAME}", size, doc=api_chat())
+    open_at(browser, served, monkeypatch, "/v3/chat", size, doc=api_chat())
     assert wait_for(browser, STRIP_UP, 15.0)
     assert not browser.evaluate(IS_OPEN)
     ctrl_k(browser)
