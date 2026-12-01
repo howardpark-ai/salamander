@@ -23,3 +23,5 @@ names another host), forwarding off or a bad base is a 404, and the worker has n
 
 **Links to this address.** Every link to a mockup address of sala's own (`/mockup/<n>`, same origin), in a reply (markdown, or a bare address in a prompt, a notice or a tool result) or in a link card, has `target=_blank` and `rel="noopener noreferrer"` (`linkTarget` in `app.js`), so it opens in a new tab and the chat's page is never left: a link that followed the page's own tab made the browser ask "Leave site?" and lost the session page. One exception: in the installed app (display mode `standalone`) a new tab is a new app window whose Back closes the whole app, so a link to a page of sala's own origin carries no `target` and no `rel` there and opens in the same window; a link to another origin stays `_blank` everywhere. Sala's own chat addresses (`s/<name>`) are as before (taken by sala, no reload). `mailto:`, `tel:` and in-page `#` anchors are as before.
 
+**Link cards.** The chat strip draws a link card only for a `/mockup/<n>` link of this site and for a claude.ai artifact link. A link to the board's own `/canvas/<n>` address gets no link card.
+
