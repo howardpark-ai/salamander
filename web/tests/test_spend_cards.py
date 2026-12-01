@@ -37,10 +37,11 @@ MEASURE_S = MEASURE_S.replace('.q-plan"))', '.q-plan, .s-name"))')
 assert MEASURE_S != MEASURE and ".q-plan, .s-name" in MEASURE_S
 
 ZONE = timezone(timedelta(hours=4))   # Asia/Dubai, the zone conftest pins
+KST = timezone(timedelta(hours=9))
 NOW = datetime.now(timezone.utc)
 START = SPD.month_start(NOW)
-WHEN = max(NOW - timedelta(hours=1), START + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")   # in this KST month, always
-SINCE_WORDS = START.astimezone(ZONE).strftime("%a %b") + " 1st"
+WHEN = max(NOW - timedelta(hours=1), START + timedelta(seconds=1)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # in this KST month, always
+SINCE_WORDS = START.astimezone(KST).strftime("%a %b") + " 1st"   # the card names the KST day, whatever zone the page shows
 READY = ("document.querySelectorAll('#q-cards .s-card').length === 2 && !document.querySelector('#q-cards .s-card.q-pending')"
          " && document.querySelectorAll('#q-cards .s-card .lane-chip:not(.lane-chip-pending)').length === 2")
 
@@ -322,7 +323,7 @@ def test_a_failed_request_keeps_the_figures_and_says_so(world, aws, page, browse
 
 
 # ── no label wraps or is cut, at any width ───────────────────────────────────
-WIDE = {"month": "2026-10", "since": START.strftime("%Y-%m-%dT%H:%M:%SZ"), "fetchedAt": int((NOW - timedelta(minutes=40)).timestamp() * 1000),
+WIDE = {"month": "2026-10", "since": START.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "fetchedAt": int((NOW - timedelta(minutes=40)).timestamp() * 1000),
         "lanes": [
             {"lane": "aws-platform", "configured": True, "monthUsd": 12345.67, "calls": 9, "unmatched": ["ghost-one", "ghost-two"],
              "unpriced": [{"model": "claude-opus-4-8", "calls": 1200, "tokens": 5}],

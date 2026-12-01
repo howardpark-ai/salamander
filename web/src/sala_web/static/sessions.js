@@ -388,11 +388,17 @@ function quotaError(q) {
 // lane's pill; its plan name is on the details page) with one muted line under it, "No seat since Mon Jan 5th" and a "dormant" chip in the head (laneChip); the server asks
 // Anthropic nothing for it. The day is in the SALA_TZ zone, the way every date here is read. (A per-use lane, api or aws-platform or bedrock, is not this
 // card: it keeps its spend figures and the same line, see dormantNote.)
-function dayWords(iso) {  // "Mon Jan 5th"; in Korean the month, day and weekday
+// `fmt` is the day formatter: the page's zone by default, kstDayParts for a figure whose month is cut in KST.
+const kstDayParts = {   // always Asia/Seoul (zoneFormat would swap in the page's zone)
+  get: () => new Intl.DateTimeFormat(typeof SalaI18n.locale === "function" ? SalaI18n.locale() : SalaI18n.locale, { weekday: "short", month: "short", day: "numeric", timeZone: "Asia/Seoul" }),
+  format(d) { return this.get().format(d); },
+  formatToParts(d) { return this.get().formatToParts(d); },
+};
+function dayWords(iso, fmt = zoneDayParts) {  // "Mon Jan 5th"; in Korean the month, day and weekday
   const d = new Date(Date.parse(iso));
   if (!iso || isNaN(d)) return "";
-  if (SalaI18n.lang === "ko") return zoneDayParts.format(d);
-  const p = Object.fromEntries(zoneDayParts.formatToParts(d).map((x) => [x.type, x.value]));
+  if (SalaI18n.lang === "ko") return fmt.format(d);
+  const p = Object.fromEntries(fmt.formatToParts(d).map((x) => [x.type, x.value]));
   const n = Number(p.day), tens = n % 100;
   const suf = tens >= 11 && tens <= 13 ? "th" : { 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th";
   return p.weekday + " " + p.month + " " + n + suf;
@@ -790,7 +796,7 @@ function spendCardBody(lane, a, opts = {}) {
   card.append(periodFigs(a, usdEst, has));
   if (brief && has) card.append(...limitStrip(a.api_limit));   // the limit, tier and pause date, directly under the figures (aws-platform only: no other lane carries api_limit)
   card.append(weeksLine(a));
-  const since = a.since ? dayWords(a.since) : "";
+  const since = a.since ? dayWords(a.since, kstDayParts) : "";   // the month is cut in KST: its first day is the KST day, whatever zone the page shows
   const est = div("c-line c-foot s-est", has ? (since ? tl("ov.s.estimateSince", { since }) : tl("ov.s.estimate")) : tl("ov.c.notYet"));
   est.title = since ? tl("ov.s.estTitleSince", { since }) : tl("ov.s.estTitle");
   card.append(est);

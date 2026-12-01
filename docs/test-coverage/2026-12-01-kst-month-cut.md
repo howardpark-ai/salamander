@@ -6,4 +6,4 @@ Held (no browser): with `now` at Dec 1st 00:30 KST (Nov 30th 15:30 UTC) this mon
 
 Changed on purpose: the tests that held the UTC cut (`the month is the UTC calendar month`, the record's `from` and its September and October hours, the `since` of `2026-10-01T00:00:00Z`) now hold the KST cut; the three tests that read an old JSON cache into the new one now say it is dropped and the month is read again.
 
-Not covered, and why: the lane cards in a browser (the cards' own tests keep their figures; only their wording `the month in KST` and the `since` instant changed); a real record file from a running install.
+Not covered, and why: the lane cards in a browser (the cards' own tests keep their figures; only their wording `the month in KST` and the `since` instant changed); a real record file from a running install. The lane-hours record is rebuilt once by the daily job, so last month may stay a dash until it runs.
