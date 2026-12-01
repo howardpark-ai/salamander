@@ -460,22 +460,37 @@ def test_the_theme_button_steps_auto_light_dark_sets_the_page_s_theme_and_keeps_
     assert browser.evaluate("document.querySelectorAll('#top-tools .v3-theme-btn').length") == 1, "one button, not three"
     assert browser.evaluate("document.getElementById('top-tools').querySelector('.v3-seg, .v3-seg-btn') === null")
     assert browser.evaluate("document.documentElement.getAttribute('data-theme')") is None
-    assert state_of() == ["system", "Theme: Auto"]
+    assert state_of() == ["system", "Theme: Auto. Press for Light"]
     click(browser, "#v3-theme")
     assert wait_for(browser, "document.documentElement.getAttribute('data-theme') === 'light'", 5.0)
-    assert state_of() == ["light", "Theme: Light"] and bg() == light
+    assert state_of() == ["light", "Theme: Light. Press for Dark"] and bg() == light
     assert browser.evaluate(IS_OPEN), "a press on the theme button leaves the menu open (its icon is not swapped out from under the page's click-outside check)"
     click(browser, "#v3-theme")
     assert wait_for(browser, "document.documentElement.getAttribute('data-theme') === 'dark'", 5.0)
-    assert state_of() == ["dark", "Theme: Dark"] and bg() != light, "the page took the dark colours in a light scheme"
+    assert state_of() == ["dark", "Theme: Dark. Press for Auto"] and bg() != light, "the page took the dark colours in a light scheme"
     browser.evaluate("window.__stale = true; location.reload(); ''")
     browser.wait_ready(f"{CHAT_READY} && !window.__stale")
     assert browser.evaluate("document.documentElement.getAttribute('data-theme')") == "dark" and bg() != light
     open_menu(browser)
-    assert state_of() == ["dark", "Theme: Dark"]
+    assert state_of() == ["dark", "Theme: Dark. Press for Auto"]
     click(browser, "#v3-theme")   # and round to Auto
     assert wait_for(browser, "document.documentElement.getAttribute('data-theme') === null", 5.0) and bg() == light
-    assert state_of() == ["system", "Theme: Auto"]
+    assert state_of() == ["system", "Theme: Auto. Press for Light"]
+
+
+def test_the_theme_button_s_name_says_where_it_stands_and_what_a_press_does_in_both_languages(served, browser, monkeypatch):
+    menu_at(browser, served, monkeypatch, PHONE, "light")
+    label = lambda: browser.evaluate("document.getElementById('v3-theme').getAttribute('aria-label')")  # noqa: E731
+    seen = [label()]
+    for _ in range(3):   # Auto, Light, Dark, and round to Auto: every press names the mode it reached and the one after
+        before = label()
+        click(browser, "#v3-theme")
+        assert wait_for(browser, f"document.getElementById('v3-theme').getAttribute('aria-label') !== {before!r}", 5.0)
+        seen.append(label())
+    assert seen == ["Theme: Auto. Press for Light", "Theme: Light. Press for Dark", "Theme: Dark. Press for Auto", "Theme: Auto. Press for Light"], seen
+    browser.evaluate("SalaI18n.setLang('ko'); ''")
+    assert wait_for(browser, "/[\\uac00-\\ud7a3]/.test(document.getElementById('v3-theme').getAttribute('aria-label'))", 5.0)
+    assert label() == "\ud14c\ub9c8: \uc790\ub3d9. \ub204\ub974\uba74 \ubc1d\uac8c", label()   # "Theme: Auto. Press for Light" in Korean
 
 
 # ── the redesign: what belongs to what ───────────────────────────────────────

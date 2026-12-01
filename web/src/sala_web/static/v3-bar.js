@@ -26,7 +26,10 @@
   // word stays on the old page; the bar's button has its own name (v3.bar.shell)
   const shellBtn = $("#shell-btn");
   if (shellBtn) {
-    shellBtn.removeAttribute("title");
+    // no native hover title, for good: app.js paints one back (paintShellTip, when the config arrives and when the host changes); explanatory text opens on a click only
+    const dropTitle = () => shellBtn.removeAttribute("title");   // removing a title that is not there records nothing, so this does not loop
+    dropTitle();
+    if (window.MutationObserver) new window.MutationObserver(dropTitle).observe(shellBtn, { attributes: true, attributeFilter: ["title"] });
     shellBtn.removeAttribute("data-i18n-title");
     shellBtn.setAttribute("data-i18n-aria-label", "v3.bar.shell");
     end.append(shellBtn);

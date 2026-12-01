@@ -142,7 +142,7 @@ const headerEnd = new Node("top-end"); headerEnd.append(page["menu-reload"], pag
 const observers = [], watched = [];
 const body = new Node("body");
 function run(omit) {
-  const watcher = (kind) => class { constructor(f) { this.f = f; this.kind = kind; observers.push(this); } observe(n) { watched.push(kind + ":" + n.id); } };
+  const watcher = (kind) => class { constructor(f) { this.f = f; this.kind = kind; observers.push(this); } observe(n) { this.node = n.id; watched.push(kind + ":" + n.id); } };
   const ctx = { document: { body, querySelector: (s) => { const id = s.slice(1); return id === omit ? null : page[id] || null; } },
                 window: { ResizeObserver: watcher("size"), MutationObserver: watcher("class") } };
   vm.runInNewContext(code, ctx);
@@ -211,9 +211,10 @@ def test_the_strip_is_left_out_of_the_bar_where_the_chat_pane_has_no_box_and_com
       run();
       const bar = page["v3-bar"], mark = () => bar.classes.has("v3-nostrip");
       const out = [mark()];
-      for (const o of observers) {   // each of the two, alone: the overview makes the pane display: none, the next view brings it back
+      const paneObservers = observers.filter((o) => o.node !== "shell-btn");   // the Shell button's own (its title kept off) is not the pane's
+      for (const o of paneObservers) {   // each of the two, alone: the overview makes the pane display: none, the next view brings it back
         page["chat-pane"].boxes = 0; o.f(); out.push(mark());
         page["chat-pane"].boxes = 1; o.f(); out.push(mark());
       }
-      console.log(JSON.stringify([out, observers.map((o) => o.kind), watched]));""")
+      console.log(JSON.stringify([out, paneObservers.map((o) => o.kind), watched.filter((w) => w !== "class:shell-btn")]));""")
     assert got == [[False] + [True, False] * 2, ["class", "size"], ["class:body", "class:chat-pane", "size:chat-pane"]]

@@ -154,7 +154,8 @@
   function paintMode() {
     const now = stored();
     themeBtn.dataset.pref = now || "system";   // the icon shown follows it (v3-menu.css); the three icons stay in the button, so a press on one is never on a node that left the page
-    themeBtn.setAttribute("aria-label", I.t("v3.menu.color") + ": " + I.t(MODES.find(([m]) => m === now)[1]));
+    const at = MODES.findIndex(([m]) => m === now);   // the name says where it stands and what a press does
+    themeBtn.setAttribute("aria-label", I.t("v3.menu.colorNext", { label: I.t("v3.menu.color"), now: I.t(MODES[at][1]), next: I.t(MODES[(at + 1) % MODES.length][1]) }));
   }
   function setMode(mode) {
     try { if (mode) localStorage.setItem(THEME, mode); else localStorage.removeItem(THEME); } catch { /* not kept; it still applies to this page */ }

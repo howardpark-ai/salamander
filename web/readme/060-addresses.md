@@ -61,7 +61,7 @@ page's own elements into the bar with `append`, never a copy, so every handler `
 Escape, a click outside, the shell drawer's open and close) stays on them; a rebuilt strip draws inside `#chat-strip-wait`, which is moved whole, so a rebuild
 leaves the buttons alone. The Shell button is on the bar with Advanced off as well as on: it is not gated, and neither is its drawer (the drawer loads its
 terminal only when it opens). It is drawn as an icon, 36 px square like the other two, with a 44 px tap area (`::after`); its name is its `aria-label`
-(`v3.bar.shell`), and the native `title` is dropped. `layoutHeader` in `app.js` returns first thing under `data-ui="v3"`, so Shell and Reload do not fold into
+(`v3.bar.shell`), and it has no native `title`: `v3-bar.js` removes it and keeps it removed when `app.js` (`paintShellTip`) paints one again. `layoutHeader` in `app.js` returns first thing under `data-ui="v3"`, so Shell and Reload do not fold into
 the menu a second time. `static/v3-bar.css` hides `#top` (the sidebar toggle, the name, the status badge and the busy dot with it) and the menu's Session
 rows (the role chip); `app.js` goes on writing the title and the status into the hidden header. Where the chat pane has no box (the overview, a page, the
 terminal) the bar holds the three buttons alone. The thread has the header's height more than at `/`. `tests/test_v3_bar.py` holds the markup, the script
@@ -81,7 +81,7 @@ is not changed, and the old page keeps its toggle and its choice exactly as befo
 and adds only the rows around them; `static/v3-menu.css` holds the sizes (every row and control is at least 44 px high; the small EN / KO segment takes its 44 px
 tap area through `::after`) and the colours of what is new, set for the light and the dark scheme. The menu is a fixed 300 px (never wider than the window),
 over the thread with an opaque background. `tests/test_v3_menu_layout_ui.py` holds it at 1440 and 390 px, light and dark, in both languages. Theme is one icon
-button that steps Auto, Light, Dark and round (the icon and its `aria-label` say where it stands), kept in this browser (`localStorage`, `sala-v3-theme`) and
+button that steps Auto, Light, Dark and round (the icon shows where it stands; its `aria-label` names the current mode and the next one, `v3.menu.colorNext`, "Theme: Light. Press for Dark", repainted on every press), kept in this browser (`localStorage`, `sala-v3-theme`) and
 applied as `<html data-theme>`, which the page's sheets already read. The Advanced switch is the saved setting `v3Advanced` (*Preferences*, `PUT api/prefs`,
 through the page's `savePrefs` as `showTools` is); with it on, the menu gains the Fleet tools section (Schedules, Machines, Usage analysis). Explanatory text
 is a tooltip: a small button after the label opens one box (`#v3-tip`), a second click on it, a click outside or Escape closes it (Escape leaves the menu

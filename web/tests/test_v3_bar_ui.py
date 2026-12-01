@@ -170,6 +170,19 @@ def test_a_count_of_99_in_the_first_tab_does_not_overflow_the_bar_or_the_page(se
     assert max(t["r"] for t in m["tabs"]) <= m["reload"]["l"] + 0.5 and m["more"]["r"] <= m["innerW"] + 0.5, m
 
 
+def test_the_shell_button_has_no_native_title_after_the_load_and_after_the_page_paints_one_again(served, browser, monkeypatch):
+    """Explanatory text opens on a click, never as a hover title: app.js paintShellTip sets `title` when the config arrives and when the host changes."""
+    chat_at(browser, served, monkeypatch, True, DESKTOP)
+    has_title = "document.getElementById('shell-btn').hasAttribute('title')"
+    assert not browser.evaluate(has_title), "no title after the load"
+    assert browser.evaluate("document.getElementById('shell-btn').getAttribute('aria-label')") == "Shell"
+    browser.evaluate("state.host = 'box-one'; paintShellTip(); ''")   # the page's own paint, with a host
+    assert wait_for(browser, f"!{has_title}", 5.0), "the title the page painted is removed again"
+    browser.evaluate("state.host = 'box-two'; paintShellNames(); ''")   # and again when the host changes
+    assert wait_for(browser, f"!{has_title}", 5.0)
+    assert browser.evaluate("document.getElementById('shell-btn').getAttribute('aria-label')") == "Shell"
+
+
 # ── the page's own handlers ──────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
 def test_a_draft_in_the_composer_is_there_after_a_tap_on_reload(served, browser, monkeypatch, size):
