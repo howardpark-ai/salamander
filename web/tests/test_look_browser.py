@@ -124,7 +124,7 @@ def test_each_page_fits_the_window_draws_its_column_loads_the_code_face_and_logs
           };
         })()""" % json.dumps(col))
         seen.append((name, facts))
-        assert facts["path"] == "/" + address.split("?")[0], (name, facts)
+        assert facts["path"] == "/old/" + address.split("?")[0], (name, facts)
         assert facts["title"] and "v2" not in facts["title"].lower(), (name, facts)   # the app sets the title per view; the page's own is "sala" (test_look_scale.py)
         assert facts["scroll"] <= facts["inner"], f"{name} at {width}px scrolls sideways: {facts}"
         if width >= 1024:

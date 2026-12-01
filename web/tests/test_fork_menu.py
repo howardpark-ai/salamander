@@ -100,7 +100,7 @@ def test_the_menu_offers_fork_and_the_link_opens_the_quick_session_form_for_that
     assert browser.evaluate(f"document.querySelector({json.dumps(row_sel('example-alpha-main', True))}).getAttribute('aria-expanded')") == "true"
     assert browser.evaluate("SalaAddress.here()") == h0, "opening the menu also followed the row's link"
     # the entry: the page goes to the Quick session form with the fork of THAT session in it, and starts nothing
-    it = box(browser, ".row-menu-item")
+    it = box(browser, ".row-menu .row-menu-item")
     click_at(browser, it["x"], it["y"])
     assert wait_for(browser, "document.body.classList.contains('side-mode') && document.querySelector('#sd-fork').value !== ''", 8.0)
     g = browser.evaluate("""({ hash: SalaAddress.here(), fork: document.querySelector('#sd-fork').value, item: document.querySelector('#sd-item').value,
@@ -138,7 +138,7 @@ def test_escape_a_click_elsewhere_and_a_second_click_close_it_and_the_keyboard_o
     browser.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"})
     browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
     assert wait_for(browser, "document.querySelector('.row-menu') !== null && document.activeElement.classList.contains('row-menu-item')", 5.0)
-    assert browser.evaluate("document.querySelector('.row-menu-item').getAttribute('href')") == "old/side?from:example-alpha-api"
+    assert browser.evaluate("document.querySelector('.row-menu .row-menu-item').getAttribute('href')") == "old/side?from:example-alpha-api"
     browser.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
     browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
     assert wait_for(browser, "document.querySelector('.row-menu') === null && document.activeElement.classList.contains('sess-more')", 5.0)
@@ -169,4 +169,4 @@ def test_the_session_header_has_nothing_added_for_it(sala, served, browser):
     """Fork is not in the header (its fold is measured to the pixel); the header's own ⋯ stays the one for what folded out of the bar."""
     open_list(browser, served)
     assert browser.evaluate("document.querySelectorAll('#top .sess-more, #top .row-menu, #top [href^=\"side\"]').length") == 0
-    assert browser.evaluate("[...document.querySelectorAll('#top-tools [href]')].length") == 0
+    assert browser.evaluate("[...document.querySelectorAll('#top-tools [href]:not(#v3-entry)')].length") == 0   # the one link in it is the old page's row to the new page
