@@ -642,7 +642,7 @@ def test_no_sideways_scroll_with_the_bar_closed_and_on_each_tab_and_hostile_text
     browser.settle(PIN)
     where = f"{width} px, drawer {'open' if drawer else 'shut'}, {which}"
     got = browser.evaluate(WIDE)
-    assert got["vw"] == width and got["parts"] == (3 if which == "closed" else 4) and got["open"] == {"closed": [], "move": [MOVE_PANEL], "onit": [ONIT_PANEL]}[which], (where, got)
+    assert got["vw"] == width and got["parts"] == (2 if which == "closed" else 3) and got["open"] == {"closed": [], "move": [MOVE_PANEL], "onit": [ONIT_PANEL]}[which], (where, got)
     assert got["doc"][0] <= got["doc"][1] and got["body"][0] <= got["body"][1] and got["pane"][0] <= got["pane"][1], f"{where}: the page or the pane scrolls sideways: {got}"
     assert got["over"] == [] and got["wide"] == [] and got["outRow"] == [] and not got["overlap"], f"{where}: something of the strip is wider than its place: {got}"
     check(browser.evaluate(MEASURE), where)

@@ -780,7 +780,7 @@ def test_a_changed_width_lays_the_tables_out_again(served, browser, monkeypatch)
 
 
 # ── the pinned bar of two tabs ───────────────────────────────────────────────
-# The box pinned over the thread (the bar, its two tabs, the chevron, the open list): its markup, and every element's box and paint, the dots before them too
+# The box pinned over the thread (the bar, its two tabs with their own chevrons, the open list): its markup, and every element's box and paint, the dots before them too
 PINNED = """(() => { const props = ['display', 'position', 'fontSize', 'fontWeight', 'lineHeight', 'color', 'backgroundColor', 'backgroundImage', 'paddingTop',
     'paddingLeft', 'marginTop', 'borderBottomWidth', 'borderBottomColor', 'outlineStyle', 'overflowX', 'overflowY', 'overflowWrap', 'maxHeight', 'zIndex'];
   const p = document.querySelector('#chat-strip-wait');
@@ -790,7 +790,7 @@ PINNED = """(() => { const props = ['display', 'position', 'fontSize', 'fontWeig
 
 
 def bar_walk(browser) -> list:
-    """The pinned box through its states, each noted: closed, each tab open, the chevron closing the list and opening it again, the open one's tab closing it, and
+    """The pinned box through its states, each noted: closed, each tab open, a tab closing its list and opening it again, the open one's tab closing it, and
     the keyboard moving to the other tab and opening it."""
     seen = []
 
@@ -864,7 +864,7 @@ def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, b
             click(browser, node)
         browser.settle(PIN)
         got, where = browser.evaluate(WIDE), f"{width} px, {which}"
-        assert got["vw"] == width and got["parts"] == (3 if which == "closed" else 4) and got["open"] == panels, (where, got)    # the (?) help button joins the tabs and the chevron on an open list
+        assert got["vw"] == width and got["parts"] == (2 if which == "closed" else 3) and got["open"] == panels, (where, got)    # the two tabs; the (?) help button joins them on an open list
         assert got["doc"][0] <= got["doc"][1] and got["body"][0] <= got["body"][1] and got["pane"][0] <= got["pane"][1], (where, got)
         assert got["over"] == [] and got["wide"] == [] and got["outRow"] == [] and not got["overlap"], (where, got)
         check_layer(browser, width)
