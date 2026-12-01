@@ -959,7 +959,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 sess = next((x for x in rows if x.name == name), None)
                 path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
                 lines = MO.read_lines(settings.motion_dir, name)
-                if uuid not in CP.ready_uuids(lines, path, sess is not None and sess.status in ("busy", "waiting"), chat_cache.setdefault("replies", {})):
+                replies = chat_cache.setdefault("replies", {})
+                # the reply a row sala derived itself points at (chatpending.py, case B) may be released as a real ready line's may
+                derived = CP.derived_ready_now(sess, settings.projects_dir, owner_name(), lines, int(time.time() * 1000), TZ.zone(), replies)
+                if uuid not in CP.ready_uuids(lines, path, sess is not None and sess.status in ("busy", "waiting"), replies, derived):
                     return None
             RL.set_released(settings.state_dir, name, uuid, not undo)
             return not undo
