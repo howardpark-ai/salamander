@@ -1,11 +1,10 @@
-"""The /v3 menu's layout: one width that fits its longest label, one grid for every row, and the menu over the chat.
+"""The /v3 menu's layout: one fixed width that fits its longest label, one box per section with its controls on the right, and the menu over the chat.
 
 A headless Chromium at 1440 x 900 and 390 x 844, light and dark, in Korean and in English (skipped where none is installed; GitHub CI runs it). The page's
 own words are read from the page, none is written here. Held, with the chat session open and the menu open:
-  - no label wraps: every text of a label, a link, the thinking toggle and a segment button is drawn on one line;
-  - the controls (the colour mode's segments, the language switch, the Advanced switch, the search box) end on one line, within 1 px, and the tooltip
-    buttons end on another, the same distance inside the menu's own edge; the language switch is drawn as the colour mode's segments (same height, same
-    track);
+  - no label wraps: every text of a label, a link and a segment button is drawn on one line, and the menu has no sideways scroll;
+  - the controls on the right of a row (the theme button, the language switch, the Advanced switch) end inside their section's box, within 16 px of its
+    right edge, and so does the search row's tooltip button; every box is inside the menu;
   - the menu lies inside the window, its last row inside its own box, and its background is opaque;
   - the element at the menu's centre, and at a point in each row, is part of the menu and not the chat under it.
 Not held here: a window narrower than 390 px; a label longer than the two tables hold."""
@@ -37,17 +36,19 @@ LAYOUT = r"""(() => {
   };
   const m = menu.getBoundingClientRect();
   const right = (sel) => [...menu.querySelectorAll(sel)].filter(shown).map((e) => Math.round(e.getBoundingClientRect().right * 10) / 10);
-  const texts = [...menu.querySelectorAll('.v3-label, a.v3-link, .top-toggle, .v3-seg-btn, .side-lang button')].filter(shown)
+  const texts = [...menu.querySelectorAll('.v3-grow, a.v3-link, .side-lang button')].filter(shown)
     .map((e) => ({ text: e.textContent.trim(), lines: lines(e) }));
   const rows = [...menu.querySelectorAll('.v3-row')].filter(shown).map((e) => { const b = e.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2, e.className]; });
   const inMenu = (x, y) => { const n = document.elementFromPoint(x, y); return !!n && menu.contains(n); };
   const last = [...menu.children].filter(shown).filter((e) => !e.matches('#v3-tip')).pop().getBoundingClientRect();
-  const seg = menu.querySelector('.v3-seg').getBoundingClientRect(), lang = menu.querySelector('.side-lang').getBoundingClientRect();
+  const grpRight = (e) => e.closest('.v3-grp').getBoundingClientRect().right;
+  const inset = (sel) => [...menu.querySelectorAll(sel)].filter(shown).map((e) => Math.round((grpRight(e) - e.getBoundingClientRect().right) * 10) / 10);
   return {
     w: innerWidth, h: innerHeight, menu: { l: m.left, r: m.right, t: m.top, b: m.bottom }, texts,
-    controls: [...right('.v3-seg'), ...right('.side-lang'), ...right('.v3-switch'), ...right('#side-search')],
-    tips: right('.v3-tip-btn'),
-    segBox: [seg.height, lang.height],
+    sideways: menu.scrollWidth - menu.clientWidth,
+    controls: [...inset('#v3-theme'), ...inset('.side-lang'), ...inset('.v3-switch')],
+    tips: inset('.v3-search .v3-tip-btn'),
+    boxes: [...menu.querySelectorAll('.v3-grp')].filter(shown).map((g) => { const r = g.getBoundingClientRect(); return [r.left - m.left, m.right - r.right]; }),
     lastBottom: last.bottom,
     bg: getComputedStyle(menu).backgroundColor,
     center: inMenu(m.left + m.width / 2, m.top + m.height / 2),
@@ -69,11 +70,11 @@ def test_the_menu_is_one_width_on_one_grid_and_over_the_chat(served, browser, mo
     time.sleep(0.3)
     m = browser.evaluate(LAYOUT)
     assert m["texts"] and all(t["lines"] == 1 for t in m["texts"]), [t for t in m["texts"] if t["lines"] != 1]
-    # the controls end on one line, the tooltip buttons on another, both the same distance in from the menu's edge
-    assert len(m["controls"]) == 4 and max(m["controls"]) - min(m["controls"]) <= 1, m["controls"]
-    assert len(m["tips"]) >= 4 and max(m["tips"]) - min(m["tips"]) <= 1, m["tips"]
-    assert 0 < m["menu"]["r"] - m["tips"][0] < 24 and 40 < m["tips"][0] - m["controls"][0] < 56, m
-    assert abs(m["segBox"][0] - m["segBox"][1]) <= 1, m["segBox"]   # the language switch and the colour mode are the same height
+    assert m["sideways"] <= 0, "the menu does not scroll sideways"
+    # the controls on the right end inside their box, near its edge; so does the search row's tooltip button; every box is inside the menu, the same distance from both edges
+    assert len(m["controls"]) == 3 and all(0 <= x <= 16 for x in m["controls"]), m["controls"]
+    assert len(m["tips"]) == 1 and all(0 <= x <= 16 for x in m["tips"]), m["tips"]
+    assert m["boxes"] and all(l >= 0 and r >= 0 and abs(l - r) <= 1.5 for l, r in m["boxes"]), m["boxes"]
     # inside the window; the last row inside the menu's own box; opaque; above the chat
     assert m["menu"]["l"] >= 0 and m["menu"]["r"] <= m["w"] and m["menu"]["t"] >= 0 and m["menu"]["b"] <= m["h"], m
     assert m["lastBottom"] <= m["menu"]["b"] + 0.5, m

@@ -28,7 +28,7 @@ from test_v3_bar_ui import SIZES, open_at
 from test_v3_rail_ui import SESSIONS_STUB, add_peers, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from test_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
-PIECES = ["#menu-view .tabs", "#menu-session", "#v3-sec-fleet", "#shell-btn", "#shell-drawer", "#v3-go-pages"]
+PIECES = ["#menu-view .tabs", "#menu-session", "#v3-sec-fleet", "#v3-go-pages"]
 OVERVIEW_PIECES = ["#overview-pane .ov-bar", "#ov-agents", "#sp-table", "#ov-schedules", "#ov-machines", "#ov-usage"]
 FOUND = "(sels) => sels.filter((s) => document.querySelector(s))"
 
@@ -71,16 +71,17 @@ def overview_up(browser) -> None:
 def test_with_advanced_off_the_fleet_pieces_are_not_in_the_page(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", False, size)
     assert found(browser, PIECES) == [], "absent is not in the document"
-    assert browser.evaluate("document.getElementById('shell-btn') === null && document.getElementById('v3-go-pages') === null && document.getElementById('shell-drawer') === null")
+    assert browser.evaluate("document.getElementById('v3-go-pages') === null")
+    assert browser.evaluate("!!document.getElementById('shell-btn') && !!document.getElementById('shell-drawer')"), "the Shell button and its drawer are not gated"
     assert browser.evaluate("document.querySelectorAll('#top-tools .v3-link').length") == 2, "Chat and Overview are the daily rows"
     assert browser.evaluate("[...document.querySelectorAll('#top-tools h3.menu-head')].map((h) => h.id).includes('v3-h-fleet')") is False
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_is_in_the_fleet_tools_group(served, browser, monkeypatch, size):
+def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays_on_the_bar(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", True, size)
     assert found(browser, PIECES) == PIECES
-    assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "v3-shell-row"
+    assert browser.evaluate("document.getElementById('shell-btn').parentElement.id") == "v3-bar-end"
     got = browser.evaluate("""({ links: [...document.querySelectorAll('#v3-sec-fleet a.v3-link')].map((a) => a.id + ' ' + a.textContent.trim() + ' ' + new URL(a.href).pathname),
       head: document.getElementById('v3-h-fleet').textContent, after: document.getElementById('v3-sec-advanced').nextElementSibling.id })""")
     assert got["head"] == "Fleet tools" and got["after"] == "v3-sec-fleet", got
@@ -145,7 +146,7 @@ def test_the_switch_takes_the_pieces_out_and_brings_the_same_nodes_back_with_no_
     flip(browser)
     assert wait_for(browser, f"({FOUND})({json.dumps(PIECES)}).length === {len(PIECES)}", 10.0), found(browser, PIECES)
     got = browser.evaluate("({ same: window.__same === true, shell: document.getElementById('shell-btn') === window.__shell, tabs: document.querySelector('#menu-view .tabs') === window.__tabs, row: document.getElementById('shell-btn').parentElement.id })")
-    assert got == {"same": True, "shell": True, "tabs": True, "row": "v3-shell-row"}, got
+    assert got == {"same": True, "shell": True, "tabs": True, "row": "v3-bar-end"}, got
 
 
 def test_the_switch_off_with_a_fleet_view_open_leaves_it_in_place(served, browser, monkeypatch):
@@ -179,13 +180,13 @@ def test_the_switch_off_with_the_terminal_tab_shown_returns_to_the_chat(served, 
     assert browser.evaluate("state.tab") == "chat"
 
 
-def test_the_switch_off_with_the_shell_drawer_open_gives_its_space_back(served, browser, monkeypatch):
+def test_the_switch_off_with_the_shell_drawer_open_leaves_the_drawer_open(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", True)
     browser.evaluate("setShell(true, false); ''")
     assert wait_for(browser, "document.body.classList.contains('shell-open') && shell.open === true", 10.0)
     flip(browser)
-    assert wait_for(browser, "document.getElementById('shell-drawer') === null", 10.0)
-    assert wait_for(browser, "!document.body.classList.contains('shell-open') && shell.open === false", 10.0), browser.evaluate("[document.body.className, shell.open]")
+    assert wait_for(browser, "document.getElementById('v3-sec-fleet') === null", 10.0)
+    assert browser.evaluate("!!document.getElementById('shell-drawer') && document.body.classList.contains('shell-open') && shell.open === true"), browser.evaluate("[document.body.className, shell.open]")
 
 
 # ── the fleet line ───────────────────────────────────────────────────────────
