@@ -1,4 +1,4 @@
-"""The pass the New session form's calls carry (formpass.py, and `form=True` in projpick._request): the agent add and the color combos writes go with
+"""The pass the New session form's calls carry (formpass.py, and `form=True` in projpick._request): the agent add and the color combos reads and writes go with
 sala's pass when lib/stackshot_key.py has one, and with the machine token otherwise; every other call keeps the machine token.
 
 A stand-in for the key script (SALA_STACKSHOT_KEY_PY) answers `form-pass` with a made-up pass, or with nothing, and records `forget-pass`; a stand-in server on 127.0.0.1 records the
@@ -100,12 +100,20 @@ def test_the_agent_add_goes_with_the_pass_and_everything_else_with_the_token(wor
     assert standin_log(log) == ["form-pass url=" + srv.url]       # the claim's audience is the address the call goes to
 
 
-def test_the_color_writes_go_with_the_pass_and_their_reads_with_the_token(world):
+def test_the_color_reads_and_writes_all_go_with_the_pass(world):
     srv, tok, url, log = world
     co = CO.Calls(tok, url)
     co.list(); co.save({"name": "n", "values": {}, "sender": "sala-web"}); co.delete({"id": "c1", "sender": "sala-web"})
     assert [(m, p, b) for m, p, b in srv.calls] == [
-        ("GET", "/client/colors/combos", TOKEN), ("POST", "/client/colors/combos", PASS), ("POST", "/client/colors/combos/delete", PASS)]
+        ("GET", "/client/colors/combos", PASS), ("POST", "/client/colors/combos", PASS), ("POST", "/client/colors/combos/delete", PASS)]
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_the_color_list_falls_back_to_the_token_when_the_server_refuses_the_pass(world, status):
+    srv, tok, url, log = world
+    srv.refuse_pass = status
+    assert CO.Calls(tok, url).list().status == 200
+    assert [(m, p, b) for m, p, b in srv.calls] == [("GET", "/client/colors/combos", PASS), ("GET", "/client/colors/combos", TOKEN)]
 
 
 @pytest.mark.parametrize("how", ["off", "none", "no-script"])

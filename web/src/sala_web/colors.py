@@ -1,7 +1,8 @@
 """The color tool's saved combinations: one list on the account, shared with
 stackshot's page and held by stackshot, reached through this server so that the browser never carries a token or a sender.
 
-What it asks stackshot, with this machine's client token and address (the files the board items read, board.py; neither
+What it asks stackshot, with sala's pass (formpass.py) when there is one and this machine's client token otherwise (also when the
+server refuses the pass), and this machine's address (the files the board items read, board.py; none of them
 reaches a page, a log or an error text) and the label `sala-web` (projpick.SENDER, fixed here, never taken from the browser):
 
   GET  /client/colors/combos           (no body)
@@ -107,13 +108,14 @@ def validate_delete(body: object) -> dict | tuple[int, dict]:
 
 # ── the calls ────────────────────────────────────────────────────────────────
 class Calls:
-    """The three calls, blocking (run them in a thread); each returns a projpick.Reply and never raises."""
+    """The three calls, blocking (run them in a thread); each returns a projpick.Reply and never raises. All three go with sala's pass
+    (form=True): the server accepts only a pass on the colors routes, the read included."""
 
     def __init__(self, token_path: Path, url_path: Path):
         self.token_path, self.url_path = token_path, url_path
 
     def list(self) -> PP.Reply:
-        return PP._request(self.token_path, self.url_path, "GET", "colors/combos", None, None, TIMEOUT)
+        return PP._request(self.token_path, self.url_path, "GET", "colors/combos", None, None, TIMEOUT, form=True)
 
     def save(self, body: dict) -> PP.Reply:
         return PP._request(self.token_path, self.url_path, "POST", "colors/combos", None, body, TIMEOUT, form=True)

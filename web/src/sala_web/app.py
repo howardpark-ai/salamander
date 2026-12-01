@@ -808,7 +808,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json")
     # one board item for the v3 item panel (itempanel.py): read on request with the same token, a copy kept per key
     item_reader = IP.ItemReader(settings.stackshot_token, settings.stackshot_url)
-    # the color tool's saved combinations (colors.py): stackshot's one list on the account, not cached, the same token
+    # the color tool's saved combinations (colors.py): stackshot's one list on the account, not cached, sala's pass or else the same token
     color_calls = CLR.Calls(settings.stackshot_token, settings.stackshot_url)
     send_locks: dict[str, asyncio.Lock] = {}
     last_sent: dict[str, tuple] = {}
@@ -3188,8 +3188,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def get_v3_item(request: Request) -> Response:
         status, body = await run_in_threadpool(item_reader.read, request.path_params["key"])
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
-    # The color tool's saved combinations (colors.py; the panel is the pinned static/colortool.js): proxied to stackshot's one list with this
-    # machine's token and the label sala-web, which this server sets (the browser sends a name and the 14 colors, or an id); not
+    # The color tool's saved combinations (colors.py; the panel is the pinned static/colortool.js): proxied to stackshot's one list with sala's
+    # pass (or this machine's token) and the label sala-web, which this server sets (the browser sends a name and the 14 colors, or an id); not
     # cached; every answer is the list or {"error", "field"}
     def colors_reply(status: int, body: dict) -> Response:
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
