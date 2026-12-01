@@ -179,6 +179,77 @@ def test_a_motion_file_that_is_a_link_is_not_followed(tmp_path):
     assert MO.read_lines(tmp_path, "chat-a") == []
 
 
+# ---------- the derived "asked" row of the strip (chatpending.py) ----------
+
+ASK_SID = "00000000-0000-4000-8000-000000000001"
+ASK_AT = 1_800_000_000
+
+
+class _Sess:
+    def __init__(self, cwd, status="busy", sleeping=None):
+        self.cwd, self.session_id, self.status, self.sleeping = cwd, ASK_SID, status, sleeping
+
+
+def _t(sec: int) -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(sec))
+
+
+def _line(kind, text, sec, uuid):
+    if kind == "user":
+        return {"type": "user", "uuid": uuid, "timestamp": _t(sec), "origin": {"kind": "human"}, "promptSource": "typed",
+                "message": {"role": "user", "content": text}}
+    return {"type": "assistant", "uuid": uuid, "timestamp": _t(sec),
+            "message": {"role": "assistant", "model": "m", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}
+
+
+def _asked(tmp_path, lines, status="busy", now_s=ASK_AT + 60, motion=None, cache=None):
+    from zoneinfo import ZoneInfo
+    proj = tmp_path / "projects"
+    d = proj / "-w"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{ASK_SID}.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+    mdir = tmp_path / "motion"
+    write_motion(mdir, "chat-a", motion or [])
+    return CP.assemble(name="chat-a", display="A", owner="Rowan", sess=_Sess("/w", status), projects_dir=proj, zone=ZoneInfo("UTC"), now_ms=now_s * 1000,
+                       motion_dir=mdir, board_doc={"sessions": {}}, cache={} if cache is None else cache)["motion"]
+
+
+def test_an_unanswered_message_of_a_busy_session_is_a_derived_row_and_the_same_one_on_every_poll(tmp_path):
+    cache: dict = {}
+    lines = [_line("user", "Is the deck done?", ASK_AT, "m-1")]
+    first = _asked(tmp_path, lines, cache=cache)
+    assert first == [{"text": "Is the deck done?", "at": ASK_AT, "derived": "asked", "id": "m-1"}]
+    assert _asked(tmp_path, lines, now_s=ASK_AT + 90, cache=cache) == first   # the same key from the cached read: no flicker
+
+
+def test_the_derived_row_goes_when_a_reply_appears(tmp_path):
+    lines = [_line("user", "Is the deck done?", ASK_AT, "m-1")]
+    assert len(_asked(tmp_path, lines)) == 1
+    assert _asked(tmp_path, lines + [_line("assistant", "Yes.", ASK_AT + 5, "r-1")]) == []
+
+
+def test_a_real_line_set_after_the_message_covers_it_and_one_set_before_does_not(tmp_path):
+    lines = [_line("user", "Is the deck done?", ASK_AT, "m-1")]
+    got = _asked(tmp_path, lines, motion=[{"text": "Checking the deck", "at": ASK_AT + 3}])
+    assert [m["text"] for m in got] == ["Checking the deck"] and "derived" not in got[0]
+    got = _asked(tmp_path, lines, motion=[{"text": "Older line", "at": ASK_AT - 100}])
+    assert [m["text"] for m in got] == ["Older line", "Is the deck done?"] and got[1]["derived"] == "asked"
+
+
+def test_the_derived_row_is_outside_the_real_lines_limit_and_never_stored(tmp_path):
+    rows = [{"text": f"line {i}", "at": ASK_AT - 500 + i} for i in range(8)]
+    got = _asked(tmp_path, [_line("user", "Ask", ASK_AT, "m-1")], motion=rows)
+    assert len(got) == 9 and got[-1]["derived"] == "asked"
+    assert len(MO.read_lines(tmp_path / "motion", "chat-a")) == 8      # the file holds the real lines alone
+
+
+def test_no_derived_row_when_the_session_is_not_busy_or_the_message_is_older_than_the_limit(tmp_path):
+    lines = [_line("user", "Ask", ASK_AT, "m-1")]
+    assert _asked(tmp_path, lines, status="idle") == []
+    assert len(_asked(tmp_path, lines, status="waiting")) == 1
+    assert _asked(tmp_path, lines, now_s=ASK_AT + 31 * 60) == []
+
+
 # ---------- the page and its data, served ----------
 
 def get(url: str):
