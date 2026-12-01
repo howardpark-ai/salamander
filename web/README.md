@@ -1174,7 +1174,7 @@ sheet's scope; `tests/test_v3_bar_ui.py` holds the positions, sizes, the draft k
 form and `#side-q` input, moved, so Ctrl+K and `/` open the menu and put the cursor in the box, and Enter opens the results in place), View (Color mode, then
 Thinking & tool calls), Settings (Language, the sidebar foot's switch, moved) and Advanced (one switch). The session's facts and the Chat / Terminal switch
 are not drawn. `static/v3-menu.js` moves the page's elements with `append`, never a copy, and adds only the rows around them; `static/v3-menu.css` holds
-the sizes (every row and control is at least 44 px high) and the colours of what is new, set for the light and the dark scheme. Color mode is Auto, Light or
+the sizes (every row and control is at least 44 px high) and the colours of what is new, set for the light and the dark scheme. The menu is one box, `width: max-content` (never wider than the window), over the thread with an opaque background; every row sits on one three-column grid (label, control, tooltip button), so the controls end on one line and the tooltip buttons on another, and no label wraps (the language switch is drawn as Color mode's segments). `tests/test_v3_menu_layout_ui.py` holds it at 1440 and 390 px, light and dark, in both languages. Color mode is Auto, Light or
 Dark, kept in this browser (`localStorage`, `sala-v3-theme`) and applied as `<html data-theme>`, which the page's sheets already read. The Advanced switch is the
 saved setting `v3Advanced` (*Preferences*, `PUT api/prefs`, through the page's `savePrefs` as `showTools` is); no view reads it yet. Explanatory text is a
 tooltip: a small button after the label opens one box (`#v3-tip`), a second click on it, a click outside or Escape closes it (Escape leaves the menu open);
