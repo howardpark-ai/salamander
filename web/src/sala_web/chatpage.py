@@ -281,7 +281,14 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 # the page's own jump (app.js openAt): the transcript cursor (GET transcript?around=), the reply's uuid and the session's id
                 row["jump"] = {"pos": hit[0], "uuid": hit[1], "session": sess.session_id}
         mine.append(row)
+    motion = on_it(lines, board_doc, your_move, web_base)
+    for row in motion:
+        if "ready" in row and path is not None:
+            # a ready open line: the first final reply at or after its ready time, found as for a done line; none yet carries `ready` alone
+            hit = reply_pos(path, row["ready"] * 1000, status in ("busy", "waiting"), replies)
+            if hit is not None:
+                row["jump"] = {"pos": hit[0], "uuid": hit[1], "session": sess.session_id}
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,
-            "motion": on_it(lines, board_doc, your_move, web_base), "mine": mine}
+            "motion": motion, "mine": mine}

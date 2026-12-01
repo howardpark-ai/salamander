@@ -231,7 +231,7 @@
 #                                      our own merge queue for a repo without GitHub's (lib/mq.sh, lib/mq/, docs/mq.md): PRs wait in a line, each one is
 #                                      an entry stacked on the entry ahead, pushed as a queue/main/g<seq> branch and tested at once, a failed one is failed alone. Host file mode = "shadow" tests and writes
 #                                      the verdict down, merging nothing; mode = "on" merges; off is the default. `mq --help --full` has the rest; `mq drive` is internal
-#   salamander motion add "<line>" [--item ID] | done "<line>"|N [--link URL] | clear | list [--json] | notify [--dry-run]   [--for NAME]
+#   salamander motion add "<line>" [--item ID] | done "<line>"|N [--link URL] | ready "<line>"|N | clear | list [--json] | notify [--dry-run]   [--for NAME]
 #                                      the short topics a session has said it will look into and not answered yet (lib/motion.sh, lib/motion.py): a line is for the short wait between "I will look
 #                                      into it" and the next answer of any kind; give the answer in the chat and mark it done in the same turn, and never hang a long job or a whole
 #                                      board item on a line (the item carries it); at most 8, each at most 120 characters. `done` takes the
