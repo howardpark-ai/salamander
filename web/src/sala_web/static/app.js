@@ -589,7 +589,8 @@ function chatHelp(on, how = "pin") {
 // the chevron beside the tabs closes the open list, or opens the one last open
 function chatToggleList() { chatView.waitOpen = !chatView.waitOpen; paintChatWait(); }
 // a click closes the open list when it lands on a node still in the page and outside the pinned part (a click on a row that a redraw has just taken out of the page is not outside)
-function shouldCloseStrip(target, pin, open) { return !!(open && pin && target && target.isConnected && !pin.contains(target)); }
+// a tap in the item sheet (a layer over the chat) is not a tap in the chat area
+function shouldCloseStrip(target, pin, open) { return !!(open && pin && target && target.isConnected && !pin.contains(target) && !target.closest("#v3-item")); }
 // a tab opens its list; a press on the open one's tab closes it
 function chatPickList(key) {
   const again = chatView.waitOpen && chatView.waitTab === key;
