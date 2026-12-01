@@ -4,15 +4,16 @@
    file again on each request, and draws what comes back, one card per row. A missing or unreadable file is an empty state with the path, not
    an error page. Every text is set as a text node, never as HTML. A kind or strength the page does not know is shown as the file gave it
    (a kind is always shown as written), and an empty lead is a dash (the page never works one out). The header line says "generated from
-   sources", the file's generated_at and the number of rows shown. The chips filter the rows: All, Text (is_code false), Code (is_code true)
-   and Text only (strength text-only, whatever is_code says); the choice is kept in memory only.
+   sources", the file's generated_at and the number of rows shown. The top chips filter the rows: All, Rules (is_code false), Mechanisms (is_code true)
+   and Rules with no code (strength text-only, whatever is_code says). The strength chips (block, notify, report, text only) filter on the row's strength too:
+   one at a time, a second click clears it, both rows must match and the count follows; the choices are kept in memory only.
    Each card ends with a "Details" button whose box holds the row's virtues (strength, token, speed, compute, availability, coherence: short values the
    file gives; a missing object shows blanks), then, only when the row carries them, when it last fired, its misfire count, its owner, the harnesses that
-   enforce it and the evidence for each. The strength legend is a button too. Both open their box on a click or a tap and shut it on a second
+   enforce it and the evidence for each. The meanings of each chip row sit in a button too. All of them open their box on a click or a tap and shut it on a second
    click, a press elsewhere or Escape; hover and focus alone never open one (the (?) of the other pages peeks on hover, so these are not .exp-help).
    `el`, `apiFetch`, `tl`, `tx` and `explainPlace` come from app.js and shared.js (used at call time). Everything else stays in this closure. */
 const harness = (() => {
-const hx = { data: null, error: null, filter: "all", seq: 0, bound: false };
+const hx = { data: null, error: null, filter: "all", strength: "", seq: 0, bound: false };
 const $in = (sel) => document.querySelector("#harness-pane " + sel);
 const STRENGTH_WORD = { block: "ui.hx.str.block", notify: "ui.hx.str.notify", report: "ui.hx.str.report", "text-only": "ui.hx.str.textOnly" };
 const VIRTUES = ["strength", "token", "speed", "compute", "availability", "coherence"];
@@ -37,16 +38,16 @@ function kstWords(s) {
 }
 // a path cut after each "/" (the slash stays with the piece before it): the places a long path may break
 const slashParts = (s) => String(s).split(/(?<=\/)/);
+// the rows both chip rows let through: the top chip (all, text = is_code false, code = is_code true, text-only = strength text-only) and the strength chip
+// (a strength value, or empty for every strength); both must match
+function visibleRows(rows, filter, strength) {
+  const top = (r) => (filter === "text" ? r.is_code === false : filter === "code" ? r.is_code === true : filter === "text-only" ? r.strength === "text-only" : true);
+  return rows.filter((r) => top(r) && (!strength || r.strength === strength));
+}
 // </harness-words>
 // a path as text nodes with a <wbr> after each "/": a long one breaks at a slash only, never mid-word
 const pathNodes = (s) => slashParts(s).flatMap((p, i, a) => (i < a.length - 1 ? [p, el("wbr")] : [p]));
 
-function visible(rows) {
-  if (hx.filter === "text") return rows.filter((r) => r.is_code === false);
-  if (hx.filter === "code") return rows.filter((r) => r.is_code === true);
-  if (hx.filter === "text-only") return rows.filter((r) => r.strength === "text-only");
-  return rows;
-}
 function field(label, value, cls) {
   return el("span", { class: "hx-f" }, el("span", { class: "hx-l", ...tx(label) }), el("span", { class: cls || "hx-v", text: value }));
 }
@@ -86,6 +87,7 @@ function render() {
   empty.hidden = true;
   line.textContent = "";
   for (const c of document.querySelectorAll("#hx-chips .hx-chip")) c.setAttribute("aria-pressed", String(c.dataset.f === hx.filter));
+  for (const c of document.querySelectorAll("#hx-schips .hx-chip")) c.setAttribute("aria-pressed", String(c.dataset.s === hx.strength));
   if (!hx.data && !hx.error) { line.textContent = tl("ui.hx.loading"); return; }
   if (hx.error) { empty.hidden = false; empty.textContent = tl("ui.hx.failed", { error: hx.error }); return; }
   const d = hx.data;
@@ -94,7 +96,7 @@ function render() {
     empty.replaceChildren(el("span", { text: tl(d.reason === "no catalog file yet" ? "ui.hx.noFile" : "ui.hx.badFile", { reason: d.reason || "" }) }), " ", el("code", { text: d.path || "" }));
     return;
   }
-  const shown = visible(d.rows);
+  const shown = visibleRows(d.rows, hx.filter, hx.strength);
   line.textContent = [tl("ui.hx.generated"), kstWords(d.generated_at) || "—", tl("ui.hx.rowsShown", { n: shown.length })]
     .concat(d.skipped ? [tl("ui.hx.skipped", { n: d.skipped })] : []).join(" · ");
   shown.forEach((r, i) => rows.append(rowNode(r, i)));
@@ -114,7 +116,7 @@ async function load() {
   }
   render();
 }
-/* the click-only boxes (the strength legend and each row's Details): a click toggles its own and shuts the others, a press elsewhere and Escape shut all */
+/* the click-only boxes (the meanings of the two chip rows and each row's Details): a click toggles its own and shuts the others, a press elsewhere and Escape shut all */
 const TIPS = "#harness-pane .hx-tip";
 const openTips = () => [...document.querySelectorAll(TIPS + '[aria-expanded="true"]')];
 function tip(btn, on) {
@@ -142,6 +144,7 @@ function bind() {
     open[0].focus(); e.preventDefault(); e.stopPropagation();
   }, true);
   for (const c of document.querySelectorAll("#hx-chips .hx-chip")) c.addEventListener("click", () => { hx.filter = c.dataset.f; render(); });
+  for (const c of document.querySelectorAll("#hx-schips .hx-chip")) c.addEventListener("click", () => { hx.strength = hx.strength === c.dataset.s ? "" : c.dataset.s; render(); });
 }
 function show() { bind(); load(); render(); }   // the file is small and read again each time the page opens
 function hide() { hx.seq++; for (const b of openTips()) tip(b, false); }

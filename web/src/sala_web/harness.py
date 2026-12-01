@@ -8,7 +8,7 @@ The file (docs/harness-catalog.md has the same description):
    "rows": [{"harness": str,        a file:line or a job name
              "rule": str,           what it enforces, one line
              "kind": str,           mod | hook | tool | server-check | job | skill | rulebook (any other word is shown as written)
-             "is_code": bool,       true when code enforces the rule: the Code chip; false: the Text chip. Absent: in neither chip
+             "is_code": bool,       true when code enforces the rule: the Mechanisms chip; false: the Rules chip. Absent: in neither chip
              "lead": str | null,    the lead session of the project that holds it; null or missing = none given
              "where": str,          where it lives
              "strength": "block" | "notify" | "report" | "text-only",

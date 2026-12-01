@@ -528,19 +528,29 @@
     <section id="harness-pane" class="pane" aria-label="Harness" data-i18n-aria-label="ui.hx.title">
       <div id="hx-page" class="sp hx-page">
         <div class="hx-head"><h2 id="hx-title" class="hx-title" data-i18n="ui.hx.title">Harness</h2> <span id="hx-line" class="hx-line" role="status"></span></div>
+        <!-- the filter chips; their meanings sit in a click-only box (never inline): a click or a tap opens it, a second click, a press elsewhere or Escape shuts it -->
         <div id="hx-chips" class="hx-chips" role="group" aria-label="Filter" data-i18n-aria-label="ui.hx.filter">
           <button type="button" class="hx-chip" data-f="all" aria-pressed="true" data-i18n="ui.hx.all">All</button>
-          <button type="button" class="hx-chip" data-f="text" aria-pressed="false" data-i18n="ui.hx.text">Text</button>
-          <button type="button" class="hx-chip" data-f="code" aria-pressed="false" data-i18n="ui.hx.code">Code</button>
-          <button type="button" class="hx-chip" data-f="text-only" aria-pressed="false" data-i18n="ui.hx.textOnly">Text only</button>
+          <button type="button" class="hx-chip" data-f="text" aria-pressed="false" data-i18n="ui.hx.text">Rules</button>
+          <button type="button" class="hx-chip" data-f="code" aria-pressed="false" data-i18n="ui.hx.code">Mechanisms</button>
+          <button type="button" class="hx-chip" data-f="text-only" aria-pressed="false" data-i18n="ui.hx.textOnly">Rules with no code</button>
+          <span class="hx-exp"><button type="button" id="hx-ctip-btn" class="hx-tip" aria-expanded="false" aria-controls="hx-ctip" data-i18n="ui.hx.chipsTip">Meanings</button><span id="hx-ctip" class="exp-pop hx-pop" role="note" hidden>
+            <span data-i18n="ui.hx.ctip.all">All: every row.</span>
+            <span data-i18n="ui.hx.ctip.text">Rules: a rule written in a rulebook.</span>
+            <span data-i18n="ui.hx.ctip.code">Mechanisms: a hook, a job or a server check.</span>
+            <span data-i18n="ui.hx.ctip.textOnly">Rules with no code: a written rule that no code holds.</span></span></span>
         </div>
-        <!-- the strength legend: its words open a box on a click or a tap and shut it on a second one, a press elsewhere or Escape; hover alone never opens it -->
-        <p class="hx-legend"><span data-i18n="ui.hx.strength">Strength:</span>
-          <span class="hx-exp"><button type="button" id="hx-tip-btn" class="hx-tip hx-legend-btn" aria-expanded="false" aria-controls="hx-tip" data-i18n="ui.hx.legend">block / notify / report / text only</button><span id="hx-tip" class="exp-pop hx-pop" role="note" hidden>
+        <!-- the strength chips filter the rows too (one at a time, a second click clears it; both rows of chips must match); their meanings open on a click or a tap and shut on a second one, a press elsewhere or Escape; hover alone never opens it -->
+        <div class="hx-legend" id="hx-schips" role="group" aria-label="Strength" data-i18n-aria-label="ui.hx.strengthL"><span data-i18n="ui.hx.strength">Strength:</span>
+          <button type="button" class="hx-chip" data-s="block" aria-pressed="false" data-i18n="ui.hx.str.block">block</button>
+          <button type="button" class="hx-chip" data-s="notify" aria-pressed="false" data-i18n="ui.hx.str.notify">notify</button>
+          <button type="button" class="hx-chip" data-s="report" aria-pressed="false" data-i18n="ui.hx.str.report">report</button>
+          <button type="button" class="hx-chip" data-s="text-only" aria-pressed="false" data-i18n="ui.hx.str.textOnly">text only</button>
+          <span class="hx-exp"><button type="button" id="hx-tip-btn" class="hx-tip hx-legend-btn" aria-expanded="false" aria-controls="hx-tip" data-i18n="ui.hx.legend">Meanings</button><span id="hx-tip" class="exp-pop hx-pop" role="note" hidden>
             <span data-i18n="ui.hx.tip.block">Block: the hook stops the step when the rule is broken.</span>
             <span data-i18n="ui.hx.tip.notify">Notify: the hook only tells the session.</span>
             <span data-i18n="ui.hx.tip.report">Report: a check job posts what it found and stops nothing.</span>
-            <span data-i18n="ui.hx.tip.textOnly">Text only: the session that reads the rule has to keep it itself.</span></span></span></p>
+            <span data-i18n="ui.hx.tip.textOnly">Text only: the session that reads the rule has to keep it itself.</span></span></span></div>
         <div id="hx-empty" class="hx-empty" role="status" hidden></div>
         <ul id="hx-rows" class="hx-rows"></ul>
       </div>

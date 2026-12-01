@@ -71,3 +71,35 @@ def test_a_path_is_cut_after_each_slash_and_joins_back_unchanged(path):
     parts = words("slashParts(a)", path)
     assert "".join(parts) == path
     assert all(p.endswith("/") for p in parts[:-1]) and all("/" not in p[:-1] for p in parts)
+
+
+ROWS = [
+    {"id": "a", "is_code": True, "strength": "block"},
+    {"id": "b", "is_code": True, "strength": "notify"},
+    {"id": "c", "is_code": False, "strength": "notify"},
+    {"id": "d", "is_code": False, "strength": "text-only"},
+    {"id": "e", "is_code": True, "strength": "text-only"},
+    {"id": "f", "strength": "weird"},                      # no is_code: in neither the rules nor the mechanisms chip
+]
+
+
+@needs_node
+@pytest.mark.parametrize("filter_, strength, expect", [
+    ("all", "", "abcdef"),
+    ("text", "", "cd"),                  # a rule: is_code false
+    ("code", "", "abe"),                 # a mechanism: is_code true
+    ("text-only", "", "de"),             # strength text-only, whatever is_code says
+    ("all", "block", "a"),               # a strength chip alone
+    ("all", "notify", "bc"),
+    ("all", "text-only", "de"),
+    ("all", "weird", "f"),
+    ("text", "notify", "c"),             # both rows must match
+    ("code", "notify", "b"),
+    ("code", "block", "a"),
+    ("text", "block", ""),
+    ("text-only", "notify", ""),
+    ("text-only", "text-only", "de"),
+])
+def test_the_top_chip_and_the_strength_chip_must_both_match(filter_, strength, expect):
+    got = words("visibleRows(a.rows, a.f, a.s).map((r) => r.id)", {"rows": ROWS, "f": filter_, "s": strength})
+    assert "".join(got) == expect

@@ -10,10 +10,11 @@ the sample in `tests/fixtures/harness-catalog-sample.json` follows it.
   `~/.local/share/sala/harness-catalog.json`. A missing or unreadable file gives the page an empty state ("No catalog
   file yet" and the path), never an error page.
 - **The page** has a header line (*generated from sources*, the file's `generated_at`, the number of rows shown), the chips
-  *All*, *Text* (`is_code` false), *Code* (`is_code` true) and *Text only* (`strength` `text-only`), the strength legend and one card
-  per row: harness, rule, kind, lead, where, strength. A lead the file does not give is a dash; the page never works one out. A row's
+  *All*, *Rules* (`is_code` false), *Mechanisms* (`is_code` true) and *Rules with no code* (`strength` `text-only`), the strength
+  chips (*block*, *notify*, *report*, *text only*: one at a time, a second click clears it, and a row must match both chip rows; the
+  count follows) and one card per row: harness, rule, kind, lead, where, strength. A lead the file does not give is a dash; the page never works one out. A row's
   *Details* button opens its virtues (strength, token, speed, compute, availability, coherence; a missing value is blank).
-- **Tips open on a click only**: the legend and each *Details* box open on a click or a tap and shut on a second click, a press
+- **Tips open on a click only**: the *Meanings* box beside each chip row and each *Details* box open on a click or a tap and shut on a second click, a press
   elsewhere or Escape. Hover and focus alone never open them.
 
 Tests: `tests/test_harness.py` (the loader and the endpoint), `tests/test_harness_ui.py` (a headless Chromium: the sidebar entry,
