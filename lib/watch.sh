@@ -1296,7 +1296,7 @@ notice_tick() {   # `sala notice` housekeeping: one python only while a notice o
     "$SALA_BIN" notice prune >/dev/null 2>&1 || true
 }
 # THE ITEM-CLOSED NOTICE AND THE STALE-LINE REMINDER (lib/motion.py `notify`, docs/subcommands.md `motion`): a session's open "On it" line whose board item is completed makes the session
-# one warning, once per line and item; a line open for SALA_MOTION_STALE_AFTER seconds (3 hours) makes it one reminder, again after SALA_MOTION_STALE_REPEAT (12 hours). One python only while a session has a motion file, at most once every SALA_MOTION_NOTIFY_EVERY seconds (600); SALA_MOTION_NOTIFY=off
+# one warning, once per line and item; a line open for SALA_MOTION_STALE_AFTER seconds (3 hours) makes it one reminder, again after SALA_MOTION_STALE_REPEAT (12 hours); a line with no item after SALA_MOTION_STALE_AFTER_NOITEM (1 hour), again after SALA_MOTION_STALE_REPEAT_NOITEM (2 hours). One python only while a session has a motion file, at most once every SALA_MOTION_NOTIFY_EVERY seconds (600); SALA_MOTION_NOTIFY=off
 # turns it off. Its lines (a board that cannot be read, a notice sent or retried) go to the watch log. Fail-soft: a failure is a log line, never the tick's.
 motion_tick() {
     case "${SALA_MOTION_NOTIFY:-on}" in off|no|false|0) return 0;; esac

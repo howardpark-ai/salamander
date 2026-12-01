@@ -240,7 +240,7 @@
 #                                      one small file per session under $SALA_STATE_DIR/motion. sala-web's chat session view shows the chat session's under "On it";
 #                                      the default session is the one the command runs in, --for NAME names another. `notify` (run by sala-watch's tick, SALA_MOTION_NOTIFY=off stops it):
 #                                      a session whose open line's --item is completed on the board gets ONE warning, once per line and item (the line is still open, an answer was probably missed); a line
-#                                      open for SALA_MOTION_STALE_AFTER seconds (3 hours) gets ONE reminder to its session only, again after SALA_MOTION_STALE_REPEAT (12 hours); sala never removes a line;
+#                                      open for SALA_MOTION_STALE_AFTER seconds (3 hours) gets ONE reminder to its session only, again after SALA_MOTION_STALE_REPEAT (12 hours); a line with no item gets it after SALA_MOTION_STALE_AFTER_NOITEM (1 hour), again after SALA_MOTION_STALE_REPEAT_NOITEM (2 hours); sala never removes a line;
 #                                      an open, absent or unknown item, or a board that cannot be read (a log line), sends no item warning; --dry-run sends and writes nothing
 #   salamander stackshot-key init | enroll | status
 #                                      sala's own key for stackshot (lib/stackshot-key.sh, lib/stackshot_key.py, docs/stackshot-contracts.md): `enroll` makes an Ed25519 key
