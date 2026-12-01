@@ -344,16 +344,17 @@ class CDP:
                 return m.get("result", {})
 
     def send(self, method: str, params: dict | None = None) -> dict:
+        if method == "Page.navigate" and params and "url" in params:
+            params = {**params, "url": old_url(params["url"])}   # a navigation to "/" or a view's path of before is the old page, as in `open`
         return self.call(method, params, self.session)
 
     def open(self, url: str, dark: bool = True) -> None:
-        url = old_url(url)
         # the viewport is set here: --window-size applies to the first window only, not to a created target
         self.send("Emulation.setDeviceMetricsOverride", {"width": self.width, "height": self.height,
                                                          "deviceScaleFactor": 1, "mobile": True})
         if dark:
             self.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
-        self.send("Page.navigate", {"url": url})
+        self.send("Page.navigate", {"url": url})   # `send` opens the old page for "/" and a view path
 
     def wait_ready(self, extra: str = "", timeout: float = 90.0) -> None:
         """Wait until the page is really up, and fail when it is not: the document has loaded (`readyState` complete: index.html's
