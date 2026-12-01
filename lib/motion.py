@@ -19,7 +19,8 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         shows its lines). The chat session's line is not removed: it is kept, marked done with the time and its result link, in the
                         owner's "my turn" list until he confirms it or replies to it on the chat page (either removes it). --link: an https address,
                         an in-app path (/...) or one of the page's own anchors (LINK_FORMS), anything else is refused; without it the page
-                        links the first chat reply at or after the done time
+                        links the first chat reply at or after the done time, which on a turn the owner did not start can be a reply he
+                        never sees, so done without --link prints a warning on stderr (the line is still marked done, exit 0)
   drop "<line>" | N --why "<reason>"
                         take one line off outright, by its exact text or its number in `list`, open or done, in any session the chat session included (a done
                         line waiting in the owner's "my turn" list goes too). --why is required, 3 to 200 characters: it is printed in the result line and
@@ -588,6 +589,8 @@ def main(argv):
         save(d, path, lines)
         where = ("its result link: " + link) if link is not None else "the page links the first chat reply at or after now"
         print("motion: done: %s; it waits in the owner's \"my turn\" list until he confirms it or replies to it (%s)" % (row["text"], where))
+        if link is None:
+            print("motion: warning: without --link the page links the first chat reply at or after the done time, which on a turn the owner did not start can be a reply he never sees; pass --link to the reply that carries the answer", file=sys.stderr)
         return 0
     finally:
         os.close(lock)   # closing the descriptor releases the lock

@@ -127,6 +127,13 @@ done
 $S done 2 --link "#s=chat-test" --for chat-test >/dev/null 2>&1; rc=$?
 [ "$rc" = 0 ] && [ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; print(json.load(sys.stdin)[1]["link"])')" = "#s=chat-test" ] \
     && ok "done --link keeps one of the page's own anchors" || bad "anchor link: rc=$rc"
+SALA_CHAT_SESSION=warn-test $S add "w1" --for warn-test >/dev/null 2>&1; SALA_CHAT_SESSION=warn-test $S add "w2" --for warn-test >/dev/null 2>&1
+out=$(SALA_CHAT_SESSION=warn-test $S done "w1" --for warn-test 2>"$T/err"); rc=$?
+[ "$rc" = 0 ] && has "$out" "done: w1" && ! has "$out" "warning" && has "$(cat "$T/err")" "motion: warning: without --link the page links the first chat reply" && has "$(cat "$T/err")" "pass --link" \
+    && [ "$(SALA_CHAT_SESSION=warn-test $S list --json --for warn-test | python3 -I -c 'import json,sys; print([x["done"] is not None for x in json.load(sys.stdin) if x["text"]=="w1"])')" = "[True]" ] \
+    && ok "chat session: done without --link warns on stderr only, exits 0 and still marks the line done" || bad "no-link warning: rc=$rc out=[$out] err=[$(cat "$T/err")]"
+out=$(SALA_CHAT_SESSION=warn-test $S done "w2" --link https://example.com/w --for warn-test 2>"$T/err"); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$T/err" ] && ok "chat session: done with --link prints no warning" || bad "link no warning: rc=$rc err=[$(cat "$T/err")]"
 out=$($S add "line 1" --for chat-test 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; r=json.load(sys.stdin); print(len(r), [x["done"] is None for x in r if x["text"]=="line 1"])')" = "5 [False, True]" ] \
     && ok "add after done starts a new open line and leaves the done one" || bad "add after done: rc=$rc [$out]"
@@ -203,6 +210,8 @@ $S add "a" --for $W >/dev/null; $S add "b" --for $W >/dev/null
 out=$($S done 1 --link https://example.com/r --for $W 2>&1); rc=$?
 [ "$rc" = 0 ] && has "$out" "motion: done: a" && has "$out" "link is not kept" && [ "$($S list --for $W)" = "1. b" ] && ok "elsewhere: done N with a link takes the line off and says the link is not kept" || bad "elsewhere link: rc=$rc [$out]"
 $S done 1 --link "javascript:alert" --for $W >/dev/null 2>&1; [ $? = 2 ] && [ "$(count)" = 1 ] && ok "elsewhere: a bad link is still refused" || bad "elsewhere bad link"
+$S add "c" --for $W >/dev/null; out=$($S done "c" --for $W 2>"$T/err"); rc=$?
+[ "$rc" = 0 ] && ! has "$(cat "$T/err")" "warning" && [ "$(count)" = 1 ] && ok "elsewhere: done without --link prints no warning (the line is taken off)" || bad "elsewhere no link: rc=$rc err=[$(cat "$T/err")]"
 out=$($S clear --for $W 2>&1)
 [ "$out" = "motion: cleared 1 line for $W" ] && [ "$(count)" = 0 ] && ok "elsewhere: clear empties the list" || bad "elsewhere clear: [$out]"
 # eight done lines held from when the session was the chat session, two of them of one text
