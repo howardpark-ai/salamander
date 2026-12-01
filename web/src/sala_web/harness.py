@@ -7,6 +7,7 @@ The file (docs/harness-catalog.md has the same description):
   {"generated_at": "<ISO-8601 time with an explicit offset, KST at present, e.g. 2026-12-01T19:02:01+09:00; a Z form is read too>",
    "rows": [{"harness": str,        a file:line or a job name
              "rule": str,           what it enforces, one line
+             "rule_ko": str | null, a Korean summary line of the rule (rule rows only); null or missing = the page shows the rule alone
              "kind": str,           mod | hook | tool | server-check | job | skill | rulebook (any other word is shown as written)
              "is_code": bool,       true when code enforces the rule: the Mechanisms chip; false: the Rules chip. Absent: in neither chip
              "lead": str | null,    the lead session of the project that holds it; null or missing = none given
@@ -80,7 +81,7 @@ def _row(r: Any) -> dict | None:
         return None
     v = r.get("virtues") if isinstance(r.get("virtues"), dict) else {}
     lead = r.get("lead").strip()[:LIMIT] if isinstance(r.get("lead"), str) else ""
-    return {"harness": harness, "rule": rule, "kind": _text(r.get("kind")),
+    return {"harness": harness, "rule": rule, "rule_ko": _text(r.get("rule_ko")) or None, "kind": _text(r.get("kind")),
             "is_code": r["is_code"] if isinstance(r.get("is_code"), bool) else None,
             "lead": lead or None, "where": _text(r.get("where")), "strength": _text(r.get("strength")),
             "last_fired": _text(r.get("last_fired")) or None, "misfire_count": _count(r.get("misfire_count")),

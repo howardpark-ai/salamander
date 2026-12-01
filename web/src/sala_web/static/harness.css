@@ -30,6 +30,8 @@ body.harness-open #harness-pane { display: block; }
 #harness-pane .hx-row { margin: 8px 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); font-size: 15px; }
 #harness-pane .hx-name { display: block; margin-bottom: 4px; font-weight: 600; overflow-wrap: anywhere; }
 #harness-pane .hx-f { display: block; margin: 2px 0; overflow-wrap: anywhere; }
+#harness-pane .hx-ko { display: block; font-weight: 600; overflow-wrap: anywhere; }
+#harness-pane .hx-en { display: block; margin-top: 2px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 #harness-pane .hx-l { color: var(--muted); }
 #harness-pane .hx-l::after { content: ": "; }
 #harness-pane .hx-k { font-weight: 600; }

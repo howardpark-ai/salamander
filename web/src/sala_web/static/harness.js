@@ -7,6 +7,8 @@
    sources", the file's generated_at and the number of rows shown. The top chips filter the rows: All, Rules (is_code false), Mechanisms (is_code true)
    and Rules with no code (strength text-only, whatever is_code says). The strength chips (block, notify, report, text only) filter on the row's strength too:
    one at a time, a second click clears it, both rows must match and the count follows; the choices are kept in memory only.
+   A rule row with a rule_ko line shows it as the row's main line and the English rule under it, smaller; a null or absent rule_ko shows the English
+   rule alone. (The chips filter on is_code and strength only; there is no text search.)
    Each card ends with a "Details" button whose box holds the row's virtues (strength, token, speed, compute, availability, coherence: short values the
    file gives; a missing object shows blanks), then, only when the row carries them, when it last fired, its misfire count, its owner, the harnesses that
    enforce it and the evidence for each. The meanings of each chip row sit in a button too. All of them open their box on a click or a tap and shut it on a second
@@ -70,11 +72,17 @@ function extras(r) {
     ids.length && x("ui.hx.enforcedBy", ...ids.map((id) => el("span", { class: "hx-vv hx-xe", text: id }))),
     ev.length && x("ui.hx.evidence", ...ev.map(([id, t]) => el("span", { class: "hx-vv hx-xe" }, el("span", { class: "hx-xid", text: id }), ": " + t)))].filter(Boolean);
 }
+// a rule's text: with a Korean line, that line is the main one and the English rule sits under it, smaller; without one, the rule alone
+function ruleField(r) {
+  if (!r.rule_ko) return field("ui.hx.rule", r.rule);
+  return el("span", { class: "hx-f hx-has-ko" }, el("span", { class: "hx-l", ...tx("ui.hx.rule") }),
+    el("span", { class: "hx-v" }, el("span", { class: "hx-ko", text: r.rule_ko }), el("span", { class: "hx-en", text: r.rule })));
+}
 function rowNode(r, i) {
   return el("li", { class: "hx-row", "data-strength": r.strength, "data-kind": r.kind, "data-code": String(r.is_code) },
     el("b", { class: "hx-name" }, ...pathNodes(r.harness)),
     el("span", { class: "hx-fs" },
-      field("ui.hx.rule", r.rule),
+      ruleField(r),
       field("ui.hx.kind", r.kind || "—", "hx-k"),
       field("ui.hx.lead", r.lead || "—"),
       ...(r.where === r.harness ? [] : [field("ui.hx.where", r.where || "—")]),   // the same path as the title is shown once, as the title

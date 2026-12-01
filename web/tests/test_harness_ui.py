@@ -411,3 +411,51 @@ def test_the_details_fields_follow_the_language(served, browser):
     e = open_details(browser, row_index(browser, "reply-check.py"))
     assert [x[0] for x in e["extras"]] == ["\ub9c8\uc9c0\ub9c9 \ubc1c\ub3d9", "\uc624\ubc1c\ub3d9 \ud69f\uc218", "\ub2f4\ub2f9",
                                            "\uc9d1\ud589\ud558\ub294 \ud558\ub124\uc2a4", "\uadfc\uac70"], e
+
+
+# the rule line of each row: the Korean line (rule_ko) and the English rule, their sizes, order, colours and whether they stay inside the window
+RULE_LINES = """(() => {
+  const num = (s) => (s.match(/[\\d.]+/g) || []).map(Number);
+  const back = (n) => { for (; n; n = n.parentElement) { const c = num(getComputedStyle(n).backgroundColor); if (c.length === 3 || (c.length === 4 && c[3] > 0.99)) return c; } return [255, 255, 255]; };
+  const lum = (c) => { const f = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const t = (n) => n.textContent.replace(/\\s+/g, " ").trim();
+  const info = (n) => { const r = n.getBoundingClientRect(); return { text: t(n), size: parseFloat(getComputedStyle(n).fontSize), top: r.top, right: r.right, left: r.left,
+    contrast: +ratio(num(getComputedStyle(n).color).slice(0, 3), back(n)).toFixed(2) }; };
+  return [...document.querySelectorAll("#hx-rows .hx-row")].map((row) => ({ name: t(row.querySelector(".hx-name")),
+    ko: row.querySelector(".hx-ko") ? info(row.querySelector(".hx-ko")) : null, en: row.querySelector(".hx-en") ? info(row.querySelector(".hx-en")) : null,
+    rule: t(row.querySelector(".hx-f").children[1]), width: document.documentElement.clientWidth,
+    sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth || document.querySelector("#harness-pane").scrollWidth > document.querySelector("#harness-pane").clientWidth }));
+})()"""
+KO_RULE = ("\uba54\ubaa8\ub294 \uc9e7\uac8c \uc4f0\uace0 \ub0a0\uc9dc\ub97c \ubd99\uc774\uba70, \uc624\ub798\ub418\uc5b4 \ub354\ub294 \uc4f0\uc774\uc9c0 \uc54a\ub294 \uae30\ub85d\uc740 "
+           "\uaddc\uce59 \ub2f4\ub2f9\uc790\uac00 \uc815\ub9ac\ud55c \ub4a4\uc5d0 \uc9c0\uc6c1\ub2c8\ub2e4.")
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+@pytest.mark.parametrize("size,name", [(DESKTOP, "1280"), (PHONE, "390")])
+def test_a_rule_row_shows_its_korean_line_as_the_main_line_and_the_english_rule_under_it_smaller(served, browser, size, name, scheme):
+    open_page(served, browser, size, scheme=scheme)
+    by = {r["name"]: r for r in browser.evaluate(RULE_LINES)}
+    ko = by["RULES.md:72"]
+    assert ko["ko"]["text"] == KO_RULE and ko["en"]["text"] == "Keep the notes short and dated.", ko
+    assert ko["en"]["size"] < ko["ko"]["size"] and ko["en"]["top"] > ko["ko"]["top"], ko     # smaller, and under the Korean line
+    assert min(ko["ko"]["contrast"], ko["en"]["contrast"]) >= 4.5, ko                          # readable in this palette
+    assert ko["ko"]["right"] <= ko["width"] and ko["en"]["right"] <= ko["width"] and ko["ko"]["left"] >= 0 and ko["sideways"] is False, ko
+    # rule_ko null: the English rule alone, as before; a code row has no rule_ko key at all: unchanged
+    for n, rule in (("RULES.md:32", "Write only what the owner needs in a reply to the owner."), ("reply-check.py", "Answer in the language the owner wrote in.")):
+        assert by[n]["ko"] is None and by[n]["en"] is None and by[n]["rule"] == rule, by[n]
+    shot(browser, f"harness-rule-ko-{name}-{scheme}.png")
+
+
+def test_a_row_with_no_korean_line_or_an_empty_one_shows_the_english_rule_alone_and_the_chips_still_filter(served, browser, tmp_path):
+    rows = [{"harness": "a.md:1", "rule": "English only.", "rule_ko": "", "kind": "rulebook", "is_code": False, "where": "w", "strength": "text-only"},
+            {"harness": "b.md:2", "rule": "Both.", "rule_ko": KO_RULE, "kind": "rulebook", "is_code": False, "where": "w", "strength": "notify"},
+            {"harness": "c.py", "rule": "Code.", "kind": "hook", "is_code": True, "where": "w", "strength": "block"}]
+    f = tmp_path / "catalog.json"
+    f.write_text(json.dumps({"generated_at": "2026-11-30T19:59:48+09:00", "rows": rows}))
+    open_page(served, browser, PHONE, path=f)
+    by = {r["name"]: r for r in browser.evaluate(RULE_LINES)}
+    assert by["a.md:1"]["ko"] is None and by["a.md:1"]["rule"] == "English only." and by["b.md:2"]["ko"]["text"] == KO_RULE
+    chip(browser, "text-only")
+    assert wait_for(browser, 'document.querySelectorAll("#hx-rows .hx-row").length === 1', 5.0)
+    assert [r["name"] for r in browser.evaluate(RULE_LINES)] == ["a.md:1"]
