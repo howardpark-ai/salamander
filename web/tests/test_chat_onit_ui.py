@@ -429,14 +429,16 @@ def test_the_help_line_is_behind_a_question_mark_that_shows_it_on_a_press_and_no
 def test_the_help_line_shuts_on_a_press_elsewhere_on_escape_and_with_its_list(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size)
     click(browser, ONIT_TAB)
-    # a press anywhere else, the line itself included
-    for away in ("document.querySelector('#chat-strip-onit-panel .wait-row')", "document.querySelector('#chat')", "document.body", "document.querySelector('#chat-pane')",
-                 "document.querySelector('#chat-strip-wait .wait-pop')"):
+    # a press anywhere else, the line itself included: inside the pinned bar (a row, the line) the list stays open; outside it (the thread, the page) the list closes too
+    for away, closes in (("document.querySelector('#chat-strip-onit-panel .wait-row')", False), ("document.querySelector('#chat')", True), ("document.body", True),
+                         ("document.querySelector('#chat-pane')", True), ("document.querySelector('#chat-strip-wait .wait-pop')", False)):
+        on_second_list(browser)
         click(browser, HELP_BTN)
         assert helped(browser)["pop"], away
         click(browser, away)
         h = helped(browser)
         assert not h["pop"] and h["expanded"] == "false", (away, h)
+        assert (state(browser)["open"] == []) == closes, (away, closes, state(browser))
     # Escape shuts it, with the focus on the (?) and Enter to open it; with nothing shown Escape changes nothing
     browser.evaluate(HELP_BTN + ".focus(); ''")
     key(browser, "Enter", "Enter", 13, "\r")
@@ -847,3 +849,25 @@ def test_a_ready_row_shows_the_one_reply_in_the_chat_through_the_done_lines_jump
     browser.evaluate(ROW % json.dumps("Ready line") + ".click(); ''")
     assert wait_for(browser, f"{reply}?.classList.contains('search-hit') === true", 15.0)
     assert browser.evaluate("window.__errs") == []
+
+
+# ── a tap outside the open list closes it ────────────────────────────────────
+@pytest.mark.parametrize("size", SIZES)
+def test_a_tap_in_the_thread_closes_the_open_list_and_a_tap_on_a_tab_or_a_scroll_does_not(served, browser, monkeypatch, size):
+    open_strip(browser, served, monkeypatch, size)
+    click(browser, ONIT_TAB)
+    assert state(browser)["open"] == [ONIT_PANEL]
+    # a scroll by wheel over the thread makes no click
+    browser.send("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": 200, "y": 400, "deltaX": 0, "deltaY": 300})
+    browser.evaluate("(() => { const c = document.querySelector('#chat'); c.scrollTop = c.scrollTop + 50; return ''; })()")
+    assert state(browser)["open"] == [ONIT_PANEL]
+    # a tap on the other tab switches (no close); a tap on the open list's own panel keeps it
+    click(browser, MOVE_TAB)
+    assert state(browser)["open"] == [MOVE_PANEL]
+    click(browser, "document.querySelector('#chat-strip-wait-panel')")
+    assert state(browser)["open"] == [MOVE_PANEL]
+    # a tap in the thread closes it, and the chevron then opens it again as before
+    click(browser, "document.querySelector('#chat')")
+    assert state(browser)["open"] == []
+    click(browser, CHEVRON)
+    assert state(browser)["open"] == [MOVE_PANEL]

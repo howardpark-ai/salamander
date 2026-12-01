@@ -549,6 +549,8 @@ function buildChatStrip() {
   help.addEventListener("click", () => chatHelp(pop.hidden || help.dataset.tip === "peek"));   // a press keeps a box the mouse or the focus opened
   // a press anywhere else (on the line itself too) closes it, and so does Escape; a press on the button is the button's own toggle
   document.addEventListener("click", (e) => { if (!pop.hidden && !help.contains(e.target)) chatHelp(false); });
+  // a tap (a click: a scroll by touch or wheel makes none) outside the pinned bar and its lists closes the open list
+  document.addEventListener("click", (e) => { if (shouldCloseStrip(e.target, $("#chat-strip-wait"), chatView.waitOpen)) { chatView.waitOpen = false; paintChatWait(); } });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing && !pop.hidden) { chatHelp(false); if (pop.contains(document.activeElement)) help.focus(); } });
   const bar = el("div", { class: "wait-bar" }, tabs, help, chevron, pop);
   $("#chat-strip-wait").replaceChildren(bar, wait, onit);
@@ -586,6 +588,9 @@ function chatHelp(on, how = "pin") {
 }
 // the chevron beside the tabs closes the open list, or opens the one last open
 function chatToggleList() { chatView.waitOpen = !chatView.waitOpen; paintChatWait(); }
+// a click closes the open list when it lands on a node still in the page and outside the pinned part (a click on a row that a redraw has just taken out of the page is not outside)
+// a tap in the item sheet (a layer over the chat) is not a tap in the chat area
+function shouldCloseStrip(target, pin, open) { return !!(open && pin && target && target.isConnected && !pin.contains(target) && !target.closest("#v3-item")); }
 // a tab opens its list; a press on the open one's tab closes it
 function chatPickList(key) {
   const again = chatView.waitOpen && chatView.waitTab === key;

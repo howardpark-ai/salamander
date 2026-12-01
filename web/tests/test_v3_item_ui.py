@@ -163,6 +163,16 @@ def test_forward_opens_the_sheet_again(served, browser, monkeypatch):
     assert browser.evaluate("document.getElementById('v3-item-title').textContent") == "Approve the demo budget"
 
 
+def test_pressing_back_on_the_sheet_leaves_the_list_it_was_opened_from_open(served, browser, monkeypatch):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser)
+    click(browser, "document.querySelector('#v3-item .v3-item-back')")
+    wait_open(browser, False)
+    assert browser.evaluate("!document.getElementById('chat-strip-wait-panel').hidden"), "a press on the sheet is not a press in the chat area"
+
+
 def test_the_answer_frame_is_made_once_is_the_boards_own_and_is_the_same_node_after_the_strip_is_drawn_again(served, browser, monkeypatch):
     open_item_page(browser, served, monkeypatch, DESKTOP)
     press(browser, "5")
