@@ -48,7 +48,13 @@ install_ttyd() {
     d=$(mktemp -d "${RUNNER_TEMP:-/tmp}/hosted-ttyd.XXXXXX")   # its own empty folder; removed below on every exit of this function
     trap 'rm -rf "$d"' RETURN
     note "ttyd $TTYD_VERSION ($arch)"
-    curl -fsSL --retry 3 -o "$d/ttyd" "https://github.com/tsl0922/ttyd/releases/download/$TTYD_VERSION/ttyd.$arch"
+    # curl's own --retry skips a status it does not know as transient (a stray 618 from the CDN), so retry every failure here, 5 tries
+    local url="https://github.com/tsl0922/ttyd/releases/download/$TTYD_VERSION/ttyd.$arch" try rc=0
+    for try in 1 2 3 4 5; do
+        curl -fsSL -o "$d/ttyd" "$url" && { rc=0; break; } || rc=$?
+        [ "$try" -lt 5 ] && { note "ttyd download try $try failed (curl status $rc); retrying in 4s"; sleep 4; }
+    done
+    [ "$rc" -eq 0 ] || die "ttyd $TTYD_VERSION: the download of $url failed 5 times, the last with curl status $rc"
     echo "$want  $d/ttyd" | sha256sum -c --quiet - || die "ttyd $TTYD_VERSION: the download does not match its pinned sha256"
     sudo install -m 0755 "$d/ttyd" /usr/local/bin/ttyd
 }
