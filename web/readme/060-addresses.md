@@ -44,7 +44,7 @@ where it is when the thread scrolls, and its bottom is the composer's top edge. 
 "working" badge in `#top-status`, which `updateHeader` fills while the session is busy and empties when it is idle or waiting for the reader; a
 `MutationObserver`, no request and no timer) and draws or removes the row on that change. A session waiting for the reader shows none. On `/v3` the
 header's status badge and the busy colour of the dot are not drawn (here and in the lists: other sessions' work is not shown), nor is the page's own
-spinner at the end of the thread. With `prefers-reduced-motion` the spinner is a still dot. `/` is unchanged. Tests: `tests/test_v3_work_ui.py`.
+spinner at the end of the thread, nor the chat layer's working mark (`#chat > .cl-mark`), so a working session shows exactly one spinner in every view (`tests/test_v3_one_spinner_ui.py`). With `prefers-reduced-motion` the spinner is a still dot. `/` is unchanged. Tests: `tests/test_v3_work_ui.py`.
 
 **The bar.** `/v3` has no header row. In its place `#v3-bar` (markup in `index.html`, in a v3 block) is the first thing under the status bar: the
 chat strip's tabs (Your move, On it; `#chat-strip-wait`, with the lists they open) at the left, then Reload (`#menu-reload`) and the ⋯ button

@@ -5,8 +5,10 @@
    colour of the dot, here and in the lists (other sessions' work is not shown on this page) */
 html[data-ui="v3"] #top-status { display: none; }
 html[data-ui="v3"] .dot.busy { background: var(--other); box-shadow: none; }
-/* the page's own spinner at the end of the thread: the one above the composer replaces it */
-html[data-ui="v3"] #chat > .inflight { display: none; }
+/* the page's own spinner at the end of the thread (.inflight), and the chat layer's working mark (.cl-mark, the same spinner drawn by chatlayer.js): the one above
+   the composer replaces both. `body` in the selector keeps this above chatlayer.css's `body.chat-layer #chat > .cl-mark`, which shows the mark */
+html[data-ui="v3"] body #chat > .inflight,
+html[data-ui="v3"] body #chat > .cl-mark { display: none; }
 
 /* the spinner row: between the thread (its own scroll box, #chat-pane) and the composer, so it does not move when the thread scrolls and sits
    on the composer's top edge. It takes its height from the layout only while the session works */

@@ -8,7 +8,7 @@
      li.wait-row
        .wait-line
          .wait-subj     the item's number (.wait-id), the title (a button, or plain text for a line with no board item), the "new" tag
-         .v3-facts      who (.v3-who) and how long ago (.v3-ago); a part with nothing to say is empty, never left out
+         .v3-facts      how long ago (.v3-ago); empty when the row has no time
          ...            what the row already had (the done mark and its buttons, the answer frame's word and arrow)
 
    The title was a link that opened the board's page in a new tab; it is a `button.wait-link.v3-title` with the same words. Pressing it (a tap, Enter or
@@ -16,7 +16,7 @@
    api/v3/item/<key> reads; "" when the id holds none), `id` the label as the board wrote it, `url` the link the title had. Nothing else answers it
    yet; until a later stage does, a press does nothing, and no window is opened. The answer frame of a row is opened by the row's own arrow, as before.
 
-   Who is the chat session's display name (the page's own api/chat answer). How long ago is the line's own time: when a line of the second list was set,
+   No owner's name is drawn per row: every row of the panel is the open session's, so the name would say the same on each. How long ago is the line's own time: when a line of the second list was set,
    when a done line was done; the rows of the first list carry no time in what the server sends, so theirs is empty. A row of the second list's own
    since text is drawn by app.js and kept in the page; v3-strip.css shows this script's text in its place, in the same tone.
 
@@ -55,10 +55,9 @@
     if (!box) {
       box = document.createElement("span");
       box.className = "v3-facts";
-      const who = document.createElement("span"), ago = document.createElement("span");
-      who.className = "v3-who";
+      const ago = document.createElement("span");
       ago.className = "v3-ago";
-      box.append(who, ago);
+      box.append(ago);
       line.append(box);
     }
     return box;
@@ -70,14 +69,13 @@
     return row.classList.contains("mine-row") ? mineAt : 0;
   }
 
-  function settle(row, name, mineAt, now) {
+  function settle(row, mineAt, now) {
     const line = row.querySelector(":scope > .wait-line");
     const subj = line && line.querySelector(":scope > .wait-subj");
     if (!subj) return;
     const link = subj.querySelector(":scope > a.wait-link");
     if (link) link.replaceWith(button(link, subj));
     const box = facts(line);
-    set(box.firstElementChild, name);
     const at = timeOf(row, mineAt), ago = box.lastElementChild;
     set(ago, at ? relTime(at * 1000, now) : "");
     const exact = at && typeof chatExactText === "function" ? chatExactText(at, now) : "";
@@ -87,14 +85,13 @@
   function pass() {
     scheduled = 0;
     const d = typeof chatView !== "undefined" ? chatView.data : null;
-    const name = d && typeof d.name === "string" ? d.name : "";
     const done = d && Array.isArray(d.mine) ? d.mine : [];
     const rows = [...strip.querySelectorAll(".wait-row")];
     const mine = rows.filter((r) => r.classList.contains("mine-row"));
     const now = Date.now();
     for (const row of rows) {
       const m = mine.indexOf(row);
-      settle(row, name, m >= 0 && mine.length === done.length && done[m] ? Number(done[m].done) || 0 : 0, now);
+      settle(row, m >= 0 && mine.length === done.length && done[m] ? Number(done[m].done) || 0 : 0, now);
     }
   }
   function soon() {
