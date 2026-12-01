@@ -74,7 +74,7 @@ def test_the_config_keeps_every_other_key(client, monkeypatch):
 
 # ── the page ─────────────────────────────────────────────────────────────────
 def test_the_page_at_v3_loads_the_script_and_the_sheet_and_the_old_page_neither(client):
-    v3, old = client.get("/v3").text, client.get("/").text
+    v3, old = client.get("/v3").text, client.get("/old/").text
     assert re.search(r'<script src="static/v3-names\.js\?v=[^"]+"></script>', v3)
     assert re.search(r'<link rel="stylesheet" href="static/v3-names\.css\?v=[^"]+">', v3)
     assert "v3-names" not in old

@@ -288,7 +288,7 @@ def test_the_redirect_lands_on_sala_s_page_and_no_page_of_its_own_is_served(serv
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     with urllib.request.urlopen(served["url"] + "/chat", timeout=20) as r:      # followed: the app's own page
         page = r.read().decode()
-        assert r.status == 200 and r.geturl() == served["url"] + "/s/" + NAME
+        assert r.status == 200 and r.geturl() == served["url"] + "/v3/s/" + NAME
     assert 'id="chat-strip"' in page and "static/chat.js" not in page and "static/chat.css" not in page
     for gone in ("chat.html", "chat.js", "chat.css"):
         assert get_raw(served["url"] + "/static/" + gone)[0] == 404, gone

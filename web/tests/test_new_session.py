@@ -541,7 +541,7 @@ def test_old_mandate_files_are_pruned_with_the_uploads(tmp_path):
 def test_the_markup_and_the_rules_the_code_keeps():
     top = INDEX[INDEX.index('<nav class="side-top"'):INDEX.index("</nav>", INDEX.index('<nav class="side-top"'))]
     assert top.index('id="side-new"') < top.index('id="side-ovw"')   # New session above the Overview, above the list
-    assert re.search(r'<a id="side-new"[^>]*href="new"', top) and "aria-haspopup" not in top and "new-sheet" not in INDEX   # a link to a page of its own, no dialog
+    assert re.search(r'<a id="side-new"[^>]*href="{{pre}}new"', top) and "aria-haspopup" not in top and "new-sheet" not in INDEX   # a link to a page of its own, no dialog
     assert re.search(r'<section id="new-pane" class="pane"', INDEX) and 'new-scrim' not in INDEX and 'new-sheet' not in APP_JS
     assert '<form id="ns-form" class="np ns-form" novalidate' in INDEX
     assert '<textarea id="ns-mandate"' in INDEX and '<button id="ns-submit" class="ns-submit" type="submit" disabled data-i18n="ui.ns.create">' in INDEX
@@ -685,7 +685,7 @@ def test_the_button_opens_a_page_in_the_main_area_at_phone_and_desktop_widths(sa
     open_page(browser, served)
     g = ns(browser)
     assert g["hidden"] and g["current"] is None and g["newBox"]["bottom"] <= g["ovwBox"]["top"] + 1 and g["newBox"]["height"] >= 30, g
-    assert browser.evaluate("document.querySelector('#side-new').getAttribute('href')") == "new"
+    assert browser.evaluate("document.querySelector('#side-new').getAttribute('href')") == "old/new"
     click(browser, "#side-new")
     assert wait_for(browser, "document.body.classList.contains('new-open') && !nav.busy", 5.0), ns(browser)
     g = ns(browser)
@@ -874,7 +874,7 @@ def test_a_submit_queues_the_spawn_and_the_link_appears_when_the_session_is_in_t
     assert g["link"] is None and "sala is starting the session" in g["status"], g
     browser.evaluate("window.__names = ['gamma-harbor-pink']; ''")
     g = wait_state(browser, "ready")
-    assert g["link"] == "s/gamma-harbor-pink" and "Open" in g["status"], g
+    assert g["link"] == "old/s/gamma-harbor-pink" and "Open" in g["status"], g
     # the link opens the session (through the page's own history rules) and the page gives way to it
     click(browser, "#ns-status a.ns-link")
     assert wait_for(browser, "SalaAddress.here() === '#s=gamma-harbor-pink' && !document.body.classList.contains('new-open') && !nav.busy", 5.0), ns(browser)

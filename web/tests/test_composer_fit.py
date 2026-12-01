@@ -33,7 +33,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from conftest import CDP, CHAT_READY, NAME, chromium_binary
+from conftest import CDP, CHAT_READY, NAME, chromium_binary, old_url
 from sala_web import timingdebug as TD
 from sala_web.app import STATIC
 from test_composer_attach import WAIT_CHIPS
@@ -405,7 +405,7 @@ def test_the_wide_layouts_fixed_pieces_follow_the_visual_viewports_offset_on_ios
     N + h with the sidebar's first row where it was below its top, and docked (body.side-pin) the sidebar is in the flow, so
     #top starts at N and the block still lines up with it (the offset counted once, not twice). At 0 nothing moves."""
     metrics(browser, 390, width=844)   # not browser.open: it would put the 390 x 844 viewport back
-    browser.send("Page.navigate", {"url": f"{served['url']}/#s={NAME}"})
+    browser.send("Page.navigate", {"url": old_url(f"{served['url']}/#s={NAME}")})
     browser.wait_ready(CHAT_READY)
     assert browser.evaluate(WAIT_MODEL)
     base = browser.evaluate(WIDE_BOXES)
@@ -478,7 +478,7 @@ def test_the_desktop_layout_is_unchanged(served):
         pytest.skip(f"{binary} did not start headless here: {e}")
     try:
         metrics(c, 800, width=1280, mobile=False)
-        c.send("Page.navigate", {"url": f"{served['url']}/#s={NAME}"})
+        c.send("Page.navigate", {"url": old_url(f"{served['url']}/#s={NAME}")})
         c.wait_ready(CHAT_READY)
         assert c.evaluate(WAIT_MODEL)
         f = c.evaluate(FIT)

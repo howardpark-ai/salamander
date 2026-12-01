@@ -43,17 +43,17 @@ def ids(page: str) -> list[str]:
 # ── the markup ───────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("path", ["/v3", "/v3/s/x", "/v3/overview", "/v3/new"])
 def test_the_page_at_v3_has_the_two_buttons_once_with_the_ids_of_the_old_page_and_the_bar_once(client, path):
-    page, old = client.get(path).text, client.get("/").text
+    page, old = client.get(path).text, client.get("/old/").text
     for i in BUTTONS:
         assert ids(page).count(i) == 1 and ids(old).count(i) == 1, i
     assert ids(page).count("v3-bar") == 1 and ids(page).count("v3-bar-strip") == 1 and ids(page).count("v3-bar-end") == 1
-    assert sorted(set(ids(page)) - {"v3-bar", "v3-bar-strip", "v3-bar-end"}) == sorted(set(ids(old))), "the bar adds three ids and takes none away"
-    assert len(ids(page)) == len(ids(old)) + 3
+    assert sorted(set(ids(page)) - {"v3-bar", "v3-bar-strip", "v3-bar-end"}) == sorted(set(ids(old)) - {"v3-entry"}), "the bar adds three ids and takes none away"
+    assert len(ids(page)) == len(ids(old)) - 1 + 3   # the old page has the row to /v3 (v3-entry), which /v3 does not
     assert ids(page).index("top") < ids(page).index("v3-bar") < ids(page).index("chat-pane"), "the bar is the header's place, over the panes"
 
 
 def test_the_page_at_the_root_has_no_bar_no_bar_script_and_no_bar_sheet(client):
-    for path in ("/", "/s/x", "/overview"):
+    for path in ("/old/", "/old/s/x", "/old/overview"):
         page = client.get(path).text
         assert "v3-bar" not in page and "v3-nostrip" not in page, path
 

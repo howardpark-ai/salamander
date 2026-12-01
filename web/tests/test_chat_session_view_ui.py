@@ -25,7 +25,7 @@ import time
 
 import pytest
 
-from conftest import CHAT_READY, NAME, transcript_file, transcript_line
+from conftest import CHAT_READY, NAME, old_url, transcript_file, transcript_line
 from test_board_items_ui import wait_for
 from test_composer_attach import WAIT_CHIPS
 from test_unread_filter import SIDE_IN, show_panel
@@ -99,7 +99,7 @@ def open_page(browser, served, monkeypatch, size, doc=None, chat=NAME, hash_=Non
     else:   # a desktop: the sidebar pinned open
         browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": False})
         browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
-        browser.send("Page.navigate", {"url": url})
+        browser.send("Page.navigate", {"url": old_url(url)})
     browser.wait_ready(CHAT_READY if ready else "")
 
 
@@ -135,7 +135,7 @@ def test_the_entry_is_the_first_line_above_new_session_with_its_marks(served, br
     e = browser.evaluate(ENTRY)
     assert e["vis"][:3] == ["side-chat", "side-new", "side-ovw"], e
     assert e["bottom"] <= e["newTop"] + 1 and e["svgs"] == 1, e
-    assert (e["label"], e["role"], e["dot"], e["chip"], e["href"]) == ("Ada", "chat", True, "2", "s/" + NAME), e
+    assert (e["label"], e["role"], e["dot"], e["chip"], e["href"]) == ("Ada", "chat", True, "2", "old/s/" + NAME), e
     assert e["chipBg"] == e["waiting"], e                    # the red of the waiting chips, not the orange unread count
     # the marks follow a changed answer: no working dot, one item in Your move, the singular word
     browser.evaluate("window.__chat = Object.assign({}, window.__chat, { busy: false, waiting: window.__chat.waiting.slice(0, 1) }); loadChatMarks(); ''")
@@ -250,7 +250,7 @@ def test_the_sessions_row_is_hidden_while_the_entry_exists_and_the_overview_stil
     wait_for(browser, "typeof state !== 'undefined' && state.byName.has('" + NAME + "')", 8.0)
     row = f"document.querySelectorAll('#session-list .sess[data-key=\"{NAME}\"]').length"
     assert browser.evaluate(row) == 0
-    assert wait_for(browser, f"!!document.querySelector('#overview-pane a[href=\"s/{NAME}\"]')", 10.0), "the Overview lists it and links to s/<name>"
+    assert wait_for(browser, f"!!document.querySelector('#overview-pane a[href=\"old/s/{NAME}\"]')", 10.0), "the Overview lists it and links to s/<name>"
     # open: still no second row
     browser.evaluate(f"go('#s={NAME}'); ''")
     browser.wait_ready(CHAT_READY)

@@ -44,18 +44,18 @@ def test_a_reload_on_a_session_s_address_shows_that_session(served, browser, wid
     open_app(browser, served, f"s/{B}", width=width)
     for _ in range(2):
         in_session(hist(browser), B)
-        assert browser.evaluate(AT) == f"/s/{B}" and browser.evaluate(MISPLACED) == []
+        assert browser.evaluate(AT) == f"/old/s/{B}" and browser.evaluate(MISPLACED) == []
         reload(browser, f"state.selected === '{B}'")
-    assert addresses(browser) == [f"/s/{B}"]
+    assert addresses(browser) == [f"/old/s/{B}"]
 
 
 @pytest.mark.parametrize("old, new, shown", [
-    (f"#s={B}", f"/s/{B}", f"state.selected === '{B}'"),
-    ("#sessions", "/overview", "document.body.classList.contains('overview-open')"),
-    ("#usage", "/usage", "document.querySelector('#overview-pane').dataset.tab === 'usage'"),
-    ("#new", "/new", "ns.open"),
-    ("#lane=api", "/lane/api", "document.body.classList.contains('lane-open')"),
-    ("#search?q=zebra&hours=24", "/search?q=zebra&hours=24", "SalaAddress.here().startsWith('#search?')"),
+    (f"#s={B}", f"/old/s/{B}", f"state.selected === '{B}'"),
+    ("#sessions", "/old/overview", "document.body.classList.contains('overview-open')"),
+    ("#usage", "/old/usage", "document.querySelector('#overview-pane').dataset.tab === 'usage'"),
+    ("#new", "/old/new", "ns.open"),
+    ("#lane=api", "/old/lane/api", "document.body.classList.contains('lane-open')"),
+    ("#search?q=zebra&hours=24", "/old/search?q=zebra&hours=24", "SalaAddress.here().startsWith('#search?')"),
 ])
 def test_a_link_of_before_opens_its_view_at_the_view_s_address(served, browser, old, new, shown):
     open_app(browser, served, old, width=1280)
@@ -72,20 +72,20 @@ def test_back_and_forward_walk_the_addresses_before_and_after_a_reload(served, b
     on_overview(hist(browser))
     for name in (B, C):
         tap(browser, row(name))
-    assert addresses(browser) == ["/overview", f"/s/{B}", f"/s/{C}"]
+    assert addresses(browser) == ["/old/overview", f"/old/s/{B}", f"/old/s/{C}"]
     in_session(back(browser), B)
-    assert browser.evaluate(AT) == f"/s/{B}"
+    assert browser.evaluate(AT) == f"/old/s/{B}"
     on_overview(back(browser))
-    assert browser.evaluate(AT) == "/overview"
+    assert browser.evaluate(AT) == "/old/overview"
     in_session(forward(browser), B)
     # after a reload the entries around are other documents, each loaded from the server at its own address
     reload(browser, f"state.selected === '{B}'")
-    for step, path, shown in ((1, f"/s/{C}", f"state.selected === '{C}'"), (-1, f"/s/{B}", f"state.selected === '{B}'"),
-                              (-1, "/overview", "document.body.classList.contains('overview-open')")):
+    for step, path, shown in ((1, f"/old/s/{C}", f"state.selected === '{C}'"), (-1, f"/old/s/{B}", f"state.selected === '{B}'"),
+                              (-1, "/old/overview", "document.body.classList.contains('overview-open')")):
         browser.evaluate(f"history.go({step}); ''")
         until(browser, f"{PAGE_READY} && location.pathname === '{path}' && {shown}")
         assert browser.evaluate(MISPLACED) == []
-    assert addresses(browser) == ["/overview", f"/s/{B}", f"/s/{C}"]
+    assert addresses(browser) == ["/old/overview", f"/old/s/{B}", f"/old/s/{C}"]
 
 
 @pytest.fixture
@@ -116,15 +116,15 @@ def prefixed(monkeypatch):
 
 def test_under_a_path_prefix_the_addresses_stay_inside_it(prefixed, served, browser):
     root = served["url"] + PREFIX
-    browser.open(f"{root}/s/{NAME}")
+    browser.open(f"{root}/old/s/{NAME}")
     browser.wait_ready(CHAT_READY)
-    assert browser.evaluate(AT) == f"{PREFIX}/s/{NAME}"
+    assert browser.evaluate(AT) == f"{PREFIX}/old/s/{NAME}"
     browser.reload(CHAT_READY)
     browser.evaluate("document.querySelector('#side-ovw').click(); ''")
-    until(browser, f"location.pathname === '{PREFIX}/overview' && document.body.classList.contains('overview-open')")
+    until(browser, f"location.pathname === '{PREFIX}/old/overview' && document.body.classList.contains('overview-open')")
     browser.reload("document.body.classList.contains('overview-open')")
     browser.evaluate("window.__stale = true; ''")
-    browser.open(f"{root}/#s={NAME}")
+    browser.open(f"{root}/old/#s={NAME}")
     browser.wait_ready(CHAT_READY)
-    assert browser.evaluate(AT) == f"{PREFIX}/s/{NAME}" and browser.evaluate(MISPLACED) == []
+    assert browser.evaluate(AT) == f"{PREFIX}/old/s/{NAME}" and browser.evaluate(MISPLACED) == []
     assert prefixed == [], "every address the page asked for was under the prefix"

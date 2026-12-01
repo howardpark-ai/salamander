@@ -20,6 +20,7 @@ def prelude(lang: str = "en") -> str:
     stub = (
         "globalThis.window = globalThis;\n"
         "globalThis.document = { documentElement: { getAttribute: () => %r, setAttribute() {} }, readyState: 'complete',\n"
-        "  querySelectorAll: () => [], addEventListener() {} };\n" % lang
+        "  querySelectorAll: () => [], addEventListener() {} };\n"
+        "globalThis.viewHref = (view, plain) => plain;   // shared.js's helper: the address prefix of the page is not in play here\n" % lang
     )
     return stub + "".join((STATIC / name).read_text() + "\n" for name in ("i18n-en.js", "i18n-ko.js", "i18n.js"))

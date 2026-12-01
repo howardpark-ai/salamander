@@ -451,7 +451,7 @@ STATIC = Path(__file__).resolve().parents[1] / "src" / "sala_web" / "static"
 def test_the_page_has_the_third_tab_its_panel_its_files_and_the_hash_registered_in_app_js():
     import re
     html = (STATIC / "index.html").read_text()
-    assert re.search(r'<a id="ov-tab-machines"[^>]*href="machines"[^>]*aria-selected="false"', html)
+    assert re.search(r'<a id="ov-tab-machines"[^>]*href="{{pre}}machines"[^>]*aria-selected="false"', html)
     assert [m for m in re.findall(r'<a id="ov-tab-(\w+)"', html)] == ["sessions", "schedules", "machines", "usage"]         # Machines after Agents and Schedules, Usage analysis last
     assert 'id="ov-machines"' in html and 'id="mc-reload"' in html and 'href="static/machines.css?v={{sv}}"' in html and 'src="static/machines.js?v={{v}}"' in html
     js = (STATIC / "app.js").read_text()

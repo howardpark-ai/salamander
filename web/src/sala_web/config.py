@@ -75,12 +75,6 @@ def help_session() -> str:
     return v if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", v) else ""
 
 
-def v3_link() -> bool:
-    """Whether the old page's menu has a last row that opens the /v3 page: sala's setting SALA_WEB_V3_LINK ("1", "on", "yes" or "true";
-    anything else, and the default, is off). Read on each call, so a changed config line shows at the next page load."""
-    return sala_setting("SALA_WEB_V3_LINK").strip().lower() in ("1", "on", "yes", "true")
-
-
 def said_vouch() -> bool:
     """Whether sala-web vouches the owner's typed messages to the board (vouch.py): sala's setting SALA_WEB_SAID_VOUCH. On by default; "0", "off", "no" or
     "false" turns it off. Read on each cycle, so a changed config line takes effect without a restart."""

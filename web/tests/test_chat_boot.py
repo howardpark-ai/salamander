@@ -44,7 +44,7 @@ def client(tmp_path):
 # ── what the server serves ───────────────────────────────────────────────────
 def test_with_no_chat_session_the_page_does_not_name_the_script(client, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-    html = client.get("/").text
+    html = client.get("/old/").text
     for trace in ("chatboot", "chatSession", "data-chat-session"):
         assert trace not in html, trace
     assert "<script src=\"static/vendor/cm6-composer.min.js?v=" in html
@@ -54,10 +54,10 @@ def test_with_no_chat_session_the_page_does_not_name_the_script(client, monkeypa
 
 def test_with_a_chat_session_the_page_adds_one_script_in_the_head_and_nothing_else(client, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-    plain = client.get("/").text
+    plain = client.get("/old/").text
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")   # read on each load
     monkeypatch.setenv("SALA_CHAT_NAME", "Demo Label")
-    html = client.get("/").text
+    html = client.get("/old/").text
     tags = re.findall(r'<script src="static/chatboot\.js\?v=([0-9a-f]+)" data-chat-session="demo-chat"></script>', html)
     assert len(tags) == 1 and f'static/app.js?v={tags[0]}"' in html, "versioned as the other scripts are"
     assert html.index("static/chatboot.js") < html.index('<style id="look">') < html.index("</head>")
@@ -68,7 +68,7 @@ def test_with_a_chat_session_the_page_adds_one_script_in_the_head_and_nothing_el
 @pytest.mark.parametrize("value", ["", "  ", 'a b<script>', '"demo', "x" * 65])
 def test_a_setting_that_is_no_session_name_serves_the_page_without_the_script(client, monkeypatch, value):
     monkeypatch.setenv("SALA_CHAT_SESSION", value)
-    html = client.get("/").text
+    html = client.get("/old/").text
     assert "chatboot" not in html and "{{chatSession}}" not in html
 
 

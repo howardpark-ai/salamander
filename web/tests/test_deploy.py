@@ -27,7 +27,7 @@ def env(tmp_path):
     app = create_app(settings)
     # this test process stands in for a live session (no transcript yet)
     pid = os.getpid()
-    rec = {"pid": pid, "sessionId": "aaaaaaaa-0000-0000-0000-000000000000", "cwd": "/tmp", "name": "me",
+    rec = {"pid": pid, "sessionId": "a" * 8 + "-0000-0000-0000-000000000000", "cwd": "/tmp", "name": "me",
            "status": "idle", "tmux": "", "procStart": S.proc_start(pid)}
     (claude / "sessions" / f"{pid}.json").write_text(json.dumps(rec))
     return {"app": app, "client": TestClient(app), "pid": pid}
@@ -53,7 +53,7 @@ def test_config_carries_the_build_version(env):
     assert re.fullmatch(r"[0-9a-f]{12}", v) and re.fullmatch(r"[0-9a-f]{12}", sv)  # a hash of the page's files, not a time or a commit
     assert r.headers["cache-control"] == "no-store"
     # the page carries the same versions, so a freshly loaded page never sees itself as outdated
-    html = env["client"].get("/").text
+    html = env["client"].get("/old/").text
     assert f'<meta name="sala-web-version" content="{v}">' in html
     assert f'<meta name="sala-web-styles" content="{sv}">' in html
     assert "{{" not in html

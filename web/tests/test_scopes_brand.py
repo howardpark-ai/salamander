@@ -175,9 +175,9 @@ def test_the_page_says_salamander_alone_until_the_config_adds_a_suffix(tmp_path,
     s = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
                  tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])
     client = TestClient(create_app(s))
-    assert '<span class="brand">salamander</span>' in client.get("/").text
+    assert '<span class="brand">salamander</span>' in client.get("/old/").text
     sala_config(tmp_path, monkeypatch, 'SALA_BRAND_SUFFIX="example fleet"\n')
-    assert '<span class="brand">salamander : example fleet</span>' in client.get("/").text   # read on each load
+    assert '<span class="brand">salamander : example fleet</span>' in client.get("/old/").text   # read on each load
     m = re.search(r"<title>(.*?)</title>", html)
     assert m and not OWNER.search(m.group(1))
     js = (STATIC / "app.js").read_text(encoding="utf-8")
@@ -212,13 +212,13 @@ def test_the_get_help_chip_opens_the_session_the_setting_names_and_is_absent_wit
     s = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
                  tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])
     client = TestClient(create_app(s))
-    html = client.get("/").text
+    html = client.get("/old/").text
     assert 'id="sp-help"' not in html and "{{help}}" not in html and "<!--help-->" not in html   # nothing set: no chip
     sala_config(tmp_path, monkeypatch, "SALA_HELP_SESSION=ui-helper\n")
-    html = client.get("/").text
-    assert 'id="sp-help"' in html and 'href="s/ui-helper"' in html and "{{help}}" not in html   # read on each load
+    html = client.get("/old/").text
+    assert 'id="sp-help"' in html and 'href="old/s/ui-helper"' in html and "{{help}}" not in html   # read on each load
     sala_config(tmp_path, monkeypatch, 'SALA_HELP_SESSION="a b<script>"\n')
-    assert 'id="sp-help"' not in client.get("/").text   # not a session name: no chip
+    assert 'id="sp-help"' not in client.get("/old/").text   # not a session name: no chip
 
 
 # ── the pages checkout and its dirs: SALA_WEB_* first, then stackshot's own file, then sala's SALA_BRAIN_DIR / SALA_PAGE_DIRS ──

@@ -90,7 +90,7 @@ def open_at(browser, served, monkeypatch, path, size, scheme="dark", doc=None, r
 
 def chat_at(browser, served, monkeypatch, v3: bool, size, scheme="dark", **kw) -> dict:
     """The chat session's page (v3 or the old one) with the strip drawn, measured."""
-    open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/s/{NAME}"), size, scheme, doc=kw.pop("doc", api_chat()), **kw)
+    open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/old/s/{NAME}"), size, scheme, doc=kw.pop("doc", api_chat()), **kw)
     assert wait_for(browser, STRIP_UP, 15.0), browser.evaluate(MEASURE)
     steady(browser, "#chat-pane")
     return browser.evaluate(MEASURE)
@@ -243,7 +243,7 @@ def test_nothing_in_the_bar_shifts_over_the_load_and_ten_seconds_and_the_page_sh
     shift names a node inside the bar, and the sum is at most 0.02 or, where the thread's own paint already exceeds that at `/` (it does on a slow box), at most `/`'s."""
     got = {}
     for v3 in (False, True):
-        open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/s/{NAME}"), size, doc=api_chat(), scripts=[SHIFTS])
+        open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/old/s/{NAME}"), size, doc=api_chat(), scripts=[SHIFTS])
         assert wait_for(browser, STRIP_UP, 15.0)
         time.sleep(10)
         got[v3] = browser.evaluate("({ sum: window.__shifts.reduce((a, s) => a + s.v, 0), inBar: window.__shifts.filter((s) => s.bar).length, n: window.__shifts.length })")

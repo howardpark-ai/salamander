@@ -150,7 +150,7 @@ function hitRow(h) {
   const body = el("div", { class: "se-x" + (h.kind === "tools" ? " code" : "") }, ...snippetNodes(h.snippet));
   const li = el("li", { class: "se-hit" + (live ? " open" : ""), "data-agent": h.agent });
   if (!live) { li.append(meta, body); return li; }
-  const a = el("a", { class: "se-link", href: "s/" + encodeURIComponent(h.name), title: tl("srch.hit.open", { name: h.name }) }, meta, body);
+  const a = el("a", { class: "se-link", href: viewHref("#s=" + encodeURIComponent(h.name), "s/" + encodeURIComponent(h.name)), title: tl("srch.hit.open", { name: h.name }) }, meta, body);
   a.addEventListener("click", (e) => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     e.preventDefault();

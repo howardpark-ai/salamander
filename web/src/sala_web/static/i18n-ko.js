@@ -856,6 +856,7 @@ window.SALA_I18N_KO = {
   "v3.menu.colorDark": "\uc5b4\ub461\uac8c",
   "v3.menu.colorLight": "\ubc1d\uac8c",
   "v3.menu.colorTip": "\uc790\ub3d9\uc740 \uc774 \uae30\uae30\uc758 \ubc1d\uc740 \ud654\uba74 \ub610\ub294 \uc5b4\ub450\uc6b4 \ud654\uba74 \uc124\uc815\uc744 \ub530\ub985\ub2c8\ub2e4. \uc120\ud0dd\uc740 \uc774 \uae30\uae30\uc5d0\ub9cc \uc800\uc7a5\ub429\ub2c8\ub2e4.",
+  "v3.menu.old": "\uc61b \ud654\uba74 \uc5f4\uae30",
   "v3.menu.pages": "\ud398\uc774\uc9c0",
   "v3.menu.screens": "\ud654\uba74",
   "v3.menu.settings": "\uc124\uc815",

@@ -76,7 +76,7 @@ def open_app(browser, served, hash_: str, width: int = 390, standalone: bool = F
     browser.send("Page.navigate", {"url": served["url"] + SENTINEL})
     assert wait_for(browser, f"location.pathname === {json.dumps(SENTINEL)}")
     browser.evaluate(f"localStorage.clear(); sessionStorage.clear(); {('localStorage.setItem(%s, %s);' % (json.dumps(LAST), json.dumps(remembered))) if remembered else ''} ''")
-    browser.send("Page.navigate", {"url": f"{served['url']}/{hash_}"})
+    browser.send("Page.navigate", {"url": f"{served['url']}/old/{hash_}"})
     assert wait_for(browser, READY)
     # READY holds before the load event can have fired (under CPU load the document may still be 'interactive'), and a hash
     # set from outside before the load completes is a replace, not a push (HTML "navigate": a document not completely loaded
@@ -104,7 +104,7 @@ def view_of(url: str) -> str:
     """The view a history entry's address names, in the page's "#..." form (static/address.js). No entry of sala's keeps a "#" in its
     address."""
     assert "#" not in url, url
-    path = urlsplit(url).path[1:]
+    path = urlsplit(url).path[1:].removeprefix("old/")   # the old page is served under /old/
     for head, form in (("s/", "#s="), ("lane/", "#lane=")):
         if path.startswith(head):
             return form + path[len(head):]
@@ -200,11 +200,11 @@ def open_drawer(browser) -> None:
 
 
 def row(name: str) -> str:
-    return f"#session-list .sess[href='s/{name}']"
+    return f"#session-list .sess[href='old/s/{name}']"
 
 
 def table(name: str) -> str:
-    return f"#sp-table a[href='s/{name}']"
+    return f"#sp-table a[href='old/s/{name}']"
 
 
 def in_session(h: dict, name: str) -> None:
@@ -644,13 +644,13 @@ def test_a_phone_in_landscape_wider_than_the_drawer_layout_pushes_like_a_browser
 
 def test_modified_clicks_and_links_to_other_pages_are_the_browser_s(served, browser):
     open_app(browser, served, "#sessions")
-    assert wait_for(browser, "!!document.querySelector('#sp-table a[href^=\"s/\"]')")
+    assert wait_for(browser, "!!document.querySelector('#sp-table a[href^=\"old/s/\"]')")
     # a click is dispatched and what sala left of it read at the window (after sala's handler), then stopped there so
     # the browser opens nothing in the test
     probe = """((sel, init) => { const a = document.querySelector(sel); let left = null;
       window.addEventListener("click", (e) => { left = !e.defaultPrevented; e.preventDefault(); }, { once: true });
       a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init })); return left; })"""
-    link = f"#sp-table a[href='s/{A}']"
+    link = f"#sp-table a[href='old/s/{A}']"
     for init in ({"ctrlKey": True}, {"metaKey": True}, {"shiftKey": True}, {"altKey": True}):
         assert browser.evaluate(probe + f"({json.dumps(link)}, {json.dumps(init)})") is True, init   # the browser's: a new tab
     assert hist(browser)["entries"] == ["#sessions"]

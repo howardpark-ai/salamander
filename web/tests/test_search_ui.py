@@ -95,7 +95,7 @@ def open_page(served, browser, hash_: str = "#sessions", width: int = 1280, prep
     if standalone:
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STANDALONE})
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": width <= 760})
-    browser.send("Page.navigate", {"url": f"{served['url']}/{hash_}"})
+    browser.send("Page.navigate", {"url": f"{served['url']}/old/{hash_}"})
     wait(browser, READY, "the page and its session list")
 
 
@@ -206,7 +206,7 @@ def test_enter_opens_the_results_page_with_the_defaults_in_the_address(served, b
     # the fake session's three messages (front); its tool call and the headless run (role unknown) are off by default
     assert {r["text"] for r in rows} == {"zebra question", "the zebra answer", XSS} and all(r["role"] == "front" and r["kind"] == "message" for r in rows)
     mine = next(r for r in rows if r["text"] == "the zebra answer")
-    assert (mine["name"], mine["open"], mine["href"], mine["sub"], mine["marks"]) == (NAME, True, "s/" + NAME, False, ["zebra"])
+    assert (mine["name"], mine["open"], mine["href"], mine["sub"], mine["marks"]) == (NAME, True, "old/s/" + NAME, False, ["zebra"])
     summary = browser.evaluate('document.querySelector("#se-summary").textContent')
     assert re.match(r"^3 matches for “zebra”, newest first · 6 h to \w{3} \w{3} \d+(st|nd|rd|th) \d\d:\d\d \+04 · searched in \d+(\.\d)? s$", summary), summary
     counts = browser.evaluate("""Object.fromEntries([...document.querySelectorAll("#se-form input[data-box]")].map((b) => [b.dataset.box, b.parentElement.querySelector("small").textContent]))""")
@@ -313,7 +313,7 @@ def test_a_search_from_the_box_opens_at_6_h_and_an_address_that_names_its_hours_
     assert "6 h to " in browser.evaluate('document.querySelector("#se-summary").textContent')
     # an old link that names its hours keeps them: opened fresh, it is at 1 h, not at the box's 6 h
     browser.send("Page.navigate", {"url": "about:blank"})
-    browser.send("Page.navigate", {"url": f"{served['url']}/#search?q=zebra&hours=1"})
+    browser.send("Page.navigate", {"url": f"{served['url']}/old/#search?q=zebra&hours=1"})
     wait(browser, READY + ' && document.querySelectorAll("#se-hits .se-hit").length === 3', "the old link's results")
     assert browser.evaluate(pressed) == ["1 h"]
     assert address(browser)["hours"] == "1"
@@ -371,7 +371,7 @@ def test_a_reload_and_a_shared_link_open_the_same_search(served, browser):
                    "range": ["1 h"], "box": "zebra", "open": True}, got
     # the same address in a fresh tab (a shared link): the same search
     browser.send("Page.navigate", {"url": "about:blank"})
-    browser.send("Page.navigate", {"url": f"{served['url']}/{want}"})
+    browser.send("Page.navigate", {"url": f"{served['url']}/old/{want}"})
     wait(browser, READY + ' && document.querySelectorAll("#se-hits .se-hit").length === 4', "a shared link opens the same search")
 
 

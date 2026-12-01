@@ -28,7 +28,7 @@ import urllib.request
 import pytest
 from starlette.responses import PlainTextResponse
 
-from conftest import CWD, NAME, transcript_file, transcript_line
+from conftest import CWD, NAME, old_url, transcript_file, transcript_line
 from sala_web import app as APP
 from sala_web import sessions as S
 from test_back_button import STANDALONE
@@ -139,7 +139,7 @@ def load(browser, served, monkeypatch, size, path: str, chat=NAME) -> None:
         browser.open(url, dark=True)
     else:
         browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": False})
-        browser.send("Page.navigate", {"url": url})
+        browser.send("Page.navigate", {"url": old_url(url)})
 
 
 def frames(browser) -> list[dict]:

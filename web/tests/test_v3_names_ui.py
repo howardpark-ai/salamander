@@ -197,7 +197,7 @@ def test_a_session_that_is_not_the_chat_session_draws_no_line_in_daily_mode(brow
 
 
 def test_the_old_page_draws_no_line_and_loads_no_script_of_v3(browser, served):
-    open_v3(browser, served, path="s/" + NAME, msgs=thread("AAUA"))
+    open_v3(browser, served, path="old/s/" + NAME, msgs=thread("AAUA"))
     assert browser.evaluate("document.documentElement.dataset.ui || null") is None
     assert browser.evaluate("document.querySelector('script[src*=\"v3\"]') === null")
     time.sleep(0.5)
@@ -235,7 +235,7 @@ BOXES = """(() => {
 @pytest.mark.parametrize("size", SIZES)
 def test_a_run_of_three_replies_an_owner_message_and_a_reply_has_two_lines_placed_as_the_rule_says(browser, served, size, dark):
     msgs = thread("AAAUA")
-    open_v3(browser, served, size=size, dark=dark, path="s/" + NAME, msgs=msgs)   # `/`: the owner's bubble where the old page puts it
+    open_v3(browser, served, size=size, dark=dark, path="old/s/" + NAME, msgs=msgs)   # `/`: the owner's bubble where the old page puts it
     assert wait_for(browser, f"{KINDS} === 'AAAUA'", 30.0)
     browser.settle("document.getElementById('chat')")
     old = browser.evaluate(BOXES)
@@ -294,7 +294,7 @@ def test_the_pass_costs_the_long_transcript_less_than_30_ms_and_the_load_is_comp
 
     old, new, last = [], [], None
     for _ in range(3):
-        old.append(load(f"s/{NAME}")[0])
+        old.append(load(f"old/s/{NAME}")[0])
         t, last = load("v3/chat")
         new.append(t)
     assert last is not None and last["passes"] >= 1, "the pass ran and wrote its mark"

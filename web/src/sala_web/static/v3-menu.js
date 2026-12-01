@@ -3,7 +3,7 @@
 
    The ⋯ menu (#top-tools, which v3-bar.js put under the bar's buttons) holds, top to bottom, five short groups and the version line (v3.js):
 
-     Screens     Chat, Overview, Pages            links to the page's own views (app.js goes to them in place)
+     Screens     Chat, Overview, Pages            links to the page's own views (app.js goes to them in place), then "Open the old page" (/old/, a full-page navigation)
      Search      the sidebar's box, #side-q       the same form and input, moved: Ctrl+K and "/" and Enter work as they did
      View        Color mode, Thinking & tool calls   (the page's own #menu-view, less its Chat / Terminal switch)
      Settings    Language                         the sidebar foot's switch, moved
@@ -103,7 +103,9 @@
     a.addEventListener("click", () => { if (typeof setTopMenu === "function") setTopMenu(false); });
     return a;
   });
-  const sScreens = section("screens", "v3.menu.screens", ...links);
+  // the last row of the group: the old page, a full-page navigation (no view of this page, so the page's link handler leaves it to the browser)
+  const oldRow = el("a", { class: "v3-row v3-link", id: "v3-go-old", href: "old/", text: "v3.menu.old" });
+  const sScreens = section("screens", "v3.menu.screens", ...links, oldRow);
 
   /* ---- Search: the sidebar's own form, moved. No native title (the tooltip says it) ---- */
   input.removeAttribute("title");

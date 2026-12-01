@@ -95,7 +95,7 @@ def test_the_menu_offers_fork_and_the_link_opens_the_quick_session_form_for_that
     click_at(browser, b["x"], b["y"])
     assert wait_for(browser, "document.querySelector('.row-menu') !== null", 5.0)
     m = browser.evaluate(MENU)
-    assert m["role"] == "menu" and m["label"] == "Actions for example-alpha-main" and m["items"] == [{"text": "Fork", "href": "side?from:example-alpha-main"}], m
+    assert m["role"] == "menu" and m["label"] == "Actions for example-alpha-main" and m["items"] == [{"text": "Fork", "href": "old/side?from:example-alpha-main"}], m
     assert 0 <= m["box"]["left"] and m["box"]["right"] <= m["vw"] and m["box"]["bottom"] <= m["vh"], m   # whole on the screen
     assert browser.evaluate(f"document.querySelector({json.dumps(row_sel('example-alpha-main', True))}).getAttribute('aria-expanded')") == "true"
     assert browser.evaluate("SalaAddress.here()") == h0, "opening the menu also followed the row's link"
@@ -117,7 +117,7 @@ def test_the_menu_of_a_quick_session_forks_it_too(sala, served, browser):
     b = box(browser, row_sel("example-alpha-main-side-onyx07", True))
     click_at(browser, b["x"], b["y"])
     assert wait_for(browser, "document.querySelector('.row-menu') !== null", 5.0)
-    assert browser.evaluate(MENU)["items"][0]["href"] == "side?from:example-alpha-main-side-onyx07"
+    assert browser.evaluate(MENU)["items"][0]["href"] == "old/side?from:example-alpha-main-side-onyx07"
 
 
 def test_escape_a_click_elsewhere_and_a_second_click_close_it_and_the_keyboard_opens_it(sala, served, browser):
@@ -138,7 +138,7 @@ def test_escape_a_click_elsewhere_and_a_second_click_close_it_and_the_keyboard_o
     browser.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"})
     browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13})
     assert wait_for(browser, "document.querySelector('.row-menu') !== null && document.activeElement.classList.contains('row-menu-item')", 5.0)
-    assert browser.evaluate("document.querySelector('.row-menu-item').getAttribute('href')") == "side?from:example-alpha-api"
+    assert browser.evaluate("document.querySelector('.row-menu-item').getAttribute('href')") == "old/side?from:example-alpha-api"
     browser.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
     browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27})
     assert wait_for(browser, "document.querySelector('.row-menu') === null && document.activeElement.classList.contains('sess-more')", 5.0)

@@ -160,7 +160,7 @@ def test_the_plain_session_path_and_the_old_ones_are_as_they_were(client, monkey
     plain, other = client.get("/v3/s/demo-chat", follow_redirects=False), client.get("/v3/s/demo-other", follow_redirects=False)
     assert plain.status_code == other.status_code == 200, "no redirect from the chat session's own path"
     assert plain.text == other.text and BASE.findall(plain.text) == ["../../"]
-    assert client.get("/s/demo-chat", follow_redirects=False).status_code == 200
+    assert client.get("/old/s/demo-chat", follow_redirects=False).status_code == 200
     old = client.get("/chat", follow_redirects=False)
     assert (old.status_code, old.headers["location"]) == (302, "./s/demo-chat")
     assert client.get("/v3/chat/x", follow_redirects=False).status_code == 404

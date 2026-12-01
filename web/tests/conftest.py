@@ -24,6 +24,7 @@ import sys
 import tempfile
 import threading
 import time
+from urllib.parse import urlsplit, urlunsplit
 
 import pytest
 
@@ -100,7 +101,7 @@ from sala_web import transcript as TR
 from sala_web.app import create_app
 from sala_web.config import Settings
 
-SID = "aaaaaaaa-0000-4000-8000-000000000001"
+SID = "a" * 8 + "-0000-4000-8000-000000000001"
 NAME = "pytest-fake"
 CWD = "/home/alex/work"
 ASSISTANT_MD = """Done. Tracked on [board#16](https://board.example.test/items/16).
@@ -265,6 +266,14 @@ PAGE_READY = ("document.readyState === 'complete' && typeof loadSessions === 'fu
               "typeof nav !== 'undefined' && nav.reload === 0 && !nav.busy && !window.__stale")
 CHAT_READY = "document.querySelectorAll('#chat > .msg').length >= 1"
 
+OLD_VIEWS = re.compile(r"^(?:/(?:overview|schedules|machines|usage|new|side|search|harness|lane/[^/]+|s/.+)?)?$")
+
+
+def old_url(url: str) -> str:
+    """The old page is served at /old/: a test written for "/" and the views' paths of before opens them there ("/" itself is /v3 now)."""
+    parts = urlsplit(url)
+    return urlunsplit(parts._replace(path="/old/" + parts.path.lstrip("/"))) if OLD_VIEWS.match(parts.path) else url
+
 
 class CDP:
     """A headless Chromium on --remote-debugging-pipe, one page attached; `send` is a DevTools call on that page. Its scrollbars are hidden; `scrollbars`
@@ -338,6 +347,7 @@ class CDP:
         return self.call(method, params, self.session)
 
     def open(self, url: str, dark: bool = True) -> None:
+        url = old_url(url)
         # the viewport is set here: --window-size applies to the first window only, not to a created target
         self.send("Emulation.setDeviceMetricsOverride", {"width": self.width, "height": self.height,
                                                          "deviceScaleFactor": 1, "mobile": True})

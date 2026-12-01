@@ -98,7 +98,7 @@ def test_the_page_at_v3_loads_the_script_after_the_rails_and_before_app_js_and_t
     page = client.get("/v3").text
     assert page.index("static/v3-rail.js") < page.index("static/v3-item.js") < page.index("static/app.js")
     assert page.index("static/v3-rail.css") < page.index("static/v3-item.css")
-    for path in ("/", "/s/x", "/overview"):
+    for path in ("/old/", "/old/s/x", "/old/overview"):
         assert "v3-item" not in client.get(path).text, path
     for name in ("v3-item.js", "v3-item.css"):
         assert client.get("/static/" + name).status_code == 200, name

@@ -16,7 +16,7 @@ from sala_web import transcript as TR
 from sala_web.app import STATIC, create_app
 from sala_web.config import Settings
 
-SID_A = "aaaaaaaa-0000-0000-0000-000000000001"
+SID_A = "a" * 8 + "-0000-0000-0000-000000000001"
 SID_B = "bbbbbbbb-0000-0000-0000-000000000002"
 # a process started at 13:35 +04 (epoch ms), a reply before it and one after it
 STARTED = 1791970500000
@@ -685,12 +685,12 @@ def test_sessions_overview_is_a_view_of_the_main_page(env):
     r = env["client"].get("/sessions", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "./overview"
     assert env["client"].get("/static/sessions.html").status_code == 404
-    index = env["client"].get("/").text
+    index = env["client"].get("/old/").text
     assert "{{v}}" not in index and "{{build}}" not in index
     # the overview sits at the top of the sidebar and in the main area; the header's table icon is gone
-    assert 'id="side-ovw"' in index and 'href="overview"' in index and 'id="overview-pane"' in index
+    assert 'id="side-ovw"' in index and 'href="old/overview"' in index and 'id="overview-pane"' in index
     assert 'id="side-table"' not in index and 'href="sessions"' not in index
-    assert 'href="s/help-session"' in index
+    assert 'href="old/s/help-session"' in index
     assert 'href="static/sessions.css?v=' in index
     # shared helpers, then the overview, then app.js, which drives it
     assert index.index("static/shared.js") < index.index("static/sessions.js?v=") < index.index("static/app.js")

@@ -27,7 +27,7 @@ def client(tmp_path):
 
 
 def test_the_page_names_the_app_sala(client):
-    html = client.get("/").text
+    html = client.get("/old/").text
     assert "<title>sala</title>" in html
     assert '<span class="brand">salamander</span>' in html   # the sidebar's header, served with its text (no suffix set); the name elsewhere stays sala
     assert '<span data-i18n="ui.banner.updated">sala was updated.</span>' in html
@@ -39,9 +39,9 @@ def test_the_page_names_the_app_sala(client):
 
 def test_the_served_header_carries_the_suffix_escaped(client, monkeypatch):
     monkeypatch.setenv("SALA_BRAND_SUFFIX", "example fleet")
-    assert '<span class="brand">salamander : example fleet</span>' in client.get("/").text   # in the markup, so a reload has no flash
+    assert '<span class="brand">salamander : example fleet</span>' in client.get("/old/").text   # in the markup, so a reload has no flash
     monkeypatch.setenv("SALA_BRAND_SUFFIX", "a<b>&c")
-    html = client.get("/").text
+    html = client.get("/old/").text
     assert '<span class="brand">salamander : a&lt;b&gt;&amp;c</span>' in html and "{{brand}}" not in html
 
 

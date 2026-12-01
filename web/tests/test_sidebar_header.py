@@ -54,7 +54,7 @@ def client(tmp_path):
 
 def test_the_markup_has_the_icon_and_the_words_and_the_name_stays_sala(tmp_path):
     c = client(tmp_path)
-    html = c.get("/").text
+    html = c.get("/old/").text
     assert '<img class="brand-icon" src="static/icons/icon-192.png" width="20" height="20" alt="">' in html
     assert f'<span class="brand">{TEXT}</span>' in html and "{{brand}}" not in html           # the full text is in the served page (no flash); app.js repaints it from api/config
     assert c.get("/api/config").json()["brand"] == SUFFIX

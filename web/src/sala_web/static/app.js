@@ -477,7 +477,7 @@ function paintChatEntry() {
   const a = $("#side-chat"), d = chatView.data, on = chatEntryOn();
   a.hidden = !on;
   if (!on) { a.classList.remove("selected"); a.removeAttribute("aria-current"); return; }
-  a.setAttribute("href", V3 && window.SalaAddress ? SalaAddress.path("#chat") : "s/" + encodeURIComponent(d.session));   // /v3: the chat view's own address
+  a.setAttribute("href", V3 && window.SalaAddress ? SalaAddress.path("#chat") : viewHref("#s=" + encodeURIComponent(d.session), "s/" + encodeURIComponent(d.session)));   // /v3: the chat view's own address
   a.querySelector(".label").textContent = d.name;
   const group = chatGroupName(d.group);
   // the tooltip is painted here only: its text takes {group}, and the markup's applier has no served name to fill it with
@@ -1045,7 +1045,7 @@ function sessRow(s) {
   // a real link, so Ctrl/Cmd/middle-click and "open in new tab" work; a plain click is sala's own (go)
   return el("a", {
     class: "sess" + (s.name === state.selected ? " selected" : ""),
-    href: "s/" + encodeURIComponent(s.name),
+    href: viewHref("#s=" + encodeURIComponent(s.name), "s/" + encodeURIComponent(s.name)),
     title: `${s.name} · ${s.status}${isSleeping(s) && sleptAt(s.sleeping) ? " · " + tl("app.sleeping.since", { when: sleptAt(s.sleeping) }) : ""}${s.role ? " · " + s.role : ""}${s.parkedJob ? " · " + tl("app.sess.bgJob", { job: s.parkedJob }) : ""}`,
     "data-key": s.name, "data-okey": sessKey(s), draggable: "false",
     onclick: (e) => { if (!(e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0)) setDrawer(false); },  // hidden now; its history entry goes with the navigation (go)
@@ -1066,7 +1066,7 @@ function sessRow(s) {
    sdk lane's, which has no transcript to continue) has none. A quick session itself can be forked, as lib/spawn.sh allows
    (the new name is cut at the earlier -side-). */
 const canFork = (s) => !!(s && s.tmuxSession && s.lane !== "sdk");
-const rowMenuItems = (s) => [canFork(s) ? { label: tl("app.sess.fork"), hint: tl("app.sess.forkHint"), href: "side?from:" + encodeURIComponent(s.name) } : null].filter(Boolean);
+const rowMenuItems = (s) => [canFork(s) ? { label: tl("app.sess.fork"), hint: tl("app.sess.forkHint"), href: viewHref("#side=from:" + encodeURIComponent(s.name), "side?from:" + encodeURIComponent(s.name)) } : null].filter(Boolean);
 let rowMenu = null;  // {name, node}
 function rowMenuBtn(s) {
   if (!rowMenuItems(s).length) return null;
@@ -2108,7 +2108,7 @@ function nsBusyButton(btn, busy) {
 // who a twice-failed start is reported to: the session SALA_HELP_SESSION names (the Get Help chip's, which the server puts
 // in the page only when it is set); none set, the words name no session
 function tellHelp() {
-  const a = document.getElementById("sp-help"), h = a ? decodeURIComponent((a.getAttribute("href") || "").replace(/^s\//, "")) : "";
+  const a = document.getElementById("sp-help"), h = a ? decodeURIComponent((a.getAttribute("href") || "").replace(/^(?:v3\/|old\/)?s\//, "")) : "";
   return h ? tl("app.ns.tell", { who: h }) : tl("app.ns.tellDefault");
 }
 function nsProgressList(res) {
@@ -2145,7 +2145,7 @@ function nsQueuedKids(res, opts) {
     // a plain in-page link: the click goes through go() ("selection, address, history"), which closes the
     // drawer by its history entry before it opens the session. Beside the headline: the main thing on the screen
     kids.push(el("div", { class: "ns-top" }, state,
-      el("a", { class: "ns-link ns-open", href: "s/" + encodeURIComponent(res.name) }, document.createTextNode(tl("app.ns.open") + " "), el("span", { class: "ns-key", text: res.name }))));
+      el("a", { class: "ns-link ns-open", href: viewHref("#s=" + encodeURIComponent(res.name), "s/" + encodeURIComponent(res.name)) }, document.createTextNode(tl("app.ns.open") + " "), el("span", { class: "ns-key", text: res.name }))));
   } else kids.push(state);
   kids.push(nsProgressList(res));
   if (opts.steps) kids.push(opts.steps);
@@ -3000,7 +3000,7 @@ function selectSession(name, { force = false } = {}) {
       $("#title .dot").className = "dot";
     layoutHeader();
     // a session link that outlived its session (an old bookmark, a stale launch view): the way out is a link, not Back
-    chat.replaceChildren(name ? el("div", { class: "empty" }, el("span", { text: tl("app.notLive"), "data-i18n": "app.notLive" }), " ", el("a", { href: "overview", text: tl("app.openOverview"), "data-i18n": "app.openOverview" }))
+    chat.replaceChildren(name ? el("div", { class: "empty" }, el("span", { text: tl("app.notLive"), "data-i18n": "app.notLive" }), " ", el("a", { href: viewHref("#sessions", "overview"), text: tl("app.openOverview"), "data-i18n": "app.openOverview" }))
                               : el("div", { class: "empty", text: tl("app.pickSession"), "data-i18n": "app.pickSession" }));
     updateJump();
     return;

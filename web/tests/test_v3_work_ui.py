@@ -37,7 +37,7 @@ SPINNER = "document.querySelectorAll('#v3-work').length"
 
 def test_v3_loads_the_script_and_the_sheet_and_the_old_page_does_not(tmp_path):
     client = app_client(tmp_path)
-    new, old = client.get("/v3").text, client.get("/").text
+    new, old = client.get("/v3").text, client.get("/old/").text
     assert 'href="static/v3-work.css' in new and 'src="static/v3-work.js' in new
     assert new.index("static/v3.js") < new.index("static/v3-work.js") < new.index("static/app.js")
     assert "v3-work" not in old and 'data-ui' not in old
@@ -223,7 +223,7 @@ def test_the_composer_stays_at_the_bottom_when_the_viewport_shrinks_by_300_px(se
 
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
 def test_the_old_page_is_as_before(served, browser):
-    open_v3(browser, served, path="/s/demo")
+    open_v3(browser, served, path="/old/s/demo")
     assert wait_for(browser, "!!document.querySelector('#chat > .inflight .spinner')", 10.0)
     got = browser.evaluate("""({ ui: document.documentElement.dataset.ui || null, own: getComputedStyle(document.querySelector('#chat > .inflight')).display,
       status: getComputedStyle(document.getElementById('top-status')).display, work: document.querySelectorAll('#v3-work').length,

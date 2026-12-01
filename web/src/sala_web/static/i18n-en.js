@@ -872,6 +872,7 @@ window.SALA_I18N_EN = {
   "v3.menu.colorDark": "Dark",
   "v3.menu.colorLight": "Light",
   "v3.menu.colorTip": "Auto follows this device's light or dark setting. Your choice is kept on this device only.",
+  "v3.menu.old": "Open the old page",
   "v3.menu.pages": "Pages",
   "v3.menu.screens": "Screens",
   "v3.menu.settings": "Settings",

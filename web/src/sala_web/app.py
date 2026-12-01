@@ -8,12 +8,14 @@ command runs there, POST /api/s/<pid>/send-now, whose only write to tmux is Ctrl
 behind one running step, and POST /api/spawn, which queues a new session through sala's operation queue, `sala op spawn`, and makes
 none itself):
 
-  GET  /                          the page (/?arg=<tmux session> redirects to /terminal)
-  GET  /s/<name>, /overview,      the same page, by the same handler: each view of it has an address of its own (static/address.js): a session,
-       /schedules, /machines,     the sessions overview (every live session's role, status, model and lane, with account usage and API spend
-       /usage, /lane/<id>,        above them) and its other tabs, a lane's details, the New session page and its quick form, the search
-       /new, /side, /search,      results, and the Harness page (/harness). The page reads the view from the address. /s/ with no name is a 404. An address of before
-                                  (/#s=<name>, /#sessions) reaches the server as "/"; the page rewrites it to the view's path
+  GET  /                          a 302 to /v3 (/?arg=<tmux session> redirects to /terminal first)
+  GET  /s/<name>, /overview,      a 302 to the same path under /v3, the query kept, relative (so a path prefix is kept): each view of the page has an address of its
+       /schedules, /machines,     own (static/address.js): a session, the sessions overview (every live session's role, status, model and lane, with account
+       /usage, /lane/<id>,        usage and API spend above them) and its other tabs, a lane's details, the New session page and its quick form, the search
+       /new, /side, /search,      results, and the Harness page (/harness). /s/ with no name is a 404. An address of before (/#s=<name>, /#sessions) reaches
+       /harness                   the server as "/" and the page at /v3 rewrites it to the view's path
+  GET  /old/, /old/<view>         the old page: the same views at the same paths under /old/ (/old/s/<name>, /old/overview, /old/lane/<id>, ...), one handler with
+                                  /v3 (<html data-ui="old">; static/address.js puts "old/" in front of every view's path); a bare /old is a 302 to `old/`
   GET  /v3/chat                   the /v3 page opened on the chat session's chat view (the strip and panel, the kept-back replies); a 302 to `../v3` (the /v3
                                   root) when no chat session is set. /v3/s/<chat session> is the same session as a plain session view (every turn, no strip)
   GET  /terminal                  the full-size terminal: ttyd's page in a frame filling the window, ?arg=<tmux session> (static/terminal.html)
@@ -396,7 +398,7 @@ from . import unread as UR
 from . import vouch as VCH
 from . import usage as USG
 from . import usage_digest as USGD
-from .config import SESSION_NAME_RE, SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, said_vouch, sala_setting, v3_link
+from .config import SESSION_NAME_RE, SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, said_vouch, sala_setting
 
 STATIC = Path(__file__).parent / "static"
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
@@ -856,7 +858,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return page_versions()[1]
 
     async def index(request: Request, ui: str = "") -> Response:
-        # ui "v3": the same page at /v3 and /v3/<view> (<html data-ui="v3">, the v3 script and style sheet); "" the old page
+        # ui "v3" or "old": the same page at /v3 and /v3/<view>, and at /old/ and /old/<view> (<html data-ui>; static/address.js puts the prefix in front of
+        # every view's path; "v3" adds the v3 script and style sheet)
         # /?arg=<tmux session> was ttyd's own URL before sala-web took the host: keep those links working
         if "arg" in request.query_params:
             return RedirectResponse("/terminal?" + request.scope["query_string"].decode("latin-1"), status_code=302)   # as sent: request.url is rebuilt from the decoded path, where a "?" or "#" of a name would cut the query off
@@ -877,6 +880,30 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def session_page_v3(request: Request) -> Response:
         return await session_page(request, ui="v3")
+
+    async def index_old(request: Request) -> Response:
+        return await index(request, ui="old")
+
+    async def session_page_old(request: Request) -> Response:
+        return await session_page(request, ui="old")
+
+    async def old_root(request: Request) -> Response:
+        # the old page's views are /old/<view>, so its root is the address with the slash (relative: the app may sit under a path prefix)
+        return RedirectResponse("old/", status_code=302)
+
+    async def to_v3(request: Request) -> Response:
+        # / and the old page's other view paths open the page at /v3: a 302 to the same path under it, the query kept (a link written before, such as
+        # https://<host>/s/<name>, still opens that session; the installed app's start address "./" opens /v3). The old page itself is at /old/.
+        # Relative, like /chat below: the app may sit under a path prefix
+        if "name" in request.path_params and not request.path_params["name"]:
+            return Response("Not Found", status_code=404, media_type="text/plain")
+        if "arg" in request.query_params:
+            return await index(request)   # /?arg=<tmux session> goes to /terminal, as before
+        sent = (request.scope.get("raw_path") or request.url.path.encode()).split(b"?")[0]   # as sent: a %2F inside a name is no step
+        up = "../" * (sent.count(b"/") - 1) or "./"
+        rest = sent[1:].decode("latin-1")
+        query = request.scope["query_string"].decode("latin-1")
+        return RedirectResponse(up + "v3" + ("/" + rest if rest else "") + ("?" + query if query else ""), status_code=302)
 
     async def chat_page_v3(request: Request) -> Response:
         # /v3/chat is the chat session's chat view (the page reads the address "#chat", static/address.js); /v3/s/<name> is the same session as a plain session view.
@@ -955,12 +982,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = ((STATIC / name).read_text().replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", _read_prefs(prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
-                .replace("{{base}}", base).replace("{{ui}}", ' data-ui="v3"' if ui == "v3" else ""))
+                .replace("{{base}}", base).replace("{{ui}}", f' data-ui="{ui}"' if ui else "")
+                .replace("{{pre}}", {"v3": "v3/", "old": "old/"}.get(ui, "")))   # the markup's own links to the page's views carry the page's address prefix
         # the v3 script and style sheet are in the /v3 page only: the old page is the markup without them, byte for byte. The old menu's row
-        # that opens /v3 is in the old page only, and only with SALA_WEB_V3_LINK on
+        # that opens /v3 is in the old page only (the /v3 menu has its own row to /old/: v3-menu.js)
         if ui != "v3":
             html = re.sub(r"<!--v3-->.*?<!--/v3-->\n", "", html, flags=re.S)
-        if ui == "v3" or not v3_link():
+            html = html.replace("<!--v3link-->", "").replace("<!--/v3link-->", "")
+        else:
             html = re.sub(r"<!--v3link-->.*?<!--/v3link-->\n", "", html, flags=re.S)
         # the overview's Get Help chip opens the session SALA_HELP_SESSION names; with none set the chip is not in the page
         help_ = help_session()
@@ -3352,10 +3381,15 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     static_app = RevalidatedStatic(directory=STATIC)
     routes = [
-        Route("/", index),
-        # the page's other views (static/address.js): one handler with "/", so they are served alike
-        *(Route(path, index) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
-        Route("/s/{name:path}", session_page),
+        # the old page's addresses open the page at /v3 (a 302 to the same path under /v3, the query kept); the old page itself is served under /old/
+        Route("/", to_v3),
+        *(Route(path, to_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
+        Route("/s/{name:path}", to_v3),
+        # the old page: the same views under /old/ (static/address.js reads <html data-ui="old"> and puts "old/" in front of every view's path)
+        Route("/old", old_root),
+        Route("/old/", index_old),
+        *(Route("/old" + path, index_old) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
+        Route("/old/s/{name:path}", session_page_old),
         # the same views under /v3 (static/address.js reads <html data-ui> and puts "v3/" in front of every view's path)
         # the bare /v3 is this same page for every launch; the page opens its default view (static/address.js fallback: the chat view when a chat
         # session is set, else the Overview) by rewriting the address in place, so a saved view (the phone's last one) can still win. No redirect here.
