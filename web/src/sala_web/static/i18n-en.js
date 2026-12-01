@@ -338,7 +338,6 @@ window.SALA_I18N_EN = {
   "chat.onit.none": "Nothing in progress right now",
   "chat.onit.note": "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Click a line marked Reply ready to show its reply in the chat.",
   "chat.onit.ready": "Reply ready",
-  "chat.onit.tab": "On it",
   "chat.onit.tabs": "Chat lists",
   "chat.onit.working": "Working",
   "chat.reply.behind": "Messages above still wait to be sent. Send this reply after them.",
