@@ -390,9 +390,10 @@ from . import tz as TZ
 from . import tmuxio as T
 from . import transcript as TR
 from . import unread as UR
+from . import vouch as VCH
 from . import usage as USG
 from . import usage_digest as USGD
-from .config import SESSION_NAME_RE, SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting, v3_link
+from .config import SESSION_NAME_RE, SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, said_vouch, sala_setting, v3_link
 
 STATIC = Path(__file__).parent / "static"
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
@@ -3419,14 +3420,53 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/debug/{kind}", post_debug, methods=["POST"]),
         Mount("/static", static_app, name="static"),
     ]
+    vouching = VCH.Vouching(settings.sala_state_dir / VCH.FILE_NAME, VCH.make_poster(settings.stackshot_url))
+    vouch_paths: dict[tuple[str, str], Path] = {}
+    vouch_stop = asyncio.Event()
+
+    def _vouch_path(s: S.Session) -> Path | None:
+        key = (s.cwd, s.session_id)
+        path = vouch_paths.get(key)
+        if path is None or not path.is_file():
+            path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)   # a miss globs every project folder
+            if len(vouch_paths) > 500:
+                vouch_paths.clear()
+            if path:
+                vouch_paths[key] = path
+        return path
+
+    def _vouch_targets(r: dict) -> list[VCH.Target]:
+        live = S.read_live_sessions(settings)
+        S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json"))
+        return VCH.front_targets(live, r, _vouch_path)
+
+    async def vouch_loop() -> None:
+        """Said-vouch (vouch.py): the owner's typed messages in the front agents' transcripts, told to the board. Never raises, never blocks the loop."""
+        while not shutting_down.is_set():
+            try:
+                if said_vouch() and time.monotonic() >= vouching.wait_until:
+                    r = await roles.get()
+                    await run_in_threadpool(lambda: vouching.cycle(_vouch_targets(r)))
+            except Exception as e:
+                log.warning("said-vouch: %s", type(e).__name__)
+            try:
+                await asyncio.wait_for(vouch_stop.wait(), VCH.CYCLE_S)
+            except asyncio.TimeoutError:
+                pass
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
         await run_in_threadpool(prune_uploads)
         await bring_up_shell(settings)
         sender = asyncio.create_task(outbox_loop())   # the outbox's sender: releases what the pages sent, in order, when a pane can take it
+        vouch_task = asyncio.create_task(vouch_loop())
         yield
         shutting_down.set()
         outbox_kick.set()
+        vouch_stop.set()
+        vouch_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await vouch_task
         with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
             await asyncio.wait_for(sender, GRACEFUL_SHUTDOWN_S - 1)   # a message being typed is finished; else it is left typing and a restart fails it, never sends it twice
 

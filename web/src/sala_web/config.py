@@ -81,6 +81,12 @@ def v3_link() -> bool:
     return sala_setting("SALA_WEB_V3_LINK").strip().lower() in ("1", "on", "yes", "true")
 
 
+def said_vouch() -> bool:
+    """Whether sala-web vouches the owner's typed messages to the board (vouch.py): sala's setting SALA_WEB_SAID_VOUCH. On by default; "0", "off", "no" or
+    "false" turns it off. Read on each cycle, so a changed config line takes effect without a restart."""
+    return sala_setting("SALA_WEB_SAID_VOUCH").strip().lower() not in ("0", "off", "no", "false")
+
+
 SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
