@@ -109,6 +109,72 @@ def test_the_chips_filter_the_rows_and_the_count_follows(served, browser):
     assert counts == {"text": 3, "code": 5, "text-only": 2, "all": 8}
 
 
+def schip(browser, v: str) -> None:
+    browser.evaluate(f'document.querySelector("#hx-schips [data-s=\\"{v}\\"]").click(); 1')
+
+
+def spressed(browser) -> list[str]:
+    return browser.evaluate('[...document.querySelectorAll("#hx-schips .hx-chip")].filter((c) => c.getAttribute("aria-pressed") === "true").map((c) => c.dataset.s)')
+
+
+def test_the_chips_are_worded_by_what_a_row_is(served, browser):
+    open_page(served, browser, DESKTOP)
+    assert browser.evaluate('[...document.querySelectorAll("#hx-chips .hx-chip")].map((c) => c.textContent)') == ["All", "Rules", "Mechanisms", "Rules with no code"]
+
+
+def test_the_strength_chips_filter_the_rows_combine_with_the_top_chips_and_clear_on_a_second_click(served, browser):
+    open_page(served, browser, DESKTOP)
+    assert browser.evaluate('[...document.querySelectorAll("#hx-schips .hx-chip")].map((c) => c.textContent)') == ["block", "notify", "report", "text only"]
+    assert spressed(browser) == []                                  # none pressed: every strength
+    for v, label in (("block", "block"), ("notify", "notify"), ("report", "report"), ("text-only", "text only")):
+        schip(browser, v)
+        assert wait_for(browser, f'document.querySelector("#hx-schips [data-s=\\"{v}\\"]").getAttribute("aria-pressed") === "true"', 5.0)
+        s = browser.evaluate(SHOWN)
+        assert spressed(browser) == [v] and s["pressed"] == ["all"]
+        assert len(s["rows"]) == 2 and s["line"].endswith("2 rows shown"), s
+        assert {dict(r["fields"])["Strength"] for r in s["rows"]} == {label}
+    schip(browser, "notify")                                        # combined with a top chip: both must match
+    chip(browser, "text")
+    assert wait_for(browser, 'document.querySelector("#hx-chips [data-f=\\"text\\"]").getAttribute("aria-pressed") === "true"', 5.0)
+    s = browser.evaluate(SHOWN)
+    assert spressed(browser) == ["notify"] and names(s) == ["RULES.md:72"] and s["line"].endswith("1 row shown"), s
+    chip(browser, "code")
+    s = browser.evaluate(SHOWN)
+    assert names(s) == ["write-up-check"] and s["line"].endswith("1 row shown"), s
+    schip(browser, "block")                                         # another strength replaces it; no rule row has it
+    chip(browser, "text")
+    s = browser.evaluate(SHOWN)
+    assert spressed(browser) == ["block"] and s["rows"] == [] and s["empty"] and s["line"].endswith("0 rows shown"), s
+    schip(browser, "block")                                         # a second click clears it: all strengths again
+    assert spressed(browser) == []
+    s = browser.evaluate(SHOWN)
+    assert len(s["rows"]) == 3 and s["pressed"] == ["text"], s
+    chip(browser, "all")
+    assert len(browser.evaluate(SHOWN)["rows"]) == 8
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE], ids=["desktop", "phone"])
+def test_the_chip_meanings_open_on_a_click_only(served, browser, size):
+    open_page(served, browser, size)
+    pos = """(() => { const b = document.querySelector("#hx-ctip-btn"), p = document.querySelector("#hx-ctip"), br = b.getBoundingClientRect(), r = p.getBoundingClientRect();
+      return { open: !p.hidden, x: br.left + br.width / 2, y: br.top + br.height / 2, left: r.left, right: r.right, vw: document.documentElement.clientWidth,
+        text: p.textContent.replace(/\\s+/g, " ").trim() }; })()"""
+    t = browser.evaluate(pos)
+    assert not t["open"]
+    mouse(browser, t["x"], t["y"])
+    time.sleep(0.7)
+    assert not browser.evaluate(pos)["open"], "hover alone must not open the meanings"
+    click(browser, t["x"], t["y"])
+    t = browser.evaluate(pos)
+    assert t["open"] and all(w in t["text"] for w in ("Rules:", "Mechanisms:", "Rules with no code:")) and t["left"] >= 0 and t["right"] <= t["vw"], t
+    click(browser, t["x"], t["y"])
+    assert wait_for(browser, 'document.querySelector("#hx-ctip").hidden', 5.0)
+    click(browser, t["x"], t["y"])
+    assert browser.evaluate(pos)["open"]
+    click(browser, t["vw"] - 6, t["y"] + 300)
+    assert not browser.evaluate(pos)["open"]
+
+
 DETAIL = """((i) => { const li = document.querySelectorAll("#hx-rows .hx-row")[i], b = li.querySelector(".hx-more"), _s = b.scrollIntoView({ block: "center" }), p = document.getElementById(b.getAttribute("aria-controls")),
   r = p.getBoundingClientRect(), br = b.getBoundingClientRect();
   return { open: !p.hidden, expanded: b.getAttribute("aria-expanded"), x: br.left + br.width / 2, y: br.top + br.height / 2, left: r.left, right: r.right,

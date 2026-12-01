@@ -41,10 +41,10 @@ state with the path, and `GET /api/harness` answers `{"ok": false, "reason": ...
 | `harness` | a `file:line` or a job name (required) |
 | `rule` | what it enforces, one line (required) |
 | `kind` | `mod`, `hook`, `tool`, `server-check`, `job`, `skill` or `rulebook`; any other word is shown as written, the row is never dropped |
-| `is_code` | `true` when code enforces the rule (the *Code* chip), `false` otherwise (the *Text* chip); absent, the row is in neither chip |
+| `is_code` | `true` when code enforces the rule (the *Mechanisms* chip), `false` otherwise (the *Rules* chip); absent, the row is in neither chip |
 | `lead` | the lead session of the project that holds it; `null` or absent: the page shows a dash and never infers one |
 | `where` | where it lives |
-| `strength` | `block`, `notify`, `report` or `text-only`; another value is shown as given. `text-only` is the *Text only* chip, whatever `is_code` says |
+| `strength` | `block`, `notify`, `report` or `text-only`; another value is shown as given. `text-only` is the *Rules with no code* chip and the *text only* strength chip, whatever `is_code` says |
 | `last_fired` | ISO-8601 time the harness last fired, shown as written; `null` or absent: nothing is shown |
 | `misfire_count` | a whole number, how many firings were wrong; `0` is shown (it is a count); `null`, absent or not a whole number: nothing is shown |
 | `owner` | who keeps it; `null` or absent: nothing is shown |
