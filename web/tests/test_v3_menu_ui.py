@@ -141,7 +141,7 @@ def test_every_word_the_script_names_is_in_both_tables():
 # ── the menu, drawn ──────────────────────────────────────────────────────────
 def menu_at(browser, served, monkeypatch, size, scheme="dark", v3=True, config=True):
     """The chat session's page with the menu open."""
-    open_at(browser, served, monkeypatch, f"{'/v3' if v3 else ''}/s/{NAME}", size, scheme, doc=api_chat(), scripts=[CONFIG] if config and v3 else ())
+    open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/s/{NAME}"), size, scheme, doc=api_chat(), scripts=[CONFIG] if config and v3 else ())
     assert wait_for(browser, STRIP_UP, 15.0)
     steady(browser, "#chat-pane")
     open_menu(browser)
@@ -470,7 +470,7 @@ COUNT = "performance.getEntriesByType('resource').length"
 
 
 def median_open(browser, served, monkeypatch, size, v3) -> float:
-    open_at(browser, served, monkeypatch, f"{'/v3' if v3 else ''}/s/{NAME}", size, doc=api_chat())
+    open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/s/{NAME}"), size, doc=api_chat())
     assert wait_for(browser, STRIP_UP, 15.0)
     steady(browser, "#chat-pane") if v3 else time.sleep(1.5)
     times = browser.evaluate(OPEN_TIME)

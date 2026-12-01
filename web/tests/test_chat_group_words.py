@@ -28,6 +28,7 @@ from test_chat_session_view import EN_T, KO_T, body_of, cp
 from test_i18n import markup_items, needs_node, run_node
 
 APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
+SHARED_JS = (STATIC / "shared.js").read_text(encoding="utf-8")
 INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
 
 OWN_EN = "Your move"
@@ -42,11 +43,18 @@ GROUP_KEYS = {"chat.strip.line", "chat.strip.expand", "chat.strip.collapse", "ch
 KEY_HEADS = ("chat.strip.", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait")
 
 
-def piece(pattern: str) -> str:
-    m = re.search(pattern, APP_JS, re.S)
+def piece_of(src: str, pattern: str) -> str:
+    m = re.search(pattern, src, re.S)
     assert m, pattern
     return m.group(0)
 
+
+def piece(pattern: str) -> str:
+    return piece_of(APP_JS, pattern)
+
+
+# which view the open session is in: the real rule, cut out of shared.js and app.js
+VIEW = piece_of(SHARED_JS, r"const chatViewShown = .*?;\n") + piece(r"const V3 = .*?;\n") + piece(r"const inChatView = .*?;\n")
 
 MODEL = r"""
 const el = (tag, attrs) => ({ tag, ...attrs });
@@ -57,13 +65,14 @@ const side = mkEl(); side.querySelector = (s) => parts[s];
 const pin = mkEl();
 const nodes = { "#side-chat": side, "#chat-strip-wait": pin };
 const $ = (s) => nodes[s];
-const state = { selected: "", byName: new Map() };
+const state = { selected: "", chatOpen: false, byName: new Map() };
 const UNREAD_SHOWN_MAX = 9, unreadOf = () => 0, unreadLabel = (n) => tl("app.unread.count", { n });   // the unread chip: not under test here (test_chat_session_view_ui.py)
 let entryOn = true;
 const chatEntryOn = () => entryOn;
 const chatView = { data: null, waitOpen: false, waitTab: "move", waitRove: "move", ui: Object.fromEntries(
   ["wait", "onit", "onitSum", "onitList", "onitNone", "moveTab", "moveLine", "onitTab", "onitLine", "lateDot", "chevron", "help", "pop"].map((k) => [k, mkEl()])) };
 const chatHelp = () => {};   // opening and shutting the (?) box: not under test here (its lines are: chatHelpParts, chatHelpText)
+%(view)s
 %(group_word)s
 %(group_name)s
 %(entry)s
@@ -93,6 +102,7 @@ console.log(JSON.stringify(cases.map((c) => (c.steps ? c.steps.map(paint) : pain
 
 def run_cases(cases: list[dict], page_lang: str = "en") -> list:
     prog = prelude(page_lang) + MODEL % {
+        "view": VIEW,
         "group_word": piece(r"function chatGroupWord\(v\) \{.*?\n\}\n"),
         "group_name": piece(r"function chatGroupName\(group\) \{.*?\n\}\n"),
         "entry": piece(r"function paintChatEntry\(\) \{.*?\n\}\n"),
@@ -222,6 +232,7 @@ def test_a_korean_page_uses_sala_s_korean_when_stackshot_has_no_korean_catalog_a
 def test_a_change_of_language_repaints_the_strip_and_the_chip_in_the_other_languages_served_word():
     # the language hook: paint once in English, switch to Korean with no new read, the hook repaints from what is held
     prog = prelude("en") + MODEL.split("const cases =")[0] % {
+        "view": VIEW,
         "group_word": piece(r"function chatGroupWord\(v\) \{.*?\n\}\n"),
         "group_name": piece(r"function chatGroupName\(group\) \{.*?\n\}\n"),
         "entry": piece(r"function paintChatEntry\(\) \{.*?\n\}\n"),
@@ -246,6 +257,7 @@ console.log(JSON.stringify(out));
 @needs_node
 def test_before_the_first_answer_and_with_no_chat_session_the_entry_is_hidden_with_no_tooltip_and_no_placeholder():
     prog = prelude("en") + MODEL.split("const cases =")[0] % {
+        "view": VIEW,
         "group_word": piece(r"function chatGroupWord\(v\) \{.*?\n\}\n"),
         "group_name": piece(r"function chatGroupName\(group\) \{.*?\n\}\n"),
         "entry": piece(r"function paintChatEntry\(\) \{.*?\n\}\n"),
