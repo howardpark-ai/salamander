@@ -8,7 +8,7 @@ answer names the item. Nobody else writes the lines and no model filters them.
 
   add "<line>" [--item ID [--asked]]
                         put a line on the list (one line of text, at most 120 characters; adding a line already open there changes nothing, except
-                        that --item sets or replaces the board item the line belongs to). --item: the item's shown id (a name, a hash and a number); the chat
+                        that --item sets or replaces the board item the line belongs to). --item: the item's shown id (a name, a hash and a number; a bare number counts as board#N); the chat
                         page links the line to that item the way it links a "my turn" line, a completed item included. When the board
                         says the item is already completed, add also prints "that item is already completed" (the line is added, exit 0); an item the
                         board does not know, or a board that cannot be read, adds nothing to the output. When the item is open and its mover is a lead session (a name ending in
@@ -497,6 +497,8 @@ def main(argv):
         die("--item is for add", 2)
     if item is not None and not ITEM_RE.fullmatch(item):
         die("--item takes a board item's id (letters, digits, # . _ -, at most 80 characters), like demo#12", 2)
+    if item is not None and re.fullmatch(r"[0-9]{1,6}", item):
+        item = "board#" + item   # a bare number is the board's item of that number: the read, the refusal and the stored id all see board#N
     if not name:
         die("this is not run inside a session, so say whose lines these are: sala motion %s … --for NAME" % verb, 1)
     if not NAME_RE.fullmatch(name):
