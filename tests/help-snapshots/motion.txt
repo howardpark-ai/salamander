@@ -2,6 +2,7 @@
 ### sala motion --help (exit 0)
 usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
        sala motion done "<line>"|N [--link URL] [--for NAME]
+       sala motion ready "<line>"|N [--for NAME]
        sala motion drop "<line>"|N --why "<reason>" [--for NAME]
        sala motion clear [--for NAME]
        sala motion list [--json] [--for NAME]
@@ -27,14 +28,18 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           an in-app path /..., or one of the page's anchors (#s=SESSION, #lane=ID, #sessions, #schedules, #machines, #usage, #new, #search,
           #search?QUERY, #side=...); anything else is refused. Without --link the page links the first chat reply at or after the done time.
           On a turn the owner did not start that can be a reply he never sees, so the chat session's done without --link prints a warning on stderr (the line is still marked done, exit 0).
+  ready   marks an open line ready, by its exact text or by its number in `list`: the answer is there. The line stays OPEN (it is not moved to the done
+          list, and it still counts against the 8) and stores "ready": the time, epoch seconds; a second ready on the same line keeps the first time. Run it
+          before the final reply of the turn that finishes the work, so the first final reply after it is the answer. The selector, the lock and the refusals are
+          done's (an unknown line, and a line already done, are refused). For any session but the chat session no page shows the line, so ready takes it off, as done does.
   drop    takes a line off outright, by its exact text or its number in `list`, from the strip and from the owner's "my turn" list, in any session
           the chat session included; it works on an open line and on a done line that waits for the owner. --why "<reason>" is required (3 to 200
           characters); it is printed in the result line and stored nowhere. Use drop for a wrong line, or a line whose answer goes to a board item
           (the item carries it, so no confirm is asked of the owner); use done when the result is given in the chat. An unknown line is refused.
   clear   empties the list. In the chat session a done line the owner has not acknowledged stays, and the sentence says how many stayed; any
           other session's list is emptied, done lines left from when it was the chat session included.
-  list    the lines on the list, numbered ("nothing right now" when there are none); a done line is marked; --json: the same as an array of
-          {n, text, at, done, link, item}, done, link and item null when there is none.
+  list    the lines on the list, numbered ("nothing right now" when there are none); a done line and a ready line are marked; --json: the same as an array of
+          {n, text, at, done, link, item, ready}, done, link, item and ready null when there is none.
 
   notify  the two reminders, for every session at once (--for NAME: one). A session whose OPEN line names an item (--item) that the board
           now says is completed gets ONE message, at its next turn through its inbox, as a warning: the line is still open although its item is
@@ -53,6 +58,7 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           seconds (43200, twelve hours) while the line is still open. A line with NO item is held to the hour the owner is promised: SALA_MOTION_STALE_AFTER_NOITEM
           (3600; off or 0 turns it off) and SALA_MOTION_STALE_REPEAT_NOITEM (7200); its message says to answer now and mark it done, or, for a job that takes longer, to
           take the line off with `salamander motion drop N --why "<reason>"` and keep the job on its board item. A line whose item notice is due gets only that notice in the pass, and the notice starts the reminder's repeat clock too (it sets "nudged").
+          A READY line is open, but neither the item notice nor the reminder is sent for it: its answer is waiting, not missed.
 
   The session is the one this command runs in; --for NAME says another's (and is required outside a session). While a session is the chat
   session its done line stays until the owner confirms it or replies to it: only `drop` (with a reason) takes it off, and nothing expires it. The lines are

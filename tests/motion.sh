@@ -140,6 +140,40 @@ out=$($S add "line 1" --for chat-test 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; r=json.load(sys.stdin); print(len(r), [x["done"] is None for x in r if x["text"]=="line 1"])')" = "5 [False, True]" ] \
     && ok "add after done starts a new open line and leaves the done one" || bad "add after done: rc=$rc [$out]"
 
+# -- ready: an open line whose answer is there -----------------------------------------------------------------------------------------------
+# the line stays open (not on the done list, still counted), stores "ready" (epoch seconds), a second ready keeps the first time; list --json shows it
+cp "$D/chat-test.json" "$T/before-ready.json"; rm -f "$D/chat-test.json"   # the list of the sections around this one is put back at its end
+for n in a b c; do $S add "rd $n" --for chat-test >/dev/null 2>&1; done
+out=$(SALA_MOTION_NOW=5000000000 $S ready 2 --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "ready: rd b" && [ "$($S list --for chat-test | sed -n 2p)" = "2. rd b  [ready]" ] && ! has "$($S list --for chat-test)" "done" \
+    && ok "ready N marks an open line ready and it stays open (not marked done)" || bad "ready 2: rc=$rc [$out] [$($S list --for chat-test)]"
+[ "$(python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1]))["lines"]; print(r[1]["ready"], "done" in r[1], "ready" in r[0])' "$D/chat-test.json")" = "5000000000 False False" ] \
+    && ok "ready stores epoch seconds on that row only" || bad "ready stored: $(cat "$D/chat-test.json")"
+out=$(SALA_MOTION_NOW=5000000999 $S ready "rd b" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "already ready" && [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["lines"][1]["ready"])' "$D/chat-test.json")" = 5000000000 ] \
+    && ok "ready twice on one line keeps the first time" || bad "ready twice: rc=$rc [$out]"
+[ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; print([r["ready"] for r in json.load(sys.stdin)])')" = "[None, 5000000000, None]" ] \
+    && ok "list --json carries ready on every line (null when there is none)" || bad "list --json ready: $($S list --json --for chat-test)"
+$S ready "rd zz" --for chat-test >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && has "$(cat "$T/err")" "no such line" && ok "ready on an unknown line is refused (exit 1)" || bad "ready unknown: rc=$rc [$(cat "$T/err")]"
+$S ready 9 --for chat-test >/dev/null 2>&1; [ $? = 1 ] && ok "ready on a number out of range is refused" || bad "ready 9"
+$S ready --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "ready with no line is a usage error (exit 2)" || bad "ready no arg"
+$S ready "rd a" --link /x --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "ready --link is refused (exit 2)" || bad "ready --link"
+$S done "rd c" --for chat-test >/dev/null 2>&1; $S ready "rd c" --for chat-test >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && has "$(cat "$T/err")" "already done" && ok "ready on a done line is refused" || bad "ready on done: rc=$rc [$(cat "$T/err")]"
+$S done "rd b" --for chat-test >/dev/null 2>&1
+[ "$($S list --for chat-test | sed -n 2p)" = "2. rd b  [done, waiting for the owner's confirm or reply]" ] && ok "a ready line can then be marked done (the done list takes it)" || bad "ready then done: $($S list --for chat-test)"
+# the room: a ready line still counts against the 8 open lines
+rm -f "$D/chat-test.json"
+for n in 1 2 3 4 5 6 7 8; do $S add "full $n" --for chat-test >/dev/null 2>&1; done
+$S ready 1 --for chat-test >/dev/null 2>&1; $S add "full 9" --for chat-test >/dev/null 2>&1; [ $? = 1 ] && ok "a ready line still counts as one of the 8 open lines" || bad "ready counts open"
+# not the chat session: no page shows the line, so ready takes it off as done does
+rm -f "$D/chat-test.json"
+SALA_CHAT_SESSION=other-test $S add "elsewhere r" --for chat-test >/dev/null 2>&1
+out=$(SALA_CHAT_SESSION=other-test $S ready "elsewhere r" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "taken off" && ! has "$($S list --for chat-test)" "elsewhere r" && ok "ready in a session that is not the chat session takes the line off, as done does" || bad "ready elsewhere: rc=$rc [$out]"
+cp "$T/before-ready.json" "$D/chat-test.json"; rm -f "$T/before-ready.json"
+
 # -- clear, list ---------------------------------------------------------------------------------------------------------------------------
 # the list now: line 1 (done), line 2 (done, link), line 3 (done), line 4 (done, link), line 1 (open)
 want=$(python3 -I -c 'import json,sys; print(json.dumps([x for x in json.load(open(sys.argv[1]))["lines"] if "done" in x], sort_keys=True))' "$D/chat-test.json")
@@ -538,6 +572,12 @@ before=$(told); at $((NOW + 999999)) >/dev/null
 tail -n +$((before + 1)) "$T/told.log" | grep -q "Done soon" && bad "a done line was reminded" || ok "stale: a done line is never reminded"
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["lines"]; assert d[0]["text"]=="Look into X" and "done" not in d[0] and "nudged" in d[0] and "done" in d[1], d' "$D/chat-test.json" \
     && ok "stale: nothing was removed and no line was marked done" || bad "stale marks: $(cat "$D/chat-test.json")"
+# a ready line is open but is neither reminded as stale nor told its item closed (the answer is waiting on the page)
+rm -rf "$D"; : > "$T/told.log"; echo completed > "$T/items/demo_1"
+$S add "Ready one" --item "demo#40" --for chat-test >/dev/null; $S add "Ready two" --item "demo#1" --for chat-test >/dev/null
+$S ready "Ready one" --for chat-test >/dev/null; $S ready "Ready two" --for chat-test >/dev/null
+at 999999 >/dev/null
+[ "$(told)" = 0 ] && ok "stale: a ready line gets neither the reminder nor the item-closed notice" || bad "ready notify: told=$(told)"
 # a push that is refused marks nothing and is tried again at the next pass (the same exit codes as the item notice)
 rm -rf "$D"; : > "$T/told.log"; $S add "Look into Y" --item "demo#40" --for chat-test >/dev/null
 for rc in 2 3 4; do

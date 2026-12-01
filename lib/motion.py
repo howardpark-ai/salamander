@@ -3,7 +3,8 @@
 
 sala-web's chat session view (web/README.md, *The chat session in sala's own view*) shows the chat session's under "On it". A line is for the short wait between
 "I will look into it" and the session's next answer of any kind (information, a proposal, an action's result, a request for a decision): the session adds it when it
-says so, gives the answer in the chat and marks the line done in that same turn. A long job or a whole board item is never hung on a line: the item carries it, and the
+says so, gives the answer in the chat and marks the line done in that same turn. When the answer needs more work after the immediate chat answer, the line waits
+and `ready` marks it: run it before the final reply of the turn that finishes the work, so the first final reply after it is the answer. A long job or a whole board item is never hung on a line: the item carries it, and the
 answer names the item. Nobody else writes the lines and no model filters them.
 
   add "<line>" [--item ID [--asked]]
@@ -27,8 +28,13 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         take one line off outright, by its exact text or its number in `list`, open or done, in any session the chat session included (a done
                         line waiting in the owner's "my turn" list goes too). --why is required, 3 to 200 characters: it is printed in the result line and
                         stored nowhere. For a wrong line or a line whose answer goes to a board item; `done` is for a result given in the chat
+  ready "<line>" | N    mark one open line ready: its answer is there. The line stays OPEN (it is not moved to the done list and still counts against the 8) and
+                        stores "ready": epoch seconds on the row; a second ready on the same line keeps the first time. Run it before the final reply of the turn
+                        that finishes the work, so the first final reply after it is the answer: the chat page links that reply. Same selector, lock and refusals
+                        as done (an unknown line is refused; a line already done is refused). For any session but the chat session no page shows the line, so ready
+                        takes it off as done does
   clear                 empty the list. The chat session's done lines the owner has not acknowledged stay; another session's go too
-  list [--json]         the lines on the list, numbered; a done line is marked
+  list [--json]         the lines on the list, numbered; a done line and a ready line are marked
 
   notify [--dry-run]    the item-closed notice, for every session with open lines that name an item (--for NAME: that session's only). Run by sala-watch's
                         tick (SALA_MOTION_NOTIFY=off turns that off); by hand it is the same pass. For each open line whose item the board says is completed,
@@ -41,7 +47,8 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         for SALA_MOTION_STALE_AFTER seconds (10800, three hours; off or 0 turns it off) gets ONE message with its number, text and hours open: if
                         the answer was given, mark the line done now, else answer now with what there is, then mark it done. It is remembered on the line
                         ("nudged": epoch seconds of the last reminder) and sent again only after SALA_MOTION_STALE_REPEAT seconds (43200, twelve hours) while the line
-                        is still open. An open line that names NO item is held to the hour the owner is promised instead: SALA_MOTION_STALE_AFTER_NOITEM seconds
+                        is still open. A READY line is open but is left out of both notices (it is not stale and its item closing is not a missed answer: the
+                        answer is waiting on the page, not unwritten). An open line that names NO item is held to the hour the owner is promised instead: SALA_MOTION_STALE_AFTER_NOITEM seconds
                         (3600, one hour; off or 0 turns it off) and SALA_MOTION_STALE_REPEAT_NOITEM (7200, two hours); its message says to answer now and mark it done, or,
                         for a job that takes longer, to `salamander motion drop N --why "<reason>"` and keep the job on its board item. A line whose item notice is due gets only that notice in the pass, and the notice starts the reminder's repeat clock too (it sets "nudged").
 
@@ -50,7 +57,7 @@ answer names the item. Nobody else writes the lines and no model filters them.
 Storage: <state>/motion/<session>.json (state = SALA_STATE_DIR, else $XDG_STATE_HOME/salamander), folder mode 700, file mode 600, one small JSON
 file per session: {"v": 1, "lines": [{"text": "...", "at": <epoch seconds, when the line was first added>, "done": <epoch seconds, when marked done,
 or absent>, "link": "<result address, or absent>", "item": "<board item id, or absent>",
-"told": "<the item id the item-closed notice was sent for, or absent>", "nudged": <epoch seconds of the last stale-line reminder, or absent>}]}. The CLI is the writer, under an exclusive lock on <folder>/.lock; a file is written to a temporary
+"told": "<the item id the item-closed notice was sent for, or absent>", "nudged": <epoch seconds of the last stale-line reminder, or absent>, "ready": <epoch seconds, when marked ready, on an open line only, or absent>}]}. The CLI is the writer, under an exclusive lock on <folder>/.lock; a file is written to a temporary
 name, flushed and renamed, so a reader (sala-web, which only reads, except where it takes off an acknowledged line, under the same lock) never sees half of one.
 At most 8 open lines, each at most 120 characters: a ninth open line and a longer one are refused with a sentence (nothing is cut or dropped silently).
 A done line waiting for the owner does not count against the 8 (it stays listed until the owner acknowledges it); only a safety bound of MAX_STORED lines in all, done ones included, stops a list the owner never confirms.
@@ -152,7 +159,7 @@ def link_ok(raw):
 
 
 def load(path):
-    """The listed lines (dicts with text and at; done and link when marked), oldest first; an unreadable or foreign file reads as none."""
+    """The listed lines (dicts with text and at; done and link when marked done, ready when marked ready), oldest first; an unreadable or foreign file reads as none."""
     try:
         with open(path, encoding="utf-8") as f:
             doc = json.load(f)
@@ -173,6 +180,8 @@ def load(path):
             row["told"] = r["told"]
         if isinstance(r.get("nudged"), int) and not isinstance(r.get("nudged"), bool) and r["nudged"] > 0:
             row["nudged"] = r["nudged"]
+        if isinstance(r.get("ready"), int) and not isinstance(r.get("ready"), bool) and r["ready"] > 0:
+            row["ready"] = r["ready"]
         if isinstance(r.get("done"), int) and not isinstance(r.get("done"), bool):
             row["done"] = r["done"]
             if isinstance(r.get("link"), str) and link_ok(r["link"]):
@@ -308,8 +317,8 @@ def notify(only, dry):
         if not fn.endswith(".json") or not NAME_RE.fullmatch(fn[:-5]) or (only and fn[:-5] != only):
             continue
         for k, r in enumerate(load(os.path.join(d, fn))):
-            if "done" in r:
-                continue
+            if "done" in r or "ready" in r:
+                continue   # a ready line waits for the owner on the page: nothing to remind its session of
             open_lines.append((fn[:-5], r, k + 1))
             if "item" in r and r.get("told") != r["item"]:
                 work.append((fn[:-5], r, k + 1))
@@ -467,10 +476,10 @@ def main(argv):
             args.append(a)
         i += 1
     if not args:
-        die("usage: sala motion add \"<line>\" [--item ID [--asked]] | done \"<line>\"|N [--link URL] | drop \"<line>\"|N --why \"<reason>\" | clear | list [--json] | notify [--dry-run]   [--for NAME]", 2)
+        die("usage: sala motion add \"<line>\" [--item ID [--asked]] | done \"<line>\"|N [--link URL] | ready \"<line>\"|N | drop \"<line>\"|N --why \"<reason>\" | clear | list [--json] | notify [--dry-run]   [--for NAME]", 2)
     verb, rest = args[0], args[1:]
-    if verb not in ("add", "done", "drop", "clear", "list", "notify"):
-        die("unknown verb '%s' (add, done, drop, clear, list, notify)" % verb, 2)
+    if verb not in ("add", "done", "ready", "drop", "clear", "list", "notify"):
+        die("unknown verb '%s' (add, done, ready, drop, clear, list, notify)" % verb, 2)
     if dry and verb != "notify":
         die("--dry-run is for notify", 2)
     if why is not None and verb != "drop":
@@ -505,7 +514,7 @@ def main(argv):
         die("'%s' is not a session name (letters, digits, dot, underscore, dash)" % name, 1)
     if verb in ("clear", "list") and rest:
         die("sala motion %s takes no argument" % verb, 2)
-    if verb in ("add", "done", "drop") and len(rest) != 1:
+    if verb in ("add", "done", "ready", "drop") and len(rest) != 1:
         die("sala motion %s takes one argument (quote the line)" % verb, 2)
 
     closed = False   # `add --item`: the board says the item is already completed (said after the add; the add never waits on the board for more than ADD_ITEM_TIMEOUT)
@@ -523,14 +532,14 @@ def main(argv):
     if verb == "list":   # a read: no lock needed, the file is replaced whole
         lines = load(path)
         if as_json:
-            print(json.dumps([{"n": k + 1, "text": r["text"], "at": r["at"], "done": r.get("done"), "link": r.get("link"), "item": r.get("item")}
+            print(json.dumps([{"n": k + 1, "text": r["text"], "at": r["at"], "done": r.get("done"), "link": r.get("link"), "item": r.get("item"), "ready": r.get("ready")}
                               for k, r in enumerate(lines)], ensure_ascii=False))
         elif not lines:
             print("nothing right now")
         else:
             for k, r in enumerate(lines):
                 state = "done, waiting for the owner's confirm or reply" if chat else "done, on no page: `done`, `drop` or `clear` takes it off"
-                mark = "  [%s]" % state if "done" in r else ""
+                mark = "  [%s]" % state if "done" in r else "  [ready]" if "ready" in r else ""
                 print("%d. %s%s" % (k + 1, r["text"], mark))
         return 0
 
@@ -577,7 +586,7 @@ def main(argv):
             if closed:
                 print(CLOSED_NOTICE % item)
             return 0
-        # done (and drop, which picks the line the same way): the chat session's line stays, marked, until the owner confirms it or replies to it on the page; another session's is taken off
+        # done (and ready and drop, which pick the line the same way): the chat session's line stays, marked, until the owner confirms it or replies to it on the page; another session's is taken off
         want = rest[0].strip()
         hit = None
         if re.fullmatch(r"[0-9]{1,3}", want):
@@ -599,6 +608,21 @@ def main(argv):
             print("motion: dropped%s: %s (why: %s)" % (" a done line" if "done" in row else "", row["text"], why))
             return 0
         row = lines[hit]
+        if verb == "ready":
+            if "done" in row:
+                die("already done, so it cannot be marked ready: %s" % row["text"])
+            if not chat:   # no page shows another session's lines: ready takes the line off as done does
+                del lines[hit]
+                save(d, path, lines)
+                print("motion: ready: %s (no page shows this session's lines, so the line is taken off)" % row["text"])
+                return 0
+            if "ready" in row:
+                print("motion: already ready, the first time kept: %s" % row["text"])
+                return 0
+            row["ready"] = now()
+            save(d, path, lines)
+            print("motion: ready: %s; it stays open on the strip, and the first final reply after now is its answer" % row["text"])
+            return 0
         if not chat:
             del lines[hit]
             save(d, path, lines)
