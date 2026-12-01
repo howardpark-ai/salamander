@@ -87,7 +87,7 @@ def world(now: int) -> dict:
         mine=[{"text": "Compare the two venues", "at": now - 900, "done": now - 600, "link": RESULT}])
 
 
-def open_v3(browser, served, monkeypatch, size, dark=False, path="v3/s/" + NAME, doc=None) -> None:
+def open_v3(browser, served, monkeypatch, size, dark=False, path="v3/chat", doc=None) -> None:
     """The page at `path` at `size`, the strip drawn from `doc` (default: the world below) and the scheme light or dark."""
     # the page with the chat session's own layer (and so the board's answer frame), api/chat answered by window.__chat and the thread by the server
     browser.send("Page.enable")

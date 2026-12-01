@@ -170,7 +170,7 @@ def test_the_marks_come_from_api_chat_on_a_timer_that_pauses_while_the_page_is_h
 
 def test_the_entry_names_the_session_from_api_chat_and_the_drawer_closes_after_it():
     paint = body_of(APP_JS, "function paintChatEntry()")
-    assert 'a.setAttribute("href", "s/" + encodeURIComponent(d.session))' in paint
+    assert '"s/" + encodeURIComponent(d.session))' in paint and 'SalaAddress.path("#chat")' in paint
     assert 'a.classList.toggle("selected", here)' in paint and 'a.setAttribute("aria-current", "page")' in paint and 'a.removeAttribute("aria-current")' in paint
     assert "a.hidden = !on" in paint and "dot.hidden = !busy" in paint and "chip.hidden = !waiting" in paint
     assert 'for (const id of ["#side-chat", "#side-ovw", "#side-new", "#side-harness"])' in APP_JS

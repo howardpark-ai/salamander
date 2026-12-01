@@ -5,6 +5,19 @@ it answers a 302 to `./s/<the session>`, relative so that it works under whateve
 (`chat.html`, `chat.js`, `chat.css`) is retired. `GET /api/chat` stays, as the data of the entry and the strip. The session sits behind the same sign-in as every page (the proxy's), and its one write, a message, goes through the
 main chat's own composer and path.
 
+**Two addresses on /v3: the chat view and the plain session view.** On the old page the session's own address (`/s/<the session>`) is the chat view, as above. On `/v3` the
+chat view has an address of its own, `/v3/chat` (`#chat`, *Addresses*), and `/v3/s/<the session>` is the session as a plain session view. Only `#chat` carries the chat:
+the strip and its panel (`buildChatStrip`), the kept-back turns and their switch, the chat layer (`chatlayer.js`), the header's and the tab's label, the chat's width
+(`body.chat-session`), the sidebar entry's selected mark and the first paint of `chatboot.js` (it is held only on a load of `#chat`, or of a launch whose last view was
+`#chat`). The plain view is the session as any other: no strip, the real name in the header, and every turn drawn, because the page adds `?all=1` to the transcript reads
+(`transcript`, `before`, `around`, `after`, a sleeper's) and to the stream, and the server then keeps nothing back (`app.py _keeps_back`; the chat view sends no flag and is
+as before). The links to the chat go to `#chat`: the sidebar entry, the rail's first row, the menu's Chat row and the address a closed Advanced view falls back to. A
+Search result opens `#s=<name>`, the plain view, since the line it names may be one the chat keeps back. `salaweb.lastView` stores the view as it is written, so a phone or the
+installed app reopens `#chat` as the chat view and `#s=<the session>` as the plain one. The session's own row stays out of the list and its unread count out of the Unread
+total in either view (the entry stands for it). The server's `chat` key of `api/sessions` still names the session; the page decides the view (`chatViewShown`, `shared.js`).
+**The default of /v3.** With a chat session set, a bare `/v3` (no view in the address, nothing saved to reopen) opens the chat view, in place of the Overview; with none set it opens the Overview as before. An explicit address (`/v3/overview`, `#sessions`), a saved view and the menu's Overview row still open the Overview. The default is one function, `SalaAddress.fallback` (`address.js`), read by `app.js` at a launch and by `chatboot.js` for the first paint; the old page's `/` is unchanged.
+`tests/test_chat_view_address.py` holds the address, the route, the default and the flag.
+
 **The setting.** The session is `SALA_CHAT_SESSION` in sala's config (one session name; empty by default, and then there is no entry and no strip; no name is written in the code). The name the entry shows for it is
 `SALA_CHAT_NAME` (at most 40 characters; default: the part of the session name after its last hyphen, capitalized). Both are read on each request, so no restart. The owner's name in the kept-back lines and in the `[for <owner>]` mark is `SALA_OWNER_NAME`. A leftover `SALA_CHAT_LAYER` line (the retired switch of the layer below) is ignored, never an error.
 

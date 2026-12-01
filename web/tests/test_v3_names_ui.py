@@ -104,7 +104,7 @@ def open_v3(browser, served, size=PHONE, dark=True, path=None, msgs=None, page=N
     browser.width, browser.height = size
     browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": size[0] < 700})
     browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark" if dark else "light"}]})
-    browser.send("Page.navigate", {"url": f"{served['url']}/{path if path is not None else 'v3/s/' + NAME}"})
+    browser.send("Page.navigate", {"url": f"{served['url']}/{path if path is not None else 'v3/chat'}"})
     browser.wait_ready(CHAT_READY if ready else "")
 
 
@@ -295,7 +295,7 @@ def test_the_pass_costs_the_long_transcript_less_than_30_ms_and_the_load_is_comp
     old, new, last = [], [], None
     for _ in range(3):
         old.append(load(f"s/{NAME}")[0])
-        t, last = load(f"v3/s/{NAME}")
+        t, last = load("v3/chat")
         new.append(t)
     assert last is not None and last["passes"] >= 1, "the pass ran and wrote its mark"
     assert last["ms"] <= 30, last

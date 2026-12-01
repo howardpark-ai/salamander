@@ -16,9 +16,14 @@
     if (!m) return null;
     try { return decodeURIComponent(m[1]); } catch { return m[1]; }
   };
-  // is this load on its way to the chat session? By its own address; or with no address at all, where app.js opens the last view again (`reopens`: a phone's width, the
+  // is this load on its way to the chat session's chat view? By its own address; or with no address at all, where app.js opens the last view again (`reopens`: a phone's width, the
   // installed app) and that view was the chat
-  const chatBootWanted = (session, hash, reopens, last) => bootSession(hash || (reopens ? last : "")) === session;
+  // On the /v3 page the chat view is its own address, "#chat"; "#s=<the session>" there is the plain session view, which has no chat to draw ahead of
+  // `fallback`: the view a launch with none opens (address.js fallback(true): "#chat" on /v3, "#sessions" on the old page)
+  const chatBootWanted = (session, hash, reopens, last, v3, fallback) => {
+    const view = hash || (reopens ? last : "") || fallback || "";
+    return v3 ? view === "#chat" : bootSession(view) === session;
+  };
   // keep hiding, given what the page shows now: yes while app.js has drawn nothing; after that only while the chat session is open under its bare name, ahead of
   // api/chat's answer (the sidebar's entry comes with the answer, and the header's label with it)
   const chatBootHolds = (session, page) => !page.drawn || (!page.elsewhere && !page.asleep && !page.answered && page.name === session);
@@ -34,7 +39,8 @@
   const media = (q) => window.matchMedia(q).matches;
   let last = "";
   try { last = localStorage.getItem("salaweb.lastView") || ""; } catch { /* storage unavailable */ }
-  if (!chatBootWanted(session, SalaAddress.here(), media("(max-width: 760px)") || media("(display-mode: standalone)"), last)) return;
+  const v3 = ((document.documentElement || {}).dataset || {}).ui === "v3";
+  if (!chatBootWanted(session, SalaAddress.here(), media("(max-width: 760px)") || media("(display-mode: standalone)"), last, v3, SalaAddress.fallback(true))) return;
 
   const root = document.documentElement, style = document.createElement("style");
   style.textContent = 'html[data-chat-boot] #title .name, html[data-chat-boot] #chat > [data-i18n="ui.chat.pick"] { visibility: hidden; }';
