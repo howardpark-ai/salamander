@@ -350,8 +350,6 @@ window.SALA_I18N_EN = {
   "chat.src.system": "from the system",
   "chat.src.task": "from a background task",
   "chat.state.busy": "working",
-  "chat.strip.collapse": "Hide the list: {group}",
-  "chat.strip.expand": "Show the list: {group}",
   "chat.strip.line": "{group} · {n}",
   "chat.wait.new": "new",
   "chat.wait.note": "Lines not marked Done are the board's own. No model writes them or decides whether you see them.",

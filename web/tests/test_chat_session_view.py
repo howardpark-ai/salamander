@@ -119,7 +119,8 @@ def test_what_waits_on_the_owner_is_in_a_pinned_bar_before_the_strip_in_the_pane
     assert "position: sticky" in pin and "top: 0" in pin and "max-height: 40vh" in pin, pin
     assert re.search(r"#chat-strip-wait \.wait \{[^}]*overflow-y: auto", STYLE) and re.search(r"#chat-strip-wait \.wait \{[^}]*overflow-x: hidden", STYLE)
     build = body_of(APP_JS, "function buildChatStrip()")
-    assert 'class: "wait-tabs", role: "tablist"' in build and 'el("button", { type: "button", class: "wait-chev", "aria-expanded": "false" }' in build
+    assert 'class: "wait-tabs", role: "tablist"' in build and 'el("span", { class: "chev", "aria-hidden": "true" })' in build
+    assert "wait-chev" not in build and "wait-chev" not in STYLE, "no chevron button at the far end: each tab carries its own"
     assert 'class: "wait", id: "chat-strip-wait-panel", hidden: true' in build and 'class: "wait", id: "chat-strip-onit-panel", hidden: true' in build, "a page load starts closed"
     paint = body_of(APP_JS, "function paintChatWait()")
     assert '$("#chat-strip-wait").hidden = !shown;' in paint and '"chat.strip.line"' in paint and '"aria-expanded"' in body_of(APP_JS, "function paintChatBar(")
@@ -184,7 +185,7 @@ def test_the_switch_works_and_the_count_floors_with_a_plus():
     assert '"chat.kept.floor" : "chat.kept.count"' in paint and "d.keptLines ?? d.keptToday" in paint
     assert 'classList.toggle("chat-kept-on", flagged && chatView.kept)' in body_of(APP_JS, "function chatSync()")
     for key in ("chat.wait.note", "chat.wait.new", "chat.onit.none", "chat.onit.note", "chat.kept.toggle",
-                "chat.strip.line", "chat.strip.expand", "chat.strip.collapse"):
+                "chat.strip.line"):
         assert f'"{key}"' in APP_JS, key
 
 
@@ -253,7 +254,7 @@ def test_the_new_strings_are_in_english_and_in_korean_as_escapes(key):
     assert re.search(r"\\u[0-9a-f]{4}", line) and line.isascii(), line
 
 
-@pytest.mark.parametrize("key", ["chat.wait.note", "chat.wait.new", "chat.onit.none", "chat.onit.note", "chat.onit.help", "chat.onit.working", "chat.onit.ready", "chat.strip.line", "chat.strip.expand", "chat.strip.collapse",
+@pytest.mark.parametrize("key", ["chat.wait.note", "chat.wait.new", "chat.onit.none", "chat.onit.note", "chat.onit.help", "chat.onit.working", "chat.onit.ready", "chat.strip.line",
                                  "chat.kept.toggle", "chat.kept.count", "chat.kept.floor", "chat.kept.open", "chat.state.busy",
                                  "chat.src.sala", "chat.src.board", "chat.src.session", "chat.src.task", "chat.src.system", "chat.src.other"])
 def test_the_strips_strings_are_in_both_languages(key):
@@ -288,7 +289,7 @@ def test_the_help_line_is_a_pressed_button_and_a_hidden_box_never_a_line_under_t
     assert "wait-cap" not in build and 'chat.wait.note' not in build, "the first list's note is behind the (?) too"
     assert 'help.addEventListener("click", () => chatHelp(pop.hidden || help.dataset.tip === "peek"))' in build, "a press on the (?) toggles, and keeps a box a hover opened"
     assert 'document.addEventListener("click"' in build and 'e.key === "Escape"' in build, "a press elsewhere and Escape shut it"
-    assert "tabs, help, chevron, pop" in build, "in the bar, not among the tabs"
+    assert "tabs, help, pop" in build, "in the bar, not among the tabs"
     paint_bar = body_of(APP_JS, "function paintChatBar(")
     assert "u.help.hidden = !open;" in paint_bar and "chatHelp(false)" in paint_bar, "it goes with its list"
     assert "parts = chatHelpParts(group)" in paint_bar and "chatHelpText(parts)" in paint_bar, "each list says its own lines"
@@ -411,7 +412,7 @@ def cp(*codes: int) -> str:
 
 MY_TURN = cp(0xB0B4, 0x20, 0xCC28, 0xB840)                   # stackshot's own Korean label for the group
 RETIRED_KO = cp(0xAE30, 0xB2E4, 0xB9AC, 0xB294)               # the stem of the retired Korean phrase
-MOVE_KEYS = ["chat.strip.line", "chat.strip.expand", "ui.side.chatTip", "ui.side.chatWait.one", "ui.side.chatWait.other"]
+MOVE_KEYS = ["chat.strip.line", "ui.side.chatTip", "ui.side.chatWait.one", "ui.side.chatWait.other"]
 
 
 def table(src: str) -> dict[str, str]:
@@ -425,8 +426,7 @@ EN_T, KO_T = table(EN), table(KO)
 def test_the_english_words_are_the_fallback_name_and_a_parameter_for_the_served_one():
     assert EN_T["chat.group"] == "Your move"                      # sala's own copy: the fallback only
     assert EN_T["chat.strip.line"] == "{group} \u00b7 {n}"
-    assert EN_T["chat.strip.expand"] == "Show the list: {group}"
-    assert EN_T["chat.strip.collapse"] == "Hide the list: {group}"
+    assert "chat.strip.expand" not in EN_T and "chat.strip.collapse" not in EN_T, "the tab's own aria-expanded says it: no hover title for the chevron"
     assert EN_T["ui.side.chatWait.one"].format(n=1, group="Your move") == "1 item in Your move"
     assert EN_T["ui.side.chatWait.other"].format(n=3, group="Your move") == "3 items in Your move"
     assert EN_T["ui.side.chatTip"] == "Open the chat session, with the list: {group}"
@@ -435,7 +435,7 @@ def test_the_english_words_are_the_fallback_name_and_a_parameter_for_the_served_
 def test_the_korean_words_are_the_fallback_label_and_a_parameter_for_the_served_one():
     assert KO_T["chat.group"] == MY_TURN
     assert KO_T["chat.strip.line"] == "{group} \u00b7 {n}"
-    assert KO_T["chat.strip.expand"].startswith("{group} ") and KO_T["chat.strip.collapse"].startswith("{group} ")
+    assert "chat.strip.expand" not in KO_T and "chat.strip.collapse" not in KO_T
     assert KO_T["ui.side.chatWait.other"].format(n=3, group=MY_TURN) == MY_TURN + " 3" + cp(0xAC74)
     assert KO_T["ui.side.chatTip"].count("{group}") == 1 and MY_TURN not in KO_T["ui.side.chatTip"]
     assert "ui.side.chatWait.one" not in KO_T, "Korean has one plural form"
@@ -460,7 +460,7 @@ def test_no_string_of_either_table_says_waiting_on_you():
 def test_the_page_words_the_line_the_titles_and_the_chip_through_those_keys():
     paint = body_of(APP_JS, "function paintChatWait()")
     assert 'tl("chat.strip.line", { n, group })' in paint
-    assert 'tl(open ? "chat.strip.collapse" : "chat.strip.expand", { group: listName })' in body_of(APP_JS, "function paintChatBar(")
+    assert 'tab.setAttribute("aria-expanded", String(open && chatView.waitTab === key))' in body_of(APP_JS, "function paintChatBar(")
     entry = body_of(APP_JS, "function paintChatEntry()")
     assert "const group = chatGroupName(d.group);" in entry
     assert 'a.title = tl("ui.side.chatTip", { group });' in entry and 'tl("ui.side.chatWait", { n: waiting, group })' in entry

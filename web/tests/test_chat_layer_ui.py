@@ -62,7 +62,7 @@ from test_bang_live import STATE as LIVE_BLOCK
 from test_board_items_ui import wait_for
 from test_chat_layer import OTHER, add_session
 from test_chat_link_cards_ui import ART, reply_text
-from test_chat_onit_ui import CHEVRON, MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE, click, cp, key, promises, state, waiting
+from test_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE, click, cp, key, promises, state, waiting
 from test_chat_onit_ui import hostile as onit_hostile
 from test_chat_session_view_ui import CODE, DESKTOP, MEASURE, PHONE, SIZES, TABLE, URL, WORD, api_chat, check, open_page
 from test_chat_thread import ASK, OVERLOADED, answered, api_error, asked, banged, call, command_output, interrupt, local, task
@@ -801,7 +801,7 @@ def bar_walk(browser) -> list:
         seen.append((step, state(browser), browser.evaluate(PINNED)))
 
     note("closed")
-    for step, node in (("On it", ONIT_TAB), ("Your move", MOVE_TAB), ("the chevron closes", CHEVRON), ("the chevron opens", CHEVRON), ("its tab closes", MOVE_TAB)):
+    for step, node in (("On it", ONIT_TAB), ("Your move", MOVE_TAB), ("its tab closes", MOVE_TAB), ("its tab opens", MOVE_TAB), ("its tab closes", MOVE_TAB)):
         click(browser, node)
         note(step)
     browser.evaluate(MOVE_TAB + ".focus(); ''")

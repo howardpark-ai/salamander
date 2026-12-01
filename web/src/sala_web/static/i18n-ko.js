@@ -347,8 +347,6 @@ window.SALA_I18N_KO = {
   "chat.src.system": "\uc2dc\uc2a4\ud15c\uc5d0\uc11c",
   "chat.src.task": "\ubc31\uadf8\ub77c\uc6b4\ub4dc \uc791\uc5c5\uc5d0\uc11c",
   "chat.state.busy": "\uc791\uc5c5 \uc911",
-  "chat.strip.collapse": "{group} \ubaa9\ub85d \uc811\uae30",
-  "chat.strip.expand": "{group} \ubaa9\ub85d \ubcf4\uae30",
   "chat.strip.line": "{group} \u00b7 {n}",
   "chat.wait.new": "\uc2e0\uaddc",
   "chat.wait.note": "\uc644\ub8cc \ud45c\uc2dc\uac00 \uc5c6\ub294 \uc904\uc740 \ubcf4\ub4dc\uac00 \uc9c1\uc811 \ubcf4\ub0b8 \uac83\uc785\ub2c8\ub2e4. \ubaa8\ub378\uc774 \uc4f0\uac70\ub098 \ubcf4\uc5ec\uc904\uc9c0 \uc815\ud558\uc9c0 \uc54a\uc2b5\ub2c8\ub2e4.",

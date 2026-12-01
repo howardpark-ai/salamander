@@ -1,11 +1,11 @@
 """The chat strip's second tab, "On it", in a headless Chromium (the lines as the app answers them and the row helpers are test_chat_onit.py; the first list's rows
 and the bar's keyboard on their own are also in test_chat_wait_pin_ui.py).
 
-The rule: the pinned part of the strip is a bar of two tabs, the owner's group and "On it", with a chevron, and one list is open at a time, inside one 40vh box. The
+The rule: the pinned part of the strip is a bar of two tabs, the owner's group and "On it", each tab with its own chevron, and one list is open at a time, inside one 40vh box. The
 second list is what the chat session has promised to report back and has not yet: its own `sala motion` lines (`motion` of api/chat). Held here at 1280 x 800 and
 390 x 844 (the width rule also at 360 and 320), with api/chat replaced in the page (but for one case the app answers itself from the session's own file):
   - closed: both counts in a bar one line high, no list, an amber dot while a line is late, said in the tab's name too;
-  - a tab opens its list and closes it again, the other tab switches, the chevron closes the open list and opens the one last open, a read keeps it open;
+  - a tab opens its list and closes it again, the other tab switches, the chevron of each tab is inside it (down, and up on the open tab alone) with no chevron button at the far end, a read keeps it open;
   - a tab list for the keyboard and a screen reader: role tablist, tab and tabpanel, aria-selected on the open one, one tab in the Tab order, the arrows, Home and
     End move between the tabs and Enter or Space open the one reached;
   - a row: the topic as plain text (no id, no link, no name) and, at the end of the same single line, its time since in the page's own relative words ("3 min ago",
@@ -21,7 +21,7 @@ second list is what the chat session has promised to report back and has not yet
     pinned box taken out of the page, with a mouse and on a touch screen;
   - markup in a line is text;
   - NO SIDEWAYS SCROLL, at 1280, 390, 360 and 320 px, closed and on each tab, with long unbroken text in the lines, long ids, subjects and group names; open, the
-    box stays within 40vh and the list scrolls inside it; on a touch screen the tabs, the chevron and every row give 44 px;
+    box stays within 40vh and the list scrolls inside it; on a touch screen the tabs and every row give 44 px;
   - on a touch screen, 390 x 844 and 1280 x 800, a finger anywhere along a title link of the first list has 44 px of that link (read with elementFromPoint), no two
     links' areas overlap, the rest of the row is no link and a row with a one-line title is no taller; with a mouse the link has no padding of its own;
   - under the bar a list scrolled to its end is cut 4 px below the selected tab's underline, never on it;
@@ -51,7 +51,6 @@ WIDTHS = [1280, 390, 360, 320]
 PIN = "document.querySelector('#chat-strip-wait')"
 MOVE_TAB = "document.querySelector('#chat-strip-tab-move')"
 ONIT_TAB = "document.querySelector('#chat-strip-tab-onit')"
-CHEVRON = "document.querySelector('#chat-strip-wait .wait-chev')"
 HELP_BTN = "document.querySelector('#chat-strip-wait .wait-help')"
 MOVE_PANEL, ONIT_PANEL = "chat-strip-wait-panel", "chat-strip-onit-panel"
 NOTHING = "Nothing in progress right now"
@@ -118,17 +117,25 @@ def phone(browser, width: int) -> None:
 
 
 STATE = """(() => { const p = document.querySelector('#chat-strip-wait'), shown = (n) => !!n && n.getClientRects().length > 0, q = (s) => p.querySelector(s);
-  const chev = q('.wait-chev'), list = q('[role=tablist]');
+  const list = q('[role=tablist]');
   return { pin: shown(p), h: p.getBoundingClientRect().height, bar: shown(q('.wait-bar')), text: p.innerText.trim(),
     tablist: list ? list.getAttribute('aria-label') : null,
     tabs: [...p.querySelectorAll('[role=tab]')].map((t) => ({ id: t.id, text: t.textContent.trim(), selected: t.getAttribute('aria-selected'), index: t.getAttribute('tabindex'),
-      controls: t.getAttribute('aria-controls'), label: t.getAttribute('aria-label'), zero: t.classList.contains('zero'), tag: t.tagName, type: t.type })),
-    dot: shown(q('.wait-latedot')), chev: chev ? [chev.getAttribute('aria-expanded'), chev.title, chev.getAttribute('aria-controls'), chev.getAttribute('aria-label')] : null,
+      controls: t.getAttribute('aria-controls'), label: t.getAttribute('aria-label'), zero: t.classList.contains('zero'), tag: t.tagName, type: t.type,
+      expanded: t.getAttribute('aria-expanded'), chevs: t.querySelectorAll('.chev').length, up: [...t.querySelectorAll('.chev')].map((c) => new DOMMatrix(getComputedStyle(c).transform).a < 0)[0] === true })),
+    dot: shown(q('.wait-latedot')), farChev: !!q('.wait-chev'),
     panels: [...p.querySelectorAll('.wait')].map((w) => ({ id: w.id, shown: shown(w), role: w.getAttribute('role'), by: w.getAttribute('aria-labelledby'), rows: w.querySelectorAll('.wait-row').length })),
     open: [...p.querySelectorAll('.wait')].filter(shown).map((w) => w.id), focus: document.activeElement ? document.activeElement.id : null }; })()"""
 
 
+def rested(browser) -> None:
+    """The chevron turns over .12 s (style.css .chev), so a read straight after a press sees it mid-turn: the turn is taken out of the page, and the chevron is at its end."""
+    browser.evaluate("(() => { if (!document.getElementById('no-turn')) { const s = document.createElement('style'); s.id = 'no-turn'; "
+                     "s.textContent = '#chat-strip-wait .chev { transition: none !important; }'; document.head.append(s); } return ''; })()")
+
+
 def state(browser) -> dict:
+    rested(browser)
     return browser.evaluate(STATE)
 
 
@@ -148,7 +155,7 @@ def test_closed_the_bar_shows_both_counts_and_the_late_dot_one_line_high(served,
     assert selected(s) == ["false", "false"] and [t["index"] for t in s["tabs"]] == ["0", "-1"] and not [t for t in s["tabs"] if t["zero"]], s
     # two lines are late (4 hours and 2 days)
     assert s["dot"] and [t["label"] for t in s["tabs"]] == [None, "On it · 4, 2 open over 3 hours"], s
-    assert s["chev"] == ["false", "Show the list: Your move", MOVE_PANEL, "Show the list: Your move"], s
+    assert [(t["chevs"], t["expanded"], t["up"]) for t in s["tabs"]] == [(1, "false", False), (1, "false", False)] and not s["farChev"], s
     # nothing late: no dot, and the tab's name is its words alone
     change(browser, motion=[line("one"), line("two", 3 * 3600 - 60)])
     assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'On it · 2'", 10.0)
@@ -157,25 +164,23 @@ def test_closed_the_bar_shows_both_counts_and_the_late_dot_one_line_high(served,
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_a_tab_opens_its_list_one_at_a_time_and_the_chevron_closes_it_and_opens_the_last_one(served, browser, monkeypatch, size):
+def test_a_tab_opens_its_list_one_at_a_time_and_a_second_press_closes_it(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size)
     click(browser, ONIT_TAB)
     s = state(browser)
     assert s["open"] == [ONIT_PANEL] and selected(s) == ["false", "true"] and [t["index"] for t in s["tabs"]] == ["-1", "0"], s
-    assert s["chev"][:3] == ["true", "Hide the list: On it", ONIT_PANEL], s
+    assert [(t["expanded"], t["up"]) for t in s["tabs"]] == [("false", False), ("true", True)], "the chevron points up on the open tab alone"
     assert [(w["id"], w["role"], w["by"], w["rows"]) for w in s["panels"]] == [(MOVE_PANEL, "tabpanel", "chat-strip-tab-move", 2),
                                                                              (ONIT_PANEL, "tabpanel", "chat-strip-tab-onit", 4)], s
     click(browser, MOVE_TAB)
     s = state(browser)
-    assert s["open"] == [MOVE_PANEL] and selected(s) == ["true", "false"] and s["chev"][:3] == ["true", "Hide the list: Your move", MOVE_PANEL], s
+    assert s["open"] == [MOVE_PANEL] and selected(s) == ["true", "false"], s
+    assert [(t["expanded"], t["up"]) for t in s["tabs"]] == [("true", True), ("false", False)], s
     click(browser, MOVE_TAB)                       # a press on the open one's tab closes it
     s = state(browser)
-    assert s["open"] == [] and selected(s) == ["false", "false"] and s["chev"][0] == "false", s
+    assert s["open"] == [] and selected(s) == ["false", "false"] and [(t["expanded"], t["up"]) for t in s["tabs"]] == [("false", False)] * 2, s
+    assert not s["farChev"] and s["bar"], "no chevron button at the far end, before or after"
     click(browser, ONIT_TAB)
-    click(browser, CHEVRON)
-    s = state(browser)
-    assert s["open"] == [] and s["chev"][:3] == ["false", "Show the list: On it", ONIT_PANEL] and s["bar"], s
-    click(browser, CHEVRON)
     assert state(browser)["open"] == [ONIT_PANEL]
     # a read changes the counts and keeps the open list
     change(browser, motion=promises() + [line("one more")])
@@ -216,8 +221,45 @@ def test_the_keyboard_moves_between_the_tabs_and_opens_the_one_reached(served, b
     assert s["focus"] == "chat-strip-tab-move" and [t["index"] for t in s["tabs"]] == ["0", "-1"], s
 
 
+def test_enter_and_space_on_a_tab_open_and_close_its_list_and_turn_its_chevron(served, browser, monkeypatch):
+    open_strip(browser, served, monkeypatch, DESKTOP)
+    browser.evaluate(MOVE_TAB + ".focus(); ''")
+    key(browser, "Enter", "Enter", 13, "\r")
+    assert wait_for(browser, f"{MOVE_TAB}.getAttribute('aria-expanded') === 'true'", 5.0), state(browser)
+    s = state(browser)
+    assert s["open"] == [MOVE_PANEL] and [(t["expanded"], t["up"]) for t in s["tabs"]] == [("true", True), ("false", False)], s
+    key(browser, " ", "Space", 32, " ")
+    assert wait_for(browser, f"{MOVE_TAB}.getAttribute('aria-expanded') === 'false'", 5.0), state(browser)
+    s = state(browser)
+    assert s["open"] == [] and [(t["expanded"], t["up"]) for t in s["tabs"]] == [("false", False)] * 2 and s["focus"] == "chat-strip-tab-move", s
+
+
+CHEV_READ = """(() => {
+  const rgb = (c) => c.match(/[\\d.]+/g).slice(0, 3).map(Number), lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+  const ratio = (a, b) => { const x = lum(rgb(a)), y = lum(rgb(b)); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  let bg = document.querySelector('#chat-strip-wait'); while (bg && /rgba\\(0, 0, 0, 0\\)|transparent/.test(getComputedStyle(bg).backgroundColor)) bg = bg.parentElement;
+  const back = getComputedStyle(bg || document.body).backgroundColor;
+  return [...document.querySelectorAll('#chat-strip-wait .wait-tab')].map((t) => { const c = t.querySelector('.chev').getBoundingClientRect(), b = t.getBoundingClientRect(), cs = getComputedStyle(t.querySelector('.chev'));
+    return { inside: c.left >= b.left && c.right <= b.right && c.top >= b.top && c.bottom <= b.bottom, colour: cs.borderBottomColor === getComputedStyle(t).color, contrast: ratio(cs.borderBottomColor, back),
+             zero: t.classList.contains('zero'), wide: t.scrollWidth <= t.clientWidth + 1 }; }); })()"""
+
+
+@pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
+@pytest.mark.parametrize("width", [1280, 390])
+def test_each_chevron_is_inside_its_tab_in_the_tab_colour_and_readable_in_both_palettes(served, browser, monkeypatch, width, dark):
+    open_strip(browser, served, monkeypatch, (width, 844))
+    browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark" if dark else "light"}]})
+    for step in (None, MOVE_TAB, ONIT_TAB):
+        if step:
+            click(browser, step)
+        rested(browser)
+        got = browser.evaluate(CHEV_READ)
+        assert len(got) == 2 and all(g["inside"] and g["colour"] and g["wide"] for g in got), (step, got)
+        assert all(g["contrast"] >= 3 for g in got if not g["zero"]), (step, got)         # a graphic needs 3:1; an empty list's tab is quiet by design
+
+
 # ── the rows ─────────────────────────────────────────────────────────────────
-ROWS = """(() => { const probe = (v) => { const i = document.createElement('i'); i.style.color = 'var(' + v + ')'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
+ROWS ="""(() => { const probe = (v) => { const i = document.createElement('i'); i.style.color = 'var(' + v + ')'; document.body.append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
   const warn = probe('--warn'), red = probe('--waiting'), tone = (n) => { const c = getComputedStyle(n).color; return c === warn ? 'amber' : c === red ? 'red' : ''; };
   const p = document.querySelector('#chat-strip-onit-panel'), shown = (n) => !!n && n.getClientRects().length > 0, sum = p.querySelector('.wait-sum');
   return { sum: shown(sum) ? sum.textContent : null, empty: shown(p.querySelector('.wait-empty')) ? p.querySelector('.wait-empty').textContent : null,
@@ -449,8 +491,8 @@ def test_the_help_line_shuts_on_a_press_elsewhere_on_escape_and_with_its_list(se
     assert h["expanded"] == "false" and browser.evaluate("document.activeElement.className") == "wait-help", h
     key(browser, "Escape", "Escape", 27)
     assert state(browser)["open"] == [ONIT_PANEL]
-    # a read leaves it shown; it shuts with its list (the other tab, the chevron, a press on the open tab), and with no list open the (?) goes too
-    for leave in (MOVE_TAB, CHEVRON, ONIT_TAB):
+    # a read leaves it shown; it shuts with its list (the other tab, a press on the open tab), and with no list open the (?) goes too
+    for leave in (MOVE_TAB, ONIT_TAB):
         on_second_list(browser)
         click(browser, HELP_BTN)
         change(browser, motion=promises()[:3])
@@ -578,7 +620,7 @@ WIDE = """(() => { const root = document.scrollingElement, p = document.querySel
   const outRow = [];
   for (const row of [...p.querySelectorAll('.wait-row')].filter(shown)) { const rr = row.getBoundingClientRect();
     for (const n of row.querySelectorAll('.wait-id, .wait-link, .wait-title, .wait-meta, .wait-meta > span')) { const r = seen(n); if (r.right > rr.right + 0.5 || r.left < rr.left - 0.5) outRow.push(name(n)); } }
-  const parts = [...p.querySelectorAll('.wait-tab, .wait-help, .wait-chev')].filter(shown).map((n) => n.getBoundingClientRect());
+  const parts = [...p.querySelectorAll('.wait-tab, .wait-help')].filter(shown).map((n) => n.getBoundingClientRect());
   const overlap = parts.some((a, i) => parts.slice(i + 1).some((b) => a.right > b.left + 0.5 && b.right > a.left + 0.5));
   return { vw, doc: [root.scrollWidth, root.clientWidth], body: [document.body.scrollWidth, document.body.clientWidth], pane: [pane.scrollWidth, pane.clientWidth], over, wide, outRow, overlap,
            open: [...p.querySelectorAll('.wait')].filter(shown).map((w) => w.id), parts: parts.length }; })()"""
@@ -625,20 +667,20 @@ def test_open_the_second_list_stays_within_40vh_scrolls_inside_and_the_bar_stays
 
 
 @pytest.mark.parametrize("width", [390, 360, 320])
-def test_on_a_touch_screen_the_tabs_the_chevron_and_every_row_give_a_44px_target(served, browser, monkeypatch, width):
+def test_on_a_touch_screen_the_tabs_and_every_row_give_a_44px_target(served, browser, monkeypatch, width):
     open_strip(browser, served, monkeypatch, (width, 844))
     phone(browser, width)
     browser.touch()
     assert wait_for(browser, "matchMedia('(pointer: coarse)').matches", 10.0)
     read = """(() => { const p = document.querySelector('#chat-strip-wait'), box = (n) => n.getBoundingClientRect(), shown = (n) => n.getClientRects().length > 0;
-      return { tabs: [...p.querySelectorAll('.wait-tab')].map((t) => box(t).height), chev: [box(p.querySelector('.wait-chev')).width, box(p.querySelector('.wait-chev')).height],
+      return { tabs: [...p.querySelectorAll('.wait-tab')].map((t) => box(t).height),
                help: shown(p.querySelector('.wait-help')) ? [box(p.querySelector('.wait-help')).width, box(p.querySelector('.wait-help')).height] : null,
                rows: [...p.querySelectorAll('.wait-row')].filter(shown).map((r) => box(r).height), links: [...p.querySelectorAll('.wait-link')].filter(shown).map((a) => box(a).height) }; })()"""
     for tab, rows, links in ((ONIT_TAB, 4, 0), (MOVE_TAB, 2, 2)):
         click(browser, tab)
         browser.settle(PIN)
         got = browser.evaluate(read)
-        assert len(got["tabs"]) == 2 and all(h >= 43.9 for h in got["tabs"] + got["chev"] + got["rows"]), got
+        assert len(got["tabs"]) == 2 and all(h >= 43.9 for h in got["tabs"] + got["rows"]), got
         assert len(got["rows"]) == rows and len(got["links"]) == links and all(h >= 44 for h in got["links"]), got
         # the (?) is there on either list, and gives a finger 44 px too
         assert got["help"] is not None and all(v >= 43.9 for v in got["help"]), got
@@ -866,10 +908,10 @@ def test_a_tap_in_the_thread_closes_the_open_list_and_a_tap_on_a_tab_or_a_scroll
     assert state(browser)["open"] == [MOVE_PANEL]
     click(browser, "document.querySelector('#chat-strip-wait-panel')")
     assert state(browser)["open"] == [MOVE_PANEL]
-    # a tap in the thread closes it, and the chevron then opens it again as before
+    # a tap in the thread closes it, and a press on the tab then opens it again as before
     click(browser, "document.querySelector('#chat')")
     assert state(browser)["open"] == []
-    click(browser, CHEVRON)
+    click(browser, MOVE_TAB)
     assert state(browser)["open"] == [MOVE_PANEL]
 
 
