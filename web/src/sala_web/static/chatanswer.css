@@ -57,5 +57,5 @@ body.chat-session #chat > .ans-under + .msg.user { margin-top: 16px; }
 body.chat-session.ans-kbd #chat-strip-wait { max-height: var(--ans-max); }
 body.chat-session.ans-kbd #chat-strip-wait .wait { padding-top: 0; }
 body.chat-session.ans-kbd #chat-strip-wait .ans-list { padding-top: 4px; }
-body.chat-session.ans-kbd #chat-strip-wait .wait-row.ans-open > .wait-line { position: sticky; top: 0; z-index: 1; margin: -8px -12px 0; padding: 8px 12px 4px; background: var(--panel); border-bottom: 1px solid var(--border); border-radius: 0 8px 0 0; }
+body.chat-session.ans-kbd #chat-strip-wait .wait-row.ans-open > .wait-line { position: sticky; top: 0; z-index: 1; margin: -8px -12px 0; padding: 8px 12px 4px; background: var(--strip-row); border-bottom: 1px solid var(--border); border-radius: 0 8px 0 0; }
 body.chat-session.ans-kbd #chat { padding-bottom: 8px; }

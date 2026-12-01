@@ -518,5 +518,23 @@ console.log(JSON.stringify([
     assert run_node(program) == [True, False, False, False, False, False, False]
 
 
+@needs_node
+def test_a_real_press_inside_the_open_panels_rectangle_does_not_close_it_even_on_empty_space_and_beside_the_v3_bars_buttons():
+    program = prelude("en") + cut_close_helper() + r"""
+const thread = { isConnected: true, closest: () => null };
+const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
+const pin = (bar) => ({ contains: () => false, getBoundingClientRect: () => rect(0, 40, 300, 240), closest: (sel) => (sel === "#v3-bar" ? bar : null) });
+const bar = { getBoundingClientRect: () => rect(0, 0, 390, 37) };
+const at = (x, y) => ({ clientX: x, clientY: y });
+console.log(JSON.stringify([
+  shouldCloseStrip(thread, pin(null), true, at(150, 100)),   // empty space inside the panel
+  shouldCloseStrip(thread, pin(null), true, at(150, 260)),   // the thread below it
+  shouldCloseStrip(thread, pin(bar), true, at(350, 100)),    // /v3: under the bar's buttons, beside the strip, level with the open list
+  shouldCloseStrip(thread, pin(bar), true, at(350, 260)),    // /v3: the thread below the list
+  shouldCloseStrip(thread, pin(bar), true, null)]));          // a script's click() has no position: its target decides
+"""
+    assert run_node(program) == [False, True, False, True, True]
+
+
 def cut_close_helper() -> str:
-    return re.search(r"^function shouldCloseStrip\(.*?\n", APP_JS, re.M).group(0)
+    return re.search(r"^function shouldCloseStrip\(.*?\n\}\n", APP_JS, re.M | re.S).group(0)

@@ -965,3 +965,29 @@ def test_a_tap_in_the_thread_closes_the_open_list_and_a_tap_on_a_tab_or_a_scroll
     assert state(browser)["open"] == []
     click(browser, CHEVRON)
     assert state(browser)["open"] == [MOVE_PANEL]
+
+
+def press_at(browser, x: float, y: float) -> None:
+    """A real mouse press and release at a point of the page (what a finger or a mouse does: it carries a position, which click() does not)."""
+    for kind in ("mousePressed", "mouseReleased"):
+        browser.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1})
+
+
+PIN_RECT = "(() => { const r = document.querySelector('#chat-strip-wait').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()"
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_press_anywhere_in_the_open_panels_box_keeps_it_and_a_press_below_it_closes_it(served, browser, monkeypatch, size):
+    open_strip(browser, served, monkeypatch, size)
+    click(browser, MOVE_TAB)
+    assert state(browser)["open"] == [MOVE_PANEL]
+    r = browser.evaluate(PIN_RECT)
+    mid = (r["top"] + r["bottom"]) / 2
+    # the empty strip at the right end of the box (beside a row), its left end and its bottom edge
+    for x, y in ((r["right"] - 4, mid), (r["left"] + 2, mid), (r["right"] - 4, r["bottom"] - 3)):
+        press_at(browser, x, y)
+        assert state(browser)["open"] == [MOVE_PANEL], (x, y, r)
+    # a press in the thread, below the box, closes it
+    press_at(browser, (r["left"] + r["right"]) / 2, r["bottom"] + 12)
+    assert state(browser)["open"] == [], r
+
