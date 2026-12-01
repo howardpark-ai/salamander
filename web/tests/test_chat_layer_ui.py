@@ -62,7 +62,7 @@ from test_bang_live import STATE as LIVE_BLOCK
 from test_board_items_ui import wait_for
 from test_chat_layer import OTHER, add_session
 from test_chat_link_cards_ui import ART, reply_text
-from test_chat_onit_ui import CHEVRON, MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE, click, cp, key, promises, state, waiting
+from test_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE, click, cp, key, promises, state, waiting
 from test_chat_onit_ui import hostile as onit_hostile
 from test_chat_session_view_ui import CODE, DESKTOP, MEASURE, PHONE, SIZES, TABLE, URL, WORD, api_chat, check, open_page
 from test_chat_thread import ASK, OVERLOADED, answered, api_error, asked, banged, call, command_output, interrupt, local, task
@@ -780,7 +780,7 @@ def test_a_changed_width_lays_the_tables_out_again(served, browser, monkeypatch)
 
 
 # ── the pinned bar of two tabs ───────────────────────────────────────────────
-# The box pinned over the thread (the bar, its two tabs, the chevron, the open list): its markup, and every element's box and paint, the dots before them too
+# The box pinned over the thread (the bar, its two tabs with their own chevrons, the open list): its markup, and every element's box and paint, the dots before them too
 PINNED = """(() => { const props = ['display', 'position', 'fontSize', 'fontWeight', 'lineHeight', 'color', 'backgroundColor', 'backgroundImage', 'paddingTop',
     'paddingLeft', 'marginTop', 'borderBottomWidth', 'borderBottomColor', 'outlineStyle', 'overflowX', 'overflowY', 'overflowWrap', 'maxHeight', 'zIndex'];
   const p = document.querySelector('#chat-strip-wait');
@@ -790,7 +790,7 @@ PINNED = """(() => { const props = ['display', 'position', 'fontSize', 'fontWeig
 
 
 def bar_walk(browser) -> list:
-    """The pinned box through its states, each noted: closed, each tab open, the chevron closing the list and opening it again, the open one's tab closing it, and
+    """The pinned box through its states, each noted: closed, each tab open, a tab closing its list and opening it again, the open one's tab closing it, and
     the keyboard moving to the other tab and opening it."""
     seen = []
 
@@ -801,7 +801,7 @@ def bar_walk(browser) -> list:
         seen.append((step, state(browser), browser.evaluate(PINNED)))
 
     note("closed")
-    for step, node in (("On it", ONIT_TAB), ("Your move", MOVE_TAB), ("the chevron closes", CHEVRON), ("the chevron opens", CHEVRON), ("its tab closes", MOVE_TAB)):
+    for step, node in (("On it", ONIT_TAB), ("Your move", MOVE_TAB), ("its tab closes", MOVE_TAB), ("its tab opens", MOVE_TAB), ("its tab closes", MOVE_TAB)):
         click(browser, node)
         note(step)
     browser.evaluate(MOVE_TAB + ".focus(); ''")
@@ -864,7 +864,7 @@ def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, b
             click(browser, node)
         browser.settle(PIN)
         got, where = browser.evaluate(WIDE), f"{width} px, {which}"
-        assert got["vw"] == width and got["parts"] == (3 if which == "closed" else 4) and got["open"] == panels, (where, got)    # the (?) help button joins the tabs and the chevron on an open list
+        assert got["vw"] == width and got["parts"] == (2 if which == "closed" else 3) and got["open"] == panels, (where, got)    # the two tabs; the (?) help button joins them on an open list
         assert got["doc"][0] <= got["doc"][1] and got["body"][0] <= got["body"][1] and got["pane"][0] <= got["pane"][1], (where, got)
         assert got["over"] == [] and got["wide"] == [] and got["outRow"] == [] and not got["overlap"], (where, got)
         check_layer(browser, width)

@@ -391,7 +391,7 @@ async function saveList(key, compute) {
      #reply-ref, until the message is sent or the reference removed). It is on screen while the open session has the `chat` flag (the
      server marks the session in api/sessions, sessions.py). The two lists are PINNED: #chat-strip-wait is sticky at the top of the pane, a bar of two tabs,
      the owner's moves ("<group> · 3"; the group's name is the one stackshot serves) and "On it" (api/chat `motion`: the lines the session set itself with
-     `sala motion`, each on the list until the session marks it done), with a chevron: one list open at a time, height-capped, and the bar drawn while either
+     `sala motion`, each on the list until the session marks it done), each tab with its own chevron inside it: one list open at a time, height-capped, and the bar drawn while either
      list has a row. The switch scrolls with the thread; it shows and hides the kept-back lines in the thread (below);
    - the assistant's messages sit to the left at a 68ch measure (style.css, body.chat-session).
    - the turns the owner did not start are kept back by the SERVER (chatkeep.py: the transcript reads and the stream of this one session carry one "kept" message
@@ -550,7 +550,9 @@ function buildChatStrip() {
   // the help line of this list is not drawn under it: it sits behind a (?) in the bar and shows only while that is pressed (chatHelp)
   const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-onit" }, onitSum, onitList, onitNone);
   const tab = (key, panel, ...kids) => {
-    const b = el("button", { type: "button", class: "wait-tab", role: "tab", id: "chat-strip-tab-" + key, "data-list": key, "aria-selected": "false", "aria-controls": panel }, ...kids);
+    // each tab carries its own chevron, drawn inside it after its words (down while its list is shut, up while it is the open one) and said by the tab's aria-expanded
+    const b = el("button", { type: "button", class: "wait-tab", role: "tab", id: "chat-strip-tab-" + key, "data-list": key, "aria-selected": "false", "aria-expanded": "false", "aria-controls": panel },
+      ...kids, el("span", { class: "chev", "aria-hidden": "true" }));
     b.addEventListener("click", () => chatPickList(key));
     return b;
   };
@@ -558,8 +560,6 @@ function buildChatStrip() {
   const moveTab = tab("move", "chat-strip-wait-panel", moveLine), onitTab = tab("onit", "chat-strip-onit-panel", onitLine, lateDot);
   const tabs = el("div", { class: "wait-tabs", role: "tablist", ...tx("chat.onit.tabs", null, "aria-label") }, moveTab, onitTab);
   tabs.addEventListener("keydown", chatTabKeys);
-  const chevron = el("button", { type: "button", class: "wait-chev", "aria-expanded": "false" }, el("span", { class: "chev", "aria-hidden": "true" }));
-  chevron.addEventListener("click", chatToggleList);
   // one (?) for both lists: its box says what the open list is (chatHelpText), and its label is the same for both
   const help = el("button", { type: "button", class: "wait-help", hidden: true, "aria-expanded": "false", "aria-controls": "chat-strip-onit-help" },
     el("span", { class: "q", "aria-hidden": "true", text: "?" }));
@@ -570,7 +570,7 @@ function buildChatStrip() {
   // a tap (a click: a scroll by touch or wheel makes none) outside the pinned bar and its lists closes the open list
   document.addEventListener("click", (e) => { if (shouldCloseStrip(e.target, $("#chat-strip-wait"), chatView.waitOpen, e.detail ? e : null)) { chatView.waitOpen = false; paintChatWait(); } });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !e.isComposing && !pop.hidden) { chatHelp(false); if (pop.contains(document.activeElement)) help.focus(); } });
-  const bar = el("div", { class: "wait-bar" }, tabs, help, chevron, pop);
+  const bar = el("div", { class: "wait-bar" }, tabs, help, pop);
   $("#chat-strip-wait").replaceChildren(bar, wait, onit);
   // the switch: shows or hides the kept-back lines of the thread (a class on the body; the server already holds back the turns the owner did not start)
   const sw = el("input", { type: "checkbox", id: "chat-strip-kept" });
@@ -580,7 +580,7 @@ function buildChatStrip() {
   const kept = el("div", { class: "kept-row" },
     el("label", { class: "kept-toggle", for: "chat-strip-kept" }, sw, swText, countEl));
   $("#chat-strip").replaceChildren(kept);
-  chatView.ui = { waitList, waitNote, wait, onit, onitSum, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, lateDot, chevron, swText, countEl };
+  chatView.ui = { waitList, waitNote, wait, onit, onitSum, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, lateDot, swText, countEl };
 }
 // the lines of the open list's (?), each [key] or [key, vars]: the second list has its own note, which names the first list (where a done line goes); the
 // first has the note on the owner's moves, the note on the done lines to confirm, or both, by what the list holds (with nothing in it, the one on the moves)
@@ -604,8 +604,6 @@ function chatHelp(on, how = "pin") {
   u.help.setAttribute("aria-expanded", String(on));
   u.help.dataset.tip = on ? how : "";
 }
-// the chevron beside the tabs closes the open list, or opens the one last open
-function chatToggleList() { chatView.waitOpen = !chatView.waitOpen; paintChatWait(); }
 // a click closes the open list when it lands on a node still in the page and outside the pinned part (a click on a row that a redraw has just taken out of the page is not outside)
 // a tap in the item sheet (a layer over the chat) is not a tap in the chat area
 // The open panel is the pinned box's rendered rectangle, as wide as its row: on /v3 the strip sits beside Reload and the menu button, and the panel reads as the bar's whole width.
@@ -645,7 +643,7 @@ function paintChatWait() {
   u.wait.setAttribute("aria-label", u.moveLine.textContent);
   paintChatBar(onIt, n, group, open);
 }
-// the two tabs, their counts, the late dot and the chevron; the second list's own lines
+// the two tabs, their counts, the late dot and each tab's chevron; the second list's own lines
 function paintChatBar(onIt, n, group, open) {
   const u = chatView.ui, parts = chatHelpParts(group);
   u.onit.hidden = !(open && chatView.waitTab === "onit");
@@ -664,14 +662,10 @@ function paintChatBar(onIt, n, group, open) {
   u.onitNone.hidden = onIt.length > 0;
   for (const [key, tab, count] of [["move", u.moveTab, n], ["onit", u.onitTab, onIt.length]]) {
     tab.setAttribute("aria-selected", String(open && chatView.waitTab === key));
+    tab.setAttribute("aria-expanded", String(open && chatView.waitTab === key));
     tab.setAttribute("tabindex", chatView.waitRove === key ? "0" : "-1");
     tab.classList.toggle("zero", !count);
   }
-  const listName = chatView.waitTab === "onit" ? tl("chat.onit.tab") : group;
-  u.chevron.setAttribute("aria-expanded", String(open));
-  u.chevron.setAttribute("aria-controls", chatView.waitTab === "onit" ? "chat-strip-onit-panel" : "chat-strip-wait-panel");
-  u.chevron.title = tl(open ? "chat.strip.collapse" : "chat.strip.expand", { group: listName });
-  u.chevron.setAttribute("aria-label", u.chevron.title);
 }
 // A row of the second list is late when its line has been on the list for more than CHAT_LATE_HOURS, red past CHAT_RED_HOURS, so a forgotten one stands out.
 // Every row shows its time since (relTime, the page's own "5 min ago"), at the end of its one line; a late row's is in its tone. A row with no time is never late.

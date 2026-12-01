@@ -410,7 +410,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait :is(h3, p, ul) { margin: 0; padding: 0; }
 #chat-strip-wait ul { list-style: none; }
 #chat-strip-wait .chev { flex: none; width: 7px; height: 7px; margin-right: 4px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-2px) rotate(45deg); }
-/* The bar of two tabs: the owner's moves (the red dot), "On it" (a hollow ring, and an amber dot while a row there is late) and the chevron at the far end. The second
+/* The bar of two tabs: the owner's moves (the red dot), "On it" (a hollow ring, and an amber dot while a row there is late), each with its chevron inside the tab. The second
    tab keeps its own width (a short word and a count); the first, whose name is served, shrinks and wraps. */
 #chat-strip-wait .wait-bar { flex: none; display: flex; align-items: stretch; width: 100%; max-width: 920px; margin: 0 auto; min-width: 0; }
 #chat-strip-wait .wait-tabs { display: flex; align-items: stretch; min-width: 0; }
@@ -424,15 +424,15 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .wait-tab[data-list="onit"]::before { width: 8px; height: 8px; box-sizing: border-box; background: none; border: 1.5px solid var(--muted); }
 #chat-strip-wait .wait-tab-line { min-width: 0; overflow-wrap: anywhere; }
 #chat-strip-wait .wait-latedot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
-#chat-strip-wait .wait-chev { flex: none; display: flex; align-items: center; justify-content: center; width: 44px; min-height: 36px; margin-left: auto; padding: 0; background: none; border: 0; border-radius: 0; cursor: pointer; }
-#chat-strip-wait .wait-chev .chev { margin: 0; }
-#chat-strip-wait .wait-chev[aria-expanded="true"] .chev { transform: translateY(1px) rotate(-135deg); }
-/* The (?) of the second list sits beside the chevron while that list is open, and a press on it shows the list's help line in a small box under the bar, inside the bar's
+/* Each tab carries its own chevron after its words: down (a shut list), up on the tab whose list is open. It takes the tab's own text colour (muted, the open tab's
+   text colour, the faint of an empty one), so it reads in the light and the dark palette alike. */
+#chat-strip-wait .wait-tab .chev { margin: 0 0 0 2px; color: inherit; border-color: currentColor; }
+#chat-strip-wait .wait-tab[aria-expanded="true"] .chev { transform: translateY(1px) rotate(-135deg); }
+/* The (?) of the bar sits at its far end while a list is open, and a press on it shows the list's help line in a small box under the bar, inside the bar's
    width (right edge 12 px in, at most 320 px wide and never wider than the bar less 24 px, its text wrapping), shown by that press alone. */
 #chat-strip-wait .wait-bar { position: relative; }
 #chat-strip-wait .wait-help { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; min-height: 36px; margin-left: auto; padding: 0; background: none; border: 0; border-radius: 0; color: var(--muted); cursor: pointer; }
 #chat-strip-wait .wait-help[hidden] { display: none; }
-#chat-strip-wait .wait-help:not([hidden]) + .wait-chev { margin-left: 0; }
 #chat-strip-wait .wait-help .q { box-sizing: border-box; width: 18px; height: 18px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 12px; font-weight: 600; line-height: 15px; text-align: center; }
 #chat-strip-wait .wait-help[aria-expanded="true"] { color: var(--text); }
 #chat-strip-wait .wait-pop { position: absolute; z-index: 1; top: 100%; right: 12px; box-sizing: border-box; width: max-content; max-width: min(320px, calc(100% - 24px)); margin-top: 4px; padding: 8px 12px; font-size: 12px; line-height: 1.5;
@@ -440,8 +440,8 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .wait-pop[hidden] { display: none; }
 #chat-strip-wait .wait-pop > span { display: block; }
 #chat-strip-wait .wait-pop > span + span { margin-top: 8px; }
-#chat-strip-wait :is(.wait-tab, .wait-chev, .wait-help):hover { background: var(--hover); }
-#chat-strip-wait :is(.wait-tab, .wait-chev, .wait-help):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#chat-strip-wait :is(.wait-tab, .wait-help):hover { background: var(--hover); }
+#chat-strip-wait :is(.wait-tab, .wait-help):focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 #chat-strip-wait .wait-list[hidden] { display: none; }
 #chat-strip-wait .wait { display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; width: 100%; max-width: 920px; margin: 0 auto; padding: 4px 16px 12px; min-width: 0; min-height: 0; box-sizing: border-box; overflow-x: hidden; overflow-y: auto;
   /* THE LIST SCROLLS, AND MORE IS BELOW: a soft band of the text colour in the last 24px of what shows (the shadow, fixed to the box's edge), which a cover of the panel colour
@@ -525,7 +525,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip a:focus-visible, #chat-strip-wait a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Under a finger the title's row is 44 px high and its link, centered in it, is padded to the whole row, so the link's tap area is the row's height. */
 @media (max-width: 640px) { #chat-strip .kept-row { padding-inline: 12px; } #chat-strip-wait :is(.wait, .wait-tab) { padding-inline: 12px; } }
-@media (pointer: coarse) { #chat-strip .kept-toggle { min-height: 44px; } #chat-strip-wait :is(.wait-tab, .wait-chev, .wait-help) { min-height: 44px; } #chat-strip-wait .wait-help { width: 44px; } #chat-strip-wait .wait-row { padding-block: 4px 0; } #chat-strip-wait .wait-line { grid-template-rows: 20px 44px; } #chat-strip-wait .wait-subj .wait-link { align-self: center; padding-block: 12px; } }
+@media (pointer: coarse) { #chat-strip .kept-toggle { min-height: 44px; } #chat-strip-wait :is(.wait-tab, .wait-help) { min-height: 44px; } #chat-strip-wait .wait-help { width: 44px; } #chat-strip-wait .wait-row { padding-block: 4px 0; } #chat-strip-wait .wait-line { grid-template-rows: 20px 44px; } #chat-strip-wait .wait-subj .wait-link { align-self: center; padding-block: 12px; } }
 /* A done row's targets, the result, the reply and the confirm (which cannot be undone): boxes of at least 44 px each way under a finger, all in the row's own
    flex line, so none covers another or the title. Under a finger the three keep their drawn size; each one's 44 px box is an invisible one, 12 px above and below it,
    and the title's link is padded to 44 px, so a row is 44 px of line and no two boxes share a point */

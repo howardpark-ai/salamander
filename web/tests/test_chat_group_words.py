@@ -1,6 +1,6 @@
 """The chat strip's words for the owner's group are the ones stackshot serves, with sala's own copy only as the fallback.
 
-The rule: the group's name in the chat session's pinned strip (the first tab's words, the chevron's expand and collapse titles, the panel's label, the second list's help line) and on the sessions-drawer entry
+The rule: the group's name in the chat session's pinned strip (the first tab's words, the panel's label, the second list's help line) and on the sessions-drawer entry
 (its tooltip and its chip) is a parameter, `{group}`, filled from `group: {en, ko}` of GET /api/chat (the answer of stackshot's `GET /client/your-move`, yourmove.py). A rename in stackshot reaches
 every one of those words with no change here. sala's own copy ("chat.group") is used only when no group is served, a served one is malformed (not both words, a word
 under 1 or over 40 characters once stripped, a control character, markup), or the page is Korean and the served `ko` equals the served `en` (stackshot has no Korean
@@ -37,9 +37,9 @@ SERVED_EN = "Decide"
 SERVED_KO = cp(0xACB0, 0xC815)                # a made-up Korean label for the renamed group
 GROUP = {"en": SERVED_EN, "ko": SERVED_KO}
 
-# the keys that carry the group's name as a parameter: the strip's line and titles, the second list's help line (it says where a done line goes), and the
+# the keys that carry the group's name as a parameter: the strip's line, the second list's help line (it says where a done line goes), and the
 # entry's tooltip and chip title
-GROUP_KEYS = {"chat.strip.line", "chat.strip.expand", "chat.strip.collapse", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait.one", "ui.side.chatWait.other"}
+GROUP_KEYS = {"chat.strip.line", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait.one", "ui.side.chatWait.other"}
 KEY_HEADS = ("chat.strip.", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait")
 
 
@@ -70,7 +70,7 @@ const UNREAD_SHOWN_MAX = 9, unreadOf = () => 0, unreadLabel = (n) => tl("app.unr
 let entryOn = true;
 const chatEntryOn = () => entryOn;
 const chatView = { data: null, waitOpen: false, waitTab: "move", waitRove: "move", ui: Object.fromEntries(
-  ["wait", "onit", "onitSum", "onitList", "onitNone", "moveTab", "moveLine", "onitTab", "onitLine", "lateDot", "chevron", "help", "pop"].map((k) => [k, mkEl()])) };
+  ["wait", "onit", "onitSum", "onitList", "onitNone", "moveTab", "moveLine", "onitTab", "onitLine", "lateDot", "help", "pop"].map((k) => [k, mkEl()])) };
 const chatHelp = () => {};   // opening and shutting the (?) box: not under test here (its lines are: chatHelpParts, chatHelpText)
 %(view)s
 %(group_word)s
@@ -83,7 +83,7 @@ const chatHelp = () => {};   // opening and shutting the (?) box: not under test
 %(bar)s
 // what app.js wires on a language change: the entry and the strip are painted again from what they already hold
 SalaI18n.onChange(() => { paintChatEntry(); paintChatWait(); });
-const read = () => ({ line: chatView.ui.moveLine.textContent, aria: chatView.ui.wait.attrs["aria-label"], title: chatView.ui.chevron.title,
+const read = () => ({ line: chatView.ui.moveLine.textContent, aria: chatView.ui.wait.attrs["aria-label"], expanded: chatView.ui.moveTab.attrs["aria-expanded"],
                       tip: side.title, chip: parts[".wchip"].title, chipAria: parts[".wchip"].attrs["aria-label"], note: (chatView.ui.pop.kids || []).map((k) => k.text).join(" | "),
                       noteVars: (chatView.ui.pop.kids || []).map((k) => k["data-i18n-vars"] || "").join(""), lang: SalaI18n.lang });
 function paint(c) {
@@ -126,7 +126,7 @@ def one(group, lang="en", n=3, open_=False) -> dict:
 def test_a_served_group_is_the_name_in_every_word_of_the_strip_in_both_languages(lang, name):
     closed, opened = one(GROUP, lang), one(GROUP, lang, open_=True)
     assert closed["line"] == f"{name} · 3" and closed["aria"] == closed["line"], closed
-    assert name in closed["title"] and name in opened["title"] and closed["title"] != opened["title"], (closed, opened)
+    assert closed["expanded"] == "false" and opened["expanded"] == "true", (closed, opened)      # the tab says open or shut itself; the chevron has no hover title
     assert name in closed["chip"] and closed["chipAria"] == closed["chip"], closed
     assert closed["tip"] == (KO_T if lang == "ko" else EN_T)["ui.side.chatTip"].replace("{group}", name), closed
     for out in (closed, opened):
@@ -185,7 +185,7 @@ def test_a_rename_shows_in_the_strip_the_chip_and_the_titles_and_the_next_read_c
     got = run_cases([{"steps": steps}])[0]
     assert [g["line"] for g in got] == ["Decide · 2", "Decide demo · 2", "Your move · 2", "Back · 2"]
     assert [g["chip"] for g in got] == ["2 items in Decide", "2 items in Decide demo", "2 items in Your move", "2 items in Back"]
-    assert got[3]["title"] == "Hide the list: Back"
+    assert got[3]["expanded"] == "true" and got[3]["line"] == "Back \u00b7 2"
     assert [g["tip"] for g in got] == ["Open the chat session, with the list: " + n for n in ("Decide", "Decide demo", "Your move", "Back")]
 
 
@@ -249,7 +249,7 @@ console.log(JSON.stringify(out));
 """ % json.dumps(GROUP)
     got = run_node(prog)
     assert [g["line"] for g in got] == ["Decide · 3", f"{SERVED_KO} · 3", "Decide · 3"]
-    assert got[1]["chip"].startswith(f"{SERVED_KO} 3") and got[1]["title"].startswith(SERVED_KO + " ")
+    assert got[1]["chip"].startswith(f"{SERVED_KO} 3") 
     assert [g["tip"] for g in got] == [t["ui.side.chatTip"].replace("{group}", n) for t, n in ((EN_T, SERVED_EN), (KO_T, SERVED_KO), (EN_T, SERVED_EN))]
     assert not [v for g in got for v in g.values() if "{group}" in v], got
 
@@ -333,5 +333,5 @@ def test_the_served_name_is_drawn_as_text_only_and_the_group_reaches_the_strip_t
 
 def test_the_group_parameter_is_given_only_by_these_calls_of_app_js():
     calls = [line.strip() for line in APP_JS.splitlines() if ("tl(" in line or '["chat.onit.note"' in line) and re.search(r"\{[^}]*\bgroup\b", line)]
-    assert len(calls) == 5, calls      # the tooltip, the chip, the first tab's words, the second list's help line and the chevron's title (the second tab's name takes the same place there)
+    assert len(calls) == 4, calls      # the tooltip, the chip, the first tab's words, the second list's help line (the second tab's name takes the same place there)
     assert all(any(head in c for head in KEY_HEADS) for c in calls), calls

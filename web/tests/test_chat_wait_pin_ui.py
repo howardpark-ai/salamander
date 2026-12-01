@@ -2,7 +2,7 @@
 strip is test_chat_session_view_ui.py and test_chat_kept_ui.py; the second tab is test_chat_onit_ui.py).
 
 The rule: what waits on the owner never scrolls away with the thread. #chat-strip-wait is the first child of #chat-pane and sticks to the top of the pane, right under
-sala's header. Closed it is the bar of two tabs, the first a real button with the count ("Your move · 3", aria-selected false; the chevron's aria-expanded false);
+sala's header. Closed it is the bar of two tabs, the first a real button with the count ("Your move · 3", aria-selected false; the tab's aria-expanded false, and a chevron inside it);
 one click, tap or Enter opens the list under the bar, and the whole pinned box stays within 40vh, the list scrolling up and down inside it. With both lists empty
 nothing is drawn. The kept-back switch still scrolls with the thread. Held here at 1280 x 800 and 390 x 844 (the width rule also at 360 and 320), with api/chat
 replaced in the page (the second list empty) and a real transcript:
@@ -43,7 +43,6 @@ from test_chat_session_view_ui import DESKTOP, MEASURE, SIZES, URL, WORD, api_ch
 LINE = "Your move · 3"
 PIN = "document.querySelector('#chat-strip-wait')"
 BTN = "document.querySelector('#chat-strip-tab-move')"                 # the first tab
-CHEVRON = "document.querySelector('#chat-strip-wait .wait-chev')"
 WIDTHS = [1280, 390, 360, 320]
 
 
@@ -78,11 +77,11 @@ def click(browser) -> None:
 
 
 def state(browser) -> dict:
-    return browser.evaluate("""(() => { const p = document.querySelector('#chat-strip-wait'), b = p.querySelector('#chat-strip-tab-move'), c = p.querySelector('.wait-chev'),
+    return browser.evaluate("""(() => { const p = document.querySelector('#chat-strip-wait'), b = p.querySelector('#chat-strip-tab-move'),
       w = p.querySelector('#chat-strip-wait-panel'), top = document.querySelector('#top').getBoundingClientRect(), pane = document.querySelector('#chat-pane').getBoundingClientRect(), r = p.getBoundingClientRect(),
       shown = (n) => n.getClientRects().length > 0;
-      return { hidden: p.hidden, pinShown: shown(p), listShown: shown(w), expanded: c.getAttribute('aria-expanded'), selected: b.getAttribute('aria-selected'), tag: b.tagName, type: b.type,
-               text: b.textContent.trim(), title: c.title, pinTop: r.top, pinH: r.height, pinW: r.width, headBottom: top.bottom, paneTop: pane.top, vh: window.innerHeight,
+      return { hidden: p.hidden, pinShown: shown(p), listShown: shown(w), expanded: b.getAttribute('aria-expanded'), selected: b.getAttribute('aria-selected'), tag: b.tagName, type: b.type,
+               text: b.textContent.trim(), pinTop: r.top, pinH: r.height, pinW: r.width, headBottom: top.bottom, paneTop: pane.top, vh: window.innerHeight,
                listScroll: [w.scrollHeight, w.clientHeight], listOverflow: [getComputedStyle(w).overflowY, getComputedStyle(w).overflowX],
                pos: getComputedStyle(p).position, rows: p.querySelectorAll('.wait-row').length }; })()""")
 
@@ -114,9 +113,8 @@ def test_closed_by_default_one_line_with_the_count_and_a_real_button(served, bro
     assert s["pinShown"] and not s["hidden"] and s["pos"] == "sticky", s
     assert s["tag"] == "BUTTON" and s["type"] == "button" and s["text"] == LINE and s["expanded"] == "false" and s["selected"] == "false", s
     assert not s["listShown"] and s["pinH"] <= 48, s                    # one line: the list is not drawn, the box is as high as its button
-    assert s["title"] == "Show the list: Your move", s
     assert browser.evaluate(BTN + ".getAttribute('aria-controls') === document.querySelector('#chat-strip-wait .wait').id")
-    assert browser.evaluate(CHEVRON + ".getAttribute('aria-controls')") == "chat-strip-wait-panel"
+    assert browser.evaluate("document.querySelectorAll('#chat-strip-wait .wait-chev').length") == 0, "no chevron button at the far end: the tab holds its own"
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -124,7 +122,7 @@ def test_a_click_opens_the_list_and_a_second_closes_it_and_a_read_of_the_strip_l
     open_pin(browser, served, monkeypatch, size)
     click(browser)
     s = state(browser)
-    assert s["expanded"] == "true" and s["selected"] == "true" and s["listShown"] and s["rows"] == 3 and s["title"] == "Hide the list: Your move", s
+    assert s["expanded"] == "true" and s["selected"] == "true" and s["listShown"] and s["rows"] == 3, s
     browser.evaluate("window.__chat = Object.assign({}, window.__chat, { waiting: window.__chat.waiting.concat([{ id: 'item#9', subject: 'A late move', url: '' }]) }); loadChatMarks(); ''")
     assert wait_for(browser, f"{PIN}.querySelectorAll('.wait-row').length === 4", 10.0)
     s = state(browser)
@@ -548,15 +546,15 @@ def test_a_renamed_group_is_the_name_of_the_closed_bar_the_titles_the_label_and_
     open_group(browser, served, monkeypatch, size, {"en": RENAMED, "ko": KO_LABEL})
     assert wait_for(browser, line_is(RENAMED + " · 3"), 10.0), state(browser)
     s = state(browser)
-    assert s["title"] == "Show the list: " + RENAMED and s["expanded"] == "false", s
+    assert s["text"] == RENAMED + " · 3" and s["expanded"] == "false", s
     assert wait_for(browser, f"{CHIP}.title === {json.dumps('3 items in ' + RENAMED)}", 10.0), browser.evaluate(CHIP + ".title")
     assert browser.evaluate(TIP) == TIP_EN + RENAMED
     click(browser)
-    assert wait_for(browser, f"{CHEVRON}.title === {json.dumps('Hide the list: ' + RENAMED)}", 5.0), state(browser)
+    assert wait_for(browser, f"{BTN}.getAttribute('aria-expanded') === 'true'", 5.0), state(browser)
     assert browser.evaluate("document.querySelector('#chat-strip-wait .wait').getAttribute('aria-label')") == RENAMED + " · 3"
     click(browser)
     assert wait_for(browser, f"{BTN}.getAttribute('aria-selected') === 'false'", 5.0)
-    assert "Your move" not in browser.evaluate("document.querySelector('#chat-strip-wait').textContent + ' ' + " + CHEVRON + ".title + ' ' + " + CHIP + ".title + ' ' + " + TIP)
+    assert "Your move" not in browser.evaluate("document.querySelector('#chat-strip-wait').textContent + ' ' + " + CHIP + ".title + ' ' + " + TIP)
     m = browser.evaluate(MEASURE)
     assert m["waiting"] == 3, m
     check(m, f"a renamed group at {size[0]} px")
@@ -567,7 +565,7 @@ def test_a_korean_page_shows_the_served_korean_label_or_sala_s_own_when_it_equal
     assert wait_for(browser, line_is(RENAMED + " · 3"), 10.0)
     browser.evaluate("SalaI18n.setLang('ko'); ''")
     assert wait_for(browser, line_is(KO_LABEL + " · 3"), 10.0), state(browser)          # repainted from what the strip holds, no new read
-    assert wait_for(browser, f"{CHEVRON}.title.startsWith({json.dumps(KO_LABEL)}) && {CHIP}.title.startsWith({json.dumps(KO_LABEL)})", 5.0)
+    assert wait_for(browser, f"{CHIP}.title.startsWith({json.dumps(KO_LABEL)})", 5.0)
     assert wait_for(browser, f"{TIP}.includes({json.dumps(KO_LABEL)}) && !{TIP}.includes('{{group}}')", 5.0), browser.evaluate(TIP)
     set_group(browser, {"en": RENAMED, "ko": RENAMED})                                      # stackshot has no Korean catalog: ko equals en
     assert wait_for(browser, line_is(OWN_KO + " · 3"), 10.0), state(browser)
