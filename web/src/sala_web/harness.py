@@ -4,7 +4,7 @@ machine; the file is small, so it is parsed again on each request, never cached.
 
 The file (docs/harness-catalog.md has the same description):
 
-  {"generated_at": "<ISO-8601 UTC>",
+  {"generated_at": "<ISO-8601 time with an explicit offset, KST at present, e.g. 2026-12-01T19:02:01+09:00; a Z form is read too>",
    "rows": [{"harness": str,        a file:line or a job name
              "rule": str,           what it enforces, one line
              "kind": str,           mod | hook | tool | server-check | job | skill | rulebook (any other word is shown as written)
