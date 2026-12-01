@@ -399,7 +399,7 @@ def test_an_older_address_set_from_outside_is_taken_as_the_browser_made_it_and_a
     in_session(h, B)
     assert h["entries"] == [f"#s={A}", f"#s={B}"] and h["i"] == 1 and h["state"]["layers"] == [], h
     # a link in the page (here put into the chat) is sala's: the entry is replaced, none added
-    browser.evaluate(f"""const a = document.createElement("a"); a.href = "s/{C}"; a.id = "probe-link"; a.textContent = "C";
+    browser.evaluate(f"""const a = document.createElement("a"); a.href = "old/s/{C}"; a.id = "probe-link"; a.textContent = "C";
       document.getElementById("chat").append(a); ''""")
     browser.evaluate("document.getElementById('probe-link').click(); ''")
     settle(browser)
@@ -662,7 +662,8 @@ def test_modified_clicks_and_links_to_other_pages_are_the_browser_s(served, brow
     assert h["past"] == [f"#s={A}"], h
 
 
-REPLY_LINKS = {"bare": "#s=demo", "full": "{origin}/#s=demo", "overview": "#sessions", "path": "{origin}/s/demo", "page": "overview",
+# the old page's own addresses are under /old/ (static/address.js): a link written without the prefix is the /v3 page's now (the server sends / and the old view paths there)
+REPLY_LINKS = {"bare": "old/#s=demo", "full": "{origin}/old/#s=demo", "overview": "old/#sessions", "path": "{origin}/old/s/demo", "page": "old/overview",
                "stack": "https://board.example.test/items/133", "gh": "https://github.com/example-org/salamander/pull/1",
                "api": "{origin}/api/sessions"}
 
@@ -709,6 +710,24 @@ def test_a_link_in_a_reply_to_sala_s_own_page_stays_in_sala(served, browser, wid
         in_session(h, B)
         want = [f"#s={B}"] if width <= 760 else [f"#s={A}", f"#s={B}"]
     assert h["past"] == want, h   # the sidebar click's history: a phone's one entry became the view, a browser pushed one
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+@pytest.mark.parametrize("link", ["#s=demo", "{origin}/#s=demo", "#sessions", "{origin}/s/demo", "overview"])
+def test_a_link_in_a_reply_written_without_the_old_page_s_prefix_is_the_browser_s_and_opens_the_new_page(served, browser, width, link):
+    """/ and the old views' paths are the /v3 page's now (302), so on the old page a plain click on such a link is not sala's: it is left to the browser, in a new tab."""
+    open_app(browser, served, f"#s={A}", width=width)
+    assert wait_for(browser, "document.querySelectorAll('#chat > .msg').length >= 1", 10.0)
+    browser.evaluate(f"""(() => {{ const d = md("[x](" + {json.dumps(link)}.split("{{origin}}").join(location.origin) + ")");
+      d.id = "probe-md"; document.getElementById("chat").append(d); }})(); ''""")
+    before = hist(browser)
+    left = browser.evaluate("""(() => { const a = document.querySelector("#probe-md a"); let left = null;
+      window.addEventListener("click", (e) => { left = !e.defaultPrevented; e.preventDefault(); }, { once: true });
+      a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })); return left; })()""")
+    assert left is True, link
+    h = hist(browser)
+    in_session(h, A)
+    assert h["entries"] == before["entries"] and h["i"] == before["i"], h
 
 
 @pytest.mark.parametrize("width", [390, 1280])
