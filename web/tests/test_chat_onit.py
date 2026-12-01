@@ -449,3 +449,18 @@ console.log(JSON.stringify([opened, out]));
     opened, out = got
     assert opened == [["chat-test-ada", "u-1", {"pos": 4096, "session": "sid-1"}]] * 3
     assert out == {"click": 1, "link": 1, "enter": 2, "space": 3, "other": 3, "prevented": 2, "noJump": 3, "working": 1}   # a working row has only the long press's own click guard
+
+@needs_node
+def test_a_tap_closes_the_open_list_only_when_it_lands_outside_the_pinned_part_on_a_node_still_in_the_page():
+    program = prelude("en") + cut_close_helper() + r"""
+const inside = { isConnected: true }, outside = { isConnected: true }, gone = { isConnected: false };
+const pin = { contains: (n) => n === inside };
+console.log(JSON.stringify([
+  shouldCloseStrip(outside, pin, true), shouldCloseStrip(inside, pin, true), shouldCloseStrip(outside, pin, false),
+  shouldCloseStrip(gone, pin, true), shouldCloseStrip(null, pin, true), shouldCloseStrip(outside, null, true)]));
+"""
+    assert run_node(program) == [True, False, False, False, False, False]
+
+
+def cut_close_helper() -> str:
+    return re.search(r"^function shouldCloseStrip\(.*?\n", APP_JS, re.M).group(0)
