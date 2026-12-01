@@ -40,7 +40,7 @@ def test_v3_loads_the_script_and_the_sheet_and_the_old_page_does_not(tmp_path):
     new, old = client.get("/v3").text, client.get("/old/").text
     assert 'href="static/v3-work.css' in new and 'src="static/v3-work.js' in new
     assert new.index("static/v3.js") < new.index("static/v3-work.js") < new.index("static/app.js")
-    assert "v3-work" not in old and 'data-ui' not in old
+    assert "v3-work" not in old and 'data-ui="v3"' not in old
 
 
 def _blocks(css: str):
@@ -228,4 +228,4 @@ def test_the_old_page_is_as_before(served, browser):
     got = browser.evaluate("""({ ui: document.documentElement.dataset.ui || null, own: getComputedStyle(document.querySelector('#chat > .inflight')).display,
       status: getComputedStyle(document.getElementById('top-status')).display, work: document.querySelectorAll('#v3-work').length,
       script: !!document.querySelector('script[src*="v3-work"]'), badge: document.querySelectorAll('#top-status .pill.busy').length })""")
-    assert got["ui"] is None and got["own"] != "none" and got["status"] != "none" and got["work"] == 0 and not got["script"] and got["badge"] == 1, got
+    assert got["ui"] == "old" and got["own"] != "none" and got["status"] != "none" and got["work"] == 0 and not got["script"] and got["badge"] == 1, got

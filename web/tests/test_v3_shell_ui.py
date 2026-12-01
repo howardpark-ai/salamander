@@ -46,7 +46,7 @@ def test_the_old_page_has_no_version_row_and_no_v3_attribute(served, browser):
     browser.open(f"{served['url']}/s/demo")
     browser.wait_ready(CHAT_READY)
     got = browser.evaluate("({ ui: document.documentElement.dataset.ui || null, rows: document.querySelectorAll('.v3-version').length })")
-    assert got == {"ui": None, "rows": 0}
+    assert got == {"ui": "old", "rows": 0}
 
 
 @pytest.mark.parametrize("served", [FRONT], indirect=True)

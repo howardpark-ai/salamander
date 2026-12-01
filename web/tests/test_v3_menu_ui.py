@@ -104,7 +104,7 @@ def test_the_page_at_v3_loads_the_menu_script_after_the_bars_and_before_app_js_a
     for a, b in (("static/v3-bar.js", "static/v3-menu.js"), ("static/v3-menu.js", "static/app.js")):
         assert page.index(a) < page.index(b), (a, b)
     assert page.index("static/v3-bar.css") < page.index("static/v3-menu.css")
-    for path in ("/", "/s/x", "/overview"):
+    for path in ("/old/", "/old/s/x", "/old/overview"):
         old = client.get(path).text
         assert "v3-menu" not in old and "v3Advanced" not in old, path
     for name in ("v3-menu.js", "v3-menu.css"):
@@ -207,9 +207,10 @@ def test_the_menu_holds_five_groups_in_order_and_the_version_line_last(served, b
     m = browser.evaluate(ROWS)
     assert m["heads"] == ["Screens", "Search", "View", "Settings", "Advanced"], m["heads"]
     assert m["ids"] == ["v3-sec-screens", "v3-sec-search", "menu-view", "v3-sec-settings", "v3-sec-advanced", "v3-version"], m["ids"]
-    assert [r["cls"] for r in m["rows"]] == ["v3-link"] * 2 + ["v3-search", "v3-color", "v3-tools", "v3-lang", "v3-adv"], [r["cls"] for r in m["rows"]]
+    assert [r["cls"] for r in m["rows"]] == ["v3-link"] * 3 + ["v3-search", "v3-color", "v3-tools", "v3-lang", "v3-adv"], [r["cls"] for r in m["rows"]]
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
-    assert [r["text"] for r in m["rows"][:2]] == ["Chat", "Overview"] and [r["id"] for r in m["rows"][:2]] == ["v3-go-chat", "v3-go-overview"], m["rows"]
+    assert [r["text"] for r in m["rows"][:3]] == ["Chat", "Overview", "Open the old page"], m["rows"]   # the last row of Screens opens the old page
+    assert [r["id"] for r in m["rows"][:3]] == ["v3-go-chat", "v3-go-overview", "v3-go-old"], m["rows"]
     assert by["v3-color"].startswith("Color mode") and by["v3-tools"] == "Thinking & tool calls" and by["v3-lang"].startswith("Language") and by["v3-adv"] == "Advanced", by
     tops = [r["t"] for r in m["rows"]]
     assert tops == sorted(tops) and len(set(tops)) == len(tops), "one row under the other, in the order named"

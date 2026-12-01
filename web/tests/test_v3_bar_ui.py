@@ -126,7 +126,7 @@ def key(browser, name: str, code: str, vk: int) -> None:
 @pytest.mark.parametrize("size", SIZES)
 def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu_button(served, browser, monkeypatch, size, scheme):
     old = chat_at(browser, served, monkeypatch, False, size, scheme)
-    assert old["ui"] is None and old["bar"] is None and old["top"]["display"] != "none" and old["top"]["h"] >= 40, old   # `/` is as it was
+    assert old["ui"] == "old" and old["bar"] is None and old["top"]["display"] != "none" and old["top"]["h"] >= 40, old   # `/old/` is as it was
     assert old["drawn"]["name"] and old["reloadShown"] and old["moreShown"], old
     m = chat_at(browser, served, monkeypatch, True, size, scheme)
     assert m["ui"] == "v3" and m["top"]["display"] == "none" and not any(m["drawn"].values()), m

@@ -140,8 +140,8 @@ def hits(browser) -> list[dict]:
 def test_the_markup_has_the_box_in_the_sidebar_the_page_of_its_own_and_no_overview_tab():
     from sala_web.app import STATIC
     index = (STATIC / "index.html").read_text()
-    tabs = re.findall(r'<a id="ov-tab-(\w+)" class="ov-tab" role="tab" href="(\w+)"', index)
-    assert tabs == [("sessions", "overview"), ("schedules", "schedules"), ("machines", "machines"), ("usage", "usage")]                  # the Overview's Search tab is gone
+    tabs = re.findall(r'<a id="ov-tab-(\w+)" class="ov-tab" role="tab" href="(\{\{pre\}\}\w+)"', index)
+    assert tabs == [("sessions", "{{pre}}overview"), ("schedules", "{{pre}}schedules"), ("machines", "{{pre}}machines"), ("usage", "{{pre}}usage")]                  # the Overview's Search tab is gone
     assert "ov-search" not in index and "ov-tab-search" not in index and 'id="se-q"' not in index
     side = index[index.index('<aside id="sidebar">'):index.index("</aside>")]
     # the box is at the top of the sidebar: just under its header, before the views and the session list; it has no filters
@@ -255,7 +255,7 @@ def test_enter_in_the_box_opens_the_results_in_a_new_tab_and_the_page_stays_as_i
     got = tab_eval(browser, tab, """({ hash: SalaAddress.here(), href: location.href, opener: window.opener, summary: document.querySelector("#se-summary").textContent,
       query: document.querySelector("#se-query").value })""")
     want = "#search?" + "&".join(f"{k}={v}" for k, v in {"q": "zebra", **DEFAULTS}.items())
-    assert got["hash"] == want and got["href"].split("?")[0] == served["url"] + "/search" and got["opener"] is None and got["query"] == "zebra", got   # sala's search page, the search in the address
+    assert got["hash"] == want and got["href"].split("?")[0] == served["url"] + "/old/search" and got["opener"] is None and got["query"] == "zebra", got   # sala's search page, the search in the address
     assert "3 matches for “zebra”" in got["summary"]
     # the tab he was on: the same page, chat, scroll and half-typed message, no search made, one call to window.open
     time.sleep(0.3)
@@ -408,7 +408,7 @@ def test_the_overview_has_four_tabs_and_an_old_search_link_opens_the_page(served
     open_page(served, browser, "#sessions")
     got = browser.evaluate("""(() => ({ tabs: [...document.querySelectorAll("#overview-pane .ov-tab")].map((t) => t.getAttribute("href")),
       panels: [...document.querySelectorAll("#overview-pane .ov-panel")].map((p) => p.id) }))()""")
-    assert got == {"tabs": ["overview", "schedules", "machines", "usage"], "panels": ["ov-agents", "ov-schedules", "ov-machines", "ov-usage"]}, got
+    assert got == {"tabs": ["old/overview", "old/schedules", "old/machines", "old/usage"], "panels": ["ov-agents", "ov-schedules", "ov-machines", "ov-usage"]}, got
     seen = []
     for _ in range(4):
         browser.evaluate("""document.querySelector('#overview-pane .ov-tab[aria-selected="true"]').dispatchEvent(
