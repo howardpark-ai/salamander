@@ -89,7 +89,9 @@ def test_the_script_reads_the_page_by_the_names_the_page_uses():
     # where app.js reopens the last view, and where it keeps it
     for query in ("(max-width: 760px)", "(display-mode: standalone)"):
         assert f'media("{query}")' in boot and f'window.matchMedia("{query}")' in APP_JS, query
-    assert 'localStorage.getItem("salaweb.lastView")' in boot and 'const LAST_VIEW = "salaweb.lastView";' in APP_JS
+    assert 'localStorage.getItem("salaweb.lastView3")' in boot and 'const LAST_VIEW = "salaweb.lastView3";' in APP_JS
+    # the key is not the one the phones saved a plain chat view under before the chat view had its own address (`salaweb.lastView`): nothing reads that value
+    assert 'getItem("salaweb.lastView")' not in boot and '"salaweb.lastView"' not in APP_JS
     # the markup's placeholder, the other views' classes, the sleeper's dot and the sidebar's entry
     assert INDEX.count('<div id="chat"><div class="empty" data-i18n="ui.chat.pick">') == 1
     for cls in ("overview-open", "new-open", "search-open"):
@@ -182,7 +184,7 @@ function load({ hash = '#s=demo-chat', session = 'demo-chat', body = null, narro
     },
     SalaAddress: { here: () => hash, fallback: () => "#sessions" },   // static/address.js: the view the address names
     window: { matchMedia: (q) => ({ matches: (q === '(max-width: 760px)' && narrow) || (q === '(display-mode: standalone)' && standalone) }) },
-    localStorage: { getItem: (k) => { if (noStorage) throw new Error('no storage'); return k === 'salaweb.lastView' ? last : null; } },
+    localStorage: { getItem: (k) => { if (noStorage) throw new Error('no storage'); return k === 'salaweb.lastView3' ? last : null; } },
     MutationObserver: class { constructor(f) { changed = f; } observe() { seen.watching = true; } disconnect() { seen.watching = false; } },
     addEventListener: (t, f) => { (seen.listeners[t] = seen.listeners[t] || []).push(f); },
     removeEventListener: (t, f) => { seen.listeners[t] = (seen.listeners[t] || []).filter((g) => g !== f); },

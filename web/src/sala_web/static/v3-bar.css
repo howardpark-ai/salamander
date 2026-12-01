@@ -40,7 +40,7 @@ html[data-ui="v3"] #v3-bar #top-menu-btn:not([hidden]) {
    area (the bar is 37 px high, so the extra is drawn by ::after, which a press reaches). It is open-marked by the page's own aria-expanded. Not gated by Advanced */
 html[data-ui="v3"] #v3-bar #shell-btn {
   order: 0; position: relative; display: inline-flex; align-items: center; justify-content: center;
-  box-sizing: border-box; width: 36px; min-width: 36px; height: 36px; margin: 0; padding: 0; isolation: auto;
+  box-sizing: border-box; width: 36px; min-width: 36px; height: 36px; min-height: 36px; margin: 0; padding: 0; isolation: auto;
   border: 0; border-radius: 8px; background: none; color: var(--muted);
 }
 html[data-ui="v3"] #v3-bar #shell-btn::before { display: none; }

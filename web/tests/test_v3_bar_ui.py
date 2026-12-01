@@ -264,3 +264,27 @@ def test_nothing_in_the_bar_shifts_over_the_load_and_ten_seconds_and_the_page_sh
         got[v3] = browser.evaluate("({ sum: window.__shifts.reduce((a, s) => a + s.v, 0), inBar: window.__shifts.filter((s) => s.bar).length, n: window.__shifts.length })")
     assert got[True]["inBar"] == 0, got
     assert got[True]["sum"] <= max(0.02, got[False]["sum"]), got
+
+
+# ── the installed app on a phone ─────────────────────────────────────────────
+OLD_SAVED_VIEW = "try { if (location.protocol === 'http:') localStorage.setItem('salaweb.lastView', '#s=%s'); } catch (e) {}" % NAME
+
+
+def test_a_phone_that_saved_the_plain_chat_session_under_the_old_key_opens_the_chat_view_with_its_strip(served, browser, monkeypatch):
+    """Before the chat view had its own address the phone saved `#s=<chat session>` as its last view; the key is renamed, so that value is never read."""
+    browser.touch(True)
+    open_at(browser, served, monkeypatch, "/v3", PHONE, doc=api_chat(), scripts=[OLD_SAVED_VIEW])
+    assert wait_for(browser, STRIP_UP, 15.0), browser.evaluate(MEASURE)
+    assert browser.evaluate("document.querySelectorAll('#chat-strip-wait .wait-tab').length") == 2
+    assert not browser.evaluate("document.getElementById('v3-bar').classList.contains('v3-nostrip')")
+
+
+def test_on_a_touch_phone_the_shell_reload_and_menu_buttons_share_one_vertical_center(served, browser, monkeypatch):
+    browser.touch(True)
+    chat_at(browser, served, monkeypatch, True, PHONE)
+    assert browser.evaluate("matchMedia('(pointer: coarse)').matches"), "touch is emulated"
+    got = browser.evaluate("""(() => ['shell-btn', 'menu-reload', 'top-menu-btn'].map((i) => { const b = document.getElementById(i).getBoundingClientRect(); return [b.top + b.height / 2, b.height]; }))()""")
+    centers = [c for c, _ in got]
+    assert max(centers) - min(centers) <= 1, got
+    tap = browser.evaluate("(() => { const s = getComputedStyle(document.getElementById('shell-btn'), '::after'); return [parseFloat(s.height), parseFloat(s.width)]; })()")
+    assert tap[0] >= 44, tap

@@ -2603,7 +2603,7 @@ nsEl.form.addEventListener("submit", nsSubmit);
    over the view that is shown (a Forward entry of another view keeps the view).
    Layers are a registry (defineLayer): the history primitives and the handlers know no kind by name, so another (an image
    viewer; sala has none, thumbnails open in a new tab) is one more defineLayer.
-   A phone or the installed app opens on the view it was last on (localStorage salaweb.lastView, written on every view),
+   A phone or the installed app opens on the view it was last on (localStorage salaweb.lastView3, written on every view),
    with the sidebar closed: a session still live, else the Overview. The result is written to the launch entry, so a
    reload keeps it. A wide browser (push mode) has no last view to keep: on the bare root it opens on the Overview, /overview
    written over the launch entry with replaceState (no entry added, so the nav base is the Overview and Back from it leaves
@@ -2644,7 +2644,7 @@ const sideHash = (h = here()) => h.startsWith("#side=");   // a side conversatio
 const newHash = (h = here()) => h === "#new";
 const newPageHash = (h = here()) => newHash(h) || sideHash(h);   // either form of the New session page
 // the view last shown, kept across launches (the installed app reopens on it)
-const LAST_VIEW = "salaweb.lastView";
+const LAST_VIEW = "salaweb.lastView3";
 function rememberView(h) { try { localStorage.setItem(LAST_VIEW, h); } catch { /* storage unavailable */ } }
 function rememberedView() { try { return localStorage.getItem(LAST_VIEW) || ""; } catch { return ""; } }
 // the page for the address: the overview once, or a session (selectSession is a no-op for the open one)

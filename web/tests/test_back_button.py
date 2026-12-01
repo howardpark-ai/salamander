@@ -40,7 +40,7 @@ from test_board_items_ui import BOARD, FAKE, NAMES, PIDS, stub, wait_for, wait_s
 
 A, B, C = FAKE, "demo", "gamma-quiet"
 SENTINEL = "/manifest.webmanifest"   # a document of the same origin, before sala in the tab's history
-LAST = "salaweb.lastView"
+LAST = "salaweb.lastView3"
 APP_JS = Path(__file__).resolve().parents[1] / "src" / "sala_web" / "static" / "app.js"
 
 # DevTools cannot emulate display-mode (Chromium 155: no such media feature in Emulation.setEmulatedMedia, no

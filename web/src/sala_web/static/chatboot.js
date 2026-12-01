@@ -38,7 +38,7 @@
   // the two queries are app.js's replaceMode and the key its LAST_VIEW (a test holds the files together)
   const media = (q) => window.matchMedia(q).matches;
   let last = "";
-  try { last = localStorage.getItem("salaweb.lastView") || ""; } catch { /* storage unavailable */ }
+  try { last = localStorage.getItem("salaweb.lastView3") || ""; } catch { /* storage unavailable */ }
   const v3 = ((document.documentElement || {}).dataset || {}).ui === "v3";
   if (!chatBootWanted(session, SalaAddress.here(), media("(max-width: 760px)") || media("(display-mode: standalone)"), last, v3, SalaAddress.fallback(true))) return;
 
