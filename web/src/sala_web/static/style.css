@@ -458,11 +458,13 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
    when it is late, red past that). The line is a grid of two rows that never wraps: the label (the item's number, when the row has an item) and the title (cut with an ellipsis
    when it is too long) first, then what the row says or does (the done mark and result, the buttons, the since text, the state word and the arrow of a row that can
    open), each at its own size, none cut off. The body of a row that opens (chatanswer.js) is under the line. */
-#chat-strip-wait .wait-row { --bar: var(--accent); position: relative; flex: none; box-sizing: border-box; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--bar); border-radius: 8px; background: var(--panel); color: var(--text); }
+/* a row is a card on the panel: its fill is the text colour mixed 10% into the panel's, so it is darker than the panel in light (about 1.22:1) and lighter in dark (about 1.3:1) */
+#chat-strip-wait { --strip-row: color-mix(in srgb, var(--text) 10%, var(--panel)); --strip-row-hover: color-mix(in srgb, var(--text) 16%, var(--panel)); }
+#chat-strip-wait .wait-row { --bar: var(--accent); position: relative; flex: none; box-sizing: border-box; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--bar); border-radius: 8px; background: var(--strip-row); color: var(--text); }
 #chat-strip-wait .wait-row:is(.mine-row, .ans-done) { --bar: var(--idle); }
 #chat-strip-wait .back-row { --bar: var(--muted); }
 #chat-strip-wait .back-row.ready { --bar: var(--accent); cursor: pointer; }
-#chat-strip-wait .back-row.ready:hover { background: var(--hover); }
+#chat-strip-wait .back-row.ready:hover { background: var(--strip-row-hover); }
 #chat-strip-wait .back-row.ready:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* the state word of an open line, in the line's first row after the since text: "Working" is quiet text, "Reply ready" the page's own label pill (as .new) */
 #chat-strip-wait .back-state { grid-column: 4; grid-row: 1; margin-inline-end: 8px; white-space: nowrap; font-size: 12px; line-height: 20px; color: var(--muted); }
