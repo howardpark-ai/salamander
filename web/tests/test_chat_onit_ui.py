@@ -429,14 +429,16 @@ def test_the_help_line_is_behind_a_question_mark_that_shows_it_on_a_press_and_no
 def test_the_help_line_shuts_on_a_press_elsewhere_on_escape_and_with_its_list(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size)
     click(browser, ONIT_TAB)
-    # a press anywhere else, the line itself included
-    for away in ("document.querySelector('#chat-strip-onit-panel .wait-row')", "document.querySelector('#chat')", "document.body", "document.querySelector('#chat-pane')",
-                 "document.querySelector('#chat-strip-wait .wait-pop')"):
+    # a press anywhere else, the line itself included: inside the pinned bar (a row, the line) the list stays open; outside it (the thread, the page) the list closes too
+    for away, closes in (("document.querySelector('#chat-strip-onit-panel .wait-row')", False), ("document.querySelector('#chat')", True), ("document.body", True),
+                         ("document.querySelector('#chat-pane')", True), ("document.querySelector('#chat-strip-wait .wait-pop')", False)):
+        on_second_list(browser)
         click(browser, HELP_BTN)
         assert helped(browser)["pop"], away
         click(browser, away)
         h = helped(browser)
         assert not h["pop"] and h["expanded"] == "false", (away, h)
+        assert (state(browser)["open"] == []) == closes, (away, closes, state(browser))
     # Escape shuts it, with the focus on the (?) and Enter to open it; with nothing shown Escape changes nothing
     browser.evaluate(HELP_BTN + ".focus(); ''")
     key(browser, "Enter", "Enter", 13, "\r")

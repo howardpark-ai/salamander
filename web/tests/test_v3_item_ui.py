@@ -148,7 +148,12 @@ def test_each_way_of_closing_returns_to_the_chat_with_its_scroll_and_draft_and_p
     assert after["idx"] == before["idx"] and after["layers"] == [], (before, after)   # the entry is popped (it stays ahead as a Forward entry, as after any Back)
     assert browser.evaluate(PANE) == 600 and browser.evaluate("getText()") == "half a thought"
     assert browser.evaluate("document.getElementById('app').inert") is False
-    assert browser.evaluate("document.activeElement === (" + title_of("5") + ")"), "the focus goes back to the title"
+    if how == "button":
+        # the Back button is outside the pinned bar: the press that closes the sheet also closes the open list, so the title is not shown to take the focus
+        assert wait_for(browser, "document.querySelectorAll('#chat-strip-wait-panel:not([hidden]), #chat-strip-onit-panel:not([hidden])').length === 0", 10.0)
+        assert browser.evaluate("!document.activeElement || !document.activeElement.closest('#v3-item')"), "the focus is out of the sheet"
+    else:
+        assert browser.evaluate("document.activeElement === (" + title_of("5") + ")"), "the focus goes back to the title"
 
 
 def test_forward_opens_the_sheet_again(served, browser, monkeypatch):
@@ -179,6 +184,7 @@ def test_the_answer_frame_is_made_once_is_the_boards_own_and_is_the_same_node_af
     # closing takes the frame away; opening again makes one
     click(browser, "document.querySelector('#v3-item .v3-item-back')")
     wait_open(browser, False)
+    open_list(browser, MOVE_TAB)   # the press on Back is outside the pinned bar and closed the list
     assert browser.evaluate("document.querySelectorAll('iframe.ans-frame').length") == 0
     press(browser, "5")
     assert wait_for(browser, "document.querySelectorAll('#v3-item iframe').length === 1 && document.querySelector('#v3-item iframe') !== window.__frame", 10.0)
@@ -207,6 +213,7 @@ def test_the_sheet_shows_every_field_present_and_hides_the_empty_ones_headings_a
     # an item with only a brief: no other heading, no empty part
     click(browser, "document.querySelector('#v3-item .v3-item-back')")
     wait_open(browser, False)
+    open_list(browser, MOVE_TAB)   # the press on Back is outside the pinned bar and closed the list
     press(browser, "6")
     wait_open(browser)
     wait_content(browser, "Two venues are left.")
@@ -237,6 +244,7 @@ def test_a_failed_read_over_a_copy_shows_the_copy_and_the_line(served, browser, 
     wait_content(browser)
     click(browser, "document.querySelector('#v3-item .v3-item-back')")
     wait_open(browser, False)
+    open_list(browser, MOVE_TAB)   # the press on Back is outside the pinned bar and closed the list
     # the copy is older than 15 s: the clock the page reads moves on, and the board answers an error
     browser.evaluate("(() => { const d = Date.now; window.__skew = 20000; Date.now = () => d() + window.__skew; window.__items['5'] = { __status: 500 }; return ''; })()")
     press(browser, "5")
@@ -270,6 +278,7 @@ def test_one_read_opens_the_sheet_a_second_open_within_15_s_asks_for_nothing_and
     assert browser.evaluate("window.__reads.length") == 1, "an open sheet polls nothing"
     click(browser, "document.querySelector('#v3-item .v3-item-back')")
     wait_open(browser, False)
+    open_list(browser, MOVE_TAB)   # the press on Back is outside the pinned bar and closed the list
     browser.evaluate("window.__delay = 5000; ''")                  # a read now would be held back 5 s: the copy must not wait for it
     t = browser.evaluate("""(async () => { const t0 = performance.now(); (%s).click();
       while (!document.getElementById('v3-item').innerText.includes('Pick one design.')) await new Promise((r) => requestAnimationFrame(r)); return performance.now() - t0; })()""" % title_of("5"))
