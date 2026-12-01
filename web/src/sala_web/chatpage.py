@@ -4,7 +4,7 @@ Pure functions over what the server already reads, so each can be tested alone:
 
   cards(text, host)   the link cards under a message: a /mockup/<n> link of this site and a claude.ai artifact link (chatkeep.with_cards)
   waiting(board_doc, your_move)    the owner's moves: stackshot's whole Your move list (yourmove.py) when there is one, else the board feed (board.py's cache)
-  assemble(...)                    the whole answer: whether a session is set, its name, whether it is live, sleeping or absent and works, the count of kept-back lines, the moves, the motion lines
+  assemble(...)                    (its `motion` also carries the derived "asked" row, chatpending.py) the whole answer: whether a session is set, its name, whether it is live, sleeping or absent and works, the count of kept-back lines, the moves, the motion lines
                                    (the strip's second list)
 
 No address is ever fetched from here and no file is read for a card: a /mockup/<n> card has no title (the page says "Canvas <n>"; the address answers a
@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 
 from . import board as B
+from . import chatpending as PD
 from . import chatturns as CT
 from . import motion as MO
 from . import transcript as TR
@@ -242,7 +243,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     file costs a stat (the strip's counts), and apart from it, what reply_pos found for each done line. `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
     `group`: stackshot's own name for that group, {"en", "ko"}, when its answer carried one (yourmove.py), else None: the strip's words use it in place of sala's own.
     `motion` in the answer: the lines of `name` alone, the configured chat session (motion.py)."""
-    kept_today, kept_lines, floor = 0, 0, False
+    kept_today, kept_lines, floor, ask = 0, 0, False, None
     counts, replies = cache.setdefault("counts", {}), cache.setdefault("replies", {})   # apart: emptying the one leaves the other
     present = "absent"
     status = ""
@@ -261,14 +262,15 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 stamp = None
             hit = counts.get(str(path))
             if stamp is not None and hit is not None and hit[0] == stamp:
-                kept_today, floor, kept_lines = hit[1], hit[2], hit[3]
+                kept_today, floor, kept_lines, ask = hit[1], hit[2], hit[3], hit[4]
             elif stamp is not None:
                 turns, reached = CT.read_turns(path, now_ms, zone, strict)
                 kept_today, floor = CT.kept_today(turns, owner, midnight), not reached
                 kept_lines = CT.kept_today(turns, owner, midnight, with_taken=True)
+                ask = PD.asked(turns)   # the same read: the owner's last message with no reply (chatpending.py)
                 if len(counts) > 8:
                     counts.clear()
-                counts[str(path)] = (stamp, kept_today, floor, kept_lines)
+                counts[str(path)] = (stamp, kept_today, floor, kept_lines, ask)
     lines = MO.read_lines(motion_dir, name)
     mine = []
     known = known_items(board_doc, your_move)
@@ -288,6 +290,9 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
             hit = reply_pos(path, row["ready"] * 1000, status in ("busy", "waiting"), replies)
             if hit is not None:
                 row["jump"] = {"pos": hit[0], "uuid": hit[1], "session": sess.session_id}
+    derived = PD.row(ask, status in ("busy", "waiting"), lines, now_ms)   # never stored, outside the 8-line limit of real lines
+    if derived is not None:
+        motion.append(derived)
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,

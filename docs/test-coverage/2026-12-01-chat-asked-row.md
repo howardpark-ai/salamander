@@ -1,0 +1,7 @@
+### The strip's derived "asked" row: `web/tests/test_chatturns.py` and `web/tests/test_chatpage.py`, new (Tue Dec 1st 2026)
+
+Why: the owner's message that has no reply yet is on the strip's "On it" list at once, with no line from the session and no model call. `GET /api/chat` derives the row on each read from the turns the counts already read (`chatpending.py`); nothing is stored and the motion file is not written.
+
+Held: the owner's last turn with no reply of text is asked, and a reply, a tool-call stub or a second message in the open turn does not change that; a background task's notice is no one's message (it neither is a row nor hides the owner's open turn); a turn the owner joined late is named by their own message and its uuid; an interrupted or `!` turn with no reply is still found, and the row's guard drops it (the session is not busy, the message is older than 30 minutes, or a real line was set at or after the message's second); the text is one line cut at the motion limit; in `assemble`, the row is last in `motion`, carries `derived` and the message uuid as `id`, is the same on a second poll served from the cache, goes when a reply appears, is outside the 8-line limit of real lines, and the motion file is unchanged.
+
+Not covered, and why: the page's drawing of the row (it is a plain open line by its text, so `app.js` and `style.css` are unchanged and the existing "On it" browser tests hold the drawing); a message with only an image (no text, so no row); case B (a reply ready with no "reply ready" row), which another change adds.
