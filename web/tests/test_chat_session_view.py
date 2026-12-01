@@ -264,7 +264,7 @@ def test_the_strips_strings_are_in_both_languages(key):
 # The second list's help line is behind a (?), not drawn under the list (the browser side is test_chat_onit_ui.py).
 def test_the_second_lists_help_line_is_the_one_the_owner_chose_in_both_languages_as_escapes():
     en = re.search(r'"chat\.onit\.note": "([^"]*)"', EN).group(1)
-    assert en == "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Click a line marked Reply ready to show its reply in the chat."
+    assert en == "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Click a line marked Reply ready to send its reply to the chat for good. Undo takes it out of the chat again."
     assert re.search(r'"chat\.onit\.help": "About this list"', EN)
     ko_note = re.search(r'"chat\.onit\.note": "([^"]*)"', KO).group(1)
     ko_help = re.search(r'"chat\.onit\.help": "([^"]*)"', KO).group(1)
@@ -274,7 +274,8 @@ def test_the_second_lists_help_line_is_the_one_the_owner_chose_in_both_languages
                                     0xC77C, 0xC785, 0xB2C8, 0xB2E4, 0x2E, 0x20))
     # and, once done, that the line moves to the first list, by its served name
     want += "".join(chr(c) for c in (0xB05D, 0xB098, 0xBA74, 0x20)) + "{group}" + "".join(chr(c) for c in (0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E))
-    want += "".join(chr(c) for c in (0x20, 0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0xB428, 0x20, 0xC904, 0xC744, 0x20, 0xB204, 0xB974, 0xBA74, 0x20, 0xADF8, 0x20, 0xB2F5, 0xBCC0, 0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0x20, 0xB098, 0xD0C0, 0xB0A9, 0xB2C8, 0xB2E4, 0x2E))   # the sentence on a ready line
+    want += "".join(chr(c) for c in (0x20, 0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0xB428, 0x20, 0xC904, 0xC744, 0x20, 0xB204, 0xB974, 0xBA74, 0x20, 0xADF8, 0x20, 0xB2F5, 0xBCC0, 0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0x20, 0xB0A8, 0xC2B5, 0xB2C8, 0xB2E4, 0x2E,
+                                    0x20, 0xB418, 0xB3CC, 0xB9AC, 0xAE30, 0xB97C, 0x20, 0xB204, 0xB974, 0xBA74, 0x20, 0xCC44, 0xD305, 0xC5D0, 0xC11C, 0x20, 0xBE8D, 0xB2C8, 0xB2E4, 0x2E))   # the sentences on a ready line and its Undo
     assert json.loads('"' + ko_note + '"') == want
 
 
