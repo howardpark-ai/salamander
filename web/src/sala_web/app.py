@@ -28,6 +28,10 @@ none itself):
   POST /api/chat/motion/confirm   {"text", "at"} -> the owner's confirm of a done line in "my turn" (motion.py confirm): the line is removed
                                   -> {"ok": true}. 409 when no such done line (not done, or already confirmed), 404 with no chat session,
                                   400 for a bad body, 403 cross-origin, 415 without application/json
+  POST /api/chat/released         {"session", "uuid", "undo"} -> the owner's click on a "Reply ready" row (released.py): the reply `uuid` (the row's jump.uuid) joins the
+                                  released set and shows in the chat thread as a reply of the owner's own turn; "undo": true takes it out again. Idempotent ->
+                                  {"ok": true, "released": <whether the reply is in the set now>}. 404 for a uuid that is no open ready row's reply and not in the set,
+                                  409 when "session" is not the configured chat session, 404 with none set, 400 for a bad body, 403 cross-origin, 415 without JSON
   GET  /api/chat/thread           the chat session's own thread (chatthread.py, whose docstring is the rule): the owner's messages and the replies to them and
                                   nothing else, ?n=200 with at most one of ?before=, ?after= and ?around= as the transcript route takes them (400 on a bad one)
                                   -> {session, messages, offset, before, start, busy, cards} (an older, newer or around page carries that read's own paging
@@ -355,6 +359,7 @@ from . import board as B
 from . import chatkeep as CK
 from . import chatpage as CP
 from . import motion as MO
+from . import released as RL
 from . import chatthread as CTH
 from . import yourmove as YM
 from . import itempanel as IP
@@ -905,8 +910,54 @@ def create_app(settings: Settings | None = None) -> Starlette:
         doc = await run_in_threadpool(lambda: CP.assemble(
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
-            motion_dir=settings.motion_dir, board_doc=board_doc, cache=chat_cache, your_move=your_move, group=group, web_base=settings.stackshot_web))
+            motion_dir=settings.motion_dir, board_doc=board_doc, cache=chat_cache, your_move=your_move, group=group, web_base=settings.stackshot_web,
+            released=RL.read(settings.state_dir, name)))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
+
+    async def api_chat_released(request: Request) -> Response:
+        # the owner's click on a "Reply ready" row (released.py): the reply joins the released set (or, with undo, leaves it), which the thread selector honors.
+        # Body {"session", "uuid", "undo"}; the session must be the configured one. Idempotent. The uuid must be the reply an open ready row points at, or one
+        # already in the set (so an undo still works after the row has gone). Same guards as the other POSTs: the origin check and JSON.
+        if _cross_origin(request):
+            return _err(403, "cross-origin request refused")
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return _err(415, "chat/released takes application/json")
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > 4096:
+                return _err(413, "body too large")
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            return _err(400, "body must be JSON")
+        sid = body.get("session") if isinstance(body, dict) else None
+        uuid = body.get("uuid") if isinstance(body, dict) else None
+        undo = body.get("undo", False) if isinstance(body, dict) else None
+        if not isinstance(sid, str) or not isinstance(uuid, str) or not RL.UUID_RE.fullmatch(uuid) or not isinstance(undo, bool):
+            return _err(400, 'body must be {"session": "<name>", "uuid": "<reply>", "undo": true|false}')
+        name = chat_session()
+        if not name:
+            return _err(404, "no chat session is set")
+        if sid != name:
+            return _err(409, "not the chat session")
+
+        def work() -> bool | None:
+            held = RL.read(settings.state_dir, name)
+            if uuid not in held:
+                rows = _live_and_sleeping()
+                sess = next((x for x in rows if x.name == name), None)
+                path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
+                lines = MO.read_lines(settings.motion_dir, name)
+                if uuid not in CP.ready_uuids(lines, path, sess is not None and sess.status in ("busy", "waiting"), chat_cache.setdefault("replies", {})):
+                    return None
+            RL.set_released(settings.state_dir, name, uuid, not undo)
+            return not undo
+
+        result = await run_in_threadpool(work)
+        if result is None:
+            return _err(404, "no such ready reply")
+        return JSONResponse({"ok": True, "released": result})
 
     async def api_chat_confirm(request: Request) -> Response:
         # the owner's confirm of a done line in the "my turn" list (motion.py confirm): removes that line. Body {"text", "at"} (the line as GET /api/chat
@@ -3331,7 +3382,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         try:
             doc = await run_in_threadpool(lambda: CTH.answer(
                 name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
-                host=host, cache=thread_cache, rest=rest))
+                host=host, cache=thread_cache, rest=rest, released=frozenset(RL.read(settings.state_dir, name))))
         except TR.BadCursor as e:
             return _err(400, str(e))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
@@ -3351,6 +3402,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/chat", api_chat),
         Route("/api/chat/thread", api_chat_thread),
         Route("/api/chat/motion/confirm", api_chat_confirm, methods=["POST"]),
+        Route("/api/chat/released", api_chat_released, methods=["POST"]),
         Route("/manifest.webmanifest", manifest),
         Route("/sw.js", service_worker),
         # everything under /mockup (any method, any depth) is answered by mockup_page, so no answer of this prefix lacks the sandbox headers
