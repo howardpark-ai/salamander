@@ -2,7 +2,7 @@
 # session's in its strip under "On it" (web/README.md). Sourced by bin/salamander; the work is lib/motion.py (standard library, no model call).
 motion_usage() {
     cat <<'USAGE'
-usage: sala motion add "<line>" [--item ID] [--for NAME]
+usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
        sala motion done "<line>"|N [--link URL] [--for NAME]
        sala motion drop "<line>"|N --why "<reason>" [--for NAME]
        sala motion clear [--for NAME]
@@ -18,8 +18,10 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
           kept (a done line waiting for the owner does not count); a ninth open line is refused with a sentence. --item ID: names the board item the answer concerns (its shown id, such as demo#12); the chat page links the
           line to that item, a completed item too. When the board says the item is already completed, add says so in one more line ("that item is
           already completed"; the line is added, exit 0); an item the board does not know, or a board that cannot be read, says nothing. When the item is open and its mover is a lead
-          session (a name ending in -engineer) other than the chat session, add warns once: "An On it line is only for an answer the owner asked you for; a build
-          item's result reaches him from the board at completion; remove it unless he asked for an answer here." (a warning, the line is still added, exit 0). A closed item with the line still open means an answer was missed. Adding a line already open changes nothing but its item: it keeps the time it was first added. After a
+          session (a name ending in -engineer) other than the chat session, add is REFUSED (exit 2, nothing added or changed, a changed item on a line already listed
+          included): a build item's result reaches the owner from the board at completion, and a line on it would stay for days. Pass --asked only when the owner asked
+          you for this answer in his last message and it comes within about an hour; otherwise drop --item or the line and keep the job on the item. --asked with no --item
+          or a mover that is no lead does nothing. A closed item with the line still open means an answer was missed. Adding a line already open changes nothing but its item: it keeps the time it was first added. After a
           line is done in the chat session, the same text added again starts a new open line; the done one stays.
   done    marks a line done, by its exact text or by its number in `list`. For any session but the chat session this takes the line off: no
           page shows its lines. The chat session's (setting SALA_CHAT_SESSION) line is not removed: it waits, with the time it was done and its
@@ -50,7 +52,9 @@ usage: sala motion add "<line>" [--item ID] [--for NAME]
           The same pass reminds the session about a stale line (to the session only; nothing goes to the owner): a line open for SALA_MOTION_STALE_AFTER
           seconds (10800, three hours; off or 0 turns it off) gets ONE message with its number, text and hours open: if you already answered in the chat,
           mark it done now, else answer now with what you have or the new state, then mark it done. It is sent again only after SALA_MOTION_STALE_REPEAT
-          seconds (43200, twelve hours) while the line is still open. A line whose item notice is due gets only that notice in the pass, and the notice starts the reminder's repeat clock too (it sets "nudged").
+          seconds (43200, twelve hours) while the line is still open. A line with NO item is held to the hour the owner is promised: SALA_MOTION_STALE_AFTER_NOITEM
+          (3600; off or 0 turns it off) and SALA_MOTION_STALE_REPEAT_NOITEM (7200); its message says to answer now and mark it done, or, for a job that takes longer, to
+          take the line off with `salamander motion drop N --why "<reason>"` and keep the job on its board item. A line whose item notice is due gets only that notice in the pass, and the notice starts the reminder's repeat clock too (it sets "nudged").
 
   The session is the one this command runs in; --for NAME says another's (and is required outside a session). While a session is the chat
   session its done line stays until the owner confirms it or replies to it: only `drop` (with a reason) takes it off, and nothing expires it. The lines are

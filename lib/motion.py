@@ -6,14 +6,16 @@ sala-web's chat session view (web/README.md, *The chat session in sala's own vie
 says so, gives the answer in the chat and marks the line done in that same turn. A long job or a whole board item is never hung on a line: the item carries it, and the
 answer names the item. Nobody else writes the lines and no model filters them.
 
-  add "<line>" [--item ID]
+  add "<line>" [--item ID [--asked]]
                         put a line on the list (one line of text, at most 120 characters; adding a line already open there changes nothing, except
                         that --item sets or replaces the board item the line belongs to). --item: the item's shown id (a name, a hash and a number); the chat
                         page links the line to that item the way it links a "my turn" line, a completed item included. When the board
                         says the item is already completed, add also prints "that item is already completed" (the line is added, exit 0); an item the
                         board does not know, or a board that cannot be read, adds nothing to the output. When the item is open and its mover is a lead session (a name ending in
-                        -engineer) other than the chat session, add prints one warning (An On it line is only for an answer the owner asked you for; a build
-                        item's result reaches him from the board at completion; remove it unless he asked for an answer here): the line is still added, exit 0
+                        -engineer) other than the chat session, add is REFUSED (exit 2, nothing added or changed, the item replaced on an already listed line
+                        included): a build item's result reaches the owner from the board at completion, and an On it line on it would stay for days. --asked lets
+                        it through, and is for the one case where the owner asked you for this answer in his last message and it comes within about an hour;
+                        otherwise drop --item or the line and keep the job on the item. --asked with no --item, or with an item that is not a lead's, does nothing
   done "<line>" | N [--link URL]
                         mark one done, by its exact text or its number in `list`. For any session but the chat session the line is taken off (no page
                         shows its lines). The chat session's line is not removed: it is kept, marked done with the time and its result link, in the
@@ -39,7 +41,9 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         for SALA_MOTION_STALE_AFTER seconds (10800, three hours; off or 0 turns it off) gets ONE message with its number, text and hours open: if
                         the answer was given, mark the line done now, else answer now with what there is, then mark it done. It is remembered on the line
                         ("nudged": epoch seconds of the last reminder) and sent again only after SALA_MOTION_STALE_REPEAT seconds (43200, twelve hours) while the line
-                        is still open. A line whose item notice is due gets only that notice in the pass, and the notice starts the reminder's repeat clock too (it sets "nudged").
+                        is still open. An open line that names NO item is held to the hour the owner is promised instead: SALA_MOTION_STALE_AFTER_NOITEM seconds
+                        (3600, one hour; off or 0 turns it off) and SALA_MOTION_STALE_REPEAT_NOITEM (7200, two hours); its message says to answer now and mark it done, or,
+                        for a job that takes longer, to `salamander motion drop N --why "<reason>"` and keep the job on its board item. A line whose item notice is due gets only that notice in the pass, and the notice starts the reminder's repeat clock too (it sets "nudged").
 
   --for NAME            the session whose lines these are (default: the session this command runs in; outside a session it is required)
 
@@ -60,10 +64,10 @@ the board here: nothing new to configure) and tells a session through the same i
 live, 3 paused, 4 no inbox). A line is marked told (or nudged) only after the push was delivered, under the lock and only if it is still the same open line (with the same item for told); a
 failed or refused push marks nothing and is tried again at the next pass. One pass at a time: a second one that starts while one runs does nothing.
 
-Tests: SALA_MOTION_DIR (the folder), SALA_MOTION_NOW (the clock, epoch seconds), SALA_MOTION_STALE_AFTER and SALA_MOTION_STALE_REPEAT (seconds, above), SALA_MOTION_SELF (the caller's own session name, which the shell
+Tests: SALA_MOTION_DIR (the folder), SALA_MOTION_NOW (the clock, epoch seconds), SALA_MOTION_STALE_AFTER, SALA_MOTION_STALE_REPEAT, SALA_MOTION_STALE_AFTER_NOITEM and SALA_MOTION_STALE_REPEAT_NOITEM (seconds, above), SALA_MOTION_SELF (the caller's own session name, which the shell
 wrapper reads from sala's registry), SALA_MOTION_ITEM_CMD (the read of one item: a command, the item id appended; default `python3 <client.py> get item-record`),
 SALA_MOTION_TELL_CMD (the push: a command, the session name appended, the text on stdin; default `bash lib/cipoll-tell.sh`).
-Exit: 0 done, 1 refused or failed, 2 usage.
+Exit: 0 done, 1 refused or failed, 2 usage (a refused add --item on a lead's open item is 2 too).
 """
 import fcntl
 import json
@@ -196,8 +200,10 @@ def save(d, path, lines):
 ITEM_TIMEOUT = 30
 ADD_ITEM_TIMEOUT = 10
 CLOSED_NOTICE = "motion: that item is already completed (%s); the line is added all the same"
-LEAD_WARNING = ("motion: An On it line is only for an answer the owner asked you for; a build item's result reaches him from the board at completion; "
-                "remove it unless he asked for an answer here.")
+LEAD_REFUSAL = ("refused: item %s is a build item moved by a lead session, and its result reaches the owner from the board at completion; an On it line on it "
+                "would stay for days, because only the session takes a line off. An On it line is only for an answer the owner asked you for. "
+                "Pass --asked only if the owner asked you for this answer in his last message and it comes within about an hour. "
+                "Otherwise drop --item or the line, and keep the job on the item.")
 LEAD_SUFFIX = "-engineer"   # a project lead session's name
 TELL_TIMEOUT = 40
 
@@ -243,11 +249,22 @@ def notice_text(session, row, number):
             % (number, row["text"], row["item"], number))
 
 
-def stale_text(row, number, hours, repeat_hours):
-    return ("[sala motion] Your \"On it\" line %d (%s) has been open for %d hours. If you already answered in the chat, mark it done now with `salamander motion done %d`; "
+def span(seconds):
+    """Whole minutes under 2 hours, else whole hours: how long a line has been open, or the repeat time, in words."""
+    return "%d minutes" % (seconds // 60) if seconds < 7200 else "%d hours" % (seconds // 3600)
+
+
+def stale_text(row, number, open_for, repeat):
+    if "item" not in row:
+        return ("[sala motion] Your \"On it\" line %d (%s) has been open for %s. A line with no board item is for an answer within the hour: "
+                "answer now and mark it done with `salamander motion done %d`; if it is a job that takes longer, take the line off with "
+                "`salamander motion drop %d --why \"<reason>\"` and keep the job on its board item. "
+                "(An automatic message from salamander, not from the owner. It is sent again after %s if the line is still open.)"
+                % (number, row["text"], open_for, number, number, repeat))
+    return ("[sala motion] Your \"On it\" line %d (%s) has been open for %s. If you already answered in the chat, mark it done now with `salamander motion done %d`; "
             "if not, answer now with what you have or the new state, then mark it done. "
-            "(An automatic message from salamander, not from the owner. It is sent again after %d hours if the line is still open.)"
-            % (number, row["text"], hours, number, repeat_hours))
+            "(An automatic message from salamander, not from the owner. It is sent again after %s if the line is still open.)"
+            % (number, row["text"], open_for, number, repeat))
 
 
 def knob(name, default, off_ok=False):
@@ -282,6 +299,8 @@ def notify(only, dry):
     tell_cmd = shlex.split(os.environ.get("SALA_MOTION_TELL_CMD", ""))
     stale_after = knob("SALA_MOTION_STALE_AFTER", 10800, off_ok=True)
     repeat = knob("SALA_MOTION_STALE_REPEAT", 43200)
+    after_noitem = knob("SALA_MOTION_STALE_AFTER_NOITEM", 3600, off_ok=True)   # a line with no item: the owner was promised an answer within the hour
+    repeat_noitem = knob("SALA_MOTION_STALE_REPEAT_NOITEM", 7200)
     t = now()
     work = []   # (session, row, its number): open lines whose item notice has not been sent
     open_lines = []   # every open line, for the reminder
@@ -296,10 +315,11 @@ def notify(only, dry):
                 work.append((fn[:-5], r, k + 1))
     due = set()   # (session, text) of the lines whose item notice is due in this pass: they get no reminder
     stale = []
-    if stale_after is not None:
-        for session, r, number in open_lines:
-            if t - r["at"] >= stale_after and ("nudged" not in r or t - r["nudged"] >= repeat):
-                stale.append((session, r, number))
+    for session, r, number in open_lines:
+        noitem = "item" not in r
+        after, again = (after_noitem, repeat_noitem) if noitem else (stale_after, repeat)
+        if after is not None and t - r["at"] >= after and ("nudged" not in r or t - r["nudged"] >= again):
+            stale.append((session, r, number))
     if not work and not stale:
         return 0
     lockfd = os.open(os.path.join(d, ".notify.lock"), os.O_RDWR | os.O_CREAT, 0o600)
@@ -339,15 +359,15 @@ def notify(only, dry):
         for session, row, number in stale:
             if (session, row["text"]) in due:
                 continue
-            hours = (t - row["at"]) // 3600
+            open_for = span(t - row["at"])
             if dry:
-                log("would remind %s: line %d (%s) has been open for %d hours" % (session, number, row["text"], hours))
+                log("would remind %s: line %d (%s) has been open for %s" % (session, number, row["text"], open_for))
                 continue
-            ok, why = send(tell_cmd, session, stale_text(row, number, hours, repeat // 3600))
+            ok, why = send(tell_cmd, session, stale_text(row, number, open_for, span(repeat_noitem if "item" not in row else repeat)))
             if not ok:
                 log("%s: not reminded about line %d (%s); tried again at the next pass" % (session, number, why))
             elif mark_nudged(d, session, row["text"], t):
-                log("reminded %s: line %d (%s) has been open for %d hours" % (session, number, row["text"], hours))
+                log("reminded %s: line %d (%s) has been open for %s" % (session, number, row["text"], open_for))
             else:
                 log("reminded %s about line %d, but the line changed meanwhile and carries no mark" % (session, number))
         return 0
@@ -395,6 +415,7 @@ def main(argv):
     named = False   # --for given (notify covers every session unless it is)
     link = None
     item = None
+    asked = False
     why = None
     args = []
     as_json = False
@@ -436,6 +457,8 @@ def main(argv):
             continue
         elif a.startswith("--item="):
             item = a[len("--item="):]
+        elif a == "--asked":
+            asked = True
         elif a == "--json":
             as_json = True
         elif a == "--dry-run":
@@ -444,7 +467,7 @@ def main(argv):
             args.append(a)
         i += 1
     if not args:
-        die("usage: sala motion add \"<line>\" | done \"<line>\"|N [--link URL] | drop \"<line>\"|N --why \"<reason>\" | clear | list [--json] | notify [--dry-run]   [--for NAME]", 2)
+        die("usage: sala motion add \"<line>\" [--item ID [--asked]] | done \"<line>\"|N [--link URL] | drop \"<line>\"|N --why \"<reason>\" | clear | list [--json] | notify [--dry-run]   [--for NAME]", 2)
     verb, rest = args[0], args[1:]
     if verb not in ("add", "done", "drop", "clear", "list", "notify"):
         die("unknown verb '%s' (add, done, drop, clear, list, notify)" % verb, 2)
@@ -468,6 +491,8 @@ def main(argv):
         why = clean_text(why or "")
         if not 3 <= len(why) <= 200:
             die("drop needs --why \"<reason>\" of 3 to 200 characters (%s)" % ("none given" if not why else "%d given" % len(why)), 2)
+    if asked and verb != "add":
+        die("--asked is for add", 2)
     if item is not None and verb != "add":
         die("--item is for add", 2)
     if item is not None and not ITEM_RE.fullmatch(item):
@@ -481,12 +506,13 @@ def main(argv):
     if verb in ("add", "done", "drop") and len(rest) != 1:
         die("sala motion %s takes one argument (quote the line)" % verb, 2)
 
-    closed = lead = False   # `add --item`: the board says the item is already completed, or is moved by a lead session other than the chat session (said after the add; the add never waits on the board for more than ADD_ITEM_TIMEOUT)
+    closed = False   # `add --item`: the board says the item is already completed (said after the add; the add never waits on the board for more than ADD_ITEM_TIMEOUT)
     if verb == "add" and item is not None:
         item_cmd = shlex.split(os.environ.get("SALA_MOTION_ITEM_CMD", ""))
         verdict, _why, mover = read_item_record(item_cmd, item, ADD_ITEM_TIMEOUT) if item_cmd else ("unreadable", "", "")
         closed = verdict == "completed"
-        lead = verdict == "open" and mover.endswith(LEAD_SUFFIX) and mover != chat_session()
+        if verdict == "open" and mover.endswith(LEAD_SUFFIX) and mover != chat_session() and not asked:
+            die(LEAD_REFUSAL % item, 2)   # before any write: nothing is added or changed
     chat = name == chat_session()   # only this session's lines are on a page, so only its done lines wait for the owner
     d = folder()
     os.makedirs(d, mode=0o700, exist_ok=True)
@@ -531,8 +557,6 @@ def main(argv):
                 print("motion: already listed, its item is now %s (%d of %d open)" % (item, sum(1 for r in lines if "done" not in r), MAX_LINES))
                 if closed:
                     print(CLOSED_NOTICE % item)
-                if lead:
-                    print(LEAD_WARNING)
                 return 0
             if same:
                 print("motion: already listed, nothing changed (%d of %d open)" % (sum(1 for r in lines if "done" not in r), MAX_LINES))
@@ -550,8 +574,6 @@ def main(argv):
             print("motion: added (%d of %d open): %s" % (sum(1 for r in lines if "done" not in r), MAX_LINES, text))
             if closed:
                 print(CLOSED_NOTICE % item)
-            if lead:
-                print(LEAD_WARNING)
             return 0
         # done (and drop, which picks the line the same way): the chat session's line stays, marked, until the owner confirms it or replies to it on the page; another session's is taken off
         want = rest[0].strip()
