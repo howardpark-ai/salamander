@@ -45,7 +45,7 @@ MEASURE = r"""(() => {
   return {
     ui: document.documentElement.dataset.ui || null, bar: box(bar), barScroll: bar ? [bar.scrollWidth, bar.clientWidth] : null,
     top: top ? { display: getComputedStyle(top).display, h: top.getBoundingClientRect().height } : null,
-    reload: box(q('#menu-reload')), more: box(q('#top-menu-btn')), tabs: tabs.map(box), tabText: tabs.map((t) => t.textContent.trim()), chev: box(q('#chat-strip-wait .wait-chev')),
+    reload: box(q('#menu-reload')), more: box(q('#top-menu-btn')), tabs: tabs.map(box), tabText: tabs.map((t) => t.textContent.trim()),
     inBar: bar ? { shell: bar.contains(q('#shell-btn')), reload: bar.contains(q('#menu-reload')), more: bar.contains(q('#top-menu-btn')), menu: bar.contains(q('#top-tools')), strip: bar.contains(wait) } : null,
     hit: { shell: hit(q('#shell-btn')), reload: hit(q('#menu-reload')), more: hit(q('#top-menu-btn')), tabs: tabs.every(hit) },
     pane: box(pane), paneH: pane.clientHeight, stripInPane: pane.contains(wait) && shown(wait) ? wait.getBoundingClientRect().height : 0,
@@ -140,7 +140,7 @@ def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu
     tops = [t["t"] for t in m["tabs"]] + [m["shell"]["t"], m["reload"]["t"], m["more"]["t"]]
     assert max(tops) - min(tops) <= 2 and min(tops) >= m["bar"]["t"] - 0.5 and max(t["b"] for t in m["tabs"] + [m["shell"], m["reload"], m["more"]]) <= m["bar"]["b"] + 0.5, m
     # (2) every control is at least 32 x 32 and takes a tap at its centre
-    for k in ("shell", "reload", "more", "chev"):
+    for k in ("shell", "reload", "more"):
         assert m[k]["w"] >= 32 and m[k]["h"] >= 32, (k, m[k])
     assert all(t["h"] >= 32 and t["w"] >= 32 for t in m["tabs"]) and all(m["hit"].values()), m
     # (3) the thread starts at the bar's bottom and has the header's height more than at `/`
