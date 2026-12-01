@@ -2,14 +2,15 @@
 version line's script, none of it needing a browser (the browser's side is test_v3_shell_ui.py).
 
 What is held:
-  - /v3 and the views under it answer with the page `/` serves plus `<html data-ui="v3">`, the v3 style sheet and script and the right
+  - /v3 and the views under it answer with the page `/old/` serves plus `<html data-ui="v3">`, the v3 style sheet and script and the right
     <base>; a path that is no view is a 404, as for the old paths;
-  - the page at `/` with SALA_WEB_V3_LINK off is the same bytes as the markup without the v3 blocks: no v3 attribute, script, style sheet or row;
-  - static/address.js, run under node: on /v3 a view's path has "v3/" in front, and reads back; a link of before (#s=<name>) is written to the
-    prefixed path there and to the plain one on the old page;
+  - the page at `/old/` is the same bytes as the markup without the v3 blocks: `<html data-ui="old">`, no v3 script or style sheet, the row to /v3;
+  - static/address.js, run under node: on /v3 a view's path has "v3/" in front, on /old/ "old/", and reads back; a link of before (#s=<name>) is
+    written to the prefixed path on each;
   - /api/config carries `salaVersion` from `sala --version`: absent when the command fails or prints nothing, the first line trimmed to 40
     characters, and the command is not run for each request (once, then in the background every 10 minutes);
-  - the old menu's row that opens /v3 is in the old page only with SALA_WEB_V3_LINK on, and its words are in both tables;
+  - the old menu's row that opens /v3 is in the old page always (never in /v3), the /v3 menu's row that opens /old/ is in v3-menu.js, and their
+    words are in both tables;
   - static/v3.js, run under node, draws the version line from the page's own api/config answers and makes no request of its own.
 
 What a wrong answer costs: a change to the page the owner uses every day (the old page's bytes), an address that reads as another view, a
@@ -32,13 +33,16 @@ from starlette.testclient import TestClient
 
 from sala_web import app as A
 from sala_web import pageversion as PV
-from sala_web.config import Settings, v3_link
+from sala_web.config import Settings
 from test_i18n import EN, KO
 
 NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(not NODE, reason="node is not installed")
 INDEX = A.STATIC / "index.html"
 BASE = re.compile(r'<base href="([^"]*)">')
+OLD_VIEWS = {"/old/": "../", "/old/overview": "../", "/old/schedules": "../", "/old/machines": "../", "/old/usage": "../", "/old/new": "../",
+             "/old/side": "../", "/old/search": "../", "/old/harness": "../", "/old/lane/api": "../../", "/old/s/x": "../../", "/old/s/a%2Fb": "../../",
+             "/old/s/a/b": "../../../", "/old/side?item%2338": "../", "/old/s/x?debug=timing": "../../"}
 VIEWS = {"/v3": "./", "/v3/overview": "../", "/v3/schedules": "../", "/v3/machines": "../", "/v3/usage": "../", "/v3/new": "../",
          "/v3/side": "../", "/v3/search": "../", "/v3/lane/api": "../../", "/v3/s/x": "../../", "/v3/s/a%2Fb": "../../",
          "/v3/s/a/b": "../../../", "/v3/side?item%2338": "../", "/v3/s/x?debug=timing": "../../"}
@@ -112,34 +116,57 @@ def test_the_old_terminal_query_redirects_from_v3_as_from_the_root(client):
     assert (got.status_code, got.headers["location"]) == (want.status_code, want.headers["location"]) == (302, "/terminal?arg=demo")
 
 
-def test_a_v3_address_takes_the_methods_the_root_takes_and_no_other(client):
+def test_a_v3_address_takes_the_methods_the_old_page_takes_and_no_other(client):
     for method in ("HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
-        want = client.request(method, "/", follow_redirects=False)
+        want = client.request(method, "/old/", follow_redirects=False)
         got = client.request(method, "/v3", follow_redirects=False)
         assert got.status_code == want.status_code and got.headers.get("allow") == want.headers.get("allow"), method
 
 
-# ── the old page is the same bytes ───────────────────────────────────────────
-def golden(base: str = "./") -> str:
-    """The page text of the old page: index.html with the v3 blocks and the entry row cut out, its tokens filled as the page at `/` fills them
+# ── the old page ─────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("path", OLD_VIEWS)
+def test_an_old_address_serves_the_page_with_the_old_attribute_and_no_v3_script_or_sheet(client, path):
+    r = client.get(path, follow_redirects=False)
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+    assert BASE.findall(r.text) == [OLD_VIEWS[path]]
+    assert re.search(r'<html lang="[a-z]+" data-ui="old">', r.text)
+    assert "static/v3." not in r.text and 'id="v3-bar"' not in r.text and "{{" not in r.text
+    for root in ("https://sala.example.test/", "https://sala.example.test/some/prefix/"):
+        assert urljoin(urljoin(root + path[1:], OLD_VIEWS[path]), "static/address.js") == root + "static/address.js"
+
+
+def test_a_bare_old_is_a_relative_redirect_to_the_old_root_and_a_path_that_is_no_view_is_not_found(client):
+    r = client.get("/old", follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (302, "old/")
+    assert urljoin("https://sala.example.test/some/prefix/old", "old/") == "https://sala.example.test/some/prefix/old/"
+    for path in ("/old/nope", "/old/s/", "/old/lane", "/old/lane/a/b", "/old/overview/x", "/old/old/", "/old/v3", "/old/Overview", "/oldx"):
+        assert client.get(path, follow_redirects=False).status_code == 404, path
+
+
+def test_the_old_terminal_query_redirects_from_old_as_from_the_root(client):
+    got = client.get("/old/?arg=demo", follow_redirects=False)
+    assert (got.status_code, got.headers["location"]) == (302, "/terminal?arg=demo")
+
+
+def golden(base: str = "../") -> str:
+    """The page text of the old page: index.html with the v3 blocks cut out and the entry row's marks dropped, its tokens filled as the page at `/old/` fills them
     (no chat session, the help session the tests set, the saved language "en")."""
     text = INDEX.read_text()
-    for tag in ("v3", "v3link", "chatboot"):
+    for tag in ("v3", "chatboot"):
         text = re.sub(rf"<!--{tag}-->.*?<!--/{tag}-->\n", "", text, flags=re.S)
+    text = text.replace("<!--v3link-->", "").replace("<!--/v3link-->", "")
     page, styles = PV.versions(A.STATIC)
     return (text.replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles).replace("{{brand}}", "salamander")
-            .replace("{{owner}}", escape("Rowan")).replace("{{lang}}", "en").replace("{{base}}", base).replace("{{ui}}", "")
-            .replace("{{help}}", "help-session"))
+            .replace("{{owner}}", escape("Rowan")).replace("{{lang}}", "en").replace("{{base}}", base).replace("{{ui}}", ' data-ui="old"')
+            .replace("{{pre}}", "old/").replace("{{help}}", "help-session"))
 
 
-@pytest.mark.parametrize("path, base", [("/", "./"), ("/overview", "./"), ("/s/demo", "../"), ("/lane/api", "../")])
-def test_the_old_page_with_the_v3_link_off_is_the_markup_without_the_v3_blocks_byte_for_byte(client, monkeypatch, path, base):
+@pytest.mark.parametrize("path, base", [("/old/", "../"), ("/old/overview", "../"), ("/old/s/demo", "../../"), ("/old/lane/api", "../../")])
+def test_the_old_page_is_the_markup_without_the_v3_blocks_byte_for_byte(client, monkeypatch, path, base):
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-    monkeypatch.delenv("SALA_WEB_V3_LINK", raising=False)
     served = client.get(path).text
     assert served == golden(base)
-    assert "v3" not in served.replace("sala-web-version", "").lower()
-    assert "data-ui" not in served and "static/v3." not in served and "v3-entry" not in served and "v3link" not in served
+    assert "static/v3." not in served and "v3link" not in served and "<!--v3" not in served and 'data-ui="v3"' not in served
 
 
 def test_the_markers_are_on_a_line_of_their_own_so_cutting_them_leaves_the_old_markup():
@@ -150,41 +177,38 @@ def test_the_markers_are_on_a_line_of_their_own_so_cutting_them_leaves_the_old_m
             assert m.start() == 0 or text[m.start() - 1] == "\n", "a block starts a line"
 
 
-# ── the entry row of the old menu ────────────────────────────────────────────
-@pytest.mark.parametrize("value, on", [("1", True), ("on", True), ("Yes", True), ("true", True), ("", False), ("0", False), ("off", False),
-                                       ("no", False), ("maybe", False)])
-def test_the_setting_is_on_only_for_a_word_that_means_on(monkeypatch, value, on):
-    monkeypatch.setenv("SALA_WEB_V3_LINK", value)
-    assert v3_link() is on
+def test_the_markup_s_links_to_the_page_s_views_carry_its_prefix_so_none_opens_the_other_page_by_a_redirect(client):
+    for path, pre in {"/old/": "old/", "/v3": "v3/"}.items():
+        hrefs = re.findall(r'<a [^>]*\bhref="([^"]*)"', client.get(path).text)
+        assert f"{pre}overview" in hrefs and f"{pre}new" in hrefs and f"{pre}harness" in hrefs and f"{pre}side" in hrefs
+        bare = [h for h in hrefs if re.match(r"(s/|lane/|overview|schedules|machines|usage|new|side|search|harness)", h)]
+        assert bare == [], f"{path}: a link that reaches its page only through a redirect: {bare}"
 
 
-def test_the_setting_is_off_by_default(monkeypatch):
-    monkeypatch.delenv("SALA_WEB_V3_LINK", raising=False)
-    assert v3_link() is False
-
-
-@pytest.mark.parametrize("path, base", [("/", "./"), ("/overview", "./"), ("/s/demo", "../"), ("/lane/api", "../")])
-def test_the_entry_row_is_the_last_row_of_the_old_menu_with_the_setting_on_and_only_there(client, monkeypatch, path, base):
-    monkeypatch.setenv("SALA_WEB_V3_LINK", "on")
+# ── the switch rows: the old menu to /v3, the /v3 menu to /old/ ──────────────
+@pytest.mark.parametrize("path, base", [("/old/", "../"), ("/old/overview", "../"), ("/old/s/demo", "../../"), ("/old/lane/api", "../../")])
+def test_the_entry_row_is_the_last_row_of_the_old_menu_always_and_only_there(client, path, base):
     page = client.get(path).text
     row = re.search(r'<a id="v3-entry" class="row-menu-item" href="v3" data-i18n="v3\.entry\.open">Open the new page</a>', page)
     assert row and page.index('id="top-tools"') < row.start() < page.index("</header>")
-    assert page[row.end():].lstrip().startswith("<!--/v3link-->") and page[row.end():].split("</div>", 1)[0].count("<") <= 2
+    assert page[row.end():].lstrip().startswith("</div>") and page[row.end():].split("</div>", 1)[0].count("<") <= 1
     assert urljoin(urljoin("https://sala.example.test/" + path[1:], base), "v3") == "https://sala.example.test/v3"
-    # the rest of the old page is what it is with the setting off
-    assert re.sub(r"<!--v3link-->.*?<!--/v3link-->\n", "", page, flags=re.S) == golden(base)
-    monkeypatch.setenv("SALA_WEB_V3_LINK", "off")
-    assert "v3-entry" not in client.get(path).text
-    monkeypatch.setenv("SALA_WEB_V3_LINK", "on")
     for v3 in ("/v3", "/v3/s/demo"):
         assert "v3-entry" not in client.get(v3).text, "the page it opens has no row that opens itself"
-    assert client.get("/v3").status_code == 200
 
 
-def test_the_entry_row_s_words_are_in_both_tables_and_the_korean_is_escaped():
+def test_the_switch_rows_words_are_in_both_tables_and_the_korean_is_escaped():
     assert EN["v3.entry.open"] == "Open the new page" and KO["v3.entry.open"] and KO["v3.entry.open"] != EN["v3.entry.open"]
+    assert EN["v3.menu.old"] == "Open the old page" and KO["v3.menu.old"] and KO["v3.menu.old"] != EN["v3.menu.old"]
     ko = (A.STATIC / "i18n-ko.js").read_bytes()
-    assert ko.isascii() and b'"v3.entry.open": "\\u' in ko
+    assert ko.isascii() and b'"v3.entry.open": "\\u' in ko and b'"v3.menu.old": "\\u' in ko
+
+
+def test_the_v3_menu_has_one_row_to_the_old_page_after_the_screens_and_never_first():
+    js = (A.STATIC / "v3-menu.js").read_text()
+    assert re.search(r'el\("a", \{ class: "v3-row v3-link", id: "v3-go-old", href: "old/", text: "v3\.menu\.old" \}\)', js)
+    assert js.count("v3-go-old") == 1 and js.count('href: "old/"') == 1
+    assert 'section("screens", "v3.menu.screens", ...links, oldRow)' in js, "after Chat, Overview and Pages"
 
 
 # ── api/config: the version line ─────────────────────────────────────────────
@@ -362,24 +386,50 @@ def test_on_v3_a_view_becomes_its_path_under_v3_and_the_path_is_read_back_as_the
 
 @needs_node
 @pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
-def test_on_v3_a_path_without_the_prefix_is_no_view_and_on_the_old_page_a_v3_path_is_none_either(root):
+def test_on_old_a_view_becomes_its_path_under_old_and_the_path_is_read_back_as_the_view(root):
+    cases = [[view, "old/" + path, "../" * path.count("/") + "../" if path.count("/") else "../"] for view, path in FORMS]
+    cases.append(["", "old/", "../"])
     got = run_node(f"""const root = {json.dumps(root)};
-      const v3 = load(root + "v3", "./", "v3"), old = load(root, "./", "");
-      const at = (page, p) => page.A.read(new URL(root + p));
-      console.log(JSON.stringify([at(v3, "s/demo"), at(v3, "overview"), at(v3, ""), at(v3, "v3/s/demo"), at(v3, "v3"), at(v3, "v3/"), at(v3, "v3x"),
-        at(old, "v3/s/demo"), at(old, "v3"), at(old, "s/demo"), at(old, "")]));""")
-    assert got == [None, None, None, "#s=demo", "", "", None, None, None, "#s=demo", ""]
+      console.log(JSON.stringify({json.dumps(cases)}.map(([view, path, base]) => {{
+        const from = load(root, "./", "old").A.url(view), at = load(root + path, base, "old");
+        return [view, from, at.A.here(), at.replaced.length, at.A.url("#usage"), load(root, "./", "old").A.path(view)]; }})));""")
+    for (view, path, _), row in zip(cases, got, strict=True):
+        assert row == [view, root + path, view, 0, root + "old/usage", path], row
 
 
 @needs_node
 @pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
-def test_a_link_of_before_is_written_to_the_prefixed_path_on_v3_and_to_the_plain_path_on_the_old_page(root):
+def test_on_old_the_chat_view_is_none_and_the_fallback_is_the_overview_whatever_the_chat_session(root):
+    got = run_node(f"""const root = {json.dumps(root)};
+      const old = load(root + "old/", "../", "old").A, v3 = load(root + "v3", "./", "v3").A;
+      console.log(JSON.stringify([old.path("#chat"), old.fallback(true), old.fallback(false), v3.path("#chat"), v3.fallback(true),
+        load(root + "old/chat", "../", "old").A.here()]));""")
+    assert got == [None, "#sessions", "#sessions", "v3/chat", "#chat", ""]
+
+
+@needs_node
+@pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
+def test_on_v3_a_path_without_the_prefix_is_no_view_and_on_old_the_v3_paths_are_none_either(root):
+    got = run_node(f"""const root = {json.dumps(root)};
+      const v3 = load(root + "v3", "./", "v3"), old = load(root + "old/", "../", "old");
+      const at = (page, p) => page.A.read(new URL(root + p));
+      console.log(JSON.stringify([at(v3, "s/demo"), at(v3, "overview"), at(v3, ""), at(v3, "v3/s/demo"), at(v3, "v3"), at(v3, "v3/"), at(v3, "v3x"),
+        at(v3, "old/s/demo"), at(old, "v3/s/demo"), at(old, "v3"), at(old, "s/demo"), at(old, ""), at(old, "old/s/demo"), at(old, "old"), at(old, "old/"),
+        at(old, "oldx"), at(old, "old/overview")]));""")
+    assert got == [None, None, None, "#s=demo", "", "", None, None, None, None, None, None, "#s=demo", "", "", None, "#sessions"]
+
+
+@needs_node
+@pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
+def test_a_link_of_before_is_written_to_the_prefixed_path_on_v3_and_on_old_and_to_the_plain_path_with_no_ui_attribute(root):
     got = run_node(f"""const root = {json.dumps(root)};
       const run = (path, base, ui, hash) => {{ const p = load(root + path + hash, base, ui); return [p.replaced, p.A.here()]; }};
       console.log(JSON.stringify([run("v3", "./", "v3", "#s=demo-main"), run("v3", "./", "v3", "#sessions"), run("", "./", "", "#s=demo-main"),
-        run("", "./", "", "#sessions"), run("v3/overview", "../", "v3", ""), run("overview", "./", "", "")]));""")
+        run("", "./", "", "#sessions"), run("v3/overview", "../", "v3", ""), run("overview", "./", "", ""), run("old/", "../", "old", "#s=demo-main"),
+        run("old/", "../", "old", "#sessions"), run("old/overview", "../", "old", ""), run("old/", "../", "old", "")]));""")
     assert got == [[[root + "v3/s/demo-main"], "#s=demo-main"], [[root + "v3/overview"], "#sessions"],
-                   [[root + "s/demo-main"], "#s=demo-main"], [[root + "overview"], "#sessions"], [[], "#sessions"], [[], "#sessions"]]
+                   [[root + "s/demo-main"], "#s=demo-main"], [[root + "overview"], "#sessions"], [[], "#sessions"], [[], "#sessions"],
+                   [[root + "old/s/demo-main"], "#s=demo-main"], [[root + "old/overview"], "#sessions"], [[], "#sessions"], [[], ""]]
 
 
 @needs_node

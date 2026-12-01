@@ -114,7 +114,10 @@ def test_the_request_cannot_change_the_target(client, on):
 def test_nothing_but_a_bare_integer_is_ever_redirected(client, on, path):
     on()
     r = get(client, path)
-    assert r.status_code != 302 and "location" not in r.headers, (path, r.status_code, r.headers.get("location"))   # the client may fold "/mockup/.." to "/"
+    if path == "/mockup/..":   # the client folds it to "/", the root's own 302 to the v3 page: the one redirect that may answer, and never to a Canvas
+        assert r.headers.get("location") in (None, "./v3"), (path, r.status_code, r.headers.get("location"))
+        return
+    assert r.status_code != 302 and "location" not in r.headers, (path, r.status_code, r.headers.get("location"))
 
 
 @pytest.mark.parametrize("path", ["/mockup/abc", "/mockup/3/", "/mockup/3/evil.example", "/mockup/-3", "/mockup/3%20", "/mockup/1234567890123456", "/mockup"])

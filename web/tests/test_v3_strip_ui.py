@@ -47,10 +47,10 @@ STUB = """(() => { if (window.top !== window) return; const real = window.fetch.
 
 def test_v3_loads_the_script_and_the_sheet_and_the_old_page_does_not(tmp_path):
     client = app_client(tmp_path)
-    new, old = client.get("/v3").text, client.get("/").text
+    new, old = client.get("/v3").text, client.get("/old/").text
     assert 'href="static/v3-strip.css' in new and 'src="static/v3-strip.js' in new
     assert new.index("static/v3.js") < new.index("static/v3-strip.js") < new.index("static/app.js")
-    assert "v3-strip" not in old and 'data-ui' not in old
+    assert "v3-strip" not in old and 'data-ui="v3"' not in old
 
 
 def test_every_rule_of_the_sheet_is_under_the_v3_scope():

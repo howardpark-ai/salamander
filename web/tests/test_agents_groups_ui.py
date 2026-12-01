@@ -66,7 +66,7 @@ def open_agents(browser, served, rows=ROWS, held=None, width=1280, links=None) -
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub(rows, held or {})})
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": False})
-    browser.send("Page.navigate", {"url": served["url"] + "/#sessions"})
+    browser.send("Page.navigate", {"url": served["url"] + "/old/#sessions"})
     want = f"document.querySelectorAll('#sp-table tbody tr td a').length === {len(rows) if links is None else links}"
     assert wait_for(browser, f"document.readyState === 'complete' && !!({want})", 30.0)
     browser.settle("document.getElementById('overview-pane')")

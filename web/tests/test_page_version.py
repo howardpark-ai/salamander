@@ -123,7 +123,7 @@ def test_a_server_restart_on_a_new_commit_with_the_same_page_files_gives_the_sam
 def test_the_config_the_page_and_the_stream_carry_the_same_pair(tmp_path, monkeypatch):
     c = _client(tmp_path, monkeypatch, STATIC, "ccccccc")
     cfg = c.get("/api/config").json()
-    html = c.get("/").text
+    html = c.get("/old/").text
     assert f'content="{cfg["version"]}"' in html and f'content="{cfg["styles"]}"' in html
     assert cfg["version"] != cfg["styles"]
     # the terminal page names its sheets by the styles version too

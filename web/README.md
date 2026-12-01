@@ -1113,32 +1113,38 @@ registry, so a retired pane stops being asked on the next round.
 
 ## Addresses
 
-Every view has a path of its own: `/s/<name>` (a session), `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`,
-`/new`, `/side?<what to prefill>` and `/search?<query>`. The server answers each with the page it serves at `/`, by the same handler
-(`GET /s/` with no name, and any other path, is a 404), so a reload and a shared link open the view and a sign-in proxy treats them as
-it treats `/`. All of them are relative to the app's root, so a proxy may serve the app under a path prefix: the page carries a
-`<base href>` (`./`, or `../` on `s/<name>` and `lane/<id>`), which `static/address.js` fixes to the root's full address before the
-page's address changes. A link of before these paths (`/#s=<name>`, `/#sessions`, `/#side=<id>`, …) still opens its view: the server
-only sees `/`, and the page rewrites the address to the view's path in place, adding no history entry (`tests/test_addresses.py`,
-`tests/test_addresses_ui.py`).
+Every view has a path of its own: `s/<name>` (a session), `overview`, `schedules`, `machines`, `usage`, `lane/<id>`,
+`new`, `side?<what to prefill>` and `search?<query>`. The new page serves them under `/v3` (`/v3/s/<name>`, `/v3/overview`, …; the root is `/v3`),
+the old page under `/old/` (`/old/s/<name>`, `/old/overview`, …; the root is `/old/`, and a bare `/old` is a 302 to it). The root `/` and the paths
+the views had before (`/s/<name>`, `/overview`, `/lane/<id>`, …) are a relative 302 to the same path under `/v3`, the query kept (the old `/?arg=`
+redirect to `/terminal` comes first), so a link written earlier, and the installed app's start address (`./`), open the new page. Each view's path is
+served by the same handler as its page's root (`GET /old/s/` with no name, and any other path, is a 404), so a reload and a shared link open the view
+and a sign-in proxy treats them as it treats the root. All of them are relative to the app's root, so a proxy may serve the app under a path prefix:
+the page carries a `<base href>` (`./`, or `../` on a path one folder deeper), which `static/address.js` fixes to the root's full address before the
+page's address changes. A link of before these paths (`/#s=<name>`, `/#sessions`, `/#side=<id>`, …) leads to `/v3` by the redirect (the server only
+sees `/`), and a link with a view after the `#` opened in a page is rewritten to the view's path in place, adding no history entry
+(`tests/test_addresses.py`, `tests/test_addresses_ui.py`).
+
+Each page's menu has a row to the other: the old page's ⋯ menu, "Open the new page" (a link to `/v3`), and the new page's ⋯ menu, "Open the old page"
+(a link to `/old/`), the last row of its Screens group. Both are a full-page navigation in the same window.
 
 ### The page at /v3
 
-A second page is built beside this one, one screen at a time, and is served at `/v3` and `/v3/<view>` (`/v3/s/<name>`, `/v3/overview`,
+The new page is served at `/v3` and `/v3/<view>` (`/v3/s/<name>`, `/v3/overview`,
 `/v3/schedules`, `/v3/machines`, `/v3/usage`, `/v3/lane/<id>`, `/v3/new`, `/v3/side`, `/v3/search`; any other path is a 404, as for the old
-ones). It is this page, not a copy: the same `index.html` and `app.js`, with `<html data-ui="v3">`, the script `static/v3.js` and the style
+ones). It is the old page's code, not a copy: the same `index.html` and `app.js`, with `<html data-ui="v3">`, the script `static/v3.js` and the style
 sheet `static/v3.css` added (the server writes the block between `<!--v3-->` and `<!--/v3-->` into the page at `/v3` and drops it from every
-other address, so the page at `/` is the same bytes as without it; `tests/test_v3_shell.py` compares them). Every rule in `v3.css` sits under
-`html[data-ui="v3"]`. `static/address.js` reads the attribute: on `/v3` a view's path has `v3/` in front (`v3/s/<name>`, and `v3` for the root)
-and a path without it is no view of that page; the `<base>` still climbs back to the app's root.
+other address, so the page at `/old/` is the same bytes as without it, but for its `data-ui="old"`; `tests/test_v3_shell.py` compares them). Every rule in `v3.css` sits under
+`html[data-ui="v3"]`. `static/address.js` reads the attribute: on `/v3` a view's path has `v3/` in front (`v3/s/<name>`, and `v3` for the root),
+on `/old/` `old/` (`old/s/<name>`, and `old/` for the root), and a path without it is no view of that page; the `<base>` still climbs back to the app's root.
 
-The bare `/v3` (no view in its path or hash) is the same page for every launch, and the page opens its default view: the chat view (`/v3/chat`) when a chat session is set, else the Overview as before. The default is one function, `SalaAddress.fallback` in `address.js`, and the server's bare `/v3` route stays a plain 200 of the page (no redirect), so when `/v3` later becomes the root only those two places move. An address (`/v3/overview`, `#sessions`) and a saved view (the phone's or the installed app's last one, `salaweb.lastView`) win over the default, and the menu's Overview row still opens the Overview. The old page `/` is unchanged.
+The bare `/v3` (no view in its path or hash) is the same page for every launch, and the page opens its default view: the chat view (`/v3/chat`) when a chat session is set, else the Overview as before. The default is one function, `SalaAddress.fallback` in `address.js`, and the server's bare `/v3` route is a plain 200 of the page (no redirect); `/` is a 302 to it. An address (`/v3/overview`, `#sessions`) and a saved view (the phone's or the installed app's last one, `salaweb.lastView`) win over the default, and the menu's Overview row still opens the Overview.
 
 `/v3/chat` is the one view of `/v3` with no old-page twin: the chat session's chat view (*The chat session*, below), written `#chat` in the page's code
 (`#chat` <-> `chat` in `address.js`; on the old page `#chat` names no view). It is served when `SALA_CHAT_SESSION` is set, and is a relative 302 to the `/v3`
 root (`../v3`) when none is. `/v3/s/<chat session>` is no redirect: it is the same session as a plain session view, with no strip and no panel, every
-turn shown (the page asks the transcript and the stream for `?all=1`), exactly as any other session looks at `/v3`. The old page is as it was: `/chat` is
-still a 302 to `./s/<chat session>`, which is the chat view there (`tests/test_addresses.py`, `tests/test_chat_view_address.py`).
+turn shown (the page asks the transcript and the stream for `?all=1`), exactly as any other session looks at `/v3`. `/chat` is
+still a 302 to `./s/<chat session>`, which in turn is a 302 to `/v3/s/<chat session>` (`tests/test_addresses.py`, `tests/test_chat_view_address.py`).
 
 `GET /api/config` carries `salaVersion`, the first line `sala --version` prints (for example `sala v0.1.0-39-g30121e9`, at most 40
 characters). The command (`SALA_WEB_SALA_CMD`, default `sala`, found on PATH or else in `~/.local/bin` as for every other sala call) runs once, at the first read of the config after the server starts, and again
@@ -1156,16 +1162,13 @@ answer; the old page ignores it). In advanced mode (the attribute `data-advanced
 session's name. The avatar's accessible text is `v3.names.avatar`. The look is `static/v3-names.css`, every rule under `html[data-ui="v3"]`.
 Tests: `tests/test_v3_names.py` (the config key, the page, the sheet's scope, the words) and `tests/test_v3_names_ui.py` (browser).
 
-`SALA_WEB_V3_LINK` (sala's config file or the environment; `1`, `on`, `yes` or `true`; off by default) adds a last row to the old page's ⋯
-menu, "Open the new page", a link to `/v3` in the same window. With it off the old page has no such row.
-
 On `/v3` the open session's work is one small spinner (`#v3-work`, `role="status"`, `aria-live="polite"`, labelled `v3.work.label`) between the
 thread and the composer (`static/v3-work.js`, `static/v3-work.css`). The thread (`#chat-pane`) is its own scroll box above it, so the spinner stays
 where it is when the thread scrolls, and its bottom is the composer's top edge. The script reads the status the header already writes (the
 "working" badge in `#top-status`, which `updateHeader` fills while the session is busy and empties when it is idle or waiting for the reader; a
 `MutationObserver`, no request and no timer) and draws or removes the row on that change. A session waiting for the reader shows none. On `/v3` the
 header's status badge and the busy colour of the dot are not drawn (here and in the lists: other sessions' work is not shown), nor is the page's own
-spinner at the end of the thread, nor the chat layer's working mark (`#chat > .cl-mark`), so a working session shows exactly one spinner in every view (`tests/test_v3_one_spinner_ui.py`). With `prefers-reduced-motion` the spinner is a still dot. `/` is unchanged. Tests: `tests/test_v3_work_ui.py`.
+spinner at the end of the thread, nor the chat layer's working mark (`#chat > .cl-mark`), so a working session shows exactly one spinner in every view (`tests/test_v3_one_spinner_ui.py`). With `prefers-reduced-motion` the spinner is a still dot. `/old/` is unchanged. Tests: `tests/test_v3_work_ui.py`.
 
 **The bar.** `/v3` has no header row. In its place `#v3-bar` (markup in `index.html`, in a v3 block) is the first thing under the status bar: the
 chat strip's tabs (Your move, On it; `#chat-strip-wait`, with the lists they open) at the left, then the Shell button (`#shell-btn`, an icon button), Reload
@@ -1183,7 +1186,7 @@ bar shifts over the load.
 
 **The menu.** On `/v3` the ⋯ menu holds five short sections, then the version line. A section is a small dim title over ONE rounded box that holds its
 rows, with a hairline between two rows; the gap between two sections (16 px) is wider than the gap between a title and its box (6 px), so what belongs to
-what shows at a glance, and a title is never said again by its first row. The sections: Screens (Chat, Overview, Pages; the open one has a tick), the search
+what shows at a glance, and a title is never said again by its first row. The sections: Screens (Chat, Overview, Pages; the open one has a tick; then "Open the old page", the link to `/old/`), the search
 box (no title: the sidebar's own `#side-search` form and `#side-q` input, moved, so Ctrl+K and `/` open the menu and put the cursor in the box, and Enter opens
 the results in place), View (one row, Theme), Settings (Language, the sidebar foot's switch, moved and drawn small) and Advanced (one switch, no title). The
 session's facts and the Chat / Terminal switch are not drawn (with Advanced on they come back above the groups). The Shell button is on the bar, not in
@@ -1959,7 +1962,7 @@ it answers a 302 to `./s/<the session>`, relative so that it works under whateve
 (`chat.html`, `chat.js`, `chat.css`) is retired. `GET /api/chat` stays, as the data of the entry and the strip. The session sits behind the same sign-in as every page (the proxy's), and its one write, a message, goes through the
 main chat's own composer and path.
 
-**Two addresses on /v3: the chat view and the plain session view.** On the old page the session's own address (`/s/<the session>`) is the chat view, as above. On `/v3` the
+**Two addresses on /v3: the chat view and the plain session view.** On the old page the session's own address (`/old/s/<the session>`) is the chat view, as above. On `/v3` the
 chat view has an address of its own, `/v3/chat` (`#chat`, *Addresses*), and `/v3/s/<the session>` is the session as a plain session view. Only `#chat` carries the chat:
 the strip and its panel (`buildChatStrip`), the kept-back turns and their switch, the chat layer (`chatlayer.js`), the header's and the tab's label, the chat's width
 (`body.chat-session`), the sidebar entry's selected mark and the first paint of `chatboot.js` (it is held only on a load of `#chat`, or of a launch whose last view was
@@ -2550,7 +2553,6 @@ Settings (environment):
 | `SALA_WEB_STACKSHOT_URL` | `$XDG_CONFIG_HOME/stackshot/client.url`: the file with stackshot's server address; `STACKSHOT_URL` in the environment wins, as for stackshot's own client |
 | `SALA_WEB_STACKSHOT_WEB` | the board as a phone reaches it; an item's page is `<this>/items/<n>`. Unset: `[instance] board_url` in `~/.config/stackshot/stackshot.toml`, else empty, and an item in `api/board-items` carries no link. Set to an empty string to turn the links off |
 | `SALA_WEB_SALA_CMD` | `sala`: the command the New session form queues through (`<this> op spawn …`, `<this> spawn --suggest-name …`), split on spaces; a bare name is looked for on PATH, then at `~/.local/bin/sala` and `~/salamander/bin/salamander` |
-| `SALA_WEB_V3_LINK` | off. Also read from sala's config file. `1`, `on`, `yes` or `true` adds the row that opens `/v3` to the old page's ⋯ menu (*The page at /v3*) |
 | `SALA_WEB_SAID_VOUCH` | on. Also read from sala's config file. `0`, `off`, `no` or `false` turns the said-vouch task off (*Said vouch*); read on each cycle, so no restart is needed |
 | `SALA_WEB_SALA_STATE` | `$XDG_STATE_HOME/salamander`: sala's state, where the queue's markers are read (`ops/<id>.op`) |
 | `SALA_WEB_STACKSHOT_STATE` | `[paths] state` in `stackshot.toml`, else `$XDG_STATE_HOME/stackshot`: stackshot's state folder, where the Machines tab reads `site/versions.json` and `clients/fleet/<letter>/machine.json` (*Machines*) |

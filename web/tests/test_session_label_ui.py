@@ -97,7 +97,7 @@ def test_another_session_keeps_its_name_in_the_header_the_tab_and_the_overview(s
     # the Overview's row for it is its name, as ever
     browser.evaluate("location.hash = '#sessions'; ''")
     show_panel(browser)
-    sel = f"#overview-pane a[href=\"s/{OTHER}\"]"
+    sel = f"#overview-pane a[href=\"old/s/{OTHER}\"]"
     assert wait_for(browser, f"!!document.querySelector('{sel}') && document.querySelector('{sel}').textContent === {OTHER!r}", 12.0), browser.evaluate(
         "[...document.querySelectorAll('#overview-pane a')].map((a) => a.getAttribute('href') + '=' + a.textContent).slice(0, 12)")
 

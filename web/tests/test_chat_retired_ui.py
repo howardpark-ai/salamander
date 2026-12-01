@@ -1,8 +1,8 @@
 """`/chat` is an address into sala's own view now, in a headless Chromium (the server's side, a 302 with a relative `Location`, is test_chatpage.py).
 
-The chat session (SALA_CHAT_SESSION) used to have a page of its own at /chat. That page is retired: /chat leads to the main page at `#s=<the session>`, where the session opens like every
-other, with its strip and its entry. Held here, at 1280 x 800 and 390 x 844 (the width rule also at 360 and 320):
-  - opening /chat ends on `/#s=<the session>` with that session selected and its strip showing, not on a page of its own;
+The chat session (SALA_CHAT_SESSION) used to have a page of its own at /chat. That page is retired: /chat leads to the session's own address, which is on the new page (/ opens /v3, the old page is at /old/).
+The strip and the entry of the chat session are drawn on the old page's `old/s/<the session>`, which the tests below that measure them open. Held here, at 1280 x 800 and 390 x 844 (the width rule also at 360 and 320):
+  - opening /chat ends on `/v3/s/<the session>` with that session selected, not on a page of its own; the session's strip showing at its own address on the old page;
   - with no session set, /chat ends on the main page with no strip and no chat session class;
   - a working chat session shows the spinner every session shows (app.js updateInflight, no code of its own for the chat session), under the last message and drawn, and an idle one shows none;
   - arriving through /chat, no width from 1280 to 320 px scrolls sideways, drawer shut or open, with hostile text in the thread, a waiting subject and a promised line.
@@ -22,6 +22,9 @@ from test_board_items_ui import wait_for
 from test_chat_session_view_ui import MEASURE, SIZES, URL, WORD, api_chat, check, drawer_open, hostile_transcript, open_page
 
 
+OLD = "old/s/" + NAME   # the session's own address on the old page (the chat session's strip and chat entry are drawn there; /chat itself ends on the new page)
+
+
 def set_status(served, status: str) -> None:
     for f in (served["settings"].claude_dir / "sessions").glob("*.json"):
         d = json.loads(f.read_text())
@@ -32,7 +35,12 @@ def set_status(served, status: str) -> None:
 @pytest.mark.parametrize("size", SIZES)
 def test_chat_leads_into_the_session_s_own_view(served, browser, monkeypatch, size):
     open_page(browser, served, monkeypatch, size, None, hash_="chat")
-    assert browser.evaluate("location.pathname + location.hash") == "/s/" + NAME
+    assert browser.evaluate("location.pathname + location.hash") == "/v3/s/" + NAME      # / is the new page now: /chat ends on the session there
+    assert wait_for(browser, "state.selected === " + json.dumps(NAME), 10.0)
+    assert browser.evaluate("document.querySelectorAll('#composer').length") == 1
+    # the session's strip and entry are the chat view's: on the new page that is /v3/chat, on the old page the session's own address
+    open_page(browser, served, monkeypatch, size, None, hash_=OLD)
+    assert browser.evaluate("location.pathname + location.hash") == "/old/s/" + NAME
     assert wait_for(browser, "!document.querySelector('#chat-strip').hidden && document.body.classList.contains('chat-session')", 10.0)
     assert browser.evaluate("state.selected") == NAME
     assert browser.evaluate("document.querySelectorAll('#composer').length") == 1
@@ -42,7 +50,7 @@ def test_chat_leads_into_the_session_s_own_view(served, browser, monkeypatch, si
 def test_chat_with_no_session_set_ends_on_the_main_page(served, browser, monkeypatch, size):
     open_page(browser, served, monkeypatch, size, None, chat=None, hash_="chat", ready=False)
     assert wait_for(browser, "typeof loadSessions === 'function' && document.readyState === 'complete'", 15.0)
-    assert browser.evaluate("location.pathname") in ("/", "/overview") and not browser.evaluate("location.hash")
+    assert browser.evaluate("location.pathname") in ("/v3", "/v3/overview") and not browser.evaluate("location.hash")
     assert browser.evaluate("document.querySelector('#chat-strip').hidden") is True
     assert browser.evaluate("document.body.classList.contains('chat-session')") is False
 
@@ -50,7 +58,7 @@ def test_chat_with_no_session_set_ends_on_the_main_page(served, browser, monkeyp
 @pytest.mark.parametrize("size", SIZES)
 def test_a_working_chat_session_shows_the_spinner_every_session_shows(served, browser, monkeypatch, size):
     set_status(served, "busy")
-    open_page(browser, served, monkeypatch, size, None, hash_="chat")
+    open_page(browser, served, monkeypatch, size, None, hash_=OLD)
     assert wait_for(browser, "document.body.classList.contains('chat-session') && !!document.querySelector('#chat > .inflight .spinner')", 15.0)
     spin = browser.evaluate("(() => { const n = document.querySelector('#chat > .inflight .spinner'), r = n.getBoundingClientRect(), "
                             "last = document.querySelector('#chat').lastElementChild; return { w: r.width, h: r.height, last: last.className, "
@@ -62,7 +70,7 @@ def test_a_working_chat_session_shows_the_spinner_every_session_shows(served, br
 @pytest.mark.parametrize("size", SIZES)
 def test_an_idle_chat_session_shows_no_spinner(served, browser, monkeypatch, size):
     set_status(served, "idle")
-    open_page(browser, served, monkeypatch, size, None, hash_="chat")
+    open_page(browser, served, monkeypatch, size, None, hash_=OLD)
     assert wait_for(browser, "document.body.classList.contains('chat-session')", 10.0)
     browser.settle("document.querySelector('#chat')")
     assert browser.evaluate("document.querySelectorAll('.inflight, .spinner').length") == 0
@@ -77,7 +85,7 @@ def test_arriving_through_chat_no_width_scrolls_sideways(served, browser, monkey
                    waiting=[{"id": f"item#{i}", "subject": "[demo] " + "an item subject that keeps going and going " * 8 + WORD, "url": URL} for i in range(3)],
                    motion=[{"text": WORD + " " + "m" * 100, "at": int(time.time())} for _ in range(6)])
     size = (width, 800 if width > 700 else 844)
-    open_page(browser, served, monkeypatch, size, doc, hash_="chat")
+    open_page(browser, served, monkeypatch, size, doc, hash_=OLD)
     assert wait_for(browser, "document.querySelectorAll('#chat-strip-wait-panel .wait-row').length === 3 && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 6", 10.0)
     browser.evaluate("document.querySelector('#chat-strip-tab-onit').click(); ''")          # the promised lines' list is the open one while the page is measured
     if width < 700:

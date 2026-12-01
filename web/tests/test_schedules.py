@@ -938,12 +938,12 @@ def test_a_box_without_systemd_or_cron_gives_empty_lists():
 
 
 def test_the_page_has_the_tabs_and_no_sidebar_entry(client):
-    html = client.get("/").text
+    html = client.get("/old/").text
     # the sidebar's Schedules entry and the page of its own are gone; the Overview holds the two tabs, as links (an old #schedules link lands on the second)
     assert 'id="side-sched"' not in html and 'id="schedules-pane"' not in html
-    assert not re.search(r'<a [^>]*class="[^"]*side[^"]*"[^>]*href="schedules"', html)
-    assert re.search(r'<a id="ov-tab-sessions"[^>]*href="overview"[^>]*aria-selected="true"', html)       # Agents is the default tab
-    assert re.search(r'<a id="ov-tab-schedules"[^>]*href="schedules"[^>]*aria-selected="false"', html)
+    assert not re.search(r'<a [^>]*class="[^"]*side[^"]*"[^>]*href="old/schedules"', html)
+    assert re.search(r'<a id="ov-tab-sessions"[^>]*href="old/overview"[^>]*aria-selected="true"', html)       # Agents is the default tab
+    assert re.search(r'<a id="ov-tab-schedules"[^>]*href="old/schedules"[^>]*aria-selected="false"', html)
     assert 'id="ov-agents"' in html and 'id="ov-schedules"' in html and "static/schedules.js" in html and "static/schedules.css" in html
     for f in ("schedules.js", "schedules.css"):
         assert client.get(f"/static/{f}").status_code == 200

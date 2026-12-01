@@ -5,7 +5,7 @@ it answers a 302 to `./s/<the session>`, relative so that it works under whateve
 (`chat.html`, `chat.js`, `chat.css`) is retired. `GET /api/chat` stays, as the data of the entry and the strip. The session sits behind the same sign-in as every page (the proxy's), and its one write, a message, goes through the
 main chat's own composer and path.
 
-**Two addresses on /v3: the chat view and the plain session view.** On the old page the session's own address (`/s/<the session>`) is the chat view, as above. On `/v3` the
+**Two addresses on /v3: the chat view and the plain session view.** On the old page the session's own address (`/old/s/<the session>`) is the chat view, as above. On `/v3` the
 chat view has an address of its own, `/v3/chat` (`#chat`, *Addresses*), and `/v3/s/<the session>` is the session as a plain session view. Only `#chat` carries the chat:
 the strip and its panel (`buildChatStrip`), the kept-back turns and their switch, the chat layer (`chatlayer.js`), the header's and the tab's label, the chat's width
 (`body.chat-session`), the sidebar entry's selected mark and the first paint of `chatboot.js` (it is held only on a load of `#chat`, or of a launch whose last view was

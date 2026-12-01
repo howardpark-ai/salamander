@@ -1,10 +1,12 @@
 """The pages' addresses: each view of the main page has a path of its own (/s/<name>, /overview, …), and no address of sala's holds
-a "#" (static/address.js; web/README.md, *Addresses*). The server's side (app.py): every view's path is served by the same handler,
-under the same checks, as "/"; and the script's own rules, run under node. In a browser: test_addresses_ui.py.
+a "#" (static/address.js; web/README.md, *Addresses*). The old page is served at /old/ and its views under it; "/" and the views' paths of before
+are a 302 to the same path under /v3. The server's side (app.py): every view's path under /old/ is served by the same handler, under the same
+checks, as "/old/"; and the script's own rules, run under node. In a browser: test_addresses_ui.py.
 
 What is held:
-  - a view's path answers as "/" does: the same page and headers, the same methods, the same redirect of ?arg=, the same record of
-    the visit; only the page's <base> differs, which climbs back to the app's root from a two-segment path, under any path prefix;
+  - a view's path under /old/ answers as "/old/" does: the same page and headers, the same methods, the same redirect of ?arg=, the same record of
+    the visit; only the page's <base> differs, which climbs back to the app's root from a deeper path, under any path prefix;
+  - "/" and the views' paths of before answer a relative 302 to the same path under /v3, the query kept, the ?arg= redirect to /terminal first;
   - a path that is no view is a 404, a session's with no name included;
   - /chat and /sessions lead to a view's path, relative to wherever the app is mounted;
   - the links in the served page (the help link among them) are paths the server answers;
@@ -37,6 +39,12 @@ PLAIN = {"/overview": "./", "/schedules": "./", "/machines": "./", "/usage": "./
 QUERIED = {"/side?item%2338": "./", "/side?from:demo-main": "./", "/search?q=zebra&hours=24": "./", "/s/demo-main?debug=timing": "../"}
 VIEWS = {**PLAIN, **QUERIED}
 BASE = re.compile(r'<base href="([^"]*)">')
+OLD = "/old"   # the old page's views are served under it
+
+
+def old_base(path: str) -> str:
+    """The <base> of the old page's view: one step more than the plain path's, for the folder /old/."""
+    return "../" + ("" if VIEWS[path] == "./" else VIEWS[path])
 
 
 @pytest.fixture
@@ -60,29 +68,29 @@ def headers(r) -> dict:
     return {k: v for k, v in r.headers.items() if k not in ("content-length", "date")}
 
 
-# ── every view's path is "/" ─────────────────────────────────────────────────
+# ── the old page's views are /old/<view> ─────────────────────────────────────
 @pytest.mark.parametrize("path", VIEWS)
-def test_a_view_s_path_serves_the_same_page_as_the_root_and_only_its_base_differs(client, visits, path):
-    root = client.get("/", follow_redirects=False)
-    r = client.get(path, follow_redirects=False)
+def test_a_view_s_path_serves_the_same_page_as_the_old_root_and_only_its_base_differs(client, visits, path):
+    root = client.get("/old/", follow_redirects=False)
+    r = client.get(OLD + path, follow_redirects=False)
     assert r.status_code == root.status_code == 200
     assert headers(r) == headers(root)
-    assert BASE.findall(root.text) == ["./"] and BASE.findall(r.text) == [VIEWS[path]]
-    assert BASE.sub('<base href="./">', r.text) == root.text and "{{" not in r.text
+    assert BASE.findall(root.text) == ["../"] and BASE.findall(r.text) == [old_base(path)]
+    assert BASE.sub('<base href="../">', r.text) == root.text and "{{" not in r.text
     assert len(visits) == 2, "the visit is recorded as the root's is"
 
 
 @pytest.mark.parametrize("path", VIEWS)
 def test_the_base_leads_back_to_the_app_s_root_under_any_path_prefix(path):
     for root in ("https://sala.example.test/", "https://sala.example.test/some/prefix/"):
-        assert urljoin(urljoin(root + path[1:], VIEWS[path]), "static/app.js") == root + "static/app.js"
+        assert urljoin(urljoin(root + OLD[1:] + path, old_base(path)), "static/app.js") == root + "static/app.js"
 
 
 @pytest.mark.parametrize("path", PLAIN)
-def test_a_view_s_path_takes_the_methods_the_root_takes_and_no_other(client, visits, path):
+def test_a_view_s_path_takes_the_methods_the_old_root_takes_and_no_other(client, visits, path):
     for method in ("HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
-        want = client.request(method, "/", follow_redirects=False)
-        got = client.request(method, path, follow_redirects=False)
+        want = client.request(method, "/old/", follow_redirects=False)
+        got = client.request(method, OLD + path, follow_redirects=False)
         assert got.status_code == want.status_code, method
         assert got.headers.get("allow") == want.headers.get("allow"), method
 
@@ -90,16 +98,74 @@ def test_a_view_s_path_takes_the_methods_the_root_takes_and_no_other(client, vis
 @pytest.mark.parametrize("path", PLAIN)
 def test_an_old_terminal_query_redirects_from_a_view_s_path_as_from_the_root(client, visits, path):
     want = client.get("/?arg=demo", follow_redirects=False)
-    got = client.get(path + "?arg=demo", follow_redirects=False)
-    assert (got.status_code, got.headers["location"]) == (want.status_code, want.headers["location"]) == (302, "/terminal?arg=demo")
+    for prefix in ("", OLD):
+        got = client.get(prefix + path + "?arg=demo", follow_redirects=False)
+        assert (got.status_code, got.headers["location"]) == (want.status_code, want.headers["location"]) == (302, "/terminal?arg=demo")
     assert visits == []
 
 
-@pytest.mark.parametrize("path", ["/s", "/s/", "/lane", "/lane/", "/lane/a/b", "/overview/x", "/new/x", "/side/x", "/search/x",
-                                  "/Overview", "/nothing", "/chat/x", "/static/s/demo"])
-def test_a_path_that_is_no_view_is_not_found(client, visits, path):
+@pytest.mark.parametrize("path", ["/old/s", "/old/s/", "/old/lane", "/old/lane/", "/old/lane/a/b", "/old/overview/x", "/old/new/x", "/old/side/x",
+                                  "/old/search/x", "/old/Overview", "/old/nothing", "/old/chat", "/old/static/s/demo", "/oldx", "/old/old/"])
+def test_a_path_under_old_that_is_no_view_is_not_found(client, visits, path):
     assert client.get(path).status_code == 404
     assert visits == []
+
+
+@pytest.mark.parametrize("path", ["/s/", "/lane", "/lane/", "/lane/a/b", "/overview/x", "/new/x", "/side/x", "/search/x", "/Overview", "/nothing",
+                                  "/chat/x", "/static/s/demo"])
+def test_a_path_that_is_no_view_is_not_found(client, visits, path):
+    assert client.get(path, follow_redirects=False).status_code == 404
+    assert visits == []
+
+
+# ── the root and the views of before open /v3 ────────────────────────────────
+@pytest.mark.parametrize("path, location", [
+    ("/", "./v3"), ("/overview", "./v3/overview"), ("/schedules", "./v3/schedules"), ("/machines", "./v3/machines"), ("/usage", "./v3/usage"),
+    ("/new", "./v3/new"), ("/side", "./v3/side"), ("/search", "./v3/search"), ("/harness", "./v3/harness"), ("/lane/api", "../v3/lane/api"),
+    ("/s/demo-main", "../v3/s/demo-main"), ("/s/a%2Fb", "../v3/s/a%2Fb"), ("/s/item%2338%3F", "../v3/s/item%2338%3F"), ("/s/a/b", "../../v3/s/a/b")])
+def test_a_view_of_before_is_a_relative_302_to_the_same_path_under_v3(client, visits, path, location):
+    r = client.get(path, follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (302, location)
+    for root in ("https://sala.example.test/", "https://sala.example.test/some/prefix/"):   # one path, under the host's root or a path prefix
+        assert urljoin(root + path[1:], location) == root + "v3" + ("" if path == "/" else path)
+    assert visits == [], "the redirect records no visit: the page it leads to does"
+
+
+@pytest.mark.parametrize("path, location", [
+    ("/s/demo-main?debug=timing", "../v3/s/demo-main?debug=timing"), ("/search?q=zebra&hours=24", "./v3/search?q=zebra&hours=24"),
+    ("/side?from:demo-main", "./v3/side?from:demo-main"), ("/side?item%2338", "./v3/side?item%2338"), ("/?t=1", "./v3?t=1"),
+    ("/lane/api?x=a%26b", "../v3/lane/api?x=a%26b")])
+def test_the_query_goes_along_to_v3_as_sent(client, path, location):
+    r = client.get(path, follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (302, location)
+
+
+def test_a_link_an_agent_wrote_opens_the_session_at_v3_by_the_redirect(client):
+    r = client.get("https://sala.example.test/s/demo-main", follow_redirects=True)
+    assert r.status_code == 200 and str(r.url) == "https://sala.example.test/v3/s/demo-main" and 'data-ui="v3"' in r.text
+    r = client.get("/", follow_redirects=True)
+    assert r.status_code == 200 and r.url.path == "/v3" and 'data-ui="v3"' in r.text
+
+
+def test_the_start_address_of_the_installed_app_opens_v3(client):
+    manifest = client.get("/manifest.webmanifest").json()
+    assert (manifest["start_url"], manifest["scope"]) == ("./", "./")
+    r = client.get(urljoin("https://sala.example.test/", manifest["start_url"]), follow_redirects=True)
+    assert r.url.path == "/v3" and 'data-ui="v3"' in r.text
+
+
+@pytest.mark.parametrize("path", ["/", "/overview", "/s/demo-main"])
+def test_the_redirect_takes_the_methods_the_old_page_took(client, path):
+    for method in ("HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
+        got = client.request(method, path, follow_redirects=False)
+        want = client.request(method, "/old/" + path.removeprefix("/"), follow_redirects=False)
+        assert got.headers.get("allow") == want.headers.get("allow") and (got.status_code == 302) == (method == "HEAD"), method
+
+
+def test_the_routes_that_stay_stay(client):
+    for path in ("/terminal", "/manifest.webmanifest", "/sw.js", "/static/address.js", "/api/config", "/sessions"):
+        assert client.get(path, follow_redirects=False).status_code in (200, 302), path
+    assert client.get("/sessions", follow_redirects=False).headers["location"] == "./overview"
 
 
 # ── the redirects ────────────────────────────────────────────────────────────
@@ -118,30 +184,32 @@ def test_chat_leads_to_the_chat_session_s_path_or_the_root(client, visits, monke
 def test_the_old_overview_page_leads_to_the_overview_s_path(client, visits):
     r = client.get("/sessions", follow_redirects=False)
     assert (r.status_code, r.headers["location"]) == (302, "./overview")
-    assert client.get("/sessions").url.path == "/overview"
+    assert client.get("/sessions").url.path == "/v3/overview"   # the address of before, which leads on to the page at /v3
 
 
 # ── the served page ──────────────────────────────────────────────────────────
 def test_the_help_link_is_the_help_session_s_path_and_is_absent_with_none_set(client, visits, monkeypatch):
     monkeypatch.setenv("SALA_HELP_SESSION", "help-session")
-    for path in ("/", "/overview", "/s/demo-main"):
-        assert re.search(r'<a id="sp-help"[^>]* href="s/help-session"', client.get(path).text), path
+    for path in ("/old/", "/old/overview", "/old/s/demo-main"):
+        assert re.search(r'<a id="sp-help"[^>]* href="old/s/help-session"', client.get(path).text), path
+    assert re.search(r'<a id="sp-help"[^>]* href="v3/s/help-session"', client.get("/v3").text)
     monkeypatch.delenv("SALA_HELP_SESSION")
-    assert 'id="sp-help"' not in client.get("/overview").text
+    assert 'id="sp-help"' not in client.get("/old/overview").text
 
 
 def test_every_page_link_in_the_served_page_is_a_path_the_server_answers(client, visits, monkeypatch):
     monkeypatch.setenv("SALA_HELP_SESSION", "help-session")
-    links = [h for h in re.findall(r'<a\s[^>]*?href="([^"]*)"', client.get("/").text) if not h.startswith(("http:", "https:"))]
-    assert {"overview", "schedules", "machines", "usage", "new", "side", "s/help-session"} <= set(links), links
+    links = [h for h in re.findall(r'<a\s[^>]*?href="([^"]*)"', client.get("/old/").text) if not h.startswith(("http:", "https:"))]
+    assert {"old/overview", "old/schedules", "old/machines", "old/usage", "old/new", "old/side", "old/s/help-session", "v3"} <= set(links), links
     for href in links:
         assert not href.startswith(("#", "/")), href
-        assert client.get("/" + href).status_code == 200, href
+        r = client.get("/" + href, follow_redirects=False)   # no redirect: a link that bounces through one opens the other page
+        assert r.status_code == 200, (href, r.status_code)
 
 
 def test_the_base_comes_before_every_address_in_the_page_and_the_script_before_what_reads_it(client, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")
-    page = client.get("/s/demo-chat").text
+    page = client.get("/old/s/demo-chat").text
     base = BASE.search(page).start()
     assert base < min(m.start() for m in re.finditer(r'(?:src|href)="(?!\.\./")', page) if m.start() != base + len("<base "))
     at = [page.index(f'<script src="static/{n}.js?v=') for n in ("address", "colortool-sala", "signin", "chatboot", "app")]

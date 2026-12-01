@@ -19,8 +19,9 @@
    An address of before, with the view after "#" (/#s=<name>, /#sessions, …: saved and shared links use them), is read as that view, and is
    rewritten to the view's path in place: here at a load, by app.js when it arrives in an open page. The server never sees a fragment.
 
-   On the /v3 page (<html data-ui="v3">) every view's path has "v3/" in front (v3/s/<name>, v3/overview, and "v3" for the root), and a path
-   without it is no view of this page: the /v3 page is this page served at another address, so a view's form is the same on both.
+   On the /v3 page (<html data-ui="v3">) every view's path has "v3/" in front (v3/s/<name>, v3/overview, and "v3" for the root), and on the old
+   page (<html data-ui="old">) "old/" (old/s/<name>, old/overview, and "old/" for the root), and a path without it is no view of that page: both
+   are this page served at another address, so a view's form is the same on both.
 
    A launch with no view opens `fallback(chat)`: on /v3 the chat view when a chat session is set, else the Overview (an address or a saved view wins).
 
@@ -30,7 +31,10 @@
   if (base) base.href = base.href;
 
   const html = document.documentElement;
-  const PRE = html && html.dataset && html.dataset.ui === "v3" ? "v3" : "";   // the address prefix of this page's views ("" on the old page)
+  const UI = html && html.dataset ? html.dataset.ui : "";
+  const V3 = UI === "v3";
+  const PRE = V3 ? "v3" : UI === "old" ? "old" : "";   // the address prefix of this page's views ("" on a page with none: the terminal, a test page)
+  const HOME = PRE === "old" ? "old/" : PRE;   // the root view's path: the old page's is the folder (the server redirects a bare /old to it), the /v3 page's is bare
   const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"]]);
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
@@ -39,12 +43,12 @@
   // a view form -> its path under the root; null for what names no view
   function path(view) {
     const p = plain(view);
-    return p === null || !PRE ? p : p === "" ? PRE : PRE + "/" + p;
+    return p === null || !PRE ? p : p === "" ? HOME : PRE + "/" + p;
   }
   function plain(view) {
     if (view === "") return "";
     if (PLAIN.has(view)) return PLAIN.get(view);
-    if (view === "#chat") return PRE ? "chat" : null;   // the chat view is a view of the /v3 page only: on the old page the session's own address is the chat view
+    if (view === "#chat") return V3 ? "chat" : null;   // the chat view is a view of the /v3 page only: on the old page the session's own address is the chat view
     const own = (t) => t.replace(/#/g, "%23");
     if (view === "#search" || view.startsWith("#search?")) return "search" + own(view.slice("#search".length));
     if (view.startsWith("#side=")) { const q = own(view.slice("#side=".length)); return q ? "side?" + q : "side"; }
@@ -56,13 +60,13 @@
 
   // the view a path names (rest: the path under the root); "" the root, null a path that is no view
   function ofPath(rest, at) {
-    if (PRE) {   // only the prefixed paths are this page's views; "v3" alone is the root
+    if (PRE) {   // only the prefixed paths are this page's views; "v3" alone, and "old/", is the root
       if (rest !== PRE && !rest.startsWith(PRE + "/")) return null;
       rest = rest.slice(PRE.length + 1);
     }
     if (rest === "") return "";
     for (const [view, p] of PLAIN) if (rest === p) return view;
-    if (rest === "chat") return PRE ? "#chat" : null;
+    if (rest === "chat") return V3 ? "#chat" : null;
     if (rest === "search") return "#search" + at.search;
     // typed with a bare "#" in the item's id (side?item#38), the rest of the payload is in the fragment
     if (rest === "side") return "#side=" + at.search.slice(1) + at.hash;
@@ -88,7 +92,7 @@
   /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the /v3 page it is the chat
      view when a chat session is configured (`chat`), else the Overview; on the old page the Overview. When /v3 becomes the app's root and drops its
      prefix, this line and the server's bare /v3 route (app.py, where the same page is served) are all that move. */
-  const fallback = (chat) => (PRE && chat === true ? "#chat" : "#sessions");
+  const fallback = (chat) => (V3 && chat === true ? "#chat" : "#sessions");
 
   // the full address of a view; the page's own query (?debug=…) goes along, never another view's
   function url(view) {

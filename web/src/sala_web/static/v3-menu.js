@@ -5,7 +5,7 @@
    dim title over ONE box that holds its rows, and the gap between two sections is wider than the gap between two rows, so what belongs to what shows at a
    glance. A title is never said again by its first row:
 
-     Screens     Chat, Overview, Pages            links to the page's own views (app.js goes to them in place); the open one has a tick
+     Screens     Chat, Overview, Pages            links to the page's own views (app.js goes to them in place); the open one has a tick; then "Open the old page" (/old/, a full-page navigation)
      (search)    the sidebar's box, #side-q       no title: the box is the row. The same form and input, moved: Ctrl+K and "/" and Enter work as they did
      View        Theme                            one icon button that steps Auto, Light, Dark (the page's own #menu-view keeps its Chat / Terminal switch for Advanced)
      Settings    Language                         the sidebar foot's switch, moved, drawn small
@@ -120,7 +120,9 @@
     a.addEventListener("click", () => { if (typeof setTopMenu === "function") setTopMenu(false); });
     return a;
   });
-  const sScreens = section("screens", "v3.menu.screens", ...links);
+  // the last row of the group: the old page, a full-page navigation (no view of this page, so the page's link handler leaves it to the browser)
+  const oldRow = el("a", { class: "v3-row v3-link", id: "v3-go-old", href: "old/", text: "v3.menu.old" });
+  const sScreens = section("screens", "v3.menu.screens", ...links, oldRow);
 
   /* ---- Search: the sidebar's own form, moved. No native title (the tooltip says it) ---- */
   input.removeAttribute("title");

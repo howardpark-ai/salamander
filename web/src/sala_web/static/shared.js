@@ -27,6 +27,9 @@ function applyLaneNames(doc) {
   return changed;
 }
 // </lane-words>
+// the address of one of the page's views as a link: the view's path with the page's own prefix (v3/s/<name> on /v3, old/s/<name> on /old/), relative to <base>, so a link
+// keeps the page the owner is on; `plain` when there is no address script (a test in node)
+const viewHref = (view, plain) => { const p = globalThis.SalaAddress && SalaAddress.path(view); return typeof p === "string" ? p : plain; };
 // <unread-words> (the tests run what is between these two markers in node)
 // The unread reply count of one session as the side panel shows it: a front agent has one, and so has a session the owner works with that has a
 // project and no role (`sala spawn --role none`: no role, no `side`; unread.py counts_unread is the same rule). The server sends every other

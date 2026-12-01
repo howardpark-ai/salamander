@@ -23,12 +23,13 @@ import asyncio
 import json
 import os
 import time
+import urllib.error
 import urllib.request
 
 import pytest
 from starlette.responses import PlainTextResponse
 
-from conftest import CWD, NAME, transcript_file, transcript_line
+from conftest import CWD, NAME, old_url, transcript_file, transcript_line
 from sala_web import app as APP
 from sala_web import sessions as S
 from test_back_button import STANDALONE
@@ -125,6 +126,21 @@ def until(browser, expr: str, secs: float = 25.0) -> None:
     raise AssertionError(f"never true: {expr}; the page: {state}; last error: {last}")
 
 
+def chat_hop(served) -> str:
+    """Where /chat sends a browser first: the session's address, relative to the root ("s/<name>")."""
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kw):
+            return None
+    try:
+        urllib.request.build_opener(Stay).open(served["url"] + "/chat", timeout=20)
+    except urllib.error.HTTPError as e:
+        assert e.code == 302, e.code
+        where = e.headers["Location"]
+        assert where == "./s/" + NAME, where
+        return where[2:]
+    raise AssertionError("/chat did not redirect")
+
+
 def load(browser, served, monkeypatch, size, path: str, chat=NAME) -> None:
     """A real load of `path` under the served root at `size`, with SALA_CHAT_SESSION=`chat` (None: unset)."""
     if chat is None:
@@ -134,12 +150,14 @@ def load(browser, served, monkeypatch, size, path: str, chat=NAME) -> None:
     browser.send("Page.navigate", {"url": "about:blank"})
     until(browser, "location.href === 'about:blank'", 10.0)
     browser.width, browser.height = size
+    if path == "chat":   # /chat leads to the session's own address, which /v3 takes over: the old page is that address under /old/
+        path = "old/" + chat_hop(served)
     url = f"{served['url']}/{path}"
     if size[0] < 700:
         browser.open(url, dark=True)
     else:
         browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": False})
-        browser.send("Page.navigate", {"url": url})
+        browser.send("Page.navigate", {"url": old_url(url)})
 
 
 def frames(browser) -> list[dict]:

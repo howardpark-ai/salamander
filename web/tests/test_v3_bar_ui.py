@@ -91,7 +91,7 @@ def open_at(browser, served, monkeypatch, path, size, scheme="dark", doc=None, r
 
 def chat_at(browser, served, monkeypatch, v3: bool, size, scheme="dark", **kw) -> dict:
     """The chat session's page (v3 or the old one) with the strip drawn, measured."""
-    open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/s/{NAME}"), size, scheme, doc=kw.pop("doc", api_chat()), **kw)
+    open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/old/s/{NAME}"), size, scheme, doc=kw.pop("doc", api_chat()), **kw)
     assert wait_for(browser, STRIP_UP, 15.0), browser.evaluate(MEASURE)
     steady(browser, "#chat-pane")
     return browser.evaluate(MEASURE)
@@ -127,7 +127,7 @@ def key(browser, name: str, code: str, vk: int) -> None:
 @pytest.mark.parametrize("size", SIZES)
 def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu_button(served, browser, monkeypatch, size, scheme):
     old = chat_at(browser, served, monkeypatch, False, size, scheme)
-    assert old["ui"] is None and old["bar"] is None and old["top"]["display"] != "none" and old["top"]["h"] >= 40, old   # `/` is as it was
+    assert old["ui"] == "old" and old["bar"] is None and old["top"]["display"] != "none" and old["top"]["h"] >= 40, old   # `/old/` is as it was
     assert old["drawn"]["name"] and old["reloadShown"] and old["moreShown"], old
     m = chat_at(browser, served, monkeypatch, True, size, scheme)
     assert m["ui"] == "v3" and m["top"]["display"] == "none" and not any(m["drawn"].values()), m
@@ -258,7 +258,7 @@ def test_nothing_in_the_bar_shifts_over_the_load_and_ten_seconds_and_the_page_sh
     shift names a node inside the bar, and the sum is at most 0.02 or, where the thread's own paint already exceeds that at `/` (it does on a slow box), at most `/`'s."""
     got = {}
     for v3 in (False, True):
-        open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/s/{NAME}"), size, doc=api_chat(), scripts=[SHIFTS])
+        open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/old/s/{NAME}"), size, doc=api_chat(), scripts=[SHIFTS])
         assert wait_for(browser, STRIP_UP, 15.0)
         time.sleep(10)
         got[v3] = browser.evaluate("({ sum: window.__shifts.reduce((a, s) => a + s.v, 0), inBar: window.__shifts.filter((s) => s.bar).length, n: window.__shifts.length })")

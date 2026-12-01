@@ -181,7 +181,7 @@ function surfaceCell(r) {
 function sessionRow(r) {
   const tr = document.createElement("tr");
   const link = document.createElement("a");
-  link.href = "s/" + encodeURIComponent(r.name);  // opens it in this page (app.js's link handler), which leaves the overview
+  link.href = viewHref("#s=" + encodeURIComponent(r.name), "s/" + encodeURIComponent(r.name));  // opens it in this page (app.js's link handler), which leaves the overview
   link.textContent = r.name;
   link.title = r.projectTitle ? projectLabel(r) : tl("ov.row.unregistered");   // the project is the name's tooltip, no column of its own
   const st = span("sp-status " + ({ busy: "working", waiting: "waiting" }[STATUS_DOT[r.status]] || ""), "");
@@ -407,7 +407,7 @@ function dayWords(iso, fmt = zoneDayParts) {  // "Mon Jan 5th"; in Korean the mo
 function detailsLink(lane) {
   const a = document.createElement("a");
   a.className = "q-details";
-  a.href = "lane/" + encodeURIComponent(lane);
+  a.href = viewHref("#lane=" + encodeURIComponent(lane), "lane/" + encodeURIComponent(lane));
   a.textContent = tl("ov.details");
   a.setAttribute("aria-label", tl("ov.detailsOf", { lane: laneLabel(lane) }));
   return a;
@@ -829,7 +829,7 @@ function spendCardBody(lane, a, opts = {}) {
       let node;
       if (s.live) {
         node = document.createElement("a");
-        node.href = "s/" + encodeURIComponent(s.name);
+        node.href = viewHref("#s=" + encodeURIComponent(s.name), "s/" + encodeURIComponent(s.name));
         node.textContent = s.name;
       } else {
         node = span("sp-muted", s.name, tl("ov.s.notRunning"));
@@ -839,7 +839,7 @@ function spendCardBody(lane, a, opts = {}) {
     if (shown.length < sess.length && !(window.SalaV3Advanced && SalaV3Advanced.daily())) {   // /v3 with Advanced off: no link to a lane's page
       const more = document.createElement("a");
       more.className = "s-more";
-      more.href = "lane/" + encodeURIComponent(lane);
+      more.href = viewHref("#lane=" + encodeURIComponent(lane), "lane/" + encodeURIComponent(lane));
       more.textContent = tl("ov.s.more", { n: sess.length - shown.length });
       list.append(more);
     }

@@ -92,7 +92,7 @@ def test_an_ordinary_create_needs_no_scrolling_on_a_desktop(sala, served, browse
     in_view(browser, "starting")
     browser.evaluate("window.__names = ['gamma-harbor-main']; ''")
     g = wait_state(browser, "ready")
-    assert g["link"] == "s/gamma-harbor-main", g
+    assert g["link"] == "old/s/gamma-harbor-main", g
     f = in_view(browser, "ready")
     assert f["linkBottom"] > 0                                                           # the Open button is on the page
     # the lane fold open: Create and the steps stay on the screen, the fields scroll under them
@@ -120,7 +120,7 @@ def test_a_new_project_create_with_all_three_steps_and_the_open_button_fits_too(
     browser.evaluate("window.__names = [" + json.dumps(name) + "]; ''")
     sala.marker("running")
     g = wait_state(browser, "ready", 30.0)
-    assert g["link"] == "s/" + name and len(g["steps"]) == 3, g
+    assert g["link"] == "old/s/" + name and len(g["steps"]) == 3, g
     assert in_view(browser, "ready, three steps and the Open button")["linkBottom"] > 0
 
 
