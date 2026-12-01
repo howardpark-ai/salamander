@@ -19,7 +19,7 @@ older than MAX_AGE_S. The state file ($XDG_STATE_HOME/salamander/said-vouch.json
 the last uuids vouched: ids and offsets only, so a restart does not replay (a message vouched twice is harmless to the board: same id).
 
 When it fails. A 404 (the board has no such endpoint yet), a 5xx, a network error or no pass: the offset stays before that message and the task waits BACKOFF_FIRST_S, doubling to
-BACKOFF_MAX_S, then tries again; a 403 the same; a 400 skips that one message (the board will never take it) and waits likewise. One log line per cause (the status
+BACKOFF_MAX_S, then tries again; a 403 the same; a 400 skips that one message alone (the board will never take it; no wait, the rest goes on in the same cycle). One log line per cause (the status
 alone) until a call succeeds. Nothing here raises into the web service or runs on its event loop.
 """
 
@@ -206,7 +206,8 @@ class Vouching:
                 continue
             now = self.now()
             for pos, m in found:
-                if m["uuid"] in e["uuids"]:
+                key = m["uuid"] or f"@{pos}"          # a message with no uuid is told apart by its offset; an empty uuid is never kept
+                if key in e["uuids"]:
                     continue
                 ts = m["ts"] // 1000
                 if now - ts > MAX_AGE_S or not eligible(m["text"]):
@@ -214,14 +215,17 @@ class Vouching:
                 status = self.post({"sender": SENDER, "agent": name, "text": m["text"], "ts": min(ts, int(now))})
                 if 200 <= status < 300:
                     self._ok()
-                    e["uuids"] = (e["uuids"] + [m["uuid"]])[-UUIDS_KEEP:]
+                    e["uuids"] = (e["uuids"] + [key])[-UUIDS_KEEP:]
+                    e["offset"] = pos
+                    self._save()
+                    continue
+                if status == 400:     # the board will never take this one: skip it alone (no back-off; the other messages and agents go on)
+                    log.warning("said-vouch: the board answered 400 for a message of %s; skipped", name)
+                    e["uuids"] = (e["uuids"] + [key])[-UUIDS_KEEP:]
                     e["offset"] = pos
                     self._save()
                     continue
                 self._fail(status)
-                if status == 400:     # the board will never take this one: leave it and go on after the wait
-                    e["uuids"] = (e["uuids"] + [m["uuid"]])[-UUIDS_KEEP:]
-                    e["offset"] = pos
                 self._save()
                 return
             if end != e["offset"]:

@@ -192,22 +192,62 @@ def test_a_network_error_and_a_missing_pass_back_off_too(world, caplog, monkeypa
     assert len([r for r in caplog.records if "said-vouch" in r.getMessage()]) == 2
 
 
-def test_a_403_and_a_400_log_their_status_only_and_wait(world, caplog):
+def test_a_403_logs_its_status_only_and_waits(world, caplog):
     w = world
-    add(w, line("u1", WORDS), line("u2", WORDS + " again"))
+    add(w, line("u1", WORDS))
     w.board.status = 403
     with caplog.at_level(logging.INFO, logger="sala_web"):
         w.v.cycle([("front-1", w.transcript)])
+        w.v.cycle([("front-1", w.transcript)])       # still waiting: no second call
         assert len(w.board.calls) == 1               # a 403 holds the message: it is tried again after the wait
         w.mono.t += V.BACKOFF_FIRST_S
-        w.board.status = 400
-        w.v.cycle([("front-1", w.transcript)])       # a 400 leaves that message out and goes on after the wait
-        w.mono.t += V.BACKOFF_MAX_S
         w.board.status = 200
         w.v.cycle([("front-1", w.transcript)])
-    assert [b["text"] for b in bodies(w)] == [WORDS, WORDS, WORDS + " again"]
+    assert [b["text"] for b in bodies(w)] == [WORDS, WORDS]
     msgs = [r.getMessage() for r in caplog.records if "said-vouch" in r.getMessage()]
-    assert len(msgs) == 2 and "403" in msgs[0] and "400" in msgs[1]
+    assert len(msgs) == 1 and "403" in msgs[0] and WORDS not in msgs[0]
+
+
+def test_a_400_skips_that_message_only_and_delays_no_one(world, caplog):
+    w = world
+    other = w.tmp / "front-2.jsonl"
+    other.write_text(line("v1", WORDS + " b") + "\n")
+    add(w, line("u1", WORDS))
+    w.board.status = 400
+    with caplog.at_level(logging.INFO, logger="sala_web"):
+        w.v.cycle([("front-1", w.transcript), ("front-2", other)])
+    assert [(b["agent"], b["text"]) for b in bodies(w)] == [("front-1", WORDS), ("front-2", WORDS + " b")]   # B was tried in the same cycle
+    assert w.v.delay == 0.0 and w.v.wait_until == 0.0
+    msgs = [r.getMessage() for r in caplog.records if "said-vouch" in r.getMessage()]
+    assert len(msgs) == 2 and all("400" in m and WORDS not in m for m in msgs) and "front-1" in msgs[0]
+
+
+def test_repeated_400s_never_raise_the_delay_and_the_message_is_not_resent(world):
+    w = world
+    w.board.status = 400
+    for i in range(5):
+        add(w, line(f"u{i}", WORDS + f" {i}"))
+        w.v.cycle([("front-1", w.transcript)])
+        assert w.v.delay == 0.0 and w.v.wait_until == 0.0
+    assert len(w.board.calls) == 5
+    w.v.cycle([("front-1", w.transcript)])
+    w.v.cycle([("front-1", w.transcript)])
+    assert len(w.board.calls) == 5                   # nothing is sent again
+    w.board.status = 200
+    add(w, line("u9", WORDS + " fine"))
+    w.v.cycle([("front-1", w.transcript)])
+    assert bodies(w)[-1]["text"] == WORDS + " fine" and len(w.board.calls) == 6
+
+
+def test_a_message_with_no_uuid_does_not_block_the_next_one_and_no_empty_uuid_is_kept(world):
+    w = world
+    add(w, line("", WORDS + " one"))
+    w.v.cycle([("front-1", w.transcript)])
+    add(w, line("", WORDS + " two"))
+    w.v.cycle([("front-1", w.transcript)])
+    w.v.cycle([("front-1", w.transcript)])
+    assert [b["text"] for b in bodies(w)] == [WORDS + " one", WORDS + " two"]
+    assert "" not in w.v._load()["front-1"]["uuids"]
 
 
 def test_only_front_agents_are_read():
