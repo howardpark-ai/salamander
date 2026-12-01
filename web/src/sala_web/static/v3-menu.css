@@ -59,13 +59,13 @@ html[data-ui="v3"] #top-tools {
   gap: 16px;
   padding: 12px;
 }
-html[data-ui="v3"] #top-tools .menu-sec { gap: 6px; }
+html[data-ui="v3"] #top-tools .menu-sec { gap: 4px; }
 html[data-ui="v3"] #top-tools .menu-sec + .menu-sec { padding-top: 0; border-top: 0; margin-top: 0; }
 html[data-ui="v3"] #top-tools .v3-version { padding-top: 0; }
-html[data-ui="v3"] #top-tools .menu-head { padding: 0 4px; font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--muted); }
+html[data-ui="v3"] #top-tools .menu-head { padding: 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 
 /* the box: every row of a section in one rounded frame, a hairline between two rows */
-html[data-ui="v3"] #top-tools .v3-grp { border: 1px solid var(--border); border-radius: 10px; background: var(--bg); overflow: hidden; }
+html[data-ui="v3"] #top-tools .v3-grp { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow: hidden; }
 html[data-ui="v3"] #top-tools .v3-grp > * + * { border-top: 1px solid var(--border); }
 
 /* the Chat / Terminal switch is not an everyday control: v3-advanced.js takes it out of the page with Advanced off */
@@ -82,7 +82,7 @@ html[data-ui="v3"] #top-tools .v3-row {
   box-sizing: border-box;
   min-height: 44px;
   padding: 0 4px 0 12px;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.2;
   color: var(--text);
 }
@@ -113,7 +113,7 @@ html[data-ui="v3"] #top-tools .v3-theme-btn:focus-visible { outline: 2px solid v
 /* the language switch: the sidebar foot's two buttons, drawn small as a segment; each one's tap area is 44 px high through ::after */
 html[data-ui="v3"] #top-tools .v3-lang .side-lang { display: inline-flex; gap: 2px; margin: 0 8px 0 0; padding: 2px; border-radius: 8px; background: var(--v3m-seg-bg); border: 1px solid var(--border); }
 html[data-ui="v3"] #top-tools .v3-lang .side-lang button {
-  position: relative; white-space: nowrap; min-height: 28px; min-width: 36px; padding: 0 8px; font-size: 12px; font-weight: 600; border: 0; border-radius: 6px; background: transparent; color: var(--v3m-seg-off-fg);
+  position: relative; white-space: nowrap; min-height: 28px; min-width: 36px; padding: 0 8px; font-size: 12px; font-weight: 600; border: 0; border-radius: 4px; background: transparent; color: var(--v3m-seg-off-fg);
 }
 html[data-ui="v3"] #top-tools .v3-lang .side-lang button::after { content: ""; position: absolute; left: -2px; right: -2px; top: 50%; height: 44px; transform: translateY(-50%); }
 html[data-ui="v3"] #top-tools .v3-lang .side-lang button[aria-pressed="true"] { background: var(--v3m-seg-on-bg); color: var(--v3m-seg-on-fg); }
