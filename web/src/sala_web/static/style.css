@@ -461,6 +461,12 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .wait-row { --bar: var(--accent); position: relative; flex: none; box-sizing: border-box; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--bar); border-radius: 8px; background: var(--panel); color: var(--text); }
 #chat-strip-wait .wait-row:is(.mine-row, .ans-done) { --bar: var(--idle); }
 #chat-strip-wait .back-row { --bar: var(--muted); }
+#chat-strip-wait .back-row.ready { --bar: var(--accent); cursor: pointer; }
+#chat-strip-wait .back-row.ready:hover { background: var(--hover); }
+#chat-strip-wait .back-row.ready:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* the state word of an open line, in the line's first row after the since text: "Working" is quiet text, "Reply ready" the page's own label pill (as .new) */
+#chat-strip-wait .back-state { grid-column: 4; grid-row: 1; margin-inline-end: 8px; white-space: nowrap; font-size: 12px; line-height: 20px; color: var(--muted); }
+#chat-strip-wait .back-state.ready { padding: 0 8px; border-radius: 999px; font-weight: 600; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
 #chat-strip-wait .back-row.late { --bar: var(--warn); }
 #chat-strip-wait .back-row.red { --bar: var(--waiting); }
 /* TWO ROWS (a grid): row 1 is the item's number (never cut, never wrapped), the "new" tag and what the row says (the since text, a done line's mark, result and

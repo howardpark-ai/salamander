@@ -24,7 +24,10 @@ second list is what the chat session has promised to report back and has not yet
     box stays within 40vh and the list scrolls inside it; on a touch screen the tabs, the chevron and every row give 44 px;
   - on a touch screen, 390 x 844 and 1280 x 800, a finger anywhere along a title link of the first list has 44 px of that link (read with elementFromPoint), no two
     links' areas overlap, the rest of the row is no link and a row with a one-line title is no taller; with a mouse the link has no padding of its own;
-  - under the bar a list scrolled to its end is cut 4 px below the selected tab's underline, never on it.
+  - under the bar a list scrolled to its end is cut 4 px below the selected tab's underline, never on it;
+  - a row says its state after its time: "Working" for an open line and "Reply ready" (the accent pill, the accent left border, a button for the keyboard and a
+    screen reader) for one the session marked ready; a press or Enter on a ready row lights the one reply in the chat (the done line's own jump), one with no
+    reply in the transcript yet does nothing and says nothing in the console, and the board item's link inside a ready row does not press the row.
 
 What a wrong answer costs: a promise nobody sees, a bar that pushes the thread off a phone, a list the keyboard cannot reach, a page that scrolls sideways, a chat
 change that leaks into every session's view. Runs in a headless Chromium when one is installed (conftest.py: `served`, `browser`), else is skipped; GitHub CI runs
@@ -40,6 +43,7 @@ import pytest
 
 from conftest import NAME, transcript_file
 from test_board_items_ui import wait_for
+from test_chat_motion_done import filler_line, reply_line, write_motion
 from test_chat_session_view_ui import DESKTOP, MEASURE, MEASURE_PARITY, SIZES, URL, WORD, api_chat, check, code_transcript, drawer_open, open_page
 
 DAY = 86400
@@ -51,7 +55,7 @@ CHEVRON = "document.querySelector('#chat-strip-wait .wait-chev')"
 HELP_BTN = "document.querySelector('#chat-strip-wait .wait-help')"
 MOVE_PANEL, ONIT_PANEL = "chat-strip-wait-panel", "chat-strip-onit-panel"
 NOTHING = "Nothing in progress right now"
-NOTE_TEXT = "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list."
+NOTE_TEXT = "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Click a line marked Reply ready to show its reply in the chat."
 NOTE = NOTE_TEXT.replace("{group}", "Your move")   # no group served: sala's own name for the first list
 HELP_LABEL = "About this list"
 MOVE_NOTE = "Lines not marked Done are the board's own. No model writes them or decides whether you see them."
@@ -63,7 +67,7 @@ def cp(*codes) -> str:
 
 NOTE_KO_TEXT = (cp(0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0xC11C, 0x20, 0xACB0, 0xACFC, 0xB97C, 0x20, 0xC54C, 0xB824, 0x20, 0xB4DC, 0xB9AC, 0xAE30, 0xB85C, 0x20, 0xD55C, 0x20,
                    0xC77C, 0xC785, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB05D, 0xB098, 0xBA74, 0x20)
-                + "{group}" + cp(0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E))
+                + "{group}" + cp(0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0xB428, 0x20, 0xC904, 0xC744, 0x20, 0xB204, 0xB974, 0xBA74, 0x20, 0xADF8, 0x20, 0xB2F5, 0xBCC0, 0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0x20, 0xB098, 0xD0C0, 0xB0A9, 0xB2C8, 0xB2E4, 0x2E))
 NOTE_KO = NOTE_KO_TEXT.replace("{group}", cp(0xB0B4, 0x20, 0xCC28, 0xB840))
 
 
@@ -716,3 +720,130 @@ def test_a_list_scrolled_to_its_end_is_cut_below_the_selected_tabs_underline_not
         got = browser.evaluate(CUT.replace("__PANEL__", panel))
         assert got["scrolled"] > 0 and got["gap"] >= 3.5 and got["inside"] == [] and got["below"] == 3, (panel, got)
         assert 3.5 <= got["rest"] <= 6.5, (panel, "at rest the list starts about where it did", got)
+
+
+# ── the state of an open line ───────────────────────────────────────────────
+READY_AT = int(time.time()) - 100
+JUMP = {"pos": 0, "uuid": "a-result", "session": "sid-1"}
+
+
+def states() -> list[dict]:
+    """A working line, a ready one whose reply is in the transcript, a ready one whose reply is not, and a ready one that carries a board item."""
+    now = int(time.time())
+    return [{"text": "Working line", "at": now - 400}, {"text": "Ready line", "at": now - 300, "ready": READY_AT, "jump": JUMP},
+            {"text": "Ready, no reply yet", "at": now - 200, "ready": READY_AT},
+            {"text": "Item line", "at": now - 100, "ready": READY_AT, "jump": JUMP, "item": {"id": "demo#7", "url": "https://example.com/moves/seven"}}]
+
+
+SPY = """(() => { window.__errs = []; window.__opened = [];
+  window.addEventListener('error', (e) => window.__errs.push(String(e.message)));
+  window.addEventListener('unhandledrejection', (e) => window.__errs.push(String(e.reason)));
+  const ce = console.error; console.error = (...a) => { window.__errs.push(a.join(' ')); ce.apply(console, a); };
+  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#chat-strip-wait a')) e.preventDefault(); });   // no new tab
+})()"""
+SPY_OPEN = "(() => { window.openAt = (...a) => { window.__opened.push([a[0], a[1], a[2] && a[2].pos]); }; return ''; })()"
+ROW = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')].find((r) => r.textContent.includes(%s))"
+STATE_ROWS = """(() => { const probe = (c) => { const i = document.createElement('i'); i.style.color = c; document.body.append(i); const v = getComputedStyle(i).color; i.remove(); return v; };
+  const accent = probe('var(--accent)');
+  return { sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    rows: [...document.querySelectorAll('#chat-strip-onit-panel .wait-row')].map((r) => { const s = r.querySelector('.back-state'), b = r.getBoundingClientRect(), l = s.getBoundingClientRect(), cs = getComputedStyle(s);
+      return { title: r.querySelector('.wait-title, .wait-link').textContent, label: s.textContent, role: r.getAttribute('role'), tab: r.getAttribute('tabindex'),
+        inside: l.left >= b.left - 0.5 && l.right <= b.right + 0.5 && l.height > 0, bar: getComputedStyle(r).borderLeftColor === accent, pill: cs.backgroundColor !== 'rgba(0, 0, 0, 0)',
+        weight: cs.fontWeight, cursor: getComputedStyle(r).cursor }; }) }; })()"""
+
+
+def open_states(browser, served, monkeypatch, size, motion=None):
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SPY})
+    open_strip(browser, served, monkeypatch, size, waiting=[], motion=states() if motion is None else motion)
+    if size[0] < 700:
+        phone(browser, size[0])
+    click(browser, ONIT_TAB)
+    browser.settle(PIN)
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_a_working_row_and_a_ready_row_are_worded_and_drawn_apart_and_only_a_ready_row_is_a_button(served, browser, monkeypatch, width):
+    open_states(browser, served, monkeypatch, (width, 844))
+    got = browser.evaluate(STATE_ROWS)
+    rows = {r["title"]: r for r in got["rows"]}
+    assert got["sideways"] is False and len(rows) == 4, got
+    assert [rows[t]["label"] for t in ("Working line", "Ready line", "Ready, no reply yet", "Item line")] == ["Working", "Reply ready", "Reply ready", "Reply ready"], got
+    assert all(r["inside"] for r in got["rows"]), got                                                      # the label is on the row at every width
+    work, ready = rows["Working line"], rows["Ready line"]
+    assert (work["role"], work["tab"], work["pill"], work["bar"], work["cursor"] == "pointer") == (None, None, False, False, False), work
+    assert (ready["role"], ready["tab"], ready["pill"], ready["bar"], ready["cursor"]) == ("button", "0", True, True, "pointer"), ready
+    assert ready["weight"] != work["weight"]
+
+
+def test_the_state_words_are_korean_on_a_korean_page(served, browser, monkeypatch):
+    open_states(browser, served, monkeypatch, DESKTOP)
+    browser.evaluate("SalaI18n.setLang('ko'); ''")
+    want = [cp(0xC791, 0xC5C5, 0x20, 0xC911)] + [cp(0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0xB428)] * 3
+    assert wait_for(browser, "[...document.querySelectorAll('#chat-strip-onit-panel .back-state')].map((n) => n.textContent).join('|') === " + json.dumps("|".join(want)), 10.0)
+
+
+def test_a_press_on_a_ready_row_with_no_reply_yet_does_nothing_and_the_console_stays_quiet(served, browser, monkeypatch):
+    open_states(browser, served, monkeypatch, DESKTOP)
+    browser.evaluate(SPY_OPEN)
+    row = ROW % json.dumps("Ready, no reply yet")
+    browser.evaluate(row + ".click(); ''")
+    browser.evaluate(row + ".focus(); ''")
+    key(browser, "Enter", "Enter", 13, "\r")
+    key(browser, " ", "Space", 32, " ")
+    time.sleep(0.3)
+    assert browser.evaluate("[window.__opened.length, window.__errs, " + row + ".querySelector('.back-state').textContent, document.querySelectorAll('.search-hit').length]") == [0, [], "Reply ready", 0]
+
+
+@pytest.mark.parametrize("width", [1280, 390])
+def test_a_press_a_tap_or_a_key_on_a_ready_row_opens_its_reply_and_the_item_link_inside_does_not_press_the_row(served, browser, monkeypatch, width):
+    open_states(browser, served, monkeypatch, (width, 844))
+    browser.evaluate(SPY_OPEN)
+    ready = ROW % json.dumps("Ready line")
+    browser.evaluate(ready + ".click(); ''")
+    assert browser.evaluate("window.__opened") == [[NAME, "a-result", 0]]
+    # a working row is no button
+    browser.evaluate(ROW % json.dumps("Working line") + ".click(); ''")
+    assert browser.evaluate("window.__opened.length") == 1
+    # Enter and Space on the focused row press it, once each
+    browser.evaluate(ready + ".focus(); ''")
+    key(browser, "Enter", "Enter", 13, "\r")
+    assert wait_for(browser, "window.__opened.length === 2", 5.0)
+    key(browser, " ", "Space", 32, " ")
+    assert wait_for(browser, "window.__opened.length === 3", 5.0)
+    # the item's link keeps its own click: the row is not pressed (the page's own handler is replaced by a spy, so the link opens nothing)
+    link = ROW % json.dumps("Item line") + ".querySelector('a.wait-link')"
+    assert browser.evaluate(f"[{link}.getAttribute('href'), {link}.target]") == ["https://example.com/moves/seven", "_blank"]
+    browser.evaluate(link + ".click(); ''")
+    time.sleep(0.2)
+    assert browser.evaluate("window.__opened.length") == 3
+    # the rest of the same row presses it
+    browser.evaluate(ROW % json.dumps("Item line") + ".querySelector('.back-state').click(); ''")
+    assert browser.evaluate("window.__opened.length") == 4
+    assert browser.evaluate("window.__errs") == []
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_ready_row_shows_the_one_reply_in_the_chat_through_the_done_lines_jump(served, browser, monkeypatch, size):
+    now = int(time.time())
+    write_motion(served["settings"].motion_dir, served["name"], [{"text": "Working line", "at": now - 400}, {"text": "Ready line", "at": now - 300, "ready": now - 150},
+                                                                 {"text": "Ready, no reply yet", "at": now - 200, "ready": now + 3600}])
+    transcript_file(served).write_text(filler_line("u-ask", (now - 200) * 1000) + reply_line("a-result", (now - 100) * 1000))
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SPY})
+    open_page(browser, served, monkeypatch, size)
+    assert wait_for(browser, f"!document.querySelector('#chat-strip').hidden && !{PIN}.hidden", 15.0)
+    if size[0] < 700:
+        phone(browser, size[0])
+    click(browser, ONIT_TAB)
+    browser.settle(PIN)
+    assert wait_for(browser, "document.querySelectorAll('#chat-strip-onit-panel .back-state.ready').length === 2", 15.0)
+    reply = "document.querySelector('#chat > .msg[data-uuid=\"a-result\"]')"
+    assert wait_for(browser, f"!!{reply}", 15.0)
+    # the reply is not in the transcript yet for the second ready line: no jump, a press does nothing
+    browser.evaluate(ROW % json.dumps("Ready, no reply yet") + ".click(); ''")
+    time.sleep(0.3)
+    assert browser.evaluate(f"{reply}.classList.contains('search-hit')") is False
+    browser.evaluate(ROW % json.dumps("Ready line") + ".click(); ''")
+    assert wait_for(browser, f"{reply}?.classList.contains('search-hit') === true", 15.0)
+    assert browser.evaluate("window.__errs") == []

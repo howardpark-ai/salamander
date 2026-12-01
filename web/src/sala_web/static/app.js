@@ -666,15 +666,34 @@ function chatOnItText(text, id) {
 // a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text, or with the board
 // item the line names (`item`, as the server resolved it: id and address) the same id label and link as a row of the first list; then, at the end of the same line, since when
 // (relTime of `at`), in the tone of its age. The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
+const BACK_STATE_WORD = { working: "chat.onit.working", ready: "chat.onit.ready" };
 function chatBackRow(m, now) {
   const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
   row.classList.add("back-row");
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
   row.wline.append(row.meta);
+  const state = chatBackState(m);
+  if (state === "ready") row.classList.add("ready");
+  row.wline.append(el("span", { class: "back-state " + state, ...tx(BACK_STATE_WORD[state]) }));
   paintBackRow(row, now);
   chatExactPress(row);
+  if (state === "ready") {
+    // a ready line is pressed as a whole (the board item's link and a title button keep their own press); Enter and Space on the row itself act as a press
+    row.setAttribute("role", "button");
+    row.setAttribute("tabindex", "0");
+    const show = () => { const a = chatBackShow(m, (chatView.data || {}).session); if (a) openAt(...a); };
+    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) show(); });
+    row.addEventListener("keydown", (e) => { if (e.target === row && !e.isComposing && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(); } });
+  }
   return row;
+}
+// an open line is "working", or "ready" once its session marked it (api/chat `ready`, epoch seconds)
+function chatBackState(m) { return Number.isInteger(m.ready) && m.ready > 0 ? "ready" : "working"; }
+// where a ready line's reply is: the arguments of openAt (the done line's result jump, which shows the one reply in place), or null while the reply is not in the transcript yet
+function chatBackShow(m, session) {
+  const j = m.jump;
+  return chatBackState(m) === "ready" && session && j && j.uuid ? [session, j.uuid, { pos: j.pos, session: j.session }] : null;
 }
 // a row's tone and its since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state
 function paintBackRow(row, now) {

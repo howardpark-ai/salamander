@@ -203,6 +203,8 @@ const el = (tag, attrs = {}, ...kids) => {
     toggle: (c, on) => { const want = on === undefined ? !has(c) : !!on; if (want) n.classList.add(c); else n.cls = n.cls.split(" ").filter((x) => x && x !== c).join(" "); return want; },
     contains: (c) => has(c),
   };
+  n.attrs = {};
+  n.setAttribute = (k, v) => { n.attrs[k] = String(v); };
   n.append = (...k) => n.kids.push(...k);
   n.replaceChildren = (...k) => { n.kids = k.filter(Boolean); };
   n.addEventListener = (t, f) => { (n.listeners[t] = n.listeners[t] || []).push(f); };
@@ -279,7 +281,8 @@ console.log(JSON.stringify([rows.map((r) => Object.assign(flat(r.kids[0]), { cls
 """)
     rows, first_list = got
     assert [r["cls"] for r in rows] == ["wait-row back-row red", "wait-row back-row", "wait-row back-row late", "wait-row back-row"]
-    subj, meta = rows[0]["kids"]
+    subj, meta, state = rows[0]["kids"]
+    assert (state["cls"], state["text"]) == ("back-state working", "Working")                 # the state word after the time
     assert [(k["tag"], k["cls"], k.get("text")) for k in subj["kids"]] == [("span", "wait-title", "<img src=x onerror=1> https://tracker.example.test/promises/1")]
     assert [(k["cls"], k.get("text")) for k in meta["kids"]] == [("red", "7 days ago")]          # the count once, in the time text
     assert [(k["cls"], k.get("text")) for k in rows[1]["kids"][1]["kids"]] == [("", "3 hours ago")] and rows[1]["rowTitle"] == "09:05 KST"   # a fresh row: its time in no tone, its exact time on the row
@@ -393,3 +396,56 @@ def test_a_bare_number_item_shows_as_the_board_rows_id_on_open_and_done_lines():
         {"id": "demo#9", "url": page("9")}]
     done = with_item({"text": "d", "at": 4, "done": 5, "item": "9102"}, known_items(board), web)
     assert done["item"] == {"id": shown("9102"), "url": page("9102")}
+
+
+# ---------- the state of an open line: working, or ready ----------
+
+@needs_node
+@pytest.mark.parametrize("lang,working,ready", [("en", "Working", "Reply ready"), ("ko", cp(0xC791, 0xC5C5, 0x20, 0xC911), cp(0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0xB428))])
+def test_an_open_line_says_working_until_it_is_marked_ready_and_a_ready_row_is_a_button(lang, working, ready):
+    got = helpers(r"""
+const label = (r) => r.kids[0].kids.filter((k) => k.cls.startsWith("back-state")).map((k) => [k.cls, k.text]);
+const plain = chatBackRow({ text: "t", at: 1 }, 2000);
+const marked = chatBackRow({ text: "t", at: 1, ready: 5 }, 2000);
+const bad = ["x", 0, -3, 1.5, null, true].map((v) => chatBackRow({ text: "t", at: 1, ready: v }, 2000)).map(label);
+console.log(JSON.stringify([label(plain), plain.attrs, plain.cls, label(marked), marked.attrs, marked.cls, bad]));
+""", lang)
+    assert got[0] == [["back-state working", working]] and got[1] == {} and got[2] == "wait-row back-row"
+    assert got[3] == [["back-state ready", ready]] and got[4] == {"role": "button", "tabindex": "0"} and got[5] == "wait-row back-row ready"
+    assert all(b == [["back-state working", working]] for b in got[6])           # anything but a positive whole number of seconds is not ready
+
+
+@needs_node
+def test_the_reply_to_show_is_the_one_the_done_lines_result_jump_opens_and_none_before_it_is_in_the_transcript():
+    got = helpers(r"""
+const jump = { pos: 4096, uuid: "u-1", session: "sid-1" };
+console.log(JSON.stringify([chatBackShow({ text: "t", ready: 5, jump }, "chat-test-ada"), chatBackShow({ text: "t", ready: 5 }, "chat-test-ada"),
+  chatBackShow({ text: "t", jump }, "chat-test-ada"), chatBackShow({ text: "t", ready: 5, jump: { pos: 1 } }, "chat-test-ada"), chatBackShow({ text: "t", ready: 5, jump }, "")]));
+""")
+    assert got == [["chat-test-ada", "u-1", {"pos": 4096, "session": "sid-1"}], None, None, None, None]
+
+
+@needs_node
+def test_a_press_on_a_ready_row_opens_its_reply_the_keys_on_the_row_do_the_same_and_a_link_or_a_row_without_a_jump_does_not():
+    got = helpers(r"""
+const opened = [];
+const openAt = (...a) => opened.push(a);
+const jump = { pos: 4096, uuid: "u-1", session: "sid-1" };
+const row = chatBackRow({ text: "t", at: 1, ready: 5, jump }, 2000), none = chatBackRow({ text: "t", at: 1, ready: 5 }, 2000), work = chatBackRow({ text: "t", at: 1, jump }, 2000);
+const link = { closest: (s) => (s === "a, button" ? {} : null) }, plainKid = { closest: () => null };
+const fire = (r, t, e) => (r.listeners[t] || []).forEach((f) => f(e));
+const out = {};
+fire(row, "click", { target: plainKid }); out.click = opened.length;
+fire(row, "click", { target: link }); out.link = opened.length;
+let prevented = 0;
+fire(row, "keydown", { target: row, key: "Enter", preventDefault() { prevented++; } }); out.enter = opened.length;
+fire(row, "keydown", { target: row, key: " ", preventDefault() { prevented++; } }); out.space = opened.length;
+fire(row, "keydown", { target: link, key: "Enter", preventDefault() { prevented++; } }); fire(row, "keydown", { target: row, key: "a", preventDefault() { prevented++; } }); out.other = opened.length;
+out.prevented = prevented;
+fire(none, "click", { target: plainKid }); fire(none, "keydown", { target: none, key: "Enter", preventDefault() {} }); out.noJump = opened.length;
+out.working = (work.listeners.click || []).length + (work.listeners.keydown || []).length;
+console.log(JSON.stringify([opened, out]));
+""")
+    opened, out = got
+    assert opened == [["chat-test-ada", "u-1", {"pos": 4096, "session": "sid-1"}]] * 3
+    assert out == {"click": 1, "link": 1, "enter": 2, "space": 3, "other": 3, "prevented": 2, "noJump": 3, "working": 1}   # a working row has only the long press's own click guard

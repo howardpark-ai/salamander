@@ -253,7 +253,7 @@ def test_the_new_strings_are_in_english_and_in_korean_as_escapes(key):
     assert re.search(r"\\u[0-9a-f]{4}", line) and line.isascii(), line
 
 
-@pytest.mark.parametrize("key", ["chat.wait.note", "chat.wait.new", "chat.onit.none", "chat.onit.note", "chat.onit.help", "chat.strip.line", "chat.strip.expand", "chat.strip.collapse",
+@pytest.mark.parametrize("key", ["chat.wait.note", "chat.wait.new", "chat.onit.none", "chat.onit.note", "chat.onit.help", "chat.onit.working", "chat.onit.ready", "chat.strip.line", "chat.strip.expand", "chat.strip.collapse",
                                  "chat.kept.toggle", "chat.kept.count", "chat.kept.floor", "chat.kept.open", "chat.state.busy",
                                  "chat.src.sala", "chat.src.board", "chat.src.session", "chat.src.task", "chat.src.system", "chat.src.other"])
 def test_the_strips_strings_are_in_both_languages(key):
@@ -263,7 +263,7 @@ def test_the_strips_strings_are_in_both_languages(key):
 # The second list's help line is behind a (?), not drawn under the list (the browser side is test_chat_onit_ui.py).
 def test_the_second_lists_help_line_is_the_one_the_owner_chose_in_both_languages_as_escapes():
     en = re.search(r'"chat\.onit\.note": "([^"]*)"', EN).group(1)
-    assert en == "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list."
+    assert en == "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Click a line marked Reply ready to show its reply in the chat."
     assert re.search(r'"chat\.onit\.help": "About this list"', EN)
     ko_note = re.search(r'"chat\.onit\.note": "([^"]*)"', KO).group(1)
     ko_help = re.search(r'"chat\.onit\.help": "([^"]*)"', KO).group(1)
@@ -273,6 +273,7 @@ def test_the_second_lists_help_line_is_the_one_the_owner_chose_in_both_languages
                                     0xC77C, 0xC785, 0xB2C8, 0xB2E4, 0x2E, 0x20))
     # and, once done, that the line moves to the first list, by its served name
     want += "".join(chr(c) for c in (0xB05D, 0xB098, 0xBA74, 0x20)) + "{group}" + "".join(chr(c) for c in (0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E))
+    want += "".join(chr(c) for c in (0x20, 0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0xB428, 0x20, 0xC904, 0xC744, 0x20, 0xB204, 0xB974, 0xBA74, 0x20, 0xADF8, 0x20, 0xB2F5, 0xBCC0, 0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0x20, 0xB098, 0xD0C0, 0xB0A9, 0xB2C8, 0xB2E4, 0x2E))   # the sentence on a ready line
     assert json.loads('"' + ko_note + '"') == want
 
 
