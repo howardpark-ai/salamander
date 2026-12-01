@@ -53,6 +53,7 @@ const el = (tag, attrs = {}, ...kids) => {
 const state = {
   byName: new Map(),
   selected: null,       // session name (kept in the address, /s/<name>)
+  chatOpen: false,      // the open session was opened as the chat view (/v3 at #chat: chatViewShown); false for a plain session view
   current: null,        // the selected session object (pid etc.)
   es: null,             // EventSource
   defaultScope: "",     // the scope a new project starts in (api/config)
@@ -396,15 +397,31 @@ async function saveList(key, compute) {
    - the turns the owner did not start are kept back by the SERVER (chatkeep.py: the transcript reads and the stream of this one session carry one "kept" message
      in place of each such turn, and the turns he started whole, as for any session). A kept message is one quiet line in the thread (renderKept); the strip's
      switch shows or hides them all (body.chat-kept-on), with their count of today (api/chat keptLines). Nothing here decides who started a turn.
-   Everything the strip shows is read from api/chat. /chat is only an address now: the server redirects it to /s/<the session> (app.py). */
+   Everything the strip shows is read from api/chat. /chat is only an address now: the server redirects it to /s/<the session> (app.py).
+   On /v3 all of this (the entry's link, the strip, the label, the kept-back turns, the chat layer) is the CHAT VIEW, the address "#chat" (v3/chat); the session's own address
+   "#s=<name>" there is a PLAIN session view: no strip, no label, every turn (the page asks the transcript and the stream for `all=1`). On the old page "#chat" names no view and the
+   session's own address is the chat view, as it was (inChatView). */
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
 const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, waitTab: "move", waitRove: "move", confirming: new Set(), boot: null, rel: null };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: a pinned list is opened (closed at every page load); waitTab: which one, or the one last opened; waitRove: the tab the Tab key reaches; confirming: the done lines whose confirm is on its way or taken; boot: the replies the first answer of this page load listed as released (their rows are not drawn); rel: the released replies of the last answer, to tell when another tab changed them
+const V3 = document.documentElement.getAttribute("data-ui") === "v3";
+// the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On /v3 only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
+const inChatView = (s) => chatViewShown(s, V3, !!s && s.name === state.selected && state.chatOpen);
+// the query a transcript read or stream of a chat session in its plain view carries: every turn is asked for (the server keeps turns back for the chat view only); "" for every other read
+const plainFlag = (s = state.byName.get(state.selected)) => (s && s.chat === true && !inChatView(s) ? "all=1" : "");
+const withPlain = (url, s) => { const f = plainFlag(s); return f ? url + (url.includes("?") ? "&" : "?") + f : url; };
+// the chat session's name for the address "#chat": the page's own copy (chatboot.js's script tag) is there before any list is read
+function chatSessionName() {
+  const tag = document.querySelector("script[data-chat-session]"), flagged = [...state.byName.values()].find((x) => x.chat === true);
+  return (chatView.data && chatView.data.session) || (tag && tag.getAttribute("data-chat-session")) || (flagged && flagged.name) || null;
+}
 const chatEntryOn = () => !!(chatView.data && chatView.data.configured);
 // the owner's count in the first list: his moves (stackshot's list) and the session's done lines waiting for his confirm (api/chat `mine`)
 const chatMoveCount = (d) => (d.waiting || []).length + (d.mine || []).length;
 // the session row the entry stands for: hidden from the list while the entry exists
 const isChatRow = (s) => !!s && s.chat === true && chatEntryOn();
-const chatSelected = () => { const s = state.selected && state.byName.get(state.selected); return !!(s && s.chat === true); };
+const chatSelected = () => { const s = state.selected && state.byName.get(state.selected); return inChatView(s); };
+// the open session wears the chat's label (the header, the tab's title): the chat session, in its chat view
+const isChatHere = (s) => isChatRow(s) && inChatView(s);
 const unreadSessions = () => liveSessions().filter((s) => !isChatRow(s));
 async function loadChatMarks() {
   if (chatView.reading) { chatView.again = true; return; }
@@ -425,7 +442,7 @@ function chatStripSoon() {
 // what api/chat said last: the entry and, while the chat session is open, the strip
 function chatMarks(d) {
   if (!d || typeof d !== "object") return;
-  const was = chatEntryOn(), label = chatLabelKey(), wasHere = isChatRow(state.current);   // wasHere: the open session wore the label before this answer
+  const was = chatEntryOn(), label = chatLabelKey(), wasHere = isChatHere(state.current);   // wasHere: the open session wore the label before this answer
   chatReleased(d);
   chatView.data = d;
   dropGoneReplyRef(d);
@@ -438,7 +455,7 @@ function chatMarks(d) {
   chatSync();
   // the label came, changed or went while the chat session is open (it wore it before this answer, or does now): its header and the tab title are drawn again
   // (updateHeader; no other session has a label). "Went" needs wasHere: once the entry is off, isChatRow is false and the old label would stay
-  if (chatLabelKey() !== label && (wasHere || isChatRow(state.current))) updateHeader(state.current);
+  if (chatLabelKey() !== label && (wasHere || isChatHere(state.current))) updateHeader(state.current);
 }
 // the chat session's label as api/chat last gave it ("" when none): it changes when the label comes, is renamed or goes
 const chatLabelKey = () => (chatEntryOn() ? chatView.data.session + "\n" + chatView.data.name : "");
@@ -461,7 +478,7 @@ function paintChatEntry() {
   const a = $("#side-chat"), d = chatView.data, on = chatEntryOn();
   a.hidden = !on;
   if (!on) { a.classList.remove("selected"); a.removeAttribute("aria-current"); return; }
-  a.setAttribute("href", "s/" + encodeURIComponent(d.session));
+  a.setAttribute("href", V3 && window.SalaAddress ? SalaAddress.path("#chat") : "s/" + encodeURIComponent(d.session));   // /v3: the chat view's own address
   a.querySelector(".label").textContent = d.name;
   const group = chatGroupName(d.group);
   // the tooltip is painted here only: its text takes {group}, and the markup's applier has no served name to fill it with
@@ -480,7 +497,7 @@ function paintChatEntry() {
   uchip.textContent = unread > UNREAD_SHOWN_MAX ? UNREAD_SHOWN_MAX + "+" : String(unread);
   uchip.title = unreadLabel(unread);
   uchip.setAttribute("aria-label", uchip.title);
-  const here = state.selected === d.session;
+  const here = state.selected === d.session && inChatView(me);
   a.classList.toggle("selected", here);
   if (here) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
 }
@@ -1408,7 +1425,7 @@ function updateHeader(s) {
   $("#title .name").textContent = s.name;
   // the open session IS the chat session (isChatRow): the header's name and the tab's title say the label the sidebar's entry shows, and the real name is
   // the name's tooltip (a span inside it, which the next write of the name's text removes). Any other session: the line above, its name, no tooltip
-  const shown = isChatRow(s) ? sessionLabelFrom(chatView.data, s.name) : s.name;
+  const shown = isChatHere(s) ? sessionLabelFrom(chatView.data, s.name) : s.name;
   if (shown !== s.name) $("#title .name").replaceChildren(el("span", { title: s.name, text: shown }));
   // the bar keeps the dynamic badge only (working / needs input); the menu's Session section has the static facts: its
   // role, its lane, and the tmux name only when it differs (the session name already says scope and project). The status
@@ -2599,6 +2616,7 @@ nsEl.form.addEventListener("submit", nsSubmit);
 // the shown view, as its "#..." form ("" for none)
 function here() { return SalaAddress.here(); }
 function hashName(h = here()) {
+  if (h === "#chat") return V3 ? chatSessionName() : null;   // the chat view's address names the chat session (a view of /v3 only)
   const m = /(?:^|&)s=([^&]*)/.exec(h.slice(1));
   if (!m) return null;
   try { return decodeURIComponent(m[1]); } catch { return m[1]; }
@@ -2733,7 +2751,7 @@ const shownHash = () => (document.body.classList.contains("new-open") ? (sideHas
   : document.body.classList.contains("harness-open") ? "#harness"
   : document.body.classList.contains("overview-open")
   ? (overview.laneId() !== null ? "#lane=" + encodeURIComponent(overview.laneId()) : TAB_HASH[overviewTab] || "#sessions")
-  : (state.selected ? "#s=" + encodeURIComponent(state.selected) : ""));
+  : (state.selected ? (V3 && state.chatOpen ? "#chat" : "#s=" + encodeURIComponent(state.selected)) : ""));
 window.addEventListener("popstate", (e) => {
   const was = nav.cur;
   if (!was) return;  // before init: init routes from the address and the state it finds
@@ -2804,6 +2822,7 @@ function leaveSession() {
   setConn("sse", false);
   clearStatus();
   state.selected = null;
+  state.chatOpen = false;
   state.current = null;
   paintReplyRef();
   state.modelInfo = null; updateModelLine();
@@ -2976,7 +2995,9 @@ function selectSession(name, { force = false } = {}) {
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
-  if (!force && name === state.selected && state.es) return;
+  const wasChat = state.chatOpen, now = state.byName.get(name);
+  const chatOpen = V3 ? here() === "#chat" : !!(now && now.chat === true);   // /v3: the chat view is the address "#chat", whatever the flag says
+  if (!force && name === state.selected && state.es && (!V3 || chatOpen === wasChat)) return;   // the same session in the other view is opened again: the server's turns differ
   aheadStop();   // a chat opened far back (a Search result) ends with its stream
   const switching = name !== state.selected;
   if (switching) {
@@ -2984,6 +3005,7 @@ function selectSession(name, { force = false } = {}) {
     if (state.selected && !document.hidden) markRead(state.selected, { force: true });  // a reply that came in while it was open is read too
   }
   state.selected = name;
+  state.chatOpen = chatOpen;
   state.sleepView = null;   // showSleeping sets it again for a sleeper
   $("#sleep-band").hidden = true;
   if (!document.hidden) markRead(name, { force: true });  // opening a session reads its latest reply
@@ -3077,7 +3099,7 @@ async function showSleeping(s) {
   const name = s.name;
   let d = null;
   try {
-    const r = await fetch(`api/sleeping/${encodeURIComponent(name)}/transcript`, { cache: "no-store" });
+    const r = await fetch(withPlain(`api/sleeping/${encodeURIComponent(name)}/transcript`, s), { cache: "no-store" });
     if (r.ok) d = await r.json();
   } catch { /* the note below */ }
   if (state.selected !== name || state.sleepView !== name) return;   // another session was opened, or it woke, meanwhile
@@ -3211,7 +3233,7 @@ function holdForWake(p) {
 const reopen = { timer: null, delay: 1000 };
 function openStream(s, { resume = false } = {}) {
   perfMark("stream:open", { pid: s.pid, resume });
-  const es = new EventSource(`api/s/${s.pid}/stream`);
+  const es = new EventSource(withPlain(`api/s/${s.pid}/stream`, s));
   state.es = es;
   let opens = 0;
   let resumeReset = false;
@@ -3354,7 +3376,7 @@ function openAt(name, uuid, place = null) {
     const s = state.current;
     const here = $("#chat").querySelector(`:scope > .msg[data-uuid="${CSS.escape(uuid)}"]`);
     // a fresh reset, then openAround; the chat session's own layer reads any entry itself (what its thread keeps back, an earlier transcript's too)
-    if (!here && pos !== null && s && (s.sessionId === f.session || (state.byName.get(name) || {}).chat === true)) selectSession(name, { force: true });
+    if (!here && pos !== null && s && (s.sessionId === f.session || inChatView(state.byName.get(name)))) selectSession(name, { force: true });
     else focusEntry($("#chat"));
     return;
   }
@@ -3507,7 +3529,7 @@ async function loadOlder() {
   olderLine();
   let d = null;
   try {
-    const r = await fetch(`${typeof pid === "string" ? `api/sleeping/${encodeURIComponent(pid)}` : `api/s/${pid}`}/transcript?before=${older.before}`);
+    const r = await fetch(`${typeof pid === "string" ? `api/sleeping/${encodeURIComponent(pid)}` : `api/s/${pid}`}/transcript?before=${older.before}${plainFlag() ? "&" + plainFlag() : ""}`);
     if (r.ok) d = await r.json();
   } catch { /* shown below */ }
   if (gen !== older.gen) return;  // a reset (or another session) replaced the chat meanwhile
@@ -3579,7 +3601,7 @@ async function openAround(s, f, d) {
   updateInflight(); updateJump();
   let r = null;
   try {
-    const res = await fetch(`api/s/${s.pid}/transcript?around=${f.pos}`);
+    const res = await fetch(withPlain(`api/s/${s.pid}/transcript?around=${f.pos}`, s));
     if (res.ok) r = await res.json();
   } catch { /* shown below */ }
   if (gen !== ahead.gen) return;   // another open, another session, or a /clear meanwhile
@@ -3617,7 +3639,7 @@ async function loadNewer() {
   newerLine();
   let d = null;
   try {
-    const r = await fetch(`api/s/${pid}/transcript?after=${ahead.after}`);
+    const r = await fetch(`api/s/${pid}/transcript?after=${ahead.after}${plainFlag() ? "&" + plainFlag() : ""}`);
     if (r.ok) d = await r.json();
   } catch { /* shown below */ }
   if (gen !== ahead.gen) return;
@@ -5183,11 +5205,11 @@ paintShellTip();
   if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash()) {
     // a phone or the installed app launched with no view: the view it was last on (a session still live), else the Overview
     const last = rememberedView(), lastName = hashName(last);
-    navWrite(nav.cur, lastName !== null && state.byName.has(lastName) ? last : "#sessions", false);
+    navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || last === "#sessions" ? last : SalaAddress.fallback(!!chatSessionName()), false);   // a saved view wins over the default
   } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash()) {
-    // a wide browser launched with no view: the Overview, not an empty "Select a session" page; the launch entry is
+    // a wide browser launched with no view: SalaAddress.fallback (the Overview; the chat view on /v3 with a chat session), not an empty "Select a session" page; the launch entry is
     // rewritten (replaceState), so Back is what it is for an /overview deep link
-    navWrite(nav.cur, "#sessions", false);
+    navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);
   }
   route();  // the overview or the session; the session's draft goes back into the composer (selectSession)
   window.SalaSignin?.keeps({ save: keptForSignIn, restore: restoreFromSignIn });

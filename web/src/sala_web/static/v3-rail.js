@@ -32,7 +32,7 @@
   // session's row, when one is named and live), the others in the order the list has them, whether the rail is on, and whether a session other than
   // the front agent is open (the advanced look). `shown`, when given, is the list the others come from (app.js railSessions: what the old sidebar shows);
   // the front agent is still looked up in all of `sessions`.
-  function railModel(sessions, chat, selected, on, shown) {
+  function railModel(sessions, chat, selected, on, shown, plain) {
     const front = chat && chat.configured === true && typeof chat.session === "string" ? chat.session : "";
     const row = sessions.find((s) => s.name === front) || null;
     return {
@@ -40,7 +40,8 @@
       front: row,
       frontName: row && typeof chat.name === "string" && chat.name ? chat.name : row ? row.name : "",
       others: (shown || sessions).filter((s) => s !== row),
-      other: on === true && !!selected && selected !== front,
+      // plain: the front agent's session is open as a plain session view (#s=<name>), which is no more the daily page than another session is
+      other: on === true && !!selected && (selected !== front || plain === true),
     };
   }
   // </rail-words>
@@ -116,11 +117,12 @@
 
   /* ---- the rows ---- */
   const addr = window.SalaAddress;
-  const href = (name) => (addr ? addr.path("#s=" + encodeURIComponent(name)) : null) || "v3/s/" + encodeURIComponent(name);
+  // the front agent's row opens its chat view (#chat); every other row, a plain session view
+  const href = (name, front) => (addr ? addr.path(front ? "#chat" : "#s=" + encodeURIComponent(name)) : null) || (front ? "v3/chat" : "v3/s/" + encodeURIComponent(name));
   let othersOpen = false, lastSelected = null;
 
   function row(s, label, selected, front) {
-    const a = el("a", { class: "v3-rail-row" + (front ? " v3-rail-front" : ""), href: href(s.name), "data-key": s.name });
+    const a = el("a", { class: "v3-rail-row" + (front ? " v3-rail-front" : ""), href: href(s.name, front), "data-key": s.name });
     if (selected) a.setAttribute("aria-current", "page");
     if (s.sleeping !== undefined) a.classList.add("v3-rail-asleep");
     if (!front && s.status === "busy") a.append(el("span", { class: "v3-rail-dot", role: "img", label: "v3.work.label" }));
@@ -140,15 +142,17 @@
   }
 
   function paint() {
-    let sessions = [], shown = null, chat = null, selected = null, on = false;
+    let sessions = [], shown = null, chat = null, selected = null, on = false, plain = false;
     try {
       sessions = [...state.byName.values()];
       shown = railSessions();   // app.js: the list the old sidebar shows by default (no back-role, Slack or sleeping session unless it is open)
       selected = state.selected || null;
       on = !!state.prefs && state.prefs.v3Advanced === true;
       chat = chatView.data && chatView.data.configured ? chatView.data : null;
+      const front = chat && sessions.find((s) => s.name === chat.session);
+      plain = !!front && front.name === selected && !inChatView(front);   // the chat session is open as a plain session view (#s=<name>)
     } catch { /* the page's state is not there yet: nothing to draw */ }
-    const m = railModel(sessions, chat, selected, on, shown);
+    const m = railModel(sessions, chat, selected, on, shown, plain);
     root.toggleAttribute("data-v3-advanced", m.on);
     root.toggleAttribute("data-advanced", m.other);
     who.hidden = !m.other;
@@ -162,7 +166,7 @@
       if (m.others.some((s) => s.name === selected)) othersOpen = true;
     }
     const kids = [el("h2", { class: "v3-rail-title", text: "v3.rail.sessions" })];
-    if (m.front) kids.push(row(m.front, m.frontName, m.front.name === selected, true));
+    if (m.front) kids.push(row(m.front, m.frontName, !plain && m.front.name === selected, true));
     if (m.others.length) {
       const busy = m.others.some((s) => s.status === "busy");
       const list = el("div", { class: "v3-rail-list", id: "v3-rail-list" });

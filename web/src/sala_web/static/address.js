@@ -6,6 +6,7 @@
      #schedules, #machines,     schedules, machines,
      #usage, #new, #harness     usage, new, harness
      #s=<name>                  s/<name>
+     #chat                      chat                (the /v3 page only: the chat session's chat view, its strip and panel; #s=<that session> is its plain view)
      #lane=<id>                 lane/<id>
      #search?<query>            search?<query>
      #side=<payload>            side?<payload>      (a "#" inside the payload, as in a board item's id, is %23)
@@ -20,6 +21,8 @@
 
    On the /v3 page (<html data-ui="v3">) every view's path has "v3/" in front (v3/s/<name>, v3/overview, and "v3" for the root), and a path
    without it is no view of this page: the /v3 page is this page served at another address, so a view's form is the same on both.
+
+   A launch with no view opens `fallback(chat)`: on /v3 the chat view when a chat session is set, else the Overview (an address or a saved view wins).
 
    Loaded in the head, before signin.js, chatboot.js and app.js read the address. */
 (function () {
@@ -41,6 +44,7 @@
   function plain(view) {
     if (view === "") return "";
     if (PLAIN.has(view)) return PLAIN.get(view);
+    if (view === "#chat") return PRE ? "chat" : null;   // the chat view is a view of the /v3 page only: on the old page the session's own address is the chat view
     const own = (t) => t.replace(/#/g, "%23");
     if (view === "#search" || view.startsWith("#search?")) return "search" + own(view.slice("#search".length));
     if (view.startsWith("#side=")) { const q = own(view.slice("#side=".length)); return q ? "side?" + q : "side"; }
@@ -58,6 +62,7 @@
     }
     if (rest === "") return "";
     for (const [view, p] of PLAIN) if (rest === p) return view;
+    if (rest === "chat") return PRE ? "#chat" : null;
     if (rest === "search") return "#search" + at.search;
     // typed with a bare "#" in the item's id (side?item#38), the rest of the payload is in the fragment
     if (rest === "side") return "#side=" + at.search.slice(1) + at.hash;
@@ -80,6 +85,11 @@
 
   const here = () => read(location) || "";
 
+  /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the /v3 page it is the chat
+     view when a chat session is configured (`chat`), else the Overview; on the old page the Overview. When /v3 becomes the app's root and drops its
+     prefix, this line and the server's bare /v3 route (app.py, where the same page is served) are all that move. */
+  const fallback = (chat) => (PRE && chat === true ? "#chat" : "#sessions");
+
   // the full address of a view; the page's own query (?debug=…) goes along, never another view's
   function url(view) {
     const to = new URL(path(view) || "", root());
@@ -87,7 +97,7 @@
     return to.href;
   }
 
-  window.SalaAddress = { path, read, here, url };
+  window.SalaAddress = { path, read, here, url, fallback };
 
   if (location.hash && path(location.hash) !== null && read(location) !== null) history.replaceState(history.state, "", url(location.hash));
 })();
