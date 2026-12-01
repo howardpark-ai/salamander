@@ -229,12 +229,13 @@ def legacy_cache(w, month, path, **extra):
     (w.state / SPD.LEGACY_SCAN_FILE).write_text(json.dumps(doc))
 
 
-def test_an_old_json_cache_is_read_once_into_the_new_one_and_nothing_is_read_again(w):
+def test_an_old_json_cache_is_not_read_and_the_month_is_counted_again(w):
+    """The JSON cache counted a UTC month, so its totals miss the first hours of the KST month: it is removed and the transcripts are read from the first byte."""
     w.registry("aws-one", A, lane="aws-platform")
     p = w.transcript(A, *[line(f"o{i}", SONNET, f"2026-10-12T00:0{i}:00Z", out=100_000) for i in range(6)])      # $6
     legacy_cache(w, "2026-10", p)
     got = w.count()
-    assert got["scannedBytes"] == 0                                                   # the old cache's offsets carried over
+    assert got["scannedBytes"] == p.stat().st_size
     assert w.lane(got, "aws-platform")["monthUsd"] == pytest.approx(6.0) and w.lane(got, "aws-platform")["calls"] == 6
     assert not (w.state / SPD.LEGACY_SCAN_FILE).exists() and (w.state / SPD.SCAN_FILE).exists()
     w.transcript(A, line("o9", SONNET, "2026-10-12T01:00:00Z", out=100_000))
@@ -242,47 +243,16 @@ def test_an_old_json_cache_is_read_once_into_the_new_one_and_nothing_is_read_aga
     assert w.lane(after, "aws-platform")["calls"] == 7 and w.lane(after, "aws-platform")["monthUsd"] == pytest.approx(7.0)
 
 
-def test_an_old_cache_a_streamed_reply_was_open_in_is_merged_when_the_rest_comes(w):
+def test_a_cache_of_the_utc_month_is_not_trusted_for_the_kst_month(w):
+    """A SQLite cache of SCAN_VERSION 2 holds the same month label ("2026-10") for a window nine hours short at its start: it is emptied and read again."""
     w.registry("aws-one", A, lane="aws-platform")
-    p = w.transcript(A, line("o1", SONNET, "2026-10-12T00:00:00Z", out=100_000))
-    legacy_cache(w, "2026-10", p)
-    assert w.lane(w.count(), "aws-platform")["monthUsd"] == pytest.approx(1.0)
-    w.transcript(A, line("o1", SONNET, "2026-10-12T00:00:09Z", out=300_000))
-    got = w.count()
-    assert w.lane(got, "aws-platform")["calls"] == 1 and w.lane(got, "aws-platform")["monthUsd"] == pytest.approx(3.0)
-
-
-@pytest.mark.parametrize("what", ["another month", "not json", "too big", "unknown version", "wrong shape"])
-def test_an_old_cache_that_cannot_be_used_is_dropped_and_the_month_is_read_again(w, monkeypatch, what):
-    w.registry("aws-one", A, lane="aws-platform")
-    p = w.transcript(A, *[line(f"o{i}", SONNET, f"2026-10-12T00:0{i}:00Z", out=100_000) for i in range(3)])
-    if what == "another month":
-        legacy_cache(w, "2026-09", p)
-    elif what == "unknown version":
-        legacy_cache(w, "2026-10", p, v=7)
-    elif what == "too big":
-        legacy_cache(w, "2026-10", p)
-        monkeypatch.setattr(SPD, "LEGACY_MAX_BYTES", 10)
-    elif what == "wrong shape":
-        w.state.mkdir()
-        (w.state / SPD.LEGACY_SCAN_FILE).write_text(json.dumps({"v": 1, "month": "2026-10", "files": {str(p): {"ino": "x", "recs": 5}, "q": 3}}))
-    else:
-        w.state.mkdir()
-        (w.state / SPD.LEGACY_SCAN_FILE).write_text("{not json")
-    got = w.count()
-    assert got["scannedBytes"] == p.stat().st_size                                    # read from the first byte
-    assert w.lane(got, "aws-platform")["monthUsd"] == pytest.approx(3.0) and w.lane(got, "aws-platform")["calls"] == 3
-    assert not (w.state / SPD.LEGACY_SCAN_FILE).exists()
-
-
-def test_an_old_cache_beside_a_new_one_is_left_alone(w):
-    """After the conversion the JSON file is never read: a copy that comes back (a state directory merged in) changes nothing."""
-    w.registry("aws-one", A, lane="aws-platform")
-    p = w.transcript(A, line("o1", SONNET, "2026-10-12T00:00:00Z", out=100_000))
+    w.transcript(A, line("early", SONNET, "2026-09-30T23:00:00Z", out=100_000))                  # Oct 1st 08:00 KST: left out by a UTC cut
     w.count()
-    legacy_cache(w, "2026-10", p)
+    db = sqlite3.connect(w.state / SPD.SCAN_FILE, isolation_level=None)
+    db.execute("UPDATE meta SET v = 2 WHERE k = 'v'")
+    db.close()
     got = w.count()
-    assert got["scannedBytes"] == 0 and w.lane(got, "aws-platform")["calls"] == 1 and (w.state / SPD.LEGACY_SCAN_FILE).exists()
+    assert got["scannedBytes"] > 0 and w.lane(got, "aws-platform")["calls"] == 1
 
 
 # ── a damaged or foreign cache file ──────────────────────────────────────────

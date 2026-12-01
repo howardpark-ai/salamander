@@ -1,7 +1,7 @@
 """The AWS lanes' spend cards on the Overview and on the lane details pages (sessions.js spendCard, spend.py).
 
 One card for the aws-platform lane (pill "aws-platform") and one for bedrock, after the API card: this month's spend as an
-estimate at list prices since the first of the UTC month, the models (name, $, share), the sessions on the lane (name linked
+estimate at list prices since the first of the KST month, the models (name, $, share), the sessions on the lane (name linked
 while it runs, $, share; the top five, then "and K more ›"), the chip (Active, Dormant, Not configured), and in plain words
 what could not be counted. The Overview cards of both lanes leave the models, the sessions and the "No sessions have used this lane yet." line out
 (the by-model and sessions lists are not needed on these cards); each
@@ -37,10 +37,11 @@ MEASURE_S = MEASURE_S.replace('.q-plan"))', '.q-plan, .s-name"))')
 assert MEASURE_S != MEASURE and ".q-plan, .s-name" in MEASURE_S
 
 ZONE = timezone(timedelta(hours=4))   # Asia/Dubai, the zone conftest pins
+KST = timezone(timedelta(hours=9))
 NOW = datetime.now(timezone.utc)
 START = SPD.month_start(NOW)
-WHEN = max(NOW - timedelta(hours=1), START + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")   # in this UTC month, always
-SINCE_WORDS = START.astimezone(ZONE).strftime("%a %b") + " 1st"
+WHEN = max(NOW - timedelta(hours=1), START + timedelta(seconds=1)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # in this KST month, always
+SINCE_WORDS = START.astimezone(KST).strftime("%a %b") + " 1st"   # the card names the KST day, whatever zone the page shows
 READY = ("document.querySelectorAll('#q-cards .s-card').length === 2 && !document.querySelector('#q-cards .s-card.q-pending')"
          " && document.querySelectorAll('#q-cards .s-card .lane-chip:not(.lane-chip-pending)').length === 2")
 
@@ -112,7 +113,7 @@ def test_the_cards_show_the_month_as_an_estimate_with_models_and_sessions(world,
     assert p["chips"] == ["active"] and "lane-chip-active" in p["chipCls"] and p["details"] and not p["pending"]
     assert p["key"] == "This month to date" and p["figure"] == "$5.00"                                 # 2 + 1 + 2
     assert p["est"] == "Estimate at list prices since " + SINCE_WORDS, p
-    assert "can differ" in p["estTitle"] and "UTC month" in p["estTitle"]
+    assert "can differ" in p["estTitle"] and "month in KST" in p["estTitle"]
     # the aws platform card on the Overview is the figure and its estimate and nothing below them; the models and the
     # sessions are its details page's (below)
     assert p["models"] is None and p["sessions"] is None and p["more"] is None and p["warns"] == [] and p["err"] is None, p
@@ -322,7 +323,7 @@ def test_a_failed_request_keeps_the_figures_and_says_so(world, aws, page, browse
 
 
 # ── no label wraps or is cut, at any width ───────────────────────────────────
-WIDE = {"month": "2026-10", "since": START.strftime("%Y-%m-%dT%H:%M:%SZ"), "fetchedAt": int((NOW - timedelta(minutes=40)).timestamp() * 1000),
+WIDE = {"month": "2026-10", "since": START.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "fetchedAt": int((NOW - timedelta(minutes=40)).timestamp() * 1000),
         "lanes": [
             {"lane": "aws-platform", "configured": True, "monthUsd": 12345.67, "calls": 9, "unmatched": ["ghost-one", "ghost-two"],
              "unpriced": [{"model": "claude-opus-4-8", "calls": 1200, "tokens": 5}],

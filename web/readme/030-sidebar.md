@@ -165,7 +165,7 @@ Cost Explorer has a day's lag and needs a permission of its own), so the figure 
 reads, and the 5-minute and 1-hour cache writes apart) times the model's list price, the same rates and the same rules as the
 fleet spend report (a script of a separate repo; the price table is copied, with a pointer): each
 message id counted once with the largest value of each field (a streamed reply is several lines; a fork copies history),
-subagent transcripts counted with their session, the **UTC calendar month** (the Console resets on the 1st, UTC), a model
+subagent transcripts counted with their session, the **KST calendar month** (Asia/Seoul, from 00:00 on the 1st), a model
 without a list price listed on the card as not counted, never as $0. Model ids are normalised (`global.anthropic.claude-opus-5-5-v1:0`
 is `claude-opus-5-5`). Only transcripts under `claude_dir/projects` are read, and only the sessions that are or were on an AWS
 lane, from files modified since the month began, each read from where the last read stopped. The cache, `state_dir/spend-scan.sqlite3`, keeps no

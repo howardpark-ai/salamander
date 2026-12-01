@@ -488,7 +488,7 @@ window.SALA_I18N_EN = {
   "ov.s.byModel": "By model",
   "ov.s.counted": "Counted from the usage recorded in Claude Code's transcripts on this machine, at list prices. The AWS Console and the Marketplace invoice are the real bill and can differ.",
   "ov.s.estTitle": "An estimate at list prices, counted from this machine's own Claude Code usage. The real bill, on the AWS Console or the Marketplace invoice, can differ.",
-  "ov.s.estTitleSince": "An estimate at list prices, counted from this machine's own Claude Code usage since {since} (the UTC month). The real bill, on the AWS Console or the Marketplace invoice, can differ.",
+  "ov.s.estTitleSince": "An estimate at list prices, counted from this machine's own Claude Code usage since {since} (the month in KST). The real bill, on the AWS Console or the Marketplace invoice, can differ.",
   "ov.s.estimate": "Estimate at list prices",
   "ov.s.estimateSince": "Estimate at list prices since {since}",
   "ov.s.lost.one": "Not counted: a session on this lane whose transcript was not found ({names}).",
