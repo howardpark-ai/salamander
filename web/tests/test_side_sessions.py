@@ -233,7 +233,7 @@ def test_a_submit_queues_the_quick_session_and_the_link_appears(sala, served, br
     # the session appears in the list: the link to it
     browser.evaluate("window.__names.push('demo-side-wren42'); loadSessions(); ''")
     g = settle(browser, "(document.querySelector('#sd-status .ns-state') || {}).textContent?.endsWith('Ready')", 15.0)
-    assert g["link"] == "s/demo-side-wren42", g
+    assert g["link"] == "old/s/demo-side-wren42", g
 
 
 def test_the_fork_link_opens_the_form_for_a_fork_of_that_session(sala, served, browser):
