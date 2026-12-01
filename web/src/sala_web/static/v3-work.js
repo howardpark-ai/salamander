@@ -6,7 +6,7 @@
    updateHeader (app.js) puts a "working" pill in #top-status while the session is busy, and nothing while it is idle or waiting for the reader
    (a waiting session is not working), and clears the badge where no session is open. A MutationObserver on #top-status draws or removes the
    spinner on that change, so it follows the same status event and costs no request and no timer. The page's own spinner in the thread
-   (#chat > .inflight) and the header's busy dot are hidden by v3-work.css.
+   (#chat > .inflight), the chat layer's working mark (#chat > .cl-mark) and the header's busy dot are hidden by v3-work.css.
 
    Loaded before app.js, after i18n.js (the label's words come from the table). */
 (function () {
