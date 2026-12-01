@@ -250,6 +250,85 @@ def test_no_derived_row_when_the_session_is_not_busy_or_the_message_is_older_tha
     assert _asked(tmp_path, lines, now_s=ASK_AT + 31 * 60) == []
 
 
+# ---------- case B: the derived "Reply ready" row (chatpending.unmarked) ----------
+
+def _note(sec, uuid):
+    return {"type": "user", "uuid": uuid, "timestamp": _t(sec), "origin": {"kind": "task-notification"},
+            "message": {"role": "user", "content": "<task-notification>build finished</task-notification>"}}
+
+
+def _after_task(reply="The build passed."):
+    """The owner asked and got "On it."; a background task then finished and the session answered, held back from the chat."""
+    return [_line("user", "Build it", ASK_AT, "m-1"), _line("assistant", "On it.", ASK_AT + 1, "r-1"), _note(ASK_AT + 60, "n-1"),
+            _line("assistant", reply, ASK_AT + 90, "r-2")]
+
+
+def _ready(tmp_path, lines, **kw):
+    return [m for m in _asked(tmp_path, lines, status=kw.pop("status", "idle"), now_s=kw.pop("now_s", ASK_AT + 120), **kw) if m.get("derived") == "ready"]
+
+
+def test_a_reply_nobody_marked_is_a_derived_ready_row_with_its_jump_and_the_same_one_on_every_poll(tmp_path):
+    cache: dict = {}
+    first = _ready(tmp_path, _after_task(), cache=cache)
+    assert len(first) == 1
+    row = first[0]
+    assert {k: row[k] for k in ("text", "at", "ready", "derived", "id")} == {"text": "The build passed.", "at": ASK_AT + 90, "ready": ASK_AT + 90, "derived": "ready", "id": "r-2"}
+    assert row["jump"]["uuid"] == "r-2" and row["jump"]["session"] == ASK_SID and isinstance(row["jump"]["pos"], int)
+    assert _ready(tmp_path, _after_task(), now_s=ASK_AT + 150, cache=cache) == first       # the same key from the cached read: no flicker
+
+
+def test_no_ready_row_while_the_session_works_once_the_owner_wrote_or_after_a_day(tmp_path):
+    assert _ready(tmp_path, _after_task(), status="busy") == [] and _ready(tmp_path, _after_task(), status="waiting") == []
+    assert _ready(tmp_path, _after_task() + [_line("user", "Thanks", ASK_AT + 100, "m-2")]) == []     # answered
+    assert _ready(tmp_path, _after_task(), now_s=ASK_AT + 24 * 3600 + 91) == [] and len(_ready(tmp_path, _after_task(), now_s=ASK_AT + 24 * 3600 + 90)) == 1
+    assert _ready(tmp_path, _after_task("[for Rowan] The build passed.")) == []                         # in the chat already
+
+
+def test_a_ready_or_done_line_of_the_session_that_points_at_the_reply_means_no_second_row(tmp_path):
+    for mark in ({"ready": ASK_AT + 70}, {"done": ASK_AT + 80}):
+        assert _ready(tmp_path, _after_task(), motion=[{"text": "Build", "at": ASK_AT + 2, **mark}]) == []
+    got = _asked(tmp_path, _after_task(), status="idle", now_s=ASK_AT + 120, motion=[{"text": "Build", "at": ASK_AT + 2}])      # an open line that is not ready says nothing about the reply
+    assert [m.get("derived") for m in got] == [None, "ready"]
+    # a ready mark set after the reply points at a later reply, so it does not hide this one
+    assert len(_ready(tmp_path, _after_task(), motion=[{"text": "Build", "at": ASK_AT + 2, "ready": ASK_AT + 100}])) == 1
+
+
+def test_a_released_ready_row_is_gray_for_ten_minutes_and_then_never_made_again(tmp_path):
+    def rows(now_s, released):
+        from zoneinfo import ZoneInfo
+        proj = tmp_path / "projects"
+        (proj / "-w").mkdir(parents=True, exist_ok=True)
+        (proj / "-w" / f"{ASK_SID}.jsonl").write_text("\n".join(json.dumps(x) for x in _after_task()) + "\n")
+        return CP.assemble(name="chat-a", display="A", owner="Rowan", sess=_Sess("/w", "idle"), projects_dir=proj, zone=ZoneInfo("UTC"), now_ms=now_s * 1000,
+                           motion_dir=tmp_path / "motion", board_doc={"sessions": {}}, cache={}, released=released)["motion"]
+    assert "released" not in rows(ASK_AT + 120, {})[0]
+    gray = rows(ASK_AT + 700, {"r-2": ASK_AT + 600})
+    assert len(gray) == 1 and gray[0]["released"] == ASK_AT + 600 and gray[0]["derived"] == "ready"
+    assert rows(ASK_AT + 600 + CP.RELEASED_ROW_S + 1, {"r-2": ASK_AT + 600}) == []
+    assert len(rows(ASK_AT + 600 + CP.RELEASED_ROW_S + 1, {})) == 1       # an undo takes the reply out again: it is a reply ready again
+
+
+def test_the_derived_ready_row_is_never_stored_and_is_outside_the_real_lines_limit(tmp_path):
+    rows = [{"text": f"line {i}", "at": ASK_AT - 500 + i} for i in range(8)]
+    got = _asked(tmp_path, _after_task(), status="idle", now_s=ASK_AT + 120, motion=rows)
+    assert len(got) == 9 and got[-1]["derived"] == "ready"
+    assert len(MO.read_lines(tmp_path / "motion", "chat-a")) == 8
+
+
+def test_the_click_route_accepts_the_reply_of_a_derived_ready_row(tmp_path):
+    from zoneinfo import ZoneInfo
+    proj = tmp_path / "projects"
+    (proj / "-w").mkdir(parents=True)
+    (proj / "-w" / f"{ASK_SID}.jsonl").write_text("\n".join(json.dumps(x) for x in _after_task()) + "\n")
+    args = dict(sess=_Sess("/w", "idle"), projects_dir=proj, owner="Rowan", lines=[], now_ms=(ASK_AT + 120) * 1000, zone=ZoneInfo("UTC"), cache={})
+    derived = CP.derived_ready_now(**args)
+    assert derived is not None and derived["jump"]["uuid"] == "r-2"
+    assert CP.ready_uuids([], proj / "-w" / f"{ASK_SID}.jsonl", False, {}, derived) == {"r-2"}
+    assert CP.derived_ready_now(**{**args, "sess": _Sess("/w", "busy")}) is None
+    assert CP.derived_ready_now(**{**args, "now_ms": (ASK_AT + 2 * 86400) * 1000}) is None
+    assert CP.derived_ready_now(**{**args, "sess": None}) is None
+
+
 # ---------- the page and its data, served ----------
 
 def get(url: str):

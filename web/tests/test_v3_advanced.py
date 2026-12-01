@@ -77,7 +77,7 @@ def test_the_table_is_data_names_are_one_each_and_every_row_has_a_kind_and_a_sta
     for r in rows:
         assert r["kind"] in ("element", "view") and r["when"] in ("advanced", "never") and r["at"], r
     assert {r["name"] for r in rows if r["kind"] == "view"} >= {"schedules-view", "machines-view", "usage-view", "lane-view", "new-view", "side-view"}
-    assert {r["name"] for r in rows if r["kind"] == "element"} >= {"terminal-tab", "session-facts", "shell-button", "agents-table", "overview-tabs", "schedules-panel", "machines-panel", "usage-panel"}
+    assert {r["name"] for r in rows if r["kind"] == "element"} >= {"terminal-tab", "session-facts", "agents-table", "overview-tabs", "schedules-panel", "machines-panel", "usage-panel"}
 
 
 @needs_node
@@ -95,7 +95,7 @@ def test_every_element_row_names_a_piece_the_page_or_the_menus_script_makes():
 def test_no_style_sheet_hides_what_the_table_takes_out():
     for name in ("v3-bar.css", "v3-menu.css", "v3.css", "v3-rail.css"):
         css = re.sub(r"/\*.*?\*/", "", (A.STATIC / name).read_text(), flags=re.S)
-        for sel in ("#menu-session", "#menu-view .tabs", "#shell-btn", "#shell-drawer", "#ov-agents", "#ov-schedules", "#ov-machines", "#ov-usage", ".ov-bar"):
+        for sel in ("#menu-session", "#menu-view .tabs", "#ov-agents", "#ov-schedules", "#ov-machines", "#ov-usage", ".ov-bar"):
             hits = [m for m in re.findall(r"([^{}]+)\{([^{}]*)\}", css) if sel in m[0] and re.search(r"display\s*:\s*none|visibility\s*:\s*hidden|height\s*:\s*0", m[1])]
             assert not hits, (name, sel, hits)
 
@@ -184,19 +184,26 @@ def test_with_advanced_off_a_shown_terminal_tab_returns_to_the_chat_and_with_it_
 
 
 @needs_node
-def test_with_advanced_off_an_open_shell_drawer_is_closed_without_forgetting_the_saved_choice_and_with_it_on_it_stays():
+def test_with_advanced_off_an_open_shell_drawer_is_left_alone_the_shell_is_not_gated():
     prog = ("const state = { tab: 'chat' }; const shell = { open: true }; const setTab = () => {};\n"
             "const setShell = (open, remember) => { calls.push([open, remember]); shell.open = open; };\n"
-            "const r = {}; for (const on of [false, true]) { calls.length = 0; shell.open = true; leaveClosed(on); r[on] = [shell.open, [...calls]]; }\n"
-            "shell.open = false; calls.length = 0; leaveClosed(false); r.shut = calls.length; console.log(JSON.stringify(r));")
+            "leaveClosed(false); console.log(JSON.stringify({ open: shell.open, calls }));")
     got = node_json(leave_program(prog))
-    assert got == {"false": [False, [[False, False]]], "true": [True, []], "shut": 0}, got
+    assert got == {"open": True, "calls": []}, got
 
 
-def test_the_gate_leaves_a_closed_tab_and_drawer_from_sync_while_their_buttons_are_still_in_the_page():
+@needs_node
+def test_no_gate_row_names_the_shell_button_or_its_drawer():
+    names = " ".join(r["name"] for r in run("console.log(JSON.stringify(GATE));"))
+    assert "shell" not in names, names
+    src = re.sub(r"/\*.*?\*/", "", ADV_JS.read_text(), flags=re.S)
+    assert "#shell-btn" not in src and "#shell-drawer" not in src and "v3-shell-row" not in src
+
+
+def test_the_gate_leaves_a_closed_tab_from_sync_while_its_buttons_are_still_in_the_page():
     src = ADV_JS.read_text()
     sync = src[src.index("function sync()"):src.index("// the address a closed view")]
-    assert sync.index("leaveClosed(now)") < sync.index("for (const row of GATE)"), "the drawer closes before it is taken out (setShell reads its buttons)"
+    assert sync.index("leaveClosed(now)") < sync.index("for (const row of GATE)"), "the tab closes before it is taken out"
     assert sync.index("leaveClosed(now)") > sync.index("applied = now;")
     assert sync.index("leaveClosed(now)") < sync.index("if (first) return;"), "also on the first draw"
 

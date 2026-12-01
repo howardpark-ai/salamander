@@ -22,6 +22,18 @@
   if (!bar || !slot || !end || !strip || !reload || !button || !menu) return;   // a page without them is left as it is
 
   slot.append(strip);
+  // the Shell button (the page's own, moved) goes first, next to Reload: an icon button on the bar, shown whatever Advanced says. The page's `common.shell`
+  // word stays on the old page; the bar's button has its own name (v3.bar.shell)
+  const shellBtn = $("#shell-btn");
+  if (shellBtn) {
+    // no native hover title, for good: app.js paints one back (paintShellTip, when the config arrives and when the host changes); explanatory text opens on a click only
+    const dropTitle = () => shellBtn.removeAttribute("title");   // removing a title that is not there records nothing, so this does not loop
+    dropTitle();
+    if (window.MutationObserver) new window.MutationObserver(dropTitle).observe(shellBtn, { attributes: true, attributeFilter: ["title"] });
+    shellBtn.removeAttribute("data-i18n-title");
+    shellBtn.setAttribute("data-i18n-aria-label", "v3.bar.shell");
+    end.append(shellBtn);
+  }
   end.append(reload, button, menu);
 
   // the strip is the pane's: where the chat pane has no box (display: none under the overview, a page, the terminal) the bar shows the buttons alone

@@ -17,12 +17,11 @@
    cached node stays good while it is out of the page.
 
    Besides the gate this script adds three things the table names or the Overview needs:
-     the Fleet tools group in the menu   Schedules, Machines, Usage analysis and Shell, the entries of what the table brings back
+     the Fleet tools group in the menu   Schedules, Machines and Usage analysis, the entries of what the table brings back
      the fleet line on the Overview      one line, drawn from the rows the Overview already loads for its own table (sessions.js hands them over: no request)
      the search scope                    the Search page's request carries `scope=all` (search.py: background agents' messages are in it)
 
-   The Chat / Terminal switch, the session's facts and the Shell button are the page's own elements, and the Shell button is moved into the Fleet tools group with
-   `append`: the header, where it lives, is not drawn on /v3. */
+   The Chat / Terminal switch and the session's facts are the page's own elements. The Shell button is not gated: it sits on the bar (v3-bar.js). */
 (function () {
   const root = document.documentElement;
   if (root.dataset.ui !== "v3" || typeof SalaI18n === "undefined") return;
@@ -35,8 +34,6 @@
     { name: "terminal-tab", kind: "element", at: "#menu-view .tabs", when: "advanced" },
     { name: "session-facts", kind: "element", at: "#menu-session", when: "advanced" },
     { name: "fleet-tools", kind: "element", at: "#v3-sec-fleet", when: "advanced" },
-    { name: "shell-button", kind: "element", at: "#shell-btn", into: "#v3-shell-row", when: "advanced" },
-    { name: "shell-drawer", kind: "element", at: "#shell-drawer", when: "advanced" },
     { name: "pages-row", kind: "element", at: "#v3-go-pages", when: "advanced" },
     { name: "overview-tabs", kind: "element", at: "#overview-pane .ov-bar", when: "advanced" },
     { name: "agents-table", kind: "element", at: "#ov-agents", when: "advanced" },
@@ -57,12 +54,11 @@
   // </gate-table>
 
   // <leave-closed> (the tests run what is between these two markers in node)
-  // what the page still shows of a piece the gate took out: the Terminal tab (back to the chat, by the page's own setTab) and the Shell drawer's room
-  // (setShell, not asked to forget the saved choice: with Advanced on again the drawer is what the reader left it)
+  // what the page still shows of a piece the gate took out: the Terminal tab (back to the chat, by the page's own setTab). The Shell button and its
+  // drawer are not gated: the button is on the bar (v3-bar.js), whatever Advanced says
   function leaveClosed(now) {
     const open = (name) => shown(GATE.find((r) => r.name === name), now);
     if (!open("terminal-tab") && state.tab === "terminal") setTab("chat");
-    if (!open("shell-drawer") && shell.open) setShell(false, false);
   }
   // </leave-closed>
 
@@ -83,7 +79,7 @@
   /* ---- the Fleet tools group in the menu: put in the page now, so the gate takes it out like the rest ---- */
   const addr = window.SalaAddress;
   const link = (id, key, view) => {
-    const a = el("a", { class: "v3-row v3-link", id, href: addr ? addr.path(view) || "v3" : "v3", text: key });
+    const a = el("a", { class: "v3-row v3-link", id, href: addr ? addr.path(view) || "v3" : "v3" }, el("span", { class: "v3-grow", text: key }));
     a.addEventListener("click", () => { if (typeof setTopMenu === "function") setTopMenu(false); });
     return a;
   };
@@ -91,8 +87,8 @@
   if (menu && after) {
     const h = el("h3", { class: "menu-head", id: "v3-h-fleet", text: "v3.adv.fleetTools" });
     after.after(el("section", { class: "menu-sec v3-sec", id: "v3-sec-fleet", "aria-labelledby": h.id }, h,
-      link("v3-go-schedules", "ui.ov.schedules", "#schedules"), link("v3-go-machines", "common.machines", "#machines"), link("v3-go-usage", "ui.ov.usage", "#usage"),
-      el("div", { class: "v3-row v3-shell", id: "v3-shell-row" })));
+      el("div", { class: "v3-grp" },
+        link("v3-go-schedules", "ui.ov.schedules", "#schedules"), link("v3-go-machines", "common.machines", "#machines"), link("v3-go-usage", "ui.ov.usage", "#usage"))));
   }
 
   /* ---- the fleet line on the Overview ---- */

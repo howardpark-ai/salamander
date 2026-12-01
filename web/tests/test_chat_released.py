@@ -299,3 +299,27 @@ def test_the_ready_row_carries_the_time_it_was_released_and_is_dropped_after_a_w
     monkeypatch.setattr(CP, "RELEASED_ROW_S", -1)           # it was released longer ago than the row stays
     assert list(rows()) == ["Working line"]
     assert thread_texts(chat)[-1] == HELD, "the reply stays in the chat when its row has gone"
+
+
+def test_a_ready_row_sala_derived_is_released_by_a_click_and_stays_gone_after_its_ten_minutes(served, monkeypatch):
+    """A reply of a task's turn that no `sala motion ready` marked: its derived row can be clicked, goes gray, and is not made again."""
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    now = int(time.time())
+    iso = lambda s: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(now - s))   # noqa: E731
+    lines = [{"type": "user", "uuid": "u-1", "timestamp": iso(300), "origin": {"kind": "human"}, "promptSource": "typed", "message": {"role": "user", "content": "Build it"}},
+             {"type": "assistant", "uuid": "a-1", "timestamp": iso(290), "message": {"role": "assistant", "model": "m", "stop_reason": "end_turn", "content": [{"type": "text", "text": "On it."}]}},
+             {"type": "user", "uuid": "n-1", "timestamp": iso(120), "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "<task-notification>done</task-notification>"}},
+             {"type": "assistant", "uuid": "a-2", "timestamp": iso(100), "message": {"role": "assistant", "model": "m", "stop_reason": "end_turn", "content": [{"type": "text", "text": HELD}]}}]
+    write(transcript_file(served), lines)
+    write_motion(served["settings"].motion_dir, NAME, [])
+    url, rel = served["url"], served["url"] + "/api/chat/released"
+    pay = lambda **kw: json.dumps({"session": NAME, "uuid": "a-2", "undo": False, **kw}).encode()   # noqa: E731
+    texts = lambda: [t for _r, t in said(get(url + "/api/chat/thread")["messages"])]   # noqa: E731
+    rows = lambda: [r for r in get(url + "/api/chat")["motion"] if r.get("derived") == "ready"]   # noqa: E731
+    assert [r["id"] for r in rows()] == ["a-2"] and rows()[0]["jump"]["uuid"] == "a-2" and HELD not in texts()
+    assert post(rel, pay(uuid="a-1"), JSON)[0] == 404, "a reply that no row points at stays unknown"
+    assert post(rel, pay(), JSON)[0] == 200 and texts()[-1] == HELD
+    assert rows()[0]["released"] >= now and len(rows()) == 1
+    monkeypatch.setattr(CP, "RELEASED_ROW_S", -1)
+    assert rows() == [] and texts()[-1] == HELD, "gone after its ten minutes, the reply stays in the chat"
+    assert json.loads(post(rel, pay(undo=True), JSON)[1])["released"] is False and HELD not in texts()
