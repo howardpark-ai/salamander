@@ -104,6 +104,16 @@ def test_the_header_is_hidden_and_the_buttons_are_at_least_as_big_as_a_finger_ne
     assert re.search(r"width: 36px;[^}]*height: 36px", css)
 
 
+def test_the_shell_button_is_drawn_on_the_bar_as_an_icon_with_a_44_px_tap_area_and_is_not_hidden_with_the_header():
+    css = re.sub(r"/\*.*?\*/", "", BAR_CSS.read_text(), flags=re.S)
+    rules = {s.strip(): body for sels, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css) for s in sels.split(",")}
+    btn = rules['html[data-ui="v3"] #v3-bar #shell-btn']
+    assert "width: 36px" in btn and "height: 36px" in btn and "order: 0" in btn
+    assert "height: 44px" in rules['html[data-ui="v3"] #v3-bar #shell-btn::after'], "the tap area is 44 px high"
+    assert "display: none" in rules['html[data-ui="v3"] #v3-bar #shell-btn .shell-label'], "an icon only: the word is the aria-label"
+    assert "v3.bar.shell" in BAR_JS.read_text()
+
+
 # ── the script ───────────────────────────────────────────────────────────────
 @needs_node
 def test_the_script_passes_node_check():
@@ -118,18 +128,21 @@ class Node {
   append(...nodes) { for (const n of nodes) { if (n.parent) n.parent.kids.splice(n.parent.kids.indexOf(n), 1); n.parent = this; this.kids.push(n); } }
   replaceChildren(...nodes) { for (const k of this.kids) k.parent = null; this.kids = []; this.append(...nodes); }
   cloneNode() { throw new Error("cloneNode"); }
+  setAttribute(k, v) { (this.attrs = this.attrs || {})[k] = v; }
+  removeAttribute(k) { if (this.attrs) delete this.attrs[k]; }
   getClientRects() { return { length: this.boxes }; }
   get classList() { const s = this.classes; return { toggle: (c, on) => { on ? s.add(c) : s.delete(c); return on; }, contains: (c) => s.has(c) }; }
 }
 const make = (...ids) => Object.fromEntries(ids.map((i) => [i, new Node(i)]));
-let page = make("v3-bar", "v3-bar-strip", "v3-bar-end", "chat-strip-wait", "menu-reload", "top-menu-btn", "top-tools", "chat-pane");
+let page = make("v3-bar", "v3-bar-strip", "v3-bar-end", "chat-strip-wait", "menu-reload", "top-menu-btn", "top-tools", "chat-pane", "shell-btn");
 page["chat-strip-wait"].append(new Node("tabs"));
 page["chat-pane"].append(page["chat-strip-wait"]);
-const headerEnd = new Node("top-end"); headerEnd.append(page["menu-reload"], new Node("shell-btn"), page["top-menu-btn"]);
+page["shell-btn"].attrs = { title: "Shell (Ctrl+`)", "data-i18n-title": "x", "data-i18n-aria-label": "common.shell" };
+const headerEnd = new Node("top-end"); headerEnd.append(page["menu-reload"], page["shell-btn"], page["top-menu-btn"]);
 const observers = [], watched = [];
 const body = new Node("body");
 function run(omit) {
-  const watcher = (kind) => class { constructor(f) { this.f = f; this.kind = kind; observers.push(this); } observe(n) { watched.push(kind + ":" + n.id); } };
+  const watcher = (kind) => class { constructor(f) { this.f = f; this.kind = kind; observers.push(this); } observe(n) { this.node = n.id; watched.push(kind + ":" + n.id); } };
   const ctx = { document: { body, querySelector: (s) => { const id = s.slice(1); return id === omit ? null : page[id] || null; } },
                 window: { ResizeObserver: watcher("size"), MutationObserver: watcher("class") } };
   vm.runInNewContext(code, ctx);
@@ -151,7 +164,24 @@ def test_the_script_moves_the_pages_own_elements_into_the_bar_in_order_and_copie
       console.log(JSON.stringify([names(page["v3-bar-strip"]), names(page["v3-bar-end"]), names(page["chat-pane"]), names(headerEnd),
         page["menu-reload"].parent === page["v3-bar-end"], page["top-menu-btn"].parent === page["v3-bar-end"], page["top-tools"].parent === page["v3-bar-end"],
         names(page["chat-strip-wait"])]));""")
-    assert got == [["chat-strip-wait"], ["menu-reload", "top-menu-btn", "top-tools"], [], ["shell-btn"], True, True, True, ["tabs"]]
+    assert got == [["chat-strip-wait"], ["shell-btn", "menu-reload", "top-menu-btn", "top-tools"], [], [], True, True, True, ["tabs"]]
+
+
+@needs_node
+def test_the_shell_button_goes_first_in_the_bar_with_its_own_name_and_no_native_title():
+    got = run_node("""
+      run();
+      const s = page["shell-btn"];
+      console.log(JSON.stringify([s.parent === page["v3-bar-end"], names(page["v3-bar-end"])[0], s.attrs]));""")
+    assert got == [True, "shell-btn", {"data-i18n-aria-label": "v3.bar.shell"}], got
+
+
+@needs_node
+def test_a_page_without_a_shell_button_still_gets_its_bar():
+    got = run_node("""
+      run("shell-btn");
+      console.log(JSON.stringify([names(page["v3-bar-end"]), names(headerEnd)]));""")
+    assert got == [["menu-reload", "top-menu-btn", "top-tools"], ["shell-btn"]], got
 
 
 @needs_node
@@ -163,7 +193,7 @@ def test_a_strip_the_page_rebuilds_leaves_the_buttons_where_they_are():
       page["chat-strip-wait"].replaceChildren(new Node("again"));                                      // a repaint
       console.log(JSON.stringify([names(page["v3-bar-end"]), buttons[0] === page["menu-reload"] && buttons[0].parent === page["v3-bar-end"],
         buttons[1].parent === page["v3-bar-end"], names(page["chat-strip-wait"])]));""")
-    assert got == [["menu-reload", "top-menu-btn", "top-tools"], True, True, ["again"]]
+    assert got == [["shell-btn", "menu-reload", "top-menu-btn", "top-tools"], True, True, ["again"]]
 
 
 @needs_node
@@ -181,9 +211,10 @@ def test_the_strip_is_left_out_of_the_bar_where_the_chat_pane_has_no_box_and_com
       run();
       const bar = page["v3-bar"], mark = () => bar.classes.has("v3-nostrip");
       const out = [mark()];
-      for (const o of observers) {   // each of the two, alone: the overview makes the pane display: none, the next view brings it back
+      const paneObservers = observers.filter((o) => o.node !== "shell-btn");   // the Shell button's own (its title kept off) is not the pane's
+      for (const o of paneObservers) {   // each of the two, alone: the overview makes the pane display: none, the next view brings it back
         page["chat-pane"].boxes = 0; o.f(); out.push(mark());
         page["chat-pane"].boxes = 1; o.f(); out.push(mark());
       }
-      console.log(JSON.stringify([out, observers.map((o) => o.kind), watched]));""")
+      console.log(JSON.stringify([out, paneObservers.map((o) => o.kind), watched.filter((w) => w !== "class:shell-btn")]));""")
     assert got == [[False] + [True, False] * 2, ["class", "size"], ["class:body", "class:chat-pane", "size:chat-pane"]]
