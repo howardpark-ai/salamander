@@ -402,7 +402,7 @@ async function saveList(key, compute) {
    "#s=<name>" there is a PLAIN session view: no strip, no label, every turn (the page asks the transcript and the stream for `all=1`). On the old page "#chat" names no view and the
    session's own address is the chat view, as it was (inChatView). */
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
-const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, waitTab: "move", waitRove: "move", confirming: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: a pinned list is opened (closed at every page load); waitTab: which one, or the one last opened; waitRove: the tab the Tab key reaches; confirming: the done lines whose confirm is on its way or taken
+const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, waitTab: "move", waitRove: "move", confirming: new Set(), boot: null, rel: null };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: a pinned list is opened (closed at every page load); waitTab: which one, or the one last opened; waitRove: the tab the Tab key reaches; confirming: the done lines whose confirm is on its way or taken; boot: the replies the first answer of this page load listed as released (their rows are not drawn); rel: the released replies of the last answer, to tell when another tab changed them
 const V3 = document.documentElement.getAttribute("data-ui") === "v3";
 // the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On /v3 only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
 const inChatView = (s) => chatViewShown(s, V3, !!s && s.name === state.selected && state.chatOpen);
@@ -443,6 +443,7 @@ function chatStripSoon() {
 function chatMarks(d) {
   if (!d || typeof d !== "object") return;
   const was = chatEntryOn(), label = chatLabelKey(), wasHere = isChatHere(state.current);   // wasHere: the open session wore the label before this answer
+  chatReleased(d);
   chatView.data = d;
   dropGoneReplyRef(d);
   if (d.configured) {
@@ -703,16 +704,21 @@ function chatBackRow(m, now) {
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
   row.wline.append(row.meta);
-  const state = chatBackState(m);
-  if (state === "ready") row.classList.add("ready");
-  row.wline.append(el("span", { class: "back-state " + state, ...tx(BACK_STATE_WORD[state]) }));
+  const state = chatBackState(m), sent = state === "ready" && Number.isInteger(m.released);
+  if (state === "ready") row.classList.add(sent ? "released" : "ready");
+  row.wline.append(el("span", { class: "back-state " + (sent ? "released" : state), ...tx(sent ? "chat.onit.released" : BACK_STATE_WORD[state]) }));
   paintBackRow(row, now);
   chatExactPress(row);
-  if (state === "ready") {
+  if (sent) {
+    // a released reply is in the chat for good: the row is gray, with an Undo button (what it does is in the list's (?) note, never inline)
+    const undo = el("button", { type: "button", class: "back-undo", ...tx("chat.onit.undo") });
+    undo.addEventListener("click", () => releaseReply(m, true));
+    row.wline.append(undo);
+  } else if (state === "ready") {
     // a ready line is pressed as a whole (the board item's link and a title button keep their own press); Enter and Space on the row itself act as a press
     row.setAttribute("role", "button");
     row.setAttribute("tabindex", "0");
-    const show = () => { const a = chatBackShow(m, (chatView.data || {}).session); if (a) openAt(...a); };
+    const show = () => releaseReply(m, false);
     row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) show(); });
     row.addEventListener("keydown", (e) => { if (e.target === row && !e.isComposing && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(); } });
   }
@@ -720,6 +726,37 @@ function chatBackRow(m, now) {
 }
 // an open line is "working", or "ready" once its session marked it (api/chat `ready`, epoch seconds)
 function chatBackState(m) { return Number.isInteger(m.ready) && m.ready > 0 ? "ready" : "working"; }
+// a click on a ready row sends its reply to the chat for good (POST api/chat/released: the server holds the set, so a refresh and another tab agree), then the chat
+// opens at it as a done line's result does; Undo (the gray row's button) takes it out again. One post a reply at a time; a failure says so and the list is read again.
+async function releaseReply(m, undo) {
+  const d = chatView.data || {}, a = chatBackShow(m, d.session), u = chatView.ui;
+  if (!a || chatView.confirming.has(m.jump.uuid)) return;
+  chatView.confirming.add(m.jump.uuid);
+  u.waitNote.textContent = "";
+  try {
+    const r = await apiFetch("api/chat/released", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session: d.session, uuid: m.jump.uuid, undo }) }, { tries: 1 });
+    if (r.ok) {
+      chatView.confirming.delete(m.jump.uuid);
+      if (undo) { chatThreadAgain(); loadChatMarks(); } else { loadChatMarks(); openAt(...a); }
+      return;
+    }
+  } catch { /* the failure is said below */ }
+  chatView.confirming.delete(m.jump.uuid);
+  u.waitNote.textContent = tl("chat.onit.fail");
+  loadChatMarks();
+}
+// what api/chat says of released replies (a ready row with `released`, epoch seconds): the rows of replies already released when this page loaded are not drawn (the row
+// goes on a refresh); a change of the set made in another tab (or by an Undo) reads the chat's thread again, so both tabs show the same replies
+function chatReleased(d) {
+  const rows = (d.motion || []).filter((m) => m.jump && m.jump.uuid), now = new Set(rows.filter((m) => Number.isInteger(m.released)).map((m) => m.jump.uuid));
+  if (chatView.boot === null) chatView.boot = new Set(now);
+  for (const u of [...chatView.boot]) if (!now.has(u)) chatView.boot.delete(u);   // released again after an undo: it shows
+  d.motion = (d.motion || []).filter((m) => !(m.jump && chatView.boot.has(m.jump.uuid)));
+  const key = [...now].sort().join(" ");
+  if (chatView.rel !== null && chatView.rel !== key) chatThreadAgain();
+  chatView.rel = key;
+}
+function chatThreadAgain() { if (window.SalaThreadLayer) SalaThreadLayer.refresh(); }   // the chat session's thread is read again (chatlayer.js)
 // where a ready line's reply is: the arguments of openAt (the done line's result jump, which shows the one reply in place), or null while the reply is not in the transcript yet
 function chatBackShow(m, session) {
   const j = m.jump;
