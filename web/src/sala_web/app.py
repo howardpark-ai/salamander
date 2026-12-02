@@ -371,6 +371,7 @@ from . import itempanel as IP
 from . import wheresight as WS
 from . import colors as CLR
 from . import apicredit as AC
+from . import appsignin as AS
 from . import credit as CR
 from . import debuglog as DL
 from . import keylog as KL
@@ -3434,6 +3435,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     static_app = RevalidatedStatic(directory=STATIC)
+    app_signin = AS.AppSignin()
     routes = [
         # the old page's addresses open the page at /v3 (a 302 to the same path under /v3, the query kept); the old page itself is served under /old/
         Route("/", to_v3),
@@ -3457,6 +3459,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/chat/thread", api_chat_thread),
         Route("/api/chat/motion/confirm", api_chat_confirm, methods=["POST"]),
         Route("/api/chat/released", api_chat_released, methods=["POST"]),
+        *AS.routes(app_signin),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
         Route("/manifest.webmanifest", manifest),
         Route("/sw.js", service_worker),
         # everything under /mockup (any method, any depth) is answered by mockup_page, so no answer of this prefix lacks the sandbox headers
@@ -3590,6 +3593,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.item_reader = item_reader
     app.state.schedules = schedules
     app.state.outbox = outbox
+    app.state.app_signin = app_signin
     return app
 
 
