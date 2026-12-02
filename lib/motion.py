@@ -21,7 +21,8 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         mark one done, by its exact text or its number in `list`. For any session but the chat session the line is taken off (no page
                         shows its lines). The chat session's line is not removed: it is kept, marked done with the time and its result link, in the
                         owner's "my turn" list until he confirms it or replies to it on the chat page (either removes it). --link: an https address,
-                        an in-app path (/...) or one of the page's own anchors (LINK_FORMS), anything else is refused; without it the page
+                        an in-app path (/...) or one of the page's own anchors (LINK_FORMS), anything else is refused; on a host whose first label is stackshot only an
+                        item or canvas address (STACK_FORMS) is taken, and the page opens an item address in its item sheet; without it the page
                         links the first chat reply at or after the done time, which on a turn the owner did not start can be a reply he
                         never sees, so done without --link prints a warning on stderr (the line is still marked done, exit 0)
   drop "<line>" | N --why "<reason>"
@@ -97,6 +98,10 @@ LINK_MAX = 500
 ITEM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9#._-]{0,79}")   # an item's shown id as the board shows it (a name, a hash and a number, or s and a number)
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 LINK_FORMS = "#s=SESSION, #lane=ID, #sessions, #schedules, #machines, #usage, #new, #search, #search?QUERY or #side=..."   # said by the refusal
+# stackshot's own host: a link on a host whose first label is stackshot must be an item or a canvas, which the page opens in its item sheet (v3-strip.js); a made-up path is a "not found" on the board
+STACK_HOST_RE = re.compile(r"https://stackshot\.[^/?#@\s]+", re.I)
+STACK_PATH_RE = re.compile(r"(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?/(?:items|canvas)/[0-9]+/?")
+STACK_FORMS = "/<board>/items/N, /<board>/canvas/N, /items/N or /canvas/N"   # said by the refusal
 # an https address; a path on this site ("//host", and "/\host" which a browser reads the same way, are another site); or one of the page's own "#..." views,
 # the forms static/address.js reads (any other anchor would open the app's root)
 LINK_RE = re.compile(r"https://\S+|/(?![/\\])\S*|#(?:sessions|schedules|machines|usage|new|search(?:\?\S*)?|side=\S*|(?:s|lane)=[^&\s]+)")
@@ -215,9 +220,16 @@ def clean_text(raw):
     return " ".join(s.split())
 
 
+def stack_bad(raw):
+    """True for an address on a stackshot host (first label) whose path is not an item or a canvas (STACK_FORMS): no other page there opens for the owner."""
+    m = STACK_HOST_RE.match(raw)
+    return m is not None and STACK_PATH_RE.fullmatch(raw[m.end():]) is None
+
+
 def link_ok(raw):
-    """A result address (LINK_RE): an https address, an in-app path (/...) or one of the page's own anchors, no white space, at most LINK_MAX characters."""
-    return len(raw) <= LINK_MAX and LINK_RE.fullmatch(raw) is not None
+    """A result address (LINK_RE): an https address, an in-app path (/...) or one of the page's own anchors, no white space, at most LINK_MAX characters;
+    on a stackshot host only an item or a canvas (STACK_FORMS)."""
+    return len(raw) <= LINK_MAX and LINK_RE.fullmatch(raw) is not None and not stack_bad(raw)
 
 
 def load(path):
@@ -556,6 +568,8 @@ def main(argv):
         die("--json is for list", 2)
     if link is not None and verb != "done":
         die("--link is for done", 2)
+    if link is not None and stack_bad(link):
+        die("--link on a stackshot host takes an item or a canvas path (https://HOST + one of: %s) (digits, optional trailing slash, no query or anchor)" % STACK_FORMS, 2)
     if link is not None and not link_ok(link):
         die("--link takes an https address, an in-app path (/...) or one of the page's anchors (%s), without spaces, at most %d characters" % (LINK_FORMS, LINK_MAX), 2)
     if verb == "drop":
