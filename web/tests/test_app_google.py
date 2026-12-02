@@ -183,6 +183,19 @@ def test_the_list_is_case_insensitive(client, clock):
     {"exp": int(NOW) - 1},
     {"exp": int(NOW)},
     {"exp": None},
+    {"exp": float("nan")},
+    {"exp": float("inf")},
+    {"exp": True},
+    {"exp": "9999999999"},
+    {"iat": float("nan")},
+    {"iat": float("-inf")},
+    {"iat": True},
+    {"iat": "1"},
+    {"nbf": int(NOW) + 61},
+    {"nbf": float("nan")},
+    {"nbf": float("inf")},
+    {"nbf": True},
+    {"nbf": "1"},
     {"iat": int(NOW) + 61},
     {"iat": None},
     {"email_verified": False},
@@ -199,6 +212,55 @@ def test_a_bad_claim_is_the_same_refusal(client, clock, over):
 
 def test_the_edges_of_exp_and_iat_are_taken(client, clock):
     assert sign_in(client, clock, exp=int(NOW) + 1, iat=int(NOW) + 60).status_code == 204
+
+
+def test_the_edge_of_nbf_is_taken_and_a_past_nbf_too(client, clock):
+    assert sign_in(client, clock, nbf=int(NOW) + 60).status_code == 204
+    assert sign_in(client, clock, nbf=int(NOW) - 100).status_code == 204
+
+
+# --- the optional list of authorized parties (azp) ---------------------------------------------------------------------------------------------
+
+AZP_OK = "5678-android.apps.example.invalid"
+
+
+@pytest.fixture
+def azp_file(files, monkeypatch):
+    (files / "azp").write_text("# authorized parties\n\n" + AZP_OK + "\nother-one.apps.example.invalid\n")
+    monkeypatch.setenv(AG.AZP_ENV, str(files / "azp"))
+    return files / "azp"
+
+
+def test_with_no_azp_list_the_azp_claim_is_not_looked_at(client, clock):
+    assert sign_in(client, clock).status_code == 204
+    assert sign_in(client, clock, azp="anything").status_code == 204
+    assert sign_in(client, clock, azp=5).status_code == 204
+
+
+def test_an_empty_azp_list_is_no_check(tmp_path, monkeypatch, clock, files):
+    (files / "azp").write_text("\n# nothing\n")
+    monkeypatch.setenv(AG.AZP_ENV, str(files / "azp"))
+    with TestClient(build(tmp_path, monkeypatch, clock)) as c:
+        assert sign_in(c, clock).status_code == 204
+
+
+@pytest.mark.parametrize("over", [{}, {"azp": "not-listed.apps.example.invalid"}, {"azp": 5}, {"azp": True}, {"azp": [AZP_OK]}, {"azp": AZP_OK + " "}],
+                         ids=["missing", "wrong", "number", "bool", "list", "padded"])
+def test_with_an_azp_list_a_missing_or_wrong_azp_is_the_same_refusal(tmp_path, monkeypatch, clock, azp_file, over):
+    with TestClient(build(tmp_path, monkeypatch, clock)) as c:
+        assert_refused(sign_in(c, clock, **over))
+
+
+def test_with_an_azp_list_a_listed_azp_signs_in(tmp_path, monkeypatch, clock, azp_file):
+    with TestClient(build(tmp_path, monkeypatch, clock)) as c:
+        assert sign_in(c, clock, azp=AZP_OK).status_code == 204
+        assert sign_in(c, clock, azp="other-one.apps.example.invalid").status_code == 204
+
+
+def test_an_azp_list_that_cannot_be_read_turns_the_feature_off(tmp_path, monkeypatch, clock, files):
+    monkeypatch.setenv(AG.AZP_ENV, str(files / "missing"))
+    with TestClient(build(tmp_path, monkeypatch, clock)) as c:
+        assert c.post("/app-signin/nonce").status_code == 404
 
 
 def test_both_google_issuer_spellings_are_taken(client, clock):

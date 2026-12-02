@@ -22,6 +22,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -44,6 +45,7 @@ log = logging.getLogger("sala_web")
 
 CLIENT_ID_ENV = "SALA_APP_GOOGLE_CLIENT_ID_FILE"
 ALLOWED_ENV = "SALA_APP_ALLOWED_EMAILS_FILE"
+AZP_ENV = "SALA_APP_GOOGLE_AZP_FILE"      # optional: one authorized party (client id) per line; unset or empty = no azp check
 SECRET_ENV = "SALA_APP_SESSION_SECRET_FILE"
 JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
 ISSUERS = frozenset({"accounts.google.com", "https://accounts.google.com"})
@@ -52,6 +54,7 @@ NONCE_LIFETIME_S = 300
 MAX_NONCES = 50
 SESSION_S = 2592000
 IAT_LEEWAY_S = 60
+NBF_LEEWAY_S = 60
 MIN_SECRET = 32
 MAX_TOKEN = 4096
 JWKS_DEFAULT_TTL = 3600
@@ -62,6 +65,11 @@ NONCE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
 EMAIL_RE = re.compile(r"^[^\s@|]{1,64}@[^\s@|]{1,255}$")
 COOKIE_PART_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+
+
+def real(x) -> bool:
+    """True for a finite int or float; a bool (an int in Python), NaN, infinity and any other type are not."""
+    return not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x)
 
 
 def b64(raw: bytes) -> str:
@@ -140,7 +148,15 @@ class AppGoogle:
         self.client_id = cid.decode("utf-8", "replace").strip() if cid is not None else ""
         self._secret = secret.strip() if secret is not None else b""
         self._allowed_file = os.environ.get(ALLOWED_ENV) or None
-        self.on = bool(self.client_id) and len(self._secret) >= MIN_SECRET and bool(self._allowed_file) and Path(self._allowed_file).is_file()
+        self.azp: frozenset[str] = frozenset()
+        azp_ok = True
+        if os.environ.get(AZP_ENV):
+            raw = _read(AZP_ENV)
+            if raw is None:
+                azp_ok = False                  # a list that was asked for but cannot be read fails closed (the feature stays off)
+            else:
+                self.azp = frozenset(x for x in (ln.strip() for ln in raw.decode("utf-8", "replace").splitlines()) if x and not x.startswith("#"))
+        self.on = azp_ok and bool(self.client_id) and len(self._secret) >= MIN_SECRET and bool(self._allowed_file) and Path(self._allowed_file).is_file()
 
     # --- nonces ---------------------------------------------------------------------------------------------------------------------------
 
@@ -231,16 +247,22 @@ class AppGoogle:
         except jwt.PyJWTError:
             return None, "signature"
         now = self.clock()
-        exp, iat, email = claims.get("exp"), claims.get("iat"), claims.get("email")
+        exp, iat, nbf, email = claims.get("exp"), claims.get("iat"), claims.get("nbf"), claims.get("email")
         if claims.get("iss") not in ISSUERS:
             return None, "iss"
         aud = claims.get("aud")
         if aud != self.client_id:
             return None, "aud"
-        if isinstance(exp, bool) or not isinstance(exp, (int, float)) or exp <= now:
+        if not real(exp) or exp <= now:
             return None, "exp"
-        if isinstance(iat, bool) or not isinstance(iat, (int, float)) or iat > now + IAT_LEEWAY_S:
+        if not real(iat) or iat > now + IAT_LEEWAY_S:
             return None, "iat"
+        if "nbf" in claims and (not real(nbf) or nbf > now + NBF_LEEWAY_S):
+            return None, "nbf"
+        if self.azp:
+            azp = claims.get("azp")
+            if not isinstance(azp, str) or azp not in self.azp:
+                return None, "azp"
         if claims.get("email_verified") is not True:
             return None, "email_verified"
         claim_nonce = claims.get("nonce")
