@@ -1,0 +1,496 @@
+"""The app's native Google sign-in (appgoogle.py, web/readme/216-the-app-google-sign-in.md): a Google ID token in, sala's own session cookie out.
+
+The app is served in-process (starlette's TestClient) with sala's settings isolated in a temporary folder. There is no network and no real Google: the test
+makes an RSA key, serves its public half as the JWKS through the injectable key fetch, and mints the tokens itself. The clock the nonces, the token checks, the
+cookie and the rate limits read is a fake the test moves, so nothing sleeps.
+
+What a wrong answer costs: a token that signs in when it should not (a wrong audience or issuer, an expired one, an address off the list, an unverified
+address, a forged or algorithm-confused signature, a replayed or foreign nonce), a verify that accepts a forged, old or removed account's cookie, a refusal that
+tells a guesser why it failed, a token, nonce, secret or cookie in the log.
+
+Not covered: Google's real keys and the real app, the gate's forward_auth call (outside this repo), a browser's cookie jar."""
+
+from __future__ import annotations
+
+import itertools
+import json
+import logging
+import re
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from starlette.testclient import TestClient
+
+from sala_web import appgoogle as AG
+from sala_web.app import create_app
+from sala_web.config import Settings
+
+CLIENT_ID = "1234-example.apps.example.invalid"
+EMAIL = "Alice@example.com"
+FORM = {"content-type": "application/x-www-form-urlencoded"}
+SECRET_BYTES = b"s3cret-" + b"k" * 40
+NOW = 1_800_000_000.0
+FAILED = "sign-in failed"
+
+
+def make_key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+KEY = make_key()
+OTHER = make_key()
+PEM = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+OTHER_PEM = OTHER.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+
+
+def jwks(key=KEY, kid="k1"):
+    d = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+    d.update(kid=kid, use="sig", alg="RS256")
+    return {"keys": [d]}
+
+
+class Clock:
+    def __init__(self):
+        self.now = NOW
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def clock():
+    return Clock()
+
+
+@pytest.fixture
+def files(tmp_path, monkeypatch):
+    d = tmp_path / "conf"
+    d.mkdir()
+    (d / "client").write_text(CLIENT_ID + "\n")
+    (d / "allowed").write_text("# the list\nalice@example.com\n\nBob@Example.com\n")
+    (d / "secret").write_bytes(SECRET_BYTES + b"\n")
+    monkeypatch.setenv(AG.CLIENT_ID_ENV, str(d / "client"))
+    monkeypatch.setenv(AG.ALLOWED_ENV, str(d / "allowed"))
+    monkeypatch.setenv(AG.SECRET_ENV, str(d / "secret"))
+    return d
+
+
+def build(tmp_path, monkeypatch, clock):
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
+    claude = tmp_path / "claude"
+    (claude / "sessions").mkdir(parents=True)
+    (claude / "projects").mkdir()
+    settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude, sala_state_dir=tmp_path / "salastate",
+                        tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])
+    app = create_app(settings)
+    g = app.state.app_google
+    g.clock = clock
+    g.fetch = lambda: (jwks(), 3600)
+    return app
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch, clock, files):
+    with TestClient(build(tmp_path, monkeypatch, clock)) as c:
+        yield c
+
+
+_addr = itertools.count(1)
+
+
+def new_addr() -> str:
+    return f"203.0.113.{next(_addr) % 250 + 1}"
+
+
+def nonce_of(c, addr=None) -> str:
+    r = c.post("/app-signin/nonce", headers={"x-forwarded-for": addr or new_addr()})
+    assert r.status_code == 200, r.text
+    return r.text
+
+
+def token(n, clock, key_pem=PEM, **over):
+    claims = {"iss": "https://accounts.google.com", "aud": CLIENT_ID, "exp": int(clock.now) + 3600, "iat": int(clock.now) - 5,
+              "email": EMAIL, "email_verified": True, "nonce": n, "sub": "1"}
+    claims.update(over)
+    claims = {k: v for k, v in claims.items() if v is not None}
+    return jwt.encode(claims, key_pem, algorithm="RS256", headers={"kid": "k1"})
+
+
+def post_google(c, tok, nonce, addr=None):
+    return c.post("/app-signin/google", data={"id_token": tok, "nonce": nonce}, headers={**FORM, "x-forwarded-for": addr or new_addr()})
+
+
+def sign_in(c, clock, **over):
+    n = nonce_of(c)
+    return post_google(c, token(n, clock, **over), n)
+
+
+def verify(c, cookie):
+    return c.get("/app-signin/verify", headers={"cookie": f"{AG.COOKIE}={cookie}"} if cookie is not None else {})
+
+
+def cookie_of(r) -> str:
+    m = re.match(rf"{re.escape(AG.COOKIE)}=([^;]+);", r.headers["set-cookie"])
+    assert m, r.headers
+    return m.group(1)
+
+
+def assert_refused(r):
+    assert r.status_code == 400 and r.text == FAILED and "set-cookie" not in r.headers
+
+
+# --- a good sign-in ---------------------------------------------------------------------------------------------------------------------------
+
+def test_a_good_token_signs_in_and_the_cookie_verifies(client, clock):
+    r = sign_in(client, clock)
+    assert r.status_code == 204 and r.content == b""
+    attrs = r.headers["set-cookie"].split("; ")
+    assert attrs[1:] == ["Secure", "HttpOnly", "Path=/", "SameSite=Lax", "Max-Age=2592000"]
+    assert attrs[0].startswith("__Host-sala_app=")
+    v = verify(client, cookie_of(r))
+    assert v.status_code == 200 and v.headers["x-auth-request-email"] == "alice@example.com"
+    assert v.headers["cache-control"] == "no-store"
+
+
+def test_the_cookie_is_the_signed_pair_the_gate_expects(client, clock):
+    c = cookie_of(sign_in(client, clock))
+    part, sig = c.split(".")
+    assert AG.unb64(part).decode() == f"alice@example.com|{int(NOW) + 2592000}"
+    import hashlib
+    import hmac
+    assert AG.unb64(sig) == hmac.new(SECRET_BYTES, part.encode(), hashlib.sha256).digest()
+
+
+def test_the_account_log_records_the_address_only(client, clock, tmp_path):
+    r = sign_in(client, clock)
+    text = (tmp_path / "state" / "signins.log").read_text()
+    assert "signin email=alice@example.com source=app-google" in text
+    assert cookie_of(r) not in text and "eyJ" not in text
+
+
+def test_the_list_is_case_insensitive(client, clock):
+    assert sign_in(client, clock, email="BOB@example.COM").status_code == 204
+
+
+# --- every refusal is the same 400 -------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("over", [
+    {"aud": "someone-else.apps.example.invalid"},
+    {"iss": "https://accounts.example.org"},
+    {"iss": "accounts.google.com.evil.example"},
+    {"exp": int(NOW) - 1},
+    {"exp": int(NOW)},
+    {"exp": None},
+    {"iat": int(NOW) + 61},
+    {"iat": None},
+    {"email_verified": False},
+    {"email_verified": "true"},
+    {"email_verified": None},
+    {"email": "mallory@example.com"},
+    {"email": None},
+    {"nonce": None},
+    {"nonce": "x" * 43},
+], ids=lambda o: ",".join(f"{k}={v}" for k, v in o.items())[:60])
+def test_a_bad_claim_is_the_same_refusal(client, clock, over):
+    assert_refused(sign_in(client, clock, **over))
+
+
+def test_the_edges_of_exp_and_iat_are_taken(client, clock):
+    assert sign_in(client, clock, exp=int(NOW) + 1, iat=int(NOW) + 60).status_code == 204
+
+
+def test_both_google_issuer_spellings_are_taken(client, clock):
+    assert sign_in(client, clock, iss="accounts.google.com").status_code == 204
+
+
+def test_a_bad_signature_is_refused(client, clock):
+    n = nonce_of(client)
+    assert_refused(post_google(client, token(n, clock, key_pem=OTHER_PEM), n))
+    n = nonce_of(client)
+    t = token(n, clock)
+    head, body, sig = t.split(".")
+    assert_refused(post_google(client, f"{head}.{body}.{sig[:-4]}AAAA", n))
+
+
+def test_a_changed_payload_is_refused(client, clock):
+    n = nonce_of(client)
+    head, body, sig = token(n, clock).split(".")
+    forged = AG.b64(json.dumps({"iss": "accounts.google.com", "aud": CLIENT_ID, "exp": int(NOW) + 99, "iat": int(NOW), "email": "bob@example.com",
+                                "email_verified": True, "nonce": n}).encode())
+    assert_refused(post_google(client, f"{head}.{forged}.{sig}", n))
+
+
+def test_alg_none_is_refused(client, clock):
+    n = nonce_of(client)
+    head = AG.b64(json.dumps({"alg": "none", "typ": "JWT", "kid": "k1"}).encode())
+    body = AG.b64(json.dumps({"iss": "accounts.google.com", "aud": CLIENT_ID, "exp": int(NOW) + 99, "iat": int(NOW), "email": EMAIL,
+                              "email_verified": True, "nonce": n}).encode())
+    assert_refused(post_google(client, f"{head}.{body}.", n))
+    assert_refused(post_google(client, f"{head}.{body}.AAAA", nonce_of(client)))
+
+
+def test_an_hs256_token_signed_with_the_public_key_is_refused(client, clock):
+    n = nonce_of(client)
+    pub = jwt.algorithms.RSAAlgorithm.to_jwk(KEY.public_key())
+    head = AG.b64(json.dumps({"alg": "HS256", "typ": "JWT", "kid": "k1"}).encode())
+    body = AG.b64(json.dumps({"iss": "accounts.google.com", "aud": CLIENT_ID, "exp": int(NOW) + 99, "iat": int(NOW), "email": EMAIL,
+                              "email_verified": True, "nonce": n}).encode())
+    import hashlib
+    import hmac
+    sig = AG.b64(hmac.new(pub.encode(), f"{head}.{body}".encode(), hashlib.sha256).digest())
+    assert_refused(post_google(client, f"{head}.{body}.{sig}", n))
+
+
+def test_an_unknown_key_id_is_refused(client, clock):
+    n = nonce_of(client)
+    t = jwt.encode({"iss": "accounts.google.com", "aud": CLIENT_ID, "exp": int(NOW) + 99, "iat": int(NOW), "email": EMAIL, "email_verified": True, "nonce": n},
+                   PEM, algorithm="RS256", headers={"kid": "nope"})
+    assert_refused(post_google(client, t, n))
+
+
+def test_a_key_fetch_that_fails_fails_closed(client, clock):
+    def boom():
+        raise OSError("down")
+    client.app.state.app_google.fetch = boom
+    assert_refused(sign_in(client, clock))
+
+
+def test_the_keys_are_cached_by_their_max_age(client, clock):
+    calls = []
+    g = client.app.state.app_google
+    g.fetch = lambda: (calls.append(1), (jwks(), 600))[1]
+    for _ in range(3):
+        assert sign_in(client, clock).status_code == 204
+    assert len(calls) == 1
+    clock.now += 601
+    assert sign_in(client, clock).status_code == 204
+    assert len(calls) == 2
+
+
+# --- the nonce -------------------------------------------------------------------------------------------------------------------------------
+
+def test_a_nonce_is_32_random_bytes_and_fresh_each_time(client):
+    a, b = nonce_of(client), nonce_of(client)
+    assert a != b and re.fullmatch(r"[A-Za-z0-9_-]{43}", a)
+    r = client.post("/app-signin/nonce")
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_a_nonce_works_once(client, clock):
+    n = nonce_of(client)
+    t = token(n, clock)
+    assert post_google(client, t, n).status_code == 204
+    assert_refused(post_google(client, t, n))
+
+
+def test_a_nonce_that_was_never_issued_is_refused(client, clock):
+    n = "n" * 43
+    assert_refused(post_google(client, token(n, clock), n))
+
+
+def test_a_nonce_is_burned_by_a_wrong_token(client, clock):
+    n = nonce_of(client)
+    assert_refused(post_google(client, token(n, clock, aud="x"), n))
+    assert_refused(post_google(client, token(n, clock), n))
+
+
+def test_a_nonce_lives_300_seconds(client, clock):
+    n = nonce_of(client)
+    t = token(n, clock, exp=int(NOW) + 9999)
+    clock.now += 300
+    assert_refused(post_google(client, t, n))
+    n = nonce_of(client)
+    t = token(n, clock, exp=int(NOW) + 9999)
+    clock.now += 299
+    assert post_google(client, t, n).status_code == 204
+
+
+def test_a_token_whose_nonce_claim_is_another_live_nonce_is_refused(client, clock):
+    a, b = nonce_of(client), nonce_of(client)
+    assert_refused(post_google(client, token(a, clock), b))
+
+
+def test_at_most_50_nonces_are_live(client, clock):
+    for i in range(50):
+        assert client.post("/app-signin/nonce", headers={"x-forwarded-for": f"198.51.100.{i}"}).status_code == 200
+    r = client.post("/app-signin/nonce", headers={"x-forwarded-for": "198.51.100.200"})
+    assert r.status_code == 429
+    clock.now += 301
+    assert client.post("/app-signin/nonce", headers={"x-forwarded-for": "198.51.100.201"}).status_code == 200
+
+
+# --- the request -----------------------------------------------------------------------------------------------------------------------------
+
+def test_the_token_is_read_from_a_urlencoded_form_only(client, clock):
+    n = nonce_of(client)
+    t = token(n, clock)
+    r = client.post("/app-signin/google", json={"id_token": t, "nonce": n}, headers={"x-forwarded-for": new_addr()})
+    assert_refused(r)
+    r = client.post("/app-signin/google", params={"id_token": t, "nonce": n}, headers={"x-forwarded-for": new_addr()})
+    assert_refused(r)
+    assert post_google(client, t, n).status_code == 204  # neither refusal could read the nonce, so it was not burned
+
+
+def test_a_body_past_8_kb_is_refused(client, clock):
+    n = nonce_of(client)
+    r = client.post("/app-signin/google", content=b"id_token=" + b"a" * 9000 + b"&nonce=" + n.encode(), headers={**FORM, "x-forwarded-for": new_addr()})
+    assert_refused(r)
+
+
+def test_only_the_documented_methods_answer(client):
+    for path, method in (("/app-signin/nonce", "POST"), ("/app-signin/google", "POST"), ("/app-signin/verify", "GET")):
+        for m in ("get", "head", "post", "put", "delete", "patch", "options"):
+            if m.upper() == method:
+                continue
+            r = getattr(client, m)(path)
+            assert r.status_code == 405 and r.headers["allow"] == method
+
+
+# --- the rate limits -------------------------------------------------------------------------------------------------------------------------
+
+def test_five_attempts_a_minute_for_one_client(client, clock):
+    for _ in range(5):
+        assert client.post("/app-signin/google", data={"id_token": "x", "nonce": "y"}, headers={**FORM, "x-forwarded-for": "192.0.2.9"}).status_code == 400
+    r = client.post("/app-signin/google", data={"id_token": "x", "nonce": "y"}, headers={**FORM, "x-forwarded-for": "192.0.2.9"})
+    assert r.status_code == 429
+    assert client.post("/app-signin/google", data={}, headers={**FORM, "x-forwarded-for": "192.0.2.10"}).status_code == 400
+    clock.now += 61
+    assert client.post("/app-signin/google", data={}, headers={**FORM, "x-forwarded-for": "192.0.2.9"}).status_code == 400
+
+
+def test_120_attempts_a_minute_for_the_process(client, clock):
+    for i in range(120):
+        assert client.post("/app-signin/google", data={}, headers={**FORM, "x-forwarded-for": f"198.51.100.{i + 1}"}).status_code == 400
+    assert client.post("/app-signin/google", data={}, headers={**FORM, "x-forwarded-for": "203.0.113.250"}).status_code == 429
+    clock.now += 61
+    assert client.post("/app-signin/google", data={}, headers={**FORM, "x-forwarded-for": "203.0.113.250"}).status_code == 400
+
+
+def test_a_limited_attempt_leaves_the_nonce_alone(client, clock):
+    n = nonce_of(client)
+    for _ in range(5):
+        client.post("/app-signin/google", data={}, headers={**FORM, "x-forwarded-for": "192.0.2.50"})
+    assert client.post("/app-signin/google", data={"id_token": token(n, clock), "nonce": n}, headers={**FORM, "x-forwarded-for": "192.0.2.50"}).status_code == 429
+    assert post_google(client, token(n, clock), n).status_code == 204
+
+
+# --- verify ----------------------------------------------------------------------------------------------------------------------------------
+
+def test_verify_without_a_cookie_is_401_with_no_body(client):
+    r = verify(client, None)
+    assert r.status_code == 401 and r.content == b"" and "x-auth-request-email" not in r.headers
+
+
+def test_verify_never_accepts_the_gate_cookie(client):
+    r = client.get("/app-signin/verify", headers={"cookie": "__Host-sala_signin=abc.def; _oauth2_proxy=abc.def; CF_Authorization=abc.def"})
+    assert r.status_code == 401
+
+
+def test_a_tampered_cookie_is_401(client, clock):
+    c = cookie_of(sign_in(client, clock))
+    part, sig = c.split(".")
+    other = AG.b64(f"bob@example.com|{int(NOW) + 2592000}".encode())
+    for bad in (f"{other}.{sig}", f"{part}.{sig[:-2]}AA", part, "." + sig, f"{part}.", "", "a.b.c", c + "x", sig + "." + part):
+        assert verify(client, bad).status_code == 401, bad
+    assert verify(client, c).status_code == 200
+
+
+def test_a_cookie_signed_with_another_secret_is_401(client, clock):
+    import hashlib
+    import hmac
+    part = AG.b64(f"alice@example.com|{int(NOW) + 9999}".encode())
+    sig = AG.b64(hmac.new(b"z" * 40, part.encode(), hashlib.sha256).digest())
+    assert verify(client, f"{part}.{sig}").status_code == 401
+
+
+def test_an_expired_cookie_is_401(client, clock):
+    c = cookie_of(sign_in(client, clock))
+    clock.now += 2592000 - 1
+    assert verify(client, c).status_code == 200
+    clock.now += 1
+    assert verify(client, c).status_code == 401
+
+
+def test_an_address_removed_from_the_list_is_signed_out(client, clock, files):
+    c = cookie_of(sign_in(client, clock))
+    assert verify(client, c).status_code == 200
+    (files / "allowed").write_text("bob@example.com\n")
+    assert verify(client, c).status_code == 401
+    (files / "allowed").write_text("bob@example.com\nalice@example.com\n")
+    assert verify(client, c).status_code == 200
+    (files / "allowed").unlink()
+    assert verify(client, c).status_code == 401
+
+
+# --- off ----------------------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("gone", ["client", "allowed", "secret"])
+def test_a_missing_file_turns_the_feature_off(tmp_path, monkeypatch, clock, files, gone):
+    (files / gone).unlink()
+    with TestClient(build(tmp_path, monkeypatch, clock)) as c:
+        assert c.post("/app-signin/nonce").status_code == 404
+        assert c.post("/app-signin/google", data={"id_token": "a", "nonce": "b"}).status_code == 404
+        assert c.get("/app-signin/verify").status_code == 404
+
+
+def test_a_short_secret_turns_the_feature_off(tmp_path, monkeypatch, clock, files):
+    (files / "secret").write_bytes(b"k" * 31)
+    with TestClient(build(tmp_path, monkeypatch, clock)) as c:
+        assert c.post("/app-signin/nonce").status_code == 404
+
+
+def test_no_setting_at_all_is_off(tmp_path, monkeypatch, clock):
+    for e in (AG.CLIENT_ID_ENV, AG.ALLOWED_ENV, AG.SECRET_ENV):
+        monkeypatch.delenv(e, raising=False)
+    with TestClient(build(tmp_path, monkeypatch, clock)) as c:
+        assert c.get("/app-signin/verify").status_code == 404
+
+
+def test_the_pickup_door_still_works_with_the_feature_off(tmp_path, monkeypatch, clock):
+    for e in (AG.CLIENT_ID_ENV, AG.ALLOWED_ENV, AG.SECRET_ENV):
+        monkeypatch.delenv(e, raising=False)
+    with TestClient(build(tmp_path, monkeypatch, clock)) as c:
+        assert c.get("/app-signin/start").status_code == 400
+        assert c.post("/app-signin/pickup", data={"code": "x", "verifier": "y"}, headers=FORM).status_code == 400
+
+
+def test_start_and_pickup_are_unchanged_beside_it(client):
+    assert client.get("/app-signin/start").status_code == 400
+    r = client.post("/app-signin/pickup", data={"code": "x", "verifier": "y"}, headers=FORM)
+    assert r.status_code == 400 and r.text == FAILED
+
+
+# --- the log ---------------------------------------------------------------------------------------------------------------------------------
+
+def test_no_secret_token_nonce_or_cookie_is_logged(client, clock, caplog, files):
+    caplog.set_level(logging.DEBUG)
+    n = nonce_of(client)
+    t = token(n, clock)
+    r = post_google(client, t, n)
+    c = cookie_of(r)
+    verify(client, c)
+    verify(client, c + "x")
+    n2 = nonce_of(client)
+    bad = token(n2, clock, aud="x")
+    post_google(client, bad, n2)
+    post_google(client, bad, n2)
+    n3 = nonce_of(client)
+    post_google(client, token(n3, clock, email="mallory@example.com"), n3)
+    text = caplog.text
+    secrets_ = [t, bad, n, n2, n3, c, c.split(".")[0], c.split(".")[1], SECRET_BYTES.decode(), CLIENT_ID, t.split(".")[1], "mallory@example.com"]
+    for s in secrets_:
+        assert s not in text, s[:12]
+    lines = [m for m in (rec.getMessage() for rec in caplog.records) if m.startswith("app-google")]
+    assert lines and all(re.fullmatch(r"app-google: (signed in|refused: [a-z_ ]+)", m) for m in lines), lines
+
+
+def test_no_file_holds_the_token_or_cookie(client, clock, tmp_path):
+    n = nonce_of(client)
+    t = token(n, clock)
+    c = cookie_of(post_google(client, t, n))
+    for p in tmp_path.rglob("*"):
+        if p.is_file() and p.name not in ("secret",):
+            data = p.read_bytes()
+            assert t.encode() not in data and c.encode() not in data and n.encode() not in data, p

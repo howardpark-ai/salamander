@@ -1,0 +1,340 @@
+"""The server half of the sala Android app's native Google sign-in (web/readme/216-the-app-google-sign-in.md).
+
+The app shows Google's own account picker (Credential Manager), gets a Google ID token and sends it here; this module verifies it and answers its own
+signed session cookie, which the app puts in its WebView. The gate (oauth2-proxy) cannot mint a cookie from a token, so the gate asks /app-signin/verify
+(forward_auth) and accepts this cookie as well as its own.
+
+  POST /app-signin/nonce    a server-made nonce (32 random bytes, base64url), single use, 300 s, at most 50 live, in memory only
+  POST /app-signin/google   form id_token + nonce: verifies the token the way Google documents, answers 204 with the cookie __Host-sala_app
+  GET  /app-signin/verify   the gate's forward_auth target: 200 with X-Auth-Request-Email for a good cookie, else 401 with no body
+
+nonce and google are open doors (the app has no cookie yet), so they are strict: the same rate limits as pickup, one 400 text for every failure, the
+nonce consumed whether the token is right or wrong. Nothing but a short reason is logged; a token, nonce, secret or cookie never is.
+
+The feature is OFF (all three routes answer 404) unless the files named by SALA_APP_GOOGLE_CLIENT_ID_FILE (the web client id), SALA_APP_ALLOWED_EMAILS_FILE
+(one address per line) and SALA_APP_SESSION_SECRET_FILE (at least 32 bytes) are all there at start.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.request
+from collections import deque
+from pathlib import Path
+from typing import Callable
+
+import jwt
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse, Response
+from starlette.routing import Route
+
+from . import appsignin
+
+log = logging.getLogger("sala_web")
+
+CLIENT_ID_ENV = "SALA_APP_GOOGLE_CLIENT_ID_FILE"
+ALLOWED_ENV = "SALA_APP_ALLOWED_EMAILS_FILE"
+SECRET_ENV = "SALA_APP_SESSION_SECRET_FILE"
+JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs"
+ISSUERS = frozenset({"accounts.google.com", "https://accounts.google.com"})
+COOKIE = "__Host-sala_app"
+NONCE_LIFETIME_S = 300
+MAX_NONCES = 50
+SESSION_S = 2592000
+IAT_LEEWAY_S = 60
+MIN_SECRET = 32
+MAX_TOKEN = 4096
+JWKS_DEFAULT_TTL = 3600
+JWKS_MIN_TTL = 60
+JWKS_MAX_TTL = 86400
+JWKS_RETRY_S = 60            # an unknown key id triggers a refetch at most this often
+NONCE_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+EMAIL_RE = re.compile(r"^[^\s@|]{1,64}@[^\s@|]{1,255}$")
+COOKIE_PART_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
+
+
+def b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def unb64(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def fetch_jwks() -> tuple[dict, int]:
+    """Google's published keys and how long to keep them (from Cache-Control max-age). Raises on any failure."""
+    req = urllib.request.Request(JWKS_URL, headers={"User-Agent": "sala-web"})
+    with urllib.request.urlopen(req, timeout=5) as r:     # noqa: S310 (a fixed https URL)
+        body = r.read(200_000)
+        cc = r.headers.get("Cache-Control", "")
+    m = re.search(r"max-age=(\d+)", cc)
+    ttl = int(m.group(1)) if m else JWKS_DEFAULT_TTL
+    return json.loads(body), min(max(ttl, JWKS_MIN_TTL), JWKS_MAX_TTL)
+
+
+class Limiter:
+    """The attempt counts of pickup: JUST the numbers (120 a minute for the process, 5 for one client)."""
+
+    def __init__(self, clock: Callable[[], float]):
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._all: deque[float] = deque()
+        self._by_client: dict[str, deque[float]] = {}
+
+    def allow(self, client: str) -> bool:
+        now = self.clock()
+        win = appsignin.WINDOW_S
+        with self._lock:
+            while self._all and self._all[0] <= now - win:
+                self._all.popleft()
+            if len(self._by_client) >= appsignin.MAX_CLIENTS:
+                for k in [k for k, q in self._by_client.items() if not q or q[-1] <= now - win]:
+                    del self._by_client[k]
+            mine = self._by_client.setdefault(client, deque())
+            while mine and mine[0] <= now - win:
+                mine.popleft()
+            if len(self._all) >= appsignin.GLOBAL_PER_MIN or len(mine) >= appsignin.CLIENT_PER_MIN:
+                return False
+            self._all.append(now)
+            mine.append(now)
+            return True
+
+
+def _read(env: str) -> bytes | None:
+    path = os.environ.get(env, "")
+    try:
+        return Path(path).read_bytes() if path else None
+    except OSError:
+        return None
+
+
+class AppGoogle:
+    """Nonces, the key cache, the allow list and the cookie. `clock` is epoch seconds, `fetch` returns (jwks, ttl); a test hands in its own."""
+
+    def __init__(self, clock=time.time, fetch=fetch_jwks, record: Callable[[str], None] | None = None):
+        self.clock = clock
+        self.fetch = fetch
+        self.record = record or (lambda email: None)
+        self._lock = threading.Lock()
+        self._nonces: dict[str, float] = {}
+        self._keys: dict[str, dict] = {}
+        self._keys_until = 0.0
+        self._keys_tried = -1e18
+        self._allowed: frozenset[str] = frozenset()
+        self._allowed_stamp: tuple[int, int] | None = None
+        self.limit_nonce = Limiter(lambda: self.clock())
+        self.limit_google = Limiter(lambda: self.clock())
+        cid = _read(CLIENT_ID_ENV)
+        secret = _read(SECRET_ENV)
+        self.client_id = cid.decode("utf-8", "replace").strip() if cid is not None else ""
+        self._secret = secret.strip() if secret is not None else b""
+        self._allowed_file = os.environ.get(ALLOWED_ENV) or None
+        self.on = bool(self.client_id) and len(self._secret) >= MIN_SECRET and bool(self._allowed_file) and Path(self._allowed_file).is_file()
+
+    # --- nonces ---------------------------------------------------------------------------------------------------------------------------
+
+    def new_nonce(self) -> str | None:
+        now = self.clock()
+        with self._lock:
+            for k in [k for k, exp in self._nonces.items() if exp <= now]:
+                del self._nonces[k]
+            if len(self._nonces) >= MAX_NONCES:
+                return None
+            nonce = b64(secrets.token_bytes(32))
+            self._nonces[nonce] = now + NONCE_LIFETIME_S
+            return nonce
+
+    def take_nonce(self, nonce: str) -> bool:
+        """True when NONCE was issued and is still live. It is gone either way."""
+        now = self.clock()
+        with self._lock:
+            exp = self._nonces.pop(nonce, None)
+        return exp is not None and exp > now
+
+    # --- the allow list -------------------------------------------------------------------------------------------------------------------
+
+    def allowed(self) -> frozenset[str]:
+        """The addresses on the list, re-read when the file's stamp changes; a file that cannot be read allows nobody."""
+        path = self._allowed_file
+        try:
+            st = os.stat(path) if path else None
+        except OSError:
+            st = None
+        stamp = (st.st_mtime_ns, st.st_size) if st else None
+        with self._lock:
+            if stamp == self._allowed_stamp:
+                return self._allowed
+        try:
+            lines = Path(path).read_text("utf-8", errors="replace").splitlines() if st and path else []
+        except OSError:
+            lines, stamp = [], None
+        found = frozenset(x for x in (ln.strip().lower() for ln in lines) if x and not x.startswith("#") and EMAIL_RE.fullmatch(x))
+        with self._lock:
+            self._allowed, self._allowed_stamp = found, stamp
+        return found
+
+    # --- Google's keys --------------------------------------------------------------------------------------------------------------------
+
+    def key_for(self, kid: str):
+        """The public key for KID, fetching Google's set when the cache is old or the kid is new (at most once a minute). Raises when it cannot."""
+        now = self.clock()
+        with self._lock:
+            fresh = now < self._keys_until
+            jwk = self._keys.get(kid) if fresh else None
+            may_try = now - self._keys_tried >= JWKS_RETRY_S
+        if jwk is None:
+            if not may_try:
+                raise LookupError("no key")
+            with self._lock:
+                self._keys_tried = now
+            doc, ttl = self.fetch()
+            keys = {k["kid"]: k for k in doc.get("keys", []) if isinstance(k, dict) and isinstance(k.get("kid"), str) and k.get("kty") == "RSA"}
+            with self._lock:
+                self._keys, self._keys_until = keys, now + ttl
+            jwk = keys.get(kid)
+        if jwk is None:
+            raise LookupError("no key")
+        return jwt.PyJWK(jwk).key
+
+    # --- the token ------------------------------------------------------------------------------------------------------------------------
+
+    def check_token(self, token: str, nonce: str) -> tuple[str | None, str]:
+        """(email, "") for a good token, (None, reason) otherwise. The nonce is consumed first, whatever the token turns out to be."""
+        live = self.take_nonce(nonce)
+        if len(token) > MAX_TOKEN or not TOKEN_RE.fullmatch(token):
+            return None, "malformed"
+        if not live:
+            return None, "nonce"
+        try:
+            header = jwt.get_unverified_header(token)
+            if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
+                return None, "alg"
+            key = self.key_for(header["kid"])
+        except LookupError:
+            return None, "key"
+        except Exception:
+            return None, "keys unavailable"
+        try:
+            claims = jwt.decode(token, key, algorithms=["RS256"], options={
+                "verify_signature": True, "verify_exp": False, "verify_iat": False, "verify_nbf": False, "verify_aud": False, "verify_iss": False})
+        except jwt.PyJWTError:
+            return None, "signature"
+        now = self.clock()
+        exp, iat, email = claims.get("exp"), claims.get("iat"), claims.get("email")
+        if claims.get("iss") not in ISSUERS:
+            return None, "iss"
+        aud = claims.get("aud")
+        if aud != self.client_id:
+            return None, "aud"
+        if isinstance(exp, bool) or not isinstance(exp, (int, float)) or exp <= now:
+            return None, "exp"
+        if isinstance(iat, bool) or not isinstance(iat, (int, float)) or iat > now + IAT_LEEWAY_S:
+            return None, "iat"
+        if claims.get("email_verified") is not True:
+            return None, "email_verified"
+        claim_nonce = claims.get("nonce")
+        if not isinstance(claim_nonce, str) or not hmac.compare_digest(claim_nonce.encode("utf-8"), nonce.encode("utf-8")):
+            return None, "nonce claim"
+        if not isinstance(email, str) or email.strip().lower() not in self.allowed():
+            return None, "not allowed"
+        return email.strip().lower(), ""
+
+    # --- the cookie -----------------------------------------------------------------------------------------------------------------------
+
+    def _sign(self, part: str) -> str:
+        return b64(hmac.new(self._secret, part.encode("ascii"), hashlib.sha256).digest())
+
+    def make_cookie(self, email: str) -> str:
+        part = b64(f"{email}|{int(self.clock()) + SESSION_S}".encode("utf-8"))
+        return f"{part}.{self._sign(part)}"
+
+    def email_of_cookie(self, value: str) -> str | None:
+        """The address of a good, unexpired cookie whose address is still on the list; None otherwise."""
+        if not COOKIE_PART_RE.fullmatch(value) or len(value) > 1024:
+            return None
+        part, _, sig = value.partition(".")
+        if not hmac.compare_digest(self._sign(part).encode("ascii"), sig.encode("ascii")):
+            return None
+        try:
+            email, _, exp = unb64(part).decode("utf-8").rpartition("|")
+            expiry = int(exp)
+        except (ValueError, UnicodeDecodeError):
+            return None
+        if expiry <= self.clock() or email not in self.allowed():
+            return None
+        return email
+
+
+def cookie_value(header: str | None) -> str:
+    for piece in (header or "").split(";"):
+        name, eq, value = piece.strip().partition("=")
+        if eq and name == COOKIE:
+            return value
+    return ""
+
+
+def refuse(status: int, text: str, reason: str) -> Response:
+    log.info("app-google: refused: %s", reason)
+    return PlainTextResponse(text, status_code=status, headers=appsignin.HEADERS)
+
+
+def routes(g: AppGoogle) -> list[Route]:
+    def off() -> Response:
+        return PlainTextResponse("not found", status_code=404, headers=appsignin.HEADERS)
+
+    async def nonce(request: Request) -> Response:
+        if not g.on:
+            return off()
+        if not g.limit_nonce.allow(appsignin.client_of(request)):
+            return refuse(429, "too many attempts", "rate limit")
+        n = g.new_nonce()
+        if n is None:
+            return refuse(429, "too many sign-ins at once, try again in a minute", "nonce full")
+        return PlainTextResponse(n, headers=appsignin.HEADERS)
+
+    async def google(request: Request) -> Response:
+        if not g.on:
+            return off()
+        if not g.limit_google.allow(appsignin.client_of(request)):
+            return refuse(429, "too many attempts", "rate limit")
+        form = await appsignin.form_of(request)
+        token, n = form.get("id_token", ""), form.get("nonce", "")
+        email, reason = await run_in_threadpool(g.check_token, token, n if NONCE_RE.fullmatch(n) else "")
+        if not email:
+            return refuse(400, appsignin.FAILED, reason)
+        g.record(email)
+        log.info("app-google: signed in")
+        return Response(status_code=204, headers={**appsignin.HEADERS, "Set-Cookie":
+                        f"{COOKIE}={g.make_cookie(email)}; Secure; HttpOnly; Path=/; SameSite=Lax; {appsignin.COOKIE_AGE_ATTR}={SESSION_S}"})
+
+    async def verify(request: Request) -> Response:
+        if not g.on:
+            return off()
+        email = await run_in_threadpool(g.email_of_cookie, cookie_value(request.headers.get("cookie")))
+        if not email:
+            return Response(status_code=401, headers=appsignin.HEADERS)
+        return Response(status_code=200, headers={**appsignin.HEADERS, "X-Auth-Request-Email": email})
+
+    def only(method, handler, path):
+        async def view(request: Request) -> Response:
+            if request.method != method:
+                return PlainTextResponse("method not allowed", status_code=405, headers={**appsignin.HEADERS, "Allow": method})
+            return await handler(request)
+        return Route(path, view, methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
+
+    return [
+        only("POST", nonce, "/app-signin/nonce"),
+        only("POST", google, "/app-signin/google"),
+        only("GET", verify, "/app-signin/verify"),
+    ]

@@ -152,9 +152,9 @@ class Account:
             self._record(email)
         return email
 
-    def _record(self, email: str) -> None:
-        line = f"{tz.now().isoformat(timespec='seconds')} signin email={email} source=gate-cookie-first-seen"
-        log.info("signin email=%s source=gate-cookie-first-seen", email)
+    def _record(self, email: str, source: str = "gate-cookie-first-seen") -> None:
+        line = f"{tz.now().isoformat(timespec='seconds')} signin email={email} source={source}"
+        log.info("signin email=%s source=%s", email, source)
         try:
             self._append(line + "\n")
         except OSError:

@@ -1,0 +1,16 @@
+### The app's native Google sign-in (`/app-signin/nonce`, `google`, `verify`): `web/tests/test_app_google.py` tests (in-process, Wed Dec 2nd 2026)
+
+Why: the Android app is a WebView where Google blocks its sign-in, so it signs in with Google's native account picker and sends the ID token to sala-web, which verifies it and issues its own session cookie. `web/src/sala_web/appgoogle.py` is the server half; `web/readme/216-the-app-google-sign-in.md` says what it does. `nonce` and `google` have no sign-in in front of them, so the tests lean on what an outsider can try.
+
+New (`test_app_google.py`, starlette's TestClient, a fake clock the test moves, an RSA key made in the test and served as the key set through the injectable fetch; no network, no real Google, no sleep):
+  - a good token answers 204 with the exact cookie attributes and the cookie's two parts (the address and expiry, and the HMAC under the secret); the cookie then verifies as 200 with `X-Auth-Request-Email`; the address is in the sign-in log with `source=app-google` and no token or cookie is; the allow list is case-insensitive.
+  - one 400 "sign-in failed" with no cookie for: a wrong audience, a wrong or look-alike issuer, an expired token (also exactly at its second), no `exp`, an `iat` past the 60 s leeway (60 s is taken), no `iat`, `email_verified` false or not the boolean true or missing, an address off the list or none, a missing, unknown or foreign nonce claim, a signature from another key, a damaged signature, a changed payload, `alg` none, HS256 signed with the public key's text, an unknown key id, a key fetch that fails (closed); the two Google issuer spellings pass.
+  - the key set is fetched once and kept for its `Cache-Control` max-age, then fetched again.
+  - nonces: 43 characters, fresh each time, work once, are burned by a wrong token, live 300 s (299 works, 300 does not), at most 50 live with expired ones swept; the token's nonce claim must be the one sent.
+  - the request: a JSON body or a query string reads nothing; a body past 8 KB is refused; only the documented method answers (others 405).
+  - the limits: 5 an attempt a minute for one client and 120 for the process, each recovering after a minute; a limited attempt leaves its nonce alone.
+  - `verify`: no cookie, the gate's own cookies, a tampered or truncated or re-signed or other-secret cookie, an expired cookie (the last second works) and an address removed from the list (or the list file gone) are 401 with no body; the address back on the list signs the account in again.
+  - off: a missing client id, list or secret file, a secret under 32 bytes, or no setting at all makes all three routes 404, and `start` and `pickup` still answer as before.
+  - the log: across signing in, refusals, a replay and verify, no token, payload, nonce, cookie, secret, client id or refused address is in the captured log at any level, every `app-google:` line is "signed in" or "refused: <reason>", and no file under the temporary folder holds the token, the nonce or the cookie.
+
+Not covered, and why: Google's real keys and the app's Credential Manager call, the gate's `forward_auth` to `verify` (set up outside this repo), a browser's cookie jar, a flood from many addresses (it only denies sign-in for a while and gives no access).
