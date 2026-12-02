@@ -23,7 +23,8 @@ with the two endings below; what a final reply is, chatturns.reply_of's (strict)
 STOP HOOKS. A session's Stop hooks run after its final reply is written, and a hook that refuses sends the session back for another reply. So a final reply is held
 back until the transcript says its hooks passed, and shown, in file order, when:
   - a `stop_hook_summary` system line (not a sidechain's) follows it with no refusal between: the hooks ran and none refused. Claude Code writes that line after the
-    reply and, when a hook refuses, writes the "Stop hook feedback:" line first (then the summary again, with hasOutput true); the refusal is what decides, not the summary's flags;
+    reply and, when a hook refuses, writes the "Stop hook feedback:" line first (then the summary again, with hasOutput true); the refusal is what decides, not the summary's flags, except that a summary whose `hookErrors` is a non-empty list is
+    no pass (a crashed hook may leave no feedback line): it drops the held reply as a refusal does (missing, null or [] passes);
   - any later message of the thread shows (narration, a reply of another kind) or a new turn starts: nothing refused the reply, the hooks have just left no record;
   - or no such line came and STOP_WAIT seconds passed since the reply's own timestamp: BARE_WAIT when this read has seen no summary (a session with no Stop hooks writes
     none), HOOK_WAIT once it has (a hook that takes long is not a pass; the slowest recorded run took 56 s).
@@ -115,7 +116,7 @@ _logged: set[tuple[str, str]] = set()
 
 def _note(sel: "Selector", held: list[dict], what: str) -> None:
     """One log line per held reply and outcome ("held", "lifted by summary", "lifted by wait expiry", "lifted by a later message", "dropped by refusal
-    (Stop hook feedback)"): the session's short id, the reply's uuid and length in characters, and when it was written; never its text. Every poll reads the
+    (Stop hook feedback)", "dropped by refusal (hook errors)"): the session's short id, the reply's uuid and length in characters, and when it was written; never its text. Every poll reads the
     same lines again, so an outcome already logged in this process is not logged twice."""
     try:
         for it in held:
@@ -182,6 +183,12 @@ def _from_cli(d: dict) -> str | None:
     if _INTERRUPT.fullmatch(text):
         return "interrupt"
     return "output" if text.startswith(_OUTPUT) else None
+
+
+def _hook_errors(d: dict) -> bool:
+    """Whether a stop_hook_summary line lists hook errors (hookErrors a non-empty list): every refusal has them and a passing run has none; missing, null or [] is a pass."""
+    errs = d.get("hookErrors")
+    return isinstance(errs, list) and bool(errs)
 
 
 def _refusal(d: dict) -> bool:
@@ -433,7 +440,11 @@ def _items(path: Path, start: int, end: int, sel: Selector) -> list[dict]:
             continue
         if _summary(d):                   # the hooks ran, and a refusal would have come before this line
             sel.hooks = True
-            lift("summary")
+            if _hook_errors(d):           # a hook that refused or crashed: not a pass, whether or not a feedback line came first
+                _note(sel, sel.hold, "dropped by refusal (hook errors)")
+                sel.hold = []
+            else:
+                lift("summary")
             continue
         if _refusal(d):
             _note(sel, sel.hold, "dropped by refusal (Stop hook feedback)")
