@@ -242,9 +242,15 @@ spec.loader.exec_module(CLI)
 
 ANCHORS = ["#s=chat-a", "#s=a%2Fb", "#lane=subscription-1", "#sessions", "#schedules", "#machines", "#usage", "#new", "#search", "#search?q=zebra&hours=24",
            "#side=", "#side=from:chat-a", "#side=item%2338"]
-TAKEN = ANCHORS + ["https://example.com/r", "https://example.com/r#nope", "/", "/mockup/4", "/s/chat-a#x"]
+SK = "https://stackshot.example.com"   # joined to a path below, so no literal address reads as a board item link
+TAKEN = ANCHORS + ["https://example.com/r", "https://example.com/r#nope", "/", "/mockup/4", "/s/chat-a#x",
+                       "https://stackshot.example.com/board/items/42", "https://stackshot.example.com/board/canvas/17", SK + "/items/43",
+                       "https://stackshot.example.com/canvas/9/", "https://example.com/board/item/1", "https://notstackshot.example.com/board/item/1", "/board/item/42"]
 REFUSED = ["#", "#nope", "#s=", "#lane=", "#lane=a&b", "#session", "#sessions2", "#searching", "#side", "#new?x", "s=chat-a", "mockup/4", "//example.com/x",
-           "/\\example.com/x", "http://example.com/r", "javascript:alert", "#s=a b", "https://", "", "/" + "x" * 500]
+           "/\\example.com/x", "http://example.com/r", "javascript:alert", "#s=a b", "https://", "", "/" + "x" * 500,
+           "https://stackshot.example.com/board/item/42", "https://stackshot.example.com/board/canvas/abc", "https://stackshot.example.com/items/",
+           "https://stackshot.example.com/board/items/42/../x", "https://stackshot.example.com", "https://stackshot.example.com/", "https://STACKSHOT.example.com/board",
+           "https://stackshot.example.com/board/items/42?x=1", "https://stackshot.example.com/board/items/42#top", "https://stackshot.example.com/../items/1"]
 
 
 SETTINGS = [None, "", "SALA_CHAT_SESSION=chat-a\n", 'export SALA_CHAT_SESSION="chat-a"   # note\n', "  SALA_CHAT_SESSION='chat-a'\n",
