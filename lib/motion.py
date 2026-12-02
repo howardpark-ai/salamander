@@ -34,7 +34,10 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         as done (an unknown line is refused; a line already done is refused). For any session but the chat session no page shows the line, so ready
                         takes it off as done does
   clear                 empty the list. The chat session's done lines the owner has not acknowledged stay; another session's go too
-  list [--json]         the lines on the list, numbered; a done line and a ready line are marked
+  list [--json]         the lines on the list, numbered; a done line and a ready line are marked. For the chat session it then also prints the two rows the
+                        strip derives on each read and never stores (see derived_rows): "asked" (the owner's last message, no reply yet) and "ready" (a reply no
+                        line marks), each labeled "derived", with no number; --json adds them to the array as {"derived": "asked"|"ready", ...} as sala-web gives them.
+                        Read-only; sala-web unreachable, slow (3 s), not JSON or on another chat session: nothing extra, the exit code unchanged
 
   notify [--dry-run]    the item-closed notice, for every session with open lines that name an item (--for NAME: that session's only). Run by sala-watch's
                         tick (SALA_MOTION_NOTIFY=off turns that off); by hand it is the same pass. For each open line whose item the board says is completed,
@@ -73,7 +76,8 @@ failed or refused push marks nothing and is tried again at the next pass. One pa
 
 Tests: SALA_MOTION_DIR (the folder), SALA_MOTION_NOW (the clock, epoch seconds), SALA_MOTION_STALE_AFTER, SALA_MOTION_STALE_REPEAT, SALA_MOTION_STALE_AFTER_NOITEM and SALA_MOTION_STALE_REPEAT_NOITEM (seconds, above), SALA_MOTION_SELF (the caller's own session name, which the shell
 wrapper reads from sala's registry), SALA_MOTION_ITEM_CMD (the read of one item: a command, the item id appended; default `python3 <client.py> get item-record`),
-SALA_MOTION_TELL_CMD (the push: a command, the session name appended, the text on stdin; default `bash lib/cipoll-tell.sh`).
+SALA_MOTION_TELL_CMD (the push: a command, the session name appended, the text on stdin; default `bash lib/cipoll-tell.sh`),
+SALA_WEB_SOCKET (sala-web's socket for the derived rows of `list`; default $XDG_RUNTIME_DIR/sala-web/sala-web.sock, the rule of lib/common.sh).
 Exit: 0 done, 1 refused or failed, 2 usage (a refused add --item on a lead's open item is 2 too).
 """
 import fcntl
@@ -81,6 +85,7 @@ import json
 import os
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import time
@@ -95,6 +100,51 @@ LINK_FORMS = "#s=SESSION, #lane=ID, #sessions, #schedules, #machines, #usage, #n
 # an https address; a path on this site ("//host", and "/\host" which a browser reads the same way, are another site); or one of the page's own "#..." views,
 # the forms static/address.js reads (any other anchor would open the app's root)
 LINK_RE = re.compile(r"https://\S+|/(?![/\\])\S*|#(?:sessions|schedules|machines|usage|new|search(?:\?\S*)?|side=\S*|(?:s|lane)=[^&\s]+)")
+
+
+WEB_TIMEOUT = 3          # seconds, the whole read of sala-web's /api/chat for the derived rows of `list`
+WEB_MAX_BYTES = 4 << 20
+
+
+def web_socket():
+    """sala-web's socket: SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock (the rule of lib/common.sh back_lane_refresh_args)."""
+    v = os.environ.get("SALA_WEB_SOCKET") or os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.geteuid(), "sala-web", "sala-web.sock")
+    return os.path.join(os.path.expanduser("~"), v[2:]) if v.startswith("~/") else v
+
+
+def derived_rows(name):
+    """The rows the chat strip works out on each read of the transcript and never stores, as sala-web's GET /api/chat gives them: [row, ...] with
+    row["derived"] "asked" or "ready", for the chat session only. Read-only. Any trouble (no socket, 3 s, not JSON, another session) is [], never an error."""
+    try:
+        deadline = time.monotonic() + WEB_TIMEOUT
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.settimeout(WEB_TIMEOUT)
+            s.connect(web_socket())
+            s.sendall(b"GET /api/chat HTTP/1.0\r\nHost: localhost\r\nAccept: application/json\r\nConnection: close\r\n\r\n")
+            buf = b""
+            while len(buf) < WEB_MAX_BYTES:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return []
+                s.settimeout(left)
+                part = s.recv(65536)
+                if not part:
+                    break
+                buf += part
+            else:
+                return []
+        finally:
+            s.close()
+        head, sep, body = buf.partition(b"\r\n\r\n")
+        if not sep or head.split(b"\r\n", 1)[0].split()[1:2] != [b"200"]:
+            return []
+        data = json.loads(body.decode("utf-8"))
+        if not isinstance(data, dict) or data.get("session") != name:
+            return []
+        return [r for r in (data.get("motion") or []) if isinstance(r, dict) and r.get("derived") in ("asked", "ready") and isinstance(r.get("text"), str)]
+    except Exception:   # a read that is only for show never fails the command
+        return []
 
 
 def die(msg, code=1):
@@ -531,16 +581,21 @@ def main(argv):
     path = os.path.join(d, name + ".json")
     if verb == "list":   # a read: no lock needed, the file is replaced whole
         lines = load(path)
+        extra = derived_rows(name) if chat else []   # never stored, never numbered: `done N` keeps indexing the stored lines
         if as_json:
             print(json.dumps([{"n": k + 1, "text": r["text"], "at": r["at"], "done": r.get("done"), "link": r.get("link"), "item": r.get("item"), "ready": r.get("ready")}
-                              for k, r in enumerate(lines)], ensure_ascii=False))
-        elif not lines:
-            print("nothing right now")
+                              for k, r in enumerate(lines)] + extra, ensure_ascii=False))
         else:
+            if not lines and not extra:
+                print("nothing right now")
             for k, r in enumerate(lines):
                 state = "done, waiting for the owner's confirm or reply" if chat else "done, on no page: `done`, `drop` or `clear` takes it off"
                 mark = "  [%s]" % state if "done" in r else "  [ready]" if "ready" in r else ""
                 print("%d. %s%s" % (k + 1, r["text"], mark))
+            for r in extra:
+                how = ("mark it with `sala motion ready` or `done` on that reply, or the owner presses it" if r["derived"] == "ready"
+                       else "answer it in the chat")
+                print("derived %s: %s (not stored; %s)" % (r["derived"], clean_text(r["text"]), how))
         return 0
 
     lock = os.open(os.path.join(d, ".lock"), os.O_RDWR | os.O_CREAT, 0o600)

@@ -17,6 +17,9 @@
 #   elsewhere a session that is not the chat session (another is set, or none): done takes the line off, so eight add and done leave room for a ninth;
 #             done lines left from when it was the chat session are taken off by done and by clear; the setting is read from the config file too, the
 #             what that file assigns counting over a value the shell had; a link is checked and not kept
+#   derived   the chat session's `list` (and --json) also prints the strip's derived rows (asked, ready) after the stored lines, from a fake sala-web on a
+#             unix socket: labeled, unnumbered, `done N` unchanged, the motion file untouched; nothing extra for another session, another chat session in the
+#             answer, an answer that is not JSON, a 500, a sala-web that never answers (given up on in about 3 s) or no socket, exit 0 in each
 #   text      control characters, DEL and U+0080-U+009F among them, are not kept in a line
 #   item      add --item stores the board item id on that line only and list --json carries it; the same line again with the same item changes
 #             nothing, with another item replaces it (never listed twice); an id that is no id, a missing id and --item on done are refused (exit 2)
@@ -43,8 +46,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
 . "$ROOT/tests/lib.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/sala-motion.XXXXXX")
 exec 8< "$T"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
-trap 'exec 8<&-; rm -rf "$T"' EXIT
+FAKE_PID=
+trap '[ -n "$FAKE_PID" ] && [ "$(readlink "/proc/$FAKE_PID/exe" 2>/dev/null)" = "$(readlink -f "$(command -v python3)")" ] && kill "$FAKE_PID" 2>/dev/null; exec 8<&-; rm -rf "$T"' EXIT
 export HOME=$T/home SALA_CONFIG=/dev/null XDG_STATE_HOME=$T/state SALA_STATE_DIR=$T/state/salamander
+export SALA_WEB_SOCKET=$T/none.sock   # no sala-web: `list` asks the socket for the derived rows, and no section but "derived" may reach a real one
 unset SALA_MOTION_DIR SALA_MOTION_NOW SALA_MOTION_SELF
 export SALA_MOTION_ITEM_CMD=   # set and empty: `add --item` reads no board until a section stubs the read
 export SALA_CHAT_SESSION=chat-test   # the chat session: its done lines wait for the owner
@@ -651,6 +656,92 @@ SALA_MOTION_NOW=$((NOW + 20000)) bash "$ROOT/bin/salamander" watch --motion >/de
 [ "$(told)" = 1 ] && grep -q "motion notify: reminded chat-test" "$SALA_LOG_DIR/salamander-watch.log" && ok "stale: the watch tick sends the reminder and logs it" || bad "tick: told=$(told) $(cat "$SALA_LOG_DIR/salamander-watch.log" 2>/dev/null)"
 export SALA_MOTION_NOW=$NOW
 unset SALA_MOTION_ITEM_CMD SALA_MOTION_TELL_CMD
+
+# -- derived: the rows the strip works out and never stores, in `list` of the chat session ------------------------------------------------------
+# A fake sala-web on a unix socket (a python process of this section, stopped by its PID) answers GET /api/chat with the file named; `slow` never answers.
+cat > "$T/fakeweb.py" <<'PYEOF'
+import os, socket, sys, time
+sock, body, mode = sys.argv[1], sys.argv[2], sys.argv[3]
+s = socket.socket(socket.AF_UNIX)
+s.bind(sock)
+s.listen(8)
+open(sock + ".up", "w").close()
+while True:
+    c, _ = s.accept()
+    try:
+        c.recv(65536)
+        if mode == "slow":
+            time.sleep(8)
+        else:
+            data = open(body, "rb").read()
+            c.sendall(b"HTTP/1.0 " + (b"500 Err" if mode == "err" else b"200 OK") + b"\r\nContent-Type: application/json\r\n\r\n" + data)
+    except OSError:
+        pass
+    finally:
+        c.close()
+PYEOF
+fake_start() {   # <body file> <mode>: serves $T/web.sock
+    fake_stop; rm -f "$T/web.sock" "$T/web.sock.up"
+    python3 -I "$T/fakeweb.py" "$T/web.sock" "$1" "$2" & FAKE_PID=$!
+    for _ in $(seq 100); do [ -e "$T/web.sock.up" ] && break; sleep 0.1; done
+}
+fake_stop() {
+    [ -n "$FAKE_PID" ] && [ "$(readlink "/proc/$FAKE_PID/exe" 2>/dev/null)" = "$(readlink -f "$(command -v python3)")" ] && { kill "$FAKE_PID" 2>/dev/null; wait "$FAKE_PID" 2>/dev/null; }
+    FAKE_PID=
+}
+cat > "$T/web.json" <<'JEOF'
+{"session": "chat-test", "mine": [], "motion": [
+ {"text": "stored one", "at": 1799999000},
+ {"text": "Which plan did you pick?", "at": 1799999900, "derived": "asked", "id": "u-1"},
+ {"text": "The report is done", "at": 1799999950, "ready": 1799999950, "derived": "ready", "id": "u-2", "jump": {"uuid": "u-2"}}]}
+JEOF
+sed 's/"chat-test"/"other-chat"/' "$T/web.json" > "$T/web-other.json"
+echo '<html>not json' > "$T/web-junk.json"
+W=$SALA_WEB_SOCKET; export SALA_WEB_SOCKET=$T/web.sock
+$S clear --for chat-test >/dev/null; $S add "stored one" --for chat-test >/dev/null
+fake_start "$T/web.json" ok
+before=$(cat "$D/chat-test.json")
+out=$($S list --for chat-test 2>&1); rc=$?
+want='1. stored one
+derived asked: Which plan did you pick? (not stored; answer it in the chat)
+derived ready: The report is done (not stored; mark it with `sala motion ready` or `done` on that reply, or the owner presses it)'
+[ "$rc" = 0 ] && [ "$out" = "$want" ] && ok "derived: the chat session's list prints the derived rows after the stored lines, labeled, with no number" || bad "derived text: rc=$rc [$out]"
+js=$($S list --json --for chat-test 2>&1)
+python3 -I -c 'import json,sys
+a=json.loads(sys.argv[1]); assert len(a)==3, a
+assert a[0]["n"]==1 and a[0]["text"]=="stored one" and "derived" not in a[0], a[0]
+assert a[1]["derived"]=="asked" and a[1]["id"]=="u-1" and "n" not in a[1], a[1]
+assert a[2]["derived"]=="ready" and a[2]["ready"]==1799999950 and a[2]["jump"]=={"uuid":"u-2"}, a[2]' "$js" \
+    && ok "derived: --json carries the derived rows as sala-web gives them, told apart by the derived key" || bad "derived json: [$js]"
+[ "$(cat "$D/chat-test.json")" = "$before" ] && ok "derived: the motion file is not written" || bad "derived: the file changed: $(cat "$D/chat-test.json")"
+out=$($S done 1 --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "stored one" && ok "derived: done N still indexes the stored lines" || bad "derived done 1: rc=$rc [$out]"
+$S drop 1 --why "test cleanup" --for chat-test >/dev/null
+out=$($S list --for chat-test 2>&1)
+[ "$(printf '%s\n' "$out" | head -1)" = "derived asked: Which plan did you pick? (not stored; answer it in the chat)" ] && ! has "$out" "nothing right now" \
+    && ok "derived: with no stored line the derived rows are listed and \"nothing right now\" is not said" || bad "derived empty list: [$out]"
+out=$($S list --for someone-else 2>&1)
+[ "$out" = "nothing right now" ] && ok "derived: another session's list is unchanged" || bad "derived other session: [$out]"
+out=$(SALA_CHAT_SESSION=someone-else $S list --for chat-test 2>&1)
+[ "$out" = "nothing right now" ] && ok "derived: a session that is not the chat session gets none" || bad "derived not chat: [$out]"
+fake_start "$T/web-other.json" ok
+out=$($S list --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = "nothing right now" ] && ok "derived: an answer for another chat session adds nothing" || bad "derived session differs: rc=$rc [$out]"
+fake_start "$T/web-junk.json" ok
+out=$($S list --json --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = "[]" ] && ok "derived: an answer that is not JSON adds nothing" || bad "derived junk: rc=$rc [$out]"
+fake_start "$T/web.json" err
+out=$($S list --json --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = "[]" ] && ok "derived: a refused read (500) adds nothing" || bad "derived 500: rc=$rc [$out]"
+fake_start "$T/web.json" slow
+t0=$(date +%s)
+out=$($S list --for chat-test 2>&1); rc=$?
+t1=$(date +%s)
+[ "$rc" = 0 ] && [ "$out" = "nothing right now" ] && [ $((t1 - t0)) -le 6 ] && ok "derived: a sala-web that does not answer is given up on after about 3 seconds" || bad "derived slow: rc=$rc [$out] took $((t1 - t0))s"
+fake_stop
+out=$($S list --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = "nothing right now" ] && ok "derived: no socket at all adds nothing" || bad "derived no socket: rc=$rc [$out]"
+export SALA_WEB_SOCKET=$W
 
 echo "motion: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail
