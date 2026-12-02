@@ -13,8 +13,8 @@ html[data-ui="v3"] #v3-bar {
   position: relative;   /* the menu is placed from the buttons' box, the bar sits over the thread */
   z-index: 26;
   flex: none;
-  display: grid;   /* four columns: the drawer's button (Advanced, a phone), the strip's tabs, the session's label (Advanced), the buttons; the strip's open list spans them all (below) */
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  display: grid;   /* four columns: the drawer's button (Advanced, a phone), the strip's tabs, the session's label (Advanced; at most 26% of the bar and it ellipsizes; the tabs column keeps 144px (the On it tab and 32px for Your move; 38% of the bar on the narrowest phones, so the bar never outgrows the screen)), the buttons; the strip's open list spans them all (below) */
+  grid-template-columns: auto minmax(min(144px, 38%), 1fr) fit-content(26%) auto;
   align-items: start;
   box-sizing: border-box;
   min-height: 37px;
@@ -37,7 +37,7 @@ html[data-ui="v3"] #v3-bar #chat-strip-wait { position: static; z-index: auto; b
 html[data-ui="v3"] #v3-bar #chat-strip-wait[hidden] { display: none; }
 html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-bar { grid-column: 2; }
 html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 1 / -1; }
-/* (from 1041 px the open list goes back to the tabs' column: the last rule of v3-strip.css) */
+/* (from 921 px the open list goes back to the tabs' column: the last rule of v3-strip.css) */
 
 /* the two buttons: the same elements as the header's, a square each, both as high as a tab. The overview and the New session page hide them in
    the header's own row (style.css); here they stay, and a page keeps the bar with these two */

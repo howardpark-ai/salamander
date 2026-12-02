@@ -7,7 +7,10 @@ Also held: with a sheet open, the tabs and the Shell, Reload and menu buttons ar
 flex item beside the buttons, so its sheets could be no wider than the space the buttons left (about two thirds of a 390 px phone). Held here:
   - 390, 360 and 640 px, each sheet ("Your move", "On it", whose list holds a "Reply ready" row too): the sheet's box is the viewport's width (within 1 px) and
     every card is the sheet's inner width (its width less its side padding, within 1 px);
-  - 1280 px: the sheet and its cards are not wider than 920 px (in the tabs' column, as before: its left edge is the tab row's);
+  - 1000, 1040 and 1280 px: the sheet and its cards are not wider than 920 px (in the tabs' column, as before: its left edge is the tab row's);
+  - Advanced on at 390 px (the drawer's button and the session's label in the bar), the label short ("helper") and long ("backend-reviewer-lane-3-b"), the sheet
+    shut and open: every tab and button is at least 32 x 32 px, the tab row is at least 120 px wide (as before this change), and a press at the centre of
+    every control, the drawer's button and the label included, reaches it;
   - at each of these there is no sideways scroll: the page, the bar and the sheet are no wider than their own box;
   - in light and in dark.
 
@@ -16,6 +19,7 @@ test_chat_onit_ui.py and test_v3_strip_ui.py."""
 
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -77,9 +81,11 @@ def test_on_a_phone_the_sheet_and_its_cards_use_the_whole_width(served, browser,
     no_sideways_scroll(got)
 
 
+@pytest.mark.parametrize("size", [pytest.param((1000, 800), id="1000"), pytest.param((1040, 800), id="1040"), pytest.param((1280, 800), id="1280")])
 @pytest.mark.parametrize("name,tab,panel", SHEETS, ids=[s[0] for s in SHEETS])
-def test_on_a_wide_screen_the_sheet_and_its_cards_stay_within_920_px(served, browser, monkeypatch, name, tab, panel):
-    got = sheet_at(browser, served, monkeypatch, (1280, 800), "dark", tab, panel)
+def test_on_a_wide_screen_the_sheet_and_its_cards_stay_within_920_px(served, browser, monkeypatch, size, name, tab, panel):
+    """At 1000 and 1040 px the tabs' column is narrower than 920 px, so the sheet fills it from the tab row's left edge (it is not centred 40 px in from it)."""
+    got = sheet_at(browser, served, monkeypatch, size, "dark", tab, panel)
     assert got["sheet"]["w"] <= 920 + 1, got
     assert all(card["w"] <= 920 for card in got["cards"]), got
     assert abs(got["sheet"]["l"] - got["tabs_l"]) <= 2, "the column sits under the tabs, in the tabs' column, as it did"
@@ -92,3 +98,36 @@ def test_with_a_sheet_open_every_bar_button_and_tab_is_still_the_one_a_press_rea
     got = sheet_at(browser, served, monkeypatch, size, "dark", tab, panel)
     assert got["hit"] and all(got["hit"].values()), got["hit"]
     assert all(v["w"] >= 32 and v["h"] >= 32 for v in got["btn"].values()), got["btn"]
+
+
+LABELS = [pytest.param("helper", id="short"), pytest.param("backend-reviewer-lane-3-b", id="long")]
+ADV_MEASURE = """((label, panel) => {
+  const root = document.documentElement, who = document.getElementById('v3-rail-who');
+  root.setAttribute('data-v3-advanced', ''); root.setAttribute('data-advanced', ''); who.hidden = false; who.textContent = label;
+  const ids = ['v3-rail-open', 'chat-strip-tab-move', 'chat-strip-tab-onit', 'v3-rail-who', 'shell-btn', 'menu-reload', 'top-menu-btn'], hit = {}, box = {};
+  for (const id of ids) { const e = document.getElementById(id), b = e.getBoundingClientRect(), n = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    hit[id] = e === n || e.contains(n); box[id] = { w: b.width, h: b.height }; }
+  const sheet = panel && document.getElementById(panel);
+  return { hit, box, bar: document.querySelector('#chat-strip-wait .wait-bar').getBoundingClientRect().width, view: document.documentElement.clientWidth,
+    open: !!sheet && sheet.getClientRects().length > 0, page: [root.scrollWidth, root.clientWidth] };
+})(%s, %s)"""
+
+
+@pytest.mark.parametrize("label", LABELS)
+@pytest.mark.parametrize("opened", [pytest.param(False, id="shut"), pytest.param(True, id="open")])
+def test_with_advanced_on_a_long_session_label_leaves_the_tabs_their_room(served, browser, monkeypatch, label, opened):
+    """The label's column is at most a quarter of the bar and the label ellipsizes, so the tabs keep their width however long the name is."""
+    open_at(browser, served, monkeypatch, "/v3/chat", (390, 844), "dark", doc=api_chat(waiting=waiting(3), motion=lines()))
+    assert wait_for(browser, "!document.querySelector('#chat-strip-wait').hidden && document.querySelectorAll('#chat-strip-wait .wait-tab').length === 2", 15.0)
+    if opened:
+        click(browser, ONIT_TAB)
+        assert wait_for(browser, "document.getElementById('chat-strip-onit-panel').getClientRects().length > 0", 10.0)
+        steady(browser, "#chat-strip-onit-panel")
+    got = browser.evaluate(ADV_MEASURE % (json.dumps(label), json.dumps("chat-strip-onit-panel" if opened else None)))
+    assert got["open"] == opened, got
+    assert all(got["hit"].values()), got["hit"]
+    for id, b in got["box"].items():
+        if id != "v3-rail-who":
+            assert b["w"] >= 32 and b["h"] >= 32, (id, got["box"])
+    assert got["bar"] >= 120, ("the tab row was 120 px wide at 390 px before the bar became a grid", got)
+    assert got["page"][0] <= got["page"][1] + 1, got

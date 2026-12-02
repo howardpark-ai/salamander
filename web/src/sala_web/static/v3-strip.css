@@ -76,7 +76,7 @@ html[data-ui="v3"] #chat-strip-wait .back-row.red .v3-ago { font-weight: 600; co
   html[data-ui="v3"] #chat-strip-wait .wait-subj .v3-title { align-self: center; min-height: 44px; padding-block: 12px; }
 }
 
-/* a wide screen: the open list (of the bar, v3-bar.css) is in the tabs' column, so its 920 px column sits under the tabs as it did; up to 1040 px it spans the bar */
-@media (min-width: 1041px) {
+/* a wide screen: the open list (of the bar, v3-bar.css) is in the tabs' column, so its 920 px column sits under the tabs as it did; up to 920 px (the column's own width) it spans the bar */
+@media (min-width: 921px) {
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 2; }
 }
