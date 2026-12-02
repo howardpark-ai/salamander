@@ -374,6 +374,7 @@ from . import itempanel as IP
 from . import wheresight as WS
 from . import colors as CLR
 from . import apicredit as AC
+from . import appgoogle as AG
 from . import appsignin as AS
 from . import account as ACC
 from . import credit as CR
@@ -3441,6 +3442,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     static_app = RevalidatedStatic(directory=STATIC)
     app_signin = AS.AppSignin()
     account = ACC.Account(settings.state_dir)
+    app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"))
 
     async def api_account(request: Request) -> Response:
         # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
@@ -3471,6 +3473,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/chat/thread", api_chat_thread),
         Route("/api/chat/motion/confirm", api_chat_confirm, methods=["POST"]),
         Route("/api/chat/released", api_chat_released, methods=["POST"]),
+        *AG.routes(app_google),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *AS.routes(app_signin),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
         Route("/manifest.webmanifest", manifest),
         Route("/sw.js", service_worker),
@@ -3607,6 +3610,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.schedules = schedules
     app.state.outbox = outbox
     app.state.app_signin = app_signin
+    app.state.app_google = app_google
     app.state.account = account
     return app
 
