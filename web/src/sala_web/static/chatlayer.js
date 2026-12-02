@@ -386,6 +386,7 @@ window.SalaThreadLayer = (() => {
     const marked = markIn(st.loaded || st.failed);   // before the scroll below, which then counts the strip's height
     paintOlder();
     const moved = place(chat, want), fitted = fitAsks();
+    litAgain(chat);   // a message lit a moment ago and drawn again as a new node stays lit (app.js focusEntry)
     if (moved || fitted || marked) {
       if (pinned) { if (state.tab === "chat") scrollToBottom(); }
       else if (keep) restoreAnchor(keep);
