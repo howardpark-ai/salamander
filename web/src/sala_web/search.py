@@ -67,7 +67,7 @@ def agent_default(scope: str | None, cat: str) -> bool:
     """Whether an agent box is on when the request leaves it out: scope "all" is every agent (front, background, subagents), "front" the front
     agents only, and no scope keeps what an absent box has always meant (on)."""
     return cat == "front" if scope == "front" else True
-ROLE_OF = {"front": "front", "back": "back", "keeper": "back"}   # the old keeper role (stackshot still writes it until it removes that form) is a background session; a marked keeper has role front or back
+ROLE_OF = {"front": "front", "back": "back"}   # a project's keeper is a mark on a front or back agent, never a role: any other role word reads as unknown
 
 TS_RE = re.compile(rb'"timestamp"\s*:\s*"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)')
 SID_RE = re.compile(r"^[0-9A-Fa-f-]{8,64}$")
