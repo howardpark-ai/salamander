@@ -13,8 +13,9 @@ html[data-ui="v3"] #v3-bar {
   position: relative;   /* the menu is placed from the buttons' box, the bar sits over the thread */
   z-index: 26;
   flex: none;
-  display: grid;   /* four columns: the drawer's button (Advanced, a phone), the strip's tabs, the session's label (Advanced; at most 26% of the bar and it ellipsizes), the buttons; the strip's open list spans them all (below). The tabs' column is at least what the tab row needs (the next rule), so it never depends on a measurement made here */
-  grid-template-columns: auto minmax(min-content, 1fr) fit-content(26%) auto;
+  display: grid;   /* four columns: the drawer's button (Advanced, a phone), the strip's tabs, the session's label (Advanced; at most 26% of the bar and it ellipsizes), the buttons; the strip's open list spans them all (below) */
+  --v3-fixed: 120px;   /* what the other columns take at the least: the three buttons (v3-rail.css adds the drawer's button and the label's margins with Advanced on a phone) */
+  grid-template-columns: auto minmax(min(196px, calc(100% - var(--v3-fixed))), 1fr) fit-content(26%) auto;   /* the tabs' column: at least 196 px (the Your move dot 40, the On it tab up to 120 (about 103 now, 115 in a face 10% wider), the (?) of an open list 36), less on a screen too narrow for that beside the other columns, so the bar never outgrows it */
   align-items: start;
   box-sizing: border-box;
   min-height: 37px;
@@ -26,11 +27,9 @@ html[data-ui="v3"] #v3-bar {
    (so it paints over the strip's own box and a press reaches it); the sheet is in the second row, under them. */
 html[data-ui="v3"] #v3-bar-strip { grid-column: 1 / -1; grid-row: 1; display: grid; grid-template-columns: subgrid; min-width: 0; }
 html[data-ui="v3"] #v3-bar.v3-nostrip #v3-bar-strip { display: none; }
-/* What the tab row needs, as the tabs' own sizes, in whatever font the page has: "On it" keeps its own width (its words and count), "Your move" keeps its dot and a little over (it
-   wraps in what is left, as before), and the (?) that an open list adds at the row's end is 36 px. The tabs' column is the least that holds them (minmax(min-content, 1fr) above), so
-   the open list's (?), the font and the label's width take room from the label, never from the tabs. */
+/* The Your move tab keeps its dot (its words shrink and wrap in what is left, as before; the On it tab keeps its own width). It cannot be sized by its content (a squeezed tab's least
+   width is one letter of its words), so the tabs' column above has the room of both tabs and of the (?) that an open list adds at the row's end (36 px), in any face. */
 html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="move"] { min-width: 40px; }
-html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="onit"] { min-width: max-content; }
 html[data-ui="v3"] #v3-bar #v3-rail-open { grid-column: 1; grid-row: 1; position: relative; }
 html[data-ui="v3"] #v3-bar #v3-rail-who { grid-column: 3; grid-row: 1; align-self: start; margin-top: 8px; position: relative; }   /* in the first row's 36 px, not centred in a row the open list has made tall */
 html[data-ui="v3"] #v3-bar.v3-nostrip #v3-rail-who { grid-column: 2; }
@@ -43,15 +42,6 @@ html[data-ui="v3"] #v3-bar #chat-strip-wait[hidden] { display: none; }
 html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-bar { grid-column: 2; }
 html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 1 / -1; }
 /* (from 921 px the open list goes back to the tabs' column: the last rule of v3-strip.css) */
-/* The narrowest phones, with Advanced on: the drawer's button, the tab row and the three buttons leave the label less than it needs to show a letter, so it goes (the drawer
-   names the session); under 340 px even the tab row cannot have its whole width beside the drawer's button and the buttons, so its column may be as narrow as 38% of the bar
-   (the bar never outgrows the screen) */
-@media (max-width: 379px) {
-  html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-rail-who { display: none; }
-}
-@media (max-width: 339px) {
-  html[data-ui="v3"][data-v3-advanced] #v3-bar { grid-template-columns: auto minmax(min(144px, 38%), 1fr) fit-content(26%) auto; }
-}
 
 /* the two buttons: the same elements as the header's, a square each, both as high as a tab. The overview and the New session page hide them in
    the header's own row (style.css); here they stay, and a page keeps the bar with these two */

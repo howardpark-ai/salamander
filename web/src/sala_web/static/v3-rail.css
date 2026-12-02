@@ -265,4 +265,10 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
 /* a phone: the page's own drawer (its scrim, its Back entry, its close button); the button in the bar opens it */
 @media (max-width: 760px) {
   html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-rail-open { display: inline-flex; }
+  html[data-ui="v3"][data-v3-advanced] #v3-bar { --v3-fixed: 196px; }   /* the bar's three buttons, the drawer's button and the label's margins and padding: the tabs' column gets the rest */
+}
+/* a narrow phone: the label's column would be 30 px or less (the tabs' column keeps its room first), too little to show a letter, so the label goes; the drawer names the session */
+@media (max-width: 399px) {
+  html[data-ui="v3"][data-v3-advanced] #v3-bar { --v3-fixed: 164px; }
+  html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-rail-who { display: none; }
 }
