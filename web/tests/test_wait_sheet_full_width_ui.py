@@ -8,9 +8,11 @@ flex item beside the buttons, so its sheets could be no wider than the space the
   - 390, 360 and 640 px, each sheet ("Your move", "On it", whose list holds a "Reply ready" row too): the sheet's box is the viewport's width (within 1 px) and
     every card is the sheet's inner width (its width less its side padding, within 1 px);
   - 1000, 1040 and 1280 px: the sheet and its cards are not wider than 920 px (in the tabs' column, as before: its left edge is the tab row's);
-  - Advanced on and off at 320, 360, 390 and 640 px, the face as it is and 10% wider, the label short ("helper") and long ("backend-reviewer-lane-3-b"), the sheet shut
-    and open (its (?) in the tab row): every tab and button is at least 32 x 32 px, from 360 px the Your move tab is at least 39 px (its dot and padding) and the On it tab
-    ends before the (?), the tab row is at least 120 px wide, and a press at the centre of every control reaches it;
+  - Advanced on and off at 320, 360, 390, 399, 400, 401, 412, 480 and 640 px, the face as it is and 10% wider, the label short ("helper") and long
+    ("backend-reviewer-lane-3-b"), the sheet shut and open (its (?) in the tab row): every tab and button is at least 32 x 32 px, the label is drawn (Advanced on)
+    at every width, from 360 px the Your move tab is at least 39 px wide (100 px with Advanced on) and at most 80 px high (the On it tab and the row of tabs too:
+    one line or two short ones, never a column of letters, and no jump across the 400 px line), the shut bar is at most 84 px high, the On it tab ends before the (?),
+    the tab row is at least 120 px wide, and a press at the centre of every control reaches it;
   - at each of these there is no sideways scroll: the page, the bar and the sheet are no wider than their own box;
   - in light and in dark.
 
@@ -109,17 +111,21 @@ ADV_MEASURE = """((label, panel, advanced, wide) => {
   if (advanced) { root.setAttribute('data-v3-advanced', ''); root.setAttribute('data-advanced', ''); who.hidden = false; who.textContent = label; }
   const ids = ['v3-rail-open', 'chat-strip-tab-move', 'chat-strip-tab-onit', 'v3-rail-who', 'shell-btn', 'menu-reload', 'top-menu-btn'], hit = {}, box = {};
   for (const id of ids) { const e = document.getElementById(id), b = e.getBoundingClientRect(), n = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-    if (!b.width) continue;   // not drawn: the drawer's button with Advanced off, the label on the narrowest phones
+    if (!b.width) continue;   // not drawn: the drawer's button with Advanced off
     hit[id] = e === n || e.contains(n); box[id] = { w: b.width, h: b.height, r: b.right }; }
   const sheet = panel && document.getElementById(panel), wb = document.querySelector('#chat-strip-wait .wait-bar'), help = wb.querySelector('.wait-help');
-  return { hit, box, bar: wb.getBoundingClientRect().width, bar_r: wb.getBoundingClientRect().right, help: help && !help.hidden ? help.getBoundingClientRect().left : null, view: root.clientWidth,
+  const barbox = document.getElementById('v3-bar').getBoundingClientRect();
+  return { hit, box, bar: wb.getBoundingClientRect().width, row_h: wb.getBoundingClientRect().height, v3bar_h: barbox.height, bar_r: wb.getBoundingClientRect().right, help: help && !help.hidden ? help.getBoundingClientRect().left : null, view: root.clientWidth,
     cols: getComputedStyle(document.getElementById('v3-bar')).gridTemplateColumns, open: !!sheet && sheet.getClientRects().length > 0, page: [root.scrollWidth, root.clientWidth] };
 })(%s, %s, %s, %s)"""
 
 
+ADV_SIZES = [pytest.param((w, 800), id=str(w)) for w in (320, 360, 390, 399, 400, 401, 412, 480, 640)]
+
+
 @pytest.mark.parametrize("advanced", [pytest.param(True, id="advanced"), pytest.param(False, id="plain")])
 @pytest.mark.parametrize("wide", [pytest.param(None, id="font"), pytest.param(WIDE, id="wide")])
-@pytest.mark.parametrize("size", [pytest.param((320, 640), id="320"), pytest.param((360, 740), id="360"), pytest.param((390, 844), id="390"), pytest.param((640, 900), id="640")])
+@pytest.mark.parametrize("size", ADV_SIZES)
 @pytest.mark.parametrize("label", LABELS)
 @pytest.mark.parametrize("opened", [pytest.param(False, id="shut"), pytest.param(True, id="open")])
 def test_with_advanced_on_a_long_session_label_leaves_the_tabs_their_room(served, browser, monkeypatch, label, opened, size, wide, advanced):
@@ -135,12 +141,19 @@ def test_with_advanced_on_a_long_session_label_leaves_the_tabs_their_room(served
     assert got["open"] == opened, got
     assert all(got["hit"].values()), got["hit"]
     assert got["page"][0] <= got["page"][1] + 1, got
-    roomy = size[0] >= 360 or not advanced   # 320 px with Advanced on: the drawer's button, the tabs and the buttons are all it holds, the tab row is held to 38% of the bar
+    roomy = size[0] >= 360
     for id, b in got["box"].items():
-        if id != "v3-rail-who" and (roomy or not id.startswith("chat-strip-tab")):
+        if id != "v3-rail-who":
             assert b["w"] >= 32 and b["h"] >= 32, (id, got)
+    if advanced:
+        assert "v3-rail-who" in got["box"], ("the session's label is drawn at every width", got)
     if roomy:
         move, onit = got["box"]["chat-strip-tab-move"], got["box"]["chat-strip-tab-onit"]
         assert move["w"] >= 39, ("the Your move tab keeps its dot and its padding", got)
+        assert move["h"] <= 80 and onit["h"] <= 80 and got["row_h"] <= (80 if advanced else 100), ("a tab, and the row of tabs, is one line or two short ones, never a column of letters", got)
+        if not opened:
+            assert got["v3bar_h"] <= 84, ("the bar is the tab row, or the buttons' row and the tab row, not a tall column", got)
+        if advanced:
+            assert move["w"] >= 100, ("with Advanced on the Your move tab is wide enough for its words in one or two lines", got)
         assert onit["r"] <= (got["help"] or got["bar_r"]) + 1, ("the On it tab ends before the (?) and the tab row's end", got)
         assert got["bar"] >= 120, ("the tab row was 120 px wide at 390 px before the bar became a grid", got)
