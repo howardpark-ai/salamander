@@ -19,8 +19,8 @@ none itself):
   GET  /v3/chat                   the /v3 page opened on the chat session's chat view (the strip and panel, the kept-back replies); a 302 to `../v3` (the /v3
                                   root) when no chat session is set. /v3/s/<chat session> is the same session as a plain session view (every turn, no strip)
   GET  /terminal                  the full-size terminal: ttyd's page in a frame filling the window, ?arg=<tmux session> (static/terminal.html)
-  GET  /chat                      an address kept for the chat session (SALA_CHAT_SESSION): a 302 to `./s/<session>` (sala's own view of it; web/README.md,
-                                  *The chat session in sala's own view*), or to `./` when no session is set. Relative, so it resolves against the host and
+  GET  /chat                      an address kept for the chat session (SALA_CHAT_SESSION): a 302 to `./v3/chat` (its chat view, the front view; web/README.md,
+                                  *The chat session in sala's own view*), or to `./` when no session is set; the old `/s/<session>` is a 302 to `v3/chat` too. Relative, so it resolves against the host and
                                   the path prefix the browser used. GET /api/chat is the data of the session's entry and strip, and of nothing else:
                                   {configured, session, name, present: live|sleeping|absent, busy, keptToday, keptTodayFloor, keptLines (how many
                                   kept-back lines the session's own view draws today, which also counts a turn he then spoke into), waiting (his moves:
@@ -907,6 +907,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         sent = (request.scope.get("raw_path") or request.url.path.encode()).split(b"?")[0]   # as sent: a %2F inside a name is no step
         up = "../" * (sent.count(b"/") - 1) or "./"
         rest = sent[1:].decode("latin-1")
+        if chat_session() and request.path_params.get("name") == chat_session():
+            rest = "chat"   # the old address of the chat session is the front view, its chat view; /v3/s/<it> (below) stays the plain session view
         query = request.scope["query_string"].decode("latin-1")
         return RedirectResponse(up + "v3" + ("/" + rest if rest else "") + ("?" + query if query else ""), status_code=302)
 
@@ -925,11 +927,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return _page("terminal.html")
 
     async def chat_page(request: Request) -> Response:
-        # /chat was a page of its own; the chat session is sala's own view now, so the address leads there. Relative (like /sessions below): the app may
-        # sit under a path prefix, and "./" resolves against whatever host and prefix the browser used. The name is a session name (config.chat_session:
-        # letters, digits, dot, underscore, dash), so it needs no escaping. With no session set it opens the main page.
-        name = chat_session()
-        return RedirectResponse("./s/" + name if name else "./", status_code=302)
+        # /chat was a page of its own; the chat session's chat view (/v3/chat) is its front view now, so the address leads there. Relative (like /sessions below):
+        # the app may sit under a path prefix, and "./" resolves against whatever host and prefix the browser used. With no session set it opens the main page.
+        return RedirectResponse("./v3/chat" if chat_session() else "./", status_code=302)
 
     chat_cache: dict = {}
 

@@ -31,7 +31,7 @@ The bare `/v3` (no view in its path or hash) is the same page for every launch, 
 (`#chat` <-> `chat` in `address.js`; on the old page `#chat` names no view). It is served when `SALA_CHAT_SESSION` is set, and is a relative 302 to the `/v3`
 root (`../v3`) when none is. `/v3/s/<chat session>` is no redirect: it is the same session as a plain session view, with no strip and no panel, every
 turn shown (the page asks the transcript and the stream for `?all=1`), exactly as any other session looks at `/v3`. `/chat` is
-still a 302 to `./s/<chat session>`, which in turn is a 302 to `/v3/s/<chat session>` (`tests/test_addresses.py`, `tests/test_chat_view_address.py`).
+a 302 to `./v3/chat`, and so is the old un-prefixed address `/s/<chat session>` (the chat view is the owner's front view, so an old bookmark opens it); only the prefixed `/v3/s/<chat session>` is the plain view, and every other session's `/s/<name>` is still a 302 to `/v3/s/<name>` (`tests/test_addresses.py`, `tests/test_chat_view_address.py`).
 
 `GET /api/config` carries `salaVersion`, the first line `sala --version` prints (for example `sala v0.1.0-39-g30121e9`, at most 40
 characters). The command (`SALA_WEB_SALA_CMD`, default `sala`, found on PATH or else in `~/.local/bin` as for every other sala call) runs once, at the first read of the config after the server starts, and again

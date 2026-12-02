@@ -1144,7 +1144,7 @@ The bare `/v3` (no view in its path or hash) is the same page for every launch, 
 (`#chat` <-> `chat` in `address.js`; on the old page `#chat` names no view). It is served when `SALA_CHAT_SESSION` is set, and is a relative 302 to the `/v3`
 root (`../v3`) when none is. `/v3/s/<chat session>` is no redirect: it is the same session as a plain session view, with no strip and no panel, every
 turn shown (the page asks the transcript and the stream for `?all=1`), exactly as any other session looks at `/v3`. `/chat` is
-still a 302 to `./s/<chat session>`, which in turn is a 302 to `/v3/s/<chat session>` (`tests/test_addresses.py`, `tests/test_chat_view_address.py`).
+a 302 to `./v3/chat`, and so is the old un-prefixed address `/s/<chat session>` (the chat view is the owner's front view, so an old bookmark opens it); only the prefixed `/v3/s/<chat session>` is the plain view, and every other session's `/s/<name>` is still a 302 to `/v3/s/<name>` (`tests/test_addresses.py`, `tests/test_chat_view_address.py`).
 
 `GET /api/config` carries `salaVersion`, the first line `sala --version` prints (for example `sala v0.1.0-39-g30121e9`, at most 40
 characters). The command (`SALA_WEB_SALA_CMD`, default `sala`, found on PATH or else in `~/.local/bin` as for every other sala call) runs once, at the first read of the config after the server starts, and again
@@ -1957,8 +1957,8 @@ names another host), forwarding off or a bad base is a 404, and the worker has n
 
 ## The chat session
 
-`SALA_CHAT_SESSION` names the one session that is the owner's chat. It is **sala's own view of a session** (*The chat session in sala's own view*, below), not a page of its own; the thread inside that view is drawn by *The chat session's own layer* (below). `GET /chat` is only an address now:
-it answers a 302 to `./s/<the session>`, relative so that it works under whatever path prefix the app is mounted at (with no session set, to `./`, the main page), and there is no page, script or style sheet behind it. The page it used to be
+`SALA_CHAT_SESSION` names the one session that is the owner's chat. It is **sala's own view of a session** (*The chat session in sala's own view*, below), not a page of its own; the thread inside that view is drawn by *The chat session's own layer* (below). `GET /chat` is only an address now (as is the old `/s/<the session>`, a 302 to `v3/chat` as well; every other session's `/s/<name>` is still a 302 to `/v3/s/<name>`):
+it answers a 302 to `./v3/chat`, the session's chat view (the front view), relative so that it works under whatever path prefix the app is mounted at (with no session set, to `./`, the main page), and there is no page, script or style sheet behind it. The page it used to be
 (`chat.html`, `chat.js`, `chat.css`) is retired. `GET /api/chat` stays, as the data of the entry and the strip. The session sits behind the same sign-in as every page (the proxy's), and its one write, a message, goes through the
 main chat's own composer and path.
 
@@ -1972,6 +1972,7 @@ as before). The links to the chat go to `#chat`: the sidebar entry, the rail's f
 Search result opens `#s=<name>`, the plain view, since the line it names may be one the chat keeps back. `salaweb.lastView3` stores the view as it is written, so a phone or the
 installed app reopens `#chat` as the chat view and `#s=<the session>` as the plain one. The session's own row stays out of the list and its unread count out of the Unread
 total in either view (the entry stands for it). The server's `chat` key of `api/sessions` still names the session; the page decides the view (`chatViewShown`, `shared.js`).
+**Every way into the chat session, and the view it opens** (read in the code, `tests/test_addresses.py`): the chat view (`#chat`): `/chat`, the old address `/s/<the session>` (a 302 to `v3/chat`), a bare launch, the sidebar entry, the rail's first row, the menu's Chat row, a saved `#chat`. The plain view (`#s=<the session>`): `/v3/s/<the session>` itself, a saved `#s=<the session>`, an old `/#s=<the session>` (a fragment, which the server never sees), Search results and a done line's "result" (`openAt`), the "Reply ready" row (the same `openAt`; the reply is released into the thread, so the chat view would be the better place: not changed yet), and the Overview's and lanes' rows, which list every session. On the old page `/old/s/<the session>` is the chat view, as `#chat` names no view there.
 **The default of /v3.** With a chat session set, a bare `/v3` (no view in the address, nothing saved to reopen) opens the chat view, in place of the Overview; with none set it opens the Overview as before. An explicit address (`/v3/overview`, `#sessions`), a saved view and the menu's Overview row still open the Overview. The default is one function, `SalaAddress.fallback` (`address.js`), read by `app.js` at a launch and by `chatboot.js` for the first paint; the old page's `/` is unchanged.
 `tests/test_chat_view_address.py` holds the address, the route, the default and the flag.
 
@@ -1985,7 +1986,7 @@ is drawn again by the entry's own 25-second read of `api/chat` (`chatMarks`). Th
 headless Chromium) hold it.
 
 **The load of its address.** The served markup is the page with no session ("Select a session", "Pick a session on the left."), in English until the script has applied the saved language, and `app.js` opens a session only after its reads. So that the chat
-session's address does not show that first, `static/chatboot.js`, run in the head before the first paint, hides the header's name and the markup's placeholder on a load that is on its way to the chat session: `/s/<the session>` (what `/chat` redirects to,
+session's address does not show that first, `static/chatboot.js`, run in the head before the first paint, hides the header's name and the markup's placeholder on a load that is on its way to the chat session: `/old/s/<the session>` on the old page, or `/v3/chat` on /v3 (what `/chat` redirects to,
 and what a reload asks for), or a phone's or the installed app's launch with no address whose remembered view is that. It is visibility only (no box moves and nothing new is drawn), and `app.js`'s own loading line shows as soon as it is written, in the
 saved language. It lets go when the page draws anything else (not running, asleep, the Overview, another session), when the chat is open and `api/chat` has answered (the header then says the label), on an uncaught error or a refused promise, and at the
 latest 10 s after the document was read (30 s from the start). Every other address is left alone. Only the server knows the session: `_page()` (`app.py`) names it in the script tag's `data-chat-session`, and drops the tag when none is set. The script
@@ -2096,7 +2097,7 @@ messages than asked while `start` is false; the end of the conversation is cache
 
 **No sideways scroll**, at any width, with the drawer open or shut: `tests/test_chat_session_view_ui.py` holds it at 1280, 390, 360 and 320 px with hostile text in the thread, a waiting subject and a motion line, and
 `tests/test_chat_kept_ui.py` holds it again with the switch off and on and hostile text in the kept lines, and `tests/test_chat_link_cards_ui.py` with hostile text in the cards (a 300-character title, a long address). (A markdown table wider
-than the thread scrolls inside its own block, as in every session; the page never does.) The same file holds that the chat session and another session, given the same transcript, differ only in the strip and the cap, and that a working chat session shows the spinner every session shows. `tests/test_chat_retired_ui.py` holds that `/chat` lands in the session's own view (and at the app's own page with no session set), that the spinner of a working chat session is the shared one, and that no width from 1280 to 320 px scrolls sideways there.
+than the thread scrolls inside its own block, as in every session; the page never does.) The same file holds that the chat session and another session, given the same transcript, differ only in the strip and the cap, and that a working chat session shows the spinner every session shows. `tests/test_chat_retired_ui.py` holds that `/chat` lands on the chat view, `/v3/chat`, with its strip (and at the app's own page with no session set), that the spinner of a working chat session is the shared one, and that no width from 1280 to 320 px scrolls sideways there.
 
 ### The chat session's own layer
 
@@ -2751,7 +2752,7 @@ part of `web/`.
 | `GET /s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search` | the same page, by the same handler: a view's own path (*Addresses*) |
 | `GET /manifest.webmanifest` | the web app manifest (*Install as an app*), `application/manifest+json` |
 | `GET /sw.js` | the service worker, at the root so its scope is the whole site; `text/javascript`, never cached |
-| `GET /chat` | an address kept for the chat session (`SALA_CHAT_SESSION`): a 302 to `./s/<session>`, relative to the app's own prefix (to `./` with none set); no page of its own (*The chat session*) |
+| `GET /chat` | an address kept for the chat session (`SALA_CHAT_SESSION`): a 302 to `./v3/chat` (the chat view; the old `/s/<session>` is a 302 to `v3/chat` too), relative to the app's own prefix (to `./` with none set); no page of its own (*The chat session*) |
 | `GET /api/chat` | what the chat session's entry and strip show: `{configured, session, name, present: live\|sleeping\|absent, busy, keptToday, keptTodayFloor, keptLines, waiting, group, motion, mine}` (*The chat session*); `{configured: false}` when no session is set; `no-store` |
 | `POST /api/chat/motion/confirm` | the owner's confirm of a done line, `{text, at}` (JSON, 4 KB): removes that done line; 200 `{ok: true}`, 409 when there is no such done line (not done, already confirmed or replied to, or no such line); 403 cross-origin, 415, 400, 413 as the other POST routes |
 | `POST /api/chat/released` | the owner's release of a ready reply into the chat, or its undo: `{session, uuid, undo}` (JSON, 4 KB; `uuid` is a ready line's `jump.uuid`); idempotent; keeps the set in `<state dir>/released.json`; 200 `{ok: true, released}`, 409 when `session` is not the chat session, 404 when no chat session is set or no ready line points at the uuid (and it is not already released), 403 cross-origin, 415, 400, 413 as the other POST routes |

@@ -8,7 +8,7 @@ transcript and the stream for `?all=1`). On the old page `#chat` names no view a
 Held:
   - address.js, run under node on both pages: `#chat` <-> `chat` on /v3 only (path, url, read, here, the rewrite of a link of before), no view on the old page;
   - the server: `/v3/chat` is the /v3 page with a chat session set and a relative 302 to the /v3 root with none, its trailing slash answers as its neighbours', the
-    plain `/v3/s/<name>`, `/s/<name>` and the old `/chat` redirect are as they were;
+    plain `/v3/s/<name>` is as it was; `/chat` and the old `/s/<chat session>` are a 302 to the chat view, any other `/s/<name>` still to `/v3/s/<name>`;
   - the transcript and the stream of the chat session: without the flag the turns its owner did not start are kept back, with `?all=1` every turn is given, as for
     any session, in every kind of read (last page, before, around, after); the flag changes nothing for another session;
   - the words the page code shares: which session is the chat view (shared.js), which load chatboot.js holds, and the rail's look for a plain chat session.
@@ -162,7 +162,7 @@ def test_the_plain_session_path_and_the_old_ones_are_as_they_were(client, monkey
     assert plain.text == other.text and BASE.findall(plain.text) == ["../../"]
     assert client.get("/old/s/demo-chat", follow_redirects=False).status_code == 200
     old = client.get("/chat", follow_redirects=False)
-    assert (old.status_code, old.headers["location"]) == (302, "./s/demo-chat")
+    assert (old.status_code, old.headers["location"]) == (302, "./v3/chat")
     assert client.get("/v3/chat/x", follow_redirects=False).status_code == 404
 
 
