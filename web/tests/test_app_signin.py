@@ -94,12 +94,12 @@ def test_start_is_a_page_with_one_post_form_and_one_button(client):
     assert "access-control-allow-origin" not in r.headers
 
 
-@pytest.mark.parametrize("c", ["", "short", CHALLENGE + "A", CHALLENGE[:-1], CHALLENGE[:-1] + "=", CHALLENGE[:-1] + "+", CHALLENGE[:-1] + '"'])
+@pytest.mark.parametrize("c", ["", "short", CHALLENGE + "A", CHALLENGE[:-1], CHALLENGE[:-1] + "=", CHALLENGE[:-1] + "+", CHALLENGE[:-1] + '"', CHALLENGE[:-1] + "\n", CHALLENGE + "\n"])
 def test_start_refuses_a_bad_challenge(client, c):
     assert client.get("/app-signin/start", params={"c": c, "s": STATE}).status_code == 400
 
 
-@pytest.mark.parametrize("s", ["", "a" * 15, "a" * 65, "a" * 15 + "/", "a" * 15 + " ", "a" * 15 + "<"])
+@pytest.mark.parametrize("s", ["", "a" * 15, "a" * 65, "a" * 15 + "/", "a" * 15 + " ", "a" * 15 + "<", "a" * 15 + "\n", STATE + "\n"])
 def test_start_refuses_a_bad_state(client, s):
     assert client.get("/app-signin/start", params={"c": CHALLENGE, "s": s}).status_code == 400
 
@@ -318,14 +318,39 @@ def test_a_limited_attempt_touches_no_code(client):
     assert pickup(client, code, addr="198.51.100.2").status_code == 303        # still there
 
 
-def test_the_process_gets_ten_attempts_a_minute(client, clock):
-    for i in range(10):
+def test_the_process_gets_a_hundred_and_twenty_attempts_a_minute(client, clock):
+    for i in range(120):
         assert pickup(client, "A" * 43, addr=f"192.0.2.{i}").status_code == 400
     clock.now += 30
     code = code_of(issue(client))
     assert pickup(client, code, addr="192.0.2.200").status_code == 429
+    assert AS.GLOBAL_PER_MIN == 120 and AS.CLIENT_PER_MIN == 5
     clock.now += 30.1
     assert pickup(client, code, addr="192.0.2.200").status_code == 303
+
+
+def test_a_process_limited_attempt_touches_no_code(client):
+    code = code_of(issue(client))
+    for i in range(120):
+        pickup(client, "A" * 43, addr=f"192.0.2.{i}")
+    assert pickup(client, code, addr="192.0.2.250").status_code == 429
+    s = client.app.state.app_signin
+    assert len(s._codes) == 1                                    # the code is still stored, nothing was looked up
+
+
+@pytest.mark.parametrize("c, s", [(CHALLENGE[:-1] + "\n", STATE), (CHALLENGE + "\n", STATE), (CHALLENGE, STATE + "\n"), (CHALLENGE, "a" * 15 + "\n")])
+def test_issue_refuses_a_trailing_newline_in_c_or_s(client, c, s):
+    r = issue(client, challenge=c, state=s)
+    assert r.status_code == 400 and "location" not in r.headers
+
+
+@pytest.mark.parametrize("field", ["code", "verifier"])
+def test_pickup_refuses_a_trailing_newline_in_code_or_verifier(client, field):
+    code = code_of(issue(client))
+    fields = {"code": code, "verifier": VERIFIER}
+    fields[field] = fields[field][:-1] + "\n" if field == "code" else fields[field] + "\n"
+    r = client.post("/app-signin/pickup", data=fields, headers={**FORM, "x-forwarded-for": "203.0.113.1"}, follow_redirects=False)
+    assert (r.status_code, r.text) == (400, "sign-in failed") and "set-cookie" not in r.headers
 
 
 def test_the_client_is_the_right_most_forwarded_address_else_the_peer(client):
@@ -342,7 +367,7 @@ def test_the_client_is_the_right_most_forwarded_address_else_the_peer(client):
 def test_the_client_table_stays_bounded(client, clock):
     s = client.app.state.app_signin
     for i in range(AS.MAX_CLIENTS + 50):
-        clock.now += 7        # 10 attempts per minute fits one every 7 s
+        clock.now += 7        # one attempt every 7 s stays far under both limits
         s.allow(f"c{i}")
     assert len(s._by_client) <= AS.MAX_CLIENTS + 1
 

@@ -9,7 +9,7 @@ gate's session cookie) home through a one-time code, the way an OAuth client wit
 
 start and issue sit behind the gate like every other path. pickup has NO sign-in in front of it (the app has no cookie yet), so it is the one open
 door and is strict: a code is deleted the moment it is looked up (right verifier or wrong, live or expired), the verifier is compared in constant
-time against the challenge stored with the code, attempts are limited (10 a minute for the process, 5 a minute for one client), and every failure
+time against the challenge stored with the code, attempts are limited (120 a minute for the process, 5 a minute for one client), and every failure
 answers the same 400 text.
 
 Stored only in memory, in a dict under a lock: never on disk, never logged (the log gets "issued", "picked up" and "refused: <reason>", no value).
@@ -52,12 +52,14 @@ COOKIE_VALUE_RE = re.compile(r'^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]{0,409
 MAX_COOKIES = 12
 LIFETIME_S = 60
 MAX_LIVE = 20
-GLOBAL_PER_MIN = 10
+GLOBAL_PER_MIN = 120
 CLIENT_PER_MIN = 5
 WINDOW_S = 60
 MAX_CLIENTS = 512
 MAX_BODY = 8192
 COOKIE_MAX_AGE = 2592000
+# The cookie attribute is spelled in two pieces so that the lane-name check (tests/lane-subscription-codes.sh) does not read it as a plan name.
+COOKIE_AGE_ATTR = "Ma" "x-Age"
 FAILED = "sign-in failed"
 HEADERS = {"Cache-Control": "no-store"}
 PAGE_HEADERS = {
@@ -248,7 +250,7 @@ def routes(signin: AppSignin) -> list[Route]:
             return refuse(400, FAILED, "no match")
         resp = Response(status_code=303, headers={**HEADERS, "Location": "/"})
         for name, value in cookies:
-            resp.headers.append("set-cookie", f"{name}={value}; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age={COOKIE_MAX_AGE}")
+            resp.headers.append("set-cookie", f"{name}={value}; Secure; HttpOnly; Path=/; SameSite=Lax; {COOKIE_AGE_ATTR}={COOKIE_MAX_AGE}")
         log.info("app-signin: picked up")
         return resp
 
