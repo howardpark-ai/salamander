@@ -8,7 +8,8 @@ What is held:
     the visit; only the page's <base> differs, which climbs back to the app's root from a deeper path, under any path prefix;
   - "/" and the views' paths of before answer a relative 302 to the same path under /v3, the query kept, the ?arg= redirect to /terminal first;
   - a path that is no view is a 404, a session's with no name included;
-  - /chat and /sessions lead to a view's path, relative to wherever the app is mounted;
+  - /chat and /sessions lead to a view's path, relative to wherever the app is mounted; /chat and the old /s/<chat session> lead to the chat view (/v3/chat),
+    while /v3/s/<chat session> and another session's /s/<name> stay plain;
   - the links in the served page (the help link among them) are paths the server answers;
   - the script turns a view into its path and back, and rewrites a link of before (/#s=<name>) to the path, which the server never
     needs to see: a browser keeps the part after "#" to itself.
@@ -140,6 +141,48 @@ def test_the_query_goes_along_to_v3_as_sent(client, path, location):
     assert (r.status_code, r.headers["location"]) == (302, location)
 
 
+# The ways into the chat session (SALA_CHAT_SESSION), and whether each opens the chat view (/v3/chat, `#chat`) or the plain session view (/v3/s/<it>, `#s=<it>`), read in the code:
+#   /chat                              the chat view: the front view is the chat (this file; test_chatpage.py)
+#   /s/<chat>  (old bookmark, path)    the chat view: the same, a 302 to v3/chat (below)
+#   /v3/s/<chat>                       the plain view, deliberately: every turn, no strip (no redirect, below; PR 443)
+#   /v3 bare launch, the strip's link, the sidebar entry, the rail's first row, the menu's Chat row
+#                                      the chat view: `SalaAddress.fallback`, `#chat` (address.js, app.js chatEntry, v3-rail.js, v3-menu.js)
+#   a saved view (`salaweb.lastView3`) the view as it was written: `#chat` reopens the chat view, `#s=<chat>` the plain one (app.js route/rememberView)
+#   /#s=<chat> (old bookmark, fragment) the plain view: the browser keeps the fragment, the server never sees it, address.js reads it as `#s=<chat>`
+#   Search result, "Reply ready" row, a done line's "result" jump
+#                                      the plain view: app.js openAt goes to `#s=<name>`; deliberate for Search (the line may be one the chat keeps back),
+#                                      NOT meant for "Reply ready" (the reply was just released into the chat thread), reported with this change
+#   the Overview's rows, a lane's rows the plain view: sessions.js links `#s=<name>` for every session, the chat session included (the Overview lists all)
+#   /old/s/<chat>                      the old page's chat view: on the old page `#chat` names no view and the session's own address is the chat view
+@pytest.mark.parametrize("path, location", [
+    ("/s/demo-chat", "../v3/chat"), ("/s/demo-chat?debug=timing", "../v3/chat?debug=timing")])
+def test_the_old_address_of_the_chat_session_is_a_302_to_the_chat_view(client, visits, monkeypatch, path, location):
+    monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")
+    r = client.get(path, follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (302, location)
+    for root in ("https://sala.example.test/", "https://sala.example.test/some/prefix/"):   # relative: a path prefix is kept
+        assert urljoin(root + "s/demo-chat", location.split("?")[0]) == root + "v3/chat"
+    assert visits == []
+    followed = client.get("/s/demo-chat", follow_redirects=True)
+    assert followed.status_code == 200 and followed.url.path == "/v3/chat" and 'data-ui="v3"' in followed.text
+
+
+@pytest.mark.parametrize("path, location", [
+    ("/s/demo-other", "../v3/s/demo-other"), ("/s/demo-chat/x", "../../v3/s/demo-chat/x"), ("/s/demo-chats", "../v3/s/demo-chats")])
+def test_another_session_and_a_longer_path_still_go_to_the_plain_view_with_a_chat_session_set(client, monkeypatch, path, location):
+    monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")
+    r = client.get(path, follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (302, location)
+
+
+def test_the_plain_v3_path_of_the_chat_session_is_no_redirect_and_with_no_chat_session_the_old_path_is_plain(client, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")
+    plain = client.get("/v3/s/demo-chat", follow_redirects=False)
+    assert plain.status_code == 200 and 'data-ui="v3"' in plain.text and "location" not in plain.headers
+    monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
+    assert client.get("/s/demo-chat", follow_redirects=False).headers["location"] == "../v3/s/demo-chat"
+
+
 def test_a_link_an_agent_wrote_opens_the_session_at_v3_by_the_redirect(client):
     r = client.get("https://sala.example.test/s/demo-main", follow_redirects=True)
     assert r.status_code == 200 and str(r.url) == "https://sala.example.test/v3/s/demo-main" and 'data-ui="v3"' in r.text
@@ -169,8 +212,8 @@ def test_the_routes_that_stay_stay(client):
 
 
 # ── the redirects ────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("session, location", [("demo-chat", "./s/demo-chat"), (None, "./")])
-def test_chat_leads_to_the_chat_session_s_path_or_the_root(client, visits, monkeypatch, session, location):
+@pytest.mark.parametrize("session, location", [("demo-chat", "./v3/chat"), (None, "./")])
+def test_chat_leads_to_the_chat_view_or_the_root(client, visits, monkeypatch, session, location):
     if session:
         monkeypatch.setenv("SALA_CHAT_SESSION", session)
     else:
