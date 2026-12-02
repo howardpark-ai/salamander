@@ -77,8 +77,8 @@ def files(tmp_path, monkeypatch):
     return d
 
 
-def build(tmp_path, monkeypatch, clock):
-    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
+def build(tmp_path, monkeypatch, clock, config=None):
+    monkeypatch.setenv("SALA_CONFIG", str(config or tmp_path / "no-config"))   # never the real config file
     claude = tmp_path / "claude"
     (claude / "sessions").mkdir(parents=True)
     (claude / "projects").mkdir()
@@ -261,6 +261,58 @@ def test_an_azp_list_that_cannot_be_read_turns_the_feature_off(tmp_path, monkeyp
     monkeypatch.setenv(AG.AZP_ENV, str(files / "missing"))
     with TestClient(build(tmp_path, monkeypatch, clock)) as c:
         assert c.post("/app-signin/nonce").status_code == 404
+
+
+# --- the settings may come from sala's config file instead of the environment ---------------------------------------------------------------
+
+def _config_lines(d, quoted=False):
+    return (f'SALA_APP_GOOGLE_CLIENT_ID_FILE={d / "client"}\n'
+            f'export SALA_APP_ALLOWED_EMAILS_FILE="{d / "allowed"}"\n' if quoted else
+            f'SALA_APP_GOOGLE_CLIENT_ID_FILE={d / "client"}\n'
+            f'SALA_APP_ALLOWED_EMAILS_FILE={d / "allowed"}\n') + f'SALA_APP_SESSION_SECRET_FILE={d / "secret"}\n'
+
+
+@pytest.fixture
+def config_only(tmp_path, monkeypatch, files):
+    """The three files exist, the environment names none of them; only a config file does."""
+    for n in (AG.CLIENT_ID_ENV, AG.ALLOWED_ENV, AG.SECRET_ENV, AG.AZP_ENV):
+        monkeypatch.delenv(n, raising=False)
+    cfg = tmp_path / "sala-config"
+    cfg.write_text(_config_lines(files))
+    return cfg
+
+
+def test_settings_in_the_config_file_alone_turn_the_feature_on(tmp_path, monkeypatch, clock, config_only):
+    with TestClient(build(tmp_path, monkeypatch, clock, config_only)) as c:
+        assert c.post("/app-signin/nonce").status_code == 200
+        assert sign_in(c, clock).status_code == 204
+
+
+def test_the_environment_wins_over_the_config_file(tmp_path, monkeypatch, clock, files, config_only):
+    config_only.write_text(_config_lines(tmp_path / "nowhere"))   # the file names files that do not exist
+    for n, f in ((AG.CLIENT_ID_ENV, "client"), (AG.ALLOWED_ENV, "allowed"), (AG.SECRET_ENV, "secret")):
+        monkeypatch.setenv(n, str(files / f))
+    with TestClient(build(tmp_path, monkeypatch, clock, config_only)) as c:
+        assert sign_in(c, clock).status_code == 204
+
+
+def test_with_no_environment_and_no_config_the_routes_are_404(tmp_path, monkeypatch, clock, config_only):
+    config_only.unlink()
+    with TestClient(build(tmp_path, monkeypatch, clock, config_only)) as c:
+        assert c.post("/app-signin/nonce").status_code == 404
+        assert c.post("/app-signin/google").status_code == 404
+        assert c.get("/app-signin/verify").status_code == 404
+
+
+def test_a_quoted_value_and_a_home_relative_value_in_the_config_file_are_understood(tmp_path, monkeypatch, clock, files, config_only):
+    home = tmp_path / "home"
+    (home / "keys").mkdir(parents=True)
+    (files / "secret").rename(home / "keys" / "secret")
+    monkeypatch.setenv("HOME", str(home))
+    config_only.write_text(_config_lines(files, quoted=True).replace(f'SALA_APP_SESSION_SECRET_FILE={files / "secret"}',
+                                                                      "SALA_APP_SESSION_SECRET_FILE=~/keys/secret  # the cookie secret"))
+    with TestClient(build(tmp_path, monkeypatch, clock, config_only)) as c:
+        assert sign_in(c, clock).status_code == 204
 
 
 def test_both_google_issuer_spellings_are_taken(client, clock):
