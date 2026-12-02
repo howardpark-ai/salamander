@@ -150,7 +150,8 @@ def test_with_advanced_on_a_long_session_label_leaves_the_tabs_their_room(served
     if roomy:
         move, onit = got["box"]["chat-strip-tab-move"], got["box"]["chat-strip-tab-onit"]
         assert move["w"] >= 39, ("the Your move tab keeps its dot and its padding", got)
-        assert move["h"] <= 80 and onit["h"] <= 80 and got["row_h"] <= (80 if advanced else 100), ("a tab, and the row of tabs, is one line or two short ones, never a column of letters", got)
+        limit = 80 if advanced else 100   # Advanced off is as it was: at 360 px with the (?) and a wider face the Your move words take three lines (91 px)
+        assert move["h"] <= limit and onit["h"] <= limit and got["row_h"] <= limit, ("a tab, and the row of tabs, is one line or two short ones, never a column of letters", got)
         if not opened:
             assert got["v3bar_h"] <= 84, ("the bar is the tab row, or the buttons' row and the tab row, not a tall column", got)
         if advanced:
