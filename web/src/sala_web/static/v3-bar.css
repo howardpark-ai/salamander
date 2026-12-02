@@ -13,20 +13,35 @@ html[data-ui="v3"] #v3-bar {
   position: relative;   /* the menu is placed from the buttons' box, the bar sits over the thread */
   z-index: 26;
   flex: none;
-  display: flex;
-  align-items: flex-start;
+  display: grid;   /* four columns: the drawer's button (Advanced, a phone), the strip's tabs, the session's label (Advanced; at most 26% of the bar and it ellipsizes), the buttons; the strip's open list spans them all (below) */
+  --v3-fixed: 120px;   /* what the other columns take at the least: the three buttons (v3-rail.css adds the drawer's button and the label's margins with Advanced on a phone) */
+  grid-template-columns: auto minmax(min(196px, calc(100% - var(--v3-fixed))), 1fr) fit-content(26%) auto;   /* the tabs' column: at least 196 px (the Your move dot 40, the On it tab up to 120 (about 103 now, 115 in a face 10% wider), the (?) of an open list 36), less on a screen too narrow for that beside the other columns, so the bar never outgrows it */
+  align-items: start;
   box-sizing: border-box;
   min-height: 37px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
 }
-html[data-ui="v3"] #v3-bar-strip { flex: 1 1 auto; min-width: 0; }
+/* The strip covers the bar's whole row and takes its columns over (subgrid): the tabs sit in the second, left of the label and the buttons, and an open list (a .wait panel)
+   spans all four, so it is as wide as the bar, not as wide as the space the buttons leave. What shares the first row with the strip is placed in it by hand and is positioned
+   (so it paints over the strip's own box and a press reaches it); the sheet is in the second row, under them. */
+html[data-ui="v3"] #v3-bar-strip { grid-column: 1 / -1; grid-row: 1; display: grid; grid-template-columns: subgrid; min-width: 0; }
 html[data-ui="v3"] #v3-bar.v3-nostrip #v3-bar-strip { display: none; }
-html[data-ui="v3"] #v3-bar.v3-nostrip #v3-bar-end { margin-left: auto; }
-html[data-ui="v3"] #v3-bar-end { position: relative; flex: none; display: flex; align-items: flex-start; padding: 0 8px 0 4px; }
+/* The Your move tab keeps its dot (its words shrink and wrap in what is left, as before; the On it tab keeps its own width). It cannot be sized by its content (a squeezed tab's least
+   width is one letter of its words), so the tabs' column above has the room of both tabs and of the (?) that an open list adds at the row's end (36 px), in any face. */
+html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="move"] { min-width: 40px; }
+html[data-ui="v3"] #v3-bar #v3-rail-open { grid-column: 1; grid-row: 1; position: relative; }
+html[data-ui="v3"] #v3-bar #v3-rail-who { grid-column: 3; grid-row: 1; align-self: start; margin-top: 8px; position: relative; }   /* in the first row's 36 px, not centred in a row the open list has made tall */
+html[data-ui="v3"] #v3-bar.v3-nostrip #v3-rail-who { grid-column: 2; }
+html[data-ui="v3"] #v3-bar-end { grid-column: 4; grid-row: 1; position: relative; display: flex; align-items: flex-start; padding: 0 8px 0 4px; }
 
-/* the strip, in the row: no longer sticky in the pane, so no shadow and no rule of its own (the bar has the rule); its open list stays inside it */
-html[data-ui="v3"] #v3-bar #chat-strip-wait { position: static; background: none; border-bottom: 0; box-shadow: none; }
+/* the strip, in the row: no longer sticky in the pane, so no shadow and no rule of its own (the bar has the rule); its open list stays inside it. Its z-index goes too:
+   a grid item takes one although it is not positioned, and 3 put the strip over the buttons. The box keeps its 40vh (style.css): the list scrolls in the second row */
+html[data-ui="v3"] #v3-bar #chat-strip-wait { position: static; z-index: auto; background: none; border-bottom: 0; box-shadow: none; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; grid-template-rows: auto minmax(0, 1fr); }
+html[data-ui="v3"] #v3-bar #chat-strip-wait[hidden] { display: none; }
+html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-bar { grid-column: 2; }
+html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 1 / -1; }
+/* (from 921 px the open list goes back to the tabs' column: the last rule of v3-strip.css) */
 
 /* the two buttons: the same elements as the header's, a square each, both as high as a tab. The overview and the New session page hide them in
    the header's own row (style.css); here they stay, and a page keeps the bar with these two */
