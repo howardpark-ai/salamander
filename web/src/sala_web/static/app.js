@@ -731,7 +731,7 @@ async function releaseReply(m, undo) {
     const r = await apiFetch("api/chat/released", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session: d.session, uuid: m.jump.uuid, undo }) }, { tries: 1 });
     if (r.ok) {
       chatView.confirming.delete(m.jump.uuid);
-      if (undo) { chatThreadAgain(); loadChatMarks(); } else { loadChatMarks(); openAt(...a); }
+      if (undo) { chatThreadAgain(); loadChatMarks(); } else { loadChatMarks(); openAt(a[0], a[1], { ...a[2], chat: true }); }
       return;
     }
   } catch { /* the failure is said below */ }
@@ -800,7 +800,7 @@ function chatMineRow(m, d) {
     meta.push(el("a", { class: "wait-link mine-result", href: m.link, text: tl("chat.mine.result"), ...(web ? { target: "_blank", rel: "noopener noreferrer" } : {}) }));
   } else if (m.jump) {
     const go = el("button", { type: "button", class: "wait-link mine-result", text: tl("chat.mine.result") });
-    go.addEventListener("click", () => openAt(d.session, m.jump.uuid, { pos: m.jump.pos, session: m.jump.session }));
+    go.addEventListener("click", () => openAt(d.session, m.jump.uuid, { pos: m.jump.pos, session: m.jump.session, chat: true }));
     meta.push(go);
   }
   const ok = el("button", { type: "button", class: "mine-confirm", ...tx("chat.mine.confirm") });
@@ -3367,13 +3367,16 @@ function scheduleReopen(name) {
    and a line in the status strip says so; an entry the chat never shows (the page around it loaded, but it is not among the
    messages) says "not shown in this chat; it opens where it was". The chat session's own layer (chatlayer.js) does neither: an entry its thread does
    not hold (kept back, or of an earlier transcript) is read on its own (GET api/chat/thread?entry=) and drawn in place, marked, then lit. A tool call the chat hides (Show tools off) leaves the view at the message before it. The
-   entry is scrolled to the middle, unpinned, and lit for a few seconds (.search-hit). */
+   entry is scrolled to the middle, unpinned, and lit for a few seconds (.search-hit).
+   place.chat: the chat view's own press (a Reply ready row, a done line's result): on /v3 the chat session opens at "#chat", the view the reply was released into,
+   not at its plain view, which Search keeps. */
 function openAt(name, uuid, place = null) {
-  if (!uuid) { state.focusAt = null; go("#s=" + encodeURIComponent(name), { push: !!(place && place.push) }); return; }   // no entry to find: just the chat
+  const at = V3 && place && place.chat === true && name === chatSessionName() ? "#chat" : "#s=" + encodeURIComponent(name);
+  if (!uuid) { state.focusAt = null; go(at, { push: !!(place && place.push) }); return; }   // no entry to find: just the chat
   const pos = place && Number.isInteger(place.pos) ? place.pos : null;
   const f = state.focusAt = { name, uuid, pos, session: place ? place.session || null : null };
   const open = state.selected === name && !!state.es;   // its chat is loaded already: no "reset" is coming
-  go("#s=" + encodeURIComponent(name), { push: !!(place && place.push) });
+  go(at, { push: !!(place && place.push) });
   if (open && state.focusAt === f) {
     const s = state.current;
     const here = $("#chat").querySelector(`:scope > .msg[data-uuid="${CSS.escape(uuid)}"]`);

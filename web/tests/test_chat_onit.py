@@ -456,7 +456,7 @@ const settle = () => new Promise((r) => setImmediate(r));
 })();
 """)
     opened, posts, out = got
-    assert opened == [["chat-test-ada", "u-1", {"pos": 4096, "session": "sid-1"}]] * 3
+    assert opened == [["chat-test-ada", "u-1", {"pos": 4096, "session": "sid-1", "chat": True}]] * 3   # chat: the press stays on the chat view (openAt)
     assert posts == [["api/chat/released", "POST", {"session": "chat-test-ada", "uuid": "u-1", "undo": False}]] * 4
     # a working row has only the long press's own click guard; a refusal opens nothing and reads the list again
     assert out == {"click": [1, 1], "link": [1, 1], "enter": [2, 2], "space": [3, 3], "other": [3, 3], "prevented": 2, "noJump": [3, 3], "working": 1,
