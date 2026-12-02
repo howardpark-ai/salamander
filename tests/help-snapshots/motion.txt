@@ -70,3 +70,4 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
   session its done line stays until the owner confirms it or replies to it: only `drop` (with a reason) takes it off, and nothing expires it. The lines are
   the session's own words: nothing else writes them and no model filters them.
   Stored as one small file per session under $SALA_STATE_DIR/motion (mode 700, files 600), written whole and renamed into place.
+  Each action also appends one line to $SALA_STATE_DIR/motion.log (time, action, session, item, text cut at 120, who; 1 MB, then motion.log.1).

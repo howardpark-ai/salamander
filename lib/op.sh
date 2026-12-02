@@ -107,6 +107,7 @@
 # (who heard the owner), words (the owner's words verbatim, one line), verb, one `arg=` line per argument in order, state (queued ·
 # running · waiting · done · stuck · absorbed · cancelled); the tick adds unit, started, boot, par and keys when it starts one; the runner adds pid, set, waiter, helper,
 # absorbed (one per operation folded in), ended, result. An ended marker moves to ops/done/ and is never deleted here.
+# A call refused at queue time leaves one `op refused: <verb> by <from>: <reason> — "<words>"` line in the op log (op_refused_exit), stderr unchanged.
 # A marker with no words is refused, except one sala writes itself (--auto, refused under a Claude process): a session
 # queues only what the owner said, with the owner's words on the marker, and a relayed message is never the owner's words. Which verbs may go without them is THE WORDS POLICY (below, op_words_policy); the two doors are THE THROWAWAY DOOR here and THE REASON DOOR there. THE THROWAWAY DOOR
 # (a session ends its own: the session that started a throwaway may end it with no words, and retiring a throwaway must
@@ -744,7 +745,17 @@ op_shapes() {
 EOF
     printf '%s' "$_t"
 }
-op_bad() { OP_BAD="$*"; echo "✗ $*" >&2; }
+op_bad() { OP_BAD="$*"; OP_REFUSAL="$*"; echo "✗ $*" >&2; }
+# A call refused at queue time leaves one line in the op log, beside the "queued" lines (the text on stderr is the caller's alone): op refused: <verb> by <from>: <why, first line> — "<words>".
+# An EXIT trap, set once the verb is known, reads the globals below, so a die and a plain return both land here; OP_QUEUED says the marker was written.
+OP_Q_VERB=""; OP_Q_FROM=""; OP_Q_WORDS=""; OP_QUEUED=0; OP_REFUSAL=""
+op_refused_exit() {
+    local rc=$? why w v f
+    [ "$rc" != 0 ] && [ "$OP_QUEUED" != 1 ] || return 0
+    why="${SALA_DIE_MSG:-${OP_REFUSAL:-not queued (exit $rc)}}"; why=$(op_one_line "$(printf '%s\n' "$why" | head -n 1)"); why=${why#refused: }   # one line: no tab, CR or newline reaches the log (a forged second line)
+    w=$(op_one_line "$OP_Q_WORDS"); w=${w:0:120}; v=$(op_one_line "$OP_Q_VERB"); f=$(op_one_line "${OP_Q_FROM:-$(op_hearer)}")
+    op_log "op refused: $v by $f: $why${w:+ — \"$w\"}" 2>/dev/null; return 0
+}
 op_has_cwd() {  # <verb> <args…> → 0 for a revive or wake that carries --cwd
     local v=$1 a; shift; case "$v" in revive|wake) ;; *) return 1 ;; esac
     for a in "$@"; do [ "$a" = --cwd ] && return 0; done
@@ -1168,6 +1179,7 @@ op_main() {
         *) if [ -z "$verb" ]; then verb="$1"; else args+=("$1"); fi ;;
     esac; shift; done
     [ -n "$verb" ] || { op_bare >&2; return 2; }
+    if [ "$mode" = add ]; then OP_Q_VERB="$verb"; OP_Q_FROM="$from"; OP_Q_WORDS="$words"; trap op_refused_exit EXIT; fi
     if [ "$verb" != spawn ]; then   # --item and --why: the reason a no-words revive carries (THE WORDS POLICY, the header). spawn --side has its own --item (a board item, passed through to the verb)
         _na=()
         for ((_i=0; _i<${#args[@]}; _i++)); do
@@ -1208,7 +1220,7 @@ op_main() {
                 else echo "$a: sleeping: its claude ended on purpose, so nothing is queued for it (sala op wake --only $a --item NAME#N (or board#N) --from YOU resumes it)"; fi
             done
             [ ${#_ot[@]} -eq 0 ] && { [ -z "$_cwd" ]; return; }   # --cwd that moves nothing fails
-            echo "✗ nothing queued: ${_ot[*]} is not asleep; queue it in its own call (sala op $verb --only ${_ot[0]} …)" >&2; return 1
+            OP_REFUSAL="nothing queued: ${_ot[*]} is not asleep; queue it in its own call"; echo "✗ nothing queued: ${_ot[*]} is not asleep; queue it in its own call (sala op $verb --only ${_ot[0]} …)" >&2; return 1
         fi
     fi
     # A WAKE of a session that is not asleep is a message and no action (lib/wake.sh does the same): nothing is queued, so no operation runs for nothing. A mix of sleepers and others queues nothing either.
@@ -1218,7 +1230,7 @@ op_main() {
         if [ ${#_ot[@]} -gt 0 ]; then
             for a in "${_ot[@]}"; do echo "$a: not sleeping, nothing to wake (nothing is queued for it)${_cwd:+; its pane-map folder is unchanged (a running session is moved with sala op revive --force --only $a --cwd $(cwd_quote "$_cwd") --from YOU --words \"…\")}"; done
             [ ${#_sl[@]} -eq 0 ] && { [ -z "$_cwd" ]; return; }
-            echo "✗ nothing queued: ${_sl[*]} is asleep; queue it in its own call (sala op wake --only ${_sl[0]} …)" >&2; return 1
+            OP_REFUSAL="nothing queued: ${_sl[*]} is asleep; queue it in its own call"; echo "✗ nothing queued: ${_sl[*]} is asleep; queue it in its own call (sala op wake --only ${_sl[0]} …)" >&2; return 1
         fi
     fi
     if [ "$verb" = reboot ] && [ "$SALA_OP_REBOOT" = off ]; then
@@ -1232,8 +1244,8 @@ op_main() {
     fi
     if [ "$mode" = add ]; then
         [ "$stdin" = 1 ] && words=$(cat)
-        words=$(op_one_line "$words")
-        [ -n "$from" ] || from=$(op_hearer); from=$(op_one_line "$from")
+        words=$(op_one_line "$words"); OP_Q_WORDS="$words"
+        [ -n "$from" ] || from=$(op_hearer); from=$(op_one_line "$from"); OP_Q_FROM="$from"
         if [ -z "$words" ] && [ -n "$_cwd" ]; then
             die "--cwd moves a session to another folder: the queue takes it only with ${SALA_OWNER_NAME}'s words on the operation (--words \"…\", or --stdin), never on a reason (--item or --why) in their place; nothing queued"
         fi
@@ -1278,13 +1290,14 @@ op_main() {
         case "$verb:$out" in sleep:*"the asking session sleeps once idle"*) OP_ASKER_SLEEPS=1;; esac   # the sleep's plan says the asker is one of the sleepers (lib/sleep.sh)
         if [ "$rc" != 0 ]; then
             [ -n "$OP_MANDATE_FILE" ] && rm -f "$OP_MANDATE_FILE"
+            OP_REFUSAL="the plan (salamander ${OP_PLAN[*]}) did not pass (exit $rc)$(printf '%s\n' "$out" | grep -m1 '^✗' | sed 's/^/: /')"
             echo "✗ refused: the plan (salamander ${OP_PLAN[*]}) did not pass (exit $rc) — nothing queued" >&2
             case "$verb:$rc" in spawn:3)   # the web layer reads the marker and the command (lib/spawn.sh): once more, unindented, and the verb's own exit code
                 printf '%s\n' "$out" | sed -n '/^REGISTER: /,$p'; return "$rc" ;; esac
             return 1
         fi
         if [ "$verb" = reboot ] && [ "$mode" = add ]; then   # reboot --status exits 0 whatever it finds: a broken hook or no hooks is a blocker
-            case "$out" in *BROKEN*|*"no SALA_REBOOT_HOOKS"*) echo "✗ refused: reboot --status shows a blocker (above) — nothing queued" >&2; return 1;; esac
+            case "$out" in *BROKEN*|*"no SALA_REBOOT_HOOKS"*) OP_REFUSAL="reboot --status shows a blocker"; echo "✗ refused: reboot --status shows a blocker (above) — nothing queued" >&2; return 1;; esac
         fi
     fi
     [ "$mode" = plan ] && { echo "plan only: nothing queued"; return 0; }
@@ -1300,6 +1313,7 @@ op_main() {
       [ -n "$item" ] && printf 'item=%s\n' "$item"; [ -n "$why" ] && printf 'reason=%s\n' "$why"   # (reason=, not why=: the runner's own why= is the stuck handler's)
       printf 'state=queued\n'; } > "$f.tmp" && mv -f "$f.tmp" "$f" || die "could not write $f"
     op_log "op $id queued by $from: $(op_line "$id")${words:+ — \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+ — $nowords}"
+    OP_QUEUED=1
     echo "queued op $id: salamander ${OP_RUN[*]} — from $from${words:+, \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+, $nowords}"
     if [ "$SALA_OP_QUEUE" = on ]; then op_kick "$id"; else echo "   ⚠ SALA_OP_QUEUE is off in $SALA_CONFIG: nothing starts it until it is on"; fi
     echo "   the result comes as one post ($(sala_post_destination)) and one line into $from's inbox; salamander op --status $id shows its record"
@@ -1554,7 +1568,7 @@ op_run() {  # <id> — the unit's main process
     [ "$OP_LOCK" = own ] && exec 9>&-
     t0=$(date +%s)
     op_say "$id" "running: salamander ${OP_RUN[*]}"
-    export SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
+    export SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
     # 9>&-: a worker the verb detaches must not hold the lock the runner holds; the output streams into the log and into its own copy
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
     op_say "$id" "salamander $verb exited $rc after $(( $(date +%s) - t0 )) s"

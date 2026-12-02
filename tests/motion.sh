@@ -39,6 +39,8 @@
 #   drop      a line taken off outright with --why (3 to 200 characters, printed, not stored): an open line, a done line waiting for the owner (chat
 #             session), by number; no or a bad --why, --link on drop and --why on done refused (exit 2); an unknown line or number exit 1; the other
 #             lines keep their order; no temporary file, mode 600, the exclusive lock waited for
+#   log       every add, ready, done, drop and clear leaves one line in <state>/motion.log (time, action, session, item, text cut at 120, who), a
+#             repeated add none; a drop keeps its reason; past 1 MB the file is moved to motion.log.1
 #   usage     the help, a wrong verb, a missing argument (exit 2)
 # Usage: bash tests/motion.sh   (exit 0 = pass; a few seconds)
 set -u
@@ -779,6 +781,67 @@ fake_stop
 out=$($S list --for chat-test 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$out" = "nothing right now" ] && ok "derived: no socket at all adds nothing" || bad "derived no socket: rc=$rc [$out]"
 export SALA_WEB_SOCKET=$W
+
+# -- log ------------------------------------------------------------------------------------------------------------------------------------
+# every action leaves one line in <state>/motion.log (time, action, session, item, text cut at 120, who); the session's file keeps only what is open
+rm -rf "$D" "$SALA_STATE_DIR/motion.log"
+L=$SALA_STATE_DIR/motion.log
+export SALA_MOTION_NOW=$NOW SALA_MOTION_SELF=session-a
+$S add "first line" --item demo#7 --for session-b >/dev/null 2>&1
+$S add "second line" --for session-b >/dev/null 2>&1
+$S add "third line" --for session-b >/dev/null 2>&1
+$S add "fourth line" --for session-b >/dev/null 2>&1
+$S ready "first line" --for session-b >/dev/null 2>&1
+$S done "second line" --for session-b >/dev/null 2>&1
+$S drop "third line" --why "no longer needed" --for session-b >/dev/null 2>&1
+$S clear --for session-b >/dev/null 2>&1
+$S add "kept line" --for session-b >/dev/null 2>&1
+$S add "kept line" --for session-b >/dev/null 2>&1   # already listed: no second event
+n=$(wc -l < "$L")
+[ "$n" = 9 ] && ok "log: nine actions, nine lines (a repeated add adds none)" || bad "log: $n lines: $(cat "$L")"
+cut -f2,3,4,6 "$L" | sed -n '1p;5p;6p;7p;8p' | tr '\n' '|' | grep -qx $'add\tsession-b\tdemo#7\tsession-a|ready\tsession-b\tdemo#7\tsession-a|done\tsession-b\t-\tsession-a|drop\tsession-b\t-\tsession-a|clear\tsession-b\t-\tsession-a|' \
+    && ok "log: action, session, item and who are in their columns" || bad "log columns: $(cat -A "$L")"
+[ "$(cut -f5 "$L" | sed -n '7p;8p')" = "third line (why: no longer needed)
+fourth line" ] && ok "log: a drop keeps its reason and a clear the texts it took off" || bad "log text: $(cut -f5 "$L")"
+[ "$(cut -f1 "$L" | head -1 | grep -cE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}[+-][0-9]{2}:[0-9]{2}$')" = 1 ] && ok "log: time is date -Is" || bad "log time: $(head -1 "$L")"
+[ "$(stat -c %a "$D")" = 700 ] && [ ! -e "$D/motion.log" ] && ok "log: it sits beside the motion folder, not in it" || bad "log place"
+rm -f "$L"; unset SALA_MOTION_SELF
+$S add "$(printf 'x%.0s' $(seq 1 120))" --for session-b >/dev/null 2>&1
+[ "$(cut -f5 "$L" | awk '{print length($0)}')" = 120 ] && [ "$(cut -f6 "$L")" = "-" ] && ok "log: the text is cut at 120 characters and a caller with no session is -" || bad "log cut: $(cat "$L")"
+$S clear --for session-b >/dev/null 2>&1
+# one MB x 2: a log past 1 MB is moved to motion.log.1 and a new one starts
+rm -f "$L" "$L.1"; head -c 1048577 /dev/zero | tr '\0' 'a' > "$L"
+$S add "after the cap" --for session-b >/dev/null 2>&1
+[ -s "$L.1" ] && [ "$(wc -l < "$L")" = 1 ] && [ "$(stat -c %s "$L.1")" -gt 1048576 ] && ok "log: past 1 MB the file is rotated to motion.log.1" || bad "log rotate: $(ls -l "$SALA_STATE_DIR")"
+$S clear --for session-b >/dev/null 2>&1; rm -f "$L" "$L.1"
+# private, one line per cleared text, injection, a reason capped, a log that cannot be written
+export SALA_MOTION_SELF=session-a
+$S add "$(printf 'p%.0s' $(seq 1 120))" --for session-b >/dev/null 2>&1
+$S add "$(printf 'q%.0s' $(seq 1 120))" --for session-b >/dev/null 2>&1
+$S add "$(printf 'r%.0s' $(seq 1 120))" --for session-b >/dev/null 2>&1
+rm -f "$L"
+$S clear --for session-b >/dev/null 2>&1
+[ "$(wc -l < "$L")" = 3 ] && [ "$(cut -f5 "$L" | awk '{print length($0)}' | sort -u)" = 120 ] && [ "$(cut -f2 "$L" | sort -u)" = clear ] \
+    && ok "log: a clear of three 120-character lines leaves three lines, each whole" || bad "log clear: $(cat "$L")"
+[ "$(stat -c %a "$L")" = 600 ] && ok "log: motion.log is mode 600" || bad "log mode: $(stat -c %a "$L")"
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import motion
+motion.clear_events(sys.argv[2], "session-b", ["t%d" % i for i in range(25)])' "$ROOT/lib" "$D" 2>/dev/null
+[ "$(tail -n 21 "$L" | wc -l)" = 21 ] && [ "$(tail -1 "$L" | cut -f5)" = "… +5 more" ] && [ "$(tail -2 "$L" | head -1 | cut -f5)" = t19 ] && ok "log: a clear of 25 lines leaves 20 and one '… +5 more'" || bad "log clear cap: $(tail -3 "$L")"
+rm -f "$L"
+$S add $'one\n2026-01-01T00:00:00+00:00\tdone\tx\tforged' --for session-b >/dev/null 2>&1
+$S drop 1 --why $'two words\nforged\tcolumn' --for session-b >/dev/null 2>&1
+[ "$(wc -l < "$L")" = 2 ] && [ "$(awk -F'\t' '{print NF}' "$L" | sort -u)" = 6 ] && ok "log: a newline or tab in the text or the reason makes no second line or column" || bad "log injection: $(cat -A "$L")"
+rm -f "$L"
+$S add "cap test" --for session-b >/dev/null 2>&1
+$S drop 1 --why "$(printf 'w%.0s' $(seq 1 200))" --for session-b >/dev/null 2>&1
+[ "$(tail -1 "$L" | cut -f5)" = "cap test (why: $(printf 'w%.0s' $(seq 1 200)))" ] && ok "log: a 200-character reason is kept whole" || bad "log reason: $(tail -1 "$L")"
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import motion
+motion.event(sys.argv[2], "drop", "session-b", "x", None, "y" * 500)' "$ROOT/lib" "$D"
+[ "$(tail -1 "$L" | cut -f5 | awk '{print length($0)}')" = $((1 + 7 + 200 + 1)) ] && ok "log: a longer reason is cut at 200" || bad "log reason cap: $(tail -1 "$L" | cut -f5 | awk '{print length($0)}')"
+rm -f "$L"; mkdir "$L"
+out=$($S add "unwritable log" --for session-b 2>"$T/err"); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$T/err" ] && has "$out" "added" && ok "log: a log that cannot be written leaves the exit code and stderr unchanged" || bad "log unwritable: rc=$rc out=[$out] err=[$(cat "$T/err")]"
+$S clear --for session-b >/dev/null 2>&1; rmdir "$L"; unset SALA_MOTION_SELF
 
 echo "motion: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail

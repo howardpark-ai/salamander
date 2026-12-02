@@ -60,6 +60,46 @@ def test_confirm_removes_only_the_done_line_it_is_given(tmp_path):
     assert json.loads((tmp_path / "chat-a.json").read_text()) == {"v": 1, "lines": [{"text": "b", "at": 6}]}
 
 
+def test_confirm_leaves_one_line_in_motion_log_beside_the_motion_folder(tmp_path):
+    root = tmp_path / "state" / "motion"
+    write_motion(root, "chat-a", [{"text": "a " + "x" * 200, "at": 5, "done": 7, "item": "demo#3"}])
+    assert MO.confirm(root, "chat-a", "a " + "x" * 200, 5) == "ok"
+    assert MO.confirm(root, "chat-a", "a " + "x" * 200, 5) == "unknown"          # a refusal leaves no line
+    rows = [ln.split("\t") for ln in (tmp_path / "state" / "motion.log").read_text().splitlines()]
+    assert len(rows) == 1 and not (root / "motion.log").exists()
+    when, action, session, item, text, who = rows[0]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", when)
+    assert (action, session, item, who) == ("confirm", "chat-a", "demo#3", "web") and text == ("a " + "x" * 200)[:120]
+
+
+def test_motion_log_is_private_and_a_newline_in_the_text_makes_no_second_line(tmp_path):
+    root = tmp_path / "state" / "motion"
+    text = "one\n2026-01-01T00:00:00+00:00\tconfirm\tx"
+    write_motion(root, "chat-a", [{"text": text, "at": 5, "done": 7}])
+    assert MO.confirm(root, "chat-a", text, 5) == "ok"
+    log = tmp_path / "state" / "motion.log"
+    assert oct(log.stat().st_mode & 0o777) == "0o600"
+    lines = log.read_text().splitlines()
+    assert len(lines) == 1 and len(lines[0].split("\t")) == 6
+
+
+def test_a_motion_log_that_cannot_be_written_does_not_fail_the_confirm(tmp_path):
+    root = tmp_path / "state" / "motion"
+    write_motion(root, "chat-a", [{"text": "a", "at": 5, "done": 7}])
+    (tmp_path / "state" / "motion.log").mkdir()
+    assert MO.confirm(root, "chat-a", "a", 5) == "ok"
+    assert MO.read_lines(root, "chat-a") == []
+
+
+def test_motion_log_past_1_mb_is_moved_to_a_second_file(tmp_path):
+    root = tmp_path / "state" / "motion"
+    write_motion(root, "chat-a", [{"text": "a", "at": 5, "done": 7}])
+    log = tmp_path / "state" / "motion.log"
+    log.write_bytes(b"a" * (1024 * 1024 + 1))
+    assert MO.confirm(root, "chat-a", "a", 5) == "ok"
+    assert (tmp_path / "state" / "motion.log.1").stat().st_size == 1024 * 1024 + 1 and len(log.read_text().splitlines()) == 1
+
+
 def test_a_line_confirmed_twice_is_a_clean_refusal(tmp_path):
     write_motion(tmp_path, "chat-a", [{"text": "a", "at": 5, "done": 7}])
     assert MO.confirm(tmp_path, "chat-a", "a", 5) == "ok"

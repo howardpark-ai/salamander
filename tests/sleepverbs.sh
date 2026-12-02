@@ -159,6 +159,8 @@ $T has-session -t "=sala-test-s" 2>/dev/null && ok "its tmux session stays" || b
 [ "$(row sala-test-s)" = "$row0" ] && ok "its pane-map row is byte for byte the same" || bad "row changed: '$row0' → '$(row sala-test-s)'"
 [ -f "$SALA_SLEEP_DIR/$US" ] && [[ $(<"$SALA_SLEEP_DIR/$US") =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\ sala-test-s$ ]] && ok "the marker is '<ISO-Z time> sala-test-s'" || bad "marker: $(<"$SALA_SLEEP_DIR/$US" 2>/dev/null)"
 is_sleeping sala-test-s && ok "is_sleeping says so" || bad "is_sleeping s false"
+SL="$SALA_STATE_DIR/sleep.log"
+[ "$(grep -c . "$SL" 2>/dev/null)" = 1 ] && [ "$(cut -f2,3 "$SL")" = $'sleep\tsala-test-s' ] && [[ $(cut -f1 "$SL") =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}[+-][0-9]{2}:[0-9]{2}$ ]] && ok "sleep.log: one 'sleep' line for s with a date -Is time" || bad "sleep.log after the sleep: [$(cat -A "$SL" 2>/dev/null)]"
 case "$($T display -p -t =sala-test-s: '#{pane_current_command}')" in bash|sh|zsh|fish) ok "the pane is back at its shell" ;; *) bad "pane command: $($T display -p -t =sala-test-s: '#{pane_current_command}')" ;; esac
 run sleep --list
 [ "$RC" = 0 ] && has "$OUT" "sala-test-s" && has "$OUT" "asleep since" && has "$OUT" "$US" && ! has "$OUT" "sala-test-d" && ok "sleep --list shows s, when it went to sleep and its conversation" || bad "sleep --list: rc=$RC — $OUT"
@@ -190,6 +192,7 @@ run wake sala-test-s --dry-run
 run wake sala-test-s
 [ "$RC" = 0 ] && has "$OUT" "awake" && ok "wake s: exit 0, 'awake' ($OUT)" || bad "wake s: rc=$RC — $OUT"
 [ ! -e "$SALA_SLEEP_DIR/$US" ] && ! is_sleeping sala-test-s && ok "the marker is off" || bad "marker still there"
+[ "$(grep -c . "$SL")" = 2 ] && [ "$(sed -n 2p "$SL" | cut -f2,3)" = $'wake\tsala-test-s' ] && ok "sleep.log: a 'wake' line for s follows" || bad "sleep.log after the wake: [$(cat -A "$SL")]"
 waitfor 'hasclaude s' 40; hasclaude s && ok "a claude runs in the pane again" || bad "no claude after the wake"
 [ "$(n_starts 6)" = "$((s0 + 1))" ] && ok "the fake started once more, on the same conversation uuid ($US)" || bad "starts of $US: $(n_starts 6), was $s0"
 [ "$(row sala-test-s)" = "$row0" ] && ok "the pane-map row is still the same" || bad "row after wake: '$(row sala-test-s)'"
@@ -500,9 +503,25 @@ fake_up sala-test-w || exit 1
 stoprec 30; UW=$(uuid 30)
 regfile() { local pp cp; pp=$($T list-panes -t "=sala-test-$1" -F '#{pane_pid}' 2>/dev/null | head -1); cp=$(claude_pid_under "$pp" 2>/dev/null); echo "$HOME/.claude/sessions/$cp.json"; }   # <suffix> → the registry row of the claude in its pane
 regval() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))' "$(regfile "$1")" "$2" 2>/dev/null; }   # <suffix> <key>
-run sleep sala-test-w
+SALA_OP_FROM=session-a SALA_OP_REASON=$'stale\treview' run sleep sala-test-w
 [ "$RC" = 0 ] && is_sleeping sala-test-w && ok "w is asleep" || bad "sleep w: rc=$RC — $OUT"
+[ "$(tail -1 "$SL" | cut -f2-5)" = $'sleep\tsala-test-w\tstale review\tsession-a' ] && ok "sleep.log: the reason (tab folded) and the asking session are in the line" || bad "sleep.log reason: [$(tail -1 "$SL" | cat -A)]"
 run wake sala-test-w
+# the log is private, a reason or caller with a newline or a tab makes one line, and a log that cannot be written leaves exit code and stderr as they were
+[ "$(stat -c %a "$SL")" = 600 ] && ok "sleep.log is mode 600" || bad "sleep.log mode: $(stat -c %a "$SL")"
+before=$(grep -c . "$SL")
+( SALA_OP_FROM=$'session-a\n2026-01-01T00:00:00+00:00\twake\tforged' SALA_OP_REASON=$'one\ntwo\tthree' sleep_log sleep sala-test-inj )
+[ "$(( $(grep -c . "$SL") - before ))" = 1 ] && [ "$(tail -1 "$SL" | awk -F'\t' '{print NF}')" = 5 ] && ok "sleep.log: a newline or tab in the reason or the asker cannot make a second line or a sixth column" || bad "sleep.log injection: [$(tail -3 "$SL" | cat -A)]"
+mkdir -p "$HOME/slog-dir"; ( SALA_SLEEP_LOG="$HOME/slog-dir"; sleep_log sleep sala-test-x ) >"$HOME/slog.out" 2>&1; rc=$?
+[ "$rc" = 0 ] && [ ! -s "$HOME/slog.out" ] && ok "sleep.log: a log that cannot be written leaves the exit code and stderr unchanged (none)" || bad "sleep.log unwritable: rc=$rc [$(<"$HOME/slog.out")]"
+( SALA_LANE_LOG="$HOME/slog-dir"; lane_log set sala-test-x old-to-new ) >"$HOME/slog.out" 2>&1; rc=$?
+( SALA_MODEL_LOG="$HOME/slog-dir"; model_log set sala-test-x opus ) >>"$HOME/slog.out" 2>&1; rc2=$?
+[ "$rc$rc2" = 00 ] && [ ! -s "$HOME/slog.out" ] && ok "lanes.log and models.log: the same, no error text on stderr" || bad "lane_log/model_log unwritable: rc=$rc$rc2 [$(<"$HOME/slog.out")]"
+rm -rf "$HOME/slog-dir"
+cp "$SL" "$HOME/sl.keep"; head -c 1048577 /dev/zero | tr '\0' 'a' > "$SL"
+( sleep_log wake sala-test-rot )
+[ "$(stat -c %s "$SL.1")" = 1048577 ] && [ "$(grep -c . "$SL")" = 1 ] && [ "$(stat -c %a "$SL")" = 600 ] && ok "sleep.log: past 1 MB it is moved to sleep.log.1 and a private new one starts" || bad "sleep.log rotation: $(ls -l "$SL" "$SL.1" 2>&1)"
+rm -f "$SL.1"; mv -f "$HOME/sl.keep" "$SL"
 [ "$RC" = 0 ] && has "$OUT" "awake" && ok "wake w: awake" || bad "wake w: rc=$RC — $OUT"
 waitfor 'hasclaude w' 40; hasclaude w && ok "a claude runs in w's pane again" || bad "no claude in w's pane after the wake"
 [ "$(regval w name)" = sala-test-w ] && ok "the woken conversation is registered under the session's name, not its stored title" || bad "w's registry name after the wake: '$(regval w name)' (stored title sala-test-wold)"
