@@ -1,0 +1,162 @@
+"""The Account section of the /v3 ⋯ menu (static/v3-menu.js paintAccount, v3-menu.css; web/readme/045-the-account.md).
+
+A headless Chromium at 390 x 844 and 1280 x 800, light and dark (skipped where none is installed; GitHub CI runs it). api/account is answered by a script
+put in the page before it loads (the route itself is test_account.py), so every case is the same page with a different answer. All addresses are invented.
+
+Held:
+  - no account source on the server (`"source": false`, the default): the menu has no Account section at all, and nothing else of it moves;
+  - signed in: the section is the first of the menu, titled Account, with a letter in a circle and the address (cut with an ellipsis when long, never wider
+    than the menu, no sideways scroll), then Sign out and Switch account as links to the two paths the server named; no image is in the section;
+  - a source with no one signed in: one grey row "Not signed in here" and neither link;
+  - the address row's explanation is a click tooltip: it opens on a click, closes on a second click, a click outside and Escape, and never on a hover alone;
+  - every row is at least 44 px high at 390 px; the circle and the grey follow light and dark; Korean words come at once from the table.
+Not held here: a real sign-in proxy's sign-out page (a link is followed by the browser, which this test does not do)."""
+
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+
+from test_board_items_ui import wait_for
+from test_chat_session_view_ui import DESKTOP, PHONE, api_chat
+from test_v3_bar_ui import SCHEMES, STRIP_UP, key, open_at, steady
+from test_v3_menu_ui import CONFIG, IS_OPEN, center, click, mouse, open_menu, tip_state
+from test_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+
+SIZES = [pytest.param(DESKTOP, id="wide"), pytest.param(PHONE, id="phone")]
+OUT, SWITCH = "/oauth2/sign_out", "/oauth2/sign_out?rd=%2Foauth2%2Fstart"
+LONG = "a-very-long-given-name.and-a-very-long-family-name@a-long-company-domain.example.com"
+
+
+def stub(doc: dict) -> str:
+    return """(() => { const real = window.fetch.bind(window);
+  window.fetch = (url, opts) => /(^|\\/)api\\/account$/.test(String(url))
+    ? Promise.resolve(new Response(%s, { headers: { 'Content-Type': 'application/json' } })) : real(url, opts); })()""" % json.dumps(json.dumps(doc))
+
+
+def signed(email, source=True):
+    return {"email": email, "source": source, "signOut": OUT, "switch": SWITCH}
+
+
+def account_menu(browser, served, monkeypatch, size, doc, scheme="dark"):
+    open_at(browser, served, monkeypatch, "/v3/chat", size, scheme, doc=api_chat(), scripts=[CONFIG, stub(doc)])
+    assert wait_for(browser, STRIP_UP, 15.0)
+    steady(browser, "#chat-pane")
+    open_menu(browser)
+    if doc.get("source"):
+        assert wait_for(browser, "(() => { const s = document.getElementById('v3-sec-account'); return !!s && !s.hidden; })()", 5.0)
+
+
+SECTION = """(() => {
+  const s = document.getElementById('v3-sec-account'), menu = document.getElementById('top-tools');
+  const shown = (e) => !!e && e.getClientRects().length > 0;
+  const txt = (e) => e.textContent.replace(/\\s+/g, ' ').trim();
+  const box = (e) => { const b = e.getBoundingClientRect(); return { t: b.top, b: b.bottom, l: b.left, r: b.right, h: b.height, w: b.width }; };
+  const first = [...menu.children].find(shown);
+  const rows = s ? [...s.querySelectorAll('.v3-row')].filter(shown) : [];
+  const mail = s && s.querySelector('.v3-acc-mail'), dot = s && s.querySelector('.v3-acc-dot'), none = s && s.querySelector('.v3-acc-none');
+  const cs = (e, p) => (e ? getComputedStyle(e)[p] : null);
+  return { shown: shown(s), firstId: first ? first.id : null, head: s && shown(s.querySelector('h3')) ? txt(s.querySelector('h3')) : null,
+    rows: rows.map((r) => ({ text: txt(r), cls: r.className, h: r.getBoundingClientRect().height, href: r.getAttribute('href'), box: box(r) })),
+    mail: mail && shown(mail) ? { text: mail.textContent, over: mail.scrollWidth > mail.clientWidth, overflow: cs(mail, 'textOverflow'), box: box(mail) } : null,
+    dot: dot && shown(dot) ? { text: dot.textContent, bg: cs(dot, 'backgroundColor'), w: dot.getBoundingClientRect().width, h: dot.getBoundingClientRect().height, radius: cs(dot, 'borderRadius') } : null,
+    none: none && shown(none) ? { text: txt(none), color: cs(none, 'color'), muted: getComputedStyle(document.documentElement).getPropertyValue('--muted').trim() } : null,
+    imgs: s ? s.querySelectorAll('img, image, picture, [style*="url("]').length : 0, menu: box(menu), w: innerWidth, scrollW: document.documentElement.scrollWidth,
+    menuScrollW: menu.scrollWidth, menuClientW: menu.clientWidth,
+    hasSec: !!s, tipBtns: [...menu.querySelectorAll('.v3-tip-btn')].map((b) => b.dataset.tip),
+    ids: [...menu.children].filter(shown).map((e) => e.id) }; })()"""
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("size", SIZES)
+def test_with_no_source_the_menu_has_no_account_section(served, browser, monkeypatch, size, scheme):
+    account_menu(browser, served, monkeypatch, size, {"email": None, "source": False}, scheme)
+    time.sleep(0.4)
+    m = browser.evaluate(SECTION)
+    assert m["shown"] is False and "v3-sec-account" not in m["ids"], m["ids"]
+    assert m["ids"] == ["v3-sec-screens", "v3-sec-search", "menu-view", "v3-sec-settings", "v3-sec-advanced", "v3-version"], m["ids"]
+    assert "v3.menu.accountTip" not in m["tipBtns"]
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("size", SIZES)
+def test_signed_in_the_account_is_the_first_section_with_a_letter_the_address_and_two_links(served, browser, monkeypatch, size, scheme):
+    account_menu(browser, served, monkeypatch, size, signed("a@example.com"), scheme)
+    m = browser.evaluate(SECTION)
+    assert m["firstId"] == "v3-sec-account" and m["head"] == "Account", (m["firstId"], m["head"])
+    assert [r["text"].replace("?", "").strip() for r in m["rows"]] == ["Aa@example.com", "Sign out", "Switch account"], m["rows"]
+    assert [r["href"] for r in m["rows"][1:]] == [OUT, SWITCH], "the paths come from the server's settings"
+    assert m["dot"]["text"] == "A" and m["dot"]["w"] == m["dot"]["h"] and m["dot"]["radius"] != "0px", m["dot"]
+    assert m["imgs"] == 0, "a letter in a circle, no picture"
+    assert m["tipBtns"][0] == "v3.menu.accountTip"
+    assert all(r["h"] >= 43.9 for r in m["rows"]), m["rows"]
+    assert m["menu"]["r"] <= m["w"] and m["scrollW"] <= m["w"] and m["menuScrollW"] <= m["menuClientW"] + 1, m
+
+
+def test_a_long_address_is_cut_with_an_ellipsis_and_the_menu_stays_in_the_window(served, browser, monkeypatch):
+    account_menu(browser, served, monkeypatch, PHONE, signed(LONG))
+    m = browser.evaluate(SECTION)
+    assert m["mail"]["text"] == LONG and m["mail"]["over"] is True and m["mail"]["overflow"] == "ellipsis", m["mail"]
+    assert m["menu"]["r"] <= m["w"] and m["scrollW"] <= m["w"] and m["menuScrollW"] <= m["menuClientW"] + 1, m
+    assert all(r["box"]["r"] <= m["menu"]["r"] + 0.5 for r in m["rows"]), m["rows"]
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_a_source_with_no_one_signed_in_is_one_grey_row_and_neither_link(served, browser, monkeypatch, scheme):
+    account_menu(browser, served, monkeypatch, PHONE, {"email": None, "source": True, "signOut": OUT, "switch": SWITCH}, scheme)
+    m = browser.evaluate(SECTION)
+    assert m["head"] == "Account" and [r["text"] for r in m["rows"]] == ["Not signed in here"], m["rows"]
+    assert m["none"]["color"] != "" and m["none"]["muted"], m["none"]
+    assert browser.evaluate("(() => { const n = document.querySelector('.v3-acc-none'); const p = document.createElement('i'); p.style.color = getComputedStyle(document.documentElement).getPropertyValue('--muted'); document.body.append(p); const ok = getComputedStyle(p).color === getComputedStyle(n).color; p.remove(); return ok; })()"), "the row is the page's grey"
+    assert m["mail"] is None and m["dot"] is None and "v3.menu.accountTip" not in m["tipBtns"]
+    assert browser.evaluate("document.getElementById('v3-acc-out').getClientRects().length + document.getElementById('v3-acc-switch').getClientRects().length") == 0
+
+
+def test_the_circle_and_the_grey_follow_light_and_dark(served, browser, monkeypatch):
+    got = {}
+    for scheme in SCHEMES:
+        account_menu(browser, served, monkeypatch, PHONE, signed("a@example.com"), scheme)
+        got[scheme] = browser.evaluate(SECTION)["dot"]["bg"]
+    assert len(set(got.values())) == 2, got
+
+
+KEY = "v3.menu.accountTip"
+SEL = f".v3-tip-btn[data-tip='{KEY}']"
+
+
+def test_the_explanation_is_a_click_tooltip_that_opens_on_a_click_and_never_on_a_hover(served, browser, monkeypatch):
+    account_menu(browser, served, monkeypatch, PHONE, signed("a@example.com"))
+    words = browser.evaluate(f"SalaI18n.t({KEY!r})")
+    assert words == "Signed in through this site's gate. Only this machine sees it."
+    x, y = center(browser, SEL)
+    mouse(browser, "mouseMoved", x, y)
+    browser.evaluate(f"(() => {{ const b = document.querySelector({SEL!r}); for (const t of ['mouseover', 'mouseenter', 'pointerover', 'pointerenter', 'mousemove']) b.dispatchEvent(new MouseEvent(t, {{ bubbles: true }})); }})(); ''")
+    time.sleep(0.3)
+    assert tip_state(browser)["shown"] is False
+    assert words not in browser.evaluate("document.getElementById('top-tools').innerText"), "no explanation inline"
+    click(browser, SEL)
+    s = tip_state(browser)
+    assert s["shown"] and s["open"] == [KEY] and s["text"] == words and 0 <= s["b"]["l"] and s["b"]["r"] <= s["w"], s
+    click(browser, SEL)
+    assert tip_state(browser)["shown"] is False
+    click(browser, SEL)
+    assert tip_state(browser)["shown"]
+    click(browser, "#v3-sec-account .menu-head")   # a press elsewhere in the menu
+    assert tip_state(browser)["shown"] is False
+    click(browser, SEL)
+    key(browser, "Escape", "Escape", 27)
+    s = tip_state(browser)
+    assert s["shown"] is False and s["menu"] is True, "Escape closes the box and leaves the menu"
+    assert browser.evaluate(IS_OPEN)
+
+
+def test_korean_words_come_from_the_table_at_once(served, browser, monkeypatch):
+    account_menu(browser, served, monkeypatch, PHONE, signed("a@example.com"))
+    click(browser, ".side-lang [data-lang='ko']")
+    assert wait_for(browser, "document.documentElement.lang === 'ko'", 5.0)
+    m = browser.evaluate(SECTION)
+    want = browser.evaluate("['v3.menu.account', 'v3.menu.signOut', 'v3.menu.switchAccount'].map((k) => SalaI18n.t(k))")
+    assert m["head"] == want[0] and [r["text"].replace("?", "").strip() for r in m["rows"][1:]] == want[1:], (m["head"], m["rows"], want)
+    assert want[0] != "Account" and all(w and not w.startswith("v3.menu") for w in want), want

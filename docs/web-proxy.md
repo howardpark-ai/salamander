@@ -304,6 +304,17 @@ What to expect once it runs:
 - A browser that sends no `Sec-Fetch-Dest` (Safari before 16.4) gets the 401 for a page load too; it signs in at
   `https://sala.example.com/oauth2/sign_in`.
 
+The page's ⋯ menu can show who is signed in, with **Sign out** and **Switch account** rows (`web/readme/045-the-account.md`). It is off until sala-web is told where the proxy
+is: in sala's config file (the socket of the unit above, as an absolute path, since `%t` is not expanded there)
+
+```
+SALA_ACCOUNT_SOURCE=/run/user/1000/oauth2-proxy/oauth2-proxy.sock
+```
+
+sala-web then sends the request's own gate cookie to `/oauth2/userinfo` of that socket and shows the `email` it answers; the two rows are `GET /oauth2/sign_out` and
+`GET /oauth2/sign_out?rd=%2Foauth2%2Fstart` (oauth2-proxy answers a 302 to the relative `rd`, and ignores a full address there). Caddy already sends `/oauth2/*` to the proxy.
+It adds a line to `signins.log` in sala-web's state folder for each cookie it sees for the first time (not the login moment: the proxy's own journal has that).
+
 ## Another way: cloudflared with Cloudflare Access
 
 Cloudflare's tunnel needs no open port and no certificate on the machine, and Access is the login (a one-time code mailed to an address
