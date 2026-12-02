@@ -4,8 +4,7 @@ The app is served in-process (starlette's TestClient) with sala's settings isola
 clock the codes and the rate limits read is a fake the test moves, so nothing sleeps. A client address is told apart by X-Forwarded-For, the way the
 app reads it behind its proxy.
 
-What a wrong answer costs: a code that works twice or after its minute (a stolen cookie), a button-less page that signs in on a stranger's link, a
-cross-site form that issues a code, a pickup that tells a guesser why it failed, a cookie or code in the log.
+What a wrong answer costs: a code that works twice or after its minute (a stolen cookie), a start that issues without a gate cookie, a pickup that tells a guesser why it failed, a cookie or code in the log.
 
 Not covered: the gate itself (the tailnet proxy and Cloudflare skip pickup, outside this repo), the app's Auth Tab, a real browser's cookie jar."""
 
@@ -29,7 +28,6 @@ CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest())
 STATE = "state-0123456789abcdef"
 COOKIE = "__Host-sala_signin"
 SECRET = "sess-ion-value_9f8e7d6c5b4a"
-SAME = {"origin": "http://testserver"}
 FORM = {"content-type": "application/x-www-form-urlencoded"}
 
 
@@ -61,12 +59,8 @@ def client(tmp_path, monkeypatch, clock):
         yield c
 
 
-def issue(c, cookie: str | None = f"{COOKIE}={SECRET}", challenge=CHALLENGE, state=STATE, headers=SAME, **fields):
-    h = {**FORM, **headers}
-    if cookie:
-        h["cookie"] = cookie
-    data = {"c": challenge, "s": state, **fields}
-    return c.post("/app-signin/issue", data=data, headers=h, follow_redirects=False)
+def start(c, cookie: str | None = f"{COOKIE}={SECRET}", challenge=CHALLENGE, state=STATE):
+    return c.get("/app-signin/start", params={"c": challenge, "s": state}, headers={"cookie": cookie} if cookie else {}, follow_redirects=False)
 
 
 def code_of(r) -> str:
@@ -78,81 +72,61 @@ def pickup(c, code, verifier=VERIFIER, addr="203.0.113.1"):
     return c.post("/app-signin/pickup", data={"code": code, "verifier": verifier}, headers={**FORM, "x-forwarded-for": addr}, follow_redirects=False)
 
 
-# --- the page -------------------------------------------------------------------------------------------------------------------------------
+# --- start ----------------------------------------------------------------------------------------------------------------------------------
 
-def test_start_is_a_page_with_one_post_form_and_one_button(client):
-    r = client.get(f"/app-signin/start?c={CHALLENGE}&s={STATE}")
-    assert r.status_code == 200
+def test_start_goes_straight_back_to_the_app_with_no_page(client):
+    r = start(client)
+    assert r.status_code == 303 and r.content == b""
     assert r.headers["cache-control"] == "no-store"
-    assert "<title>Sign in the sala app</title>" in r.text
-    assert len(re.findall(r"<form\b", r.text)) == 1 and 'method="post"' in r.text and 'action="/app-signin/issue"' in r.text
-    assert f'name="c" value="{CHALLENGE}"' in r.text and f'name="s" value="{STATE}"' in r.text
-    assert len(re.findall(r"<button\b", r.text)) == 1 and ">Sign in the app</button>" in r.text
-    assert "<script" not in r.text
-    assert "viewport" in r.text and "prefers-color-scheme: dark" in r.text   # readable at phone width, both palettes written out
-    assert r.headers["x-frame-options"] == "DENY"
     assert "access-control-allow-origin" not in r.headers
 
 
 @pytest.mark.parametrize("c", ["", "short", CHALLENGE + "A", CHALLENGE[:-1], CHALLENGE[:-1] + "=", CHALLENGE[:-1] + "+", CHALLENGE[:-1] + '"', CHALLENGE[:-1] + "\n", CHALLENGE + "\n"])
-def test_start_refuses_a_bad_challenge(client, c):
-    assert client.get("/app-signin/start", params={"c": c, "s": STATE}).status_code == 400
+def test_start_refuses_a_bad_challenge_and_issues_nothing(client, c):
+    r = start(client, challenge=c)
+    assert r.status_code == 400 and "location" not in r.headers
+    assert client.app.state.app_signin._codes == {}
 
 
 @pytest.mark.parametrize("s", ["", "a" * 15, "a" * 65, "a" * 15 + "/", "a" * 15 + " ", "a" * 15 + "<", "a" * 15 + "\n", STATE + "\n"])
-def test_start_refuses_a_bad_state(client, s):
-    assert client.get("/app-signin/start", params={"c": CHALLENGE, "s": s}).status_code == 400
+def test_start_refuses_a_bad_state_and_issues_nothing(client, s):
+    r = start(client, state=s)
+    assert r.status_code == 400 and "location" not in r.headers
+    assert client.app.state.app_signin._codes == {}
 
 
 def test_start_accepts_the_state_length_limits(client):
     for s in ("a" * 16, "Z" * 64, "a-_" * 5 + "b"):
-        assert client.get("/app-signin/start", params={"c": CHALLENGE, "s": s}).status_code == 200
+        assert start(client, state=s).status_code == 303
 
 
 def test_start_without_either_is_400(client):
+    assert client.get("/app-signin/start", headers={"cookie": f"{COOKIE}={SECRET}"}).status_code == 400
     assert client.get("/app-signin/start").status_code == 400
 
 
-# --- issue ----------------------------------------------------------------------------------------------------------------------------------
-
-def test_issue_without_a_gate_cookie_is_403_not_signed_in(client):
+def test_start_without_a_gate_cookie_is_403_not_signed_in_and_issues_nothing(client):
     for cookie in (None, "theme=dark", "other=1; __Host-sala_signinX=1", "x__Host-sala_signin=1"):
-        r = issue(client, cookie=cookie)
-        assert r.status_code == 403 and r.text == "not signed in"
+        r = start(client, cookie=cookie)
+        assert r.status_code == 403 and r.text == "not signed in" and r.headers["cache-control"] == "no-store"
         assert "location" not in r.headers
+    assert client.app.state.app_signin._codes == {}
 
 
-@pytest.mark.parametrize("headers", [
-    {"origin": "https://evil.example"},
-    {"origin": "http://testserver.evil.example"},
-    {"origin": "null"},
-    {},
-    {"sec-fetch-site": "cross-site"},
-    {"sec-fetch-site": "same-site"},
-    {"origin": "https://evil.example", "sec-fetch-site": "cross-site"},
-])
-def test_issue_across_origins_is_403(client, headers):
-    r = issue(client, headers=headers)
-    assert r.status_code == 403
-    assert "location" not in r.headers
+def test_start_takes_any_origin_since_the_code_is_no_use_without_the_verifier(client):
+    r = client.get("/app-signin/start", params={"c": CHALLENGE, "s": STATE}, headers={"cookie": f"{COOKIE}={SECRET}", "origin": "https://elsewhere.example"}, follow_redirects=False)
+    assert r.status_code == 303
 
 
-def test_issue_takes_sec_fetch_site_same_origin_when_there_is_no_origin(client):
-    assert issue(client, headers={"sec-fetch-site": "same-origin"}).status_code == 303
+def test_start_only_answers_get(client):
+    for method in ("head", "post", "put", "delete", "patch", "options"):   # a HEAD must not take a slot either
+        r = getattr(client, method)("/app-signin/start", params={"c": CHALLENGE, "s": STATE}, headers={"cookie": f"{COOKIE}={SECRET}"})
+        assert r.status_code == 405 and r.headers["allow"] == "GET" and "location" not in r.headers
+    assert client.app.state.app_signin._codes == {}
 
 
-@pytest.mark.parametrize("fields", [{"challenge": "x" * 42}, {"challenge": "x" * 44}, {"challenge": "x" * 42 + "!"}, {"state": "a" * 15}, {"state": "a" * 65}, {"state": "a b" * 6}])
-def test_issue_checks_the_fields_after_the_cookie(client, fields):
-    assert issue(client, **fields).status_code == 400
-
-
-def test_issue_with_a_body_that_is_not_a_form_is_400(client):
-    r = client.post("/app-signin/issue", content=b'{"c": "x"}', headers={"content-type": "application/json", "cookie": f"{COOKIE}={SECRET}", **SAME})
-    assert r.status_code == 400
-
-
-def test_issue_redirects_to_the_app_with_a_code_and_the_state(client):
-    r = issue(client)
+def test_a_start_redirects_to_the_app_with_a_code_and_the_state(client):
+    r = start(client)
     assert r.status_code == 303
     assert r.headers["cache-control"] == "no-store"
     u = urlsplit(r.headers["location"])
@@ -160,7 +134,7 @@ def test_issue_redirects_to_the_app_with_a_code_and_the_state(client):
     q = parse_qs(u.query)
     assert q["state"] == [STATE] and len(q["code"]) == 1
     assert len(q["code"][0]) == 43 and re.fullmatch(r"[A-Za-z0-9_-]+", q["code"][0])   # 32 random bytes
-    assert q["code"][0] != code_of(issue(client))                                      # a fresh code each time
+    assert q["code"][0] != code_of(start(client))                                      # a fresh code each time
     assert not r.cookies and "set-cookie" not in r.headers
 
 
@@ -176,13 +150,13 @@ def test_the_scheme_is_a_constant_that_an_env_var_may_override(tmp_path, monkeyp
 
 def test_the_code_goes_to_the_overridden_scheme(client, monkeypatch):
     client.app.state.app_signin.scheme = "my.app"
-    assert issue(client).headers["location"].startswith("my.app://signin?code=")
+    assert start(client).headers["location"].startswith("my.app://signin?code=")
 
 
 # --- pickup ---------------------------------------------------------------------------------------------------------------------------------
 
-def test_issue_then_pickup_sets_the_cookie_with_its_exact_attributes(client):
-    code = code_of(issue(client))
+def test_start_then_pickup_sets_the_cookie_with_its_exact_attributes(client):
+    code = code_of(start(client))
     r = pickup(client, code)
     assert r.status_code == 303 and r.headers["location"] == "/"
     assert r.headers["cache-control"] == "no-store"
@@ -193,7 +167,7 @@ def test_issue_then_pickup_sets_the_cookie_with_its_exact_attributes(client):
 
 def test_a_split_cookie_comes_back_piece_by_piece_and_only_the_gate_cookies_are_kept(client):
     cookie = f"theme=dark; {COOKIE}_0=aaa; {COOKIE}_1=bbb; CF_Authorization=ccc; stray=1"
-    r = pickup(client, code_of(issue(client, cookie=cookie)))
+    r = pickup(client, code_of(start(client, cookie=cookie)))
     assert r.status_code == 303
     assert r.headers.get_list("set-cookie") == [f"{n}={v}; Secure; HttpOnly; Path=/; SameSite=Lax; Max-Age=2592000"
                                                 for n, v in ((f"{COOKIE}_0", "aaa"), (f"{COOKIE}_1", "bbb"), ("CF_Authorization", "ccc"))]
@@ -201,19 +175,19 @@ def test_a_split_cookie_comes_back_piece_by_piece_and_only_the_gate_cookies_are_
 
 def test_a_cookie_value_is_given_back_as_it_came(client):
     value = "eyJhbGciOi.JIUzI1NiJ9-_~=/+"
-    r = pickup(client, code_of(issue(client, cookie=f"{COOKIE}={value}")))
+    r = pickup(client, code_of(start(client, cookie=f"{COOKIE}={value}")))
     assert r.headers.get_list("set-cookie")[0].startswith(f"{COOKIE}={value}; ")
 
 
 def test_a_cookie_that_would_not_survive_a_header_is_left_out(client):
-    assert issue(client, cookie=f'{COOKIE}="a b"').status_code == 403
-    assert issue(client, cookie=f"{COOKIE}=a\\b").status_code == 403
-    assert issue(client, cookie=f"{COOKIE}=a,b").status_code == 403
-    assert pickup(client, code_of(issue(client, cookie=f"{COOKIE}=a=b=="))).headers["set-cookie"].startswith(f"{COOKIE}=a=b==; ")   # only the first = splits
+    assert start(client, cookie=f'{COOKIE}="a b"').status_code == 403
+    assert start(client, cookie=f"{COOKIE}=a\\b").status_code == 403
+    assert start(client, cookie=f"{COOKIE}=a,b").status_code == 403
+    assert pickup(client, code_of(start(client, cookie=f"{COOKIE}=a=b=="))).headers["set-cookie"].startswith(f"{COOKIE}=a=b==; ")   # only the first = splits
 
 
 def test_a_wrong_verifier_burns_the_code(client):
-    code = code_of(issue(client))
+    code = code_of(start(client))
     r = pickup(client, code, verifier="w" * 43)
     assert r.status_code == 400 and r.text == "sign-in failed" and "set-cookie" not in r.headers
     r = pickup(client, code)   # the right one, too late
@@ -221,20 +195,20 @@ def test_a_wrong_verifier_burns_the_code(client):
 
 
 def test_a_malformed_verifier_burns_the_code_too(client):
-    code = code_of(issue(client))
+    code = code_of(start(client))
     assert pickup(client, code, verifier="short").status_code == 400
     assert pickup(client, code).status_code == 400
 
 
 def test_a_code_works_once(client):
-    code = code_of(issue(client))
+    code = code_of(start(client))
     assert pickup(client, code).status_code == 303
     r = pickup(client, code)
     assert (r.status_code, r.text) == (400, "sign-in failed") and "set-cookie" not in r.headers
 
 
 def test_a_code_lives_sixty_seconds(client, clock):
-    live, late = code_of(issue(client)), code_of(issue(client))
+    live, late = code_of(start(client)), code_of(start(client))
     clock.now += 59.9
     assert pickup(client, live).status_code == 303
     clock.now += 0.2
@@ -243,7 +217,7 @@ def test_a_code_lives_sixty_seconds(client, clock):
 
 
 def test_every_failure_answers_the_same(client):
-    code = code_of(issue(client))
+    code = code_of(start(client))
     answers = {(r.status_code, r.text, r.headers["cache-control"]) for r in (
         pickup(client, code, verifier="x" * 43, addr="203.0.113.1"),            # wrong verifier
         pickup(client, code, addr="203.0.113.2"),                               # gone
@@ -256,20 +230,23 @@ def test_every_failure_answers_the_same(client):
 
 
 def test_pickup_wants_no_cookie_and_no_same_origin(client):
-    code = code_of(issue(client))
+    code = code_of(start(client))
     r = client.post("/app-signin/pickup", data={"code": code, "verifier": VERIFIER}, headers={"origin": "https://elsewhere.example", "x-forwarded-for": "203.0.113.9"}, follow_redirects=False)
     assert r.status_code == 303
 
 
 @pytest.mark.parametrize("method", ["get", "head", "put", "delete", "patch"])
-def test_pickup_and_issue_refuse_other_methods(client, method):
-    for path in ("/app-signin/pickup", "/app-signin/issue"):
-        r = getattr(client, method)(path)
-        assert r.status_code == 405 and r.headers["cache-control"] == "no-store" and r.headers["allow"] == "POST"
+def test_pickup_refuses_other_methods(client, method):
+    r = getattr(client, method)("/app-signin/pickup")
+    assert r.status_code == 405 and r.headers["cache-control"] == "no-store" and r.headers["allow"] == "POST"
+
+
+def test_the_issue_route_is_gone(client):
+    assert client.post("/app-signin/issue", data={"c": CHALLENGE, "s": STATE}, headers={"cookie": f"{COOKIE}={SECRET}", "origin": "http://testserver"}).status_code == 404
 
 
 def test_a_get_with_the_right_fields_does_not_pick_up(client):
-    code = code_of(issue(client))
+    code = code_of(start(client))
     r = client.get("/app-signin/pickup", params={"code": code, "verifier": VERIFIER})
     assert r.status_code == 405 and "set-cookie" not in r.headers
     assert pickup(client, code).status_code == 303   # the code was not touched
@@ -283,20 +260,20 @@ def test_options_gets_no_cors_answer(client):
 # --- the cap and the rate limits ------------------------------------------------------------------------------------------------------------
 
 def test_twenty_codes_may_be_live_and_the_next_is_429(client, clock):
-    codes = [code_of(issue(client)) for _ in range(20)]
+    codes = [code_of(start(client)) for _ in range(20)]
     assert len(set(codes)) == 20
-    r = issue(client)
+    r = start(client)
     assert r.status_code == 429 and "location" not in r.headers
     assert pickup(client, codes[0]).status_code == 303          # a freed place...
-    assert issue(client).status_code == 303                     # ...is taken again
-    assert issue(client).status_code == 429
+    assert start(client).status_code == 303                     # ...is taken again
+    assert start(client).status_code == 429
 
 
 def test_expired_codes_are_swept_before_the_cap_is_counted(client, clock):
     for _ in range(20):
-        code_of(issue(client))
+        code_of(start(client))
     clock.now += 61
-    assert issue(client).status_code == 303
+    assert start(client).status_code == 303
     assert len(client.app.state.app_signin._codes) == 1
 
 
@@ -311,7 +288,7 @@ def test_one_client_gets_five_attempts_a_minute(client, clock):
 
 
 def test_a_limited_attempt_touches_no_code(client):
-    code = code_of(issue(client))
+    code = code_of(start(client))
     for _ in range(5):
         pickup(client, "A" * 43, addr="198.51.100.1")
     assert pickup(client, code, addr="198.51.100.1").status_code == 429
@@ -322,7 +299,7 @@ def test_the_process_gets_a_hundred_and_twenty_attempts_a_minute(client, clock):
     for i in range(120):
         assert pickup(client, "A" * 43, addr=f"192.0.2.{i}").status_code == 400
     clock.now += 30
-    code = code_of(issue(client))
+    code = code_of(start(client))
     assert pickup(client, code, addr="192.0.2.200").status_code == 429
     assert AS.GLOBAL_PER_MIN == 120 and AS.CLIENT_PER_MIN == 5
     clock.now += 30.1
@@ -330,7 +307,7 @@ def test_the_process_gets_a_hundred_and_twenty_attempts_a_minute(client, clock):
 
 
 def test_a_process_limited_attempt_touches_no_code(client):
-    code = code_of(issue(client))
+    code = code_of(start(client))
     for i in range(120):
         pickup(client, "A" * 43, addr=f"192.0.2.{i}")
     assert pickup(client, code, addr="192.0.2.250").status_code == 429
@@ -339,14 +316,14 @@ def test_a_process_limited_attempt_touches_no_code(client):
 
 
 @pytest.mark.parametrize("c, s", [(CHALLENGE[:-1] + "\n", STATE), (CHALLENGE + "\n", STATE), (CHALLENGE, STATE + "\n"), (CHALLENGE, "a" * 15 + "\n")])
-def test_issue_refuses_a_trailing_newline_in_c_or_s(client, c, s):
-    r = issue(client, challenge=c, state=s)
+def test_start_refuses_a_trailing_newline_in_c_or_s(client, c, s):
+    r = start(client, challenge=c, state=s)
     assert r.status_code == 400 and "location" not in r.headers
 
 
 @pytest.mark.parametrize("field", ["code", "verifier"])
 def test_pickup_refuses_a_trailing_newline_in_code_or_verifier(client, field):
-    code = code_of(issue(client))
+    code = code_of(start(client))
     fields = {"code": code, "verifier": VERIFIER}
     fields[field] = fields[field][:-1] + "\n" if field == "code" else fields[field] + "\n"
     r = client.post("/app-signin/pickup", data=fields, headers={**FORM, "x-forwarded-for": "203.0.113.1"}, follow_redirects=False)
@@ -377,15 +354,16 @@ def test_the_client_table_stays_bounded(client, clock):
 def test_the_log_holds_no_cookie_value_and_no_code(client, caplog):
     caplog.set_level(logging.DEBUG)
     cookie = f"{COOKIE}_0=firsthalf-{SECRET}; {COOKIE}_1=secondhalf-{SECRET}"
-    code = code_of(issue(client, cookie=cookie))
-    issue(client, headers={"origin": "https://evil.example"}, cookie=cookie)
-    issue(client, cookie=None)
+    code = code_of(start(client, cookie=cookie))
+    start(client, challenge="bad", cookie=cookie)
+    start(client, cookie=None)
     pickup(client, code, verifier="w" * 43)
     pickup(client, code)
-    ok = code_of(issue(client, cookie=cookie))
+    ok = code_of(start(client, cookie=cookie))
     assert pickup(client, ok).status_code == 303
     pickup(client, "A" * 43, addr="203.0.113.99")
-    text = "\n".join(r.getMessage() for r in caplog.records) + caplog.text
+    ours = [r for r in caplog.records if r.name == "sala_web"]   # not the test client's own httpx line, which echoes the request URL it sent
+    text = "\n".join(r.getMessage() for r in ours)
     for secret in (SECRET, "firsthalf", "secondhalf", code, ok, VERIFIER, CHALLENGE, STATE):
         assert secret not in text
     mine = [r.getMessage() for r in caplog.records if r.getMessage().startswith("app-signin: ")]
@@ -395,9 +373,9 @@ def test_the_log_holds_no_cookie_value_and_no_code(client, caplog):
 
 # --- nothing else moved -----------------------------------------------------------------------------------------------------------------------
 
-def test_the_three_paths_are_the_only_new_routes_and_nothing_stores_to_disk(client, tmp_path):
-    code_of(issue(client))
+def test_the_two_paths_are_the_only_new_routes_and_nothing_stores_to_disk(client, tmp_path):
+    code_of(start(client))
     written = [p for p in tmp_path.rglob("*") if p.is_file() and SECRET in p.read_text(errors="ignore")]
     assert written == []
     paths = {r.path for r in client.app.routes if r.path.startswith("/app-signin")}
-    assert paths == {"/app-signin/start", "/app-signin/issue", "/app-signin/pickup"}
+    assert paths == {"/app-signin/start", "/app-signin/pickup"}

@@ -3,11 +3,10 @@
 The app is a WebView, where Google's sign-in refuses to run, so it opens the sign-in in a Chrome Auth Tab and takes the finished sala sign-in (the
 gate's session cookie) home through a one-time code, the way an OAuth client with PKCE does:
 
-  GET  /app-signin/start?c=<challenge>&s=<state>   a page with one button; the tap posts to issue (a link made by someone else issues nothing)
-  POST /app-signin/issue                            same-origin, with a gate cookie: stores the cookie under a random code for 60 s, 303 to the app's scheme
+  GET  /app-signin/start?c=<challenge>&s=<state>   with a gate cookie: stores the cookie under a random code for 60 s, 303 to the app's scheme
   POST /app-signin/pickup                           the app gives the code and its verifier; answers the cookies once
 
-start and issue sit behind the gate like every other path. pickup has NO sign-in in front of it (the app has no cookie yet), so it is the one open
+start sits behind the gate like every other path. pickup has NO sign-in in front of it (the app has no cookie yet), so it is the one open
 door and is strict: a code is deleted the moment it is looked up (right verifier or wrong, live or expired), the verifier is compared in constant
 time against the challenge stored with the code, attempts are limited (120 a minute for the process, 5 a minute for one client), and every failure
 answers the same 400 text.
@@ -28,11 +27,10 @@ import secrets
 import threading
 import time
 from collections import deque
-from html import escape
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import parse_qs, quote
 
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, PlainTextResponse, Response
+from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
 from . import wheresight
@@ -62,13 +60,6 @@ COOKIE_MAX_AGE = 2592000
 COOKIE_AGE_ATTR = "Ma" "x-Age"
 FAILED = "sign-in failed"
 HEADERS = {"Cache-Control": "no-store"}
-PAGE_HEADERS = {
-    **HEADERS,
-    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
-    "X-Frame-Options": "DENY",
-    "X-Content-Type-Options": "nosniff",
-    "Referrer-Policy": "no-referrer",
-}
 
 
 def challenge_of(verifier: str) -> str:
@@ -161,58 +152,9 @@ async def form_of(request: Request) -> dict[str, str]:
         return {}
 
 
-def same_origin(request: Request) -> bool:
-    origin = request.headers.get("origin")
-    if origin:
-        try:
-            if urlsplit(origin).netloc.lower() == request.headers.get("host", "").lower() != "":
-                return True
-        except ValueError:
-            pass
-    return request.headers.get("sec-fetch-site") == "same-origin"
-
-
 def refuse(status: int, text: str, reason: str, **headers: str) -> Response:
     log.info("app-signin: refused: %s", reason)
     return PlainTextResponse(text, status_code=status, headers={**HEADERS, **headers})
-
-
-PAGE = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
-<title>Sign in the sala app</title>
-<style>
-:root { --bg: #fafaf8; --panel: #ffffff; --text: #1a1918; --muted: #666561; --border: #e4e2dc; --accent: #ad4608; --accent-text: #ffffff; }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #161617; --panel: #1f1f21; --text: #ececea; --muted: #a3a29d; --border: #2c2c2e; --accent: #f0a06a; --accent-text: #1f1f21; }
-}
-* { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--bg); color: var(--text);
-  font: 15px/1.55 "Pretendard Variable", Pretendard, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { width: 100%; max-width: 360px; padding: 24px 20px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
-h1 { margin: 0 0 8px; font-size: 20px; line-height: 1.3; }
-p { margin: 0 0 20px; color: var(--muted); }
-button { width: 100%; min-height: 48px; padding: 12px 16px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-text);
-  font: inherit; font-weight: 600; cursor: pointer; }
-button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-</style>
-</head>
-<body>
-<main>
-<h1>Sign in the sala app</h1>
-<p>You are signed in here. Tap the button to sign in the app on this phone too.</p>
-<form method="post" action="/app-signin/issue">
-<input type="hidden" name="c" value="%(c)s">
-<input type="hidden" name="s" value="%(s)s">
-<button type="submit">Sign in the app</button>
-</form>
-</main>
-</body>
-</html>
-"""
 
 
 def routes(signin: AppSignin) -> list[Route]:
@@ -220,18 +162,9 @@ def routes(signin: AppSignin) -> list[Route]:
         c, s = request.query_params.get("c", ""), request.query_params.get("s", "")
         if not (CHALLENGE_RE.fullmatch(c) and STATE_RE.fullmatch(s)):
             return refuse(400, "bad request", "bad start")
-        return HTMLResponse(PAGE.replace("%(c)s", escape(c)).replace("%(s)s", escape(s)), headers=PAGE_HEADERS)
-
-    async def issue(request: Request) -> Response:
-        if not same_origin(request):
-            return refuse(403, "forbidden", "not the same origin")
         cookies = gate_cookies(request.headers.get("cookie"))
         if not cookies:
             return refuse(403, "not signed in", "no gate cookie")
-        form = await form_of(request)
-        c, s = form.get("c", ""), form.get("s", "")
-        if not (CHALLENGE_RE.fullmatch(c) and STATE_RE.fullmatch(s)):
-            return refuse(400, "bad request", "bad fields")
         code = signin.issue(cookies, c)
         if code is None:
             return refuse(429, "too many sign-ins at once, try again in a minute", "full")
@@ -254,15 +187,14 @@ def routes(signin: AppSignin) -> list[Route]:
         log.info("app-signin: picked up")
         return resp
 
-    def post_only(handler, path):
+    def only(method, handler, path):
         async def view(request: Request) -> Response:
-            if request.method != "POST":
-                return PlainTextResponse("method not allowed", status_code=405, headers={**HEADERS, "Allow": "POST"})
+            if request.method != method:
+                return PlainTextResponse("method not allowed", status_code=405, headers={**HEADERS, "Allow": method})
             return await handler(request)
         return Route(path, view, methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
 
     return [
-        Route("/app-signin/start", start, methods=["GET"]),
-        post_only(issue, "/app-signin/issue"),
-        post_only(pickup, "/app-signin/pickup"),
+        only("GET", start, "/app-signin/start"),
+        only("POST", pickup, "/app-signin/pickup"),
     ]
