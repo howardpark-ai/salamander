@@ -297,12 +297,12 @@ LOG_CAP = 1024 * 1024   # motion.log keeps at most this much, plus one rotated c
 def event(d, action, name, text="", item=None, why=None):
     """One line in <state>/motion.log (beside lanes.log and models.log: tab-separated, `date -Is`, the actor last): time, action, session,
     board item or -, the line's text cut at EVENT_MAX characters (a drop adds its reason, cut at WHY_MAX), who ran it (this session as sala knows
-    it, else -). White space in every field is folded to one space, so a field never holds a tab or a newline. The file is mode 600.
+    it, else -). White space and every control character (ESC included) in a field are folded to one space, so a field never holds a tab, a newline or an escape code. The file is mode 600.
     The session's file keeps only the lines that are open now; this is what a line that was dropped, cleared or marked done leaves behind.
     Never fails the command."""
     try:
         def one(v):
-            return " ".join(str(v).split())
+            return " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(v)).split())
         t = one(text)[:EVENT_MAX]
         if why:
             t += " (why: %s)" % one(why)[:WHY_MAX]

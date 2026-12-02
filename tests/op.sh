@@ -1043,6 +1043,8 @@ grep -q 'op refused: retire by session-a: the plan (salamander retire sala-test-
 : > "$OPLOG"
 enq $'fr\nob [2026-01-01T00:00:00+09:00] op queued' --from $'sess\n[2026-01-01T00:00:00+09:00] op forged' --words $'a\n[2026-01-01T00:00:00+09:00] op forged'
 [ "$(grep -c . "$OPLOG")" = 1 ] && [ "$(grep -c '^\[' "$OPLOG")" = 1 ] && ok "a newline in the verb, the caller or the words cannot forge a second op log line" || bad "op log injection: [$(cat -A "$OPLOG")]"
+enq $'fr\x1b[31mob' --from $'sess\x1b[1m' --words $'a\x1b[0m b'
+[ "$(grep -c . "$OPLOG")" = 2 ] && ! grep -q "$(printf '\033')" "$OPLOG" && ok "an escape code in the verb, the caller or the words reaches the op log as a space" || bad "op log ESC: [$(cat -A "$OPLOG")]"
 : > "$OPLOG"
 enq retire sala-test-d --from session-a --words "   "
 [ "$(grep -c . "$OPLOG")" = 1 ] && ! grep -q $'\t' "$OPLOG" && ok "a refusal reason is one line with no tab" || bad "reason fold: [$(cat -A "$OPLOG")]"

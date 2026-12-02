@@ -832,6 +832,14 @@ $S add $'one\n2026-01-01T00:00:00+00:00\tdone\tx\tforged' --for session-b >/dev/
 $S drop 1 --why $'two words\nforged\tcolumn' --for session-b >/dev/null 2>&1
 [ "$(wc -l < "$L")" = 2 ] && [ "$(awk -F'\t' '{print NF}' "$L" | sort -u)" = 6 ] && ok "log: a newline or tab in the text or the reason makes no second line or column" || bad "log injection: $(cat -A "$L")"
 rm -f "$L"
+# an escape code (ESC[31m), a C1 control (U+009B) and a NUL-free bell in the text, the reason or the session name: one line, six columns, no ESC byte, the owner's words kept
+$S add $'red\x1b[31m text\xc2\x9b\x07 end' --for session-b >/dev/null 2>&1
+$S drop 1 --why $'why\x1b[0m here' --for session-b >/dev/null 2>&1
+python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import motion
+motion.event(sys.argv[2], "drop", "sess\x1b[31mion\x9b", "t", item="i\x1b[1m")' "$ROOT/lib" "$D" 2>/dev/null
+[ "$(wc -l < "$L")" = 3 ] && [ "$(awk -F'\t' '{print NF}' "$L" | sort -u)" = 6 ] && ! grep -q "$(printf '\033')" "$L" && ! grep -q "$(printf '\007')" "$L" \
+    && [ "$(tail -1 "$L" | cut -f3,4)" = "$(printf 'sess [31mion\ti [1m')" ] && ok "log: an escape code or C1 control character in the text, reason, session or item is folded to a space (one line, six columns, no ESC)" || bad "log control chars: $(cat -A "$L")"
+rm -f "$L"
 $S add "cap test" --for session-b >/dev/null 2>&1
 $S drop 1 --why "$(printf 'w%.0s' $(seq 1 200))" --for session-b >/dev/null 2>&1
 [ "$(tail -1 "$L" | cut -f5)" = "cap test (why: $(printf 'w%.0s' $(seq 1 200)))" ] && ok "log: a 200-character reason is kept whole" || bad "log reason: $(tail -1 "$L")"

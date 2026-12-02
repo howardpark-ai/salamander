@@ -512,6 +512,9 @@ run wake sala-test-w
 before=$(grep -c . "$SL")
 ( SALA_OP_FROM=$'session-a\n2026-01-01T00:00:00+00:00\twake\tforged' SALA_OP_REASON=$'one\ntwo\tthree' sleep_log sleep sala-test-inj )
 [ "$(( $(grep -c . "$SL") - before ))" = 1 ] && [ "$(tail -1 "$SL" | awk -F'\t' '{print NF}')" = 5 ] && ok "sleep.log: a newline or tab in the reason or the asker cannot make a second line or a sixth column" || bad "sleep.log injection: [$(tail -3 "$SL" | cat -A)]"
+before=$(grep -c . "$SL")
+( SALA_OP_FROM=$'session-a\x1b[31m' SALA_OP_REASON=$'red\x1b[31m reason\x07' sleep_log sleep $'sala-test-\x1b[1minj' )
+[ "$(( $(grep -c . "$SL") - before ))" = 1 ] && [ "$(tail -1 "$SL" | awk -F'\t' '{print NF}')" = 5 ] && ! tail -1 "$SL" | grep -q "$(printf '\033')" && ! tail -1 "$SL" | grep -q "$(printf '\007')" && [ "$(tail -1 "$SL" | cut -f4)" = "red [31m reason " ] && ok "sleep.log: an escape code in the reason, the asker or the session is folded to a space (no ESC byte)" || bad "sleep.log control chars: [$(tail -2 "$SL" | cat -A)]"
 mkdir -p "$HOME/slog-dir"; ( SALA_SLEEP_LOG="$HOME/slog-dir"; sleep_log sleep sala-test-x ) >"$HOME/slog.out" 2>&1; rc=$?
 [ "$rc" = 0 ] && [ ! -s "$HOME/slog.out" ] && ok "sleep.log: a log that cannot be written leaves the exit code and stderr unchanged (none)" || bad "sleep.log unwritable: rc=$rc [$(<"$HOME/slog.out")]"
 ( SALA_LANE_LOG="$HOME/slog-dir"; lane_log set sala-test-x old-to-new ) >"$HOME/slog.out" 2>&1; rc=$?

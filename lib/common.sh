@@ -2476,11 +2476,11 @@ no_relaunch_line() { if is_shell_session "$1"; then echo "$1: not relaunched —
 SALA_SLEEP_LOG="$SALA_STATE_DIR/sleep.log"
 sleep_log() {  # <sleep|wake> <session> → one line in sleep.log; never fails the caller
     local why="${SALA_OP_REASON:-}" who="${SALA_OP_FROM:-}"
-    why=$(printf '%s' "$why" | tr '\t\r\n' '   '); why=${why:0:120}; [ -n "$who" ] || who=$(lock_who 2>/dev/null)
+    why=${why//[[:cntrl:]]/ }; why=${why:0:120}; [ -n "$who" ] || who=$(lock_who 2>/dev/null)   # every control character (tab, CR, newline, ESC) is a space
     mkdir -p "$SALA_STATE_DIR" 2>/dev/null
-    who=$(printf '%s' "$who" | tr '\t\r\n' '   ')
+    who=${who//[[:cntrl:]]/ }; local sess=${2//[[:cntrl:]]/ }
     [ "$(stat -c %s "$SALA_SLEEP_LOG" 2>/dev/null || echo 0)" -lt 1048576 ] || mv -f "$SALA_SLEEP_LOG" "$SALA_SLEEP_LOG.1" 2>/dev/null
-    { ( umask 077; printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$1" "$2" "$why" "$who" >> "$SALA_SLEEP_LOG" ); } 2>/dev/null || true
+    { ( umask 077; printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$1" "$sess" "$why" "$who" >> "$SALA_SLEEP_LOG" ); } 2>/dev/null || true
 }
 # The watch's two sleep passes (lib/wrapup.sh sleep_tick, wake_tick). SALA_IDLE_SLEEP: OFF by default, on|1|yes|true turns the idle sleep tick on (the wake tick
 # below is always on). The tick sleeps INACTIVE PROJECTS, never one session: SALA_SLEEP_QUIET is how long a project must have had no external anchor notice and no

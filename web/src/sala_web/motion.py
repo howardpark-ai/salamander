@@ -169,7 +169,9 @@ def _event(root: Path, action: str, session: str, text: object, item: object) ->
     """One line in <state>/motion.log, the format lib/motion.py event() writes (tab-separated: time, action, session, item or -, text cut at 120, who);
     the owner's tap is `web`. Never fails the confirm."""
     try:
-        t = " ".join(str(text or "").split())[:MAX_CHARS]
+        def one(v: object) -> str:
+            return " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(v)).split())
+        t = one(text or "")[:MAX_CHARS]
         path = root.parent / "motion.log"
         try:
             if path.stat().st_size >= LOG_CAP:
@@ -178,8 +180,8 @@ def _event(root: Path, action: str, session: str, text: object, item: object) ->
             pass
         fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as f:
-            f.write("\t".join((datetime.datetime.now().astimezone().isoformat(timespec="seconds"), action, session,
-                               " ".join(str(item).split()) if item else "-", t, "web")) + "\n")
+            f.write("\t".join((datetime.datetime.now().astimezone().isoformat(timespec="seconds"), one(action), one(session),
+                               one(item) if item else "-", t, "web")) + "\n")
     except Exception:
         pass
 

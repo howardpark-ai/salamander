@@ -83,6 +83,18 @@ def test_motion_log_is_private_and_a_newline_in_the_text_makes_no_second_line(tm
     assert len(lines) == 1 and len(lines[0].split("\t")) == 6
 
 
+def test_an_escape_code_or_c1_character_in_the_text_is_folded_to_a_space(tmp_path):
+    root = tmp_path / "state" / "motion"
+    text = "red\x1b[31m text\x9b end\x00"
+    write_motion(root, "chat-a", [{"text": text, "at": 5, "done": 7}])
+    assert MO.confirm(root, "chat-a", text, 5) == "ok"
+    raw = (tmp_path / "state" / "motion.log").read_bytes()
+    assert b"\x1b" not in raw and b"\x00" not in raw
+    lines = raw.decode().splitlines()
+    assert len(lines) == 1 and len(lines[0].split("\t")) == 6
+    assert lines[0].split("\t")[4] == "red [31m text end"
+
+
 def test_a_motion_log_that_cannot_be_written_does_not_fail_the_confirm(tmp_path):
     root = tmp_path / "state" / "motion"
     write_motion(root, "chat-a", [{"text": "a", "at": 5, "done": 7}])

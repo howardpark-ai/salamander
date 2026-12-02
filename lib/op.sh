@@ -338,7 +338,7 @@ op_line() {  # <id> → "verb args" (the marker read once by the shell, it was a
       done < "$_lf"; } 2>/dev/null
     echo "$_lv${_la:+ $_la}"
 }
-op_one_line() { local _s="$*"; _s=${_s//[$'\r\n\t']/ }; while [[ $_s == *"  "* ]]; do _s=${_s//  / }; done; _s=${_s# }; _s=${_s% }; printf '%s\n' "$_s"; }   # (tr and sed, in the shell)
+op_one_line() { local _s="$*"; _s=${_s//[[:cntrl:]]/ }; while [[ $_s == *"  "* ]]; do _s=${_s//  / }; done; _s=${_s# }; _s=${_s% }; printf '%s\n' "$_s"; }   # (tr and sed, in the shell)
 op_hearer() {  # the session that runs this: its tmux session name, else a plain shell
     local s; [ -n "${TMUX_PANE:-}" ] && s=$(tmux display -p -t "$TMUX_PANE" '#{session_name}' 2>/dev/null) && [ -n "$s" ] && { echo "$s"; return; }
     echo "$_SALA_HN shell"
