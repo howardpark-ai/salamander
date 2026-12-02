@@ -3403,8 +3403,21 @@ function focusEntry(chat) {
   chatScroll.pinned = false;
   m.scrollIntoView({ block: "center" });
   chatScroll.lastTop = pane().scrollTop;
+  // the chat session's layer draws a message again as another node when its text changes (the one read on its own, then the thread's own copy): it lights the new node (litAgain)
+  const lit = state.lit = { uuid: f.uuid, until: Date.now() + 4000 };
   m.classList.add("search-hit");
-  setTimeout(() => m.classList.remove("search-hit"), 4000);
+  setTimeout(() => {
+    if (state.lit === lit) state.lit = null;
+    m.classList.remove("search-hit");
+    for (const x of chat.querySelectorAll(":scope > .msg.search-hit")) x.classList.remove("search-hit");
+  }, 4000);
+}
+// the entry lit by focusEntry, lit again on the node the chat holds for it now (a new one when the message was drawn again)
+function litAgain(chat) {
+  const lit = state.lit;
+  if (!lit || Date.now() >= lit.until) return;
+  const m = chat.querySelector(`:scope > .msg[data-uuid="${CSS.escape(lit.uuid)}"]`);
+  if (m) m.classList.add("search-hit");
 }
 
 const lastUuid = () => { const xs = $("#chat").querySelectorAll(":scope > .msg[data-uuid]"); return xs.length ? xs[xs.length - 1].dataset.uuid : null; };
