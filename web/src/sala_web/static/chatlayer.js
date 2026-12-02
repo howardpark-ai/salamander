@@ -60,7 +60,7 @@ window.SalaThreadLayer = (() => {
   /* ---------- state ---------- */
   // one object per opened thread: a read that comes back for another one (`mine !== st`) is dropped
   const fresh = () => ({ name: null, gone: false, sid: null, items: [], before: null, start: false, loaded: false, busy: false, ending: null,
-    reading: false, again: false, soon: 0, retry: 0, delay: RETRY_MS, readAt: 0, failed: false,
+    reading: false, again: false, soon: 0, retry: 0, later: 0, laterAt: null, delay: RETRY_MS, readAt: 0, failed: false,
     olderBusy: false, olderFailed: false, olderAt: 0, focusing: false, hit: null, nodes: new Map() });
   let st = fresh();
   let ui = null;     // the layer's own elements and observers, made once
@@ -72,7 +72,7 @@ window.SalaThreadLayer = (() => {
   const takes = (s) => !!s && inChatView(s) && !isSleeping(s);
 
   function clear() {
-    clearTimeout(st.soon); clearTimeout(st.retry);
+    clearTimeout(st.soon); clearTimeout(st.retry); clearTimeout(st.later);
     if (ui) { ui.olderObs.disconnect(); for (const n of [ui.older, ui.fail, ui.mark]) n.remove(); }
     st = fresh();
     markIn(false);
@@ -165,6 +165,9 @@ window.SalaThreadLayer = (() => {
       const had = new Set(mine.items.map((m) => m.uuid)), first = !mine.loaded, last = mine.items.length ? mine.items[mine.items.length - 1].uuid : null;
       // an answer with no transcript behind it (the session just left sala's list) says nothing about what is held
       if (messages.length || page.offset || !mine.items.length) Object.assign(mine, mergePage(mine, { messages, before: back.before, start: !!back.start }));
+      // a final reply waits for its Stop hooks (chatthread.py): no stream event comes when they pass or the wait is over, so the page asks again when the answer says
+      clearTimeout(mine.later); mine.later = 0; mine.laterAt = typeof page.later === "number" ? page.later : null;
+      if (mine.laterAt !== null && !document.hidden) mine.later = setTimeout(() => { mine.later = 0; if (mine === st) soon(); }, Math.max(mine.laterAt, 0.5) * 1000);
       mine.busy = !!page.busy; mine.loaded = true; mine.failed = false; mine.delay = RETRY_MS;
       // the transcript's copy of a message takes its pending bubble's place
       for (const m of mine.items) if (ownWords(m) && !had.has(m.uuid)) { const p = matchPending(m, !first); if (p) dropPending(p); }
@@ -469,6 +472,12 @@ window.SalaThreadLayer = (() => {
       if (st.olderFailed && olderInReach() && Date.now() - st.olderAt > RETRY_MS) loadOlderThread();
       else if (st.failed && distFromBottom() < NEAR_BOTTOM && Date.now() - st.readAt > RETRY_MS) refresh();
     }, { passive: true });
+    // the re-ask for a reply that waits for its Stop hooks (chatthread.py) stops while the page is hidden and starts again when it shows
+    document.addEventListener("visibilitychange", () => {
+      if (st.name === null) return;
+      if (document.hidden) { clearTimeout(st.later); st.later = 0; }
+      else if (st.laterAt !== null && !st.later) soon();
+    });
     SalaI18n.onChange(paintOlder);   // every other word of the layer is rewritten by its data-i18n attribute
   }
 

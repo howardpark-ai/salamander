@@ -726,41 +726,213 @@ def test_a_hooks_follow_up_is_never_cut_from_its_turn(tmp_path, monkeypatch):
     assert said(msgs) == [("user", "go"), ("assistant", "Added.")] and cursor == 0
 
 
-# ── a reply a Stop hook refused ──────────────────────────────────────────────
-def test_a_reply_a_stop_hook_refused_gives_way_to_the_one_that_follows(tmp_path):
-    msgs, _ = thread(tmp_path, [human("go", 1), assistant("The whole answer.", 2), *refusal(3), assistant("The whole answer, again.", 4)])
+# ── a reply a Stop hook refused, and one still waiting for its hooks ────────
+def passed(minute: int = 0) -> dict:
+    """What Claude Code records when a turn's Stop hooks ran and none refused: the summary system line, after the reply, with no output."""
+    return {"type": "system", "subtype": "stop_hook_summary", "uuid": f"passed-{minute}", "timestamp": ts(minute), "isSidechain": False,
+            "hookCount": 3, "hasOutput": False, "preventedContinuation": False, "stopReason": ""}
+
+
+def at(minute: int, seconds: float = 0) -> float:
+    """The epoch second `seconds` after the minute ts() names."""
+    return T._epoch(ts(minute)) + seconds
+
+
+def clock(monkeypatch, now: float) -> None:
+    monkeypatch.setattr(T, "_now", lambda: now)
+
+
+def test_a_reply_a_stop_hook_refused_is_never_in_the_thread(tmp_path, monkeypatch):
+    clock(monkeypatch, at(9))
+    msgs, _ = thread(tmp_path, [human("go", 1), assistant("The whole answer.", 2), *refusal(3)])
+    assert said(msgs) == [("user", "go")]
+    msgs, _ = thread(tmp_path, [human("go", 1), assistant("The whole answer.", 2), *refusal(3), assistant("The whole answer, again.", 4), passed(4)])
     assert said(msgs) == [("user", "go"), ("assistant", "The whole answer, again.")]
 
 
-def test_a_refused_reply_stays_until_a_later_one_arrives(tmp_path):
-    msgs, _ = thread(tmp_path, [human("go", 1), assistant("The whole answer.", 2), *refusal(3)])
-    assert said(msgs) == [("user", "go"), ("assistant", "The whole answer.")]
+def test_a_reply_a_stop_hook_passed_is_shown_before_the_wait_is_over(tmp_path, monkeypatch):
+    clock(monkeypatch, at(2, 1))                      # a second after the reply: only the summary can show it
+    msgs, sel = thread(tmp_path, [human("go", 1), assistant("Done.", 2), passed(2)])
+    assert said(msgs) == [("user", "go"), ("assistant", "Done.")] and sel.hold == [] and sel.hooks is True
 
 
-def test_refusals_in_a_row_leave_the_last_reply_alone(tmp_path):
-    msgs, _ = thread(tmp_path, [human("go", 1), assistant("One.", 2), *refusal(3), assistant("Two.", 4), *refusal(5), assistant("Three.", 6)])
-    assert said(msgs) == [("user", "go"), ("assistant", "Three.")]
-    msgs, _ = thread(tmp_path, [human("go", 1), assistant("One.", 2), *refusal(3), assistant("Two.", 4), *refusal(5)])
-    assert said(msgs) == [("user", "go"), ("assistant", "Two.")], "the reply before the last refusal is the one that waits for a successor"
+def test_a_reply_waits_for_its_hooks_and_shows_when_the_wait_is_over_with_no_summary(tmp_path, monkeypatch):
+    lines = [human("go", 1), assistant("Done.", 2)]
+    clock(monkeypatch, at(2, T.BARE_WAIT - 1))
+    msgs, sel = thread(tmp_path, lines)
+    assert said(msgs) == [("user", "go")] and sel.due() == at(2, T.BARE_WAIT), "a session with no Stop hook record yet: the short wait"
+    clock(monkeypatch, at(2, T.BARE_WAIT + 1))
+    msgs, sel = thread(tmp_path, lines)
+    assert said(msgs) == [("user", "go"), ("assistant", "Done.")] and sel.due() is None
 
 
-def test_only_the_replies_right_before_a_refusal_are_hidden(tmp_path):
-    msgs, _ = thread(tmp_path, [human("go", 1), assistant("Early.", 2), assistant("Late.", 3), *refusal(4), assistant("Final.", 5),
-                                human("and then?", 6), assistant("Then this.", 7)])
-    assert said(msgs) == [("user", "go"), ("assistant", "Final."), ("user", "and then?"), ("assistant", "Then this.")]
+def test_a_session_that_has_hooks_waits_longer_for_a_summary(tmp_path, monkeypatch):
+    lines = [human("one", 1), assistant("First.", 2), passed(2), human("two", 3), assistant("Second.", 4)]
+    clock(monkeypatch, at(4, T.BARE_WAIT + 1))
+    msgs, sel = thread(tmp_path, lines)
+    assert said(msgs) == [("user", "one"), ("assistant", "First."), ("user", "two")] and sel.due() == at(4, T.HOOK_WAIT)
+    clock(monkeypatch, at(4, T.HOOK_WAIT + 1))
+    assert said(thread(tmp_path, lines)[0])[-1] == ("assistant", "Second.")
 
 
-def test_a_reply_before_a_refusal_in_an_earlier_turn_is_not_taken_by_the_owners_next_one(tmp_path):
-    msgs, _ = thread(tmp_path, [human("go", 1), assistant("Answer.", 2), *refusal(3), human("never mind", 4), assistant("Fine.", 5)])
-    assert said(msgs) == [("user", "go"), ("assistant", "Answer."), ("user", "never mind"), ("assistant", "Fine.")]
+def test_a_reply_nothing_refused_shows_when_anything_else_comes_after_it(tmp_path, monkeypatch):
+    clock(monkeypatch, 0.0)                           # no wait is ever over
+    msgs, _ = thread(tmp_path, [human("go", 1), assistant("Done.", 2), human("and?", 3)])
+    assert said(msgs) == [("user", "go"), ("assistant", "Done."), ("user", "and?")]
+    msgs, _ = thread(tmp_path, [human("go", 1), assistant("Done.", 2), assistant("Checking.", 3, stop="tool_use", tool=True)])
+    assert said(msgs) == [("user", "go"), ("assistant", "Done."), ("assistant", "Checking.")]
 
 
-def test_a_refused_reply_that_made_a_tool_call_keeps_what_the_tool_row_drew(tmp_path):
-    """The thread draws no tool row, so there is nothing of it to keep or lose; the words written on the way to the call stay, only the refused reply goes."""
-    lines = [human("go", 1), assistant("Checking.", 2, stop="tool_use", tool=True), tool_result(2), assistant("The answer.", 3), *refusal(4),
-             assistant("The answer, again.", 5)]
+def test_a_reply_written_as_two_lines_waits_as_one(tmp_path, monkeypatch):
+    clock(monkeypatch, 0.0)
+    first, second = assistant("Part one.", 2), assistant("Part two.", 2)
+    msgs, _ = thread(tmp_path, [human("go", 1), first, second, passed(2)])
+    assert said(msgs) == [("user", "go"), ("assistant", "Part one."), ("assistant", "Part two.")]
+    msgs, _ = thread(tmp_path, [human("go", 1), first, second, *refusal(3)])
+    assert said(msgs) == [("user", "go")]
+
+
+def test_a_sidechain_summary_passes_nothing_and_a_sidechain_refusal_drops_nothing(tmp_path, monkeypatch):
+    clock(monkeypatch, 0.0)
+    side = passed(2) | {"isSidechain": True}
+    msgs, _ = thread(tmp_path, [human("go", 1), assistant("Done.", 2), side])
+    assert said(msgs) == [("user", "go")]
+    refused = refusal(3)[0] | {"isSidechain": True}
+    msgs, _ = thread(tmp_path, [human("go", 1), assistant("Done.", 2), refused, passed(3)])
+    assert said(msgs) == [("user", "go"), ("assistant", "Done.")]
+
+
+def test_a_held_ready_answer_is_decided_before_the_hooks_are(tmp_path, monkeypatch):
+    clock(monkeypatch, 0.0)
+    answer = assistant("It is ready.", 4)
+    lines = [human("go", 1), assistant("Done.", 2), passed(2), peer(PEER + "please check", 3), answer, passed(4)]
     msgs, _ = thread(tmp_path, lines)
-    assert said(msgs) == [("user", "go"), ("assistant", "Checking."), ("assistant", "The answer, again.")]
+    assert said(msgs) == [("user", "go"), ("assistant", "Done.")], "an unmarked answer to a delivered message stays out, hooks or not"
+    p = tmp_path / f"{SID}.jsonl"
+    msgs = T.read_tail_page(p, SID, OWNER, 100, released=frozenset({answer["uuid"]}))[0]
+    assert said(msgs) == [("user", "go"), ("assistant", "Done."), ("assistant", "It is ready.")], "a released one shows once its hooks passed"
+    write(p, lines[:-1])
+    msgs = T.read_tail_page(p, SID, OWNER, 100, released=frozenset({answer["uuid"]}))[0]
+    assert said(msgs) == [("user", "go"), ("assistant", "Done.")], "and waits for them like any reply"
+
+
+def test_three_replies_and_two_refusals_leave_the_last(tmp_path, monkeypatch):
+    clock(monkeypatch, at(9))
+    lines = [human("go", 1), assistant("One.", 2), *refusal(3), assistant("Two.", 4), *refusal(5), assistant("Three.", 6), passed(6)]
+    assert said(thread(tmp_path, lines)[0]) == [("user", "go"), ("assistant", "Three.")]
+    assert said(thread(tmp_path, lines[:-1])[0]) == [("user", "go"), ("assistant", "Three.")], "(the wait is over)"
+    clock(monkeypatch, at(6, 1))
+    assert said(thread(tmp_path, lines[:-1])[0]) == [("user", "go")], "and with the hooks of the last one not yet heard from, none shows"
+
+
+def test_the_narration_of_a_refused_turn_keeps_its_place(tmp_path, monkeypatch):
+    clock(monkeypatch, at(9))
+    lines = [human("go", 1), assistant("Checking.", 2, stop="tool_use", tool=True), tool_result(2), assistant("The answer.", 3), *refusal(4),
+             assistant("Checking more.", 5, stop="tool_use", tool=True), tool_result(5), assistant("The answer, again.", 6), passed(6)]
+    assert said(thread(tmp_path, lines)[0]) == [("user", "go"), ("assistant", "Checking."), ("assistant", "Checking more."), ("assistant", "The answer, again.")]
+
+
+def test_the_same_transcript_gives_the_same_thread_however_it_is_read(tmp_path, monkeypatch):
+    clock(monkeypatch, at(9))
+    lines = [human("go", 1), assistant("One.", 2), *refusal(3), assistant("Two.", 4), *refusal(5), assistant("Three.", 6), passed(6),
+             human("more", 7), assistant("Four.", 8), passed(8)]
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, lines)
+    want = [("user", "go"), ("assistant", "Three."), ("user", "more"), ("assistant", "Four.")]
+    first = T.read_tail_page(p, SID, OWNER, 100)[0]
+    assert said(first) == want and T.read_tail_page(p, SID, OWNER, 100)[0] == first, "read again: the same list"
+    assert T.read_fwd(p, SID, OWNER, 0, 100)[0] == first
+    assert said(full(p)) == want
+    clock(monkeypatch, at(9) + 1000)                  # a later clock changes nothing once the hooks have all been heard from
+    assert T.read_tail_page(p, SID, OWNER, 100)[0] == first
+
+
+def test_the_tail_is_read_again_when_the_wait_for_a_reply_s_hooks_is_over(tmp_path, monkeypatch):
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, [human("go", 1), assistant("Done.", 2)])
+    cache: dict = {}
+    clock(monkeypatch, at(2, 1))
+    (msgs, *_), due = T._tail(p, SID, OWNER, 10, cache, False, frozenset())
+    assert said(msgs) == [("user", "go")] and due == at(2, T.BARE_WAIT)
+    clock(monkeypatch, at(2, T.BARE_WAIT + 1))
+    (msgs, *_), due = T._tail(p, SID, OWNER, 10, cache, False, frozenset())
+    assert said(msgs) == [("user", "go"), ("assistant", "Done.")] and due is None, "the file did not change; the clock did"
+
+
+def test_a_range_that_ends_before_the_files_end_lifts_the_reply_that_waits_at_its_end(tmp_path, monkeypatch):
+    """An older page ends at a turn's start: the reply before it has no hook left to hear from, so it shows even though no wait is ever over."""
+    clock(monkeypatch, 0.0)
+    p = tmp_path / f"{SID}.jsonl"
+    first = [human("go", 1), assistant("Done.", 2)]
+    write(p, [*first, human("again", 3), assistant("More.", 4)])
+    cut = len("".join(json.dumps(d) + "\n" for d in first).encode())
+    found, sel = T._scan(p, SID, OWNER, 0, cut)
+    assert said([it["m"] for g in found for it in g]) == [("user", "go"), ("assistant", "Done.")] and sel.hold == []
+    found, sel = T._scan(p, SID, OWNER, 0, TR.complete_end(p))
+    assert said([it["m"] for g in found for it in g]) == [("user", "go"), ("assistant", "Done."), ("user", "again")], "at the file's end the last one waits"
+
+
+def test_a_reply_that_waits_for_its_hooks_keeps_the_turn_open_for_the_view(tmp_path, monkeypatch):
+    p = tmp_path / "projects" / TR.project_slug("/w/demo") / f"{SID}.jsonl"
+    p.parent.mkdir(parents=True)
+    write(p, [human("go", 1), assistant("Done.", 2)])
+    sess = S.Session(pid=1, session_id=SID, name="demo-chat", cwd="/w/demo", status="busy", tmux="")
+
+    def ask(**page) -> dict:
+        return T.answer(name="demo-chat", sess=sess, projects_dir=tmp_path / "projects", owner=OWNER, n=10, before=None, around=None, after=None,
+                        host="", cache={}, **page)
+
+    clock(monkeypatch, at(2, 1))
+    d = ask()
+    assert said(d["messages"]) == [("user", "go")] and d["busy"] is True and 0 < d["later"] <= T.ASK_AGAIN, "held: the page still shows the working state"
+    assert T.is_open(p, SID, OWNER) is True
+    clock(monkeypatch, at(2, T.BARE_WAIT + 1))
+    d = ask()
+    assert said(d["messages"]) == [("user", "go"), ("assistant", "Done.")] and d["busy"] is False and "later" not in d
+    assert T.is_open(p, SID, OWNER) is False
+
+
+def test_each_outcome_of_a_held_reply_is_logged_once_without_its_text(tmp_path, monkeypatch, caplog):
+    import logging
+    T._logged.clear()
+    lines = [human("one", 1), assistant("Kept by summary.", 2), passed(2),
+             human("two", 3), assistant("Refused text.", 4), *refusal(5),
+             human("three", 6), assistant("Kept by a later message.", 7),
+             human("four", 8), assistant("Kept by the wait.", 9)]
+    clock(monkeypatch, at(9, T.HOOK_WAIT + 1))
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, lines)
+    with caplog.at_level(logging.INFO, logger="sala_web"):
+        for _ in range(3):                                    # polls read the same lines again
+            T.read_tail_page(p, SID, OWNER, 100)
+    got = [r.getMessage() for r in caplog.records if r.name == "sala_web" and r.getMessage().startswith("chat thread ")]
+    uuids = {text: next(d["uuid"] for d in lines if d["type"] == "assistant" and d["message"]["content"][0]["text"] == text)
+             for text in ("Kept by summary.", "Refused text.", "Kept by a later message.", "Kept by the wait.")}
+
+    def count(text: str, what: str) -> int:
+        return sum(1 for g in got if uuids[text] in g and what in g)
+
+    assert [count(t, "held;") for t in uuids] == [1, 1, 1, 1]
+    assert count("Kept by summary.", "lifted by summary") == 1
+    assert count("Refused text.", "dropped by refusal (Stop hook feedback)") == 1
+    assert count("Kept by a later message.", "lifted by a later message") == 1
+    assert count("Kept by the wait.", "lifted by wait expiry") == 1
+    assert len(got) == 8, got
+    assert all(SID[:8] in g and "chars)" in g for g in got)
+    assert not any(t.rstrip(".") in g for g in got for t in uuids), "no text of a reply is logged"
+    assert "11111111" in got[0] and SID not in got[0]
+
+
+def test_a_log_line_that_cannot_be_made_never_fails_a_read(tmp_path, monkeypatch):
+    T._logged.clear()
+    odd = {"off": 0, "turn": 1, "m": {"uuid": "r-1", "ts": ts(2), "blocks": [{"kind": "text", "text": None}, {"kind": "text"}]}}
+    clock(monkeypatch, at(2, 1))
+    T._note(T.Selector(SID, OWNER), [odd, {"m": None}, {}], "held")      # a block with no text, and items that are no messages: nothing raises
+    lines = [human("go", 1), assistant("Done.", 2), passed(2)]
+    monkeypatch.setattr(T.log, "info", lambda *a, **k: (_ for _ in ()).throw(ValueError("the log is broken")))
+    T._logged.clear()
+    msgs, _ = thread(tmp_path, lines)
+    assert said(msgs) == [("user", "go"), ("assistant", "Done.")], "the answer comes back whatever the log does"
 
 
 def test_the_texts_never_decide_it(tmp_path):
@@ -783,10 +955,10 @@ def test_the_same_thread_comes_in_pages_and_from_a_tail_read_with_appends(tmp_pa
     q = tmp_path / "grows.jsonl"
     write(q, lines[:-1])                                                    # before the later reply
     msgs, _, end, sel = T.read_tail_page(q, SID, OWNER, 100)
-    assert said(msgs) == [("user", "go"), ("assistant", "One.")]
+    assert said(msgs) == [("user", "go")], "the refused reply is never shown"
     write(q, lines)
     more, _ = T.read_from(q, sel, end)
-    assert said(more) == [("assistant", "Two.")], "an append only adds; the page read again (what the layer does) no longer holds the earlier reply"
+    assert said(more) == [("assistant", "Two.")], "an append only adds, and nothing it adds takes anything back"
     assert said(T.read_tail_page(q, SID, OWNER, 100)[0]) == want
 
 
@@ -830,8 +1002,9 @@ def test_a_stretch_that_shows_nothing_does_not_end_a_page_empty(tmp_path, monkey
 @pytest.mark.parametrize("n", [1, 3, 10_000])
 def test_a_tail_read_and_appends_equal_the_history_wherever_the_file_is_cut(tmp_path, monkeypatch, n, make):
     monkeypatch.setattr(T, "WINDOW_FIRST", 300)
+    monkeypatch.setattr(T, "_now", lambda: 0.0)      # no reply's wait for its Stop hooks is over: only the file decides
     p = tmp_path / f"{SID}.jsonl"
-    raw = [(json.dumps(d) + "\n").encode() for d in make()]
+    raw = [(json.dumps(d) + "\n").encode() for d in [*make(), passed(59)]]      # the last reply's hooks passed
     p.write_bytes(b"".join(raw))
     want = full(p)
     for k in range(len(raw) + 1):
@@ -840,24 +1013,24 @@ def test_a_tail_read_and_appends_equal_the_history_wherever_the_file_is_cut(tmp_
             msgs, _, end, sel = T.read_tail_page(p, SID, OWNER, n)
             p.write_bytes(b"".join(raw))
             more, off = T.read_from(p, sel, end)
-            got = [m for m in msgs + more if m["uuid"] not in sel.hidden]      # an append cannot take back what an earlier read gave: the selector says which
+            got = msgs + more
             assert off == p.stat().st_size and got == want[len(want) - len(got):] and (n < 10_000 or got == want), (k, bool(torn))
 
 
 @pytest.mark.parametrize("make, shown", [(scenario, THREAD), (endings_lines, ENDINGS_THREAD), (commands_lines, COMMANDS_THREAD)],
                          ids=["scenario", "endings", "commands"])
-def test_appends_one_line_at_a_time_equal_the_history(tmp_path, make, shown):
+def test_appends_one_line_at_a_time_equal_the_history(tmp_path, monkeypatch, make, shown):
+    monkeypatch.setattr(T, "_now", lambda: 0.0)      # no reply's wait for its Stop hooks is over: only the file decides
     p = tmp_path / f"{SID}.jsonl"
     p.write_bytes(b"")
     _, _, end, sel = T.read_tail_page(p, SID, OWNER, 10)
     got: list = []
     with p.open("ab") as f:
-        for d in make():
+        for d in [*make(), passed(59)]:                  # the last reply's hooks passed
             f.write((json.dumps(d) + "\n").encode())
             f.flush()
             more, end = T.read_from(p, sel, end)
             got += more
-    got = [m for m in got if m["uuid"] not in sel.hidden]      # an append cannot take back what an earlier read gave: the selector says which
     assert got == full(p) and said(got) == shown
 
 
