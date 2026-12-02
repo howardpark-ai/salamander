@@ -40,6 +40,7 @@ from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 
 from . import appsignin
+from .config import sala_setting
 
 log = logging.getLogger("sala_web")
 
@@ -120,7 +121,7 @@ class Limiter:
 
 
 def _read(env: str) -> bytes | None:
-    path = os.environ.get(env, "")
+    path = sala_setting(env)
     try:
         return Path(path).read_bytes() if path else None
     except OSError:
@@ -147,10 +148,10 @@ class AppGoogle:
         secret = _read(SECRET_ENV)
         self.client_id = cid.decode("utf-8", "replace").strip() if cid is not None else ""
         self._secret = secret.strip() if secret is not None else b""
-        self._allowed_file = os.environ.get(ALLOWED_ENV) or None
+        self._allowed_file = sala_setting(ALLOWED_ENV) or None
         self.azp: frozenset[str] = frozenset()
         azp_ok = True
-        if os.environ.get(AZP_ENV):
+        if sala_setting(AZP_ENV):
             raw = _read(AZP_ENV)
             if raw is None:
                 azp_ok = False                  # a list that was asked for but cannot be read fails closed (the feature stays off)
