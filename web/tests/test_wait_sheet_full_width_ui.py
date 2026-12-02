@@ -8,9 +8,9 @@ flex item beside the buttons, so its sheets could be no wider than the space the
   - 390, 360 and 640 px, each sheet ("Your move", "On it", whose list holds a "Reply ready" row too): the sheet's box is the viewport's width (within 1 px) and
     every card is the sheet's inner width (its width less its side padding, within 1 px);
   - 1000, 1040 and 1280 px: the sheet and its cards are not wider than 920 px (in the tabs' column, as before: its left edge is the tab row's);
-  - Advanced on at 390 px (the drawer's button and the session's label in the bar), the label short ("helper") and long ("backend-reviewer-lane-3-b"), the sheet
-    shut and open: every tab and button is at least 32 x 32 px, the tab row is at least 120 px wide (as before this change), and a press at the centre of
-    every control, the drawer's button and the label included, reaches it;
+  - Advanced on and off at 320, 360, 390 and 640 px, the face as it is and 10% wider, the label short ("helper") and long ("backend-reviewer-lane-3-b"), the sheet shut
+    and open (its (?) in the tab row): every tab and button is at least 32 x 32 px, from 360 px the Your move tab is at least 39 px (its dot and padding) and the On it tab
+    ends before the (?), the tab row is at least 120 px wide, and a press at the centre of every control reaches it;
   - at each of these there is no sideways scroll: the page, the bar and the sheet are no wider than their own box;
   - in light and in dark.
 
@@ -101,33 +101,46 @@ def test_with_a_sheet_open_every_bar_button_and_tab_is_still_the_one_a_press_rea
 
 
 LABELS = [pytest.param("helper", id="short"), pytest.param("backend-reviewer-lane-3-b", id="long")]
-ADV_MEASURE = """((label, panel) => {
+# The tabs' words 10% wider than the page's own face (a CI machine's fonts are not a dev box's): the tabs' room must come from what they need, not from one measurement
+WIDE = "#chat-strip-wait .wait-tab, #v3-rail-who { letter-spacing: .1em !important; }"
+ADV_MEASURE = """((label, panel, advanced, wide) => {
   const root = document.documentElement, who = document.getElementById('v3-rail-who');
-  root.setAttribute('data-v3-advanced', ''); root.setAttribute('data-advanced', ''); who.hidden = false; who.textContent = label;
+  if (wide) { const st = document.createElement('style'); st.textContent = wide; document.head.append(st); }
+  if (advanced) { root.setAttribute('data-v3-advanced', ''); root.setAttribute('data-advanced', ''); who.hidden = false; who.textContent = label; }
   const ids = ['v3-rail-open', 'chat-strip-tab-move', 'chat-strip-tab-onit', 'v3-rail-who', 'shell-btn', 'menu-reload', 'top-menu-btn'], hit = {}, box = {};
   for (const id of ids) { const e = document.getElementById(id), b = e.getBoundingClientRect(), n = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
-    hit[id] = e === n || e.contains(n); box[id] = { w: b.width, h: b.height }; }
-  const sheet = panel && document.getElementById(panel);
-  return { hit, box, bar: document.querySelector('#chat-strip-wait .wait-bar').getBoundingClientRect().width, view: document.documentElement.clientWidth,
-    open: !!sheet && sheet.getClientRects().length > 0, page: [root.scrollWidth, root.clientWidth] };
-})(%s, %s)"""
+    if (!b.width) continue;   // not drawn: the drawer's button with Advanced off, the label on the narrowest phones
+    hit[id] = e === n || e.contains(n); box[id] = { w: b.width, h: b.height, r: b.right }; }
+  const sheet = panel && document.getElementById(panel), wb = document.querySelector('#chat-strip-wait .wait-bar'), help = wb.querySelector('.wait-help');
+  return { hit, box, bar: wb.getBoundingClientRect().width, bar_r: wb.getBoundingClientRect().right, help: help && !help.hidden ? help.getBoundingClientRect().left : null, view: root.clientWidth,
+    cols: getComputedStyle(document.getElementById('v3-bar')).gridTemplateColumns, open: !!sheet && sheet.getClientRects().length > 0, page: [root.scrollWidth, root.clientWidth] };
+})(%s, %s, %s, %s)"""
 
 
+@pytest.mark.parametrize("advanced", [pytest.param(True, id="advanced"), pytest.param(False, id="plain")])
+@pytest.mark.parametrize("wide", [pytest.param(None, id="font"), pytest.param(WIDE, id="wide")])
+@pytest.mark.parametrize("size", [pytest.param((320, 640), id="320"), pytest.param((360, 740), id="360"), pytest.param((390, 844), id="390"), pytest.param((640, 900), id="640")])
 @pytest.mark.parametrize("label", LABELS)
 @pytest.mark.parametrize("opened", [pytest.param(False, id="shut"), pytest.param(True, id="open")])
-def test_with_advanced_on_a_long_session_label_leaves_the_tabs_their_room(served, browser, monkeypatch, label, opened):
-    """The label's column is at most a quarter of the bar and the label ellipsizes, so the tabs keep their width however long the name is."""
-    open_at(browser, served, monkeypatch, "/v3/chat", (390, 844), "dark", doc=api_chat(waiting=waiting(3), motion=lines()))
+def test_with_advanced_on_a_long_session_label_leaves_the_tabs_their_room(served, browser, monkeypatch, label, opened, size, wide, advanced):
+    """The tabs' column is the least that holds the tabs (the Your move dot, the On it tab, and the (?) an open list adds), and the label's column is at most a quarter of the
+    bar and ellipsizes, so the tabs keep their room however long the name is, in a wider face, at every phone width from 360 px; at 320 px the bar is held within the screen."""
+    open_at(browser, served, monkeypatch, "/v3/chat", size, "dark", doc=api_chat(waiting=waiting(3), motion=lines()))
     assert wait_for(browser, "!document.querySelector('#chat-strip-wait').hidden && document.querySelectorAll('#chat-strip-wait .wait-tab').length === 2", 15.0)
     if opened:
         click(browser, ONIT_TAB)
         assert wait_for(browser, "document.getElementById('chat-strip-onit-panel').getClientRects().length > 0", 10.0)
         steady(browser, "#chat-strip-onit-panel")
-    got = browser.evaluate(ADV_MEASURE % (json.dumps(label), json.dumps("chat-strip-onit-panel" if opened else None)))
+    got = browser.evaluate(ADV_MEASURE % (json.dumps(label), json.dumps("chat-strip-onit-panel" if opened else None), json.dumps(advanced), json.dumps(wide)))
     assert got["open"] == opened, got
     assert all(got["hit"].values()), got["hit"]
-    for id, b in got["box"].items():
-        if id != "v3-rail-who":
-            assert b["w"] >= 32 and b["h"] >= 32, (id, got["box"])
-    assert got["bar"] >= 120, ("the tab row was 120 px wide at 390 px before the bar became a grid", got)
     assert got["page"][0] <= got["page"][1] + 1, got
+    roomy = size[0] >= 360 or not advanced   # 320 px with Advanced on: the drawer's button, the tabs and the buttons are all it holds, the tab row is held to 38% of the bar
+    for id, b in got["box"].items():
+        if id != "v3-rail-who" and (roomy or not id.startswith("chat-strip-tab")):
+            assert b["w"] >= 32 and b["h"] >= 32, (id, got)
+    if roomy:
+        move, onit = got["box"]["chat-strip-tab-move"], got["box"]["chat-strip-tab-onit"]
+        assert move["w"] >= 39, ("the Your move tab keeps its dot and its padding", got)
+        assert onit["r"] <= (got["help"] or got["bar_r"]) + 1, ("the On it tab ends before the (?) and the tab row's end", got)
+        assert got["bar"] >= 120, ("the tab row was 120 px wide at 390 px before the bar became a grid", got)
