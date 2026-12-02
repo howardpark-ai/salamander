@@ -242,15 +242,15 @@ spec.loader.exec_module(CLI)
 
 ANCHORS = ["#s=chat-a", "#s=a%2Fb", "#lane=subscription-1", "#sessions", "#schedules", "#machines", "#usage", "#new", "#search", "#search?q=zebra&hours=24",
            "#side=", "#side=from:chat-a", "#side=item%2338"]
-SK = "https://stackshot.example.com"   # joined to a path below, so no literal address reads as a board item link
+WEB = "https://board.example.invalid"   # the board's web address as the setting SALA_STACKSHOT_WEB gives it (a made-up host)
 TAKEN = ANCHORS + ["https://example.com/r", "https://example.com/r#nope", "/", "/mockup/4", "/s/chat-a#x",
-                       "https://stackshot.example.com/board/items/42", "https://stackshot.example.com/board/canvas/17", SK + "/items/43",
-                       "https://stackshot.example.com/canvas/9/", "https://example.com/board/item/1", "https://notstackshot.example.com/board/item/1", "/board/item/42"]
+                       "https://board.example.invalid/board/items/42", "https://board.example.invalid/board/canvas/17", WEB + "/items/43",
+                       "https://board.example.invalid/canvas/9/", "https://example.com/board/item/1", "https://notboard.example.invalid/board/item/1", "/board/item/42"]
 REFUSED = ["#", "#nope", "#s=", "#lane=", "#lane=a&b", "#session", "#sessions2", "#searching", "#side", "#new?x", "s=chat-a", "mockup/4", "//example.com/x",
            "/\\example.com/x", "http://example.com/r", "javascript:alert", "#s=a b", "https://", "", "/" + "x" * 500,
-           "https://stackshot.example.com/board/item/42", "https://stackshot.example.com/board/canvas/abc", "https://stackshot.example.com/items/",
-           "https://stackshot.example.com/board/items/42/../x", "https://stackshot.example.com", "https://stackshot.example.com/", "https://STACKSHOT.example.com/board",
-           "https://stackshot.example.com/board/items/42?x=1", "https://stackshot.example.com/board/items/42#top", "https://stackshot.example.com/../items/1"]
+           "https://board.example.invalid/board/item/42", "https://board.example.invalid/board/canvas/abc", "https://board.example.invalid/items/",
+           "https://board.example.invalid/board/items/42/../x", "https://board.example.invalid", "https://board.example.invalid/", "https://BOARD.example.invalid/board",
+           "https://board.example.invalid/board/items/42?x=1", "https://board.example.invalid/board/items/42#top", "https://board.example.invalid/../items/1"]
 
 
 SETTINGS = [None, "", "SALA_CHAT_SESSION=chat-a\n", 'export SALA_CHAT_SESSION="chat-a"   # note\n', "  SALA_CHAT_SESSION='chat-a'\n",
@@ -280,13 +280,29 @@ def test_no_line_the_cli_keeps_holds_what_a_reply_is_refused_for():
 
 
 @pytest.mark.parametrize("link", TAKEN)
-def test_a_link_that_lands_somewhere_is_taken_by_both(link):
-    assert CLI.link_ok(link) and MO._link_ok(link)
+def test_a_link_that_lands_somewhere_is_taken_by_both(link, monkeypatch):
+    monkeypatch.setenv("SALA_STACKSHOT_WEB", WEB)
+    assert CLI.link_ok(link) and MO._link_ok(link, WEB)
 
 
 @pytest.mark.parametrize("link", REFUSED)
-def test_a_link_that_lands_nowhere_is_refused_by_both(link):
-    assert not CLI.link_ok(link) and not MO._link_ok(link)
+def test_a_link_that_lands_nowhere_is_refused_by_both(link, monkeypatch):
+    monkeypatch.setenv("SALA_STACKSHOT_WEB", WEB)
+    assert not CLI.link_ok(link) and not MO._link_ok(link, WEB)
+
+
+@pytest.mark.parametrize("web", ["", "not an address", "http://board.example.invalid", "https://other.example.invalid/x"])
+def test_with_no_board_host_set_no_address_is_held_to_the_board_forms(web, monkeypatch):
+    monkeypatch.setenv("SALA_STACKSHOT_WEB", web)
+    link = "https://board.example.invalid/board/item/42"   # refused above, where the board's host is set
+    assert CLI.link_ok(link) and MO._link_ok(link, web)
+
+
+def test_the_page_marks_a_done_line_that_links_an_item_on_the_board_host():
+    assert MO.board_item(WEB + "/board/items/42", WEB) == "42" and MO.board_item(WEB + "/items/43/", WEB + "/") == "43"
+    for link in (WEB + "/board/items/42?x=1", "https://example.com/item/9", "/items/9", None):
+        assert MO.board_item(link, WEB) is None
+    assert MO.board_item(WEB + "/items/9", "") is None
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")

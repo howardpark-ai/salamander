@@ -986,7 +986,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 rows = _live_and_sleeping()
                 sess = next((x for x in rows if x.name == name), None)
                 path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
-                lines = MO.read_lines(settings.motion_dir, name)
+                lines = MO.read_lines(settings.motion_dir, name, settings.stackshot_web)
                 replies = chat_cache.setdefault("replies", {})
                 # the reply a row sala derived itself points at (chatpending.py, case B) may be released as a real ready line's may
                 derived = CP.derived_ready_now(sess, settings.projects_dir, owner_name(), lines, int(time.time() * 1000), TZ.zone(), replies)

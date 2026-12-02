@@ -251,22 +251,27 @@ $S add "a" --for $W >/dev/null; $S add "b" --for $W >/dev/null
 out=$($S done 1 --link https://example.com/r --for $W 2>&1); rc=$?
 [ "$rc" = 0 ] && has "$out" "motion: done: a" && has "$out" "link is not kept" && [ "$($S list --for $W)" = "1. b" ] && ok "elsewhere: done N with a link takes the line off and says the link is not kept" || bad "elsewhere link: rc=$rc [$out]"
 $S done 1 --link "javascript:alert" --for $W >/dev/null 2>&1; [ $? = 2 ] && [ "$(count)" = 1 ] && ok "elsewhere: a bad link is still refused" || bad "elsewhere bad link"
-# stackshot's own host takes only an item or a canvas address (STACK_FORMS); other hosts and paths are as before
-stk=https://stackshot.example.com
+# the board's own host (the web address in SALA_STACKSHOT_WEB) takes only an item or a canvas address (STACK_FORMS); other hosts and paths are as before
+stk=https://board.example.invalid
+export SALA_STACKSHOT_WEB=$stk
 bad_l=""
 for l in "$stk/board/items/42" "$stk/board/canvas/17" "$stk/items/43" "$stk/canvas/9/" "https://example.com/board/item/1"; do
     $S add "s" --for $W >/dev/null 2>&1
     $S done "s" --link "$l" --for $W >/dev/null 2>"$T/err"; rc=$?
     [ "$rc" = 0 ] || bad_l="$bad_l [$l rc=$rc]"
 done
-[ -z "$bad_l" ] && ok "a stackshot item or canvas address (four forms) and another host's any path are taken" || bad "stackshot taken:$bad_l"
+[ -z "$bad_l" ] && ok "a board item or canvas address (four forms) and another host's any path are taken" || bad "board taken:$bad_l"
 bad_l=""
 for l in "$stk/board/item/42" "$stk/board/canvas/abc" "$stk/items/" "$stk/board/items/42/../x" "$stk" "$stk/board/items/42?x=1"; do
     $S add "s" --for $W >/dev/null 2>&1
     $S done "s" --link "$l" --for $W >/dev/null 2>"$T/err"; rc=$?
     [ "$rc" = 2 ] && has "$(cat "$T/err")" "/<board>/items/N" && has "$(cat "$T/err")" "/<board>/canvas/N" && has "$(cat "$T/err")" "/items/N" || bad_l="$bad_l [$l rc=$rc]"
 done
-[ -z "$bad_l" ] && ok "any other path on the stackshot host is refused (exit 2) with the accepted forms named" || bad "stackshot refused:$bad_l"
+[ -z "$bad_l" ] && ok "any other path on the board host is refused (exit 2) with the accepted forms named" || bad "board refused:$bad_l"
+# no board host set (the setting empty): no address is the board's, so the item-shaped forms are held to nothing and any https address is taken
+SALA_STACKSHOT_WEB= $S done "s" --link "$stk/board/item/42" --for $W >/dev/null 2>&1; [ $? = 0 ] && ok "no board host set: an address is not held to the board forms" || bad "no board host set"
+$S add "s" --for $W >/dev/null 2>&1
+unset SALA_STACKSHOT_WEB
 $S done "s" --for $W >/dev/null 2>&1   # the last refused line off again
 $S add "c" --for $W >/dev/null; out=$($S done "c" --for $W 2>"$T/err"); rc=$?
 [ "$rc" = 0 ] && ! has "$(cat "$T/err")" "warning" && [ "$(count)" = 1 ] && ok "elsewhere: done without --link prints no warning (the line is taken off)" || bad "elsewhere no link: rc=$rc err=[$(cat "$T/err")]"

@@ -26,23 +26,40 @@ MAX_FILE = 64 * 1024
 LINK_MAX = 500
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 ITEM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9#._-]{0,79}")   # the same rule as lib/motion.py: a board item's shown id
-# a host whose first label is stackshot: only an item or a canvas (the same rule as lib/motion.py; a made-up path there is a "not found" on the board)
-STACK_HOST_RE = re.compile(r"https://stackshot\.[^/?#@\s]+", re.I)
+# the board's own host (the host of the web address, settings.stackshot_web): only an item or a canvas (the same rule as lib/motion.py; a made-up path there is a "not found" on the board)
+AUTH_RE = re.compile(r"https://([^/?#@\s]+)", re.I)
 STACK_PATH_RE = re.compile(r"(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?/(?:items|canvas)/[0-9]+/?")
 # an https address; a path on this site ("//host", and "/\host" which a browser reads the same way, are another site); or one of the page's own "#..." views,
 # the forms static/address.js reads (any other anchor would open the app's root)
 LINK_RE = re.compile(r"https://\S+|/(?![/\\])\S*|#(?:sessions|schedules|machines|usage|new|search(?:\?\S*)?|side=\S*|(?:s|lane)=[^&\s]+)")
 
 
-def _link_ok(raw: object) -> bool:
-    """The same rule as lib/motion.py: an https address, an in-app path or one of the page's own anchors, no white space, at most LINK_MAX characters."""
+def _link_ok(raw: object, web_base: str = "") -> bool:
+    """The same rule as lib/motion.py: an https address, an in-app path or one of the page's own anchors, no white space, at most LINK_MAX characters;
+    on the board's host (the one of web_base, none when empty) only an item or a canvas."""
     if not isinstance(raw, str) or len(raw) > LINK_MAX or LINK_RE.fullmatch(raw) is None:
         return False
-    m = STACK_HOST_RE.match(raw)
-    return m is None or STACK_PATH_RE.fullmatch(raw[m.end():]) is not None
+    b = AUTH_RE.match(web_base.strip())
+    m = AUTH_RE.match(raw)
+    if b is None or m is None or m.group(1).lower() != b.group(1).lower():
+        return True
+    return STACK_PATH_RE.fullmatch(raw[m.end():]) is not None
 
 
-def _rows(doc: object) -> list[dict]:
+ITEM_PATH_RE = re.compile(r"(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?/items/([0-9]+)/?")
+
+
+def board_item(raw: object, web_base: str) -> str | None:
+    """The item's number when `raw` is an item address on the board's host (the one of web_base), else None: the page opens such a link in its item sheet."""
+    b = AUTH_RE.match(web_base.strip())
+    m = AUTH_RE.match(raw) if isinstance(raw, str) else None
+    if b is None or m is None or m.group(1).lower() != b.group(1).lower():
+        return None
+    p = ITEM_PATH_RE.fullmatch(raw[m.end():])
+    return p.group(1) if p else None
+
+
+def _rows(doc: object, web_base: str = "") -> list[dict]:
     """The rows of a parsed file, each a dict with its text and at (and done, link when marked); a malformed row is skipped."""
     rows = doc.get("lines") if isinstance(doc, dict) else None
     out: list[dict] = []
@@ -69,7 +86,7 @@ def _rows(doc: object) -> list[dict]:
             if isinstance(done, bool) or not isinstance(done, int) or not 0 < done < 10**11:
                 continue
             row["done"] = done
-            if _link_ok(r.get("link")):
+            if _link_ok(r.get("link"), web_base):
                 row["link"] = r["link"]
         out.append(row)
     return out[:MAX_STORED]
@@ -106,11 +123,11 @@ def _load(root: Path, session: str) -> object:
         return None
 
 
-def read_lines(root: Path, session: str) -> list[dict]:
+def read_lines(root: Path, session: str, web_base: str = "") -> list[dict]:
     """`session`'s lines, oldest first: [{"text", "at"}] for an open line (plus "ready" when marked ready), plus "done" (and "link") for a done one; [] for no file, a file that is
     not the format, or a name that is no session name. The file is opened without following a link and read only when it is a regular file of
     a sane size."""
-    return _rows(_load(root, session))
+    return _rows(_load(root, session), web_base)
 
 
 def confirm(root: Path, session: str, text: str, at: int) -> str:

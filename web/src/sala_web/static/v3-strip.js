@@ -48,18 +48,17 @@
     return b;
   }
 
-  // a done line with no board item, whose result link is a stackshot item address (the form lib/motion.py takes): its title opens the item's sheet like an item row's,
+  // a done line with no board item, whose result link is an item address on the board (the server marks it: data-board-item, the number): its title opens the item's sheet like an item row's,
   // and its arrow stays the link that opens the address in a new tab. The sheet reads by the number alone (api/v3/item/<key>), as an item row's does. Any other link
   // (a canvas, another host, a path in this page) is left as it is.
-  const ITEM_LINK = /^https:\/\/stackshot\.[^/?#@\s]+(?:\/[A-Za-z0-9][A-Za-z0-9._-]*)?\/items\/([0-9]+)\/?$/i;
   function doneTitle(row, subj) {
     const t = subj.querySelector(":scope > span.wait-title");
     const a = row.classList.contains("mine-row") ? row.querySelector(".wait-meta > a.mine-result") : null;
-    const m = t && !subj.querySelector(":scope > .wait-id") && a ? ITEM_LINK.exec(a.getAttribute("href") || "") : null;
-    if (!m) return;
+    const m = t && !subj.querySelector(":scope > .wait-id") && a ? a.getAttribute("data-board-item") : null;
+    if (!m || !/^[0-9]+$/.test(m)) return;
     const b = button(Object.assign(document.createElement("a"), { textContent: t.textContent }), subj);
     b.dataset.id = "";
-    b.dataset.key = m[1];
+    b.dataset.key = m;
     b.dataset.url = a.getAttribute("href");
     t.replaceWith(b);
   }
