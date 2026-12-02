@@ -797,7 +797,7 @@ function chatMineRow(m, d) {
   const meta = [el("span", { class: "mine-state", ...tx("chat.mine.done") })];
   if (m.link) {
     const web = m.link.startsWith("https://");
-    meta.push(el("a", { class: "wait-link mine-result", href: m.link, text: tl("chat.mine.result"), ...(web ? { target: "_blank", rel: "noopener noreferrer" } : {}) }));
+    meta.push(el("a", { class: "wait-link mine-result", href: m.link, text: tl("chat.mine.result"), ...(m.boardItem ? { "data-board-item": m.boardItem } : {}), ...(web ? { target: "_blank", rel: "noopener noreferrer" } : {}) }));
   } else if (m.jump) {
     const go = el("button", { type: "button", class: "wait-link mine-result", text: tl("chat.mine.result") });
     go.addEventListener("click", () => openAt(d.session, m.jump.uuid, { pos: m.jump.pos, session: m.jump.session, chat: true }));

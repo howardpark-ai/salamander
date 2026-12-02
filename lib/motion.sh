@@ -28,7 +28,7 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           page shows its lines. The chat session's (setting SALA_CHAT_SESSION) line is not removed: it waits, with the time it was done and its
           result link, in the owner's "my turn" list on the chat page until he confirms it or replies to it there. --link URL: the result's address, one of: https,
           an in-app path /..., or one of the page's anchors (#s=SESSION, #lane=ID, #sessions, #schedules, #machines, #usage, #new, #search,
-          #search?QUERY, #side=...); anything else is refused. On a host whose first label is stackshot only an item or canvas address is taken
+          #search?QUERY, #side=...); anything else is refused. On the board's own host (the web address in the setting SALA_STACKSHOT_WEB) only an item or canvas address is taken
           (path /<board>/items/N, /<board>/canvas/N, /items/N or /canvas/N); the page opens an item address in its item sheet. Without --link the page links the first chat reply at or after the done time.
           On a turn the owner did not start that can be a reply he never sees, so the chat session's done without --link prints a warning on stderr (the line is still marked done, exit 0).
   ready   marks an open line ready, by its exact text or by its number in `list`: the answer is there. The line stays OPEN (it is not moved to the done
@@ -80,7 +80,7 @@ case "${1:-}" in
     -*) echo "salamander motion: unknown option '$1'" >&2; motion_usage >&2; exit 2 ;;
     *) echo "salamander motion: unknown verb '$1' (add, done, ready, drop, clear, list, notify)" >&2; motion_usage >&2; exit 2 ;;
 esac
-export SALA_STATE_DIR
+export SALA_STATE_DIR SALA_STACKSHOT_WEB   # the board's web address: the host that --link holds to item and canvas addresses (lib/motion.py)
 # the session this runs in, from sala's registry (the same walk up to the claude process `sala ready` makes); empty outside a session, and the
 # program then asks for --for
 if [ -z "${SALA_MOTION_SELF:-}" ]; then

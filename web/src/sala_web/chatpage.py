@@ -336,11 +336,14 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 if len(counts) > 8:
                     counts.clear()
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines, ask, rep)
-    lines = MO.read_lines(motion_dir, name)
+    lines = MO.read_lines(motion_dir, name, web_base)
     mine = []
     known = known_items(board_doc, your_move)
     for r in (x for x in lines if "done" in x):
         row = with_item(r, known, web_base)
+        num = MO.board_item(row.get("link"), web_base)
+        if num is not None:
+            row["boardItem"] = num   # the page opens this link in its item sheet (v3-strip.js), by the number alone
         if "link" not in row and path is not None:
             # a done time is epoch seconds (motion.py); the transcript's times are milliseconds (chatturns._ms)
             hit = reply_pos(path, r["done"] * 1000, status in ("busy", "waiting"), replies)

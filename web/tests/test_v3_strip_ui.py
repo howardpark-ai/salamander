@@ -10,7 +10,7 @@ What is held:
     node after the strip is drawn again, and the row's own arrow still opens it; the done line's confirm still posts; the tabs show both counts; at 390 and
     1280 px, light and dark, a title is in the text colour at 4.5:1 or more over its row, at least 44 px high at 390, the longest title (80 characters) is
     cut with an ellipsis, and no row or page is wider than the window; the page at `/` keeps its links and has no button, no facts;
-  - a done line with no board item whose result link is a stackshot item address (`/<board>/items/N`, `/items/N`) has a title button that raises `v3:open-item`
+  - a done line with no board item whose result link is an item address on the board's host (the server marks it, boardItem) (`/<board>/items/N`, `/items/N`) has a title button that raises `v3:open-item`
     with key N and opens no window, and keeps its arrow as a link to the address in a new tab; a done line with a canvas link, another host, or a board item keeps
     its plain title or its link as before.
 
@@ -301,19 +301,21 @@ def test_a_press_anywhere_in_the_open_panels_box_keeps_it_and_a_press_in_the_cha
 
 
 
-SK = "https://stackshot.example.com"   # joined to a path below
-DONE_LINES = [("Item one", "https://stackshot.example.com/board/items/42"), ("Item two", SK + "/items/43/"),
-              ("Canvas", "https://stackshot.example.com/board/canvas/17"), ("Elsewhere", "https://example.com" + "/items/9"),
-              ("Has an item", "https://stackshot.example.com/board/items/55")]
+SK = "https://board.example.invalid"   # a made-up board host, joined to a path below
+DONE_LINES = [("Item one", "https://board.example.invalid/board/items/42"), ("Item two", SK + "/items/43/"),
+              ("Canvas", "https://board.example.invalid/board/canvas/17"), ("Elsewhere", "https://example.com" + "/items/9"),
+              ("Has an item", "https://board.example.invalid/board/items/55")]
 DONE_ROWS = """(() => [...document.querySelectorAll('#chat-strip-wait-panel .mine-row')].map((r) => { const b = r.querySelector('.wait-subj .v3-title'), a = r.querySelector('.wait-meta a.mine-result');
   return { button: b ? { key: b.dataset.key, text: b.textContent } : null, plain: !!r.querySelector('.wait-subj > span.wait-title'),
     arrow: a ? { href: a.getAttribute('href'), target: a.getAttribute('target') } : null }; }))()"""
 
 
-def test_a_done_line_with_a_stackshot_item_link_opens_the_item_sheet_and_keeps_its_arrow(served, browser, monkeypatch):
+def test_a_done_line_with_a_board_item_link_opens_the_item_sheet_and_keeps_its_arrow(served, browser, monkeypatch):
     now = int(time.time())
     mine = [{"text": t, "at": now - 900, "done": now - 600 - i, "link": u} for i, (t, u) in enumerate(DONE_LINES)]
-    mine[4]["item"] = {"id": "demo#55", "url": "https://stackshot.example.com/board/items/55"}
+    for i, n in ((0, "42"), (1, "43"), (4, "55")):
+        mine[i]["boardItem"] = n   # the server's mark (chatpage.py): the page reads the number, not the address
+    mine[4]["item"] = {"id": "demo#55", "url": "https://board.example.invalid/board/items/55"}
     open_v3(browser, served, monkeypatch, DESKTOP, doc=api_chat(waiting=[{"id": "demo#5", "subject": "Approve", "url": FRAME_ORIGIN + "/items/5"}], motion=[], mine=mine))
     browser.evaluate(OPENED)
     open_list(browser, MOVE_TAB)
