@@ -103,6 +103,9 @@ none itself):
                                   org, stale, staleDays, pauseEnded} or null: the limit Anthropic's threshold emails announce, from
                                   the file the briefing job keeps in sala's state dir (spend.py read_api_limit; null when it is
                                   missing or unreadable)
+  GET  /api/account               the signed-in account of this request (account.py), asked of the sign-in proxy with the request's gate cookie:
+                                  {"email": addr | null, "source": bool} (+ "signOut", "switch": the menu rows' paths, when source); source is false (SALA_ACCOUNT_SOURCE
+                                  unset, the default) -> no call, email null. Read-only, no-store; a source that fails is a null email
   GET  /api/usage?week=<0|1|2>    the Overview's Usage analysis tab (usage.py): what the Claude Code replies on THIS machine cost, at list prices, over one weekly
                                   range (0 = the running week, 1 and 2 = seven days back each; a week runs from one weekly reset of the subscription lane to the
                                   next), counted from the transcripts under ~/.claude/projects and each second login's folder, subagents included (no AWS or Anthropic
@@ -372,6 +375,7 @@ from . import wheresight as WS
 from . import colors as CLR
 from . import apicredit as AC
 from . import appsignin as AS
+from . import account as ACC
 from . import credit as CR
 from . import debuglog as DL
 from . import keylog as KL
@@ -3436,6 +3440,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     static_app = RevalidatedStatic(directory=STATIC)
     app_signin = AS.AppSignin()
+    account = ACC.Account(settings.state_dir)
+
+    async def api_account(request: Request) -> Response:
+        # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
+        # paths the menu's rows go to when a source is set. Read-only, no-store; a source that fails is a null email, never an error.
+        doc = await run_in_threadpool(account.answer, request.headers.get("cookie"))
+        return JSONResponse(doc, headers={"Cache-Control": "no-store"})
+
     routes = [
         # the old page's addresses open the page at /v3 (a 302 to the same path under /v3, the query kept); the old page itself is served under /old/
         Route("/", to_v3),
@@ -3470,6 +3482,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/op/{id:path}", op_log_app),
         Route("/op", op_log_app),
         Route("/api/config", config),
+        Route("/api/account", api_account),
         Route("/sessions", sessions_page),
         Route("/api/sessions", list_sessions),
         Route("/api/overview", overview),
@@ -3594,6 +3607,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.schedules = schedules
     app.state.outbox = outbox
     app.state.app_signin = app_signin
+    app.state.account = account
     return app
 
 

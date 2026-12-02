@@ -5,6 +5,7 @@
    dim title over ONE box that holds its rows, and the gap between two sections is wider than the gap between two rows, so what belongs to what shows at a
    glance. A title is never said again by its first row:
 
+     Account     the signed-in email, Sign out, Switch account   only where the server has an account source (api/account, account.py); see below
      Screens     Chat, Overview, Pages            links to the page's own views (app.js goes to them in place); the open one has a tick; then "Open the old page" (/old/, a full-page navigation)
      (search)    the sidebar's box, #side-q       no title: the box is the row. The same form and input, moved: Ctrl+K and "/" and Enter work as they did
      View        Theme                            one icon button that steps Auto, Light, Dark (the page's own #menu-view keeps its Chat / Terminal switch for Advanced)
@@ -111,6 +112,43 @@
   window.addEventListener("resize", () => closeTip());
   I.onChange(() => { if (tipBtn) { tip.textContent = I.t(tipBtn.dataset.tip); placeTip(); } });
 
+  /* ---- Account: who the sign-in proxy says this browser is (api/account), asked when the page opens and again when the menu opens after 30 s. No source set on the server (the default) = no section at all.
+     A source with no one signed in = one grey row. The two rows go to the proxy's own paths, which the server hands over (settings, not written here). A letter in a
+     circle, never a picture: a provider's picture would be a request to a third party ---- */
+  const accId = el("div", { class: "v3-row v3-acc-id" });
+  const accDot = el("span", { class: "v3-acc-dot", "aria-hidden": "true" });
+  const accMail = el("span", { class: "v3-grow v3-acc-mail" });
+  const accNone = el("div", { class: "v3-row v3-acc-none", text: "v3.menu.notSignedIn", hidden: "" });
+  const accOut = el("a", { class: "v3-row v3-acc-link", id: "v3-acc-out", href: "/oauth2/sign_out", text: "v3.menu.signOut", hidden: "" });
+  const accSwitch = el("a", { class: "v3-row v3-acc-link", id: "v3-acc-switch", href: "/oauth2/sign_out", text: "v3.menu.switchAccount", hidden: "" });
+  accId.append(accDot, accMail);
+  const accTip = tipButton("v3.menu.accountTip");   // in the row only while someone is signed in
+  accId.hidden = true;
+  const sAccount = section("account", "v3.menu.account", accId, accNone, accOut, accSwitch);
+  sAccount.hidden = true;
+  let accSeq = 0, accAt = 0;
+  async function paintAccount() {
+    const seq = ++accSeq;
+    accAt = Date.now();
+    let doc = null;
+    try {
+      const r = await fetch("api/account", { cache: "no-store" });
+      if (r.ok) doc = await r.json();
+    } catch { /* the section stays as it was */ }
+    if (seq !== accSeq || !doc) return;
+    const email = typeof doc.email === "string" && doc.email ? doc.email : "";
+    sAccount.hidden = !doc.source;
+    accId.hidden = !email;
+    accNone.hidden = !!email;
+    accOut.hidden = accSwitch.hidden = !email;
+    if (!email) { if (tipBtn === accTip) closeTip(); accTip.remove(); return; }
+    accId.append(accTip);
+    accMail.textContent = email;
+    accDot.textContent = (Array.from(email)[0] || "").toUpperCase();
+    if (typeof doc.signOut === "string") accOut.setAttribute("href", doc.signOut);
+    if (typeof doc.switch === "string") accSwitch.setAttribute("href", doc.switch);
+  }
+
   /* ---- Screens ---- */
   const addr = window.SalaAddress;
   const screens = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions"], ["pages", "v3.menu.pages", "#schedules"]];
@@ -191,12 +229,14 @@
   /* ---- the order: Screens, Search, View, Settings, Advanced; the version line is last (v3-menu.css) ---- */
   menu.insertBefore(sScreens, view);   // after the hidden Session section: the first group has no rule above it (v3-bar.css)
   menu.insertBefore(sSearch, view);
+  menu.insertBefore(sAccount, sScreens);   // the first group
   view.after(sSettings, sAdvanced);
   menu.append(tip);   // inside the menu: a press on the box is not "outside" for the page's own click-outside handler
 
   // what the menu shows is read when it opens: the saved switch (the page's copy of the prefs), the open view, the pressed colour
   function onOpen() {
     adv.checked = known();
+    if (Date.now() - accAt > 30000) paintAccount();   // asked once when the page opens; again on opening the menu only when that answer is 30 s old (the server keeps one for 60 s)
     // Chat is the chat session's own view (the page's api/chat names it); with none named, the root, which the address opens as the chat
     const chat = typeof chatView !== "undefined" && chatView.data && chatView.data.session;
     if (addr) links[0].setAttribute("href", addr.path(chat ? "#chat" : "") || "v3");   // the chat session's chat view (#chat), not its plain session view
@@ -209,5 +249,6 @@
     pinHidden();
     if (document.body.classList.contains("top-menu-open")) onOpen(); else closeTip();
   }
+  paintAccount();
   if (window.MutationObserver) new window.MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ["class"] });
 })();

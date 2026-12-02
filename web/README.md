@@ -1077,6 +1077,45 @@ the fold: on a 360 px phone a short name keeps Shell in the bar and "demo-docs-m
 `tests/test_header_layout.py`). Reload, the badge and the ⋯ button are hidden in the Overview, where no session is open (the
 Overview has its own Reload).
 
+## The account in the menu
+
+When a sign-in proxy stands in front of sala-web (*A sign-in with an account*, `docs/web-proxy.md`), the **⋯** menu of the page at `/v3` shows who is
+signed in: an **Account** section at the top, above Screens. It holds a circle with the first letter of the address and the address itself (cut with an
+ellipsis when it is long), a **?** button whose click tooltip says "Signed in through this site's gate. Only this machine sees it.", and two rows:
+**Sign out** and **Switch account**. There is no picture: a provider's picture would be a request to a third party, and sala makes none. With a source set
+and nobody signed in the section is one grey row, "Not signed in here". With no source (the default) the section is not drawn and the menu is as it was.
+The old page at `/old/` has no Account section. No new button is in the bar: at 390 px it is the existing ⋯ menu.
+
+How it knows: sala-web has no sign-in of its own, so on `GET /api/account` it forwards the request's own gate cookie (the `__Host-sala_signin*` and
+`CF_Authorization` cookies, the ones *The app sign-in* handles, and no other cookie) to the proxy's `/oauth2/userinfo` and reads the `email` of the answer. The
+answer is `{"email": "<address>" | null, "source": true | false}`, plus `signOut` and `switch` (the two paths) when a source is set, with `Cache-Control:
+no-store`. Any failure (no source, no cookie, a refusal, a proxy that is down or slow, an answer that is not an address) is `null`, never an error of the page.
+The page asks once when it opens and again when the menu is opened after 30 s.
+
+Settings (the environment, else a line `NAME=value` of sala's config file; read on each request, so a change needs no restart):
+
+| Setting | Default | What it is |
+|---|---|---|
+| `SALA_ACCOUNT_SOURCE` | unset = off | the proxy's unix socket (an absolute path, e.g. `/run/user/1000/oauth2-proxy/oauth2-proxy.sock`, asked for `/oauth2/userinfo`), or the http(s) URL of its userinfo endpoint. Anything else is off. The socket's owner must be the user that runs sala-web: the shipped unit has no sandbox that would stop it |
+| `SALA_ACCOUNT_SIGN_OUT_PATH` | `/oauth2/sign_out` | where **Sign out** goes: a path on this site (`GET`; the proxy clears its cookie and answers a 302) |
+| `SALA_ACCOUNT_SWITCH_PATH` | `/oauth2/sign_out?rd=%2Foauth2%2Fstart` | where **Switch account** goes: the same sign-out, then the proxy's sign-in page. A value that is not a path of this site (a full address, `//host`) is ignored for the default |
+
+What is kept: the answer for a cookie, in memory for 60 s (a failure for 5 s), under a SHA-256 of the gate cookies as forwarded, at most 256. The cookie and
+its hash are never written to disk, never logged and never answered.
+
+**The sign-in log.** When an address is verified for a cookie this process has not seen before, one line is appended to `signins.log` in sala-web's state
+folder (`$XDG_STATE_HOME/sala-web`, default `~/.local/state/sala-web`, or `SALA_WEB_STATE_DIR`), and the same line goes to sala-web's log (the journal):
+
+```
+2026-12-02T09:30:00+09:00 signin email=a@example.com source=gate-cookie-first-seen
+```
+
+The time is the zone of `SALA_TZ` (else the machine's own), with its offset. The file is mode 0600 and rotates at 1 MB, keeping `signins.log.1` and
+`signins.log.2`. This is **first seen by sala-web, not the login moment**: a cookie that was signed in an hour ago is logged when its first request
+arrives here, and a restart of sala-web forgets what it saw, so each live session is logged once more after one. The gate's own journal (the proxy's) has
+the login moment. Tests: `web/tests/test_account.py` (the source, the cache, the failure cases, the log and its mode, the route) and
+`web/tests/test_account_ui.py` (the menu, in a browser, CI only).
+
 ## Board items
 
 The page reads each live session's open stackshot items for one thing: the **New session** form's board item picker, which lists
@@ -2770,6 +2809,7 @@ part of `web/`.
 | `GET /op/<id>` | the log of one `sala op` operation (*Operation log pages*); `text/plain; charset=utf-8`, the last 256 KB, 404 `no such log` for anything else, the private headers on every response |
 | `GET /sessions` | redirects to `./overview`, the Overview |
 | `GET /api/config` | `terminalUrl`, the page's `version` and its style sheets' `styles` (hashes of the files' content, *Deploying*; a change of `version` makes an open page ask for a reload, a change of `styles` is swapped in place) and the server's `commit`, `shellSession` (sala's `SALA_SHELL_SESSION`, default `sala-shell`), `host` (this machine's short hostname) and the time zone every time in the page is shown in: `timezone` (`SALA_TZ`, `""` = the viewer's own zone), `tzLabel` (the zone's abbreviation now: IST, CEST, UTC) and `tzOffsetMin` (its UTC offset in minutes now) |
+| `GET /api/account` | who the sign-in proxy says the request's cookie belongs to (*The account in the menu*): `{"email": <address> or null, "source": <whether `SALA_ACCOUNT_SOURCE` is set>}`, plus `signOut` and `switch` (the menu rows' paths) when it is; `no-store`; a source that fails is a null `email`, never an error |
 | `GET /api/sessions` | live sessions as `scopes` → project `groups` → `sessions` (front agents first; a role other than front or back sorts after them); `Unregistered` last; also `groups`, the same projects as a flat list; every session carries `agentId` (sala's permanent id for the agent, from the registry `sessions.json`: the key of the saved order; absent when the registry has no row) and `aliases` (the names the agent had, only with `agentId` and when it has any), and `unread_count` (an integer, 0 to 10: the replies written since the owner last opened it, the front agent and sessions with no role only; 10 means 10 or more and the page shows 9+) and `unread` (`unread_count > 0`) (*The unread reply count*, *Sidebar*) |
 | `GET /api/quota` | each account lane's (subscription-1, subscription-2) usage limits from Anthropic's usage endpoint, with the sign-in token read from the lane's `.credentials.json` (never refreshed, written or kept). Served at once from the last good answer per lane (`refreshing`, `pending` as for `/api/credit`), refreshed every 5 minutes in the background and kept in `state_dir/quota-<lane>.json` (a file an earlier version saved as `quota-max.json` or `quota-team.json` is read while the new one is not there; limits, plan, `fetchedAt` and a pending wait only). `fetchedAt` (epoch ms) is the last good reading and stays on the answer while refreshes fail; a lane the dormant record lists is `{lane, dormant, plan?, fetchedAt?}` with the `fetchedAt` of its saved answer, absent when it never answered (the card's last line, "updated 7 min ago"). A failed refresh keeps the lane's answer and adds `error` (plain words), `errorKind` and `nextTry` (epoch ms): `rate_limited` is a 429, tried again when its `Retry-After` says (seconds or an HTTP date, clamped to a minute and 3 hours), else after 2, 4, 8, 16, then 30 minutes; `failed` is another status, no network or an unreadable answer, after 1, 2, 4, 8, 16, then 30 minutes; `sign_in` is no sign-in on the lane or one expired, nothing sent, looked at again at the next poll. A success resets the series; each lane counts its own; the wait is saved with the answer (`nextTry`, `errorKind`), so a restart keeps waiting and sends nothing until it is over. |
 | `GET /api/lane-names` | the lanes' display names as sala says them: `{"lanes": [{"code", "display", "aliases"}]}` (`lanenames.py`). Taken from `sala lane names --json` (4 s at most), else `lane-names.json` in sala's state directory, else the last good table this process had, else the codes alone (display = code); kept 60 s. This app holds no display name of its own; the page draws a lane's pill from here (`laneLabel` in `shared.js`, lower case). Read-only; no path, no secret |

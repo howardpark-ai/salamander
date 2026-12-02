@@ -151,5 +151,22 @@ html[data-ui="v3"] #top-tools .v3-tip {
 }
 html[data-ui="v3"] #top-tools .v3-tip[hidden] { display: none; }
 
+/* Account (v3-menu.js paintAccount): a letter in a circle, the email cut with an ellipsis, and the two rows; every colour is a page variable, so light, dark and
+   the colour tool follow. A hidden part stays hidden whatever display the rule above gives it */
+html[data-ui="v3"] #top-tools .v3-sec[hidden],
+html[data-ui="v3"] #top-tools .v3-acc-id[hidden],
+html[data-ui="v3"] #top-tools .v3-acc-none[hidden],
+html[data-ui="v3"] #top-tools .v3-acc-link[hidden] { display: none; }
+html[data-ui="v3"] #top-tools .v3-acc-id { gap: 12px; }
+html[data-ui="v3"] #top-tools .v3-acc-dot {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 28px; height: 28px; border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 22%, var(--bg)); color: var(--text); border: 1px solid var(--border); font-size: 13px; font-weight: 600; line-height: 1;
+}
+html[data-ui="v3"] #top-tools .v3-acc-mail { overflow: hidden; text-overflow: ellipsis; }
+html[data-ui="v3"] #top-tools .v3-acc-none { color: var(--muted); }
+html[data-ui="v3"] #top-tools a.v3-acc-link { text-decoration: none; padding-right: 12px; }
+html[data-ui="v3"] #top-tools a.v3-acc-link:hover,
+html[data-ui="v3"] #top-tools a.v3-acc-link:focus-visible { background: var(--hover); outline: none; }
+
 /* the colour tool is not on this page (the menu's theme button is) */
 html[data-ui="v3"] #side-colors { display: none !important; }
