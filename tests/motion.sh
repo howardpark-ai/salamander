@@ -251,6 +251,23 @@ $S add "a" --for $W >/dev/null; $S add "b" --for $W >/dev/null
 out=$($S done 1 --link https://example.com/r --for $W 2>&1); rc=$?
 [ "$rc" = 0 ] && has "$out" "motion: done: a" && has "$out" "link is not kept" && [ "$($S list --for $W)" = "1. b" ] && ok "elsewhere: done N with a link takes the line off and says the link is not kept" || bad "elsewhere link: rc=$rc [$out]"
 $S done 1 --link "javascript:alert" --for $W >/dev/null 2>&1; [ $? = 2 ] && [ "$(count)" = 1 ] && ok "elsewhere: a bad link is still refused" || bad "elsewhere bad link"
+# stackshot's own host takes only an item or a canvas address (STACK_FORMS); other hosts and paths are as before
+stk=https://stackshot.howardpark.ai
+bad_l=""
+for l in "$stk/howard/items/2327" "$stk/howard/canvas/252" "$stk/items/2320" "$stk/canvas/9/" "https://example.com/howard/item/1"; do
+    $S add "s" --for $W >/dev/null 2>&1
+    $S done "s" --link "$l" --for $W >/dev/null 2>"$T/err"; rc=$?
+    [ "$rc" = 0 ] || bad_l="$bad_l [$l rc=$rc]"
+done
+[ -z "$bad_l" ] && ok "a stackshot item or canvas address (four forms) and another host's any path are taken" || bad "stackshot taken:$bad_l"
+bad_l=""
+for l in "$stk/howard/item/2327" "$stk/howard/canvas/abc" "$stk/items/" "$stk/howard/items/2327/../x" "$stk" "$stk/howard/items/2327?x=1"; do
+    $S add "s" --for $W >/dev/null 2>&1
+    $S done "s" --link "$l" --for $W >/dev/null 2>"$T/err"; rc=$?
+    [ "$rc" = 2 ] && has "$(cat "$T/err")" "/<board>/items/N" && has "$(cat "$T/err")" "/<board>/canvas/N" && has "$(cat "$T/err")" "/items/N" || bad_l="$bad_l [$l rc=$rc]"
+done
+[ -z "$bad_l" ] && ok "any other path on the stackshot host is refused (exit 2) with the accepted forms named" || bad "stackshot refused:$bad_l"
+$S done "s" --for $W >/dev/null 2>&1   # the last refused line off again
 $S add "c" --for $W >/dev/null; out=$($S done "c" --for $W 2>"$T/err"); rc=$?
 [ "$rc" = 0 ] && ! has "$(cat "$T/err")" "warning" && [ "$(count)" = 1 ] && ok "elsewhere: done without --link prints no warning (the line is taken off)" || bad "elsewhere no link: rc=$rc err=[$(cat "$T/err")]"
 out=$($S clear --for $W 2>&1)

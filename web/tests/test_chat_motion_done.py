@@ -242,9 +242,14 @@ spec.loader.exec_module(CLI)
 
 ANCHORS = ["#s=chat-a", "#s=a%2Fb", "#lane=subscription-1", "#sessions", "#schedules", "#machines", "#usage", "#new", "#search", "#search?q=zebra&hours=24",
            "#side=", "#side=from:chat-a", "#side=item%2338"]
-TAKEN = ANCHORS + ["https://example.com/r", "https://example.com/r#nope", "/", "/mockup/4", "/s/chat-a#x"]
+TAKEN = ANCHORS + ["https://example.com/r", "https://example.com/r#nope", "/", "/mockup/4", "/s/chat-a#x",
+                       "https://stackshot.howardpark.ai/howard/items/2327", "https://stackshot.howardpark.ai/howard/canvas/252", "https://stackshot.howardpark.ai/items/2320",
+                       "https://stackshot.howardpark.ai/canvas/9/", "https://stackshot.howardpark.ai.example.com/howard/item/1", "/howard/item/2327"]
 REFUSED = ["#", "#nope", "#s=", "#lane=", "#lane=a&b", "#session", "#sessions2", "#searching", "#side", "#new?x", "s=chat-a", "mockup/4", "//example.com/x",
-           "/\\example.com/x", "http://example.com/r", "javascript:alert", "#s=a b", "https://", "", "/" + "x" * 500]
+           "/\\example.com/x", "http://example.com/r", "javascript:alert", "#s=a b", "https://", "", "/" + "x" * 500,
+           "https://stackshot.howardpark.ai/howard/item/2327", "https://stackshot.howardpark.ai/howard/canvas/abc", "https://stackshot.howardpark.ai/items/",
+           "https://stackshot.howardpark.ai/howard/items/2327/../x", "https://stackshot.howardpark.ai", "https://stackshot.howardpark.ai/", "https://STACKSHOT.howardpark.ai/howard",
+           "https://stackshot.howardpark.ai/howard/items/2327?x=1", "https://stackshot.howardpark.ai/howard/items/2327#top", "https://stackshot.howardpark.ai/../items/1"]
 
 
 SETTINGS = [None, "", "SALA_CHAT_SESSION=chat-a\n", 'export SALA_CHAT_SESSION="chat-a"   # note\n', "  SALA_CHAT_SESSION='chat-a'\n",

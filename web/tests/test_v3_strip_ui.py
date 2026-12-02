@@ -9,7 +9,10 @@ What is held:
     the item's number, opens no window and leaves the page where it is; Enter and Space on a focused title press it; the answer frame of a row is the same
     node after the strip is drawn again, and the row's own arrow still opens it; the done line's confirm still posts; the tabs show both counts; at 390 and
     1280 px, light and dark, a title is in the text colour at 4.5:1 or more over its row, at least 44 px high at 390, the longest title (80 characters) is
-    cut with an ellipsis, and no row or page is wider than the window; the page at `/` keeps its links and has no button, no facts.
+    cut with an ellipsis, and no row or page is wider than the window; the page at `/` keeps its links and has no button, no facts;
+  - a done line with no board item whose result link is a stackshot item address (`/<board>/items/N`, `/items/N`) has a title button that raises `v3:open-item`
+    with key N and opens no window, and keeps its arrow as a link to the address in a new tab; a done line with a canvas link, another host, or a board item keeps
+    its plain title or its link as before.
 
 Not held here: that Your move rows carry a time (the server sends them none; their time is empty), the phone's own long press (the page's), and the request
 count and the strip's paint time against `/` (counted over 60 s by tests/v3_probe.py, which the stage's PR comment records). Names and texts are invented."""
@@ -296,3 +299,30 @@ def test_a_press_anywhere_in_the_open_panels_box_keeps_it_and_a_press_in_the_cha
     press_at(browser, (bar["left"] + bar["right"]) / 2, pin["bottom"] + 12)
     assert browser.evaluate("document.getElementById('chat-strip-wait-panel').hidden"), b
 
+
+
+DONE_LINES = [("Item one", "https://stackshot.howardpark.ai/howard/items/2327"), ("Item two", "https://stackshot.howardpark.ai/items/2320/"),
+              ("Canvas", "https://stackshot.howardpark.ai/howard/canvas/252"), ("Elsewhere", "https://example.com/items/9"),
+              ("Has an item", "https://stackshot.howardpark.ai/howard/items/55")]
+DONE_ROWS = """(() => [...document.querySelectorAll('#chat-strip-wait-panel .mine-row')].map((r) => { const b = r.querySelector('.wait-subj .v3-title'), a = r.querySelector('.wait-meta a.mine-result');
+  return { button: b ? { key: b.dataset.key, text: b.textContent } : null, plain: !!r.querySelector('.wait-subj > span.wait-title'),
+    arrow: a ? { href: a.getAttribute('href'), target: a.getAttribute('target') } : null }; }))()"""
+
+
+def test_a_done_line_with_a_stackshot_item_link_opens_the_item_sheet_and_keeps_its_arrow(served, browser, monkeypatch):
+    now = int(time.time())
+    mine = [{"text": t, "at": now - 900, "done": now - 600 - i, "link": u} for i, (t, u) in enumerate(DONE_LINES)]
+    mine[4]["item"] = {"id": "demo#55", "url": "https://stackshot.howardpark.ai/howard/items/55"}
+    open_v3(browser, served, monkeypatch, DESKTOP, doc=api_chat(waiting=[{"id": "demo#5", "subject": "Approve", "url": FRAME_ORIGIN + "/items/5"}], motion=[], mine=mine))
+    browser.evaluate(OPENED)
+    open_list(browser, MOVE_TAB)
+    assert wait_for(browser, "document.querySelectorAll('#chat-strip-wait-panel .mine-row').length === 5 && !!document.querySelector('#chat-strip-wait-panel .mine-row .v3-title')", 10.0)
+    rows = {r["arrow"]["href"]: r for r in browser.evaluate(DONE_ROWS)}   # by the result link, whatever order the rows are in
+    assert sorted(rows) == sorted(u for _, u in DONE_LINES), rows
+    keys = [rows[u]["button"] and rows[u]["button"]["key"] for _, u in DONE_LINES]
+    assert keys == ["2327", "2320", None, None, "55"], rows
+    assert [rows[u]["plain"] for _, u in DONE_LINES] == [False, False, True, True, False], rows
+    assert all(r["arrow"]["target"] == "_blank" for r in rows.values()), rows
+    click(browser, "[...document.querySelectorAll('#chat-strip-wait-panel .mine-row')].find((r) => r.textContent.includes('Item one')).querySelector('.v3-title')")
+    got = browser.evaluate("({ opened: window.__opened, windows: window.__windows })")
+    assert got["windows"] == 0 and [(o["key"], o["title"], o["on"]) for o in got["opened"]] == [("2327", "Item one", "BUTTON")], got
