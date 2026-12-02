@@ -28,8 +28,8 @@ unix sockets only (mode 0600, in a 0700 directory), never on a TCP port: a loopb
   The app's `/terminal` page (the Shell drawer's *Open full size*, a full-window frame of the same `/tty/`) needs no route of its own: the
   proxy sends everything except `/tty` to the app, so the login that covers `/` covers it. Do not route it to ttyd.
 - One path is meant to be let through without a login: `POST /app-signin/pickup`, where the Android app trades a one-time code and its verifier
-  for the cookie of a sign-in made at `/app-signin/issue` (`web/readme/215-the-app-sign-in.md`). The app has no cookie yet, so a proxy that
-  carries that app skips its login for this one path and no other (`start` and `issue` stay behind the login). The route guards itself: single-use codes, a 60 s life, a verifier check, a rate limit, one answer for every failure.
+  for the cookie of a sign-in made at `/app-signin/start` (`web/readme/215-the-app-sign-in.md`). The app has no cookie yet, so a proxy that
+  carries that app skips its login for this one path and no other (`start` stays behind the login). The route guards itself: single-use codes, a 60 s life, a verifier check, a rate limit, one answer for every failure.
 - Serve it over HTTPS only. A login over plain HTTP is a password in the clear.
 - Check it from outside the machine when you are done (*Check it*, below). A route that answers without asking for credentials is a bug
   to fix before anything else.
