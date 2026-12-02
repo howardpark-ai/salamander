@@ -318,10 +318,11 @@ def test_the_role_comes_from_the_registry_then_stackshot_then_unknown(tree):
     assert r["b"]["role"] == "back"                                      # the row has none; stackshot's agents map says back
     assert r["n"]["role"] == "unknown"                                   # nobody knows: its own bucket, not dropped
     assert (r["s"]["role"], r["s"]["sub"]) == ("front", True)            # a subagent shows its agent's role
-    # a keeper counts as background; a name the agent had before is looked up too
+    # a role named keeper is no role (b falls to unknown); a name the agent had before is looked up too
     tree.roles = {"alpha-builder": {"role": "keeper"}, "old-scratch": {"role": "front"}}
     got = {x["uuid"]: x["role"] for x in tree.run("needle")["results"]}
-    assert (got["b"], got["n"]) == ("back", "unknown")
+    assert (got["b"], got["n"]) == ("unknown", "unknown")
+    assert "keeper" not in SR.ROLE_OF and SR.role_of({"id": "x", "name": "k"}, {"k": {"role": "keeper"}}) == "unknown"
     rows = json.loads(tree.registry.read_text())["sessions"]
     rows[R_UNK].update(name="renamed", aliases=["old-scratch"])
     tree.registry.write_text(json.dumps({"sessions": rows}))

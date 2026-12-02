@@ -826,7 +826,7 @@ rnames back | grep -qw late2 && ! rnames front | grep -qw late2 && ok "the recor
 case " $(rnames front) $(rnames back) " in *" mm "*|*" gone "*|*" sd "*|*" ex "*|*" ghost "*) bad "uncounted row counted: $(rnames front) / $(rnames back)";; *) ok "a keeper entry (mm), a retired entry (gone), a side row (sd), a retired row (ex) and a name with no live row (ghost) are not counted";; esac
 same_file "$REG" "$HOME/reg.before" && [ ! -s "$RLOG" ] && ok "with a roles file back-names and front-names are still read-only (file and log unchanged)" || bad "roles read wrote"
 # the keeper is a mark on one front or back agent ("keeper": true beside its role), never a role of its own: a marked entry counts with its own role, a flagged retired
-# entry does not count, and an entry whose role is the old "keeper" is not counted, flagged or not (stackshot still writes that form until it removes it)
+# entry does not count, and an entry whose role is the old "keeper" is not counted, flagged or not (a form no longer written, and no longer read)
 ROLES3="$HOME/roles3.json"
 python3 - "$ROLES3" "$(isonow)" <<'PY'
 import json, sys

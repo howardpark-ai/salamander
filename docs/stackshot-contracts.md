@@ -298,7 +298,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 
 - **46** — Wed Nov 18th 2026. Interfaces 8, 11 and 20 (the keeper of a project): stackshot makes a project's keeper a mark on one agent instead of a separate name. In the roles file
   (`roles.json`, `SALA_ROLES_FILE`, the lane rule's second source) a session's entry may carry `"keeper": true` beside its `role` (`front` or `back`); the keeper is never a third role, and an entry
-  whose `role` is the old `keeper` stays accepted until stackshot removes that form. sala counts a flagged entry with its own role (a marked builder as back, a marked -main or other non-builder as front),
+  whose `role` is the old `keeper` is no longer accepted. sala counts a flagged entry with its own role (a marked builder as back, a marked -main or other non-builder as front),
   does not count a flagged entry that is retired, and still does not count an entry whose `role` is `keeper`, flagged or not; an entry without the flag reads exactly as before. In the project record
   (interface 20) each project may carry two more fields, `keeper_agent` (the agent that keeps the project) and `keeper_source` (`mark`, `derived`, `legacy` or `empty`), and an agent's entry may carry
   `"keeper": true`; `keeper` stays an agent name. All additive and optional: sala reads none of them and requires none, so a record without them reads as before. The spawn keeper ask (interface 8) is
@@ -622,7 +622,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **Direction**: sala's web app → stackshot (CLI).
 - **Mechanism**: `SALA_WEB_ROLES_CMD` (default `python3 $SALA_STACKSHOT_DIR/stackshot/fleet/client.py get roles`: `~/stackshot` when `SALA_STACKSHOT_DIR` is
   unset in sala-web's environment, no command when it is empty, `config.py` `_roles_cmd`), every
-  `roles_ttl` 30 s; expects JSON `{"sessions": {<name>: {"role", "project"}}}` (an entry may also carry `"keeper": true`, the mark of a project's keeper from version 46: sala-web ignores it, and `role` is still `front` or `back`, or the old `keeper`; from version 47 an entry may also carry `"surface": "slack"`, only when slack, which sala-web puts on the session's JSON).
+  `roles_ttl` 30 s; expects JSON `{"sessions": {<name>: {"role", "project"}}}` (an entry may also carry `"keeper": true`, the mark of a project's keeper from version 46: sala-web ignores it, and `role` is `front` or `back`; from version 47 an entry may also carry `"surface": "slack"`, only when slack, which sala-web puts on the session's JSON).
 - **Owners**: sala `web/src/sala_web/sessions.py:377` `RolesCache`. stackshot `client.py:107` `get("roles")` →
   `GET /client/roles` (503 `no roles yet` before the first roles file).
 - **Absent or changed**: a failure keeps the last good answer and sets `rolesError`; the overview shows sessions without
