@@ -733,11 +733,26 @@ out=$($S list --json --for chat-test 2>&1); rc=$?
 fake_start "$T/web.json" err
 out=$($S list --json --for chat-test 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$out" = "[]" ] && ok "derived: a refused read (500) adds nothing" || bad "derived 500: rc=$rc [$out]"
+cat > "$T/web-sur.json" <<'JEOF'
+{"session": "chat-test", "motion": [
+ {"text": "bad \ud800 half", "at": 1799999900, "derived": "asked", "id": "u-1"},
+ {"text": "left\u202eright\u200f\u2066x", "at": 1799999910, "derived": "asked", "id": "u-3"},
+ {"text": "kept row", "at": 1799999950, "derived": "ready", "id": "u-2"}]}
+JEOF
+fake_start "$T/web-sur.json" ok
+out=$($S list --for chat-test 2>"$T/err"); rc=$?
+want='derived asked: leftrightx (not stored; answer it in the chat)
+derived ready: kept row (not stored; mark it with `sala motion ready` or `done` on that reply, or the owner presses it)'
+[ "$rc" = 0 ] && [ "$out" = "$want" ] && ! has "$(cat "$T/err")" Traceback && ok "derived: a lone surrogate row is dropped, direction controls are stripped, the other rows print, exit 0" || bad "derived surrogate text: rc=$rc [$out] [$(cat "$T/err")]"
+out=$($S list --json --for chat-test 2>"$T/err"); rc=$?
+python3 -I -c 'import json,sys
+a=json.loads(sys.argv[1]); assert [r["id"] for r in a]==["u-3","u-2"], a' "$out" && [ "$rc" = 0 ] && ! has "$(cat "$T/err")" Traceback \
+    && ok "derived: --json drops the lone surrogate row, keeps the others, exit 0" || bad "derived surrogate json: rc=$rc [$out] [$(cat "$T/err")]"
 fake_start "$T/web.json" slow
 t0=$(date +%s)
 out=$($S list --for chat-test 2>&1); rc=$?
 t1=$(date +%s)
-[ "$rc" = 0 ] && [ "$out" = "nothing right now" ] && [ $((t1 - t0)) -le 6 ] && ok "derived: a sala-web that does not answer is given up on after about 3 seconds" || bad "derived slow: rc=$rc [$out] took $((t1 - t0))s"
+[ "$rc" = 0 ] && [ "$out" = "nothing right now" ] && [ $((t1 - t0)) -le 5 ] && ok "derived: a sala-web that does not answer is given up on after about 3 seconds" || bad "derived slow: rc=$rc [$out] took $((t1 - t0))s"
 fake_stop
 out=$($S list --for chat-test 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$out" = "nothing right now" ] && ok "derived: no socket at all adds nothing" || bad "derived no socket: rc=$rc [$out]"

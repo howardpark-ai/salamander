@@ -112,6 +112,18 @@ def web_socket():
     return os.path.join(os.path.expanduser("~"), v[2:]) if v.startswith("~/") else v
 
 
+def printable(row):
+    """True when the row can be written as UTF-8 whole: json.loads lets a lone surrogate through and print or the --json write would then raise."""
+    try:
+        json.dumps(row, ensure_ascii=False).encode("utf-8")
+        return True
+    except (UnicodeError, ValueError, TypeError):
+        return False
+
+
+BIDI = dict.fromkeys(list(range(0x202A, 0x202F)) + list(range(0x2066, 0x206A)) + [0x200E, 0x200F], None)   # direction controls: they can reorder what a terminal shows
+
+
 def derived_rows(name):
     """The rows the chat strip works out on each read of the transcript and never stores, as sala-web's GET /api/chat gives them: [row, ...] with
     row["derived"] "asked" or "ready", for the chat session only. Read-only. Any trouble (no socket, 3 s, not JSON, another session) is [], never an error."""
@@ -142,7 +154,7 @@ def derived_rows(name):
         data = json.loads(body.decode("utf-8"))
         if not isinstance(data, dict) or data.get("session") != name:
             return []
-        return [r for r in (data.get("motion") or []) if isinstance(r, dict) and r.get("derived") in ("asked", "ready") and isinstance(r.get("text"), str)]
+        return [r for r in (data.get("motion") or []) if isinstance(r, dict) and r.get("derived") in ("asked", "ready") and isinstance(r.get("text"), str) and printable(r)]
     except Exception:   # a read that is only for show never fails the command
         return []
 
@@ -595,7 +607,7 @@ def main(argv):
             for r in extra:
                 how = ("mark it with `sala motion ready` or `done` on that reply, or the owner presses it" if r["derived"] == "ready"
                        else "answer it in the chat")
-                print("derived %s: %s (not stored; %s)" % (r["derived"], clean_text(r["text"]), how))
+                print("derived %s: %s (not stored; %s)" % (r["derived"], clean_text(r["text"].translate(BIDI)), how))
         return 0
 
     lock = os.open(os.path.join(d, ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
