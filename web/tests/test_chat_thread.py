@@ -750,6 +750,29 @@ def test_a_reply_a_stop_hook_refused_is_never_in_the_thread(tmp_path, monkeypatc
     assert said(msgs) == [("user", "go"), ("assistant", "The whole answer, again.")]
 
 
+def test_a_summary_with_hook_errors_and_no_feedback_line_drops_the_held_reply(tmp_path, monkeypatch, caplog):
+    clock(monkeypatch, at(9))
+    crashed = passed(2) | {"hookErrors": ["hook exited with code 1"]}
+    with caplog.at_level("INFO", logger="sala_web"):
+        msgs, sel = thread(tmp_path, [human("go", 1), assistant("Done.", 2), crashed])
+    assert said(msgs) == [("user", "go")] and sel.hold == []
+    assert "dropped by refusal (hook errors)" in caplog.text
+
+
+def test_a_summary_with_empty_hook_errors_passes(tmp_path, monkeypatch):
+    clock(monkeypatch, 0.0)
+    msgs, _ = thread(tmp_path, [human("go", 1), assistant("Done.", 2), passed(2) | {"hookErrors": []}])
+    assert said(msgs) == [("user", "go"), ("assistant", "Done.")]
+
+
+def test_a_summary_with_hook_errors_missing_or_null_passes(tmp_path, monkeypatch):
+    clock(monkeypatch, 0.0)
+    assert "hookErrors" not in passed(2)
+    for summary in (passed(2), passed(2) | {"hookErrors": None}):
+        msgs, _ = thread(tmp_path, [human("go", 1), assistant("Done.", 2), summary])
+        assert said(msgs) == [("user", "go"), ("assistant", "Done.")]
+
+
 def test_a_reply_a_stop_hook_passed_is_shown_before_the_wait_is_over(tmp_path, monkeypatch):
     clock(monkeypatch, at(2, 1))                      # a second after the reply: only the summary can show it
     msgs, sel = thread(tmp_path, [human("go", 1), assistant("Done.", 2), passed(2)])
