@@ -12,6 +12,7 @@ lines: what the session set is what the page shows.
 
 from __future__ import annotations
 
+import datetime
 import fcntl
 import json
 import os
@@ -153,11 +154,36 @@ def confirm(root: Path, session: str, text: str, at: int) -> str:
                 break
         if hit is None:
             return "unknown"
-        del rows[hit]
+        gone = rows.pop(hit)
         _write(root, session, {"v": 1, "lines": rows})
+        _event(root, "confirm", session, gone.get("text"), gone.get("item"))
         return "ok"
     finally:
         os.close(lock)
+
+
+LOG_CAP = 1024 * 1024   # the same 1 MB x 2 cap as lib/motion.py's event()
+
+
+def _event(root: Path, action: str, session: str, text: object, item: object) -> None:
+    """One line in <state>/motion.log, the format lib/motion.py event() writes (tab-separated: time, action, session, item or -, text cut at 120, who);
+    the owner's tap is `web`. Never fails the confirm."""
+    try:
+        def one(v: object) -> str:
+            return " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(v)).split())
+        t = one(text or "")[:MAX_CHARS]
+        path = root.parent / "motion.log"
+        try:
+            if path.stat().st_size >= LOG_CAP:
+                os.replace(path, str(path) + ".1")
+        except OSError:
+            pass
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write("\t".join((datetime.datetime.now().astimezone().isoformat(timespec="seconds"), one(action), one(session),
+                               one(item) if item else "-", t, "web")) + "\n")
+    except Exception:
+        pass
 
 
 def _write(root: Path, session: str, doc: dict) -> None:

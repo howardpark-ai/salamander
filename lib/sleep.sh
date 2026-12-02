@@ -45,6 +45,8 @@
 # SALA_SLEEP_PER_TICK (1) PROJECT per run, the quietest first; --candidates prints that list. The watch's wake_tick (always on) runs
 # `sala wake` for a sleeper with a stackshot message line waiting.
 #
+# sleep.log: each sleep and each wake (lib/wake.sh) appends one line to $SALA_STATE_DIR/sleep.log, beside lanes.log (common.sh sleep_log: time, sleep|wake, session, the queue marker's reason, who asked; 1 MB, then sleep.log.1).
+#
 # --dry-run: nothing is typed, marked or changed; the same refusals as the real run, as "[dry-run] would refuse: …" (exit 1), and for a session that may sleep
 # what the run would do. Read-only, so it passes the guard from a Claude session like every verb's dry run.
 
@@ -258,7 +260,7 @@ sleep_one() {
         sleeping_clear "$uuid"; inbox_release "$uuid" "$n"
         echo "✗ $n: not put to sleep — its claude was still running ${SALA_EXIT_WAIT}s after /exit (a dialog may hold it: attach and look); nothing was signalled and its marker is off again"; return 1
     fi
-    inbox_release "$uuid" "$n"
+    inbox_release "$uuid" "$n"; sleep_log sleep "$n"
     echo "✅ $n: asleep — its claude (pid $pid) ended, the pane and the pane-map row stay, conversation $uuid; wake it with: sala wake $n"
     return 0
 }

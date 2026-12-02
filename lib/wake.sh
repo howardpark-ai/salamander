@@ -74,7 +74,7 @@ wake_one() {
             [ -z "$CWD" ] || { dry "would refuse: $n: its claude (pid $lpid) already runs in the pane, so a wake would only take the marker off: not relaunched, and the pane map would stay as it is (it is moved with: $move)"; return 1; }
             dry "$n: its claude (pid $lpid) already runs in the pane; a wake would only take the marker off"; return 0
         fi
-        sleeping_clear "$uuid"; sleeping_woke_mark "$uuid"
+        sleeping_clear "$uuid"; sleeping_woke_mark "$uuid"; sleep_log wake "$n"
         [ -z "$CWD" ] || { echo "✗ $n: awake — its claude (pid $lpid) was already running and the sleeping marker is off, but it was not relaunched, so the pane-map folder is unchanged (it is moved with: $move)"; return 1; }
         echo "✅ $n: awake — its claude (pid $lpid) was already running; the sleeping marker is off"; return 0
     fi
@@ -95,7 +95,7 @@ wake_one() {
         fi
         tmux_server_up || { echo "✗ $n: no tmux server running — start it first (systemctl --user start tmux.service); left asleep"; return 1; }
     fi
-    sleeping_clear "$uuid"; sleeping_woke_mark "$uuid"   # the stamp keeps the idle sleep tick off it for SALA_SLEEP_AFTER (common.sh, THE WAKE STAMP)
+    sleeping_clear "$uuid"; sleeping_woke_mark "$uuid"; sleep_log wake "$n"   # the stamp keeps the idle sleep tick off it for SALA_SLEEP_AFTER (common.sh, THE WAKE STAMP)
     if [ -z "$CWD" ] && ! tmux has-session -t "=$n" 2>/dev/null; then   # with --cwd, revive creates it in that folder
         out=$(restore_session "$n"); rc=$?
         printf '%s\n' "$out" | sed '$d'

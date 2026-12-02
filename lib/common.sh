@@ -149,7 +149,7 @@ cs_print_config() {
 cs_date() { if [ -n "$SALA_TZ" ]; then TZ="$SALA_TZ" date "$@"; else date "$@"; fi; }
 cs_tzlabel() { [ -n "$SALA_TZ" ] && cs_date '+%Z' || date '+%Z'; }
 
-die() { echo "✗ $*" >&2; exit 1; }
+die() { SALA_DIE_MSG="$*"; echo "✗ $*" >&2; exit 1; }   # SALA_DIE_MSG: what `sala op` logs when it refuses at queue time (op_refused_exit)
 # _hostname_r <var> → this box's hostname as `hostname` gives it (the kernel's, /proc/sys/kernel/hostname; the hostname process only without /proc).
 # $HOSTNAME is not used: bash honours one exported into the environment, which can be stale. _SALA_HN holds it for the whole run.
 _hostname_r() { local _hn_=""; { read -r _hn_ < /proc/sys/kernel/hostname; } 2>/dev/null || :; [ -n "$_hn_" ] || _hn_=$(hostname 2>/dev/null); printf -v "$1" '%s' "$_hn_"; }
@@ -2471,6 +2471,17 @@ no_relaunch_line() { if is_shell_session "$1"; then echo "$1: not relaunched —
 # SALA_SLEEP_DIR: the knob, so a test uses a private directory. SALA_SLEEP_AFTER: the idle age at which sleep_ready (lib/wrapup.sh) says yes.
 : "${SALA_SLEEP_DIR:=$SALA_STATE_DIR/sleeping}"
 : "${SALA_SLEEP_AFTER:=3600}"
+# sleep.log, beside lanes.log and models.log: one tab-separated line per sleep and per wake (time, sleep|wake, session, the reason if one was given, who), 1 MB x 2.
+# The reason is the queue marker's (SALA_OP_REASON: its --why, else its --item, else the owner's words); who is the asking session (SALA_OP_FROM), else lock_who.
+SALA_SLEEP_LOG="$SALA_STATE_DIR/sleep.log"
+sleep_log() {  # <sleep|wake> <session> → one line in sleep.log; never fails the caller
+    local why="${SALA_OP_REASON:-}" who="${SALA_OP_FROM:-}"
+    why=${why//[[:cntrl:]]/ }; why=${why:0:120}; [ -n "$who" ] || who=$(lock_who 2>/dev/null)   # every control character (tab, CR, newline, ESC) is a space
+    mkdir -p "$SALA_STATE_DIR" 2>/dev/null
+    who=${who//[[:cntrl:]]/ }; local sess=${2//[[:cntrl:]]/ }
+    [ "$(stat -c %s "$SALA_SLEEP_LOG" 2>/dev/null || echo 0)" -lt 1048576 ] || mv -f "$SALA_SLEEP_LOG" "$SALA_SLEEP_LOG.1" 2>/dev/null
+    { ( umask 077; printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$1" "$sess" "$why" "$who" >> "$SALA_SLEEP_LOG" ); } 2>/dev/null || true
+}
 # The watch's two sleep passes (lib/wrapup.sh sleep_tick, wake_tick). SALA_IDLE_SLEEP: OFF by default, on|1|yes|true turns the idle sleep tick on (the wake tick
 # below is always on). The tick sleeps INACTIVE PROJECTS, never one session: SALA_SLEEP_QUIET is how long a project must have had no external anchor notice and no
 # input from its owner (2 days); SALA_SLEEP_PER_TICK is the number of PROJECTS put to sleep per watch run; SALA_SLEEP_AFTER is the settle time each session of
@@ -5287,7 +5298,7 @@ _lane_running_r() { _proc_lane_r "$1" "${2:-0}"; [ "${!1}" = "?" ] && _lane_for_
 lane_running() { local l; _lane_running_r l "${1:-0}" "${2:-}"; echo "$l"; }   # <claude-pid> <session> → what it runs on, the recorded lane where the env is unreadable
 # the writes: one editor at a time (flock on fd 3; 4 the CLI update, 5 sets, 6 the map, 7 resume, 8 inbox, 9 recycle),
 # a temp file next to the table, one line per change in lanes.log (time, op, session, old → new, who)
-lane_log() { mkdir -p "$SALA_STATE_DIR" 2>/dev/null; printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$1" "$2" "$3" "${SALA_LEDGER_CALLER:-$(lock_who 2>/dev/null)}" >> "$SALA_LANE_LOG" 2>/dev/null || true; }
+lane_log() { mkdir -p "$SALA_STATE_DIR" 2>/dev/null; { printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$1" "$2" "$3" "${SALA_LEDGER_CALLER:-$(lock_who 2>/dev/null)}" >> "$SALA_LANE_LOG"; } 2>/dev/null || true; }   # the braces: a failed >> prints its error before a 2>/dev/null written after it applies
 _lane_locked() {
     mkdir -p "$SALA_STATE_DIR" 2>/dev/null
     command -v flock >/dev/null 2>&1 || { "$@"; return; }
@@ -6407,7 +6418,7 @@ model_batch_shape() {
     return 0
 }
 model_row() { local _m _e; [ -n "${1:-}" ] && [ -r "$SALA_MODELS" ] || return 0; _tsv_row_r _m "$SALA_MODELS" "$1"; [ -n "$_m" ] || return 0; _tsv_col_r _e "$SALA_MODELS" "$1" 3; _tsv_col_r _m "$SALA_MODELS" "$1" 2; printf '%s\t%s\n' "$_m" "$_e"; }   # <session> → "<model>\t<effort or ->", or nothing
-model_log() { mkdir -p "$SALA_STATE_DIR" 2>/dev/null; printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$1" "$2" "$3" "${SALA_LEDGER_CALLER:-$(lock_who 2>/dev/null)}" >> "$SALA_MODEL_LOG" 2>/dev/null || true; }
+model_log() { mkdir -p "$SALA_STATE_DIR" 2>/dev/null; { printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Is)" "$1" "$2" "$3" "${SALA_LEDGER_CALLER:-$(lock_who 2>/dev/null)}" >> "$SALA_MODEL_LOG"; } 2>/dev/null || true; }
 # the writes as the lanes' (one editor at a time on fd 3, a temp file next to the table, mv): a lock file of its own
 _model_locked() {
     mkdir -p "$SALA_STATE_DIR" 2>/dev/null

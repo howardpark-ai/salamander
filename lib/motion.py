@@ -81,6 +81,7 @@ SALA_MOTION_TELL_CMD (the push: a command, the session name appended, the text o
 SALA_WEB_SOCKET (sala-web's socket for the derived rows of `list`; default $XDG_RUNTIME_DIR/sala-web/sala-web.sock, the rule of lib/common.sh).
 Exit: 0 done, 1 refused or failed, 2 usage (a refused add --item on a lead's open item is 2 too).
 """
+import datetime
 import fcntl
 import json
 import os
@@ -285,6 +286,49 @@ def save(d, path, lines):
             os.unlink(tmp)   # gone after the rename; left only when the write failed
         except OSError:
             pass
+
+
+EVENT_MAX = 120
+WHY_MAX = 200   # a drop's reason is at most this long already (3 to 200); the cap holds for a log line whatever the caller
+CLEAR_MAX_LINES = 20
+LOG_CAP = 1024 * 1024   # motion.log keeps at most this much, plus one rotated copy (motion.log.1): the 1 MB x 2 cap the web page's copy of this helper shares
+
+
+def event(d, action, name, text="", item=None, why=None):
+    """One line in <state>/motion.log (beside lanes.log and models.log: tab-separated, `date -Is`, the actor last): time, action, session,
+    board item or -, the line's text cut at EVENT_MAX characters (a drop adds its reason, cut at WHY_MAX), who ran it (this session as sala knows
+    it, else -). White space and every control character (ESC included) in a field are folded to one space, so a field never holds a tab, a newline or an escape code. The file is mode 600.
+    The session's file keeps only the lines that are open now; this is what a line that was dropped, cleared or marked done leaves behind.
+    Never fails the command."""
+    try:
+        def one(v):
+            return " ".join(re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", str(v)).split())
+        t = one(text)[:EVENT_MAX]
+        if why:
+            t += " (why: %s)" % one(why)[:WHY_MAX]
+        who = one(os.environ.get("SALA_MOTION_SELF") or "-") or "-"
+        when = datetime.datetime.fromtimestamp(now()).astimezone().isoformat(timespec="seconds")
+        path = os.path.join(os.path.dirname(os.path.abspath(d)), "motion.log")
+        try:
+            if os.path.getsize(path) >= LOG_CAP:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write("\t".join((when, action, one(name), one(item) if item else "-", t, who)) + "\n")
+    except Exception:
+        pass
+
+
+def clear_events(d, name, texts):
+    """A clear leaves one line per text it took off (each cut at EVENT_MAX), at most CLEAR_MAX_LINES, then one `... +N more` line."""
+    for t in texts[:CLEAR_MAX_LINES]:
+        event(d, "clear", name, t)
+    if len(texts) > CLEAR_MAX_LINES:
+        event(d, "clear", name, "\u2026 +%d more" % (len(texts) - CLEAR_MAX_LINES))
+    if not texts:
+        event(d, "clear", name, "(no lines)")
 
 
 ITEM_TIMEOUT = 30
@@ -639,6 +683,7 @@ def main(argv):
             kept = [r for r in lines if chat and "done" in r]   # the owner has not acknowledged these: only he takes them off
             n = len(lines) - len(kept)
             save(d, path, kept)
+            clear_events(d, name, [r["text"] for r in lines if r not in kept])
             stays = "; %d done line%s kept until the owner confirms or replies on the chat page" % (len(kept), "" if len(kept) == 1 else "s") if kept else ""
             print("motion: cleared %d line%s for %s%s" % (n, "" if n == 1 else "s", name, stays))
             return 0
@@ -653,6 +698,7 @@ def main(argv):
             if same and item is not None and same[0].get("item") != item:
                 same[0]["item"] = item
                 save(d, path, lines)
+                event(d, "add", name, text, item)
                 print("motion: already listed, its item is now %s (%d of %d open)" % (item, sum(1 for r in lines if "done" not in r), MAX_LINES))
                 if closed:
                     print(CLOSED_NOTICE % item)
@@ -670,6 +716,7 @@ def main(argv):
                 row["item"] = item
             lines.append(row)
             save(d, path, lines)
+            event(d, "add", name, text, item)
             print("motion: added (%d of %d open): %s" % (sum(1 for r in lines if "done" not in r), MAX_LINES, text))
             if closed:
                 print(CLOSED_NOTICE % item)
@@ -693,6 +740,7 @@ def main(argv):
         if verb == "drop":   # off the strip and the my-turn list for any session; the reason is printed (the log line), not stored
             row = lines.pop(hit)
             save(d, path, lines)
+            event(d, "drop", name, row["text"], row.get("item"), why)
             print("motion: dropped%s: %s (why: %s)" % (" a done line" if "done" in row else "", row["text"], why))
             return 0
         row = lines[hit]
@@ -702,6 +750,7 @@ def main(argv):
             if not chat:   # no page shows another session's lines: ready takes the line off as done does
                 del lines[hit]
                 save(d, path, lines)
+                event(d, "ready", name, row["text"], row.get("item"))
                 print("motion: ready: %s (no page shows this session's lines, so the line is taken off)" % row["text"])
                 return 0
             if "ready" in row:
@@ -709,11 +758,13 @@ def main(argv):
                 return 0
             row["ready"] = now()
             save(d, path, lines)
+            event(d, "ready", name, row["text"], row.get("item"))
             print("motion: ready: %s; it stays open on the strip, and the first final reply after now is its answer" % row["text"])
             return 0
         if not chat:
             del lines[hit]
             save(d, path, lines)
+            event(d, "done", name, row["text"], row.get("item"))
             unkept = " (no page shows this session's lines, so the link is not kept)" if link is not None else ""
             print("motion: done: %s%s" % (row["text"], unkept))
             return 0
@@ -723,6 +774,7 @@ def main(argv):
         if link is not None:
             row["link"] = link
         save(d, path, lines)
+        event(d, "done", name, row["text"], row.get("item"))
         where = ("its result link: " + link) if link is not None else "the page links the first chat reply at or after now"
         print("motion: done: %s; it waits in the owner's \"my turn\" list until he confirms it or replies to it (%s)" % (row["text"], where))
         if link is None:

@@ -1024,5 +1024,36 @@ oplink "a CLI-only SALA_LOG_DIR in the environment: the path, no link" path env-
 oplink "a CLI-only relative SALA_LOG_DIR in the environment: under \$HOME, the path, no link" path env-logs / 'https://sala.example/s/{name}' SALA_CONFIG=/dev/null SALA_LOG_DIR=env-logs
 rm -f "$HOME/norun"
 
+echo "== a call refused at queue time leaves one line in the op log (stderr as before)"
+OPLOG="$HOME/.claude/salamander-op.log"; : > "$OPLOG"
+enq retire sala-test-d --from session-a --words "   "
+[ "$RC" != 0 ] && has "$OUT" "no --words" && [ "$(grep -c 'op refused: retire by session-a: no --words: ' "$OPLOG")" = 1 ] && [ "$(grep -c . "$OPLOG")" = 1 ] \
+    && ok "no words: stderr says it and the op log has one 'op refused: retire by session-a' line" || bad "refused line: rc=$RC [$OUT] log=[$(<"$OPLOG")]"
+: > "$OPLOG"
+enq reboot --from session-b --why "the box needs a reboot now"
+[ "$RC" != 0 ] && grep -q '^\[[^]]*\] op refused: reboot by session-b: ' "$OPLOG" && [ "$(grep -c . "$OPLOG")" = 1 ] && ok "a refusal with no words is logged with the verb and who" || bad "reboot refused line: rc=$RC log=[$(<"$OPLOG")]"
+: > "$OPLOG"
+enq frob --from session-a --words "$(printf 'w%.0s' $(seq 1 200))"
+[ "$RC" = 2 ] && [ "$(grep -c 'op refused: frob by session-a: ' "$OPLOG")" = 1 ] && grep -q ' — "w\{120\}"$' "$OPLOG" && ok "the words are in the line in quotes, cut at 120 characters" || bad "words in line: rc=$RC [$(<"$OPLOG")]"
+: > "$OPLOG"
+enq --plan retire sala-test-d --from session-a >/dev/null
+[ ! -s "$OPLOG" ] && ok "a plan leaves no refusal line" || bad "plan logged: [$(<"$OPLOG")]"
+enq retire sala-test-d --from session-a --words "some words"
+grep -q 'op refused: retire by session-a: the plan (salamander retire sala-test-d --dry-run) did not pass (exit 1): ✗ ' "$OPLOG" && [ "$(grep -c . "$OPLOG")" = 1 ] && ok "a refusal at plan time: one line with the plan's own reason" || bad "plan refusal line: [$(<"$OPLOG")]"
+: > "$OPLOG"
+enq $'fr\nob [2026-01-01T00:00:00+09:00] op queued' --from $'sess\n[2026-01-01T00:00:00+09:00] op forged' --words $'a\n[2026-01-01T00:00:00+09:00] op forged'
+[ "$(grep -c . "$OPLOG")" = 1 ] && [ "$(grep -c '^\[' "$OPLOG")" = 1 ] && ok "a newline in the verb, the caller or the words cannot forge a second op log line" || bad "op log injection: [$(cat -A "$OPLOG")]"
+enq $'fr\x1b[31mob' --from $'sess\x1b[1m' --words $'a\x1b[0m b'
+[ "$(grep -c . "$OPLOG")" = 2 ] && ! grep -q "$(printf '\033')" "$OPLOG" && ok "an escape code in the verb, the caller or the words reaches the op log as a space" || bad "op log ESC: [$(cat -A "$OPLOG")]"
+: > "$OPLOG"
+enq retire sala-test-d --from session-a --words "   "
+[ "$(grep -c . "$OPLOG")" = 1 ] && ! grep -q $'\t' "$OPLOG" && ok "a refusal reason is one line with no tab" || bad "reason fold: [$(cat -A "$OPLOG")]"
+: > "$OPLOG"
+touch "$HOME/norun"
+enq recycle --from session-a --words "recycle claude for the log test"
+[ "$RC" = 0 ] && ! grep -q 'op refused' "$OPLOG" && ok "a queued call leaves no refusal line" || bad "queued logged refusal: rc=$RC [$(<"$OPLOG")]"
+[ -n "$ID" ] && "$SALA" op --cancel "$ID" >/dev/null 2>&1
+rm -f "$HOME/norun"
+
 [ "$fail" = 0 ] && echo "op: pass" || echo "op: FAIL"
 exit $fail
