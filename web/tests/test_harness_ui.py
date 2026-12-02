@@ -444,7 +444,7 @@ def test_a_rule_row_shows_its_korean_line_as_the_main_line_and_the_english_rule_
     # rule_ko null: the English rule alone, as before; a code row has no rule_ko key at all: unchanged
     for n, rule in (("RULES.md:32", "Write only what the owner needs in a reply to the owner."), ("reply-check.py", "Answer in the language the owner wrote in.")):
         assert by[n]["ko"] is None and by[n]["en"] is None and by[n]["rule"] == rule, by[n]
-    shot(browser, f"harness-rule-ko-{name}-{scheme}.png")
+    shot(browser, f"harness-rule-second-line-{name}-{scheme}.png")
 
 
 def test_a_row_with_no_korean_line_or_an_empty_one_shows_the_english_rule_alone_and_the_chips_still_filter(served, browser, tmp_path):
