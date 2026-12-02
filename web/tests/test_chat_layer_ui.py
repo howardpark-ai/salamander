@@ -65,7 +65,7 @@ from test_chat_link_cards_ui import ART, reply_text
 from test_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE, click, cp, key, promises, state, waiting
 from test_chat_onit_ui import hostile as onit_hostile
 from test_chat_session_view_ui import CODE, DESKTOP, MEASURE, PHONE, SIZES, TABLE, URL, WORD, api_chat, check, open_page
-from test_chat_thread import ASK, OVERLOADED, answered, api_error, asked, banged, call, command_output, interrupt, local, task
+from test_chat_thread import ASK, OVERLOADED, answered, api_error, asked, banged, call, command_output, interrupt, local, passed, refusal, task
 from test_chatturns import assistant, human, peer, tool_result
 from test_composer_attach import WAIT_CHIPS, pick
 from test_question_card_ui import MEASURE as CARD_MEASURE, check as card_check, choice, serve_card
@@ -221,6 +221,43 @@ def test_only_the_owners_messages_and_the_replies_to_them_are_drawn_also_as_the_
     assert cards == 0 and "Another job" not in words, words
     assert browser.evaluate("window.__first === document.querySelector('#chat > .msg')"), "a drawn message is not drawn again"
     assert browser.evaluate("!document.querySelector('#chat > .cl-mark')"), "an idle session has no working mark"
+
+
+def test_a_final_reply_is_drawn_once_its_stop_hooks_passed_and_a_refused_one_never_is(served, browser, monkeypatch):
+    """A reply a Stop hook then refuses is never on screen, so nothing is drawn and then taken back; the session has had a Stop-hook record, so the wait for one is the long one."""
+    early = [human("Earlier.", 1), assistant("Before.", 2), passed(2)]
+    first = assistant("A first answer.", 4)
+    first["timestamp"] = now()
+    write(served, *early, human("Go.", 3), first)
+    open_chat(browser, served, monkeypatch)
+    thread_is(browser, [["me", "Earlier."], ["reply", "Before."], ["me", "Go."]])
+    append(served, *refusal(5))
+    second = assistant("The answer, after the hook.", 6)
+    second["timestamp"] = now()
+    append(served, second)
+    time.sleep(2)
+    assert "A first answer." not in browser.evaluate("document.querySelector('#chat').textContent")
+    thread_is(browser, [["me", "Earlier."], ["reply", "Before."], ["me", "Go."]])
+    append(served, passed(6))
+    thread_is(browser, [["me", "Earlier."], ["reply", "Before."], ["me", "Go."], ["reply", "The answer, after the hook."]])
+
+
+def test_the_re_ask_for_a_waiting_reply_stops_while_the_page_is_hidden_and_goes_on_when_it_shows(served, browser, monkeypatch):
+    early = [human("Earlier.", 1), assistant("Before.", 2), passed(2)]
+    held = assistant("Held for its hooks.", 4)
+    held["timestamp"] = now()                                         # recent, and the session has had a summary: it waits the long wait
+    write(served, *early, human("Go.", 3), held)
+    open_chat(browser, served, monkeypatch)
+    thread_is(browser, [["me", "Earlier."], ["reply", "Before."], ["me", "Go."]])
+    reads = "window.__reads.length"
+    assert wait_for(browser, f"{reads} >= 3", 20.0), "visible: the page asks again every second or so while a reply waits"
+    browser.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); ''")
+    time.sleep(1.0)                                                   # a read already under way may land
+    before = browser.evaluate(reads)
+    time.sleep(4.0)
+    assert browser.evaluate(reads) == before, "hidden: no read"
+    browser.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); ''")
+    assert wait_for(browser, f"{reads} > {before}", 10.0), "shown again: the asking goes on"
 
 
 @pytest.mark.parametrize("size", SIZES)

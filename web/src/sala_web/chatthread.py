@@ -15,11 +15,22 @@ with the two endings below; what a final reply is, chatturns.reply_of's (strict)
      they stand above the turn's final reply and stay when the turn ends. A leading [for <owner>] mark is taken off, as for a final reply;
   3. the final replies of a turn the owner started: an assistant line reply_of calls final (a text block; a stop reason that is there and is not
      "tool_use", so a reply cut off at max_tokens counts; not a sidechain, not meta, not synthetic), its text blocks only. A leading [for <owner>] mark is
-     taken off (a reply that is only the mark keeps its text). A hook that sends such a turn back for one more reply (a user line, meta, "Stop hook feedback:") gives two replies, and only the later shows: the
-     reply or replies of the turn that stand directly before a refusal are left out once a reply follows it (several refusals in a row: the last reply
-     only; no reply after it yet: the earlier one stays). Only the refusal line decides, never what the texts say;
+     taken off (a reply that is only the mark keeps its text). A final reply shows only once the turn's Stop hooks have passed (STOP HOOKS, below). The reply or replies that stand directly before a refusal (a user line, meta,
+     "Stop hook feedback:") never show, so a hook that sends the turn back for one more reply leaves only the later reply. Only the record that follows decides, never what the texts say;
   4. a reply of a turn something else started (another session, a background task, a hook or a plugin, the board, a line sala typed) only when it opens with
      that mark and says something after it; it shows without the mark. A reply that belongs to no turn the read knows of is held to the same rule.
+
+STOP HOOKS. A session's Stop hooks run after its final reply is written, and a hook that refuses sends the session back for another reply. So a final reply is held
+back until the transcript says its hooks passed, and shown, in file order, when:
+  - a `stop_hook_summary` system line (not a sidechain's) follows it with no refusal between: the hooks ran and none refused. Claude Code writes that line after the
+    reply and, when a hook refuses, writes the "Stop hook feedback:" line first (then the summary again, with hasOutput true); the refusal is what decides, not the summary's flags;
+  - any later message of the thread shows (narration, a reply of another kind) or a new turn starts: nothing refused the reply, the hooks have just left no record;
+  - or no such line came and STOP_WAIT seconds passed since the reply's own timestamp: BARE_WAIT when this read has seen no summary (a session with no Stop hooks writes
+    none), HOOK_WAIT once it has (a hook that takes long is not a pass; the slowest recorded run took 56 s).
+A refusal drops the held reply for good, so a reply that was refused is never shown, and nothing shown is taken back later in the same read. The list is derived from the
+transcript alone: the same file gives the same list. The one thing outside the file is the clock in the last rule, and it only decides the end of the file (a reply with nothing
+after it yet); `_now` is that clock, and `answer`'s `later` tells a page when to ask again (every ASK_AGAIN s while a reply waits, since neither the summary line nor the end of a wait is an event of the stream). The one thing the clock cannot promise: a reply shown after the wait that a hook then
+refuses is shown to the reader of that moment and left out of every read after it.
 
 Everything else yields nothing: tool calls and their results, thinking, the words a turn something else started wrote on the way to a tool call, the
 delivered messages themselves, hook and plugin lines, and (without `replies=1`) a command's own output. There are no kept lines.
@@ -69,7 +80,10 @@ stops growing at PAGE_BYTES: a large transcript is never read whole for one page
 from __future__ import annotations
 
 import json
+import logging
 import re
+import time
+from datetime import datetime
 from pathlib import Path
 
 from . import chatkeep as CK
@@ -82,12 +96,58 @@ PAGE_BYTES = 4 << 20      # a page that holds a message stops growing once it ha
 SCAN_MAX = 64 << 20       # how far a read goes with nothing to show, and how far back it looks for a turn's start (the other reads' limit)
 STEP = 256 << 10          # one read of that look back
 CACHE_MAX = 8
+BARE_WAIT = 8.0           # seconds a final reply waits for a Stop-hook record when this read has seen none (a session with no Stop hooks writes none)
+ASK_AGAIN = 1.5           # seconds the page is told to ask again after, while a reply waits (the summary line adds no message, so no stream event tells it)
+HOOK_WAIT = 90.0          # the same once this read has seen one (a session that has hooks): they ran up to 56 s, 1 in 10 of them over 7 s
 _NOT_WRITTEN = ("tool_use", "tool_result", "thinking")
 # Claude Code's own records (the whole text of an interrupt; how a command, the notice ahead of it and its local output begin)
 _INTERRUPT = re.compile(r"\[Request interrupted by user(?: for tool use)?\]")
 _COMMAND = ("<command-name>", "<command-message>")
 _CAVEAT = "<local-command-caveat>"
 _OUTPUT = ("<local-command-stdout>", "<local-command-stderr>")
+
+
+log = logging.getLogger("sala_web")
+LOG_RECENT = 3600.0       # seconds: a reply older than this is not logged (a read of an old page decides nothing anyone is waiting on)
+LOG_MAX = 4096            # outcomes remembered so that a repeated read does not repeat a line
+_logged: set[tuple[str, str]] = set()
+
+
+def _note(sel: "Selector", held: list[dict], what: str) -> None:
+    """One log line per held reply and outcome ("held", "lifted by summary", "lifted by wait expiry", "lifted by a later message", "dropped by refusal
+    (Stop hook feedback)"): the session's short id, the reply's uuid and length in characters, and when it was written; never its text. Every poll reads the
+    same lines again, so an outcome already logged in this process is not logged twice."""
+    try:
+        for it in held:
+            m = it["m"]
+            uuid = m.get("uuid") or ""
+            if not uuid or (uuid, what) in _logged or _now() - _epoch(m.get("ts")) > LOG_RECENT:
+                continue
+            if len(_logged) >= LOG_MAX:
+                _logged.clear()
+            _logged.add((uuid, what))
+            size = sum(len(b.get("text") or "") for b in m.get("blocks", []) if b.get("kind") == "text")
+            log.info("chat thread %s: reply %s (%d chars) %s; written %s", str(sel.sid)[:8], uuid, size, what, m.get("ts"))
+    except Exception:      # a log line is never worth a failed read
+        log.debug("chat thread: a log line could not be made", exc_info=True)
+
+
+def _now() -> float:
+    """The clock the end of the file is judged by (the wait for a Stop-hook record); the only wall-clock read of this module."""
+    return time.time()
+
+
+def _epoch(stamp: object) -> float:
+    """A transcript timestamp as epoch seconds; 0 (long past, so the wait is over) for one that cannot be read."""
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _summary(d: dict) -> bool:
+    """Whether a line is Claude Code's record that a turn's Stop hooks ran: a system line of subtype stop_hook_summary, not a sidechain's."""
+    return d.get("type") == "system" and d.get("subtype") == "stop_hook_summary" and not d.get("isSidechain")
 
 
 def _words_only(d: dict) -> dict:
@@ -192,25 +252,20 @@ class Selector(CK.Keeper):
         self.release = released
         self.rest = rest
         self.before: tuple | None = None    # (open, by) as the owner's slash command found them, while its local output may still follow
-        self.since: list[str] = []          # uuids of the replies shown since the last Stop hook refusal (or the turn's start)
-        self.held: list[str] = []           # those a Stop hook refusal came right after: hidden as soon as a later reply shows
-        self.hidden: set[str] = set()       # uuids of the replies a later reply took the place of
-        self._turn = self.turn
+        self.hold: list[dict] = []          # the final replies still waiting for their Stop hooks (items as _items makes them)
+        self.hooks = False                  # a stop_hook_summary line has been read: the session has Stop hooks
+        self.final: list[dict] = []         # the messages the last line fed was a final reply as
 
     def feed(self, d: dict, strict: bool = True) -> list[dict]:
         """`strict` is Keeper.feed's signature: here a reply always needs a stop reason, so a read never depends on whether the session is working."""
-        if not isinstance(d, dict):
-            return []
-        if self.turn != self._turn:      # a reply never takes the place of one of another turn
-            self._turn, self.since, self.held = self.turn, [], []
-        if _refusal(d):
-            self.held, self.since = self.held + self.since, []
-        out = self._feed(d)
-        if self.turn != self._turn:
-            self._turn, self.since, self.held = self.turn, [], []
-        if any(m["role"] == "user" and not (m.get("answer") or m.get("output") or m.get("interrupt")) for m in out):
-            self.since, self.held = [], []    # the owner wrote: what came before is answered
-        return out
+        self.final = []
+        return self._feed(d) if isinstance(d, dict) else []
+
+    def due(self) -> float | None:
+        """The epoch second the waiting replies are shown at when no Stop-hook record comes before; None when none waits."""
+        if not self.hold:
+            return None
+        return _epoch(self.hold[-1]["m"].get("ts")) + (HOOK_WAIT if self.hooks else BARE_WAIT)
 
     def _feed(self, d: dict) -> list[dict]:
         if d.get("type") == "assistant":
@@ -277,12 +332,8 @@ class Selector(CK.Keeper):
         out = super().feed(_words_only(d), True)
         if unplaced and d.get("uuid") not in self.release and not (self.mark.match(r["text"]) and self.mark.sub("", r["text"], count=1).strip()):
             return []
-        replies = [m for m in out if m["role"] == "assistant"]
-        if replies:                      # a reply after a refusal takes the place of the replies before it
-            self.hidden.update(self.held)
-            self.held = []
-            self.since += [m["uuid"] for m in replies if m["uuid"]]
-        return replies
+        self.final = [m for m in out if m["role"] == "assistant"]
+        return self.final
 
     def _rest_of(self, d: dict) -> list[dict]:
         """What a line that is no final reply still shows of a reply to the owner: the words written on the way to a tool call, and with `rest` the files
@@ -353,30 +404,57 @@ def _turn_start(path: Path, pos: int) -> int:
 
 
 def _decode(line: bytes) -> dict | None:
-    """A line the selector reads: chatkeep's (user, assistant, queued_command), and a command's local output that was recorded as a system line."""
-    if b'"local_command"' in line:
+    """A line the selector reads: chatkeep's (user, assistant, queued_command), a command's local output that was recorded as a system line, and the system
+    line that records a turn's Stop hooks having run."""
+    if b'"local_command"' in line or b'"stop_hook_summary"' in line:
         try:
             d = json.loads(line)
         except ValueError:
             return None
         if isinstance(d, dict) and d.get("type") == "system":
-            return d if d.get("subtype") == "local_command" else None
+            return d if d.get("subtype") in ("local_command", "stop_hook_summary") else None
     return CK._decode(line)
 
 
 def _items(path: Path, start: int, end: int, sel: Selector) -> list[dict]:
-    """The messages of the lines in [start, end) fed to `sel`, each with its turn's number and the start of that turn (chatkeep._scan's shape)."""
+    """The messages of the lines in [start, end) fed to `sel`, each with its turn's number and the start of that turn (chatkeep._scan's shape). A final reply
+    waits in sel.hold until its Stop hooks have passed (module docstring); a refusal drops it."""
     items: list[dict] = []
     starts: dict[int, int] = {}
+
+    def lift(why: str) -> None:
+        _note(sel, sel.hold, "lifted by " + why)
+        items.extend(sel.hold)
+        sel.hold = []
+
     for off, line in CK._lines(path, start, end):
         d = _decode(line)
         if d is None:
             continue
+        if _summary(d):                   # the hooks ran, and a refusal would have come before this line
+            sel.hooks = True
+            lift("summary")
+            continue
+        if _refusal(d):
+            _note(sel, sel.hold, "dropped by refusal (Stop hook feedback)")
+            sel.hold = []
         out = sel.feed(TR.as_delivered(path, off, d))
         if d.get("type") != "system":     # a system line adds no message and starts no turn
             starts.setdefault(sel.turn, off)
-        items.extend({"off": starts[sel.turn], "turn": sel.turn, "m": m} for m in out)
-    return [it for it in items if it["m"]["uuid"] not in sel.hidden] if sel.hidden else items
+        shown = [m for m in out if not any(m is f for f in sel.final)]
+        if sel.hold and (shown or sel.hold[0]["turn"] != sel.turn):   # something came after the reply that no hook sent back
+            lift("a later message")
+        items.extend({"off": starts[sel.turn], "turn": sel.turn, "m": m} for m in shown)
+        waiting = [{"off": starts[sel.turn], "turn": sel.turn, "m": m} for m in sel.final]
+        _note(sel, waiting, "held")
+        sel.hold.extend(waiting)
+    # a range that stops before the file's end stops at a turn's start (every cursor is one), so no hook of the turn before it is still to be heard from;
+    # the end of the file is where a reply waits
+    if sel.hold and end < TR.complete_end(path):
+        lift("a later message")
+    elif sel.hold and sel.due() <= _now():
+        lift("wait expiry")
+    return items
 
 
 def _scan(path: Path, sid: str, owner: str, start: int, end: int, rest: bool = False, released: frozenset = frozenset()) -> tuple[list[list[dict]], Selector]:
@@ -481,24 +559,32 @@ def read_from(path: Path, selector: Selector, offset: int) -> tuple[list[dict], 
 
 
 def is_open(path: Path, sid: str, owner: str, released: frozenset = frozenset()) -> bool:
-    """Whether a turn is open at the end of the transcript (its last turn alone is read)."""
+    """Whether a turn is open at the end of the transcript (its last turn alone is read). A final reply that still waits for its Stop hooks keeps it open for
+    the view: the session is still working on it, and the page shows that, not a gap."""
     end = TR.complete_end(path)
-    return _scan(path, sid, owner, _turn_start(path, end), end, False, released)[1].open
+    sel = _scan(path, sid, owner, _turn_start(path, end), end, False, released)[1]
+    return sel.open or bool(sel.hold)
 
 
 def tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool = False, released: frozenset = frozenset()) -> tuple[list[dict], int, int, bool]:
     """read_tail_page as the route asks for it: (messages, cursor, end, open), kept in `cache` (a dict the caller keeps) while the file's size and time are
-    unchanged, so a poll of a quiet session costs a stat. The messages are the cache's own: a caller copies one before it adds to it."""
+    unchanged, so a poll of a quiet session costs a stat; a read that still holds a reply for its Stop hooks is read again once the wait for them is over.
+    The messages are the cache's own: a caller copies one before it adds to it."""
+    return _tail(path, sid, owner, n, cache, rest, released)[0]
+
+
+def _tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool, released: frozenset) -> tuple[tuple[list[dict], int, int, bool], float | None]:
+    """tail's answer and the epoch second a reply still waiting for its Stop hooks is shown at (None when none waits)."""
     st = path.stat()
     key = (str(path), n, rest)
     stamp = (st.st_size, st.st_mtime_ns, sid, owner, released)
     hit = cache.get(key)
-    if hit is None or hit[0] != stamp:
+    if hit is None or hit[0] != stamp or (hit[2] is not None and hit[2] <= _now()):
         msgs, cursor, end, sel = read_tail_page(path, sid, owner, n, rest, released)
         if len(cache) >= CACHE_MAX:
             cache.clear()
-        cache[key] = hit = (stamp, (msgs, cursor, end, sel.open))
-    return hit[1]
+        cache[key] = hit = (stamp, (msgs, cursor, end, sel.open), sel.due())
+    return hit[1], hit[2]
 
 
 def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None, host: str) -> dict:
@@ -524,7 +610,7 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
            rest: bool = False, released: frozenset = frozenset()) -> dict:
     """The answer of GET /api/chat/thread for the configured chat session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session); at most one of `before`, `around` and `after` is given, and a bad one raises TR.BadCursor. {"session", "messages", the paging keys the
-    transcript route gives for that kind of read, "busy": a turn is open and the session is working, "cards": {uuid: the link cards of that reply}}; each
+    transcript route gives for that kind of read, "later" (the newest page only: seconds until the page asks again, while a reply waits for its Stop hooks), "busy": a turn is open and the session is working, "cards": {uuid: the link cards of that reply}}; each
     reply that has cards also carries them as `cards`, as the session's page draws them. `rest`: the route's `replies=1` (module docstring)."""
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
     if path is None:
@@ -532,8 +618,11 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     sid = sess.session_id
     working = sess.status in ("busy", "waiting")
     if before is None and around is None and after is None:
-        msgs, cursor, end, open_ = tail(path, sid, owner, n, cache, rest, released)
+        (msgs, cursor, end, open_), due = _tail(path, sid, owner, n, cache, rest, released)
         page = {"messages": msgs, "offset": end, "before": cursor, "start": cursor == 0}
+        if due is not None:      # a reply waits for its Stop hooks: the page asks again when the wait is over
+            page["later"] = round(min(max(due - _now(), 0.0) + 0.1, ASK_AGAIN), 1)
+            open_ = True
     else:
         if around is not None:
             page = read_around(path, sid, owner, around, n, rest, released)
