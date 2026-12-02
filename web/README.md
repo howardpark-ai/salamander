@@ -1172,7 +1172,7 @@ spinner at the end of the thread, nor the chat layer's working mark (`#chat > .c
 
 **The bar.** `/v3` has no header row. In its place `#v3-bar` (markup in `index.html`, in a v3 block) is the first thing under the status bar: the
 chat strip's tabs (Your move, On it; `#chat-strip-wait`, with the lists they open) at the left, then the Shell button (`#shell-btn`, an icon button), Reload
-(`#menu-reload`) and the ⋯ button (`#top-menu-btn`) at the right end, and the ⋯ menu (`#top-tools`) opening under the buttons. `static/v3-bar.js` moves the
+(`#menu-reload`) and the ⋯ button (`#top-menu-btn`) at the right end, and the ⋯ menu (`#top-tools`) opening under the buttons. The bar is a two-column grid: the strip (and `#chat-strip-wait` in it) takes both columns over as a subgrid, so the tabs sit in the first column and the buttons in the second, and an open list (a `.wait` panel) spans both: at a phone's width the sheets and their cards are as wide as the bar (the buttons only cover the tab row), and on a wide screen the list stays within its 920 px column (`style.css`). `static/v3-bar.js` moves the
 page's own elements into the bar with `append`, never a copy, so every handler `app.js` wired (the draft saved before a reload, the menu's open and close,
 Escape, a click outside, the shell drawer's open and close) stays on them; a rebuilt strip draws inside `#chat-strip-wait`, which is moved whole, so a rebuild
 leaves the buttons alone. The Shell button is on the bar with Advanced off as well as on: it is not gated, and neither is its drawer (the drawer loads its
