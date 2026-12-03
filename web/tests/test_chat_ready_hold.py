@@ -21,7 +21,7 @@ import pytest
 
 from conftest import NAME, transcript_file
 from test_chat_motion_done import write_motion
-from test_chat_thread import said, write
+from test_chat_thread import refusal, said, write
 from test_chatturns import assistant, human
 
 JSON = {"Content-Type": "application/json"}
@@ -105,3 +105,35 @@ def test_a_press_on_a_reply_no_ready_row_holds_is_refused(served, monkeypatch):
     lines = [human("do it", 1), assistant("The answer.", 2)]
     stage(served, monkeypatch, lines, [{"text": "Row A", "at": epoch(3), "ready": epoch(3)}])
     assert post(served["released"], lines[-1]["uuid"])[0] == 404
+
+
+def test_a_reply_a_stop_hook_refused_is_not_the_held_one_and_the_row_points_at_the_one_the_thread_shows(served, monkeypatch):
+    draft, final = assistant("Draft", 4), assistant("Final", 6)
+    lines = [human("do it", 1), draft, *refusal(5), final]
+    stage(served, monkeypatch, lines, [{"text": "Row A", "at": epoch(1), "ready": epoch(3)}])
+    assert texts(served) == ["do it"], "the answer is not printed before the tap"
+    row = get(served["url"] + "/api/chat")["motion"][0]
+    assert row["jump"]["uuid"] == final["uuid"], "the row's jump points at the reply the thread would show"
+    assert post(served["released"], draft["uuid"])[0] == 404, "the refused draft is not a reply a tap may release"
+    assert post(served["released"], final["uuid"])[0] == 200
+    assert texts(served)[-1].startswith("Final")
+
+
+def test_a_reply_with_no_stop_reason_is_not_the_held_one(served, monkeypatch):
+    half, final = assistant("Half", 4, stop=None), assistant("Final", 5)
+    lines = [human("do it", 1), half, final]
+    stage(served, monkeypatch, lines, [{"text": "Row A", "at": epoch(1), "ready": epoch(3)}])
+    assert texts(served) == ["do it"], "the thread needs a stop reason, so Final is the reply the thread would show, and it is held"
+    assert get(served["url"] + "/api/chat")["motion"][0]["jump"]["uuid"] == final["uuid"]
+    assert post(served["released"], final["uuid"])[0] == 200
+    assert texts(served)[-1].startswith("Final")
+
+
+def test_the_entry_read_of_a_held_reply_answers_no_message_until_the_tap(served, monkeypatch):
+    lines = [human("do it", 1), assistant("The answer.", 5)]
+    stage(served, monkeypatch, lines, [{"text": "Row A", "at": epoch(1), "ready": epoch(3)}])
+    pos = get(served["url"] + "/api/chat")["motion"][0]["jump"]["pos"]
+    entry = served["url"] + f"/api/chat/thread?entry={pos}&replies=1"
+    assert get(entry)["messages"] == [], "not readable through a search result before the tap"
+    assert post(served["released"], lines[-1]["uuid"])[0] == 200
+    assert [t for _r, t in said(get(entry)["messages"])] == ["The answer."]

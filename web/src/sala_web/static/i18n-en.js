@@ -333,7 +333,7 @@ window.SALA_I18N_EN = {
   "chat.mine.replyTip": "Reply to this line. It leaves the list once your reply is sent.",
   "chat.mine.result": "View result",
   "chat.onit.nothing": "No reply to show for this line yet.",
-  "chat.onit.fail":"Could not change that. The list was read again.",
+  "chat.onit.fail": "Could not change that. The list was read again.",
   "chat.onit.help": "About this list",
   "chat.onit.late": "{n} open over 3 hours",
   "chat.onit.line": "On it · {n}",

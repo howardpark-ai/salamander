@@ -86,6 +86,16 @@ def test_the_oldest_release_goes_past_the_cap(tmp_path, monkeypatch):
     assert RL.read(tmp_path, "chat-a") == {"r-2": 102, "r-3": 103, "r-4": 104}
 
 
+def test_the_cap_never_trims_an_undone_release(tmp_path, monkeypatch):
+    monkeypatch.setattr(RL, "MAX_PER_SESSION", 3)
+    RL.set_released(tmp_path, "chat-a", "r-0", True, now=100)
+    RL.set_released(tmp_path, "chat-a", "r-0", False)      # undone: the reply stays shown, so it must stay in the set
+    for i in range(1, 5):
+        RL.set_released(tmp_path, "chat-a", f"r-{i}", True, now=100 + i)
+    got = RL.read(tmp_path, "chat-a")
+    assert got["r-0"] == -100 and sorted(got) == ["r-0", "r-3", "r-4"]
+
+
 def test_two_writers_at_once_lose_nothing_and_leave_no_temporary_file(tmp_path):
     ids = [f"r-{i}" for i in range(24)]
     threads = [threading.Thread(target=RL.set_released, args=(tmp_path, "chat-a", u, True)) for u in ids]

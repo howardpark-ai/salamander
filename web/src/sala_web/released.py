@@ -93,7 +93,8 @@ def set_released(state_dir: Path, session: str, uuid: str, released: bool, now: 
             # a reply the owner undid keeps its place in the set (negative time) so it stays in the chat: shown text is never taken back
             mine[uuid] = -mine[uuid] if uuid in mine else int(time.time() if now is None else now)
             if len(mine) > MAX_PER_SESSION:
-                for old in sorted(mine, key=lambda u: abs(mine[u]))[: len(mine) - MAX_PER_SESSION]:
+                # only a release that stands is trimmed: an undone one keeps its place, as dropping it would hide a reply that was shown while its row is ready again
+                for old in sorted((u for u in mine if mine[u] > 0), key=lambda u: mine[u])[: len(mine) - MAX_PER_SESSION]:
                     del mine[old]
         else:
             mine[uuid] = -mine[uuid]   # undone: the row is "Reply ready" again, the reply stays where it was shown
