@@ -25,7 +25,7 @@ html[data-ui="v3"] #v3-bar {
 /* The strip covers the bar's whole row and takes its columns over (subgrid): the tabs sit in the second, left of the label and the buttons, and an open list (a .wait panel)
    spans all four, so it is as wide as the bar, not as wide as the space the buttons leave. What shares the first row with the strip is placed in it by hand and is positioned
    (so it paints over the strip's own box and a press reaches it); the sheet is in the second row, under them. */
-html[data-ui="v3"] #v3-bar-strip { grid-column: 1 / -1; grid-row: 1; display: grid; grid-template-columns: subgrid; min-width: 0; }
+html[data-ui="v3"] #v3-bar-strip { grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; min-width: 0; }
 html[data-ui="v3"] #v3-bar.v3-nostrip #v3-bar-strip { display: none; }
 /* The Your move tab keeps its dot (its words shrink and wrap in what is left, as before; the On it tab keeps its own width). It cannot be sized by its content (a squeezed tab's least
    width is one letter of its words), so the tabs' column above has the room of both tabs and of the (?) that an open list adds at the row's end (36 px), in any face. */
@@ -33,11 +33,11 @@ html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="move"] { min-wi
 html[data-ui="v3"] #v3-bar #v3-rail-open { grid-column: 1; grid-row: 1; position: relative; }
 html[data-ui="v3"] #v3-bar #v3-rail-who { grid-column: 3; grid-row: 1; align-self: start; margin-top: 8px; position: relative; }   /* in the first row's 36 px, not centred in a row the open list has made tall */
 html[data-ui="v3"] #v3-bar.v3-nostrip #v3-rail-who { grid-column: 2; }
-html[data-ui="v3"] #v3-bar-end { grid-column: 4; grid-row: 1; position: relative; display: flex; align-items: flex-start; padding: 0 8px 0 4px; }
+html[data-ui="v3"] #v3-bar-end { grid-column: 4; grid-row: 1; position: relative; display: flex; align-self: stretch; align-items: center; padding: 0 8px 0 4px; }   /* as high as the tab row (the tabs can be taller than 36 px: a wrapped label, a taller face), the icons on its centre line */
 
 /* the strip, in the row: no longer sticky in the pane, so no shadow and no rule of its own (the bar has the rule); its open list stays inside it. Its z-index goes too:
    a grid item takes one although it is not positioned, and 3 put the strip over the buttons. The box keeps its 40vh (style.css): the list scrolls in the second row */
-html[data-ui="v3"] #v3-bar #chat-strip-wait { position: static; z-index: auto; background: none; border-bottom: 0; box-shadow: none; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; grid-template-rows: auto minmax(0, 1fr); }
+html[data-ui="v3"] #v3-bar #chat-strip-wait { position: static; z-index: auto; background: none; border-bottom: 0; box-shadow: none; grid-column: 1 / -1; grid-row: 1 / span 2; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; }
 html[data-ui="v3"] #v3-bar #chat-strip-wait[hidden] { display: none; }
 html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-bar { grid-column: 2; }
 html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 1 / -1; }
@@ -65,7 +65,7 @@ html[data-ui="v3"] #v3-bar #shell-btn:hover { background: var(--hover); color: v
 html[data-ui="v3"] #v3-bar #shell-btn[aria-expanded="true"] { background: var(--hover); color: var(--accent); }
 
 /* the menu: the page's own, under the buttons and 8 px in from the bar's right edge, as the buttons are (also on the overview and the New session page, which hide it in the header) */
-html[data-ui="v3"] #v3-bar #top-tools { top: calc(100% + 4px); right: 8px; }
+html[data-ui="v3"] #v3-bar #top-tools { top: 40px; right: 8px; }   /* 36 px of buttons and a 4 px gap, whatever the height the container has been stretched to (the tab row) */
 html[data-ui="v3"] body.top-menu-open #v3-bar #top-tools { display: flex; }
 
 /* the session's facts (role, lane, the tmux name) are the header's chips in the menu: not in the page with Advanced off (v3-advanced.js takes the section out) */

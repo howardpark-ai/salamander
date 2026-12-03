@@ -272,7 +272,7 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
    tabs, the whole width of the bar. The tabs never squeeze and the label stays; the first row is as high as before, the second is a tab row. Advanced off keeps the one row. */
 @media (max-width: 640px) {
   html[data-ui="v3"][data-v3-advanced] #v3-bar { grid-template-columns: auto minmax(0, 1fr) 0 auto; }
-  html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-bar-strip { grid-row: 2; }
+  html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-bar-strip { grid-row: 2 / span 2; }
   html[data-ui="v3"][data-v3-advanced] #v3-bar #chat-strip-wait .wait-bar { grid-column: 1 / -1; }
   html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-rail-who { grid-column: 2 / 4; }
 }
