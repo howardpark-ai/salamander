@@ -1158,7 +1158,7 @@ default, because a gate that does not overwrite that header on every request wou
 set it); the gate's own cookie, asked of the sign-in proxy the way the account row is (*The account in the menu*, `SALA_ACCOUNT_SOURCE`). With only the gate's
 cookie (the example gate) set `SALA_ACCOUNT_SOURCE` too, or no request has an identity and nobody is the owner once a list is set.
 
-**What a non-owner gets.** `403` with the body `owner only` from `GET /api/schedules`, `/api/machines`, `/api/usage`, `/api/usage/digest`, `/api/usage/replies`, and
+**What a non-owner gets.** `403` with the body `owner only` from `GET /api/schedules`, `/api/machines`, `/api/usage`, `/api/usage/digest`, `/api/usage/replies`, `/api/harness`, `/api/lanes/<id>`, `/api/shell/open`, `/api/shell/keys`, `/api/shell/keylog`, and
 from every view of the old page under `/old/` (the full session list, with its Show all sessions, Show sleeping and Unread toggles, is `/old/overview`). A `PUT /api/prefs` that
 carries `v3Advanced` is `403` too (the other settings still save), and `GET /api/prefs` reads `v3Advanced` as `false` whatever the file holds. The page is served with
 `<html data-owner="0">`, and then the sidebar builds no Advanced switch and no Fleet tools. The routes the daily page uses (`/api/sessions`, the chat, the

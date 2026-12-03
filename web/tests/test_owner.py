@@ -172,3 +172,35 @@ def test_with_no_list_the_page_has_no_owner_mark(env):
 def test_the_menu_script_keeps_the_switch_out_of_the_page_on_data_owner_0():
     src = (A.STATIC / "v3-menu.js").read_text()
     assert 'dataset.owner !== "0"' in src and "foot.append(sAdvanced)" in src
+
+
+# -- the other routes behind Advanced: a lane's details, the Harness page, the Shell drawer -----------------------
+GATED_GET_MORE = ["/api/harness", "/api/lanes/example-lane"]
+GATED_POST_SHELL = ["/api/shell/open", "/api/shell/keys", "/api/shell/keylog"]
+
+
+@pytest.mark.parametrize("path", GATED_GET_MORE)
+def test_the_harness_and_a_lane_s_details_are_the_owner_s(env, path):
+    configure(env)
+    c = env["client"]
+    assert c.get(path, headers=as_(OWNER)).status_code == 200, path
+    assert refused(c.get(path, headers=as_(OTHER))), path
+    assert refused(c.get(path)), path
+
+
+@pytest.mark.parametrize("path", GATED_POST_SHELL)
+def test_the_shell_routes_are_the_owner_s(env, path):
+    configure(env)
+    c = env["client"]
+    # a body of the wrong type: the owner's request reaches the handler (it says 415 or 400, never 403 "owner only") and starts no shell
+    odd = {"content": b"x", "headers": {"content-type": "text/plain"}}
+    r = c.post(path, headers={**odd["headers"], **as_(OWNER)}, content=odd["content"])
+    assert not refused(r), (path, r.status_code, r.text)
+    for who in (as_(OTHER), {}):
+        r = c.post(path, headers={**odd["headers"], **who}, content=odd["content"])
+        assert refused(r), (path, r.status_code, r.text)
+
+
+@pytest.mark.parametrize("path", GATED_GET_MORE)
+def test_with_no_list_the_harness_and_a_lane_answer_everyone(env, path):
+    assert env["client"].get(path, headers=as_(OTHER)).status_code == 200
