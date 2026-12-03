@@ -548,7 +548,8 @@ function buildChatStrip() {
   // the second list and the bar of two tabs over both: closed is how every page load starts
   const onitSum = el("p", { class: "wait-sum", hidden: true }), onitList = el("ul", { class: "wait-list" }), onitNone = el("p", { class: "wait-empty", ...tx("chat.onit.none") });
   // the help line of this list is not drawn under it: it sits behind a (?) in the bar and shows only while that is pressed (chatHelp)
-  const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-onit" }, onitSum, onitList, onitNone);
+  const onitNote = el("p", { class: "wait-err", role: "status" });   // a press on a ready row that shows nothing says why here (releaseReply)
+  const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-onit" }, onitSum, onitList, onitNone, onitNote);
   const tab = (key, panel, ...kids) => {
     // each tab carries its own chevron, drawn inside it after its words (down while its list is shut, up while it is the open one) and said by the tab's aria-expanded
     const b = el("button", { type: "button", class: "wait-tab", role: "tab", id: "chat-strip-tab-" + key, "data-list": key, "aria-selected": "false", "aria-expanded": "false", "aria-controls": panel },
@@ -580,7 +581,7 @@ function buildChatStrip() {
   const kept = el("div", { class: "kept-row" },
     el("label", { class: "kept-toggle", for: "chat-strip-kept" }, sw, swText, countEl));
   $("#chat-strip").replaceChildren(kept);
-  chatView.ui = { waitList, waitNote, wait, onit, onitSum, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, lateDot, swText, countEl };
+  chatView.ui = { waitList, waitNote, onitNote, wait, onit, onitSum, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, lateDot, swText, countEl };
 }
 // the lines of the open list's (?), each [key] or [key, vars]: the second list has its own note, which names the first list (where a done line goes); the
 // first has the note on the owner's moves, the note on the done lines to confirm, or both, by what the list holds (with nothing in it, the one on the moves)
@@ -721,23 +722,37 @@ function chatBackRow(m, now) {
 // an open line is "working", or "ready" once its session marked it (api/chat `ready`, epoch seconds)
 function chatBackState(m) { return Number.isInteger(m.ready) && m.ready > 0 ? "ready" : "working"; }
 // a click on a ready row sends its reply to the chat for good (POST api/chat/released: the server holds the set, so a refresh and another tab agree), then the chat
-// opens at it as a done line's result does; Undo (the gray row's button) takes it out again. One post a reply at a time; a failure says so and the list is read again.
+// opens at it as a done line's result does; Undo (the gray row's button) makes the row ready again and leaves the shown reply in the chat. One post a reply at a time; a failure says so and the list is read again.
 async function releaseReply(m, undo) {
   const d = chatView.data || {}, a = chatBackShow(m, d.session), u = chatView.ui;
-  if (!a || chatView.confirming.has(m.jump.uuid)) return;
+  u.onitNote.textContent = "";
+  if (!a) {
+    // a tap is never silent: no reply to show (none in the transcript yet, or the session is still working) says so beside the list
+    if (!undo) { u.onitNote.textContent = tl("chat.onit.nothing"); logReadyTap(m, "nothing", "note"); }
+    return;
+  }
+  if (chatView.confirming.has(m.jump.uuid)) return;
   chatView.confirming.add(m.jump.uuid);
   u.waitNote.textContent = "";
+  const found = document.querySelector('#chat > .msg[data-uuid="' + CSS.escape(m.jump.uuid) + '"]') ? "thread" : "held";
   try {
     const r = await apiFetch("api/chat/released", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session: d.session, uuid: m.jump.uuid, undo }) }, { tries: 1 });
     if (r.ok) {
       chatView.confirming.delete(m.jump.uuid);
-      if (undo) { chatThreadAgain(); loadChatMarks(); } else { loadChatMarks(); openAt(a[0], a[1], { ...a[2], chat: true }); }
+      if (undo) { chatThreadAgain(); loadChatMarks(); } else { logReadyTap(m, found, "opened"); loadChatMarks(); openAt(a[0], a[1], { ...a[2], chat: true }); }
       return;
     }
   } catch { /* the failure is said below */ }
   chatView.confirming.delete(m.jump.uuid);
-  u.waitNote.textContent = tl("chat.onit.fail");
+  u.onitNote.textContent = tl("chat.onit.fail");
+  if (!undo) logReadyTap(m, found, "failed");
   loadChatMarks();
+}
+// one line a tap on a ready row, to the page's debug log (api/debug/ready-tap, read back over the unix socket): the row by its set time (never its text),
+// its state, what the tap found (the reply "held" back, already in the "thread", or "nothing") and what it showed ("opened", "note", "failed")
+function logReadyTap(m, found, showed) {
+  const rec = { row: "at-" + m.at, state: chatBackState(m), found, showed, hasReply: !!(m.jump && m.jump.uuid) };
+  try { apiFetch("api/debug/ready-tap", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(rec) }, { tries: 1 }).catch(() => {}); } catch { /* a log that fails costs nothing */ }
 }
 // what api/chat says of released replies (a ready row with `released`, epoch seconds): the rows of replies already released when this page loaded are not drawn (the row
 // goes on a refresh); a change of the set made in another tab (or by an Undo) reads the chat's thread again, so both tabs show the same replies

@@ -2,7 +2,7 @@
 
 The state lives on the server, in `state_dir/released.json` (`$XDG_STATE_HOME/sala-web/released.json`), so two tabs and a refresh agree:
 `{"v": 1, "sessions": {"<session name>": {"<reply uuid>": <epoch seconds it was released>}}}`. The thread selector (chatthread.py) shows every reply
-in the set as a reply of the owner's own turn; taking a uuid out hides it again. One writer lock (flock on `released.lock` beside the file) and a
+in the set as a reply of the owner's own turn, an undone one too (its time is negative: the row is ready again, the shown reply stays). One writer lock (flock on `released.lock` beside the file) and a
 temporary file renamed over the old one, as the other small state files of sala-web do. At most MAX_PER_SESSION replies are kept per session (the
 oldest released go first), so the file does not grow with every answer ever released. Both calls are idempotent.
 """
@@ -31,7 +31,7 @@ def _clean(doc: object, session: str) -> dict[str, int]:
     mine = sessions.get(session) if isinstance(sessions, dict) else None
     out: dict[str, int] = {}
     for u, at in (mine.items() if isinstance(mine, dict) else []):
-        if isinstance(u, str) and UUID_RE.fullmatch(u) and isinstance(at, int) and not isinstance(at, bool) and 0 < at < 10**11:
+        if isinstance(u, str) and UUID_RE.fullmatch(u) and isinstance(at, int) and not isinstance(at, bool) and 0 < abs(at) < 10**11:
             out[u] = at
     return out
 
@@ -53,7 +53,7 @@ def _read(path: Path) -> dict:
 
 
 def read(state_dir: Path, session: str) -> dict[str, int]:
-    """`session`'s released replies, {uuid: epoch seconds}; {} for no file, a file that is not the format, or a name that is no session name."""
+    """`session`'s released replies, {uuid: epoch seconds, negative for a release that was undone: the reply stays in the chat}; {} for no file, a file that is not the format, or a name that is no session name."""
     if not NAME_RE.fullmatch(session or ""):
         return {}
     return _clean(_read(state_dir / FILE_NAME), session)
@@ -75,7 +75,7 @@ def _write(path: Path, doc: dict) -> None:
 
 
 def set_released(state_dir: Path, session: str, uuid: str, released: bool, now: int | None = None) -> bool:
-    """Put `uuid` in `session`'s set (released) or take it out (not released). Idempotent: a uuid already in the set keeps its first time, one not in it
+    """Put `uuid` in `session`'s set (released) or undo its release (not released: the time turns negative, the reply stays in the thread, and the row is ready again). Idempotent: a uuid already in the set keeps its first time, one not in it
     is left alone. Returns whether the set changed. A name or uuid that is no name or uuid changes nothing."""
     if not NAME_RE.fullmatch(session or "") or not UUID_RE.fullmatch(uuid or ""):
         return False
@@ -87,15 +87,17 @@ def set_released(state_dir: Path, session: str, uuid: str, released: bool, now: 
         doc = _read(path)
         sessions = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
         mine = _clean(doc, session)
-        if released == (uuid in mine):
+        if released == (mine.get(uuid, 0) > 0):
             return False
         if released:
-            mine[uuid] = int(time.time() if now is None else now)
+            # a reply the owner undid keeps its place in the set (negative time) so it stays in the chat: shown text is never taken back
+            mine[uuid] = -mine[uuid] if uuid in mine else int(time.time() if now is None else now)
             if len(mine) > MAX_PER_SESSION:
-                for old in sorted(mine, key=mine.get)[: len(mine) - MAX_PER_SESSION]:
+                # only a release that stands is trimmed: an undone one keeps its place, as dropping it would hide a reply that was shown while its row is ready again
+                for old in sorted((u for u in mine if mine[u] > 0), key=lambda u: mine[u])[: len(mine) - MAX_PER_SESSION]:
                     del mine[old]
         else:
-            del mine[uuid]
+            mine[uuid] = -mine[uuid]   # undone: the row is "Reply ready" again, the reply stays where it was shown
         sessions[session] = mine
         _write(path, {"v": 1, "sessions": sessions})
         return True

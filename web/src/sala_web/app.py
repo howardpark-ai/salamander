@@ -326,7 +326,8 @@ none itself):
                                   ("behind": [{op, verb, arg, state}], "behind_line": "Waiting behind 2 retires …")
   POST /api/debug/<kind>          a record, or a list of them, from a page -> one JSON line each in
                                   state_dir/<kind>-debug.log (temporary; debuglog.py): "timing", where a page
-                                  load's milliseconds went (timingdebug.py); 204
+                                  load's milliseconds went (timingdebug.py); "ready-tap", one line a tap on a "Reply ready" row
+                                  (what it found, what it showed); 204
   GET  /api/debug/<kind>          the log's last 200 lines (?n=) as text/plain, for a curl on the unix socket; the
                                   timing log as one readable line a record (?raw=1 for the JSON lines)
 """
@@ -994,8 +995,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 lines = MO.read_lines(settings.motion_dir, name, settings.stackshot_web)
                 replies = chat_cache.setdefault("replies", {})
                 # the reply a row sala derived itself points at (chatpending.py, case B) may be released as a real ready line's may
-                derived = CP.derived_ready_now(sess, settings.projects_dir, owner_name(), lines, int(time.time() * 1000), TZ.zone(), replies)
-                if uuid not in CP.ready_uuids(lines, path, sess is not None and sess.status in ("busy", "waiting"), replies, derived):
+                derived = CP.derived_ready_now(sess, settings.projects_dir, owner_name(), lines, int(time.time() * 1000), TZ.zone(), replies, held)
+                if uuid not in CP.ready_uuids(lines, path, sess is not None and sess.status in ("busy", "waiting"), replies, derived, owner_name(), held):
                     return None
             RL.set_released(settings.state_dir, name, uuid, not undo)
             return not undo
@@ -3344,7 +3345,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
     # tail over the unix socket (the timing log's as one readable line a record, ?raw=1 for the JSON lines). Remove a
     # log's entry here and its module with the rest of that debug; the two handlers and their routes go with the last
     # one.
-    debug_logs = {"timing": DL.DebugLog(settings.state_dir / TD.LOG_NAME)}
+    # "ready-tap": one line a tap on a "Reply ready" row (app.js logReadyTap): the row's set time, its state, what the tap found and what it showed
+    debug_logs = {"timing": DL.DebugLog(settings.state_dir / TD.LOG_NAME), "ready-tap": DL.DebugLog(settings.state_dir / "ready-tap-debug.log")}
     debug_lock = asyncio.Lock()
 
     async def post_debug(request: Request) -> Response:
@@ -3424,17 +3426,22 @@ def create_app(settings: Settings | None = None) -> Starlette:
         host = request.headers.get("host", "")   # a link to a mockup page "on this site" is read against it (the reply's cards)
         rows = await run_in_threadpool(_live_and_sleeping)
         sess = next((x for x in rows if x.name == name), None)
+        def hold() -> frozenset:
+            # the replies a ready line keeps out until its row is pressed (chatpage.held_by_ready), read on every request: a reload before the press hides them too
+            path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
+            return CP.held_by_ready(MO.read_lines(settings.motion_dir, name, settings.stackshot_web), path, sess is not None and sess.status in ("busy", "waiting"),
+                                    chat_cache.setdefault("replies", {}), RL.read(settings.state_dir, name), owner_name())
         if entry is not None:   # one message a Search result names, kept back or not (chatthread.entry_answer)
             try:
                 doc = await run_in_threadpool(lambda: CTH.entry_answer(
-                    name=name, sess=sess, projects_dir=settings.projects_dir, at=entry, session=request.query_params.get("session"), host=host))
+                    name=name, sess=sess, projects_dir=settings.projects_dir, at=entry, session=request.query_params.get("session"), host=host, hold=hold()))
             except TR.BadCursor as e:
                 return _err(400, str(e))
             return JSONResponse(doc, headers={"Cache-Control": "no-store"})
         try:
             doc = await run_in_threadpool(lambda: CTH.answer(
                 name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
-                host=host, cache=thread_cache, rest=rest, released=frozenset(RL.read(settings.state_dir, name))))
+                host=host, cache=thread_cache, rest=rest, released=frozenset(RL.read(settings.state_dir, name)), hold=hold()))
         except TR.BadCursor as e:
             return _err(400, str(e))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})

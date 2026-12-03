@@ -29,7 +29,7 @@ second list is what the chat session has promised to report back and has not yet
     screen reader) for one the session marked ready; a press or Enter on a ready row sends its reply to the chat for good and lights it (the done line's own jump), one
     with no reply in the transcript yet does nothing and says nothing in the console, and the board item's link inside a ready row does not press the row;
   - THE CLICK PERSISTS: the reply of a delivered turn is held back until the row is pressed, then it is in the chat and stays after a refresh, the row turns gray
-    ("In chat", an Undo button of 44 px, no press of its own) and a page loaded after the click does not draw it; Undo takes the reply out of the chat and the row is
+    ("In chat", an Undo button of 44 px, no press of its own) and a page loaded after the click does not draw it; Undo leaves the reply in the chat and the row is
     "Reply ready" again; two pages of the same chat agree after a click and after an undo.
 
 What a wrong answer costs: a promise nobody sees, a bar that pushes the thread off a phone, a list the keyboard cannot reach, a page that scrolls sideways, a chat
@@ -57,7 +57,7 @@ ONIT_TAB = "document.querySelector('#chat-strip-tab-onit')"
 HELP_BTN = "document.querySelector('#chat-strip-wait .wait-help')"
 MOVE_PANEL, ONIT_PANEL = "chat-strip-wait-panel", "chat-strip-onit-panel"
 NOTHING = "Nothing in progress right now"
-NOTE_TEXT = "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Click a line marked Reply ready to send its reply to the chat for good. Undo takes it out of the chat again."
+NOTE_TEXT = "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Its reply stays out of the chat until you click the line marked Reply ready; then it shows there for good. Undo makes the line ready again and leaves the reply where it is."
 NOTE = NOTE_TEXT.replace("{group}", "Your move")   # no group served: sala's own name for the first list
 HELP_LABEL = "About this list"
 MOVE_NOTE = "Lines not marked Done are the board's own. No model writes them or decides whether you see them."
@@ -69,8 +69,7 @@ def cp(*codes) -> str:
 
 NOTE_KO_TEXT = (cp(0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0xC11C, 0x20, 0xACB0, 0xACFC, 0xB97C, 0x20, 0xC54C, 0xB824, 0x20, 0xB4DC, 0xB9AC, 0xAE30, 0xB85C, 0x20, 0xD55C, 0x20,
                    0xC77C, 0xC785, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB05D, 0xB098, 0xBA74, 0x20)
-                + "{group}" + cp(0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0xB428, 0x20, 0xC904, 0xC744, 0x20, 0xB204, 0xB974, 0xBA74, 0x20, 0xADF8, 0x20, 0xB2F5, 0xBCC0, 0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0x20, 0xB0A8, 0xC2B5, 0xB2C8, 0xB2E4, 0x2E,
-                             0x20, 0xB418, 0xB3CC, 0xB9AC, 0xAE30, 0xB97C, 0x20, 0xB204, 0xB974, 0xBA74, 0x20, 0xCC44, 0xD305, 0xC5D0, 0xC11C, 0x20, 0xBE8D, 0xB2C8, 0xB2E4, 0x2E))
+                + "{group}" + cp(0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0xB428, 0x20, 0xC904, 0xC744, 0x20, 0xB204, 0xB974, 0xAE30, 0x20, 0xC804, 0xAE4C, 0xC9C0, 0x20, 0xADF8, 0x20, 0xB2F5, 0xBCC0, 0xC740, 0x20, 0xCC44, 0xD305, 0xC5D0, 0x20, 0xB098, 0xD0C0, 0xB098, 0xC9C0, 0x20, 0xC54A, 0xACE0, 0x2C, 0x20, 0xB204, 0xB974, 0xBA74, 0x20, 0xCC44, 0xD305, 0xC5D0, 0x20, 0xB0A8, 0xC2B5, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB418, 0xB3CC, 0xB9AC, 0xAE30, 0xB294, 0x20, 0xC904, 0xB9CC, 0x20, 0xB2E4, 0xC2DC, 0x20, 0xC900, 0xBE44, 0xB428, 0xC73C, 0xB85C, 0x20, 0xB418, 0xB3CC, 0xB9AC, 0xACE0, 0x20, 0xBCF4, 0xC778, 0x20, 0xB2F5, 0xBCC0, 0xC740, 0x20, 0xADF8, 0xB300, 0xB85C, 0x20, 0xB461, 0xB2C8, 0xB2E4, 0x2E))
 NOTE_KO = NOTE_KO_TEXT.replace("{group}", cp(0xB0B4, 0x20, 0xCC28, 0xB840))
 
 
@@ -954,17 +953,18 @@ def open_ready_page_gone(browser, served, monkeypatch) -> None:
     assert browser.evaluate("window.__errs || []") == []
 
 
-def test_undo_takes_the_reply_out_of_the_chat_and_the_row_is_ready_again(served, browser, monkeypatch):
+def test_undo_leaves_the_shown_reply_in_the_chat_and_the_row_is_ready_again(served, browser, monkeypatch):
     delivered_chat(served)
     open_ready_page(browser, served, monkeypatch)
     browser.evaluate(READY_ROW + ".click(); ''")
     assert wait_for(browser, IN_CHAT + " && " + READY_STATE + "[0] === true", 15.0)
     browser.evaluate(READY_ROW + ".querySelector('.back-undo').click(); ''")
     assert wait_for(browser, READY_STATE + "[0] === false && " + READY_STATE + "[1] === 'Reply ready'", 15.0)
-    assert wait_for(browser, "!(" + IN_CHAT + ")", 15.0), "the reply leaves the chat"
-    # and a second click sends it again
+    time.sleep(1.0)
+    assert browser.evaluate(IN_CHAT) is True, "shown text is never taken back"
+    # and a second click opens it again
     browser.evaluate(READY_ROW + ".click(); ''")
-    assert wait_for(browser, IN_CHAT, 15.0)
+    assert wait_for(browser, IN_CHAT + " && " + READY_STATE + "[0] === true", 15.0)
 
 
 def test_two_pages_of_the_same_chat_agree_after_a_click_and_after_an_undo(served, browser, monkeypatch):
@@ -980,9 +980,10 @@ def test_two_pages_of_the_same_chat_agree_after_a_click_and_after_an_undo(served
         assert wait_for(other, READY_STATE + "[0] === true", 15.0), "the other page shows the gray row"
         assert wait_for(other, IN_CHAT, 15.0), "and the reply in its chat"
         other.evaluate(READY_ROW + ".querySelector('.back-undo').click(); ''")
-        assert wait_for(other, READY_STATE + "[0] === false && !(" + IN_CHAT + ")", 15.0)
+        assert wait_for(other, READY_STATE + "[0] === false", 15.0)
         browser.evaluate("loadChatMarks(); ''")
-        assert wait_for(browser, READY_STATE + "[0] === false && !(" + IN_CHAT + ")", 15.0), "the first page follows the undo"
+        assert wait_for(browser, READY_STATE + "[0] === false", 15.0), "the first page follows the undo"
+        assert browser.evaluate(IN_CHAT) is True and other.evaluate(IN_CHAT) is True, "the reply stays on both pages"
     finally:
         other.close()
 

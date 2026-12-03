@@ -44,14 +44,16 @@ def _rm_tmp(tmp_path):
 
 
 # ── the stored set ───────────────────────────────────────────────────────────
-def test_a_release_is_kept_per_session_and_an_undo_takes_it_out(tmp_path):
+def test_a_release_is_kept_per_session_and_an_undo_keeps_the_reply_in_the_set_with_a_negative_time(tmp_path):
     assert RL.read(tmp_path, "chat-a") == {}
     assert RL.set_released(tmp_path, "chat-a", "r-1", True, now=1000) is True
     assert RL.set_released(tmp_path, "chat-b", "r-2", True, now=2000) is True
     assert RL.read(tmp_path, "chat-a") == {"r-1": 1000}
     assert RL.read(tmp_path, "chat-b") == {"r-2": 2000}
     assert RL.set_released(tmp_path, "chat-a", "r-1", False) is True
-    assert RL.read(tmp_path, "chat-a") == {} and RL.read(tmp_path, "chat-b") == {"r-2": 2000}
+    assert RL.read(tmp_path, "chat-a") == {"r-1": -1000} and RL.read(tmp_path, "chat-b") == {"r-2": 2000}
+    assert RL.set_released(tmp_path, "chat-a", "r-1", True, now=9000) is True
+    assert RL.read(tmp_path, "chat-a") == {"r-1": 1000}, "released again: the first time is back"
 
 
 def test_releasing_or_undoing_twice_changes_nothing_the_second_time(tmp_path):
@@ -69,7 +71,7 @@ def test_a_name_or_uuid_that_is_none_changes_nothing(tmp_path, name, uuid):
     assert not (tmp_path / RL.FILE_NAME).exists()
 
 
-@pytest.mark.parametrize("raw", ["", "{not json", "[]", '{"sessions": 3}', '{"sessions": {"chat-a": [1]}}', '{"sessions": {"chat-a": {"r-1": "x", "r-2": true, "r-3": -1}}}'])
+@pytest.mark.parametrize("raw", ["", "{not json", "[]", '{"sessions": 3}', '{"sessions": {"chat-a": [1]}}', '{"sessions": {"chat-a": {"r-1": "x", "r-2": true, "r-3": 0}}}'])
 def test_a_file_that_is_not_the_format_reads_as_empty(tmp_path, raw):
     (tmp_path / RL.FILE_NAME).write_text(raw)
     assert RL.read(tmp_path, "chat-a") == {}
@@ -82,6 +84,16 @@ def test_the_oldest_release_goes_past_the_cap(tmp_path, monkeypatch):
     for i in range(5):
         RL.set_released(tmp_path, "chat-a", f"r-{i}", True, now=100 + i)
     assert RL.read(tmp_path, "chat-a") == {"r-2": 102, "r-3": 103, "r-4": 104}
+
+
+def test_the_cap_never_trims_an_undone_release(tmp_path, monkeypatch):
+    monkeypatch.setattr(RL, "MAX_PER_SESSION", 3)
+    RL.set_released(tmp_path, "chat-a", "r-0", True, now=100)
+    RL.set_released(tmp_path, "chat-a", "r-0", False)      # undone: the reply stays shown, so it must stay in the set
+    for i in range(1, 5):
+        RL.set_released(tmp_path, "chat-a", f"r-{i}", True, now=100 + i)
+    got = RL.read(tmp_path, "chat-a")
+    assert got["r-0"] == -100 and sorted(got) == ["r-0", "r-3", "r-4"]
 
 
 def test_two_writers_at_once_lose_nothing_and_leave_no_temporary_file(tmp_path):
@@ -253,14 +265,14 @@ def test_a_line_that_is_not_ready_has_no_reply_to_release(chat):
     assert post(chat["url_released"], body(chat), JSON)[0] == 404
 
 
-def test_a_release_puts_the_reply_in_the_thread_and_an_undo_takes_it_out(chat):
+def test_a_release_puts_the_reply_in_the_thread_and_an_undo_never_takes_it_out(chat):
     assert HELD not in thread_texts(chat)
     status, raw = post(chat["url_released"], body(chat), JSON)
     assert status == 200 and json.loads(raw) == {"ok": True, "released": True}
     assert thread_texts(chat)[-1] == HELD
     status, raw = post(chat["url_released"], body(chat, undo=True), JSON)
     assert status == 200 and json.loads(raw) == {"ok": True, "released": False}
-    assert HELD not in thread_texts(chat)
+    assert thread_texts(chat)[-1] == HELD, "shown text is never taken back"
 
 
 def test_the_route_is_idempotent_and_two_pages_read_the_same_state(chat):
@@ -277,7 +289,7 @@ def test_the_route_is_idempotent_and_two_pages_read_the_same_state(chat):
     for _ in range(2):
         status, raw = post(chat["url_released"], body(chat, undo=True), JSON)
         assert status == 200 and json.loads(raw)["released"] is False
-    assert RL.read(chat["settings"].state_dir, NAME) == {}
+    assert list(RL.read(chat["settings"].state_dir, NAME).values()) == [-v for v in mine.values()]
     assert "released" not in {k for row in get(chat["url"] + "/api/chat")["motion"] for k in row}
 
 
@@ -286,7 +298,7 @@ def test_an_undo_still_works_once_the_row_has_gone(chat):
     write_motion(chat["settings"].motion_dir, NAME, [{"text": "Working line", "at": epoch(0)}])      # the session cleared its ready line
     status, raw = post(chat["url_released"], body(chat, undo=True), JSON)
     assert status == 200 and json.loads(raw)["released"] is False
-    assert HELD not in thread_texts(chat)
+    assert thread_texts(chat)[-1] == HELD
 
 
 def test_the_ready_row_carries_the_time_it_was_released_and_is_dropped_after_a_while(chat, monkeypatch):
@@ -322,4 +334,4 @@ def test_a_ready_row_sala_derived_is_released_by_a_click_and_stays_gone_after_it
     assert rows()[0]["released"] >= now and len(rows()) == 1
     monkeypatch.setattr(CP, "RELEASED_ROW_S", -1)
     assert rows() == [] and texts()[-1] == HELD, "gone after its ten minutes, the reply stays in the chat"
-    assert json.loads(post(rel, pay(undo=True), JSON)[1])["released"] is False and HELD not in texts()
+    assert json.loads(post(rel, pay(undo=True), JSON)[1])["released"] is False and texts()[-1] == HELD

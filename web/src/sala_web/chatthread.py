@@ -456,7 +456,7 @@ def _items(path: Path, start: int, end: int, sel: Selector) -> list[dict]:
         if sel.hold and (shown or sel.hold[0]["turn"] != sel.turn):   # something came after the reply that no hook sent back
             lift("a later message")
         items.extend({"off": starts[sel.turn], "turn": sel.turn, "m": m} for m in shown)
-        waiting = [{"off": starts[sel.turn], "turn": sel.turn, "m": m} for m in sel.final]
+        waiting = [{"off": starts[sel.turn], "turn": sel.turn, "m": m, "at": off} for m in sel.final]   # "at": the reply's own line (finals_from)
         _note(sel, waiting, "held")
         sel.hold.extend(waiting)
     # a range that stops before the file's end stops at a turn's start (every cursor is one), so no hook of the turn before it is still to be heard from;
@@ -466,6 +466,27 @@ def _items(path: Path, start: int, end: int, sel: Selector) -> list[dict]:
     elif sel.hold and sel.due() <= _now():
         lift("wait expiry")
     return items
+
+
+class _Every:
+    """A set that holds everything (finals_from's `release`)."""
+
+    def __contains__(self, _item: object) -> bool:
+        return True
+
+
+_EVERY = _Every()
+
+
+def finals_from(path: Path, sid: str, owner: str, pos: int, released: frozenset = frozenset()) -> list[dict]:
+    """The final replies the thread shows, or will show once their Stop hooks have passed (one still waiting counts), from the turn that holds byte `pos` on,
+    in file order: {"at": the byte offset of the reply's own line, "m": the message}. A reply a Stop hook refused and one with no stop reason yet are not in it
+    (a reply of a turn something else started is: the owner's tap is what lets it into the thread): the same read as the thread's, so a caller that holds the first of them keeps out what the thread would print."""
+    end = TR.complete_end(path)
+    sel = Selector(sid, owner, False, released)
+    sel.release = _EVERY   # every reply counts as one the owner may let in: a reply of a turn something else started is what a ready row is about
+    items = _items(path, _turn_start(path, pos), end, sel)
+    return [{"at": it["at"], "m": it["m"]} for it in items + sel.hold if "at" in it]
 
 
 def _scan(path: Path, sid: str, owner: str, start: int, end: int, rest: bool = False, released: frozenset = frozenset()) -> tuple[list[list[dict]], Selector]:
@@ -598,11 +619,11 @@ def _tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool, rel
     return hit[1], hit[2]
 
 
-def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None, host: str) -> dict:
+def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None, host: str, hold: frozenset = frozenset()) -> dict:
     """The answer of GET /api/chat/thread?entry=<pos>[&session=<claude session id>]: the one message a Search result names, as the session's own page draws
     it, whether or not the thread keeps it (a reply to a delivered turn, text on the way to a tool call, a line before a compaction, a line of an earlier
     transcript of the session). `session` names another transcript in the folder of the session's own (a /clear starts one); any other id, or one whose file
-    is not there, gives no message. Nothing is added to the thread: the page shows the message where its time puts it."""
+    is not there, gives no message. Nothing is added to the thread: the page shows the message where its time puts it. `hold` as in `answer`: a held reply answers as no message."""
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
     msgs: list[dict] = []
     if path is not None:
@@ -611,18 +632,20 @@ def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None
             other = path.parent / f"{session}.jsonl" if TR.UUID_RE.match(session) else None
             path, sid = (other, session) if other is not None and other.is_file() else (None, sid)
         m = TR.read_entry(path, sid, at) if path is not None else None
-        if m is not None:
+        if m is not None and m.get("uuid") not in hold:     # a reply an open ready line holds is not readable here before its row is pressed, as in the thread
             msgs = CK.with_cards([dict(m)], host)
     return {"session": name, "messages": msgs, "entry": True, "busy": False,
             "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}
 
 
 def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, around, after, host: str, cache: dict,
-           rest: bool = False, released: frozenset = frozenset()) -> dict:
+           rest: bool = False, released: frozenset = frozenset(), hold: frozenset = frozenset()) -> dict:
     """The answer of GET /api/chat/thread for the configured chat session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session); at most one of `before`, `around` and `after` is given, and a bad one raises TR.BadCursor. {"session", "messages", the paging keys the
     transcript route gives for that kind of read, "later" (the newest page only: seconds until the page asks again, while a reply waits for its Stop hooks), "busy": a turn is open and the session is working, "cards": {uuid: the link cards of that reply}}; each
-    reply that has cards also carries them as `cards`, as the session's page draws them. `rest`: the route's `replies=1` (module docstring)."""
+    reply that has cards also carries them as `cards`, as the session's page draws them. `rest`: the route's `replies=1` (module docstring).
+    `hold`: the uuids of the replies an open "ready" line of the session keeps out of the thread until its row is pressed (chatpage.held_by_ready): they
+    are left out of the page after it is read, so the cached read and the cursors are the same with or without it, and a reply held here is also held by the Stop hooks."""
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
     if path is None:
         return {"session": name, "messages": [], "offset": 0, "before": 0, "start": True, "busy": False, "cards": {}}
@@ -644,6 +667,6 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
             msgs, cursor, at_start = read_before(path, sid, owner, before, n, rest, released)
             page = {"messages": msgs, "before": cursor, "start": at_start}
         open_ = working and is_open(path, sid, owner, released)
-    msgs = CK.with_cards([dict(m) for m in page["messages"]], host)
+    msgs = CK.with_cards([dict(m) for m in page["messages"] if m.get("uuid") not in hold], host)
     return {"session": name, **page, "messages": msgs, "busy": working and open_,
             "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}
