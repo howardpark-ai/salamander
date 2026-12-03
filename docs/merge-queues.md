@@ -44,6 +44,16 @@ Anything that cannot be read counts as "does not hold". The PR is then enqueued 
 - **What the report says:** a green one ends `· queued twice: the first merge group failed its required checks (<run>, failed jobs: …) · log …`; a second drop for failed checks reads `FAILED at merge queue: removed from the merge queue: the merge group failed its required checks twice, the second time after the one retry (first: <run>…; second: <run>…); …`; any other failure after the retry carries `(this release queued the PR a second time, …)`.
 - **Time:** each pass has its own `SALA_RELEASE_QUEUE_WAIT` from its enqueue, so a release waits at most twice that (4 h at the default) for the queue. A pass ends much sooner when the entry's checks finish; the queue gives them 60 minutes to respond (`check_response_timeout_minutes`, below).
 
+## The queue marker
+
+A PR that `release.sh` is waiting on, for its checks or in GitHub's queue, is not an unqueued PR. So while it waits on an open PR the run keeps one file for it, for a watcher (an alarm for "green and mergeable but not queued") to read:
+
+- **Path:** `<state>/releases/queue/pr-<N>`, next to the release log (`~/.local/state/salamander/releases/pr-<N>.log` by default; `XDG_STATE_HOME` moves both). Plain text, one `key=value` per line.
+- **Keys:** `pr` (the number), `head` (the commit the release is working on), `state` (`checks` while it waits for the checks, `queued` once GitHub accepted the enqueue call; the one retry's second enqueue keeps `queued`), `pid` (the `release.sh` process), `since` (epoch seconds, when the release started waiting), `updated` (epoch seconds of the last write).
+- **Written:** when the checks wait starts, and again, atomically (a temp file in the folder, then `mv -f`), when `state` or `head` changes (the head moves when the PR is pushed to while it waits). Not written for an already merged PR or `--merged`.
+- **Removed:** when the release ends for any reason (pass, failure, SIGINT, SIGTERM), and only when `pid=` is its own. A marker whose pid is alive and not its own belongs to another release of the PR and is left as it is.
+- **Stale:** a release killed hard (SIGKILL, a reboot) leaves its marker. A reader treats a marker whose `pid` is not alive as stale: the PR is not being waited on.
+
 ## What stays outside the repository
 
 Two rulesets and a host file. Ruleset ids are those of the repository the commands below were run against; `<owner>/<repo>` stands for it in them.
