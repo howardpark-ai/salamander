@@ -60,7 +60,9 @@ Overview has its own Reload).
 
 **On /v3 the sidebar's wordmark is the way back to the chat.** The `sala` wordmark at the top of the /v3 sidebar links to the chat session's own view on every page
 (the Overview, the Search page, a session) and the bar's ⋯ menu no longer holds Theme, Language, the Advanced switch or the version line (they are in the sidebar's
-foot; the ⋯ button is drawn only with Advanced on, for the open session's facts and the Chat / Terminal switch). The rule for a logo link in a page's header: the
-sidebar's wordmark is the logo wherever the sidebar is drawn (docked open or folded to the icon rail, which keeps the wordmark, or the phone's drawer once opened), and
-a header logo link belongs only where the sidebar is not drawn (a phone with the drawer shut, and the old page). `tests/test_v3_sidebar_ui.py`, `tests/test_v3_bar_ui.py`.
+foot; the ⋯ button is drawn only with Advanced on, for the open session's facts and the Chat / Terminal switch). The rule for the two logos, one CSS rule
+(`v3-rail.css`, from 761 px): **where the sidebar is drawn, its wordmark is the logo and the bar's logo (`#v3-home`, see the addresses) is not**; the icon rail (the
+sidebar folded) keeps the wordmark's icon link, so a desktop shows exactly one logo link, open or folded. **Where the sidebar is not drawn (a phone with the drawer shut)
+the bar's logo stays**, and the drawer holds the wordmark once it is open. The terminal page has no sidebar and keeps its own logo. On a phone the bar's drawer button comes
+first and the logo after it, with Advanced off too. `tests/test_v3_sidebar_ui.py`, `tests/test_v3_bar_ui.py`, `tests/test_home_link_ui.py`.
 

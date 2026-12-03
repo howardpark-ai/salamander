@@ -310,6 +310,7 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
     transition: none;
   }
   html[data-ui="v3"] #sidebar #side-close { display: none; }
+  html[data-ui="v3"] #v3-bar #v3-home { display: none !important; }   /* the one rule for the two logos: where the sidebar is drawn (docked, open or folded, both carry the wordmark link) the bar's logo is not; on a phone it is, until the drawer is open */
   html[data-ui="v3"] #sidebar .v3-side-fold { display: inline-flex; }
   html[data-ui="v3"][data-v3-side="folded"] #sidebar,
   html[data-ui="v3"][data-v3-side="folded"] #sidebar:has(:focus-visible) { width: 56px; }
