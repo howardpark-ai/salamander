@@ -1047,6 +1047,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         chat = chat_session()
         html = (html.replace("{{chatSession}}", htmllib.escape(chat)) if chat
                 else re.sub(r"<!--chatboot-->.*?<!--/chatboot-->\n", "", html, flags=re.S))
+        # the sala logo at the left of the /v3 bar on every page but the chat (static/v3-bar.css, #v3-home) goes to the chat view; with no chat session set
+        # there is no chat to go back to, so the link is not in the page (the Overview is what a launch opens then)
+        html = (html.replace("{{home}}", "chat").replace("<!--home-->", "").replace("<!--/home-->", "") if chat
+                else re.sub(r"<!--home-->.*?<!--/home-->", "", html, flags=re.S))
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     async def sessions_page(request: Request) -> Response:
