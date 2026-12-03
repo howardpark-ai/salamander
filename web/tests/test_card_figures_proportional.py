@@ -1,12 +1,12 @@
 """A lone figure on a card is drawn with proportional digits, and the figures of a column keep tabular ones.
 
-A figure such as "$3.11" must not show gaps between its digits. `.c-v` (the figure of the API and AWS spend cards) must not use
-`font-variant-numeric: tabular-nums`, which sets every digit in a slot as wide as the widest, so a narrow "1" sits in a full-width
-slot and the text reads as spaced out. Tabular digits are for numbers that line up in a column; a figure that stands alone, with
-no other number above or below it to line up with, is set proportionally.
+A figure such as "$3.11" must not show gaps between its digits. A figure that stands alone, with no other number above or below it to
+line up with, is set in proportional digits, because `font-variant-numeric: tabular-nums` sets every digit in a slot as wide as the widest
+and a narrow "1" then reads as spaced out. Tabular digits are for numbers that line up in a column.
 
-Alone, so proportional: the spend and usage cards' figure (`.c-v`), the phone strip's chips (`.q-chip`) and the tabs' counts (`.ov-n`). In a column, so tabular: the quota rows'
-percents (`.q-pct`, stacked and right-aligned), the models' and sessions' amounts and shares (`.s-usd`, `.s-share`).
+Alone, so proportional: the phone strip's chips (`.q-chip`), the tabs' counts (`.ov-n`) and the figures of the lane's details page (`#ld-usage .c-v`).
+In a column, so tabular: the quota rows' percents (`.q-pct`, stacked and right-aligned), the Overview cards' amounts (`#q-cards .c-v`, right-aligned
+in one column: test_lane_card_amounts_ui.py), the models' and sessions' amounts and shares (`.s-usd`, `.s-share`).
 
 The checks are the computed style of each class, at a desktop's width and a phone's, on the Overview's own cards drawn from stubbed
 answers and on the bedrock lane's details page, in a headless Chromium when one is installed (conftest.py: `browser`), else skipped;
@@ -48,10 +48,10 @@ READ = """(sels) => Object.fromEntries(sels.map((s) => { const els = [...documen
   return [s, { n: els.length, styles: [...new Set(els.map((e) => getComputedStyle(e).fontVariantNumeric))] }]; }))"""
 
 # alone: proportional
-LONE = ["#q-cards .c-v", ".ov-n"]
+LONE = [".ov-n"]
 CHIP = "#q-chips .q-chip"   # the phone strip (sessions.css draws it at 760 px and narrower): measured there
 # in a column: tabular
-COLUMN = ["#q-cards .q-row .q-pct"]
+COLUMN = ["#q-cards .q-row .q-pct", "#q-cards .c-v"]
 
 
 def read(browser, sels: list[str]) -> dict:
@@ -59,7 +59,7 @@ def read(browser, sels: list[str]) -> dict:
 
 
 @pytest.mark.parametrize("width", [1280, 390])
-def test_a_lone_figure_on_a_card_has_proportional_digits_and_a_column_keeps_tabular(world, page, browser, width):
+def test_a_lone_figure_has_proportional_digits_and_a_column_keeps_tabular(world, page, browser, width):
     open_with(browser, page, answers(), width=width)
     assert wait_for(browser, "document.querySelectorAll('#q-chips .q-chip').length > 0 && !!document.querySelector('#q-cards .q-row .q-pct')")
     lone = LONE + ([CHIP] if width <= 760 else [])
@@ -88,21 +88,20 @@ def test_the_amounts_and_shares_of_the_models_and_sessions_lists_keep_tabular_di
     assert browser.evaluate("[...document.querySelectorAll('#ld-usage .c-v')].map((e) => e.textContent)") == ["\u2014", "\u2014", "$3.11", "\u2014"]
 
 
-# the figure of a card measured against itself: "1111" and "0000" set in the card's own style. Under tabular digits both are as wide
+# the figure of the details page measured against itself: "1111" and "0000" set in the card's own style. Under tabular digits both are as wide
 # as the widest digit; under proportional ones "1111" is narrower, when the font has narrower digits (measured here in the same
 # font with the style forced to proportional, which tells whether the font has any).
-WIDTHS = r"""(() => { const el = document.querySelector("#q-cards .s-card.lane-bedrock .c-v");
+WIDTHS = r"""(() => { const el = document.querySelector("#ld-usage .c-v");
   const wid = (text, forced) => { const s = el.cloneNode(); s.textContent = text; if (forced) s.style.fontVariantNumeric = forced;
     el.parentNode.append(s); const w = s.getBoundingClientRect().width; s.remove(); return w; };
   return { ones: wid("1111"), zeros: wid("0000"), fontOnes: wid("1111", "proportional-nums"), fontZeros: wid("0000", "proportional-nums") }; })()"""
 
 
 @pytest.mark.parametrize("width", [1280, 390])
-def test_the_bedrock_figure_has_no_gaps_between_its_digits(world, page, browser, width):
+def test_the_details_page_figure_has_no_gaps_between_its_digits(world, page, browser, width):
     open_with(browser, page, answers(), width=width)
-    if width <= 760:
-        assert wait_for(browser, "document.getElementById('quota').classList.contains('q-open')")
-    assert wait_for(browser, "!!document.querySelector('#q-cards .s-card.lane-bedrock .c-v')")
+    browser.evaluate("location.hash = '#lane=bedrock'")
+    assert wait_for(browser, "document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .c-v')")
     w = browser.evaluate(WIDTHS)
     if w["fontOnes"] >= w["fontZeros"] - 0.5:
         return   # this font's digits are all one width: a gap cannot show, nothing to say
