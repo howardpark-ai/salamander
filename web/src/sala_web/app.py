@@ -183,7 +183,7 @@ none itself):
                                   minute in the background (4 at a time, the live sessions only), kept in
                                   state_dir/board-items.json (text only, never the token); "error" a plain string when
                                   the board cannot be read
-  GET  /api/v3/item/<key>         one board item for the v3 item panel (itempanel.py), <key> the item's number: {key, title, state,
+  GET  /api/v3/item/<key>         one board item for the v3 item panel (itempanel.py), <key> the item's number, ?ref=<the reference as written, for an item of another board>: {key, title, state,
                                   mover, needs, ask, step, brief, description, canvases: [{number, title, url}], updated} (a missing
                                   field is empty), plus "stale": true when the board could not be read and the last copy is
                                   answered; 404 no such item, 400 a key that is no number, 502 {"ok": false, "error": a sentence}
@@ -3278,7 +3278,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     # One board item for the v3 item panel (itempanel.py); nothing in either page calls it yet. GET only (the router answers 405 to
     # the rest); the key is checked before it reaches a URL, so a bad one costs no request to the board.
     async def get_v3_item(request: Request) -> Response:
-        status, body = await run_in_threadpool(item_reader.read, request.path_params["key"])
+        status, body = await run_in_threadpool(item_reader.read, request.path_params["key"], request.query_params.get("ref"), request.query_params.get("home") == "1")
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
     # The color tool's saved combinations (colors.py; the panel is the pinned static/colortool.js): proxied to stackshot's one list with sala's
     # pass (or this machine's token) and the label sala-web, which this server sets (the browser sends a name and the 14 colors, or an id); not

@@ -694,7 +694,7 @@ function chatOnItText(text, id) {
 // (relTime of `at`), in the tone of its age. The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
 const BACK_STATE_WORD = { working: "chat.onit.working", ready: "chat.onit.ready" };
 function chatBackRow(m, now) {
-  const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
+  const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
   row.classList.add("back-row");
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
@@ -824,7 +824,7 @@ function chatMineRow(m, d) {
   reply.addEventListener("click", () => { setReplyRef(d.session, { text: m.text, at: m.at }); clearStatus(); focusEnd(); });
   meta.push(el("span", { class: "mine-acts" }, reply, ok));
   // the item's card in its plain form (chatWaitRow, as a row of the second list): the item's id once, as the label before the title, the title the link to the item
-  const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
+  const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
   row.classList.add("mine-row");
   row.wline.append(el("span", { class: "wait-meta" }, ...meta));
   return row;
@@ -860,6 +860,9 @@ function chatWaitRow(w, tagNew = true) {
   // body under the line (chatanswer.js). The second list's rows and the done rows put their own words at the end of the line.
   const wline = el("div", { class: "wait-line" }, subj), row = el("li", { class: "wait-row" }, wline);
   row.wline = wline;
+  // the first list is this board's own: a letter id there (`s9`) is read on this board by that exact id, as the server marks it for a line of the lists
+  if (!w.ref && /^[a-z][1-9][0-9]{0,8}$/.test(w.id || "")) { w.ref = w.id; w.home = true; }
+  if (w.ref) { row.dataset.ref = w.ref; if (w.home) row.dataset.home = "1"; }   // an item of another board: the strip opens it by this reference, never by its number alone
   return row;
 }
 function paintChatStrip() {

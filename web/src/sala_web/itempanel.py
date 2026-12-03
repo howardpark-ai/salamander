@@ -12,6 +12,11 @@ header (projpick.py) and is in nothing built here.
 The key is checked before it is put in a URL: digits only, no leading zero, at most 9 of them. Anything else is refused with no
 request to the board.
 
+`?ref=<reference>` names the item's board (itemref.py: `pier#s7`, `s7`, `name#7`; its number is the key). Without it the key is read
+on this machine's board, as before. The reference is read once, there; the board it names is asked with that board's own address and
+token, and a cached copy is kept per board and id, so two boards never share an entry. A reference that names no board sala can read is a
+404 with no request (never another board's item); a malformed one is a 400 with none.
+
 Answers, as (HTTP status, body):
   - 200 the item; a read of the same key less than TTL ago is served from memory, with no second request;
   - a failed read (the board unreachable, slow, refusing this machine's token, or answering an error or a body that is no item) is
@@ -25,8 +30,11 @@ from __future__ import annotations
 import re
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
+from . import board as B
+from . import itemref as IR
 from . import projpick as PP
 
 TTL = 15.0            # a read of one key is reused this long (seconds)
@@ -111,39 +119,65 @@ def parse(body: object, asked: str) -> dict | None:
 
 
 class ItemReader:
-    """Reads one item at a time (blocking: run it in a thread) and keeps each key's last good answer in memory."""
+    """Reads one item at a time (blocking: run it in a thread) and keeps each item's last good answer in memory, under its board and id."""
 
     def __init__(self, token_path: Path, url_path: Path, now=time.monotonic):
         self.token_path, self.url_path, self._now = token_path, url_path, now
-        self._good: dict[str, tuple[float, dict]] = {}
+        self._good: dict[tuple[str, str], tuple[float, dict]] = {}
         self._lock = threading.Lock()
 
-    def _get(self, key: str) -> PP.Reply:
-        return PP._request(self.token_path, self.url_path, "GET", f"items/{key}", None, None, TIMEOUT)
+    def _get(self, route: IR.Route) -> PP.Reply:
+        path = "items/" + urllib.parse.quote(route.id, safe="")
+        if route.board is None:
+            return PP._request(self.token_path, self.url_path, "GET", path, None, None, TIMEOUT)
+        # another board: its own token and address, never this machine's (STACKSHOT_URL names the home board only)
+        b = route.board
+        try:
+            if b.token_file is None:
+                raise B.ConfigError("No token is set for that board.")
+            token = B.read_token(b.token_file)
+            base = b.url or (B.read_url(b.url_file) if b.url_file else "")
+        except B.ConfigError as e:
+            return PP.Reply(-1, {"error": str(e)})
+        if not base.startswith(("http://", "https://")):
+            return PP.Reply(-1, {"error": "The address of that board is not set."})
+        return PP._send(f"{base}/client/{path}", "GET", token, None, TIMEOUT)
 
-    def read(self, key: object) -> tuple[int, dict]:
-        """(status, body) for the route. Never raises."""
+    def read(self, key: object, ref: object = None, home: bool = False) -> tuple[int, dict]:
+        """(status, body) for the route. Never raises. `key` is the item's number; `ref` (optional) the reference as written (itemref.py),
+        which names the board and must carry the same number. `home`: the reference is an id the home board itself lists (`s9`): it is read
+        on this machine's board by that exact id, whatever the boards file says of its letter."""
         k = valid_key(key)
         if k is None:
             return 400, {"ok": False, "error": "The item key is a number."}
+        if ref is None:
+            route = IR.Boards().route(IR.Ref("", "", int(k)))
+        else:
+            r = IR.parse(ref)
+            if r is None or str(r.number) != k:
+                return 400, {"ok": False, "error": "The item reference is not valid."}
+            route = IR.Route(None, f"{r.letter}{r.number}", r, "") if home and r.letter and not r.board else IR.boards().route(r)
+            if route is None:
+                return 404, {"ok": False, "error": "That item was not found on this board."}
+        ck = route.key
         now = self._now()
         with self._lock:
-            hit = self._good.get(k)
+            hit = self._good.get(ck)
         if hit and now - hit[0] < TTL:
             return 200, dict(hit[1])
-        rep = self._get(k)
-        item = parse(rep.data, k) if rep.status == 200 else None
+        rep = self._get(route)
+        item = parse(rep.data, route.ref.shown) if rep.status == 200 else None
         if item is not None:
             with self._lock:
-                self._good.pop(k, None)
-                self._good[k] = (now, item)
+                self._good.pop(ck, None)
+                self._good[ck] = (now, item)
                 while len(self._good) > KEEP:
                     self._good.pop(next(iter(self._good)))
             return 200, dict(item)
         if rep.status == 404:
             with self._lock:
-                self._good.pop(k, None)
-            return 404, {"ok": False, "error": "That item is not on the board."}
+                self._good.pop(ck, None)
+            return 404, {"ok": False, "error": "That item was not found on this board." if ref is not None else "That item is not on the board."}
         if hit and now - hit[0] <= STALE_MAX:
             return 200, {**hit[1], "stale": True}
         if rep.status == 200:
