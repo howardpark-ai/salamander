@@ -819,6 +819,8 @@ async function confirmMine(session, m) {
   u.waitNote.textContent = tl("chat.mine.fail");
   loadChatMarks();
 }
+// the board ids a tap's bubble links (tapBubble): a row of a list gives its item's address
+const tapRefUrls = new Map();
 function chatWaitRow(w, tagNew = true) {
   // the board id (as stackshot wrote it) is a plain label before the title; the whole title is the one link to the item (no url: plain text). A row with no subject
   // shows the id as its title, once.
@@ -3927,7 +3929,6 @@ function updateModelLine() {
 // A tap on a ready row is the page's instruction to the session, and the owner sees a short, muted bubble of it ("↩ <ref> <line>", waiting.js readyTapShort) instead: the
 // server gives the transcript's copy that way already (block.tap, outbox.py tap_view); a raw turn (this page's own pending one) is shortened here. The board id in it is a link
 // when the page knows the item's address (a row of the list it was tapped on gave it: tapRefUrls); else it is plain text.
-const tapRefUrls = new Map();
 const isTapBlock = (b) => b.kind === "text" && (b.tap === true || SalaWaiting.isReadyTapText(b.text));
 function tapBubble(short) {
   const m = /^(\S+) (\S+) (.+)$/.exec(short), url = m && tapRefUrls.get(m[2]);

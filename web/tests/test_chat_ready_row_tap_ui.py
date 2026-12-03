@@ -202,6 +202,7 @@ LINK_STATE = """(() => { const b = document.querySelector('#chat .msg.user .bubb
 def test_a_tap_on_a_row_with_an_item_draws_a_muted_bubble_that_starts_with_the_arrow_and_links_the_board_id(served, browser, monkeypatch, width):
     open_states(browser, served, monkeypatch, (width, 844))
     browser.evaluate(SPY_POST)
+    browser.evaluate("window.__keep = true; ''")   # the outbox keeps the turn (queued) as the server does: the page's refresh after the post finds it
     browser.evaluate((ONIT_ROW % json.dumps("Item line")) + ".click(); ''")
     assert wait_for(browser, "window.__posts.length === 1", 5.0)
     assert wait_for(browser, "!!document.querySelector('#chat .msg.user .bubble.ready-tap')", 5.0)

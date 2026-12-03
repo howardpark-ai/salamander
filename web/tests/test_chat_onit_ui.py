@@ -786,17 +786,21 @@ SPY = """(() => { window.__errs = []; window.__opened = [];
   const ce = console.error; console.error = (...a) => { window.__errs.push(a.join(' ')); ce.apply(console, a); };
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#chat-strip-wait a')) e.preventDefault(); });   // no new tab
 })()"""
-# a tap sends the session a turn (POST api/outbox/<name>): the page's fetch records each one and answers it as taken (queued), or as refused when `__refuse` is set
-SPY_POST = """(() => { window.__posts = []; window.__refuse = false; const real = window.fetch;
+# a tap sends the session a turn (POST api/outbox/<name>): the page's fetch records each one and answers it as taken (queued), or as refused when `__refuse` is set;
+# with `__keep` set it also holds each taken turn and lists it (GET api/outbox/<name>) the way the server does, so the page's own refresh does not find the turn gone
+SPY_POST = """(() => { window.__posts = []; window.__refuse = false; window.__keep = false; const box = [], real = window.fetch;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
   window.fetch = (u, o) => {
     const url = String(u);
+    if (url.startsWith("api/outbox/") && window.__keep && (!o || o.method !== "POST")) return Promise.resolve(json({ ok: true, messages: box }));
     if (!url.startsWith("api/outbox/") || !o || o.method !== "POST") return real(u, o);
     const body = JSON.parse(o.body);
     __posts.push(body.text);
     if (window.__refuse) return Promise.resolve(json({ ok: false, error: "refused", messages: [] }, 500));
     const now = Date.now();
-    return Promise.resolve(json({ ok: true, message: { id: "p" + __posts.length, cid: body.cid, text: body.text, uploads: [], state: "queued", reason: null, detail: "", error: "", created: now, updated: now, reply: body.reply }, messages: [] }));
+    const message = { id: "p" + __posts.length, cid: body.cid, text: body.text, uploads: [], state: "queued", reason: null, detail: "", error: "", created: now, updated: now, reply: body.reply };
+    if (window.__keep) box.push(message);
+    return Promise.resolve(json({ ok: true, message, messages: window.__keep ? box : [] }));
   };
   return ''; })()"""
 ROW = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')].find((r) => r.textContent.includes(%s))"
