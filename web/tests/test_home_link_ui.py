@@ -212,14 +212,19 @@ LINKS = r"""(() => {
 
 
 @pytest.mark.parametrize("folded", [False, True], ids=["open", "folded"])
+@pytest.mark.parametrize("size", [pytest.param((800, 800), id="800"), pytest.param(DESKTOP, id="1280")])
 @pytest.mark.parametrize("name", ON_DESKTOP_SIDEBAR)
-def test_on_a_desktop_the_sidebars_wordmark_is_the_one_logo_and_goes_to_the_chat(served, browser, monkeypatch, name, folded):
-    """Where the sidebar is drawn (a desktop, open or folded to the icon rail) its wordmark is the way back to the chat and the bar's logo is not drawn: exactly one logo link."""
-    _open(browser, served, monkeypatch, name, DESKTOP)
+def test_on_a_desktop_the_sidebars_wordmark_is_the_one_logo_and_goes_to_the_chat(served, browser, monkeypatch, name, size, folded):
+    """Where the sidebar is drawn (a desktop, from 761 px, open or folded to the icon rail) its wordmark is the way back to the chat and the bar's logo is not drawn, whatever
+    page's state shows it (overview-open, search-open, harness-open: the show rules `body.X-open #v3-bar #v3-home` of the bar's CSS lose to the one hide rule): exactly one
+    logo link, and no gap left at the bar's left end (its first column is empty)."""
+    _open(browser, served, monkeypatch, name, size)
     assert wait_for(browser, "!!document.getElementById('v3-wordmark') && document.documentElement.hasAttribute('data-v3-side')", 20.0), f"{name}: no sidebar"
-    if folded:
+    want = "folded" if folded else "open"
+    if browser.evaluate("document.documentElement.getAttribute('data-v3-side')") != want:
         browser.evaluate("document.getElementById('v3-side-fold').click(); document.getAnimations().forEach((a) => a.finish()); ''")
-        assert wait_for(browser, "document.documentElement.getAttribute('data-v3-side') === 'folded'", 5.0)
+        assert wait_for(browser, f"document.documentElement.getAttribute('data-v3-side') === '{want}'", 5.0)
+    assert browser.evaluate("getComputedStyle(document.getElementById('v3-bar')).gridTemplateColumns.split(' ')[0]") == "0px", f"{name}: the bar leaves a gap at its left end where the logo was"
     got = browser.evaluate(LINKS)
     assert got["logos"] == ["v3-wordmark"] and not got["home"], f"{name}: exactly one logo link must be drawn on a desktop, the sidebar's wordmark: {got}"
     assert got["side"] == (56 if folded else 260), got

@@ -43,9 +43,10 @@ RECORDER = """(() => {
 PREDICATES = {
     "pr1-version-line": r"""(async () => {
   const q = (s) => document.querySelector(s);
-  const menu = q("#top-tools"), btn = q("#top-menu-btn");
-  if (btn && !document.body.classList.contains("top-menu-open")) btn.click();
+  const menu = q("#v3-side-foot");   // the version is the last row of the sidebar's foot (the open drawer on a phone)
+  if (innerWidth <= 760 && !document.body.classList.contains("side-open")) { const o = q("#v3-rail-open"); if (o) o.click(); }
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  document.getAnimations().forEach((a) => a.finish());
   const rows = menu ? [...menu.querySelectorAll(".v3-version")] : [];
   const box = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; };
   const last = menu ? [...menu.children].filter((e) => e.getClientRects().length).map((e) => box(e).b) : [];

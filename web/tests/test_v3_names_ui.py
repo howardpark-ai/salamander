@@ -220,13 +220,13 @@ CONTRAST = """(() => {
   return (hi + 0.05) / (lo + 0.05);
 })()"""
 
-# the boxes of the thread: each message's top, bottom and left, its line's and its first reply text's, and the owner's bubble's right edge
+# the boxes of the thread: each message's top, bottom and left, its line's and its first reply text's, and the owner's bubble's right edge from the middle of the chat pane (the thread is centered in the room beside the docked sidebar, so the edge itself moves by half the sidebar's width)
 BOXES = """(() => {
   const r = (e) => { const b = e.getBoundingClientRect(); return { t: b.top, b: b.bottom, l: b.left, r: b.right }; };
   const msgs = [...document.querySelectorAll('#chat > .msg')];
   return { msgs: msgs.map((m) => ({ box: r(m), who: m.querySelector(':scope > .v3-who') ? r(m.querySelector(':scope > .v3-who')) : null,
                                      text: m.querySelector(':scope > :not(.v3-who)') ? r(m.querySelector(':scope > :not(.v3-who)')) : null })),
-           owner: msgs.filter((m) => m.classList.contains('user')).map((m) => r(m.querySelector('.bubble')).r),
+           owner: msgs.filter((m) => m.classList.contains('user')).map((m) => r(m.querySelector('.bubble')).r - (document.getElementById('chat-pane').getBoundingClientRect().left + document.getElementById('chat-pane').clientWidth / 2)),
            scrollW: document.documentElement.scrollWidth, innerW: innerWidth, paneW: [document.getElementById('chat-pane').scrollWidth, document.getElementById('chat-pane').clientWidth] };
 })()"""
 

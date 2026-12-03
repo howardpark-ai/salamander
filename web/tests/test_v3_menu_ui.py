@@ -288,11 +288,12 @@ def test_at_390_the_menu_fits_the_window_and_every_row_and_control_is_44_px_high
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
-def test_in_a_window_500_px_high_the_menu_scrolls_inside_itself(served, browser, monkeypatch, scheme):
+def test_in_a_window_360_px_high_the_menu_scrolls_inside_itself(served, browser, monkeypatch, scheme):
     menu_at(browser, served, monkeypatch, PHONE, scheme)
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 360, "deviceScaleFactor": 1, "mobile": True})
     assert wait_for(browser, "innerHeight === 360", 10.0)
-    time.sleep(0.3)
+    # the page fits its shell to the visual viewport in a frame (app.js fitShell) or 350 ms after the last resize: the drawer is as tall as the window by then
+    assert wait_for(browser, "document.getElementById('sidebar').getBoundingClientRect().height <= 360", 10.0)
     m = browser.evaluate(ROWS)
     assert m["menu"]["b"] <= 360 and m["menu"]["oy"] in ("auto", "scroll") and m["menu"]["sh"] > m["menu"]["ch"], m["menu"]
     last = browser.evaluate("(() => { const m = document.getElementById('v3-side-foot'); m.scrollTop = m.scrollHeight; const a = document.querySelector('#v3-sec-advanced .v3-adv').getBoundingClientRect(); return [a.top, a.bottom, innerHeight]; })()")
@@ -474,8 +475,12 @@ def test_the_language_switch_words_the_menu_at_once_with_no_reload(served, brows
     assert browser.evaluate("window.__same === true && document.getElementById('v3-go-overview').textContent === SalaI18n.t('common.overview')"), "no reload, the links worded again"
     click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
     assert tip_state(browser)["text"] == browser.evaluate("SalaI18n.t('v3.menu.advancedTip')")
+    # the box opens under its button, over the language row (the sidebar's foot is narrow): its button shuts it, as a hand would, then the language is pressed
+    click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
+    assert tip_state(browser)["open"] == []
     click(browser, ".side-lang [data-lang='en']")
     assert wait_for(browser, "document.documentElement.lang === 'en' && document.getElementById('v3-screens').getAttribute('aria-label') === 'Screens'", 5.0)
+    click(browser, ".v3-tip-btn[data-tip='v3.menu.advancedTip']")
     assert tip_state(browser)["text"] == "Shows the tools for running several sessions. It is saved on the server, so every device you use follows it."
 
 
