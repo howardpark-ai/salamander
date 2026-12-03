@@ -191,3 +191,10 @@ def test_no_sideways_scroll_with_the_switch_off_and_on_and_hostile_text_in_the_o
     assert m["vw"] == width and m["msgs"] >= 4, m
     check(m, f"{width} px, drawer {'open' if drawer else 'shut'}, switch {'on' if on else 'off'}")
     assert browser.evaluate(KEPT_MEASURE) == [], "a kept line is never wider than the thread"
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

@@ -83,3 +83,10 @@ def test_the_open_sessions_row_is_as_tall_as_the_others_and_hover_still_moves_no
     base = walk(browser, "api selected")
     rows = [g for g in base if g["cls"].startswith("sess")]
     assert len({g["offsetHeight"] for g in rows}) == 1, rows
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

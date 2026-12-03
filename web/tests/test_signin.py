@@ -19,7 +19,7 @@ import conftest
 from conftest import CHAT_READY, NAME
 from sala_web import app as A
 
-CHAT = f"/old/s/{NAME}"   # the chat session's page
+CHAT = f"/s/{NAME}"   # the chat session's page
 RELOADED = "salaweb.signin.reload"
 LEFTOVERS = "Object.keys(localStorage).concat(Object.keys(sessionStorage)).filter((k) => k.startsWith('salaweb.signin'))"
 # ttyd's page, as far as signin.js looks: window.term once it is up, and the token read it makes before each reconnect

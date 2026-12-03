@@ -165,7 +165,7 @@ def test_each_page_loads_the_tool_then_the_wiring_once_and_only_the_main_pages_s
     # the start call is the last script of the body, after the app's own
     body = (STATIC / "index.html").read_text(encoding="utf-8").split("</head>", 1)[1]
     assert body.rstrip().endswith(INIT + "\n</body>\n</html>") and body.index("static/app.js") < body.index(INIT)
-    served = {"main": client.get("/old/").text, "terminal": client.get("/terminal?arg=x").text}
+    served = {"main": client.get("/").text, "terminal": client.get("/terminal?arg=x").text}
     for what, page in served.items():
         assert len(re.findall(r'<script src="static/colortool\.js\?v=[0-9a-f]+"></script>', page)) == 1, what
         assert len(re.findall(r'<script src="static/colortool-sala\.js\?v=[0-9a-f]+"></script>', page)) == 1, what
@@ -415,7 +415,7 @@ GEOMETRY = """(() => {
 @pytest.mark.parametrize("width,height", [(360, 740), (1280, 800)])
 def test_the_button_sits_last_in_the_side_panel_and_the_panel_opens_upward_fits_and_scrolls(fake, served, browser, width, height):
     fake.combos = [combo("An evening look with a rather long name", full(RADIX), "c1"), combo("Warm", full(RADIX), "c2")]
-    go(browser, served["url"] + "/" + CHAT, width=width, height=height, ready=READY_CHAT)
+    go(browser, served["url"] + "/old/" + CHAT, width=width, height=height, ready=READY_CHAT)   # the old page: v3 hides this side panel and its color foot (the color control is in the menu), so this geometry exists only there
     open_side(browser, width)
     browser.settle("document.getElementById('sidebar')")     # the slide is over and the web fonts are in: the rects below are the settled ones
     g = browser.evaluate(GEOMETRY)

@@ -44,7 +44,7 @@ def client(tmp_path):
 # ── what the server serves ───────────────────────────────────────────────────
 def test_with_no_chat_session_the_page_does_not_name_the_script(client, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-    html = client.get("/old/").text
+    html = client.get("/").text
     for trace in ("chatboot", "chatSession", "data-chat-session"):
         assert trace not in html, trace
     assert "<script src=\"static/vendor/cm6-composer.min.js?v=" in html
@@ -54,6 +54,7 @@ def test_with_no_chat_session_the_page_does_not_name_the_script(client, monkeypa
 
 def test_with_a_chat_session_the_page_adds_one_script_in_the_head_and_nothing_else(client, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
+    # the old page: v3 draws a home link to the chat when a chat session is set, so on `/` the script's block is not the only difference
     plain = client.get("/old/").text
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")   # read on each load
     monkeypatch.setenv("SALA_CHAT_NAME", "Demo Label")
@@ -68,7 +69,7 @@ def test_with_a_chat_session_the_page_adds_one_script_in_the_head_and_nothing_el
 @pytest.mark.parametrize("value", ["", "  ", 'a b<script>', '"demo', "x" * 65])
 def test_a_setting_that_is_no_session_name_serves_the_page_without_the_script(client, monkeypatch, value):
     monkeypatch.setenv("SALA_CHAT_SESSION", value)
-    html = client.get("/old/").text
+    html = client.get("/").text
     assert "chatboot" not in html and "{{chatSession}}" not in html
 
 

@@ -339,3 +339,10 @@ def test_on_a_360_px_phone_the_shell_button_folds_first(served, browser):
         assert check(got, badge=False) == [] and got["folded"] == 0, (w, got["items"])
         assert got["items"]["shell"]["inBar"] and got["items"]["shell"]["visible"], (w, got["items"]["shell"])
         assert browser.evaluate("getComputedStyle(document.querySelector('#shell-btn .shell-label')).display") != "none"
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

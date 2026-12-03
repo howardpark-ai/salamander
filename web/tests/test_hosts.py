@@ -45,9 +45,9 @@ def get(client: TestClient, path: str, host: str, accept: str = HTML, method: st
 def test_a_navigation_on_the_retired_host_is_served_like_on_any_host_not_redirected(env):
     c = env["client"]
     for host in (OLD, f"{OLD}:443", "unknown.example", NEW):
-        r = get(c, "/old/", host)
+        r = get(c, "/", host)
         assert r.status_code == 200 and "<title>sala</title>" in r.text and "location" not in r.headers, host
-        assert get(c, "/old/", host, method="HEAD").status_code == 200, host
+        assert get(c, "/", host, method="HEAD").status_code == 200, host
         assert get(c, "/sessions", host).status_code == 302 and get(c, "/sessions", host).headers["location"] == "./overview"
         assert get(c, "/manifest.webmanifest", host, accept="application/manifest+json,*/*").status_code == 200, host
         assert get(c, "/sw.js", host, accept="*/*").status_code == 200, host
@@ -98,10 +98,10 @@ def test_any_other_host_is_untouched(env):
     for host in ("testserver", NEW, "localhost", "127.0.0.1:8000", "x", "[::1]:8000"):
         r = c.get("/?arg=", headers={"Host": host, "Accept": HTML}, follow_redirects=False)
         assert r.status_code == 302 and r.headers["location"] == "/terminal?arg=", host  # the index's own redirect
-        r = c.get("/old/", headers={"Host": host, "Accept": HTML}, follow_redirects=False)
+        r = c.get("/", headers={"Host": host, "Accept": HTML}, follow_redirects=False)
         assert r.status_code == 200 and "<title>sala</title>" in r.text, host
         assert c.get("/manifest.webmanifest", headers={"Host": host}).status_code == 200, host
-    assert c.get("/old/").status_code == 200  # the tests' own client, no Host of its own
+    assert c.get("/").status_code == 200  # the tests' own client, no Host of its own
 
 
 def test_there_are_no_host_settings(tmp_path, monkeypatch):
@@ -111,4 +111,4 @@ def test_there_are_no_host_settings(tmp_path, monkeypatch):
     s = settings_for(tmp_path)
     assert not hasattr(s, "canonical_host") and not hasattr(s, "old_hosts")
     c = TestClient(create_app(s))
-    assert get(c, "/old/", OLD).status_code == 200
+    assert get(c, "/", OLD).status_code == 200

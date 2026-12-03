@@ -169,3 +169,10 @@ def test_a_tap_on_the_chat_bars_marker_shows_the_note_and_a_tap_elsewhere_shuts_
     assert h["text"] == MOVE_NOTE and h["box"]["left"] >= 0 and h["box"]["right"] <= width + 0.5, h
     tap(browser, width / 2, 780)
     shows(browser, pop, False)
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

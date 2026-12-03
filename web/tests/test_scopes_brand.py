@@ -175,9 +175,9 @@ def test_the_page_says_salamander_alone_until_the_config_adds_a_suffix(tmp_path,
     s = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
                  tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])
     client = TestClient(create_app(s))
-    assert '<span class="brand">salamander</span>' in client.get("/old/").text
+    assert '<span class="brand">salamander</span>' in client.get("/").text
     sala_config(tmp_path, monkeypatch, 'SALA_BRAND_SUFFIX="example fleet"\n')
-    assert '<span class="brand">salamander : example fleet</span>' in client.get("/old/").text   # read on each load
+    assert '<span class="brand">salamander : example fleet</span>' in client.get("/").text   # read on each load
     m = re.search(r"<title>(.*?)</title>", html)
     assert m and not OWNER.search(m.group(1))
     js = (STATIC / "app.js").read_text(encoding="utf-8")

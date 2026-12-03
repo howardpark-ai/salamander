@@ -96,8 +96,8 @@ def calls(monkeypatch):
 def test_a_page_request_hands_over_the_right_most_address_once(tmp_path, calls):
     c = make_client(tmp_path)
     h = {"X-Forwarded-For": f"{PUBLIC}, {KNOWN}"}
-    assert c.get("/old/", headers=h).status_code == 200
-    assert c.get("/old/", headers=h).status_code == 200
+    assert c.get("/", headers=h).status_code == 200
+    assert c.get("/", headers=h).status_code == 200
     assert wait_for(lambda: calls == [KNOWN])
     time.sleep(0.2)
     assert calls == [KNOWN]                             # the second visit is inside the minute
@@ -112,7 +112,7 @@ def test_only_a_browser_counts(tmp_path, calls, agent):
         del c.headers["user-agent"]
     else:
         h["User-Agent"] = agent
-    assert c.get("/old/", headers=h).status_code == 200
+    assert c.get("/", headers=h).status_code == 200
     assert c.get("/terminal", headers=h).status_code == 200
     time.sleep(0.3)
     assert calls == []
@@ -120,7 +120,7 @@ def test_only_a_browser_counts(tmp_path, calls, agent):
 
 def test_a_browser_agent_records(tmp_path, calls):
     c = make_client(tmp_path)
-    assert c.get("/old/", headers={"X-Forwarded-For": KNOWN, "User-Agent": BROWSER}).status_code == 200
+    assert c.get("/", headers={"X-Forwarded-For": KNOWN, "User-Agent": BROWSER}).status_code == 200
     assert wait_for(lambda: calls == [KNOWN])
 
 
@@ -133,7 +133,7 @@ def test_the_terminal_page_counts(tmp_path, calls):
 def test_no_header_or_a_bad_one_starts_nothing(tmp_path, calls):
     c = make_client(tmp_path)
     for h in ({}, {"X-Forwarded-For": "garbage"}, {"X-Forwarded-For": f"{KNOWN}, nope"}):
-        assert c.get("/old/", headers=h).status_code == 200
+        assert c.get("/", headers=h).status_code == 200
     time.sleep(0.3)
     assert calls == []
 
@@ -152,7 +152,7 @@ def test_a_failing_runner_never_fails_the_page(tmp_path, monkeypatch):
     def boom(addr, settings):
         raise RuntimeError("boom")
     monkeypatch.setattr(WS, "_run", boom)
-    assert make_client(tmp_path).get("/old/", headers={"X-Forwarded-For": KNOWN}).status_code == 200
+    assert make_client(tmp_path).get("/", headers={"X-Forwarded-For": KNOWN}).status_code == 200
 
 
 def test_no_where_script_is_silent(tmp_path, monkeypatch):
@@ -186,7 +186,7 @@ def record(path):
 
 def test_a_known_address_is_recorded_via_web(world):
     c, rec = world
-    assert c.get("/old/", headers={"X-Forwarded-For": f"{PUBLIC}, {KNOWN}"}).status_code == 200
+    assert c.get("/", headers={"X-Forwarded-For": f"{PUBLIC}, {KNOWN}"}).status_code == 200
     assert wait_for(lambda: record(rec) is not None)
     settle()
     r = record(rec)
@@ -195,13 +195,13 @@ def test_a_known_address_is_recorded_via_web(world):
 
 def test_an_unknown_address_records_nothing_and_overwrites_nothing(world):
     c, rec = world
-    c.get("/old/", headers={"X-Forwarded-For": PUBLIC})
+    c.get("/", headers={"X-Forwarded-For": PUBLIC})
     settle()
     assert record(rec) is None
     rec.parent.mkdir(parents=True, exist_ok=True)
     rec.write_text(json.dumps({"box": "box-a", "at": int(time.time()) - 100, "via": "ssh", "by": ""}))
     WS._last.clear()
-    c.get("/old/", headers={"X-Forwarded-For": "192.0.2.77"})
+    c.get("/", headers={"X-Forwarded-For": "192.0.2.77"})
     settle()
     assert record(rec)["box"] == "box-a"
 
@@ -211,6 +211,6 @@ def test_a_recent_told_record_is_not_overwritten(world):
     rec.parent.mkdir(parents=True, exist_ok=True)
     told = {"box": "box-a", "at": int(time.time()) - 3600, "via": "told", "by": "s"}
     rec.write_text(json.dumps(told))
-    c.get("/old/", headers={"X-Forwarded-For": KNOWN})
+    c.get("/", headers={"X-Forwarded-For": KNOWN})
     settle()
     assert record(rec) == told

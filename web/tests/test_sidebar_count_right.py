@@ -39,3 +39,10 @@ def test_the_count_stays_at_the_far_right_and_the_more_button_appears_left_of_it
     assert after["count"]["right"] == before["count"]["right"] and after["count"]["left"] == before["count"]["left"], (before, after)   # the count did not move
     assert after["more"]["right"] <= after["count"]["left"], after                                                                       # the ⋯ is left of it, not over it
     assert after["row"] - after["count"]["right"] < 12, after                                                                            # and the count is at the row's far right
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

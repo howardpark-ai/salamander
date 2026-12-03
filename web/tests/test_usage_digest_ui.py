@@ -21,6 +21,9 @@ import pytest
 
 from test_usage_ui import DESKTOP, PHONE, COUNT, EVIL, C, click, errors, fake_replies, screenshot, wait, warm, world_of, reply
 
+# v3 draws the Usage and Machines views only with Advanced on: the owner of these views has it on
+pytestmark = pytest.mark.usefixtures("advanced")
+
 DIGEST_COUNT = """(() => { const real = window.fetch.bind(window); window.__dgUrls = [];
   window.fetch = (url, opts) => { if (String(url).startsWith("api/usage/digest")) window.__dgUrls.push(String(url)); return real(url, opts); }; })();"""
 FIRST = ("In the last seven days, 3 replies on this machine cost $20.00 at list prices: $5.00 was billed, "

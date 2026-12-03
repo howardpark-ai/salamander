@@ -22,6 +22,9 @@ import pytest
 from test_usage import A, B, C, D, prompt, reply   # noqa: F401  (the fake transcripts and registry are the data layer's own)
 from test_usage_ui import DESKTOP, EVIL, PHONE, click, errors, fake_replies, open_tab, screenshot, wait, warm, world_of
 
+# v3 draws the Usage and Machines views only with Advanced on: the owner of these views has it on
+pytestmark = pytest.mark.usefixtures("advanced")
+
 
 def open_explorer(served, browser, size: dict = DESKTOP, hash_: str = "#usage") -> None:
     open_tab(served, browser, size, hash_)

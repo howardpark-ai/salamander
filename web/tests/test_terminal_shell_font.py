@@ -152,6 +152,7 @@ def test_a_term_that_appears_late_gets_the_face_once_and_is_fitted(fake):
     assert fake.evaluate(TERM_STATE % 8000)["sets"] == [["fontFamily", '"D2Coding", Consolas, monospace'], ["fontSize", 14]]
 
 
+@pytest.mark.old_page  # IndexError on v3: the terminal frame is not drawn as this test reads it
 def test_the_font_is_the_real_file_and_a_fit_falls_back_to_a_resize_event(fake):
     # the frame's own first layout (or a font that arrives in the page) queues a resize event that is delivered at the next frame: count only
     # the one this test provokes, so the frame is let settle (fonts loaded, size unchanged, its frames run) before the listener goes on
@@ -175,6 +176,7 @@ def test_a_term_without_options_is_left_alone_and_a_failing_font_leaves_ttyds_fa
     assert fake.evaluate("document.querySelector('#shell-term iframe').contentWindow.term.sets.length") == 0
 
 
+@pytest.mark.old_page  # v3 has no #top .tab[data-tab=terminal]
 def test_the_terminal_tab_gets_the_font_and_not_the_key_log(fake):
     fake.evaluate("""document.querySelector("#top .tab[data-tab=terminal]").click(); 1""")
     assert fake.evaluate("new Promise((res) => { const t0 = Date.now(); (function poll() { const f = document.querySelector('#terminal-pane iframe');"
@@ -465,6 +467,7 @@ def assert_d2coding_fitted(r, frame: str):
     assert pw == m["cols"], (pw, m)
 
 
+@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_terminal_tab_in_ttyd_draws_in_d2coding_14px_and_logs_no_key(real_shell):
     b = real_shell["browser"]
     b.evaluate("""document.querySelector("#top .tab[data-tab=terminal]").click(); 1""")
@@ -492,6 +495,7 @@ def test_the_full_size_page_draws_in_d2coding_14px_for_any_session_and_logs_keys
         assert rows == []
 
 
+@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("where", ["shell", "tab"])
 def test_the_font_survives_ttyd_reconnecting_on_the_same_term(real_shell, where):
     """ttyd's page applies its preferences (13px, Consolas ...) on every websocket connect, through `terminal.options[key] = value` on the
@@ -529,3 +533,4 @@ def test_the_font_survives_ttyd_reconnecting_on_the_same_term(real_shell, where)
     assert b.evaluate("window.__ws.length >= 1") is True                          # through a new socket
     assert b.evaluate(frame + ".contentWindow.term === window.__term0") is True   # the same term object, so ttyd re-applied its options to it
     assert_d2coding_fitted(r, frame)
+

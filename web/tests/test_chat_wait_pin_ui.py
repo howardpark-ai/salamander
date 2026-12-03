@@ -587,3 +587,10 @@ def test_a_group_that_changes_on_a_later_read_repaints_and_a_bad_one_is_no_group
         set_group(browser, bad)
         assert wait_for(browser, line_is(LINE), 10.0), (bad, state(browser))
         assert browser.evaluate("document.querySelectorAll('#chat-strip-wait b').length") == 0
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

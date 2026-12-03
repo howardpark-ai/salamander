@@ -96,6 +96,7 @@ def test_the_status_is_a_pill_in_the_lane_labels_style_lower_case_and_coloured(w
     assert "bedrock" in labels and "aws-platform" in labels and all(t == t.lower() for t in labels), labels
 
 
+@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("width", [1280, 390])
 def test_a_lane_page_and_the_session_views_say_the_labels_in_lower_case(world, page, browser, width):
     browser.send("Page.enable")

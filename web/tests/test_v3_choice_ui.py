@@ -168,6 +168,7 @@ def test_a_stale_card_answers_nothing_and_says_so(served, browser, monkeypatch):
 
 
 @WAITING
+@pytest.mark.old_page
 def test_the_old_page_keeps_the_card_at_the_end_of_the_thread_and_has_no_box(served, browser, monkeypatch):
     open_v3(browser, served, monkeypatch, DESKTOP, choice(3), path="#s=" + NAME)
     assert wait_for(browser, "!!document.querySelector('#chat > .q-card')", 20.0)

@@ -71,6 +71,7 @@ def test_the_menu_markup_is_session_then_view_then_the_toggle():
     assert "Chat" not in bar and "Terminal" not in bar and "role-" not in bar and "lane-" not in bar
 
 
+@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
 def test_the_menu_lists_session_view_and_thinking_in_that_order(served, browser):
     browser.open(f"{served['url']}/#s=demo")
@@ -99,6 +100,7 @@ def test_the_menu_lists_session_view_and_thinking_in_that_order(served, browser)
     assert all(t["tag"] == "BUTTON" and t["box"]["h"] >= 28 for t in m["tabs"]), m["tabs"]
 
 
+@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("served,role,lane", [(FRONT, "front", "subscription-1"), (BACK, "back", "subscription-2")], indirect=["served"], ids=["front-max", "background-team"])
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_role_and_lane_keep_their_badge_colours_in_the_menu(served, browser, role, lane, scheme):
@@ -116,6 +118,7 @@ def test_role_and_lane_keep_their_badge_colours_in_the_menu(served, browser, rol
     assert m["role"]["bg"] != m["lane"]["bg"] and m["role"]["border"] != m["lane"]["border"], (m["role"], m["lane"])
 
 
+@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
 def test_chat_and_terminal_switch_from_the_menu_with_the_state_shown(served, browser):
     browser.open(f"{served['url']}/#s=demo")
@@ -135,6 +138,7 @@ def test_chat_and_terminal_switch_from_the_menu_with_the_state_shown(served, bro
         assert m["tab"] == "chat" and browser.evaluate("document.querySelector('#chat-pane').classList.contains('active')"), (w, m)
 
 
+@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
 def test_the_menu_is_reachable_and_operable_from_the_keyboard(served, browser):
     """Tab from the ⋯ button goes to Chat, Terminal and the toggle (the menu follows the button in the page); Enter on

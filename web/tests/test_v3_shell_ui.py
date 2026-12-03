@@ -43,7 +43,7 @@ def test_v3_draws_the_chat_and_the_version_is_the_last_row_of_the_open_menu(serv
 
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
 def test_the_old_page_has_no_version_row_and_no_v3_attribute(served, browser):
-    browser.open(f"{served['url']}/s/demo")
+    browser.open(f"{served['url']}/old/s/demo")
     browser.wait_ready(CHAT_READY)
     got = browser.evaluate("({ ui: document.documentElement.dataset.ui || null, rows: document.querySelectorAll('.v3-version').length })")
     assert got == {"ui": "old", "rows": 0}

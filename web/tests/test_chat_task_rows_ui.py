@@ -27,6 +27,7 @@ NOTICES = "document.querySelectorAll('#chat details.fold.notice').length"
 EMPTY = """[...document.querySelectorAll('#chat > .msg:not(.kept)')].filter((m) => !m.textContent.trim() && !m.querySelector('img, svg, details, pre')).length"""
 
 
+@pytest.mark.old_page  # reads the chat strip (#chat-strip), which only the old page draws
 @pytest.mark.parametrize("size", SIZES)
 def test_the_chat_session_view_draws_no_task_row_and_keeps_everything_else(served, browser, monkeypatch, size):
     prepare(served)
@@ -57,3 +58,4 @@ def test_the_same_transcript_in_another_session_still_shows_the_notice(served, b
     assert len(tasks) == 4, ("all four task notices, as the ordinary view has always drawn them", text)
     assert any('Agent "Check demo#1" finished' in t for t in tasks), tasks
     assert browser.evaluate("document.querySelectorAll('#chat details.fold.notice[open]').length") == 0, "folded, as before"
+

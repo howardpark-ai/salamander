@@ -1034,3 +1034,9 @@ def test_a_press_anywhere_in_the_open_panels_box_keeps_it_and_a_press_below_it_c
     press_at(browser, (r["left"] + r["right"]) / 2, r["bottom"] + 12)
     assert state(browser)["open"] == [], r
 
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

@@ -157,3 +157,10 @@ def test_on_a_phone_the_table_does_not_run_off_the_edge(world, page, browser, la
     assert t["scroll"] <= t["client"] + 1, (lang, "the table is wider than its box", t)
     assert t["tableRight"] <= t["cardRight"] + 0.5 and t["cardRight"] <= 390 + 0.5, (lang, t)
     assert t["pageScroll"] <= t["pageClient"], (lang, "the page scrolls sideways", t)
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

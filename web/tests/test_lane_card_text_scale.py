@@ -89,3 +89,10 @@ def test_every_piece_of_the_lane_cards_is_on_the_three_step_scale_and_no_label_w
     titles = browser.evaluate("[...document.querySelectorAll('#q-cards .lane-subscription-1 .q-name')].map((e) => e.textContent)")
     assert titles == ["Current session", "This week", "Fable this week"], titles
     report(measure(browser, "#q-cards > .q-card"), width)
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

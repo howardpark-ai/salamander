@@ -253,3 +253,10 @@ def test_the_composer_bullet_is_the_colour_of_the_text_in_both_themes(served, br
         got = seen[theme] = browser.evaluate(probe)
         assert got["disc"] == got["text"] and got["mark"] == got["text"], (theme, got)               # the disc is drawn by the ::before's background: the text colour
     assert seen["dark"]["text"] != seen["light"]["text"]                                             # the theme did change the colour
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

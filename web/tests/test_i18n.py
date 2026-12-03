@@ -299,14 +299,14 @@ def client(tmp_path) -> TestClient:
 
 def test_the_pages_are_served_in_the_saved_language(tmp_path):
     c = client(tmp_path)
-    for path in ("/old/", "/terminal"):
+    for path in ("/", "/terminal"):
         html = c.get(path).text
         assert '<html lang="en"' in html and "{{lang}}" not in html, path
     assert c.put("/api/prefs", json={"lang": "ko"}).json()["ok"]
-    for path in ("/old/", "/terminal"):
+    for path in ("/", "/terminal"):
         assert '<html lang="ko"' in c.get(path).text, path
     assert c.put("/api/prefs", json={"lang": "en"}).json()["ok"]
-    assert '<html lang="en"' in c.get("/old/").text
+    assert '<html lang="en"' in c.get("/").text
 
 
 def test_a_language_the_page_does_not_have_is_refused_and_changes_nothing(tmp_path):
@@ -316,7 +316,7 @@ def test_a_language_the_page_does_not_have_is_refused_and_changes_nothing(tmp_pa
         r = c.put("/api/prefs", json={"lang": bad})
         assert r.status_code == 400, bad
     assert c.get("/api/prefs").json()["lang"] == "ko"
-    assert '<html lang="ko"' in c.get("/old/").text
+    assert '<html lang="ko"' in c.get("/").text
 
 
 def test_every_static_file_the_pages_load_for_the_language_is_served(tmp_path):

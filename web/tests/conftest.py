@@ -243,6 +243,20 @@ def served(tmp_path, monkeypatch, request):
     t.join(timeout=10)
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "old_page: the test checks what only the old page (/old/) has; its browser opens '/' and the view paths there")
+
+
+@pytest.fixture
+def advanced(served):
+    """The v3 page's Advanced switch saved on, as the owner who uses the views Advanced opens (Usage, Machines, Schedules, the lane cards, the
+    Overview's tabs) has it: with it off those views are not shown at "/"."""
+    import urllib.request
+    req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"v3Advanced": True}).encode(), method="PUT",
+                                 headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=10).read()
+
+
 def transcript_file(served: dict):
     """The fake session's transcript: a test writes its own lines there before it opens the page (the stream reads the
     tail when it opens)."""
@@ -270,7 +284,7 @@ OLD_VIEWS = re.compile(r"^(?:/(?:overview|schedules|machines|usage|new|side|sear
 
 
 def old_url(url: str) -> str:
-    """The old page is served at /old/: a test written for "/" and the views' paths of before opens them there ("/" itself is /v3 now)."""
+    """The old page is served at /old/: a test that checks the old page itself opens "/" and a view's path there with this ("/" is the v3 page)."""
     parts = urlsplit(url)
     return urlunsplit(parts._replace(path="/old/" + parts.path.lstrip("/"))) if OLD_VIEWS.match(parts.path) else url
 
@@ -279,8 +293,11 @@ class CDP:
     """A headless Chromium on --remote-debugging-pipe, one page attached; `send` is a DevTools call on that page. Its scrollbars are hidden; `scrollbars`
     draws them, taking room as on a desktop (a Chromium of its own only: a page in a parent's has the parent's)."""
 
+    old_default = False   # the autouse fixture `_old_page_default` sets it for the running test
+
     def __init__(self, binary: str, width: int, height: int, parent: "CDP | None" = None, scrollbars: bool = False):
         self.parent = parent
+        self.old = CDP.old_default   # a test marked old_page (also one that makes a CDP of its own): its navigations to "/" and a view's path open the old page
         self.context: str | None = None
         self.width, self.height = width, height
         if parent is not None:
@@ -344,8 +361,8 @@ class CDP:
                 return m.get("result", {})
 
     def send(self, method: str, params: dict | None = None) -> dict:
-        if method == "Page.navigate" and params and "url" in params:
-            params = {**params, "url": old_url(params["url"])}   # a navigation to "/" or a view's path of before is the old page, as in `open`
+        if self.old and method == "Page.navigate" and params and "url" in params:
+            params = {**params, "url": old_url(params["url"])}   # a test marked old_page checks the old page (stage 3 deletes it with them)
         return self.call(method, params, self.session)
 
     def open(self, url: str, dark: bool = True) -> None:
@@ -354,7 +371,7 @@ class CDP:
                                                          "deviceScaleFactor": 1, "mobile": True})
         if dark:
             self.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
-        self.send("Page.navigate", {"url": url})   # `send` opens the old page for "/" and a view path
+        self.send("Page.navigate", {"url": url})
 
     def wait_ready(self, extra: str = "", timeout: float = 90.0) -> None:
         """Wait until the page is really up, and fail when it is not: the document has loaded (`readyState` complete: index.html's
@@ -526,6 +543,14 @@ def needs_own_chromium(request) -> bool:
     return _OWN_LAUNCH[path]
 
 
+@pytest.fixture(autouse=True)
+def _old_page_default(request):
+    """Every CDP a test marked old_page makes, the `browser` fixture's or its own, opens the old page for "/" and the view paths."""
+    CDP.old_default = request.node.get_closest_marker("old_page") is not None
+    yield
+    CDP.old_default = False
+
+
 @pytest.fixture
 def browser(request):
     """A headless Chromium page at a phone's width (390 x 844), in a browser context of its own in the session's one Chromium; skipped
@@ -538,6 +563,7 @@ def browser(request):
             c = CDP(binary, 390, 844)
         except RuntimeError as e:
             pytest.skip(f"{binary} did not start headless here: {e}")
+        c.old = request.node.get_closest_marker("old_page") is not None
         yield c
         c.close()
         return
@@ -550,5 +576,6 @@ def browser(request):
     except RuntimeError as e:
         SharedChromium.stop()
         pytest.skip(f"{binary} did not start headless here: {e}")
+    c.old = request.node.get_closest_marker("old_page") is not None
     yield c
     c.close()
