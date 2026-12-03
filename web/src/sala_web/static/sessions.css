@@ -213,7 +213,7 @@
 #overview-pane .s-est-row > .s-est { min-width: 0; margin-top: 0; }
 /* the API cards' period rows (sessions.js periodFigs): one label and amount pair to a row, in a column */
 #overview-pane .c-figs.c-periods { flex-direction: column; flex-wrap: nowrap; gap: 4px 0; }
-/* label on the left, the amount in a column flush to the card's right edge (the same edge as the Ultra card's percent), in tabular digits so the
+/* label on the left, the amount in a column flush to the card's right edge (the same edge as a lane card's percent), in tabular digits so the
    digits line up from row to row and card to card */
 #overview-pane .c-figs.c-periods .c-fig { justify-content: space-between; }
 #overview-pane #q-cards .c-figs.c-periods .c-v { flex: none; text-align: right; font-variant-numeric: tabular-nums; }
