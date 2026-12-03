@@ -43,3 +43,34 @@ def test_with_no_strip_the_icons_are_centred_in_the_row(served, browser, monkeyp
     off = offsets(m, "bar")
     for k in ("reload", "more"):
         assert abs(off[k]) <= 1, off
+
+
+MENU = r"""(() => { const b = document.querySelector('#top-tools').getBoundingClientRect(); return { top: b.top, left: b.left, w: b.width, h: b.height }; })()"""
+WIDTHS = [360, 390, 430, 768, 1280]
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("width", WIDTHS)
+@pytest.mark.parametrize("touch", [False, True], ids=["pointer", "touch"])
+def test_the_menu_opens_where_it_always_did_under_the_centred_icons(served, browser, monkeypatch, touch, width, scheme):
+    chat_at(browser, served, monkeypatch, True, (width, 800), scheme)
+    browser.touch(touch)
+    steady(browser, "#chat-pane")
+    browser.evaluate("document.querySelector('#top-menu-btn').click(); ''")
+    assert wait_for(browser, "document.body.classList.contains('top-menu-open') && document.querySelector('#top-tools').getClientRects().length > 0", 5.0)
+    steady(browser, "#chat-pane")
+    m = browser.evaluate(MENU)
+    assert abs(m["top"] - 40) <= 0.5, m   # 36 px of buttons and the 4 px gap: the stretched container (the tabs' height) does not move it
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_with_advanced_on_the_icons_are_centred_on_the_drawer_button(served, browser, monkeypatch, scheme):
+    from test_v3_rail_ui import rail_at
+
+    rail_at(browser, served, monkeypatch, (390, 800), scheme, on=True)
+    browser.touch(True)
+    steady(browser, "#chat-pane")
+    m = browser.evaluate(CENTRES)
+    rail = browser.evaluate("(() => { const b = document.querySelector('#v3-rail-open').getBoundingClientRect(); return b.top + b.height / 2; })()")
+    for k in ("shell", "reload", "more"):
+        assert abs(m[k] - rail) <= 1, (m, rail)

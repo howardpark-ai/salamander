@@ -65,7 +65,7 @@ html[data-ui="v3"] #v3-bar #shell-btn:hover { background: var(--hover); color: v
 html[data-ui="v3"] #v3-bar #shell-btn[aria-expanded="true"] { background: var(--hover); color: var(--accent); }
 
 /* the menu: the page's own, under the buttons and 8 px in from the bar's right edge, as the buttons are (also on the overview and the New session page, which hide it in the header) */
-html[data-ui="v3"] #v3-bar #top-tools { top: calc(100% + 4px); right: 8px; }
+html[data-ui="v3"] #v3-bar #top-tools { top: 40px; right: 8px; }   /* 36 px of buttons and a 4 px gap, whatever the height the container has been stretched to (the tab row) */
 html[data-ui="v3"] body.top-menu-open #v3-bar #top-tools { display: flex; }
 
 /* the session's facts (role, lane, the tmux name) are the header's chips in the menu: not in the page with Advanced off (v3-advanced.js takes the section out) */
