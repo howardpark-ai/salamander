@@ -10,8 +10,8 @@ check is held at 390 x 844 and 1280 x 800 where it has a width, in the light and
   - a row opens its session in the same page: the address becomes /v3/s/<name>, the page's own selectSession runs, its thread and stream and composer
     are that session's, the row is marked, and the front agent's row brings the daily look back (no label in the bar, no advanced flag);
   - another session in the bar: a label names it, the sender line over its replies names it, a busy one shows the spinner;
-  - Advanced off: no rail, no drawer, no button, no scrim, and nothing inside the sidebar takes a tab stop; the menu's switch brings the rail and
-    takes it away again, in place, twice;
+  - Advanced off: the sidebar is there (docked on a desktop, the ☰ drawer on a phone) but has no sessions rail and no row in it, no scrim, nothing of
+    the rail takes a tab stop; the switch in the sidebar's lower part brings the rail and takes it away again, in place, twice;
   - a wide window: the rail is docked, 240 to 300 px wide, and the thread keeps at least 640 px; every row and the group's button are 44 px high;
   - a phone: the rail is a drawer opened by a button in the bar row; it closes on a row, the scrim and Back; no sideways scroll, drawer open or shut;
   - the tooltip: a hover leaves it closed, a press opens it, a second press, a press outside and Escape close it;
@@ -223,26 +223,34 @@ def test_another_session_is_named_in_the_bar_and_over_its_replies_and_a_busy_one
 
 # ── Advanced off ─────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
-def test_with_advanced_off_there_is_no_rail_no_drawer_and_no_tab_stop(served, browser, monkeypatch, size):
+def test_with_advanced_off_the_sidebar_is_there_with_no_sessions_rail_and_no_tab_stop_in_what_is_off(served, browser, monkeypatch, size):
+    """The sidebar is always there (the screens, the search box, the lower part); Advanced off takes away only the sessions rail and the entries Advanced gates."""
     rail_at(browser, served, monkeypatch, size, on=False)
     assert browser.evaluate("(document.getElementById('sidebar'), " + SAVED + ")") is False
+    docked = size == DESKTOP
     got = browser.evaluate("""({
       sidebar: getComputedStyle(document.getElementById('sidebar')).display, scrim: getComputedStyle(document.getElementById('scrim')).display,
       button: getComputedStyle(document.getElementById('v3-rail-open')).display, rows: document.querySelectorAll('#v3-rail *').length,
-      stops: [...document.querySelectorAll('#sidebar a, #sidebar button, #sidebar input, #sidebar [tabindex], #v3-rail-open')].filter(%s).length,
-      main: document.getElementById('main').getBoundingClientRect().left, overflow: document.documentElement.scrollWidth - innerWidth })""" % SHOWN)
-    assert got == {"sidebar": "none", "scrim": "none", "button": "none", "rows": 0, "stops": 0, "main": 0, "overflow": 0}, got
+      railStops: [...document.querySelectorAll('#v3-rail a, #v3-rail button, #v3-rail input, #v3-rail [tabindex]')].filter(%s).length,
+      sessionsNav: %s(document.getElementById('v3-nav-sessions')), pages: document.getElementById('v3-go-pages') !== null,
+      stops: [...document.querySelectorAll('#sidebar a, #sidebar button, #sidebar input, #sidebar [tabindex]')].filter(%s).length,
+      main: document.getElementById('main').getBoundingClientRect().left, overflow: document.documentElement.scrollWidth - innerWidth })""" % (SHOWN, SHOWN, SHOWN))
+    assert got["rows"] == 0 and got["railStops"] == 0 and got["sessionsNav"] is False and got["pages"] is False and got["overflow"] == 0 and got["scrim"] == "none", got
+    assert got["sidebar"] != "none", "the sidebar is not behind the Advanced switch"
+    if docked:
+        assert got["button"] == "none" and got["main"] == 260 and got["stops"] > 0, got   # docked: the page starts where the sidebar ends, its entries take a tab stop
+    else:
+        assert got["button"] != "none" and got["main"] == 0 and got["stops"] == 0, got   # a phone: the ☰ button is drawn, the shut drawer takes no tab stop
 
 
-def test_the_switch_in_the_menu_brings_the_rail_and_takes_it_away_in_place_twice(served, browser, monkeypatch):
+def test_the_switch_in_the_sidebar_brings_the_rail_and_takes_it_away_in_place_twice(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch, on=False)
-    browser.evaluate("document.getElementById('top-menu-btn').click(); ''")
-    assert wait_for(browser, "document.body.classList.contains('top-menu-open')", 5.0)
+    assert browser.evaluate(f"{SHOWN}(document.getElementById('v3-advanced'))"), "the switch is in the docked sidebar's lower part"
     for _ in range(2):
         press(browser, "#v3-advanced")
-        assert wait_for(browser, f"{SAVED} && {ROWS}.length === 10 && {SHOWN}(document.getElementById('sidebar'))", 10.0), browser.evaluate(f"{SAVED}")
+        assert wait_for(browser, f"{SAVED} && {ROWS}.length === 10 && {SHOWN}(document.getElementById('v3-rail'))", 10.0), browser.evaluate(f"{SAVED}")
         press(browser, "#v3-advanced")
-        assert wait_for(browser, f"!{SAVED} && {ROWS}.length === 0 && !{SHOWN}(document.getElementById('sidebar'))", 10.0)
+        assert wait_for(browser, f"!{SAVED} && {ROWS}.length === 0 && !{SHOWN}(document.getElementById('v3-rail')) && {SHOWN}(document.getElementById('sidebar'))", 10.0)
     assert browser.evaluate("location.pathname").endswith("/chat"), "no reload, no navigation"
 
 

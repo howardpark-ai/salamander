@@ -1,11 +1,11 @@
-/* The /v3 page's rail (v3-rail.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
+/* The /v3 page's sidebar (v3-rail.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
    html[data-ui="v3"], so none can reach the old page.
 
-   The page's sidebar element is the rail: the old list's parts (the brand line, the views, the project list, the two filters, the note, the foot) are not
-   drawn. With Advanced off (no data-v3-advanced on <html>) the sidebar, its edge strip, its scrim and the bar's button are display: none, so nothing of
-   them takes a tab stop. With it on, a wide screen docks the rail beside the thread (260 px) and a phone keeps the page's own drawer, opened by the
-   button in the bar. Every row is at least 44 px high. The colours of what is new here are set below for each scheme (the system's, and a choice made in
-   the menu: <html data-theme>). */
+   The page's sidebar element is the one sidebar of /v3, drawn always (Advanced gates entries in it, not the sidebar): the wordmark and the fold button, the Screens,
+   the search box, the sessions' rail (Advanced), the foot (v3-menu.js). The old list's parts (the brand line, the views, the project list, the two filters, the note,
+   the old foot) are not drawn. A wide screen docks it beside the thread: 260 px, or a 56 px rail of icons when folded (<html data-v3-side>, v3-rail.js). A phone
+   keeps the page's own drawer, opened by the button in the bar. Every target is at least 44 px. The colours of what is new here are set below for each scheme (the
+   system's, and a choice made in the menu: <html data-theme>). */
 
 html[data-ui="v3"] {
   --v3r-dot: #1a7f37;
@@ -20,6 +20,8 @@ html[data-ui="v3"] {
   --v3r-btn-bd: #b8b7b1;
   --v3r-who-fg: #55544f;
   --v3r-who-bg: #ecebe6;
+  --v3r-ring: #0b57d0;
+  --v3r-rule: #d6d5cf;
 }
 @media (prefers-color-scheme: dark) {
   html[data-ui="v3"]:not([data-theme="light"]) {
@@ -35,6 +37,8 @@ html[data-ui="v3"] {
     --v3r-btn-bd: #6b6a66;
     --v3r-who-fg: #c9c8c2;
     --v3r-who-bg: #2a2a2c;
+    --v3r-ring: #8ab4f8;
+    --v3r-rule: #3a3a3c;
   }
 }
 html[data-ui="v3"][data-theme="dark"] {
@@ -50,6 +54,8 @@ html[data-ui="v3"][data-theme="dark"] {
   --v3r-btn-bd: #6b6a66;
   --v3r-who-fg: #c9c8c2;
   --v3r-who-bg: #2a2a2c;
+  --v3r-ring: #8ab4f8;
+  --v3r-rule: #3a3a3c;
 }
 
 /* what the old sidebar held and the rail does not: never drawn on /v3 */
@@ -62,16 +68,57 @@ html[data-ui="v3"] #sidebar #side-foot,
 html[data-ui="v3"] #side-open,
 html[data-ui="v3"] #side-edge { display: none; }
 
-/* Advanced off: no rail and no drawer */
-html[data-ui="v3"]:not([data-v3-advanced]) #sidebar,
-html[data-ui="v3"]:not([data-v3-advanced]) #scrim,
-html[data-ui="v3"]:not([data-v3-advanced]) #v3-rail-open { display: none; }
+/* Advanced off: the sessions' rail and the icon rail's sessions entry are not drawn, and the ⋯ button is not (its menu would hold nothing: the open session's
+   facts and the Chat / Terminal switch are Advanced's) */
+html[data-ui="v3"]:not([data-v3-advanced]) #v3-rail,
+html[data-ui="v3"]:not([data-v3-advanced]) .v3-nav-adv { display: none !important; }
+html[data-ui="v3"]:not([data-v3-advanced]) body #v3-bar #top-menu-btn { display: none; }
 
-/* the rail */
-html[data-ui="v3"] #sidebar { box-sizing: border-box; }
-html[data-ui="v3"] #sidebar .side-head { padding: 8px 8px 0; justify-content: flex-end; }
+/* the head: the wordmark (a link to the chat) and the fold button */
+html[data-ui="v3"] #sidebar { box-sizing: border-box; overflow: hidden; }
+html[data-ui="v3"] #sidebar .side-head { position: static; width: auto; height: auto; padding: 8px 8px 4px; gap: 4px; justify-content: space-between; pointer-events: auto; }
+html[data-ui="v3"] #sidebar .v3-wordmark {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; box-sizing: border-box; min-height: 44px; padding: 0 8px; border-radius: 8px;
+  color: var(--text); text-decoration: none; font-size: 17px; font-weight: 700; letter-spacing: -.01em;
+}
+html[data-ui="v3"] #sidebar .v3-wordmark-img { flex: none; width: 24px; height: 24px; border-radius: 6px; }
+html[data-ui="v3"] #sidebar .v3-wordmark-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+html[data-ui="v3"] #sidebar .v3-side-fold,
+html[data-ui="v3"] #sidebar #side-close {
+  flex: none; display: none; align-items: center; justify-content: center; box-sizing: border-box; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px;
+  background: none; color: var(--v3r-btn-fg); cursor: pointer; font-size: 24px; line-height: 1;
+}
+html[data-ui="v3"] #sidebar #side-close { display: inline-flex; }
+html[data-ui="v3"] #sidebar .v3-side-fold:hover,
+html[data-ui="v3"] #sidebar #side-close:hover,
+html[data-ui="v3"] #sidebar .v3-wordmark:hover { background: var(--hover); }
+html[data-ui="v3"] #sidebar .v3-wordmark:focus-visible,
+html[data-ui="v3"] #sidebar .v3-side-fold:focus-visible,
+html[data-ui="v3"] #sidebar #side-close:focus-visible,
+html[data-ui="v3"] #sidebar .v3-nav:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
+
+/* the Screens, and the icon rail's own entries */
+html[data-ui="v3"] #sidebar .v3-screens { display: flex; flex-direction: column; gap: 1px; padding: 4px 8px; }
+html[data-ui="v3"] #sidebar .v3-nav {
+  display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px;
+  background: none; color: var(--text); font: inherit; font-size: 15px; line-height: 1.2; text-align: left; text-decoration: none; cursor: pointer;
+}
+html[data-ui="v3"] #sidebar .v3-nav:hover { background: var(--hover); }
+html[data-ui="v3"] #sidebar .v3-nav[aria-current="page"] { background: var(--v3r-sel-bg); color: var(--v3r-sel-fg); font-weight: 600; }
+html[data-ui="v3"] #sidebar .v3-nav-folded { display: none; }
+html[data-ui="v3"] #sidebar .v3-ic { flex: none; width: 20px; height: 20px; display: inline-flex; }
+html[data-ui="v3"] #sidebar .v3-ic svg { display: block; }
+html[data-ui="v3"] #sidebar #v3-sec-search { padding: 4px 8px; flex: none; }
+
+/* the foot: Account, Theme, Language, Advanced, Fleet tools, the version. A tall window shows it whole under the list; a short one scrolls it inside itself */
+html[data-ui="v3"] #sidebar .v3-side-foot {
+  flex: 0 1 auto; min-height: 88px; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; max-height: 55%; overflow-y: auto; overscroll-behavior: contain;
+  padding: 12px 8px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--v3r-rule);
+}
+
+/* the sessions' rail */
 html[data-ui="v3"] #v3-rail {
-  flex: 1 1 auto;
+  flex: 1 100 auto;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -102,6 +149,7 @@ html[data-ui="v3"] .v3-rail-row {
 }
 html[data-ui="v3"] .v3-rail-row:hover,
 html[data-ui="v3"] .v3-rail-row:focus-visible { background: var(--hover); outline: none; }
+html[data-ui="v3"] .v3-rail-row:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
 html[data-ui="v3"] .v3-rail-row[aria-current="page"] { background: var(--v3r-sel-bg); color: var(--v3r-sel-fg); font-weight: 600; }
 html[data-ui="v3"] .v3-rail-front { font-weight: 600; }
 html[data-ui="v3"] .v3-rail-asleep .v3-rail-name { color: var(--muted); }
@@ -148,6 +196,7 @@ html[data-ui="v3"] .v3-rail-others {
 }
 html[data-ui="v3"] .v3-rail-others:hover,
 html[data-ui="v3"] .v3-rail-others:focus-visible { background: var(--hover); outline: none; }
+html[data-ui="v3"] .v3-rail-others:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
 html[data-ui="v3"] .v3-rail-chev {
   flex: none;
   width: 6px;
@@ -192,7 +241,7 @@ html[data-ui="v3"] .v3-rail-q {
   line-height: 1;
   color: var(--v3r-btn-fg);
 }
-html[data-ui="v3"] .v3-rail-tip-btn:focus-visible .v3-rail-q { outline: 2px solid var(--v3r-btn-fg); outline-offset: 2px; }
+html[data-ui="v3"] .v3-rail-tip-btn:focus-visible .v3-rail-q { outline: 2px solid var(--v3r-ring); outline-offset: 2px; }
 html[data-ui="v3"] .v3-rail-tip {
   position: fixed;
   z-index: 61;
@@ -227,7 +276,7 @@ html[data-ui="v3"] #v3-bar #v3-rail-open {
   cursor: pointer;
 }
 html[data-ui="v3"] #v3-bar #v3-rail-open svg { display: block; }
-html[data-ui="v3"] #v3-bar #v3-rail-open:focus-visible { outline: 2px solid var(--v3r-btn-fg); outline-offset: -2px; border-radius: 8px; }
+html[data-ui="v3"] #v3-bar #v3-rail-open:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; border-radius: 8px; }
 html[data-ui="v3"] .v3-rail-who {
   flex: 1 1 auto;
   min-width: 0;
@@ -248,10 +297,10 @@ html[data-ui="v3"] .v3-rail-who {
 html[data-ui="v3"] .v3-rail-who[hidden] { display: none; }
 html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
 
-/* a wide screen: docked beside the thread, 260 px, where the page's own sidebar would peek over it */
+/* a wide screen: docked beside the thread (where the page's own sidebar would peek over it): 260 px open, 56 px folded to icons (data-v3-side, v3-rail.js) */
 @media (min-width: 761px) {
-  html[data-ui="v3"][data-v3-advanced] #sidebar,
-  html[data-ui="v3"][data-v3-advanced] #sidebar:has(:focus-visible) {
+  html[data-ui="v3"] #sidebar,
+  html[data-ui="v3"] #sidebar:has(:focus-visible) {
     position: static;
     z-index: auto;
     width: 260px;
@@ -260,24 +309,43 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
     box-shadow: none;
     transition: none;
   }
-  html[data-ui="v3"] #sidebar .side-head { display: none; }
+  html[data-ui="v3"] #sidebar #side-close { display: none; }
+  html[data-ui="v3"] #sidebar .v3-side-fold { display: inline-flex; }
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar,
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar:has(:focus-visible) { width: 56px; }
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar .side-head { flex-direction: column; align-items: center; padding: 8px 0 4px; }
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-wordmark { flex: none; width: 44px; justify-content: center; padding: 0; }
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-lbl,
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-sec-search,
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-rail,
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-side-foot { display: none; }
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-screens { align-items: center; padding: 4px 6px; }
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav { width: 44px; justify-content: center; padding: 0; }
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav-folded { display: flex; }
 }
 /* a phone: the page's own drawer (its scrim, its Back entry, its close button); the button in the bar opens it */
 @media (max-width: 760px) {
-  html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-rail-open { display: inline-flex; }
-  html[data-ui="v3"][data-v3-advanced] body.overview-open #v3-bar #v3-home { margin-left: 44px; }   /* the sala logo of the non-chat pages sits after the drawer's button */
-  html[data-ui="v3"][data-v3-advanced] body.new-open #v3-bar #v3-home { margin-left: 44px; }
-  html[data-ui="v3"][data-v3-advanced] body.search-open #v3-bar #v3-home { margin-left: 44px; }
-  html[data-ui="v3"][data-v3-advanced] body.harness-open #v3-bar #v3-home { margin-left: 44px; }
-  html[data-ui="v3"][data-v3-advanced] body.overview-open #v3-bar #v3-rail-open { align-self: center; }
-  html[data-ui="v3"][data-v3-advanced] body.new-open #v3-bar #v3-rail-open { align-self: center; }
-  html[data-ui="v3"][data-v3-advanced] body.search-open #v3-bar #v3-rail-open { align-self: center; }
-  html[data-ui="v3"][data-v3-advanced] body.harness-open #v3-bar #v3-rail-open { align-self: center; }
+  html[data-ui="v3"] #v3-bar #v3-rail-open { display: inline-flex; }
+  html[data-ui="v3"]:not([data-v3-advanced]) #v3-bar #v3-rail-open { width: 32px; min-width: 32px; margin-left: 4px; position: relative; }   /* one row with Advanced off: the tabs keep their room */
+  html[data-ui="v3"]:not([data-v3-advanced]) #v3-bar #v3-rail-open::after { content: ""; position: absolute; left: -6px; right: -6px; top: 50%; height: 44px; transform: translateY(-50%); }
+  html[data-ui="v3"] body.overview-open #v3-bar #v3-home { margin-left: 44px; }   /* the sala logo of the non-chat pages sits after the drawer's button (36 px and its 8 px margin; 32 px and 4 with Advanced off) */
+  html[data-ui="v3"] body.new-open #v3-bar #v3-home { margin-left: 44px; }
+  html[data-ui="v3"] body.search-open #v3-bar #v3-home { margin-left: 44px; }
+  html[data-ui="v3"] body.harness-open #v3-bar #v3-home { margin-left: 44px; }
+  html[data-ui="v3"]:not([data-v3-advanced]) body.overview-open #v3-bar #v3-home { margin-left: 40px; }
+  html[data-ui="v3"]:not([data-v3-advanced]) body.new-open #v3-bar #v3-home { margin-left: 40px; }
+  html[data-ui="v3"]:not([data-v3-advanced]) body.search-open #v3-bar #v3-home { margin-left: 40px; }
+  html[data-ui="v3"]:not([data-v3-advanced]) body.harness-open #v3-bar #v3-home { margin-left: 40px; }
+  html[data-ui="v3"] body.overview-open #v3-bar #v3-rail-open { align-self: center; }
+  html[data-ui="v3"] body.new-open #v3-bar #v3-rail-open { align-self: center; }
+  html[data-ui="v3"] body.search-open #v3-bar #v3-rail-open { align-self: center; }
+  html[data-ui="v3"] body.harness-open #v3-bar #v3-rail-open { align-self: center; }
+  html[data-ui="v3"] #v3-bar { --v3-fixed: 164px; }
   html[data-ui="v3"][data-v3-advanced] #v3-bar { --v3-fixed: 196px; }   /* the bar's three buttons, the drawer's button and the label's margins and padding: the tabs' column gets the rest */
 }
 /* a narrow phone, up to 640 px: the drawer's button, the tabs (the Your move dot, the On it tab, the open list's (?): about 280 px, more in a wider face) and the three
    buttons do not fit one row, so the bar is two: the first holds the drawer's button, the session's label (all of its own room, ellipsized) and the buttons, the second holds the
-   tabs, the whole width of the bar. The tabs never squeeze and the label stays; the first row is as high as before, the second is a tab row. Advanced off keeps the one row. */
+   tabs, the whole width of the bar. The tabs never squeeze and the label stays; the first row is as high as before, the second is a tab row. Advanced off keeps the one row (no label, no ⋯ button). */
 @media (max-width: 640px) {
   html[data-ui="v3"][data-v3-advanced] #v3-bar { grid-template-columns: auto minmax(0, 1fr) 0 auto; }
   html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-bar-strip { grid-row: 2 / span 2; }

@@ -891,6 +891,8 @@ window.SALA_I18N_EN = {
   "v3.rail.others": "Other sessions",
   "v3.rail.sessions": "Sessions",
   "v3.rail.tip": "A dot marks a session that is working. The number beside your main agent is the replies you have not read yet.",
+  "v3.side.home": "sala, go to the chat",
+  "v3.side.toggle": "Sidebar",
   "v3.work.label": "Working",
   "ui.hx.lastFired": "Last fired",
   "ui.hx.misfires": "Misfires",

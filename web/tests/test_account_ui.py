@@ -22,7 +22,7 @@ import pytest
 from test_board_items_ui import wait_for
 from test_chat_session_view_ui import DESKTOP, PHONE, api_chat
 from test_v3_bar_ui import SCHEMES, STRIP_UP, key, open_at, steady
-from test_v3_menu_ui import CONFIG, IS_OPEN, center, click, mouse, open_menu, tip_state
+from test_v3_menu_ui import CONFIG, SIDE_OPEN, center, click, mouse, open_menu, tip_state
 from test_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 SIZES = [pytest.param(DESKTOP, id="wide"), pytest.param(PHONE, id="phone")]
@@ -50,7 +50,7 @@ def account_menu(browser, served, monkeypatch, size, doc, scheme="dark"):
 
 
 SECTION = """(() => {
-  const s = document.getElementById('v3-sec-account'), menu = document.getElementById('top-tools');
+  const s = document.getElementById('v3-sec-account'), menu = document.getElementById('v3-side-foot');
   const shown = (e) => !!e && e.getClientRects().length > 0;
   const txt = (e) => e.textContent.replace(/\\s+/g, ' ').trim();
   const box = (e) => { const b = e.getBoundingClientRect(); return { t: b.top, b: b.bottom, l: b.left, r: b.right, h: b.height, w: b.width }; };
@@ -76,7 +76,7 @@ def test_with_no_source_the_menu_has_no_account_section(served, browser, monkeyp
     time.sleep(0.4)
     m = browser.evaluate(SECTION)
     assert m["shown"] is False and "v3-sec-account" not in m["ids"], m["ids"]
-    assert m["ids"] == ["v3-sec-screens", "v3-sec-search", "menu-view", "v3-sec-settings", "v3-sec-advanced", "v3-version"], m["ids"]
+    assert m["ids"] == ["v3-sec-view", "v3-sec-settings", "v3-sec-advanced", "v3-version"], m["ids"]
     assert "v3.menu.accountTip" not in m["tipBtns"]
 
 
@@ -135,7 +135,7 @@ def test_the_explanation_is_a_click_tooltip_that_opens_on_a_click_and_never_on_a
     browser.evaluate(f"(() => {{ const b = document.querySelector({SEL!r}); for (const t of ['mouseover', 'mouseenter', 'pointerover', 'pointerenter', 'mousemove']) b.dispatchEvent(new MouseEvent(t, {{ bubbles: true }})); }})(); ''")
     time.sleep(0.3)
     assert tip_state(browser)["shown"] is False
-    assert words not in browser.evaluate("document.getElementById('top-tools').innerText"), "no explanation inline"
+    assert words not in browser.evaluate("document.getElementById('sidebar').innerText"), "no explanation inline"
     click(browser, SEL)
     s = tip_state(browser)
     assert s["shown"] and s["open"] == [KEY] and s["text"] == words and 0 <= s["b"]["l"] and s["b"]["r"] <= s["w"], s
@@ -148,8 +148,8 @@ def test_the_explanation_is_a_click_tooltip_that_opens_on_a_click_and_never_on_a
     click(browser, SEL)
     key(browser, "Escape", "Escape", 27)
     s = tip_state(browser)
-    assert s["shown"] is False and s["menu"] is True, "Escape closes the box and leaves the menu"
-    assert browser.evaluate(IS_OPEN)
+    assert s["shown"] is False and s["menu"] is True, "Escape closes the box and leaves the sidebar open"
+    assert browser.evaluate(SIDE_OPEN)
 
 
 def test_korean_words_come_from_the_table_at_once(served, browser, monkeypatch):

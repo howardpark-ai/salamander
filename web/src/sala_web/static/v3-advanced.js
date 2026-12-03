@@ -17,7 +17,7 @@
    cached node stays good while it is out of the page.
 
    Besides the gate this script adds three things the table names or the Overview needs:
-     the Fleet tools group in the menu   Schedules, Machines and Usage analysis, the entries of what the table brings back
+     the Fleet tools group in the sidebar Schedules, Machines and Usage analysis, the entries of what the table brings back
      the fleet line on the Overview      one line, drawn from the rows the Overview already loads for its own table (sessions.js hands them over: no request)
      the search scope                    the Search page's request carries `scope=all` (search.py: background agents' messages are in it)
 
@@ -76,15 +76,15 @@
 
   const on = () => { try { return state.prefs.v3Advanced === true; } catch { return false; } };
 
-  /* ---- the Fleet tools group in the menu: put in the page now, so the gate takes it out like the rest ---- */
+  /* ---- the Fleet tools group in the sidebar: put in the page now, so the gate takes it out like the rest ---- */
   const addr = window.SalaAddress;
   const link = (id, key, view) => {
     const a = el("a", { class: "v3-row v3-link", id, href: addr ? addr.path(view) || "./" : "./" }, el("span", { class: "v3-grow", text: key }));
-    a.addEventListener("click", () => { if (typeof setTopMenu === "function") setTopMenu(false); });
+    a.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
     return a;
   };
-  const menu = $("#top-tools"), after = $("#v3-sec-advanced");
-  if (menu && after) {
+  const after = $("#v3-sec-advanced");   // in the sidebar's foot (v3-menu.js)
+  if (after) {
     const h = el("h3", { class: "menu-head", id: "v3-h-fleet", text: "v3.adv.fleetTools" });
     after.after(el("section", { class: "menu-sec v3-sec", id: "v3-sec-fleet", "aria-labelledby": h.id }, h,
       el("div", { class: "v3-grp" },

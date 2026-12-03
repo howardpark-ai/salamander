@@ -437,3 +437,20 @@ Every pid-keyed route (`/api/s/<pid>/...`) finds nothing at pid 0, and spend, us
   with no valid name.
 - Nothing here puts a session to sleep. The idle tick that does is a later stage; today `sala sleep` is the only way.
 
+### The sidebar of the /v3 shell
+
+`/v3` has one sidebar: the page's own `#sidebar`, drawn always, with Advanced off or on (Advanced gates entries inside it, not the sidebar). From the top:
+the **sala** wordmark (`#v3-wordmark`, a link to the chat session's own view, whichever session is open; a phone's drawer closes behind it) and the fold
+button (`#v3-side-fold`); the **Screens** (Chat, Overview, and Pages with Advanced on); the search box; the sessions' rail (Advanced); and the foot
+(`#v3-side-foot`) with what the ⋯ menu used to hold: Account (when signed in), Theme, Language, the Advanced switch, the Fleet tools (Advanced) and the
+version line. The bar's ⋯ button stays only for what belongs to the open session (its facts and the Chat / Terminal switch, both Advanced only), so it is
+not drawn with Advanced off. The strip (Your move, On it) stays in the top bar.
+
+On a wide window the sidebar is docked: 260 px open, or 56 px folded to an icon rail (the Screens as icons with their names as labels, a search button, a
+button that opens the sessions). With no saved choice it is open from 1100 px and folded below. The fold button (`aria-expanded`, `aria-controls="sidebar"`) saves
+the choice in this browser (`localStorage` key `sala-v3-side`, `open` or `folded`; the rest of the preferences are the server's, this one is a per-device
+layout choice) and it is there after a reload; the icon rail's search button and Ctrl+K open it for the page without saving. At 800 px with the sidebar
+open the thread keeps at least 540 px. On a phone (up to 760 px) the sidebar is the drawer the bar's ☰ button opens: Escape, a tap outside it, a row or Back
+close it, and the saved fold does not touch it. Every target is 44 px, a keyboard focus is drawn, and the colours are set for both schemes
+(`tests/test_v3_sidebar_ui.py`, `tests/test_v3_rail_ui.py`, `tests/test_v3_menu_ui.py`).
+

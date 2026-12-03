@@ -40,6 +40,7 @@ MEASURE = """(() => {
   const inner = parseFloat(cs.width) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   const ids = ['chat-strip-tab-move', 'chat-strip-tab-onit', 'shell-btn', 'menu-reload', 'top-menu-btn'], hit = {}, btn = {};
   for (const id of ids) { const e = document.getElementById(id), b = e.getBoundingClientRect(), n = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+    if (!b.width) continue;   // not drawn: the menu button with Advanced off (its menu is empty)
     hit[id] = e === n || e.contains(n); btn[id] = { w: b.width, h: b.height }; }
   return { hit, btn, tabs_l: document.querySelector('#chat-strip-wait .wait-bar').getBoundingClientRect().left, shown: sheet.getClientRects().length > 0, sheet: box(sheet), bar: box(bar), view: document.documentElement.clientWidth, inner,
     cards: [...sheet.querySelectorAll('.wait-row')].map((r) => box(r)),
@@ -54,8 +55,8 @@ def lines() -> list[dict]:
     return [{"text": "Open line " + title, "at": now - 600}, {"text": "Ready line " + title, "at": now - 900, "ready": now - 100}]
 
 
-def sheet_at(browser, served, monkeypatch, size, scheme, tab, panel) -> dict:
-    open_at(browser, served, monkeypatch, "/v3/chat", size, scheme, doc=api_chat(waiting=waiting(3), motion=lines()))
+def sheet_at(browser, served, monkeypatch, size, scheme, tab, panel, advanced=False) -> dict:
+    open_at(browser, served, monkeypatch, "/v3/chat", size, scheme, doc=api_chat(waiting=waiting(3), motion=lines()), advanced=advanced)
     assert wait_for(browser, "!document.querySelector('#chat-strip-wait').hidden && document.querySelectorAll('#chat-strip-wait .wait-tab').length === 2", 15.0)
     click(browser, tab)
     assert wait_for(browser, f"document.getElementById('{panel}').getClientRects().length > 0", 10.0)
@@ -96,9 +97,11 @@ def test_on_a_wide_screen_the_sheet_and_its_cards_stay_within_920_px(served, bro
 
 @pytest.mark.parametrize("size", [pytest.param((390, 844), id="390"), pytest.param((1280, 800), id="1280")])
 @pytest.mark.parametrize("name,tab,panel", SHEETS, ids=[s[0] for s in SHEETS])
-def test_with_a_sheet_open_every_bar_button_and_tab_is_still_the_one_a_press_reaches(served, browser, monkeypatch, size, name, tab, panel):
-    got = sheet_at(browser, served, monkeypatch, size, "dark", tab, panel)
+@pytest.mark.parametrize("advanced", [False, True], ids=["advanced-off", "advanced-on"])
+def test_with_a_sheet_open_every_bar_button_and_tab_is_still_the_one_a_press_reaches(served, browser, monkeypatch, size, name, tab, panel, advanced):
+    got = sheet_at(browser, served, monkeypatch, size, "dark", tab, panel, advanced)
     assert got["hit"] and all(got["hit"].values()), got["hit"]
+    assert ("top-menu-btn" in got["btn"]) is advanced, "the menu button is on the bar with Advanced on only"
     assert all(v["w"] >= 32 and v["h"] >= 32 for v in got["btn"].values()), got["btn"]
 
 

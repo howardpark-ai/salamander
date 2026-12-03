@@ -170,7 +170,9 @@ def test_the_menu_has_no_row_to_the_old_page_and_its_words_are_gone():
         assert key not in EN and key not in KO
     js = (A.STATIC / "v3-menu.js").read_text()
     assert "v3-go-old" not in js and 'href: "old/"' not in js and "v3.menu.old" not in js
-    assert 'section("screens", "v3.menu.screens", ...links)' in js
+    assert 'section("screens"' not in js, "the Screens are the sidebar's own nav, not a section of the menu's script"
+    rail = (A.STATIC / "v3-rail.js").read_text()
+    assert 'label: "v3.menu.screens"' in rail and "v3-go-old" not in rail and 'href: "old/"' not in rail and "v3.menu.old" not in rail
     ko = (A.STATIC / "i18n-ko.js").read_bytes()
     assert ko.isascii() and b"v3.menu.old" not in ko
 
@@ -408,8 +410,8 @@ def test_the_address_script_reads_the_same_with_no_ui_attribute_at_all():
 V3_HARNESS = """
 const vm = require("vm"), code = require("fs").readFileSync(%s, "utf8");
 const kids = [];
-const menu = { id: "top-tools", append(e) { kids.push(e); e.parentNode = menu; } };
-const document = { baseURI: "https://sala.example.test/s/x", getElementById: (id) => id === "top-tools" ? menu : kids.find((e) => e.id === id) || null,
+const menu = { id: "v3-side-foot", append(e) { kids.push(e); e.parentNode = menu; } };
+const document = { baseURI: "https://sala.example.test/s/x", getElementById: (id) => id === "v3-side-foot" ? menu : kids.find((e) => e.id === id) || null,
   createElement: () => ({ set textContent(v) { this._t = String(v); }, get textContent() { return this._t || ""; }, remove() { kids.splice(kids.indexOf(this), 1); } }) };
 const asked = [];
 const answers = new Map();

@@ -2,9 +2,8 @@
    html[data-ui="v3"], so none can reach the old page. The page is the old page served at another address: a rule is added here only for
    what differs. */
 
-/* the version line, the last row of the ⋯ menu (v3.js). The header fold appends Shell, Reload and the status to the menu after it, so the
-   row is placed last by `order` and not by its place in the markup */
-html[data-ui="v3"] .top-tools .v3-version {
+/* the version line, the last row of the sidebar's foot (v3.js). It is placed last by `order`, whatever is put after it, and not by its place in the markup */
+html[data-ui="v3"] #v3-side-foot .v3-version {
   order: 99;
   padding-top: 12px;
   border-top: 1px solid var(--border);

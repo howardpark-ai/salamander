@@ -316,7 +316,7 @@ def test_the_page_asks_for_every_turn_wherever_it_reads_the_chat_session_s_threa
     assert 'return chatViewShown(s, V3, ' not in app and "chatViewShown(s, V3," in app
     # the sidebar entry, the rail's row, the menu's Chat row and the closed view's fallback all name the chat view
     assert 'SalaAddress.path("#chat")' in app
-    assert '"#chat"' in (A.STATIC / "v3-advanced.js").read_text() and '"#chat"' in (A.STATIC / "v3-menu.js").read_text()
+    assert '"#chat"' in (A.STATIC / "v3-advanced.js").read_text() and 'addr.path(chat ? "#chat" : "")' in RAIL_JS.read_text(), "the sidebar's Chat link and wordmark"
     assert '"#chat" : "#s="' in RAIL_JS.read_text()
 
 
