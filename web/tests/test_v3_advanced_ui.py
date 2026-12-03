@@ -239,8 +239,9 @@ def test_the_old_page_has_no_gate_no_fleet_line_and_every_piece_in_it(served, br
 
 # -- the owner's accounts only (owner.py) ---------------------------------------------------
 def test_for_an_account_that_is_not_the_owner_the_switch_and_the_fleet_tools_are_not_in_the_page(served, browser, monkeypatch):
+    save_advanced(served, True)   # the saved setting is on (the owner's own, saved before the list is set): the page must still not show it
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it
-    page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", True)    # the saved setting is on (the owner's own): the page must still not show it
+    open_at(browser, served, monkeypatch, f"/v3/s/{NAME}", DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready=CHAT_READY)
     assert browser.evaluate("document.documentElement.dataset.owner") == "0"
     assert browser.evaluate("[document.getElementById('v3-advanced'), document.getElementById('v3-sec-advanced'), document.getElementById('v3-sec-fleet'), document.getElementById('v3-go-sessions')].every((n) => n === null)")
     assert found(browser, PIECES) == []

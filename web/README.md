@@ -1143,7 +1143,7 @@ the login moment. Tests: `web/tests/test_account.py` (the source, the cache, the
 
 ## The owner's accounts: Advanced is an admin feature
 
-The **Advanced** switch in the ⋯ menu and what it brings (the **Fleet tools** group: Schedules, Machines, Usage analysis and Session list, and the fleet
+The **Advanced** switch in the sidebar foot and what it brings (the **Fleet tools** group: Schedules, Machines, Usage analysis and Session list, and the fleet
 pieces of the page) are for the owner's accounts. Any other signed-in account (a trial user, an invited person) gets a page with no switch and no Fleet tools,
 and the server refuses the routes behind them, so hiding is not the only thing keeping them out.
 
@@ -1161,7 +1161,7 @@ cookie (the example gate) set `SALA_ACCOUNT_SOURCE` too, or no request has an id
 **What a non-owner gets.** `403` with the body `owner only` from `GET /api/schedules`, `/api/machines`, `/api/usage`, `/api/usage/digest`, `/api/usage/replies`, and
 from every view of the old page under `/old/` (the full session list, with its Show all sessions, Show sleeping and Unread toggles, is `/old/overview`). A `PUT /api/prefs` that
 carries `v3Advanced` is `403` too (the other settings still save), and `GET /api/prefs` reads `v3Advanced` as `false` whatever the file holds. The page is served with
-`<html data-owner="0">`, and then the menu builds no Advanced switch and no Fleet tools. The routes the daily page uses (`/api/sessions`, the chat, the
+`<html data-owner="0">`, and then the sidebar builds no Advanced switch and no Fleet tools. The routes the daily page uses (`/api/sessions`, the chat, the
 composer) are not gated.
 
 **Fleet tools has a fourth row, Session list**, a link to `/old/overview`: the page that lists every session with the old toggles. (The v3 page has no
