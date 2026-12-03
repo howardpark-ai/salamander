@@ -588,7 +588,7 @@ file's `default` when the list came from the file) is the scope the new-session 
 `project`, and only such a page is a group (the one field every list of projects reads). A session's stackshot project (the
 page whose `agents:` map lists it) is its group when that page is a project; when it is a sub-page or a note page
 (`projects/demo-docs/notes`, `type` not `project`) the session joins the group of its nearest parent by slug prefix that is one
-(`projects/demo-docs`); one with no project page on the way sits in `Unregistered`, whatever its map says. The type is read from the
+(`projects/demo-docs`); one with no project page on the way sits in `Unregistered`, whatever its map says, unless its registry row (`sessions.json`) names a project: a session the map misses (its page became a redirect, so its `agents:` map no longer lists the session) takes the row's `project` and `role`, and when that page is no project either it joins the row project's nearest parent that is one, else a group of the row project's own key. The map's project wins when both name one. The type is read from the
 pages checkout (`spawn.page_types`, the files the New session form's list reads, cached 30 s; a new project shows as a group once
 its page is in the checkout); where there is no checkout to read, the groups are the projects stackshot's roles name, unfiltered.
 A group's scope is the scope most of its sessions carry, a tie going to the first in role order (the front's). A project's title is its slug without the folder (`projects/`, `infra/`) and without its scope's
