@@ -618,11 +618,13 @@ def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None
 
 
 def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, around, after, host: str, cache: dict,
-           rest: bool = False, released: frozenset = frozenset()) -> dict:
+           rest: bool = False, released: frozenset = frozenset(), hold: frozenset = frozenset()) -> dict:
     """The answer of GET /api/chat/thread for the configured chat session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session); at most one of `before`, `around` and `after` is given, and a bad one raises TR.BadCursor. {"session", "messages", the paging keys the
     transcript route gives for that kind of read, "later" (the newest page only: seconds until the page asks again, while a reply waits for its Stop hooks), "busy": a turn is open and the session is working, "cards": {uuid: the link cards of that reply}}; each
-    reply that has cards also carries them as `cards`, as the session's page draws them. `rest`: the route's `replies=1` (module docstring)."""
+    reply that has cards also carries them as `cards`, as the session's page draws them. `rest`: the route's `replies=1` (module docstring).
+    `hold`: the uuids of the replies an open "ready" line of the session keeps out of the thread until its row is pressed (chatpage.held_by_ready): they
+    are left out of the page after it is read, so the cached read and the cursors are the same with or without it, and a reply held here is also held by the Stop hooks."""
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
     if path is None:
         return {"session": name, "messages": [], "offset": 0, "before": 0, "start": True, "busy": False, "cards": {}}
@@ -644,6 +646,6 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
             msgs, cursor, at_start = read_before(path, sid, owner, before, n, rest, released)
             page = {"messages": msgs, "before": cursor, "start": at_start}
         open_ = working and is_open(path, sid, owner, released)
-    msgs = CK.with_cards([dict(m) for m in page["messages"]], host)
+    msgs = CK.with_cards([dict(m) for m in page["messages"] if m.get("uuid") not in hold], host)
     return {"session": name, **page, "messages": msgs, "busy": working and open_,
             "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}

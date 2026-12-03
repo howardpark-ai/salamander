@@ -297,6 +297,21 @@ def ready_uuids(lines: list[dict], path: Path | None, strict: bool, cache: dict,
     return out
 
 
+def held_by_ready(lines: list[dict], path: Path | None, strict: bool, cache: dict, released: dict[str, int]) -> frozenset:
+    """The uuids of the replies the thread keeps out until the owner presses the row: the first final reply at or after the time of each open ready line
+    (the same find as `jump`), unless it was released (the set holds it, an undone one too: shown text is never taken back). A line that is done, dropped or
+    cleared holds nothing, so the reply shows at once; a reply printed before the line was marked ready is not this line's and is not held."""
+    out: set[str] = set()
+    if path is None:
+        return frozenset()
+    for r in lines:
+        if "ready" in r and "done" not in r:
+            hit = reply_pos(path, r["ready"] * 1000, strict, cache)
+            if hit is not None and hit[1] not in released:
+                out.add(hit[1])
+    return frozenset(out)
+
+
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int,
              motion_dir: Path, board_doc: dict, cache: dict, your_move: list[dict] | None = None, group: dict | None = None, web_base: str = "",
              released: dict[str, int] | None = None) -> dict:
@@ -308,6 +323,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     (released.py): a ready row whose reply is in it carries `released` (that time) and stays listed RELEASED_ROW_S after it (the gray row with Undo that every
     tab polls), then is left out."""
     kept_today, kept_lines, floor, ask, rep = 0, 0, False, None, None
+    released = {u: at for u, at in (released or {}).items() if at > 0}   # an undone release (negative) leaves the row as ready again
     counts, replies = cache.setdefault("counts", {}), cache.setdefault("replies", {})   # apart: emptying the one leaves the other
     present = "absent"
     status = ""
