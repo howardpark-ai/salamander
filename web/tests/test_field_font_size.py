@@ -34,11 +34,11 @@ import time
 import pytest
 from conftest import CHAT_READY, NAME
 from sala_web.app import STATIC
-from test_new_session import click, open_form
-from test_new_session import sala  # noqa: F401  (fixture)
-from test_schedules import open_schedules
-from test_search_ui import open_page as open_search_page
-from test_side_sessions import open_hash as open_quick_form
+from helpers_new_session import click, open_form
+from helpers_new_session import sala  # noqa: F401  (fixture)
+from helpers_schedules import open_schedules
+from helpers_search_ui import open_page as open_search_page
+from helpers_side_sessions import open_hash as open_quick_form
 from test_usage_explorer_ui import open_explorer
 from test_usage_ui import DESKTOP, PHONE
 
@@ -169,7 +169,7 @@ def open_view(view: str, served, browser, width: int) -> None:
         open_quick_form(browser, served, "#side=", width=width, height=height)
         until(browser, "document.querySelector('#sd-form') && getComputedStyle(document.querySelector('#sd-form')).display !== 'none'", "the Quick session form")
     elif view == "search page":
-        from test_search_ui import prepare
+        from helpers_search_ui import prepare
         prepare(served)
         open_search_page(served, browser, "#search?q=zebra&hours=6&front=1&messages=1", width=width, prepared=True)
         until(browser, "document.querySelector('#se-form').getClientRects().length", "the search page")

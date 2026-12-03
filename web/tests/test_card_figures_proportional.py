@@ -23,7 +23,7 @@ import pytest
 
 from test_card_updated_line import LIMITS, ago, open_with, stub
 from test_credit import wait_for  # noqa: F401
-from test_lane_dormant import page, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import page, world  # noqa: F401  (fixtures)
 
 NOW = datetime.now(timezone.utc)
 SINCE = NOW.replace(day=1, hour=0, minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")

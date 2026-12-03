@@ -21,9 +21,9 @@ import time
 
 import pytest
 
-from test_chat_answer_ui import ROWS, Frames, frames, open_answer, row, tap, wait  # noqa: F401  (frames: the fixture)
-from test_chat_onit_ui import MOVE_TAB, ONIT_TAB, click
-from test_chat_session_view_ui import DESKTOP, PHONE
+from helpers_chat_answer_ui import ROWS, Frames, frames, open_answer, row, tap, wait  # noqa: F401  (frames: the fixture)
+from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, click
+from helpers_chat_session_view_ui import DESKTOP, PHONE
 
 
 @pytest.fixture(autouse=True)

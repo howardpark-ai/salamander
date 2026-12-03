@@ -15,8 +15,8 @@ from datetime import datetime, timezone
 import pytest
 
 from test_credit import wait_for
-from test_lane_cards_nowrap import MEASURE, WIDTHS, report, viewport
-from test_lane_dormant import open_overview, page, world  # noqa: F401  (fixtures: the app, its page)
+from helpers_lane_cards_nowrap import MEASURE, WIDTHS, report, viewport
+from helpers_lane_dormant import open_overview, page, world  # noqa: F401  (fixtures: the app, its page)
 
 WED = int(datetime(2026, 10, 21, 5, 0, tzinfo=timezone.utc).timestamp())   # 09:00 in the zone conftest pins (Asia/Dubai)
 NOW_MS = int(datetime.now(timezone.utc).timestamp() * 1000)

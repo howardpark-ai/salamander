@@ -16,10 +16,10 @@ import pytest
 
 from sala_web.app import STATIC
 from conftest import CHAT_READY
-from test_header_fold import inside, set_width
+from helpers_header_fold import inside, set_width
+from helpers_header_menu import FRONT, key
 
 INDEX = (STATIC / "index.html").read_text()
-FRONT = {"name": "demo", "role": "front", "lane": "subscription-1", "status": "idle"}
 BACK = {"name": "demo-builder", "role": "background", "lane": "subscription-2", "status": "busy"}
 
 MENU = r"""
@@ -49,12 +49,6 @@ MENU = r"""
 def open_menu(browser) -> dict:
     browser.evaluate("document.querySelector('#top-menu-btn').click(); ''")
     return browser.evaluate(MENU)
-
-
-def key(browser, k: str, code: str, vk: int, text: str | None = None) -> None:
-    ev = {"key": k, "code": code, "windowsVirtualKeyCode": vk}
-    browser.send("Input.dispatchKeyEvent", {"type": "keyDown", **ev, **({"text": text} if text else {})})
-    browser.send("Input.dispatchKeyEvent", {"type": "keyUp", **ev})
 
 
 def test_the_menu_markup_is_session_then_view_then_the_toggle():

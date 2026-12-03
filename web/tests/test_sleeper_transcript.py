@@ -35,27 +35,14 @@ from conftest import transcript_line
 from sala_web import sessions as S
 from sala_web import transcript as TR
 from sala_web.app import STATIC, create_app
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_composer_editable import enter, typed
 # fixtures and helpers of the sleeping-session tests: the stand-in sala, the settings, the served app with a sleeper
-from test_sleeping_sessions import (NAME, OP, SINCE, SLEEP_UUID, LIVE_UUID, Wake, live_row, no_tmux_names, open_page, settings_for, slept,  # noqa: F401
+from helpers_sleeping_sessions import (NAME, OP, SINCE, SLEEP_UUID, LIVE_UUID, Wake, live_row, no_tmux_names, open_page, settings_for, slept,  # noqa: F401
                                     wake)
+from helpers_sleeper_transcript import CWD, FIRST, open_sleeper, readable, SECOND, sent, SPY, SPY_WAKE, write_transcript
 
-CWD = "/w/work-a"
 README = (STATIC.parent.parent.parent / "README.md").read_text()
-FIRST = "which branch did the sleeper work on"
-SECOND = "the sleeper worked on the demo branch"
-
-
-def write_transcript(claude_dir, uuid: str = SLEEP_UUID, cwd: str = CWD, texts: list[str] | None = None):
-    """The sleeper's conversation on disk: user and assistant lines alternating."""
-    texts = texts or [FIRST, SECOND]
-    d = claude_dir / "projects" / TR.project_slug(cwd)
-    d.mkdir(parents=True, exist_ok=True)
-    lines = [transcript_line("user" if i % 2 == 0 else "assistant", [{"type": "text", "text": t}], f"m-{i}") for i, t in enumerate(texts)]
-    f = d / f"{uuid}.jsonl"
-    f.write_text("".join(lines))
-    return f
 
 
 # ── the server ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -136,16 +123,7 @@ def test_the_readme_names_the_route_and_the_hold():
     assert "noInputBox" in README and "salaweb.held" in README
 
 
-# ── the browser ─────────────────────────────────────────────────────────────────────────────────────────────
-SPY = """(() => { window.__sent = []; window.__mode = "ok"; const real = window.fetch;
-  window.fetch = (u, o) => { if (String(u).includes("/send")) { __sent.push({ url: String(u), body: JSON.parse(o.body) });
-    if (window.__mode === "notready") return Promise.resolve(new Response(JSON.stringify({ ok: false, error: "no input box in the pane (a dialog or menu may be open); nothing sent", noInputBox: true }),
-                                                                          { status: 409, headers: { "Content-Type": "application/json" } }));
-    return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "Content-Type": "application/json" } })); }
-    return real(u, o); }; return true; })()"""
 WAKES_POSTED = "window.__wakePosts"
-SPY_WAKE = """(() => { window.__wakePosts = 0; const real = window.fetch;
-  window.fetch = (u, o) => { if (String(u).includes("api/wake")) window.__wakePosts++; return real(u, o); }; return true; })()"""
 
 
 @pytest.fixture
@@ -169,14 +147,6 @@ def woken(wake, tmp_path):
         p.wait(timeout=10)
 
 
-def open_sleeper(browser, served, spy: str = SPY) -> None:
-    """The page on the sleeper's chat, its list loaded, and the send captured."""
-    open_page(browser, served, "#s=" + NAME)
-    assert wait_for(browser, "state.sleepView === %s" % json.dumps(NAME), 20.0)
-    assert browser.evaluate(spy) is True
-    assert browser.evaluate(SPY_WAKE) is True
-
-
 def chat_text(browser) -> str:
     return browser.evaluate("document.querySelector('#chat').textContent")
 
@@ -186,20 +156,9 @@ def band(browser) -> dict:
                             "button: (b.querySelector('.wake-btn') || {}).textContent || '' }; })()")
 
 
-def sent(browser) -> list[dict]:
-    return browser.evaluate("window.__sent")
-
-
 def wait_sent(browser, n: int, timeout: float = 30.0) -> list[dict]:
     assert wait_for(browser, f"window.__sent.length >= {n}", timeout), (browser.evaluate("window.__sent"), band(browser))
     return sent(browser)
-
-
-@pytest.fixture
-def readable(slept):
-    """The served app with the sleeper and its conversation on disk."""
-    write_transcript(slept["settings"].claude_dir)
-    return slept
 
 
 def test_opening_a_sleeper_shows_its_messages_and_wakes_nothing(readable, wake, browser):

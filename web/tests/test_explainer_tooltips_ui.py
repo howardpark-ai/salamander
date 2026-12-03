@@ -5,10 +5,10 @@ import time
 
 import pytest
 
-from test_board_items_ui import wait_for
-from test_chat_onit_ui import HELP_BTN, MOVE_NOTE, MOVE_TAB, helped, open_strip, phone
+from helpers_board_items_ui import wait_for
+from helpers_chat_onit_ui import HELP_BTN, MOVE_NOTE, MOVE_TAB, helped, open_strip, phone
 from test_composer_editable import key
-from test_new_session import click, ns, open_form, sala  # noqa: F401  (sala is a fixture)
+from helpers_new_session import click, ns, open_form, sala  # noqa: F401  (sala is a fixture)
 
 SPOT = """((id) => { const b = document.querySelector('[aria-controls="' + id + '"]'), p = document.getElementById(id), br = b.getBoundingClientRect(), r = p.getBoundingClientRect();
   const shown = p.getClientRects().length > 0;

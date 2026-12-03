@@ -30,9 +30,9 @@ from __future__ import annotations
 
 import json
 
-from test_board_items_ui import wait_for
-from test_new_session import FAKE, click, ns, open_form, open_page, pick, set_value, wait_state  # noqa: F401
-from test_new_session import env, sala  # noqa: F401  (fixtures)
+from helpers_board_items_ui import wait_for
+from helpers_new_session import FAKE, click, ns, open_form, open_page, pick, set_value, wait_state  # noqa: F401
+from helpers_new_session import env, sala  # noqa: F401  (fixtures)
 
 OTHER = "demo-other-running"     # a second running session: it is in the page's list once the test says so
 

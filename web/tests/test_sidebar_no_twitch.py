@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import json
 
-from test_board_items_ui import wait_for
-from test_fork_menu import box, hover, open_list, row_sel
-from test_new_session import env, sala  # noqa: F401  (fixtures)
+from helpers_board_items_ui import wait_for
+from helpers_fork_menu import box, hover, open_list, row_sel
+from helpers_new_session import env, sala  # noqa: F401  (fixtures)
+from helpers_sidebar_no_twitch import away
 
 # the height and the top of every row and header, in list order
 GEOM = """[...document.querySelectorAll('#session-list .sess, #session-list .group-title, #session-list .scope-title')].map((e) => {
@@ -26,10 +27,6 @@ NAMES = ["example-alpha-main", "example-alpha-main-side-onyx07", "example-alpha-
 
 def geom(browser) -> list[dict]:
     return browser.evaluate(GEOM)
-
-
-def away(browser) -> None:
-    browser.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 1270, "y": 790})   # over the page, off the sidebar
 
 
 def same(base: list[dict], now: list[dict], where: str) -> None:

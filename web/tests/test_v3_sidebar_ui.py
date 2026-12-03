@@ -23,12 +23,12 @@ import time
 import pytest
 
 from conftest import CHAT_READY, NAME
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import DESKTOP, PHONE, api_chat
-from test_v3_bar_ui import SCHEMES, STRIP_UP, key, open_at, steady
-from test_v3_menu_ui import CONFIG, VERSION, click, click_at, ctrl_k
-from test_v3_rail_ui import CONTRAST, SESSIONS_STUB, SHOWN, add_peers, open_drawer, press, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
-from test_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat
+from helpers_v3_bar_ui import SCHEMES, STRIP_UP, key, open_at, steady
+from helpers_v3_menu_ui import CONFIG, VERSION, click, click_at, ctrl_k
+from helpers_v3_rail_ui import CONTRAST, SESSIONS_STUB, SHOWN, add_peers, open_drawer, press, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
+from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 MID = (800, 800)
 SIDE = "sala-v3-side"

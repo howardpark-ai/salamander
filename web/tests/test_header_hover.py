@@ -17,10 +17,10 @@ import time
 
 import pytest
 
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from conftest import CHAT_READY
-from test_header_fold import set_width
-from test_header_menu import FRONT, key
+from helpers_header_fold import set_width
+from helpers_header_menu import FRONT, key
 
 WAIT_S = 3.0      # an open or a close is polled for this long
 HOLD_S = 0.6      # "still open" is read after this long, past both timers

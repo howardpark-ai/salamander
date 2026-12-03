@@ -32,148 +32,38 @@ from starlette.responses import PlainTextResponse
 from conftest import CWD, NAME, old_url, transcript_file, transcript_line
 from sala_web import app as APP
 from sala_web import sessions as S
-from test_back_button import STANDALONE
+from helpers_back_button import STANDALONE
 from test_chat_session_view import EN_T, KO_T
-from test_chat_session_view_ui import DESKTOP, NO_LAYER, PHONE, SIZES, api_chat, stub
-from test_sleeping_sessions import SLEEP_UUID, wake  # noqa: F401 (a fixture)
+from helpers_chat_session_view_ui import DESKTOP, NO_LAYER, PHONE, SIZES, api_chat, stub
+from helpers_sleeping_sessions import SLEEP_UUID, wake  # noqa: F401 (a fixture)
+from helpers_chat_boot_ui import (
+    CHAT_DRAWN,
+    check_chat_load,
+    check_rows,
+    check_rows_above_a_long_thread,
+    frames,
+    LABEL,
+    LATE_STREAM_MS,
+    LET_GO,
+    load,
+    long_thread,
+    NAME_EL,
+    OTHER_SAYS,
+    PICKS,
+    prepare,
+    QUICK,
+    ROWS,
+    second_session,
+    TABS,
+    until,
+    WORDS,
+)
 
-LABEL = "Demo One"
-WORDS = {"en": EN_T, "ko": KO_T}
 HEADS = [t["ui.hdr.selectSession"] for t in WORDS.values()]
-PICKS = [t[k] for t in WORDS.values() for k in ("ui.chat.pick", "app.pickSession")]
 LANGS = ["en", "ko"]
-# how late each read answers, in ms (the first prefix that matches): the sessions before api/chat, so the chat is open for a while with its label unknown
-READS = [["api/chat", 1600], ["api/sessions", 700], ["api/", 300]]
-STREAM_MS = 500
 
-RECORDER = """(() => {
-  const frames = window.__frames = [];
-  const seen = (n) => n.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true });
-  const text = (root) => { if (!root) return ""; let out = ""; const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let n; (n = walk.nextNode());) if (seen(n.parentElement)) out += n.data; return out.trim(); };
-  const read = () => {
-    const name = document.querySelector("#title .name"), chat = document.querySelector("#chat"), root = document.documentElement;
-    const pane = document.querySelector("#chat-pane"), strip = document.querySelector("#chat-strip"), bar = document.querySelector("#chat-strip-wait");
-    if (name) frames.push({ t: performance.now(), head: text(name), chat: text(chat).slice(0, 400), raw: name.textContent,
-      pick: !!document.querySelector('#chat > [data-i18n="ui.chat.pick"]'), msgs: document.querySelectorAll("#chat > .msg").length,
-      loading: !!document.querySelector('#chat > .empty[data-i18n="app.loadingTranscript"]'), on: !!strip && !strip.hidden,
-      rows: strip ? [...strip.querySelectorAll(".kept-row")].filter(seen).length : 0, bar: !!bar && seen(bar),
-      tabs: bar ? [...bar.querySelectorAll("[role=tab]")].filter(seen).length : 0,
-      below: pane ? Math.round(pane.scrollHeight - pane.scrollTop - pane.clientHeight) : 0, wide: pane ? pane.scrollWidth - pane.clientWidth : 0,
-      hold: root.hasAttribute("data-chat-boot"), over: root.scrollWidth - root.clientWidth });
-    requestAnimationFrame(read);
-  };
-  requestAnimationFrame(read);
-})();"""
-
-SLOW = """(() => {
-  const READS = %s, FAIL = %s, NAMED = %s, real = window.fetch.bind(window);
-  // with NAMED (the session's bare name): resolves once the recorder has a frame that `is` accepts; without it, at once
-  const recorded = (is) => new Promise((r) => { const look = () => (NAMED === null || window.__frames.some(is) ? r() : setTimeout(look, 20)); look(); });
-  window.fetch = (url, opts) => { const u = String(url), hit = READS.find(([p]) => u.startsWith(p));
-    return new Promise((r) => setTimeout(r, hit ? hit[1] : 0)).then(() => u === "api/chat" && recorded((f) => f.raw === NAMED)).then(() => {
-      if (FAIL.some((p) => u.startsWith(p))) throw new TypeError("staged: the read failed");
-      return real(url, opts); }); };
-  const Real = window.EventSource;
-  window.EventSource = class {
-    static CLOSED = 2;
-    constructor(url) { this.on = []; this.es = null; this.shut = false;
-      setTimeout(() => recorded((f) => f.loading).then(() => {
-        if (this.shut) return; this.es = new Real(url); for (const [t, f] of this.on) this.es.addEventListener(t, f); }), %d); }
-    addEventListener(t, f) { if (this.es) this.es.addEventListener(t, f); else this.on.push([t, f]); }
-    close() { this.shut = true; if (this.es) this.es.close(); }
-    get readyState() { return this.es ? this.es.readyState : this.shut ? 2 : 0; }
-  };
-})();"""
 
 LAST_VIEW = "try { if (location.protocol === 'http:') localStorage.setItem('salaweb.lastView3', %s); } catch (e) {}"
-
-
-def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=None, reads=READS, stream_ms=STREAM_MS, in_turn=False, layer=False) -> None:
-    """The recorder and the delays, ahead of every document the page loads from here on. `broken`: a static file served as a script that throws; `reads` and
-    `stream_ms`: how late the reads and the transcript's stream answer. `in_turn`, for check_chat_load: also, api/chat is not asked for before a frame has shown
-    the header's bare name, nor the stream before one has shown the loading line. The delays alone do not order these: a slow server or a late frame undoes them."""
-    req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"lang": lang}).encode(), method="PUT",
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        assert r.status == 200
-    monkeypatch.setenv("SALA_CHAT_NAME", LABEL)
-    real = APP.RevalidatedStatic.get_response
-
-    async def get_response(self, path, scope):
-        if path == "i18n-en.js":          # the first script at the end of the body: the served markup is on screen while it is on its way
-            await asyncio.sleep(1.0)
-        if path == broken:
-            return PlainTextResponse("throw new Error('staged');", media_type="text/javascript")
-        return await real(self, path, scope)
-
-    monkeypatch.setattr(APP.RevalidatedStatic, "get_response", get_response)
-    browser.send("Page.enable")
-    for source in (*(() if layer else (NO_LAYER,)), RECORDER, SLOW % (json.dumps(reads), json.dumps(list(fail)), json.dumps(NAME if in_turn else None), stream_ms), *extra):
-        browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": source})
-
-
-def until(browser, expr: str, secs: float = 25.0) -> None:
-    end, last = time.time() + secs, None
-    while time.time() < end:
-        try:
-            if browser.evaluate(expr):
-                return
-        except RuntimeError as e:        # the document was replaced under the call
-            last = e
-        time.sleep(0.1)
-    state = browser.evaluate("({ url: location.href, last: (window.__frames || []).slice(-1)[0] })")
-    raise AssertionError(f"never true: {expr}; the page: {state}; last error: {last}")
-
-
-def chat_hop(served) -> str:
-    """/chat is the page itself (the chat view, no redirect); this gives the old page's address of the same session ("s/<name>", which the old page draws as the chat view)."""
-    with urllib.request.urlopen(served["url"] + "/chat", timeout=20) as r:
-        assert r.status == 200 and r.geturl() == served["url"] + "/chat", r.geturl()
-    return "s/" + NAME
-
-
-def load(browser, served, monkeypatch, size, path: str, chat=NAME) -> None:
-    """A real load of `path` under the served root at `size`, with SALA_CHAT_SESSION=`chat` (None: unset)."""
-    if chat is None:
-        monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-    else:
-        monkeypatch.setenv("SALA_CHAT_SESSION", chat)
-    browser.send("Page.navigate", {"url": "about:blank"})
-    until(browser, "location.href === 'about:blank'", 10.0)
-    browser.width, browser.height = size
-    if path == "chat":   # /chat is the page, no redirect (asserted by chat_hop); this test draws the old page's chat view, the session's own address under /old/
-        path = "old/" + chat_hop(served)
-    url = f"{served['url']}/{path}"
-    if size[0] < 700:
-        browser.open(url, dark=True)
-    else:
-        browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": False})
-        browser.send("Page.navigate", {"url": old_url(url)})
-
-
-def frames(browser) -> list[dict]:
-    time.sleep(0.5)                     # a few frames of the end state
-    return browser.evaluate("window.__frames")
-
-
-NAME_EL = "document.querySelector('#title .name')"
-LET_GO = "!document.documentElement.hasAttribute('data-chat-boot')"
-CHAT_DRAWN = (f"location.protocol === 'http:' && !!{NAME_EL} && {NAME_EL}.textContent === '{LABEL}' && "
-              f"document.querySelectorAll('#chat > .msg').length >= 1 && {LET_GO}")
-
-
-def check_chat_load(seen: list[dict], lang: str) -> None:
-    assert seen, "no frame was recorded"
-    for f in seen:
-        assert f["head"] in ("", LABEL), f                                      # never the served header, the bare name or "not running"
-        assert not any(p in f["chat"] for p in PICKS), f
-        assert f["over"] <= 0, f
-    # the recorder was there for the steps that used to show: the served markup, and the chat open ahead of its label
-    assert any(f["pick"] and f["hold"] and f["head"] == "" and f["chat"] == "" for f in seen), seen[:5]
-    assert any(f["raw"] == NAME and f["hold"] and f["head"] == "" for f in seen), "the bare name was never held back"
-    assert any(f["chat"] == WORDS[lang]["app.loadingTranscript"] for f in seen), "the loading line, in the page's language"
-    assert (seen[-1]["head"], seen[-1]["hold"]) == (LABEL, False) and seen[-1]["msgs"] >= 1, seen[-1]
 
 
 # ── the chat session's address ───────────────────────────────────────────────
@@ -374,19 +264,6 @@ def test_a_script_error_shows_the_page_as_it_is(served, browser, monkeypatch):
     assert seen[-1]["head"] == EN_T["ui.hdr.selectSession"] and seen[-1]["chat"] == EN_T["ui.chat.pick"], seen[-1]
 
 
-# ── inside the page ──────────────────────────────────────────────────────────
-OTHER_SAYS = "words of the other session"
-
-
-def second_session(served) -> None:
-    sid, pid = "bbbbbbbb-0000-4000-8000-000000000002", os.getppid()
-    (served["settings"].claude_dir / "sessions" / f"{pid}.json").write_text(json.dumps(
-        {"pid": pid, "sessionId": sid, "name": "demo-other", "cwd": CWD, "status": "idle", "tmux": "x:@1.%1", "procStart": S.proc_start(pid)}))
-    transcript_file(served).with_name(sid + ".jsonl").write_text(
-        transcript_line("user", [{"type": "text", "text": "hello"}], "o-1", human=True)
-        + transcript_line("assistant", [{"type": "text", "text": OTHER_SAYS}], "o-2", model="claude-opus-5-5"))
-
-
 @pytest.mark.parametrize("start, head", [("#s=demo-other", "demo-other"), ("#sessions", EN_T["common.overview"])], ids=["from-a-session", "from-the-overview"])
 @pytest.mark.parametrize("size", SIZES)
 def test_going_to_the_chat_session_inside_the_page_shows_no_other_view_on_the_way(served, browser, monkeypatch, size, start, head):
@@ -408,50 +285,8 @@ def test_going_to_the_chat_session_inside_the_page_shows_no_other_view_on_the_wa
     assert seen[-1]["head"] == LABEL, seen[-1]
 
 
-# ── the rows above the thread ────────────────────────────────────────────────
-# api/chat answers at once (a stand-in with two moves that wait) and the thread comes late, so the strip is on all the while the loading line stands
-QUICK = [["api/sleeping/", 1200], ["api/sessions", 300], ["api/", 100]]
-LATE_STREAM_MS = 1200
-ROWS = 1     # the kept-back switch
-TABS = 2     # the pinned part is a bar of two tabs
-
-PANE = """(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), p = document.querySelector('#chat-pane');
-  return { paneTop: box('#chat-pane').top, paneBottom: box('#chat-pane').bottom, stripTop: box('#chat-strip').top, stripBottom: box('#chat-strip').bottom,
-    stripH: box('#chat-strip').height, barTop: box('#chat-strip-wait').top, barBottom: box('#chat-strip-wait').bottom, barH: box('#chat-strip-wait').height,
-    top: p.scrollTop, below: p.scrollHeight - p.scrollTop - p.clientHeight, wide: p.scrollWidth - p.clientWidth }; })()"""
-
-
-def long_thread() -> str:
-    """A thread many screens long, every turn the owner's own, so none is kept back."""
-    return "".join(transcript_line("user", [{"type": "text", "text": f"question {i}"}], f"long-u{i}", human=True)
-                   + transcript_line("assistant", [{"type": "text", "text": f"answer {i}: " + "a line of the reply. " * 12}], f"long-a{i}", model="claude-opus-5-5")
-                   for i in range(30))
-
-
 def prepare_rows(browser, served, monkeypatch, session=NAME, stream_ms=LATE_STREAM_MS, fail=()) -> None:
     prepare(browser, served, monkeypatch, fail=fail, reads=QUICK, stream_ms=stream_ms, extra=[stub(api_chat(session=session, name=LABEL))])
-
-
-def check_rows(seen: list[dict]) -> None:
-    for f in seen:
-        assert not (f["loading"] and f["rows"]), f                   # never above a thread still loading
-        assert f["over"] <= 0 and f["wide"] <= 0, f
-    # the case was staged: the strip was on (api/chat had answered) while the loading line stood, which is where its rows showed; the pinned part stood there too
-    waited = [f for f in seen if f["loading"] and f["on"]]
-    assert waited, "the strip was never on while the thread loaded"
-    assert all(f["bar"] and f["tabs"] == TABS for f in waited), waited[:3]
-
-
-def check_rows_above_a_long_thread(browser, rows: int = ROWS) -> None:
-    """The thread is in and the view is at its end: the strip is in the pane, scrolled out above; at the top it is under the pinned bar. `rows`: how many of its rows
-    show (none with the chat layer on, whose sheet hides the kept-back switch: the strip then takes no height)."""
-    end = browser.evaluate(PANE)
-    assert (end["stripH"] > 0) is (rows > 0) and end["top"] > 0 and end["below"] <= 1 and end["wide"] <= 0, end
-    assert end["stripBottom"] <= end["paneTop"] + 1, end
-    assert end["barH"] > 0 and abs(end["barTop"] - end["paneTop"]) <= 1, end
-    top = browser.evaluate(f"(document.querySelector('#chat-pane').scrollTop = 0, {PANE})")     # one call: nothing scrolls between the two
-    assert top["barBottom"] - 1 <= top["stripTop"] <= top["stripBottom"] <= top["paneBottom"], top
-    assert abs(top["barTop"] - top["paneTop"]) <= 1, top
 
 
 @pytest.mark.parametrize("size", SIZES)

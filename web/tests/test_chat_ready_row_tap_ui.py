@@ -20,9 +20,9 @@ import json
 import time
 
 from conftest import transcript_file
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_chat_motion_done import filler_line, write_motion
-from test_chat_onit_ui import ONIT_TAB
+from helpers_chat_onit_ui import ONIT_TAB
 from test_chat_reply_ready_chat_view_ui import WHERE, open_chat_view
 
 ROW_TEXT = "Ready line"

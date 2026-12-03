@@ -24,8 +24,8 @@ from starlette.testclient import TestClient
 
 from sala_web.app import create_app
 from sala_web.config import Settings
-from test_back_button import open_app, tap_at
-from test_board_items_ui import wait_for
+from helpers_back_button import open_app, tap_at
+from helpers_board_items_ui import wait_for
 
 STATIC = Path(__file__).resolve().parents[1] / "src" / "sala_web" / "static"
 

@@ -18,8 +18,8 @@ import time
 import pytest
 
 from conftest import NAME, transcript_file
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import MEASURE, SIZES, URL, WORD, api_chat, check, drawer_open, hostile_transcript, open_page
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import MEASURE, SIZES, URL, WORD, api_chat, check, drawer_open, hostile_transcript, open_page
 
 
 OLD = "old/s/" + NAME   # the session's own address on the old page (the chat session's strip and chat entry are drawn there; /chat itself ends on the new page)

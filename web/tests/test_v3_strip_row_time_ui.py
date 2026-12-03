@@ -18,13 +18,13 @@ import time
 
 import pytest
 
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_chat_motion_done import write_motion
-from test_chat_onit_ui import ONIT_TAB, PIN, click, phone
+from helpers_chat_onit_ui import ONIT_TAB, PIN, click, phone
 from test_chat_ready_row_tap_ui import STUB
-from test_chat_session_view_ui import open_page
-from test_v3_shell import visits  # noqa: F401  (autouse)
-from test_v3_strip_ui import scheme
+from helpers_chat_session_view_ui import open_page
+from helpers_v3_shell import visits  # noqa: F401  (autouse)
+from helpers_v3_strip_ui import scheme
 
 ROWS = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')]"
 READY = "document.querySelector('#chat-strip-onit-panel .back-row.ready, #chat-strip-onit-panel .back-row.tapped')"

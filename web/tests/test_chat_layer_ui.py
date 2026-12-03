@@ -54,22 +54,23 @@ from datetime import datetime, timezone
 
 import pytest
 
-import test_chat_boot_ui as boot
+import helpers_chat_boot_ui as boot
 from conftest import CHAT_READY, CWD, NAME, SID, transcript_file
 from send_stub import OUTBOX
 from test_bang_live import LIVE_EVENT
 from test_bang_live import STATE as LIVE_BLOCK
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_chat_layer import OTHER, add_session
-from test_chat_link_cards_ui import ART, reply_text
-from test_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE, click, cp, key, promises, state, waiting
-from test_chat_onit_ui import hostile as onit_hostile
-from test_chat_session_view_ui import CODE, DESKTOP, MEASURE, PHONE, SIZES, TABLE, URL, WORD, api_chat, check, open_page
+from helpers_chat_link_cards_ui import ART, reply_text
+from helpers_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE, click, cp, key, promises, state, waiting
+from helpers_chat_onit_ui import hostile as onit_hostile
+from helpers_chat_session_view_ui import CODE, DESKTOP, MEASURE, PHONE, SIZES, TABLE, URL, WORD, api_chat, check, open_page
 from test_chat_thread import ASK, OVERLOADED, answered, api_error, asked, banged, call, command_output, interrupt, local, passed, refusal, task
 from test_chatturns import assistant, human, peer, tool_result
 from test_composer_attach import WAIT_CHIPS, pick
-from test_question_card_ui import MEASURE as CARD_MEASURE, check as card_check, choice, serve_card
-from test_sleeping_sessions import wake  # noqa: F401  (a fixture: the stand-in sala and its sleeping markers)
+from helpers_question_card_ui import MEASURE as CARD_MEASURE, check as card_check, choice, serve_card
+from helpers_sleeping_sessions import wake  # noqa: F401  (a fixture: the stand-in sala and its sleeping markers)
+from helpers_chat_layer_ui import append, live, LIVE_LAST, strip_only, WAITING, write
 
 OWNER = "Rowan"
 EN, EN_TURN = "Please check the demo build.", "Reading the build log now."
@@ -131,15 +132,6 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
-def write(served, *lines: dict) -> None:
-    transcript_file(served).write_text("".join(json.dumps(d) + "\n" for d in lines), encoding="utf-8")
-
-
-def append(served, *lines: dict) -> None:
-    with transcript_file(served).open("a", encoding="utf-8") as f:
-        f.write("".join(json.dumps(d) + "\n" for d in lines))
-
-
 def session_status(served, status: str) -> None:
     f = served["settings"].claude_dir / "sessions" / f"{os.getpid()}.json"
     d = json.loads(f.read_text())
@@ -157,13 +149,6 @@ def open_chat(browser, served, monkeypatch, size=PHONE, fail: bool = False, hash
     if doc is not None:
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": strip_only(doc)})
     open_page(browser, served, monkeypatch, size, hash_=hash_, ready=ready, layer=True)
-
-
-def strip_only(doc: dict) -> str:
-    """The script that makes api/chat (the strip) answer `doc`; api/chat/thread stays the server's."""
-    return """(() => { const real = window.fetch.bind(window);
-      window.fetch = (u, o) => String(u) === 'api/chat'
-        ? Promise.resolve(new Response(JSON.stringify(%s), { headers: { 'Content-Type': 'application/json' } })) : real(u, o); })()""" % json.dumps(doc)
 
 
 def thread_is(browser, want: list, timeout: float = 20.0) -> None:
@@ -911,16 +896,12 @@ def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, b
 # The block is the session view's own (app.js applyLive and stopLive). A `live` event is given to the open stream's own listener, as test_bang_live.py gives it.
 LIVE_TEXT = f"{WORD}\n{URL}\n{CODE}\n\t\t{'-' * 400}\n{'=' * 90}  {'word ' * 80}\n" + "\n".join(f"step {i}" for i in range(60))
 LIVE_RUNNING = {"running": True, "command": f"demo {WORD} {URL}", "uuid": "b-1", "text": LIVE_TEXT}
-WAITING = {"running": True, "command": "sleep 20", "uuid": "b-1", "text": "code: ABCD-1234"}
 LONG_ERROR = "tmux failed: /srv/demo/work/" + "socket" * 60
 # a part of the block that ends outside the window, or holds more across than its box (cut off, or scrolling sideways)
 LIVE_WIDE = """(() => { const vw = document.documentElement.clientWidth, b = document.querySelector('#live-bang');
   const all = [b, ...b.querySelectorAll('*')].filter((n) => n.getClientRects().length);
   return { parts: all.length, out: all.filter((n) => { const r = n.getBoundingClientRect(); return r.right > vw + 0.5 || r.left < -0.5; }).map((n) => n.className),
            wide: all.filter((n) => n.clientWidth && n.scrollWidth > n.clientWidth + 1).map((n) => n.className + ' ' + n.scrollWidth + '>' + n.clientWidth) }; })()"""
-# one block, and nothing that is shown stands under it
-LIVE_LAST = """(() => { const shown = [...document.querySelector('#chat').children].filter((n) => n.getClientRects().length);
-  return document.querySelectorAll('#live-bang').length === 1 && shown.pop() === document.querySelector('#live-bang'); })()"""
 # Stop is on screen and nothing covers it
 STOP_REACHED = """(() => { const b = document.querySelector('#live-bang .live-stop'), r = b.getBoundingClientRect();
   return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; })()"""
@@ -928,10 +909,6 @@ STOP_REACHED = """(() => { const b = document.querySelector('#live-bang .live-st
 STOP_SPY = """(() => { const real = window.fetch; window.__stops = [];
   window.fetch = (u, o) => { if (!String(u).endsWith('/stop')) return real(u, o); window.__stops.push([String(u), o.method, o.body]);
     return Promise.resolve(new Response(JSON.stringify({ ok: false, error: %s }), { status: 502 })); }; return true; })()"""
-
-
-def live(browser, event: dict) -> None:
-    browser.evaluate(LIVE_EVENT % json.dumps(event))
 
 
 @pytest.mark.parametrize("width", [1280, 390, 360, 320])

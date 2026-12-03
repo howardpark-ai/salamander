@@ -33,7 +33,7 @@ from sala_web import chatunread as CU
 from sala_web import transcript as TR
 from sala_web import unread as UR
 from test_chatturns import OWNER, assistant, human, peer, queued, tool_result, ts, view
-from test_unread_count import call, me, scopes_of
+from helpers_unread_count import call, me, scopes_of
 
 SID = "99999999-8888-7777-6666-555555555555"
 CWD = "/srv/work/site"

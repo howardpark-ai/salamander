@@ -13,9 +13,9 @@ from __future__ import annotations
 import pytest
 
 from conftest import CHAT_READY
-from test_board_items_ui import wait_for
-from test_chat_kept_ui import LINES, click_switch, open_real, stamp, write
-from test_chat_session_view_ui import SIZES, open_page
+from helpers_board_items_ui import wait_for
+from helpers_chat_kept_ui import LINES, click_switch, open_real, stamp, write
+from helpers_chat_session_view_ui import SIZES, open_page
 from test_chat_task_rows import scenario
 
 

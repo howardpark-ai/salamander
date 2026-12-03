@@ -18,10 +18,10 @@ import time
 
 from conftest import transcript_file
 from sala_web import chatpage as CP
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_chat_motion_done import filler_line, iso, write_motion
-from test_chat_onit_ui import ONIT_TAB, PIN, click, phone, waiting
-from test_chat_session_view_ui import open_page
+from helpers_chat_onit_ui import ONIT_TAB, PIN, click, phone, waiting
+from helpers_chat_session_view_ui import open_page
 
 REPLY_ID = "held-reply"
 SIZE = (390, 844)

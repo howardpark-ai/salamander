@@ -13,7 +13,7 @@ from __future__ import annotations
 import pytest
 
 from test_credit import wait_for  # noqa: F401
-from test_lane_dormant import FRI, SINCE, open_overview, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import FRI, SINCE, open_overview, page, record, world  # noqa: F401  (fixtures)
 
 READY = ("document.querySelectorAll('#q-cards > .q-card').length === 5 && !document.querySelector('#q-cards .q-pending')"
          " && !document.querySelector('#q-cards .lane-chip-pending')")

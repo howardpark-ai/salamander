@@ -37,7 +37,7 @@ from conftest import CDP, CHAT_READY, NAME, chromium_binary
 from sala_web import timingdebug as TD
 from sala_web.app import STATIC
 from test_composer_attach import WAIT_CHIPS
-from test_timing_debug import log_records, wait_log
+from helpers_timing_debug import log_records, wait_log
 
 APP_JS = (STATIC / "app.js").read_text()
 CSS = (STATIC / "style.css").read_text()
