@@ -55,6 +55,24 @@ def test_a_non_owner_gets_403_on_every_spawn_write_and_the_owner_is_let_through(
     assert not refused(c.post(path, content=b"{}", headers={**JSON_HEAD, **as_(OWNER)})), path
 
 
+OPS_ROUTES = [("get", "/terminal?arg=x"), ("get", "/api/debug/timing"), ("post", "/api/debug/timing")]
+
+
+@pytest.mark.parametrize("method, path", OPS_ROUTES)
+def test_the_terminal_page_and_the_debug_logs_are_the_owner_s(env, method, path):
+    configure(env)
+    c = env["client"]
+    send = lambda headers: getattr(c, method)(path, headers=headers, **({"content": b"{}"} if method == "post" else {}))  # noqa: E731
+    assert refused(send({**JSON_HEAD, **as_(OTHER)})), path
+    assert refused(send(JSON_HEAD)), path
+    assert not refused(send({**JSON_HEAD, **as_(OWNER)})), path
+
+
+def test_wake_is_not_gated_because_the_daily_session_view_calls_it(env):
+    configure(env)
+    assert not refused(env["client"].post("/api/wake", content=b"{}", headers={**JSON_HEAD, **as_(OTHER)}))
+
+
 def test_the_list_s_address_is_the_v3_page(env):
     r = env["client"].get("/list")
     assert r.status_code == 200 and 'data-ui="v3"' in r.text and 'id="list-pane"' in r.text

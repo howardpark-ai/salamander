@@ -3479,7 +3479,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # session is set, else the Overview) by rewriting the address in place, so a saved view (the phone's last one) can still win. No redirect here.
         Route("/v3", to_root),
         Route("/v3/{rest:path}", to_root),
-        Route("/terminal", terminal_page),
+        Route("/terminal", owned(terminal_page)),
         Route("/chat", chat_page),
         Route("/api/chat", api_chat),
         Route("/api/chat/thread", api_chat_thread),
@@ -3552,8 +3552,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/spawn", owned(spawn_post), methods=["POST"]),
         Route("/api/wake", wake_post, methods=["POST"]),
         # the debug logs (temporary): the timing log by kind
-        Route("/api/debug/{kind}", get_debug, methods=["GET"]),
-        Route("/api/debug/{kind}", post_debug, methods=["POST"]),
+        Route("/api/debug/{kind}", owned(get_debug), methods=["GET"]),
+        Route("/api/debug/{kind}", owned(post_debug), methods=["POST"]),
         Mount("/static", static_app, name="static"),
     ]
     vouching = VCH.Vouching(settings.sala_state_dir / VCH.FILE_NAME, VCH.make_poster(settings.stackshot_url))
