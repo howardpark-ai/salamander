@@ -109,10 +109,11 @@ def _fetch_userinfo(src: str, cookie: str) -> str | None:
 class Account:
     """The answers kept in memory and the sign-in log. `clock` returns epoch seconds and `fetch` asks the source (a test hands in its own)."""
 
-    def __init__(self, state_dir: Path, clock=time.time, fetch=_fetch_userinfo):
+    def __init__(self, state_dir: Path, clock=time.time, fetch=_fetch_userinfo, app_email=None):
         self.state_dir = Path(state_dir)
         self.clock = clock
         self.fetch = fetch
+        self.app_email = app_email   # Cookie header -> the address of the app's own session cookie (appgoogle.py) or None; unset = no such sign-in
         self._lock = threading.Lock()
         self._answers: OrderedDict[str, tuple[str | None, float]] = OrderedDict()
         self._seen: OrderedDict[str, None] = OrderedDict()
@@ -188,9 +189,11 @@ class Account:
                     pass
 
     def answer(self, cookie_header: str | None) -> dict:
-        """The body of GET /api/account."""
+        """The body of GET /api/account. The gate's answer for the request's gate cookie, else the address of the app's own session cookie (the Android
+        app's WebView carries that one and no gate cookie); a request with neither has no address."""
         src = source()
-        out: dict = {"email": self.email_of(cookie_header) if src else None, "source": bool(src)}
+        email = (self.email_of(cookie_header) or (self.app_email(cookie_header) if self.app_email else None)) if src else None
+        out: dict = {"email": email, "source": bool(src)}
         if src:
             out["signOut"] = path_setting(SIGN_OUT_ENV, DEFAULT_SIGN_OUT)
             out["switch"] = path_setting(SWITCH_ENV, DEFAULT_SWITCH)

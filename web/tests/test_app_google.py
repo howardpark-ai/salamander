@@ -608,3 +608,48 @@ def test_no_file_holds_the_token_or_cookie(client, clock, tmp_path):
         if p.is_file() and p.name not in ("secret",):
             data = p.read_bytes()
             assert t.encode() not in data and c.encode() not in data and n.encode() not in data, p
+
+
+# --- the menu's account row for the app's WebView (GET /api/account) ----------------------------------------------------------------------------
+# The app's WebView carries the app's own cookie and no gate cookie. The row used to ask the gate's userinfo with gate cookies only, so it read "not signed in
+# here" for an app that was signed in and chatting.
+
+def account_of(c, cookie=None):
+    return c.get("/api/account", headers={"cookie": cookie} if cookie is not None else {}).json()
+
+
+@pytest.fixture
+def account_on(monkeypatch, tmp_path):
+    monkeypatch.setenv("SALA_ACCOUNT_SOURCE", str(tmp_path / "no-such-proxy.sock"))   # a gate that answers nobody: only the app cookie can name the account
+
+
+def test_the_account_row_names_the_app_session_when_there_is_no_gate_cookie(client, clock, account_on):
+    c = cookie_of(sign_in(client, clock))
+    got = account_of(client, f"theme=dark; {AG.COOKIE}={c}")
+    assert got["email"].lower() == "alice@example.com"
+    assert got["source"] is True
+
+
+def test_the_account_row_is_signed_out_with_neither_cookie_or_a_bad_app_cookie(client, clock, account_on):
+    c = cookie_of(sign_in(client, clock))
+    assert account_of(client)["email"] is None
+    assert account_of(client, "theme=dark")["email"] is None
+    assert account_of(client, f"{AG.COOKIE}={c[:-2]}xx")["email"] is None, "a forged signature"
+    assert account_of(client, f"{AG.COOKIE}=")["email"] is None
+    clock.now += AG.SESSION_S + 5
+    assert account_of(client, f"{AG.COOKIE}={c}")["email"] is None, "an expired session"
+
+
+def test_the_account_row_names_nobody_for_an_app_cookie_when_the_feature_is_off(tmp_path, monkeypatch, clock, files, account_on):
+    with TestClient(build(tmp_path, monkeypatch, clock)) as c:
+        cookie = cookie_of(sign_in(c, clock))
+    (files / "secret").unlink()   # the same cookie to a server that has no app sign-in
+    (tmp_path / "second").mkdir()
+    with TestClient(build(tmp_path / "second", monkeypatch, clock)) as c:
+        assert account_of(c, f"{AG.COOKIE}={cookie}")["email"] is None
+
+
+def test_with_no_account_source_the_row_stays_off_even_for_an_app_cookie(client, clock, monkeypatch):
+    monkeypatch.delenv("SALA_ACCOUNT_SOURCE", raising=False)
+    c = cookie_of(sign_in(client, clock))
+    assert account_of(client, f"{AG.COOKIE}={c}") == {"email": None, "source": False}
