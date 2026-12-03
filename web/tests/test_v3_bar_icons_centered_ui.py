@@ -1,0 +1,45 @@
+"""The /v3 bar's right-hand icons (Shell, Reload, the menu button) sit on the same horizontal centre line as the tabs and the (?) of an open list, in a phone's
+and a desktop's width, in both colour schemes, with the strip drawn and with no strip (the row's own height is then the reference). All names are invented."""
+
+from __future__ import annotations
+
+import pytest
+
+from test_board_items_ui import wait_for
+from test_v3_bar_ui import SCHEMES, SIZES, chat_at, open_at, steady
+
+CENTRES = r"""(() => {
+  const c = (s) => { const e = document.querySelector(s); if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return b.top + b.height / 2; };
+  const bar = document.querySelector('#v3-bar').getBoundingClientRect();
+  return { bar: bar.top + bar.height / 2, barH: bar.height,  shell: c('#shell-btn'), reload: c('#menu-reload'), more: c('#top-menu-btn'),
+           tab: c('#chat-strip-wait .wait-tab[data-list="move"]'), tab2: c('#chat-strip-wait .wait-tab[data-list="onit"]'), help: c('#chat-strip-wait .wait-help') }; })()"""
+
+
+def offsets(m: dict, ref: str) -> dict:
+    return {k: (None if v is None else round(v - m[ref], 2)) for k, v in m.items() if k != "barH"}
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("size", SIZES)
+def test_the_icons_are_centred_on_the_tabs_and_the_question_mark(served, browser, monkeypatch, size, scheme):
+    chat_at(browser, served, monkeypatch, True, size, scheme)
+    browser.evaluate("document.querySelector('#chat-strip-wait .wait-tab[data-list=\"move\"]').click(); ''")
+    assert wait_for(browser, "!!document.querySelector('#chat-strip-wait .wait-help') && document.querySelector('#chat-strip-wait .wait-help').getClientRects().length > 0", 5.0)
+    steady(browser, "#chat-pane")
+    m = browser.evaluate(CENTRES)
+    off = offsets(m, "tab")
+    assert abs(off["tab2"]) <= 1 and abs(off["help"]) <= 1, off
+    for k in ("shell", "reload", "more"):
+        assert abs(off[k]) <= 1, (off, m)
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("size", SIZES)
+def test_with_no_strip_the_icons_are_centred_in_the_row(served, browser, monkeypatch, size, scheme):
+    open_at(browser, served, monkeypatch, "/v3/overview", size, scheme, ready="")
+    assert wait_for(browser, "document.body.classList.contains('overview-open') && document.getElementById('v3-bar').classList.contains('v3-nostrip')", 15.0)
+    steady(browser, "#v3-bar")
+    m = browser.evaluate(CENTRES)
+    off = offsets(m, "bar")
+    for k in ("reload", "more"):
+        assert abs(off[k]) <= 1, off
