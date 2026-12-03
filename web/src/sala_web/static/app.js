@@ -734,6 +734,7 @@ function tapReady(m) {
   const p = { id: ++pendingSeq, session: d.session, text, images: [], status: "sending", sentAt: Date.now(), ob: true, cid: SalaWaiting.newCid(), reply: { text: m.text, at: m.at, ready: m.ready } };
   state.pending.push(p);
   redrawPending(p);
+  if (p.session === state.selected) placeBubble(p.node);   // the short bubble goes in at the chat's end (redrawPending only makes the node)
   SalaWaiting.post(p).finally(() => {
     chatView.confirming.delete(key);
     if (p.status === "failed") { dropPending(p); u.onitNote.textContent = tl("chat.onit.fail"); }

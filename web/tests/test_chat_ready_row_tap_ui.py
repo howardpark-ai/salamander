@@ -22,6 +22,7 @@ import time
 import pytest
 
 from conftest import transcript_file
+from sala_web.outbox import READY_HINT
 from test_board_items_ui import wait_for
 from test_chat_motion_done import filler_line, write_motion
 from test_chat_onit_ui import ONIT_TAB, SPY_POST, open_states
@@ -110,8 +111,9 @@ def test_a_busy_session_queues_the_turn_the_row_says_waiting_and_carries_the_can
     assert browser.evaluate(PRESS) is True
     assert wait_for(browser, f"{ROW_STATE}?.[0] === 'Waiting'", 10.0), browser.evaluate(ROW_STATE)
     assert browser.evaluate(ROW_STATE) == ["Waiting", True, None, None], "no longer a button"
-    assert wait_for(browser, f"{ROW_CANCEL} === 'Cancel'", 10.0), "the Cancel is on the row: the turn has no bubble"
-    assert browser.evaluate(DRAWN)["local"] == 0
+    assert wait_for(browser, f"{ROW_CANCEL} === 'Cancel'", 10.0), "the Cancel is on the row"
+    got = browser.evaluate(DRAWN)
+    assert got["bubbles"] == [f"\u21a9 {ROW_TEXT}"] and got["raw"] == 0, got   # the waiting turn is the short bubble, never the raw turn
     browser.evaluate(PRESS)
     time.sleep(0.5)
     assert len(browser.evaluate("window.__posts")) == 1, "a second tap while the turn waits sends nothing"
@@ -168,7 +170,7 @@ def tap_turns_in_the_transcript(served, now: int) -> None:
     iso = lambda sec: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(sec))   # noqa: E731
     user = lambda text, sec, uuid: json.dumps({"type": "user", "uuid": uuid, "timestamp": iso(sec), "origin": {"kind": "human"}, "promptSource": "typed", "message": {"role": "user", "content": text}}) + "\n"   # noqa: E731
     asst = lambda text, sec, uuid: json.dumps({"type": "assistant", "uuid": uuid, "timestamp": iso(sec), "message": {"role": "assistant", "model": "m", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}) + "\n"   # noqa: E731
-    new = "[ready-tap] 09:05 KST ready \u00b7 Ready line\nThe owner tapped this ready row. Answer now about this line from live reads."
+    new = f"[ready-tap] 09:05 KST ready \u00b7 Ready line\n{READY_HINT}"
     old = "[ready-tap] 09:05 KST \uc900\ube44\ub428 \u00b7 Ready line\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?\nAnswer now from live state, with every time relative to now."
     transcript_file(served).write_text("".join(filler_line(f"u-{i}", (now - 3000 + i * 20) * 1000) for i in range(40))
                                        + user(old, now - 90, "t-old") + asst("Answer to the old turn.", now - 80, "a-old")
@@ -195,6 +197,7 @@ LINK_STATE = """(() => { const b = document.querySelector('#chat .msg.user .bubb
            inside: !!b && box.left >= 0 && box.right <= doc.clientWidth, raw: /ready-tap\\]/.test(document.querySelector('#chat').innerText) }; })()"""
 
 
+@pytest.mark.old_page   # the strip and its list are the old page's (the helpers it borrows from test_chat_onit_ui open it there)
 @pytest.mark.parametrize("width", [390, 1280])
 def test_a_tap_on_a_row_with_an_item_draws_a_muted_bubble_that_starts_with_the_arrow_and_links_the_board_id(served, browser, monkeypatch, width):
     open_states(browser, served, monkeypatch, (width, 844))
