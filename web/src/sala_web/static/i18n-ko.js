@@ -846,6 +846,7 @@ window.SALA_I18N_KO = {
   "ui.side.harness": "\ud558\ub124\uc2a4",
   "ui.side.harnessTip": "\uc138\uc158\uc774 \ub530\ub974\ub294 \uaddc\uce59\uacfc \uadf8\uac83\uc744 \uc9c0\ud0a4\uac8c \ud558\ub294 \uc7a5\uce58",
   "v3.adv.fleetTools": "\uc6b4\uc601 \ub3c4\uad6c",
+  "v3.adv.sessionList": "\uc138\uc158 \ubaa9\ub85d",
   "v3.bar.home": "sala, \ucc44\ud305\uc73c\ub85c \ub3cc\uc544\uac00\uae30",
   "v3.bar.homeTip": "\ucc44\ud305\uc73c\ub85c \ub3cc\uc544\uac00\uae30",
   "v3.bar.shell": "\uc178",
