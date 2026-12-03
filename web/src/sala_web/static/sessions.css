@@ -213,6 +213,10 @@
 #overview-pane .s-est-row > .s-est { min-width: 0; margin-top: 0; }
 /* the API cards' period rows (sessions.js periodFigs): one label and amount pair to a row, in a column */
 #overview-pane .c-figs.c-periods { flex-direction: column; flex-wrap: nowrap; gap: 4px 0; }
+/* label on the left, the amount in a column flush to the card's right edge (the same edge as a lane card's percent), in tabular digits so the
+   digits line up from row to row and card to card */
+#overview-pane .c-figs.c-periods .c-fig { justify-content: space-between; }
+#overview-pane #q-cards .c-figs.c-periods .c-v { flex: none; text-align: right; font-variant-numeric: tabular-nums; }
 /* the API spend limit strip (sessions.js limitStrip): one line, never wrapped; a narrow card cuts its end with an ellipsis */
 #overview-pane .l-strip { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.45; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #overview-pane .l-strip b { color: var(--text); font-weight: 600; font-variant-numeric: proportional-nums; }
