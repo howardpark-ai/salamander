@@ -90,7 +90,7 @@ def test_the_short_form_the_page_makes_is_the_servers_for_every_shape():
 def drawn_by_render(texts: list[str], flagged: bool = False) -> list:
     """What renderMessage makes of each user text (node, an `el` that records): [class of the bubble, its text, its link or None], or "plain" for the ordinary bubble."""
     fn = cut(r"^function renderMessage\(.*?\n\}\n")
-    helpers = cut(r"^const tapRefUrls = new Map\(\);.*?(?=^function renderMessage)")
+    helpers = cut(r"^const tapRefUrls = new Map\(\);") + "\n" + cut(r"^const isTapBlock = .*?^\}\n")   # the link table, then the tap helpers beside renderMessage
     return run(f"""
 const out = [];
 global.matchPending = () => null;
