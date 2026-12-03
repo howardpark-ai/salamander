@@ -67,6 +67,17 @@ terminal) the bar holds the three buttons alone. The thread has the header's hei
 (under node) and the sheet's scope; `tests/test_v3_bar_ui.py` holds the positions, sizes, the draft kept through a reload, the menu, and that nothing in the
 bar shifts over the load.
 
+**The logo, the way back to the chat.** On every page that is not the chat, the bar's left end is the sala logo (`#v3-home` in `index.html`: the app's icon and the word
+"sala"), a plain link to `chat`. The pages are the Overview (its tabs Schedules, Machines and Usage, and a lane's page), Search and
+Harness (New session and `/side` are not views of this page: v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `search-open`, `harness-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
+with its own Back) keep the bar as it was. The link is the chat view's own address: a press opens the view in place (the page's link handler), a new tab or a modified press loads `/chat`,
+which `chat_page` serves as the chat view, and the chat session is the one `SALA_CHAT_SESSION` names, so "the last chat" is that session, not state of its own. With no chat session set `_page`
+leaves the link out (there is no chat to go back to; a launch opens the Overview). The link is 44 px high and at least 44 wide; the bar is 44 px high on these pages (37 px on the chat), the
+three buttons keep their 36 px and sit on its middle, and the menu opens 44 px down. The tabs' 196 px minimum is off there (no tabs), so the logo, the buttons and a 390 px bar fit. Its colours are
+the page's tokens (`--text`, `--hover`, `--accent` for the ring), the ring is 2 px inside the link. With Advanced on, on a phone, the drawer's button keeps the left and the logo starts after it. The full-size
+terminal page (`/terminal`, `terminal.html`) has the same link in a 44 px bar of its own over the frame (always dark, like the terminal). Name and tooltip: `v3.bar.home`, `v3.bar.homeTip`. Tests:
+`tests/test_home_link_ui.py` (every page of its list, a phone and a desktop, light and dark; the list is checked against the app's route table, so a new page without the link fails by its path).
+
 **The menu.** On the page the ⋯ menu holds five short sections, then the version line. A section is a small dim title over ONE rounded box that holds its
 rows, with a hairline between two rows; the gap between two sections (16 px) is wider than the gap between a title and its box (6 px), so what belongs to
 what shows at a glance, and a title is never said again by its first row. The sections: Screens (Chat, Overview, Pages; the open one has a tick), the search

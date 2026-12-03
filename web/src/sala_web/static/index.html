@@ -288,7 +288,8 @@
       </div>
     </header>
 <!--v3--><!-- the /v3 page's bar, in place of the header (v3-bar.js moves the thread's tabs into the first slot, and Reload, the ⋯ button and its menu into the second; the server drops this block from every other address) -->
-    <div id="v3-bar" class="v3-bar"><div id="v3-bar-strip" class="v3-bar-strip"></div><div id="v3-bar-end" class="v3-bar-end"></div></div><!--/v3-->
+    <!-- the sala logo, left of the bar on every page but the chat (v3-bar.css shows it under the Overview, Search and Harness): a plain link to the chat view, which is the page's home. The server drops it when no chat session is set (app.py _page) -->
+    <div id="v3-bar" class="v3-bar"><!--home--><a id="v3-home" class="v3-home" href="{{home}}" aria-label="sala, back to chat" data-i18n-aria-label="v3.bar.home" title="Back to chat" data-i18n-title="v3.bar.homeTip"><img class="brand-icon" src="static/icons/icon-192.png" width="20" height="20" alt=""><span class="v3-home-word">sala</span></a><!--/home--><div id="v3-bar-strip" class="v3-bar-strip"></div><div id="v3-bar-end" class="v3-bar-end"></div></div><!--/v3-->
     <section id="chat-pane" class="pane active">
       <!-- the chat session's strip (app.js "the chat session"): what waits on the owner, what the session has promised to report back and the kept-back switch, above
            the thread and OUTSIDE #chat (showTail replaces #chat's children); shown only while the open session is the chat session. The two lists (#chat-strip-wait)

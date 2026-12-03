@@ -67,7 +67,7 @@ What open browser windows see:
   here. A ttyd that is not on the same origin is left alone.
   Where it lives: `static/termclip.js` (loaded by the main page and by the full-size page; `copyText`, `hookTerminalClipboard`).
   **Three views have it:** the Terminal tab, the Shell drawer, and the **full-size page** (`GET /terminal?arg=<tmux session>`,
-  `static/terminal.html` and `terminal.js`): ttyd's page in a frame that fills the window, hooked like the other two. The drawer's
+  `static/terminal.html` and `terminal.js`): ttyd's page in a frame under a 44 px bar that holds the sala logo, a link to `chat` (see *The logo, the way back to the chat*), hooked like the other two. The drawer's
   "Open full size" link and the old `/?arg=<session>` links (a redirect to `/terminal?arg=...`) open it, in place of ttyd's bare
   `/tty/` page, which has none of this code. When `?arg` is the Shell session (`api/config` `shellSession`) the page first posts
   `POST api/shell/open`, the drawer's call, and sets the frame's address when it has answered (a bookmark, a restored tab or an old link

@@ -265,6 +265,14 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
 /* a phone: the page's own drawer (its scrim, its Back entry, its close button); the button in the bar opens it */
 @media (max-width: 760px) {
   html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-rail-open { display: inline-flex; }
+  html[data-ui="v3"][data-v3-advanced] body.overview-open #v3-bar #v3-home { margin-left: 44px; }   /* the sala logo of the non-chat pages sits after the drawer's button */
+  html[data-ui="v3"][data-v3-advanced] body.new-open #v3-bar #v3-home { margin-left: 44px; }
+  html[data-ui="v3"][data-v3-advanced] body.search-open #v3-bar #v3-home { margin-left: 44px; }
+  html[data-ui="v3"][data-v3-advanced] body.harness-open #v3-bar #v3-home { margin-left: 44px; }
+  html[data-ui="v3"][data-v3-advanced] body.overview-open #v3-bar #v3-rail-open { align-self: center; }
+  html[data-ui="v3"][data-v3-advanced] body.new-open #v3-bar #v3-rail-open { align-self: center; }
+  html[data-ui="v3"][data-v3-advanced] body.search-open #v3-bar #v3-rail-open { align-self: center; }
+  html[data-ui="v3"][data-v3-advanced] body.harness-open #v3-bar #v3-rail-open { align-self: center; }
   html[data-ui="v3"][data-v3-advanced] #v3-bar { --v3-fixed: 196px; }   /* the bar's three buttons, the drawer's button and the label's margins and padding: the tabs' column gets the rest */
 }
 /* a narrow phone, up to 640 px: the drawer's button, the tabs (the Your move dot, the On it tab, the open list's (?): about 280 px, more in a wider face) and the three
