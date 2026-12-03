@@ -350,11 +350,10 @@ def get_raw(url: str):
         return e.code, e.headers.get("Location"), e.read()
 
 
-def test_the_chat_address_redirects_to_the_chat_view_relative_to_the_app(served, monkeypatch):
+def test_the_chat_address_is_the_page_itself_when_a_chat_session_is_set(served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
-    status, location, body = get_raw(served["url"] + "/chat")
-    assert status in (302, 307) and location == "./v3/chat" and body == b""
-    assert not location.startswith("/"), "relative to the app's own prefix, never the host's root"
+    status, location, _ = get_raw(served["url"] + "/chat")
+    assert status == 200 and location is None
 
 
 def test_the_chat_address_with_no_session_set_leads_to_the_app_s_own_page(served, monkeypatch):
@@ -363,11 +362,11 @@ def test_the_chat_address_with_no_session_set_leads_to_the_app_s_own_page(served
     assert status in (302, 307) and location == "./"
 
 
-def test_the_redirect_lands_on_sala_s_page_and_no_page_of_its_own_is_served(served, monkeypatch):
+def test_the_chat_address_serves_sala_s_page_and_no_page_of_its_own(served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     with urllib.request.urlopen(served["url"] + "/chat", timeout=20) as r:      # followed: the app's own page
         page = r.read().decode()
-        assert r.status == 200 and r.geturl() == served["url"] + "/v3/chat"
+        assert r.status == 200 and r.geturl() == served["url"] + "/chat"
     assert 'id="chat-strip"' in page and "static/chat.js" not in page and "static/chat.css" not in page
     for gone in ("chat.html", "chat.js", "chat.css"):
         assert get_raw(served["url"] + "/static/" + gone)[0] == 404, gone

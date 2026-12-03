@@ -41,7 +41,7 @@ def signed(email, source=True):
 
 
 def account_menu(browser, served, monkeypatch, size, doc, scheme="dark"):
-    open_at(browser, served, monkeypatch, "/v3/chat", size, scheme, doc=api_chat(), scripts=[CONFIG, stub(doc)])
+    open_at(browser, served, monkeypatch, "/chat", size, scheme, doc=api_chat(), scripts=[CONFIG, stub(doc)])
     assert wait_for(browser, STRIP_UP, 15.0)
     steady(browser, "#chat-pane")
     open_menu(browser)

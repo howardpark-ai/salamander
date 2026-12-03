@@ -105,7 +105,7 @@ def client(tmp_path):
 
 
 def test_the_page_at_v3_loads_the_menu_script_after_the_bars_and_before_app_js_and_the_old_page_loads_neither(client):
-    page = client.get("/v3").text
+    page = client.get("/").text
     for a, b in (("static/v3-bar.js", "static/v3-menu.js"), ("static/v3-menu.js", "static/app.js")):
         assert page.index(a) < page.index(b), (a, b)
     assert page.index("static/v3-bar.css") < page.index("static/v3-menu.css")
@@ -158,7 +158,7 @@ def test_the_menu_has_no_thinking_toggle_and_keeps_the_page_s_class_on_hide_tool
 # ── the menu, drawn ──────────────────────────────────────────────────────────
 def menu_at(browser, served, monkeypatch, size, scheme="dark", v3=True, config=True):
     """The chat session's page with the menu open."""
-    open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/s/{NAME}"), size, scheme, doc=api_chat(), scripts=[CONFIG] if config and v3 else ())
+    open_at(browser, served, monkeypatch, ("/chat" if v3 else f"/s/{NAME}"), size, scheme, doc=api_chat(), scripts=[CONFIG] if config and v3 else ())
     assert wait_for(browser, STRIP_UP, 15.0)
     steady(browser, "#chat-pane")
     open_menu(browser)
@@ -224,10 +224,10 @@ def test_the_menu_holds_five_sections_in_order_and_the_version_line_last(served,
     m = browser.evaluate(ROWS)
     assert m["heads"] == ["Screens", "View", "Settings"], m["heads"]   # the search box and the Advanced switch are rows with no title over them
     assert m["ids"] == ["v3-sec-screens", "v3-sec-search", "menu-view", "v3-sec-settings", "v3-sec-advanced", "v3-version"], m["ids"]
-    assert [r["cls"] for r in m["rows"]] == ["v3-link"] * 3 + ["v3-search", "v3-color", "v3-lang", "v3-adv"], [r["cls"] for r in m["rows"]]
+    assert [r["cls"] for r in m["rows"]] == ["v3-link"] * 2 + ["v3-search", "v3-color", "v3-lang", "v3-adv"], [r["cls"] for r in m["rows"]]
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
-    assert [r["text"] for r in m["rows"][:3]] == ["Chat", "Overview", "Open the old page"], m["rows"]   # the last row of Screens opens the old page
-    assert [r["id"] for r in m["rows"][:3]] == ["v3-go-chat", "v3-go-overview", "v3-go-old"], m["rows"]
+    assert [r["text"] for r in m["rows"][:2]] == ["Chat", "Overview"], m["rows"]   # Screens has no row to another page
+    assert [r["id"] for r in m["rows"][:2]] == ["v3-go-chat", "v3-go-overview"], m["rows"]
     assert by["v3-color"] == "Theme" and by["v3-lang"].startswith("Language") and by["v3-adv"] == "Advanced", by
     assert "Thinking" not in browser.evaluate("document.getElementById('top-tools').innerText"), "the thinking and tool-call toggle is not in the menu"
     tops = [r["t"] for r in m["rows"]]
@@ -343,7 +343,7 @@ def ctrl_k(browser) -> None:
 
 @pytest.mark.parametrize("size", [pytest.param(DESKTOP, id="desktop")])
 def test_ctrl_k_and_slash_put_the_cursor_in_the_box_inside_the_open_menu_and_enter_opens_the_search_view(served, browser, monkeypatch, size):
-    open_at(browser, served, monkeypatch, "/v3/chat", size, doc=api_chat())
+    open_at(browser, served, monkeypatch, "/chat", size, doc=api_chat())
     assert wait_for(browser, STRIP_UP, 15.0)
     assert not browser.evaluate(IS_OPEN)
     ctrl_k(browser)
@@ -358,7 +358,7 @@ def test_ctrl_k_and_slash_put_the_cursor_in_the_box_inside_the_open_menu_and_ent
     assert browser.evaluate("document.getElementById('side-q').value") == "", "the slash opens the box, it is not typed into it"
     browser.send("Input.insertText", {"text": "budget"})
     enter(browser)
-    assert wait_for(browser, "SalaAddress.here().startsWith('#search') && location.pathname.includes('/v3/search')", 10.0), browser.evaluate("[location.href, SalaAddress.here()]")
+    assert wait_for(browser, "SalaAddress.here().startsWith('#search') && location.pathname.includes('/search')", 10.0), browser.evaluate("[location.href, SalaAddress.here()]")
     assert browser.evaluate("location.search.includes('budget') || decodeURIComponent(location.href).includes('budget')")
     assert wait_for(browser, f"!{IS_OPEN}", 5.0), "the menu closes behind the search"
 
@@ -638,7 +638,7 @@ def test_a_screen_row_opens_its_view_in_place_and_closes_the_menu(served, browse
     menu_at(browser, served, monkeypatch, PHONE)
     browser.evaluate("window.__same = true; ''")
     click(browser, "#v3-go-overview")
-    assert wait_for(browser, "document.body.classList.contains('overview-open') && location.pathname.endsWith('/v3/overview')", 10.0), browser.evaluate("location.href")
+    assert wait_for(browser, "document.body.classList.contains('overview-open') && location.pathname.endsWith('/overview')", 10.0), browser.evaluate("location.href")
     assert wait_for(browser, f"!{IS_OPEN}", 5.0) and browser.evaluate("window.__same") is True
     open_menu(browser)
     assert browser.evaluate("document.getElementById('v3-go-overview').getAttribute('aria-current')") == "page"
@@ -660,7 +660,7 @@ COUNT = "performance.getEntriesByType('resource').length"
 
 
 def median_open(browser, served, monkeypatch, size, v3) -> float:
-    open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/s/{NAME}"), size, doc=api_chat())
+    open_at(browser, served, monkeypatch, ("/chat" if v3 else f"/s/{NAME}"), size, doc=api_chat())
     assert wait_for(browser, STRIP_UP, 15.0)
     steady(browser, "#chat-pane") if v3 else time.sleep(1.5)
     times = browser.evaluate(OPEN_TIME)

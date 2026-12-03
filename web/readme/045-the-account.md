@@ -1,6 +1,6 @@
 ## The account in the menu
 
-When a sign-in proxy stands in front of sala-web (*A sign-in with an account*, `docs/web-proxy.md`), the **⋯** menu of the page at `/v3` shows who is
+When a sign-in proxy stands in front of sala-web (*A sign-in with an account*, `docs/web-proxy.md`), the **⋯** menu of the page shows who is
 signed in: an **Account** section at the top, above Screens. It holds a circle with the first letter of the address and the address itself (cut with an
 ellipsis when it is long), a **?** button whose click tooltip says "Signed in through this site's gate. Only this machine sees it.", and two rows:
 **Sign out** and **Switch account**. There is no picture: a provider's picture would be a request to a third party, and sala makes none. With a source set

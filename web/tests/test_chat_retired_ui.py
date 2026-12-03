@@ -1,8 +1,8 @@
 """`/chat` is an address into sala's own view now, in a headless Chromium (the server's side, a 302 with a relative `Location`, is test_chatpage.py).
 
-The chat session (SALA_CHAT_SESSION) used to have a page of its own at /chat. That page is retired: /chat leads to the chat view (/v3/chat, the front view; the old page is at /old/).
+The chat session (SALA_CHAT_SESSION) used to have a page of its own at /chat. That page is retired: /chat leads to the chat view (/chat, the front view; the old page is at /old/).
 The strip and the entry of the chat session are drawn on the old page's `old/s/<the session>`, which the tests below that measure them open. Held here, at 1280 x 800 and 390 x 844 (the width rule also at 360 and 320):
-  - opening /chat ends on `/v3/chat` with the chat session selected and its strip showing, not on a page of its own; the session's strip showing at its own address on the old page;
+  - opening /chat ends on `/chat` with the chat session selected and its strip showing, not on a page of its own; the session's strip showing at its own address on the old page;
   - with no session set, /chat ends on the main page with no strip and no chat session class;
   - a working chat session shows the spinner every session shows (app.js updateInflight, no code of its own for the chat session), under the last message and drawn, and an idle one shows none;
   - arriving through /chat, no width from 1280 to 320 px scrolls sideways, drawer shut or open, with hostile text in the thread, a waiting subject and a promised line.
@@ -35,7 +35,7 @@ def set_status(served, status: str) -> None:
 @pytest.mark.parametrize("size", SIZES)
 def test_chat_leads_into_the_session_s_own_view(served, browser, monkeypatch, size):
     open_page(browser, served, monkeypatch, size, None, hash_="chat")
-    assert browser.evaluate("location.pathname + location.hash") == "/v3/chat"      # /chat ends on the chat view, not the plain session view /v3/s/<it>
+    assert browser.evaluate("location.pathname + location.hash") == "/chat"      # /chat ends on the chat view, not the plain session view /v3/s/<it>
     assert wait_for(browser, "state.selected === " + json.dumps(NAME), 10.0)
     assert wait_for(browser, "!document.querySelector('#chat-strip').hidden && document.body.classList.contains('chat-session')", 10.0)
     assert browser.evaluate("document.querySelectorAll('#composer').length") == 1
@@ -51,7 +51,7 @@ def test_chat_leads_into_the_session_s_own_view(served, browser, monkeypatch, si
 def test_chat_with_no_session_set_ends_on_the_main_page(served, browser, monkeypatch, size):
     open_page(browser, served, monkeypatch, size, None, chat=None, hash_="chat", ready=False)
     assert wait_for(browser, "typeof loadSessions === 'function' && document.readyState === 'complete'", 15.0)
-    assert browser.evaluate("location.pathname") in ("/v3", "/v3/overview") and not browser.evaluate("location.hash")
+    assert browser.evaluate("location.pathname") in ("/", "/overview") and not browser.evaluate("location.hash")
     assert browser.evaluate("document.querySelector('#chat-strip').hidden") is True
     assert browser.evaluate("document.body.classList.contains('chat-session')") is False
 

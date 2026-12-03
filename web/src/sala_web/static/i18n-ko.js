@@ -861,7 +861,6 @@ window.SALA_I18N_KO = {
   "v3.menu.colorLight": "\ubc1d\uac8c",
   "v3.menu.colorNext": "{label}: {now}. \ub204\ub974\uba74 {next}",
   "v3.menu.notSignedIn": "\uc5ec\uae30\uc11c\ub294 \ub85c\uadf8\uc778\ud558\uc9c0 \uc54a\uc558\uc2b5\ub2c8\ub2e4",
-  "v3.menu.old": "\uc61b \ud654\uba74 \uc5f4\uae30",
   "v3.menu.pages": "\ud398\uc774\uc9c0",
   "v3.menu.screens": "\ud654\uba74",
   "v3.menu.settings": "\uc124\uc815",

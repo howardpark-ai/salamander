@@ -1,14 +1,14 @@
-"""The chat session's chat view and its plain session view have addresses of their own on /v3 (static/address.js, app.py, app.js; web/README.md,
+"""The chat session's chat view and its plain session view have addresses of their own (static/address.js, app.py, app.js; web/README.md,
 *Addresses* and *The chat session*), without a browser (test_chat_view_address_ui.py holds the page).
 
-The rule: on /v3 `/v3/chat` (the view form `#chat`) is the chat view, with the strip and panel, the kept-back replies, the chat layer, the header's label and the
-first paint of chatboot.js; `/v3/s/<the chat session>` (`#s=<name>`) is the same session as a plain session view: no strip, every turn shown (the page asks the
-transcript and the stream for `?all=1`). On the old page `#chat` names no view and the session's own address is the chat view, as it was.
+The rule: `/chat` (the view form `#chat`) is the chat view, with the strip and panel, the kept-back replies, the chat layer, the header's label and the
+first paint of chatboot.js; `/s/<the chat session>` (`#s=<name>`) is the same session as a plain session view: no strip, every turn shown (the page asks the
+transcript and the stream for `?all=1`). On a page with no `data-ui` attribute `#chat` names no view.
 
 Held:
-  - address.js, run under node on both pages: `#chat` <-> `chat` on /v3 only (path, url, read, here, the rewrite of a link of before), no view on the old page;
-  - the server: `/v3/chat` is the /v3 page with a chat session set and a relative 302 to the /v3 root with none, its trailing slash answers as its neighbours', the
-    plain `/v3/s/<name>` is as it was; `/chat` and the old `/s/<chat session>` are a 302 to the chat view, any other `/s/<name>` still to `/v3/s/<name>`;
+  - address.js, run under node: `#chat` <-> `chat` on the page only (path, url, read, here, the rewrite of a link of before), no view without the attribute;
+  - the server: `/chat` is the page with a chat session set and a relative 302 to the root with none, its trailing slash answers as its neighbours', the
+    plain `/s/<name>` is the same for every session, the chat session's included; `/v3/s/<name>` leads to it;
   - the transcript and the stream of the chat session: without the flag the turns its owner did not start are kept back, with `?all=1` every turn is given, as for
     any session, in every kind of read (last page, before, around, after); the flag changes nothing for another session;
   - the words the page code shares: which session is the chat view (shared.js), which load chatboot.js holds, and the rail's look for a plain chat session.
@@ -46,7 +46,7 @@ APP_JS = A.STATIC / "app.js"
 
 
 # ── address.js ───────────────────────────────────────────────────────────────
-# the script run for a page at `href` whose <base> reads `base`, on the page `ui` ("v3" or "" for the old page)
+# the script run for a page at `href` whose <base> reads `base`, on the page `ui` ("v3", or "" for a page with no attribute)
 HARNESS = """
 const vm = require("vm"), code = require("fs").readFileSync(__CODE__, "utf8");
 const load = (href, base = "./", ui = __UI__) => {
@@ -67,46 +67,45 @@ def run_node(ui: str, body: str):
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
 
-
 @needs_node
 @pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
-def test_on_v3_the_chat_view_is_the_path_chat_and_the_path_is_read_back_as_the_view(root):
+def test_the_chat_view_is_the_path_chat_and_the_path_is_read_back_as_the_view(root):
     got = run_node("v3", f"""const root = {json.dumps(root)};
-      const page = load(root + "v3");
-      const at = load(root + "v3/chat", "../");
-      const plain = load(root + "v3/s/demo-chat", "../../");
+      const page = load(root);
+      const at = load(root + "chat", "./");
+      const plain = load(root + "s/demo-chat", "../");
       console.log(JSON.stringify({{
         path: page.A.path("#chat"), url: page.A.url("#chat"),
-        here: at.A.here(), rewrites: at.replaced.length, read: at.A.read(new URL(root + "v3/chat")), next: at.A.url("#usage"),
+        here: at.A.here(), rewrites: at.replaced.length, read: at.A.read(new URL(root + "chat")), next: at.A.url("#usage"),
         plainHere: plain.A.here(), plainUrl: plain.A.url("#s=demo-chat"),
-        bare: page.A.read(new URL(root + "chat")),               // no v3/ in front: no view of this page
-        deeper: page.A.read(new URL(root + "v3/chat/x")),
-        query: page.A.read(new URL(root + "v3/chat?x=1")),        // another query than the page's own, on a view that has none
+        legacy: page.A.read(new URL(root + "v3/chat")),          // the path the page had under /v3 reads as the same view
+        deeper: page.A.read(new URL(root + "chat/x")),
+        query: page.A.read(new URL(root + "chat?x=1")),          // another query than the page's own, on a view that has none
       }}));""")
-    assert got == {"path": "v3/chat", "url": root + "v3/chat", "here": "#chat", "rewrites": 0, "read": "#chat", "next": root + "v3/usage",
-                   "plainHere": "#s=demo-chat", "plainUrl": root + "v3/s/demo-chat", "bare": None, "deeper": None, "query": None}, got
+    assert got == {"path": "chat", "url": root + "chat", "here": "#chat", "rewrites": 0, "read": "#chat", "next": root + "usage",
+                   "plainHere": "#s=demo-chat", "plainUrl": root + "s/demo-chat", "legacy": "#chat", "deeper": None, "query": None}, got
 
 
 @needs_node
 @pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
-def test_on_v3_a_link_of_before_to_the_chat_view_is_rewritten_to_its_path_and_a_session_link_is_not(root):
+def test_a_link_of_before_to_the_chat_view_is_rewritten_to_its_path_and_a_session_link_is_not(root):
     got = run_node("v3", f"""const root = {json.dumps(root)};
-      console.log(JSON.stringify(["v3#chat", "v3#s=demo-chat"].map((from) => {{ const at = load(root + from); return [at.replaced.map((r) => r[1]), at.A.here()]; }})));""")
-    assert got == [[[root + "v3/chat"], "#chat"], [[root + "v3/s/demo-chat"], "#s=demo-chat"]], got
+      console.log(JSON.stringify(["#chat", "#s=demo-chat"].map((from) => {{ const at = load(root + from); return [at.replaced.map((r) => r[1]), at.A.here()]; }})));""")
+    assert got == [[[root + "chat"], "#chat"], [[root + "s/demo-chat"], "#s=demo-chat"]], got
 
 
 @needs_node
 @pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
-def test_on_the_old_page_chat_names_no_view_in_either_direction(root):
+def test_on_a_page_with_no_ui_attribute_chat_names_no_view_in_either_direction(root):
     got = run_node("", f"""const root = {json.dumps(root)};
       const page = load(root);
       const hash = load(root + "#chat");
       console.log(JSON.stringify({{
         path: page.A.path("#chat"), url: page.A.url("#chat"),
-        readPath: page.A.read(new URL(root + "chat")), readV3: page.A.read(new URL(root + "v3/chat")),
+        readPath: page.A.read(new URL(root + "chat")),
         hashRewrites: hash.replaced.length, hashHere: hash.A.here(), session: page.A.url("#s=demo-chat"),
       }}));""")
-    assert got == {"path": None, "url": root, "readPath": None, "readV3": None, "hashRewrites": 0, "hashHere": "", "session": root + "s/demo-chat"}, got
+    assert got == {"path": None, "url": root, "readPath": None, "hashRewrites": 0, "hashHere": "", "session": root + "s/demo-chat"}, got
 
 
 # ── the server's routes ──────────────────────────────────────────────────────
@@ -115,55 +114,55 @@ def client(tmp_path):
     return app_client(tmp_path)
 
 
-def test_v3_chat_is_the_v3_page_when_a_chat_session_is_set(client, monkeypatch):
+def test_chat_is_the_page_when_a_chat_session_is_set(client, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")
-    root, r = client.get("/v3", follow_redirects=False), client.get("/v3/chat", follow_redirects=False)
+    root, r = client.get("/", follow_redirects=False), client.get("/chat", follow_redirects=False)
     assert r.status_code == root.status_code == 200
     assert {k: v for k, v in r.headers.items() if k != "content-length"} == {k: v for k, v in root.headers.items() if k != "content-length"}
-    assert BASE.findall(root.text) == ["./"] and BASE.findall(r.text) == ["../"]
-    assert BASE.sub('<base href="./">', r.text) == root.text and "{{" not in r.text
+    assert BASE.findall(root.text) == ["./"] and BASE.findall(r.text) == ["./"]
+    assert r.text == root.text and "{{" not in r.text
     assert re.search(r'<html lang="[a-z]+" data-ui="v3">', r.text) and 'data-chat-session="demo-chat"' in r.text
 
 
-def test_v3_chat_with_no_chat_session_is_a_relative_redirect_to_the_v3_root(client, monkeypatch):
+def test_chat_with_no_chat_session_is_a_relative_redirect_to_the_root(client, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-    r = client.get("/v3/chat", follow_redirects=False)
-    assert (r.status_code, r.headers["location"]) == (302, "../v3")
-    for base in ("https://sala.example.test/v3/chat", "https://sala.example.test/prefix/v3/chat"):
-        assert urljoin(base, "../v3") == base[: -len("/chat")]
-    again = client.get("/v3/chat")
-    assert again.status_code == 200 and again.url.path == "/v3" and 'data-ui="v3"' in again.text
+    r = client.get("/chat", follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (302, "./")
+    for base in ("https://sala.example.test/chat", "https://sala.example.test/prefix/chat"):
+        assert urljoin(base, "./") == base[: -len("chat")]
+    again = client.get("/chat")
+    assert again.status_code == 200 and again.url.path == "/" and 'data-ui="v3"' in again.text
 
 
 @pytest.mark.parametrize("session", ["demo-chat", None])
-def test_the_trailing_slash_of_v3_chat_answers_as_its_neighbours_do(client, monkeypatch, session):
+def test_the_trailing_slash_of_chat_answers_as_its_neighbours_do(client, monkeypatch, session):
     if session:
         monkeypatch.setenv("SALA_CHAT_SESSION", session)
     else:
         monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-    want = client.get("/v3/overview/", follow_redirects=False)
-    got = client.get("/v3/chat/", follow_redirects=False)
+    want = client.get("/overview/", follow_redirects=False)
+    got = client.get("/chat/", follow_redirects=False)
     assert got.status_code == want.status_code
-    assert got.headers.get("location", "").rstrip("/").endswith("/v3/chat") == want.headers.get("location", "").rstrip("/").endswith("/v3/overview")
+    assert got.headers.get("location", "").rstrip("/").endswith("/chat") == want.headers.get("location", "").rstrip("/").endswith("/overview")
 
 
-def test_v3_chat_takes_the_methods_the_root_takes_and_no_other(client, monkeypatch):
+def test_chat_takes_the_methods_the_root_takes_and_no_other(client, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")
     for method in ("HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
-        want = client.request(method, "/v3", follow_redirects=False)
-        got = client.request(method, "/v3/chat", follow_redirects=False)
+        want = client.request(method, "/", follow_redirects=False)
+        got = client.request(method, "/chat", follow_redirects=False)
         assert got.status_code == want.status_code and got.headers.get("allow") == want.headers.get("allow"), method
 
 
-def test_the_plain_session_path_and_the_old_ones_are_as_they_were(client, monkeypatch):
+def test_the_plain_session_path_is_no_redirect_for_any_session_and_the_old_prefixes_lead_to_it(client, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")
-    plain, other = client.get("/v3/s/demo-chat", follow_redirects=False), client.get("/v3/s/demo-other", follow_redirects=False)
+    plain, other = client.get("/s/demo-chat", follow_redirects=False), client.get("/s/demo-other", follow_redirects=False)
     assert plain.status_code == other.status_code == 200, "no redirect from the chat session's own path"
-    assert plain.text == other.text and BASE.findall(plain.text) == ["../../"]
-    assert client.get("/old/s/demo-chat", follow_redirects=False).status_code == 200
-    old = client.get("/chat", follow_redirects=False)
-    assert (old.status_code, old.headers["location"]) == (302, "./v3/chat")
-    assert client.get("/v3/chat/x", follow_redirects=False).status_code == 404
+    assert plain.text == other.text and BASE.findall(plain.text) == ["../"]
+    for old in ("/v3/s/demo-chat",):
+        r = client.get(old, follow_redirects=False)
+        assert (r.status_code, r.headers["location"]) == (302, "../../s/demo-chat"), old
+    assert client.get("/chat/x", follow_redirects=False).status_code == 404
 
 
 # ── the transcript and the stream ────────────────────────────────────────────
@@ -321,25 +320,25 @@ def test_the_page_asks_for_every_turn_wherever_it_reads_the_chat_session_s_threa
     assert '"#chat" : "#s="' in RAIL_JS.read_text()
 
 
-# ── the default view of a bare /v3 ───────────────────────────────────────────
+# ── the default view of a bare launch ────────────────────────────────────────
 @needs_node
 @pytest.mark.parametrize("ui, chat, want", [("v3", True, "#chat"), ("v3", False, "#sessions"), ("v3", None, "#sessions"), ("", True, "#sessions"), ("", False, "#sessions")])
-def test_the_default_view_of_a_launch_is_the_chat_view_on_v3_with_a_chat_session_and_the_overview_otherwise(ui, chat, want):
-    got = run_node(ui, f"""const page = load("https://sala.example.test/" + ({json.dumps(ui)} ? "v3" : ""));
+def test_the_default_view_of_a_launch_is_the_chat_view_with_a_chat_session_and_the_overview_otherwise(ui, chat, want):
+    got = run_node(ui, f"""const page = load("https://sala.example.test/");
       console.log(JSON.stringify([page.A.fallback({json.dumps(chat)}), page.A.here(), page.A.url("#sessions"), page.replaced.length]));""")
     assert got[0] == want and got[1] == "" and got[3] == 0, got
-    assert got[2].endswith("/v3/overview" if ui else "/overview"), "an explicit overview is still its own address"
+    assert got[2].endswith("/overview"), "an explicit overview is still its own address"
 
 
-def test_the_bare_v3_is_served_as_the_one_page_with_no_redirect(client, monkeypatch):
+def test_the_root_is_served_as_the_one_page_with_no_redirect(client, monkeypatch):
     for session in ("demo-chat", None):
         if session:
             monkeypatch.setenv("SALA_CHAT_SESSION", session)
         else:
             monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-        r = client.get("/v3", follow_redirects=False)
+        r = client.get("/", follow_redirects=False)
         assert r.status_code == 200 and BASE.findall(r.text) == ["./"] and 'data-ui="v3"' in r.text
-    assert client.get("/v3/overview", follow_redirects=False).status_code == 200
+    assert client.get("/overview", follow_redirects=False).status_code == 200
 
 
 def test_the_page_takes_its_default_from_the_one_function_and_a_saved_view_wins():
