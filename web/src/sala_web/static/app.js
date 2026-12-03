@@ -729,7 +729,7 @@ function tapReady(m) {
   if (!d.session || chatView.confirming.has(key)) return;
   chatView.confirming.add(key);
   u.onitNote.textContent = "";
-  const text = SalaWaiting.readyTapText(m.text, chatExactText(m.ready, Date.now()));
+  const text = SalaWaiting.readyTapText(m.text, chatExactText(m.ready, Date.now()), m.item ? m.item.ref || m.item.id : "");
   const p = { id: ++pendingSeq, session: d.session, text, images: [], status: "sending", sentAt: Date.now(), ob: true, cid: SalaWaiting.newCid(), reply: { text: m.text, at: m.at, ready: m.ready } };
   state.pending.push(p);
   redrawPending(p);
