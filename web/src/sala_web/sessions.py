@@ -45,7 +45,8 @@ class Session:
     agent_id: str | None = None  # sala's permanent id for the agent (sessions.json row id; outlives a rename, a recycle, a /clear), else None
     aliases: tuple[str, ...] = ()  # the names the agent had before (the registry row's aliases)
     surface: str | None = None  # "slack" for a front agent that answers the owner on Slack (the registry row's or the roles entry's surface); None is a sala session
-    own_project: str | None = None  # the project of a registry row marked no_role (a session with no agent role: on no agents map, so the roles map cannot name it), else None
+    own_project: str | None = None  # the project the registry row names, when the row is marked no_role or carries a role (the fallback when stackshot's roles map misses the session), else None
+    row_role: str | None = None  # the role the registry row carries (the fallback when the roles map misses the session; None for a no_role row), else None
     sleeping: str | None = None  # the ISO-Z time a sleeping session went to sleep (sala's marker); None for every live one. A sleeper has no process: pid 0, status "sleeping"
 
     @property
@@ -753,8 +754,11 @@ def attach_agent_ids(sessions: list[Session], rows: list[dict]) -> None:
         s.aliases = tuple(a for a in row.get("aliases") or [] if isinstance(a, str) and a)
         if row.get("surface") == "slack":
             s.surface = "slack"
-        if row.get("no_role") and not row.get("role") and isinstance(row.get("project"), str) and row["project"]:
-            s.own_project = row["project"]   # `spawn --role none`: the row, not stackshot's roles map, knows the project
+        if isinstance(row.get("project"), str) and row["project"]:
+            if isinstance(row.get("role"), str) and row["role"]:
+                s.own_project, s.row_role = row["project"], row["role"]   # an agent the roles map may miss (its project page moved or became a redirect): the row still names project and role
+            elif row.get("no_role"):
+                s.own_project = row["project"]   # `spawn --role none`: the row, not stackshot's roles map, knows the project
 
     for s in sessions:   # the conversation first, for every session, so a name match never takes a row another session owns by it
         take(s, by_sid.get(s.session_id))
@@ -831,15 +835,17 @@ def group_sessions(sessions: list[Session], roles: dict[str, dict], side: dict[s
     gives it no project its record does (side_project), and it is grouped there, with no role of its own.
     `types` is the pages' `type` field (spawn.page_types): a group exists only for a page whose type is `project`, and a
     session whose page is a sub-page or a note page is grouped under its nearest parent that is one (nearest_project); one
-    with none stays in Unregistered. None (no pages checkout to read) leaves the project as stackshot's roles name it."""
+    with none stays in Unregistered unless its registry row names a project (own_project): then it is grouped there, under that
+    project's nearest project parent, else under the row's own key. None (no pages checkout to read) leaves the project as stackshot's roles name it."""
     groups: dict[str, list[Session]] = {}
     side = side or {}
     for s in sessions:
         r = roles.get(s.name) or roles.get(s.session_id) or {}
         s.role = r.get("role")
         s.project = r.get("project")
-        if not s.role and not s.project and s.own_project:   # a session with no agent role is on no agents map: its registry row gives the project, and it has no role
+        if not s.project and s.own_project:   # the roles map misses the session (a no_role session is on no agents map; an agent's page may be a redirect): its registry row gives the project, and the role when the map has none
             s.project = s.own_project
+            s.role = s.role or s.row_role
         if r.get("surface") == "slack":   # the roles file's entry says so too (only when slack); the registry row's mark, set by attach_agent_ids, stays
             s.surface = "slack"
         rec = side.get(s.name)
@@ -848,7 +854,10 @@ def group_sessions(sessions: list[Session], roles: dict[str, dict], side: dict[s
             if not s.project:
                 s.project = side_project(s.name, side, roles)
         if types is not None and s.project:
-            s.project = nearest_project(s.project, types)
+            near = nearest_project(s.project, types)
+            if near is None and s.own_project:   # the page the map names is no project (a redirect, a note) but the row names one: its nearest project parent, else the row's own key
+                near = nearest_project(s.own_project, types) or s.own_project
+            s.project = near
         groups.setdefault(s.project or UNREGISTERED, []).append(s)
 
     by_scope: dict[str, list[dict]] = {}

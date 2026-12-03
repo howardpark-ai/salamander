@@ -3,7 +3,7 @@ neither a role nor a project. Its registry row (sessions.json) carries the proje
 under that project and counts its replies as unread, as it does for a front agent.
 
 What a wrong answer costs: the session the owner works with sits in Unregistered with no project, and its replies never light the
-unread count; a row that later got a role (an agent now) keeps the session's project over what stackshot says; a row with the
+unread count; a row that later got a role (an agent now) loses to what stackshot says; a row with the
 project but no mark pulled into a group."""
 
 from __future__ import annotations
@@ -49,8 +49,8 @@ def test_a_row_that_got_a_role_is_an_agent_and_stackshot_decides():
     rows = [row("example-pink", project="projects/alpha", no_role="1", role="back")]
     key, s = grouped(rows, ["example-pink"], {"example-pink": {"role": "back", "project": "projects/beta"}})["example-pink"]
     assert key == "projects/beta" and s["role"] == "back" and not UR.counts_unread(s)
-    key, _ = grouped(rows, ["example-pink"])["example-pink"]
-    assert key == S.UNREGISTERED   # the mark is stale (a role was given): the row's project is not used for it
+    key, s = grouped(rows, ["example-pink"])["example-pink"]
+    assert (key, s["role"]) == ("projects/alpha", "back")   # the roles map misses it: the row names project and role
 
 
 def test_the_roles_map_wins_when_it_names_the_session():
