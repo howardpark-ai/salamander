@@ -426,14 +426,16 @@ console.log(JSON.stringify([chatBackShow({ text: "t", ready: 5, jump }, "chat-te
 
 
 @needs_node
-def test_a_press_on_a_ready_row_sends_its_reply_to_the_chat_then_opens_it_the_keys_do_the_same_and_a_link_or_a_row_without_a_jump_does_not():
+def test_a_press_on_a_ready_row_releases_its_held_reply_then_opens_it_the_keys_do_the_same_a_link_does_not_and_a_row_without_a_jump_says_nothing_to_show():
     got = helpers(r"""
 const opened = [], posts = [], marks = [];
 const openAt = (...a) => opened.push(a);
 const loadChatMarks = () => marks.push(1);
 let answer = { ok: true };
-const apiFetch = async (url, opts) => { posts.push([url, opts.method, JSON.parse(opts.body)]); return answer; };
-chatView.confirming = new Set(); chatView.ui = { waitNote: { textContent: "" } };
+const taps = [];   // every tap is logged to api/debug/ready-tap, apart from the release posts
+const apiFetch = async (url, opts) => { if (url === "api/debug/ready-tap") { taps.push(JSON.parse(opts.body)); return { ok: true }; } posts.push([url, opts.method, JSON.parse(opts.body)]); return answer; };
+globalThis.document = { querySelector: () => null }; globalThis.CSS = { escape: (x) => x };   // the reply is held back: not in the thread
+chatView.confirming = new Set(); chatView.ui = { waitNote: { textContent: "" }, onitNote: { textContent: "" } };
 const jump = { pos: 4096, uuid: "u-1", session: "sid-1" };
 const row = chatBackRow({ text: "t", at: 1, ready: 5, jump }, 2000), none = chatBackRow({ text: "t", at: 1, ready: 5 }, 2000), work = chatBackRow({ text: "t", at: 1, jump }, 2000);
 const link = { closest: (s) => (s === "a, button" ? {} : null) }, plainKid = { closest: () => null };
@@ -448,10 +450,11 @@ const settle = () => new Promise((r) => setImmediate(r));
   fire(row, "keydown", { target: row, key: " ", preventDefault() { prevented++; } }); await settle(); out.space = [posts.length, opened.length];
   fire(row, "keydown", { target: link, key: "Enter", preventDefault() { prevented++; } }); fire(row, "keydown", { target: row, key: "a", preventDefault() { prevented++; } }); await settle(); out.other = [posts.length, opened.length];
   out.prevented = prevented;
-  fire(none, "click", { target: plainKid }); fire(none, "keydown", { target: none, key: "Enter", preventDefault() {} }); await settle(); out.noJump = [posts.length, opened.length];
+  fire(none, "click", { target: plainKid }); fire(none, "keydown", { target: none, key: "Enter", preventDefault() {} }); await settle(); out.noJump = [posts.length, opened.length, chatView.ui.onitNote.textContent];
   out.working = (work.listeners.click || []).length + (work.listeners.keydown || []).length;
   answer = { ok: false }; fire(row, "click", { target: plainKid }); await settle();
-  out.refused = [posts.length, opened.length, chatView.ui.waitNote.textContent, marks.length];
+  out.refused = [posts.length, opened.length, chatView.ui.onitNote.textContent, marks.length];
+  await settle(); out.taps = taps.map((t) => [t.row, t.state, t.found, t.showed, t.hasReply]);
   console.log(JSON.stringify([opened, posts, out]));
 })();
 """)
@@ -459,19 +462,22 @@ const settle = () => new Promise((r) => setImmediate(r));
     assert opened == [["chat-test-ada", "u-1", {"pos": 4096, "session": "sid-1", "chat": True}]] * 3   # chat: the press stays on the chat view (openAt)
     assert posts == [["api/chat/released", "POST", {"session": "chat-test-ada", "uuid": "u-1", "undo": False}]] * 4
     # a working row has only the long press's own click guard; a refusal opens nothing and reads the list again
-    assert out == {"click": [1, 1], "link": [1, 1], "enter": [2, 2], "space": [3, 3], "other": [3, 3], "prevented": 2, "noJump": [3, 3], "working": 1,
-                   "refused": [4, 3, "Could not change that. The list was read again.", 4]}
+    assert out == {"click": [1, 1], "link": [1, 1], "enter": [2, 2], "space": [3, 3], "other": [3, 3], "prevented": 2, "noJump": [3, 3, "No reply to show for this line yet."], "working": 1,
+                   "refused": [4, 3, "Could not change that. The list was read again.", 4],
+                   # every tap is logged once: the three presses and the refused one on the row (held back, shown or failed), the two on the row with no reply (a note)
+                   "taps": [["at-1", "ready", "held", "opened", True]] * 3 + [["at-1", "ready", "nothing", "note", False]] * 2 + [["at-1", "ready", "held", "failed", True]]}
 
 
 @needs_node
-def test_a_released_row_is_gray_has_no_press_of_its_own_and_an_undo_button_that_takes_the_reply_out_again():
+def test_a_released_row_is_gray_has_no_press_of_its_own_and_an_undo_button_that_makes_it_ready_again_and_leaves_the_shown_reply():
     got = helpers(r"""
 const posts = [], marks = [], layer = [];
 const loadChatMarks = () => marks.push(1);
 globalThis.SalaThreadLayer = { refresh: () => layer.push(1) };
-const apiFetch = async (url, opts) => { posts.push([url, JSON.parse(opts.body)]); return { ok: true }; };
+const apiFetch = async (url, opts) => { if (url !== "api/debug/ready-tap") posts.push([url, JSON.parse(opts.body)]); return { ok: true }; };   // an undo is not logged as a tap
 const openAt = () => { throw new Error("an undo opens nothing"); };
-chatView.confirming = new Set(); chatView.ui = { waitNote: { textContent: "" } };
+chatView.confirming = new Set(); chatView.ui = { waitNote: { textContent: "" }, onitNote: { textContent: "" } };
+globalThis.document = { querySelector: () => null }; globalThis.CSS = { escape: (x) => x };
 const jump = { pos: 4096, uuid: "u-1", session: "sid-1" };
 const sent = chatBackRow({ text: "t", at: 1, ready: 5, jump, released: 9 }, 2000);
 const line = sent.kids[0], state = line.kids.filter((k) => k.cls.startsWith("back-state")).map((k) => [k.cls, k.text]), undo = line.kids.find((k) => k.cls === "back-undo");
@@ -481,7 +487,7 @@ const line = sent.kids[0], state = line.kids.filter((k) => k.cls.startsWith("bac
   console.log(JSON.stringify([sent.cls, sent.attrs, (sent.listeners.keydown || []).length, state, undo.tag, undo.attrs.type, undo.text, posts, layer.length, marks.length]));
 })();
 """)
-    # gray (the `released` class, never `ready`), not a button itself (no role, no key), the state word, and one Undo button that posts the undo, reads the thread and the list again
+    # gray (the `released` class, never `ready`), not a button itself (no role, no key), the state word, and one Undo button that posts the undo, reads the thread and the list again (the shown reply stays: nothing is opened)
     assert got[:4] == ["wait-row back-row released", {}, 0, [["back-state released", "In chat"]]]
     assert got[4] == "button" and got[6] == "Undo" and got[7:] == [[["api/chat/released", {"session": "chat-test-ada", "uuid": "u-1", "undo": True}]], 1, 1]
 
