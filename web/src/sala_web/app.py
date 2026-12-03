@@ -3004,8 +3004,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         patch = _validate_prefs(body)
         if isinstance(patch, str):
             return _err(400, patch)
-        is_owner = await run_in_threadpool(owners.is_owner, request)
-        if "v3Advanced" in patch and not is_owner:
+        # the owner check is a thread hop: only a patch that sets Advanced waits on it before the write, so the saves of a quick run of moves (the
+        # card order) keep the order they came in; the answer's own check comes after the write
+        if "v3Advanced" in patch and not await run_in_threadpool(owners.is_owner, request):
             return OW.refusal()   # the saved Advanced setting is the owner's to change (owner.py)
         async with prefs_lock:
             prefs = await run_in_threadpool(_read_prefs, prefs_path)
@@ -3016,6 +3017,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 await run_in_threadpool(_write_prefs, prefs_path, prefs)
             except OSError as e:
                 return _err(500, f"could not save prefs: {e.strerror or e}")
+        is_owner = await run_in_threadpool(owners.is_owner, request)
         return JSONResponse({"ok": True, **prefs, **({} if is_owner else {"v3Advanced": False})})
 
     async def post_read(request: Request) -> Response:
