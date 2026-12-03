@@ -585,3 +585,10 @@ def test_the_all_chip_and_the_scope_tags_fit_a_phone_and_a_desktop(sala, served,
                                   " return r.width > 0 && r.left >= s.left - 1 && r.right <= s.right + 1; }); })()")
         assert inside, width
     assert sorted(v for v in tags(browser).values() if v) == ["beta", "gamma"] and len(tags(browser)) == 8
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

@@ -308,3 +308,10 @@ def test_a_hand_set_reason_with_its_who_and_day_reads_once_on_the_overview_card(
     assert wait_for(browser, "document.querySelectorAll('#q-cards .q-dormant-line').length === 2")
     lines = browser.evaluate("[...document.querySelectorAll('#q-cards .q-dormant-line')].map((l) => l.textContent)")
     assert sorted(lines) == ["No credit on the API key since Tue Jan 6th", "Usage check refused since Mon Jan 5th"], lines
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

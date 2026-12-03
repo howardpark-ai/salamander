@@ -829,3 +829,9 @@ def test_a_draft_emptied_by_hand_is_dropped_and_one_of_the_first_build_is_carrie
     browser.evaluate("setText('y'.repeat(25000)); saveDraft(); ''")
     assert browser.evaluate(f"localStorage.getItem('salaweb.draft.{A}').length") == 20000
 
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

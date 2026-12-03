@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from conftest import CHAT_READY, NAME
 from test_composer_touch_row import resize
 
@@ -47,6 +49,7 @@ def settle(browser, want: str) -> dict:
         time.sleep(0.05)
 
 
+@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_closed_phone_drawer_is_hidden_and_no_fixed_box_lies_over_the_top(served, browser):
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)

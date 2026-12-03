@@ -207,3 +207,10 @@ def test_on_a_phone_the_rows_are_cards_and_the_buttons_and_headings_are_touch_si
     assert min(m["chips"]) >= 40 and all(h["h"] >= 40 for h in m["heads"]), m
     assert all(h["w"] >= m["wrap"] - 2 for h in m["heads"]), m   # a heading is the card's full width
     assert set(m["dash"]) == {"none"}, m                         # a card leaves the dash out
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

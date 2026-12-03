@@ -222,3 +222,10 @@ def test_on_a_mac_ctrl_v_stays_xterms_and_sends_0x16(real):
     press(b, "v", "KeyV", 86, CTRL, commands=["paste"])
     assert real["pane"].wait_for("^V") is True              # xterm sent 0x16 and cancelled the event: no paste
     assert "must-not-appear" not in real["pane"].text()
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

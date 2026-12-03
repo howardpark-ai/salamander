@@ -382,3 +382,10 @@ def test_the_header_is_not_touched(served, browser):
     """No element is added to the session header for this (its fold is measured to the pixel: test_header_fold.py)."""
     open_list(browser, served)
     assert browser.evaluate("[...document.querySelectorAll('#top *')].filter((e) => e.matches('[draggable], .sess-more, .handle')).length") == 0
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

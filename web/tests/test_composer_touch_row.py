@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from conftest import CHAT_READY, NAME
 
 # The viewport override reaches the renderer a moment after its DevTools call returns: wait until the page is that wide.
@@ -45,6 +47,7 @@ def resize(browser, width: int, height: int, mobile: bool) -> None:
         time.sleep(0.05)
 
 
+@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_a_phone_keeps_the_one_line_row_at_48px_with_a_30px_send_and_a_44px_tap_area(served, browser):
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
@@ -59,6 +62,7 @@ def test_a_phone_keeps_the_one_line_row_at_48px_with_a_30px_send_and_a_44px_tap_
     assert m["shell"] >= 44, m                   # the other controls keep the 44 px of --ctl
 
 
+@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_a_desktop_keeps_the_row_at_50px_and_the_send_button_at_32px_with_no_extra_tap_area(served, browser):
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)

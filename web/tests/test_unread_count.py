@@ -759,3 +759,10 @@ def test_the_sidebar_text_describes_the_count():
     readme = (pathlib.Path(__file__).parent.parent / "README.md").read_text()
     assert "The unread reply count" in readme and "unread_count" in readme and "read-state.json" in readme and "POST /api/read" in readme
     assert "The New chip" not in readme
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

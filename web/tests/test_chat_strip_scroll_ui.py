@@ -121,3 +121,10 @@ def test_the_second_list_keeps_its_scroll_through_a_read_with_the_same_data_and_
     assert top_of(browser, "onit") == at
     click(browser, MOVE_TAB)                                        # the other list is where it was left
     wait(browser, f"!{panel('wait')}.hidden")
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

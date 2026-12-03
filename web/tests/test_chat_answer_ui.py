@@ -1048,3 +1048,10 @@ def test_another_sessions_page_has_nothing_of_it_also_after_the_chat(served, bro
     until(lambda: len(frames.loads) == loads + 1, f"the thread opened again makes its card's frame again, and the strip keeps its own: {frames.loads}")
     time.sleep(0.5)
     assert len(frames.loads) == loads + 1, frames.loads
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

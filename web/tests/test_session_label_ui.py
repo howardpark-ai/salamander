@@ -121,3 +121,10 @@ def test_a_long_label_never_scrolls_the_page_sideways(served, browser, monkeypat
         assert got["doc"] <= got["vw"] and got["inside"], (w, got)      # cut by the ellipsis inside the bar, the page never wider than the screen
         assert got["text"] == long and got["cut"], (w, got)             # the whole label is in the text, only the drawing is cut
         check(browser.evaluate(MEASURE), f"{w} px, a {len(long)}-character label")   # the measure of the thread test: no box, the label's span included, ends outside the window
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

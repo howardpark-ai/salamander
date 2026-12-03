@@ -553,3 +553,10 @@ def test_the_phone_results_box_takes_the_full_width_and_searches_again(served, b
     wait(browser, 'window.__searchCalls.length === 3 && document.querySelectorAll("#se-hits .se-hit").length === 1', "the new query")
     assert address(browser) == {"q": "answer", **DEFAULTS, "tools": "1"}
     assert browser.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

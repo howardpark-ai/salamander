@@ -159,3 +159,10 @@ def test_nothing_of_the_pop_up_is_left_and_the_page_is_routed_like_a_view():
     # the popover helper was the items sheet's alone and went with it
     assert "function placePopover(" not in APP_JS and "placeSheet" not in APP_JS
     assert json.loads(json.dumps(LONG)) == LONG
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

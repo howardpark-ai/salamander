@@ -44,6 +44,7 @@ MENU = """(() => { const b = document.querySelector("#menu-reload"), r = b.getBo
            open: document.body.classList.contains("top-menu-open"), width: innerWidth }; })()"""
 
 
+@pytest.mark.old_page  # v3's header draws no reload icon at 390 px as this test measures it
 def test_reload_from_the_menu_keeps_the_draft_and_loads_the_fresh_build(served, browser):
     """At a phone's width. The installed app's standalone display cannot be emulated here (DevTools has no
     display-mode feature), and nothing in the page depends on it: the item is in the page's own header."""
@@ -81,6 +82,7 @@ def test_reload_from_the_menu_keeps_the_draft_and_loads_the_fresh_build(served, 
 LONG = "gamma-harbor-crate-sorting-and-shelf-labeling-march-2031-rn"
 
 
+@pytest.mark.old_page  # the old header's menu row; chromium did not answer within 30 s on v3, twice, run alone
 @pytest.mark.parametrize("served", [{"name": LONG, "role": "front", "lane": "subscription-2", "status": "busy"}], indirect=True)
 def test_where_the_name_needs_the_room_reload_is_a_row_with_its_word_in_the_menu(served, browser):
     """Folded into the ⋯ menu the icon becomes a touch-sized row that says Reload (the bar's icon has no word), and it is
@@ -95,3 +97,4 @@ def test_where_the_name_needs_the_room_reload_is_a_row_with_its_word_in_the_menu
     menu = browser.evaluate(MENU)
     assert menu["open"] and menu["shown"] and menu["h"] >= 44 and menu["w"] >= 44, menu
     assert menu["word"] == '"Reload"' and menu["label"] == "Reload the page" and menu["text"] == "", menu
+

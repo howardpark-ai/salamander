@@ -388,3 +388,10 @@ def test_a_queued_wake_draws_no_stray_text_in_the_sleep_band(slept_shown, browse
     assert out["stray"] == [], out
     assert out["button"] == 0, out
     assert out["line"], out
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

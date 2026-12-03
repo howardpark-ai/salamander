@@ -245,3 +245,10 @@ def test_a_held_request_the_page_cancels_fails_with_the_pages_own_account_of_it(
     assert any("Fetch.requestPaused" in x and asked in x and x.endswith("Fetch.continueRequest REFUSED") for x in lines), got.value
     assert any("Network.loadingFailed" in x and asked in x and '"canceled": true' in x for x in lines), got.value
     assert any(x.startswith("page now: ") and '"readyState": "complete"' in x for x in lines), got.value
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

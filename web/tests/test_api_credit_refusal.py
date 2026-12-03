@@ -232,3 +232,10 @@ def test_the_page_of_a_row_in_sala_s_record_still_says_the_form_line(xdg, stub_s
         p = open_lane(browser, page(), f"#lane={word}", ready=DORMANT_READY)
         assert p["chip"] == "dormant" and p["line"] == NOT_OFFERED, p
         assert p["usage"]["dormant"] == ["No credit on the API key since Tue Jan 6th"], p["usage"]
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

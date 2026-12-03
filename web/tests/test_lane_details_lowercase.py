@@ -86,3 +86,10 @@ def test_the_details_link_is_the_cards_plain_text_colour_and_not_the_lane_labels
 def test_the_details_link_keeps_its_hover_underline_and_focus_ring():
     assert "#overview-pane .q-details:hover { text-decoration: underline; }" in CSS
     assert "#overview-pane .q-details:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }" in CSS
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

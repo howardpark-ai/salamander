@@ -25,7 +25,7 @@ import time
 
 import pytest
 
-from conftest import CHAT_READY, NAME, old_url, transcript_file, transcript_line
+from conftest import CHAT_READY, NAME, transcript_file, transcript_line
 from test_board_items_ui import wait_for
 from test_composer_attach import WAIT_CHIPS
 from test_unread_filter import SIDE_IN, show_panel
@@ -99,7 +99,7 @@ def open_page(browser, served, monkeypatch, size, doc=None, chat=NAME, hash_=Non
     else:   # a desktop: the sidebar pinned open
         browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": False})
         browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
-        browser.send("Page.navigate", {"url": old_url(url)})
+        browser.send("Page.navigate", {"url": url})
     browser.wait_ready(CHAT_READY if ready else "")
 
 
@@ -432,3 +432,10 @@ def test_no_sideways_scroll_with_hostile_text_in_the_thread_the_strip_and_the_en
     m = browser.evaluate(MEASURE)
     assert m["vw"] == width and m["waiting"] == 3 and m["motion"] == 6 and m["msgs"] >= 2, m
     check(m, f"{width} px, drawer {'open' if drawer else 'shut'}")
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

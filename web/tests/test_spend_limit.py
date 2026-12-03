@@ -378,6 +378,7 @@ def test_no_file_or_a_bad_one_leaves_the_card_as_it_is_with_no_error(world, aws,
     assert c["figure"] == "$1.00" and c["err"] is None and c["warns"] == [] and "Limit" not in c["text"], c
 
 
+@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_other_lane_and_the_details_page_have_no_strip(world, aws, page, browser):
     state(aws, email_days_ago=3)
     open_card(world, aws, page, browser)

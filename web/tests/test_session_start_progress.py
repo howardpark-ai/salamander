@@ -155,3 +155,10 @@ def test_at_ready_open_is_the_primary_button_with_the_focus(sala, served, browse
     assert o["focused"], g                                            # so Enter opens it
     key(browser, "Enter", "Enter", 13, "\r")
     assert wait_for(browser, f"SalaAddress.here() === '#s={FORMS[p]['name']}'", 5.0), snap(browser, p)
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

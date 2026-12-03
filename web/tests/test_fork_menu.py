@@ -170,3 +170,10 @@ def test_the_session_header_has_nothing_added_for_it(sala, served, browser):
     open_list(browser, served)
     assert browser.evaluate("document.querySelectorAll('#top .sess-more, #top .row-menu, #top [href^=\"side\"]').length") == 0
     assert browser.evaluate("[...document.querySelectorAll('#top-tools [href]:not(#v3-entry)')].length") == 0   # the one link in it is the old page's row to the new page
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

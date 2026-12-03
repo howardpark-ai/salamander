@@ -53,7 +53,7 @@ def test_config_carries_the_build_version(env):
     assert re.fullmatch(r"[0-9a-f]{12}", v) and re.fullmatch(r"[0-9a-f]{12}", sv)  # a hash of the page's files, not a time or a commit
     assert r.headers["cache-control"] == "no-store"
     # the page carries the same versions, so a freshly loaded page never sees itself as outdated
-    html = env["client"].get("/old/").text
+    html = env["client"].get("/").text
     assert f'<meta name="sala-web-version" content="{v}">' in html
     assert f'<meta name="sala-web-styles" content="{sv}">' in html
     assert "{{" not in html

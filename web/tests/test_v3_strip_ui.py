@@ -246,7 +246,7 @@ def test_titles_are_in_the_text_colour_tall_enough_and_cut_with_an_ellipsis(serv
 
 
 def test_the_old_page_keeps_its_links_and_has_no_button_or_facts(served, browser, monkeypatch):
-    open_v3(browser, served, monkeypatch, DESKTOP, path="#s=" + NAME)
+    open_v3(browser, served, monkeypatch, DESKTOP, path="old/#s=" + NAME)
     got = browser.evaluate("""({ buttons: document.querySelectorAll('#chat-strip-wait .v3-title').length, facts: document.querySelectorAll('#chat-strip-wait .v3-facts').length,
       links: [...document.querySelectorAll('#chat-strip-wait .wait-subj a.wait-link')].map((a) => [a.getAttribute('target'), a.getAttribute('href')]) })""")
     assert got["buttons"] == 0 and got["facts"] == 0 and len(got["links"]) == 4 and all(t == "_blank" and h for t, h in got["links"]), got

@@ -303,3 +303,10 @@ def test_a_slack_agent_is_hidden_like_a_background_agent_and_has_no_count(served
     assert browser.evaluate(chip) is None
     browser.evaluate("location.hash = '#sessions'; ''")
     wait_rows(browser, plain)
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

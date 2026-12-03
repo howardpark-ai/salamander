@@ -162,3 +162,10 @@ def test_the_usage_card_has_no_status_pill_the_page_head_has_one_and_the_overvie
     stub_sala.mode("fail")
     p = open_lane(browser, page(), "#lane=subscription-1", width=width, ready="document.querySelector('#ld-record .ld-none')")
     assert p["headPills"] == 0 and p["usage"]["chips"] == [] and p["usage"]["emptyHeadKids"] == 0 and p["lineShown"], p
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

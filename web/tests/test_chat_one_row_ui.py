@@ -174,3 +174,10 @@ def test_a_tap_changes_neither_the_box_nor_the_font_of_a_row_and_a_frame_that_sa
     title(browser, 2)
     wait(browser, f"!{row(2)}.classList.contains('ans-open')")
     assert look(browser, 2) == second
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

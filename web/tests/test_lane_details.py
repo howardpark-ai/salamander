@@ -454,3 +454,10 @@ def test_a_reload_keeps_the_lane_page(stub_sala, served, browser):
     assert wait_for(browser, "typeof nav !== 'undefined' && !!nav.cur && document.body.classList.contains('lane-open') && !!document.querySelector('#ld-record dl')", 15.0)
     settle(browser)
     assert hist(browser)["hash"] == "#lane=subscription-1"
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

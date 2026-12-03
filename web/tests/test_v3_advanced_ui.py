@@ -211,6 +211,7 @@ def test_the_daily_overview_draws_the_fleet_line_and_the_count_with_the_agents_p
 
 
 # ── the Search page ──────────────────────────────────────────────────────────
+@pytest.mark.old_page   # compares with the old page
 def test_the_search_request_from_v3_carries_the_scope_and_the_background_box_and_the_old_page_s_does_not(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, "/v3/search?q=needle", False, ready="", scripts=[SEARCH_STUB])
     assert wait_for(browser, "window.__searchCalls.length >= 1", 20.0)
@@ -225,6 +226,7 @@ def test_the_search_request_from_v3_carries_the_scope_and_the_background_box_and
 
 
 # ── the old page ─────────────────────────────────────────────────────────────
+@pytest.mark.old_page
 def test_the_old_page_has_no_gate_no_fleet_line_and_every_piece_in_it(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, "/overview", False, ready="", peers=False)
     assert wait_for(browser, "document.body.classList.contains('overview-open')", 20.0)

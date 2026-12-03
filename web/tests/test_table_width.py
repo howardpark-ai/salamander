@@ -150,3 +150,10 @@ def test_a_sleepers_row_is_short_and_a_table_that_fits_stays_a_table(served, bro
     phone = browser.evaluate(f"({MEASURE})('#sp-table')")
     assert phone["folded"] and not phone["header"], f"short rows at 390 px are cards: {phone}"
     assert phone["table"]["sw"] <= phone["table"]["cw"] and phone["wrap"]["sw"] <= phone["wrap"]["cw"]
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

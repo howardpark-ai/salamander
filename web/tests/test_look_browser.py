@@ -153,3 +153,10 @@ def test_controls_are_44_px_under_a_finger_and_32_px_under_a_mouse(served, brows
     browser.touch()
     finger = browser.evaluate(TOUCH_SIZES)
     assert finger["coarse"] and finger["ctl"] == "44px" and finger["send"] == [30, 30] and finger["shell"][1] >= 44, finger
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

@@ -271,3 +271,10 @@ def test_a_frame_that_loads_another_page_drops_the_offer(fake):
     assert until(fake, "document.querySelector('#terminal-pane .term-copy-offer')") is True
     fake.evaluate("document.querySelector('#terminal-pane iframe').dispatchEvent(new Event('load')); 1")
     assert until(fake, "!document.querySelector('#terminal-pane .term-copy-offer')", 5) is True
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

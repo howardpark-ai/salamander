@@ -21,6 +21,9 @@ import pytest
 
 from machines_world import settings as world_settings, world
 
+# v3 draws the Usage and Machines views only with Advanced on: the owner of these views has it on
+pytestmark = pytest.mark.usefixtures("advanced")
+
 SHOTS = os.environ.get("SALA_MACHINES_SHOTS")
 DESKTOP = {"width": 1280, "height": 1600, "deviceScaleFactor": 1, "mobile": False}
 PHONE = {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True}

@@ -227,3 +227,10 @@ def test_a_real_sleeper_that_is_open_stays_listed(slept, browser):
     assert browser.evaluate(BOX) is False                                  # the box is off, the open sleeper is listed all the same
     browser.evaluate("location.hash = '#sessions'; ''")
     assert wait_for(browser, SIDEBAR_ROW % json.dumps(NAME) + " === null", 10.0)
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

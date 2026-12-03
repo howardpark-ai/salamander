@@ -217,3 +217,10 @@ def test_a_phone_gets_the_same_column_and_scrolls_to_reach_create(sala, served, 
     assert browser.evaluate("getComputedStyle(document.querySelector('.ns-foot')).position") == "static"            # no pinned foot on a phone
     browser.evaluate("document.querySelector('#ns-status').scrollIntoView({block: 'end'}); ''")
     assert browser.evaluate("document.querySelector('#ns-status').getBoundingClientRect().bottom <= innerHeight + 1")   # a pixel of slack: the scroll position is a whole pixel, the status's text lines are not
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

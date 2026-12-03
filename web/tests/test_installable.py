@@ -84,7 +84,7 @@ def test_index_covers_the_whole_screen_in_the_themes_colours(client):
     """The installed app (standalone: no browser bar) showed light bars above and below a dark page (on Android a white strip
     showed at the bottom): the status bar and the strip behind the gesture bar take the
     theme-color meta, which was the light page colour whatever the theme."""
-    html = client.get("/old/").text
+    html = client.get("/").text
     bg = theme_bgs()
     assert f'<meta name="theme-color" content="{bg["light"]}" media="(prefers-color-scheme: light)">' in html
     assert f'<meta name="theme-color" content="{bg["dark"]}" media="(prefers-color-scheme: dark)">' in html
@@ -182,7 +182,7 @@ def test_service_worker_has_no_fetch_handler_but_still_installs_and_takes_over(c
 
 
 def test_index_links_the_manifest_with_credentials_the_theme_color_and_the_apple_icon(client):
-    html = client.get("/old/").text
+    html = client.get("/").text
     assert '<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">' in html
     m = manifest_of(client)
     assert f'<meta name="theme-color" content="{m["theme_color"]}" media="(prefers-color-scheme: dark)">' in html

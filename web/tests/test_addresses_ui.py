@@ -128,3 +128,10 @@ def test_under_a_path_prefix_the_addresses_stay_inside_it(prefixed, served, brow
     browser.wait_ready(CHAT_READY)
     assert browser.evaluate(AT) == f"{PREFIX}/old/s/{NAME}" and browser.evaluate(MISPLACED) == []
     assert prefixed == [], "every address the page asked for was under the prefix"
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

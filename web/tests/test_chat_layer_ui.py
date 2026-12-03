@@ -1489,3 +1489,10 @@ def test_a_result_of_an_earlier_transcript_of_the_session_opens_in_place_too(ser
     lit = browser.evaluate("(() => { const m = document.querySelector('#chat > .msg.search-hit'); return [m.dataset.uuid, m.textContent, "
                            "[...document.querySelectorAll('#chat > .msg')].indexOf(m)]; })()")
     assert lit[0] == old[1]["uuid"] and "The older answer about charging." in lit[1] and lit[2] == 0
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

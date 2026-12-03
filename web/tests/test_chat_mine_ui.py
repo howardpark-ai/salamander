@@ -360,3 +360,10 @@ def test_the_one_help_button_says_what_the_open_list_holds(served, browser, monk
     pressed(browser, [NOTE])
     click(browser, MOVE_TAB)
     pressed(browser, [MOVE_NOTE, MINE_NOTE])
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

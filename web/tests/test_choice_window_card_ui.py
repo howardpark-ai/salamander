@@ -75,3 +75,10 @@ def test_a_busy_session_is_never_asked(served, browser, monkeypatch):
     time.sleep(1.5)
     assert browser.evaluate("window.__gets.length") == 0
     assert browser.evaluate("!document.querySelector('#chat > .q-card')")
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

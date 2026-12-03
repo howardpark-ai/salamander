@@ -240,6 +240,7 @@ def test_the_menu_holds_five_sections_in_order_and_the_version_line_last(served,
 
 
 @pytest.mark.parametrize("size", SIZES)
+@pytest.mark.old_page
 def test_the_old_page_s_menu_is_as_it_was(served, browser, monkeypatch, size):
     menu_at(browser, served, monkeypatch, size, v3=False)
     m = browser.evaluate(ROWS)
@@ -625,6 +626,7 @@ def test_v3_hides_thinking_and_tool_folds_with_show_tools_saved_true_and_leaves_
     assert prefs_of(served)["showTools"] is True, "the saved choice is not changed by the page at /v3"
 
 
+@pytest.mark.old_page
 def test_the_old_page_keeps_its_toggle_and_shows_the_folds_with_show_tools_saved_true(served, browser, monkeypatch):
     put_pref(served, {"showTools": True})
     menu_at(browser, served, monkeypatch, PHONE, v3=False)
@@ -668,6 +670,7 @@ def median_open(browser, served, monkeypatch, size, v3) -> float:
 
 
 @pytest.mark.parametrize("size", SIZES)
+@pytest.mark.old_page   # compares with the old page
 def test_opening_the_menu_takes_at_most_one_frame_more_than_at_the_root_and_costs_no_request(served, browser, monkeypatch, size):
     old = median_open(browser, served, monkeypatch, size, False)
     new = median_open(browser, served, monkeypatch, size, True)

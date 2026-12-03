@@ -487,3 +487,10 @@ def test_the_folded_shell_row_from_the_keyboard_leaves_the_focus_on_the_menu_but
     b.evaluate("document.querySelector('#shell-btn').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); ''")
     f = b.evaluate(FOLDED)
     assert not f["menuOpen"] and f["expanded"] == "true", f
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page

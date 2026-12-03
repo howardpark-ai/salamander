@@ -112,15 +112,15 @@ def test_the_interface_language_is_kept_and_named_in_the_served_page(env):
     """The language follows the person across browsers, so it is a pref: "en" (the default) or "ko". The served page names it in
     <html lang>, so the first paint is already in it; anything else is refused and a damaged saved value reads as English."""
     c = env["client"]
-    assert c.get("/api/prefs").json()["lang"] == "en" and '<html lang="en"' in c.get("/old/").text
+    assert c.get("/api/prefs").json()["lang"] == "en" and '<html lang="en"' in c.get("/").text
     r = c.put("/api/prefs", json={"lang": "ko"})
     assert r.status_code == 200 and r.json()["lang"] == "ko"
-    assert json.loads(env["file"].read_text())["lang"] == "ko" and '<html lang="ko"' in c.get("/old/").text
+    assert json.loads(env["file"].read_text())["lang"] == "ko" and '<html lang="ko"' in c.get("/").text
     for bad in ({"lang": "fr"}, {"lang": ""}, {"lang": None}, {"lang": True}, {"lang": ["ko"]}):
         assert c.put("/api/prefs", json=bad).status_code == 400, bad
     assert c.get("/api/prefs").json()["lang"] == "ko"
     env["file"].write_text(json.dumps({"lang": "xx"}))
-    assert c.get("/api/prefs").json()["lang"] == "en" and '<html lang="en"' in c.get("/old/").text
+    assert c.get("/api/prefs").json()["lang"] == "en" and '<html lang="en"' in c.get("/").text
 
 
 @pytest.mark.parametrize("body", [

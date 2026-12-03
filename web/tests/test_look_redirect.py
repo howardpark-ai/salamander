@@ -40,7 +40,7 @@ def test_v2_and_what_is_under_it_are_a_404_not_a_redirect(client, path):
 
 
 def test_the_page_and_the_static_files_have_no_v2_address(client):
-    page = client.get("/old/").text
+    page = client.get("/").text
     assert "/v2" not in page
     for name in ("app.js", "style.css"):
         assert "/v2" not in client.get("/static/" + name).text
@@ -53,7 +53,7 @@ def test_the_manifest_and_the_worker_are_served_at_the_root_and_the_page_links_t
     sw = client.get("/sw.js")
     assert sw.status_code == 200 and sw.content == (STATIC / "sw.js").read_bytes()
     assert sw.headers["content-type"].startswith("text/javascript") and sw.headers["cache-control"] == "no-cache"
-    assert 'rel="manifest" href="manifest.webmanifest"' in client.get("/old/").text
+    assert 'rel="manifest" href="manifest.webmanifest"' in client.get("/").text
     # the script registers the worker from the site root
     app = client.get("/static/app.js").text
     assert 'if ("serviceWorker" in navigator)' in app and 'register("sw.js"' in app.replace("'", '"')
@@ -67,7 +67,7 @@ def test_the_code_font_is_served_with_a_font_type_and_its_licence_travels_with_i
     lic = client.get("/static/fonts/OFL.txt")
     assert lic.status_code == 200 and "SIL OPEN FONT LICENSE" in lic.text.upper()
     # the page names exactly this address, relative
-    assert 'url("static/fonts/D2Coding-Regular.woff2")' in client.get("/old/").text
+    assert 'url("static/fonts/D2Coding-Regular.woff2")' in client.get("/").text
     # a path out of the tree is a 404
     for evil in ("..%2fapp.py", "%2e%2e/app.py", "fonts/..%2f..%2fapp.py"):
         assert client.get("/static/" + evil).status_code == 404, evil

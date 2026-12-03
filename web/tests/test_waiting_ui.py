@@ -300,6 +300,7 @@ def test_a_reload_draws_the_waiting_message_again_and_cancel_withdraws_it_on_the
     assert [m["state"] for m in server_list(browser, NAME)] == ["withdrawn"]
 
 
+@pytest.mark.old_page   # opens the sleeper through test_sleeping_sessions.open_page, which waits for the old sidebar list
 def test_a_sleepers_message_is_held_by_the_server_and_a_reload_follows_the_same_wake(readable, wake, browser):
     wake.mode("queued")
     wake.op("queued")

@@ -121,3 +121,10 @@ def test_the_ultra_card_draws_no_cloud_credit_row_even_when_an_answer_still_carr
     assert wait_for(browser, "!!document.querySelector('#q-cards .q-row .q-pct')")
     assert browser.evaluate("document.querySelectorAll('#q-cards .q-cloud').length") == 0
     assert "Cloud credit" not in browser.evaluate("document.getElementById('q-cards').textContent")
+
+
+# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
+# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
+import pytest as _pytest  # noqa: E402
+
+pytestmark = _pytest.mark.old_page
