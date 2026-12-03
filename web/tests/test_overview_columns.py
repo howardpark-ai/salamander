@@ -110,10 +110,10 @@ def open_overview(served, browser, dark: bool = True) -> None:
 def test_the_table_has_an_effort_column_right_after_model_and_no_project_column():
     keys = re.findall(r'<th data-key="(\w+)" aria-sort="none"><button type="button"(?: data-i18n="[\w.]+")?>(\w+)</button></th>', INDEX.split('id="ov-schedules"')[0])   # the Agents tab's table; the Schedules tab has its own
     assert keys == [("name", "Agent"), ("role", "Role"), ("surface", "Surface"), ("status", "Status"),
-                    ("model", "Model"), ("effort", "Effort"), ("lane", "Lane")], keys
-    assert '<td colspan="7" class="sp-empty"' in INDEX
+                    ("model", "Model"), ("effort", "Effort"), ("lane", "Lane"), ("board", "Board")], keys
+    assert '<td colspan="8" class="sp-empty"' in INDEX
     js = (STATIC / "sessions.js").read_text()
-    assert "c.colSpan = 7;" in js and '" @ "' not in js   # the effort is no longer glued to the model
+    assert "c.colSpan = 8;" in js and '" @ "' not in js   # the effort is no longer glued to the model
 
 
 @pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
@@ -189,7 +189,7 @@ def test_sort_by_effort_level_and_by_model(served, browser):
     assert click(browser, "model") == "ascending"
     assert names(browser) == ["s-max", "s-low", "s-none", "s-alias", "s-high", "s-medium", "s-odd", "s-noreply"]
     sorts = browser.evaluate("""[...document.querySelectorAll("#sp-table th")].map((th) => th.getAttribute("aria-sort"))""")
-    assert sorts == ["none", "none", "none", "none", "ascending", "none", "none"], sorts
+    assert sorts == ["none", "none", "none", "none", "ascending", "none", "none", "none"], sorts
     assert click(browser, "model") == "descending"
     assert names(browser) == ["s-odd", "s-medium", "s-high", "s-alias", "s-none", "s-low", "s-max", "s-noreply"]
     # the sorted header shows its arrow
@@ -224,7 +224,7 @@ def check_no_page_overflow(m: dict, vw: int) -> None:
     assert m["vw"] == vw, m
     assert m["docScroll"] <= vw and m["bodyScroll"] <= vw and m["paneScroll"] <= m["paneClient"], m
     assert 0 <= m["wrapLeft"] and m["wrapRight"] <= vw, m
-    assert [t["key"] for t in m["ths"]] == ["name", "role", "surface", "status", "model", "effort", "lane"], m
+    assert [t["key"] for t in m["ths"]] == ["name", "role", "surface", "status", "model", "effort", "lane", "board"], m
 
 
 @pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws

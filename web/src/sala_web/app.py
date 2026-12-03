@@ -62,7 +62,9 @@ none itself):
                                   (state_dir/read-state.json, so the phone and the desktop agree; unread.py)
   GET  /api/overview              the same sessions as flat rows in sidebar order, each with the model and effort its
                                   pane runs now (its command line, else sala's record, else its latest reply; a bare
-                                  alias resolved to the exact version as the claude binary it runs resolves it)
+                                  alias resolved to the exact version as the claude binary it runs resolves it) and its
+                                  "board": the board whose project record lists the agent (the home board's name, read live
+                                  from stackshot's roles; two joined with " + " if two records list it; "none" if none does)
   GET  /api/lane-names            the lanes' display names as sala says them (lanenames.py): {"lanes": [{"code", "display", "aliases"}]},
                                   from `sala lane names --json`, else the lane-names.json sala writes in its state dir, else the
                                   codes alone (display = code); this app holds no display name of its own, and the page reads each
@@ -1103,7 +1105,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
                              "rolesError": roles.last_error})
 
     def _overview_rows(r: dict[str, dict], types: dict[str, str] | None) -> list[dict]:
-        rows = S.overview_rows(_live_and_sleeping(), r, S.side_records(settings.sala_state_dir / "side"), types)
+        # the project record is the home board's: an agent the roles map gives a project is on that board
+        rows = S.overview_rows(_live_and_sleeping(), r, S.side_records(settings.sala_state_dir / "side"), types,
+                               S.agent_boards({settings.home_board or "board": r}))
         records = S.sala_models(settings.sala_models)  # read once per poll; {} when sala keeps no record
         # what the CLI follows with no flag and no record: the default lane's settings.json, as the New session
         # form reads it; one small file, read once per poll like the record ("" for what it cannot read: no default)

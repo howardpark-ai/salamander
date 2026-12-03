@@ -109,8 +109,12 @@ the controls are 40 px high at least), and the same fold is the safety where the
 (`overflow: clip`). `tests/test_agents_no_sideways_scroll.py` holds it for the plain list and for each grouping, at 1920 to 320 px with long names,
 models and lanes; `tests/test_table_width.py` holds both tables with sleeping rows.
 
-**The columns and Group by.** The Agents table's columns are Agent, Role, Surface, Status, Model, Effort and Lane; there is no Project column, the project
-(`scope/project`, or "unregistered") is the tooltip of the agent's name, and the lane page's table has the same columns. **Surface** says where a front
+**The columns and Group by.** The Agents table's columns are Agent, Role, Surface, Status, Model, Effort, Lane and Board; there is no Project column, the project
+(`scope/project`, or "unregistered") is the tooltip of the agent's name, and the lane page's table has the same columns. **Board** (its words are the key `ui.col.board`, in both languages; last and
+narrow, 10 % of the table) is the board whose project record lists the agent: the row's `board` in `api/overview`, which is the home board's name (`SALA_WEB_HOME_BOARD`,
+else the last segment of stackshot's `board_url`, else the instance's name) for an agent the roles read from stackshot gives a project, `none` (drawn muted) for one in no
+record, and, if records of two boards ever list the same agent, both names joined with ` + ` so the fault shows. A board agent belongs to one board. The column sorts like the others,
+with `none` last either way, and a phone's card carries it after the lane. **Surface** says where a front
 agent answers its owner: `sala`, or `slack` (in the accent colour) for a row the server marks `surface: "slack"`, each after a 16 px icon (sala's own app icon,
 `static/icons/icon-192.png`, and the Slack logo, `static/icons/slack-logo.svg`, a trademark of Slack Technologies, LLC, kept with its notice in
 `static/icons/NOTICE.md`; decorative, the word beside it says it and is still the sort key); a back agent and a row with no role show a bare dash, with no

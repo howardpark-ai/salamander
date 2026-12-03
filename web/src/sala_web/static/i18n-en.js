@@ -606,6 +606,7 @@ window.SALA_I18N_EN = {
   "ui.cmp.replyDrop": "Stop replying to this line",
   "ui.cmp.replyTip": "Your next message goes out as a reply to this line. The line leaves the list once the message is accepted.",
   "ui.col.agent": "Agent",
+  "ui.col.board": "Board",
   "ui.col.project": "Project",
   "ui.col.surface": "Surface",
   "ui.hdr.chat": "Chat",
