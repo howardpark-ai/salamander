@@ -31,10 +31,12 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           #search?QUERY, #side=...); anything else is refused. On the board's own host (the web address in the setting SALA_STACKSHOT_WEB) only an item or canvas address is taken
           (path /<board>/items/N, /<board>/canvas/N, /items/N or /canvas/N); the page opens an item address in its item sheet. Without --link the page links the first chat reply at or after the done time.
           On a turn the owner did not start that can be a reply he never sees, so the chat session's done without --link prints a warning on stderr (the line is still marked done, exit 0).
-  ready   marks an open line ready, by its exact text or by its number in `list`: the answer is there. The line stays OPEN (it is not moved to the done
-          list, and it still counts against the 8) and stores "ready": the time, epoch seconds; a second ready on the same line keeps the first time. Run it
-          before the final reply of the turn that finishes the work, so the first final reply after it is the answer. The selector, the lock and the refusals are
-          done's (an unknown line, and a line already done, are refused). For any session but the chat session no page shows the line, so ready takes it off, as done does.
+  ready   marks an open line ready, by its exact text or by its number in `list`: the work is done; no answer is written ahead, and the owner's tap on the
+          row sends you a turn, which you answer then. The line stays OPEN (it is not moved to the done list, and it still counts against the 8) and stores
+          "ready": the time, epoch seconds; a second ready on the same line keeps the first time. The tap sends `[ready-tap] <time it became ready> <the ready word> · <the line>`
+          and a short follow-up question asking how it went, as a new turn of the owner (queued while you work); answer it from live state, with times relative to now. Write only a
+          one-line stub as the final reply of the turn that marks it ready: the chat page keeps that reply out while the line is open. The selector, the lock and the
+          refusals are done's (an unknown line, and a line already done, are refused). For any session but the chat session no page shows the line, so ready takes it off, as done does.
   drop    takes a line off outright, by its exact text or its number in `list`, from the strip and from the owner's "my turn" list, in any session
           the chat session included; it works on an open line and on a done line that waits for the owner. --why "<reason>" is required (3 to 200
           characters); it is printed in the result line and stored nowhere. Use drop for a wrong line, or a line whose answer goes to a board item
@@ -46,7 +48,7 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           prints the rows the strip derives on each read and never stores, each labeled "derived asked:" (the owner's last message with no reply while the
           session is busy) or "derived ready:" (a reply no line marks): the text, then "(not stored; ...)". They have no number, so `done N` keeps indexing
           the stored lines; --json adds them to the array as {"derived": "asked" or "ready", text, at, id, ...} as sala-web gives them (a ready one also has
-          ready and jump). Read-only, from sala-web's socket (SALA_WEB_SOCKET, else the runtime folder's sala-web/sala-web.sock): not reachable within 3 s, not
+          ready, and no jump). Read-only, from sala-web's socket (SALA_WEB_SOCKET, else the runtime folder's sala-web/sala-web.sock): not reachable within 3 s, not
           JSON, or on another chat session: nothing extra and nothing else changes.
 
   notify  the two reminders, for every session at once (--for NAME: one). A session whose OPEN line names an item (--item) that the board
@@ -66,7 +68,7 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           seconds (43200, twelve hours) while the line is still open. A line with NO item is held to the hour the owner is promised: SALA_MOTION_STALE_AFTER_NOITEM
           (3600; off or 0 turns it off) and SALA_MOTION_STALE_REPEAT_NOITEM (7200); its message says to answer now and mark it done, or, for a job that takes longer, to
           take the line off with `salamander motion drop N --why "<reason>"` and keep the job on its board item. A line whose item notice is due gets only that notice in the pass, and the notice starts the reminder's repeat clock too (it sets "nudged").
-          A READY line is open, but neither the item notice nor the reminder is sent for it: its answer is waiting, not missed.
+          A READY line is open, but neither the item notice nor the reminder is sent for it: no answer is written ahead, and the owner's tap on it sends the session a new turn to answer.
 
   The session is the one this command runs in; --for NAME says another's (and is required outside a session). While a session is the chat
   session its done line stays until the owner confirms it or replies to it: only `drop` (with a reason) takes it off, and nothing expires it. The lines are

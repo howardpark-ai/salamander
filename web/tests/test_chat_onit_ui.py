@@ -26,11 +26,9 @@ second list is what the chat session has promised to report back and has not yet
     links' areas overlap, the rest of the row is no link and a row with a one-line title is no taller; with a mouse the link has no padding of its own;
   - under the bar a list scrolled to its end is cut 4 px below the selected tab's underline, never on it;
   - a row says its state after its time: "Working" for an open line and "Reply ready" (the accent pill, the accent left border, a button for the keyboard and a
-    screen reader) for one the session marked ready; a press or Enter on a ready row sends its reply to the chat for good and lights it (the done line's own jump), one
-    with no reply in the transcript yet does nothing and says nothing in the console, and the board item's link inside a ready row does not press the row;
-  - THE CLICK PERSISTS: the reply of a delivered turn is held back until the row is pressed, then it is in the chat and stays after a refresh, the row turns gray
-    ("In chat", an Undo button of 44 px, no press of its own) and a page loaded after the click does not draw it; Undo leaves the reply in the chat and the row is
-    "Reply ready" again; two pages of the same chat agree after a click and after an undo.
+    screen reader) for one the session marked ready; a press or Enter on a ready row sends the session a new turn through the outbox (and lights no reply: there is no jump),
+    a turn that fails says so and leaves the row plain, and the board item's link inside a ready row does not press the row;
+  - what a tap does after it (the bubble, Waiting, Cancel, the row leaving) is test_chat_ready_row_tap_ui.py.
 
 What a wrong answer costs: a promise nobody sees, a bar that pushes the thread off a phone, a list the keyboard cannot reach, a page that scrolls sideways, a chat
 change that leaks into every session's view. Runs in a headless Chromium when one is installed (conftest.py: `served`, `browser`), else is skipped; GitHub CI runs
@@ -46,7 +44,7 @@ import pytest
 
 from conftest import NAME, transcript_file
 from test_board_items_ui import wait_for
-from test_chat_motion_done import filler_line, iso, reply_line, write_motion
+from test_chat_motion_done import write_motion
 from test_chat_session_view_ui import DESKTOP, MEASURE, MEASURE_PARITY, SIZES, URL, WORD, api_chat, check, code_transcript, drawer_open, open_page
 
 DAY = 86400
@@ -57,7 +55,7 @@ ONIT_TAB = "document.querySelector('#chat-strip-tab-onit')"
 HELP_BTN = "document.querySelector('#chat-strip-wait .wait-help')"
 MOVE_PANEL, ONIT_PANEL = "chat-strip-wait-panel", "chat-strip-onit-panel"
 NOTHING = "Nothing in progress right now"
-NOTE_TEXT = "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Its reply stays out of the chat until you click the line marked Reply ready; then it shows there for good. Undo makes the line ready again and leaves the reply where it is."
+NOTE_TEXT = "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Tap a line marked Reply ready to ask the session 'How did that turn out?' about it: it answers then, from where things stand now, at the bottom of the chat. If the session is busy the question waits as a queued message, and Cancel brings the line back."
 NOTE = NOTE_TEXT.replace("{group}", "Your move")   # no group served: sala's own name for the first list
 HELP_LABEL = "About this list"
 MOVE_NOTE = "Lines not marked Done are the board's own. No model writes them or decides whether you see them."
@@ -69,7 +67,8 @@ def cp(*codes) -> str:
 
 NOTE_KO_TEXT = (cp(0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0xC11C, 0x20, 0xACB0, 0xACFC, 0xB97C, 0x20, 0xC54C, 0xB824, 0x20, 0xB4DC, 0xB9AC, 0xAE30, 0xB85C, 0x20, 0xD55C, 0x20,
                    0xC77C, 0xC785, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB05D, 0xB098, 0xBA74, 0x20)
-                + "{group}" + cp(0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0xB428, 0x20, 0xC904, 0xC744, 0x20, 0xB204, 0xB974, 0xAE30, 0x20, 0xC804, 0xAE4C, 0xC9C0, 0x20, 0xADF8, 0x20, 0xB2F5, 0xBCC0, 0xC740, 0x20, 0xCC44, 0xD305, 0xC5D0, 0x20, 0xB098, 0xD0C0, 0xB098, 0xC9C0, 0x20, 0xC54A, 0xACE0, 0x2C, 0x20, 0xB204, 0xB974, 0xBA74, 0x20, 0xCC44, 0xD305, 0xC5D0, 0x20, 0xB0A8, 0xC2B5, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB418, 0xB3CC, 0xB9AC, 0xAE30, 0xB294, 0x20, 0xC904, 0xB9CC, 0x20, 0xB2E4, 0xC2DC, 0x20, 0xC900, 0xBE44, 0xB428, 0xC73C, 0xB85C, 0x20, 0xB418, 0xB3CC, 0xB9AC, 0xACE0, 0x20, 0xBCF4, 0xC778, 0x20, 0xB2F5, 0xBCC0, 0xC740, 0x20, 0xADF8, 0xB300, 0xB85C, 0x20, 0xB461, 0xB2C8, 0xB2E4, 0x2E))
+                + "{group}" + cp(0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E)
+                + " \ub2f5\ubcc0 \uc900\ube44\ub428 \uc904\uc744 \ub204\ub974\uba74 \uc138\uc158\uc5d0\uac8c “\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?”\ub97c \ubb3b\ub294 \uc9c8\ubb38\uc774 \uac00\uace0, \uc138\uc158\uc774 \uadf8\ub54c \uae30\uc900\uc73c\ub85c \uc0c8\ub85c \ub2f5\ud574 \ucc44\ud305 \ub9e8 \uc544\ub798\uc5d0 \ub098\uc635\ub2c8\ub2e4. \uc138\uc158\uc774 \ub2e4\ub978 \uc77c\uc744 \ud558\ub294 \uc911\uc774\uba74 \uc9c8\ubb38\uc740 \ub300\uae30 \uc911\uc73c\ub85c \ub0a8\uace0, \ucde8\uc18c\ud558\uba74 \uc904\uc774 \uadf8\ub300\ub85c \ub3cc\uc544\uc635\ub2c8\ub2e4.")
 NOTE_KO = NOTE_KO_TEXT.replace("{group}", cp(0xB0B4, 0x20, 0xCC28, 0xB840))
 
 
@@ -771,15 +770,14 @@ def test_a_list_scrolled_to_its_end_is_cut_below_the_selected_tabs_underline_not
 
 # ── the state of an open line ───────────────────────────────────────────────
 READY_AT = int(time.time()) - 100
-JUMP = {"pos": 0, "uuid": "a-result", "session": "sid-1"}
 
 
 def states() -> list[dict]:
-    """A working line, a ready one whose reply is in the transcript, a ready one whose reply is not, and a ready one that carries a board item."""
+    """A working line, two ready ones, and a ready one that carries a board item."""
     now = int(time.time())
-    return [{"text": "Working line", "at": now - 400}, {"text": "Ready line", "at": now - 300, "ready": READY_AT, "jump": JUMP},
-            {"text": "Ready, no reply yet", "at": now - 200, "ready": READY_AT},
-            {"text": "Item line", "at": now - 100, "ready": READY_AT, "jump": JUMP, "item": {"id": "demo#7", "url": "https://example.com/moves/seven"}}]
+    return [{"text": "Working line", "at": now - 400}, {"text": "Ready line", "at": now - 300, "ready": READY_AT},
+            {"text": "Ready, second", "at": now - 200, "ready": READY_AT},
+            {"text": "Item line", "at": now - 100, "ready": READY_AT, "item": {"id": "demo#7", "url": "https://example.com/moves/seven"}}]
 
 
 SPY = """(() => { window.__errs = []; window.__opened = [];
@@ -788,7 +786,19 @@ SPY = """(() => { window.__errs = []; window.__opened = [];
   const ce = console.error; console.error = (...a) => { window.__errs.push(a.join(' ')); ce.apply(console, a); };
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#chat-strip-wait a')) e.preventDefault(); });   // no new tab
 })()"""
-SPY_OPEN = "(() => { window.openAt = (...a) => { window.__opened.push([a[0], a[1], a[2] && a[2].pos]); }; return ''; })()"
+# a tap sends the session a turn (POST api/outbox/<name>): the page's fetch records each one and answers it as taken (queued), or as refused when `__refuse` is set
+SPY_POST = """(() => { window.__posts = []; window.__refuse = false; const real = window.fetch;
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  window.fetch = (u, o) => {
+    const url = String(u);
+    if (!url.startsWith("api/outbox/") || !o || o.method !== "POST") return real(u, o);
+    const body = JSON.parse(o.body);
+    __posts.push(body.text);
+    if (window.__refuse) return Promise.resolve(json({ ok: false, error: "refused", messages: [] }, 500));
+    const now = Date.now();
+    return Promise.resolve(json({ ok: true, message: { id: "p" + __posts.length, cid: body.cid, text: body.text, uploads: [], state: "queued", reason: null, detail: "", error: "", created: now, updated: now, reply: body.reply }, messages: [] }));
+  };
+  return ''; })()"""
 ROW = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')].find((r) => r.textContent.includes(%s))"
 STATE_ROWS = """(() => { const probe = (c) => { const i = document.createElement('i'); i.style.color = c; document.body.append(i); const v = getComputedStyle(i).color; i.remove(); return v; };
   const accent = probe('var(--accent)');
@@ -815,7 +825,7 @@ def test_a_working_row_and_a_ready_row_are_worded_and_drawn_apart_and_only_a_rea
     got = browser.evaluate(STATE_ROWS)
     rows = {r["title"]: r for r in got["rows"]}
     assert got["sideways"] is False and len(rows) == 4, got
-    assert [rows[t]["label"] for t in ("Working line", "Ready line", "Ready, no reply yet", "Item line")] == ["Working", "Reply ready", "Reply ready", "Reply ready"], got
+    assert [rows[t]["label"] for t in ("Working line", "Ready line", "Ready, second", "Item line")] == ["Working", "Reply ready", "Reply ready", "Reply ready"], got
     assert all(r["inside"] for r in got["rows"]), got                                                      # the label is on the row at every width
     work, ready = rows["Working line"], rows["Ready line"]
     assert (work["role"], work["tab"], work["pill"], work["bar"], work["cursor"] == "pointer") == (None, None, False, False, False), work
@@ -830,162 +840,66 @@ def test_the_state_words_are_korean_on_a_korean_page(served, browser, monkeypatc
     assert wait_for(browser, "[...document.querySelectorAll('#chat-strip-onit-panel .back-state')].map((n) => n.textContent).join('|') === " + json.dumps("|".join(want)), 10.0)
 
 
-def test_a_press_on_a_ready_row_with_no_reply_yet_does_nothing_and_the_console_stays_quiet(served, browser, monkeypatch):
+NOTE_ERR ="document.querySelector('#chat-strip-onit-panel .wait-err')?.textContent || ''"
+STATES = "[...document.querySelectorAll('#chat-strip-onit-panel .back-state')].map((n) => n.textContent)"
+
+
+def test_a_press_on_a_ready_row_sends_one_turn_lights_no_reply_and_the_console_stays_quiet(served, browser, monkeypatch):
     open_states(browser, served, monkeypatch, DESKTOP)
-    browser.evaluate(SPY_OPEN)
-    row = ROW % json.dumps("Ready, no reply yet")
+    browser.evaluate(SPY_POST)
+    row = ROW % json.dumps("Ready, second")
     browser.evaluate(row + ".click(); ''")
-    browser.evaluate(row + ".focus(); ''")
-    key(browser, "Enter", "Enter", 13, "\r")
-    key(browser, " ", "Space", 32, " ")
+    assert wait_for(browser, "window.__posts.length === 1", 5.0)
     time.sleep(0.3)
-    assert browser.evaluate("[window.__opened.length, window.__errs, " + row + ".querySelector('.back-state').textContent, document.querySelectorAll('.search-hit').length]") == [0, [], "Reply ready", 0]
+    posts = browser.evaluate("window.__posts")
+    assert len(posts) == 1 and posts[0].split("\n")[0].startswith("[ready-tap] ") and posts[0].split("\n")[0].endswith(" \uc900\ube44\ub428 · Ready, second"), posts
+    assert browser.evaluate("[window.__errs, document.querySelectorAll('.search-hit').length]") == [[], 0]
+
+
+def test_a_turn_the_server_refuses_says_so_under_the_list_and_leaves_the_row_a_plain_ready_row(served, browser, monkeypatch):
+    open_states(browser, served, monkeypatch, DESKTOP)
+    browser.evaluate(SPY_POST)
+    browser.evaluate("window.__refuse = true; ''")
+    row = ROW % json.dumps("Ready line")
+    browser.evaluate(row + ".click(); ''")
+    assert wait_for(browser, "(" + NOTE_ERR + ").length > 0", 10.0), "a tap that fails is not silent"
+    assert browser.evaluate(row + ".querySelector('.back-state').textContent") == "Reply ready" and browser.evaluate(row + ".className.includes('tapped')") is False
+    assert browser.evaluate(f"{row}.getAttribute('role')") == "button"
 
 
 @pytest.mark.parametrize("width", [1280, 390])
-def test_a_press_a_tap_or_a_key_on_a_ready_row_opens_its_reply_and_the_item_link_inside_does_not_press_the_row(served, browser, monkeypatch, width):
+def test_a_press_a_tap_or_a_key_on_a_ready_row_sends_a_turn_each_time_and_the_item_link_inside_does_not_press_the_row(served, browser, monkeypatch, width):
     open_states(browser, served, monkeypatch, (width, 844))
-    browser.evaluate(SPY_OPEN)
+    browser.evaluate(SPY_POST)
     ready = ROW % json.dumps("Ready line")
     browser.evaluate(ready + ".click(); ''")
-    assert browser.evaluate("window.__opened") == [[NAME, "a-result", 0]]
+    assert wait_for(browser, "window.__posts.length === 1", 5.0)
+    assert browser.evaluate("window.__posts[0]").endswith(" \uc900\ube44\ub428 · Ready line\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?\nAnswer now from live state, with every time relative to now.")
     # a working row is no button
     browser.evaluate(ROW % json.dumps("Working line") + ".click(); ''")
-    assert browser.evaluate("window.__opened.length") == 1
-    # Enter and Space on the focused row press it, once each
+    time.sleep(0.2)
+    assert browser.evaluate("window.__posts.length") == 1
+    # Enter and Space on the focused row press it, once each (the page's answer to the turn is queued; the row is plain until the server says tapped)
+    assert wait_for(browser, "chatView.confirming.size === 0", 5.0)
     browser.evaluate(ready + ".focus(); ''")
     key(browser, "Enter", "Enter", 13, "\r")
-    assert wait_for(browser, "window.__opened.length === 2", 5.0)
+    assert wait_for(browser, "window.__posts.length === 2", 5.0)
+    assert wait_for(browser, "chatView.confirming.size === 0", 5.0), "a second tap while the first is on its way sends nothing; this one waits for it"
+    browser.evaluate(ready + ".focus(); ''")               # the strip is drawn again after a turn goes out, which takes the focus
     key(browser, " ", "Space", 32, " ")
-    assert wait_for(browser, "window.__opened.length === 3", 5.0)
+    assert wait_for(browser, "window.__posts.length === 3", 5.0)
     # the item's link keeps its own click: the row is not pressed (the page's own handler is replaced by a spy, so the link opens nothing)
     link = ROW % json.dumps("Item line") + ".querySelector('a.wait-link')"
     assert browser.evaluate(f"[{link}.getAttribute('href'), {link}.target]") == ["https://example.com/moves/seven", "_blank"]
     browser.evaluate(link + ".click(); ''")
     time.sleep(0.2)
-    assert browser.evaluate("window.__opened.length") == 3
+    assert browser.evaluate("window.__posts.length") == 3
     # the rest of the same row presses it
+    assert wait_for(browser, "chatView.confirming.size === 0", 5.0)
     browser.evaluate(ROW % json.dumps("Item line") + ".querySelector('.back-state').click(); ''")
-    assert browser.evaluate("window.__opened.length") == 4
+    assert wait_for(browser, "window.__posts.length === 4", 5.0)
     assert browser.evaluate("window.__errs") == []
 
-
-@pytest.mark.parametrize("size", SIZES)
-def test_a_ready_row_shows_the_one_reply_in_the_chat_through_the_done_lines_jump(served, browser, monkeypatch, size):
-    now = int(time.time())
-    write_motion(served["settings"].motion_dir, served["name"], [{"text": "Working line", "at": now - 400}, {"text": "Ready line", "at": now - 300, "ready": now - 150},
-                                                                 {"text": "Ready, no reply yet", "at": now - 200, "ready": now + 3600}])
-    transcript_file(served).write_text(filler_line("u-ask", (now - 200) * 1000) + reply_line("a-result", (now - 100) * 1000))
-    browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SPY})
-    open_page(browser, served, monkeypatch, size)
-    assert wait_for(browser, f"!document.querySelector('#chat-strip').hidden && !{PIN}.hidden", 15.0)
-    if size[0] < 700:
-        phone(browser, size[0])
-    click(browser, ONIT_TAB)
-    browser.settle(PIN)
-    assert wait_for(browser, "document.querySelectorAll('#chat-strip-onit-panel .back-state.ready').length === 2", 15.0)
-    reply = "document.querySelector('#chat > .msg[data-uuid=\"a-result\"]')"
-    assert wait_for(browser, f"!!{reply}", 15.0)
-    # the reply is not in the transcript yet for the second ready line: no jump, a press does nothing
-    browser.evaluate(ROW % json.dumps("Ready, no reply yet") + ".click(); ''")
-    time.sleep(0.3)
-    assert browser.evaluate(f"{reply}.classList.contains('search-hit')") is False
-    browser.evaluate(ROW % json.dumps("Ready line") + ".click(); ''")
-    assert wait_for(browser, f"{reply}?.classList.contains('search-hit') === true", 15.0)
-    assert browser.evaluate("window.__errs") == []
-
-
-# ── a click on a ready row sends its reply to the chat for good ──────────────
-HELD_ID = "held-reply"
-HELD_TEXT = "The long work is done."
-
-
-def delivered_chat(served) -> None:
-    """The owner's turn with its immediate answer, then a turn a peer started whose reply (HELD_ID) is held back from the thread; a ready line points at it."""
-    now = int(time.time())
-    ms = lambda ago: (now - ago) * 1000   # noqa: E731
-    peer = {"type": "user", "uuid": "u-peer", "timestamp": iso(ms(60)), "isMeta": True, "origin": {"kind": "peer"},
-            "message": {"role": "user", "content": [{"type": "text", "text": "Another Claude session sent a message:\nfrom: demo-other\n\nwork done"}]}}
-    held = {"type": "assistant", "uuid": HELD_ID, "timestamp": iso(ms(30)),
-            "message": {"role": "assistant", "model": "claude-opus-5-5", "stop_reason": "end_turn", "content": [{"type": "text", "text": HELD_TEXT}]}}
-    transcript_file(served).write_text(filler_line("u-ask", ms(120)) + reply_line("a-quick", ms(110)) + json.dumps(peer) + "\n" + json.dumps(held) + "\n")
-    write_motion(served["settings"].motion_dir, served["name"], [{"text": "Ready line", "at": now - 300, "ready": now - 50}])
-
-
-IN_CHAT = "!!document.querySelector('#chat > .msg[data-uuid=\"" + HELD_ID + "\"]')"
-READY_ROW = "document.querySelector('#chat-strip-onit-panel .wait-row')"
-READY_STATE = "(() => { const r = " + READY_ROW + "; return r ? [r.className.includes('released'), r.querySelector('.back-state').textContent] : [null, '']; })()"
-
-
-def open_ready_page(browser, served, monkeypatch, size=(390, 844)) -> None:
-    open_page(browser, served, monkeypatch, size, layer=True)
-    assert wait_for(browser, f"!document.querySelector('#chat-strip').hidden && !{PIN}.hidden", 15.0)
-    if size[0] < 700:
-        phone(browser, size[0])
-    click(browser, ONIT_TAB)
-    browser.settle(PIN)
-    assert wait_for(browser, READY_STATE + "[1] === 'Reply ready'", 15.0)
-
-
-def test_a_click_on_a_ready_row_puts_the_reply_in_the_chat_for_good_and_the_row_grays_with_an_undo_then_a_refresh_drops_the_row(served, browser, monkeypatch):
-    delivered_chat(served)
-    open_ready_page(browser, served, monkeypatch)
-    assert browser.evaluate(IN_CHAT) is False, "a reply of a delivered turn is held back"
-    browser.evaluate(READY_ROW + ".click(); ''")
-    assert wait_for(browser, IN_CHAT, 15.0), "the click puts the reply in the chat"
-    assert wait_for(browser, READY_STATE + "[0] === true", 15.0)
-    got = browser.evaluate("""(() => { const r = %s, b = r.querySelector('.back-undo'), box = b.getBoundingClientRect(), cs = getComputedStyle(r);
-      return { state: r.querySelector('.back-state').textContent, undo: b.textContent, tag: b.tagName, w: box.width, h: box.height, role: r.getAttribute('role'),
-               bar: cs.borderLeftColor, muted: getComputedStyle(document.documentElement).getPropertyValue('--muted').trim(), sideways: document.documentElement.scrollWidth > innerWidth }; })()""" % READY_ROW)
-    assert (got["state"], got["undo"], got["tag"], got["role"], got["sideways"]) == ("In chat", "Undo", "BUTTON", None, False), got
-    assert got["w"] >= 44 and got["h"] >= 44, got
-    # a refresh: the reply is still in the chat (the server holds it) and the row is gone
-    open_ready_page_gone(browser, served, monkeypatch)
-    assert wait_for(browser, IN_CHAT, 15.0)
-
-
-def open_ready_page_gone(browser, served, monkeypatch) -> None:
-    open_page(browser, served, monkeypatch, (390, 844), layer=True)
-    assert wait_for(browser, f"!document.querySelector('#chat-strip').hidden", 15.0)
-    time.sleep(1.0)
-    assert browser.evaluate("document.querySelectorAll('#chat-strip-onit-panel .wait-row').length") == 0
-    assert browser.evaluate("window.__errs || []") == []
-
-
-def test_undo_leaves_the_shown_reply_in_the_chat_and_the_row_is_ready_again(served, browser, monkeypatch):
-    delivered_chat(served)
-    open_ready_page(browser, served, monkeypatch)
-    browser.evaluate(READY_ROW + ".click(); ''")
-    assert wait_for(browser, IN_CHAT + " && " + READY_STATE + "[0] === true", 15.0)
-    browser.evaluate(READY_ROW + ".querySelector('.back-undo').click(); ''")
-    assert wait_for(browser, READY_STATE + "[0] === false && " + READY_STATE + "[1] === 'Reply ready'", 15.0)
-    time.sleep(1.0)
-    assert browser.evaluate(IN_CHAT) is True, "shown text is never taken back"
-    # and a second click opens it again
-    browser.evaluate(READY_ROW + ".click(); ''")
-    assert wait_for(browser, IN_CHAT + " && " + READY_STATE + "[0] === true", 15.0)
-
-
-def test_two_pages_of_the_same_chat_agree_after_a_click_and_after_an_undo(served, browser, monkeypatch):
-    from conftest import CDP, SharedChromium, chromium_binary
-    delivered_chat(served)
-    open_ready_page(browser, served, monkeypatch)
-    other = CDP(chromium_binary(), 390, 844, parent=SharedChromium.get(chromium_binary()))
-    try:
-        open_ready_page(other, served, monkeypatch)
-        browser.evaluate(READY_ROW + ".click(); ''")
-        assert wait_for(browser, IN_CHAT, 15.0)
-        other.evaluate("loadChatMarks(); ''")      # the other page's next poll
-        assert wait_for(other, READY_STATE + "[0] === true", 15.0), "the other page shows the gray row"
-        assert wait_for(other, IN_CHAT, 15.0), "and the reply in its chat"
-        other.evaluate(READY_ROW + ".querySelector('.back-undo').click(); ''")
-        assert wait_for(other, READY_STATE + "[0] === false", 15.0)
-        browser.evaluate("loadChatMarks(); ''")
-        assert wait_for(browser, READY_STATE + "[0] === false", 15.0), "the first page follows the undo"
-        assert browser.evaluate(IN_CHAT) is True and other.evaluate(IN_CHAT) is True, "the reply stays on both pages"
-    finally:
-        other.close()
 
 
 # ── a tap outside the open list closes it ────────────────────────────────────

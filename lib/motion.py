@@ -3,8 +3,7 @@
 
 sala-web's chat session view (web/README.md, *The chat session in sala's own view*) shows the chat session's under "On it". A line is for the short wait between
 "I will look into it" and the session's next answer of any kind (information, a proposal, an action's result, a request for a decision): the session adds it when it
-says so, gives the answer in the chat and marks the line done in that same turn. When the answer needs more work after the immediate chat answer, the line waits
-and `ready` marks it: run it before the final reply of the turn that finishes the work, so the first final reply after it is the answer. That reply is kept out of the chat (the server holds it, also in your own turn) until the owner taps the row, then it shows as a bubble; a line marked ready after its answer was printed holds nothing, and a tap on it finds no reply, so mark it ready first and print the answer after. A long job or a whole board item is never hung on a line: the item carries it, and the
+says so, gives the answer in the chat and marks the line done in that same turn. When the answer needs more work after the immediate chat answer, the line waits and `ready` marks it: the work is done, and no answer is written ahead. The owner's tap on the row sends you a new turn, `[ready-tap] <time it became ready> <the ready word> · <the line>` then a short follow-up question asking how it went (it queues while you work), and you answer it then, from live state, with every time relative to now, as a reply at the bottom of the chat. The final reply of the turn that marks the line ready stays out of the chat while the line is open (the server holds it, also in your own turn) and is never shown: make it a one-line stub. A long job or a whole board item is never hung on a line: the item carries it, and the
 answer names the item. Nobody else writes the lines and no model filters them.
 
   add "<line>" [--item ID [--asked]]
@@ -29,9 +28,12 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         take one line off outright, by its exact text or its number in `list`, open or done, in any session the chat session included (a done
                         line waiting in the owner's "my turn" list goes too). --why is required, 3 to 200 characters: it is printed in the result line and
                         stored nowhere. For a wrong line or a line whose answer goes to a board item; `done` is for a result given in the chat
-  ready "<line>" | N    mark one open line ready: its answer is there. The line stays OPEN (it is not moved to the done list and still counts against the 8) and
-                        stores "ready": epoch seconds on the row; a second ready on the same line keeps the first time. Run it before the final reply of the turn
-                        that finishes the work, so the first final reply after it is the answer: the chat page links that reply and keeps it out of the chat until the owner taps the row (also in the session's own turn; done, drop and clear release it; one printed before the ready holds nothing and a tap on it finds no reply). Same selector, lock and refusals
+  ready "<line>" | N    mark one open line ready: the work is done; no answer is written ahead; the owner's tap sends you a turn and you answer it then. The line
+                        stays OPEN (it is not moved to the done list and still counts against the 8) and stores "ready": epoch seconds on the row; a second
+                        ready on the same line keeps the first time. The tap sends `[ready-tap] <time it became ready> <the ready word> · <the line>` and a short follow-up question asking how it went
+                        as a new turn of the owner (queued while you work) and the row leaves the list once you have read it: answer from live state, with times
+                        relative to now. Write only a one-line stub as the final reply of the turn that marks it ready: the chat page keeps that reply out
+                        while the line is open (also in the session's own turn; done, drop and clear end the hold). Same selector, lock and refusals
                         as done (an unknown line is refused; a line already done is refused). For any session but the chat session no page shows the line, so ready
                         takes it off as done does
   clear                 empty the list. The chat session's done lines the owner has not acknowledged stay; another session's go too
@@ -670,7 +672,7 @@ def main(argv):
                 mark = "  [%s]" % state if "done" in r else "  [ready]" if "ready" in r else ""
                 print("%d. %s%s" % (k + 1, r["text"], mark))
             for r in extra:
-                how = ("mark it with `sala motion ready` or `done` on that reply, or the owner presses it" if r["derived"] == "ready"
+                how = ("mark it with `sala motion ready` or `done` on that reply, or the owner taps it and you answer then" if r["derived"] == "ready"
                        else "answer it in the chat")
                 print("derived %s: %s (not stored; %s)" % (r["derived"], clean_text(r["text"].translate(BIDI)), how))
         return 0
@@ -759,7 +761,7 @@ def main(argv):
             row["ready"] = now()
             save(d, path, lines)
             event(d, "ready", name, row["text"], row.get("item"))
-            print("motion: ready: %s; it stays open on the strip, and the first final reply after now is its answer" % row["text"])
+            print("motion: ready: %s; it stays open on the strip: no answer is written ahead, the owner's tap sends you a turn and you answer it then" % row["text"])
             return 0
         if not chat:
             del lines[hit]

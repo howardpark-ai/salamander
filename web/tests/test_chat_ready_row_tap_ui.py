@@ -1,15 +1,16 @@
-"""A tap on a "Reply ready" row always does something visible, in a headless Chromium at 390 x 844 (runs when one is installed, else is skipped).
+"""A tap on a "Reply ready" row asks the session again, in a headless Chromium at 390 x 844 (runs when one is installed, else is skipped).
 
-The rule: the reply that follows `sala motion ready` is held out of the chat (the server keeps it out, also in a turn the owner started) until its row is tapped; the
-tap makes it a bubble in the chat view and lights it. A tap that has nothing to show says so in a line under the list, and every tap is logged (no text of the row).
-A line added and marked ready in one go AFTER the answer was printed holds nothing (the answer was printed before the release). Held here, for rows with no `done`
-and no link:
-  - a plain ready row, the reply in a turn a peer started: not in the chat before the tap, in it and lit after;
-  - the same in a turn the owner started (before this rule the reply was in the chat before the tap);
-  - a row added and ready in one go after the answer, the answer in a peer's turn: no reply to show, the tap says so and is logged (it used to be silent);
-  - the same with the answer already in the chat (the owner's turn): no reply is tied to the row, so the tap says so too;
-  - nothing at all in the transcript: the tap says so.
-All names are invented."""
+The rule: the session finished the work and wrote no answer ahead; a tap sends it a NEW user turn through the outbox ("[ready-tap] <time> ... · <line>", the question
+"how did that go" (a fixed Korean sentence) under it, one English sentence for the model) and it answers then, from where things stand now, at the bottom of the chat. The turn shows as a
+bubble whose first line is the row's title as the muted quote, the question under it, the English sentence not shown. When the session is busy the turn queues: the
+bubble has Cancel and no Edit, and the row says Waiting. Once the session has read the turn the row is gone (the server removes the line); a cancel brings the row back.
+Held here, with the outbox answered in the page (the server's own side is test_chat_ready_tap.py), the other calls real:
+  - one tap posts exactly one turn of that shape, to the chat session, and the page stays on the chat view (no jump, no hash change);
+  - the bubble: the title as the quote, the question, the English sentence in the page but hidden; it lands in view at the chat's bottom with no scrolling;
+  - queued: Cancel only, the row says Waiting, is no button and a second tap posts nothing;
+  - Cancel: the row is a plain "Reply ready" row again and the bubble is gone;
+  - read by the session: the row leaves In progress and the count with it.
+What a wrong answer costs: a tap that does nothing visible, a second turn sent for one tap, or a row that stays after its question was answered. All names are invented."""
 
 from __future__ import annotations
 
@@ -18,103 +19,141 @@ import time
 
 from conftest import transcript_file
 from test_board_items_ui import wait_for
-from test_chat_motion_done import filler_line, iso, write_motion
+from test_chat_motion_done import filler_line, write_motion
 from test_chat_onit_ui import ONIT_TAB
-from test_chat_reply_ready_chat_view_ui import IN_THREAD, LIT, REPLY_ID, THREAD, WHERE, open_chat_view
+from test_chat_reply_ready_chat_view_ui import WHERE, open_chat_view
 
 ROW_TEXT = "Ready line"
-PRESS = ("(() => { const r = [...document.querySelectorAll('#chat-strip-onit-panel .wait-row')].find((x) => x.textContent.includes('%s')); "
-         "if (!r) return false; r.click(); return true; })()" % ROW_TEXT)
-ROW_READY = ("[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')].some((x) => x.textContent.includes('%s') "
-             "&& x.querySelector('.back-state')?.textContent === 'Reply ready')" % ROW_TEXT)
-NOTE = "document.querySelector('#chat-strip-onit-panel .wait-err')?.textContent || ''"
-LOG = "ready-tap-debug.log"
+ROWS = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')]"
+ROW = f"{ROWS}.find((x) => x.textContent.includes('{ROW_TEXT}'))"
+PRESS = f"(() => {{ const r = {ROW}; if (!r) return false; r.click(); return true; }})()"
+ROW_STATE = f"(() => {{ const r = {ROW}; return r ? [r.querySelector('.back-state').textContent, r.className.includes('tapped'), r.getAttribute('role'), r.getAttribute('tabindex')] : null; }})()"
+BUBBLE = """(() => { const all = [...document.querySelectorAll('#chat > .msg.local')], n = all[all.length - 1];
+  if (!n) return null;
+  const b = n.querySelector('.bubble'), q = n.querySelector('.cl-answer-q'), ask = n.querySelector('.ready-ask'), hint = n.querySelector('.ready-hint'), box = n.getBoundingClientRect();
+  return { count: all.length, quote: q ? q.textContent : null, ask: ask ? ask.textContent : null, hint: hint ? hint.textContent : null,
+           hintShown: hint ? hint.getClientRects().length > 0 : null, shownText: b.innerText, cls: n.className,
+           line: n.querySelector('.waiting-line .st span')?.textContent || '', buttons: [...n.querySelectorAll('.note-actions button:not(.send-now-help)')].map((x) => x.textContent),
+           inView: box.top >= 0 && box.bottom <= innerHeight + 0.5, lastInChat: n === document.querySelector('#chat').lastElementChild }; })()"""
+
+# the outbox and the strip's read answered in the page: a POST is queued (a busy session), a cancel waits for `__answer`, the row says what the "server" would
+STUB = """(() => { window.__posts = []; window.__box = []; window.__tapped = false; window.__read = false; const real = window.fetch;
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  window.fetch = (u, o) => {
+    const url = String(u);
+    if (url === "api/chat") return real(u, o).then(async (r) => {
+      const d = await r.json();
+      d.motion = (d.motion || []).filter((m) => !(window.__read && m.text === "Ready line")).map((m) => (window.__tapped && m.text === "Ready line" ? { ...m, tapped: true } : m));
+      return json(d);
+    });
+    if (!url.startsWith("api/outbox/")) return real(u, o);
+    if (!o || o.method !== "POST") return Promise.resolve(json({ ok: true, messages: __box }));
+    const body = JSON.parse(o.body);
+    __posts.push({ url, body });
+    if (url.endsWith("/cancel")) return new Promise((res) => { window.__answer = (status, answer) => { if (answer.messages) __box = answer.messages; window.__tapped = false; res(json(answer, status)); }; });
+    const now = Date.now(), m = { id: "p" + __posts.length, cid: body.cid, text: body.text, uploads: body.uploads || [], state: "queued", reason: null, detail: "", error: "", created: now, updated: now, reply: body.reply };
+    __box = [...__box, m];
+    window.__tapped = true;
+    return Promise.resolve(json({ ok: true, message: m, messages: __box }));
+  };
+  return true; })()"""
 
 
-def reply(ms: int) -> str:
-    return json.dumps({"type": "assistant", "uuid": REPLY_ID, "timestamp": iso(ms),
-                       "message": {"role": "assistant", "model": "claude-opus-5-5", "stop_reason": "end_turn",
-                                   "content": [{"type": "text", "text": "The long work is done."}]}}) + "\n"
-
-
-def peer(ms: int) -> str:
-    return json.dumps({"type": "user", "uuid": "u-peer", "timestamp": iso(ms), "isMeta": True, "origin": {"kind": "peer"},
-                       "message": {"role": "user", "content": [{"type": "text", "text": "Another Claude session sent a message:\nfrom: demo-other\n\nwork done"}]}}) + "\n"
-
-
-def stage(served, now: int, kind: str, ready_ago: int) -> None:
-    """`kind`: "peer" (the reply is in a turn a peer started), "own" (in the owner's own turn), "none" (no reply); the reply is 30 s old, the row's ready time `ready_ago` s ago."""
+def stage(served, many: int = 40) -> None:
+    now = int(time.time())
     ms = lambda ago: (now - ago) * 1000   # noqa: E731
-    body = {"peer": filler_line("u-ask", ms(120)) + peer(ms(60)) + reply(ms(30)),
-            "own": filler_line("u-ask", ms(60)) + reply(ms(30)),
-            "none": filler_line("u-ask", ms(120))}[kind]
-    transcript_file(served).write_text(body)
-    write_motion(served["settings"].motion_dir, served["name"], [{"text": ROW_TEXT, "at": now - 300, "ready": now - ready_ago}])
+    transcript_file(served).write_text("".join(filler_line(f"u-{i}", ms(3000 - i * 20)) for i in range(many)))
+    write_motion(served["settings"].motion_dir, served["name"], [{"text": ROW_TEXT, "at": now - 300, "ready": now - 50}, {"text": "Working line", "at": now - 200}])
 
 
-def tap(browser, served, monkeypatch) -> None:
+def tapped_page(browser, served, monkeypatch) -> None:
     open_chat_view(browser, served, monkeypatch, ONIT_TAB)
-    assert wait_for(browser, ROW_READY, 15.0)
+    assert wait_for(browser, f"{ROW_STATE}?.[0] === 'Reply ready'", 15.0)
+    assert browser.evaluate(STUB)
 
 
-def shows_and_lights(browser) -> None:
-    assert wait_for(browser, LIT, 15.0), (browser.evaluate(WHERE), browser.evaluate(NOTE))
-    assert browser.evaluate(WHERE) == "/chat"
-    got = browser.evaluate(THREAD)
-    assert got["shown"] and got["reply"] and "The long work is done." in got["reply"], got
-
-
-def logged(served, found: str, showed: str) -> bool:
-    """Whether the tap's line is in the log (the page posts it just after the tap), with no text of the row in it."""
-    path = served["settings"].state_dir / LOG
-    deadline = time.time() + 10
-    while time.time() < deadline:
-        if path.exists():
-            recs = [json.loads(x) for x in path.read_text().splitlines() if x.strip()]
-            if any(r.get("found") == found and r.get("showed") == showed and str(r.get("row", "")).startswith("at-") and ROW_TEXT not in json.dumps(r) for r in recs):
-                return True
-        time.sleep(0.3)
-    return False
-
-
-def test_a_tap_on_a_ready_row_makes_the_held_reply_a_lit_bubble_peers_turn(served, browser, monkeypatch):
-    stage(served, int(time.time()), "peer", 50)
-    tap(browser, served, monkeypatch)
-    assert browser.evaluate(IN_THREAD) is False
+def test_one_tap_posts_one_new_turn_of_the_shape_the_server_checks_and_stays_on_the_chat_view(served, browser, monkeypatch):
+    stage(served)
+    tapped_page(browser, served, monkeypatch)
+    where = browser.evaluate(WHERE)
     assert browser.evaluate(PRESS) is True
-    shows_and_lights(browser)
-    assert logged(served, "held", "opened")
+    assert wait_for(browser, "window.__posts.length >= 1", 10.0)
+    time.sleep(0.5)
+    posts = browser.evaluate("window.__posts")
+    assert len(posts) == 1 and posts[0]["url"] == f"api/outbox/{served['name']}", posts
+    lines = posts[0]["body"]["text"].split("\n")
+    assert len(lines) == 3 and lines[0].startswith("[ready-tap] ") and lines[0].endswith(f" \uc900\ube44\ub428 · {ROW_TEXT}"), lines
+    assert lines[1] == "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?" and lines[2].startswith("Answer now from live state"), lines
+    assert browser.evaluate(WHERE) == where, "no jump to a place in the thread"
 
 
-def test_a_tap_on_a_ready_row_makes_the_held_reply_a_lit_bubble_owners_turn(served, browser, monkeypatch):
-    stage(served, int(time.time()), "own", 50)
-    tap(browser, served, monkeypatch)
-    assert browser.evaluate(IN_THREAD) is False, "the reply after a ready line is held out of the chat also in the owner's own turn"
+def test_the_bubble_quotes_the_title_asks_the_question_hides_the_english_and_lands_in_view_at_the_bottom(served, browser, monkeypatch):
+    stage(served)
+    tapped_page(browser, served, monkeypatch)
+    browser.evaluate("document.querySelector('#chat').lastElementChild.scrollIntoView(); ''")
     assert browser.evaluate(PRESS) is True
-    shows_and_lights(browser)
-    assert logged(served, "held", "opened")
+    assert wait_for(browser, f"({BUBBLE}) && ({BUBBLE}).quote === '{ROW_TEXT}'", 10.0)
+    got = browser.evaluate(BUBBLE)
+    assert got["ask"] == "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?" and got["hint"].startswith("Answer now") and got["hintShown"] is False, got
+    assert "Answer now" not in got["shownText"] and "[ready-tap]" not in got["shownText"] and got["shownText"].startswith(ROW_TEXT), got
+    assert got["lastInChat"] is True and got["inView"] is True, got
 
 
-def test_a_row_ready_after_the_answer_was_printed_lights_it_when_it_is_in_the_chat(served, browser, monkeypatch):
-    stage(served, int(time.time()), "own", 20)
-    tap(browser, served, monkeypatch)
-    assert browser.evaluate(IN_THREAD) is True, "printed before the line was ready: nothing held it"
+def test_a_busy_session_queues_the_turn_cancel_only_no_edit_the_row_says_waiting_and_a_second_tap_posts_nothing(served, browser, monkeypatch):
+    stage(served)
+    tapped_page(browser, served, monkeypatch)
     assert browser.evaluate(PRESS) is True
-    assert wait_for(browser, "(" + NOTE + ").length > 0", 10.0), "no reply is tied to the row: the tap says so"
-    assert logged(served, "nothing", "note")
+    assert wait_for(browser, f"{ROW_STATE}?.[0] === 'Waiting'", 10.0), browser.evaluate(ROW_STATE)
+    state = browser.evaluate(ROW_STATE)
+    assert state == ["Waiting", True, None, None], "no longer a button"
+    got = browser.evaluate(BUBBLE)
+    assert got["line"] == "Waiting" and got["buttons"] == ["Cancel"], got
+    browser.evaluate(PRESS)
+    time.sleep(0.5)
+    assert len(browser.evaluate("window.__posts")) == 1, "a second tap while the turn waits sends nothing"
 
 
-def test_a_row_ready_after_a_peers_answer_says_there_is_nothing_to_show(served, browser, monkeypatch):
-    stage(served, int(time.time()), "peer", 20)
-    tap(browser, served, monkeypatch)
+def test_cancel_takes_the_turn_back_and_the_row_is_a_plain_ready_row_again(served, browser, monkeypatch):
+    stage(served)
+    tapped_page(browser, served, monkeypatch)
     assert browser.evaluate(PRESS) is True
-    assert wait_for(browser, "(" + NOTE + ").length > 0", 10.0), "a tap with nothing to show was silent"
-    assert logged(served, "nothing", "note")
+    assert wait_for(browser, f"{ROW_STATE}?.[0] === 'Waiting'", 10.0)
+    browser.evaluate("([...document.querySelectorAll('#chat > .msg.local')].pop().querySelector('.note-actions button')).click(); ''")
+    assert wait_for(browser, "typeof window.__answer === 'function'", 10.0)
+    gone = {"ok": True, "messages": []}
+    browser.evaluate(f"__answer(200, {json.dumps(gone)}); ''")
+    assert wait_for(browser, f"{ROW_STATE}?.[0] === 'Reply ready'", 10.0), browser.evaluate(ROW_STATE)
+    assert browser.evaluate(ROW_STATE) == ["Reply ready", False, "button", "0"]
+    assert wait_for(browser, "document.querySelectorAll('#chat > .msg.local').length === 0", 10.0)
 
 
-def test_a_row_with_no_reply_at_all_says_so(served, browser, monkeypatch):
-    stage(served, int(time.time()), "none", 20)
-    tap(browser, served, monkeypatch)
+def test_once_the_session_has_read_the_turn_the_row_leaves_in_progress(served, browser, monkeypatch):
+    stage(served)
+    tapped_page(browser, served, monkeypatch)
+    before = browser.evaluate(f"{ROWS}.length")
     assert browser.evaluate(PRESS) is True
-    assert wait_for(browser, "(" + NOTE + ").length > 0", 10.0), "a tap with nothing to show was silent"
-    assert logged(served, "nothing", "note")
+    assert wait_for(browser, f"{ROW_STATE}?.[0] === 'Waiting'", 10.0)
+    browser.evaluate("window.__read = true; loadChatMarks(); ''")
+    assert wait_for(browser, f"{ROW} === undefined", 10.0)
+    assert browser.evaluate(f"{ROWS}.length") == before - 1
+
+
+def test_a_tap_on_a_derived_ready_row_posts_the_turn_with_the_row_as_its_reference(served, browser, monkeypatch):
+    now = int(time.time())
+    iso = lambda sec: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(sec))   # noqa: E731
+    reply = "Derived ready line"
+    asst = lambda text, sec, uuid: json.dumps({"type": "assistant", "uuid": uuid, "timestamp": iso(sec), "message": {"role": "assistant", "model": "m", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}) + "\n"   # noqa: E731
+    note = json.dumps({"type": "user", "uuid": "n-1", "timestamp": iso(now - 20), "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "<task-notification>done</task-notification>"}}) + "\n"
+    transcript_file(served).write_text("".join(filler_line(f"u-{i}", (now - 3000 + i * 20) * 1000) for i in range(40)) + asst("On it.", now - 30, "r-1") + note + asst(reply, now - 10, "r-2"))
+    write_motion(served["settings"].motion_dir, served["name"], [])
+    open_chat_view(browser, served, monkeypatch, ONIT_TAB)
+    row = f"{ROWS}.find((x) => x.textContent.includes('{reply}'))"
+    assert wait_for(browser, f"({row})?.querySelector('.back-state')?.textContent === 'Reply ready'", 15.0), browser.evaluate(f"({ROWS}).map((x) => x.textContent)")
+    assert browser.evaluate(STUB)
+    assert browser.evaluate(f"(() => {{ ({row}).click(); return true; }})()") is True
+    assert wait_for(browser, "window.__posts.length >= 1", 10.0)
+    time.sleep(0.5)
+    posts = browser.evaluate("window.__posts")
+    body = posts[0]["body"]
+    assert len(posts) == 1 and body["text"].split("\n")[0].endswith(f" \uc900\ube44\ub428 · {reply}"), posts
+    assert body["reply"]["text"] == reply and body["reply"]["ready"] == body["reply"]["at"] and body["reply"]["ready"] > now - 60, body["reply"]

@@ -222,7 +222,8 @@ class Outbox:
     def add(self, name: str, text: str, uploads: list[str], cid: str | None = None, reply: dict | None = None) -> tuple[dict, bool]:
         """A new held entry at the end of the list. A `cid` the list already has (the page asked twice) returns that entry, created False.
         With `reply` ({"text", "at"}, the done line this message answers) the entry's text, which is what is typed and what the transcript is
-        matched against, names that line (reply_text); the sender's own words are kept as `own`."""
+        matched against, names that line (reply_text); the sender's own words are kept as `own`. A `reply` with "ready" (a tap on a ready row) is typed as
+        it came: its text already names the line (ready_tap_line)."""
         box = self._load(name)
         if cid:
             for e in box:
@@ -232,7 +233,9 @@ class Outbox:
         e = {"id": secrets.token_hex(5), "cid": cid or "", "text": text[:MAX_TEXT], "uploads": list(uploads), "state": HELD, "reason": None,
              "detail": "", "error": "", "created": now, "updated": now, "sentAt": None, "attempts": 0, "resent": False,
              "pasted": False, "pid": None, "procStart": None, "sessionId": ""}
-        if reply:
+        if reply and reply.get("ready"):
+            e.update(own=text[:MAX_TEXT], reply={"text": reply["text"], "at": reply["at"], "ready": reply["ready"]})
+        elif reply:
             e.update(text=reply_text(reply["text"], text)[:MAX_TEXT], own=text[:MAX_TEXT], reply={"text": reply["text"], "at": reply["at"]})
         box.append(e)
         self._save(name)
@@ -277,6 +280,26 @@ def reply_text(line: str, own: str) -> str:
     return REPLY_HEAD + line + ("\n\n" if re.match(r" {0,3}>", own) else "\n") + own
 
 
+# ── a message that is a tap on a ready row ────────────────────────────────────────────────────────────────
+# The turn the page sends when the owner taps a ready row of the "In progress" list (static/waiting.js readyTapText makes the same text):
+#   [ready-tap] <when the line became ready> <READY_WORD> \u00b7 <the line>
+#   <READY_ASK, the question "how did that go earlier?">
+#   <READY_HINT: one English sentence for the session's model>
+# The session answers it as a new question, from its live state; nothing was written ahead.
+READY_TAP = "[ready-tap]"
+READY_WORD = "\uc900\ube44\ub428"
+READY_ASK = "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?"   # Korean, as escapes: static/i18n-ko.js is the only file that holds Hangul
+READY_HINT = "Answer now from live state, with every time relative to now."   # static/waiting.js READY_HINT, word for word
+# the time is what the page's chatExactText makes: "09:05 KST", or with the date ("Sun, Nov 22, 15:10 KST"; the page's locale words): ends in HH:MM and a zone label
+_READY_TURN = re.compile(re.escape(READY_TAP) + r" ([^\n\u00b7]{0,30}[0-2]\d:[0-5]\d [^\s\u00b7]{1,12}) " + READY_WORD + " \u00b7 ([^\n]+)\n" + re.escape(READY_ASK) + "\n" + re.escape(READY_HINT))
+
+
+def ready_tap_line(text: str) -> str | None:
+    """The ready line a tap's turn names (its header's last part), or None when `text` is not the shape of such a turn."""
+    m = _READY_TURN.fullmatch(text)
+    return m.group(2) if m else None
+
+
 # ── what the page is given ────────────────────────────────────────────────────────────────────────────────
 PUBLIC = ("id", "cid", "text", "uploads", "state", "reason", "detail", "error", "created", "updated", "sentAt", "attempts", "resent")
 
@@ -288,7 +311,7 @@ def public(entries: list[dict]) -> list[dict]:
     for e in entries:
         v = {k: e.get(k) for k in PUBLIC}
         if e.get("reply"):
-            v.update(reply=e["reply"], own=e.get("own", ""))
+            v.update(reply=e["reply"], own=e.get("own", ""))   # a tap on a ready row: reply.ready is when the line became ready
         if e["state"] in ACTIVE:
             if seen_active and e["state"] == HELD:
                 v["reason"] = "ahead"

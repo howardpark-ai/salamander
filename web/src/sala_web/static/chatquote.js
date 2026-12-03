@@ -227,7 +227,28 @@ window.SalaQuote = (() => {
   /* a user's message as nodes: runs of "> " lines become a blockquote, other lines stay outside it; a run of only empty
      lines (the gap between two quotes) is not drawn. linkNodes gives the inline nodes of a quote run (links kept); listNodes the nodes of
      the text outside a quote (lists drawn as lists: userlists.js), linkNodes when none is given */
+  /* the turn a tap on a ready row sends (outbox.py READY_TAP, waiting.js readyTapText): the row's title as the muted quoted line, the question under it;
+     the English sentence for the session's model is kept in the bubble but hidden */
+  const READY_TURN = /^\[ready-tap\] [^\n]{1,40} \uc900\ube44\ub428 \u00b7 ([^\n]+)\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4\?(?:\n([^\n]+))?$/;
+  function readyParts(m, linkNodes) {
+    const q = document.createElement("div"), ask = document.createElement("div"), parts = [q, ask];
+    q.className = "cl-answer-q ready-q";
+    linkNodes(m[1]).forEach((n) => q.appendChild(n));
+    ask.className = "ready-ask";
+    ask.textContent = "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?";   // the words the session received, as they are
+    if (m[2]) {
+      const hint = document.createElement("div");
+      hint.hidden = true;
+      hint.className = "ready-hint";
+      hint.textContent = m[2];
+      parts.push(hint);
+    }
+    return parts;
+  }
+
   function userParts(text, linkNodes, listNodes = linkNodes) {
+    const ready = READY_TURN.exec(text);
+    if (ready) return readyParts(ready, linkNodes);
     const runs = [];
     text.split("\n").forEach((line) => {
       const q = QUOTE_LINE.test(line);

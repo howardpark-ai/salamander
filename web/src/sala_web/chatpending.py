@@ -67,12 +67,12 @@ def row(ask: dict | None, busy: bool, lines: list[dict], now_ms: int) -> dict | 
 #
 # THE GUARD (`ready_row`). The row is shown only while the session is not busy (a turn still running, or a hook that may send the turn back for one more
 # reply, makes no row), the reply is at most READY_MAX_MS old, and no line of the session's own points at the turn already: a `ready` or a `done` line
-# whose first reply at or after its time is a reply of this turn (chatpage.marked_uuids). A click that released the reply is no part of it: the row goes
-# through the same handling as a real ready line (the gray "In chat" row for RELEASED_ROW_S, then none), so a clicked row does not come back.
+# whose first reply at or after its time is a reply of this turn (chatpage.marked_uuids). A tap on the row sends the session a turn (outbox.READY_TAP); that turn
+# is the newest, so the reply is no longer the last turn's and the row is not made again.
 #
-# THE ROW is shaped as a real ready line, which the page draws as one ("Reply ready", pressed to release):
+# THE ROW is shaped as a real ready line, which the page draws as one ("Reply ready", pressed to ask the session for the answer):
 #   {"text": the reply cut to one line (motion.MAX_CHARS), "at": the reply's second, "ready": the same, "derived": "ready", "id": the reply's uuid}
-# and chatpage adds the `jump` of the reply. `id` is the same on every poll for the same reply. No model call; nothing is stored.
+# `id` is the same on every poll for the same reply. No model call; nothing is stored.
 
 def unmarked(turns: list, owner: str) -> dict | None:
     """The newest turn's reply when it is a reply ready (the rule above): {"uuid", "ts" (ms), "text" (one line), "uuids" (every reply of the turn)}, or

@@ -31,10 +31,6 @@ none itself):
   POST /api/chat/motion/confirm   {"text", "at"} -> the owner's confirm of a done line in "my turn" (motion.py confirm): the line is removed
                                   -> {"ok": true}. 409 when no such done line (not done, or already confirmed), 404 with no chat session,
                                   400 for a bad body, 403 cross-origin, 415 without application/json
-  POST /api/chat/released         {"session", "uuid", "undo"} -> the owner's click on a "Reply ready" row (released.py): the reply `uuid` (the row's jump.uuid) joins the
-                                  released set and shows in the chat thread as a reply of the owner's own turn; "undo": true takes it out again. Idempotent ->
-                                  {"ok": true, "released": <whether the reply is in the set now>}. 404 for a uuid that is no open ready row's reply and not in the set,
-                                  409 when "session" is not the configured chat session, 404 with none set, 400 for a bad body, 403 cross-origin, 415 without JSON
   GET  /api/chat/thread           the chat session's own thread (chatthread.py, whose docstring is the rule): the owner's messages and the replies to them and
                                   nothing else, ?n=200 with at most one of ?before=, ?after= and ?around= as the transcript route takes them (400 on a bad one)
                                   -> {session, messages, offset, before, start, busy, cards} (an older, newer or around page carries that read's own paging
@@ -261,7 +257,12 @@ none itself):
                                   number or "esc" over a dialog is pressed at once; a `!` command is refused (400: it goes through /send).
                                   "reply" ({"text", "at"}, a done line of the chat session as GET /api/chat sent it) makes the message a reply
                                   to that line: it is typed with the line quoted in front of it, is never pressed as a key, and once taken
-                                  (not failed) removes that done line and no other (400: another session, a slash command, a bad shape)
+                                  (not failed) removes that done line and no other (400: another session, a slash command, a bad shape).
+                                  With "ready" in it ({"text", "at", "ready": <seconds the row became ready>}: a tap on a ready row, the text the
+                                  header and the question static/waiting.js readyTapText makes; outbox.READY_TAP) the message is the turn that asks the
+                                  session how that line went: kept like any message (queued while the session works, withdrawn by a cancel) and the line
+                                  is removed only when the session has read the turn. A second tap on a line whose turn waits or was read gives that
+                                  turn's own answer
   POST /api/outbox/<name>/<id>/cancel   take a held or failed message back (409 tooLate once it is typed). A queued one (sent to a
                                   busy pane, not yet read) is taken back too: Up pulls the pane's whole queue into the input box, the
                                   others are cleared out and sent again in order. Text already in the input line is cleared first (and
@@ -325,8 +326,7 @@ none itself):
                                   ("behind": [{op, verb, arg, state}], "behind_line": "Waiting behind 2 retires …")
   POST /api/debug/<kind>          a record, or a list of them, from a page -> one JSON line each in
                                   state_dir/<kind>-debug.log (temporary; debuglog.py): "timing", where a page
-                                  load's milliseconds went (timingdebug.py); "ready-tap", one line a tap on a "Reply ready" row
-                                  (what it found, what it showed); 204
+                                  load's milliseconds went (timingdebug.py); 204
   GET  /api/debug/<kind>          the log's last 200 lines (?n=) as text/plain, for a curl on the unix socket; the
                                   timing log as one readable line a record (?raw=1 for the JSON lines)
 """
@@ -367,7 +367,6 @@ from . import board as B
 from . import chatkeep as CK
 from . import chatpage as CP
 from . import motion as MO
-from . import released as RL
 from . import chatthread as CTH
 from . import yourmove as YM
 from . import itempanel as IP
@@ -933,65 +932,24 @@ def create_app(settings: Settings | None = None) -> Starlette:
         name = chat_session()
         if not name:
             return JSONResponse({"configured": False}, headers={"Cache-Control": "no-store"})
+        return JSONResponse(await _chat_doc(name, _ready_taps(name)), headers={"Cache-Control": "no-store"})   # the outbox lives on the loop's thread
+
+    async def _chat_doc(name: str, taps) -> dict:
         rows = await run_in_threadpool(_live_and_sleeping)
         sess = next((x for x in rows if x.name == name), None)
         board_doc = await board.get([x.name for x in rows])
         your_move = your_move_cache.items()   # the strip's list: stackshot's whole Your move read, None -> the board feed
         group = your_move_cache.group()       # stackshot's own name for the group ({"en", "ko"}), None -> the page's own words
-        doc = await run_in_threadpool(lambda: CP.assemble(
+        return await run_in_threadpool(lambda: CP.assemble(
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
             motion_dir=settings.motion_dir, board_doc=board_doc, cache=chat_cache, your_move=your_move, group=group, web_base=settings.stackshot_web,
-            released=RL.read(settings.state_dir, name)))
-        return JSONResponse(doc, headers={"Cache-Control": "no-store"})
+            taps=taps))
 
-    async def api_chat_released(request: Request) -> Response:
-        # the owner's click on a "Reply ready" row (released.py): the reply joins the released set (or, with undo, leaves it), which the thread selector honors.
-        # Body {"session", "uuid", "undo"}; the session must be the configured one. Idempotent. The uuid must be the reply an open ready row points at, or one
-        # already in the set (so an undo still works after the row has gone). Same guards as the other POSTs: the origin check and JSON.
-        if _cross_origin(request):
-            return _err(403, "cross-origin request refused")
-        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
-            return _err(415, "chat/released takes application/json")
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw += chunk
-            if len(raw) > 4096:
-                return _err(413, "body too large")
-        try:
-            body = json.loads(raw)
-        except ValueError:
-            return _err(400, "body must be JSON")
-        sid = body.get("session") if isinstance(body, dict) else None
-        uuid = body.get("uuid") if isinstance(body, dict) else None
-        undo = body.get("undo", False) if isinstance(body, dict) else None
-        if not isinstance(sid, str) or not isinstance(uuid, str) or not RL.UUID_RE.fullmatch(uuid) or not isinstance(undo, bool):
-            return _err(400, 'body must be {"session": "<name>", "uuid": "<reply>", "undo": true|false}')
-        name = chat_session()
-        if not name:
-            return _err(404, "no chat session is set")
-        if sid != name:
-            return _err(409, "not the chat session")
-
-        def work() -> bool | None:
-            held = RL.read(settings.state_dir, name)
-            if uuid not in held:
-                rows = _live_and_sleeping()
-                sess = next((x for x in rows if x.name == name), None)
-                path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
-                lines = MO.read_lines(settings.motion_dir, name, settings.stackshot_web)
-                replies = chat_cache.setdefault("replies", {})
-                # the reply a row sala derived itself points at (chatpending.py, case B) may be released as a real ready line's may
-                derived = CP.derived_ready_now(sess, settings.projects_dir, owner_name(), lines, int(time.time() * 1000), TZ.zone(), replies, held)
-                if uuid not in CP.ready_uuids(lines, path, sess is not None and sess.status in ("busy", "waiting"), replies, derived, owner_name(), held):
-                    return None
-            RL.set_released(settings.state_dir, name, uuid, not undo)
-            return not undo
-
-        result = await run_in_threadpool(work)
-        if result is None:
-            return _err(404, "no such ready reply")
-        return JSONResponse({"ok": True, "released": result})
+    async def _is_open_ready_row(name: str, line: str, at: int, ready: int) -> bool:
+        """Whether (line, at) is a ready row the strip shows now with this ready time: a stored open ready line, or the current derived ready row."""
+        doc = await _chat_doc(name, None)
+        return any(m.get("text") == line and m.get("at") == at and m.get("ready") == ready for m in doc.get("motion", []))
 
     async def api_chat_confirm(request: Request) -> Response:
         # the owner's confirm of a done line in the "my turn" list (motion.py confirm): removes that line. Body {"text", "at"} (the line as GET /api/chat
@@ -2342,6 +2300,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         took = set(OB.delivered_ids([e for e in queued if e not in old], rows)) | set(OB.delivered_ids(old, rows))
         for mid in took:
             outbox.update(name, mid, state=OB.DELIVERED)
+        await _settle_taps(name, took)
         waiting = [e for e in queued if e["id"] not in took and e["id"] not in dead and e.get("sentAt")]
         if waiting:     # one that was pulled back into the input line (an Up nothing here accounted for) is in no queue: told, with its text
             ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in waiting))
@@ -2436,7 +2395,34 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(400, "only a line of the chat session can be replied to")
         if text.lstrip().startswith("/"):
             return _err(400, "a command cannot be a reply to a line")
+        if isinstance(raw, dict) and "ready" in raw:   # a tap on a ready row: the message is the turn that names the line (outbox.READY_TAP)
+            ready = raw["ready"]
+            if isinstance(ready, bool) or not isinstance(ready, int) or not 0 < ready < 10**11 or OB.ready_tap_line(text) != line:
+                return _err(400, 'a reply with "ready" must be the turn that names the line (outbox.READY_TAP)')
+            return {"text": line, "at": at, "ready": ready}
         return {"text": line, "at": at}
+
+    def _ready_taps(name: str) -> dict[tuple[str, int], bool]:
+        """The turns the owner's taps on ready rows sent, by their line (text, at): True while the turn waits (held, being typed, queued), False once the
+        session has read it (chatpage.assemble). A turn that failed or was withdrawn is none: its row is a plain ready row again."""
+        out: dict[tuple[str, int], bool] = {}
+        for e in outbox.entries(name):
+            r = e.get("reply")
+            if r and r.get("ready") and e["state"] in (OB.HELD, OB.TYPING, OB.QUEUED, OB.DELIVERED):
+                key = (r["text"], r["at"])
+                out[key] = e["state"] != OB.DELIVERED and out.get(key, True)
+        return out
+
+    async def _settle_taps(name: str, mids) -> None:
+        """A ready row's line leaves the list once the session has read the turn its tap sent (a cancel before that leaves the row where it was)."""
+        for mid in mids:
+            e = outbox.get(name, mid)
+            r = e.get("reply") if e else None
+            if r and r.get("ready"):
+                try:
+                    await run_in_threadpool(MO.confirm, settings.motion_dir, name, r["text"], r["at"])
+                except OSError as ex:   # the row is left out by the outbox's own entry (chatpage.assemble) until the line can be removed
+                    log.warning("outbox: %s: the ready line tapped was not removed: %s", name, type(ex).__name__)
 
     async def _enqueue(name: str, s: S.Session, text: str, names: list[str], cid: str | None, reply: dict | None = None) -> dict | None:
         e, created = outbox.add(name, text, names, cid, reply)
@@ -2446,7 +2432,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         view = _view(name, e["id"])
         # a reply the server has taken (held, typed or read) is the owner's answer to its line: that done line, and no other, leaves the list.
         # The kept message's own reference counts, so a repeated cid clears what that message names. A message that failed clears nothing
-        if view and view.get("reply") and view["state"] not in (OB.FAILED, OB.WITHDRAWN):
+        if view and view.get("reply") and not view["reply"].get("ready") and view["state"] not in (OB.FAILED, OB.WITHDRAWN):
             try:
                 await run_in_threadpool(MO.confirm, settings.motion_dir, name, view["reply"]["text"], view["reply"]["at"])
             except OSError as ex:   # the message is taken all the same: the line stays, to be confirmed by hand
@@ -2490,7 +2476,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
             passed = None if reply else await _dialog_pass(s, text, paths)
             if passed is not None:
                 return passed
-            view = await _enqueue(name, s, text, names, cid, reply)
+            def repeat_tap():
+                return next((e for e in outbox.entries(name) if (e.get("reply") or {}).get("ready") and e["reply"]["text"] == reply["text"]
+                             and e["reply"]["at"] == reply["at"] and e["state"] in (OB.HELD, OB.TYPING, OB.QUEUED, OB.DELIVERED)), None)
+
+            again = repeat_tap() if reply and reply.get("ready") else None   # a second tap on a line whose turn waits or was read sends nothing more: it gets that turn's own answer
+            if reply and reply.get("ready") and not again:
+                if not await _is_open_ready_row(name, reply["text"], reply["at"], reply["ready"]):
+                    return _err(409, "that line is not a ready row now (it is gone, done, or ready at another time); nothing was sent")
+                again = repeat_tap()   # the check above awaited: another tap may have got in; no await from here to outbox.add, so one row gives one turn
+            view = _view(name, again["id"]) if again else await _enqueue(name, s, text, names, cid, reply)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         return JSONResponse({"ok": True, "message": view, "messages": OB.public(outbox.entries(name))}, headers={"Cache-Control": "no-store"})
@@ -2816,6 +2811,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if old is None:
             return _err(404, "no such message")
         reply = old.get("reply")   # an edited reply still answers its line
+        if reply and reply.get("ready"):
+            return _err(409, "a tap on a ready row is not edited: cancel it and tap the row again; nothing was changed")
         if reply:
             reply = _reply_ref(name, reply, text)
             if isinstance(reply, Response):
@@ -3332,8 +3329,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     # tail over the unix socket (the timing log's as one readable line a record, ?raw=1 for the JSON lines). Remove a
     # log's entry here and its module with the rest of that debug; the two handlers and their routes go with the last
     # one.
-    # "ready-tap": one line a tap on a "Reply ready" row (app.js logReadyTap): the row's set time, its state, what the tap found and what it showed
-    debug_logs = {"timing": DL.DebugLog(settings.state_dir / TD.LOG_NAME), "ready-tap": DL.DebugLog(settings.state_dir / "ready-tap-debug.log")}
+    debug_logs = {"timing": DL.DebugLog(settings.state_dir / TD.LOG_NAME)}
     debug_lock = asyncio.Lock()
 
     async def post_debug(request: Request) -> Response:
@@ -3414,10 +3410,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         rows = await run_in_threadpool(_live_and_sleeping)
         sess = next((x for x in rows if x.name == name), None)
         def hold() -> frozenset:
-            # the replies a ready line keeps out until its row is pressed (chatpage.held_by_ready), read on every request: a reload before the press hides them too
+            # the replies an open ready line keeps out (chatpage.held_by_ready), read on every request: a reload before the press hides them too
             path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
             return CP.held_by_ready(MO.read_lines(settings.motion_dir, name, settings.stackshot_web), path, sess is not None and sess.status in ("busy", "waiting"),
-                                    chat_cache.setdefault("replies", {}), RL.read(settings.state_dir, name), owner_name())
+                                    chat_cache.setdefault("replies", {}), owner_name())
         if entry is not None:   # one message a Search result names, kept back or not (chatthread.entry_answer)
             try:
                 doc = await run_in_threadpool(lambda: CTH.entry_answer(
@@ -3428,7 +3424,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         try:
             doc = await run_in_threadpool(lambda: CTH.answer(
                 name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
-                host=host, cache=thread_cache, rest=rest, released=frozenset(RL.read(settings.state_dir, name)), hold=hold()))
+                host=host, cache=thread_cache, rest=rest, hold=hold()))
         except TR.BadCursor as e:
             return _err(400, str(e))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
@@ -3464,7 +3460,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/chat", api_chat),
         Route("/api/chat/thread", api_chat_thread),
         Route("/api/chat/motion/confirm", api_chat_confirm, methods=["POST"]),
-        Route("/api/chat/released", api_chat_released, methods=["POST"]),
         *AG.routes(app_google),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *AS.routes(app_signin),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
         Route("/manifest.webmanifest", manifest),

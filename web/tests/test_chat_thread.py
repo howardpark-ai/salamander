@@ -831,12 +831,16 @@ def test_a_held_ready_answer_is_decided_before_the_hooks_are(tmp_path, monkeypat
     lines = [human("go", 1), assistant("Done.", 2), passed(2), peer(PEER + "please check", 3), answer, passed(4)]
     msgs, _ = thread(tmp_path, lines)
     assert said(msgs) == [("user", "go"), ("assistant", "Done.")], "an unmarked answer to a delivered message stays out, hooks or not"
+    # the owner's tap on a ready row is the owner's own turn (a message typed through the outbox): its answer shows once its hooks passed, and waits for them like any reply
     p = tmp_path / f"{SID}.jsonl"
-    msgs = T.read_tail_page(p, SID, OWNER, 100, released=frozenset({answer["uuid"]}))[0]
-    assert said(msgs) == [("user", "go"), ("assistant", "Done."), ("assistant", "It is ready.")], "a released one shows once its hooks passed"
-    write(p, lines[:-1])
-    msgs = T.read_tail_page(p, SID, OWNER, 100, released=frozenset({answer["uuid"]}))[0]
-    assert said(msgs) == [("user", "go"), ("assistant", "Done.")], "and waits for them like any reply"
+    tap = "[ready-tap] 09:05 KST \uc900\ube44\ub428 · the line\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?"
+    asked = [human("go", 1), assistant("Done.", 2), passed(2), peer(PEER + "please check", 3), assistant("Stub.", 4), passed(4), human(tap, 5), assistant("Now it is ready.", 6), passed(6)]
+    write(p, asked)
+    msgs = T.read_tail_page(p, SID, OWNER, 100)[0]
+    assert said(msgs) == [("user", "go"), ("assistant", "Done."), ("user", tap), ("assistant", "Now it is ready.")], "the answer to the tap shows once its hooks passed, the stub of the peer's turn stays out"
+    write(p, asked[:-1])
+    msgs = T.read_tail_page(p, SID, OWNER, 100)[0]
+    assert said(msgs) == [("user", "go"), ("assistant", "Done."), ("user", tap)], "and waits for them like any reply"
 
 
 def test_three_replies_and_two_refusals_leave_the_last(tmp_path, monkeypatch):
@@ -875,10 +879,10 @@ def test_the_tail_is_read_again_when_the_wait_for_a_reply_s_hooks_is_over(tmp_pa
     write(p, [human("go", 1), assistant("Done.", 2)])
     cache: dict = {}
     clock(monkeypatch, at(2, 1))
-    (msgs, *_), due = T._tail(p, SID, OWNER, 10, cache, False, frozenset())
+    (msgs, *_), due = T._tail(p, SID, OWNER, 10, cache, False)
     assert said(msgs) == [("user", "go")] and due == at(2, T.BARE_WAIT)
     clock(monkeypatch, at(2, T.BARE_WAIT + 1))
-    (msgs, *_), due = T._tail(p, SID, OWNER, 10, cache, False, frozenset())
+    (msgs, *_), due = T._tail(p, SID, OWNER, 10, cache, False)
     assert said(msgs) == [("user", "go"), ("assistant", "Done.")] and due is None, "the file did not change; the clock did"
 
 

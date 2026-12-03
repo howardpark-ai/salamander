@@ -28,6 +28,12 @@
   const replyText = (line, own) => '> In reply to the done "On it" line: ' + line +
     (own.trim() ? (/^ {0,3}>/.test(own) ? "\n\n" : "\n") + own : "");
 
+  // the turn a tap on a ready row sends, the same text as outbox.py ready_tap_line takes: the row's title with the time it became ready, the question, and one English
+  // sentence for the session's model (chatquote.js userParts draws the first line as a muted quote and hides the sentence)
+  const READY_HINT = "Answer now from live state, with every time relative to now.";
+  const readyTapText = (line, when) => "[ready-tap] " + when + " \uc900\ube44\ub428 \u00b7 " + line + "\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?\n" + READY_HINT;
+  const isReadyTap = (p) => !!(p.reply && p.reply.ready);
+
   // a message that waits to be read: any bubble of this page but a failed one and a "!" command's (which nothing reads as a message)
   const waits = (p) => p.status !== "failed" && !isBang(p.text);
   // whether something this page sent through the outbox still waits for `name`: a slash command then goes behind it, not past it
@@ -49,14 +55,15 @@
     if (!p.ob || !p.mid || !p.state || p.state === "delivered") return out;   // the server has not answered yet, or Claude has read it
     // a message in the pane (the terminal's queue) is sent now, unless a dialog is open (the line above says why); the server refuses
     // what it can not send safely and says why, so an upload or a slash command in the way does not hide it
-    if (inPane(p) && !dialogOpen(p.session)) out.buttons.push([tl("app.sendnow.button"), (ev) => sendNow(p.session, ev.currentTarget), "send-now"]);
+    if (inPane(p) && !dialogOpen(p.session) && !isReadyTap(p)) out.buttons.push([tl("app.sendnow.button"), (ev) => sendNow(p.session, ev.currentTarget), "send-now"]);
     // one in the pane is taken back by pulling the pane's whole queue: not under a dialog, nor with an upload or a slash command in the way
     if (inPane(p) && (dialogOpen(p.session) || isSlash(p.text) || mine(p.session).some((x) => inPane(x) && x.images.length))) return out;
     if (p.state === "held" && isSleeping(state.byName.get(p.session))) {
       const w = waking.get(p.session);
       if (!w || w.state === "failed") out.buttons.push([tl(w ? "app.sleeping.retry" : "app.sleeping.wake"), () => wakeSleeper(p.session)]);
     }
-    out.buttons.push([tl("app.pend.edit"), () => takeBack(p, true)], [tl("app.wait.cancel"), () => takeBack(p, false)]);
+    if (!isReadyTap(p)) out.buttons.push([tl("app.pend.edit"), () => takeBack(p, true)]);   // a tap's turn is Cancel only: its words are not the owner's to edit
+    out.buttons.push([tl("app.wait.cancel"), () => takeBack(p, false)]);
     return out;
   }
   const signature = (p) => {
@@ -240,6 +247,7 @@
     if (out.d.messages) sync(p.session, out.d.messages);
     else await refresh(p.session);
     repaint(p.session);
+    if (isReadyTap(p) && typeof window.loadChatMarks === "function") window.loadChatMarks();   // the row is a plain ready row again (or gone, when the turn was read first)
   }
 
   // a failed message the server holds is withdrawn before it is sent or edited again, so it can not go in twice
@@ -284,5 +292,5 @@
     toComposer(p);
   }
 
-  window.SalaWaiting = { newCid, replyText, isSlash, waits, active, line, repaint, sync, refresh, tick, unsent, forget, firstSeen, post, retry, edit };
+  window.SalaWaiting = { newCid, replyText, readyTapText, isReadyTap, isSlash, waits, active, line, repaint, sync, refresh, tick, unsent, forget, firstSeen, post, retry, edit };
 })();

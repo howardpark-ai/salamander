@@ -401,115 +401,102 @@ def test_a_bare_number_item_shows_as_the_board_rows_id_on_open_and_done_lines():
 # ---------- the state of an open line: working, or ready ----------
 
 @needs_node
-@pytest.mark.parametrize("lang,working,ready", [("en", "Working", "Reply ready"), ("ko", cp(0xC791, 0xC5C5, 0x20, 0xC911), cp(0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0xB428))])
-def test_an_open_line_says_working_until_it_is_marked_ready_and_a_ready_row_is_a_button(lang, working, ready):
+@pytest.mark.parametrize("lang,working,ready,waiting", [("en", "Working", "Reply ready", "Waiting"), ("ko", cp(0xC791, 0xC5C5, 0x20, 0xC911), cp(0xB2F5, 0xBCC0, 0x20, 0xC900, 0xBE44, 0xB428), cp(0xB300, 0xAE30, 0x20, 0xC911))])
+def test_an_open_line_says_working_until_it_is_marked_ready_and_a_ready_row_is_a_button(lang, working, ready, waiting):
     got = helpers(r"""
 const label = (r) => r.kids[0].kids.filter((k) => k.cls.startsWith("back-state")).map((k) => [k.cls, k.text]);
 const plain = chatBackRow({ text: "t", at: 1 }, 2000);
 const marked = chatBackRow({ text: "t", at: 1, ready: 5 }, 2000);
 const bad = ["x", 0, -3, 1.5, null, true].map((v) => chatBackRow({ text: "t", at: 1, ready: v }, 2000)).map(label);
-console.log(JSON.stringify([label(plain), plain.attrs, plain.cls, label(marked), marked.attrs, marked.cls, bad]));
+const tapped = chatBackRow({ text: "t", at: 1, ready: 5, tapped: true }, 2000), working = chatBackRow({ text: "t", at: 1, tapped: true }, 2000);
+console.log(JSON.stringify([label(plain), plain.attrs, plain.cls, label(marked), marked.attrs, marked.cls, bad, label(tapped), tapped.attrs, tapped.cls, label(working), working.cls]));
 """, lang)
     assert got[0] == [["back-state working", working]] and got[1] == {} and got[2] == "wait-row back-row"
     assert got[3] == [["back-state ready", ready]] and got[4] == {"role": "button", "tabindex": "0"} and got[5] == "wait-row back-row ready"
     assert all(b == [["back-state working", working]] for b in got[6])           # anything but a positive whole number of seconds is not ready
+    assert got[7:10] == [[["back-state tapped", waiting]], {}, "wait-row back-row tapped"], "a ready row whose turn waits says Waiting, is no button and is not gray"
+    assert got[10:] == [[["back-state working", working]], "wait-row back-row"], "`tapped` on a line that is not ready changes nothing"
 
 
 @needs_node
-def test_the_reply_to_show_is_the_one_the_done_lines_result_jump_opens_and_none_before_it_is_in_the_transcript():
+def test_the_old_reveal_has_no_helpers_left_in_the_page():
     got = helpers(r"""
-const jump = { pos: 4096, uuid: "u-1", session: "sid-1" };
-console.log(JSON.stringify([chatBackShow({ text: "t", ready: 5, jump }, "chat-test-ada"), chatBackShow({ text: "t", ready: 5 }, "chat-test-ada"),
-  chatBackShow({ text: "t", jump }, "chat-test-ada"), chatBackShow({ text: "t", ready: 5, jump: { pos: 1 } }, "chat-test-ada"), chatBackShow({ text: "t", ready: 5, jump }, "")]));
+console.log(JSON.stringify([typeof chatBackShow, typeof releaseReply, typeof chatReleased, typeof logReadyTap, typeof chatThreadAgain, "boot" in chatView, "rel" in chatView, typeof tapReady]));
 """)
-    assert got == [["chat-test-ada", "u-1", {"pos": 4096, "session": "sid-1"}], None, None, None, None]
+    assert got == ["undefined"] * 5 + [False, False, "function"]
 
 
 @needs_node
-def test_a_press_on_a_ready_row_releases_its_held_reply_then_opens_it_the_keys_do_the_same_a_link_does_not_and_a_row_without_a_jump_says_nothing_to_show():
+def test_a_press_on_a_ready_row_sends_one_new_turn_naming_the_line_the_keys_do_the_same_a_link_does_not_a_working_row_and_a_tapped_row_do_nothing():
     got = helpers(r"""
-const opened = [], posts = [], marks = [];
-const openAt = (...a) => opened.push(a);
-const loadChatMarks = () => marks.push(1);
-let answer = { ok: true };
-const taps = [];   // every tap is logged to api/debug/ready-tap, apart from the release posts
-const apiFetch = async (url, opts) => { if (url === "api/debug/ready-tap") { taps.push(JSON.parse(opts.body)); return { ok: true }; } posts.push([url, opts.method, JSON.parse(opts.body)]); return answer; };
-globalThis.document = { querySelector: () => null }; globalThis.CSS = { escape: (x) => x };   // the reply is held back: not in the thread
+const sent = [], marks = [];
+globalThis.pendingSeq = 0;
+globalThis.state = { pending: [] };
+globalThis.$ = () => null;
+globalThis.redrawPending = (p) => { p.node = {}; };
+globalThis.placeBubble = () => {};
+globalThis.pinToBottom = () => {};
+globalThis.loadChatMarks = () => marks.push(1);
+let failNext = false;
+globalThis.SalaWaiting = { readyTapText: (line, when) => "TURN|" + when + "|" + line, newCid: () => "cid-" + (sent.length + 1),
+  post: async (p) => { sent.push(p); if (failNext) p.status = "failed"; } };
 chatView.confirming = new Set(); chatView.ui = { waitNote: { textContent: "" }, onitNote: { textContent: "" } };
-const jump = { pos: 4096, uuid: "u-1", session: "sid-1" };
-const row = chatBackRow({ text: "t", at: 1, ready: 5, jump }, 2000), none = chatBackRow({ text: "t", at: 1, ready: 5 }, 2000), work = chatBackRow({ text: "t", at: 1, jump }, 2000);
+const row = chatBackRow({ text: "t", at: 1, ready: 5 }, 2000), work = chatBackRow({ text: "t", at: 1 }, 2000), tapped = chatBackRow({ text: "t", at: 1, ready: 5, tapped: true }, 2000);
 const link = { closest: (s) => (s === "a, button" ? {} : null) }, plainKid = { closest: () => null };
 const fire = (r, t, e) => (r.listeners[t] || []).forEach((f) => f(e));
 const settle = () => new Promise((r) => setImmediate(r));
 (async () => {
   const out = {};
-  fire(row, "click", { target: plainKid }); await settle(); out.click = [posts.length, opened.length];
-  fire(row, "click", { target: link }); await settle(); out.link = [posts.length, opened.length];
+  fire(row, "click", { target: plainKid }); await settle(); out.click = sent.length;
+  fire(row, "click", { target: link }); await settle(); out.link = sent.length;
   let prevented = 0;
-  fire(row, "keydown", { target: row, key: "Enter", preventDefault() { prevented++; } }); await settle(); out.enter = [posts.length, opened.length];
-  fire(row, "keydown", { target: row, key: " ", preventDefault() { prevented++; } }); await settle(); out.space = [posts.length, opened.length];
-  fire(row, "keydown", { target: link, key: "Enter", preventDefault() { prevented++; } }); fire(row, "keydown", { target: row, key: "a", preventDefault() { prevented++; } }); await settle(); out.other = [posts.length, opened.length];
+  fire(row, "keydown", { target: row, key: "Enter", preventDefault() { prevented++; } }); await settle(); out.enter = sent.length;
+  fire(row, "keydown", { target: row, key: " ", preventDefault() { prevented++; } }); await settle(); out.space = sent.length;
+  fire(row, "keydown", { target: link, key: "Enter", preventDefault() { prevented++; } }); fire(row, "keydown", { target: row, key: "a", preventDefault() { prevented++; } }); await settle(); out.other = sent.length;
   out.prevented = prevented;
-  fire(none, "click", { target: plainKid }); fire(none, "keydown", { target: none, key: "Enter", preventDefault() {} }); await settle(); out.noJump = [posts.length, opened.length, chatView.ui.onitNote.textContent];
   out.working = (work.listeners.click || []).length + (work.listeners.keydown || []).length;
-  answer = { ok: false }; fire(row, "click", { target: plainKid }); await settle();
-  out.refused = [posts.length, opened.length, chatView.ui.onitNote.textContent, marks.length];
-  await settle(); out.taps = taps.map((t) => [t.row, t.state, t.found, t.showed, t.hasReply]);
-  console.log(JSON.stringify([opened, posts, out]));
+  out.tapped = (tapped.listeners.click || []).length + (tapped.listeners.keydown || []).length;
+  failNext = true; fire(row, "click", { target: plainKid }); await settle(); out.failed = [sent.length, chatView.ui.onitNote.textContent, marks.length, chatView.confirming.size];
+  console.log(JSON.stringify([sent.map((p) => [p.session, p.text, p.status, p.ob, p.images.length, p.cid, p.reply]), out, state.pending.length]));
 })();
 """)
-    opened, posts, out = got
-    assert opened == [["chat-test-ada", "u-1", {"pos": 4096, "session": "sid-1", "chat": True}]] * 3   # chat: the press stays on the chat view (openAt)
-    assert posts == [["api/chat/released", "POST", {"session": "chat-test-ada", "uuid": "u-1", "undo": False}]] * 4
-    # a working row has only the long press's own click guard; a refusal opens nothing and reads the list again
-    assert out == {"click": [1, 1], "link": [1, 1], "enter": [2, 2], "space": [3, 3], "other": [3, 3], "prevented": 2, "noJump": [3, 3, "No reply to show for this line yet."], "working": 1,
-                   "refused": [4, 3, "Could not change that. The list was read again.", 4],
-                   # every tap is logged once: the three presses and the refused one on the row (held back, shown or failed), the two on the row with no reply (a note)
-                   "taps": [["at-1", "ready", "held", "opened", True]] * 3 + [["at-1", "ready", "nothing", "note", False]] * 2 + [["at-1", "ready", "held", "failed", True]]}
+    sent, out, pending = got
+    assert sent[0][1].split("|")[1].endswith("KST") and sent[0][1].endswith("|t"), "the turn names the line and the time it became ready, in the page's zone"
+    # one bubble of the owner's own through the outbox: the chat session, `ob`, no image, and the row's line, its time and its ready time as the reference
+    assert [p[0] for p in sent] == ["chat-test-ada"] * 4 and all(p[3] is True and p[4] == 0 for p in sent)
+    assert [p[5] for p in sent[:3]] == ["cid-1", "cid-2", "cid-3"] and all(p[6] == {"text": "t", "at": 1, "ready": 5} for p in sent)
+    assert [p[2] for p in sent] == ["sending", "sending", "sending", "failed"]
+    # a link inside the row keeps its own press; keys other than Enter and Space do nothing; a working row has only the long press's own click guard; a tapped row has no press at all
+    assert out == {"click": 1, "link": 1, "enter": 2, "space": 3, "other": 3, "prevented": 2, "working": 1, "tapped": 1,
+                   "failed": [4, "Could not send the question. The list was read again.", 4, 0]}
+    assert pending == 4
 
 
 @needs_node
-def test_a_released_row_is_gray_has_no_press_of_its_own_and_an_undo_button_that_makes_it_ready_again_and_leaves_the_shown_reply():
+def test_a_second_tap_while_the_first_one_is_on_its_way_sends_nothing_and_a_tapped_row_is_waiting_not_pressable_and_never_gray():
     got = helpers(r"""
-const posts = [], marks = [], layer = [];
-const loadChatMarks = () => marks.push(1);
-globalThis.SalaThreadLayer = { refresh: () => layer.push(1) };
-const apiFetch = async (url, opts) => { if (url !== "api/debug/ready-tap") posts.push([url, JSON.parse(opts.body)]); return { ok: true }; };   // an undo is not logged as a tap
-const openAt = () => { throw new Error("an undo opens nothing"); };
+const sent = [];
+globalThis.pendingSeq = 0; globalThis.state = { pending: [] }; globalThis.$ = () => null;
+globalThis.redrawPending = (p) => { p.node = {}; }; globalThis.placeBubble = () => {}; globalThis.pinToBottom = () => {}; globalThis.loadChatMarks = () => {};
+let release;
+globalThis.SalaWaiting = { readyTapText: (l, w) => w + l, newCid: () => "c", post: (p) => { sent.push(p); return new Promise((r) => { release = r; }); } };
 chatView.confirming = new Set(); chatView.ui = { waitNote: { textContent: "" }, onitNote: { textContent: "" } };
-globalThis.document = { querySelector: () => null }; globalThis.CSS = { escape: (x) => x };
-const jump = { pos: 4096, uuid: "u-1", session: "sid-1" };
-const sent = chatBackRow({ text: "t", at: 1, ready: 5, jump, released: 9 }, 2000);
-const line = sent.kids[0], state = line.kids.filter((k) => k.cls.startsWith("back-state")).map((k) => [k.cls, k.text]), undo = line.kids.find((k) => k.cls === "back-undo");
+const m = { text: "t", at: 1, ready: 5 };
+const row = chatBackRow(m, 2000);
+const tapped = chatBackRow({ ...m, tapped: true }, 2000);
+const state_of = (r) => r.kids[0].kids.filter((k) => k.cls.startsWith("back-state")).map((k) => [k.cls, k.text]);
+const click = () => row.listeners.click.forEach((f) => f({ target: { closest: () => null } }));
 (async () => {
-  undo.listeners.click.forEach((f) => f({}));
-  await new Promise((r) => setImmediate(r));
-  console.log(JSON.stringify([sent.cls, sent.attrs, (sent.listeners.keydown || []).length, state, undo.tag, undo.attrs.type, undo.text, posts, layer.length, marks.length]));
+  click(); click(); await new Promise((r) => setImmediate(r));
+  const during = sent.length;
+  release(); await new Promise((r) => setImmediate(r));
+  click(); await new Promise((r) => setImmediate(r));
+  console.log(JSON.stringify([during, sent.length, tapped.cls, tapped.attrs, state_of(tapped), (tapped.kids[0].kids.find((k) => k.cls === "back-undo") || null)]));
 })();
 """)
-    # gray (the `released` class, never `ready`), not a button itself (no role, no key), the state word, and one Undo button that posts the undo, reads the thread and the list again (the shown reply stays: nothing is opened)
-    assert got[:4] == ["wait-row back-row released", {}, 0, [["back-state released", "In chat"]]]
-    assert got[4] == "button" and got[6] == "Undo" and got[7:] == [[["api/chat/released", {"session": "chat-test-ada", "uuid": "u-1", "undo": True}]], 1, 1]
+    assert got[:2] == [1, 2], "one tap at a time; once it is through, the next tap is a new one"
+    assert got[2] == "wait-row back-row tapped" and got[3] == {} and got[4] == [["back-state tapped", "Waiting"]] and got[5] is None, "no gray class, no Undo button, no role"
 
-
-@needs_node
-def test_the_rows_of_replies_released_before_this_page_loaded_are_not_drawn_and_a_change_made_elsewhere_reads_the_thread_again():
-    got = helpers(r"""
-const layer = [];
-globalThis.SalaThreadLayer = { refresh: () => layer.push(1) };
-chatView.boot = null; chatView.rel = null;
-const row = (u, released) => ({ text: u, at: 1, ready: 5, jump: { pos: 1, uuid: u, session: "s" }, ...(released ? { released } : {}) });
-const step = (motion) => { const d = { motion }; chatReleased(d); return [d.motion.map((m) => m.text), layer.length]; };
-const w = { text: "w", at: 1 };
-console.log(JSON.stringify([
-  step([row("a", 9), row("b"), w]),        // the page's first answer: "a" was released before it loaded
-  step([row("a", 9), row("b", 12), w]),    // "b" released in another tab
-  step([row("a", 9), row("b"), w]),        // and undone there
-  step([row("a"), row("b"), w]),           // "a" undone: its row shows again
-  step([row("a"), row("b"), w]),           // nothing changed: nothing read
-]));
-""")
-    assert got == [[["b", "w"], 0], [["b", "w"], 1], [["b", "w"], 2], [["a", "b", "w"], 3], [["a", "b", "w"], 3]]
 
 @needs_node
 def test_a_tap_closes_the_open_list_only_when_it_lands_outside_the_pinned_part_on_a_node_still_in_the_page():

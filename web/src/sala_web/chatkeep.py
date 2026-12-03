@@ -99,7 +99,7 @@ class Keeper:
         self.turn = 0
         self.bang: bool | None = None   # the owner's `!` command whose output is still to come: whether a turn was open as it was typed
         self.stopped = False            # the turn ended with no reply: a line of the model's takes it up again
-        self.release: frozenset = frozenset()   # uuids of replies the owner released by hand: each shows as a reply that speaks to them
+        self.every = False   # every reply of a hidden turn shows as one that speaks to the owner (finals_from asks for it: it finds the replies a ready row is about)
 
     # -- the parts ---------------------------------------------------------
     def _shown(self, d: dict) -> list[dict]:
@@ -184,7 +184,7 @@ class Keeper:
         if self.by != "other":
             return self._shown(d)
         text = r["text"]
-        if d.get("uuid") in self.release or (self.mark.match(text) and self.mark.sub("", text, count=1).strip()):
+        if self.every or (self.mark.match(text) and self.mark.sub("", text, count=1).strip()):
             # a hidden turn that speaks to the owner: the reply alone, without the mark, and its kept line withdrawn
             m = TR.parse_line(d, self.sid)
             out: list[dict] = []

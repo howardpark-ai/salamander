@@ -1,13 +1,14 @@
 """The time of a strip row keeps ONE place, whatever button the row carries, in a headless Chromium (conftest.py: `served`, `browser`; GitHub CI runs it).
 
 The rule: in the open "On it" list of the chat at `/v3/chat`, the "how long ago" of a row (`.v3-ago`) ends at the same x on every row and keeps its place
-when a row changes state: a row that is Working (no button), a row that is Reply ready (no button), the same row after a tap (In chat, with the Undo button
-at the row's end) and after Undo (Reply ready again). The Undo button has a column of its own that every row keeps, so the time is never squeezed to the left
-of it on one row while the next row's time sits at the edge. Rows that say the same words (the tapped row and the second open line: "2 hours ago") also keep the same left edge.
+when a row changes state: a row that is Working (no button), a row that is Reply ready (a button, no extra column content), the same row after a tap (Waiting: the
+turn the tap sent waits to be read; no button) and after the turn is cancelled (Reply ready again). The 64 px column at the row's end that every row keeps, whatever it
+holds, keeps the time from being squeezed to the left on one row while the next row's time sits at the edge. Rows that say the same words (the tapped row and the second
+open line: "2 hours ago") also keep the same left edge.
 
-Held at 1280 x 800 and 390 x 844, in light and in dark, in English and in Korean, with the real server answering (the tap and Undo are the page's own calls to
-api/chat/released, not markup): the time's right and left edges are the same on every row and in every state, the time never touches the button (at least 4 px
-between them), the button is at least 44 x 44 px, and nothing scrolls sideways. Set STRIP_SHOTS to a folder to save a screenshot of the open list per state.
+Held at 1280 x 800 and 390 x 844, in light and in dark, in English and in Korean, with the outbox answered in the page (the tap and the cancel are the page's own calls
+to api/outbox, the server's side is test_chat_ready_tap.py): the time's right and left edges are the same on every row and in every state, no row has an Undo button
+(there is none), the waiting row is no button, and nothing scrolls sideways. Set STRIP_SHOTS to a folder to save a screenshot of the open list per state.
 All names are invented."""
 
 from __future__ import annotations
@@ -19,13 +20,14 @@ import pytest
 
 from test_board_items_ui import wait_for
 from test_chat_motion_done import write_motion
-from test_chat_onit_ui import IN_CHAT, ONIT_TAB, PIN, click, delivered_chat, phone
+from test_chat_onit_ui import ONIT_TAB, PIN, click, phone
+from test_chat_ready_row_tap_ui import STUB
 from test_chat_session_view_ui import open_page
 from test_v3_shell import visits  # noqa: F401  (autouse)
 from test_v3_strip_ui import scheme
 
 ROWS = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')]"
-READY = "document.querySelector('#chat-strip-onit-panel .back-row.ready, #chat-strip-onit-panel .back-row.released')"
+READY = "document.querySelector('#chat-strip-onit-panel .back-row.ready, #chat-strip-onit-panel .back-row.tapped')"
 MEASURE = """(() => { const box = (n) => { const b = n.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom, w: b.width, h: b.height }; };
   return { rows: %s.map((r) => { const ago = r.querySelector('.v3-ago'), undo = r.querySelector('.back-undo'), line = r.querySelector('.wait-line');
       return { cls: r.className, text: ago.textContent, ago: box(ago), undo: undo ? box(undo) : null, row: box(r), line: box(line), state: r.querySelector('.back-state').textContent }; }),
@@ -68,7 +70,6 @@ def shot(browser, name: str) -> None:
 @pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
 @pytest.mark.parametrize("width", [1280, 390])
 def test_the_time_of_a_row_has_one_place_on_every_row_and_in_every_state(served, browser, monkeypatch, width, dark, lang):
-    delivered_chat(served)
     write_motion(served["settings"].motion_dir, served["name"], lines(int(time.time())))
     size = (width, 800 if width > 700 else 844)
     open_page(browser, served, monkeypatch, size, hash_="v3/chat", layer=True, ready=False)
@@ -84,13 +85,16 @@ def test_the_time_of_a_row_has_one_place_on_every_row_and_in_every_state(served,
     states = [("1-working-and-ready", settled(browser, every_row_has_a_time + f" && !!{READY} && {READY}.classList.contains('ready')"))]
     shot(browser, f"{tag}-1-ready")
 
-    click(browser, READY)                                   # a tap on the ready row: its reply goes to the chat and the row is gray with an Undo
-    states.append(("2-in-chat", settled(browser, f"{IN_CHAT} && {READY}.classList.contains('released') && !!{READY}.querySelector('.back-undo')")))
-    shot(browser, f"{tag}-2-in-chat")
+    assert browser.evaluate(STUB)
+    click(browser, READY)                                   # a tap on the ready row: its turn is queued (a busy session) and the row says Waiting
+    states.append(("2-waiting", settled(browser, f"{READY}.classList.contains('tapped') && !{READY}.querySelector('.back-undo') && !{READY}.hasAttribute('role')")))
+    shot(browser, f"{tag}-2-waiting")
 
-    browser.evaluate(READY + ".querySelector('.back-undo').click(); ''")        # Undo: ready again, no button
-    states.append(("3-after-undo", settled(browser, f"{READY}.classList.contains('ready') && !{READY}.querySelector('.back-undo')")))
-    shot(browser, f"{tag}-3-undone")
+    browser.evaluate("[...document.querySelectorAll('#chat > .msg.local')].pop().querySelector('.note-actions button').click(); ''")   # Cancel
+    assert wait_for(browser, "typeof window.__answer === 'function'", 10.0)
+    browser.evaluate("__answer(200, {ok: true, messages: []}); setTimeout(loadChatMarks, 300); ''")
+    states.append(("3-after-cancel", settled(browser, f"{READY}.classList.contains('ready') && !{READY}.querySelector('.back-undo')")))
+    shot(browser, f"{tag}-3-cancelled")
 
     rights, lefts = [], []
     for name, s in states:
@@ -106,7 +110,6 @@ def test_the_time_of_a_row_has_one_place_on_every_row_and_in_every_state(served,
     for name, s in states:
         for r in s["rows"]:
             assert r["ago"]["right"] <= r["row"]["right"] and r["ago"]["left"] >= r["row"]["left"], (name, r)
-            if r["undo"]:
-                assert r["undo"]["w"] >= 44 and r["undo"]["h"] >= 44, (name, r)
-                assert r["undo"]["right"] <= r["row"]["right"] + 0.5 and r["ago"]["right"] + 4 <= r["undo"]["left"], f"the time touches the button: {r}"
-    assert any(r["undo"] for r in states[1][1]["rows"]), "the tapped row carries the Undo button"
+            assert r["undo"] is None, ("there is no Undo button any more", name, r)
+    assert any(r["state"] in ("Waiting", "\ub300\uae30 \uc911") for r in states[1][1]["rows"]), "the tapped row says Waiting"
+    assert not any(r["state"] in ("Waiting", "\ub300\uae30 \uc911") for r in states[2][1]["rows"]), "a cancel brings the row back"

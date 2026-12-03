@@ -110,9 +110,9 @@ def test_a_path_that_is_no_view_is_not_found(client, visits, path):
 #   /s/<chat>                          the plain view, deliberately: every turn, no strip (no redirect, below; PR 443)
 #   a saved view (`salaweb.lastView3`) the view as it was written: `#chat` reopens the chat view, `#s=<chat>` the plain one (app.js route/rememberView)
 #   /#s=<chat> (old bookmark, fragment) the plain view: the browser keeps the fragment, the server never sees it, address.js reads it as `#s=<chat>`
-#   Search result, "Reply ready" row, a done line's "result" jump
-#                                      the plain view: app.js openAt goes to `#s=<name>`; deliberate for Search (the line may be one the chat keeps back),
-#                                      NOT meant for "Reply ready" (the reply was just released into the chat thread), reported with this change
+#   Search result, a done line's "result" jump
+#                                      the plain view: app.js openAt goes to `#s=<name>`; deliberate for Search (the line may be one the chat keeps back).
+#                                      A "Reply ready" row has no jump: its tap sends the session a turn and the answer lands at the chat's bottom
 #   the Overview's rows, a lane's rows the plain view: sessions.js links `#s=<name>` for every session, the chat session included (the Overview lists all)
 @pytest.mark.parametrize("path", ["/s/demo-chat", "/s/demo-other", "/s/demo-chat?debug=timing"])
 def test_every_session_s_path_is_the_plain_view_with_no_redirect_the_chat_session_s_included(client, visits, monkeypatch, path):

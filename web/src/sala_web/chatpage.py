@@ -236,21 +236,11 @@ def _reply_since(path: Path, start: int, done_ms: int, strict: bool) -> tuple[tu
     return None, off
 
 
-RELEASED_ROW_S = 600   # a released ready row stays listed (gray, with Undo) this long after the click; a page that loads later does not draw it either
-
-
-def _gone(row: dict, released: dict[str, int], now: int) -> bool:
-    """Whether a ready row's reply was released long enough ago that the row is no longer listed."""
-    at = released.get(row.get("jump", {}).get("uuid"))
-    return at is not None and now - at > RELEASED_ROW_S
-
-
-def ready_hit(path: Path, ready_s: int, owner: str, cache: dict, released: dict[str, int] | None = None) -> tuple[int, str] | None:
+def ready_hit(path: Path, ready_s: int, owner: str, cache: dict) -> tuple[int, str] | None:
     """(the byte offset of the line, the uuid) of the reply a ready line at `ready_s` (epoch seconds) is about: the first final reply at or after that time
     THE CHAT THREAD SHOWS (chatthread.finals_from: a reply a Stop hook refused, one with no stop reason yet, and one the thread drops as unplaced do not count;
-    one still waiting for its Stop hooks does), None when there is none yet. The hold (held_by_ready), the row's `jump` and what a press may release all
-    take their reply from here, so they cannot point at different ones. `released` is the thread's own set (a released reply counts as shown). Kept in
-    `cache` while the transcript is unchanged."""
+    one still waiting for its Stop hooks does), None when there is none yet. The hold (held_by_ready) and the derived row's guard (marked_uuids) take their
+    reply from here, so they cannot point at different ones. Kept in `cache` while the transcript is unchanged."""
     from . import chatthread as CTH     # here, not at the top: chatkeep imports this module and chatthread builds on chatkeep
     ms = ready_s * 1000
     first = reply_pos(path, ms, True, cache)     # the first line that is a final reply by its own shape: what the thread shows is at or after it
@@ -260,15 +250,14 @@ def ready_hit(path: Path, ready_s: int, owner: str, cache: dict, released: dict[
         st = path.stat()
     except OSError:
         return None
-    shown = frozenset(released or {})
-    key = ("shown", str(path), ms, owner, shown)
+    key = ("shown", str(path), ms, owner)
     stamp = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
     was = cache.get(key)
     if was is not None and was[0] == stamp:
         return was[1]
     hit = None
     try:
-        for f in CTH.finals_from(path, path.stem, owner, first[0], shown):
+        for f in CTH.finals_from(path, path.stem, owner, first[0]):
             ts = CT._ms(f["m"].get("ts"))
             if ts is not None and ts >= ms:
                 hit = (f["at"], f["m"]["uuid"])
@@ -281,65 +270,39 @@ def ready_hit(path: Path, ready_s: int, owner: str, cache: dict, released: dict[
     return hit
 
 
-def marked_uuids(lines: list[dict], path: Path | None, strict: bool, cache: dict, owner: str = "", released: dict[str, int] | None = None) -> set[str]:
-    """The uuids of the replies the session's own ready and done lines point at (the same find as `jump`): what the derived ready row (chatpending.py) leaves alone."""
+def marked_uuids(lines: list[dict], path: Path | None, strict: bool, cache: dict, owner: str = "") -> set[str]:
+    """The uuids of the replies the session's own ready and done lines point at (a done line's `jump` is the same find): what the derived ready row (chatpending.py) leaves alone."""
     out: set[str] = set()
     for r in lines:
         t = r.get("done") or r.get("ready")
         if t and path is not None:
-            hit = reply_pos(path, t * 1000, strict, cache) if "done" in r else ready_hit(path, t, owner, cache, released)
+            hit = reply_pos(path, t * 1000, strict, cache) if "done" in r else ready_hit(path, t, owner, cache)
             if hit is not None:
                 out.add(hit[1])
     return out
 
 
-def derived_ready(rep: dict | None, path: Path | None, session_id: str, status: str, lines: list[dict], now_ms: int, cache: dict,
-                  owner: str = "", released: dict[str, int] | None = None) -> dict | None:
-    """The derived "Reply ready" row for `rep` (chatpending.unmarked) with its `jump` joined, or None: the guard (chatpending.ready_row) drops it, or the
-    reply is not found in the transcript at its own time (then no row, as no click could open it)."""
+def derived_ready(rep: dict | None, path: Path | None, status: str, lines: list[dict], now_ms: int, cache: dict, owner: str = "") -> dict | None:
+    """The derived "Reply ready" row for `rep` (chatpending.unmarked), or None: the guard (chatpending.ready_row) drops it, or the reply is not found in
+    the transcript at its own time (then no row: the reply the row is about is not there)."""
     if rep is None or path is None:
         return None
     strict = status in ("busy", "waiting")
-    row = PD.ready_row(rep, strict, marked_uuids(lines, path, strict, cache, owner, released), now_ms)
+    row = PD.ready_row(rep, strict, marked_uuids(lines, path, strict, cache, owner), now_ms)
     if row is None:
         return None
     hit = reply_pos(path, rep["ts"], strict, cache)
     if hit is None or hit[1] != rep["uuid"]:
         return None
-    row["jump"] = {"pos": hit[0], "uuid": hit[1], "session": session_id}
     return row
 
 
-def derived_ready_now(sess, projects_dir: Path, owner: str, lines: list[dict], now_ms: int, zone, cache: dict, released: dict[str, int] | None = None) -> dict | None:
-    """derived_ready from a fresh read of the transcript of `sess` (None for no session): for the click route, which does not keep assemble's read."""
-    if sess is None:
-        return None
-    path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
-    if path is None:
-        return None
-    turns, _ = CT.read_turns(path, now_ms, zone, sess.status in ("busy", "waiting"))
-    return derived_ready(PD.unmarked(turns, owner), path, sess.session_id, sess.status, lines, now_ms, cache, owner, released)
-
-
-def ready_uuids(lines: list[dict], path: Path | None, strict: bool, cache: dict, derived: dict | None = None, owner: str = "",
-                released: dict[str, int] | None = None) -> set[str]:
-    """The uuids of the replies the open ready lines point at (the same find as assemble's `jump`), and the one `derived` row's (derived_ready): the replies a click may release."""
-    out: set[str] = set()
-    for r in lines:
-        if "ready" in r and "done" not in r and path is not None:
-            hit = ready_hit(path, r["ready"], owner, cache, released)
-            if hit is not None:
-                out.add(hit[1])
-    if derived is not None:
-        out.add(derived["jump"]["uuid"])
-    return out
-
-
-def held_by_ready(lines: list[dict], path: Path | None, strict: bool, cache: dict, released: dict[str, int], owner: str = "") -> frozenset:
-    """The uuids of the replies the thread keeps out until the owner presses the row: the reply each open ready line is about (ready_hit: the first final
-    reply the thread would show at or after the line's time, the same find as `jump`), unless it was released (the set holds it, an undone one too: shown text
-    is never taken back). A line that is done, dropped or cleared holds nothing, so the reply shows at once; a reply printed before the line was marked ready
-    is not this line's and is not held. `strict` is kept for the callers' signature: the thread always needs a stop reason, and so does ready_hit.
+def held_by_ready(lines: list[dict], path: Path | None, strict: bool, cache: dict, owner: str = "") -> frozenset:
+    """The uuids of the replies the thread keeps out while the line is open: the reply each open ready line is about (ready_hit: the first final reply the
+    thread would show at or after the line's time). The session writes a one-line stub there when it marks a line ready (the answer comes on the owner's tap,
+    as a reply to the turn the tap sends), and that stub is never part of the chat. A line that is done, dropped or cleared holds nothing; a reply printed
+    before the line was marked ready is not this line's and is not held. `strict` is kept for the callers' signature: the thread always needs a stop reason,
+    and so does ready_hit.
 
     A stated choice: this hold is the CHAT's alone. The raw transcript viewer routes (/api/s/{pid}/transcript, /api/sleeping/{name}/transcript) and search
     text are the full-transcript view and stay unfiltered; the thread and its `?entry=` read (chatthread.entry_answer) honor the hold."""
@@ -348,25 +311,24 @@ def held_by_ready(lines: list[dict], path: Path | None, strict: bool, cache: dic
         return frozenset()
     for r in lines:
         if "ready" in r and "done" not in r:
-            hit = ready_hit(path, r["ready"], owner, cache, released)
-            if hit is not None and hit[1] not in released:
+            hit = ready_hit(path, r["ready"], owner, cache)
+            if hit is not None:
                 out.add(hit[1])
     return frozenset(out)
 
 
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int,
              motion_dir: Path, board_doc: dict, cache: dict, your_move: list[dict] | None = None, group: dict | None = None, web_base: str = "",
-             released: dict[str, int] | None = None) -> dict:
+             taps: dict[tuple[str, int], bool] | None = None) -> dict:
     """The whole answer of GET /api/chat for the configured session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts), and apart from it, what reply_pos found for each done line. `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
     `group`: stackshot's own name for that group, {"en", "ko"}, when its answer carried one (yourmove.py), else None: the strip's words use it in place of sala's own.
-    `motion` in the answer: the lines of `name` alone, the configured chat session (motion.py). `released`: the owner's released replies, {uuid: epoch seconds}
-    (released.py): a ready row whose reply is in it carries `released` (that time) and stays listed RELEASED_ROW_S after it (the gray row with Undo that every
-    tab polls), then is left out."""
+    `motion` in the answer: the lines of `name` alone, the configured chat session (motion.py). `taps`: the turns the owner's taps on ready rows sent
+    (the outbox's, outbox.READY_TAP), {(line text, line `at`): whether the turn is still waiting to be read}: a ready row with a waiting turn carries
+    `tapped` (the page says "Waiting" on it), and one whose turn the session has read is left out (its line is removed when the turn is read, outbox
+    delivery; this covers the moment between, and a removal that failed)."""
     kept_today, kept_lines, floor, ask, rep = 0, 0, False, None, None
-    shown = dict(released or {})   # every reply the owner released, an undone one too: the thread shows them all (ready_hit)
-    released = {u: at for u, at in (released or {}).items() if at > 0}   # an undone release (negative) leaves the row as ready again
     counts, replies = cache.setdefault("counts", {}), cache.setdefault("replies", {})   # apart: emptying the one leaves the other
     present = "absent"
     status = ""
@@ -411,20 +373,19 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 row["jump"] = {"pos": hit[0], "uuid": hit[1], "session": sess.session_id}
         mine.append(row)
     motion = on_it(lines, board_doc, your_move, web_base)
-    unmarked = derived_ready(rep, path, sess.session_id if sess is not None else "", status, lines, now_ms, replies, owner, shown)   # never stored: a ready row the session did not set
+    unmarked = derived_ready(rep, path, status, lines, now_ms, replies, owner)   # never stored: a ready row the session did not set
     if unmarked is not None:
-        motion.append(unmarked)    # from here as a real ready line is: its released time, the ten minutes of the gray row, then gone
+        motion.append(unmarked)
+    out = []
     for row in motion:
-        if "ready" in row and "jump" not in row and path is not None:
-            # a ready open line: the first final reply at or after its ready time, found as for a done line; none yet carries `ready` alone
-            hit = ready_hit(path, row["ready"], owner, replies, shown)
-            if hit is not None:
-                row["jump"] = {"pos": hit[0], "uuid": hit[1], "session": sess.session_id}
-    motion = [r for r in motion if not _gone(r, released or {}, now_ms // 1000)]
-    for row in motion:
-        at = (released or {}).get(row.get("jump", {}).get("uuid"))
-        if at is not None:
-            row["released"] = at
+        if "ready" in row:
+            tap = (taps or {}).get((row["text"], row["at"]))
+            if tap is False:
+                continue      # the session has read the turn the tap sent: the row is done
+            if tap:
+                row["tapped"] = True
+        out.append(row)
+    motion = out
     derived = PD.row(ask, status in ("busy", "waiting"), lines, now_ms)   # never stored, outside the 8-line limit of real lines
     if derived is not None:
         motion.append(derived)
