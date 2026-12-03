@@ -23,7 +23,9 @@ and a real iPhone's inset."""
 
 from __future__ import annotations
 
+import json
 import time
+import urllib.request
 
 import pytest
 
@@ -53,7 +55,8 @@ MEASURE = r"""(() => {
     scrollW: document.documentElement.scrollWidth, innerW: innerWidth, innerH: innerHeight,
     shell: box(q('#shell-btn')), shellShown: shown(q('#shell-btn')), shellWord: shown(q('#shell-btn .shell-label')),
     drawn: { status: shown(q('#top-status')), dot: shown(q('#title .dot')), name: shown(q('#title .name')), side: shown(q('#side-open')), role: shown(q('#menu-session')) },
-    reloadShown: shown(q('#menu-reload')), moreShown: shown(q('#top-menu-btn')) };
+    reloadShown: shown(q('#menu-reload')), moreShown: shown(q('#top-menu-btn')), burgerShown: shown(q('#v3-rail-open')),
+    dockedW: shown(q('#sidebar')) && innerWidth > 760 ? q('#sidebar').getBoundingClientRect().right : 0 };
 })()"""
 
 KEEP = """(() => {
@@ -65,10 +68,17 @@ KEEP = """(() => {
   return { before, after: where(), same: same(els), menu: [...document.getElementById('top-tools').children].map((c) => c.id), tabs: document.querySelectorAll('#chat-strip-wait .wait-tab').length }; })()"""
 
 
-def open_at(browser, served, monkeypatch, path, size, scheme="dark", doc=None, ready=CHAT_READY, inset_top=None, scripts=()) -> None:
+def put_advanced(served, on: bool) -> None:
+    req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"v3Advanced": on}).encode(), method="PUT", headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=10).read()
+
+
+def open_at(browser, served, monkeypatch, path, size, scheme="dark", doc=None, ready=CHAT_READY, inset_top=None, scripts=(), advanced=False) -> None:
     """The page at `path` in a window of `size`, in `scheme`, with the chat session set, api/chat answering `doc` (None: the real answer) and the chat's layer
-    files absent (the thread drawn by the shared script, as the chat strip's tests draw it)."""
+    files absent (the thread drawn by the shared script, as the chat strip's tests draw it). `advanced` saves the Advanced switch on first (default: off)."""
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    if advanced:
+        put_advanced(served, True)
     browser.send("Page.enable")
     browser.send("Page.navigate", {"url": "about:blank"})
     assert wait_for(browser, "location.href === 'about:blank'", 10.0)
@@ -133,20 +143,36 @@ def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu
     assert m["ui"] == "v3" and m["top"]["display"] == "none" and not any(m["drawn"].values()), m
     assert m["inBar"] == {"shell": True, "reload": True, "more": True, "menu": True, "strip": True}, m
     assert m["shellShown"] and not m["shellWord"], "the Shell button is drawn on the bar, as an icon only"
-    # (1) the first thing on the page; the tabs, then Shell, then Reload, then ⋯, one row
-    assert 0 <= m["bar"]["t"] - m["inset"] <= 8 and m["bar"]["l"] == 0 and abs(m["bar"]["r"] - m["innerW"]) < 0.5, m
+    # the ⋯ menu's entries moved into the sidebar, so with Advanced off the menu is empty and its button is not drawn (it stays in the bar's markup)
+    assert m["moreShown"] is False, "no ⋯ button with Advanced off: nothing is left in its menu"
+    # (1) the first thing on the page; the tabs, then Shell, then Reload, one row; on a desktop the bar starts where the docked sidebar ends
+    assert 0 <= m["bar"]["t"] - m["inset"] <= 8 and m["bar"]["l"] == m["dockedW"] and abs(m["bar"]["r"] - m["innerW"]) < 0.5, m
+    assert (m["dockedW"] > 0) == (size == DESKTOP) and m["burgerShown"] == (size == PHONE), "docked on a desktop, the ☰ drawer button on a phone"
     assert [t.split(" · ")[0] for t in m["tabText"]] == ["Your move", "On it"] and len(m["tabs"]) == 2, m
-    assert max(t["r"] for t in m["tabs"]) <= m["shell"]["l"] + 0.5 and m["shell"]["r"] <= m["reload"]["l"] + 0.5 and m["reload"]["r"] <= m["more"]["l"] + 0.5 and m["more"]["r"] <= m["innerW"] + 0.5, m
-    tops = [t["t"] for t in m["tabs"]] + [m["shell"]["t"], m["reload"]["t"], m["more"]["t"]]
-    assert max(tops) - min(tops) <= 2 and min(tops) >= m["bar"]["t"] - 0.5 and max(t["b"] for t in m["tabs"] + [m["shell"], m["reload"], m["more"]]) <= m["bar"]["b"] + 0.5, m
+    assert max(t["r"] for t in m["tabs"]) <= m["shell"]["l"] + 0.5 and m["shell"]["r"] <= m["reload"]["l"] + 0.5 and m["reload"]["r"] <= m["innerW"] + 0.5, m
+    tops = [t["t"] for t in m["tabs"]] + [m["shell"]["t"], m["reload"]["t"]]
+    assert max(tops) - min(tops) <= 2 and min(tops) >= m["bar"]["t"] - 0.5 and max(t["b"] for t in m["tabs"] + [m["shell"], m["reload"]]) <= m["bar"]["b"] + 0.5, m
     # (2) every control is at least 32 x 32 and takes a tap at its centre
-    for k in ("shell", "reload", "more"):
+    for k in ("shell", "reload"):
         assert m[k]["w"] >= 32 and m[k]["h"] >= 32, (k, m[k])
-    assert all(t["h"] >= 32 and t["w"] >= 32 for t in m["tabs"]) and all(m["hit"].values()), m
+    assert all(t["h"] >= 32 and t["w"] >= 32 for t in m["tabs"]) and all(v for k, v in m["hit"].items() if k != "more"), m
     # (3) the thread starts at the bar's bottom and has the header's height more than at `/`
     assert abs(m["pane"]["t"] - m["bar"]["b"]) <= 1, m
     assert visible_thread(m) >= visible_thread(old) + old["top"]["h"] - 1, (visible_thread(m), visible_thread(old), old["top"]["h"])
     assert m["scrollW"] <= m["innerW"] and m["barScroll"][0] <= m["barScroll"][1], m
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("size", SIZES)
+def test_with_advanced_on_the_menu_button_is_back_after_reload_and_holds_what_cannot_move(served, browser, monkeypatch, size, scheme):
+    """Advanced gates the Chat / Terminal switch and the session's facts, which live in the ⋯ menu: with it on the button is drawn, last on the row."""
+    m = chat_at(browser, served, monkeypatch, True, size, scheme, advanced=True)
+    assert m["inBar"]["more"] and m["moreShown"] is True and m["shell"]["r"] <= m["reload"]["l"] + 0.5 and m["reload"]["r"] <= m["more"]["l"] + 0.5 and m["more"]["r"] <= m["innerW"] + 0.5, m
+    tops = [m["shell"]["t"], m["reload"]["t"], m["more"]["t"]]
+    assert max(tops) - min(tops) <= 2 and min(m["more"]["w"], m["more"]["h"]) >= 32 and m["hit"]["more"], m
+    assert m["scrollW"] <= m["innerW"] and m["barScroll"][0] <= m["barScroll"][1], m
+    assert browser.evaluate("document.getElementById('top-tools').contains(document.getElementById('menu-session')) && !document.getElementById('top-tools').contains(document.getElementById('v3-advanced'))"), (
+        "the menu keeps the session's facts and the Chat / Terminal switch; the Advanced switch moved to the sidebar")
 
 
 def test_with_a_safe_area_inset_the_bar_is_at_most_8_px_under_it(served, browser, monkeypatch):
@@ -167,7 +193,7 @@ def test_a_count_of_99_in_the_first_tab_does_not_overflow_the_bar_or_the_page(se
     m = chat_at(browser, served, monkeypatch, True, size, doc=api_chat(waiting=waiting))
     assert "99" in m["tabText"][0], m["tabText"]
     assert m["barScroll"][0] <= m["barScroll"][1] and m["scrollW"] <= m["innerW"], m
-    assert max(t["r"] for t in m["tabs"]) <= m["reload"]["l"] + 0.5 and m["more"]["r"] <= m["innerW"] + 0.5, m
+    assert max(t["r"] for t in m["tabs"]) <= m["reload"]["l"] + 0.5 and m["reload"]["r"] <= m["innerW"] + 0.5, m
 
 
 def test_the_shell_button_has_no_native_title_after_the_load_and_after_the_page_paints_one_again(served, browser, monkeypatch):
@@ -196,7 +222,7 @@ def test_a_draft_in_the_composer_is_there_after_a_tap_on_reload(served, browser,
 
 @pytest.mark.parametrize("size", SIZES)
 def test_the_menu_button_opens_the_menu_inside_the_window_under_the_row_and_escape_and_a_second_tap_close_it(served, browser, monkeypatch, size):
-    chat_at(browser, served, monkeypatch, True, size)
+    chat_at(browser, served, monkeypatch, True, size, advanced=True)
     is_open = "document.body.classList.contains('top-menu-open')"
     tap = "document.getElementById('top-menu-btn').click(); ''"
     browser.evaluate(tap)
@@ -230,16 +256,21 @@ def test_a_rebuilt_strip_and_the_header_layout_move_nothing(served, browser, mon
 
 # ── a view with no strip ─────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("advanced", [False, True], ids=["advanced-off", "advanced-on"])
 @pytest.mark.parametrize("path, mark", [("/v3/overview", "overview-open")])
-def test_the_overview_and_a_page_keep_a_bar_with_the_two_buttons_alone(served, browser, monkeypatch, size, path, mark):
-    open_at(browser, served, monkeypatch, path, size, ready="")
+def test_the_overview_and_a_page_keep_a_bar_with_the_buttons_alone(served, browser, monkeypatch, size, path, mark, advanced):
+    """Reload alone with Advanced off (the ⋯ menu is empty then); Reload and ⋯ with it on, and ⋯ opens its menu there too."""
+    open_at(browser, served, monkeypatch, path, size, ready="", advanced=advanced)
     assert wait_for(browser, f"document.body.classList.contains('{mark}') && document.getElementById('v3-bar').classList.contains('v3-nostrip')", 15.0), browser.evaluate(
         "[document.body.className, document.getElementById('v3-bar').className, location.href, document.getElementById('chat-pane').getClientRects().length]")
     steady(browser, "#v3-bar")
     m = browser.evaluate(MEASURE)
-    assert m["top"]["display"] == "none" and m["stripShown"] is False and m["reloadShown"] and m["moreShown"], m
-    assert 0 <= m["bar"]["t"] - m["inset"] <= 8 and m["reload"]["r"] <= m["more"]["l"] + 0.5 and m["more"]["r"] <= m["innerW"] + 0.5, m
-    assert abs(m["reload"]["t"] - m["more"]["t"]) <= 2 and min(m["reload"]["w"], m["reload"]["h"], m["more"]["w"], m["more"]["h"]) >= 32 and m["hit"]["reload"] and m["hit"]["more"], m
+    assert m["top"]["display"] == "none" and m["stripShown"] is False and m["reloadShown"] and m["moreShown"] is advanced, m
+    assert 0 <= m["bar"]["t"] - m["inset"] <= 8 and m["reload"]["r"] <= m["innerW"] + 0.5 and min(m["reload"]["w"], m["reload"]["h"]) >= 32 and m["hit"]["reload"], m
+    if not advanced:
+        return
+    assert m["reload"]["r"] <= m["more"]["l"] + 0.5 and m["more"]["r"] <= m["innerW"] + 0.5, m
+    assert abs(m["reload"]["t"] - m["more"]["t"]) <= 2 and min(m["more"]["w"], m["more"]["h"]) >= 32 and m["hit"]["more"], m
     browser.evaluate("document.getElementById('top-menu-btn').click(); ''")
     assert wait_for(browser, "document.body.classList.contains('top-menu-open') && document.getElementById('top-tools').getClientRects().length > 0", 5.0)
     t = browser.evaluate("(() => { const r = document.getElementById('top-tools').getBoundingClientRect(); return [r.left, r.right, r.bottom, innerWidth, innerHeight]; })()")
@@ -281,7 +312,7 @@ def test_a_phone_that_saved_the_plain_chat_session_under_the_old_key_opens_the_c
 
 def test_on_a_touch_phone_the_shell_reload_and_menu_buttons_share_one_vertical_center(served, browser, monkeypatch):
     browser.touch(True)
-    chat_at(browser, served, monkeypatch, True, PHONE)
+    chat_at(browser, served, monkeypatch, True, PHONE, advanced=True)
     assert browser.evaluate("matchMedia('(pointer: coarse)').matches"), "touch is emulated"
     got = browser.evaluate("""(() => ['shell-btn', 'menu-reload', 'top-menu-btn'].map((i) => { const b = document.getElementById(i).getBoundingClientRect(); return [b.top + b.height / 2, b.height]; }))()""")
     centers = [c for c, _ in got]

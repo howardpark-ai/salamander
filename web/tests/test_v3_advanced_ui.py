@@ -25,6 +25,7 @@ from conftest import CHAT_READY, NAME
 from test_board_items_ui import wait_for
 from test_chat_session_view_ui import DESKTOP, api_chat
 from test_v3_bar_ui import SIZES, open_at
+from test_v3_menu_ui import open_menu
 from test_v3_rail_ui import SESSIONS_STUB, add_peers, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from test_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
@@ -73,8 +74,8 @@ def test_with_advanced_off_the_fleet_pieces_are_not_in_the_page(served, browser,
     assert found(browser, PIECES) == [], "absent is not in the document"
     assert browser.evaluate("document.getElementById('v3-go-pages') === null")
     assert browser.evaluate("!!document.getElementById('shell-btn') && !!document.getElementById('shell-drawer')"), "the Shell button and its drawer are not gated"
-    assert browser.evaluate("[...document.querySelectorAll('#top-tools .v3-link')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview"], "Chat and Overview are the daily rows"
-    assert browser.evaluate("[...document.querySelectorAll('#top-tools h3.menu-head')].map((h) => h.id).includes('v3-h-fleet')") is False
+    assert browser.evaluate("[...document.querySelectorAll('#v3-screens a')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview"], "Chat and Overview are the daily rows"
+    assert browser.evaluate("[...document.querySelectorAll('#v3-side-foot h3.menu-head')].map((h) => h.id).includes('v3-h-fleet')") is False
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -132,9 +133,9 @@ def test_with_advanced_on_the_fleet_views_open(served, browser, monkeypatch, pat
 
 # ── the switch ───────────────────────────────────────────────────────────────
 def flip(browser) -> None:
-    """The reader's press on the switch: the menu is opened first (the switch shows the saved value when the menu opens, v3-menu.js `onOpen`), then it is pressed."""
-    browser.evaluate("if (!document.body.classList.contains('top-menu-open')) document.getElementById('top-menu-btn').click(); ''")
-    assert wait_for(browser, "document.body.classList.contains('top-menu-open') && document.getElementById('v3-advanced').checked === (state.prefs.v3Advanced === true)", 10.0)
+    """The reader's press on the switch: the sidebar's lower part is reached first (the drawer opened on a phone; the switch shows the saved value), then it is pressed."""
+    open_menu(browser)
+    assert wait_for(browser, "document.getElementById('v3-advanced').checked === (state.prefs.v3Advanced === true)", 10.0)
     browser.evaluate("document.getElementById('v3-advanced').click(); ''")
 
 

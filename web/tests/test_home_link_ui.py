@@ -123,8 +123,12 @@ FACTS = r"""(() => {
 })()"""
 
 
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.parametrize("name", ROW)
+# the bar's logo is drawn where the sidebar is not: a phone (the drawer is shut), and the terminal page (it has no sidebar). On a desktop the sidebar's wordmark is the logo (below).
+IN_BAR = [pytest.param(n, sz, id=f"{n}-{i}") for n in PAGES for sz, i in ((PHONE, "phone"), (DESKTOP, "desktop")) if sz == PHONE or n == "terminal"]
+ON_DESKTOP_SIDEBAR = [pytest.param(n, id=n) for n in PAGES if n != "terminal"]
+
+
+@pytest.mark.parametrize("name, size", IN_BAR)
 def test_the_logo_is_in_the_header_and_goes_to_the_chat(served, browser, monkeypatch, name, size):
     _open(browser, served, monkeypatch, name, size)
     got = browser.evaluate(FACTS)
@@ -195,3 +199,47 @@ def test_with_no_chat_session_set_the_page_has_no_logo_link(tmp_path, monkeypatc
     html = client.get("/overview").text
     assert html.count('id="v3-home"') == 1 and 'href="chat"' in html and "{{home}}" not in html
     assert 'id="v3-home"' not in client.get("/old/overview").text
+
+
+LINKS = r"""(() => {
+  const vis = (e) => !!e && e.getClientRects().length > 0 && e.checkVisibility({ visibilityProperty: true }), box = (e) => { const r = e.getBoundingClientRect(); return { w: r.width, h: r.height, l: r.left, r: r.right, t: r.top, b: r.bottom }; };
+  const w = document.getElementById('v3-wordmark'), h = document.getElementById('v3-home');
+  const logos = [h, w].filter(vis), chatLinks = [...document.querySelectorAll('a[href]')].filter(vis).filter((a) => { try { return new URL(a.href).pathname === '/chat'; } catch (e) { return false; } });
+  const over = w && vis(w) ? document.elementFromPoint(box(w).l + box(w).w / 2, box(w).t + box(w).h / 2) : null;
+  return { logos: logos.map((e) => e.id), chat: chatLinks.map((a) => a.id || a.className), home: vis(h), mark: vis(w), tag: w && w.tagName, path: w && new URL(w.href).pathname, name: w && (w.getAttribute('aria-label') || w.textContent.trim()),
+           box: w && box(w), reached: !!over && w.contains(over), scrollW: document.documentElement.scrollWidth, innerW: innerWidth, side: document.getElementById('sidebar').getBoundingClientRect().width };
+})()"""
+
+
+@pytest.mark.parametrize("folded", [False, True], ids=["open", "folded"])
+@pytest.mark.parametrize("size", [pytest.param((800, 800), id="800"), pytest.param(DESKTOP, id="1280")])
+@pytest.mark.parametrize("name", ON_DESKTOP_SIDEBAR)
+def test_on_a_desktop_the_sidebars_wordmark_is_the_one_logo_and_goes_to_the_chat(served, browser, monkeypatch, name, size, folded):
+    """Where the sidebar is drawn (a desktop, from 761 px, open or folded to the icon rail) its wordmark is the way back to the chat and the bar's logo is not drawn, whatever
+    page's state shows it (overview-open, search-open, harness-open: the show rules `body.X-open #v3-bar #v3-home` of the bar's CSS lose to the one hide rule): exactly one
+    logo link, and no gap left at the bar's left end (its first column is empty)."""
+    _open(browser, served, monkeypatch, name, size)
+    assert wait_for(browser, "!!document.getElementById('v3-wordmark') && document.documentElement.hasAttribute('data-v3-side')", 20.0), f"{name}: no sidebar"
+    want = "folded" if folded else "open"
+    if browser.evaluate("document.documentElement.getAttribute('data-v3-side')") != want:
+        browser.evaluate("document.getElementById('v3-side-fold').click(); document.getAnimations().forEach((a) => a.finish()); ''")
+        assert wait_for(browser, f"document.documentElement.getAttribute('data-v3-side') === '{want}'", 5.0)
+    assert browser.evaluate("getComputedStyle(document.getElementById('v3-bar')).gridTemplateColumns.split(' ')[0]") == "0px", f"{name}: the bar leaves a gap at its left end where the logo was"
+    got = browser.evaluate(LINKS)
+    assert got["logos"] == ["v3-wordmark"] and not got["home"], f"{name}: exactly one logo link must be drawn on a desktop, the sidebar's wordmark: {got}"
+    assert got["side"] == (56 if folded else 260), got
+    assert "v3-wordmark" in got["chat"], f"{name}: at least one drawn link to the chat must exist: {got}"
+    assert got["tag"] == "A" and got["path"] == "/chat" and "sala" in got["name"].lower(), f"{name}: the wordmark is not a named link to the chat: {got}"
+    assert got["box"]["w"] >= 44 and got["box"]["h"] >= 44 and got["reached"] and got["scrollW"] <= got["innerW"], f"{name}: the wordmark's target is under 44 px, covered, or the page scrolls sideways: {got}"
+    browser.evaluate("document.getElementById('v3-wordmark').click()")
+    assert wait_for(browser, "location.pathname === '/chat'", 15.0), f"{name}: the wordmark did not open the chat: {browser.evaluate('location.href')}"
+    browser.wait_ready()
+    after = browser.evaluate("""(() => ({ pages: ['overview-open', 'new-open', 'search-open', 'harness-open'].filter((c) => document.body.classList.contains(c)), chat: document.getElementById('chat-pane').getClientRects().length }))()""")
+    assert after["pages"] == [] and after["chat"] > 0, f"{name}: after the wordmark the page is not the chat: {after}"
+
+
+@pytest.mark.parametrize("name", ON_DESKTOP_SIDEBAR)
+def test_on_a_phone_with_the_drawer_shut_the_bars_logo_is_the_one_drawn_link_to_the_chat(served, browser, monkeypatch, name):
+    _open(browser, served, monkeypatch, name, PHONE)
+    got = browser.evaluate(LINKS)
+    assert got["logos"] == ["v3-home"] and not got["mark"] and got["chat"] == ["v3-home"], f"{name}: a phone with the drawer shut has exactly one drawn link to the chat, the bar's logo: {got}"

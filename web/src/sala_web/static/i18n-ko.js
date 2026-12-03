@@ -872,6 +872,8 @@ window.SALA_I18N_KO = {
   "v3.rail.others": "\ub2e4\ub978 \uc138\uc158",
   "v3.rail.sessions": "\uc138\uc158",
   "v3.rail.tip": "\uc810\uc740 \uc791\uc5c5 \uc911\uc778 \uc138\uc158\uc785\ub2c8\ub2e4. \uc8fc \uc5d0\uc774\uc804\ud2b8 \uc606\uc758 \uc22b\uc790\ub294 \uc544\uc9c1 \uc77d\uc9c0 \uc54a\uc740 \ub2f5\uc7a5\uc758 \uc218\uc785\ub2c8\ub2e4.",
+  "v3.side.home": "sala, \ucc44\ud305\uc73c\ub85c \uc774\ub3d9",
+  "v3.side.toggle": "\uc0ac\uc774\ub4dc\ubc14",
   "v3.work.label": "\uc791\uc5c5 \uc911",
   "ui.hx.lastFired": "\ub9c8\uc9c0\ub9c9 \ubc1c\ub3d9",
   "ui.hx.misfires": "\uc624\ubc1c\ub3d9 \ud69f\uc218",

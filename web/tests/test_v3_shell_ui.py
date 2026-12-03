@@ -35,7 +35,7 @@ def test_v3_draws_the_chat_and_the_version_is_the_last_row_of_the_open_menu(serv
     browser.open(f"{served['url']}/v3/s/demo")
     browser.wait_ready(CHAT_READY)
     set_width(browser, width)
-    browser.wait_ready("document.querySelectorAll('#top-tools .v3-version').length === 1")
+    browser.wait_ready("document.querySelectorAll('#v3-side-foot .v3-version').length === 1")
     got = browser.evaluate(PREDICATES["pr1-version-line"])
     assert got["ui"] == "v3" and got["chat"] >= 1 and got["rows"] == 1 and got["text"] == "sala v0.1.0-39-g30121e9"
     assert got["foot"] and got["inside"] and got["scrollW"] <= got["innerW"]

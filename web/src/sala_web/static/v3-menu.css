@@ -1,7 +1,7 @@
 /* The /v3 page's everyday menu (v3-menu.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
    html[data-ui="v3"], so none can reach the old page.
 
-   Five sections (Screens, Search, View, Settings, Advanced), then the version line (v3.css). A section is a small dim title over ONE box that holds its rows;
+   The sections of the sidebar's foot (Account, View, Settings, Advanced, and with Advanced on the Fleet tools), the Search row above the session list, then the version line (v3.css); the ⋯ menu under the bar keeps the open session's own Session and View boxes. The rules apply to both containers. A section is a small dim title over ONE box that holds its rows;
    the gap between two sections is wider than the gap between two rows. Every row is at least 44 px high, so a tap lands at 390 px wide. The menu fits the
    window and scrolls inside itself where the window is shorter. The light and the dark colours of what is new here (the tooltip, the switch, the theme
    button, the language segment) are set below, for the system's scheme and for a choice made in the menu (<html data-theme>). */
@@ -59,23 +59,23 @@ html[data-ui="v3"] #top-tools {
   gap: 16px;
   padding: 12px;
 }
-html[data-ui="v3"] #top-tools .menu-sec { gap: 4px; }
-html[data-ui="v3"] #top-tools .menu-sec + .menu-sec { padding-top: 0; border-top: 0; margin-top: 0; }
-html[data-ui="v3"] #top-tools .v3-version { padding-top: 0; }
-html[data-ui="v3"] #top-tools .menu-head { padding: 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .menu-sec { gap: 4px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .menu-sec + .menu-sec { padding-top: 0; border-top: 0; margin-top: 0; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-version { padding-top: 0; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .menu-head { padding: 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
 
 /* the box: every row of a section in one rounded frame, a hairline between two rows */
-html[data-ui="v3"] #top-tools .v3-grp { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow: hidden; }
-html[data-ui="v3"] #top-tools .v3-grp > * + * { border-top: 1px solid var(--border); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-grp { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow: hidden; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-grp > * + * { border-top: 1px solid var(--border); }
 
 /* the Chat / Terminal switch is not an everyday control: v3-advanced.js takes it out of the page with Advanced off */
 
 /* the thinking and tool-call toggle is not in /v3 (they are always hidden there): the page's own checkbox stays in the document, out of sight, because app.js reads it */
-html[data-ui="v3"] #top-tools .top-toggle,
-html[data-ui="v3"] #top-tools #show-tools { display: none !important; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .top-toggle,
+html[data-ui="v3"] :is(#top-tools, #sidebar) #show-tools { display: none !important; }
 
 /* a row: 44 px at least; the label (or the whole link) takes the width, the control sits flush right */
-html[data-ui="v3"] #top-tools .v3-row {
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-row {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -86,87 +86,87 @@ html[data-ui="v3"] #top-tools .v3-row {
   line-height: 1.2;
   color: var(--text);
 }
-html[data-ui="v3"] #top-tools .v3-grow { flex: 1 1 auto; min-width: 0; white-space: nowrap; color: var(--text); }
-html[data-ui="v3"] #top-tools a.v3-link { text-decoration: none; padding-right: 12px; }
-html[data-ui="v3"] #top-tools a.v3-link:hover,
-html[data-ui="v3"] #top-tools a.v3-link:focus-visible { background: var(--hover); outline: none; }
-html[data-ui="v3"] #top-tools a.v3-link .v3-ck { flex: none; width: 16px; height: 16px; visibility: hidden; }
-html[data-ui="v3"] #top-tools a.v3-link[aria-current="page"] { font-weight: 600; }
-html[data-ui="v3"] #top-tools a.v3-link[aria-current="page"] .v3-ck { visibility: visible; color: var(--link); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-grow { flex: 1 1 auto; min-width: 0; white-space: nowrap; color: var(--text); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-link { text-decoration: none; padding-right: 12px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-link:hover,
+html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-link:focus-visible { background: var(--hover); outline: none; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-link .v3-ck { flex: none; width: 16px; height: 16px; visibility: hidden; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-link[aria-current="page"] { font-weight: 600; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-link[aria-current="page"] .v3-ck { visibility: visible; color: var(--link); }
 
 /* the search: the sidebar's form is the row itself, with no frame of its own */
-html[data-ui="v3"] #top-tools .v3-search #side-search { flex: 1 1 auto; min-width: 0; margin: 0; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; }
-html[data-ui="v3"] #top-tools .v3-search input#side-q { flex: 1 1 auto; width: 120px; min-width: 0; min-height: 42px; font-size: 16px; color: var(--text); background: transparent; border: 0; outline: none; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-search #side-search { flex: 1 1 auto; min-width: 0; margin: 0; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-search input#side-q { flex: 1 1 auto; width: 120px; min-width: 0; min-height: 42px; font-size: 16px; color: var(--text); background: transparent; border: 0; outline: none; }
 
 /* theme: one icon button, 44 px to tap */
-html[data-ui="v3"] #top-tools .v3-theme-btn {
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-theme-btn {
   flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 44px; height: 44px; margin: 0; padding: 0;
   border: 0; border-radius: 8px; background: transparent; color: var(--v3m-btn-fg); cursor: pointer;
 }
-html[data-ui="v3"] #top-tools .v3-theme-btn svg { display: none; }
-html[data-ui="v3"] #top-tools .v3-theme-btn[data-pref="system"] svg[data-m="system"],
-html[data-ui="v3"] #top-tools .v3-theme-btn[data-pref="light"] svg[data-m="light"],
-html[data-ui="v3"] #top-tools .v3-theme-btn[data-pref="dark"] svg[data-m="dark"] { display: block; }
-html[data-ui="v3"] #top-tools .v3-theme-btn:hover { background: var(--hover); }
-html[data-ui="v3"] #top-tools .v3-theme-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-theme-btn svg { display: none; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-theme-btn[data-pref="system"] svg[data-m="system"],
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-theme-btn[data-pref="light"] svg[data-m="light"],
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-theme-btn[data-pref="dark"] svg[data-m="dark"] { display: block; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-theme-btn:hover { background: var(--hover); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-theme-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* the language switch: the sidebar foot's two buttons, drawn small as a segment; each one's tap area is 44 px high through ::after */
-html[data-ui="v3"] #top-tools .v3-lang .side-lang { display: inline-flex; gap: 2px; margin: 0 8px 0 0; padding: 2px; border-radius: 8px; background: var(--v3m-seg-bg); border: 1px solid var(--border); }
-html[data-ui="v3"] #top-tools .v3-lang .side-lang button {
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-lang .side-lang { display: inline-flex; gap: 2px; margin: 0 8px 0 0; padding: 2px; border-radius: 8px; background: var(--v3m-seg-bg); border: 1px solid var(--border); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-lang .side-lang button {
   position: relative; white-space: nowrap; min-height: 28px; min-width: 36px; padding: 0 8px; font-size: 12px; font-weight: 600; border: 0; border-radius: 4px; background: transparent; color: var(--v3m-seg-off-fg);
 }
-html[data-ui="v3"] #top-tools .v3-lang .side-lang button::after { content: ""; position: absolute; left: -2px; right: -2px; top: 50%; height: 44px; transform: translateY(-50%); }
-html[data-ui="v3"] #top-tools .v3-lang .side-lang button[aria-pressed="true"] { background: var(--v3m-seg-on-bg); color: var(--v3m-seg-on-fg); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-lang .side-lang button::after { content: ""; position: absolute; left: -2px; right: -2px; top: 50%; height: 44px; transform: translateY(-50%); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-lang .side-lang button[aria-pressed="true"] { background: var(--v3m-seg-on-bg); color: var(--v3m-seg-on-fg); }
 
 /* the Advanced switch */
-html[data-ui="v3"] #top-tools .v3-adv { padding-right: 12px; }
-html[data-ui="v3"] #top-tools .v3-adv .v3-adv-l { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
-html[data-ui="v3"] #top-tools .v3-switch {
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-adv { padding-right: 12px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-adv .v3-adv-l { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-switch {
   flex: none; appearance: none; -webkit-appearance: none; position: relative; width: 44px; height: 26px; margin: 0; border-radius: 999px;
   background: var(--v3m-btn-bd); border: 0; cursor: pointer; transition: background .15s;
 }
-html[data-ui="v3"] #top-tools .v3-switch::after {
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-switch::after {
   content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #ffffff; transition: transform .15s;
 }
-html[data-ui="v3"] #top-tools .v3-switch:checked { background: var(--v3m-switch); }
-html[data-ui="v3"] #top-tools .v3-switch:checked::after { transform: translateX(18px); }
-html[data-ui="v3"] #top-tools .v3-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-switch:checked { background: var(--v3m-switch); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-switch:checked::after { transform: translateX(18px); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* the tooltip's button: a 44 px square to tap, a small ring to see */
-html[data-ui="v3"] #top-tools .v3-tip-btn {
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-tip-btn {
   flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 44px; height: 44px; padding: 0; border: 0;
   background: transparent; cursor: pointer; border-radius: 8px;
 }
-html[data-ui="v3"] #top-tools .v3-tip-q {
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-tip-q {
   display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--v3m-btn-bd);
   color: var(--v3m-btn-fg); font-size: 12px; font-weight: 600; line-height: 1;
 }
-html[data-ui="v3"] #top-tools .v3-tip-btn[aria-expanded="true"] .v3-tip-q { background: var(--v3m-tip-bg); color: var(--v3m-tip-fg); border-color: var(--v3m-tip-bg); }
-html[data-ui="v3"] #top-tools .v3-tip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-tip-btn[aria-expanded="true"] .v3-tip-q { background: var(--v3m-tip-bg); color: var(--v3m-tip-fg); border-color: var(--v3m-tip-bg); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-tip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* the box: over the menu, placed by the script from its button, in the window; not part of any row, so it moves nothing */
-html[data-ui="v3"] #top-tools .v3-tip {
+html[data-ui="v3"] .v3-tip {
   position: fixed; z-index: 40; box-sizing: border-box; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--v3m-tip-bd);
   background: var(--v3m-tip-bg); color: var(--v3m-tip-fg); font-size: 13px; line-height: 1.4; box-shadow: 0 8px 24px rgba(0, 0, 0, .3);
 }
-html[data-ui="v3"] #top-tools .v3-tip[hidden] { display: none; }
+html[data-ui="v3"] .v3-tip[hidden] { display: none; }
 
 /* Account (v3-menu.js paintAccount): a letter in a circle, the email cut with an ellipsis, and the two rows; every colour is a page variable, so light, dark and
    the colour tool follow. A hidden part stays hidden whatever display the rule above gives it */
-html[data-ui="v3"] #top-tools .v3-sec[hidden],
-html[data-ui="v3"] #top-tools .v3-acc-id[hidden],
-html[data-ui="v3"] #top-tools .v3-acc-none[hidden],
-html[data-ui="v3"] #top-tools .v3-acc-link[hidden] { display: none; }
-html[data-ui="v3"] #top-tools .v3-acc-id { gap: 12px; }
-html[data-ui="v3"] #top-tools .v3-acc-dot {
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-sec[hidden],
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-id[hidden],
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-none[hidden],
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-link[hidden] { display: none; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-id { gap: 12px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-dot {
   flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 28px; height: 28px; border-radius: 50%;
   background: color-mix(in srgb, var(--accent) 22%, var(--bg)); color: var(--text); border: 1px solid var(--border); font-size: 13px; font-weight: 600; line-height: 1;
 }
-html[data-ui="v3"] #top-tools .v3-acc-mail { overflow: hidden; text-overflow: ellipsis; }
-html[data-ui="v3"] #top-tools .v3-acc-none { color: var(--muted); }
-html[data-ui="v3"] #top-tools a.v3-acc-link { text-decoration: none; padding-right: 12px; }
-html[data-ui="v3"] #top-tools a.v3-acc-link:hover,
-html[data-ui="v3"] #top-tools a.v3-acc-link:focus-visible { background: var(--hover); outline: none; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-mail { overflow: hidden; text-overflow: ellipsis; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-none { color: var(--muted); }
+html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-acc-link { text-decoration: none; padding-right: 12px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-acc-link:hover,
+html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-acc-link:focus-visible { background: var(--hover); outline: none; }
 
 /* the colour tool is not on this page (the menu's theme button is) */
 html[data-ui="v3"] #side-colors { display: none !important; }

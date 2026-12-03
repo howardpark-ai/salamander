@@ -29,20 +29,25 @@ def test_the_icons_are_centred_on_the_tabs_and_the_question_mark(served, browser
     m = browser.evaluate(CENTRES)
     off = offsets(m, "tab")
     assert abs(off["tab2"]) <= 1 and abs(off["help"]) <= 1, off
-    for k in ("shell", "reload", "more"):
+    for k in ("shell", "reload"):
         assert abs(off[k]) <= 1, (off, m)
+    assert off["more"] is None, "no ⋯ button with Advanced off (its menu is empty)"
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
 @pytest.mark.parametrize("size", SIZES)
-def test_with_no_strip_the_icons_are_centred_in_the_row(served, browser, monkeypatch, size, scheme):
-    open_at(browser, served, monkeypatch, "/v3/overview", size, scheme, ready="")
+@pytest.mark.parametrize("advanced", [False, True], ids=["advanced-off", "advanced-on"])
+def test_with_no_strip_the_icons_are_centred_in_the_row(served, browser, monkeypatch, size, scheme, advanced):
+    open_at(browser, served, monkeypatch, "/v3/overview", size, scheme, ready="", advanced=advanced)
     assert wait_for(browser, "document.body.classList.contains('overview-open') && document.getElementById('v3-bar').classList.contains('v3-nostrip')", 15.0)
     steady(browser, "#v3-bar")
     m = browser.evaluate(CENTRES)
     off = offsets(m, "bar")
-    for k in ("reload", "more"):
-        assert abs(off[k]) <= 1, off
+    assert abs(off["reload"]) <= 1, off
+    if advanced:
+        assert abs(off["more"]) <= 1, off
+    else:
+        assert off["more"] is None, "no ⋯ button with Advanced off (its menu is empty)"
 
 
 MENU = r"""(() => { const b = document.querySelector('#top-tools').getBoundingClientRect(); return { top: b.top, left: b.left, w: b.width, h: b.height }; })()"""
@@ -53,7 +58,7 @@ WIDTHS = [360, 390, 430, 768, 1280]
 @pytest.mark.parametrize("width", WIDTHS)
 @pytest.mark.parametrize("touch", [False, True], ids=["pointer", "touch"])
 def test_the_menu_opens_where_it_always_did_under_the_centred_icons(served, browser, monkeypatch, touch, width, scheme):
-    chat_at(browser, served, monkeypatch, True, (width, 800), scheme)
+    chat_at(browser, served, monkeypatch, True, (width, 800), scheme, advanced=True)   # the ⋯ button is drawn with Advanced on
     browser.touch(touch)
     steady(browser, "#chat-pane")
     browser.evaluate("document.querySelector('#top-menu-btn').click(); ''")
