@@ -1,10 +1,10 @@
-"""A press on a "Reply ready" row, or on a done line's "View result", stays in the chat view, in a headless Chromium at 390 x 844 (the row's release is test_chat_onit_ui.py).
+"""A press on a done line's "View result" stays in the chat view, and a "Reply ready" row jumps nowhere, in a headless Chromium at 390 x 844 (the ready row's tap is test_chat_ready_row_tap_ui.py).
 
 The rule: the owner's front view is the chat view (/v3 at "#chat"): a turn a peer started is kept back as one quiet line and a reply's `[for <owner>]` mark is taken
-off. The reply a "Reply ready" row sends to the chat, and the reply a done line's result points at, is in that thread, so the press ends on the chat view with the
-reply lit (.search-hit), not on the chat session's plain view ("#s=<name>": every turn, a "message from ..." notice for the peer's message, the mark as written).
+off. The reply a done line's result points at is in that thread, so the press ends on the chat view with the reply lit (.search-hit), not on the chat session's plain
+view ("#s=<name>": every turn, a "message from ..." notice for the peer's message, the mark as written). A ready row has no reply to show (the answer comes on its tap).
 Held here:
-  - a press on a "Reply ready" row ends at "#chat" with the thread shown, the reply in it and lit, no "[for " text and no "message from" notice in the thread;
+  - a "Reply ready" row: the session's own reply after the line is held out of the chat, a press leaves the page at "#chat" and lights nothing;
   - a press on a done line's "View result" does the same;
   - the same page opened at the plain view (Search's address) does show the notice, so the check above can fail.
 
@@ -64,14 +64,15 @@ def ends_in_the_chat_view(browser) -> None:
     assert "[for " not in got["text"] and "message from" not in got["text"].lower() and got["notice"] is False, got
 
 
-def test_a_press_on_a_reply_ready_row_ends_on_the_chat_view_with_the_reply_lit(served, browser, monkeypatch):
+def test_a_ready_row_is_not_a_jump_the_stub_stays_out_of_the_chat_and_a_press_leaves_the_chat_view_where_it_is(served, browser, monkeypatch):
     now = int(time.time())
     delivered(served, now, [{"text": "Ready line", "at": now - 300, "ready": now - 50}])
     open_chat_view(browser, served, monkeypatch, ONIT_TAB)
     assert wait_for(browser, f"{ROW}?.querySelector('.back-state')?.textContent === 'Reply ready'", 15.0)
-    assert browser.evaluate(IN_THREAD) is False, "a reply of a delivered turn is held back until the row is pressed"
-    browser.evaluate(ROW + ".click(); ''")
-    ends_in_the_chat_view(browser)
+    assert browser.evaluate(IN_THREAD) is False, "the session's own reply after the ready line is held out of the chat while the line is open"
+    browser.evaluate(ROW + ".click(); ''")        # the tap sends a turn (test_chat_ready_row_tap_ui.py); the real server has no pane here, so nothing is delivered
+    time.sleep(1.0)
+    assert browser.evaluate(WHERE) == "/chat" and browser.evaluate(LIT) is False and browser.evaluate(IN_THREAD) is False
 
 
 def test_a_press_on_a_done_lines_result_ends_on_the_chat_view_with_the_reply_lit(served, browser, monkeypatch):

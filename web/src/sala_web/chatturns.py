@@ -123,8 +123,11 @@ def _clean(text: str) -> str:
     return TR.PASTED_RE.sub("", TR.REMINDER_RE.sub("", text)).strip()
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")   # what a line of the chat session may not hold (app.py _reply_ref): a row the strip shows must be tappable
+
+
 def _clip(s: str, n: int) -> str:
-    s = " ".join(s.split())
+    s = " ".join(_CONTROL.sub(" ", s).split())
     return s if len(s) <= n else s[: n - 1].rstrip() + "…"
 
 

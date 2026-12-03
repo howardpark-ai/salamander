@@ -1,3 +1,5 @@
+> Superseded (Thu Dec 3rd 2026): the released set, its route and `test_chat_released.py` were removed; see 2026-12-03-ready-tap.md.
+
 ### A ready reply released into the chat, kept on the server: `web/tests/test_chat_released.py`, `web/tests/test_chat_onit.py` (node) and `web/tests/test_chat_onit_ui.py` (browser), extended (Tue Dec 1st 2026)
 
 Why: a press on a "Reply ready" row used to show its reply once, in place, and a refresh lost it. The press now posts to `POST /api/chat/released`; the server keeps a released set (reply uuid, per chat session) and the thread selector shows a released reply as a reply of the owner's own turn. The row turns gray with an Undo and goes on refresh.

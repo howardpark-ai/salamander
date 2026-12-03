@@ -2,8 +2,8 @@
 
 One small JSON file per session, <sala state>/motion/<session>.json: {"v": 1, "lines": [{"text": str, "at": epoch seconds, "done": epoch seconds
 (absent while open), "link": str (absent unless `motion done --link` gave one), "item": str (absent unless `motion add --item` named the board item), "ready": epoch seconds (absent unless `motion ready` marked an open line: the line stays open and carries it), and the marks `motion notify` leaves, "told": str and "nudged": epoch seconds (the page ignores them; a rewrite keeps them)}]}. The CLI is the writer (an exclusive lock, a temporary file renamed
-into place). This module reads, and its one write is the owner's acknowledgement of a done line (`confirm`, for the Confirm tap and for a reply to
-the line): it takes the same lock and writes the same way, and removes the line. An open line stays until the session marks it done or clears it, a
+into place). This module reads, and its one write is the owner's acknowledgement of a done line or a ready one (`confirm`, for the Confirm tap, for a reply to
+the line and for the turn a tap on a ready row sends): it takes the same lock and writes the same way, and removes the line. An open line stays until the session marks it done or clears it, a
 done one (the CLI keeps one only for the chat session) until the owner acknowledges it: nothing here ages one out.
 `at` is when the line was first set; `done` is when the session marked it done. Every open line and every done one waiting is shown (at most 8 are open, so no open line sits behind done ones; MAX_STORED is a safety bound), each at most 120 characters (a longer one
 in a hand-made file is cut, with an ellipsis; a non-string, a time no clock says or a malformed row is skipped). No model writes or filters these
@@ -132,9 +132,9 @@ def read_lines(root: Path, session: str, web_base: str = "") -> list[dict]:
 
 
 def confirm(root: Path, session: str, text: str, at: int) -> str:
-    """The owner's acknowledgement of a done line (a confirm, or a reply to it): the line whose text and `at` match and that is done is removed from
-    the file, under the CLI's lock, the file replaced whole. Returns "ok", or "unknown" for no such done line (a line not done, one already
-    acknowledged, or no file)."""
+    """The owner's acknowledgement of a done line (a confirm, or a reply to it) or of a ready one (the session has read the turn a tap on its row sent):
+    the line whose text and `at` match and that is done or marked ready is removed from the file, under the CLI's lock, the file replaced whole. Returns
+    "ok", or "unknown" for no such line (an open line not marked ready, one already acknowledged, or no file)."""
     if not NAME_RE.fullmatch(session or ""):
         return "unknown"
     try:
@@ -149,7 +149,7 @@ def confirm(root: Path, session: str, text: str, at: int) -> str:
             return "unknown"
         hit = None
         for k, r in enumerate(rows):
-            if isinstance(r, dict) and r.get("text") == text and r.get("at") == at and r.get("done") is not None:
+            if isinstance(r, dict) and r.get("text") == text and r.get("at") == at and (r.get("done") is not None or r.get("ready") is not None):
                 hit = k
                 break
         if hit is None:

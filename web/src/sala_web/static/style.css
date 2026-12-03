@@ -469,14 +469,9 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* the state word of an open line, in the line's first row after the since text: "Working" is quiet text, "Reply ready" the page's own label pill (as .new) */
 #chat-strip-wait .back-state { grid-column: 4; grid-row: 1; margin-inline-end: 8px; white-space: nowrap; font-size: 12px; line-height: 20px; color: var(--muted); }
 #chat-strip-wait .back-state.ready { padding: 0 8px; border-radius: 999px; font-weight: 600; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
-/* a released ready row (the reply is in the chat): gray, no press on the row, and an Undo button, a 44px target in the arrow's column across both lines */
-#chat-strip-wait .back-row.released, #chat-strip-wait .back-row.released:is(.late, .red) { --bar: var(--muted); color: var(--muted); }
-#chat-strip-wait .back-row.released .wait-line { grid-template-rows: 22px 22px; }
-#chat-strip-wait .back-row.released :is(.wait-title, .wait-link, .wait-id) { color: var(--muted); }
-#chat-strip-wait .back-state.released { font-weight: 400; color: var(--muted); }
-#chat-strip-wait .back-undo { grid-column: 6; grid-row: 1 / 3; align-self: center; box-sizing: border-box; min-width: 44px; min-height: 44px; margin: -4px 0; padding: 0 12px; font-size: 12px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text); cursor: pointer; }
-#chat-strip-wait .back-undo:hover { background: var(--hover); }
-#chat-strip-wait .back-undo:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* a ready row whose tap-turn waits to be read (the session is busy): not pressable again, the state word is the plain "Waiting" */
+#chat-strip-wait .back-row.tapped { --bar: var(--muted); cursor: default; }
+#chat-strip-wait .back-state.tapped { font-weight: 400; color: var(--muted); }
 #chat-strip-wait .back-row.late { --bar: var(--warn); }
 #chat-strip-wait .back-row.red { --bar: var(--waiting); }
 /* TWO ROWS (a grid): row 1 is the item's number (never cut, never wrapped), the "new" tag and what the row says (the since text, a done line's mark, result and

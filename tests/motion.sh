@@ -147,7 +147,7 @@ out=$($S add "line 1" --for chat-test 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; r=json.load(sys.stdin); print(len(r), [x["done"] is None for x in r if x["text"]=="line 1"])')" = "5 [False, True]" ] \
     && ok "add after done starts a new open line and leaves the done one" || bad "add after done: rc=$rc [$out]"
 
-# -- ready: an open line whose answer is there -----------------------------------------------------------------------------------------------
+# -- ready: an open line whose work is done (no answer written ahead; the owner's tap sends a turn) -----------------------------------------------------------------------------------------------
 # the line stays open (not on the done list, still counted), stores "ready" (epoch seconds), a second ready keeps the first time; list --json shows it
 cp "$D/chat-test.json" "$T/before-ready.json"; rm -f "$D/chat-test.json"   # the list of the sections around this one is put back at its end
 for n in a b c; do $S add "rd $n" --for chat-test >/dev/null 2>&1; done
@@ -174,6 +174,15 @@ $S done "rd b" --for chat-test >/dev/null 2>&1
 rm -f "$D/chat-test.json"
 for n in 1 2 3 4 5 6 7 8; do $S add "full $n" --for chat-test >/dev/null 2>&1; done
 $S ready 1 --for chat-test >/dev/null 2>&1; $S add "full 9" --for chat-test >/dev/null 2>&1; [ $? = 1 ] && ok "a ready line still counts as one of the 8 open lines" || bad "ready counts open"
+# the contract the help and the result line give the session: no answer is written ahead, the owner's tap sends a turn, and the final reply of the ready turn is a stub
+rm -f "$D/chat-test.json"; $S add "tap a" --for chat-test >/dev/null 2>&1
+h=$($S --help 2>&1)
+has "$h" "the work is done; no answer is written ahead" && has "$h" '[ready-tap] <time it became ready> <the ready word> · <the line>' && has "$h" "a short follow-up question asking how it went" && has "$h" "answer it from live state, with times relative to now" \
+    && ok "the help says ready means the work is done, no answer is written ahead, and names the turn the owner's tap sends" || bad "help ready contract"
+! has "$h" "so the first final reply after it is the answer" && ! has "$h" "until the owner taps the row, then it shows as a bubble" && ok "the help no longer says the reply after ready is the answer shown on the tap" || bad "help still has the old reveal"
+has "$h" "one-line stub" && ok "the help tells the session to write a one-line stub as the final reply of the ready turn" || bad "help stub"
+out=$($S ready "tap a" --for chat-test 2>&1)
+has "$out" "no answer is written ahead" && has "$out" "sends you a turn and you answer it then" && ! has "$out" "first final reply" && ok "the result line of ready says the tap sends a turn and the session answers then" || bad "ready result line: [$out]"
 # not the chat session: no page shows the line, so ready takes it off as done does
 rm -f "$D/chat-test.json"
 SALA_CHAT_SESSION=other-test $S add "elsewhere r" --for chat-test >/dev/null 2>&1
@@ -717,7 +726,7 @@ cat > "$T/web.json" <<'JEOF'
 {"session": "chat-test", "mine": [], "motion": [
  {"text": "stored one", "at": 1799999000},
  {"text": "Which plan did you pick?", "at": 1799999900, "derived": "asked", "id": "u-1"},
- {"text": "The report is done", "at": 1799999950, "ready": 1799999950, "derived": "ready", "id": "u-2", "jump": {"uuid": "u-2"}}]}
+ {"text": "The report is done", "at": 1799999950, "ready": 1799999950, "derived": "ready", "id": "u-2"}]}
 JEOF
 sed 's/"chat-test"/"other-chat"/' "$T/web.json" > "$T/web-other.json"
 echo '<html>not json' > "$T/web-junk.json"
@@ -728,14 +737,14 @@ before=$(cat "$D/chat-test.json")
 out=$($S list --for chat-test 2>&1); rc=$?
 want='1. stored one
 derived asked: Which plan did you pick? (not stored; answer it in the chat)
-derived ready: The report is done (not stored; mark it with `sala motion ready` or `done` on that reply, or the owner presses it)'
+derived ready: The report is done (not stored; mark it with `sala motion ready` or `done` on that reply, or the owner taps it and you answer then)'
 [ "$rc" = 0 ] && [ "$out" = "$want" ] && ok "derived: the chat session's list prints the derived rows after the stored lines, labeled, with no number" || bad "derived text: rc=$rc [$out]"
 js=$($S list --json --for chat-test 2>&1)
 python3 -I -c 'import json,sys
 a=json.loads(sys.argv[1]); assert len(a)==3, a
 assert a[0]["n"]==1 and a[0]["text"]=="stored one" and "derived" not in a[0], a[0]
 assert a[1]["derived"]=="asked" and a[1]["id"]=="u-1" and "n" not in a[1], a[1]
-assert a[2]["derived"]=="ready" and a[2]["ready"]==1799999950 and a[2]["jump"]=={"uuid":"u-2"}, a[2]' "$js" \
+assert a[2]["derived"]=="ready" and a[2]["ready"]==1799999950 and "jump" not in a[2], a[2]' "$js" \
     && ok "derived: --json carries the derived rows as sala-web gives them, told apart by the derived key" || bad "derived json: [$js]"
 [ "$(cat "$D/chat-test.json")" = "$before" ] && ok "derived: the motion file is not written" || bad "derived: the file changed: $(cat "$D/chat-test.json")"
 out=$($S done 1 --for chat-test 2>&1); rc=$?
@@ -766,7 +775,7 @@ JEOF
 fake_start "$T/web-sur.json" ok
 out=$($S list --for chat-test 2>"$T/err"); rc=$?
 want='derived asked: leftrightx (not stored; answer it in the chat)
-derived ready: kept row (not stored; mark it with `sala motion ready` or `done` on that reply, or the owner presses it)'
+derived ready: kept row (not stored; mark it with `sala motion ready` or `done` on that reply, or the owner taps it and you answer then)'
 [ "$rc" = 0 ] && [ "$out" = "$want" ] && ! has "$(cat "$T/err")" Traceback && ok "derived: a lone surrogate row is dropped, direction controls are stripped, the other rows print, exit 0" || bad "derived surrogate text: rc=$rc [$out] [$(cat "$T/err")]"
 out=$($S list --json --for chat-test 2>"$T/err"); rc=$?
 python3 -I -c 'import json,sys

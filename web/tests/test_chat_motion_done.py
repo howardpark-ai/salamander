@@ -446,8 +446,8 @@ def test_the_replies_found_outlive_the_polls_of_a_growing_transcript(chat_on, mo
     assert len(looked) == 8, "one first look for each done line, however often the transcript grew"
 
 
-def test_a_ready_open_line_carries_ready_and_the_reply_it_links_to(chat_on):
-    # `sala motion ready`: the line stays open (it is in `motion`, not `mine`) and carries the ready time and, once a reply at or after it exists, the same jump a done line gets
+def test_a_ready_open_line_carries_ready_and_no_jump_to_a_reply(chat_on):
+    # `sala motion ready`: the line stays open (it is in `motion`, not `mine`) and carries the ready time; no answer is written ahead, so a ready line links to no reply (a tap sends a turn)
     now_s = int(time.time())
     write_motion(chat_on["settings"].motion_dir, NAME, [
         {"text": "ready line", "at": now_s - 600, "ready": now_s - 300},
@@ -460,13 +460,13 @@ def test_a_ready_open_line_carries_ready_and_the_reply_it_links_to(chat_on):
     by = {m["text"]: m for m in d["motion"]}
     assert set(by) == {"ready line", "open line"}
     assert by["ready line"]["ready"] == now_s - 300
-    assert by["ready line"]["jump"]["uuid"] == "a-late" and by["ready line"]["jump"]["session"] == SID
+    assert "jump" not in by["ready line"] and "released" not in by["ready line"] and "tapped" not in by["ready line"]
     assert "ready" not in by["open line"] and "jump" not in by["open line"]
     assert [m["text"] for m in d["mine"]] == ["done line"] and "ready" not in d["mine"][0]
     assert d["mine"][0]["jump"]["uuid"] == "a-late"
 
 
-def test_a_ready_open_line_with_no_reply_yet_has_ready_and_no_jump(chat_on):
+def test_a_ready_open_line_with_a_reply_before_its_time_has_ready_and_no_jump(chat_on):
     now_s = int(time.time())
     write_motion(chat_on["settings"].motion_dir, NAME, [{"text": "ready line", "at": now_s - 600, "ready": now_s - 30}])
     transcript_file(chat_on).write_text(reply_line("a-early", (now_s - 100) * 1000))

@@ -1,5 +1,7 @@
 ### A press on a "Reply ready" row or a done line's result stays on the chat view: `web/tests/test_chat_reply_ready_chat_view_ui.py` +3 tests (browser), `web/tests/test_chat_onit.py` changed (Wed Dec 2nd 2026)
 
+> Superseded in part (Thu Dec 3rd 2026): `releaseReply` is gone; a ready row now sends a turn (2026-12-03-ready-tap.md). The done line's result press still opens `#chat`.
+
 The cause: `releaseReply` and the done line's "View result" called `openAt`, which always went to `#s=<chat session>`, the plain view (every turn, a "message from ..." notice for the peer's message, the mark as written), although the reply had just been released into the chat view's thread. `openAt` now takes `chat: true` in its place argument from these two presses, and on `/v3` goes to `#chat` for the chat session; the focus is the one `openAt` already gives (the chat layer's `settleFocus` reads and lights the entry). Search, the overview and lane rows still pass no flag and keep the plain view.
 
 New (`test_chat_reply_ready_chat_view_ui.py`, a headless Chromium at 390 x 844, CI only; the chat opened at `/v3/chat` with a peer-started turn whose reply is held back):

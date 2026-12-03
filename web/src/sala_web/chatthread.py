@@ -254,9 +254,8 @@ class Selector(CK.Keeper):
     command that only ran locally). feed(line) -> the messages that line adds (at most one), shaped as transcript.parse_line makes them; `open` says
     whether a turn is open after the lines fed so far. `rest`: the rest of a reply is let through too (module docstring)."""
 
-    def __init__(self, session_id: str, owner: str, rest: bool = False, released: frozenset = frozenset()):
+    def __init__(self, session_id: str, owner: str, rest: bool = False):
         super().__init__(session_id, owner)
-        self.release = released
         self.rest = rest
         self.before: tuple | None = None    # (open, by) as the owner's slash command found them, while its local output may still follow
         self.hold: list[dict] = []          # the final replies still waiting for their Stop hooks (items as _items makes them)
@@ -337,7 +336,7 @@ class Selector(CK.Keeper):
             return self._rest_of(d)
         unplaced = self.by is None
         out = super().feed(_words_only(d), True)
-        if unplaced and d.get("uuid") not in self.release and not (self.mark.match(r["text"]) and self.mark.sub("", r["text"], count=1).strip()):
+        if unplaced and not self.every and not (self.mark.match(r["text"]) and self.mark.sub("", r["text"], count=1).strip()):
             return []
         self.final = [m for m in out if m["role"] == "assistant"]
         return self.final
@@ -468,34 +467,24 @@ def _items(path: Path, start: int, end: int, sel: Selector) -> list[dict]:
     return items
 
 
-class _Every:
-    """A set that holds everything (finals_from's `release`)."""
-
-    def __contains__(self, _item: object) -> bool:
-        return True
-
-
-_EVERY = _Every()
-
-
-def finals_from(path: Path, sid: str, owner: str, pos: int, released: frozenset = frozenset()) -> list[dict]:
+def finals_from(path: Path, sid: str, owner: str, pos: int) -> list[dict]:
     """The final replies the thread shows, or will show once their Stop hooks have passed (one still waiting counts), from the turn that holds byte `pos` on,
     in file order: {"at": the byte offset of the reply's own line, "m": the message}. A reply a Stop hook refused and one with no stop reason yet are not in it
-    (a reply of a turn something else started is: the owner's tap is what lets it into the thread): the same read as the thread's, so a caller that holds the first of them keeps out what the thread would print."""
+    (a reply of a turn something else started is, though the thread keeps it out): the same read as the thread's, so a caller that holds the first of them keeps out what the thread would print."""
     end = TR.complete_end(path)
-    sel = Selector(sid, owner, False, released)
-    sel.release = _EVERY   # every reply counts as one the owner may let in: a reply of a turn something else started is what a ready row is about
+    sel = Selector(sid, owner, False)
+    sel.every = True   # every reply counts, a reply of a turn something else started too: that is the kind a ready row is about
     items = _items(path, _turn_start(path, pos), end, sel)
     return [{"at": it["at"], "m": it["m"]} for it in items + sel.hold if "at" in it]
 
 
-def _scan(path: Path, sid: str, owner: str, start: int, end: int, rest: bool = False, released: frozenset = frozenset()) -> tuple[list[list[dict]], Selector]:
+def _scan(path: Path, sid: str, owner: str, start: int, end: int, rest: bool = False) -> tuple[list[list[dict]], Selector]:
     """(the messages of the lines in [start, end), grouped by turn as chatkeep groups them, the selector in the state it reaches)."""
-    sel = Selector(sid, owner, rest, released)
+    sel = Selector(sid, owner, rest)
     return CK._groups(_items(path, start, end, sel)), sel
 
 
-def read_back(path: Path, sid: str, owner: str, end: int, n: int, rest: bool = False, released: frozenset = frozenset()) -> tuple[list[dict], int, Selector]:
+def read_back(path: Path, sid: str, owner: str, end: int, n: int, rest: bool = False) -> tuple[list[dict], int, Selector]:
     """The last `n` or more messages that end before byte `end` (a line's start), in whole turns; the cursor of the next older page (0 when the file's start
     is in); and the selector in the state it reaches at `end`. Each segment starts at a turn's start, so an earlier one needs nothing of a later one."""
     groups: list[list[dict]] = []
@@ -503,7 +492,7 @@ def read_back(path: Path, sid: str, owner: str, end: int, n: int, rest: bool = F
     stop, window = end, WINDOW_FIRST
     while True:
         start = _turn_start(path, max(0, stop - window))
-        found, sel = _scan(path, sid, owner, start, stop, rest, released)
+        found, sel = _scan(path, sid, owner, start, stop, rest)
         if state is None:
             state = sel
         groups[:0] = found
@@ -524,20 +513,20 @@ def read_back(path: Path, sid: str, owner: str, end: int, n: int, rest: bool = F
     return [it["m"] for g in taken for it in g], cursor, state
 
 
-def read_tail_page(path: Path, sid: str, owner: str, n: int, rest: bool = False, released: frozenset = frozenset()) -> tuple[list[dict], int, int, Selector]:
+def read_tail_page(path: Path, sid: str, owner: str, n: int, rest: bool = False) -> tuple[list[dict], int, int, Selector]:
     """(messages, cursor, end, selector): the newest page; `end` and the selector are where read_from goes on from."""
     end = TR.complete_end(path)
-    msgs, cursor, sel = read_back(path, sid, owner, end, n, rest, released)
+    msgs, cursor, sel = read_back(path, sid, owner, end, n, rest)
     return msgs, cursor, end, sel
 
 
-def read_before(path: Path, sid: str, owner: str, before: object, n: int, rest: bool = False, released: frozenset = frozenset()) -> tuple[list[dict], int, bool]:
+def read_before(path: Path, sid: str, owner: str, before: object, n: int, rest: bool = False) -> tuple[list[dict], int, bool]:
     """An older page: (messages, the new cursor, whether the file's start is in). A bad cursor raises TR.BadCursor."""
-    msgs, cursor, _ = read_back(path, sid, owner, TR.check_cursor(path, before), n, rest, released)
+    msgs, cursor, _ = read_back(path, sid, owner, TR.check_cursor(path, before), n, rest)
     return msgs, cursor, cursor == 0
 
 
-def read_fwd(path: Path, sid: str, owner: str, start: int, n: int, rest: bool = False, released: frozenset = frozenset()) -> tuple[list[dict], int, int]:
+def read_fwd(path: Path, sid: str, owner: str, start: int, n: int, rest: bool = False) -> tuple[list[dict], int, int]:
     """The `n` or more messages of the turns from byte `start` (a turn's start) on, whole turns: (messages, the cursor to go on from, the end of the
     complete lines)."""
     end = TR.complete_end(path)
@@ -546,7 +535,7 @@ def read_fwd(path: Path, sid: str, owner: str, start: int, n: int, rest: bool = 
     while True:
         stop = min(end, start + window)
         reached = stop >= end
-        found, _ = _scan(path, sid, owner, base, stop, rest, released)
+        found, _ = _scan(path, sid, owner, base, stop, rest)
         whole = end if reached else _turn_start(path, stop)      # every turn that starts before this byte was read to its end
         groups = [g for g in found if g[0]["off"] >= start]
         taken: list[list[dict]] = []
@@ -562,13 +551,13 @@ def read_fwd(path: Path, sid: str, owner: str, start: int, n: int, rest: bool = 
         window *= 2
 
 
-def read_after(path: Path, sid: str, owner: str, after: object, n: int, rest: bool = False, released: frozenset = frozenset()) -> tuple[list[dict], int, bool]:
+def read_after(path: Path, sid: str, owner: str, after: object, n: int, rest: bool = False) -> tuple[list[dict], int, bool]:
     """A newer page: (messages, the new cursor, whether the end of the file is in). A bad cursor raises TR.BadCursor."""
-    msgs, cursor, end = read_fwd(path, sid, owner, TR.check_cursor(path, after), n, rest, released)
+    msgs, cursor, end = read_fwd(path, sid, owner, TR.check_cursor(path, after), n, rest)
     return msgs, cursor, cursor >= end
 
 
-def read_around(path: Path, sid: str, owner: str, at: object, n: int, rest: bool = False, released: frozenset = frozenset()) -> dict:
+def read_around(path: Path, sid: str, owner: str, at: object, n: int, rest: bool = False) -> dict:
     """A page around the line that starts at byte `at`, whole turns: the turn the line is in and newer ones, older ones before it, with the cursors and
     flags GET transcript?around= gives. A bad cursor raises TR.BadCursor."""
     at = TR.check_cursor(path, at)
@@ -577,8 +566,8 @@ def read_around(path: Path, sid: str, owner: str, at: object, n: int, rest: bool
         f.readline()
         past = min(f.tell(), TR.complete_end(path))
     turn = _turn_start(path, past)
-    older, before, _ = read_back(path, sid, owner, turn, max(1, n // 2), rest, released)
-    newer, after, end = read_fwd(path, sid, owner, turn, max(1, n - len(older)), rest, released)
+    older, before, _ = read_back(path, sid, owner, turn, max(1, n // 2), rest)
+    newer, after, end = read_fwd(path, sid, owner, turn, max(1, n - len(older)), rest)
     return {"messages": older + newer, "before": before, "start": before == 0, "after": after, "end": after >= end}
 
 
@@ -590,29 +579,29 @@ def read_from(path: Path, selector: Selector, offset: int) -> tuple[list[dict], 
     return [it["m"] for it in _items(path, offset, end, selector)], end
 
 
-def is_open(path: Path, sid: str, owner: str, released: frozenset = frozenset()) -> bool:
+def is_open(path: Path, sid: str, owner: str) -> bool:
     """Whether a turn is open at the end of the transcript (its last turn alone is read). A final reply that still waits for its Stop hooks keeps it open for
     the view: the session is still working on it, and the page shows that, not a gap."""
     end = TR.complete_end(path)
-    sel = _scan(path, sid, owner, _turn_start(path, end), end, False, released)[1]
+    sel = _scan(path, sid, owner, _turn_start(path, end), end, False)[1]
     return sel.open or bool(sel.hold)
 
 
-def tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool = False, released: frozenset = frozenset()) -> tuple[list[dict], int, int, bool]:
+def tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool = False) -> tuple[list[dict], int, int, bool]:
     """read_tail_page as the route asks for it: (messages, cursor, end, open), kept in `cache` (a dict the caller keeps) while the file's size and time are
     unchanged, so a poll of a quiet session costs a stat; a read that still holds a reply for its Stop hooks is read again once the wait for them is over.
     The messages are the cache's own: a caller copies one before it adds to it."""
-    return _tail(path, sid, owner, n, cache, rest, released)[0]
+    return _tail(path, sid, owner, n, cache, rest)[0]
 
 
-def _tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool, released: frozenset) -> tuple[tuple[list[dict], int, int, bool], float | None]:
+def _tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool) -> tuple[tuple[list[dict], int, int, bool], float | None]:
     """tail's answer and the epoch second a reply still waiting for its Stop hooks is shown at (None when none waits)."""
     st = path.stat()
     key = (str(path), n, rest)
-    stamp = (st.st_size, st.st_mtime_ns, sid, owner, released)
+    stamp = (st.st_size, st.st_mtime_ns, sid, owner)
     hit = cache.get(key)
     if hit is None or hit[0] != stamp or (hit[2] is not None and hit[2] <= _now()):
-        msgs, cursor, end, sel = read_tail_page(path, sid, owner, n, rest, released)
+        msgs, cursor, end, sel = read_tail_page(path, sid, owner, n, rest)
         if len(cache) >= CACHE_MAX:
             cache.clear()
         cache[key] = hit = (stamp, (msgs, cursor, end, sel.open), sel.due())
@@ -639,12 +628,12 @@ def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None
 
 
 def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, around, after, host: str, cache: dict,
-           rest: bool = False, released: frozenset = frozenset(), hold: frozenset = frozenset()) -> dict:
+           rest: bool = False, hold: frozenset = frozenset()) -> dict:
     """The answer of GET /api/chat/thread for the configured chat session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session); at most one of `before`, `around` and `after` is given, and a bad one raises TR.BadCursor. {"session", "messages", the paging keys the
     transcript route gives for that kind of read, "later" (the newest page only: seconds until the page asks again, while a reply waits for its Stop hooks), "busy": a turn is open and the session is working, "cards": {uuid: the link cards of that reply}}; each
     reply that has cards also carries them as `cards`, as the session's page draws them. `rest`: the route's `replies=1` (module docstring).
-    `hold`: the uuids of the replies an open "ready" line of the session keeps out of the thread until its row is pressed (chatpage.held_by_ready): they
+    `hold`: the uuids of the replies an open "ready" line of the session keeps out of the thread for as long as the line is open (chatpage.held_by_ready): they
     are left out of the page after it is read, so the cached read and the cursors are the same with or without it, and a reply held here is also held by the Stop hooks."""
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
     if path is None:
@@ -652,21 +641,21 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     sid = sess.session_id
     working = sess.status in ("busy", "waiting")
     if before is None and around is None and after is None:
-        (msgs, cursor, end, open_), due = _tail(path, sid, owner, n, cache, rest, released)
+        (msgs, cursor, end, open_), due = _tail(path, sid, owner, n, cache, rest)
         page = {"messages": msgs, "offset": end, "before": cursor, "start": cursor == 0}
         if due is not None:      # a reply waits for its Stop hooks: the page asks again when the wait is over
             page["later"] = round(min(max(due - _now(), 0.0) + 0.1, ASK_AGAIN), 1)
             open_ = True
     else:
         if around is not None:
-            page = read_around(path, sid, owner, around, n, rest, released)
+            page = read_around(path, sid, owner, around, n, rest)
         elif after is not None:
-            msgs, cursor, at_end = read_after(path, sid, owner, after, n, rest, released)
+            msgs, cursor, at_end = read_after(path, sid, owner, after, n, rest)
             page = {"messages": msgs, "after": cursor, "end": at_end}
         else:
-            msgs, cursor, at_start = read_before(path, sid, owner, before, n, rest, released)
+            msgs, cursor, at_start = read_before(path, sid, owner, before, n, rest)
             page = {"messages": msgs, "before": cursor, "start": at_start}
-        open_ = working and is_open(path, sid, owner, released)
+        open_ = working and is_open(path, sid, owner)
     msgs = CK.with_cards([dict(m) for m in page["messages"] if m.get("uuid") not in hold], host)
     return {"session": name, **page, "messages": msgs, "busy": working and open_,
             "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}
