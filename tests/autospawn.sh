@@ -435,6 +435,32 @@ S7=$(state); peer "yes 198.51.100.7 sshd anc"; call ops#521 projects/numa gamma-
 [ "$RC" = 10 ] && [ "$(state)" = "$S7" ] && ok "a refusal writes no tsv row and queues nothing" || bad "refusal state: rc=$RC"
 resetauto; rm -f "$TSV"; confdef
 
+echo "== the registry line: the lead's own mandate line + ' (scoped to one item)', the fallback, no # cut"
+firstline() { grep -m1 -v '^[[:space:]]*$' "$1"; }   # a mandate file's first non-blank line: what stackshot lists the engineer with
+resetauto; rm -f "$TSV"; : > "$HOME/client-calls.txt"
+list projects/proj-x gamma-lead-x "maintain the proj-x service and merge its pull requests"; lane_set gamma-lead-x subscription-1
+list projects/proj-y gamma-lead-y "" ; lane_set gamma-lead-y subscription-1
+call ops#102 projects/proj-x gamma-lead-x
+OPR=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); NR=$(mval "$OPR" arg); MR=$(mvals "$OPR" arg | sed -n 7p)
+[ "$RC" = 0 ] && [ "$(firstline "$MR")" = "maintain the proj-x service and merge its pull requests (scoped to one item)" ] && has "$(firstline "$MR")" maintain && ok "the mandate's first line is the lead's own line + ' (scoped to one item)', with its builder word" || bad "lead line: rc=$RC first='$(firstline "$MR" 2>/dev/null)' — $OUT"
+grep -q '^ops#102\|ops#102 and nothing else' "$MR" && ok "an item id with # is in the mandate; the first line is not cut at it" || bad "item in mandate: $(head -4 "$MR")"
+resetauto; rm -f "$TSV"
+door --plan spawn --auto --item ops#103 --project projects/proj-x --lead gamma-lead-x --from stackshot-auto
+[ "$RC" = 0 ] && has "$OUT" "plan only: nothing queued" && ok "--plan still works with the placeholder" || bad "plan: rc=$RC — $OUT"
+call ops#104 projects/proj-y gamma-lead-y
+OPF=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); MF=$(mvals "$OPF" arg | sed -n 7p)
+[ "$RC" = 0 ] && [ "$(firstline "$MF")" = "gamma-lead-y engineer (scoped to one item)" ] && has "$(firstline "$MF")" engineer && ok "a lead with no recorded line: '<lead> engineer (scoped to one item)'" || bad "fallback: rc=$RC first='$(firstline "$MF" 2>/dev/null)' — $OUT"
+! grep -q '@[A-Z]*@' "$MR" "$MF" && ok "no placeholder is left in either mandate" || bad "placeholder left"
+resetauto; rm -f "$TSV"; : > "$HOME/client-calls.txt"
+call ops#102 projects/proj-x gamma-lead-x
+OPG=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); NG=$(mval "$OPG" arg)
+tmux set-environment -g FAKE_SESSION_ID "$(uuid 62)"; tmux set-environment -g FAKE_NAME "$NG"
+"$SALA" op --run "$OPG" >"$HOME/run-g.out" 2>&1
+[ "$(mval "$OPG" state)" = done ] && ok "the engineer for proj-x started ($NG)" || bad "run: state=$(mval "$OPG" state) — $(tail -5 "$HOME/run-g.out")"
+REG=$(python3 -c 'import json,os,sys; d=json.load(open(os.environ["SALA_PROJECT_RECORD"])); print([p for p in d["projects"].values() if p["key"]=="projects/proj-x"][0]["agents"][sys.argv[1]]["mandate_line"])' "$NG" 2>&1)
+[ "$REG" = "maintain the proj-x service and merge its pull requests (scoped to one item)" ] && has "$REG" maintain && ok "the registered line is the lead's line + ' (scoped to one item)', whole, item ops#102 with its #" || bad "registered: '$REG'"
+tmux kill-session -t "=$NG" 2>/dev/null
+
 echo "== a run for real: the pane on the lead's lane, the name registered through the gate"
 resetauto; : > "$HOME/client-calls.txt"; rm -f "$TSV"
 _model_put gamma-baz-engineer sonnet high

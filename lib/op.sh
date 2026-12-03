@@ -181,7 +181,7 @@
 #   2   the call's shape is wrong (a flag other than --item, --project, --lead; one missing; --words; a bad item id, page key or name): the refusal prints the right shape
 #   12  the item already has an auto engineer (a marker with that item)      11  the project has SALA_OP_AUTOSPAWN_CAP_PROJECT (1) or all projects together SALA_OP_AUTOSPAWN_CAP_TOTAL (4) engineers
 #   13  the lead is not on the project's agents map (or the record cannot say)      14  the lead has no lane row      15  no free engineer name (sala spawn --suggest-name --project KEY --role back)
-#   sala builds the rest: the name <lead>-N (sala spawn --suggest-name --project KEY --role back --numbered-of LEAD: N the lowest number from 2 that is free; the base is the lead's name, minus a trailing -<digits> only when what is left is itself on the project's agents map), role back, the LEAD'S OWN LANE (--lane), its OWN MODEL AND EFFORT (--model, --effort: read from its row in the models table at queue time; none recorded, no flag), and a mandate TEXT made from lib/templates/auto-engineer-mandate.md that names the one item.
+#   sala builds the rest: the name <lead>-N (sala spawn --suggest-name --project KEY --role back --numbered-of LEAD: N the lowest number from 2 that is free; the base is the lead's name, minus a trailing -<digits> only when what is left is itself on the project's agents map), role back, the LEAD'S OWN LANE (--lane), its OWN MODEL AND EFFORT (--model, --effort: read from its row in the models table at queue time; none recorded, no flag), and a mandate TEXT made from lib/templates/auto-engineer-mandate.md that names the one item. Its first line, the one stackshot lists the engineer with, is the lead's own mandate line from the project record + " (scoped to one item)" (none recorded: "<lead> engineer (scoped to one item)"), so the lead's builder words (build, maintain, merge, engineer) carry over.
 #   The spawn then goes through the normal queue and the spawn gate (it registers the name with stackshot). The policy is `auto` in op_words_policy: the marker validates with no words only for exactly
 #   NAME --project K --role back --mandate M --lane L [--model M] [--effort E], from stackshot-auto, with the marker $SALA_STATE_DIR/auto/<name> (item, project, lead, name, lane, ts, op) sala wrote at queue time; the caps count those markers.
 #   A spawn that does not happen (a failed or cancelled operation, a refused plan) removes its marker. One line per queued spawn goes to $SALA_STATE_DIR/autospawn.tsv (ts_iso, verb, item, lead, name, lane, op_id, autopeer; the header once)
@@ -860,7 +860,11 @@ op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] reb
     fi
     [ -z "${afd:-}" ] || exec {afd}>&-
     [ "$rc" = 0 ] || return "$rc"
-    if [ "$mode" = add ]; then mandate=$(<"$SALA_AUTO_TEMPLATE"); mandate=${mandate//@ITEM@/$aitem}; mandate=${mandate//@NAME@/$name}; mandate=${mandate//@LEAD@/$lead}; mandate=${mandate//@PROJECT@/$project}
+    # the registry line (the template's first non-blank line, @LEADLINE@): the lead's OWN mandate line from the project record + " (scoped to one item)", so its builder words carry over; none recorded: "<lead> engineer (scoped to one item)"
+    leadline=""; [ "$m" != 0 ] || leadline=$(sed -n 1p <<< "$rec" | tr '\000-\037\177' ' ' | tr '\\' '/' | sed 's/  */ /g; s/^ //; s/ $//')
+    leadline=$(python3 -c 'import sys; print(sys.argv[1][:570])' "$leadline" 2>/dev/null || printf '%s' "${leadline:0:570}")
+    [ -n "$leadline" ] || leadline="$lead engineer"; leadline="$leadline (scoped to one item)"
+    if [ "$mode" = add ]; then mandate=$(<"$SALA_AUTO_TEMPLATE"); mandate=${mandate//@ITEM@/$aitem}; mandate=${mandate//@NAME@/$name}; mandate=${mandate//@LEAD@/$lead}; mandate=${mandate//@PROJECT@/$project}; mandate=${mandate//@LEADLINE@/"$leadline"}
     else mandate=$SALA_AUTO_TEMPLATE; fi   # the plan names the template's file: nothing is written
     args=("$name" --project "$project" --role back --mandate "$mandate" --lane "$lane")
     # the lead's own model and effort, read now from its row (what `sala model` writes); none recorded (or "-") means no flag: the spawn's own default, never a made-up value
