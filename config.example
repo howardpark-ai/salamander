@@ -372,7 +372,13 @@
                                  #   operation started as its own sala-op-<id> unit, one at a time, under the recycle lock; one post to sala's alert destination (config BRIEFING_BOT_*) and one
                                  #   inbox line per result. off: markers are taken and kept, nothing starts them until it is on
 #SALA_OP_REBOOT=on               # `sala op reboot --from NAME --words "…"` queues the clean reboot (= reboot --go) on the owner's words. off: refused, the owner's kill switch
-#SALA_OP_LOCK_WAIT=600           # seconds the runner waits for a relaunch that already holds the recycle lock before the operation is stuck
+#SALA_OP_AUTOSPAWN=off          # the auto spawn door: `sala op spawn --auto --item BOARD#N --project KEY --lead NAME --from stackshot-auto` (no words) lets stackshot's server start one scoped
+                                 #   engineer for a lead's stalled item (lib/op.sh, THE AUTO SPAWN DOOR; docs/stackshot-contracts.md interface 42). off: refused, the owner's kill switch
+#SALA_OP_AUTOSPAWN_FROM=        # the ssh source address(es) the door takes (the peer address systemd-logind recorded for the ssh login; space-separated). Empty: nobody. Never loopback or an address of this box (refused). The door reads this and the switch ONLY from this file at ~/.config/salamander/config, never from the environment
+#SALA_OP_AUTOSPAWN_CAP_PROJECT=1 # auto engineers at once for one project (sala counts its own markers again after stackshot's count)
+#SALA_OP_AUTOSPAWN_CAP_TOTAL=4  # auto engineers at once in all
+#SALA_OP_AUTOSPAWN_TTL_MIN=30   # minutes before a marker whose operation never finished and whose session is not live is swept
+#SALA_OP_LOCK_WAIT=600          # seconds the runner waits for a relaunch that already holds the recycle lock before the operation is stuck
 #SALA_OP_SWEEP_WAIT=1800         # seconds the runner gives a relaunch verb's sweep (recycle, revive, update's local leg, a lane switch) to free the lock
 #SALA_OP_SETTLE_WAIT=            # seconds the waiter gives a set with panes still outstanding (a retry worker, the deferred list) before the
                                  #   operation is stuck; default SALA_RETRY_WINDOW + 900
