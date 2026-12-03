@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import time
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -350,3 +351,36 @@ def test_the_focus_starts_on_the_back_button_and_tab_never_leaves_the_sheet(serv
 def test_the_old_page_has_no_sheet_and_no_item_layer(served, browser, monkeypatch):
     open_v3(browser, served, monkeypatch, DESKTOP, path="#s=" + NAME)
     assert browser.evaluate("({ sheet: document.getElementById('v3-item'), api: typeof window.SalaV3Item, scripts: document.querySelectorAll('script[src*=\"v3-item\"]').length })") == {"sheet": None, "api": "undefined", "scripts": 0}
+
+
+LINKED = {**ITEM, "brief": "The draft is on [canvas 7](https://board.example.test/team/canvas/7).",
+          "description": "Read [the supplier sheet](https://items.example.test/12) first.",
+          "ask": "Decide: whether to send the supplier the revised draft on [canvas 7](https://board.example.test/team/canvas/7) · Recommend: Send",
+          "canvases": [{"number": 7, "title": "Draft", "url": "https://board.example.test/team/canvas/7"}]}
+LINKS = """(() => { const s = document.getElementById('v3-item');
+  return { links: [...s.querySelectorAll('a[href]')].map((a) => ({ raw: a.getAttribute('href'), href: a.href, target: a.getAttribute('target'), rel: a.getAttribute('rel'), text: a.textContent })),
+           ask: s.querySelector('.v3-item-ask').innerText, askLinks: [...s.querySelectorAll('.v3-item-ask a')].map((a) => a.getAttribute('href')) }; })()"""
+
+
+@pytest.mark.parametrize("canvas_url", ["https://board.example.test/team/canvas/7",
+                                        pytest.param("https://board.example.test/team/team/canvas/7", marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="the guard must fail on a doubled prefix"))])
+def test_every_link_of_the_sheet_is_http_in_a_new_tab_with_noopener_has_no_doubled_path_segment_and_the_ask_link_is_an_anchor(served, browser, monkeypatch, canvas_url):
+    """A guard on what the board sends. The ask reads its [text](url) as a link like the brief and the description do, and no link of the sheet (a canvas's
+    address included) is anything but http(s), a new tab with rel noopener, with no two equal path segments in a row: a doubled prefix such as
+    /myboard/myboard/canvas/7 is the board's defect, shown by the sheet as it is (never repaired here), and this test names it when the board sends one."""
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    put(browser, "5", {**LINKED, "canvases": [{"number": 7, "title": "Draft", "url": canvas_url}]})
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser, "Decide: whether to send the supplier the revised draft")
+    got = browser.evaluate(LINKS)
+    assert got["links"], got
+    for a in got["links"]:
+        u = urlsplit(a["href"])
+        assert u.scheme in ("http", "https"), ("not an http(s) link", a)
+        assert a["target"] == "_blank" and "noopener" in (a["rel"] or ""), ("not a new tab with rel noopener", a)
+        segs = [x for x in u.path.split("/") if x]
+        doubled = [x for x, y in zip(segs, segs[1:]) if x == y]
+        assert not doubled, ("a doubled path segment %r in a link of the sheet (the board's own address, shown as sent)" % doubled[0], a)
+    assert got["askLinks"] == ["https://board.example.test/team/canvas/7"], got
+    assert "](" not in got["ask"] and "[canvas" not in got["ask"] and got["ask"].startswith("Decide: whether to send the supplier the revised draft on canvas 7 ·"), got

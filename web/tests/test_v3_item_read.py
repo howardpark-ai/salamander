@@ -261,3 +261,12 @@ def test_a_cross_origin_page_gets_no_cors_grant(world):
 def test_the_token_never_leaves_in_the_headers(world):
     r = get(world)
     assert world["ss"].token not in "".join(f"{k}: {v}" for k, v in r.headers.items())
+
+
+def test_a_canvas_url_passes_through_unchanged_and_a_non_http_one_is_dropped():
+    """itempanel._links never repairs an address: a doubled prefix from the board reaches the page as sent (it is the board's defect to fix)."""
+    doubled = "https://board.example.test/myboard/myboard/canvas/7"
+    got = IP._links([{"number": 1, "title": "a", "url": "https://board.example.test/myboard/canvas/7"}, {"number": 2, "title": "b", "url": doubled},
+                     {"number": 3, "title": "c", "url": "http://board.example.test/x?a=1&b=2#f"}, {"number": 4, "title": "d", "url": "ftp://board.example.test/x"},
+                     {"number": 5, "title": "e", "url": "javascript:alert(1)"}, {"number": 6, "title": "f", "url": "data:text/html,x"}])
+    assert [c["url"] for c in got] == ["https://board.example.test/myboard/canvas/7", doubled, "http://board.example.test/x?a=1&b=2#f", "", "", ""]
