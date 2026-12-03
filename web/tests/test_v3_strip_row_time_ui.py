@@ -3,8 +3,7 @@
 The rule: in the open "On it" list of the chat at `/v3/chat`, the "how long ago" of a row (`.v3-ago`) ends at the same x on every row and keeps its place
 when a row changes state: a row that is Working (no button), a row that is Reply ready (no button), the same row after a tap (In chat, with the Undo button
 at the row's end) and after Undo (Reply ready again). The Undo button has a column of its own that every row keeps, so the time is never squeezed to the left
-of it on one row while the next row's time sits at the edge. The three rows' times are written with the same digits and the same words ("2 hours ago",
-"3 hours ago"; Korean the same), so their left edges agree too.
+of it on one row while the next row's time sits at the edge. Rows that say the same words (the tapped row and the second open line: "2 hours ago") also keep the same left edge.
 
 Held at 1280 x 800 and 390 x 844, in light and in dark, in English and in Korean, with the real server answering (the tap and Undo are the page's own calls to
 api/chat/released, not markup): the time's right and left edges are the same on every row and in every state, the time never touches the button (at least 4 px
@@ -34,10 +33,10 @@ MEASURE = """(() => { const box = (n) => { const b = n.getBoundingClientRect(); 
 
 
 def lines(now: int) -> list[dict]:
-    """Two open lines and one line the session marked ready (its reply is the held one), their ages 2, 3 and 3 hours: the same digits, the same words."""
-    return [{"text": "First open line", "at": now - 2 * 3600},
-            {"text": "Second open line", "at": now - 3 * 3600},
-            {"text": "Ready line", "at": now - 3 * 3600 + 5, "ready": now - 50}]
+    """Two open lines and one line the session marked ready (its reply is the held one), their ages 1, 2 and 2 hours (under the 3 hours after which a row turns amber and bold, so no row's face changes)."""
+    return [{"text": "First open line", "at": now - 3600 - 5},
+            {"text": "Second open line", "at": now - 2 * 3600 - 5},
+            {"text": "Ready line", "at": now - 2 * 3600 - 5, "ready": now - 50}]
 
 
 def settled(browser, want: str) -> dict:
@@ -98,10 +97,12 @@ def test_the_time_of_a_row_has_one_place_on_every_row_and_in_every_state(served,
         assert len(s["rows"]) == 3 and not s["sideways"], (name, s)
         for r in s["rows"]:
             rights.append((name, r["cls"], round(r["ago"]["right"], 1)))
-            lefts.append((name, r["cls"], round(r["ago"]["left"], 1)))
-    # THE ONE PLACE: the right edge is the same on all nine rows (three rows in three states), and so is the left edge (the same words and digits)
+            lefts.append((r["text"], r["cls"], round(r["ago"]["left"], 1), name))
+    # THE ONE PLACE: the right edge is the same on all nine rows (three rows in three states), and so is the left edge of the same words
     assert max(x[2] for x in rights) - min(x[2] for x in rights) <= 0.6, rights
-    assert max(x[2] for x in lefts) - min(x[2] for x in lefts) <= 0.6, lefts
+    for text in {x[0] for x in lefts}:   # the same words: the same left edge (a different digit may be a pixel wider in a fallback face)
+        same = [x[2] for x in lefts if x[0] == text]
+        assert max(same) - min(same) <= 0.6, lefts
     for name, s in states:
         for r in s["rows"]:
             assert r["ago"]["right"] <= r["row"]["right"] and r["ago"]["left"] >= r["row"]["left"], (name, r)

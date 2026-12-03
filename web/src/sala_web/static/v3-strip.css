@@ -46,11 +46,20 @@ html[data-ui="v3"] #chat-strip-wait .wait-subj .v3-title {
 }
 html[data-ui="v3"] #chat-strip-wait .wait-subj .v3-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* THE END COLUMN: the line's last track (the arrow of an open row, the Undo button of a row sent to the chat) is the same fixed width on EVERY row, empty or not, so how long ago,
+   which ends at the free track's right end, ends at the same place on every row and in every state of a row. Until this was set the track was as wide as what it held (0 on a
+   Working row, 24 px with an arrow, 66 px with the Undo button), and the time moved by that much from row to row and when a row was tapped or undone. 64 px holds the
+   Undo word in both languages at the 12 px size (the button's side padding is 8 px here) and its 44 px target; the 8 px gap before it is the time's own margin. */
+html[data-ui="v3"] #chat-strip-wait .wait-line { grid-template-columns: auto auto auto auto minmax(0, 1fr) 64px; }
+html[data-ui="v3"] #chat-strip-wait .back-undo { justify-self: end; padding-inline: 8px; white-space: nowrap; }
+html[data-ui="v3"] #chat-strip-wait .wait-row .ans-toggle { justify-self: end; }
+
 /* how long ago: the free track of the first line, at its right end */
 html[data-ui="v3"] #chat-strip-wait .wait-line > .v3-facts {
   grid-column: 5;
   grid-row: 1;
   justify-self: end;
+  margin-inline-end: 8px;
   display: flex;
   align-items: baseline;
   gap: 4px;
