@@ -48,9 +48,9 @@ def delivered(served, now: int, rows: list[dict]) -> None:
 
 
 def open_chat_view(browser, served, monkeypatch, tab: str) -> None:
-    """/v3/chat at 390 px with the chat layer, the strip open on `tab`."""
+    """/chat at 390 px with the chat layer, the strip open on `tab`."""
     monkeypatch.setattr(CP, "waiting", lambda board_doc, your_move=None: waiting())
-    open_page(browser, served, monkeypatch, SIZE, hash_="v3/chat", layer=True)
+    open_page(browser, served, monkeypatch, SIZE, hash_="chat", layer=True)
     assert wait_for(browser, f"!document.querySelector('#chat-strip').hidden && !{PIN}.hidden", 15.0)
     phone(browser, SIZE[0])
     click(browser, tab)
@@ -58,7 +58,7 @@ def open_chat_view(browser, served, monkeypatch, tab: str) -> None:
 
 def ends_in_the_chat_view(browser) -> None:
     assert wait_for(browser, LIT, 15.0), browser.evaluate(WHERE)
-    assert browser.evaluate(WHERE) == "/v3/chat", "the press left the chat view"
+    assert browser.evaluate(WHERE) == "/chat", "the press left the chat view"
     got = browser.evaluate(THREAD)
     assert got["shown"] and got["reply"] and "The long work is done." in got["reply"], got
     assert "[for " not in got["text"] and "message from" not in got["text"].lower() and got["notice"] is False, got

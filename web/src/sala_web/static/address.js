@@ -33,8 +33,8 @@
   const html = document.documentElement;
   const UI = html && html.dataset ? html.dataset.ui : "";
   const V3 = UI === "v3";
-  const PRE = V3 ? "v3" : UI === "old" ? "old" : "";   // the address prefix of this page's views ("" on a page with none: the terminal, a test page)
-  const HOME = PRE === "old" ? "old/" : PRE;   // the root view's path: the old page's is the folder (the server redirects a bare /old to it), the /v3 page's is bare
+  const PRE = UI === "old" ? "old" : "";   // the address prefix of this page's views ("" on the v3 page, which is served at the root, and on a page with none: the terminal, a test page)
+  const HOME = PRE === "old" ? "old/" : PRE;   // the root view's path: the old page's is the folder (the server redirects a bare /old to it), the v3 page's is bare
   const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"]]);
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
@@ -63,6 +63,8 @@
     if (PRE) {   // only the prefixed paths are this page's views; "v3" alone, and "old/", is the root
       if (rest !== PRE && !rest.startsWith(PRE + "/")) return null;
       rest = rest.slice(PRE.length + 1);
+    } else if (V3 && (rest === "v3" || rest.startsWith("v3/"))) {   // the prefix the v3 page had before it was served at the root: a link written then reads as the same view
+      rest = rest.slice(3).replace(/^\//, "");
     }
     if (rest === "") return "";
     for (const [view, p] of PLAIN) if (rest === p) return view;

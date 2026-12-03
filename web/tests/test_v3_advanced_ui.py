@@ -73,7 +73,7 @@ def test_with_advanced_off_the_fleet_pieces_are_not_in_the_page(served, browser,
     assert found(browser, PIECES) == [], "absent is not in the document"
     assert browser.evaluate("document.getElementById('v3-go-pages') === null")
     assert browser.evaluate("!!document.getElementById('shell-btn') && !!document.getElementById('shell-drawer')"), "the Shell button and its drawer are not gated"
-    assert browser.evaluate("[...document.querySelectorAll('#top-tools .v3-link')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview", "v3-go-old"], "Chat, Overview and the old page are the daily rows"
+    assert browser.evaluate("[...document.querySelectorAll('#top-tools .v3-link')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview"], "Chat and Overview are the daily rows"
     assert browser.evaluate("[...document.querySelectorAll('#top-tools h3.menu-head')].map((h) => h.id).includes('v3-h-fleet')") is False
 
 
@@ -86,7 +86,7 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
       head: document.getElementById('v3-h-fleet').textContent, after: document.getElementById('v3-sec-advanced').nextElementSibling.id })""")
     assert got["head"] == "Fleet tools" and got["after"] == "v3-sec-fleet", got
     assert [x.split(" ")[0] for x in got["links"]] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
-    assert all(x.endswith(p) for x, p in zip(got["links"], ("/v3/schedules", "/v3/machines", "/v3/usage"))), got
+    assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage"))), got
 
 
 def test_the_overview_has_no_tabs_table_or_panels_with_advanced_off_and_all_of_them_with_it_on(served, browser, monkeypatch):
@@ -104,13 +104,13 @@ def test_the_overview_has_no_tabs_table_or_panels_with_advanced_off_and_all_of_t
 # ── the views ────────────────────────────────────────────────────────────────
 GATED = ["/v3/schedules", "/v3/machines", "/v3/usage", "/v3/lane/api"]
 NEVER = ["/v3/new", "/v3/side"]
-LEFT = "!/\\/v3\\/(schedules|machines|usage|lane|new|side)/.test(location.pathname)"
+LEFT = "!/^\\/(schedules|machines|usage|lane|new|side)(\\/|$)/.test(location.pathname)"
 
 
 @pytest.mark.parametrize("path", GATED + NEVER)
 def test_a_gated_view_asked_for_with_advanced_off_is_replaced_in_place_by_the_chat_or_the_overview(served, browser, monkeypatch, path):
     page_at(browser, served, monkeypatch, path, False, ready="")
-    assert wait_for(browser, f"{LEFT} && location.pathname.startsWith('/v3/')", 20.0), browser.evaluate("location.href")
+    assert wait_for(browser, f"{LEFT} && document.documentElement.dataset.ui === 'v3'", 20.0), browser.evaluate("location.href")
     assert wait_for(browser, "document.body.classList.contains('overview-open') || document.getElementById('chat-pane').getClientRects().length > 0", 20.0)
     assert browser.evaluate("history.length") <= 2, "the address was rewritten in place: Back does not return to the closed view"
     assert browser.evaluate("document.querySelector('#ov-schedules, #ov-machines, #ov-usage')") is None
@@ -119,14 +119,14 @@ def test_a_gated_view_asked_for_with_advanced_off_is_replaced_in_place_by_the_ch
 @pytest.mark.parametrize("path", NEVER)
 def test_the_new_session_page_and_the_side_page_are_closed_with_advanced_on_too(served, browser, monkeypatch, path):
     page_at(browser, served, monkeypatch, path, True, ready="")
-    assert wait_for(browser, f"{LEFT} && location.pathname.startsWith('/v3/')", 20.0), browser.evaluate("location.href")
+    assert wait_for(browser, f"{LEFT} && document.documentElement.dataset.ui === 'v3'", 20.0), browser.evaluate("location.href")
     assert browser.evaluate("history.length") <= 2
 
 
 @pytest.mark.parametrize("path, pane", [("/v3/schedules", "#ov-schedules"), ("/v3/machines", "#ov-machines"), ("/v3/usage", "#ov-usage")])
 def test_with_advanced_on_the_fleet_views_open(served, browser, monkeypatch, path, pane):
     page_at(browser, served, monkeypatch, path, True, ready="")
-    assert wait_for(browser, f"location.pathname.endsWith({json.dumps(path)}) && document.body.classList.contains('overview-open') && !!document.querySelector({json.dumps(pane)})", 20.0), browser.evaluate("location.href")
+    assert wait_for(browser, f"location.pathname.endsWith({json.dumps(path.removeprefix(chr(47) + "v3"))}) && document.body.classList.contains('overview-open') && !!document.querySelector({json.dumps(pane)})", 20.0), browser.evaluate("location.href")
     assert browser.evaluate(f"document.querySelector({json.dumps(pane)}).isConnected")
 
 
@@ -151,7 +151,7 @@ def test_the_switch_takes_the_pieces_out_and_brings_the_same_nodes_back_with_no_
 
 def test_the_switch_off_with_a_fleet_view_open_leaves_it_in_place(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, "/v3/schedules", True, ready="")
-    assert wait_for(browser, "location.pathname.endsWith('/v3/schedules') && !!document.getElementById('ov-schedules')", 20.0)
+    assert wait_for(browser, "location.pathname.endsWith('/schedules') && !!document.getElementById('ov-schedules')", 20.0)
     browser.evaluate("window.__same = true; ''")
     flip(browser)
     assert wait_for(browser, f"{LEFT}", 10.0), browser.evaluate("location.href")

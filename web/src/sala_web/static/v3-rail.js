@@ -118,7 +118,7 @@
   /* ---- the rows ---- */
   const addr = window.SalaAddress;
   // the front agent's row opens its chat view (#chat); every other row, a plain session view
-  const href = (name, front) => (addr ? addr.path(front ? "#chat" : "#s=" + encodeURIComponent(name)) : null) || (front ? "v3/chat" : "v3/s/" + encodeURIComponent(name));
+  const href = (name, front) => (addr ? addr.path(front ? "#chat" : "#s=" + encodeURIComponent(name)) : null) || (front ? "chat" : "s/" + encodeURIComponent(name));
   let othersOpen = false, lastSelected = null;
 
   function row(s, label, selected, front) {

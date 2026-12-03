@@ -153,14 +153,13 @@
   const addr = window.SalaAddress;
   const screens = [["chat", "ui.hdr.chat", ""], ["overview", "common.overview", "#sessions"], ["pages", "v3.menu.pages", "#schedules"]];
   const links = screens.map(([name, key, hash]) => {
-    const a = el("a", { class: "v3-row v3-link", id: "v3-go-" + name, href: addr ? addr.path(hash) || "v3" : "v3" }, el("span", { class: "v3-grow", text: key }));
+    const a = el("a", { class: "v3-row v3-link", id: "v3-go-" + name, href: addr ? addr.path(hash) || "./" : "./" }, el("span", { class: "v3-grow", text: key }));
     a.insertAdjacentHTML("beforeend", TICK);
     a.addEventListener("click", () => { if (typeof setTopMenu === "function") setTopMenu(false); });
     return a;
   });
   // the last row of the group: the old page, a full-page navigation (no view of this page, so the page's link handler leaves it to the browser)
-  const oldRow = el("a", { class: "v3-row v3-link", id: "v3-go-old", href: "old/", text: "v3.menu.old" });
-  const sScreens = section("screens", "v3.menu.screens", ...links, oldRow);
+  const sScreens = section("screens", "v3.menu.screens", ...links);
 
   /* ---- Search: the sidebar's own form, moved. No native title (the tooltip says it) ---- */
   input.removeAttribute("title");
@@ -239,7 +238,7 @@
     if (Date.now() - accAt > 30000) paintAccount();   // asked once when the page opens; again on opening the menu only when that answer is 30 s old (the server keeps one for 60 s)
     // Chat is the chat session's own view (the page's api/chat names it); with none named, the root, which the address opens as the chat
     const chat = typeof chatView !== "undefined" && chatView.data && chatView.data.session;
-    if (addr) links[0].setAttribute("href", addr.path(chat ? "#chat" : "") || "v3");   // the chat session's chat view (#chat), not its plain session view
+    if (addr) links[0].setAttribute("href", addr.path(chat ? "#chat" : "") || "./");   // the chat session's chat view (#chat), not its plain session view
     paintMode();
     const here = addr ? addr.here() : "";
     const on = here === "" || here === "#chat" || here.startsWith("#s=") ? "chat" : here === "#sessions" ? "overview" : here === "#schedules" ? "pages" : "";

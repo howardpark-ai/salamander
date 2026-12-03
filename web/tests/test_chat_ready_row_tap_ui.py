@@ -59,7 +59,7 @@ def tap(browser, served, monkeypatch) -> None:
 
 def shows_and_lights(browser) -> None:
     assert wait_for(browser, LIT, 15.0), (browser.evaluate(WHERE), browser.evaluate(NOTE))
-    assert browser.evaluate(WHERE) == "/v3/chat"
+    assert browser.evaluate(WHERE) == "/chat"
     got = browser.evaluate(THREAD)
     assert got["shown"] and got["reply"] and "The long work is done." in got["reply"], got
 

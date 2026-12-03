@@ -79,7 +79,7 @@
   /* ---- the Fleet tools group in the menu: put in the page now, so the gate takes it out like the rest ---- */
   const addr = window.SalaAddress;
   const link = (id, key, view) => {
-    const a = el("a", { class: "v3-row v3-link", id, href: addr ? addr.path(view) || "v3" : "v3" }, el("span", { class: "v3-grow", text: key }));
+    const a = el("a", { class: "v3-row v3-link", id, href: addr ? addr.path(view) || "./" : "./" }, el("span", { class: "v3-grow", text: key }));
     a.addEventListener("click", () => { if (typeof setTopMenu === "function") setTopMenu(false); });
     return a;
   };

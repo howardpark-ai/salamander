@@ -127,18 +127,10 @@ def until(browser, expr: str, secs: float = 25.0) -> None:
 
 
 def chat_hop(served) -> str:
-    """Where /chat sends a browser first (the chat view, "./v3/chat"), and the old page's address of the same session ("s/<name>", which the old page draws as the chat view)."""
-    class Stay(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *args, **kw):
-            return None
-    try:
-        urllib.request.build_opener(Stay).open(served["url"] + "/chat", timeout=20)
-    except urllib.error.HTTPError as e:
-        assert e.code == 302, e.code
-        where = e.headers["Location"]
-        assert where == "./v3/chat", where
-        return "s/" + NAME
-    raise AssertionError("/chat did not redirect")
+    """/chat is the page itself (the chat view, no redirect); this gives the old page's address of the same session ("s/<name>", which the old page draws as the chat view)."""
+    with urllib.request.urlopen(served["url"] + "/chat", timeout=20) as r:
+        assert r.status == 200 and r.geturl() == served["url"] + "/chat", r.geturl()
+    return "s/" + NAME
 
 
 def load(browser, served, monkeypatch, size, path: str, chat=NAME) -> None:
@@ -150,7 +142,7 @@ def load(browser, served, monkeypatch, size, path: str, chat=NAME) -> None:
     browser.send("Page.navigate", {"url": "about:blank"})
     until(browser, "location.href === 'about:blank'", 10.0)
     browser.width, browser.height = size
-    if path == "chat":   # /chat leads to /v3/chat (asserted by chat_hop); this test draws the old page's chat view, the session's own address under /old/
+    if path == "chat":   # /chat is the page, no redirect (asserted by chat_hop); this test draws the old page's chat view, the session's own address under /old/
         path = "old/" + chat_hop(served)
     url = f"{served['url']}/{path}"
     if size[0] < 700:

@@ -1,19 +1,19 @@
-"""The page at /v3 (the first stage of the second page, built beside the first): the server's side, the address script's rules and the
+"""The page at the root (the v3 page is the app's page; /v3 and /old are redirects to it): the server's side, the address script's rules and the
 version line's script, none of it needing a browser (the browser's side is test_v3_shell_ui.py).
 
 What is held:
-  - /v3 and the views under it answer with the page `/old/` serves plus `<html data-ui="v3">`, the v3 style sheet and script and the right
-    <base>; a path that is no view is a 404, as for the old paths;
-  - the page at `/old/` is the same bytes as the markup without the v3 blocks: `<html data-ui="old">`, no v3 script or style sheet, the row to /v3;
-  - static/address.js, run under node: on /v3 a view's path has "v3/" in front, on /old/ "old/", and reads back; a link of before (#s=<name>) is
-    written to the prefixed path on each;
+  - `/` and the views under it answer with the page: `<html data-ui="v3">`, the v3 style sheet and script and the right <base>, no link with a
+    prefix, no link to another page; a path that is no view is a 404;
+  - /v3, /v3/<view>, /old and /old/<view> are a relative 302 to the same path without the prefix, the query kept;
+  - the manifest's start address opens the page with no redirect;
+  - static/address.js, run under node: a view's path has no prefix, reads back, a legacy "v3/" path is the same view, and a link of before (#s=<name>)
+    is written to the view's path;
   - /api/config carries `salaVersion` from `sala --version`: absent when the command fails or prints nothing, the first line trimmed to 40
     characters, and the command is not run for each request (once, then in the background every 10 minutes);
-  - the old menu's row that opens /v3 is in the old page always (never in /v3), the /v3 menu's row that opens /old/ is in v3-menu.js, and their
-    words are in both tables;
+  - no row, key or marker of the page's old link to another page is left, and the words of every row that is left are in both tables;
   - static/v3.js, run under node, draws the version line from the page's own api/config answers and makes no request of its own.
 
-What a wrong answer costs: a change to the page the owner uses every day (the old page's bytes), an address that reads as another view, a
+What a wrong answer costs: a link, bookmark or installed app that lands on a 404 or loops, an address that reads as another view, a
 version line that costs a request per page or runs a command per request. All names are invented."""
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ import shutil
 import stat
 import subprocess
 import time
-from html import escape
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -32,7 +31,6 @@ import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
-from sala_web import pageversion as PV
 from sala_web.config import Settings
 from test_i18n import EN, KO
 
@@ -40,12 +38,15 @@ NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(not NODE, reason="node is not installed")
 INDEX = A.STATIC / "index.html"
 BASE = re.compile(r'<base href="([^"]*)">')
-OLD_VIEWS = {"/old/": "../", "/old/overview": "../", "/old/schedules": "../", "/old/machines": "../", "/old/usage": "../", "/old/new": "../",
-             "/old/side": "../", "/old/search": "../", "/old/harness": "../", "/old/lane/api": "../../", "/old/s/x": "../../", "/old/s/a%2Fb": "../../",
-             "/old/s/a/b": "../../../", "/old/side?item%2338": "../", "/old/s/x?debug=timing": "../../"}
-VIEWS = {"/v3": "./", "/v3/overview": "../", "/v3/schedules": "../", "/v3/machines": "../", "/v3/usage": "../", "/v3/new": "../",
-         "/v3/side": "../", "/v3/search": "../", "/v3/lane/api": "../../", "/v3/s/x": "../../", "/v3/s/a%2Fb": "../../",
-         "/v3/s/a/b": "../../../", "/v3/side?item%2338": "../", "/v3/s/x?debug=timing": "../../"}
+VIEWS = {"/": "./", "/overview": "./", "/schedules": "./", "/machines": "./", "/usage": "./", "/new": "./",
+         "/side": "./", "/search": "./", "/harness": "./", "/lane/api": "../", "/s/x": "../", "/s/a%2Fb": "../",
+         "/s/a/b": "../../", "/side?item%2338": "./", "/s/x?debug=timing": "../"}
+# the earlier addresses and where each goes: relative, the query kept
+MOVED = {"/v3": "./", "/v3/": "../", "/v3/overview": "../overview", "/v3/schedules": "../schedules", "/v3/machines": "../machines",
+         "/v3/usage": "../usage", "/v3/new": "../new", "/v3/side": "../side", "/v3/search": "../search", "/v3/harness": "../harness",
+         "/v3/lane/api": "../../lane/api", "/v3/s/x": "../../s/x", "/v3/s/a%2Fb": "../../s/a%2Fb", "/v3/s/a/b": "../../../s/a/b",
+         "/v3/chat": "../chat", "/v3/side?item%2338": "../side?item%2338", "/v3/s/x?debug=timing": "../../s/x?debug=timing",
+         "/v3?entry=5": "./?entry=5", "/v3/overview?x=1&y=2": "../overview?x=1&y=2"}
 
 
 def app_client(tmp_path, **kw) -> TestClient:
@@ -82,133 +83,105 @@ def calls(tmp_path) -> int:
 
 # ── the addresses ────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("path", VIEWS)
-def test_a_v3_address_serves_the_page_with_the_v3_attribute_script_and_sheet(client, path):
+def test_an_address_serves_the_page_with_the_v3_attribute_script_and_sheet(client, path):
     r = client.get(path, follow_redirects=False)
     assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
     assert BASE.findall(r.text) == [VIEWS[path]]
     assert re.search(r'<html lang="[a-z]+" data-ui="v3">', r.text)
     assert re.findall(r'<script src="static/v3\.js\?v=\w+"></script>', r.text) and 'href="static/v3.css?v=' in r.text
-    assert "{{" not in r.text and "v3-entry" not in r.text
+    assert "{{" not in r.text and 'id="v3-bar"' in r.text
     for root in ("https://sala.example.test/", "https://sala.example.test/some/prefix/"):
         assert urljoin(urljoin(root + path[1:], VIEWS[path]), "static/v3.js") == root + "static/v3.js"
 
 
+def test_no_link_of_the_page_carries_a_v3_prefix_and_none_opens_another_page(client):
+    page = client.get("/").text
+    hrefs = re.findall(r'<a [^>]*\bhref="([^"]*)"', page)
+    assert "overview" in hrefs and "new" in hrefs and "harness" in hrefs and "side" in hrefs
+    assert [h for h in hrefs if h.startswith(("v3", "old", "/v3", "/old"))] == []
+    assert "v3-entry" not in page and "v3-go-old" not in page and "v3link" not in page and "{{pre}}" not in page
+
+
 def test_the_v3_script_comes_before_app_js_and_its_sheet_after_the_page_s(client):
-    page = client.get("/v3").text
+    page = client.get("/").text
     assert page.index("static/style.css") < page.index("static/v3.css")
     assert page.index("static/i18n.js") < page.index("static/v3.js") < page.index("static/app.js")
     assert client.get("/static/v3.js").status_code == 200 and client.get("/static/v3.css").status_code == 200
 
 
-@pytest.mark.parametrize("path, old, old_status", [
-    ("/v3/nope", "/nope", 404), ("/v3/s", "/s", 307), ("/v3/s/", "/s/", 404), ("/v3/lane", "/lane", 404), ("/v3/lane/", "/lane/", 404),
-    ("/v3/lane/a/b", "/lane/a/b", 404), ("/v3/overview/x", "/overview/x", 404), ("/v3/new/x", "/new/x", 404),
-    ("/v3/Overview", "/Overview", 404), ("/v3/v3", "/v3", 200), ("/v3x", "/x", 404), ("/v3/static/app.js", "/static/app.js", 200),
-    ("/v3/terminal", "/terminal", 200)])
-def test_a_v3_path_that_is_no_view_is_not_found_whatever_the_old_path_under_it_answers(client, path, old, old_status):
-    assert client.get(path).status_code == 404
-    assert client.get(old, follow_redirects=False).status_code == old_status   # the old path's own answer (test_addresses.py has the rest)
+@pytest.mark.parametrize("path, status", [
+    ("/nope", 404), ("/s/", 404), ("/lane", 404), ("/lane/", 404), ("/lane/a/b", 404), ("/overview/x", 404), ("/new/x", 404),
+    ("/Overview", 404), ("/v3x", 404), ("/oldx", 404), ("/static/app.js", 200), ("/terminal", 200)])
+def test_a_path_that_is_no_view_is_not_found(client, path, status):
+    assert client.get(path, follow_redirects=False).status_code == status
 
 
-def test_the_old_terminal_query_redirects_from_v3_as_from_the_root(client):
-    want = client.get("/?arg=demo", follow_redirects=False)
-    got = client.get("/v3?arg=demo", follow_redirects=False)
-    assert (got.status_code, got.headers["location"]) == (want.status_code, want.headers["location"]) == (302, "/terminal?arg=demo")
-
-
-def test_a_v3_address_takes_the_methods_the_old_page_takes_and_no_other(client):
-    for method in ("HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
-        want = client.request(method, "/old/", follow_redirects=False)
-        got = client.request(method, "/v3", follow_redirects=False)
-        assert got.status_code == want.status_code and got.headers.get("allow") == want.headers.get("allow"), method
-
-
-# ── the old page ─────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("path", OLD_VIEWS)
-def test_an_old_address_serves_the_page_with_the_old_attribute_and_no_v3_script_or_sheet(client, path):
+@pytest.mark.parametrize("path", MOVED)
+def test_v3_addresses_are_a_relative_redirect_to_the_same_path_without_the_prefix(client, path):
     r = client.get(path, follow_redirects=False)
-    assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
-    assert BASE.findall(r.text) == [OLD_VIEWS[path]]
-    assert re.search(r'<html lang="[a-z]+" data-ui="old">', r.text)
-    assert "static/v3." not in r.text and 'id="v3-bar"' not in r.text and "{{" not in r.text
+    assert (r.status_code, r.headers["location"]) == (302, MOVED[path])
     for root in ("https://sala.example.test/", "https://sala.example.test/some/prefix/"):
-        assert urljoin(urljoin(root + path[1:], OLD_VIEWS[path]), "static/address.js") == root + "static/address.js"
+        assert urljoin(root + path[1:], r.headers["location"]) == root + re.sub(r"^/v3/?", "", path)
+    followed = client.get(path)
+    assert followed.status_code == 200 and 'data-ui="v3"' in followed.text
 
 
-def test_a_bare_old_is_a_relative_redirect_to_the_old_root_and_a_path_that_is_no_view_is_not_found(client):
-    r = client.get("/old", follow_redirects=False)
-    assert (r.status_code, r.headers["location"]) == (302, "old/")
-    assert urljoin("https://sala.example.test/some/prefix/old", "old/") == "https://sala.example.test/some/prefix/old/"
-    for path in ("/old/nope", "/old/s/", "/old/lane", "/old/lane/a/b", "/old/overview/x", "/old/old/", "/old/v3", "/old/Overview", "/oldx"):
-        assert client.get(path, follow_redirects=False).status_code == 404, path
-
-
-def test_the_old_terminal_query_redirects_from_old_as_from_the_root(client):
-    got = client.get("/old/?arg=demo", follow_redirects=False)
-    assert (got.status_code, got.headers["location"]) == (302, "/terminal?arg=demo")
-
-
-def golden(base: str = "../") -> str:
-    """The page text of the old page: index.html with the v3 blocks cut out and the entry row's marks dropped, its tokens filled as the page at `/old/` fills them
-    (no chat session, the help session the tests set, the saved language "en")."""
-    text = INDEX.read_text()
-    for tag in ("v3", "chatboot"):
-        text = re.sub(rf"<!--{tag}-->.*?<!--/{tag}-->\n", "", text, flags=re.S)
-    text = text.replace("<!--v3link-->", "").replace("<!--/v3link-->", "")
-    page, styles = PV.versions(A.STATIC)
-    return (text.replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles).replace("{{brand}}", "salamander")
-            .replace("{{owner}}", escape("Rowan")).replace("{{lang}}", "en").replace("{{base}}", base).replace("{{ui}}", ' data-ui="old"')
-            .replace("{{pre}}", "old/").replace("{{help}}", "help-session"))
-
-
-@pytest.mark.parametrize("path, base", [("/old/", "../"), ("/old/overview", "../"), ("/old/s/demo", "../../"), ("/old/lane/api", "../../")])
-def test_the_old_page_is_the_markup_without_the_v3_blocks_byte_for_byte(client, monkeypatch, path, base):
+def test_the_chat_session_s_chat_view_is_at_chat_and_a_bare_chat_is_the_root_when_none_is_set(tmp_path, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-    served = client.get(path).text
-    assert served == golden(base)
-    assert "static/v3." not in served and "v3link" not in served and "<!--v3" not in served and 'data-ui="v3"' not in served
+    r = app_client(tmp_path).get("/chat", follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (302, "./")
+    monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")
+    c = app_client(tmp_path)
+    r = c.get("/chat", follow_redirects=False)
+    assert r.status_code == 200 and BASE.findall(r.text) == ["./"] and 'data-chat-session="demo-chat"' in r.text
+    assert c.get("/s/demo-chat", follow_redirects=False).status_code == 200, "the session's own address is its plain view"
+    assert c.get("/v3/chat", follow_redirects=False).headers["location"] == "../chat"
 
 
-def test_the_markers_are_on_a_line_of_their_own_so_cutting_them_leaves_the_old_markup():
-    text = INDEX.read_text()
-    for tag in ("v3", "v3link"):
-        assert text.count(f"<!--{tag}-->") == text.count(f"<!--/{tag}-->") >= 1
-        for m in re.finditer(rf"<!--{tag}-->.*?<!--/{tag}-->\n", text, flags=re.S):
-            assert m.start() == 0 or text[m.start() - 1] == "\n", "a block starts a line"
+def test_the_terminal_query_redirects_from_every_earlier_address_as_from_the_root(client):
+    want = client.get("/?arg=demo", follow_redirects=False)
+    assert (want.status_code, want.headers["location"]) == (302, "/terminal?arg=demo")
+    for path, there in (("/v3?arg=demo", "./?arg=demo"),):
+        got = client.get(path, follow_redirects=False)
+        assert (got.status_code, got.headers["location"]) == (302, there)
+        assert client.get(path).url.path == "/terminal"
 
 
-def test_the_markup_s_links_to_the_page_s_views_carry_its_prefix_so_none_opens_the_other_page_by_a_redirect(client):
-    for path, pre in {"/old/": "old/", "/v3": "v3/"}.items():
-        hrefs = re.findall(r'<a [^>]*\bhref="([^"]*)"', client.get(path).text)
-        assert f"{pre}overview" in hrefs and f"{pre}new" in hrefs and f"{pre}harness" in hrefs and f"{pre}side" in hrefs
-        bare = [h for h in hrefs if re.match(r"(s/|lane/|overview|schedules|machines|usage|new|side|search|harness)", h)]
-        assert bare == [], f"{path}: a link that reaches its page only through a redirect: {bare}"
+def test_an_earlier_address_takes_the_methods_the_page_takes_and_no_other(client):
+    for method in ("POST", "PUT", "PATCH", "DELETE", "OPTIONS"):
+        want = client.request(method, "/", follow_redirects=False)
+        for path in ("/v3", "/v3/overview", "/v3/s/x"):
+            got = client.request(method, path, follow_redirects=False)
+            assert got.status_code == want.status_code and got.headers.get("allow") == want.headers.get("allow"), (method, path)
 
 
-# ── the switch rows: the old menu to /v3, the /v3 menu to /old/ ──────────────
-@pytest.mark.parametrize("path, base", [("/old/", "../"), ("/old/overview", "../"), ("/old/s/demo", "../../"), ("/old/lane/api", "../../")])
-def test_the_entry_row_is_the_last_row_of_the_old_menu_always_and_only_there(client, path, base):
-    page = client.get(path).text
-    row = re.search(r'<a id="v3-entry" class="row-menu-item" href="v3" data-i18n="v3\.entry\.open">Open the new page</a>', page)
-    assert row and page.index('id="top-tools"') < row.start() < page.index("</header>")
-    assert page[row.end():].lstrip().startswith("</div>") and page[row.end():].split("</div>", 1)[0].count("<") <= 1
-    assert urljoin(urljoin("https://sala.example.test/" + path[1:], base), "v3") == "https://sala.example.test/v3"
-    for v3 in ("/v3", "/v3/s/demo"):
-        assert "v3-entry" not in client.get(v3).text, "the page it opens has no row that opens itself"
+def test_the_manifest_s_start_address_opens_the_page_with_no_redirect(client):
+    r = client.get("/manifest.webmanifest")
+    start, scope = r.json()["start_url"], r.json()["scope"]
+    for root in ("https://sala.example.test/", "https://sala.example.test/some/prefix/"):
+        assert urljoin(root + "manifest.webmanifest", start) == root and urljoin(root + "manifest.webmanifest", scope) == root
+    page = client.get(start if start.startswith("/") else "/", follow_redirects=False)
+    assert page.status_code == 200 and 'data-ui="v3"' in page.text
 
 
-def test_the_switch_rows_words_are_in_both_tables_and_the_korean_is_escaped():
-    assert EN["v3.entry.open"] == "Open the new page" and KO["v3.entry.open"] and KO["v3.entry.open"] != EN["v3.entry.open"]
-    assert EN["v3.menu.old"] == "Open the old page" and KO["v3.menu.old"] and KO["v3.menu.old"] != EN["v3.menu.old"]
-    ko = (A.STATIC / "i18n-ko.js").read_bytes()
-    assert ko.isascii() and b'"v3.entry.open": "\\u' in ko and b'"v3.menu.old": "\\u' in ko
-
-
-def test_the_v3_menu_has_one_row_to_the_old_page_after_the_screens_and_never_first():
+# ── the links to another page are gone ───────────────────────────────────────
+def test_the_menu_has_no_row_to_the_old_page_and_its_words_are_gone():
+    for key in ("v3.menu.old",):
+        assert key not in EN and key not in KO
     js = (A.STATIC / "v3-menu.js").read_text()
-    assert re.search(r'el\("a", \{ class: "v3-row v3-link", id: "v3-go-old", href: "old/", text: "v3\.menu\.old" \}\)', js)
-    assert js.count("v3-go-old") == 1 and js.count('href: "old/"') == 1
-    assert 'section("screens", "v3.menu.screens", ...links, oldRow)' in js, "after Chat, Overview and Pages"
+    assert "v3-go-old" not in js and 'href: "old/"' not in js and "v3.menu.old" not in js
+    assert 'section("screens", "v3.menu.screens", ...links)' in js
+    ko = (A.STATIC / "i18n-ko.js").read_bytes()
+    assert ko.isascii() and b"v3.menu.old" not in ko
+
+
+def test_the_old_page_is_still_served_at_old_and_the_page_links_to_it_nowhere(client):
+    for path in ("/old/", "/old/overview", "/old/s/x"):
+        r = client.get(path, follow_redirects=False)
+        assert r.status_code == 200 and 'data-ui="old"' in r.text, path
+    assert client.get("/old", follow_redirects=False).headers["location"] == "old/"
+    for path in ("/", "/overview", "/s/x"):
+        assert "old/" not in re.sub(r"<script.*?</script>", "", client.get(path).text, flags=re.S), path
 
 
 # ── api/config: the version line ─────────────────────────────────────────────
@@ -219,7 +192,7 @@ def test_the_config_carries_the_version_sala_prints_and_runs_the_command_once(tm
     for _ in range(6):
         r = c.get("/api/config")
         assert r.status_code == 200 and r.json()["salaVersion"] == "sala v1.2.3"
-    for path in ("/", "/v3", "/api/sessions"):
+    for path in ("/", "/overview", "/api/sessions"):
         c.get(path)
     assert calls(tmp_path) == 1, "the command is not run for each request"
     assert (tmp_path / "calls").read_text().strip() == "--version"
@@ -346,7 +319,7 @@ def test_a_command_that_outlasts_the_timeout_is_stopped_with_its_children_and_th
         raise AssertionError("the child of the stopped command still runs")
 
 
-# ── address.js on /v3 ────────────────────────────────────────────────────────
+# ── address.js ────────────────────────────────────────────────────────
 HARNESS = """
 const vm = require("vm"), code = require("fs").readFileSync(%s, "utf8");
 const load = (href, base, ui) => {
@@ -373,67 +346,53 @@ def run_node(body: str):
 
 @needs_node
 @pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
-def test_on_v3_a_view_becomes_its_path_under_v3_and_the_path_is_read_back_as_the_view(root):
-    cases = [[view, "v3/" + path, "../" * path.count("/") + "../" if path.count("/") else "../"] for view, path in FORMS]
-    cases.append(["", "v3", "./"])
+def test_a_view_becomes_its_path_with_no_prefix_and_the_path_is_read_back_as_the_view(root):
+    cases = [[view, path, "../" * path.count("/") or "./"] for view, path in FORMS]
+    cases.append(["", "", "./"])
     got = run_node(f"""const root = {json.dumps(root)};
       console.log(JSON.stringify({json.dumps(cases)}.map(([view, path, base]) => {{
         const from = load(root, "./", "v3").A.url(view), at = load(root + path, base, "v3");
         return [view, from, at.A.here(), at.replaced.length, at.A.url("#usage"), load(root, "./", "v3").A.path(view)]; }})));""")
     for (view, path, _), row in zip(cases, got, strict=True):
-        assert row == [view, root + path, view, 0, root + "v3/usage", path], row
+        assert row == [view, root + path, view, 0, root + "usage", path], row
 
 
 @needs_node
 @pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
-def test_on_old_a_view_becomes_its_path_under_old_and_the_path_is_read_back_as_the_view(root):
-    cases = [[view, "old/" + path, "../" * path.count("/") + "../" if path.count("/") else "../"] for view, path in FORMS]
-    cases.append(["", "old/", "../"])
+def test_the_chat_view_is_a_view_of_the_page_only_and_the_fallback_is_the_chat_view_only_with_a_chat_session(root):
     got = run_node(f"""const root = {json.dumps(root)};
-      console.log(JSON.stringify({json.dumps(cases)}.map(([view, path, base]) => {{
-        const from = load(root, "./", "old").A.url(view), at = load(root + path, base, "old");
-        return [view, from, at.A.here(), at.replaced.length, at.A.url("#usage"), load(root, "./", "old").A.path(view)]; }})));""")
-    for (view, path, _), row in zip(cases, got, strict=True):
-        assert row == [view, root + path, view, 0, root + "old/usage", path], row
+      const page = load(root, "./", "v3").A, bare = load(root, "./", "").A;
+      console.log(JSON.stringify([page.path("#chat"), page.fallback(true), page.fallback(false), bare.path("#chat"),
+        load(root + "chat", "./", "v3").A.here(), page.url("#chat")]));""")
+    assert got == ["chat", "#chat", "#sessions", None, "#chat", root + "chat"]
 
 
 @needs_node
 @pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
-def test_on_old_the_chat_view_is_none_and_the_fallback_is_the_overview_whatever_the_chat_session(root):
+def test_a_v3_prefixed_path_is_still_read_as_the_view_and_no_other_prefix_is(root):
     got = run_node(f"""const root = {json.dumps(root)};
-      const old = load(root + "old/", "../", "old").A, v3 = load(root + "v3", "./", "v3").A;
-      console.log(JSON.stringify([old.path("#chat"), old.fallback(true), old.fallback(false), v3.path("#chat"), v3.fallback(true),
-        load(root + "old/chat", "../", "old").A.here()]));""")
-    assert got == [None, "#sessions", "#sessions", "v3/chat", "#chat", ""]
+      const page = load(root, "./", "v3");
+      const at = (p) => page.A.read(new URL(root + p));
+      console.log(JSON.stringify([at("s/demo"), at("overview"), at(""), at("v3/s/demo"), at("v3/overview"), at("v3"), at("v3/"), at("v3/chat"),
+        at("v3x"), at("v3/v3"), at("old/s/demo"), at("old/"), at("old")]));""")
+    assert got == ["#s=demo", "#sessions", "", "#s=demo", "#sessions", "", "", "#chat", None, None, None, None, None]
 
 
 @needs_node
 @pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
-def test_on_v3_a_path_without_the_prefix_is_no_view_and_on_old_the_v3_paths_are_none_either(root):
-    got = run_node(f"""const root = {json.dumps(root)};
-      const v3 = load(root + "v3", "./", "v3"), old = load(root + "old/", "../", "old");
-      const at = (page, p) => page.A.read(new URL(root + p));
-      console.log(JSON.stringify([at(v3, "s/demo"), at(v3, "overview"), at(v3, ""), at(v3, "v3/s/demo"), at(v3, "v3"), at(v3, "v3/"), at(v3, "v3x"),
-        at(v3, "old/s/demo"), at(old, "v3/s/demo"), at(old, "v3"), at(old, "s/demo"), at(old, ""), at(old, "old/s/demo"), at(old, "old"), at(old, "old/"),
-        at(old, "oldx"), at(old, "old/overview")]));""")
-    assert got == [None, None, None, "#s=demo", "", "", None, None, None, None, None, None, "#s=demo", "", "", None, "#sessions"]
-
-
-@needs_node
-@pytest.mark.parametrize("root", ROOTS, ids=["host-root", "path-prefix"])
-def test_a_link_of_before_is_written_to_the_prefixed_path_on_v3_and_on_old_and_to_the_plain_path_with_no_ui_attribute(root):
+def test_a_link_of_before_is_written_to_the_view_s_path_and_a_path_is_left_alone(root):
     got = run_node(f"""const root = {json.dumps(root)};
       const run = (path, base, ui, hash) => {{ const p = load(root + path + hash, base, ui); return [p.replaced, p.A.here()]; }};
-      console.log(JSON.stringify([run("v3", "./", "v3", "#s=demo-main"), run("v3", "./", "v3", "#sessions"), run("", "./", "", "#s=demo-main"),
-        run("", "./", "", "#sessions"), run("v3/overview", "../", "v3", ""), run("overview", "./", "", ""), run("old/", "../", "old", "#s=demo-main"),
-        run("old/", "../", "old", "#sessions"), run("old/overview", "../", "old", ""), run("old/", "../", "old", "")]));""")
-    assert got == [[[root + "v3/s/demo-main"], "#s=demo-main"], [[root + "v3/overview"], "#sessions"],
+      console.log(JSON.stringify([run("", "./", "v3", "#s=demo-main"), run("", "./", "v3", "#sessions"), run("", "./", "", "#s=demo-main"),
+        run("", "./", "", "#sessions"), run("overview", "./", "v3", ""), run("overview", "./", "", ""), run("v3/overview", "../", "v3", ""),
+        run("", "./", "v3", "")]));""")
+    assert got == [[[root + "s/demo-main"], "#s=demo-main"], [[root + "overview"], "#sessions"],
                    [[root + "s/demo-main"], "#s=demo-main"], [[root + "overview"], "#sessions"], [[], "#sessions"], [[], "#sessions"],
-                   [[root + "old/s/demo-main"], "#s=demo-main"], [[root + "old/overview"], "#sessions"], [[], "#sessions"], [[], ""]]
+                   [[], "#sessions"], [[], ""]]
 
 
 @needs_node
-def test_the_old_page_s_address_script_reads_the_same_with_no_ui_attribute_at_all():
+def test_the_address_script_reads_the_same_with_no_ui_attribute_at_all():
     """address.js is also run by the older tests with a document that has no documentElement: it must not need one."""
     got = subprocess.run([NODE, "-e", """const vm = require("vm"), code = require("fs").readFileSync(%s, "utf8");
       const location = new URL("https://h/s/x"), tag = { href: "../" }, window = {};
@@ -450,7 +409,7 @@ V3_HARNESS = """
 const vm = require("vm"), code = require("fs").readFileSync(%s, "utf8");
 const kids = [];
 const menu = { id: "top-tools", append(e) { kids.push(e); e.parentNode = menu; } };
-const document = { baseURI: "https://sala.example.test/v3/s/x", getElementById: (id) => id === "top-tools" ? menu : kids.find((e) => e.id === id) || null,
+const document = { baseURI: "https://sala.example.test/s/x", getElementById: (id) => id === "top-tools" ? menu : kids.find((e) => e.id === id) || null,
   createElement: () => ({ set textContent(v) { this._t = String(v); }, get textContent() { return this._t || ""; }, remove() { kids.splice(kids.indexOf(this), 1); } }) };
 const asked = [];
 const answers = new Map();
