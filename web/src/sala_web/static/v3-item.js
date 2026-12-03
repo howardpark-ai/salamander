@@ -5,7 +5,7 @@
    full-screen sheet over the chat, with its own Back button. The sheet shows, from the page's own api/v3/item/<key> (itempanel.py):
 
      Back, the item's id and title, who has the move and since when,
-     Brief, Description, Ask   the board's text, its [text](url) links as links, the rest as written
+     Description, Ask          the board's text, its [text](url) links as links, the rest as written
      Canvas                    one card per canvas link: a page of this site (/mockup/<n>) is the page's own link card (linkCard), another link a plain link
      Ask                       the ask's words (links as in the texts above) and, under them, the board's answer frame (chatanswer.js attach: the same frame a strip row makes, a
                                frame of its own, so no frame is moved), while the item has something to pick
@@ -61,7 +61,7 @@
   function shape(item) {
     const it = item && typeof item === "object" ? item : {};
     return {
-      brief: has(it.brief), description: has(it.description), ask: has(it.ask), step: has(it.step),
+      description: has(it.description), ask: has(it.ask), step: has(it.step),
       canvases: (Array.isArray(it.canvases) ? it.canvases : []).filter((c) => c && typeof c === "object" && (has(c.url) || c.number)),
     };
   }
@@ -90,7 +90,7 @@
   const mark = (name, detail) => { if (typeof perfMark === "function") perfMark(name, detail); };
 
   /* ---- the sheet, drawn once ---- */
-  const HEADS = { brief: "v3.item.brief", description: "v3.item.description", canvas: "v3.item.canvas", ask: "v3.item.ask", step: "v3.item.step" };
+  const HEADS = { description: "v3.item.description", canvas: "v3.item.canvas", ask: "v3.item.ask", step: "v3.item.step" };
   const SECTIONS = Object.keys(HEADS);
   const parts = {};
   const back = el("button", { type: "button", class: "v3-item-back", "data-v3-back": "" },
@@ -159,7 +159,7 @@
     const s = shape(item);
     if (has(item.title)) titleNode.textContent = item.title;
     paintFacts(item);
-    for (const k of ["brief", "description", "step"]) {
+    for (const k of ["description", "step"]) {
       setHidden(parts[k + "Sec"], !s[k]);
       if (s[k]) fill(parts[k], item[k]);
     }

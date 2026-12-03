@@ -886,7 +886,6 @@ window.SALA_I18N_KO = {
   "ov.q.limitSession": "\ud604\uc7ac \uc138\uc158",
   "ov.q.limitWeek": "\uc774\ubc88 \uc8fc",
   "v3.item.back": "\ub4a4\ub85c",
-  "v3.item.brief": "\ube0c\ub9ac\ud504",
   "v3.item.description": "\uc124\uba85",
   "v3.item.canvas": "\uce94\ubc84\uc2a4",
   "v3.item.ask": "\uc9c8\ubb38",
