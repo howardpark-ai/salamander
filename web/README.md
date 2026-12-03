@@ -1143,7 +1143,7 @@ the login moment. Tests: `web/tests/test_account.py` (the source, the cache, the
 
 ## The owner's accounts: Advanced is an admin feature
 
-The **Advanced** switch in the sidebar foot and what it brings (the **Fleet tools** group: Schedules, Machines, Usage analysis and Session list, and the fleet
+The **Advanced** switch in the sidebar foot and what it brings (the **Fleet tools** group: Schedules, Machines, Usage analysis, New session and Session list, and the fleet
 pieces of the page) are for the owner's accounts. Any other signed-in account (a trial user, an invited person) gets a page with no switch and no Fleet tools,
 and the server refuses the routes behind them, so hiding is not the only thing keeping them out.
 
@@ -1158,14 +1158,18 @@ default, because a gate that does not overwrite that header on every request wou
 set it); the gate's own cookie, asked of the sign-in proxy the way the account row is (*The account in the menu*, `SALA_ACCOUNT_SOURCE`). With only the gate's
 cookie (the example gate) set `SALA_ACCOUNT_SOURCE` too, or no request has an identity and nobody is the owner once a list is set.
 
-**What a non-owner gets.** `403` with the body `owner only` from `GET /api/schedules`, `/api/machines`, `/api/usage`, `/api/usage/digest`, `/api/usage/replies`, and
+**What a non-owner gets.** `403` with the body `owner only` from `GET /api/schedules`, `/api/machines`, `/api/usage`, `/api/usage/digest`, `/api/usage/replies`, every `/api/spawn` route (the New session form and Quick session's: options, suggested name, the spawn, its state, the project list and its writes), and
 from every view of the old page under `/old/` (the full session list, with its Show all sessions, Show sleeping and Unread toggles, is `/old/overview`). A `PUT /api/prefs` that
 carries `v3Advanced` is `403` too (the other settings still save), and `GET /api/prefs` reads `v3Advanced` as `false` whatever the file holds. The page is served with
 `<html data-owner="0">`, and then the sidebar builds no Advanced switch and no Fleet tools. The routes the daily page uses (`/api/sessions`, the chat, the
 composer) are not gated.
 
-**Fleet tools has a fourth row, Session list**, a link to `/old/overview`: the page that lists every session with the old toggles. (The v3 page has no
-list of all sessions of its own; its Overview and rail show the same sessions without those toggles.)
+**Fleet tools has two more rows, New session and Session list.** *New session* opens `/new`, the page that starts a session through sala's queue (`sala op spawn`);
+its Quick session switch (`/side`) is on that page. *Session list* opens `/list`, a page of the v3 shell that lists every session by project with the old
+sidebar's three toggles (Show all sessions, Show sleeping sessions, Unread only; the saved `showAll`, `showSleeping` and `unreadOnly` settings the old page uses).
+Both are views the Advanced gate holds (`static/v3-advanced.js`): with Advanced off, and so for every account that is not the owner, `/new`, `/side` and `/list`
+are replaced in place by the chat's or the Overview's address. The page's own rows (the front agent and Other sessions in the rail, the Overview) are not
+gated. The session list is drawn from `GET /api/sessions`, which the daily page reads too, so it is the page that is the owner's, not that data.
 ## Board items
 
 The page reads each live session's open stackshot items for one thing: the **New session** form's board item picker, which lists
@@ -1229,7 +1233,7 @@ The old page is still served at `/old/`, unlinked from every page and menu, unti
 
 ### The page
 
-The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`).
+The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`, `/list`).
 It is one `index.html` and `app.js` with `<html data-ui="v3">`, the script `static/v3.js` and the style sheet `static/v3.css` added (the server writes the
 block between `<!--v3-->` and `<!--/v3-->` into the page and drops it from the old page). Every rule in `v3.css` sits under
 `html[data-ui="v3"]`. `static/address.js` reads the attribute: on the page a view's path has no prefix (`s/<name>`, and `./` for the root), and a link
@@ -1282,7 +1286,7 @@ bar shifts over the load.
 
 **The logo, the way back to the chat.** (From 761 px wide the /v3 sidebar is drawn and its wordmark is the logo: the bar's logo below is not drawn there, see the header's section; it is drawn on a phone with the drawer shut and on the terminal page.) On every page that is not the chat, the bar's left end is the sala logo (`#v3-home` in `index.html`: the app's icon and the word
 "sala"), a plain link to `chat`. The pages are the Overview (its tabs Schedules, Machines and Usage, and a lane's page), Search and
-Harness (New session and `/side` are not views of this page: v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `search-open`, `harness-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
+Harness, New session and the Session list (`/new`, `/side` and `/list` are Advanced's, the owner's only: with Advanced off v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `new-open`, `search-open`, `harness-open`, `list-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
 with its own Back) keep the bar as it was. The link is the chat view's own address: a press opens the view in place (the page's link handler), a new tab or a modified press loads `/chat`,
 which `chat_page` serves as the chat view, and the chat session is the one `SALA_CHAT_SESSION` names, so "the last chat" is that session, not state of its own. With no chat session set `_page`
 leaves the link out (there is no chat to go back to; a launch opens the Overview). The link is 44 px high and at least 44 wide; the bar is 44 px high on these pages (37 px on the chat), the
@@ -2879,7 +2883,7 @@ part of `web/`.
 | Method, path | |
 |---|---|
 | `GET /` | the page |
-| `GET /s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search` | the same page, by the same handler: a view's own path (*Addresses*) |
+| `GET /s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`, `/list` | the same page, by the same handler: a view's own path (*Addresses*) |
 | `GET /v3`, `/v3/<view>` | a relative 302 to the same path without `/v3`, the query kept (an address of before) |
 | `GET /old/`, `/old/<view>` | the old page, still served and linked from nowhere, until the next stage deletes it with its tests |
 | `GET /manifest.webmanifest` | the web app manifest (*Install as an app*), `application/manifest+json` |
@@ -2934,7 +2938,7 @@ part of `web/`.
 | `GET /api/prefs` | the page's saved preferences, defaults filled in |
 | `PUT /api/prefs` | merge the given keys into them, as `application/json`; returns the result |
 | `POST /api/read` | `{"name": "<session name>"}` as `application/json` (403 cross-origin, 415 other types, 413 over 4 KB, 400 bad body, 404 no live session by that name): the owner opened that session, so its read marker in `state_dir/read-state.json` moves up to its latest reply (the chat session's: its latest reply the owner would see); returns `{ok, name, moved}` (*The unread reply count*) |
-| `GET /api/spawn/options` | what the New session form offers: `projects` (`[{key, title}]`, the project pages; the form no longer reads them, `GET /api/spawn/projects` is its list), `dirs`, `lanes`, `efforts`, `models` (`opus`, `sonnet`, `haiku`, `fable`), `defaults` (`{lane, model, effort}`: what a spawn with none chosen follows, for "use default (<value>)": sala's default lane from `sala lane --json`, the model and effort from `settings.json`; `""` when unreadable), `nameMax`, `mandateMax`, `error` (why the list is empty, else null); never cached |
+| `GET /api/spawn/options` | (every `/api/spawn` route is the owner's: another account gets `403` `owner only`, *The owner's accounts*) what the New session form offers: `projects` (`[{key, title}]`, the project pages; the form no longer reads them, `GET /api/spawn/projects` is its list), `dirs`, `lanes`, `efforts`, `models` (`opus`, `sonnet`, `haiku`, `fable`), `defaults` (`{lane, model, effort}`: what a spawn with none chosen follows, for "use default (<value>)": sala's default lane from `sala lane --json`, the model and effort from `settings.json`; `""` when unreadable), `nameMax`, `mandateMax`, `error` (why the list is empty, else null); never cached |
 | `GET /api/spawn/projects?scope=work\|home\|lab\|all[&q=<text>]` | stackshot's project list for the scope (`all`: every scope's, a query-only value that `POST /api/spawn/project` and `project-list` refuse; a row marked retired is left out): `{ok, scope, scopes, projects: [{id, key, title, name, type, scope, listed, hidden, keeper, main, agents: {name: {front, role, page_owed?}}}]}`, the listed ones by key, and with `q` the scope's hidden matches (`hidden: true`); 400 a bad scope or text, 502/503 with `code` (`unreachable`, `refused`, `config`, `busy`) and `error` in plain words; never cached (*New session*) |
 | `POST /api/spawn/project` | `{"key": "<folder>/<slug>", "scope", "title"?}` as `application/json` (16 KB at most) → starts stackshot's `post project`; 202 `{ok, job}`; 409 `code: busy` while another is being made; 400 a value stackshot would refuse; 403/415/413 as every POST |
 | `GET /api/spawn/project/job?id=<job>` | `{state: running\|done, elapsed, status, result}`; `result` is `{ok: true, id, key, created, note, pageOwed?, pageYaml?}` or `{ok: false, code, step, error}` (`exists` 409, `in-progress` 409 (another request is making that key), a code for the knowledge base refusing 502, `bad`, `unreachable`, …); 404 for an id that is unknown, lost in a restart or over an hour old |

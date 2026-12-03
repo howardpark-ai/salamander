@@ -11,9 +11,9 @@ none itself):
   GET  /                          the page (v3; /?arg=<tmux session> redirects to /terminal first)
   GET  /s/<name>, /overview,      the same page: each view of it has an address of its own (static/address.js): a session, the sessions overview (every live
        /schedules, /machines,     session's role, status, model and lane, with account usage and API spend above them) and its other tabs, a lane's details,
-       /usage, /lane/<id>,        the New session page and its quick form, the search results, and the Harness page (/harness). /s/ with no name is a 404. An
+       /usage, /lane/<id>,        the New session page and its quick form, the search results, the Harness page (/harness) and the Session list (/list, the v3 page only). /s/ with no name is a 404. An
        /new, /side, /search,      address of before (/#s=<name>, /#sessions) reaches the server as "/" and the page rewrites it to the view's path. The page's
-       /harness, /chat            <base> climbs back to the app's root from a deeper path. /chat is its chat view (the strip and panel, the kept-back replies)
+       /harness, /list, /chat     <base> climbs back to the app's root from a deeper path. /chat is its chat view (the strip and panel, the kept-back replies)
                                   with a chat session set (SALA_CHAT_SESSION), and a relative 302 to `./` with none; /s/<chat session> is the same session as a
                                   plain session view (every turn, no strip)
   GET  /v3, /v3/<path>            the addresses the page had before it was served at the root: a relative 302 to the same path without the prefix, the query kept
@@ -3467,7 +3467,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     routes = [
         # the page (v3) is served at the root and at each view's path; /v3 and /v3/<path> are a 302 to the same path without the prefix; the old page is still served under /old/, unlinked
         Route("/", index_v3),
-        *(Route(path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
+        *(Route(path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness", "/list")),
         Route("/s/{name:path}", session_page_v3),
         # the old page: the same views under /old/ (static/address.js reads <html data-ui="old"> and puts "old/" in front of every view's path)
         Route("/old", old_root),
@@ -3540,16 +3540,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/prefs", put_prefs, methods=["PUT"]),
         Route("/api/read", post_read, methods=["POST"]),
         # the New session form: the options, the suggested name, the spawn through the queue, its state
-        Route("/api/spawn/options", spawn_options),
-        Route("/api/spawn/suggest", spawn_suggest),
-        Route("/api/spawn/status", spawn_status),
-        Route("/api/spawn/item", spawn_item),
-        Route("/api/spawn/projects", spawn_projects),
-        Route("/api/spawn/project", spawn_project_new, methods=["POST"]),
-        Route("/api/spawn/project/job", spawn_project_job),
-        Route("/api/spawn/project-list", spawn_project_list, methods=["POST"]),
-        Route("/api/spawn/project-agent", spawn_project_agent, methods=["POST"]),
-        Route("/api/spawn", spawn_post, methods=["POST"]),
+        Route("/api/spawn/options", owned(spawn_options)),
+        Route("/api/spawn/suggest", owned(spawn_suggest)),
+        Route("/api/spawn/status", owned(spawn_status)),
+        Route("/api/spawn/item", owned(spawn_item)),
+        Route("/api/spawn/projects", owned(spawn_projects)),
+        Route("/api/spawn/project", owned(spawn_project_new), methods=["POST"]),
+        Route("/api/spawn/project/job", owned(spawn_project_job)),
+        Route("/api/spawn/project-list", owned(spawn_project_list), methods=["POST"]),
+        Route("/api/spawn/project-agent", owned(spawn_project_agent), methods=["POST"]),
+        Route("/api/spawn", owned(spawn_post), methods=["POST"]),
         Route("/api/wake", wake_post, methods=["POST"]),
         # the debug logs (temporary): the timing log by kind
         Route("/api/debug/{kind}", get_debug, methods=["GET"]),

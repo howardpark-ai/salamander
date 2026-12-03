@@ -50,7 +50,7 @@ def run(body: str):
     return json.loads(out)
 
 
-VIEWS = ["#sessions", "#s=ada", "#s=a%2Fb", "#schedules", "#machines", "#usage", "#lane=api", "#new", "#side=item%2338", "#search?q=x", "#harness", "#sessions-x"]
+VIEWS = ["#sessions", "#s=ada", "#s=a%2Fb", "#schedules", "#machines", "#usage", "#lane=api", "#new", "#side=item%2338", "#list", "#search?q=x", "#harness", "#sessions-x"]
 
 
 @needs_node
@@ -58,14 +58,12 @@ def test_the_table_says_which_views_close_with_the_switch_off_and_which_with_it_
     got = run("const r = {}; for (const v of %s) r[v] = [false, true, undefined, 'yes'].map((on) => { const c = closed(v, on); return c && c.name; }); console.log(JSON.stringify(r));" % json.dumps(VIEWS))
     off = lambda v: got[v][0]  # noqa: E731
     on = lambda v: got[v][1]  # noqa: E731
-    for v, name in (("#schedules", "schedules-view"), ("#machines", "machines-view"), ("#usage", "usage-view"), ("#lane=api", "lane-view")):
+    for v, name in (("#schedules", "schedules-view"), ("#machines", "machines-view"), ("#usage", "usage-view"), ("#lane=api", "lane-view"), ("#new", "new-view"), ("#side=item%2338", "side-view"), ("#list", "list-view")):
         assert off(v) == name and on(v) is None, (v, got[v])
-    for v in ("#new", "#side=item%2338"):
-        assert off(v) and on(v), f"{v}: no state of the switch shows it"
     for v in ("#sessions", "#s=ada", "#s=a%2Fb", "#search?q=x", "#harness", "#sessions-x"):
         assert off(v) is None and on(v) is None, (v, got[v])
     # only a switch that is exactly on shows a row: a missing or odd value is the daily look
-    for v in ("#schedules", "#machines", "#usage", "#lane=api"):
+    for v in ("#schedules", "#machines", "#usage", "#lane=api", "#new", "#list"):
         assert got[v][2] and got[v][3], (v, got[v])
 
 
@@ -76,7 +74,7 @@ def test_the_table_is_data_names_are_one_each_and_every_row_has_a_kind_and_a_sta
     assert len(names) == len(set(names)) and len(rows) >= 15, names
     for r in rows:
         assert r["kind"] in ("element", "view") and r["when"] in ("advanced", "never") and r["at"], r
-    assert {r["name"] for r in rows if r["kind"] == "view"} >= {"schedules-view", "machines-view", "usage-view", "lane-view", "new-view", "side-view"}
+    assert {r["name"] for r in rows if r["kind"] == "view"} >= {"schedules-view", "machines-view", "usage-view", "lane-view", "new-view", "side-view", "list-view"}
     assert {r["name"] for r in rows if r["kind"] == "element"} >= {"terminal-tab", "session-facts", "agents-table", "overview-tabs", "schedules-panel", "machines-panel", "usage-panel"}
 
 

@@ -1,6 +1,6 @@
 ## The owner's accounts: Advanced is an admin feature
 
-The **Advanced** switch in the sidebar foot and what it brings (the **Fleet tools** group: Schedules, Machines, Usage analysis and Session list, and the fleet
+The **Advanced** switch in the sidebar foot and what it brings (the **Fleet tools** group: Schedules, Machines, Usage analysis, New session and Session list, and the fleet
 pieces of the page) are for the owner's accounts. Any other signed-in account (a trial user, an invited person) gets a page with no switch and no Fleet tools,
 and the server refuses the routes behind them, so hiding is not the only thing keeping them out.
 
@@ -15,11 +15,15 @@ default, because a gate that does not overwrite that header on every request wou
 set it); the gate's own cookie, asked of the sign-in proxy the way the account row is (*The account in the menu*, `SALA_ACCOUNT_SOURCE`). With only the gate's
 cookie (the example gate) set `SALA_ACCOUNT_SOURCE` too, or no request has an identity and nobody is the owner once a list is set.
 
-**What a non-owner gets.** `403` with the body `owner only` from `GET /api/schedules`, `/api/machines`, `/api/usage`, `/api/usage/digest`, `/api/usage/replies`, and
+**What a non-owner gets.** `403` with the body `owner only` from `GET /api/schedules`, `/api/machines`, `/api/usage`, `/api/usage/digest`, `/api/usage/replies`, every `/api/spawn` route (the New session form and Quick session's: options, suggested name, the spawn, its state, the project list and its writes), and
 from every view of the old page under `/old/` (the full session list, with its Show all sessions, Show sleeping and Unread toggles, is `/old/overview`). A `PUT /api/prefs` that
 carries `v3Advanced` is `403` too (the other settings still save), and `GET /api/prefs` reads `v3Advanced` as `false` whatever the file holds. The page is served with
 `<html data-owner="0">`, and then the sidebar builds no Advanced switch and no Fleet tools. The routes the daily page uses (`/api/sessions`, the chat, the
 composer) are not gated.
 
-**Fleet tools has a fourth row, Session list**, a link to `/old/overview`: the page that lists every session with the old toggles. (The v3 page has no
-list of all sessions of its own; its Overview and rail show the same sessions without those toggles.)
+**Fleet tools has two more rows, New session and Session list.** *New session* opens `/new`, the page that starts a session through sala's queue (`sala op spawn`);
+its Quick session switch (`/side`) is on that page. *Session list* opens `/list`, a page of the v3 shell that lists every session by project with the old
+sidebar's three toggles (Show all sessions, Show sleeping sessions, Unread only; the saved `showAll`, `showSleeping` and `unreadOnly` settings the old page uses).
+Both are views the Advanced gate holds (`static/v3-advanced.js`): with Advanced off, and so for every account that is not the owner, `/new`, `/side` and `/list`
+are replaced in place by the chat's or the Overview's address. The page's own rows (the front agent and Other sessions in the rail, the Overview) are not
+gated. The session list is drawn from `GET /api/sessions`, which the daily page reads too, so it is the page that is the owner's, not that data.
