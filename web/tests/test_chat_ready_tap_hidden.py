@@ -115,3 +115,61 @@ for (const p of [tap("sending"), tap("waiting", "queued"), tap("waiting", "held"
 console.log(JSON.stringify(out));""")
     hold = ["ready-tap-hold", True, 0]
     assert got == [hold, hold, hold, hold, "bubble", hold], got
+
+
+HOME = f"[ready-tap] 09:05 KST ready · demo#2386 · {LINE}\n{OB.READY_HINT}"
+DEV = f"[ready-tap] 09:05 KST ready · demo-dev#s441 · {LINE}\n{OB.READY_HINT}"
+
+
+@needs_node
+def test_a_board_qualified_turn_is_a_tap_too_and_is_never_drawn_and_its_old_bare_shape_still_is():
+    got = run(f"""const W = window.SalaWaiting;
+      console.log(JSON.stringify([{json.dumps(HOME)}, {json.dumps(DEV)}, {json.dumps(NEW)}, {json.dumps(OLD)}, "demo#2386 · {LINE}"].map((t) => W.isReadyTapText(t))));""")
+    assert got == [True, True, True, True, False]
+    assert not hangul(HOME) and not hangul(DEV)
+    fn = cut(r"^function renderMessage\(.*?\n\}\n")
+    drawn = run(f"""
+const drawn = [];
+global.matchPending = () => null;
+global.dropPending = () => {{}};
+global.$ = () => ({{}});
+global.el = () => {{ drawn.push(1); throw new Error("drawn"); }};
+{fn}
+const out = [];
+for (const text of [{json.dumps(HOME)}, {json.dumps(DEV)}, {json.dumps(NEW)}, {json.dumps(OLD)}]) {{
+  try {{ out.push(renderMessage({{ uuid: "u-1", role: "user", blocks: [{{ kind: "text", text }}] }}, {{ live: true }})); }} catch (e) {{ out.push("drawn"); }}
+}}
+console.log(JSON.stringify([out, drawn.length]));""")
+    assert drawn == [[False, False, False, False], 0], drawn
+
+
+@needs_node
+def test_the_pending_turn_names_its_item_and_stays_a_hidden_node_and_the_tap_is_found_by_its_reply_whatever_the_text():
+    got = run(f"""const W = window.SalaWaiting;
+      console.log(JSON.stringify([{json.dumps(HOME)}, {json.dumps(OLD)}].map((t) => W.isReadyTap({{ text: t }}))));""")
+    assert got == [True, True]
+    fn = cut(r"^function pendingNode\(p\) \{.*?\n\}\n")
+    out = run(f"""
+global.el = (tag, attrs = {{}}, ...kids) => {{ if (!attrs.hidden) throw new Error("bubble"); return {{ tag, attrs, kids }}; }};
+{fn}
+const res = [];
+for (const t of [{json.dumps(HOME)}, {json.dumps(DEV)}, {json.dumps(OLD)}]) {{
+  const n = pendingNode({{ status: "waiting", state: "queued", text: t, images: [], reply: {{ text: {json.dumps(LINE)}, at: 1, ready: 5 }}, ob: true }});
+  res.push([n.attrs.class, n.attrs.hidden, n.kids.length]);
+}}
+console.log(JSON.stringify(res));""")
+    assert out == [["ready-tap-hold", True, 0]] * 3
+
+
+def test_the_fullmatch_takes_the_reference_and_rejects_a_lookalike_and_an_old_bare_number_turn_is_still_read():
+    assert OB.ready_tap_ref(HOME) == "demo#2386" and OB.ready_tap_line(HOME) == LINE
+    assert OB.ready_tap_ref(DEV) == "demo-dev#s441" and OB.ready_tap_line(DEV) == LINE
+    assert OB.ready_tap_ref(NEW) is None and OB.ready_tap_line(NEW) == LINE, "the turn before the reference was added"
+    assert OB.ready_tap_ref(OLD) is None and OB.ready_tap_line(OLD) == LINE, "the older Korean turn"
+    # not the shape of a tap's turn at all
+    for bad in (HOME.replace("ready ·", "finished ·"), HOME + "\nmore", HOME.replace(OB.READY_HINT, "how is it?"), "x" + HOME, HOME.replace("[ready-tap]", "[ready tap]")):
+        assert OB.ready_tap_line(bad) is None and OB.ready_tap_ref(bad) is None, bad
+    # the shape of a turn, but the reference part is no reference: it stays part of the line, which is then not the row's
+    for part in ("2386 · ", "demo# · ", "de mo#2386 · ", "demo#2386 ", "demo#02386 · "):
+        turn = f"[ready-tap] 09:05 KST ready · {part}{LINE}\n{OB.READY_HINT}"
+        assert OB.ready_tap_ref(turn) is None and OB.ready_tap_line(turn) == part + LINE and not OB.ready_tap_names(turn, LINE), part

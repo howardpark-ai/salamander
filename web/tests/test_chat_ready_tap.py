@@ -19,6 +19,7 @@ All names are invented."""
 from __future__ import annotations
 
 import json
+import subprocess
 import threading
 import time
 
@@ -330,3 +331,54 @@ def test_a_tap_turn_is_not_edited_whatever_its_state(env, lines):
     env.pane.mode = "idle"
     assert until(lambda: env.pane.submitted == [TURN]), env.pane.submitted
     assert edited not in env.pane.submitted and len(env.msgs()) == 1 and env.msgs()[0]["state"] != "withdrawn"
+
+
+# ── the turn names its item with its board ─────────────────────────────────────────────────────────────────
+HOME_TURN = TURN.replace(f"ready · {LINE}", f"ready · demo#2386 · {LINE}")
+DEV_TURN = TURN.replace(f"ready · {LINE}", f"ready · demo-dev#s441 · {LINE}")
+
+
+@pytest.mark.parametrize("turn, ref", [(HOME_TURN, "demo#2386"), (DEV_TURN, "demo-dev#s441"), (TURN, None), (OLD_TURN, None)])
+def test_the_server_reads_the_item_reference_and_the_line_of_every_shape(turn, ref):
+    assert OB.ready_tap_line(turn) == LINE and OB.ready_tap_ref(turn) == ref
+    assert OB.ready_tap_names(turn, LINE)
+
+
+@pytest.mark.parametrize("turn", [HOME_TURN, DEV_TURN])
+def test_a_tap_with_the_board_qualified_reference_is_typed_as_it_came_and_the_line_leaves(env, lines, turn):
+    r = env.post(turn, reply=TAP, cid="c1")
+    assert r.status_code == 200, r.text
+    m = r.json()["message"]
+    assert (m["state"], m["text"], m["reply"]) == ("queued", turn, TAP) and env.pane.submitted == [turn]
+    append(transcript(env), [user_line(turn, m["sentAt"] + 400, "00000000-0000-4000-8000-000000000004")])
+    assert until(lambda: env.states() == [(turn, "delivered", None)]), env.states()
+    assert until(lambda: lines() == without_tapped()), lines()
+
+
+LOOKALIKES = [
+    TURN.replace(f"ready · {LINE}", f"ready · 2386 · {LINE}"),                    # a bare number is no reference
+    TURN.replace(f"ready · {LINE}", f"ready · demo# · {LINE}"),
+    TURN.replace(f"ready · {LINE}", f"ready · demo#2386 {LINE}"),             # no separator
+    TURN.replace(f"ready · {LINE}", f"ready · de mo#2386 · {LINE}"),
+    HOME_TURN.replace(" ready ", " finished "), HOME_TURN + "\nextra line", HOME_TURN.replace(HINT, "how is it?"),
+    HOME_TURN.replace("demo#2386", "demo#2386 · demo#2387"),            # two references
+]
+
+
+@pytest.mark.parametrize("turn", LOOKALIKES)
+def test_a_lookalike_of_the_reference_turn_is_refused_and_nothing_is_typed(env, lines, turn):
+    assert not OB.ready_tap_names(turn, LINE)      # a bare number or a doubled reference reads as part of the line, or none: never the row's line
+    r = env.post(turn, reply=TAP)
+    assert r.status_code == 400 and r.json()["ok"] is False, r.text
+    assert lines() == ROWS and env.msgs() == [] and env.pane.submitted == [] and env.pane.keys == []
+
+
+@needs_node
+def test_the_page_words_the_turn_with_the_reference_as_the_server_reads_it():
+    prog = f"""global.window = {{}}; global.document = {{ addEventListener() {{}} }};
+      require({json.dumps(str(AP.STATIC / 'waiting.js'))});
+      const W = window.SalaWaiting;
+      console.log(JSON.stringify([W.readyTapText({json.dumps(LINE)}, "09:05 KST", "demo#2386"), W.readyTapText({json.dumps(LINE)}, "09:05 KST", "demo-dev#s441"), W.readyTapText({json.dumps(LINE)}, "09:05 KST", "")]));"""
+    out = json.loads(subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=60, check=True).stdout)
+    assert out == [HOME_TURN, DEV_TURN, TURN]
+    assert [OB.ready_tap_ref(t) for t in out] == ["demo#2386", "demo-dev#s441", None]

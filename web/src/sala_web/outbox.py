@@ -282,7 +282,8 @@ def reply_text(line: str, own: str) -> str:
 
 # ── a message that is a tap on a ready row ────────────────────────────────────────────────────────────────
 # The turn the page sends when the owner taps a ready row of the "In progress" list (static/waiting.js readyTapText makes the same text):
-#   [ready-tap] <when the line became ready> ready \u00b7 <the line>
+#   [ready-tap] <when the line became ready> ready \u00b7 <the item's reference, with its board: demo#2386, demo-dev#s441> \u00b7 <the line>
+#   (a line that names no board item has no reference part: `ready \u00b7 <the line>`, and a turn of the page before the reference was added has none either)
 #   <READY_HINT: two English sentences for the session's model>
 # The session answers it as a new question, from live reads; nothing was written ahead. The turn is the page's instruction, not the owner's words:
 # the page never draws it as a bubble, sent or waiting (static/waiting.js isReadyTapText: any user turn that starts with READY_TAP), and it holds no Hangul, which a language hook would read as the owner writing Korean.
@@ -296,14 +297,38 @@ READY_ASK_OLD = "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?"   #
 READY_HINT_OLD = "Answer now from live state, with every time relative to now."
 # the time is what the page's chatExactText makes: "09:05 KST", or with the date ("Sun, Nov 22, 15:10 KST"; the page's locale words): ends in HH:MM and a zone label
 _WHEN = r" ([^\n\u00b7]{0,30}[0-2]\d:[0-5]\d [^\s\u00b7]{1,12}) "
-_READY_TURN = re.compile(re.escape(READY_TAP) + _WHEN + READY_WORD + " \u00b7 ([^\n]+)\n" + re.escape(READY_HINT))
+# the item's reference as the page writes it (itemref.py REF_RE, but never a bare number: a board name and a number, or a letter id): `demo#2386`, `demo-dev#s441`, `s9`
+_REF = r"((?:[A-Za-z][A-Za-z0-9_-]{0,39}#[a-z]?|[a-z])[1-9][0-9]{0,8})"
+_READY_TURN = re.compile(re.escape(READY_TAP) + _WHEN + READY_WORD + " \u00b7 (?:" + _REF + " \u00b7 )?([^\n]+)\n" + re.escape(READY_HINT))
 _READY_TURN_OLD = re.compile(re.escape(READY_TAP) + _WHEN + READY_WORD_OLD + " \u00b7 ([^\n]+)\n" + re.escape(READY_ASK_OLD) + "\n" + re.escape(READY_HINT_OLD))
 
 
+def _ready_parts(text: str) -> tuple[str | None, str] | None:
+    m = _READY_TURN.fullmatch(text)
+    if m:
+        return m.group(2), m.group(3)
+    m = _READY_TURN_OLD.fullmatch(text)
+    return (None, m.group(2)) if m else None
+
+
 def ready_tap_line(text: str) -> str | None:
-    """The ready line a tap's turn names (its header's last part), or None when `text` is not the shape of such a turn (the current one or the older one)."""
-    m = _READY_TURN.fullmatch(text) or _READY_TURN_OLD.fullmatch(text)
-    return m.group(2) if m else None
+    """The ready line a tap's turn names (its header's last part, without the item's reference), or None when `text` is not the shape of such a turn
+    (the current one, the one before the reference was added, or the older Korean one)."""
+    p = _ready_parts(text)
+    return p[1] if p else None
+
+
+def ready_tap_ref(text: str) -> str | None:
+    """The board-qualified item reference a tap's turn names, or None (a turn without one, or not a tap's turn)."""
+    p = _ready_parts(text)
+    return p[0] if p else None
+
+
+def ready_tap_names(text: str, line: str) -> bool:
+    """Whether `text` is the tap's turn for the ready line `line`. A line that itself starts with a reference and a middle dot reads either way
+    (the reference part, or the line's own start), so both are held to match."""
+    p = _ready_parts(text)
+    return bool(p) and (p[1] == line or (p[0] is not None and f"{p[0]} \u00b7 {p[1]}" == line))
 
 
 # ── what the page is given ────────────────────────────────────────────────────────────────────────────────
