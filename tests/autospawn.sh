@@ -283,8 +283,8 @@ M1=$(mvals "$OP1" arg | sed -n 7p)
 [ -f "$M1" ] && grep -q 'ops#101' "$M1" && grep -q 'gamma-foo-engineer' "$M1" && grep -q "$N1" "$M1" && ! grep -q '@[A-Z]*@' "$M1" && grep -q 'nothing else' "$M1" && grep -q 'retire when' "$M1" \
     && ok "the mandate file names the one item, the lead and the engineer, and says it retires when the item closes" || bad "mandate: $(cat "$M1" 2>/dev/null | head -5)"
 [ "$(mval "$OP1" auto)" = 1 ] && [ "$(mval "$OP1" from)" = stackshot-auto ] && [ -z "$(mval "$OP1" words)" ] && [ "$(mval "$OP1" autospawn)" = "$N1" ] && [ "$(mval "$OP1" nowords)" = "auto item ops#101" ] && [ "$(mval "$OP1" item)" = ops#101 ] && ok "the op marker: auto=1, from stackshot-auto, no words, the note, the engineer's name" || bad "op marker: $(cat "$OPS/$OP1.op" | paste -sd'|' -)"
-[ "$(sed -n 1p "$TSV")" = "$(printf 'ts_iso\tverb\titem\tlead\tname\tlane\top_id')" ] && [ "$(ntsv)" = 2 ] && [ "$(sed -n 2p "$TSV" | cut -f2-7)" = "$(printf 'spawn\tops#101\tgamma-foo-engineer\t%s\tsubscription-1\t%s' "$N1" "$OP1")" ] && [[ $(sed -n 2p "$TSV" | cut -f1) == 20*T* ]] \
-    && ok "autospawn.tsv: the header and one line (ts_iso, spawn, item, lead, name, lane, op id)" || bad "tsv: $(cat "$TSV")"
+[ "$(sed -n 1p "$TSV")" = "$(printf 'ts_iso\tverb\titem\tlead\tname\tlane\top_id\tautopeer')" ] && [ "$(ntsv)" = 2 ] && [ "$(sed -n 2p "$TSV" | cut -f2-8)" = "$(printf 'spawn\tops#101\tgamma-foo-engineer\t%s\tsubscription-1\t%s\t203.0.113.9' "$N1" "$OP1")" ] && [[ $(sed -n 2p "$TSV" | cut -f1) == 20*T* ]] \
+    && ok "autospawn.tsv: the header and one line (ts_iso, spawn, item, lead, name, lane, op id, autopeer)" || bad "tsv: $(cat "$TSV")"
 grep -q "op $OP1 queued by stackshot-auto: .*auto item ops#101" "$SALA_LOG_DIR/salamander-op.log" && ok "the op log's queued line carries the reason: auto item ops#101" || bad "op log: $(tail -3 "$SALA_LOG_DIR/salamander-op.log")"
 
 echo "== the caps and the item, counted again by sala"
@@ -321,7 +321,7 @@ cp "$OPS/$OP2.op" "$HOME/op2.bak"; sed -i 's/^arg=--role$/arg=--role/; s/^arg=ba
 echo "== markers: every end gives the place back, only whole markers count, a sweep frees the rest"
 OPLOG="$SALA_LOG_DIR/salamander-op.log"
 oldts() { sed -i "s/^ts=.*/ts=$(( $(date +%s) - 7200 ))/" "$AUTO/$1"; }   # a marker two hours old
-rm -rf "$AUTO"; mkdir -p "$AUTO"
+rm -rf "$AUTO" "$OPS"/*.op; mkdir -p "$AUTO"   # (a queued spawn still names its session, so the queued ops go with the markers)
 printf 'item=zz#1\n' > "$AUTO/stray.tmp"; printf 'nothing useful\n' > "$AUTO/junk"
 i=400; for k in foo bar baz qux; do i=$((i + 1)); call "ops#$i" "projects/$k" "gamma-$k-engineer"; [ "$RC" = 0 ] || bad "marker section, $k: rc=$RC — $OUT"; done
 [ ! -e "$AUTO/stray.tmp" ] && ok "a stray name.tmp is removed at the door call" || bad "stray tmp is still there"
@@ -389,8 +389,55 @@ else
     setconf SALA_OP_AUTOSPAWN=on SALA_OP_AUTOSPAWN_FROM=203.0.113.9; peer "yes 203.0.113.9 sshd anc"; echo 192.0.2.10 > "$HOME/own-addrs"
 fi
 
+echo "== the engineer's name is <lead>-N (lowest free N from 2); its model and effort are the lead's; the log carries the peer"
+resetauto() { rm -rf "$AUTO" "$OPS"/*.op; }   # a queued spawn still names its session, so a section that drops the markers drops the queued ops too
+resetauto; rm -f "$TSV"
+setconf SALA_OP_AUTOSPAWN=on SALA_OP_AUTOSPAWN_FROM=203.0.113.9 SALA_OP_AUTOSPAWN_CAP_PROJECT=5 SALA_OP_AUTOSPAWN_CAP_TOTAL=20
+for k in numa numb nume; do list "projects/$k" "gamma-$k-engineer" "the lead of $k"; lane_set "gamma-$k-engineer" subscription-1; done
+list projects/numb gamma-numb-engineer-2 "a second lead"; lane_set gamma-numb-engineer-2 subscription-1
+list projects/numc gamma-numc-engineer-2 "a lead named with a number"; lane_set gamma-numc-engineer-2 subscription-1
+nameof() { mval "$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")" arg; }   # the engineer's name in the queued spawn
+call ops#501 projects/numa gamma-numa-engineer; NA1=$(nameof)
+[ "$RC" = 0 ] && [ "$NA1" = gamma-numa-engineer-2 ] && ok "the first engineer of a lead is <lead>-2, never a random word" || bad "first number: rc=$RC name=$NA1 — $OUT"
+call ops#502 projects/numa gamma-numa-engineer; NA2=$(nameof)
+[ "$RC" = 0 ] && [ "$NA2" = gamma-numa-engineer-3 ] && ok "the next one (the first only queued, holding its marker) is -3" || bad "second number: rc=$RC name=$NA2 — $OUT"
+call ops#503 projects/numa gamma-numa-engineer; NA3=$(nameof)
+[ "$RC" = 0 ] && [ "$NA3" = gamma-numa-engineer-4 ] && ok "and -4" || bad "third number: rc=$RC name=$NA3 — $OUT"
+"$SALA" op --cancel "$(aval "$NA1" op)" >/dev/null 2>&1; call ops#504 projects/numa gamma-numa-engineer; NA4=$(nameof)
+[ "$RC" = 0 ] && [ "$NA4" = gamma-numa-engineer-2 ] && ok "a freed number is used again (-2 was cancelled, -3 and -4 are held)" || bad "reuse: rc=$RC name=$NA4 — $OUT"
+"$SALA" op --cancel "$(aval "$NA4" op)" >/dev/null 2>&1; tmux new-session -d -s gamma-numa-engineer-2; call ops#505 projects/numa gamma-numa-engineer; NA5=$(nameof)
+[ "$RC" = 0 ] && [ "$NA5" = gamma-numa-engineer-5 ] && ok "a live session of that name keeps the number taken (-5 follows the held -3 and -4)" || bad "live: rc=$RC name=$NA5 — $OUT"
+tmux kill-session -t =gamma-numa-engineer-2 2>/dev/null
+call ops#506 projects/numb gamma-numb-engineer-2; NB1=$(nameof)
+[ "$RC" = 0 ] && [ "$NB1" = gamma-numb-engineer-3 ] && ok "a lead named <x>-2 where <x> is itself a lead gets <x>-3" || bad "lead -2: rc=$RC name=$NB1 — $OUT"
+call ops#507 projects/numc gamma-numc-engineer-2; NC1=$(nameof)
+[ "$RC" = 0 ] && [ "$NC1" = gamma-numc-engineer-2-2 ] && ok "a lead named <x>-2 where <x> is no lead: the whole name is the base" || bad "lead -2 alone: rc=$RC name=$NC1 — $OUT"
+resetauto
+# model and effort: the lead's own row, read at queue time; none recorded means neither flag
+call ops#510 projects/nume gamma-nume-engineer; OPM0=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+[ "$RC" = 0 ] && [ "$(mvals "$OPM0" arg | sed -n 8,9p | paste -sd' ' -)" = "--lane subscription-1" ] && [ "$(mvals "$OPM0" arg | wc -l)" = 9 ] && ok "a lead with no model row: no --model, no --effort (the spawn's own default)" || bad "no row: rc=$RC args=$(mvals "$OPM0" arg | paste -sd' ' -)"
+resetauto; _model_put gamma-nume-engineer sonnet high
+call ops#511 projects/nume gamma-nume-engineer; OPM1=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+[ "$RC" = 0 ] && [ "$(mvals "$OPM1" arg | sed -n 10,13p | paste -sd' ' -)" = "--model sonnet --effort high" ] && [ "$(mvals "$OPM1" arg | wc -l)" = 13 ] && ok "the lead's model and effort ride on the spawn (--model sonnet --effort high)" || bad "model row: rc=$RC args=$(mvals "$OPM1" arg | paste -sd' ' -) — $OUT"
+[ "$(mval "$OPM1" nowords)" = "auto item ops#511" ] && ok "a spawn with model flags is still the door's own shape (queued with no words)" || bad "nowords: $(mval "$OPM1" nowords)"
+resetauto; _model_put gamma-nume-engineer sonnet -
+call ops#512 projects/nume gamma-nume-engineer; OPM2=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+[ "$RC" = 0 ] && [ "$(mvals "$OPM2" arg | sed -n 10,11p | paste -sd' ' -)" = "--model sonnet" ] && [ "$(mvals "$OPM2" arg | wc -l)" = 11 ] && ok "a model with no effort recorded: --model only" || bad "model only: rc=$RC args=$(mvals "$OPM2" arg | paste -sd' ' -)"
+resetauto
+# model flags on a hand-made spawn do not open the door
+door spawn gamma-foo-plain --project projects/foo --role back --mandate "do the thing" --model opus --from stackshot-auto
+[ "$RC" != 0 ] && has "$OUT" "no --words" && ok "model flags on a hand-made spawn do not open the door" || bad "hand-made with model: rc=$RC — $OUT"
+resetauto; rm -f "$TSV"
+call ops#520 projects/numa gamma-numa-engineer; OPP=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+grep -q "op $OPP queued by stackshot-auto: .*auto item ops#520 (peer 203.0.113.9)" "$SALA_LOG_DIR/salamander-op.log" && ok "the op log's queued line carries the logind peer" || bad "op log peer: $(grep "op $OPP" "$SALA_LOG_DIR/salamander-op.log" | tail -1)"
+[ "$(sed -n 1p "$TSV")" = "$(printf 'ts_iso\tverb\titem\tlead\tname\tlane\top_id\tautopeer')" ] && [ "$(sed -n 2p "$TSV" | cut -f8)" = 203.0.113.9 ] && [ "$(mval "$OPP" autopeer)" = 203.0.113.9 ] && ok "autospawn.tsv ends with the autopeer column (header and row)" || bad "tsv peer: $(cat "$TSV")"
+S7=$(state); peer "yes 198.51.100.7 sshd anc"; call ops#521 projects/numa gamma-numa-engineer; peer "yes 203.0.113.9 sshd anc"
+[ "$RC" = 10 ] && [ "$(state)" = "$S7" ] && ok "a refusal writes no tsv row and queues nothing" || bad "refusal state: rc=$RC"
+resetauto; rm -f "$TSV"; confdef
+
 echo "== a run for real: the pane on the lead's lane, the name registered through the gate"
-rm -rf "$AUTO"; : > "$HOME/client-calls.txt"; rm -f "$TSV"
+resetauto; : > "$HOME/client-calls.txt"; rm -f "$TSV"
+_model_put gamma-baz-engineer sonnet high
 call ops#300 projects/baz gamma-baz-engineer
 OP6=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); N6=$(mval "$OP6" arg)
 [ "$RC" = 0 ] && ok "queued $OP6 for $N6" || bad "queue: rc=$RC — $OUT"
@@ -399,6 +446,8 @@ tmux set-environment -g FAKE_SESSION_ID "$(uuid 61)"; tmux set-environment -g FA
 [ "$(mval "$OP6" state)" = done ] && tmux has-session -t "=$N6" 2>/dev/null && ok "the operation is done and the session $N6 exists" || bad "run: state=$(mval "$OP6" state) result=$(mval "$OP6" result) — $(tail -5 "$HOME/run6.out")"
 grep -q "^post project-agent projects/baz $N6 " "$HOME/client-calls.txt" && ok "the spawn gate registered $N6 with stackshot" || bad "no register call: $(cat "$HOME/client-calls.txt")"
 [ "$(lane_row "$N6")" = subscription-1 ] && ok "the engineer's lane row is its lead's lane" || bad "lane row: '$(lane_row "$N6")'"
+case "$N6" in gamma-baz-engineer-2) ok "the engineer is named <lead>-2" ;; *) bad "real run name: $N6" ;; esac
+[ "$(mvals "$OP6" arg | sed -n 10,13p | paste -sd' ' -)" = "--model sonnet --effort high" ] && ok "the spawn ran with the lead's model and effort" || bad "run args: $(mvals "$OP6" arg | paste -sd' ' -)"
 [ -f "$AUTO/$N6" ] && ok "the marker stays while the engineer lives" || bad "marker gone after a good spawn"
 [ "$(ntsv)" = 2 ] && ok "one tsv line for the one spawn" || bad "tsv: $(cat "$TSV" 2>/dev/null)"
 [ -z "$(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -v '^keep-alive$' | grep -v "^$N6$")" ] && ok "no other session was made" || bad "sessions: $(tmux list-sessions -F '#{session_name}' | paste -sd' ' -)"

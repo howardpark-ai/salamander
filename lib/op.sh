@@ -174,17 +174,18 @@
 #   The switch (SALA_OP_AUTOSPAWN), the allowed peers (SALA_OP_AUTOSPAWN_FROM, never loopback or an address of this box) and the caps and TTL are read ONLY from the sala config file at its fixed path
 #   (~/.config/salamander/config of the account in the password database; op_auto_conf), never from the environment, SALA_CONFIG or XDG_*: the refusal says when one of those is set and ignored.
 #   The runner asks the config file again, and that the peer recorded at queue time is still an allowed one (op_auto_run_ok). What stays true: a session of the account that can ssh from the stackshot
-#   server's address back to this box, or edit the config file, is trusted the same way every `sala op` caller is trusted today (the guard is the hooks and the verifier, not a user boundary).
+#   server's address back to this box, or edit the config file, is trusted the same way every `sala op` caller is trusted today (the guard is the hooks and the verifier, not a user boundary);
+#   so is a same-user caller who can set SALA_STATE_DIR: it can move the caps' counters (the marker folder and the log live under it), the same trust as every sala op caller.
 #   10  the door is closed: SALA_OP_AUTOSPAWN is not on in that file (default off), --from is not exactly `stackshot-auto`, SALA_OP_AUTOSPAWN_FROM is empty or local or does not name the call's ssh source (the peer address systemd-logind recorded for the call's ssh login, whose sshd session leader must be an ancestor of the call; never the caller's own SSH_CONNECTION; none: refused; a failed spawn that left a live session keeps its marker until that session is gone),
 #       or the call runs in a session's pane (process ancestry, TMUX_PANE or a claude above it): the door is for the server only, and --auto on a spawn is this door and nothing else
 #   2   the call's shape is wrong (a flag other than --item, --project, --lead; one missing; --words; a bad item id, page key or name): the refusal prints the right shape
 #   12  the item already has an auto engineer (a marker with that item)      11  the project has SALA_OP_AUTOSPAWN_CAP_PROJECT (1) or all projects together SALA_OP_AUTOSPAWN_CAP_TOTAL (4) engineers
 #   13  the lead is not on the project's agents map (or the record cannot say)      14  the lead has no lane row      15  no free engineer name (sala spawn --suggest-name --project KEY --role back)
-#   sala builds the rest: the name (the suggestion for --project KEY --role back), role back, the LEAD'S OWN LANE (--lane), and a mandate TEXT made from lib/templates/auto-engineer-mandate.md that names the one item.
+#   sala builds the rest: the name <lead>-N (sala spawn --suggest-name --project KEY --role back --numbered-of LEAD: N the lowest number from 2 that is free; the base is the lead's name, minus a trailing -<digits> only when what is left is itself on the project's agents map), role back, the LEAD'S OWN LANE (--lane), its OWN MODEL AND EFFORT (--model, --effort: read from its row in the models table at queue time; none recorded, no flag), and a mandate TEXT made from lib/templates/auto-engineer-mandate.md that names the one item.
 #   The spawn then goes through the normal queue and the spawn gate (it registers the name with stackshot). The policy is `auto` in op_words_policy: the marker validates with no words only for exactly
-#   NAME --project K --role back --mandate M --lane L, from stackshot-auto, with the marker $SALA_STATE_DIR/auto/<name> (item, project, lead, name, lane, ts, op) sala wrote at queue time; the caps count those markers.
-#   A spawn that does not happen (a failed or cancelled operation, a refused plan) removes its marker. One line per queued spawn goes to $SALA_STATE_DIR/autospawn.tsv (ts_iso, verb, item, lead, name, lane, op_id; the header once)
-#   and the op log line carries `auto item NAME#N`. `op --plan spawn --auto …` runs every check and writes nothing. Retire and the idle tick are a later change.
+#   NAME --project K --role back --mandate M --lane L [--model M] [--effort E], from stackshot-auto, with the marker $SALA_STATE_DIR/auto/<name> (item, project, lead, name, lane, ts, op) sala wrote at queue time; the caps count those markers.
+#   A spawn that does not happen (a failed or cancelled operation, a refused plan) removes its marker. One line per queued spawn goes to $SALA_STATE_DIR/autospawn.tsv (ts_iso, verb, item, lead, name, lane, op_id, autopeer; the header once)
+#   and the op log's queued line carries `auto item NAME#N (peer ADDR)` (a refusal line is unchanged). `op --plan spawn --auto …` runs every check and writes nothing. Retire and the idle tick are a later change.
 # THE REASON DOOR (a session revives sessions with no words): `revive --only NAME [--only NAME]… [--force] (--item NAME#N (or board#N) | --why "<reason>") --from YOU`, queued when ALL hold:
 #   1. the arguments are one or more `--only NAME` and at most `--force`, nothing else: no sweep (no --only), no --rescue, no --lane-default, no other flag (--force is allowed:
 #      without it revive skips a pane already on the current CLI, and a session alive but not working needs it);
@@ -695,8 +696,13 @@ op_words_policy() {  # <verb> <args…> → OP_POLICY: what a marker with NO wor
                 esac; shift
             done
             [ "$only" -ge 1 ] && OP_POLICY=reason ;;
-        spawn)   # THE AUTO SPAWN DOOR: exactly NAME --project K --role back --mandate M --lane L (what op_auto_prepare builds); any other spawn is the owner's
-            [ $# -eq 9 ] && [ "$2" = --project ] && [ "$4" = --role ] && [ "$5" = back ] && [ "$6" = --mandate ] && [ "$8" = --lane ] && OP_POLICY=auto ;;
+        spawn)   # THE AUTO SPAWN DOOR: exactly NAME --project K --role back --mandate M --lane L [--model M] [--effort E] (what op_auto_prepare builds); any other spawn is the owner's
+            if [ $# -ge 9 ] && [ "$2" = --project ] && [ "$4" = --role ] && [ "$5" = back ] && [ "$6" = --mandate ] && [ "$8" = --lane ]; then
+                set -- "${@:10}"   # what follows the lane: nothing, --model M, --effort E, or --model M --effort E, in that order
+                if [ $# -ge 2 ] && [ "${1}" = --model ] && { [ $# -eq 2 ] || { [ $# -eq 4 ] && [ "$3" = --effort ]; }; }; then OP_POLICY=auto
+                elif [ $# -eq 2 ] && [ "$1" = --effort ]; then OP_POLICY=auto
+                elif [ $# -eq 0 ]; then OP_POLICY=auto; fi
+            fi ;;
         sleep|wake)   # only `--only NAME`, one or more: no other flag
             while [ $# -gt 0 ]; do
                 case "$1" in
@@ -808,7 +814,7 @@ op_auto_count() {  # [<key> <value>] → how many well-formed auto markers carry
     echo "$n"
 }
 op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] rebuilt as the whole spawn (OP_AUTO_*; in add mode the marker is reserved); else the exit code (2 shape, 10 door, 11 cap, 12 item has one, 13 lead off the map, 14 lead has no lane, 15 no free name), the reason said
-    local mode=$1 project="" lead="" aitem="" name="" lane="" mandate m rc=0 f afd rec capp capt; shift
+    local mode=$1 project="" lead="" aitem="" name="" lane="" mandate m rc=0 f afd rec capp capt held mrow lmodel leffort; shift
     OP_AUTO_NAME=""; capp=$(op_auto_conf SALA_OP_AUTOSPAWN_CAP_PROJECT 1); capt=$(op_auto_conf SALA_OP_AUTOSPAWN_CAP_TOTAL 4)
     op_auto_door "$from" || { op_bad "$OP_AUTO_WHY"; return 10; }
     [ -z "$words" ] && [ "$stdin" = 0 ] || { op_bad "the auto spawn door takes no words: $OP_AUTO_SHAPE"; return 2; }
@@ -840,7 +846,10 @@ op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] reb
         case "$m" in 0|5) ;; *) op_bad "'$lead' is not on $project's agents map (stackshot's project record: $(op_one_line "$(sed -n 1p <<< "$rec")")): an auto engineer is for a project's lead"; rc=13 ;; esac
     fi
     if [ "$rc" = 0 ]; then lane=$(lane_row "$lead"); [ -n "$lane" ] || { op_bad "'$lead' has no lane row: the engineer takes its lead's own lane, so nothing is spawned (sala lane <lane> $lead sets one)"; rc=14; }; fi
-    if [ "$rc" = 0 ]; then name=$("$SALA_BIN" spawn --suggest-name --project "$project" --role back 2>/dev/null) && agent_name_ok "$name" || { op_bad "no free engineer name for $project (sala spawn --suggest-name --project $project --role back)"; rc=15; }; fi
+    if [ "$rc" = 0 ]; then   # <lead>-N, N the lowest free number from 2 (spawn's registry of live and recorded names); a name another auto marker holds counts as taken
+        held=""; for f in "$SALA_AUTO_DIR"/*; do op_auto_valid "$f" && held="$held,$(basename "$f")"; done
+        name=$("$SALA_BIN" spawn --suggest-name --project "$project" --role back --numbered-of "$lead" --except "${held#,}" 2>/dev/null) && agent_name_ok "$name" || { op_bad "no free engineer name for $project (sala spawn --suggest-name --project $project --role back --numbered-of $lead)"; rc=15; }
+    fi
     if [ "$rc" = 0 ] && [ -e "$SALA_AUTO_DIR/$name" ]; then op_bad "'$name' already has an auto marker"; rc=15; fi
     if [ "$rc" = 0 ] && [ "$mode" = add ]; then
         [ -r "$SALA_AUTO_TEMPLATE" ] || { op_bad "the mandate's template is missing ($SALA_AUTO_TEMPLATE)"; rc=1; }
@@ -854,6 +863,10 @@ op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] reb
     if [ "$mode" = add ]; then mandate=$(<"$SALA_AUTO_TEMPLATE"); mandate=${mandate//@ITEM@/$aitem}; mandate=${mandate//@NAME@/$name}; mandate=${mandate//@LEAD@/$lead}; mandate=${mandate//@PROJECT@/$project}
     else mandate=$SALA_AUTO_TEMPLATE; fi   # the plan names the template's file: nothing is written
     args=("$name" --project "$project" --role back --mandate "$mandate" --lane "$lane")
+    # the lead's own model and effort, read now from its row (what `sala model` writes); none recorded (or "-") means no flag: the spawn's own default, never a made-up value
+    mrow=$(model_row "$lead"); lmodel=${mrow%%$'\t'*}; leffort=""; case "$mrow" in *$'\t'*) leffort=${mrow#*$'\t'} ;; esac
+    [ "$lmodel" = "-" ] && lmodel=""; [ "$leffort" = "-" ] && leffort=""
+    [ -z "$lmodel" ] || args+=(--model "$lmodel"); [ -z "$leffort" ] || args+=(--effort "$leffort")
     OP_AUTO_ITEM=$aitem; OP_AUTO_LEAD=$lead; OP_AUTO_LANE=$lane; OP_AUTO_PROJECT=$project; OP_AUTO_PLAN_NAME=$name
     return 0
 }
@@ -868,8 +881,8 @@ op_auto_release() {  # <op id> → drops the auto marker that op holds (a spawn 
 }
 op_auto_record() {  # <id> → the autospawn.tsv line (the header once), for the weekly report's count of quota use
     local t; _iso_now_r t; mkdir -p "$(dirname "$SALA_AUTO_TSV")"
-    [ -s "$SALA_AUTO_TSV" ] || printf 'ts_iso\tverb\titem\tlead\tname\tlane\top_id\n' >> "$SALA_AUTO_TSV"
-    printf '%s\tspawn\t%s\t%s\t%s\t%s\t%s\n' "$t" "$OP_AUTO_ITEM" "$OP_AUTO_LEAD" "$OP_AUTO_NAME" "$OP_AUTO_LANE" "$1" >> "$SALA_AUTO_TSV"
+    [ -s "$SALA_AUTO_TSV" ] || printf 'ts_iso\tverb\titem\tlead\tname\tlane\top_id\tautopeer\n' >> "$SALA_AUTO_TSV"
+    printf '%s\tspawn\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$OP_AUTO_ITEM" "$OP_AUTO_LEAD" "$OP_AUTO_NAME" "$OP_AUTO_LANE" "$1" "$OP_AUTO_PEER" >> "$SALA_AUTO_TSV"
 }
 op_auto_run_ok() {  # <id> → 0 when a queued no-words spawn still passes the door's own checks (the switch, the marker, the exact shape, the name's auto marker); else 1, the reason in OP_REASON_WHY
     # The runner is no ssh login, so it cannot ask logind again: it asks the config file again (the switch, the allowed peers, none of them local) and checks that
@@ -938,7 +951,7 @@ op_shapes() {
   spawn NAME --project <page key> --role back|none [--surface sala|slack] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
                                             --role none: a session to work with, on no agents map (nothing registered, home folder, no mandate needed). Otherwise a project agent's session; the name must be registered with stackshot, on the project's agents map (the plan checks; exit 3 + REGISTER: with stackshot's register command when not); a back agent starts in the background brief's directory unless --cwd
   spawn --auto --item NAME#N --project <page key> --lead NAME --from stackshot-auto
-                                            the stackshot server's scoped engineer for a stalled item, NO words and no NAME, --mandate or --lane: sala picks the name, makes the role back, the lead's own lane and a mandate naming the one item. Refused unless SALA_OP_AUTOSPAWN=on and the call comes over ssh from SALA_OP_AUTOSPAWN_FROM; never from a session's pane. Exit 10 door closed, 2 wrong shape, 11 over a cap (one per project, four in all), 12 the item has one, 13 the lead is not on the project's agents map, 14 the lead has no lane, 15 no free name; see THE AUTO SPAWN DOOR in lib/op.sh
+                                            the stackshot server's scoped engineer for a stalled item, NO words and no NAME, --mandate or --lane: sala picks the name (<lead>-N, the lowest free N from 2), makes the role back, the lead's own lane, model and effort and a mandate naming the one item. Refused unless SALA_OP_AUTOSPAWN=on and the call comes over ssh from SALA_OP_AUTOSPAWN_FROM; never from a session's pane. Exit 10 door closed, 2 wrong shape, 11 over a cap (one per project, four in all), 12 the item has one, 13 the lead is not on the project's agents map, 14 the lead has no lane, 15 no free name; see THE AUTO SPAWN DOOR in lib/op.sh
   spawn NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
                                             a side conversation (NAME contains -side-; sala spawn --suggest-name --side … suggests one): a fork of AGENT, or a fresh session about the item; on no agents map
   reboot                                    the clean reboot protocol (reboot --go): needs the owner's words; --plan shows reboot --status
@@ -1519,7 +1532,7 @@ op_main() {
       [ "$auto" = 1 ] && printf 'auto=1\n'; [ -n "$OP_AUTO_NAME" ] && { printf 'autospawn=%s\n' "$OP_AUTO_NAME"; printf 'autopeer=%s\n' "$OP_AUTO_PEER"; }; [ -n "$nowords" ] && printf 'nowords=%s\n' "$nowords"; [ -n "$ownrow" ] && while IFS= read -r _r; do printf 'ownrow=%s\n' "$_r"; done <<< "$ownrow"   # one per row id (a no-words revive of several sessions: in the order of its --only)
       [ -n "$item" ] && printf 'item=%s\n' "$item"; [ -n "$why" ] && printf 'reason=%s\n' "$why"   # (reason=, not why=: the runner's own why= is the stuck handler's)
       printf 'state=queued\n'; } > "$f.tmp" && mv -f "$f.tmp" "$f" || die "could not write $f"
-    op_log "op $id queued by $from: $(op_line "$id")${words:+ — \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+ — $nowords}"
+    op_log "op $id queued by $from: $(op_line "$id")${words:+ — \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+ — $nowords}$([ "$_ad" = 1 ] && printf ' (peer %s)' "$OP_AUTO_PEER")"
     OP_QUEUED=1
     [ "$_ad" = 1 ] && op_auto_record "$id"
     echo "queued op $id: salamander ${OP_RUN[*]} — from $from${words:+, \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+, $nowords}"

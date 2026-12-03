@@ -13,6 +13,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      project record not fresh enough to answer: exit 6 and no pane (retry when it is fresh, or SALA_AGENT_CHECK=off); a back agent needs a mandate and starts on it unasked, in the directory SALA_BACK_CWD names (refused when this machine lacks it), else in $HOME when it is unset (--cwd wins);
                                      --surface slack (the front agent only) is the front agent that answers the owner's Slack app messages: it starts in the directory SALA_SLACK_CWD names (refused when that key is unset or the directory is missing; --cwd wins) and its row carries surface: slack; SALA_SPAWN_REGISTER runs after
   salamander spawn  --suggest-name --project <page key> --role back|none [--prefix P] [--new]   a free name, never a taken one: <prefix>-<random word>;
+                                     with --role back --numbered-of LEAD [--except A,B]: <lead>-N, N the lowest free number from 2 (the auto spawn door's name)
                                      (--role front is for the one front agent, the chat session, only)
                                      the prefix is --prefix, else the project record's, else the page-name convention (<scope>-<slug>, the scopes SALA_SCOPES)
   salamander spawn  NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--dry-run]
