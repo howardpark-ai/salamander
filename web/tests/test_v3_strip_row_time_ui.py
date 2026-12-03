@@ -90,7 +90,7 @@ def test_the_time_of_a_row_has_one_place_on_every_row_and_in_every_state(served,
     states.append(("2-waiting", settled(browser, f"{READY}.classList.contains('tapped') && !{READY}.querySelector('.back-undo') && !{READY}.hasAttribute('role')")))
     shot(browser, f"{tag}-2-waiting")
 
-    browser.evaluate("[...document.querySelectorAll('#chat > .msg.local')].pop().querySelector('.note-actions button').click(); ''")   # Cancel
+    browser.evaluate(f"{READY}.querySelector('.tap-cancel').click(); ''")   # the row's own Cancel: the turn has no bubble
     assert wait_for(browser, "typeof window.__answer === 'function'", 10.0)
     browser.evaluate("__answer(200, {ok: true, messages: []}); setTimeout(loadChatMarks, 300); ''")
     states.append(("3-after-cancel", settled(browser, f"{READY}.classList.contains('ready') && !{READY}.querySelector('.back-undo')")))

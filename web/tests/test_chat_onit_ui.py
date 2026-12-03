@@ -28,7 +28,7 @@ second list is what the chat session has promised to report back and has not yet
   - a row says its state after its time: "Working" for an open line and "Reply ready" (the accent pill, the accent left border, a button for the keyboard and a
     screen reader) for one the session marked ready; a press or Enter on a ready row sends the session a new turn through the outbox (and lights no reply: there is no jump),
     a turn that fails says so and leaves the row plain, and the board item's link inside a ready row does not press the row;
-  - what a tap does after it (the bubble, Waiting, Cancel, the row leaving) is test_chat_ready_row_tap_ui.py.
+  - what a tap does after it (no bubble, Waiting, the row's Cancel, the row leaving) is test_chat_ready_row_tap_ui.py.
 
 What a wrong answer costs: a promise nobody sees, a bar that pushes the thread off a phone, a list the keyboard cannot reach, a page that scrolls sideways, a chat
 change that leaks into every session's view. Runs in a headless Chromium when one is installed (conftest.py: `served`, `browser`), else is skipped; GitHub CI runs
@@ -55,7 +55,7 @@ ONIT_TAB = "document.querySelector('#chat-strip-tab-onit')"
 HELP_BTN = "document.querySelector('#chat-strip-wait .wait-help')"
 MOVE_PANEL, ONIT_PANEL = "chat-strip-wait-panel", "chat-strip-onit-panel"
 NOTHING = "Nothing in progress right now"
-NOTE_TEXT = "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Tap a line marked Reply ready to ask the session 'How did that turn out?' about it: it answers then, from where things stand now, at the bottom of the chat. If the session is busy the question waits as a queued message, and Cancel brings the line back."
+NOTE_TEXT = "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap draws no message of its own; if the session is busy, Cancel on the row takes it back."
 NOTE = NOTE_TEXT.replace("{group}", "Your move")   # no group served: sala's own name for the first list
 HELP_LABEL = "About this list"
 MOVE_NOTE = "Lines not marked Done are the board's own. No model writes them or decides whether you see them."
@@ -68,7 +68,7 @@ def cp(*codes) -> str:
 NOTE_KO_TEXT = (cp(0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0xC11C, 0x20, 0xACB0, 0xACFC, 0xB97C, 0x20, 0xC54C, 0xB824, 0x20, 0xB4DC, 0xB9AC, 0xAE30, 0xB85C, 0x20, 0xD55C, 0x20,
                    0xC77C, 0xC785, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB05D, 0xB098, 0xBA74, 0x20)
                 + "{group}" + cp(0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E)
-                + " \ub2f5\ubcc0 \uc900\ube44\ub428 \uc904\uc744 \ub204\ub974\uba74 \uc138\uc158\uc5d0\uac8c “\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?”\ub97c \ubb3b\ub294 \uc9c8\ubb38\uc774 \uac00\uace0, \uc138\uc158\uc774 \uadf8\ub54c \uae30\uc900\uc73c\ub85c \uc0c8\ub85c \ub2f5\ud574 \ucc44\ud305 \ub9e8 \uc544\ub798\uc5d0 \ub098\uc635\ub2c8\ub2e4. \uc138\uc158\uc774 \ub2e4\ub978 \uc77c\uc744 \ud558\ub294 \uc911\uc774\uba74 \uc9c8\ubb38\uc740 \ub300\uae30 \uc911\uc73c\ub85c \ub0a8\uace0, \ucde8\uc18c\ud558\uba74 \uc904\uc774 \uadf8\ub300\ub85c \ub3cc\uc544\uc635\ub2c8\ub2e4.")
+                + " \ub2f5\ubcc0 \uc900\ube44\ub428 \uc904\uc744 \ub204\ub974\uba74 \uc138\uc158\uc774 \uadf8 \uc77c\uc758 \uc9c0\uae08 \uc0c1\ud0dc\ub97c \ud655\uc778\ud574 \ucc44\ud305 \ub9e8 \uc544\ub798\uc5d0 \ub2f5\ud569\ub2c8\ub2e4. \ub204\ub978 \uac83\uc740 \uba54\uc2dc\uc9c0\ub85c \ub098\ud0c0\ub098\uc9c0 \uc54a\uc73c\uba70, \uc138\uc158\uc774 \ub2e4\ub978 \uc77c\uc744 \ud558\ub294 \uc911\uc774\uba74 \uc904\uc758 \ucde8\uc18c\ub85c \ub418\ub3cc\ub9b4 \uc218 \uc788\uc2b5\ub2c8\ub2e4.")
 NOTE_KO = NOTE_KO_TEXT.replace("{group}", cp(0xB0B4, 0x20, 0xCC28, 0xB840))
 
 
@@ -852,7 +852,7 @@ def test_a_press_on_a_ready_row_sends_one_turn_lights_no_reply_and_the_console_s
     assert wait_for(browser, "window.__posts.length === 1", 5.0)
     time.sleep(0.3)
     posts = browser.evaluate("window.__posts")
-    assert len(posts) == 1 and posts[0].split("\n")[0].startswith("[ready-tap] ") and posts[0].split("\n")[0].endswith(" \uc900\ube44\ub428 · Ready, second"), posts
+    assert len(posts) == 1 and posts[0].split("\n")[0].startswith("[ready-tap] ") and posts[0].split("\n")[0].endswith(" ready · Ready, second"), posts
     assert browser.evaluate("[window.__errs, document.querySelectorAll('.search-hit').length]") == [[], 0]
 
 
@@ -874,7 +874,9 @@ def test_a_press_a_tap_or_a_key_on_a_ready_row_sends_a_turn_each_time_and_the_it
     ready = ROW % json.dumps("Ready line")
     browser.evaluate(ready + ".click(); ''")
     assert wait_for(browser, "window.__posts.length === 1", 5.0)
-    assert browser.evaluate("window.__posts[0]").endswith(" \uc900\ube44\ub428 · Ready line\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?\nAnswer now from live state, with every time relative to now.")
+    turn = browser.evaluate("window.__posts[0]")
+    assert turn.split("\n")[0].endswith(" ready · Ready line") and turn.split("\n")[1].startswith("The owner tapped this ready row."), turn
+    assert all(ord(c) < 0x1100 for c in turn), "no Hangul in the turn"
     # a working row is no button
     browser.evaluate(ROW % json.dumps("Working line") + ".click(); ''")
     time.sleep(0.2)

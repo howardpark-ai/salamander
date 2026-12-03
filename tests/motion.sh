@@ -177,7 +177,7 @@ $S ready 1 --for chat-test >/dev/null 2>&1; $S add "full 9" --for chat-test >/de
 # the contract the help and the result line give the session: no answer is written ahead, the owner's tap sends a turn, and the final reply of the ready turn is a stub
 rm -f "$D/chat-test.json"; $S add "tap a" --for chat-test >/dev/null 2>&1
 h=$($S --help 2>&1)
-has "$h" "the work is done; no answer is written ahead" && has "$h" '[ready-tap] <time it became ready> <the ready word> · <the line>' && has "$h" "a short follow-up question asking how it went" && has "$h" "answer it from live state, with times relative to now" \
+has "$h" "the work is done; no answer is written ahead" && has "$h" '[ready-tap] <time it became ready> ready · <the line>' && has "$h" "and two English sentences" && has "$h" "answer about that line from live reads, not from memory" && has "$h" "with every time relative to now" && ! has "$h" "a short follow-up question" \
     && ok "the help says ready means the work is done, no answer is written ahead, and names the turn the owner's tap sends" || bad "help ready contract"
 ! has "$h" "so the first final reply after it is the answer" && ! has "$h" "until the owner taps the row, then it shows as a bubble" && ok "the help no longer says the reply after ready is the answer shown on the tap" || bad "help still has the old reveal"
 has "$h" "one-line stub" && ok "the help tells the session to write a one-line stub as the final reply of the ready turn" || bad "help stub"

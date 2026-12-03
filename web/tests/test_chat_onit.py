@@ -437,6 +437,8 @@ globalThis.redrawPending = (p) => { p.node = {}; };
 globalThis.placeBubble = () => {};
 globalThis.pinToBottom = () => {};
 globalThis.loadChatMarks = () => marks.push(1);
+const dropped = [];
+globalThis.dropPending = (p) => dropped.push(p.cid);
 let failNext = false;
 globalThis.SalaWaiting = { readyTapText: (line, when) => "TURN|" + when + "|" + line, newCid: () => "cid-" + (sent.length + 1),
   post: async (p) => { sent.push(p); if (failNext) p.status = "failed"; } };
@@ -457,6 +459,7 @@ const settle = () => new Promise((r) => setImmediate(r));
   out.working = (work.listeners.click || []).length + (work.listeners.keydown || []).length;
   out.tapped = (tapped.listeners.click || []).length + (tapped.listeners.keydown || []).length;
   failNext = true; fire(row, "click", { target: plainKid }); await settle(); out.failed = [sent.length, chatView.ui.onitNote.textContent, marks.length, chatView.confirming.size];
+  out.dropped = dropped;
   console.log(JSON.stringify([sent.map((p) => [p.session, p.text, p.status, p.ob, p.images.length, p.cid, p.reply]), out, state.pending.length]));
 })();
 """)
@@ -468,7 +471,7 @@ const settle = () => new Promise((r) => setImmediate(r));
     assert [p[2] for p in sent] == ["sending", "sending", "sending", "failed"]
     # a link inside the row keeps its own press; keys other than Enter and Space do nothing; a working row has only the long press's own click guard; a tapped row has no press at all
     assert out == {"click": 1, "link": 1, "enter": 2, "space": 3, "other": 3, "prevented": 2, "working": 1, "tapped": 1,
-                   "failed": [4, "Could not send the question. The list was read again.", 4, 0]}
+                   "failed": [4, "Could not send the question. The list was read again.", 4, 0], "dropped": ["cid-4"]}
     assert pending == 4
 
 

@@ -264,7 +264,7 @@ def test_the_strips_strings_are_in_both_languages(key):
 # The second list's help line is behind a (?), not drawn under the list (the browser side is test_chat_onit_ui.py).
 def test_the_second_lists_help_line_is_the_one_the_owner_chose_in_both_languages_as_escapes():
     en = re.search(r'"chat\.onit\.note": "([^"]*)"', EN).group(1)
-    assert en == "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Tap a line marked Reply ready to ask the session 'How did that turn out?' about it: it answers then, from where things stand now, at the bottom of the chat. If the session is busy the question waits as a queued message, and Cancel brings the line back."
+    assert en == "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap draws no message of its own; if the session is busy, Cancel on the row takes it back."
     assert re.search(r'"chat\.onit\.help": "About this list"', EN)
     ko_note = re.search(r'"chat\.onit\.note": "([^"]*)"', KO).group(1)
     ko_help = re.search(r'"chat\.onit\.help": "([^"]*)"', KO).group(1)
@@ -274,7 +274,7 @@ def test_the_second_lists_help_line_is_the_one_the_owner_chose_in_both_languages
                                     0xC77C, 0xC785, 0xB2C8, 0xB2E4, 0x2E, 0x20))
     # and, once done, that the line moves to the first list, by its served name
     want += "".join(chr(c) for c in (0xB05D, 0xB098, 0xBA74, 0x20)) + "{group}" + "".join(chr(c) for c in (0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E))
-    want += " \ub2f5\ubcc0 \uc900\ube44\ub428 \uc904\uc744 \ub204\ub974\uba74 \uc138\uc158\uc5d0\uac8c “\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?”\ub97c \ubb3b\ub294 \uc9c8\ubb38\uc774 \uac00\uace0, \uc138\uc158\uc774 \uadf8\ub54c \uae30\uc900\uc73c\ub85c \uc0c8\ub85c \ub2f5\ud574 \ucc44\ud305 \ub9e8 \uc544\ub798\uc5d0 \ub098\uc635\ub2c8\ub2e4. \uc138\uc158\uc774 \ub2e4\ub978 \uc77c\uc744 \ud558\ub294 \uc911\uc774\uba74 \uc9c8\ubb38\uc740 \ub300\uae30 \uc911\uc73c\ub85c \ub0a8\uace0, \ucde8\uc18c\ud558\uba74 \uc904\uc774 \uadf8\ub300\ub85c \ub3cc\uc544\uc635\ub2c8\ub2e4."
+    want += " \ub2f5\ubcc0 \uc900\ube44\ub428 \uc904\uc744 \ub204\ub974\uba74 \uc138\uc158\uc774 \uadf8 \uc77c\uc758 \uc9c0\uae08 \uc0c1\ud0dc\ub97c \ud655\uc778\ud574 \ucc44\ud305 \ub9e8 \uc544\ub798\uc5d0 \ub2f5\ud569\ub2c8\ub2e4. \ub204\ub978 \uac83\uc740 \uba54\uc2dc\uc9c0\ub85c \ub098\ud0c0\ub098\uc9c0 \uc54a\uc73c\uba70, \uc138\uc158\uc774 \ub2e4\ub978 \uc77c\uc744 \ud558\ub294 \uc911\uc774\uba74 \uc904\uc758 \ucde8\uc18c\ub85c \ub418\ub3cc\ub9b4 \uc218 \uc788\uc2b5\ub2c8\ub2e4."
     assert json.loads('"' + ko_note + '"') == want
 
 
