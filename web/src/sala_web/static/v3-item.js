@@ -5,9 +5,9 @@
    full-screen sheet over the chat, with its own Back button. The sheet shows, from the page's own api/v3/item/<key> (itempanel.py):
 
      Back, the item's id and title, who has the move and since when,
-     Brief, Description        the board's text, its [text](url) links as links, the rest as written
+     Brief, Description, Ask   the board's text, its [text](url) links as links, the rest as written
      Canvas                    one card per canvas link: a page of this site (/mockup/<n>) is the page's own link card (linkCard), another link a plain link
-     Ask                       the ask's words and, under them, the board's answer frame (chatanswer.js attach: the same frame a strip row makes, a
+     Ask                       the ask's words (links as in the texts above) and, under them, the board's answer frame (chatanswer.js attach: the same frame a strip row makes, a
                                frame of its own, so no frame is moved), while the item has something to pick
      Step                      the words
      Open on the board         the item's page, in a new tab
@@ -164,7 +164,7 @@
     }
     setHidden(parts.canvasSec, !s.canvases.length);
     parts.canvas.replaceChildren(...s.canvases.map(card).filter(Boolean));
-    parts.askText.textContent = has(item.ask) ? item.ask.trim() : "";
+    fill(parts.askText, has(item.ask) ? item.ask.trim() : "");
     setHidden(parts.askText, !s.ask);
     showAsk();
     if (cur) mark("v3-item:content", { key: cur.key });
