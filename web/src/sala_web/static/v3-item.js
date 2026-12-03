@@ -25,6 +25,7 @@
   const root = document.documentElement;
   if (root.dataset.ui !== "v3" || typeof SalaI18n === "undefined") return;
   const I = SalaI18n;
+  const REF = /^(?:[A-Za-z][A-Za-z0-9_-]{0,39}#)?[a-z]?[1-9][0-9]{0,8}$/;   // the shape of a reference (itempanel.py reads it for real: itemref.parse); only a loose check here
   const FRESH = 15000;   // a copy read less than this long ago is shown with no new read (the server's own cache is the same length)
 
   // <item-words> (the tests run what is between these two markers in node)
@@ -184,19 +185,19 @@
   async function load(force) {
     const s = cur;
     if (!s || !s.key) return;
-    const hit = cache.get(s.key);
+    const hit = cache.get(s.ck);
     if (hit) paint(hit.item);
     if (hit && !force && Date.now() - hit.at < FRESH) { say(""); return; }
     say(hit ? "" : "v3.item.loading");
     s.ctl && s.ctl.abort();
     const ctl = (s.ctl = typeof AbortController === "function" ? new AbortController() : null);
     try {
-      const r = await apiFetch("api/v3/item/" + s.key, { cache: "no-store", signal: ctl ? ctl.signal : undefined }, { tries: 1 });
-      if (!r.ok) throw new Error("HTTP " + r.status);
+      const r = await apiFetch("api/v3/item/" + s.key + (s.ref ? "?ref=" + encodeURIComponent(s.ref) + (s.home ? "&home=1" : "") : ""), { cache: "no-store", signal: ctl ? ctl.signal : undefined }, { tries: 1 });
+      if (!r.ok) { if (r.status === 404 && s.ref && cur === s) { say("v3.item.missing"); return; } throw new Error("HTTP " + r.status); }
       const item = await r.json();
       if (!item || typeof item !== "object") throw new Error("no item");
       if (cur !== s) return;
-      cache.set(s.key, { item, at: Date.now(), url: s.url });
+      cache.set(s.ck, { item, at: Date.now(), url: s.url });
       say("");
       paint(item);
     } catch (e) {
@@ -207,10 +208,13 @@
 
   function openSheet(d) {
     const key = String(d.key || "");
-    const url = typeof d.url === "string" && /^https?:\/\//.test(d.url) ? d.url : (cache.get(key) || {}).url || "";
-    cur = { key, url, opener: document.activeElement, ctl: null, frame: null, plain: false };
+    const ref = typeof d.ref === "string" && REF.test(d.ref) ? d.ref : "";   // an item of another board is read, cached and answered by its reference, never by its number alone
+    const home = !!ref && d.home === true;   // an id the page's own board lists (`s9`): read on this board by that exact id
+    const ck = (home ? "~" : "") + (ref || key);
+    const url = typeof d.url === "string" && /^https?:\/\//.test(d.url) ? d.url : (cache.get(ck) || {}).url || "";
+    cur = { key, ref, home, ck, url, opener: document.activeElement, ctl: null, frame: null, plain: false };
     mark("v3-item:open", { key });
-    idNode.textContent = d.id || (key ? "#" + key : "");
+    idNode.textContent = d.id || ref || (key ? "#" + key : "");
     setHidden(idNode, !idNode.textContent);
     titleNode.textContent = d.title || "";
     for (const k of SECTIONS) setHidden(parts[k + "Sec"], true);
@@ -223,7 +227,7 @@
     $("#app").inert = true;
     scroller.scrollTop = 0;
     // the board's frame for this item, when the page knows it as one on the first list
-    const a = window.SalaAnswerFrame && typeof SalaAnswerFrame.attach === "function" ? SalaAnswerFrame.attach(key, parts.slot, (plain) => { if (cur) { cur.plain = plain; showAsk(); } }) : null;
+    const a = window.SalaAnswerFrame && typeof SalaAnswerFrame.attach === "function" ? SalaAnswerFrame.attach(ck, parts.slot, (plain) => { if (cur) { cur.plain = plain; showAsk(); } }) : null;
     if (a) { cur.frame = a; showAsk(); }
     back.focus({ preventScroll: true });
     load(false);
@@ -244,7 +248,7 @@
     const d = e.detail;
     if (cur || !d || !/^[1-9][0-9]{0,8}$/.test(String(d.key || ""))) return;
     openSheet(d);
-    push(d.key);
+    push(d.key, d.ref, d.home);
   });
   back.addEventListener("click", () => { closeSheet(); pop(); });
   retry.addEventListener("click", () => load(true));
@@ -258,14 +262,14 @@
     else if (!e.shiftKey && (at === last || !sheet.contains(at))) { e.preventDefault(); first.focus(); }
   });
 
-  // app.js defineLayer("item", SalaV3Item.layer(pushLayer, popLayer)): the page's history stack opens, closes and re-opens the sheet. The record is { item: <key> }
+  // app.js defineLayer("item", SalaV3Item.layer(pushLayer, popLayer)): the page's history stack opens, closes and re-opens the sheet. The record is { item: <key>, ref?: <reference of another board's item> }
   window.SalaV3Item = {
     layer(pushRec, popKind) {
-      push = (key) => pushRec({ item: key });
+      push = (key, ref, home) => pushRec({ item: key, ...(ref ? { ref } : {}), ...(ref && home ? { home: true } : {}) });
       pop = () => popKind("item");
       return {
         isOpen: () => !!cur,
-        show: (rec) => { const key = rec && typeof rec === "object" ? String(rec.item || "") : ""; if (!cur && /^[1-9][0-9]{0,8}$/.test(key)) openSheet({ key, id: "", url: "", title: "" }); },
+        show: (rec) => { const key = rec && typeof rec === "object" ? String(rec.item || "") : ""; if (!cur && /^[1-9][0-9]{0,8}$/.test(key)) openSheet({ key, id: "", url: "", title: "", ref: rec.ref, home: rec.home === true }); },
         hide: () => closeSheet(),
         close: () => { closeSheet(); pop(); },
       };

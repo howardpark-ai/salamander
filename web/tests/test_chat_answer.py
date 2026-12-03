@@ -59,7 +59,7 @@ def test_the_shared_script_and_the_layer_hand_over_in_one_place_each():
             assert "SalaAnswerFrame" not in f.read_text(encoding="utf-8"), f.name
     # the /v3 item sheet asks the module for a frame of its own, once (the one new place; the strip's rows and cards are not touched by it)
     assert [line.strip() for line in code("v3-item.js") if "SalaAnswerFrame" in line] == [
-        "const a = window.SalaAnswerFrame && typeof SalaAnswerFrame.attach === \"function\" ? SalaAnswerFrame.attach(key, parts.slot, (plain) => { if (cur) { cur.plain = plain; showAsk(); } }) : null;"]
+        "const a = window.SalaAnswerFrame && typeof SalaAnswerFrame.attach === \"function\" ? SalaAnswerFrame.attach(ck, parts.slot, (plain) => { if (cur) { cur.plain = plain; showAsk(); } }) : null;"]
 
 
 def test_the_module_names_no_board_and_posts_to_a_named_origin_only():

@@ -32,3 +32,14 @@ few quick follow-ups while a first answer is still `pending`. Nothing waits for 
 "No open board items of the running sessions are known yet" until the first answer lands. Sessions' names are taken from the live
 registry, so a retired pane stops being asked on the next round.
 
+
+
+**Items of another board.** An item named `<board>#<n>` or `<board>#s<n>` (a line set with `sala motion add --item`) is read and linked on its own board when the boards file lists it (`SALA_WEB_BOARDS`, else `$XDG_CONFIG_HOME/stackshot/boards.toml`); with no such file only this machine's board is known:
+
+```toml
+[boards.harbor]
+url = "http://127.0.0.1:8081"            # or url_file = "<path to a file holding the address>"
+token_file = "~/.config/example/harbor.token"
+web = "https://harbor.example.test"      # where the item's page is linked: <web>/items/<id>
+letters = ["s"]                          # bare letter ids (`s7`) that belong to this board
+```

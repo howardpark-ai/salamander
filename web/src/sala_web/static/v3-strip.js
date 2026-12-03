@@ -13,7 +13,7 @@
 
    The title was a link that opened the board's page in a new tab; it is a `button.wait-link.v3-title` with the same words. Pressing it (a tap, Enter or
    Space) raises `v3:open-item` on the button, which bubbles to the document: detail { key, id, url, title }, `key` the item's number as digits (what
-   api/v3/item/<key> reads; "" when the id holds none), `id` the label as the board wrote it, `url` the link the title had. Nothing else answers it
+   api/v3/item/<key> reads; "" when the id holds none), `ref` the reference as written for an item of another board (api/v3/item/<key>?ref=; "" for the page's own board), `id` the label as the board wrote it, `url` the link the title had. Nothing else answers it
    yet; until a later stage does, a press does nothing, and no window is opened. The answer frame of a row is opened by the row's own arrow, as before.
 
    No owner's name is drawn per row: every row of the panel is the open session's, so the name would say the same on each. How long ago is the line's own time: when a line of the second list was set,
@@ -43,6 +43,8 @@
     b.dataset.id = id;
     b.dataset.key = digits(id, link.getAttribute("href"));
     b.dataset.url = link.getAttribute("href") || "";
+    const ref = subj.closest(".wait-row") ? subj.closest(".wait-row").dataset.ref : "";   // set by app.js for an item of another board
+    if (ref) { b.dataset.ref = ref; if (subj.closest(".wait-row").dataset.home) b.dataset.home = "1"; }
     // the label in place, and the attributes that word it again on a language change
     for (const [k, v] of Object.entries(SalaI18n.attrs("v3.strip.open", { title: link.textContent }, "aria-label"))) b.setAttribute(k, v);
     return b;
@@ -122,7 +124,7 @@
     if (!b || !strip.contains(b)) return;
     b.dispatchEvent(new CustomEvent("v3:open-item", {
       bubbles: true,
-      detail: { key: b.dataset.key, id: b.dataset.id, url: b.dataset.url, title: b.textContent },
+      detail: { key: b.dataset.key, id: b.dataset.id, url: b.dataset.url, title: b.textContent, ref: b.dataset.ref || "", home: !!b.dataset.home },
     }));
   });
 

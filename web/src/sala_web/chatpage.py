@@ -20,6 +20,7 @@ from pathlib import Path
 from . import board as B
 from . import chatpending as PD
 from . import chatturns as CT
+from . import itemref as IR
 from . import motion as MO
 from . import transcript as TR
 
@@ -112,13 +113,24 @@ def with_item(x: dict, known: dict[str, str], web_base: str = "") -> dict:
     """A line of the session's own as the page gets it: a line that names a board item (`item`, set by `sala motion add --item`) carries it as
     {"id", "url"}. The address is the one the lists know; an item they do not know (a completed one has left both) gets its page under the board's
     web address (`web_base`, board.item_url) when one is set, so the number is never dropped; with neither, the line carries no `item`.
-    The text is kept as stored."""
+    A letter id the home lists know (`s9`) also carries `ref` and `home`: the sheet reads that exact id on this board. A reference of another board (itemref.py: `pier#s7`) gets that board's own page address and `ref` (the reference, which the item sheet reads the item by);
+    one that names no board sala knows gets no address (a plain label). The text is kept as stored."""
     row = {k: v for k, v in x.items() if k != "item"}
     item = x.get("item")
     if isinstance(item, str):
         item = B.shown_id(item)   # one id format for every row: a bare number shows as board#N
+    ref = IR.parse(item) if isinstance(item, str) and item not in known else None   # a reference to route (not one the home lists know)
+    route = IR.boards().route(ref) if ref else None
     if item in known:
-        row["item"] = {"id": item, "url": known[item]}
+        # a letter id the home board lists (`s9`) is read by that exact id on the home board, never by its digits and never on the board that lists the letter
+        own = IR.parse(item) if isinstance(item, str) else None
+        home = {"ref": item, "home": True} if own and own.letter and not own.board else {}
+        row["item"] = {"id": item, "url": known[item], **home}
+    elif ref and (route is None or route.board is not None):
+        # a reference of another board: its page on its own board, and the page reads it by the reference (never by the number alone); one sala
+        # cannot read or link is a plain label
+        url = route.page_url() if route else ""
+        row["item"] = {"id": item, "url": url, **({"ref": item} if url else {})}
     elif item and B.item_url(web_base, item):
         row["item"] = {"id": item, "url": B.item_url(web_base, item)}
     return row
