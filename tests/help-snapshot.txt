@@ -576,8 +576,8 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           On a turn the owner did not start that can be a reply he never sees, so the chat session's done without --link prints a warning on stderr (the line is still marked done, exit 0).
   ready   marks an open line ready, by its exact text or by its number in `list`: the work is done; no answer is written ahead, and the owner's tap on the
           row sends you a turn, which you answer then. The line stays OPEN (it is not moved to the done list, and it still counts against the 8) and stores
-          "ready": the time, epoch seconds; a second ready on the same line keeps the first time. The tap sends `[ready-tap] <time it became ready> <the ready word> · <the line>`
-          and a short follow-up question asking how it went, as a new turn of the owner (queued while you work); answer it from live state, with times relative to now. Write only a
+          "ready": the time, epoch seconds; a second ready on the same line keeps the first time. The tap sends `[ready-tap] <time it became ready> ready · <the line>`
+          and two English sentences, as a new turn (queued while you work; the chat never draws it as a bubble); answer about that line from live reads, not from memory, start by naming the line in a few words, with every time relative to now. Write only a
           one-line stub as the final reply of the turn that marks it ready: the chat page keeps that reply out while the line is open. The selector, the lock and the
           refusals are done's (an unknown line, and a line already done, are refused). For any session but the chat session no page shows the line, so ready takes it off, as done does.
   drop    takes a line off outright, by its exact text or its number in `list`, from the strip and from the owner's "my turn" list, in any session

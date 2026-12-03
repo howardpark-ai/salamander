@@ -703,9 +703,14 @@ function chatBackRow(m, now) {
   row.wline.append(el("span", { class: "back-state " + (tapped ? "tapped" : state), ...tx(tapped ? "app.wait.state" : BACK_STATE_WORD[state]) }));
   paintBackRow(row, now);
   chatExactPress(row);
+  if (tapped) {
+    const cancel = el("button", { type: "button", class: "tap-cancel", ...tx("app.wait.cancel") });
+    cancel.addEventListener("click", () => { const d = chatView.data || {}; if (d.session) SalaWaiting.cancelTap(d.session, m.text, m.at); });
+    row.wline.append(cancel);
+  }
   if (state === "ready" && !tapped) {
     // a ready line is pressed as a whole (the board item's link and a title button keep their own press); Enter and Space on the row itself act as a press.
-    // A row whose tap-turn waits (tapped: the session is busy) is not pressed again; its Cancel is on the queued bubble in the chat
+    // A row whose tap-turn waits (tapped: the session is busy) is not pressed again; its Cancel is on the row itself (the turn has no bubble)
     row.setAttribute("role", "button");
     row.setAttribute("tabindex", "0");
     const show = () => tapReady(m);
@@ -716,9 +721,9 @@ function chatBackRow(m, now) {
 }
 // an open line is "working", or "ready" once its session marked it (api/chat `ready`, epoch seconds)
 function chatBackState(m) { return Number.isInteger(m.ready) && m.ready > 0 ? "ready" : "working"; }
-// a tap on a ready row sends the session a NEW turn through the outbox, as the composer does (the same bubble, queued while the session is busy, Cancel only): its title and the time
-// the row became ready, then the question "how did that go earlier?" (Korean, in waiting.js). Nothing was written ahead: the session answers it from where things stand now, at the bottom of the chat, where the page already is.
-// The server takes the row off the list once the session has read the turn (a cancel before that brings the row back; while it waits the row says "Waiting"). One tap a row at a time; a failure says so beside the list.
+// a tap on a ready row sends the session a NEW turn through the outbox, as the composer does (queued while the session is busy): its title and the time the row became ready,
+// then English words for the model (waiting.js readyTapText). The turn is never drawn as a bubble. Nothing was written ahead: the session answers from live reads, at the bottom of the chat.
+// The server takes the row off the list once the session has read the turn (while it waits the row says "Waiting" and has a Cancel; a cancel brings the row back). One tap a row at a time; a failure says so beside the list.
 function tapReady(m) {
   const d = chatView.data || {}, u = chatView.ui, key = JSON.stringify(["tap", m.text, m.at]);
   if (!d.session || chatView.confirming.has(key)) return;
@@ -728,13 +733,9 @@ function tapReady(m) {
   const p = { id: ++pendingSeq, session: d.session, text, images: [], status: "sending", sentAt: Date.now(), ob: true, cid: SalaWaiting.newCid(), reply: { text: m.text, at: m.at, ready: m.ready } };
   state.pending.push(p);
   redrawPending(p);
-  const empty = $("#chat > .empty");
-  if (empty) empty.remove();
-  placeBubble(p.node);
-  pinToBottom();
   SalaWaiting.post(p).finally(() => {
     chatView.confirming.delete(key);
-    if (p.status === "failed") u.onitNote.textContent = tl("chat.onit.fail");
+    if (p.status === "failed") { dropPending(p); u.onitNote.textContent = tl("chat.onit.fail"); }
     loadChatMarks();
   });
 }
@@ -3922,6 +3923,8 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
   if (!older && m.role === "assistant" && m.model) { state.modelInfo = { model: m.model, effort: m.effort || "" }; updateModelLine(); }
   const host = into || $("#chat");
   if (!older && m.role === "user") { const p = matchPending(m, live); if (p) dropPending(p); }
+  // a tap on a ready row is the page's instruction to the session, not the owner's words: its turn is never drawn (the reply under it is)
+  if (m.role === "user" && m.blocks.some((b) => b.kind === "text" && SalaWaiting.isReadyTapText(b.text))) return false;
   // a message made only of thinking and tool calls/results disappears whole when they are hidden (no empty gap)
   const toolsOnly = m.blocks.length > 0 && m.blocks.every((b) => b.kind === "tool_use" || b.kind === "tool_result" || b.kind === "thinking");
   const box = el("div", { class: "msg " + m.role + (toolsOnly ? " tools-only" : ""), "data-uuid": m.uuid });
@@ -4096,6 +4099,8 @@ function dropPending(p, { keepImages = false } = {}) {
 }
 
 function pendingNode(p) {
+  // the turn of a tap on a ready row has no bubble, waiting or failed: what stands in the chat's node list is an empty hidden node (its state is the row's: Waiting, and its Cancel)
+  if (SalaWaiting.isReadyTap(p)) return el("div", { class: "ready-tap-hold", hidden: true });
   const waits = SalaWaiting.waits(p);
   // "pending" keeps a bubble at the bottom: what the transcript gets meanwhile goes in above it (appendToChat)
   const box = el("div", { class: "msg user local " + p.status + (waits ? " waiting" : "") + " pending" });

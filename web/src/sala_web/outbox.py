@@ -282,21 +282,27 @@ def reply_text(line: str, own: str) -> str:
 
 # ── a message that is a tap on a ready row ────────────────────────────────────────────────────────────────
 # The turn the page sends when the owner taps a ready row of the "In progress" list (static/waiting.js readyTapText makes the same text):
-#   [ready-tap] <when the line became ready> <READY_WORD> \u00b7 <the line>
-#   <READY_ASK, the question "how did that go earlier?">
-#   <READY_HINT: one English sentence for the session's model>
-# The session answers it as a new question, from its live state; nothing was written ahead.
+#   [ready-tap] <when the line became ready> ready \u00b7 <the line>
+#   <READY_HINT: two English sentences for the session's model>
+# The session answers it as a new question, from live reads; nothing was written ahead. The turn is the page's instruction, not the owner's words:
+# the page never draws it as a bubble, sent or waiting (static/waiting.js isReadyTapText: any user turn that starts with READY_TAP), and it holds no Hangul, which a language hook would read as the owner writing Korean.
+# An older page sent a header with the Korean ready word (READY_WORD_OLD) and a Korean question (READY_ASK_OLD) in place of the English ones: such a turn is still a tap.
 READY_TAP = "[ready-tap]"
-READY_WORD = "\uc900\ube44\ub428"
-READY_ASK = "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?"   # Korean, as escapes: static/i18n-ko.js is the only file that holds Hangul
-READY_HINT = "Answer now from live state, with every time relative to now."   # static/waiting.js READY_HINT, word for word
+READY_WORD = "ready"
+READY_HINT = ("The owner tapped this ready row. Answer now about this line from live reads, not from memory of what was written earlier: "
+              "start by naming the line in a few words, and give every time relative to now.")   # static/waiting.js READY_HINT, word for word
+READY_WORD_OLD = "\uc900\ube44\ub428"
+READY_ASK_OLD = "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?"   # Korean, as escapes: static/i18n-ko.js is the only file that holds Hangul
+READY_HINT_OLD = "Answer now from live state, with every time relative to now."
 # the time is what the page's chatExactText makes: "09:05 KST", or with the date ("Sun, Nov 22, 15:10 KST"; the page's locale words): ends in HH:MM and a zone label
-_READY_TURN = re.compile(re.escape(READY_TAP) + r" ([^\n\u00b7]{0,30}[0-2]\d:[0-5]\d [^\s\u00b7]{1,12}) " + READY_WORD + " \u00b7 ([^\n]+)\n" + re.escape(READY_ASK) + "\n" + re.escape(READY_HINT))
+_WHEN = r" ([^\n\u00b7]{0,30}[0-2]\d:[0-5]\d [^\s\u00b7]{1,12}) "
+_READY_TURN = re.compile(re.escape(READY_TAP) + _WHEN + READY_WORD + " \u00b7 ([^\n]+)\n" + re.escape(READY_HINT))
+_READY_TURN_OLD = re.compile(re.escape(READY_TAP) + _WHEN + READY_WORD_OLD + " \u00b7 ([^\n]+)\n" + re.escape(READY_ASK_OLD) + "\n" + re.escape(READY_HINT_OLD))
 
 
 def ready_tap_line(text: str) -> str | None:
-    """The ready line a tap's turn names (its header's last part), or None when `text` is not the shape of such a turn."""
-    m = _READY_TURN.fullmatch(text)
+    """The ready line a tap's turn names (its header's last part), or None when `text` is not the shape of such a turn (the current one or the older one)."""
+    m = _READY_TURN.fullmatch(text) or _READY_TURN_OLD.fullmatch(text)
     return m.group(2) if m else None
 
 

@@ -1,7 +1,7 @@
 """A tap on a "Reply ready" row sends the session a new turn (POST /api/outbox/<name> with `reply` {text, at, ready}), against the made-up pane of
 test_outbox_send: no tmux, no browser.
 
-The session finished the work and wrote no answer ahead; the owner's tap asks how it went (a fixed Korean question) and the session answers it then. What a wrong
+The session finished the work and wrote no answer ahead; the owner's tap sends a turn (English words for the model, no Hangul; the chat never draws it) and the session answers about the line then. What a wrong
 answer costs: a row that leaves the list with no turn read (a cancel, a refused send, a failed one), a row that stays after the session read the
 turn (the owner taps again and asks twice), a tap that sends words the session cannot place (no line named), or the old reveal still there. Held here:
 
@@ -36,8 +36,12 @@ LINE = "research on the cache"
 READY = 150
 ROWS = [{"text": LINE, "at": 100, "ready": READY}, {"text": "another topic", "at": 101, "ready": READY + 1}, {"text": "still working", "at": 102}]
 TAP = {"text": LINE, "at": 100, "ready": READY}
-HINT = "Answer now from live state, with every time relative to now."
-TURN = f"[ready-tap] 09:05 KST \uc900\ube44\ub428 · {LINE}\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?\n{HINT}"
+HINT = "The owner tapped this ready row. Answer now about this line from live reads, not from memory of what was written earlier: start by naming the line in a few words, and give every time relative to now."
+TURN = f"[ready-tap] 09:05 KST ready · {LINE}\n{HINT}"
+# the shape an older page sent (a Korean ready word and question, one English sentence): a turn already in flight still names its line
+OLD_ASK = "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?"
+OLD_HINT = "Answer now from live state, with every time relative to now."
+OLD_TURN = f"[ready-tap] 09:05 KST \uc900\ube44\ub428 · {LINE}\n{OLD_ASK}\n{OLD_HINT}"
 
 
 @pytest.fixture(autouse=True)
@@ -70,6 +74,17 @@ def test_a_tap_types_the_turn_as_the_page_made_it_and_the_line_leaves_once_the_s
     assert until(lambda: env.states() == [(TURN, "delivered", None)]), env.states()
     assert until(lambda: lines() == without_tapped()), lines()
     assert LINE not in rows(env) and set(rows(env)) == {"another topic", "still working"}
+
+
+def test_a_turn_of_the_older_shape_still_names_its_line_is_typed_as_it_came_and_the_line_leaves_once_it_is_read(env, lines):
+    r = env.post(OLD_TURN, reply=TAP, cid="c1")
+    assert r.status_code == 200, r.text
+    m = r.json()["message"]
+    assert (m["state"], m["text"], m["reply"]) == ("queued", OLD_TURN, TAP) and env.pane.submitted == [OLD_TURN]
+    assert rows(env)[LINE]["tapped"] is True
+    append(transcript(env), [user_line(OLD_TURN, m["sentAt"] + 400, "00000000-0000-4000-8000-000000000003")])
+    assert until(lambda: env.states() == [(OLD_TURN, "delivered", None)]), env.states()
+    assert until(lambda: lines() == without_tapped()), lines()
 
 
 def test_the_page_asking_twice_or_a_second_tap_while_the_turn_waits_sends_one_turn(env, lines):
@@ -132,9 +147,10 @@ def test_a_line_that_cannot_be_written_still_gets_the_turn_typed_and_the_row_lea
 BAD = [
     ("a plain text", TAP),
     (TURN.replace(LINE, "another topic"), TAP),                                   # names a different line than the reference
-    (TURN.replace("\uc900\ube44\ub428", "ready"), TAP),
-    (TURN.replace("\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?", "how is it?"), TAP),
-    ("[ready-tap] \uc900\ube44\ub428 · " + LINE + "\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?", TAP),
+    (TURN.replace(" ready · ", " finished · "), TAP),
+    (TURN.replace(HINT, "how is it?"), TAP),
+    ("[ready-tap] ready · " + LINE + "\n" + HINT, TAP),                              # no time
+    (OLD_TURN.replace(OLD_ASK, "how is it?"), TAP), (OLD_TURN.rsplit("\n", 1)[0], TAP),   # an old turn with a wrong or missing tail
     (TURN + "\nextra line", TAP),
     (TURN, {**TAP, "ready": "150"}), (TURN, {**TAP, "ready": True}), (TURN, {**TAP, "ready": 0}), (TURN, {**TAP, "ready": -5}),
     (TURN, {**TAP, "ready": 10**12}), (TURN, {"text": LINE, "ready": READY}), (TURN, {**TAP, "text": "two  spaces"}),
@@ -239,8 +255,9 @@ def test_the_page_words_the_turn_as_the_server_checks_it():
 
 def test_the_server_reads_its_own_turn_back_and_nothing_else():
     assert OB.ready_tap_line(TURN) == LINE
-    assert OB.ready_tap_line(f"[ready-tap] Sun, Nov 22, 15:10 KST \uc900\ube44\ub428 · {LINE}\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?\n{HINT}") == LINE, "a time with its date"
-    for bad in ("", LINE, TURN + "\n", "x" + TURN, TURN.replace("[ready-tap]", "[ready tap]"), f"[ready-tap] {'x' * 41} \uc900\ube44\ub428 · {LINE}\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?\n{HINT}",
+    assert OB.ready_tap_line(f"[ready-tap] Sun, Nov 22, 15:10 KST ready · {LINE}\n{HINT}") == LINE, "a time with its date"
+    assert OB.ready_tap_line(OLD_TURN) == LINE, "the older shape still names its line"
+    for bad in ("", LINE, TURN + "\n", "x" + TURN, TURN.replace("[ready-tap]", "[ready tap]"), f"[ready-tap] {'x' * 41} ready · {LINE}\n{HINT}",
                 TURN.rsplit("\n", 1)[0], TURN.replace(HINT, "Do something else."), TURN.replace("09:05 KST", "whenever"), TURN.replace("09:05 KST", "a · b 09:05 KST")):
         assert OB.ready_tap_line(bad) is None, bad
 

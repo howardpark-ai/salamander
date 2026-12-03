@@ -471,6 +471,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .back-state.ready { padding: 0 8px; border-radius: 999px; font-weight: 600; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
 /* a ready row whose tap-turn waits to be read (the session is busy): not pressable again, the state word is the plain "Waiting" */
 #chat-strip-wait .back-row.tapped { --bar: var(--muted); cursor: default; }
+#chat-strip-wait .back-row .tap-cancel { grid-column: 6; grid-row: 1; align-self: center; }   /* the turn has no bubble: its Cancel is on the row, at the end of the first line */
 #chat-strip-wait .back-state.tapped { font-weight: 400; color: var(--muted); }
 #chat-strip-wait .back-row.late { --bar: var(--warn); }
 #chat-strip-wait .back-row.red { --bar: var(--waiting); }
@@ -492,9 +493,9 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .mine-state { flex: none; }
 #chat-strip-wait .mine-result { flex: none; font-size: 12px; line-height: 20px; background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
 #chat-strip-wait .mine-acts { flex: none; display: flex; gap: 8px; }
-#chat-strip-wait :is(.mine-reply, .mine-confirm) { padding: 2px 8px; font-size: 12px; line-height: 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text); cursor: pointer; }
-#chat-strip-wait :is(.mine-reply, .mine-confirm):hover { background: var(--hover); }
-#chat-strip-wait :is(.mine-reply, .mine-confirm):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#chat-strip-wait :is(.mine-reply, .mine-confirm, .tap-cancel) { padding: 2px 8px; font-size: 12px; line-height: 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text); cursor: pointer; }
+#chat-strip-wait :is(.mine-reply, .mine-confirm, .tap-cancel):hover { background: var(--hover); }
+#chat-strip-wait :is(.mine-reply, .mine-confirm, .tap-cancel):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* a strip too narrow for the whole line (a phone's): the title is cut first; then the done mark and the result become a sign each (the words stay in the page for a
    screen reader: a font size of 0 hides nothing from it), so the buttons are never cut off and nothing wraps */
 #chat-strip-wait .wait { container-type: inline-size; }

@@ -1,16 +1,18 @@
 """A tap on a "Reply ready" row asks the session again, in a headless Chromium at 390 x 844 (runs when one is installed, else is skipped).
 
-The rule: the session finished the work and wrote no answer ahead; a tap sends it a NEW user turn through the outbox ("[ready-tap] <time> ... · <line>", the question
-"how did that go" (a fixed Korean sentence) under it, one English sentence for the model) and it answers then, from where things stand now, at the bottom of the chat. The turn shows as a
-bubble whose first line is the row's title as the muted quote, the question under it, the English sentence not shown. When the session is busy the turn queues: the
-bubble has Cancel and no Edit, and the row says Waiting. Once the session has read the turn the row is gone (the server removes the line); a cancel brings the row back.
+The rule: the session finished the work and wrote no answer ahead; a tap sends it a NEW user turn through the outbox ("[ready-tap] <time> ready · <line>", then English
+sentences for the model, no Hangul) and it answers then, from live reads, at the bottom of the chat. The turn is the page's instruction, not the owner's words: it is never
+drawn as a bubble, sent or waiting. When the session is busy the turn queues: the row says Waiting and carries the Cancel itself. Once the session has read the turn the row
+is gone (the server removes the line); a cancel brings the row back.
 Held here, with the outbox answered in the page (the server's own side is test_chat_ready_tap.py), the other calls real:
   - one tap posts exactly one turn of that shape, to the chat session, and the page stays on the chat view (no jump, no hash change);
-  - the bubble: the title as the quote, the question, the English sentence in the page but hidden; it lands in view at the chat's bottom with no scrolling;
-  - queued: Cancel only, the row says Waiting, is no button and a second tap posts nothing;
-  - Cancel: the row is a plain "Reply ready" row again and the bubble is gone;
+  - no bubble: nothing of the turn is in the chat after the tap, and a tap's turn in the transcript (the new shape and the old one) is not drawn either, while a
+    message that only mentions the tag mid-text is;
+  - queued: the row says Waiting with a Cancel on the row, is no button and a second tap posts nothing;
+  - Cancel on the row: the row is a plain "Reply ready" row again;
   - read by the session: the row leaves In progress and the count with it.
-What a wrong answer costs: a tap that does nothing visible, a second turn sent for one tap, or a row that stays after its question was answered. All names are invented."""
+What a wrong answer costs: a tap that does nothing visible, a second turn sent for one tap, a bubble of words the owner did not write, or a row that stays after its question
+was answered. All names are invented."""
 
 from __future__ import annotations
 
@@ -28,13 +30,11 @@ ROWS = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')]"
 ROW = f"{ROWS}.find((x) => x.textContent.includes('{ROW_TEXT}'))"
 PRESS = f"(() => {{ const r = {ROW}; if (!r) return false; r.click(); return true; }})()"
 ROW_STATE = f"(() => {{ const r = {ROW}; return r ? [r.querySelector('.back-state').textContent, r.className.includes('tapped'), r.getAttribute('role'), r.getAttribute('tabindex')] : null; }})()"
-BUBBLE = """(() => { const all = [...document.querySelectorAll('#chat > .msg.local')], n = all[all.length - 1];
-  if (!n) return null;
-  const b = n.querySelector('.bubble'), q = n.querySelector('.cl-answer-q'), ask = n.querySelector('.ready-ask'), hint = n.querySelector('.ready-hint'), box = n.getBoundingClientRect();
-  return { count: all.length, quote: q ? q.textContent : null, ask: ask ? ask.textContent : null, hint: hint ? hint.textContent : null,
-           hintShown: hint ? hint.getClientRects().length > 0 : null, shownText: b.innerText, cls: n.className,
-           line: n.querySelector('.waiting-line .st span')?.textContent || '', buttons: [...n.querySelectorAll('.note-actions button:not(.send-now-help)')].map((x) => x.textContent),
-           inView: box.top >= 0 && box.bottom <= innerHeight + 0.5, lastInChat: n === document.querySelector('#chat').lastElementChild }; })()"""
+# anything of a tap's turn in the chat: a bubble of the page's own (#chat > .msg.local), or a node that holds the tag or the model's sentences, or a shown placeholder
+DRAWN = """(() => ({ local: document.querySelectorAll('#chat > .msg.local').length,
+  text: [...document.querySelectorAll('#chat *')].filter((n) => /ready-tap|The owner tapped this ready row/.test(n.textContent) && !n.querySelector('*')).length,
+  holdShown: [...document.querySelectorAll('#chat > .ready-tap-hold')].some((n) => n.getClientRects().length > 0) }))()"""
+ROW_CANCEL = f"(() => {{ const r = {ROW}; const b = r && r.querySelector('.tap-cancel'); return b ? b.textContent : null; }})()"
 
 # the outbox and the strip's read answered in the page: a POST is queued (a busy session), a cancel waits for `__answer`, the row says what the "server" would
 STUB = """(() => { window.__posts = []; window.__box = []; window.__tapped = false; window.__read = false; const real = window.fetch;
@@ -81,50 +81,52 @@ def test_one_tap_posts_one_new_turn_of_the_shape_the_server_checks_and_stays_on_
     time.sleep(0.5)
     posts = browser.evaluate("window.__posts")
     assert len(posts) == 1 and posts[0]["url"] == f"api/outbox/{served['name']}", posts
-    lines = posts[0]["body"]["text"].split("\n")
-    assert len(lines) == 3 and lines[0].startswith("[ready-tap] ") and lines[0].endswith(f" \uc900\ube44\ub428 · {ROW_TEXT}"), lines
-    assert lines[1] == "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?" and lines[2].startswith("Answer now from live state"), lines
+    text = posts[0]["body"]["text"]
+    lines = text.split("\n")
+    assert len(lines) == 2 and lines[0].startswith("[ready-tap] ") and lines[0].endswith(f" ready · {ROW_TEXT}"), lines
+    assert lines[1].startswith("The owner tapped this ready row.") and "relative to now" in lines[1], lines
+    assert all(ord(c) < 0x1100 for c in text), "no Hangul in the turn"
     assert browser.evaluate(WHERE) == where, "no jump to a place in the thread"
 
 
-def test_the_bubble_quotes_the_title_asks_the_question_hides_the_english_and_lands_in_view_at_the_bottom(served, browser, monkeypatch):
+def test_a_tap_draws_no_bubble_and_nothing_stands_in_its_place(served, browser, monkeypatch):
     stage(served)
     tapped_page(browser, served, monkeypatch)
     browser.evaluate("document.querySelector('#chat').lastElementChild.scrollIntoView(); ''")
     assert browser.evaluate(PRESS) is True
-    assert wait_for(browser, f"({BUBBLE}) && ({BUBBLE}).quote === '{ROW_TEXT}'", 10.0)
-    got = browser.evaluate(BUBBLE)
-    assert got["ask"] == "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?" and got["hint"].startswith("Answer now") and got["hintShown"] is False, got
-    assert "Answer now" not in got["shownText"] and "[ready-tap]" not in got["shownText"] and got["shownText"].startswith(ROW_TEXT), got
-    assert got["lastInChat"] is True and got["inView"] is True, got
+    assert wait_for(browser, "window.__posts.length >= 1", 10.0)
+    assert wait_for(browser, f"{ROW_STATE}?.[0] === 'Waiting'", 10.0), "the busy case keeps the row's waiting state"
+    time.sleep(0.5)
+    got = browser.evaluate(DRAWN)
+    assert got["local"] == 0 and got["text"] == 0 and got["holdShown"] is False, got
 
 
-def test_a_busy_session_queues_the_turn_cancel_only_no_edit_the_row_says_waiting_and_a_second_tap_posts_nothing(served, browser, monkeypatch):
+def test_a_busy_session_queues_the_turn_the_row_says_waiting_and_carries_the_cancel_and_a_second_tap_posts_nothing(served, browser, monkeypatch):
     stage(served)
     tapped_page(browser, served, monkeypatch)
     assert browser.evaluate(PRESS) is True
     assert wait_for(browser, f"{ROW_STATE}?.[0] === 'Waiting'", 10.0), browser.evaluate(ROW_STATE)
-    state = browser.evaluate(ROW_STATE)
-    assert state == ["Waiting", True, None, None], "no longer a button"
-    got = browser.evaluate(BUBBLE)
-    assert got["line"] == "Waiting" and got["buttons"] == ["Cancel"], got
+    assert browser.evaluate(ROW_STATE) == ["Waiting", True, None, None], "no longer a button"
+    assert wait_for(browser, f"{ROW_CANCEL} === 'Cancel'", 10.0), "the Cancel is on the row: the turn has no bubble"
+    assert browser.evaluate(DRAWN)["local"] == 0
     browser.evaluate(PRESS)
     time.sleep(0.5)
     assert len(browser.evaluate("window.__posts")) == 1, "a second tap while the turn waits sends nothing"
 
 
-def test_cancel_takes_the_turn_back_and_the_row_is_a_plain_ready_row_again(served, browser, monkeypatch):
+def test_the_rows_cancel_takes_the_turn_back_and_the_row_is_a_plain_ready_row_again(served, browser, monkeypatch):
     stage(served)
     tapped_page(browser, served, monkeypatch)
     assert browser.evaluate(PRESS) is True
-    assert wait_for(browser, f"{ROW_STATE}?.[0] === 'Waiting'", 10.0)
-    browser.evaluate("([...document.querySelectorAll('#chat > .msg.local')].pop().querySelector('.note-actions button')).click(); ''")
+    assert wait_for(browser, f"{ROW_CANCEL} === 'Cancel'", 10.0)
+    browser.evaluate(f"({ROW}).querySelector('.tap-cancel').click(); ''")
     assert wait_for(browser, "typeof window.__answer === 'function'", 10.0)
     gone = {"ok": True, "messages": []}
     browser.evaluate(f"__answer(200, {json.dumps(gone)}); ''")
     assert wait_for(browser, f"{ROW_STATE}?.[0] === 'Reply ready'", 10.0), browser.evaluate(ROW_STATE)
     assert browser.evaluate(ROW_STATE) == ["Reply ready", False, "button", "0"]
-    assert wait_for(browser, "document.querySelectorAll('#chat > .msg.local').length === 0", 10.0)
+    assert browser.evaluate(ROW_CANCEL) is None
+    assert browser.evaluate(DRAWN)["local"] == 0
 
 
 def test_once_the_session_has_read_the_turn_the_row_leaves_in_progress(served, browser, monkeypatch):
@@ -155,5 +157,30 @@ def test_a_tap_on_a_derived_ready_row_posts_the_turn_with_the_row_as_its_referen
     time.sleep(0.5)
     posts = browser.evaluate("window.__posts")
     body = posts[0]["body"]
-    assert len(posts) == 1 and body["text"].split("\n")[0].endswith(f" \uc900\ube44\ub428 · {reply}"), posts
+    assert len(posts) == 1 and body["text"].split("\n")[0].endswith(f" ready · {reply}"), posts
     assert body["reply"]["text"] == reply and body["reply"]["ready"] == body["reply"]["at"] and body["reply"]["ready"] > now - 60, body["reply"]
+
+
+def tap_turns_in_the_transcript(served, now: int) -> None:
+    iso = lambda sec: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(sec))   # noqa: E731
+    user = lambda text, sec, uuid: json.dumps({"type": "user", "uuid": uuid, "timestamp": iso(sec), "origin": {"kind": "human"}, "promptSource": "typed", "message": {"role": "user", "content": text}}) + "\n"   # noqa: E731
+    asst = lambda text, sec, uuid: json.dumps({"type": "assistant", "uuid": uuid, "timestamp": iso(sec), "message": {"role": "assistant", "model": "m", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}) + "\n"   # noqa: E731
+    new = "[ready-tap] 09:05 KST ready \u00b7 Ready line\nThe owner tapped this ready row. Answer now about this line from live reads."
+    old = "[ready-tap] 09:05 KST \uc900\ube44\ub428 \u00b7 Ready line\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?\nAnswer now from live state, with every time relative to now."
+    transcript_file(served).write_text("".join(filler_line(f"u-{i}", (now - 3000 + i * 20) * 1000) for i in range(40))
+                                       + user(old, now - 90, "t-old") + asst("Answer to the old turn.", now - 80, "a-old")
+                                       + user(new, now - 60, "t-new") + asst("Answer to the new turn.", now - 50, "a-new")
+                                       + user("please look at the [ready-tap] marker in this note", now - 40, "t-mid") + asst("Answer to the plain note.", now - 30, "a-mid"))
+
+
+def test_a_tap_turn_in_the_transcript_is_not_drawn_in_either_shape_and_a_message_that_only_mentions_the_tag_is(served, browser, monkeypatch):
+    now = int(time.time())
+    tap_turns_in_the_transcript(served, now)
+    write_motion(served["settings"].motion_dir, served["name"], [])   # no open ready line: the session's replies are not held
+    open_chat_view(browser, served, monkeypatch, ONIT_TAB)
+    assert wait_for(browser, "document.querySelector('#chat')?.innerText.includes('Answer to the plain note.')", 15.0), browser.evaluate("document.querySelector('#chat')?.innerText")
+    shown = browser.evaluate("[...document.querySelectorAll('#chat .msg.user .bubble')].map((n) => n.innerText).filter((t) => !t.startsWith('x'))")
+    assert shown == ["please look at the [ready-tap] marker in this note"], shown
+    text = browser.evaluate("document.querySelector('#chat').innerText")
+    assert "The owner tapped" not in text and "Answer now" not in text, "the model's sentences are not drawn"
+    assert "Answer to the old turn." in text and "Answer to the new turn." in text, "the replies stay"

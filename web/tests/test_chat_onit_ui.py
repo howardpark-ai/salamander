@@ -28,7 +28,7 @@ second list is what the chat session has promised to report back and has not yet
   - a row says its state after its time: "Working" for an open line and "Reply ready" (the accent pill, the accent left border, a button for the keyboard and a
     screen reader) for one the session marked ready; a press or Enter on a ready row sends the session a new turn through the outbox (and lights no reply: there is no jump),
     a turn that fails says so and leaves the row plain, and the board item's link inside a ready row does not press the row;
-  - what a tap does after it (the bubble, Waiting, Cancel, the row leaving) is test_chat_ready_row_tap_ui.py.
+  - what a tap does after it (no bubble, Waiting, the row's Cancel, the row leaving) is test_chat_ready_row_tap_ui.py.
 
 What a wrong answer costs: a promise nobody sees, a bar that pushes the thread off a phone, a list the keyboard cannot reach, a page that scrolls sideways, a chat
 change that leaks into every session's view. Runs in a headless Chromium when one is installed (conftest.py: `served`, `browser`), else is skipped; GitHub CI runs
@@ -852,7 +852,7 @@ def test_a_press_on_a_ready_row_sends_one_turn_lights_no_reply_and_the_console_s
     assert wait_for(browser, "window.__posts.length === 1", 5.0)
     time.sleep(0.3)
     posts = browser.evaluate("window.__posts")
-    assert len(posts) == 1 and posts[0].split("\n")[0].startswith("[ready-tap] ") and posts[0].split("\n")[0].endswith(" \uc900\ube44\ub428 · Ready, second"), posts
+    assert len(posts) == 1 and posts[0].split("\n")[0].startswith("[ready-tap] ") and posts[0].split("\n")[0].endswith(" ready · Ready, second"), posts
     assert browser.evaluate("[window.__errs, document.querySelectorAll('.search-hit').length]") == [[], 0]
 
 
@@ -874,7 +874,9 @@ def test_a_press_a_tap_or_a_key_on_a_ready_row_sends_a_turn_each_time_and_the_it
     ready = ROW % json.dumps("Ready line")
     browser.evaluate(ready + ".click(); ''")
     assert wait_for(browser, "window.__posts.length === 1", 5.0)
-    assert browser.evaluate("window.__posts[0]").endswith(" \uc900\ube44\ub428 · Ready line\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?\nAnswer now from live state, with every time relative to now.")
+    turn = browser.evaluate("window.__posts[0]")
+    assert turn.split("\n")[0].endswith(" ready · Ready line") and turn.split("\n")[1].startswith("The owner tapped this ready row."), turn
+    assert all(ord(c) < 0x1100 for c in turn), "no Hangul in the turn"
     # a working row is no button
     browser.evaluate(ROW % json.dumps("Working line") + ".click(); ''")
     time.sleep(0.2)

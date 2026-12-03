@@ -259,8 +259,10 @@ none itself):
                                   to that line: it is typed with the line quoted in front of it, is never pressed as a key, and once taken
                                   (not failed) removes that done line and no other (400: another session, a slash command, a bad shape).
                                   With "ready" in it ({"text", "at", "ready": <seconds the row became ready>}: a tap on a ready row, the text the
-                                  header and the question static/waiting.js readyTapText makes; outbox.READY_TAP) the message is the turn that asks the
-                                  session how that line went: kept like any message (queued while the session works, withdrawn by a cancel) and the line
+                                  header and the English sentences static/waiting.js readyTapText makes; outbox.READY_TAP; a turn of the older shape, with
+                                  the Korean word and question, still names its line) the message is the turn that asks the
+                                  session to answer about that line from live reads; the page draws no bubble for it: kept like any message
+                                  (queued while the session works, withdrawn by a cancel) and the line
                                   is removed only when the session has read the turn. A second tap on a line whose turn waits or was read gives that
                                   turn's own answer
   POST /api/outbox/<name>/<id>/cancel   take a held or failed message back (409 tooLate once it is typed). A queued one (sent to a
