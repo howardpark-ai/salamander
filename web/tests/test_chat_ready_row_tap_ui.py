@@ -2,12 +2,12 @@
 
 The rule: the session finished the work and wrote no answer ahead; a tap sends it a NEW user turn through the outbox ("[ready-tap] <time> ready · <line>", then English
 sentences for the model, no Hangul) and it answers then, from live reads, at the bottom of the chat. The turn is the page's instruction, not the owner's words: it is never
-drawn as a bubble, sent or waiting. When the session is busy the turn queues: the row says Waiting and carries the Cancel itself. Once the session has read the turn the row
+drawn as it is: only as a short muted bubble of the owner's side ("↩ <ref> <line>"), sent or waiting. When the session is busy the turn queues: the row says Waiting and carries the Cancel itself. Once the session has read the turn the row
 is gone (the server removes the line); a cancel brings the row back.
 Held here, with the outbox answered in the page (the server's own side is test_chat_ready_tap.py), the other calls real:
   - one tap posts exactly one turn of that shape, to the chat session, and the page stays on the chat view (no jump, no hash change);
-  - no bubble: nothing of the turn is in the chat after the tap, and a tap's turn in the transcript (the new shape and the old one) is not drawn either, while a
-    message that only mentions the tag mid-text is;
+  - the bubble: after the tap the chat holds one short muted bubble ("↩ <line>") and nothing of the raw turn, and a tap's turn in the transcript (the new shape and the old one)
+    is drawn the same way, while a message that only mentions the tag mid-text is drawn as written; with a board item the id in the bubble is a link, at 390 and 1280 px;
   - queued: the row says Waiting with a Cancel on the row, is no button and a second tap posts nothing;
   - Cancel on the row: the row is a plain "Reply ready" row again;
   - read by the session: the row leaves In progress and the count with it.
@@ -19,10 +19,13 @@ from __future__ import annotations
 import json
 import time
 
+import pytest
+
 from conftest import transcript_file
 from test_board_items_ui import wait_for
 from test_chat_motion_done import filler_line, write_motion
-from test_chat_onit_ui import ONIT_TAB
+from test_chat_onit_ui import ONIT_TAB, SPY_POST, open_states
+from test_chat_onit_ui import ROW as ONIT_ROW
 from test_chat_reply_ready_chat_view_ui import WHERE, open_chat_view
 
 ROW_TEXT = "Ready line"
@@ -30,10 +33,10 @@ ROWS = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')]"
 ROW = f"{ROWS}.find((x) => x.textContent.includes('{ROW_TEXT}'))"
 PRESS = f"(() => {{ const r = {ROW}; if (!r) return false; r.click(); return true; }})()"
 ROW_STATE = f"(() => {{ const r = {ROW}; return r ? [r.querySelector('.back-state').textContent, r.className.includes('tapped'), r.getAttribute('role'), r.getAttribute('tabindex')] : null; }})()"
-# anything of a tap's turn in the chat: a bubble of the page's own (#chat > .msg.local), or a node that holds the tag or the model's sentences, or a shown placeholder
+# the page's own bubbles of a tap (the short muted one, ".bubble.ready-tap") and the chat's nodes that hold the raw turn (the tag or the model's sentences)
 DRAWN = """(() => ({ local: document.querySelectorAll('#chat > .msg.local').length,
-  text: [...document.querySelectorAll('#chat *')].filter((n) => /ready-tap|The owner tapped this ready row/.test(n.textContent) && !n.querySelector('*')).length,
-  holdShown: [...document.querySelectorAll('#chat > .ready-tap-hold')].some((n) => n.getClientRects().length > 0) }))()"""
+  bubbles: [...document.querySelectorAll('#chat .msg.user .bubble.ready-tap')].map((n) => n.innerText),
+  raw: [...document.querySelectorAll('#chat *')].filter((n) => /ready-tap\\]|The owner tapped this ready row/.test(n.textContent) && !n.querySelector('*')).length }))()"""
 ROW_CANCEL = f"(() => {{ const r = {ROW}; const b = r && r.querySelector('.tap-cancel'); return b ? b.textContent : null; }})()"
 
 # the outbox and the strip's read answered in the page: a POST is queued (a busy session), a cancel waits for `__answer`, the row says what the "server" would
@@ -89,7 +92,7 @@ def test_one_tap_posts_one_new_turn_of_the_shape_the_server_checks_and_stays_on_
     assert browser.evaluate(WHERE) == where, "no jump to a place in the thread"
 
 
-def test_a_tap_draws_no_bubble_and_nothing_stands_in_its_place(served, browser, monkeypatch):
+def test_a_tap_draws_the_short_bubble_of_its_line_and_never_the_raw_turn(served, browser, monkeypatch):
     stage(served)
     tapped_page(browser, served, monkeypatch)
     browser.evaluate("document.querySelector('#chat').lastElementChild.scrollIntoView(); ''")
@@ -98,7 +101,7 @@ def test_a_tap_draws_no_bubble_and_nothing_stands_in_its_place(served, browser, 
     assert wait_for(browser, f"{ROW_STATE}?.[0] === 'Waiting'", 10.0), "the busy case keeps the row's waiting state"
     time.sleep(0.5)
     got = browser.evaluate(DRAWN)
-    assert got["local"] == 0 and got["text"] == 0 and got["holdShown"] is False, got
+    assert got["bubbles"] == [f"↩ {ROW_TEXT}"] and got["raw"] == 0, got
 
 
 def test_a_busy_session_queues_the_turn_the_row_says_waiting_and_carries_the_cancel_and_a_second_tap_posts_nothing(served, browser, monkeypatch):
@@ -173,14 +176,33 @@ def tap_turns_in_the_transcript(served, now: int) -> None:
                                        + user("please look at the [ready-tap] marker in this note", now - 40, "t-mid") + asst("Answer to the plain note.", now - 30, "a-mid"))
 
 
-def test_a_tap_turn_in_the_transcript_is_not_drawn_in_either_shape_and_a_message_that_only_mentions_the_tag_is(served, browser, monkeypatch):
+def test_a_tap_turn_in_the_transcript_is_drawn_short_in_either_shape_and_a_message_that_only_mentions_the_tag_as_written(served, browser, monkeypatch):
     now = int(time.time())
     tap_turns_in_the_transcript(served, now)
     write_motion(served["settings"].motion_dir, served["name"], [])   # no open ready line: the session's replies are not held
     open_chat_view(browser, served, monkeypatch, ONIT_TAB)
     assert wait_for(browser, "document.querySelector('#chat')?.innerText.includes('Answer to the plain note.')", 15.0), browser.evaluate("document.querySelector('#chat')?.innerText")
     shown = browser.evaluate("[...document.querySelectorAll('#chat .msg.user .bubble')].map((n) => n.innerText).filter((t) => !t.startsWith('x'))")
-    assert shown == ["please look at the [ready-tap] marker in this note"], shown
+    assert shown == ["↩ Ready line", "↩ Ready line", "please look at the [ready-tap] marker in this note"], shown
     text = browser.evaluate("document.querySelector('#chat').innerText")
-    assert "The owner tapped" not in text and "Answer now" not in text, "the model's sentences are not drawn"
+    assert "The owner tapped" not in text and "Answer now" not in text and "[ready-tap] 09" not in text, "the model's sentences and the tag are not drawn"
     assert "Answer to the old turn." in text and "Answer to the new turn." in text, "the replies stay"
+
+
+LINK_STATE = """(() => { const b = document.querySelector('#chat .msg.user .bubble.ready-tap'), a = b && b.querySelector('a');
+  const box = b && b.getBoundingClientRect(), doc = document.documentElement;
+  return { text: b ? b.innerText : null, href: a ? a.getAttribute('href') : null, anchor: a ? a.innerText : null, colour: b ? getComputedStyle(b).color : null,
+           inside: !!b && box.left >= 0 && box.right <= doc.clientWidth, raw: /ready-tap\\]/.test(document.querySelector('#chat').innerText) }; })()"""
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_a_tap_on_a_row_with_an_item_draws_a_muted_bubble_that_starts_with_the_arrow_and_links_the_board_id(served, browser, monkeypatch, width):
+    open_states(browser, served, monkeypatch, (width, 844))
+    browser.evaluate(SPY_POST)
+    browser.evaluate((ONIT_ROW % json.dumps("Item line")) + ".click(); ''")
+    assert wait_for(browser, "window.__posts.length === 1", 5.0)
+    assert wait_for(browser, "!!document.querySelector('#chat .msg.user .bubble.ready-tap')", 5.0)
+    got = browser.evaluate(LINK_STATE)
+    assert got["text"] == "↩ demo#7 Item line", got
+    assert got["anchor"] == "demo#7" and got["href"], got
+    assert got["raw"] is False and got["inside"] is True, got

@@ -337,7 +337,7 @@ window.SALA_I18N_EN = {
   "chat.onit.late": "{n} open over 3 hours",
   "chat.onit.line": "On it · {n}",
   "chat.onit.none": "Nothing in progress right now",
-  "chat.onit.note": "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap draws no message of its own; if the session is busy, Cancel on the row takes it back.",
+  "chat.onit.note": "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap shows only a short bubble marked with an arrow on your side, and nothing else of its own text; if the session is busy, Cancel on the row takes it back.",
   "chat.onit.ready": "Reply ready",
   "chat.onit.tabs": "Chat lists",
   "chat.onit.working": "Working",

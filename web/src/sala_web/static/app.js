@@ -722,7 +722,7 @@ function chatBackRow(m, now) {
 // an open line is "working", or "ready" once its session marked it (api/chat `ready`, epoch seconds)
 function chatBackState(m) { return Number.isInteger(m.ready) && m.ready > 0 ? "ready" : "working"; }
 // a tap on a ready row sends the session a NEW turn through the outbox, as the composer does (queued while the session is busy): its title and the time the row became ready,
-// then English words for the model (waiting.js readyTapText). The turn is never drawn as a bubble. Nothing was written ahead: the session answers from live reads, at the bottom of the chat.
+// then English words for the model (waiting.js readyTapText). The turn is drawn only as a short muted bubble (tapBubble). Nothing was written ahead: the session answers from live reads, at the bottom of the chat.
 // The server takes the row off the list once the session has read the turn (while it waits the row says "Waiting" and has a Cancel; a cancel brings the row back). One tap a row at a time; a failure says so beside the list.
 function tapReady(m) {
   const d = chatView.data || {}, u = chatView.ui, key = JSON.stringify(["tap", m.text, m.at]);
@@ -730,6 +730,7 @@ function tapReady(m) {
   chatView.confirming.add(key);
   u.onitNote.textContent = "";
   const text = SalaWaiting.readyTapText(m.text, chatExactText(m.ready, Date.now()), m.item ? m.item.ref || m.item.id : "");
+  if (m.item && m.item.url) tapRefUrls.set(m.item.ref || m.item.id, m.item.url);
   const p = { id: ++pendingSeq, session: d.session, text, images: [], status: "sending", sentAt: Date.now(), ob: true, cid: SalaWaiting.newCid(), reply: { text: m.text, at: m.at, ready: m.ready } };
   state.pending.push(p);
   redrawPending(p);
@@ -830,6 +831,7 @@ function chatWaitRow(w, tagNew = true) {
   row.wline = wline;
   // the first list is this board's own: a letter id there (`s9`) is read on this board by that exact id, as the server marks it for a line of the lists
   if (!w.ref && /^[a-z][1-9][0-9]{0,8}$/.test(w.id || "")) { w.ref = w.id; w.home = true; }
+  if (w.url && (w.ref || w.id)) tapRefUrls.set(w.ref || w.id, w.url);   // a tap's bubble links its board id to this address
   if (w.ref) { row.dataset.ref = w.ref; if (w.home) row.dataset.home = "1"; }   // an item of another board: the strip opens it by this reference, never by its number alone
   return row;
 }
@@ -3921,13 +3923,21 @@ function updateModelLine() {
 // into: a detached host the message goes into instead of the chat (a reset builds its fragment there); tools: that
 // host's tool calls by id, so a result finds its call without a scan of everything rendered before it
 // older: m is from a page before the ones shown (loadOlder): it says nothing of the current model and answers no pending bubble
+// A tap on a ready row is the page's instruction to the session, and the owner sees a short, muted bubble of it ("↩ <ref> <line>", waiting.js readyTapShort) instead: the
+// server gives the transcript's copy that way already (block.tap, outbox.py tap_view); a raw turn (this page's own pending one) is shortened here. The board id in it is a link
+// when the page knows the item's address (a row of the list it was tapped on gave it: tapRefUrls); else it is plain text.
+const tapRefUrls = new Map();
+const isTapBlock = (b) => b.kind === "text" && (b.tap === true || SalaWaiting.isReadyTapText(b.text));
+function tapBubble(short) {
+  const m = /^(\S+) (\S+) (.+)$/.exec(short), url = m && tapRefUrls.get(m[2]);
+  const kids = url ? [document.createTextNode(m[1] + " "), el("a", { href: url, ...linkTarget(url), text: m[2] }), document.createTextNode(" " + m[3])] : [document.createTextNode(short)];
+  return el("div", { class: "bubble ready-tap" }, ...kids);
+}
 function renderMessage(m, { live = false, into = null, tools = null, older = false } = {}) {
   if (m.role === "kept") return renderKept(m, into);
   if (!older && m.role === "assistant" && m.model) { state.modelInfo = { model: m.model, effort: m.effort || "" }; updateModelLine(); }
   const host = into || $("#chat");
   if (!older && m.role === "user") { const p = matchPending(m, live); if (p) dropPending(p); }
-  // a tap on a ready row is the page's instruction to the session, not the owner's words: its turn is never drawn (the reply under it is)
-  if (m.role === "user" && m.blocks.some((b) => b.kind === "text" && SalaWaiting.isReadyTapText(b.text))) return false;
   // a message made only of thinking and tool calls/results disappears whole when they are hidden (no empty gap)
   const toolsOnly = m.blocks.length > 0 && m.blocks.every((b) => b.kind === "tool_use" || b.kind === "tool_result" || b.kind === "thinking");
   const box = el("div", { class: "msg " + m.role + (toolsOnly ? " tools-only" : ""), "data-uuid": m.uuid });
@@ -3937,7 +3947,8 @@ function renderMessage(m, { live = false, into = null, tools = null, older = fal
   for (const b of m.blocks) {
     switch (b.kind) {
       case "text":
-        if (m.role === "user") box.append(el("div", { class: "bubble" }, ...SalaQuote.userParts(b.text, linkNodes, userNodes)));
+        if (m.role === "user" && isTapBlock(b)) box.append(tapBubble(b.tap ? b.text : SalaWaiting.readyTapShort(b.text)));   // a tap on a ready row: its short form, never the turn
+        else if (m.role === "user") box.append(el("div", { class: "bubble" }, ...SalaQuote.userParts(b.text, linkNodes, userNodes)));
         else box.append(...replyNodes(b.text, b === lastText, b.localImages));
         texts.push(b.text);
         if (b.truncated) box.append(truncNote(b));
@@ -4058,6 +4069,7 @@ const isBang = (t) => /^\s*!/.test(String(t || ""));
 const bangCmd = (t) => String(t || "").replace(/^\s*!\s*/, "").replace(/\s+/g, " ").trim();
 
 // live: m is a new line from the stream (not the replay in a reset), so it may take the fallback below
+const tapShort = (t) => (SalaWaiting.isReadyTapText(t) ? SalaWaiting.readyTapShort(t) : t);
 function matchPending(m, live) {
   const first = SalaWaiting.firstSeen(m.uuid);
   const bang = m.blocks.find((b) => b.kind === "command" && isBang(b.text));
@@ -4068,7 +4080,7 @@ function matchPending(m, live) {
       && (Number.isNaN(bts) || bts >= p.sentAt - 120000)) || null;
   }
   const texts = m.blocks.filter((b) => b.kind === "text").map((b) => b.text);
-  const t = normText(texts.join("\n"));
+  const t = normText(texts.map(tapShort).join("\n"));
   const n = m.blocks.filter((b) => b.kind === "image").length;
   if (!t && !n) return null;
   const ts = Date.parse(m.sentTs || m.ts || "");   // sentTs: a message read mid-turn, whose ts (shown) is when Claude read it
@@ -4077,7 +4089,7 @@ function matchPending(m, live) {
     if (p.ob && !first) return false;
     // an older identical prompt is not this one (once the server has the message, its time is the transcript's clock: little slack)
     if (!Number.isNaN(ts) && ts < p.sentAt - (p.mid ? 5000 : 120000)) return false;
-    const pt = normText(p.sent || p.text);
+    const pt = normText(tapShort(p.sent || p.text));
     if (!pt && !t) return p.images.length === n;
     // a long prompt may come back truncated (TEXT_LIMIT): compare the start
     return pt === t || (pt.length >= 40 && t.length >= 40 && pt.slice(0, 200) === t.slice(0, 200));
@@ -4102,8 +4114,8 @@ function dropPending(p, { keepImages = false } = {}) {
 }
 
 function pendingNode(p) {
-  // the turn of a tap on a ready row has no bubble, waiting or failed: what stands in the chat's node list is an empty hidden node (its state is the row's: Waiting, and its Cancel)
-  if (SalaWaiting.isReadyTap(p)) return el("div", { class: "ready-tap-hold", hidden: true });
+  // the turn of a tap on a ready row is the short muted bubble (tapBubble) while it waits too: nothing else of it is drawn here (its state is the row's: Waiting, and its Cancel)
+  if (SalaWaiting.isReadyTap(p)) return el("div", { class: "msg user local pending ready-tap-msg " + p.status }, tapBubble(SalaWaiting.readyTapShort(p.sent || p.text)));
   const waits = SalaWaiting.waits(p);
   // "pending" keeps a bubble at the bottom: what the transcript gets meanwhile goes in above it (appendToChat)
   const box = el("div", { class: "msg user local " + p.status + (waits ? " waiting" : "") + " pending" });

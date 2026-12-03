@@ -1,15 +1,16 @@
-"""The turn a tap on a ready row sends is the page's instruction to the session, not the owner's words (node, no browser; the page's side in a real
-browser is test_chat_ready_row_tap_ui.py).
+"""The turn a tap on a ready row sends is the page's instruction to the session, and the owner sees a short muted bubble of it instead (node, no browser; the page's side in a
+real browser is test_chat_ready_row_tap_ui.py, the server's view of it is test_chat_ready_tap_view.py).
 
 What a wrong answer costs: a bubble of words the owner did not write (the tap's header and its model-facing sentences on the owner's side of the chat), a turn that holds
-Hangul (a language hook reads that as the owner writing Korean), a turn the server cannot read back to its line, or a real message of the owner's that vanishes because it
+Hangul (a language hook reads that as the owner writing Korean), a turn the server cannot read back to its line, or a real message of the owner's that changes because it
 mentions the tag. Held here:
 
 - the turn text has no Hangul at all, and the page's text is the server's: `readyTapText` round-trips through `ready_tap_line`, the server's constants are the page's words;
 - a user turn is a tap's when its text starts with the tag, whatever follows (the older shape with the Korean word and question too); a message that only mentions the tag
   further in is none;
-- the transcript's copy of a tap's turn is not drawn (new shape, old shape), and a message that only mentions the tag is;
-- the page's own pending turn of a tap is an empty hidden node in both its states (sending, waiting), never a bubble; a plain message's is a bubble.
+- the short form the page makes (`readyTapShort`) is the server's `ready_tap_short` for every shape, an empty line and the bare tag included;
+- the transcript's copy of a tap's turn is drawn as the short bubble (raw shapes and the server's flagged block), and a message that only mentions the tag is a plain bubble;
+- the page's own pending turn of a tap is that short bubble in every state (sending, waiting, failed).
 
 All names are invented."""
 
@@ -27,7 +28,10 @@ from test_addresses import NODE as node
 LINE = "research on the cache"
 NEW = f"[ready-tap] 09:05 KST ready · {LINE}\n{OB.READY_HINT}"
 OLD = ("[ready-tap] 09:05 KST " + OB.READY_WORD_OLD + " · " + LINE + "\n" + OB.READY_ASK_OLD + "\n" + OB.READY_HINT_OLD)
+HOME = f"[ready-tap] 09:05 KST ready · demo#2386 · {LINE}\n{OB.READY_HINT}"
+DEV = f"[ready-tap] 09:05 KST ready · demo-dev#s441 · {LINE}\n{OB.READY_HINT}"
 MENTION = "please look at the [ready-tap] marker in this note"
+ARROW = "↩"
 APP_JS = (AP.STATIC / "app.js").read_text(encoding="utf-8")
 WAITING = json.dumps(str(AP.STATIC / "waiting.js"))
 
@@ -70,95 +74,84 @@ def test_the_older_shape_still_names_its_line_and_it_is_the_one_that_has_hangul(
 @needs_node
 def test_a_turn_is_a_taps_when_it_starts_with_the_tag_whatever_follows_and_a_mention_further_in_is_none():
     got = run(f"""const W = window.SalaWaiting;
-      console.log(JSON.stringify([{json.dumps(NEW)}, {json.dumps(OLD)}, "[ready-tap]", "[ready-tap] anything at all", {json.dumps(MENTION)}, " [ready-tap] x", "", null, "ready-tap"].map((t) => W.isReadyTapText(t))));""")
-    assert got == [True, True, True, True, False, False, False, False, False]
+      console.log(JSON.stringify([{json.dumps(NEW)}, {json.dumps(OLD)}, {json.dumps(HOME)}, {json.dumps(DEV)}, "[ready-tap]", "[ready-tap] anything at all", {json.dumps(MENTION)}, " [ready-tap] x", "", null, "ready-tap", "demo#2386 · x"].map((t) => W.isReadyTapText(t))));""")
+    assert got == [True, True, True, True, True, True, False, False, False, False, False, False]
 
 
 @needs_node
-def test_the_transcripts_copy_of_a_tap_is_not_drawn_in_either_shape_and_a_message_that_only_mentions_the_tag_is():
+def test_the_short_form_the_page_makes_is_the_servers_for_every_shape():
+    cases = [NEW, OLD, HOME, DEV, "[ready-tap]", "[ready-tap] 09:05 KST ready · \n" + OB.READY_HINT, "[ready-tap] 09:05 KST ready · a   b\n" + OB.READY_HINT]
+    page = run(f"""const W = window.SalaWaiting; console.log(JSON.stringify({json.dumps(cases)}.map((t) => W.readyTapShort(t))));""")
+    assert page == [OB.ready_tap_short(t) for t in cases], page
+    assert page == [f"{ARROW} {LINE}", f"{ARROW} {LINE}", f"{ARROW} demo#2386 {LINE}", f"{ARROW} demo-dev#s441 {LINE}", f"{ARROW} ready", f"{ARROW} ready", f"{ARROW} a b"]
+    assert not any(hangul(p) for p in page)
+
+
+def drawn_by_render(texts: list[str], flagged: bool = False) -> list:
+    """What renderMessage makes of each user text (node, an `el` that records): [class of the bubble, its text, its link or None], or "plain" for the ordinary bubble."""
     fn = cut(r"^function renderMessage\(.*?\n\}\n")
-    got = run(f"""
-const drawn = [], matched = [];
-global.matchPending = (m) => {{ matched.push(m.uuid); return null; }};
-global.dropPending = () => {{}};
-global.$ = () => ({{}});
-global.el = (...a) => {{ drawn.push(1); throw new Error("drawn"); }};
-{fn}
+    helpers = cut(r"^const tapRefUrls = new Map\(\);.*?(?=^function renderMessage)")
+    return run(f"""
 const out = [];
-for (const text of [{json.dumps(NEW)}, {json.dumps(OLD)}, "[ready-tap]", {json.dumps(MENTION)}, "plain words"]) {{
-  const before = drawn.length;
-  let ret = null;
-  try {{ ret = renderMessage({{ uuid: "u-1", role: "user", blocks: [{{ kind: "text", text }}] }}, {{ live: true }}); }} catch (e) {{ ret = "drawn"; }}
-  out.push([ret, drawn.length > before]);
-}}
-console.log(JSON.stringify([out, matched.length]));""")
-    out, matched = got
-    assert out == [[False, False], [False, False], [False, False], ["drawn", True], ["drawn", True]], out
-    assert matched == 5, "a pending bubble of the page is still matched and dropped by the transcript's copy"
-
-
-@needs_node
-def test_the_pending_turn_of_a_tap_is_an_empty_hidden_node_in_both_states_and_a_plain_message_is_a_bubble():
-    fn = cut(r"^function pendingNode\(p\) \{.*?\n\}\n")
-    got = run(f"""
-const calls = [];
-global.el = (tag, attrs = {{}}, ...kids) => {{ calls.push([tag, attrs.class || "", attrs.hidden === true]); if (!attrs.hidden) throw new Error("bubble"); return {{ tag, attrs, kids }}; }};
-{fn}
-const tap = (status, state) => ({{ status, state, text: {json.dumps(NEW)}, images: [], reply: {{ text: {json.dumps(LINE)}, at: 1, ready: 5 }}, ob: true }});
-const out = [];
-for (const p of [tap("sending"), tap("waiting", "queued"), tap("waiting", "held"), tap("failed"),
-                 {{ status: "waiting", state: "queued", text: "ordinary", images: [], ob: true }}, {{ status: "sending", text: {json.dumps(NEW)}, images: [] }}]) {{
-  let node = null;
-  try {{ node = pendingNode(p); }} catch (e) {{ node = "bubble"; }}
-  out.push(node === "bubble" ? "bubble" : [node.attrs.class, node.attrs.hidden, node.kids.length]);
-}}
-console.log(JSON.stringify(out));""")
-    hold = ["ready-tap-hold", True, 0]
-    assert got == [hold, hold, hold, hold, "bubble", hold], got
-
-
-HOME = f"[ready-tap] 09:05 KST ready · demo#2386 · {LINE}\n{OB.READY_HINT}"
-DEV = f"[ready-tap] 09:05 KST ready · demo-dev#s441 · {LINE}\n{OB.READY_HINT}"
-
-
-@needs_node
-def test_a_board_qualified_turn_is_a_tap_too_and_is_never_drawn_and_its_old_bare_shape_still_is():
-    got = run(f"""const W = window.SalaWaiting;
-      console.log(JSON.stringify([{json.dumps(HOME)}, {json.dumps(DEV)}, {json.dumps(NEW)}, {json.dumps(OLD)}, "demo#2386 · {LINE}"].map((t) => W.isReadyTapText(t))));""")
-    assert got == [True, True, True, True, False]
-    assert not hangul(HOME) and not hangul(DEV)
-    fn = cut(r"^function renderMessage\(.*?\n\}\n")
-    drawn = run(f"""
-const drawn = [];
 global.matchPending = () => null;
 global.dropPending = () => {{}};
 global.$ = () => ({{}});
-global.el = () => {{ drawn.push(1); throw new Error("drawn"); }};
+global.linkTarget = () => ({{}});
+global.document = {{ addEventListener() {{}}, createTextNode: (t) => ({{ text: t }}) }};
+global.el = (tag, attrs = {{}}, ...kids) => ({{ tag, attrs, kids, children: [], append(...k) {{ this.children.push(...k); }}, prepend() {{}} }});
+global.copyBar = () => null;
+global.appendToChat = (box) => {{ global.lastBox = box; }};
+global.thumbs = () => null;
+global.SalaQuote = {{ userParts: () => [] }};
+global.linkNodes = global.userNodes = () => [];
+{helpers}
 {fn}
-const out = [];
-for (const text of [{json.dumps(HOME)}, {json.dumps(DEV)}, {json.dumps(NEW)}, {json.dumps(OLD)}]) {{
-  try {{ out.push(renderMessage({{ uuid: "u-1", role: "user", blocks: [{{ kind: "text", text }}] }}, {{ live: true }})); }} catch (e) {{ out.push("drawn"); }}
+for (const text of {json.dumps(texts)}) {{
+  global.lastBox = null;
+  renderMessage({{ uuid: "u-1", role: "user", blocks: [{{ kind: "text", text{", tap: true" if flagged else ""} }}] }}, {{ live: true }});
+  const b = global.lastBox && global.lastBox.children[0];
+  if (!b) {{ out.push("none"); continue; }}
+  if (b.attrs.class === "bubble") {{ out.push("plain"); continue; }}
+  out.push([b.attrs.class, b.kids.map((k) => (k.text !== undefined ? k.text : k.attrs.text)).join(""), (b.kids.find((k) => k.tag === "a") || {{ attrs: {{ href: null }} }}).attrs.href]);
 }}
-console.log(JSON.stringify([out, drawn.length]));""")
-    assert drawn == [[False, False, False, False], 0], drawn
+console.log(JSON.stringify(out));""")
 
 
 @needs_node
-def test_the_pending_turn_names_its_item_and_stays_a_hidden_node_and_the_tap_is_found_by_its_reply_whatever_the_text():
-    got = run(f"""const W = window.SalaWaiting;
-      console.log(JSON.stringify([{json.dumps(HOME)}, {json.dumps(OLD)}].map((t) => W.isReadyTap({{ text: t }}))));""")
-    assert got == [True, True]
+def test_the_transcripts_copy_of_a_tap_is_drawn_as_the_short_bubble_in_every_shape_and_a_mention_is_a_plain_bubble():
+    got = drawn_by_render([NEW, OLD, HOME, "[ready-tap]", MENTION, "plain words"])
+    short = ["bubble ready-tap"]
+    assert got == [short + [f"{ARROW} {LINE}", None], short + [f"{ARROW} {LINE}", None], short + [f"{ARROW} demo#2386 {LINE}", None],
+                   short + [f"{ARROW} ready", None], "plain", "plain"], got
+    assert not any(hangul(json.dumps(x, ensure_ascii=False)) for x in got)
+
+
+@needs_node
+def test_a_block_the_server_already_shortened_is_the_short_bubble_and_a_typed_arrow_without_the_flag_is_plain():
+    assert drawn_by_render([f"{ARROW} demo#1 the line"], flagged=True) == [["bubble ready-tap", f"{ARROW} demo#1 the line", None]]
+    assert drawn_by_render([f"{ARROW} typed by the owner"]) == ["plain"]
+
+
+@needs_node
+def test_the_pending_turn_of_a_tap_is_the_short_bubble_in_every_state_and_a_plain_message_is_not():
     fn = cut(r"^function pendingNode\(p\) \{.*?\n\}\n")
     out = run(f"""
-global.el = (tag, attrs = {{}}, ...kids) => {{ if (!attrs.hidden) throw new Error("bubble"); return {{ tag, attrs, kids }}; }};
+global.tapBubble = (s) => ({{ bubble: s }});
+global.el = (tag, attrs = {{}}, ...kids) => {{ if (!String(attrs.class).includes("ready-tap-msg")) throw new Error("not the tap's"); return {{ cls: attrs.class, kids }}; }};
 {fn}
+const tap = (status, state, text) => ({{ status, state, text, images: [], reply: {{ text: {json.dumps(LINE)}, at: 1, ready: 5 }}, ob: true }});
 const res = [];
-for (const t of [{json.dumps(HOME)}, {json.dumps(DEV)}, {json.dumps(OLD)}]) {{
-  const n = pendingNode({{ status: "waiting", state: "queued", text: t, images: [], reply: {{ text: {json.dumps(LINE)}, at: 1, ready: 5 }}, ob: true }});
-  res.push([n.attrs.class, n.attrs.hidden, n.kids.length]);
+for (const [s, st, t] of [["sending", undefined, {json.dumps(HOME)}], ["waiting", "queued", {json.dumps(HOME)}], ["failed", undefined, {json.dumps(NEW)}], ["waiting", "held", {json.dumps(OLD)}]]) {{
+  const n = pendingNode(tap(s, st, t));
+  res.push([n.cls, n.kids[0].bubble]);
 }}
-console.log(JSON.stringify(res));""")
-    assert out == [["ready-tap-hold", True, 0]] * 3
+let plain = "tap";
+try {{ pendingNode({{ status: "waiting", state: "queued", text: "ordinary", images: [], ob: true }}); }} catch (e) {{ plain = "bubble"; }}
+console.log(JSON.stringify([res, plain]));""")
+    res, plain = out
+    assert [r[1] for r in res] == [f"{ARROW} demo#2386 {LINE}", f"{ARROW} demo#2386 {LINE}", f"{ARROW} {LINE}", f"{ARROW} {LINE}"]
+    assert all(r[0].startswith("msg user local pending ready-tap-msg") for r in res)
+    assert plain == "bubble"
 
 
 def test_the_fullmatch_takes_the_reference_and_rejects_a_lookalike_and_an_old_bare_number_turn_is_still_read():

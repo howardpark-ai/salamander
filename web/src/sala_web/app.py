@@ -1385,16 +1385,17 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 d = await run_in_threadpool(TR.read_around, path, s.session_id, around, n)
             except TR.BadCursor as e:
                 return _err(400, str(e))
+            d["messages"] = OB.tap_view(d["messages"])
             return JSONResponse({"session": s.to_json(), **d})
         if after is not None:
             try:
                 msgs, cursor, at_end = await run_in_threadpool(TR.read_after, path, s.session_id, after, n)
             except TR.BadCursor as e:
                 return _err(400, str(e))
-            return JSONResponse({"session": s.to_json(), "messages": msgs, "after": cursor, "end": at_end})
+            return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "after": cursor, "end": at_end})
         if before is None:
             msgs, cursor, off = await run_in_threadpool(TR.read_tail_page, path, s.session_id, n)
-            return JSONResponse({"session": s.to_json(), "messages": msgs, "offset": off, "path": str(path),
+            return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "offset": off, "path": str(path),
                                  "before": cursor, "start": cursor == 0})
         # an older page: the messages that end before the cursor a page gave (a byte offset into this session's own
         # transcript; the path is the server's, never the client's)
@@ -1402,7 +1403,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             msgs, cursor, at_start = await run_in_threadpool(TR.read_before, path, s.session_id, before, n)
         except TR.BadCursor as e:
             return _err(400, str(e))
-        return JSONResponse({"session": s.to_json(), "messages": msgs, "before": cursor, "start": at_start})
+        return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": at_start})
 
     def _is_chat(s: S.Session) -> bool:
         return bool(s.name) and s.name == chat_session()
@@ -1419,21 +1420,22 @@ def create_app(settings: Settings | None = None) -> Starlette:
             if around is not None:
                 d = await run_in_threadpool(CK.read_around, path, s.session_id, owner, around, n, strict)
                 await run_in_threadpool(CK.with_cards, d["messages"], host)
+                d["messages"] = OB.tap_view(d["messages"])
                 return JSONResponse({"session": s.to_json(), **d})
             if after is not None:
                 msgs, cursor, at_end = await run_in_threadpool(CK.read_after, path, s.session_id, owner, after, n, strict)
                 await run_in_threadpool(CK.with_cards, msgs, host)
-                return JSONResponse({"session": s.to_json(), "messages": msgs, "after": cursor, "end": at_end})
+                return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "after": cursor, "end": at_end})
             if before is None:
                 msgs, cursor, off, _kp = await run_in_threadpool(CK.read_tail_page, path, s.session_id, owner, n, strict)
                 await run_in_threadpool(CK.with_cards, msgs, host)
-                return JSONResponse({"session": s.to_json(), "messages": msgs, "offset": off, "path": str(path),
+                return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "offset": off, "path": str(path),
                                      "before": cursor, "start": cursor == 0})
             msgs, cursor, at_start = await run_in_threadpool(CK.read_before, path, s.session_id, owner, before, n, strict)
             await run_in_threadpool(CK.with_cards, msgs, host)
         except TR.BadCursor as e:
             return _err(400, str(e))
-        return JSONResponse({"session": s.to_json(), "messages": msgs, "before": cursor, "start": at_start})
+        return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": at_start})
 
     async def stream(request: Request) -> Response:
         s0 = _session(request)
@@ -1498,7 +1500,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                                 keeper = None
                                 msgs, cursor, off = await run_in_threadpool(TR.read_tail_page, path, s.session_id, TAIL_N)
                             # before: the cursor for an older page (GET transcript?before=); start: there is none
-                            yield ev("reset", {"session": s.to_json(), "messages": msgs, "before": cursor, "start": cursor == 0})
+                            yield ev("reset", {"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": cursor == 0})
                             announced_empty = False
                             # the reset replaced the chat, the live block with it: ask again from the transcript
                             bang = await run_in_threadpool(TR.bang_running, path)
@@ -1523,7 +1525,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                         else:
                             msgs, off = await run_in_threadpool(TR.read_from, path, s.session_id, off)
                         if msgs:
-                            yield ev("append", {"messages": msgs})
+                            yield ev("append", {"messages": OB.tap_view(msgs)})
                         if off > before:
                             bang = await run_in_threadpool(TR.bang_scan, path, before, off, bang)
                             live_every, idle_looks = LIVE_EVERY if bang else LIVE_LOOK_EVERY, 0
@@ -2478,6 +2480,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
             reply = _reply_ref(name, body["reply"], text)
             if isinstance(reply, Response):
                 return reply
+            if reply.get("ready"):
+                text = OB.normalize_tap(text)   # a tap from a page opened before the English turn: the session gets the current one, never the old Korean question
         try:
             passed = None if reply else await _dialog_pass(s, text, paths)
             if passed is not None:
