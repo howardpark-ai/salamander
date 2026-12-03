@@ -167,6 +167,19 @@ def _stackshot_web() -> str:
     return str(v).strip().rstrip("/")
 
 
+def _home_board() -> str:
+    """The home board's name, which the Overview's Board column shows for an agent in its project record: SALA_WEB_HOME_BOARD, else the
+    last path segment of stackshot's board_url ([instance]; `https://host/home` is `home`), else the instance's name, else ""."""
+    v = os.environ.get("SALA_WEB_HOME_BOARD")
+    if v is not None:
+        return v.strip()
+    inst = _stackshot_toml().get("instance") or {}
+    seg = str(inst.get("board_url") or "").strip().rstrip("/").rsplit("/", 1)[-1]
+    if seg and "." not in seg and ":" not in seg:   # a bare host (`https://board.example`) has no board segment
+        return seg
+    return str(inst.get("name") or "").strip()
+
+
 def _brain_dir() -> Path | None:
     """The pages checkout (the brain mirror): SALA_WEB_BRAIN_DIR, else stackshot's own [paths] brain, else sala's setting
     SALA_BRAIN_DIR; None when none of them names one (the project list is then empty, with that reason)."""
@@ -296,6 +309,7 @@ class Settings:
     stackshot_url: Path = field(default_factory=lambda: Path(
         os.environ.get("SALA_WEB_STACKSHOT_URL") or _config_home() / "stackshot" / "client.url"))
     stackshot_web: str = field(default_factory=_stackshot_web)
+    home_board: str = field(default_factory=_home_board)   # the name the Overview's Board column gives an agent of the project record read through roles_cmd
     # THE NEW SESSION FORM (spawn.py): the one write to sala. `sala op spawn …` is run as an argv list (the
     # program found on PATH, else sala's own install places); the project list is read from the pages under stackshot's
     # pages checkout (stackshot.toml [paths] brain, [pages] dirs; read-only, names and titles); the queued operation's state

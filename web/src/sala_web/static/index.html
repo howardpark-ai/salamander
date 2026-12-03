@@ -183,6 +183,7 @@
 #overview-pane .sp-wrap.fold :is(#sp-table, #ld-table) td:nth-child(5) { order: 4; }
 #overview-pane .sp-wrap.fold :is(#sp-table, #ld-table) td:nth-child(6) { order: 5; }
 #overview-pane .sp-wrap.fold :is(#sp-table, #ld-table) td:nth-child(7) { order: 6; }
+#overview-pane .sp-wrap.fold :is(#sp-table, #ld-table) td:nth-child(8) { order: 7; font-size: 13px; color: var(--muted); }
 #overview-pane .sp-wrap.fold #sp-table tr.ag-g { display: block; padding: 0; background: var(--selected); }
 #overview-pane .sp-wrap.fold #sp-table tr.ag-g td { display: block; }
 #overview-pane .sp-wrap.fold #sp-table .ag-gh { min-height: 40px; padding-block: 8px; }
@@ -344,7 +345,7 @@
           </div>
           <div class="sp-wrap">
             <table id="sp-table">
-              <colgroup><col class="c-name"><col class="c-role"><col class="c-surface"><col class="c-status"><col class="c-model"><col class="c-effort"><col class="c-lane"></colgroup>
+              <colgroup><col class="c-name"><col class="c-role"><col class="c-surface"><col class="c-status"><col class="c-model"><col class="c-effort"><col class="c-lane"><col class="c-board"></colgroup>
               <thead>
                 <tr>
                   <th data-key="name" aria-sort="none"><button type="button" data-i18n="ui.col.agent">Agent</button></th>
@@ -354,9 +355,10 @@
                   <th data-key="model" aria-sort="none"><button type="button" data-i18n="common.model">Model</button></th>
                   <th data-key="effort" aria-sort="none"><button type="button" data-i18n="common.effort">Effort</button></th>
                   <th data-key="lane" aria-sort="none"><button type="button" data-i18n="common.lane">Lane</button></th>
+                  <th data-key="board" aria-sort="none"><button type="button" data-i18n="ui.col.board">Board</button></th>
                 </tr>
               </thead>
-              <tbody><tr><td colspan="7" class="sp-empty" data-i18n="common.loading">Loading…</td></tr></tbody>
+              <tbody><tr><td colspan="8" class="sp-empty" data-i18n="common.loading">Loading…</td></tr></tbody>
             </table>
           </div>
         </div>
@@ -473,8 +475,8 @@
         <section class="ld-sec" aria-labelledby="ld-h-sessions"><h2 id="ld-h-sessions" class="ld-h" data-i18n="ui.ld.sessions">Sessions on this lane</h2>
           <div class="sp-wrap">
             <table id="ld-table">
-              <colgroup><col class="c-name"><col class="c-role"><col class="c-surface"><col class="c-status"><col class="c-model"><col class="c-effort"><col class="c-lane"></colgroup>
-              <thead><tr><th data-i18n="common.session">Session</th><th data-i18n="common.role">Role</th><th data-i18n="ui.col.surface">Surface</th><th data-i18n="common.status">Status</th><th data-i18n="common.model">Model</th><th data-i18n="common.effort">Effort</th><th data-i18n="common.lane">Lane</th></tr></thead>
+              <colgroup><col class="c-name"><col class="c-role"><col class="c-surface"><col class="c-status"><col class="c-model"><col class="c-effort"><col class="c-lane"><col class="c-board"></colgroup>
+              <thead><tr><th data-i18n="common.session">Session</th><th data-i18n="common.role">Role</th><th data-i18n="ui.col.surface">Surface</th><th data-i18n="common.status">Status</th><th data-i18n="common.model">Model</th><th data-i18n="common.effort">Effort</th><th data-i18n="common.lane">Lane</th><th data-i18n="ui.col.board">Board</th></tr></thead>
               <tbody></tbody>
             </table>
           </div>

@@ -883,11 +883,30 @@ def group_sessions(sessions: list[Session], roles: dict[str, dict], side: dict[s
 STATUS_LABEL = {"busy": "working", "shell": "shell", "waiting": "needs input"}   # "sleeping" and "idle" go as they are
 
 
+NO_BOARD = "none"   # the Board column of an agent no project record lists
+
+
+def agent_boards(by_board: dict[str, dict[str, dict]]) -> dict[str, list[str]]:
+    """Which boards list each agent: `by_board` maps a board's name to the roles map of its project record (`client.py get roles`:
+    an agent's name, or its session id, to {"role", "project", ...}). An agent is on a board when that map gives it a project.
+    The answer maps the agent to its boards in `by_board`'s order; an agent in no record is not in it. A board agent belongs to
+    one board, so a list of two names is a fault the Board column shows as it is."""
+    out: dict[str, list[str]] = {}
+    for board, roles in by_board.items():
+        for who, r in (roles or {}).items():
+            if isinstance(r, dict) and r.get("project") and board not in out.setdefault(who, []):
+                out[who].append(board)
+    return out
+
+
 def overview_rows(sessions: list[Session], roles: dict[str, dict], side: dict[str, dict] | None = None,
-                  types: dict[str, str] | None = None) -> list[dict]:
+                  types: dict[str, str] | None = None, boards: dict[str, list[str]] | None = None) -> list[dict]:
     """One row per session for the sessions table, in the sidebar's order (scope, project, front/back, name).
     The rows carry cwd, sessionId, tmuxSession and startedAt so the caller can find each transcript and sala's record
-    and tell a reply newer than the process; it adds the model (running_model)."""
+    and tell a reply newer than the process; it adds the model (running_model). `board` is the board whose project record
+    lists the agent (`boards` is agent_boards(): looked up by the session's name, then its id), two joined with " + " when
+    more than one does, "none" when no record lists it."""
+    boards = boards or {}
     rows = []
     for sc in group_sessions(sessions, roles, side, types):
         for g in sc["groups"]:
@@ -898,6 +917,7 @@ def overview_rows(sessions: list[Session], roles: dict[str, dict], side: dict[st
                     "scope": sc["key"], "project": s["project"],
                     "projectTitle": g["title"] if s["project"] else None,
                     "role": s["role"], "status": STATUS_LABEL.get(s["status"], s["status"]), "lane": s["lane"],
+                    "board": " + ".join(boards.get(s["name"]) or boards.get(s["sessionId"]) or []) or NO_BOARD,
                     **({"parkedJob": s["parkedJob"]} if s.get("parkedJob") else {}),
                     **({"surface": "slack"} if s.get("surface") == "slack" else {}),
                     **({"sleeping": s["sleeping"]} if s.get("sleeping") is not None else {}),

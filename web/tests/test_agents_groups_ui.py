@@ -20,10 +20,10 @@ from test_board_items_ui import wait_for
 SLEPT = "2026-11-22T06:10:00Z"
 
 
-def row(name, role, *, status="idle", lane="subscription-1", surface=None, project="alpha", model="claude-opus-5-5", effort="high", sleeping=None):
+def row(name, role, *, status="idle", lane="subscription-1", surface=None, project="alpha", model="claude-opus-5-5", effort="high", sleeping=None, board="home"):
     d = {"name": name, "pid": 0 if sleeping else 1, "sessionId": name, "scope": "example", "project": ("projects/" + project) if project else None,
          "projectTitle": project or None, "role": role, "status": status, "lane": lane, "model": model, "effort": effort,
-         "modelSource": "launch", "effortSource": "launch", "modelAlias": None}
+         "modelSource": "launch", "effortSource": "launch", "modelAlias": None, "board": board}
     if surface:
         d["surface"] = surface
     if sleeping:
@@ -91,7 +91,7 @@ def puts(browser) -> list:
 
 def test_the_list_is_plain_by_default_with_a_surface_column_and_the_project_in_the_names_tooltip(served, browser):
     open_agents(browser, served)
-    assert browser.evaluate("[...document.querySelectorAll('#sp-table th')].map((th) => th.dataset.key)") == ["name", "role", "surface", "status", "model", "effort", "lane"]
+    assert browser.evaluate("[...document.querySelectorAll('#sp-table th')].map((th) => th.dataset.key)") == ["name", "role", "surface", "status", "model", "effort", "lane", "board"]
     assert browser.evaluate("document.querySelectorAll('#sp-table .ag-g').length") == 0 and len(browser.evaluate(SHOWN)) == 1
     assert browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:false"]
     cells = browser.evaluate("""Object.fromEntries([...document.querySelectorAll('#sp-table tbody tr')].map((tr) => { const c = tr.children;

@@ -41,6 +41,8 @@ const cellText = {
   model: (r) => (r.model ? modelLabel(r.model) : ""),
   effort: (r) => r.effort || "",
   lane: (r) => (r.lane ? laneLabel(r.lane) : ""),
+  // the board whose project record lists the agent ("none" from the server: in no record, a blank here, last either way); "a + b" is a fault, shown as it is
+  board: (r) => (!r.board || r.board === "none" ? "" : r.board),
 };
 
 // the model cell's tooltip: the exact id, and for a --model alias where its version came from
@@ -198,6 +200,7 @@ function sessionRow(r) {
     td(modelCell(r)),
     td(effortCell(r)),
     td(r.lane ? span("sp-pill lane-" + laneNorm(r.lane), cellText.lane(r), cellText.lane(r)) : span("sp-muted", tl("ov.common.unknown"))),
+    td(cellText.board(r) ? span("sp-board", cellText.board(r), cellText.board(r)) : span("sp-muted", tl("ov.common.none"))),
   );
   return tr;
 }
@@ -223,7 +226,7 @@ PHONE.addEventListener("change", () => { for (const id of ["sp-table", "ld-table
 function emptyRow(text) {
   const tr = document.createElement("tr");
   const c = td(text);
-  c.colSpan = 7;
+  c.colSpan = 8;
   c.className = "sp-empty";
   tr.append(c);
   return tr;
@@ -264,7 +267,7 @@ function groupBody(by, g) {
     focusHeading(k);   // a click does not focus a button in every browser (Safari, a scripted click), and render() made a new one: the focus stays on the heading it was on
   });
   const c = td(b);
-  c.colSpan = 7;
+  c.colSpan = 8;
   tr.append(c);
   tb.append(tr);
   if (open) tb.append(...g.rows.map(sessionRow));

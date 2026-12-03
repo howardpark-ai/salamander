@@ -689,8 +689,12 @@ the controls are 40 px high at least), and the same fold is the safety where the
 (`overflow: clip`). `tests/test_agents_no_sideways_scroll.py` holds it for the plain list and for each grouping, at 1920 to 320 px with long names,
 models and lanes; `tests/test_table_width.py` holds both tables with sleeping rows.
 
-**The columns and Group by.** The Agents table's columns are Agent, Role, Surface, Status, Model, Effort and Lane; there is no Project column, the project
-(`scope/project`, or "unregistered") is the tooltip of the agent's name, and the lane page's table has the same columns. **Surface** says where a front
+**The columns and Group by.** The Agents table's columns are Agent, Role, Surface, Status, Model, Effort, Lane and Board; there is no Project column, the project
+(`scope/project`, or "unregistered") is the tooltip of the agent's name, and the lane page's table has the same columns. **Board** (its words are the key `ui.col.board`, in both languages; last and
+narrow, 10 % of the table) is the board whose project record lists the agent: the row's `board` in `api/overview`, which is the home board's name (`SALA_WEB_HOME_BOARD`,
+else the last segment of stackshot's `board_url`, else the instance's name) for an agent the roles read from stackshot gives a project, `none` (drawn muted) for one in no
+record, and, if records of two boards ever list the same agent, both names joined with ` + ` so the fault shows. A board agent belongs to one board. The column sorts like the others,
+with `none` last either way, and a phone's card carries it after the lane. **Surface** says where a front
 agent answers its owner: `sala`, or `slack` (in the accent colour) for a row the server marks `surface: "slack"`, each after a 16 px icon (sala's own app icon,
 `static/icons/icon-192.png`, and the Slack logo, `static/icons/slack-logo.svg`, a trademark of Slack Technologies, LLC, kept with its notice in
 `static/icons/NOTICE.md`; decorative, the word beside it says it and is still the sort key); a back agent and a row with no role show a bare dash, with no
@@ -2657,6 +2661,7 @@ Settings (environment):
 | `SALA_WEB_TERMINAL_URL` | `/tty/?arg=` (ttyd on the same host, `--base-path /tty`; the tmux session name is appended) |
 | `SALA_WEB_STACKSHOT_TOKEN` | `$XDG_CONFIG_HOME/stackshot/client.token`: stackshot's client token file, sent as the bearer and never kept or logged (*Board items*) |
 | `SALA_WEB_STACKSHOT_URL` | `$XDG_CONFIG_HOME/stackshot/client.url`: the file with stackshot's server address; `STACKSHOT_URL` in the environment wins, as for stackshot's own client |
+| `SALA_WEB_HOME_BOARD` | the name the Overview's Board column gives an agent of stackshot's project record. Unset: the last segment of `[instance] board_url` (`https://host/home` is `home`), else `[instance] name`, else empty |
 | `SALA_WEB_STACKSHOT_WEB` | the board as a phone reaches it; an item's page is `<this>/items/<n>`. Unset: `[instance] board_url` in `~/.config/stackshot/stackshot.toml`, else empty, and an item in `api/board-items` carries no link. Set to an empty string to turn the links off |
 | `SALA_WEB_SALA_CMD` | `sala`: the command the New session form queues through (`<this> op spawn …`, `<this> spawn --suggest-name …`), split on spaces; a bare name is looked for on PATH, then at `~/.local/bin/sala` and `~/salamander/bin/salamander` |
 | `SALA_WEB_SAID_VOUCH` | on. Also read from sala's config file. `0`, `off`, `no` or `false` turns the said-vouch task off (*Said vouch*); read on each cycle, so no restart is needed |

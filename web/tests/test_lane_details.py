@@ -248,7 +248,7 @@ LANE_PAGE = """(() => {
              pills: all("#ld-usage .q-head .sp-pill:not(.lane-chip)").map((x) => x.textContent),
              figs: all("#ld-usage .c-v").map((x) => x.textContent) },
     sessions: all("#ld-table tbody tr").map((tr) => ({ text: tr.textContent.trim(), link: tr.querySelector("a") ? tr.querySelector("a").getAttribute("href") : null,
-                                                       lane: tr.querySelector("td:last-child .sp-pill") ? tr.querySelector("td:last-child .sp-pill").textContent : null })),
+                                                       lane: tr.querySelector("td:nth-child(7) .sp-pill") ? tr.querySelector("td:nth-child(7) .sp-pill").textContent : null })),
     back: { href: q("#ld-back").getAttribute("href"), text: q("#ld-back").textContent.trim(), h: q("#ld-back").getBoundingClientRect().height },
     cols: ["#ld-record", "#ld-usage"].map((id) => { const r = q(id).closest(".ld-sec").getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; }),
     headRects: { title: q("#ld-title").getBoundingClientRect().toJSON(), chip: q("#ld-title .lane-chip") ? q("#ld-title .lane-chip").getBoundingClientRect().toJSON() : null,

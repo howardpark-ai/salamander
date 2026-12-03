@@ -146,9 +146,9 @@ def agents_head() -> list[str]:
 
 
 def test_the_agents_table_has_no_project_column_and_surface_follows_role():
-    assert agents_head() == ["name", "role", "surface", "status", "model", "effort", "lane"]
+    assert agents_head() == ["name", "role", "surface", "status", "model", "effort", "lane", "board"]
     lane_head = INDEX.split('id="ld-table"')[1].split("</thead>")[0]
-    assert re.findall(r'data-i18n="([\w.]+)"', lane_head) == ["common.session", "common.role", "ui.col.surface", "common.status", "common.model", "common.effort", "common.lane"]
+    assert re.findall(r'data-i18n="([\w.]+)"', lane_head) == ["common.session", "common.role", "ui.col.surface", "common.status", "common.model", "common.effort", "common.lane", "ui.col.board"]
     assert "cellText.project" not in JS and "projectLabel(r), r.project" not in JS   # the project is the name's tooltip alone
     assert 'link.title = r.projectTitle ? projectLabel(r) : tl("ov.row.unregistered")' in JS
 
@@ -164,7 +164,7 @@ def test_the_group_buttons_are_a_pressed_toggle_group_and_the_headings_are_expan
 def test_both_tables_are_laid_out_fixed_with_columns_that_add_up_and_nothing_scrolls():
     assert re.search(r"#sp-table, #ld-table\) \{[^}]*table-layout: fixed", CSS)
     widths = dict(re.findall(r"\.c-(\w+) \{ width: (\d+)%; \}", CSS))
-    assert list(widths) == ["name", "role", "surface", "status", "model", "effort", "lane"] and sum(map(int, widths.values())) == 100, widths
+    assert list(widths) == ["name", "role", "surface", "status", "model", "effort", "lane", "board"] and sum(map(int, widths.values())) == 100, widths
     cols = re.findall(r'<col class="c-(\w+)">', INDEX)
     assert cols == list(widths) * 2   # the Agents table's colgroup and the lane page's
     assert not re.search(r"overflow(-x)?: *(auto|scroll)", CSS.split("#overview-pane .sp-wrap {")[1].split("\n")[0])
