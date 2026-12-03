@@ -2403,7 +2403,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(400, "a command cannot be a reply to a line")
         if isinstance(raw, dict) and "ready" in raw:   # a tap on a ready row: the message is the turn that names the line (outbox.READY_TAP)
             ready = raw["ready"]
-            if isinstance(ready, bool) or not isinstance(ready, int) or not 0 < ready < 10**11 or OB.ready_tap_line(text) != line:
+            if isinstance(ready, bool) or not isinstance(ready, int) or not 0 < ready < 10**11 or not OB.ready_tap_names(text, line):
                 return _err(400, 'a reply with "ready" must be the turn that names the line (outbox.READY_TAP)')
             return {"text": line, "at": at, "ready": ready}
         return {"text": line, "at": at}
