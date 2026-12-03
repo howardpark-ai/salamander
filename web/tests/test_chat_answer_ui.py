@@ -390,6 +390,16 @@ def test_a_newer_marked_reply_takes_the_card_and_the_older_one_goes_at_once(serv
     assert frames.count("1") == 2, frames.loads
 
 
+def test_an_items_number_shows_once_on_its_row_and_its_card_whether_or_not_its_subject_carries_it(served, browser, monkeypatch, frames):
+    carried, bare = frames.row(1, "item#1 Approve the demo budget"), frames.row(2, "Pick a venue")
+    open_answer(browser, served, monkeypatch, [carried, bare], replies=("Both are ready.\n[card: item#1]\n[card: item#2]",))
+    wait(browser, f"{CARDS}.length === 2")
+    rows = browser.evaluate(f"{ROWS}.map((r) => [r.querySelector('.wait-id').textContent, r.querySelector('a.wait-link').textContent, r.querySelector(':scope > .wait-line > .wait-subj').textContent])")
+    assert sorted(rows) == [["item#1", "Approve the demo budget", "item#1Approve the demo budget"], ["item#2", "Pick a venue", "item#2Pick a venue"]], rows
+    cards = browser.evaluate(f"[0, 1].map((i) => {{ const c = {CARDS}.at(i); return [c.querySelector('.wait-id').textContent, c.querySelector('a.wait-link').textContent]; }})")
+    assert sorted(cards) == [["item#1", "Approve the demo budget"], ["item#2", "Pick a venue"]], cards
+
+
 def test_three_marked_replies_naming_one_item_give_one_card_under_the_last(served, browser, monkeypatch, frames):
     open_answer(browser, served, monkeypatch, [frames.row(1)],
                 replies=("First look.\n[card: item#1]", f"Second look.\n[card: [item#1]({frames.url(1)})]", "Third look.\n[card: item#1]"))

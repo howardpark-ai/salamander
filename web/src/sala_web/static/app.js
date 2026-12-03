@@ -683,18 +683,12 @@ function chatExactText(seconds, now) {
   const d = new Date(seconds * 1000);
   return CHAT_YMD.format(d) === CHAT_YMD.format(new Date(now)) ? CHAT_HM.format(d) + " " + zoneLabel(d) : sleptAt(d.toISOString());
 }
-// the line's text as drawn beside its item's id label: the item's own id is taken out of the text (the whole id only, so demo#12 never cuts demo#123; wrapped in
-// parentheses or brackets, the wrapper goes with it) with one adjoining space, so the number shows once. Another item's id stays. Display only; the stored text is not changed.
-function chatOnItText(text, id) {
-  const bare = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), one = "(?:\\(" + bare + "\\)|\\[" + bare + "\\]|(?<![\\w-])" + bare + ")(?!\\w)";
-  return text.replace(new RegExp("\\s" + one + "|^" + one + "[:,;]?\\s?", "g"), "").trim();
-}
 // a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text, or with the board
 // item the line names (`item`, as the server resolved it: id and address) the same id label and link as a row of the first list; then, at the end of the same line, since when
 // (relTime of `at`), in the tone of its age. The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
 const BACK_STATE_WORD = { working: "chat.onit.working", ready: "chat.onit.ready" };
 function chatBackRow(m, now) {
-  const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
+  const row = chatWaitRow({ subject: m.item ? itemText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
   row.classList.add("back-row");
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
@@ -824,7 +818,7 @@ function chatMineRow(m, d) {
   reply.addEventListener("click", () => { setReplyRef(d.session, { text: m.text, at: m.at }); clearStatus(); focusEnd(); });
   meta.push(el("span", { class: "mine-acts" }, reply, ok));
   // the item's card in its plain form (chatWaitRow, as a row of the second list): the item's id once, as the label before the title, the title the link to the item
-  const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
+  const row = chatWaitRow({ subject: m.item ? itemText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url }, false);
   row.classList.add("mine-row");
   row.wline.append(el("span", { class: "wait-meta" }, ...meta));
   return row;
@@ -852,8 +846,8 @@ async function confirmMine(session, m) {
 function chatWaitRow(w, tagNew = true) {
   // the board id (as stackshot wrote it) is a plain label before the title; the whole title is the one link to the item (no url: plain text). A row with no subject
   // shows the id as its title, once.
-  const subj = el("span", { class: "wait-subj" }), title = w.subject || w.id;
-  if (w.id && w.subject) subj.append(el("span", { class: "wait-id", text: w.id }));
+  const text = w.id ? itemText(w.subject, w.id) : w.subject, subj = el("span", { class: "wait-subj" }), title = text || w.id;
+  if (w.id && text) subj.append(el("span", { class: "wait-id", text: w.id }));
   subj.append(w.url ? el("a", { class: "wait-link", href: w.url, target: "_blank", rel: "noopener noreferrer", text: title }) : el("span", { class: "wait-title", text: title }));
   if (tagNew && chatView.fresh.has(w.id)) subj.append(el("span", { class: "new", ...tx("chat.wait.new") }));
   // ONE row for every list: a line (the label and title, then what the row has to say or do, all on one line, `wline`) and, for a row that can be answered, its
@@ -2391,7 +2385,7 @@ function sdItemRows() {
   }
   const num = (id) => Number((/#(\d+)$/.exec(id) || [0, 0])[1]);
   return [...seen.values()].sort((a, b) => num(b.key) - num(a.key) || a.key.localeCompare(b.key))
-    .map((r) => ({ key: r.key, name: r.name, desc: [r.subject, r.owners.length ? `(${r.owners[0]})` : ""].filter(Boolean).join(" ") }));
+    .map((r) => ({ key: r.key, name: r.name, desc: [itemText(r.subject, r.key), r.owners.length ? `(${r.owners[0]})` : ""].filter(Boolean).join(" ") }));
 }
 // the running sessions the page lists, by name; a row says its project and role
 function sdSessionRows() {

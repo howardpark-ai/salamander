@@ -229,7 +229,8 @@ def helpers(body: str, lang: str = "en", zone: str = "Asia/Seoul"):
         "zone_format": cut(SHARED_JS, r"^function zoneFormat\(locale, opts\) \{.*?\n\}\n")
         + cut(SHARED_JS, r"^const zoneNameFmt.*?(?=^// the time a session went)")
         + cut(SHARED_JS, r"^const sleptFmt.*?\n\}\n")
-        + cut(SHARED_JS, r"^function relTime\(t, now = Date.now\(\)\) \{.*?\n\}\n"),
+        + cut(SHARED_JS, r"^function relTime\(t, now = Date.now\(\)\) \{.*?\n\}\n")
+        + cut(SHARED_JS, r"^function itemText\(text, id\) \{.*?\n\}\n"),
         "helpers": cut(APP_JS, r"^const CHAT_LATE_HOURS = .*?(?=^function paintChatStrip\(\))"),
     }
     return run_node(program + body)
@@ -360,14 +361,14 @@ const texts = [
   "Report on the parser (demo#123)", "Report on the parser (demo#1)", "Report on the parser (other#12)", "Report (demo#7) for demo#12",
   "Report on x.demo#12 and xdemo#12", "Report on the parser", "a+b (demo#12)", "demo#12: report", "Report demo#12: the parser",
 ];
-const out = texts.map((t) => chatOnItText(t, item.id));
+const out = texts.map((t) => itemText(t, item.id));
 const row = (m) => chatBackRow(m, Date.now()).kids[0].kids[0].kids.map((k) => [k.cls, k.text]);
 console.log(JSON.stringify([
   out,
   row({ text: "Report (demo#12)", item, at: 1 }),
   row({ text: "Report (demo#12)", at: 1 }),
   row({ text: "demo#12", item, at: 1 }),
-  chatOnItText("Report (a.b#1) and (axb#1)", "a.b#1"),
+  itemText("Report (a.b#1) and (axb#1)", "a.b#1"),
 ]));
 """)
     out, linked, unlinked, only_id, dotted = got
@@ -379,6 +380,40 @@ console.log(JSON.stringify([
     assert unlinked == [["wait-title", "Report (demo#12)"]]                              # no item, no link: the text as it is
     assert only_id == [["wait-link", "demo#12"]]                                        # nothing left of the text: the id is the title, once
     assert dotted == "Report and (axb#1)"                                                # the id is matched literally, not as a pattern
+
+
+@needs_node
+def test_an_items_name_shows_its_board_id_once_on_every_row_whatever_board_name_the_text_or_the_label_carries():
+    """The label is the item's id; the text of a line, a done line or a waiting row may already start with it, or (the label being the older board#N a bare
+    number gets) with the same number under a board's name. Neutral ids only."""
+    OLD = "board" + "#12"   # built, so no real-looking item id sits in this public file
+    got = helpers(r"""
+const OLD = "board" + "#12", old = { id: OLD, url: "" }, named = { id: "example#12", url: "" };
+const shown = (r) => r.kids[0].kids[0].kids.map((k) => [k.cls, k.text]);
+console.log(JSON.stringify([
+  ["example#12 Report on the parser", "(example#12) Report", "Report example#12", "example#12: Report", "Report (example#13)", "example#123 Report", "Report"].map((t) => itemText(t, OLD)),
+  [OLD + " Report on the parser", "example#12 Report on the parser", "Report on the parser"].map((t) => itemText(t, "example#12")),
+  itemText("Report example#12", ""), itemText(null, OLD),
+  shown(chatBackRow({ text: "example#12 Report", item: old, at: 1 }, Date.now())),
+  shown(chatBackRow({ text: "example#12 Report", item: named, at: 1 }, Date.now())),
+  shown(chatBackRow({ text: "Report", item: named, at: 1 }, Date.now())),
+  shown(chatMineRow({ text: "(example#12) Report", item: named, at: 1, done: 2 }, { session: "chat-test-ada" })),
+  shown(chatMineRow({ text: "example#12 Report", item: old, at: 1, done: 2 }, { session: "chat-test-ada" })),
+  shown(chatWaitRow({ id: "example#12", subject: "example#12 Report", url: "" }, false)),
+  shown(chatWaitRow({ id: "example#12", subject: "example#12", url: "" }, false)),
+  shown(chatWaitRow({ id: "example#12", subject: "Report", url: "" }, false)),
+]));
+""")
+    assert got[0] == ["Report on the parser", "Report", "Report", "Report", "Report (example#13)", "example#123 Report", "Report"]   # the older label takes any board's name
+    assert got[1] == [OLD + " Report on the parser", "Report on the parser", "Report on the parser"]                                # a named label cuts its own id only
+    assert got[2] == "Report example#12" and got[3] == ""
+    for shown in got[4:6] + got[7:9]:
+        assert [c for c, _ in shown] == ["wait-id", "wait-title"] and shown[1][1] == "Report", shown
+    assert got[4][0][1] == OLD and got[5][0][1] == "example#12" and got[7][0][1] == "example#12" and got[8][0][1] == OLD
+    assert got[6] == [["wait-id", "example#12"], ["wait-title", "Report"]]
+    assert got[9] == [["wait-id", "example#12"], ["wait-title", "Report"]]
+    assert got[10] == [["wait-title", "example#12"]]                                                                                  # nothing left: the id is the title, once
+    assert got[11] == [["wait-id", "example#12"], ["wait-title", "Report"]]
 
 
 def test_a_bare_number_item_shows_as_the_board_rows_id_on_open_and_done_lines():

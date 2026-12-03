@@ -220,7 +220,8 @@ window.SalaAnswerFrame = (() => {
     const words = it.id + "\n" + it.subject + "\n" + it.url;
     if (c.words !== words) {
       c.words = words;
-      c.title.replaceChildren(...(it.subject ? [el("span", { class: "wait-id", text: itemIdLabel(it.id) })] : []), link("wait-link", it.url, { text: it.subject || it.id }));
+      const text = typeof itemText === "function" ? itemText(it.subject, it.id) : it.subject;   // shared.js: the id once, as the label
+      c.title.replaceChildren(...(text ? [el("span", { class: "wait-id", text: itemIdLabel(it.id) })] : []), link("wait-link", it.url, { text: text || it.id }));
     }
     say(c.line, !off && s === "changed" ? LINES.changed : null);
   }

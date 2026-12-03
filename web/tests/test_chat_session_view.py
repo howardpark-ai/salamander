@@ -318,10 +318,10 @@ def test_the_answer_link_is_gone_and_the_title_is_the_one_link_to_the_item():
     assert 'class: "answer"' not in APP_JS
     row = body_of(APP_JS, "function chatWaitRow(")
     # the id as stackshot wrote it, set as text, before the title; the whole title is the link, opening in a new tab the safe way; with no address the title is plain text
-    assert 'el("span", { class: "wait-id", text: w.id })' in row and "if (w.id && w.subject)" in row
+    assert 'el("span", { class: "wait-id", text: w.id })' in row and "if (w.id && text)" in row
     assert row.index("wait-id") < row.index("wait-link")
     assert 'class: "wait-link", href: w.url, target: "_blank", rel: "noopener noreferrer", text: title' in row
-    assert 'class: "wait-title", text: title' in row and "w.subject || w.id" in row
+    assert 'class: "wait-title", text: title' in row and "text || w.id" in row
     assert "innerHTML" not in row, "what the board wrote is set as text"
     assert row.count('el("a"') == 1, "one link a row, never a second one beside the title"
     # the look: the title link keeps the visible focus ring, on a touch screen its box is padded to the 44 px target and lifted above the line under it; the id wraps inside the row

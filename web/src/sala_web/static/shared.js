@@ -478,3 +478,15 @@ function nsWaitText(opState, behindLine) {
 function nsLateText(opState) {
   return tl(nsOpPhase(opState) === "queued" ? "shared.ns.lateQueued" : "shared.ns.lateRunning");
 }
+// an item's words as drawn beside its id label: the item's own id is taken out of the text (the whole id only, so demo#12 never cuts demo#123; wrapped in
+// parentheses or brackets, the wrapper goes with it) with one adjoining space, so the number shows once. The older board#N names item N of any board, so for
+// that label a token <name>#N of the same number goes too. Another item's id stays. Display only; the stored text is not changed.
+function itemText(text, id) {
+  text = String(text == null ? "" : text);
+  id = String(id || "");
+  if (!id) return text.trim();
+  const old = /^board#(\d+)$/.exec(id);
+  const bare = old ? "[A-Za-z][A-Za-z0-9_-]*#" + old[1] : id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const one = "(?:\\(" + bare + "\\)|\\[" + bare + "\\]|(?<![\\w-])" + bare + ")(?!\\w)";
+  return text.replace(new RegExp("\\s" + one + "|^" + one + "[:,;]?\\s?", "g"), "").trim();
+}
