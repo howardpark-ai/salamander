@@ -254,7 +254,7 @@ def test_the_new_strings_are_in_english_and_in_korean_as_escapes(key):
     assert re.search(r"\\u[0-9a-f]{4}", line) and line.isascii(), line
 
 
-@pytest.mark.parametrize("key", ["chat.wait.note", "chat.wait.new", "chat.onit.none", "chat.onit.note", "chat.onit.help", "chat.onit.working", "chat.onit.ready", "chat.strip.line",
+@pytest.mark.parametrize("key", ["chat.wait.note", "chat.wait.new", "chat.wait.none", "chat.onit.none", "chat.onit.note", "chat.onit.help", "chat.onit.working", "chat.onit.ready", "chat.strip.line",
                                  "chat.kept.toggle", "chat.kept.count", "chat.kept.floor", "chat.kept.open", "chat.state.busy",
                                  "chat.src.sala", "chat.src.board", "chat.src.session", "chat.src.task", "chat.src.system", "chat.src.other"])
 def test_the_strips_strings_are_in_both_languages(key):
@@ -339,7 +339,7 @@ def test_the_open_list_has_no_heading_and_the_panel_is_named_by_its_tab_s_words(
     assert "chat.wait.h" not in APP_JS and "chat.wait.sub" not in APP_JS and "sec-head" not in APP_JS
     assert not re.search(r"\.sec-head\b", STYLE), "no rule of the old heading row stays"
     build = body_of(APP_JS, "function buildChatStrip()")
-    assert '"aria-labelledby": "chat-strip-tab-move" }, waitList, waitNote);' in build, "the panel starts with the list, no heading"
+    assert '"aria-labelledby": "chat-strip-tab-move" }, waitList, moveNone, waitNote);' in build, "the panel starts with the list, no heading (its empty line follows it)"
     assert 'u.wait.setAttribute("aria-label", u.moveLine.textContent)' in body_of(APP_JS, "function paintChatWait()")
     assert EN_T["chat.wait.note"] and KO_T["chat.wait.note"], "the note is in both tables"
     assert '"chat.wait.note"' in body_of(APP_JS, "function chatHelpParts("), "the first list's note is behind the (?), not under the list"
@@ -389,6 +389,21 @@ def test_a_new_tag_stands_on_the_first_row_after_the_number_and_never_wraps():
     # the number's own end margin keeps the tag off it
     assert "margin-inline-end: 8px" in next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait .wait-id")
     assert 'subj.append(el("span", { class: "new", ...tx("chat.wait.new") }))' in body_of(APP_JS, "function chatWaitRow(") and "new Text" not in body_of(APP_JS, "function chatWaitRow(")
+
+
+def test_an_open_list_with_no_rows_says_so_in_one_line_in_the_cards_style():
+    build, paint = body_of(APP_JS, "function buildChatStrip()"), body_of(APP_JS, "function paintChatWait()")
+    # the move list holds a line of its own, between its rows and its note; it shows exactly when the list has no rows
+    assert 'moveNone = el("p", { class: "wait-empty", hidden: true })' in build and "waitList, moveNone, waitNote" in build
+    assert "u.moveNone.hidden = n > 0;" in paint
+    # its words name the group as the tab does (not a name written into the page), in both languages
+    assert 'u.moveNone.textContent = tl("chat.wait.none", { group });' in paint
+    assert "{group}" in re.search(r'"chat\.wait\.none": "([^"]*)"', EN).group(1) and "{group}" in re.search(r'"chat\.wait\.none": "([^"]*)"', KO).group(1)
+    # the card's own fill, border and corner as a row's, and the one line is not drawn when it is hidden
+    line = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait .wait-empty")
+    for part in ("background: var(--strip-row)", "border: 1px solid var(--border)", "border-radius: 8px", "padding: 8px 12px"):
+        assert part in line, part
+    assert any(sel == "#chat-strip-wait .wait-empty[hidden]" and "display: none" in b for sel, b in rules(STYLE))
 
 
 def test_the_kept_lines_are_drawn_by_one_function_in_sala_s_own_renderer_and_hidden_unless_the_switch_is_on():
