@@ -1,4 +1,4 @@
-### The same item number on two boards, on every path that takes an item id or builds its address: `web/tests/test_item_board_paths.py` (new, 24 cases), `tests/side.sh` and `tests/boardlinks.sh` (Dec 4th 2026)
+### The same item number on two boards, on every path that takes an item id or builds its address: `web/tests/test_item_board_paths.py` (new, 23 cases), `tests/side.sh` and `tests/boardlinks.sh` (Dec 4th 2026)
 
 The loss it guards: a dev item 444 and a home item 444 share their digits, and several paths read the number and dropped the board name, so `demo-dev#444` became the home item 444 (the older letter form `demo-dev#s444` was refused outright). The strip, the item sheet, the open-on-the-board link and the ready tap already go by the whole reference (`test_same_number_item_refs.py`); these are the paths that did not. Every test has a dev item and a home item of the same number, and the board file names the dev board with its own token and address.
 
