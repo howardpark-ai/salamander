@@ -486,7 +486,7 @@ defer_add() {  # <tmux session> <why> [force] [set id] — `watch` relaunches it
 # (defer_add). A pane held past the later list's limit (SALA_LATER_LIMIT, lib/watch.sh) is given up in every flag still waiting for
 # it, which then closes "at n/N" (set_giveup_pane). The post-recycle hook fires once per cleared flag (_set_cleared_hook).
 # TAKEOVER: sets/current.<scope> names the newest set of a scope (the recycle driver writes current.recycle, a direct
-# `revive --only X` current.only.X); a worker whose set an equal or newer one replaced stops (set_superseded). Never pid-file
+# `revive --only X` current.only.X; a list too long for a file name is shortened to its first 40 characters + a 12-hex hash, _set_scope_file); a worker whose set an equal or newer one replaced stops (set_superseded). Never pid-file
 # identity: the self-worker's retry worker once overwrote the driver's worker's pid file, and the driver's
 # worker stopped at its next tick, dropping its panes' closures. Each worker has its own pid file now
 # (salamander-retry.<pid>.pid), which `sala ready` still finds to wake it.
@@ -495,7 +495,11 @@ set_has() { [ -n "${1:-}" ] && [ -s "$SALA_SET_DIR/$1" ]; }
 set_val() { _kv_first "$SALA_SET_DIR/$1" "$2"; }   # <id> <key> → the first value
 set_vals() { _kv_all "$SALA_SET_DIR/$1" "$2"; }          # <id> <key> → every value
 set_count() { local _v; _v=$(set_vals "$1" "$2"); _nlines "$_v"; }
-_set_scope_file() { local _s=$1 LC_ALL=C; echo "$SALA_SET_DIR/current.${_s//[^A-Za-z0-9_.-]/_}"; }   # (tr -c 'A-Za-z0-9_.-' '_' without the process)
+_set_scope_file() {   # <scope> → sets/current.<scope>; a scope too long for a file name (a revive --only list of two dozen sessions) is its first 40 characters + . + 12 hex of the sha256 of the whole, for the writer and every reader alike
+    local _s=$1 LC_ALL=C _h; _s=${_s//[^A-Za-z0-9_.-]/_}   # (tr -c 'A-Za-z0-9_.-' '_' without the process)
+    if [ "${#_s}" -gt 100 ]; then _h=$(printf '%s' "$_s" | sha256sum); _s="${_s:0:40}.${_h:0:12}"; fi
+    echo "$SALA_SET_DIR/current.$_s"
+}
 set_point() { mkdir -p "$SALA_SET_DIR" && echo "$2" > "$(_set_scope_file "$1")"; }   # <scope> <id> — the newest set of that scope
 set_superseded() {  # <id> → 0 when another set of its scope, as new or newer, is current
     local p; p=$(cat "$(_set_scope_file "$(set_val "$1" scope)")" 2>/dev/null)
