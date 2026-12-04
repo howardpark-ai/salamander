@@ -18,6 +18,7 @@ import json
 import multiprocessing
 import os
 import urllib.error
+import subprocess
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,6 +27,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from conftest import NAME
+from test_addresses import NODE, needs_node
 from sala_web import chatrendered as CR
 
 _spec = importlib.util.spec_from_file_location("chatlog_cli", Path(__file__).resolve().parents[2] / "lib" / "chatlog.py")
@@ -366,3 +368,45 @@ def test_a_get_is_not_a_report(chat_on):
     with pytest.raises(urllib.error.HTTPError) as e:
         urllib.request.urlopen(chat_on["url"] + "/api/chat/rendered", timeout=20)
     assert e.value.code == 405
+
+
+def test_a_lone_surrogate_is_a_400_and_writes_nothing_not_a_500(chat_on):
+    url = chat_on["url"] + "/api/chat/rendered"
+    root = chat_on["settings"].sala_state_dir
+    for kind, extra in (("user", {"id": "a5"}), ("assistant", {"id": "a6"}), ("row", {"at": 1790000000})):
+        body = b'{"items":[{"kind":"%s","text":"\\ud800"%s}]}' % (kind.encode(), b"".join(b',"%s":%s' % (k.encode(), json.dumps(v).encode()) for k, v in extra.items()))
+        assert post(url, body, JSON)[0] == 400, kind
+    assert post(url, b'{"items":[{"id":"a7","kind":"user","text":"fine"},{"id":"a8","kind":"user","text":"x\\udc00y"}]}', JSON)[0] == 400
+    assert not (root / LOG).exists()
+    assert post(url, report(item("a9", "an emoji \U0001F600 pair is fine")), JSON)[0] == 200
+    assert lines(root)[0][5] == "an emoji \U0001F600 pair is fine"
+
+
+@needs_node
+def test_the_page_cuts_its_text_at_400_code_points_never_inside_a_pair():
+    src = (Path(__file__).resolve().parents[1] / "src" / "sala_web" / "static" / "chatrendered.js").read_text()
+    decl = src[src.index("const clean = "):]
+    decl = decl[:decl.index(";\n") + 1]
+    prog = decl + """
+    const out = {};
+    const at399 = "a".repeat(399) + "\\u{1F600}" + "tail";      // the emoji straddles unit 400
+    out.cut = clean(at399);
+    out.long = clean("b".repeat(500)).length;
+    out.lone = clean("x\\ud800y\\udc00z");
+    out.emoji = clean("\\u{1F600}".repeat(450));
+    out.spaces = clean("  a \\n b  ");
+    console.log(JSON.stringify(out));"""
+    out = json.loads(subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=60, check=True).stdout)
+    assert out["cut"] == "a" * 399 + "\U0001F600"                       # whole emoji kept, 400 code points
+    assert out["long"] == 400 and out["emoji"] == "\U0001F600" * 400
+    assert out["lone"] == "x�y�z" and out["spaces"] == "a b"
+    for s in (out["cut"], out["lone"], out["emoji"]):
+        s.encode("utf-8")                                                 # what the page sends can always be hashed
+
+
+def test_the_hash_and_the_check_agree_for_an_astral_text_cut_at_the_limit(tmp_path):
+    text = "a" * (CR.MAX_TEXT - 1) + "\U0001F600" + "more"
+    written = CR.record(tmp_path, NAME, CR.parse({"items": [item("u-1", text, kind="user")]}))
+    assert written == 1
+    assert lines(tmp_path)[0][4] == CR.text_hash(text)
+    assert run(tmp_path, "log", "--session", NAME, "--check", text)[0] == 0

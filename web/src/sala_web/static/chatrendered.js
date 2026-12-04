@@ -18,7 +18,9 @@
 
   const visible = () => document.visibilityState === "visible";
   const inChatView = () => document.body.classList.contains("chat-session");
-  const clean = (t) => String(t || "").replace(/\s+/g, " ").trim().slice(0, 400);
+  // cut at 400 code points (as the server counts), never inside a surrogate pair; a lone surrogate the page's own text holds becomes U+FFFD
+  const clean = (t) => Array.from(String(t || "").replace(/\s+/g, " ").trim()).slice(0, 400).join("")
+    .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "�");
 
   /* what the node is: its kind, its key (the same for the same message on any load) and its text; null for what is not a message of the chat (a kept-back
      line, a message that is only tool calls, a row with no time). The text is read only when asked for: it is the costly part. */

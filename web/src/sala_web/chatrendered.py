@@ -83,6 +83,10 @@ def parse(body: object) -> list[dict] | str:
     for it in items:
         if not isinstance(it, dict) or it.get("kind") not in KINDS or not isinstance(it.get("text"), str):
             return "each item needs a kind (assistant, user or row) and a text"
+        try:
+            it["text"].encode("utf-8")   # a lone surrogate cannot be hashed or written: refused like any other malformed item
+        except UnicodeEncodeError:
+            return "a text must be valid Unicode"
         text = canon(it["text"])
         if it["kind"] == "row":
             at = it.get("at")
