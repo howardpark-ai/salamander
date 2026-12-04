@@ -16,11 +16,12 @@
 #   b  a live name nobody registered: project_record_agent rc 3; ONE post "is live but not registered on stackshot"; none within the 21600 s back-off (21599 s after the
 #      post still none, 21600 s after it one again)
 #   c  the same name registered after the fact (sala's agent_register, the call the spawn makes): its key goes, nothing posted
-#   d  a name listed on the SECOND board only (the one-board rule: registered on any board is registered): project_record_agent_any answers rc 0 and `watch --unregistered` posts
-#      nothing for it. Reported XPASS/XFAIL (never counted) until sala can reach the second board.
-# SALA_E2E_SECOND_BOARD_ENV (optional; used by case d only): a string of `VAR=value` words, split on whitespace and passed through `env` to the case's sala calls, after
-#   SALA_E2E_BOARD2_URL (http://127.0.0.1:<port> of the second throwaway server) and SALA_E2E_BOARD2_CONFIG (that instance's stackshot.toml, its secrets), which the suite always sets.
-#   It carries whatever variables make sala's stackshot client read that second board (e.g. a second STACKSHOT_CONFIG or roles file); no value may contain a space. Unset: only the first board is configured.
+#   d  a name listed on the SECOND board only (the one-board rule: registered on any board is registered): project_record_agent_any answers rc 0 (the first board's project
+#      record says rc 3, its merged roles list names the session) and `watch --unregistered` posts nothing for it. The second board is a second throwaway server; the first
+#      board's config names a boards folder holding it ([board_create] boards_dir), so the first server's roles list carries its sessions and sala reads them through the one
+#      client it already has. Counted.
+# SALA_E2E_SECOND_BOARD_ENV (optional; case d only): extra `VAR=value` words, split on whitespace and passed through `env` to the case's sala calls, after SALA_E2E_BOARD2_URL
+#   (http://127.0.0.1:<port> of the second throwaway server) and SALA_E2E_BOARD2_CONFIG (that instance's stackshot.toml), which the suite always sets. The case needs none; no value may contain a space.
 # Needs: a stackshot checkout (SALA_E2E_STACKSHOT) or a clone source (SALA_E2E_STACKSHOT_REPO; neither: the suite prints skip and passes), and network for `uv sync` (PyPI) unless SALA_E2E_STACKSHOT names a checkout and uv's cache is warm. No board folder of the owner, no live server, no real session.
 # SALA_E2E_STACKSHOT_REF: the ref the clone takes (default main). Usage: bash tests/registration-e2e.sh   (exit 0 = pass; ~90 s with a warm uv cache)
 set -u
@@ -58,15 +59,9 @@ ENVDIR="$TD/server-env"   # what `uv run --extra server` gives stackshot's own p
 UV_PROJECT_ENVIRONMENT="$ENVDIR" uv sync --locked --project "$SRC" --extra server --no-default-groups --no-install-project >"$TD/uv.log" 2>&1 || { tail -5 "$TD/uv.log"; die "uv sync of the server environment failed"; }
 EPY="$ENVDIR/bin/python"; [ -x "$EPY" ] || die "no interpreter at $EPY"
 export PYTHONDONTWRITEBYTECODE=1
-INST="$TD/instance"; mkdir -p "$INST/home" "$INST/tmp"
-PORT=$("$EPY" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-"$EPY" "$ROOT/tests/registration-e2e-setup.py" "$SRC" "$INST" "$PORT" || die "the instance could not be set up"
-env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$INST/home" TMPDIR="$INST/tmp" PYTHONPATH="$SRC" PYTHONDONTWRITEBYTECODE=1 STACKSHOT_CONFIG="$INST/stackshot.toml" \
-    STACKSHOT_FLEET_DIR="$INST/fleet" STACKSHOT_AUTH=off "$EPY" "$SRC/stackshot/web/server.py" > "$INST/server.log" 2>&1 < /dev/null &
-SERVER_PID=$!
-waitfor "curl -sf -o /dev/null http://127.0.0.1:$PORT/healthz" 240 || { tail -15 "$INST/server.log"; die "the stackshot server did not come up on port $PORT"; }
-ok "a real stackshot server answers on 127.0.0.1:$PORT (store $INST/store, never a live one)"
-# a SECOND board: its own instance, store and server; its page lists $OTHER, which the first board does not know
+# a SECOND board comes up first: its own instance, store and server; its page lists $OTHER, which the first board does not know. The first board's config names a boards folder holding
+# the second one ([board_create] boards_dir, stackshot's own way to find the other boards on a machine), so the first server's merged roles list (`client.py get roles`, which sala reads)
+# carries the second board's sessions: that is how sala's reader of "registered on any board" reaches it, with no setting of sala's own.
 OTHER=demo-other-5; INST2="$TD/instance2"; mkdir -p "$INST2/home" "$INST2/tmp"
 PORT2=$("$EPY" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 "$EPY" "$ROOT/tests/registration-e2e-setup.py" "$SRC" "$INST2" "$PORT2" "$OTHER" || die "the second instance could not be set up"
@@ -74,7 +69,17 @@ env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$INST2/home" TMPDIR="$INST2/tmp" 
     STACKSHOT_FLEET_DIR="$INST2/fleet" STACKSHOT_AUTH=off "$EPY" "$SRC/stackshot/web/server.py" > "$INST2/server.log" 2>&1 < /dev/null &
 SERVER2_PID=$!
 waitfor "curl -sf -o /dev/null http://127.0.0.1:$PORT2/healthz" 240 || { tail -15 "$INST2/server.log"; die "the second stackshot server did not come up on port $PORT2"; }
+waitfor "[ -s $INST2/state/roles-own.json ]" 240 || { tail -15 "$INST2/server.log"; die "the second board wrote no roles-own.json"; }
 ok "a second board answers on 127.0.0.1:$PORT2 and lists $OTHER"
+INST="$TD/instance"; mkdir -p "$INST/home" "$INST/tmp" "$TD/boards/second"
+PORT=$("$EPY" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+"$EPY" "$ROOT/tests/registration-e2e-setup.py" "$SRC" "$INST" "$PORT" || die "the instance could not be set up"
+cp "$INST2/stackshot.toml" "$TD/boards/second/stackshot.toml"; printf '\n[board_create]\nboards_dir = "%s"\n' "$TD/boards" >> "$INST/stackshot.toml"
+env -i PATH=/usr/local/bin:/usr/bin:/bin HOME="$INST/home" TMPDIR="$INST/tmp" PYTHONPATH="$SRC" PYTHONDONTWRITEBYTECODE=1 STACKSHOT_CONFIG="$INST/stackshot.toml" \
+    STACKSHOT_FLEET_DIR="$INST/fleet" STACKSHOT_AUTH=off "$EPY" "$SRC/stackshot/web/server.py" > "$INST/server.log" 2>&1 < /dev/null &
+SERVER_PID=$!
+waitfor "curl -sf -o /dev/null http://127.0.0.1:$PORT/healthz" 240 || { tail -15 "$INST/server.log"; die "the stackshot server did not come up on port $PORT"; }
+ok "a real stackshot server answers on 127.0.0.1:$PORT (store $INST/store, never a live one)"
 
 export HOME="$TD"; export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect"
@@ -157,19 +162,18 @@ rec=$(project_record_agent "" "$G"); rrc=$?
 [ ! -s "$POSTS" ] && ! grep -q "^unreg\.$G=" "$WSTATE" && ok "c: no post, its key is gone" || bad "c: posts=$(slurp "$POSTS") state=$(grep unreg "$WSTATE")"
 
 echo "== d: a name registered on ANOTHER board only (the one-board rule: registered on any board is registered)"
-# The watch and the spawn name check ask project_record_agent_any (the first board's project record, then stackshot's merged roles list, which holds every board's sessions).
-# It still reports XFAIL here while sala is not told how to reach the second board (SALA_E2E_SECOND_BOARD_ENV unset): $OTHER, listed only on the second board, answers rc 3. XFAIL = expected to fail, not counted; XPASS = the change has landed: move the case into the counted ones.
-# The way sala is told the second board is not settled: SALA_E2E_SECOND_BOARD_ENV (VAR=value ... words) carries it once it is; unset, only the first board is configured.
+# The watch and the spawn name check ask project_record_agent_any: the first board's project record, then stackshot's merged roles list, which holds every board's sessions.
+# $OTHER is listed only on the second board: the first board's own record says rc 3, the roles list its server merged from the second board's roles-own.json names it.
 tmux set-environment -g FAKE_SESSION_ID "$(uuid 53)"; tmux set-environment -g FAKE_NAME "$OTHER"
 $T new-session -d -s "$OTHER" -x 160 -y 40 -c "$HOME" -e FAKE_SESSION_ID="$(uuid 53)" -e FAKE_NAME="$OTHER" -e FAKE_LOG="$FAKE_LOG"; $T send-keys -t "$OTHER" "claude" Enter
 fake_up "$OTHER" || bad "the fake claude of $OTHER did not come up"
 S2="SALA_E2E_BOARD2_URL=http://127.0.0.1:$PORT2 SALA_E2E_BOARD2_CONFIG=$INST2/stackshot.toml ${SALA_E2E_SECOND_BOARD_ENV:-}"
+rec=$(project_record_agent "" "$OTHER"); rrc=$?
+[ "$rrc" = 3 ] && ok "d: the first board's project record alone does not list $OTHER (rc 3)" || bad "d: first board's record: rc=$rrc: $rec"
 rec=$(env $S2 bash -c '. "$0/lib/common.sh"; project_record_agent_any "$1"' "$ROOT" "$OTHER" 2>&1); rrc=$?
-if [ "$rrc" = 0 ]; then echo "  XPASS d: $OTHER on the second board only: project_record_agent_any rc 0 (sala now reads every board: make this case counted)"
-else echo "  XFAIL d: $OTHER on the second board only: project_record_agent_any rc=$rrc, expected 0 once sala reads every board ($rec)"; fi
+[ "$rrc" = 0 ] && ok "d: $OTHER on the second board only: project_record_agent_any rc 0 ($(sed -n 1p <<< "$rec"))" || bad "d: project_record_agent_any rc=$rrc: $rec"
 : > "$POSTS"; env $S2 SALA_UNREGISTERED_GRACE=0 "$SALA" watch --unregistered >/dev/null 2>&1
-if ! grep -q "$OTHER $HEAD" "$POSTS"; then echo "  XPASS d: no 'not registered' notice for $OTHER"
-else echo "  XFAIL d: a notice is posted for $OTHER though the second board lists it (expected until sala reads every board)"; fi
+! grep -q "$OTHER" "$POSTS" && ! grep -q "^unreg\.$OTHER=" "$WSTATE" && ok "d: no 'not registered' notice and no key for $OTHER" || bad "d: posts=$(slurp "$POSTS") state=$(grep unreg "$WSTATE")"
 tmux kill-session -t "=$OTHER" 2>/dev/null
 
 [ "$fail" = 0 ] && echo "registration-e2e: pass" || echo "registration-e2e: FAIL"
