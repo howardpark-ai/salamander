@@ -207,14 +207,9 @@ def _request(token_path: Path, url_path: Path, method: str, path: str, query: di
 def board_get(board: object, path: str, query: dict | None, timeout: float) -> Reply:
     """GET /client/<path> of another board (itemref.Board): its own token and address, never this machine's (STACKSHOT_URL names the home board only)."""
     try:
-        if board.token_file is None:
-            raise B.ConfigError("No token is set for that board.")
-        token = B.read_token(board.token_file)
-        base = board.url or (B.read_url(board.url_file) if board.url_file else "")
+        token, base = B.board_target(board)
     except B.ConfigError as e:
         return Reply(-1, {"error": str(e)})
-    if not base.startswith(("http://", "https://")):
-        return Reply(-1, {"error": "The address of that board is not set."})
     return _send(f"{base}/client/{path}" + ("?" + urllib.parse.urlencode(query) if query else ""), "GET", token, None, timeout)
 
 
