@@ -9,7 +9,12 @@
 # full file, a code line beside the comments, a shebang, a mode change, docs, an unmapped file, a changed suite line, a changed
 # full line, a deleted mapped file, .github/, web/, no range, no map) and --check clean and for each kind of problem.
 # gate.sh (the decision of tests.yml's `gate` job) over a table of result mixes: all success, a skip by design, a skip that
-# is not by design, a failure, a cancel, `changes` failed with the rest skipped, a missing or unknown result.
+# is not by design, a failure, a cancel, `changes` failed with the rest skipped, a missing or unknown result; and for the fast lane
+# the same table with `fast-check` and `fast` (passed, failed, cancelled, skipped, missing; a skipped need on the full path still fails).
+# fastlane.py (the fast-lane qualifier) against a throwaway repo: css, i18n and docs alone, 40 and 41 lines, added plus deleted lines,
+# a .py file, a file under tests/, .github/, pyproject.toml, web/README.md, a rename, a delete, a binary, a mode change, a symlink, a
+# path with a space, an empty diff, a missing base or head, bad arguments, and garbage bytes for the judgment: all fast=false but the
+# allowed ones. css_balance.py (the brace check of the fast-check job) over balanced and unbalanced text.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
@@ -207,11 +212,12 @@ git -C "$S" checkout -q -f "$B"; SUITEMAP_ROOT="$S" bash "$TOOL" --bogus >/dev/n
 
 echo "== gate.sh"
 GATE="$ROOT/.github/scripts/gate.sh"
-gate() {  # <label> <want: pass|fail> <changes> <suites-shard> <suites> <web-shard> <web> <sala> <web needed>; an empty result is passed as unset
+gate() {  # <label> <want: pass|fail> <changes> <suites-shard> <suites> <web-shard> <web> <sala> <web needed> [<fast-check: default skipped> [<fast: default false>]]; an empty result is passed as unset
     local label=$1 want=$2 rc; shift 2
-    env -u GATE_CHANGES -u GATE_SUITES_SHARD -u GATE_SUITES -u GATE_WEB_SHARD -u GATE_WEB -u GATE_SALA -u GATE_WEB_NEEDED \
+    local fc=${8-skipped} fast=${9-false}
+    env -u GATE_CHANGES -u GATE_SUITES_SHARD -u GATE_SUITES -u GATE_WEB_SHARD -u GATE_WEB -u GATE_SALA -u GATE_WEB_NEEDED -u GATE_FAST_CHECK -u GATE_FAST \
         ${1:+GATE_CHANGES=$1} ${2:+GATE_SUITES_SHARD=$2} ${3:+GATE_SUITES=$3} ${4:+GATE_WEB_SHARD=$4} ${5:+GATE_WEB=$5} \
-        ${6:+GATE_SALA=$6} ${7:+GATE_WEB_NEEDED=$7} bash "$GATE" >"$HOME/gate.out" 2>&1; rc=$?
+        ${6:+GATE_SALA=$6} ${7:+GATE_WEB_NEEDED=$7} ${fc:+GATE_FAST_CHECK=$fc} ${fast:+GATE_FAST=$fast} bash "$GATE" >"$HOME/gate.out" 2>&1; rc=$?
     if { [ "$want" = pass ] && [ "$rc" = 0 ]; } || { [ "$want" = fail ] && [ "$rc" = 1 ]; }; then ok "gate: $label → $want"
     else bad "gate: $label: wanted $want, rc=$rc: $(paste -sd'|' "$HOME/gate.out")"; fi
 }
@@ -240,6 +246,134 @@ gate "web missing from the inputs"                              fail  success su
 gate "changes missing from the inputs"                          fail  ""      skipped skipped skipped skipped false false
 gate "an unknown result"                                        fail  success success weird   success success true  true
 gate "no input at all"                                          fail  ""      ""      ""      ""      ""      ""    ""
+# the fast lane: columns after webneeded are fast-check and fast (default skipped, false: every row above is the full path)
+gate "fast: fast-check passed, the four test jobs skipped"      pass  success skipped skipped skipped skipped false false success true
+gate "fast: fast-check failed"                                  fail  success skipped skipped skipped skipped false false failure true
+gate "fast: fast-check cancelled"                               fail  success skipped skipped skipped skipped false false cancelled true
+gate "fast: fast-check skipped (it never ran)"                  fail  success skipped skipped skipped skipped false false skipped true
+gate "fast: fast-check result missing"                          fail  success skipped skipped skipped skipped false false ""      true
+gate "fast: changes failed, fast-check skipped"                 fail  failure skipped skipped skipped skipped "" ""       skipped ""
+gate "fast: changes failed though fast-check passed"            fail  failure skipped skipped skipped skipped false false success true
+gate "fast: a test job ran as well (sala=true)"                 fail  success success success skipped skipped true  false success true
+gate "fast: web ran as well (web=true)"                         fail  success skipped skipped success success false true  success true
+gate "fast: suites failed beside a passed fast-check"           fail  success failure failure skipped skipped true  false success true
+gate "full: fast-check ran though fast is false"                fail  success success success success success true  true  success false
+gate "full: fast-check ran though fast is empty"                fail  success success success success success true  true  success ""
+gate "full: fast empty, a skipped need still fails (sala=true)" fail  success skipped skipped success success true  true  skipped ""
+gate "full: fast=false, a skipped need still fails (web=true)"  fail  success success success skipped skipped true  true  skipped false
+gate "full: fast=false, everything passed"                      pass  success success success success success true  true  skipped false
+gate "full: fast is garbage, read as false"                     pass  success success success success success true  true  skipped yes
+gate "full: fast garbage and fast-check passed (fails)"         fail  success skipped skipped skipped skipped false false success yes
+
+echo "== fastlane.py (the fast lane's qualifier; every error and every doubt is fast=false)"
+FL="$ROOT/.github/scripts/fastlane.py"
+F="$HOME/fl"; git init -q -b main "$F"; git -C "$F" config user.email t@t; git -C "$F" config user.name t
+ST=web/src/sala_web/static
+mkdir -p "$F/$ST" "$F/docs/sub" "$F/tests" "$F/web/tests" "$F/.github" "$F/lib"
+seq 1 100 > "$F/$ST/style.css"; seq 1 100 > "$F/$ST/i18n-en.js"; seq 1 100 > "$F/$ST/i18n-ko.js"; seq 1 100 > "$F/docs/a.md"
+seq 1 100 > "$F/docs/sub/b.md"; seq 1 100 > "$F/tests/x.sh"; seq 1 100 > "$F/web/tests/test_x.py"; seq 1 100 > "$F/lib/y.py"
+mkdir -p "$F/docs/free"; seq 1 100 > "$F/docs/lanes.md"; seq 1 100 > "$F/docs/shared.md"; seq 1 100 > "$F/docs/full.md"; seq 1 100 > "$F/docs/free/f.md"
+printf '%s\n' '# a map in the format of tests/suites.map' 'full docs/full.md' 'none docs/free/*' 'text syntax' 'suite destination docs/a.md docs/sub/b.md docs/shared.md' \
+    'suite lanefields docs/lanes.md docs/shared.md' > "$F/tests/suites.map"
+seq 1 100 > "$F/web/README.md"; seq 1 100 > "$F/$ST/page.html"; seq 1 100 > "$F/pyproject.toml"; seq 1 100 > "$F/$ST/app.js"
+printf '\000\001\002' > "$F/$ST/logo.bin"; printf 'x\n' > "$F/run.sh"; chmod 755 "$F/run.sh"
+git -C "$F" add -A; git -C "$F" commit -q -m base; FB=$(git -C "$F" rev-parse HEAD)
+fl_edit() {  # <file> <lines to append>: the file gets that many new lines
+    local f=$1 n=$2 i; for i in $(seq 1 "$n"); do echo "new $i" >> "$F/$f"; done
+}
+fl_head() { git -C "$F" add -A; git -C "$F" commit -q --allow-empty -m c; git -C "$F" rev-parse HEAD; }
+fl_reset() { git -C "$F" checkout -q -f "$FB"; git -C "$F" clean -q -fdx; }
+fl_expect() {  # <label> <want fast: true|false> [<extra lines wanted in the output>] ; runs fastlane.py FB..HEAD in $F
+    local out head; head=$(fl_head); out=$(cd "$F" && python3 "$FL" "$FB" "$head" 2>"$HOME/fl.err"); local rc=$?
+    if [ "$rc" = 0 ] && [ "$(echo "$out" | head -1)" = "fast=$2" ] && { [ -z "${3:-}" ] || echo "$out" | grep -qx -- "$3"; }; then ok "fastlane: $1 → fast=$2 ($(cut -c1-90 "$HOME/fl.err"))"
+    else bad "fastlane: $1: wanted fast=$2, rc=$rc out=$(echo "$out" | paste -sd' ') err=$(cut -c1-150 "$HOME/fl.err")"; fi
+    fl_reset
+}
+fl_edit $ST/style.css 5;                                   fl_expect "css only" true "css=$ST/style.css"
+fl_edit $ST/i18n-en.js 3; fl_edit $ST/i18n-ko.js 3;        fl_expect "i18n only (both tables)" true "i18n=true"
+fl_edit docs/a.md 10; fl_edit docs/sub/b.md 2;             fl_expect "docs only (a folder below docs/ too)" true "docs=true"
+fl_edit docs/a.md 40;                                      fl_expect "exactly 40 lines" true
+fl_edit docs/a.md 41;                                      fl_expect "41 lines" false
+fl_edit docs/a.md 20; sed -i '1,21d' "$F/docs/a.md";       fl_expect "added plus deleted counts (20 + 21 = 41)" false
+fl_edit docs/a.md 20; sed -i '1,20d' "$F/docs/a.md";       fl_expect "added plus deleted counts (20 + 20 = 40)" true
+fl_edit lib/y.py 1;                                        fl_expect "a .py file" false
+fl_edit tests/x.sh 1;                                      fl_expect "a file under tests/" false
+fl_edit web/tests/test_x.py 1;                             fl_expect "a file under web/tests/" false
+fl_edit pyproject.toml 1;                                  fl_expect "pyproject.toml" false
+fl_edit web/README.md 1;                                   fl_expect "web/README.md (the web tests read it: not docs)" false
+fl_edit $ST/page.html 1;                                   fl_expect "a .html file" false
+fl_edit $ST/app.js 1;                                      fl_expect "a .js file that is not i18n-*.js" false
+mkdir -p "$F/.github/workflows"; echo x > "$F/.github/workflows/w.yml";   fl_expect "a file under .github/" false
+fl_edit $ST/style.css 1; fl_edit lib/y.py 1;               fl_expect "one allowed file and one not" false
+git -C "$F" mv docs/a.md docs/renamed.md;                  fl_expect "a rename" false
+git -C "$F" mv docs/a.md docs/renamed.md; fl_edit docs/renamed.md 1;   fl_expect "a rename with an edit" false
+git -C "$F" rm -q docs/a.md;                               fl_expect "a delete" false
+echo "# new" > "$F/docs/new.md";                           fl_expect "a new docs file the map does not name" false
+echo "# new" > "$F/docs/free/new.md";                      fl_expect "a new docs file under a none glob of the map" true "docs=true"
+fl_edit docs/free/f.md 2;                                  fl_expect "a docs file on a none glob" true
+fl_edit docs/lanes.md 2;                                   fl_expect "a mapped doc (a suite other than destination reads it)" false
+fl_edit docs/shared.md 2;                                  fl_expect "a doc that destination and another suite read" false
+fl_edit docs/full.md 2;                                    fl_expect "a doc a full line matches" false
+fl_edit docs/a.md 2; fl_edit docs/lanes.md 1;              fl_expect "a destination-only doc beside a mapped one" false
+fl_with_map() {  # <label> <want> <command that changes the map>: the map at the MERGE BASE is what counts, so the change goes into a new base
+    local keep=$FB; ( cd "$F" && eval "$3" ); git -C "$F" add -A; git -C "$F" commit -q --allow-empty -m map; FB=$(git -C "$F" rev-parse HEAD)
+    fl_edit docs/a.md 1; fl_expect "$1" "$2"; FB=$keep; fl_reset
+}
+fl_with_map "a docs file with the map at its base fine" true ':'
+fl_with_map "a map line it cannot parse (at the base)" false "printf 'bogus line here\n' >> tests/suites.map"
+fl_with_map "a map that is gone (at the base)" false 'git rm -q tests/suites.map'
+head -c 20000 /dev/urandom > "$F/docs/blob.md";            fl_expect "a binary file named .md" false
+chmod 755 "$F/docs/a.md";                                  fl_expect "a mode change" false
+rm "$F/docs/a.md"; ln -s b.md "$F/docs/a.md";              fl_expect "a symlink in place of a file" false
+echo "x" > "$F/docs/a b.md";                               fl_expect "a path with a space" false
+echo "x" > "$F/docs/notes.txt";                            fl_expect "a non-.md file under docs/" false
+echo "x" > "$F/$ST/sub.css";  mkdir -p "$F/$ST/fonts"; echo x > "$F/$ST/fonts/f.css"; fl_expect "a css below static/ (not directly in it)" false
+fl_expect "an empty diff" false
+cd "$F" || exit 1
+head=$(git rev-parse HEAD)
+flo() { python3 "$FL" "$@" 2>/dev/null | paste -sd' '; }
+[ "$(flo no-such-base "$head")" = "fast=false css= i18n=false docs=false" ] && ok "fastlane: a missing base → fast=false" || bad "missing base: $(flo no-such-base "$head")"
+[ "$(flo "$head" no-such-head)" = "fast=false css= i18n=false docs=false" ] && ok "fastlane: a missing head → fast=false" || bad "missing head"
+[ "$(flo garbage)" = "fast=false css= i18n=false docs=false" ] && ok "fastlane: one argument → fast=false" || bad "one argument"
+[ "$(flo)" = "fast=false css= i18n=false docs=false" ] && ok "fastlane: no argument → fast=false" || bad "no argument"
+[ "$(flo -- --help "$head")" = "fast=false css= i18n=false docs=false" ] && ok "fastlane: an option-looking base → fast=false" || bad "option base"
+[ "$(flo '' "$head")" = "fast=false css= i18n=false docs=false" ] && ok "fastlane: an empty base → fast=false" || bad "empty base"
+[ "$(cd "$HOME" && python3 "$FL" HEAD~1 HEAD 2>/dev/null | head -1)" = "fast=false" ] && ok "fastlane: outside a repository → fast=false" || bad "outside a repo"
+[ "$(flo "$head" "$head")" = "fast=false css= i18n=false docs=false" ] && ok "fastlane: base equal to head (nothing changed) → fast=false" || bad "same commit"
+cd "$ROOT" || exit 1
+# the pure judgment over bytes git never wrote: garbage in, fast=false out
+fl_judge() {  # <raw> <numstat> → true|false
+    python3 -I -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("fl", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(str(m.judge(sys.argv[2].encode().replace(b"@",b"\0"), sys.argv[3].encode().replace(b"@",b"\0"), None if sys.argv[4] == "NONE" else sys.argv[4])[0]).lower())' "$FL" "$1" "$2" "${3-suite destination docs/a.md}"
+}
+M=':100644 100644 aaaa bbbb M@docs/a.md@'; N=$'3\t4\tdocs/a.md@'
+[ "$(fl_judge "$M" "$N")" = true ] && ok "fastlane.judge: a well-formed diff is fast" || bad "judge: well-formed"
+[ "$(fl_judge "$M" "$N" NONE)" = false ] && ok "fastlane.judge: no map (unreadable) → false" || bad "judge: no map"
+[ "$(fl_judge "$M" "$N" 'bogus')" = false ] && ok "fastlane.judge: a map line it cannot parse → false" || bad "judge: bad map"
+[ "$(fl_judge "garbage" "$N")" = false ] && ok "fastlane.judge: garbage raw output → false" || bad "judge: garbage raw"
+[ "$(fl_judge "$M" "garbage")" = false ] && ok "fastlane.judge: garbage numstat → false" || bad "judge: garbage numstat"
+[ "$(fl_judge "" "")" = false ] && ok "fastlane.judge: nothing → false" || bad "judge: nothing"
+[ "$(fl_judge "$M" $'-\t-\tdocs/a.md@')" = false ] && ok "fastlane.judge: a binary count → false" || bad "judge: binary"
+[ "$(fl_judge "$M" $'3\t4\tdocs/other.md@')" = false ] && ok "fastlane.judge: the two views name different files → false" || bad "judge: mismatch"
+[ "$(fl_judge ':100644 100644 aaaa bbbb M@docs/../tests/x.sh@' $'1\t1\tdocs/../tests/x.sh@')" = false ] && ok "fastlane.judge: a path that climbs out of docs/ → false" || bad "judge: dotdot"
+[ "$(fl_judge ':100644 100644 aaaa bbbb M@' "$N")" = false ] && ok "fastlane.judge: a truncated entry → false" || bad "judge: truncated"
+
+echo "== css_balance.py (fast-check's brace check)"
+CB="$ROOT/.github/scripts/css_balance.py"
+cb() {  # <label> <want: 0|1> <css text>
+    printf '%s' "$3" > "$HOME/t.css"; python3 "$CB" "$HOME/t.css" >"$HOME/cb.out" 2>&1; local rc=$?
+    [ "$rc" = "$2" ] && ok "css_balance: $1 → exit $2" || bad "css_balance: $1: rc=$rc $(cat "$HOME/cb.out")"
+}
+cb "balanced rules"                 0 'a { color: red; } @media (x) { b { margin: 0; } }'
+cb "a missing close"                1 'a { color: red;'
+cb "an extra close"                 1 'a { color: red; } }'
+cb "a brace in a comment"           0 '/* } { */ a { color: red; }'
+cb "a brace in a string"            0 'a::before { content: "}"; }'
+cb "an unclosed comment"            1 'a { color: red; } /* oops'
+cb "an unclosed string"             1 'a { content: "x; }'
+cb "an empty file"                  0 ''
+python3 "$CB" "$HOME/no-such.css" >/dev/null 2>&1; [ $? = 1 ] && ok "css_balance: an unreadable file → exit 1" || bad "css_balance: unreadable"
+python3 "$CB" >/dev/null 2>&1; [ $? = 2 ] && ok "css_balance: no argument → usage, exit 2" || bad "css_balance: usage"
+python3 "$CB" "$ROOT"/web/src/sala_web/static/*.css >"$HOME/cb.out" 2>&1 && ok "css_balance: every shipped stylesheet balances" || bad "css_balance: a shipped stylesheet: $(grep -v balanced "$HOME/cb.out")"
 
 [ "$fail" = 0 ] && echo "ci: pass" || echo "ci: FAIL"
 exit $fail
