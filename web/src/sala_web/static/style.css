@@ -570,6 +570,8 @@ body.side-mode #sd-form { display: block; }
 .msg > * { max-width: 100%; min-width: 0; }
 .msg.user .bubble { background: var(--user-bubble); border-radius: 8px; padding: 8px 16px; max-width: 85%;
   white-space: pre-wrap; overflow-wrap: anywhere; }
+/* a tap on a ready row (app.js tapBubble): a short, muted bubble of the owner's own side ("\21a9 <ref> <line>"), lighter than a typed message; its board id is a link */
+.msg.user .bubble.ready-tap { color: var(--muted); font-size: 13px; padding: 4px 12px; }
 .msg.user + .msg.assistant, .msg.assistant + .msg.user { margin-top: 16px; }
 /* a user's quote (chatquote.js): lines that start with ">" as a blockquote. A faint accent-tinted box with rounded corners and a
    4px accent left edge, in 13px text that keeps the message's own colour. No space above it; 8px below it, none when it ends the bubble */

@@ -77,14 +77,14 @@ def test_a_tap_types_the_turn_as_the_page_made_it_and_the_line_leaves_once_the_s
     assert LINE not in rows(env) and set(rows(env)) == {"another topic", "still working"}
 
 
-def test_a_turn_of_the_older_shape_still_names_its_line_is_typed_as_it_came_and_the_line_leaves_once_it_is_read(env, lines):
+def test_a_turn_of_the_older_shape_still_names_its_line_is_typed_in_the_current_shape_and_the_line_leaves_once_it_is_read(env, lines):
     r = env.post(OLD_TURN, reply=TAP, cid="c1")
     assert r.status_code == 200, r.text
     m = r.json()["message"]
-    assert (m["state"], m["text"], m["reply"]) == ("queued", OLD_TURN, TAP) and env.pane.submitted == [OLD_TURN]
+    assert (m["state"], m["text"], m["reply"]) == ("queued", TURN, TAP) and env.pane.submitted == [TURN], "the session gets the current turn, never the old Korean question"
     assert rows(env)[LINE]["tapped"] is True
-    append(transcript(env), [user_line(OLD_TURN, m["sentAt"] + 400, "00000000-0000-4000-8000-000000000003")])
-    assert until(lambda: env.states() == [(OLD_TURN, "delivered", None)]), env.states()
+    append(transcript(env), [user_line(TURN, m["sentAt"] + 400, "00000000-0000-4000-8000-000000000003")])
+    assert until(lambda: env.states() == [(TURN, "delivered", None)]), env.states()
     assert until(lambda: lines() == without_tapped()), lines()
 
 
