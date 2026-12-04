@@ -243,6 +243,10 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      a session whose open line's --item is completed on the board gets ONE warning, once per line and item (the line is still open, an answer was probably missed); a line
                                      open for SALA_MOTION_STALE_AFTER seconds (3 hours) gets ONE reminder to its session only, again after SALA_MOTION_STALE_REPEAT (12 hours); a line with no item gets it after SALA_MOTION_STALE_AFTER_NOITEM (1 hour), again after SALA_MOTION_STALE_REPEAT_NOITEM (2 hours); sala never removes a line;
                                      an open, absent or unknown item, or a board that cannot be read (a log line), sends no item warning; --dry-run sends and writes nothing
+  salamander chat log --session NAME [--since T] [--until T] [--json] | --check TEXT_OR_ID
+                                     what the chat view put on the owner's screen, and nothing else (lib/chat.sh, lib/chatlog.py): the page reports each message it rendered
+                                     in view; this prints that record (times in SALA_TZ) or, with --check, exits 0 when a rendered message matches and 1 when none does. The
+                                     transcript is what the model wrote, never proof of delivery; only this log says it was shown. Exit 2: a wrong call
   salamander stackshot-key init | enroll | status
                                      sala's own key for stackshot (lib/stackshot-key.sh, lib/stackshot_key.py, docs/stackshot-contracts.md): `enroll` makes an Ed25519 key
                                      if there is none (the private half stays in $XDG_STATE_HOME/salamander/stackshot-key, mode 600, never printed) and asks stackshot to trust
@@ -621,6 +625,26 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
   the session's own words: nothing else writes them and no model filters them.
   Stored as one small file per session under $SALA_STATE_DIR/motion (mode 700, files 600), written whole and renamed into place.
   Each action also appends one line to $SALA_STATE_DIR/motion.log (time, action, session, item, text cut at 120, who; 1 MB, then motion.log.1).
+
+### sala chat --help (exit 0)
+usage: sala chat log --session NAME [--since T] [--until T] [--json]
+       sala chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
+
+  "The chat" is what was rendered on the owner's screen in sala's chat view, and nothing else. The session's transcript is a record of what the model
+  wrote, never proof that a message was shown. The delivered log is the record of what was shown: the page reports each message once it sits in the
+  chat view, is laid out and in view, and the document is visible ($SALA_STATE_DIR/chat-rendered.log; 1 MB, then chat-rendered.log.1).
+
+  log           the session's rendered messages, oldest first, one line each: date and time, kind (assistant, user or row), id, the first 80 characters.
+                Times are in SALA_TZ (an IANA name), else this machine's own zone. A session with nothing logged prints nothing and exits 0.
+  --since T / --until T
+                only the lines from / up to T: HH:MM (today in that zone), an ISO date (2026-12-04) or an ISO date and time (2026-12-04T18:35,
+                with an offset or without one)
+  --json        one JSON array: {time, session, id, kind, hash, text} for each line
+  --check X     prints nothing; exit 0 when a rendered message matches X, 1 when none does. X matches a message's id (8 characters or more of its
+                start will do), or its text: what X says is in the first 80 characters the log keeps, or the whole text X (up to 400 characters)
+                is the one the message had. With --since/--until, only the messages in that range count
+
+  Exit: 0 done (--check: a match), 1 --check found no match, 2 a call that is wrong (no --session, an unknown option, a time that is not one).
 
 ### sala dm --help (exit 0)
 usage: sala dm <app> [--thread <ts>] [TEXT|-]

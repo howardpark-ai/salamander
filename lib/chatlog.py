@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""`sala chat log`: reads the delivered log, <sala state>/chat-rendered.log (and its rotated copy), the record of what the chat view put on a visible
+screen. The format is written by web/src/sala_web/chatrendered.py (its docstring is the format): tab-separated time, session, id, kind, hash, text.
+Read-only. Times are shown in SALA_TZ (an IANA name), else this machine's own zone.
+
+  chat log --session NAME [--since T] [--until T] [--json]       the lines of the session, oldest first
+  chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
+                                                                 exit 0 when a rendered message matches, 1 when none does
+
+T is HH:MM (today in that zone) or an ISO date or date and time (2026-12-04, 2026-12-04T18:35, with an offset or without: without, the zone's own).
+Exit: 0 done (a match for --check), 1 no match for --check, 2 a call that is wrong.
+"""
+
+from __future__ import annotations
+
+import datetime
+import hashlib
+import json
+import os
+import re
+import sys
+from zoneinfo import ZoneInfo
+
+NAME = "chat-rendered.log"
+MAX_TEXT = 400
+_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+USAGE = """usage: salamander chat log --session NAME [--since T] [--until T] [--json]
+       salamander chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]"""
+
+
+def fold(v):
+    return " ".join(_CTRL.sub(" ", str(v)).split())
+
+
+def zone():
+    name = os.environ.get("SALA_TZ", "").strip()
+    if name:
+        try:
+            return ZoneInfo(name)
+        except Exception:
+            pass
+    return datetime.datetime.now().astimezone().tzinfo
+
+
+def parse_time(raw, z, now=None):
+    """A moment from HH:MM (today in `z`) or an ISO date or date-time; None when it is neither."""
+    now = now or datetime.datetime.now(z)
+    m = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)", raw)
+    if m:
+        return now.replace(hour=int(m.group(1)), minute=int(m.group(2)), second=0, microsecond=0)
+    try:
+        t = datetime.datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=z)
+
+
+def read(root, session):
+    """The session's lines, oldest first: [{time (aware datetime), session, id, kind, hash, text}]. A missing file is no lines; a line that is not
+    in the format (too few columns, a time no clock says) is skipped."""
+    out = []
+    for p in (os.path.join(root, NAME + ".1"), os.path.join(root, NAME)):
+        try:
+            f = open(p, encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with f:
+            for line in f:
+                c = line.rstrip("\n").split("\t")
+                if len(c) < 5 or c[1] != session:
+                    continue
+                try:
+                    t = datetime.datetime.fromisoformat(c[0])
+                except ValueError:
+                    continue
+                if t.tzinfo is None:
+                    continue
+                out.append({"time": t, "session": c[1], "id": c[2], "kind": c[3], "hash": c[4], "text": c[5] if len(c) > 5 else ""})
+    out.sort(key=lambda r: r["time"])
+    return out
+
+
+def matches(r, want):
+    """Whether the line `r` is the message `want` names: its id (whole, or 8 characters or more of its start), the hash of its text, or its text (what
+    `want` says is in the first characters the log keeps, or the log's text is the start of `want`)."""
+    w = fold(want)
+    if not w:
+        return False
+    if w == r["id"] or (len(w) >= 8 and r["id"].startswith(w)):
+        return True
+    if hashlib.sha256(w[:MAX_TEXT].strip().encode("utf-8")).hexdigest()[:12] == r["hash"]:
+        return True
+    t = r["text"]
+    return bool(t) and (w.casefold() in t.casefold() or (len(t) >= 20 and w.casefold().startswith(t.casefold())))
+
+
+def main(argv, root, out=sys.stdout, err=sys.stderr):
+    if len(argv) >= 1 and argv[0] in ("-h", "--help", "help"):
+        print(USAGE, file=out)
+        return 0
+    if not argv or argv[0] != "log":
+        print("salamander chat: unknown verb '%s' (log)" % (argv[0] if argv else ""), file=err)
+        print(USAGE, file=err)
+        return 2
+    session = since = until = check = None
+    as_json = False
+    a = argv[1:]
+    i = 0
+    while i < len(a):
+        k = a[i]
+        if k in ("-h", "--help"):
+            print(USAGE, file=out)
+            return 0
+        if k == "--json":
+            as_json = True
+            i += 1
+            continue
+        if k.startswith("--") and "=" in k:
+            k, v = k.split("=", 1)
+            a[i:i + 1] = [k, v]
+        if k in ("--session", "--since", "--until", "--check") and i + 1 < len(a):
+            v = a[i + 1]
+            if k == "--session":
+                session = v
+            elif k == "--since":
+                since = v
+            elif k == "--until":
+                until = v
+            else:
+                check = v
+            i += 2
+            continue
+        print("salamander chat log: %s '%s'" % ("needs a value:" if k in ("--session", "--since", "--until", "--check") else "unknown option", k), file=err)
+        print(USAGE, file=err)
+        return 2
+    if not session:
+        print("salamander chat log: --session NAME is required", file=err)
+        print(USAGE, file=err)
+        return 2
+    if check is not None and as_json:
+        print("salamander chat log: --check and --json do not go together", file=err)
+        return 2
+    z = zone()
+    lo = hi = None
+    for label, raw in (("--since", since), ("--until", until)):
+        if raw is None:
+            continue
+        t = parse_time(raw, z)
+        if t is None:
+            print("salamander chat log: %s '%s' is neither HH:MM nor an ISO date or time" % (label, raw), file=err)
+            return 2
+        if label == "--since":
+            lo = t
+        else:
+            hi = t
+    rows = [r for r in read(root, session) if (lo is None or r["time"] >= lo) and (hi is None or r["time"] <= hi)]
+    if check is not None:
+        return 0 if any(matches(r, check) for r in rows) else 1
+    if as_json:
+        print(json.dumps([{"time": r["time"].astimezone(z).isoformat(timespec="seconds"), "session": r["session"], "id": r["id"], "kind": r["kind"],
+                           "hash": r["hash"], "text": r["text"]} for r in rows], ensure_ascii=False), file=out)
+        return 0
+    for r in rows:
+        print("\t".join((r["time"].astimezone(z).strftime("%Y-%m-%d %H:%M:%S"), r["kind"], r["id"], r["text"])), file=out)
+    return 0
+
+
+if __name__ == "__main__":
+    state = os.environ.get("SALA_STATE_DIR") or os.path.join(os.path.expanduser("~"), ".local", "state", "salamander")
+    sys.exit(main(sys.argv[1:], state))

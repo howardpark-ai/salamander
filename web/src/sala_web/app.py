@@ -31,6 +31,10 @@ none itself):
   POST /api/chat/motion/confirm   {"text", "at"} -> the owner's confirm of a done line in "my turn" (motion.py confirm): the line is removed
                                   -> {"ok": true}. 409 when no such done line (not done, or already confirmed), 404 with no chat session,
                                   400 for a bad body, 403 cross-origin, 415 without application/json
+  POST /api/chat/rendered         the page's report of what the chat view put on a visible screen (chatrendered.py): {"items": [{"id", "kind", "text"}, ...]}
+                                  (a row: {"kind": "row", "at", "text"}), at most 100 and 64 KB -> {"ok": true, "written": n}; each message once for the
+                                  configured chat session (never named by the body) in <sala state>/chat-rendered.log. 404 with no chat session, 400 for a bad
+                                  body, 413 too large, 429 over 60 reports a minute, 403 cross-origin, 415 without application/json
   GET  /api/chat/thread           the chat session's own thread (chatthread.py, whose docstring is the rule): the owner's messages and the replies to them and
                                   nothing else, ?n=200 with at most one of ?before=, ?after= and ?around= as the transcript route takes them (400 on a bad one)
                                   -> {session, messages, offset, before, start, busy, cards} (an older, newer or around page carries that read's own paging
@@ -370,6 +374,7 @@ from starlette.staticfiles import StaticFiles
 from . import board as B
 from . import chatkeep as CK
 from . import chatpage as CP
+from . import chatrendered as RN
 from . import motion as MO
 from . import chatthread as CTH
 from . import yourmove as YM
@@ -988,6 +993,37 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if result != "ok":
             return _err(409, "no done line to confirm (not done, already confirmed, or no such line)")
         return JSONResponse({"ok": True})
+
+    rendered_rate = RN.Rate()
+
+    async def api_chat_rendered(request: Request) -> Response:
+        # the page's report of messages it put on a visible screen (chatrendered.py): same guards as the other POSTs (the origin check, JSON), then the
+        # sign-in in front of every route. The session is the configured one, never named by the body.
+        if _cross_origin(request):
+            return _err(403, "cross-origin request refused")
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return _err(415, "chat/rendered takes application/json")
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > RN.MAX_BODY:
+                return _err(413, "body too large")
+        try:
+            items = RN.parse(json.loads(raw))
+        except ValueError:
+            return _err(400, "body must be JSON")
+        if isinstance(items, str):
+            return _err(413 if items.startswith("at most") else 400, items)
+        name = chat_session()
+        if not name:
+            return _err(404, "no chat session is set")
+        if not rendered_rate.take():
+            return _err(429, "too many reports; try again in a minute")
+        try:
+            n = await run_in_threadpool(lambda: RN.record(settings.sala_state_dir, name, items, TZ.zone()))
+        except OSError:
+            return _err(500, "the log could not be written")
+        return JSONResponse({"ok": True, "written": n})
 
     def _page(name: str, base: str = "./", ui: str = "", owner: bool = True) -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
@@ -3504,6 +3540,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/chat", api_chat),
         Route("/api/chat/thread", api_chat_thread),
         Route("/api/chat/motion/confirm", api_chat_confirm, methods=["POST"]),
+        Route("/api/chat/rendered", api_chat_rendered, methods=["POST"]),
         *AG.routes(app_google),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *AS.routes(app_signin),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
         Route("/manifest.webmanifest", manifest),
