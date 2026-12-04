@@ -1010,7 +1010,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 return _err(413, "body too large")
         try:
             items = RN.parse(json.loads(raw))
-        except ValueError:
+        except (ValueError, TypeError, RecursionError):   # not JSON, or nested past what the parser takes (a body of a few thousand "[" fits in the cap)
             return _err(400, "body must be JSON")
         if isinstance(items, str):
             return _err(413 if items.startswith("at most") else 400, items)

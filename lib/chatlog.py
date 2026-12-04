@@ -23,9 +23,10 @@ from zoneinfo import ZoneInfo
 
 NAME = "chat-rendered.log"
 MAX_TEXT = 400
+PREFIX = 80            # characters of a message the log keeps (chatrendered.py)
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-USAGE = """usage: salamander chat log --session NAME [--since T] [--until T] [--json]
-       salamander chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]"""
+USAGE = """usage: sala chat log --session NAME [--since T] [--until T] [--json]
+       sala chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]"""
 
 
 def fold(v):
@@ -81,17 +82,17 @@ def read(root, session):
 
 
 def matches(r, want):
-    """Whether the line `r` is the message `want` names: its id (whole, or 8 characters or more of its start), the hash of its text, or its text (what
-    `want` says is in the first characters the log keeps, or the log's text is the start of `want`)."""
+    """Whether the line `r` is the message `want` names: its whole id, its hash (the 12 digits, whole, or the hash of the whole text `want` is), or its
+    text taken whole: `want` cut at PREFIX characters equals the text the log kept (so "ok" is a stored "ok", never any message that has "ok" in it)."""
     w = fold(want)
     if not w:
         return False
-    if w == r["id"] or (len(w) >= 8 and r["id"].startswith(w)):
+    if w == r["id"] or w.lower() == r["hash"]:
         return True
     if hashlib.sha256(w[:MAX_TEXT].strip().encode("utf-8")).hexdigest()[:12] == r["hash"]:
         return True
     t = r["text"]
-    return bool(t) and (w.casefold() in t.casefold() or (len(t) >= 20 and w.casefold().startswith(t.casefold())))
+    return bool(t) and w[:PREFIX].rstrip().casefold() == t.casefold()
 
 
 def main(argv, root, out=sys.stdout, err=sys.stderr):
@@ -99,7 +100,7 @@ def main(argv, root, out=sys.stdout, err=sys.stderr):
         print(USAGE, file=out)
         return 0
     if not argv or argv[0] != "log":
-        print("salamander chat: unknown verb '%s' (log)" % (argv[0] if argv else ""), file=err)
+        print("sala chat: unknown verb '%s' (log)" % (argv[0] if argv else ""), file=err)
         print(USAGE, file=err)
         return 2
     session = since = until = check = None
@@ -130,15 +131,15 @@ def main(argv, root, out=sys.stdout, err=sys.stderr):
                 check = v
             i += 2
             continue
-        print("salamander chat log: %s '%s'" % ("needs a value:" if k in ("--session", "--since", "--until", "--check") else "unknown option", k), file=err)
+        print("sala chat log: %s '%s'" % ("needs a value:" if k in ("--session", "--since", "--until", "--check") else "unknown option", k), file=err)
         print(USAGE, file=err)
         return 2
     if not session:
-        print("salamander chat log: --session NAME is required", file=err)
+        print("sala chat log: --session NAME is required", file=err)
         print(USAGE, file=err)
         return 2
     if check is not None and as_json:
-        print("salamander chat log: --check and --json do not go together", file=err)
+        print("sala chat log: --check and --json do not go together", file=err)
         return 2
     z = zone()
     lo = hi = None
@@ -147,7 +148,7 @@ def main(argv, root, out=sys.stdout, err=sys.stderr):
             continue
         t = parse_time(raw, z)
         if t is None:
-            print("salamander chat log: %s '%s' is neither HH:MM nor an ISO date or time" % (label, raw), file=err)
+            print("sala chat log: %s '%s' is neither HH:MM nor an ISO date or time" % (label, raw), file=err)
             return 2
         if label == "--since":
             lo = t

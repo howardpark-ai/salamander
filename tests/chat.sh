@@ -5,7 +5,7 @@
 #   help    `chat --help`, `chat log --help` print the usage and exit 0; no verb exits 2; an unknown verb or option exits 2 with a sentence on stderr
 #   log     a delivered log written by hand (the format of web/src/sala_web/chatrendered.py): the session's lines, oldest first, in SALA_TZ; --json is one
 #           array; another session's lines never show; --since and --until narrow them; no log at all prints nothing and exits 0
-#   check   exit 0 for a message that was rendered (by its text, the start of its id), 1 for one that was not, a session with no log, and a message of another
+#   check   exit 0 for a message that was rendered (by its whole text, its whole id or hash), 1 for one that was not, a session with no log, and a message of another
 #           session; --check is silent; a wrong call exits 2
 # Usage: bash tests/chat.sh   (exit 0 = pass; a second)
 set -u
@@ -61,11 +61,20 @@ out=$($S log --session chat-a --since 18:15 2>&1); rc=$?
 
 # -- check -----------------------------------------------------------------------------------------------------------------------------------
 $S log --session chat-a --check "the deck is due at noon" >/dev/null 2>&1; rc=$?; [ "$rc" = 0 ] && ok "check: a shown message by its text: exit 0" || bad "check text: rc=$rc"
-$S log --session chat-a --check "msg-second" >/dev/null 2>&1; rc=$?; [ "$rc" = 0 ] && ok "check: by the start of its id: exit 0" || bad "check id: rc=$rc"
+$S log --session chat-a --check "msg-second-two" >/dev/null 2>&1; rc=$?; [ "$rc" = 0 ] && ok "check: by its whole id: exit 0" || bad "check id: rc=$rc"
+$S log --session chat-a --check "msg-second" >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: the start of an id is not the id: exit 1" || bad "check id start: rc=$rc"
+$S log --session chat-a --check "def456def456" >/dev/null 2>&1; rc=$?; [ "$rc" = 0 ] && ok "check: by its whole hash: exit 0" || bad "check hash: rc=$rc"
+$S log --session chat-a --check "def456" >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: a piece of a hash is not the hash: exit 1" || bad "check hash piece: rc=$rc"
+$S log --session chat-a --check "the deck" >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: a piece of a text is not the message: exit 1" || bad "check piece: rc=$rc"
 $S log --session chat-a --check "never shown" >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: a message that was not shown: exit 1" || bad "check none: rc=$rc"
 $S log --session chat-a --check "Another chat only." >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: another session's message is not this session's: exit 1" || bad "check other: rc=$rc"
-out=$($S log --session chat-a --check "deck" 2>&1); [ -z "$out" ] && ok "check: prints nothing" || bad "check printed [$out]"
-$S log --session chat-a --check "deck" --since 2026-12-04T18:15 >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: a message before --since does not count: exit 1" || bad "check since: rc=$rc"
+out=$($S log --session chat-a --check "the deck is due at noon" 2>&1); [ -z "$out" ] && ok "check: prints nothing" || bad "check printed [$out]"
+$S log --session chat-a --check "the deck is due at noon" --since 2026-12-04T18:15 >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: a message before --since does not count: exit 1" || bad "check since: rc=$rc"
+printf '2026-12-04T18:40:00+09:00\tchat-a\tmsg-ok-ok-ok\tuser\t%s\tok then\n' 777777777777 >> "$L"
+$S log --session chat-a --check "ok" >/dev/null 2>&1; rc=$?; [ "$rc" = 1 ] && ok "check: ok does not match a message that only has ok in it: exit 1" || bad "check ok: rc=$rc"
+$S log --session chat-a --check "ok then" >/dev/null 2>&1; rc=$?; [ "$rc" = 0 ] && ok "check: ok then matches the message ok then: exit 0" || bad "check ok then: rc=$rc"
+printf '2026-12-04T18:41:00+09:00\tchat-a\tmsg-ok-two\tuser\t%s\tok\n' 888888888888 >> "$L"
+$S log --session chat-a --check "OK" >/dev/null 2>&1; rc=$?; [ "$rc" = 0 ] && ok "check: ok matches a stored ok: exit 0" || bad "check stored ok: rc=$rc"
 $S log --check "deck" >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] && ok "check: no --session is a wrong call: exit 2" || bad "no session: rc=$rc"
 $S log --session chat-a --since "tomorrow" >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] && ok "a time that is not one: exit 2" || bad "bad time: rc=$rc"
 $S log --session chat-a --bogus >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] && ok "an unknown option of log: exit 2" || bad "bogus: rc=$rc"

@@ -15,9 +15,9 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
                 only the lines from / up to T: HH:MM (today in that zone), an ISO date (2026-12-04) or an ISO date and time (2026-12-04T18:35,
                 with an offset or without one)
   --json        one JSON array: {time, session, id, kind, hash, text} for each line
-  --check X     prints nothing; exit 0 when a rendered message matches X, 1 when none does. X matches a message's id (8 characters or more of its
-                start will do), or its text: what X says is in the first 80 characters the log keeps, or the whole text X (up to 400 characters)
-                is the one the message had. With --since/--until, only the messages in that range count
+  --check X     prints nothing; exit 0 when a rendered message matches X, 1 when none does. X matches a message's whole id, its hash (the 12 digits,
+                whole), or its whole text: X, cut at 80 characters, is the text the log kept (case and white space folded), so `--check ok` matches a
+                message that is only "ok" and not "ok then". With --since/--until, only the messages in that range count
 
   Exit: 0 done (--check: a match), 1 --check found no match, 2 a call that is wrong (no --session, an unknown option, a time that is not one).
 USAGE
@@ -25,8 +25,8 @@ USAGE
 case "${1:-}" in
     ''|-h|--help|help) chat_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
     log) case "${2:-}" in -h|--help) chat_usage; exit 0 ;; esac ;;
-    -*) echo "salamander chat: unknown option '$1'" >&2; chat_usage >&2; exit 2 ;;
-    *) echo "salamander chat: unknown verb '$1' (log)" >&2; chat_usage >&2; exit 2 ;;
+    -*) echo "sala chat: unknown option '$1'" >&2; chat_usage >&2; exit 2 ;;
+    *) echo "sala chat: unknown verb '$1' (log)" >&2; chat_usage >&2; exit 2 ;;
 esac
 export SALA_STATE_DIR SALA_TZ
 exec python3 -I -S "$SALA_ROOT/lib/chatlog.py" "$@"

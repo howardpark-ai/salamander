@@ -5,6 +5,8 @@ Held here at 1280 x 800 and 390 x 844 (the same code path), against the real ser
   - a message the chat view shows is in the log, by its id as the page knows it (data-uuid) and with its first words; the turns the view keeps back and the
     tool calls are not (they are not on the screen), so `sala chat log --check` says 0 for what was shown and 1 for what was not;
   - a reload of the page logs nothing twice;
+  - a message that is in the page and laid out but not on the screen is not in the log: its pane shifted out of the window sideways, faded out (its own
+    opacity, or an ancestor's), or covered by a full-screen layer; it is logged once the cover is gone;
   - a hidden tab writes nothing (the messages that arrive or are drawn while the document is hidden are not reported), and the same messages are reported once
     the tab is visible again.
 
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import os
 import time
 from pathlib import Path
@@ -127,6 +130,36 @@ def test_a_hidden_tab_writes_nothing_and_the_visible_one_does(served, browser, m
     assert rows(served) == [], "a hidden tab reports nothing"
     browser.evaluate("window.__hidden = false; document.dispatchEvent(new Event('visibilitychange')); ''")
     assert wait_log(browser, served, 2), "the same messages are reported once the tab is visible"
+
+
+# what makes a message laid out and "in view" vertically and yet not on the screen: each is put in the page before it draws, then taken away
+COVERS = {
+    "shifted-sideways": ("#chat { transform: translateX(-4000px) !important; }", False),
+    "its-own-opacity-0": ("#chat > .msg { opacity: 0 !important; }", False),
+    "an-ancestors-opacity-0": ("#chat { opacity: 0 !important; }", False),
+    "faded-by-both": ("#chat { opacity: 0.5 !important; } #chat > .msg { opacity: 0.1 !important; }", False),
+    "a-full-screen-layer": ("", True),
+}
+COVER = """((css, layer) => { const put = () => { const s = document.createElement('style'); s.id = '__cover-style'; s.textContent = css; document.documentElement.appendChild(s);
+  if (layer) { const d = document.createElement('div'); d.id = '__cover-layer'; d.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:#fff'; document.body.appendChild(d); } };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', put); else put(); })(%s, %s)"""
+UNCOVER = "document.querySelectorAll('#__cover-style, #__cover-layer').forEach((n) => n.remove()); ''"
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("cover", COVERS)
+def test_a_message_that_is_not_on_the_screen_is_not_logged_until_it_is(served, browser, monkeypatch, size, cover):
+    css, layer = COVERS[cover]
+    write(served, stamp(scenario()))
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": COVER % (json.dumps(css), "true" if layer else "false")})
+    open_real(browser, served, monkeypatch, size)
+    assert browser.evaluate("document.querySelectorAll('#chat > .msg[data-uuid]').length") >= 1
+    assert browser.evaluate("!!document.querySelector('#__cover-style')"), "the cover is in the page"
+    _until(lambda: False, browser, 5.0)                  # well past the debounce, with the messages in the DOM, laid out and inside the window's height
+    assert rows(served) == [], f"{cover}: nothing the owner could not see is reported"
+    browser.evaluate(UNCOVER)
+    assert wait_log(browser, served, 2), "the same messages are reported once they are on the screen"
 
 
 pytestmark = pytest.mark.old_page   # the old page: its own address is the chat view (inChatView), as the kept-back tests run it

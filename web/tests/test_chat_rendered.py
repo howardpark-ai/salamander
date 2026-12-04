@@ -229,12 +229,41 @@ def test_a_damaged_line_is_skipped_not_fatal(tmp_path):
     assert rc == 0 and len(out.splitlines()) == 3
 
 
-@pytest.mark.parametrize("want,rc", [("m-first-one", 0), ("m-first-o", 0), ("m-fir", 1), ("m-zzzz-one", 1), ("the deck is due", 0), ("due at noon", 0),
+@pytest.mark.parametrize("want,rc", [("m-first-one", 0), ("m-first-o", 1), ("m-fir", 1), ("m-zzzz-one", 1), ("the deck is due", 1), ("due at noon", 1), ("THE DECK IS  DUE at noon.", 0),
                                      ("What is due on Friday?", 0), ("drawing slide 4", 0), ("The deck is due at noon.", 0), ("never shown", 1), ("", 1),
                                      ("u-other", 1), ("Elsewhere", 1)])
 def test_check_exits_0_for_a_message_that_was_shown_and_1_for_none(tmp_path, want, rc):
     seed(tmp_path)
     assert run(tmp_path, "log", "--session", "chat-a", "--check", want) == (rc, "", "")
+
+
+def test_check_takes_a_text_whole_not_as_a_piece_of_one(tmp_path):
+    for i, t in enumerate(["ok", "ok then", "Looks ok to me", "Okay"]):
+        CR.record(tmp_path, "chat-a", [item(f"u-{i}", t)], SEOUL)
+    CR.record(tmp_path, "chat-b", [item("u-b", "ok")], SEOUL)
+    ask = lambda w, session="chat-a": run(tmp_path, "log", "--session", session, "--check", w)[0]
+    assert ask("ok") == 0 and ask("OK") == 0 and ask("ok then") == 0
+    assert ask("o") == 1 and ask("then") == 1 and ask("ok t") == 1 and ask("look") == 1
+    only = tmp_path / "only"
+    only.mkdir()
+    CR.record(only, "chat-a", [item("u-1", "ok then"), item("u-2", "Looks ok to me")], SEOUL)
+    assert run(only, "log", "--session", "chat-a", "--check", "ok")[0] == 1          # "ok" is not a message the owner saw here
+    assert run(only, "log", "--session", "chat-a", "--check", "ok then")[0] == 0
+
+
+def test_check_takes_a_whole_id_or_a_whole_hash_only(tmp_path):
+    CR.record(tmp_path, "chat-a", [item("0123456789abcdef", "Some words")], SEOUL)
+    h = CR.text_hash("Some words")
+    ask = lambda w: run(tmp_path, "log", "--session", "chat-a", "--check", w)[0]
+    assert ask("0123456789abcdef") == 0 and ask(h) == 0
+    assert ask("01234567") == 1 and ask(h[:11]) == 1 and ask("0123456789abcdef0") == 1
+
+
+def test_check_cuts_a_longer_text_at_the_prefix(tmp_path):
+    long = "Here is the whole plan for the quarter. " * 6
+    CR.record(tmp_path, "chat-a", [item("u-long", long)], SEOUL)
+    assert run(tmp_path, "log", "--session", "chat-a", "--check", long[:80] + "and a different ending")[0] == 0
+    assert run(tmp_path, "log", "--session", "chat-a", "--check", long[:60])[0] == 1
 
 
 def test_check_matches_a_longer_text_by_its_start_and_by_its_hash(tmp_path):
@@ -247,8 +276,8 @@ def test_check_matches_a_longer_text_by_its_start_and_by_its_hash(tmp_path):
 
 def test_check_honours_since_and_until(tmp_path):
     seed(tmp_path)
-    assert run(tmp_path, "log", "--session", "chat-a", "--check", "deck", "--since", "2026-12-04T18:15")[0] == 1
-    assert run(tmp_path, "log", "--session", "chat-a", "--check", "deck", "--until", "2026-12-04T18:15")[0] == 0
+    assert run(tmp_path, "log", "--session", "chat-a", "--check", "The deck is due at noon.", "--since", "2026-12-04T18:15")[0] == 1
+    assert run(tmp_path, "log", "--session", "chat-a", "--check", "The deck is due at noon.", "--until", "2026-12-04T18:15")[0] == 0
 
 
 @pytest.mark.parametrize("argv", [[], ["log"], ["log", "--session"], ["log", "--session", "a", "--bogus"], ["log", "--session", "a", "--since", "tomorrow"],
@@ -308,6 +337,8 @@ def test_the_route_refuses_what_is_not_a_good_report_and_writes_nothing(chat_on)
     assert post(url, good, {"Content-Type": "text/plain"})[0] == 415
     assert post(url, b"{nope", JSON)[0] == 400
     assert post(url, b"[]", JSON)[0] == 400
+    assert post(url, b"[" * 20000, JSON)[0] == 400                                 # nested deeper than the parser goes, in 64 KB: a 400, not a 500
+    assert post(url, b'{"items": ' + b"[" * 20000, JSON)[0] == 400
     assert post(url, b'{"items": []}', JSON)[0] == 400
     assert post(url, report({"kind": "assistant", "id": "bad id", "text": "t"}), JSON)[0] == 400
     assert post(url, report({"kind": "row", "text": "t"}), JSON)[0] == 400

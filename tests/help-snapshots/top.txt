@@ -243,7 +243,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      a session whose open line's --item is completed on the board gets ONE warning, once per line and item (the line is still open, an answer was probably missed); a line
                                      open for SALA_MOTION_STALE_AFTER seconds (3 hours) gets ONE reminder to its session only, again after SALA_MOTION_STALE_REPEAT (12 hours); a line with no item gets it after SALA_MOTION_STALE_AFTER_NOITEM (1 hour), again after SALA_MOTION_STALE_REPEAT_NOITEM (2 hours); sala never removes a line;
                                      an open, absent or unknown item, or a board that cannot be read (a log line), sends no item warning; --dry-run sends and writes nothing
-  salamander chat log --session NAME [--since T] [--until T] [--json] | --check TEXT_OR_ID
+  sala chat log --session NAME [--since T] [--until T] [--json] | --check TEXT_OR_ID
                                      what the chat view put on the owner's screen, and nothing else (lib/chat.sh, lib/chatlog.py): the page reports each message it rendered
                                      in view; this prints that record (times in SALA_TZ) or, with --check, exits 0 when a rendered message matches and 1 when none does. The
                                      transcript is what the model wrote, never proof of delivery; only this log says it was shown. Exit 2: a wrong call

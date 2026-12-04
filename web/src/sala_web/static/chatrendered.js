@@ -1,6 +1,7 @@
 /* The chat view's report of what it put on a visible screen (server side: chatrendered.py, the delivered log `sala chat log` reads).
    A message counts as rendered only when it sits in the chat view's DOM, is laid out and in view (at least half of it, or half the screen when it is taller,
-   inside every scrolling box it sits in), and the document is visible. Each such message is reported once for this page load, in a batch, a moment after it
+   inside every scrolling box it sits in, sideways as well), not faded out (opacity under 0.1, its own or an ancestor's), not covered (the topmost element at a point of it
+   is it), and the document is visible. Each such message is reported once for this page load, in a batch, a moment after it
    came into view (the wait also lets a reply that is still streaming settle). A hidden tab reports nothing and what is drawn while it is hidden is looked at
    when the tab shows; what was seen is sent when the tab hides or closes. The same code runs at 390 px and at 1280 px: it reads the DOM and the boxes the
    browser laid out, never a width. It takes nothing from app.js: the chat view is the one the body marks (body.chat-session), the thread is #chat, the
@@ -9,7 +10,7 @@
    browser throttles (a web view, a window behind another) does not always get, and "in view" has to be answered then too. */
 (() => {
   "use strict";
-  const ENDPOINT = "api/chat/rendered", WAIT = 1500, EVERY = 600, BATCH = 50, MAX_TRIES = 3;
+  const ENDPOINT = "api/chat/rendered", WAIT = 1500, EVERY = 600, BATCH = 50, MAX_TRIES = 3, MIN_OPACITY = 0.1;
   const reported = new Set();   // keys of what this page load has already sent (or queued): one report per message per load
   const queue = new Map();      // key -> { key, id, kind, text, at, node, tries }: seen in view, not sent yet
   const last = { status: 0, items: 0 };   // the answer to the last report: for the tests
@@ -35,22 +36,36 @@
     return { kind, id: n.dataset.uuid, text: withText ? clean((part || n).textContent) : "", key: kind + ":" + n.dataset.uuid };
   }
 
-  /* whether enough of the node is on the screen: its box cut by the window and by every ancestor that clips (a scrolling or hidden overflow) */
+  /* whether enough of the node is on the screen: its box cut by the window and by every ancestor that clips (a scrolling or hidden overflow), on both
+     axes (a pane shifted sideways out of the window is not shown); not faded out (its own opacity times its ancestors', under MIN_OPACITY is not shown);
+     and not covered: at one of three points inside the part in view (near its top, its middle, near its bottom) the topmost element is the node, one of
+     its descendants, or an ancestor within the chat view (a full-screen layer over it is none of these) */
   function shown(n) {
     if (!n.isConnected || n.getClientRects().length === 0) return false;
     const r = n.getBoundingClientRect();
+    let left = Math.max(r.left, 0), right = Math.min(r.right, innerWidth);
     let top = Math.max(r.top, 0), bottom = Math.min(r.bottom, innerHeight);
-    for (let p = n.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+    let opacity = 1;
+    for (let p = n; p; p = p.parentElement) {
       const o = getComputedStyle(p);
+      opacity *= parseFloat(o.opacity);
+      if (p === n || p === document.documentElement) continue;
       if (o.visibility === "hidden" || o.display === "none") return false;
-      if (/(auto|scroll|hidden|clip)/.test(o.overflowY)) {
+      if (/(auto|scroll|hidden|clip)/.test(o.overflowY) || /(auto|scroll|hidden|clip)/.test(o.overflowX)) {
         const b = p.getBoundingClientRect();
-        top = Math.max(top, b.top);
-        bottom = Math.min(bottom, b.bottom);
+        if (/(auto|scroll|hidden|clip)/.test(o.overflowY)) { top = Math.max(top, b.top); bottom = Math.min(bottom, b.bottom); }
+        if (/(auto|scroll|hidden|clip)/.test(o.overflowX)) { left = Math.max(left, b.left); right = Math.min(right, b.right); }
       }
     }
-    const part = bottom - top;
-    return part > 0 && (part / Math.max(r.height, 1) >= 0.5 || part >= innerHeight * 0.5);
+    if (!(opacity >= MIN_OPACITY)) return false;
+    const high = bottom - top, wide = right - left;
+    if (!(high > 0 && wide > 0)) return false;
+    if (!((high / Math.max(r.height, 1) >= 0.5 || high >= innerHeight * 0.5) && (wide / Math.max(r.width, 1) >= 0.5 || wide >= innerWidth * 0.5))) return false;
+    const x = Math.min(Math.max(left + wide / 2, 0), innerWidth - 1), edge = Math.min(2, high / 2);
+    return [top + edge, top + high / 2, bottom - edge].some((y) => {
+      const e = document.elementFromPoint(x, Math.min(Math.max(y, 0), innerHeight - 1));
+      return !!e && (n.contains(e) || (e.contains(n) && !!e.closest("#chat, #chat-strip")));
+    });
   }
 
   function look() {
