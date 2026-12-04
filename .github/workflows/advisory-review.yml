@@ -35,8 +35,10 @@ jobs:
 
       # release.sh reads every check run of the head and fails a release on a failed one, so this
       # advisory step may fail without failing the job (pr-title-version stays green the same way):
-      # a broken review never blocks a merge.
+      # a broken review never blocks a merge. A failed review is not silent: the two steps after
+      # this one print a warning and a summary line, and one diagnostic call that prints why.
       - uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
+        id: review
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,3 +72,30 @@ jobs:
             --max-turns 20
             --allowedTools "Read,Grep,Glob,mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*)"
             --disallowedTools "Write,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch"
+
+      - name: Say the review did not run
+        if: steps.review.outcome == 'failure'
+        run: |
+          echo "::warning::advisory review did not run"
+          echo "The advisory review did not run. It never blocks a merge." >> "$GITHUB_STEP_SUMMARY"
+
+      # Prints only the `result` field of one tiny call, to show why the review failed (an
+      # expired token, a refused login). The action installs the CLI to ~/.local/bin.
+      - name: Diagnose the failed review
+        if: steps.review.outcome == 'failure'
+        continue-on-error: true
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          out="$(mktemp)"
+          trap 'rm -f "$out"' EXIT
+          rc=0
+          "$HOME/.local/bin/claude" -p "reply ok" --output-format json > "$out" 2>/dev/null || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "diagnostic call failed (exit $rc)"
+          fi
+          if res="$(jq -r .result "$out" 2>/dev/null)" && [ -n "$res" ] && [ "$res" != "null" ]; then
+            echo "$res"
+          elif [ "$rc" -eq 0 ]; then
+            echo "diagnostic call gave no readable result"
+          fi

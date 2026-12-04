@@ -609,7 +609,7 @@ Several things keep CI small:
   `opened`, `edited`, `synchronize` and `reopened`, and not on a push to `main`. Its job name, `clean-text`, is the check
   name `release.sh` reads.
 - **`pr-title-version`, a second job of `clean-text.yml`, is advisory** (*PR title and version*, above): it always ends green, so `release.sh`'s gate reads it as one more pass and no branch rule needs it.
-- **`advisory-review.yml` is a workflow of its own and advisory**: on `opened`, `ready_for_review` and the label `review` it has an AI reviewer comment on the PR (never on a draft or a fork PR, never on a push). Its job ends green whatever the review did, it is not in `gate`'s `needs`, and no branch rule or `release.sh` step needs it. To stop it, delete the file.
+- **`advisory-review.yml` is a workflow of its own and advisory**: on `opened`, `ready_for_review` and the label `review` it has an AI reviewer comment on the PR (never on a draft or a fork PR, never on a push). Its job ends green whatever the review did, it is not in `gate`'s `needs`, and no branch rule or `release.sh` step needs it. When the review step fails, the job prints a `::warning::advisory review did not run`, adds a line to the job summary and prints the reason from one small diagnostic call. To stop it, delete the file.
 
 `smoke.yml` runs only when started by hand (Actions > smoke > Run workflow): its Linux leg and its
 `macos-latest` leg. It no longer runs on a push: `smoke` and `phases` are suites, so `tests.yml` runs them when
