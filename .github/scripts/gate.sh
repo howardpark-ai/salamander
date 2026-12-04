@@ -3,11 +3,17 @@
 # renamed in the workflow never needs an edit of the branch rule (CONTRIBUTING.md, *CI layout*). Inputs are environment variables, so the
 # decision runs without GitHub (tests/ci.sh):
 #   GATE_CHANGES GATE_SUITES_SHARD GATE_SUITES GATE_WEB_SHARD GATE_WEB   the `result` of each job: success, failure, cancelled or skipped
-#   GATE_SALA GATE_WEB_NEEDED   the `sala` and `web` outputs of `changes`
+#   GATE_FAST_CHECK   the `result` of the fast-lane job `fast-check`
+#   GATE_SALA GATE_WEB_NEEDED GATE_FAST   the `sala`, `web` and `fast` outputs of `changes`
 # Mirrors the `if:` of each job: suites-shard and suites run only when `sala` is 'true', web-shard and web only when `web` is 'true'.
 #   changes                       must be success (it has no condition).
 #   a job whose condition holds   must be success: a failure, a cancel, or a skip (an upstream job failed) all fail the gate.
 #   a job whose condition fails   must be skipped: that is the skip by design.
+# THE FAST LANE (.github/scripts/fastlane.py): `fast` is read as true only when it is exactly `true`; empty, unset or anything else is the full path.
+#   fast=true    `changes` already said sala=false and web=false, so the four test jobs must be skipped (a `fast` with sala or web true is
+#                a contradiction and fails), and `fast-check` must be success: a skipped, failed or cancelled fast-check fails the gate.
+#   fast=false   `fast-check` must be skipped, and everything else is judged exactly as above: a skipped test job still fails the gate
+#                when its condition held, so the fast lane can never turn a skip into a pass on the full path.
 # A result that is unset, empty or anything else fails. Prints one line per job; exit 0 when every job is as it should be, else 1.
 set -u
 bad=0
@@ -17,12 +23,18 @@ judge() {  # <job> <result> <expected: success|skipped>
     elif [ -z "$got" ]; then echo "NOT OK  $job: no result given (wanted $want)"; bad=1
     else echo "NOT OK  $job: $got (wanted $want)"; bad=1; fi
 }
+fast=false; [ "${GATE_FAST:-}" = true ] && fast=true
 sala=skipped; [ "${GATE_SALA:-}" = true ] && sala=success
 web=skipped; [ "${GATE_WEB_NEEDED:-}" = true ] && web=success
+if [ "$fast" = true ] && { [ "$sala" = success ] || [ "$web" = success ]; }; then
+    echo "NOT OK  fast=true but changes says sala=${GATE_SALA:-} web=${GATE_WEB_NEEDED:-}: the fast lane and the full path both claimed the change"; bad=1
+fi
 judge changes "${GATE_CHANGES:-}" success
 judge suites-shard "${GATE_SUITES_SHARD:-}" "$sala"
 judge suites "${GATE_SUITES:-}" "$sala"
 judge web-shard "${GATE_WEB_SHARD:-}" "$web"
 judge web "${GATE_WEB:-}" "$web"
+fastwant=skipped; [ "$fast" = true ] && fastwant=success
+judge fast-check "${GATE_FAST_CHECK:-}" "$fastwant"
 [ "$bad" = 0 ] && echo "gate: every job that was needed passed" || echo "gate: a job did not end as it should"
 exit "$bad"
