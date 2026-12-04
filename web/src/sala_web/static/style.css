@@ -109,6 +109,16 @@
 }
 :root[data-theme="dark"] { --label-bg: #3a2619; --label-fg: #f0a06a; --label-bd: #3a2619; --dis-bg: #2a2a2c; --dis-fg: #a3a29d; --dis-op: 1; }
 
+/* The v3 bar's own colours (v3-bar.css), mixed from the theme's tokens so they follow light and dark: they resolve on :root, where the dark blocks redefine --text and --panel.
+   The fill is the text colour 8% into the panel's (#ededed light, #2f2f31 dark) and the line under it 40% (#a3a3a3, #717171), so the bar stands apart from the thread.
+   The hover is 12% (a tab's muted text keeps 4.5:1 on it). The zero tab's text is --faint pulled 20% to --text, as --faint itself is under 4.5:1 on the fill. */
+:root {
+  --bar-bg: color-mix(in srgb, var(--text) 8%, var(--panel));
+  --bar-line: color-mix(in srgb, var(--text) 40%, var(--panel));
+  --bar-hover: color-mix(in srgb, var(--text) 12%, var(--panel));
+  --bar-faint: color-mix(in srgb, var(--text) 20%, var(--faint));
+}
+
 * { box-sizing: border-box; }
 /* the canvas too (what shows behind an overscroll, under the gesture bar, while the keyboard resizes the view): the
    page colour of the theme in use, never a light strip on a dark screen (seen in the installed app) */

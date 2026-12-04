@@ -285,3 +285,30 @@ def test_the_orange_scan_catches_a_stray_orange():
     assert len(found) == 6
     assert not list(_oranges_in("a{color:#1f5bc4;b:#e3b341;c:#ececea}"))
     assert [n for _, n in _oranges_in("a{color:#ad4608;b:#f0a06a}")] == ["#ad4608", "#f0a06a"]
+
+
+# the v3 bar's own colours (style.css --bar-*, v3-bar.css): mixed in CSS from the theme's tokens, so the same mixes are made here from the parsed ones
+def _bar(theme: str) -> dict[str, str]:
+    t = THEMES[theme]
+    return {"bg": mix(t["--text"], 8, t["--panel"]), "line": mix(t["--text"], 40, t["--panel"]),
+            "hover": mix(t["--text"], 12, t["--panel"]), "faint": mix(t["--text"], 20, t["--faint"])}
+
+
+def test_the_bar_tokens_are_the_agreed_mixes_and_the_bar_sheet_uses_them():
+    for tok, mx in (("bg", "var(--text) 8%, var(--panel)"), ("line", "var(--text) 40%, var(--panel)"),
+                    ("hover", "var(--text) 12%, var(--panel)"), ("faint", "var(--text) 20%, var(--faint)")):
+        assert f"--bar-{tok}: color-mix(in srgb, {mx});" in CSS, tok
+    sheet = (STATIC / "v3-bar.css").read_text(encoding="utf-8")
+    assert "background: var(--bar-bg);" in sheet and "border-bottom: 1px solid var(--bar-line);" in sheet
+    assert {th: (_bar(th)["bg"], _bar(th)["line"]) for th in THEMES} == {"light": ("#ededed", "#a3a3a3"), "dark": ("#2f2f31", "#717171")}
+
+
+@pytest.mark.parametrize("theme", list(THEMES))
+def test_what_the_bar_draws_holds_on_its_fill_and_the_bar_stands_apart_from_the_thread(theme):
+    t, b = THEMES[theme], _bar(theme)
+    for name, fg in (("--text", t["--text"]), ("--muted", t["--muted"]), ("--accent", t["--accent"]), ("--waiting", t["--waiting"]), ("zero tab", b["faint"])):
+        assert ratio(fg, b["bg"]) >= 4.5, (theme, name, ratio(fg, b["bg"]))
+    for name, fg in (("--text", t["--text"]), ("--muted", t["--muted"]), ("zero tab", b["faint"])):   # a hovered tab or button
+        assert ratio(fg, b["hover"]) >= 4.5, (theme, name, ratio(fg, b["hover"]))
+    assert ratio(b["line"], t["--bg"]) >= 2.4, theme    # the line under the bar against the thread: 2.4:1 in light, 3.7:1 in dark (it was 1.2 and 1.3)
+    assert ratio(b["bg"], t["--bg"]) >= 1.1, theme      # the fill against the thread: 1.12:1 in light, 1.35:1 in dark (it was 1.05 and 1.10)
