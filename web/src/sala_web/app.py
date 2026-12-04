@@ -394,6 +394,7 @@ from . import harness as HX
 from . import modbox as MB
 from . import oplog as OL
 from . import outbox as OB
+from . import readyauto as RA
 from . import pageversion as PV
 from . import projpick as PP
 from . import quota as Q
@@ -413,7 +414,7 @@ from . import unread as UR
 from . import vouch as VCH
 from . import usage as USG
 from . import usage_digest as USGD
-from .config import SESSION_NAME_RE, SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, said_vouch, sala_setting
+from .config import SESSION_NAME_RE, SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, ready_auto, said_vouch, sala_setting
 
 STATIC = Path(__file__).parent / "static"
 IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
@@ -438,6 +439,7 @@ SEND_NOW_WINDOW = 5.0  # seconds: a send-now for a pane inside this of the last 
 MOD_SEND_MAX = 16_000      # characters a message may have to go in through the pane's mod (measured to 5 KB; a longer one is pasted as before)
 MOD_ENTER_WAIT = 1.5       # seconds the box is watched after the Enter for it to stop holding the message
 MOD_ENTER_POLL = 0.15
+READY_AUTO_TICK = 3.0         # seconds between two looks at the chat session's ready rows (readyauto.py)
 OUTBOX_TICK = 1.5             # seconds between two looks of the outbox's sender at the messages it holds (a new message wakes it at once)
 OUTBOX_GAP = 0.4              # seconds after a message went in before the next is tried (the pane clears its box)
 TAKE_BACK_WAIT = 8.0          # seconds the take-back waits for the transcript and the input box to show the Up took the queue (the answer is a busy after it)
@@ -938,9 +940,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         name = chat_session()
         if not name:
             return JSONResponse({"configured": False}, headers={"Cache-Control": "no-store"})
-        return JSONResponse(await _chat_doc(name, _ready_taps(name)), headers={"Cache-Control": "no-store"})   # the outbox lives on the loop's thread
+        return JSONResponse(await _chat_doc(name, _ready_taps(name), answers=ready_auto()), headers={"Cache-Control": "no-store"})   # the outbox lives on the loop's thread
 
-    async def _chat_doc(name: str, taps) -> dict:
+    async def _chat_doc(name: str, taps, answers: bool = False, answered_out: list | None = None) -> dict:
         rows = await run_in_threadpool(_live_and_sleeping)
         sess = next((x for x in rows if x.name == name), None)
         board_doc = await board.get([x.name for x in rows])
@@ -950,7 +952,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
             motion_dir=settings.motion_dir, board_doc=board_doc, cache=chat_cache, your_move=your_move, group=group, web_base=settings.stackshot_web,
-            taps=taps))
+            taps=taps, answers=answers, answered_out=answered_out))
 
     async def _is_open_ready_row(name: str, line: str, at: int, ready: int) -> bool:
         """Whether (line, at) is a ready row the strip shows now with this ready time: a stored open ready line, or the current derived ready row."""
@@ -3600,16 +3602,76 @@ def create_app(settings: Settings | None = None) -> Starlette:
             except asyncio.TimeoutError:
                 pass
 
+    ready_marker = RA.Marker(settings.state_dir / "ready-auto.json")
+    ready_stop = asyncio.Event()
+
+    async def _ready_auto_tick() -> None:
+        """One look at the chat session's ready rows (readyauto.py), with the switch on (config.ready_auto): a row the chat has answered leaves the list for
+        good, and the oldest row not yet sent is sent as the owner's tap would send it (the same text, `outbox.ready_tap_text`, and the same outbox path,
+        `_enqueue`) while the session is idle. No session, no pane, a sleeping session or a busy one sends nothing and is no error."""
+        name = chat_session()
+        if not name or not ready_auto():
+            return
+        gone: list[tuple[str, int]] = []
+        doc = await _chat_doc(name, _ready_taps(name), answers=True, answered_out=gone)
+        if not ready_auto():   # switched off while the read ran: nothing is removed or sent
+            return
+        for text, at in gone:
+            try:
+                await run_in_threadpool(MO.confirm, settings.motion_dir, name, text, at)
+            except OSError as ex:   # the page leaves the row out all the same (chatpage.assemble); the line is tried again at the next look
+                log.warning("ready-auto: %s: an answered line was not removed: %s", name, type(ex).__name__)
+        rows = await run_in_threadpool(_live_and_sleeping)
+        s = next((x for x in rows if x.name == name), None)
+        if s is None or s.sleeping or not s.pid or not s.pane_id or s.status != "idle" or not ready_auto():   # the switch again: the reads above took time
+            return
+        # from here to the outbox's add there is no await that lets another tap in
+        taps = _ready_taps(name)
+        tapped = {(e["reply"]["text"], e["reply"]["at"]) for e in outbox.entries(name) if (e.get("reply") or {}).get("ready")}
+        row, done = RA.pick([m for m in doc.get("motion", []) if "ready" in m], ready_marker, tapped, any(taps.values()))
+        for key in done:
+            ready_marker.mark(key)
+        if row is None:
+            return
+        ready_marker.mark(RA.row_key(row))   # before the send: whatever becomes of the turn, the row is never sent twice
+        item = row.get("item") if isinstance(row.get("item"), dict) else None
+        text = OB.ready_tap_text(row["text"], OB.ready_when(row["ready"], time.time(), TZ.zone()), (item.get("ref") or item.get("id")) if item else None)
+        reply = _reply_ref(name, {"text": row["text"], "at": row["at"], "ready": row["ready"]}, text)
+        if isinstance(reply, Response):
+            return   # a line the tap's own checks refuse is not sent by this either
+        cid = "ra-" + RA.row_key(row).rsplit(":", 1)[-1] + f"-{row['ready']}"
+        try:
+            await _enqueue(name, s, text, [], cid, reply)
+        except T.TmuxError as ex:
+            log.warning("ready-auto: %s: tmux failed: %s", name, str(ex)[:120])
+
+    async def ready_auto_loop() -> None:
+        """Sends the chat session's ready rows by itself and removes the answered ones (`_ready_auto_tick`). Never raises."""
+        while not shutting_down.is_set():
+            try:
+                await _ready_auto_tick()
+            except Exception as e:
+                log.warning("ready-auto: %s: %s", type(e).__name__, " ".join(str(e).split())[:200])
+            try:
+                await asyncio.wait_for(ready_stop.wait(), READY_AUTO_TICK)
+            except asyncio.TimeoutError:
+                pass
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
         await run_in_threadpool(prune_uploads)
         await bring_up_shell(settings)
         sender = asyncio.create_task(outbox_loop())   # the outbox's sender: releases what the pages sent, in order, when a pane can take it
         vouch_task = asyncio.create_task(vouch_loop())
+        ready_task = asyncio.create_task(ready_auto_loop())
         yield
         shutting_down.set()
         outbox_kick.set()
         vouch_stop.set()
+        ready_stop.set()
+        ready_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await ready_task
         vouch_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await vouch_task
@@ -3630,6 +3692,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.item_reader = item_reader
     app.state.schedules = schedules
     app.state.outbox = outbox
+    app.state.ready_auto_tick = _ready_auto_tick
+    app.state.ready_marker = ready_marker
     app.state.app_signin = app_signin
     app.state.app_google = app_google
     app.state.account = account

@@ -327,7 +327,24 @@ def normalize_tap(text: str) -> str:
     m = _READY_TURN_OLD.fullmatch(text)
     if not m:
         return text
-    return f"{READY_TAP} {m.group(1)} {READY_WORD} · {m.group(2)}\n{READY_HINT}"
+    return ready_tap_text(m.group(2), m.group(1), None)
+
+
+def ready_tap_text(line: str, when: str, ref: str | None) -> str:
+    """The turn a tap on a ready row sends, in the current shape (the same text as static/waiting.js readyTapText: a test holds the two equal): the
+    tag, `when` (ready_when), the English ready word, the item's board-qualified reference when the line names one, the line, then READY_HINT.
+    The server's own delivery of a ready row (readyauto.py) sends exactly this, so the session cannot tell it from the owner's tap."""
+    return f"{READY_TAP} {when} {READY_WORD} \u00b7 " + (f"{ref} \u00b7 " if ref else "") + f"{line}\n{READY_HINT}"
+
+
+def ready_when(seconds: int, now: float, zone) -> str:
+    """When a line became ready, as the page words it (static/app.js chatExactText): `09:05 KST` on the day of `now`, else with the date
+    (`Thu, Dec 3, 09:05 KST`), in `zone` (a tzinfo)."""
+    d = datetime.fromtimestamp(seconds, zone)
+    clock = f"{d:%H:%M} {d.tzname() or ''}".rstrip()
+    if d.date() == datetime.fromtimestamp(now, zone).date():
+        return clock
+    return f"{d:%a}, {d:%b} {d.day}, {clock}"
 
 
 def ready_tap_short(text: str) -> str | None:
