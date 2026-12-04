@@ -611,7 +611,7 @@ rcall "$E1" ops#901
 rcall keep-alive ops#900
 [ "$RC" = 16 ] && ok "a live session that is no auto engineer: exit 16" || bad "keep-alive: rc=$RC — $OUT"
 # a marker whose session is gone: nothing to retire
-printf 'item=ops#902\nproject=projects/bar\nlead=gamma-bar-engineer\nname=gamma-bar-engineer-9\nlane=subscription-1\nts=%s\nop=none\n' "$(date +%s)" > "$AUTO/gamma-bar-engineer-9"
+printf 'item=ops#902\nproject=projects/bar\nlead=gamma-bar-engineer\nname=gamma-bar-engineer-9\nlane=subscription-1\nts=%s\nop=none\ntmuxid=$0:0\n' "$(date +%s)" > "$AUTO/gamma-bar-engineer-9"
 rcall gamma-bar-engineer-9 ops#902
 [ "$RC" = 17 ] && has "$OUT" "no session 'gamma-bar-engineer-9' is live" && ok "a marker with no live session: exit 17" || bad "no session: rc=$RC — $OUT"
 rm -f "$AUTO/gamma-bar-engineer-9"
@@ -675,6 +675,44 @@ OUT=$(OP_AUTO_TICK=1 "$SALA" op retire "$E2" --auto --item ops#910 --from sala-w
 OUT=$(bash -c 'set -u; . "$SALA_ROOT/lib/common.sh"; . "$SALA_ROOT/lib/op.sh"; OP_AUTO_TICK=1; export OP_AUTO_TICK; op_main retire "$1" --auto --item ops#910 --from sala-watch' x "$E2" 2>&1); RC=$?
 [ "$RC" = 10 ] && ok "OP_AUTO_TICK exported inside a sourced call: refused" || bad "exported tick: rc=$RC — $OUT"
 tmux kill-session -t "=$E2" 2>/dev/null; tmux set-environment -g FAKE_IDLE_AGE 60
+
+echo "== the marker is bound to its session: another session under the name, an old marker, the matching one"
+resetauto; rm -f "$TSV" "$HOME"/item.mode; confdef; : > "$OPLOG"
+mkreal ops#920 projects/foo gamma-foo-engineer 74 7200; E4=$MKN
+grep -q '^tmuxid=\$[0-9][0-9]*:[0-9][0-9]*$' "$AUTO/$E4" && [ "$(tmux list-sessions -F '#{session_name} #{session_id}:#{session_created}' | awk -v n="$E4" '$1==n {print $2}')" = "$(sed -n 's/^tmuxid=//p' "$AUTO/$E4")" ] && ok "the done spawn bound its marker: a tmuxid line equal to the live session's id and creation epoch" || bad "no tmuxid: $(paste -sd' ' "$AUTO/$E4")"
+GOODID=$(sed -n 's/^tmuxid=//p' "$AUTO/$E4"); itemmode completed
+# (1) a live session of that name that is not the one the marker was written for: the door refuses, the tick queues nothing and removes nothing
+sed -i 's/^tmuxid=.*/tmuxid=$9999:1/' "$AUTO/$E4"; S0=$(state)
+rcall "$E4" ops#920
+[ "$RC" = 16 ] && has "$OUT" "does not belong to the live session" && [ "$(state)" = "$S0" ] && ok "a marker whose identity is not the live session's: the door exits 16, nothing queued" || bad "other session, door: rc=$RC state=$(state) — $OUT"
+rm -f "$AUTO/.try-$E4"; : > "$OPLOG"; tick
+[ "$RC" = 0 ] && [ "$(state)" = "$S0" ] && [ -f "$AUTO/$E4" ] && tmux has-session -t "=$E4" 2>/dev/null && ! grep -q "auto idle retire of $E4" "$OPLOG" && [ ! -e "$AUTO/.try-$E4" ] && ok "the tick skips it: no retire queued, no board look, the marker and the session stand" || bad "other session, tick: rc=$RC state=$(state) log=$(cat "$OPLOG") — $OUT"
+# (3) an old marker with no identity line
+sed -i '/^tmuxid=/d' "$AUTO/$E4"
+rcall "$E4" ops#920
+[ "$RC" = 16 ] && has "$OUT" "does not belong to the live session" && [ "$(state)" = "$S0" ] && ok "an old marker with no identity line: refused with 16" || bad "no identity, door: rc=$RC state=$(state) — $OUT"
+tick
+[ "$RC" = 0 ] && [ "$(state)" = "$S0" ] && [ -f "$AUTO/$E4" ] && ok "...and skipped by the tick, its marker left in place" || bad "no identity, tick: rc=$RC state=$(state) — $OUT"
+# the runner asks again: a retire queued while the marker matched, the session replaced before it runs
+printf 'tmuxid=%s\n' "$GOODID" >> "$AUTO/$E4"; rcall "$E4" ops#920; R5=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+[ "$RC" = 0 ] && [ -n "$R5" ] && ok "(the matching marker queues $R5)" || bad "matching, queue: rc=$RC — $OUT"
+sed -i 's/^tmuxid=.*/tmuxid=$9999:1/' "$AUTO/$E4"; "$SALA" op --run "$R5" >/dev/null 2>&1
+[ "$(mval "$R5" state)" = stuck ] && has "$(mval "$R5" result)" "does not belong to the live session" && tmux has-session -t "=$E4" 2>/dev/null && ok "a retire queued before the session was replaced: stuck by the runner's re-check, nothing ended" || bad "runner: state=$(mval "$R5" state) result=$(mval "$R5" result)"
+rm -f "$OPS/$R5.op" "$DONE/$R5.op"
+# (2) the matching session retires as before, by the door and by the tick
+sed -i '/^tmuxid=/d' "$AUTO/$E4"; printf 'tmuxid=%s\n' "$GOODID" >> "$AUTO/$E4"; rm -f "$AUTO/.try-$E4"; : > "$OPLOG"; tick
+RT2=$(ls "$OPS"/*.op 2>/dev/null | xargs -n1 basename 2>/dev/null | sed 's/\.op$//' | while read -r o; do [ "$(mval "$o" verb)" = retire ] && echo "$o"; done)
+[ "$(echo "$RT2" | wc -l)" = 1 ] && [ "$(mvals "$RT2" arg)" = "$E4" ] && grep -q "auto idle retire of $E4 .*: queued" "$OPLOG" && ok "the matching session: the tick queues its retire as before" || bad "matching, tick: ops=$RT2 log=$(cat "$OPLOG") — $OUT"
+"$SALA" op --run "$RT2" >"$HOME/run-rt2.out" 2>&1
+[ "$(mval "$RT2" state)" = done ] && ! tmux has-session -t "=$E4" 2>/dev/null && [ ! -e "$AUTO/$E4" ] && ok "...and the run ends it: the session is gone, its marker too" || bad "matching, run: state=$(mval "$RT2" state) — $(tail -5 "$HOME/run-rt2.out")"
+# (1, the probe) the engineer's session killed and another started under the same name
+resetauto; mkreal ops#921 projects/baz gamma-baz-engineer 75 7200; E5=$MKN
+tmux kill-session -t "=$E5"; tmux new-session -d -s "$E5"; S0=$(state)
+rcall "$E5" ops#921
+[ "$RC" = 16 ] && has "$OUT" "does not belong to the live session" && [ "$(state)" = "$S0" ] && ok "the session killed and another made under its name: the door refuses (16), nothing queued" || bad "probe: rc=$RC state=$(state) — $OUT"
+rm -f "$AUTO/.try-$E5"; : > "$OPLOG"; tick
+[ "$(state)" = "$S0" ] && [ -f "$AUTO/$E5" ] && ! grep -q "auto idle retire of $E5" "$OPLOG" && ok "...and the tick queues nothing and keeps the marker" || bad "probe, tick: state=$(state) log=$(cat "$OPLOG")"
+tmux kill-session -t "=$E5" 2>/dev/null; tmux set-environment -g FAKE_IDLE_AGE 60; rm -f "$HOME"/item.mode
 
 [ "$fail" = 0 ] && echo "autospawn: pass" || echo "autospawn: FAIL"
 exit $fail

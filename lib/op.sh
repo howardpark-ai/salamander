@@ -804,6 +804,20 @@ op_auto_valid() {  # <marker file> → 0 for a well-formed marker: a plain file 
     [ -f "$f" ] && [ -n "$(op_auto_val "$f" item)" ] && [ -n "$(op_auto_val "$f" project)" ] && [ -n "$(op_auto_val "$f" op)" ] && [ "$(op_auto_val "$f" name)" = "$b" ]
 }
 op_auto_live() { tmux has-session -t "=$1" 2>/dev/null; }   # <name> → 0 while a tmux session of that name exists (the engineer, or what a failed spawn left)
+op_auto_tmuxid() {  # <name> → on stdout the identity of the tmux session of that exact name ("<session id>:<created epoch>", fixed for the session's life, never reused by a later session); 1 and nothing when none is live
+    local id; id=$(tmux list-sessions -F '#{session_name} #{session_id}:#{session_created}' 2>/dev/null | awk -v n="$1" '$1==n {print $2; exit}'); [ -n "$id" ] || return 1; printf '%s\n' "$id"
+}
+op_auto_bound() {  # <name> → 0 when the marker of <name> carries the identity of the session that is live under that name now; 1 when it carries none (an older marker), none is live, or another session holds the name
+    local want have; want=$(op_auto_val "$SALA_AUTO_DIR/$1" tmuxid); [ -n "$want" ] || return 1
+    have=$(op_auto_tmuxid "$1") || return 1; [ "$have" = "$want" ]
+}
+op_auto_bind() {  # <op id> → once an auto spawn is done, the marker it holds gets one more line, tmuxid=, the identity of the session the spawn made; a retire acts only on that session
+    local n f afd t; n=$(op_val "$1" autospawn); [ -n "$n" ] || return 0; f="$SALA_AUTO_DIR/$n"
+    [ "$(op_auto_val "$f" op)" = "$1" ] || return 0
+    if ! { exec {afd}> "$SALA_AUTO_DIR/.lock"; } 2>/dev/null || ! command -v flock >/dev/null 2>&1 || ! flock -w 10 "$afd" 2>/dev/null; then [ -z "${afd:-}" ] || exec {afd}>&-; op_log "auto marker $n not bound to its session: the auto lock could not be taken (a retire of $n is refused)"; return 0; fi
+    t=$(op_auto_tmuxid "$n") && [ -f "$f" ] && { grep -v '^tmuxid=' "$f"; printf 'tmuxid=%s\n' "$t"; } > "$f.tmp" && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; op_log "auto marker $n not bound to its session: no live session of that name (a retire of $n is refused)"; }
+    exec {afd}>&-; return 0
+}
 op_auto_sweep() {  # → removes what no longer holds a place, logged to the op log; the caller holds the door's lock
     # A marker of a session that is live is never removed. With no live session: a marker whose operation has ended (done, stuck, cancelled or failed: anything but queued, running or waiting) goes at once,
     # a marker is kept whenever no tmux server answers (the check cannot tell a missing session from an unreachable server).
@@ -908,6 +922,7 @@ op_auto_retire_prepare() {  # <item> <the call's args…> → 0 and args[] = (NA
     op_item_ok "$aitem" || { op_bad "'$aitem' is not a board item id (<board name>#N, digits only after the #): $OP_AUTO_SHAPE_RETIRE"; return 2; }
     if ! op_auto_valid "$f" || [ "$(op_auto_val "$f" item)" != "$aitem" ]; then op_bad "'$name' is not an auto engineer sala registered for $aitem: nothing retired"; return 16; fi
     op_auto_live "$name" || { op_bad "no session '$name' is live: nothing to retire"; return 17; }
+    op_auto_bound "$name" || { op_bad "the auto marker of '$name' does not belong to the live session '$name' (it carries no session identity, or another session holds the name now): nothing retired"; return 16; }
     args=("$name"); OP_AUTO_RETIRE=$name; OP_AUTO_ITEM=$aitem; OP_AUTO_LEAD=$(op_auto_val "$f" lead); OP_AUTO_LANE=$(op_auto_val "$f" lane)
     return 0
 }
@@ -943,6 +958,7 @@ op_auto_retire_run_ok() {  # <id> → 0 when a queued no-words retire still pass
     op_auto_run_cfg "$id" retire || return 1
     if { [ "$from" != stackshot-auto ] && [ "$from" != sala-watch ]; } || [ "$(op_val "$id" auto)" != 1 ]; then OP_REASON_WHY="the marker is not an auto retire of stackshot-auto or sala-watch"; return 1; fi
     if [ -z "$n" ] || [ "${#OP_ARGS[@]}" != 1 ] || [ "${OP_ARGS[0]:-}" != "$n" ] || ! op_auto_valid "$f" || [ "$(op_val "$id" item)" != "$(op_auto_val "$f" item)" ]; then OP_REASON_WHY="the marker names no auto engineer sala registered for this item, or carries more than the one name"; return 1; fi
+    op_auto_bound "$n" || { OP_REASON_WHY="the auto marker of '$n' does not belong to the live session of that name"; return 1; }
     return 0
 }
 op_auto_run_ok() {  # <id> → 0 when a queued no-words spawn still passes the door's own checks (the switch, the marker, the exact shape, the name's auto marker); else 1, the reason in OP_REASON_WHY
@@ -986,6 +1002,7 @@ op_auto_idle_tick() {  # THE IDLE TICK (the header), sala-watch's step before th
         op_auto_valid "$f" || continue; n=${f##*/}; it=$(op_auto_val "$f" item); try="$SALA_AUTO_DIR/.try-$n"
         [ "$(op_val "$(op_auto_val "$f" op)" state)" = done ] || continue   # its spawn finished
         op_auto_live "$n" || continue
+        op_auto_bound "$n" || continue   # the live session is not the one the marker was written for (or the marker carries no identity): not ours to retire; the marker is left to the sweep
         ts=0; kind=check; { read -r ts kind < "$try"; } 2>/dev/null || :; case $ts in ''|*[!0-9]*) ts=0 ;; esac
         gap=300; [ "$kind" != try ] || gap=1800   # the board is looked at again after 5 min, a retire is tried again after 30
         [ $((now - ts)) -ge "$gap" ] || continue
@@ -1914,6 +1931,7 @@ op_run() {  # <id> — the unit's main process
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
     op_say "$id" "salamander $verb exited $rc after $(( $(date +%s) - t0 )) s"
     [ "$rc" = 0 ] || op_auto_release "$id"   # an auto spawn that did not happen gives its place back
+    [ "$rc" != 0 ] || op_auto_bind "$id"   # an auto spawn that is done binds its marker to the session it made
     [ "$rc" != 0 ] || [ "$verb" != retire ] || op_auto_retired "$id"   # an auto retire that ended the session gives its place back
     local lfb=0; [ "$verb" = lane ] && [ "${OP_ARGS[0]:-}" = fallback ] && lfb=1   # the lane fallback (lib/lane.sh): RESULT lines per session, like the model batch
     if [ "$lfb" = 1 ] && [ "$rc" = 4 ]; then   # no usable fallback (the lane is not dormant, or the fallback is dormant or not ready): a person's call, no claude -p

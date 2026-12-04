@@ -10,4 +10,10 @@ New (`tests/autospawn.sh`, sections "the auto retire door" and "the idle tick"):
   - a run for real against the fake claude: the session ends, the marker goes, the lane row and tsv are as expected;
   - the idle tick: nothing with the switch off; nothing for an engineer that is busy, idle for too short a time, or whose item is open or unreadable; one queued retire for an idle engineer whose item is completed; no second one while the first is queued; the tick's own call is accepted only from its subshell (`--from sala-watch` from a shell or with the variable exported is refused).
 
+Marker bound to its session (`tests/autospawn.sh`, section "the marker is bound to its session"): the spawn's marker gains a `tmuxid=` line (the tmux session id and creation epoch of the session the spawn made); the door, the tick and the runner's re-check refuse a live session of the same name whose identity differs, and a marker with no `tmuxid` line.
+  - a different session under the name (the engineer killed, another started under the same name): the door exits 16 and says the marker does not belong to the live session; the tick queues nothing; the marker is left in place;
+  - the matching session still retires as before (door accepted, the run ends the session, the marker goes);
+  - an old marker with no `tmuxid` line is refused by the door (16) and skipped by the tick;
+  - a queued retire whose session was replaced after queueing ends stuck with nothing ended.
+
 Not covered, and why: a real ssh login for the retire door (the logind stand-in of the spawn section is reused; the real-login section is the spawn's); stackshot's own `get item-record` (a stand-in command answers); help text, the contract's full entry and the mandate wording (a later change).
