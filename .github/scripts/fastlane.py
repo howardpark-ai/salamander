@@ -20,12 +20,16 @@ THE RULES. A change is fast when, in its diff, ALL of these hold:
     or option-looking name can slip past a pattern);
   - added plus deleted lines, over all files, are at most MAX_LINES (40).
 THE ALLOW LIST: web/src/sala_web/static/*.css, web/src/sala_web/static/i18n-*.js, and docs/**/*.md. Everything else is off it, which
-covers tests/, web/tests/, .github/, pyproject.toml, uv.lock and every .py, .sh and .html file without naming them. web/README.md and
+covers tests/, web/tests/, .github/, pyproject.toml, uv.lock and every .py, .sh and .html file without naming them. A docs file
+that a suite other than `destination` (the one suite fast-check runs) reads stays on the full path too: tests/suites.map, read at the
+merge base, names it on a `suite` line, a `full` glob matches it, or it does not name it at all; a map that cannot be read or parsed
+is not fast. web/README.md and
 web/readme/*.md are NOT docs here: the web tests read them (web/tests names README in many files), and changed.sh runs those tests
 for anything under web/, so they stay on the full path.
 """
 from __future__ import annotations
 
+import fnmatch
 import re
 import subprocess
 import sys
@@ -95,11 +99,54 @@ def parse_numstat(numstat: bytes) -> dict[str, int | None]:
     return out
 
 
-def judge(raw: bytes, numstat: bytes) -> tuple[bool, str, dict[str, object]]:
-    """(fast?, reason, outputs) for the two git outputs. Pure: no git, so the table of cases runs on bytes."""
+FAST_SUITE = "destination"   # the one suite fast-check runs, so a docs file only it reads may take the fast lane
+
+
+def parse_map(text: str) -> tuple[list[str], list[str], dict[str, set[str]]]:
+    """tests/suites.map → (full globs, none globs, {path: suites that name it on a `suite` line}). Raises ValueError on a line it cannot read."""
+    full: list[str] = []
+    none: list[str] = []
+    named: dict[str, set[str]] = {}
+    for line in text.splitlines():
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        kind, rest = words[0], words[1:]
+        if kind == "full":
+            full += rest
+        elif kind == "none":
+            none += rest
+        elif kind == "suite" and rest:
+            for path in rest[1:]:
+                named.setdefault(path, set()).add(rest[0])
+        elif kind in ("text", "firstline") and rest:
+            pass
+        else:
+            raise ValueError(f"unreadable line in tests/suites.map: {line[:60]!r}")
+    return full, none, named
+
+
+def read_by_suite(path: str, suitemap: tuple[list[str], list[str], dict[str, set[str]]]) -> str | None:
+    """Why a docs file is not fast-lane material: a `full` glob matches it, a suite other than FAST_SUITE opens it, or the map does not know it. None when only fast-check's suite reads it or no suite does."""
+    full, none, named = suitemap
+    if any(fnmatch.fnmatchcase(path, g) for g in full):
+        return "a `full` line of tests/suites.map matches it"
+    others = sorted(named.get(path, set()) - {FAST_SUITE})
+    if others:
+        return "suite " + ", ".join(others) + " reads it"
+    if path in named or any(fnmatch.fnmatchcase(path, g) for g in none):
+        return None
+    return "tests/suites.map does not name it"
+
+
+def judge(raw: bytes, numstat: bytes, suitemap: str | None) -> tuple[bool, str, dict[str, object]]:
+    """(fast?, reason, outputs) for the two git outputs and the text of tests/suites.map. Pure: no git, so the table of cases runs on bytes."""
     try:
         files = parse_raw(raw)
         counts = parse_numstat(numstat)
+        if suitemap is None:
+            raise ValueError("tests/suites.map could not be read")
+        mapped = parse_map(suitemap)
     except (ValueError, UnicodeDecodeError) as e:
         return False, f"cannot read the diff: {e}", {}
     if not files:
@@ -118,6 +165,10 @@ def judge(raw: bytes, numstat: bytes) -> tuple[bool, str, dict[str, object]]:
         kind = allowed(path)
         if kind is None:
             return False, f"{path}: not on the allow list", {}
+        if kind == "docs":
+            why = read_by_suite(path, mapped)
+            if why:
+                return False, f"{path}: {why}", {}
         n = counts[path]
         if n is None:
             return False, f"{path}: binary", {}
@@ -146,7 +197,11 @@ def decide(base: str, head: str) -> tuple[bool, str, dict[str, object]]:
     common = ["--no-ext-diff", "--no-textconv", "-z", mb, head]
     raw = git("diff", "--raw", "--no-abbrev", "-M", "-C", *common)
     numstat = git("diff", "--numstat", "--no-renames", *common)
-    return judge(raw, numstat)
+    try:
+        suitemap = git("show", f"{mb}:tests/suites.map").decode("utf-8", "strict")
+    except (subprocess.CalledProcessError, UnicodeDecodeError):
+        suitemap = None
+    return judge(raw, numstat, suitemap)
 
 
 def main(argv: list[str]) -> int:

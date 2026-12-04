@@ -272,6 +272,9 @@ ST=web/src/sala_web/static
 mkdir -p "$F/$ST" "$F/docs/sub" "$F/tests" "$F/web/tests" "$F/.github" "$F/lib"
 seq 1 100 > "$F/$ST/style.css"; seq 1 100 > "$F/$ST/i18n-en.js"; seq 1 100 > "$F/$ST/i18n-ko.js"; seq 1 100 > "$F/docs/a.md"
 seq 1 100 > "$F/docs/sub/b.md"; seq 1 100 > "$F/tests/x.sh"; seq 1 100 > "$F/web/tests/test_x.py"; seq 1 100 > "$F/lib/y.py"
+mkdir -p "$F/docs/free"; seq 1 100 > "$F/docs/lanes.md"; seq 1 100 > "$F/docs/shared.md"; seq 1 100 > "$F/docs/full.md"; seq 1 100 > "$F/docs/free/f.md"
+printf '%s\n' '# a map in the format of tests/suites.map' 'full docs/full.md' 'none docs/free/*' 'text syntax' 'suite destination docs/a.md docs/sub/b.md docs/shared.md' \
+    'suite lanefields docs/lanes.md docs/shared.md' > "$F/tests/suites.map"
 seq 1 100 > "$F/web/README.md"; seq 1 100 > "$F/$ST/page.html"; seq 1 100 > "$F/pyproject.toml"; seq 1 100 > "$F/$ST/app.js"
 printf '\000\001\002' > "$F/$ST/logo.bin"; printf 'x\n' > "$F/run.sh"; chmod 755 "$F/run.sh"
 git -C "$F" add -A; git -C "$F" commit -q -m base; FB=$(git -C "$F" rev-parse HEAD)
@@ -305,7 +308,20 @@ fl_edit $ST/style.css 1; fl_edit lib/y.py 1;               fl_expect "one allowe
 git -C "$F" mv docs/a.md docs/renamed.md;                  fl_expect "a rename" false
 git -C "$F" mv docs/a.md docs/renamed.md; fl_edit docs/renamed.md 1;   fl_expect "a rename with an edit" false
 git -C "$F" rm -q docs/a.md;                               fl_expect "a delete" false
-echo "# new" > "$F/docs/new.md";                           fl_expect "a new docs file" true "docs=true"
+echo "# new" > "$F/docs/new.md";                           fl_expect "a new docs file the map does not name" false
+echo "# new" > "$F/docs/free/new.md";                      fl_expect "a new docs file under a none glob of the map" true "docs=true"
+fl_edit docs/free/f.md 2;                                  fl_expect "a docs file on a none glob" true
+fl_edit docs/lanes.md 2;                                   fl_expect "a mapped doc (a suite other than destination reads it)" false
+fl_edit docs/shared.md 2;                                  fl_expect "a doc that destination and another suite read" false
+fl_edit docs/full.md 2;                                    fl_expect "a doc a full line matches" false
+fl_edit docs/a.md 2; fl_edit docs/lanes.md 1;              fl_expect "a destination-only doc beside a mapped one" false
+fl_with_map() {  # <label> <want> <command that changes the map>: the map at the MERGE BASE is what counts, so the change goes into a new base
+    local keep=$FB; ( cd "$F" && eval "$3" ); git -C "$F" add -A; git -C "$F" commit -q --allow-empty -m map; FB=$(git -C "$F" rev-parse HEAD)
+    fl_edit docs/a.md 1; fl_expect "$1" "$2"; FB=$keep; fl_reset
+}
+fl_with_map "a docs file with the map at its base fine" true ':'
+fl_with_map "a map line it cannot parse (at the base)" false "printf 'bogus line here\n' >> tests/suites.map"
+fl_with_map "a map that is gone (at the base)" false 'git rm -q tests/suites.map'
 head -c 20000 /dev/urandom > "$F/docs/blob.md";            fl_expect "a binary file named .md" false
 chmod 755 "$F/docs/a.md";                                  fl_expect "a mode change" false
 rm "$F/docs/a.md"; ln -s b.md "$F/docs/a.md";              fl_expect "a symlink in place of a file" false
@@ -327,10 +343,12 @@ flo() { python3 "$FL" "$@" 2>/dev/null | paste -sd' '; }
 cd "$ROOT" || exit 1
 # the pure judgment over bytes git never wrote: garbage in, fast=false out
 fl_judge() {  # <raw> <numstat> → true|false
-    python3 -I -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("fl", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(str(m.judge(sys.argv[2].encode().replace(b"@",b"\0"), sys.argv[3].encode().replace(b"@",b"\0"))[0]).lower())' "$FL" "$1" "$2"
+    python3 -I -c 'import importlib.util,sys; s=importlib.util.spec_from_file_location("fl", sys.argv[1]); m=importlib.util.module_from_spec(s); s.loader.exec_module(m); print(str(m.judge(sys.argv[2].encode().replace(b"@",b"\0"), sys.argv[3].encode().replace(b"@",b"\0"), None if sys.argv[4] == "NONE" else sys.argv[4])[0]).lower())' "$FL" "$1" "$2" "${3-suite destination docs/a.md}"
 }
 M=':100644 100644 aaaa bbbb M@docs/a.md@'; N=$'3\t4\tdocs/a.md@'
 [ "$(fl_judge "$M" "$N")" = true ] && ok "fastlane.judge: a well-formed diff is fast" || bad "judge: well-formed"
+[ "$(fl_judge "$M" "$N" NONE)" = false ] && ok "fastlane.judge: no map (unreadable) → false" || bad "judge: no map"
+[ "$(fl_judge "$M" "$N" 'bogus')" = false ] && ok "fastlane.judge: a map line it cannot parse → false" || bad "judge: bad map"
 [ "$(fl_judge "garbage" "$N")" = false ] && ok "fastlane.judge: garbage raw output → false" || bad "judge: garbage raw"
 [ "$(fl_judge "$M" "garbage")" = false ] && ok "fastlane.judge: garbage numstat → false" || bad "judge: garbage numstat"
 [ "$(fl_judge "" "")" = false ] && ok "fastlane.judge: nothing → false" || bad "judge: nothing"

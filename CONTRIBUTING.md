@@ -544,7 +544,7 @@ Several things keep CI small:
   `uv run --frozen pytest` over the shard's files, `node --check` over its scripts in shard 1; inert until `web/pyproject.toml`
   exists) when something under `web/` did, or, for just the files that name it, when a `lib/` or `bin/` file did (the next bullet); a change to both runs both, a change under `.github/` too. `suites` and `web` are the gates over
   the shards: each fails unless every one of its shards passed and is the one check name for its tests
-  (the shards show as `suites-shard (1)` and `(2)`, `web-shard (1)` to `web-shard (6)`; the branch ruleset requires `changes`, `suites` and `web`, so those three names never change, and a matrix
+  (the shards show as `suites-shard (1)` and `(2)`, `web-shard (1)` to `web-shard (6)`; the branch ruleset requires `gate` alone, which judges every other job, so `suites` and `web` keep their names for `release.sh` and the queue, and a matrix
   job's own name carries its index, which is why the gates exist). A job that is not needed reports as
   *skipped* (the shards and their gate together), which `release.sh` reads as a verdict (a workflow kept from running by `on: paths` would report nothing,
   and the gate would wait on it); the job names (`changes`, `suites`, `web`) are what it reads, and a `suites-shard` or `web-shard` check
@@ -579,7 +579,7 @@ Several things keep CI small:
   The rule and its limits are in the header of `tests/suitemap.sh` (*NAMING*), and `tests/ci.sh` checks it.
 - **The fast lane: a small copy, css or docs change skips the heavy shards.** The `changes` job runs `.github/scripts/fastlane.py`, which says `fast=true` only when
   every changed file is on the allow list and the change is small, and `fast=false` for anything else, including any error in the script (it fails closed). The
-  allow list: `web/src/sala_web/static/*.css`, `web/src/sala_web/static/i18n-*.js` and `docs/**/*.md`, with at most 40 added plus deleted lines in all, and
+  allow list: `web/src/sala_web/static/*.css`, `web/src/sala_web/static/i18n-*.js` and `docs/**/*.md` that no suite but `destination` reads (a docs page named on another suite's line of `tests/suites.map`, matched by a `full` line, or not named there at all, such as `docs/lanes.md`, stays on the full path; so does any change when the map cannot be read), with at most 40 added plus deleted lines in all, and
   nothing else: no file under `tests/`, `web/tests/` or `.github/`, no `pyproject.toml` or `uv.lock`, no `.py`, `.sh` or `.html` file, and no rename, delete, binary
   file or mode change. `web/README.md` and `web/readme/*.md` are not on it (the web tests read them). On a fast change `changes` reports `sala=false` and `web=false`,
   so `suites-shard`, `suites`, `web-shard` and `web` are skipped, and the job `fast-check` runs instead: the i18n key tests (`web/tests/test_i18n.py`, every
