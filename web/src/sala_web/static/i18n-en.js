@@ -904,7 +904,6 @@ window.SALA_I18N_EN = {
   "ov.q.limitSession": "Current session",
   "ov.q.limitWeek": "This week",
   "v3.item.back": "Back",
-  "v3.item.brief": "Brief",
   "v3.item.description": "Description",
   "v3.item.canvas": "Canvas",
   "v3.item.ask": "Ask",

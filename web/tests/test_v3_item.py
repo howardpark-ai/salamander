@@ -75,9 +75,10 @@ def test_the_boards_time_is_read_as_seconds_ms_or_a_date(value, ms):
 def test_the_parts_of_an_item_with_words_are_told_from_the_empty_ones():
     full = {"brief": "b", "description": "d", "ask": "a", "step": "s", "canvases": [{"number": 1, "title": "t", "url": ""}, {"url": "https://x.test/"}, {}, None, 3]}
     got = words("shape(a)", full)
-    assert (got["brief"], got["description"], got["ask"], got["step"]) == (True, True, True, True) and len(got["canvases"]) == 2
+    assert "brief" not in got, "the sheet no longer shapes a brief"
+    assert (got["description"], got["ask"], got["step"]) == (True, True, True) and len(got["canvases"]) == 2
     empty = words("shape(a)", {"brief": "  \n", "description": "", "ask": None, "step": 5, "canvases": "x"})
-    assert empty == {"brief": False, "description": False, "ask": False, "step": False, "canvases": []}
+    assert empty == {"description": False, "ask": False, "step": False, "canvases": []}
     assert words("shape(a)", None)["canvases"] == []
 
 
@@ -151,7 +152,8 @@ def test_chatanswer_offers_a_frame_of_its_own_and_moves_no_frame():
 
 def test_every_word_the_script_names_is_in_both_tables_and_the_korean_is_escaped():
     keys = set(re.findall(r"""["'](v3\.item\.[A-Za-z0-9_.]*[A-Za-z0-9_])["']""", ITEM_JS.read_text()))
-    assert keys == {"v3.item.back", "v3.item.brief", "v3.item.description", "v3.item.canvas", "v3.item.ask", "v3.item.step", "v3.item.board",
+    assert not [k for k in EN.keys() | KO.keys() if "item.brief" in k], "the brief block's word is gone from both tables"
+    assert keys == {"v3.item.back", "v3.item.description", "v3.item.canvas", "v3.item.ask", "v3.item.step", "v3.item.board",
                     "v3.item.loading", "v3.item.failed", "v3.item.missing", "v3.item.retry"}, keys
     for k in keys:
         assert EN[k].strip() and KO[k].strip() and EN[k] != KO[k], k

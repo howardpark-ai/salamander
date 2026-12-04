@@ -8,6 +8,7 @@ api/v3/item/<key> answered by a stand-in from the PR 7 recorded sample (the boar
   - the chat's scroll (600 px down a long thread) and the composer's draft are as they were after each way of closing; the chat is made inert while the
     sheet is open (not removed), and the focus goes to the Back button and back to the title;
   - the answer frame is made once, is the board's own answer-frame page, and is the same node after the strip underneath is drawn again;
+  - the board's brief is never shown: no block, no heading, no word of it, at both sizes in both themes;
   - every field present is shown and every empty one is not, heading and all; a failed read shows the failed line and Try again, which reads again; a failed
     read over a copy shows the copy; a canvas link on this site is the page's link card and another link a plain link with rel noopener; a link in a board
     text is a link with rel noopener; the open-on-board link opens a new tab with rel noopener;
@@ -40,7 +41,7 @@ from helpers_v3_item_ui import wait_open
 ITEM = {**IP.parse(SAMPLE, "5"), "key": "5", "title": "Approve the demo budget"}
 ITEM["canvases"] = [{"number": 12, "title": "Pier lighting sketch", "url": "@ORIGIN@/mockup/12"},
                     {"number": 13, "title": "Lantern designs side by side", "url": "https://other.example.test/mockup/13"}]
-ONLY_A_BRIEF = {"key": "6", "title": "Pick a venue", "state": "open", "mover": "", "needs": "", "ask": "", "step": "", "brief": "Two venues are left.",
+WITH_A_BRIEF = {"key": "6", "title": "Pick a venue", "state": "open", "mover": "", "needs": "", "ask": "", "step": "Book it by Friday.", "brief": "Two venues are left.",
                 "description": "", "canvases": [], "updated": ""}
 
 # api/v3/item/<key> is answered from window.__items (an item, or { __status: 404 }); each read is counted in window.__reads; window.__delay holds an answer back
@@ -63,7 +64,7 @@ def open_item_page(browser, served, monkeypatch, size, dark=False) -> None:
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
     open_v3(browser, served, monkeypatch, size, dark=dark)
     put(browser, "5", ITEM)
-    put(browser, "6", ONLY_A_BRIEF)
+    put(browser, "6", WITH_A_BRIEF)
     open_list(browser, MOVE_TAB)
 
 
@@ -78,7 +79,7 @@ def press(browser, k: str) -> None:
         browser.send("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "clickCount": 1})
 
 
-def wait_content(browser, text: str = "Pick one design.") -> None:
+def wait_content(browser, text: str = "Which of the two lantern designs") -> None:
     assert wait_for(browser, f"document.getElementById('v3-item').innerText.includes({json.dumps(text)})", 10.0), browser.evaluate("document.getElementById('v3-item').innerText")
 
 
@@ -201,21 +202,23 @@ def test_the_sheet_shows_every_field_present_and_hides_the_empty_ones_headings_a
     wait_open(browser)
     wait_content(browser)
     got = browser.evaluate(VISIBLE)
-    assert got["sections"] == ["brief", "description", "canvas", "ask", "step"], got
-    assert [h[0] for h in got["heads"]] == ["Brief", "Description", "Canvas", "Ask", "Step"] and all(h[1] for h in got["heads"]), got
+    assert got["sections"] == ["description", "canvas", "ask", "step"], got
+    assert [h[0] for h in got["heads"]] == ["Description", "Canvas", "Ask", "Step"] and all(h[1] for h in got["heads"]), got
     assert got["id"] == "demo#5" and got["title"] == "Approve the demo budget" and got["note"] is False, got
     assert got["facts"].startswith("Rowan") and "ago" in got["facts"], got
     assert got["board"] == FRAME_ORIGIN + "/items/5", got   # the title's own link: the item's page on the board
     text = browser.evaluate("document.getElementById('v3-item').innerText")
     assert "Which of the two lantern designs" in text and "Waiting for the lantern pick" in text and "The harbor festival needs lighting" in text
-    # an item with only a brief: no other heading, no empty part
+    assert "Pick one design" not in text and "paper lanterns" not in text and "brief" not in text.lower(), "the item's brief is not shown"
+    # an item with a brief and a step: the step only, no empty part, and no brief
     click(browser, "document.querySelector('#v3-item .v3-item-back')")
     wait_open(browser, False)
     press(browser, "6")
     wait_open(browser)
-    wait_content(browser, "Two venues are left.")
+    wait_content(browser, "Book it by Friday.")
     got = browser.evaluate(VISIBLE)
-    assert got["sections"] == ["brief"] and [h[0] for h in got["heads"]] == ["Brief"] and got["facts"] is not None and got["id"] == "demo#6", got
+    assert got["sections"] == ["step"] and [h[0] for h in got["heads"]] == ["Step"] and got["facts"] is not None and got["id"] == "demo#6", got
+    assert "Two venues are left." not in browser.evaluate("document.getElementById('v3-item').innerText")
 
 
 def test_a_failed_read_shows_the_failed_line_and_try_again_reads_again(served, browser, monkeypatch):
@@ -247,12 +250,13 @@ def test_a_failed_read_over_a_copy_shows_the_copy_and_the_line(served, browser, 
     wait_open(browser)
     wait_content(browser)                                                                      # the copy, at once
     assert wait_for(browser, "document.querySelector('#v3-item .v3-item-note').getClientRects().length > 0", 10.0)
-    assert browser.evaluate("document.getElementById('v3-item').innerText.includes('Pick one design.')")
+    assert browser.evaluate("document.getElementById('v3-item').innerText.includes('Which of the two lantern designs')")
     assert browser.evaluate("window.__reads.length") == 2
 
 
 def test_links_a_canvas_on_this_site_is_the_link_card_another_is_a_plain_link_and_all_have_rel(served, browser, monkeypatch):
     open_item_page(browser, served, monkeypatch, DESKTOP)
+    put(browser, "5", {**ITEM, "description": ITEM["description"] + "\n- See [the supplier sheet](https://items.example.test/4390)."})
     press(browser, "5")
     wait_open(browser)
     wait_content(browser)
@@ -276,7 +280,7 @@ def test_one_read_opens_the_sheet_a_second_open_within_15_s_asks_for_nothing_and
     wait_open(browser, False)
     browser.evaluate("window.__delay = 5000; ''")                  # a read now would be held back 5 s: the copy must not wait for it
     t = browser.evaluate("""(async () => { const t0 = performance.now(); (%s).click();
-      while (!document.getElementById('v3-item').innerText.includes('Pick one design.')) await new Promise((r) => requestAnimationFrame(r)); return performance.now() - t0; })()""" % title_of("5"))
+      while (!document.getElementById('v3-item').innerText.includes('Which of the two lantern designs')) await new Promise((r) => requestAnimationFrame(r)); return performance.now() - t0; })()""" % title_of("5"))
     assert t < 100, t
     assert browser.evaluate("window.__reads.length") == 1
 
@@ -330,6 +334,20 @@ def test_the_sheet_is_the_window_has_a_44_px_back_button_scrolls_inside_itself_a
     assert browser.evaluate(PANE) == 600
 
 
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("dark", SCHEMES)
+def test_an_item_with_a_brief_shows_no_brief_block_and_no_brief_word_at_both_sizes_in_both_themes(served, browser, monkeypatch, size, dark):
+    open_item_page(browser, served, monkeypatch, size, dark=dark)
+    press(browser, "5")
+    wait_open(browser)
+    wait_content(browser)
+    got = browser.evaluate("""(() => { const s = document.getElementById('v3-item'); return { block: s.querySelector('[data-sec="brief"]') !== null, text: s.innerText, html: s.innerHTML }; })()""")
+    assert got["block"] is False, got["html"]
+    assert "brief" not in got["text"].lower() and "brief" not in got["html"].lower(), "no brief block, heading or word in the sheet"
+    assert "paper lanterns" not in got["text"] and "Pick one design" not in got["text"], "the item's brief text is not shown"
+    assert "Which of the two lantern designs" in got["text"] and "The harbor festival needs lighting" in got["text"], "the rest of the item is shown"
+
+
 def test_the_focus_starts_on_the_back_button_and_tab_never_leaves_the_sheet(served, browser, monkeypatch):
     open_item_page(browser, served, monkeypatch, DESKTOP)
     press(browser, "5")
@@ -359,7 +377,7 @@ LINKS = """(() => { const s = document.getElementById('v3-item');
 @pytest.mark.parametrize("canvas_url", ["https://board.example.test/team/canvas/7",
                                         pytest.param("https://board.example.test/team/team/canvas/7", marks=pytest.mark.xfail(strict=True, raises=AssertionError, reason="the guard must fail on a doubled prefix"))])
 def test_every_link_of_the_sheet_is_http_in_a_new_tab_with_noopener_has_no_doubled_path_segment_and_the_ask_link_is_an_anchor(served, browser, monkeypatch, canvas_url):
-    """A guard on what the board sends. The ask reads its [text](url) as a link like the brief and the description do, and no link of the sheet (a canvas's
+    """A guard on what the board sends. The ask reads its [text](url) as a link like the description does, and no link of the sheet (a canvas's
     address included) is anything but http(s), a new tab with rel noopener, with no two equal path segments in a row: a doubled prefix such as
     /myboard/myboard/canvas/7 is the board's defect, shown by the sheet as it is (never repaired here), and this test names it when the board sends one."""
     open_item_page(browser, served, monkeypatch, DESKTOP)
