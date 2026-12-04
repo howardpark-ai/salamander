@@ -1,0 +1,7 @@
+### A stored "On it" row that names its peer clears when the chat answers it: `web/tests/test_chat_answered.py` (new)
+
+The cause: a stored row only left when its session ran `done`, `drop` or `clear`, or the owner confirmed it; the chat only removed derived rows. A session that asked a peer, wrote the answer in the chat in a turn the peer's reply started and forgot `done` left the row on the strip for the rest of the day. `GET /api/chat` now takes off an open row with no item whose text ends in `(session-name)` once a turn that session's message started has a reply the chat shows at or after the row's time (`chatanswer.py`, `motion.drop_answered`, one `answered` line in `motion.log`).
+
+New: the real case rebuilt from a transcript and a stored file (`fixtures/answered-peer-*`), a turn that starts after the row, a reply in another session's turn, in an owner turn, in an earlier turn of the peer, in a task notice's turn and in a peer turn the owner took over (all stay), a hidden reply, a reply that is only the mark, a turn still working, a reply from before the row (all stay), ready, done and item rows, rows with no trailing name, a failed removal, `drop_answered` on a line that changed, and the help, `docs/subcommands`, the sala guide, the web README and the help snapshot all carrying the rule.
+
+Not covered: the owner-started turn (the rule needs the named peer's turn), and a hidden-turn reply once the chat shows every reply (the rule then only gets looser at one helper, `chatanswer.visible_reply_ts`).

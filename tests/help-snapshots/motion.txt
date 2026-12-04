@@ -22,6 +22,8 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           you for this answer in his last message and it comes within about an hour; otherwise drop --item or the line and keep the job on the item. --asked with no --item
           or a mover that is no lead does nothing. A closed item with the line still open means an answer was missed. Adding a line already open changes nothing but its item: it keeps the time it was first added. After a
           line is done in the chat session, the same text added again starts a new open line; the done one stays.
+          A line with no --item that ends in "(session-name)", the peer the question went to, goes by itself when a turn that session's message started has a reply
+          shown in the chat at or after the line was added (sala-web takes it off on its next read of the chat, one `answered` line in motion.log); done still works, and every other line stays until its session ends it.
   done    marks a line done, by its exact text or by its number in `list`. For any session but the chat session this takes the line off: no
           page shows its lines. The chat session's (setting SALA_CHAT_SESSION) line is not removed: it waits, with the time it was done and its
           result link, in the owner's "my turn" list on the chat page until he confirms it or replies to it there. --link URL: the result's address, one of: https,

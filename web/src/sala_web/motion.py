@@ -2,8 +2,8 @@
 
 One small JSON file per session, <sala state>/motion/<session>.json: {"v": 1, "lines": [{"text": str, "at": epoch seconds, "done": epoch seconds
 (absent while open), "link": str (absent unless `motion done --link` gave one), "item": str (absent unless `motion add --item` named the board item), "ready": epoch seconds (absent unless `motion ready` marked an open line: the line stays open and carries it), and the marks `motion notify` leaves, "told": str and "nudged": epoch seconds (the page ignores them; a rewrite keeps them)}]}. The CLI is the writer (an exclusive lock, a temporary file renamed
-into place). This module reads, and its one write is the owner's acknowledgement of a done line or a ready one (`confirm`, for the Confirm tap, for a reply to
-the line and for the turn a tap on a ready row sends): it takes the same lock and writes the same way, and removes the line. An open line stays until the session marks it done or clears it, a
+into place). This module reads, and it writes in two cases, each under the same lock and the same way, removing the line: the owner's acknowledgement of a done line or a ready one (`confirm`, for the Confirm tap, for a reply to
+the line and for the turn a tap on a ready row sends), and an open line the chat has answered (`drop_answered`, chatanswer.py). An open line stays until the session marks it done or clears it, a
 done one (the CLI keeps one only for the chat session) until the owner acknowledges it: nothing here ages one out.
 `at` is when the line was first set; `done` is when the session marked it done. Every open line and every done one waiting is shown (at most 8 are open, so no open line sits behind done ones; MAX_STORED is a safety bound), each at most 120 characters (a longer one
 in a hand-made file is cut, with an ellipsis; a non-string, a time no clock says or a malformed row is skipped). No model writes or filters these
@@ -172,7 +172,39 @@ def confirm(root: Path, session: str, text: str, at: int) -> str:
         os.close(lock)
 
 
-LOG_CAP = 1024 * 1024   # the same 1 MB x 2 cap as lib/motion.py's event()
+def drop_answered(root: Path, session: str, text: str, at: int) -> str:
+    """The chat page's own removal of an OPEN line whose answer is in the chat (chatanswer.py): the line whose text and `at` match, that is not done, not
+    marked ready and names no board item, is removed, under the CLI's lock, the file replaced whole, and one `answered` line goes to motion.log.
+    Returns "ok", or "unknown" for no such line (already gone, done, ready, or no file)."""
+    if not NAME_RE.fullmatch(session or ""):
+        return "unknown"
+    try:
+        lock = os.open(root / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError:
+        return "unknown"
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        doc = _load(root, session)
+        rows = doc.get("lines") if isinstance(doc, dict) else None
+        if not isinstance(rows, list):
+            return "unknown"
+        hit = None
+        for k, r in enumerate(rows):
+            if (isinstance(r, dict) and isinstance(r.get("text"), str) and " ".join(r["text"].split()) == text and r.get("at") == at
+                    and r.get("done") is None and r.get("ready") is None and not r.get("item")):
+                hit = k
+                break
+        if hit is None:
+            return "unknown"
+        gone = rows.pop(hit)
+        _write(root, session, {"v": 1, "lines": rows})
+        _event(root, "answered", session, gone.get("text"), None)
+        return "ok"
+    finally:
+        os.close(lock)
+
+
+LOG_CAP = 1024 * 1024  # the same 1 MB x 2 cap as lib/motion.py's event()
 
 
 def _event(root: Path, action: str, session: str, text: object, item: object) -> None:

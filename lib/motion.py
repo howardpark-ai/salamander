@@ -16,6 +16,9 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         included): a build item's result reaches the owner from the board at completion, and an On it line on it would stay for days. --asked lets
                         it through, and is for the one case where the owner asked you for this answer in his last message and it comes within about an hour;
                         otherwise drop --item or the line and keep the job on the item. --asked with no --item, or with an item that is not a lead's, does nothing
+                        A line with no --item that ends in "(session-name)", the peer the question went to, goes by itself when a turn that session's message
+                        started has a reply shown in the chat at or after the line was added (sala-web takes it off on its next read of the chat, one `answered`
+                        line in motion.log); `done` still works, and every other line (no such ending, an item, ready) stays until its session ends it
   done "<line>" | N [--link URL]
                         mark one done, by its exact text or its number in `list`. For any session but the chat session the line is taken off (no page
                         shows its lines). The chat session's line is not removed: it is kept, marked done with the time and its result link, in the
