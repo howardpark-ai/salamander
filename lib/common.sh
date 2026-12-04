@@ -7588,7 +7588,7 @@ _box_dim_run() {   # <one dim run> → appended to _BOX_DIMS, cleaned, when anyt
 # left at the "Background work is running" dialog read as a draft "1. Exit and stop tasks" and its relaunch was refused.
 _box_menu() {
     local plain l i=0 sel prev=""
-    _sgr_strip_r plain "$_BOX_LINE"; _lstrip_r plain
+    _sgr_strip_r plain "$_BOX_LINE"; plain=${plain//$'\xc2\xa0'/ }; _lstrip_r plain   # the CLI draws a no-break space after the ❯
     [[ $plain =~ ^❯[[:space:]]*[0-9]+\.[[:space:]] ]] || return 1
     while IFS= read -r l || [ -n "$l" ]; do
         # a row right under a rule is the composer's first row (the box's top rule): its later rows are the draft's own, never a menu's.
