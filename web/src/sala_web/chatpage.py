@@ -329,9 +329,60 @@ def held_by_ready(lines: list[dict], path: Path | None, strict: bool, cache: dic
     return frozenset(out)
 
 
+ASKS_KEPT = 60       # the newest turns of the transcript whose first words `answered` reads
+ASK_TEXT_MAX = 4000  # and how much of each
+ASK_TEXT_MIN = 12    # a row's own words must be this long (counted whole) to be found in a message by them
+
+
+def asks_of(turns: list) -> tuple:
+    """What `answered` reads of the transcript's newest turns, one entry for each turn that has words of its first message: (its time in ms, the words in one
+    line, whether the turn ended with a reply of text). Whoever sent the first message: the sender is never looked at."""
+    out = []
+    for t in turns[-ASKS_KEPT:]:
+        u = t.user if isinstance(t.user, dict) else t.src if isinstance(t.src, dict) else None   # a person's message, else what was delivered
+        ts = t.start_ts or ((t.user or {}).get("ts") if isinstance(t.user, dict) else None)
+        words = " ".join(str((u or {}).get("text") or "").split())[:ASK_TEXT_MAX]
+        if words and ts:
+            out.append((ts, words, any(r["text"] for r in t.replies)))
+    return tuple(out)
+
+
+def answered(rows: list[dict], asks: tuple) -> set[tuple[str, int]]:
+    """(text, at) of the ready rows the chat has answered, so that they leave the list by themselves. A row is answered when a message that STARTED a
+    turn after the row became ready, and that turn ended with a reply of text, names the row: its words hold the row's item reference as a whole token
+    (`demo#2386`, never the start of `demo#23860`), or hold the row's whole text (at least ASK_TEXT_MIN characters). Whoever sent the message does not
+    matter and no message is read for who it is from. What is NOT enough: a reply that only mentions the item (the answer is never searched, only what
+    was asked), a turn still running or one that ended with no text, a message from before the row was ready, and a reference two rows share (which of
+    the two it meant cannot be told, so neither is taken). A derived row (`derived`) is not read: it leaves by its own rule (chatpending.py)."""
+    refs: dict[str, int] = {}
+    for r in rows:
+        ref = _row_ref(r)
+        if ref:
+            refs[ref] = refs.get(ref, 0) + 1
+    out: set[tuple[str, int]] = set()
+    for r in rows:
+        if "ready" not in r or r.get("derived") or not isinstance(r.get("ready"), int):
+            continue
+        ref = _row_ref(r)
+        pat = re.compile(r"(?<![A-Za-z0-9_#-])" + re.escape(ref) + r"(?![A-Za-z0-9_-])") if ref and refs[ref] == 1 else None
+        words = " ".join(str(r.get("text") or "").split())
+        for ts, said, done in asks:
+            if not done or ts <= r["ready"] * 1000:
+                continue
+            if (pat and pat.search(said)) or (len(words) >= ASK_TEXT_MIN and words in said):
+                out.add((r["text"], r["at"]))
+                break
+    return out
+
+
+def _row_ref(row: dict) -> str:
+    item = row.get("item")
+    return str(item.get("ref") or item.get("id") or "") if isinstance(item, dict) else ""
+
+
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int,
              motion_dir: Path, board_doc: dict, cache: dict, your_move: list[dict] | None = None, group: dict | None = None, web_base: str = "",
-             taps: dict[tuple[str, int], bool] | None = None) -> dict:
+             taps: dict[tuple[str, int], bool] | None = None, answers: bool = False, answered_out: list | None = None) -> dict:
     """The whole answer of GET /api/chat for the configured session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts), and apart from it, what reply_pos found for each done line. `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
@@ -339,8 +390,9 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     `motion` in the answer: the lines of `name` alone, the configured chat session (motion.py). `taps`: the turns the owner's taps on ready rows sent
     (the outbox's, outbox.READY_TAP), {(line text, line `at`): whether the turn is still waiting to be read}: a ready row with a waiting turn carries
     `tapped` (the page says "Waiting" on it), and one whose turn the session has read is left out (its line is removed when the turn is read, outbox
-    delivery; this covers the moment between, and a removal that failed)."""
-    kept_today, kept_lines, floor, ask, rep = 0, 0, False, None, None
+    delivery; this covers the moment between, and a removal that failed). `answers`: also leave out the ready rows the chat has answered (`answered`),
+    and add their (text, at) to `answered_out` when a list is given (the caller removes those lines for good)."""
+    kept_today, kept_lines, floor, ask, rep, asks = 0, 0, False, None, None, ()
     counts, replies = cache.setdefault("counts", {}), cache.setdefault("replies", {})   # apart: emptying the one leaves the other
     present = "absent"
     status = ""
@@ -359,7 +411,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 stamp = None
             hit = counts.get(str(path))
             if stamp is not None and hit is not None and hit[0] == stamp:
-                kept_today, floor, kept_lines, ask, rep = hit[1], hit[2], hit[3], hit[4], hit[5]
+                kept_today, floor, kept_lines, ask, rep, asks = hit[1], hit[2], hit[3], hit[4], hit[5], hit[6]
             elif stamp is not None:
                 turns, reached = CT.read_turns(path, now_ms, zone, strict)
                 kept_today, floor = CT.kept_today(turns, owner, midnight), not reached
@@ -368,7 +420,8 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 rep = PD.unmarked(turns, owner)   # and the newest turn's reply nobody marked (chatpending.py, case B)
                 if len(counts) > 8:
                     counts.clear()
-                counts[str(path)] = (stamp, kept_today, floor, kept_lines, ask, rep)
+                asks = asks_of(turns)
+                counts[str(path)] = (stamp, kept_today, floor, kept_lines, ask, rep, asks)
     lines = MO.read_lines(motion_dir, name, web_base)
     mine = []
     known = known_items(board_doc, your_move)
@@ -388,9 +441,14 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     unmarked = derived_ready(rep, path, status, lines, now_ms, replies, owner)   # never stored: a ready row the session did not set
     if unmarked is not None:
         motion.append(unmarked)
+    gone = answered([x for x in motion if "ready" in x], asks) if answers else set()
+    if gone and answered_out is not None:
+        answered_out.extend(sorted(gone))
     out = []
     for row in motion:
         if "ready" in row:
+            if (row["text"], row["at"]) in gone:
+                continue      # the chat answered it (`answered`)
             tap = (taps or {}).get((row["text"], row["at"]))
             if tap is False:
                 continue      # the session has read the turn the tap sent: the row is done

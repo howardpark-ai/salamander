@@ -81,6 +81,13 @@ def said_vouch() -> bool:
     return sala_setting("SALA_WEB_SAID_VOUCH").strip().lower() not in ("0", "off", "no", "false")
 
 
+def ready_auto() -> bool:
+    """Whether a "Reply ready" row of the chat session is sent to it by sala itself, once, when the session is idle (readyauto.py), and a row the
+    chat answered leaves the list by itself: sala's setting SALA_WEB_READY_AUTO. On by default; "0", "off", "no" or "false" turns it off, and the
+    owner's tap on a ready row is the only way a row is sent. Read on each cycle, so a changed config line takes effect without a restart."""
+    return sala_setting("SALA_WEB_READY_AUTO").strip().lower() not in ("0", "off", "no", "false")
+
+
 SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 

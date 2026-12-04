@@ -36,6 +36,7 @@ os.environ["SALA_CONFIG"] = "/nonexistent/sala-config-for-tests"
 os.environ["SALA_STACKSHOT_PASS"] = "off"   # the form calls take no pass in the tests (formpass.py); test_formpass.py turns it on against a stand-in
 os.environ.pop("SALA_SHELL_SESSION", None)
 os.environ["SALA_WEB_SAID_VOUCH"] = "off"   # the app's said-vouch task posts nothing in the tests (vouch.py); test_vouch.py runs the class against a stand-in
+os.environ["SALA_WEB_READY_AUTO"] = "off"   # the app does not send ready rows by itself in the tests (readyauto.py); test_chat_ready_auto.py turns it on
 os.environ["SALA_TZ"] = "Asia/Dubai"
 # The scopes are a setting (scopes.py): stackshot's own file under XDG_CONFIG_HOME first, then SALA_SCOPES. Not this box's stackshot
 # file, so an empty config home that is removed when the run ends; the scope names the older tests were written against ("example
