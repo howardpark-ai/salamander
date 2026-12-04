@@ -18,14 +18,24 @@ titles, the sidebar chip) in place of its own copy, so a rename in stackshot can
 dict with a string `en` and a string `ko`, each 1..40 characters once stripped, no control character and no markup; anything else, or
 no `group` key (an older stackshot), is None: no group, never an error, and the page uses its own words.
 
-An item is passed on as {"id": shown, "subject", "url"} (the strip's entry shape; the page uses nothing else), in the order stackshot sent,
-each id once, none dropped and none re-sorted. An empty group is an empty list, which is an answer (the strip draws no pinned line).
+One stackshot server is one board, and its `your-move` lists that board's items only. The owner's home page counts every board he is a member
+of, so this module reads the answer of the home board (the token and address files) and then that of each other board in the boards file
+(itemref.py: its own token and address), and the strip lists them all. A board that cannot be read this time keeps its last good items for
+STALE_MAX; the home board failing is a failed read as before (the strip falls back to the board feed).
+
+An item is passed on as {"id": shown, "subject", "url"} (the strip's entry shape), plus "board" (the board's name) when it is known: the
+answer's own `board` word, else the name of the other board it was read from (the home board's items carry its name in the id, `demo#7`, which
+the strip draws as the id's label). A bare id read
+from another board is written with that board's name in front (`s7` of `pier` is `pier#s7`), so an id is never taken for the home board's own.
+Items come in the order stackshot sent, the home board's first and then each other board's in the boards file's order, each id once, none
+dropped and none re-sorted. An empty group is an empty list, which is an answer (the strip draws no pinned line).
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import unicodedata
 import urllib.error
@@ -33,6 +43,7 @@ import urllib.request
 from pathlib import Path
 
 from . import board as B
+from . import itemref as IR
 from . import swr as SWR
 
 TTL = 30.0           # one read per 30 s, however many pages poll
@@ -41,6 +52,7 @@ TIMEOUT = 3.0        # the read's own timeout: the page never waits on it, the b
 STALE_MAX = 600.0    # the last good list stands this long (seconds) while the read keeps failing
 SUBJECT_MAX = 300
 SHOWN_MAX = 80
+BOARD_PREFIX = re.compile(r"([a-z][a-z0-9_-]{0,39})#", re.IGNORECASE)
 GROUP_MAX = 40       # the longest word of the group's name taken, in characters, once stripped
 
 
@@ -63,8 +75,16 @@ def fetch_your_move(url: str, token: str) -> object:
         raise RuntimeError("stackshot sent an unreadable answer") from None
 
 
-def parse(body: object) -> list[dict]:
-    """The strip's entries of one answer, in the order sent, each id once. RuntimeError for an answer that is no list of items."""
+def _board_of(it: dict, shown: str, read_from: str) -> str:
+    """The board name of one item: the answer's own `board` word when it is a well formed name, else the board the answer was read from ("" for
+    the home board, whose items carry the name in their id (`demo#7`) and need no other)."""
+    own = it.get("board")
+    return own.strip().lower() if isinstance(own, str) and IR.NAME_RE.fullmatch(own.strip().lower()) else read_from
+
+
+def parse(body: object, board: str = "") -> list[dict]:
+    """The strip's entries of one answer, in the order sent, each id once. `board` is the name of the other board the answer was read from
+    ("" for the home board). RuntimeError for an answer that is no list of items."""
     items = body.get("items") if isinstance(body, dict) else None
     if not isinstance(items, list):
         raise RuntimeError("stackshot sent an unexpected answer")
@@ -73,13 +93,20 @@ def parse(body: object) -> list[dict]:
     for it in items:
         if not isinstance(it, dict):
             continue
-        shown = str(it.get("shown") or "").strip()[:SHOWN_MAX]
+        shown = str(it.get("shown") or "").strip()
+        if board and shown and not BOARD_PREFIX.match(shown):
+            shown = f"{board}#{shown}"
+        shown = shown[:SHOWN_MAX]
         if not shown or shown in seen:
             continue
         seen.add(shown)
         url = str(it.get("url") or "").strip()
-        out.append({"id": shown, "subject": " ".join(str(it.get("subject") or "").split())[:SUBJECT_MAX],
-                    "url": url[:500] if url.startswith(("http://", "https://", "/")) and not url.startswith("//") else ""})
+        row = {"id": shown, "subject": " ".join(str(it.get("subject") or "").split())[:SUBJECT_MAX],
+               "url": url[:500] if url.startswith(("http://", "https://", "/")) and not url.startswith("//") else ""}
+        name = _board_of(it, shown, board)
+        if name:
+            row["board"] = name
+        out.append(row)
     return out
 
 
@@ -105,10 +132,11 @@ def parse_group(body: object) -> dict | None:
 class YourMoveCache:
     """The owner's Your move list, served at once from the last good answer and refreshed in the background once it is TTL old."""
 
-    def __init__(self, token_path: Path, url_path: Path, state_path: Path | None = None, fetch=fetch_your_move):
+    def __init__(self, token_path: Path, url_path: Path, state_path: Path | None = None, fetch=fetch_your_move, boards=None):
         self.token_path = token_path
         self.url_path = url_path
         self.fetch = fetch
+        self.boards = boards or IR.other_boards   # the other boards to read, name -> itemref.Board, asked at every refresh (the file may change)
         self._swr = SWR.Revalidating(state_path, TTL, ERROR_RETRY, {"items": []}, valid=lambda d: isinstance(d.get("items"), list))
 
     def _current(self) -> dict | None:
@@ -142,10 +170,47 @@ class YourMoveCache:
             raise SWR.Failed(str(e)) from None
         try:
             body = await asyncio.to_thread(self.fetch, url, token)
-            return {"items": parse(body), "group": parse_group(body)}
+            home, group = parse(body), parse_group(body)
         except B.Unauthorized:
             raise SWR.Failed(B.REFUSED) from None
         except RuntimeError as e:
             raise SWR.Failed(str(e)) from None
         except Exception as e:  # never str(e): an unexpected error could carry anything
             raise SWR.Failed(f"your move could not be read ({type(e).__name__})") from None
+        parts = await self._other_boards()
+        out: list[dict] = []
+        seen: set[str] = set()
+        for row in [*home, *(r for p in parts.values() for r in p["items"])]:
+            if row["id"] not in seen:
+                seen.add(row["id"])
+                out.append(row)
+        return {"items": out, "group": group, "parts": parts}
+
+    async def _other_boards(self) -> dict:
+        """Each other board's items, {name: {"at": ms, "items": [entries]}}: read in parallel; a board that cannot be read keeps what it had
+        while that is no older than STALE_MAX, else it has no part. Never raises: the home board's answer stands without them."""
+        try:
+            boards = dict(self.boards())
+        except Exception:
+            boards = {}
+        before = self._swr.state.get("parts")
+        before = before if isinstance(before, dict) else {}
+
+        async def one(name: str, b) -> tuple[str, dict | None]:
+            try:
+                if b.token_file is None:
+                    raise B.ConfigError("no token")
+                token = B.read_token(b.token_file)
+                base = b.url or (b.url_file.read_text().strip().rstrip("/") if b.url_file else "")   # never read_url: STACKSHOT_URL names the home board
+                if not base.startswith(("http://", "https://")):
+                    raise B.ConfigError("no address")
+                body = await asyncio.to_thread(self.fetch, base, token)
+                return name, {"at": int(time.time() * 1000), "items": parse(body, name)}
+            except Exception:   # a board that does not answer is left out of this read, whatever the reason; nothing of it is logged or kept
+                old = before.get(name)
+                ok = (isinstance(old, dict) and isinstance(old.get("at"), int) and isinstance(old.get("items"), list)
+                      and time.time() - old["at"] / 1000 <= STALE_MAX)
+                return name, old if ok else None
+
+        got = await asyncio.gather(*(one(n, b) for n, b in boards.items()))
+        return {n: p for n, p in got if p is not None}
