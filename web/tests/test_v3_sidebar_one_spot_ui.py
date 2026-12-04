@@ -19,11 +19,11 @@ import time
 
 import pytest
 
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import DESKTOP, PHONE
-from test_v3_bar_ui import SCHEMES, key
-from test_v3_rail_ui import SHOWN, add_peers, open_drawer, press, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
-from test_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, PHONE
+from helpers_v3_bar_ui import SCHEMES, key
+from helpers_v3_rail_ui import SHOWN, add_peers, open_drawer, press, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
+from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 from test_v3_sidebar_ui import fold, side_at
 
 BOX = """((s) => { const e = document.querySelector(s); if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect();
