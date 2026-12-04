@@ -420,6 +420,17 @@ def test_the_stub_is_hidden_only_in_a_turn_the_owner_did_not_start(tmp_path):
     assert said(msgs) == [("user", "Anything?"), ("assistant", STUB)]
 
 
+@pytest.mark.parametrize("extra", [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0K"}},
+                                   {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "x"}}])
+def test_the_stub_with_a_non_text_block_is_still_drawn(tmp_path, extra):
+    """Only a reply of the stub's text alone is hidden: one that also carries an image or any other block must not vanish unseen."""
+    reply = assistant(STUB, 2)
+    reply["message"]["content"].append(extra)
+    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), reply])
+    assert [m["role"] for m in msgs] == ["assistant"]
+    assert msgs[0]["uuid"] == reply["uuid"]
+
+
 def test_an_image_the_owner_sent_keeps_its_address(tmp_path):
     line = human([{"type": "text", "text": "look at this"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0K"}}], 1)
     msgs, _ = thread(tmp_path, [line])

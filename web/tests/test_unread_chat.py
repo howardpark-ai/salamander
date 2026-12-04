@@ -105,6 +105,13 @@ def test_a_reply_that_is_only_the_mark_counts_as_the_reply_the_page_shows(store)
     assert store.count() == 1
 
 
+def test_the_stub_with_an_image_block_still_counts(store):
+    reply = assistant("No response requested.", 2)
+    reply["message"]["content"].append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0K"}})
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), reply])
+    assert store.count() == 1
+
+
 def test_the_stub_reply_of_a_peer_turn_counts_for_nothing_and_a_near_miss_counts(store):
     stub = "No response requested."
     store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), assistant(stub, 2)])
