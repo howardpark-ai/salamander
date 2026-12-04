@@ -270,5 +270,28 @@ commit clobber lib/after-clobber.sh
 git -C "$WORK" tag v8.8.8; git -C "$WORK" push -q origin v8.8.8
 deploy
 [ "$rc" = 0 ] && landed && ok "the tag fetch was refused (would clobber), main still fast-forwarded" || bad "clobbering tag: rc=$rc out=$out"
+echo "== DEPLOY_TO: a deploy pinned to one commit of main, never a later tip"
+commit pinA lib/pinA.sh; PIN_A=$(git -C "$WORK" rev-parse HEAD); commit pinB lib/pinB.sh; PIN_B=$(git -C "$WORK" rev-parse HEAD)
+before=$(git -C "$PROD" rev-parse HEAD); : > "$FAKE_LOG"; DEPLOY_TO=$PIN_B deploy --dry-run
+[ "$rc" = 0 ] && [[ $out == *"pinB"* ]] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$before" ] && ok "dry run with DEPLOY_TO: plans the pinned commit, changes nothing" || bad "pin dry run: rc=$rc $out"
+DEPLOY_TO=$PIN_A deploy
+[ "$rc" = 0 ] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$PIN_A" ] && [ "$(git -C "$PROD" rev-parse origin/main)" = "$PIN_B" ] && [ "$(cat "$LG")" = "$PIN_A" ] && [[ $out == *"pinA"* ]] && [[ $out != *"pinB"* ]] \
+    && ok "DEPLOY_TO=<older commit>: the checkout is at exactly that commit though origin/main is one ahead; the record is that commit" || bad "pin A: rc=$rc head=$(git -C "$PROD" rev-parse HEAD) $out"
+DEPLOY_TO=$PIN_A deploy
+[ "$rc" = 0 ] && [[ $out == *"changed: nothing"* ]] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$PIN_A" ] && ok "DEPLOY_TO at the commit already deployed: changed: nothing" || bad "pin again: rc=$rc $out"
+DEPLOY_TO=$PIN_B deploy
+[ "$rc" = 0 ] && landed && [ "$(cat "$LG")" = "$PIN_B" ] && ok "DEPLOY_TO=<the tip>: lands it" || bad "pin B: rc=$rc $out"
+DEPLOY_TO=$PIN_A deploy
+[ "$rc" = 0 ] && [[ $out == *"already at or past"* ]] && [[ $out == *"changed: nothing"* ]] && landed && [ "$(cat "$LG")" = "$PIN_B" ] \
+    && ok "DEPLOY_TO an ancestor of HEAD: nothing to deploy, the checkout is not moved back and the record is kept" || bad "pin past: rc=$rc $out"
+commit pinC lib/pinC.sh; before=$(git -C "$PROD" rev-parse HEAD)
+DEPLOY_TO=main deploy;       [ "$rc" = 1 ] && [[ $out == *"40-hex"* ]] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$before" ] && ok "DEPLOY_TO=main: refused (a full commit is required), nothing changed" || bad "pin name: rc=$rc $out"
+DEPLOY_TO=0000000000000000000000000000000000000000 deploy
+[ "$rc" = 1 ] && [[ $out == *"is not a commit of"* ]] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$before" ] && ok "DEPLOY_TO an unknown commit: refused, nothing changed" || bad "pin unknown: rc=$rc $out"
+git -C "$WORK" checkout -q -b side; echo '# side' > "$WORK/lib/side.sh"; git -C "$WORK" add -A; git -C "$WORK" commit -q -m side; git -C "$WORK" push -q origin side; SIDE=$(git -C "$WORK" rev-parse HEAD); git -C "$WORK" checkout -q main
+DEPLOY_TO=$SIDE deploy
+[ "$rc" = 1 ] && [[ $out == *"is not on origin/main"* ]] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$before" ] && ok "DEPLOY_TO a commit that is not on origin/main: refused, nothing changed" || bad "pin side: rc=$rc $out"
+deploy; [ "$rc" = 0 ] && landed && ok "no DEPLOY_TO: the tip, as before" || bad "pin none: rc=$rc $out"
+
 [ "$fail" = 0 ] && echo "deploy: pass" || echo "deploy: FAIL"
 exit $fail
