@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from test_card_figures_proportional import answers
+from helpers_card_figures_proportional import answers
 from test_card_updated_line import open_with
 from test_credit import wait_for  # noqa: F401
 from helpers_lane_dormant import page, world  # noqa: F401  (fixtures)

@@ -154,3 +154,50 @@ def press_at(browser, x: float, y: float) -> None:
     """A real mouse press and release at a point of the page (what a finger or a mouse does: it carries a position, which click() does not)."""
     for kind in ("mousePressed", "mouseReleased"):
         browser.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1})
+
+
+READY_AT = int(time.time()) - 100
+
+
+def states() -> list[dict]:
+    """A working line, two ready ones, and a ready one that carries a board item."""
+    now = int(time.time())
+    return [{"text": "Working line", "at": now - 400}, {"text": "Ready line", "at": now - 300, "ready": READY_AT},
+            {"text": "Ready, second", "at": now - 200, "ready": READY_AT},
+            {"text": "Item line", "at": now - 100, "ready": READY_AT, "item": {"id": "demo#7", "url": "https://example.com/moves/seven"}}]
+
+
+SPY = """(() => { window.__errs = []; window.__opened = [];
+  window.addEventListener('error', (e) => window.__errs.push(String(e.message)));
+  window.addEventListener('unhandledrejection', (e) => window.__errs.push(String(e.reason)));
+  const ce = console.error; console.error = (...a) => { window.__errs.push(a.join(' ')); ce.apply(console, a); };
+  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#chat-strip-wait a')) e.preventDefault(); });   // no new tab
+})()"""
+# a tap sends the session a turn (POST api/outbox/<name>): the page's fetch records each one and answers it as taken (queued), or as refused when `__refuse` is set;
+# with `__keep` set it also holds each taken turn and lists it (GET api/outbox/<name>) the way the server does, so the page's own refresh does not find the turn gone
+SPY_POST = """(() => { window.__posts = []; window.__refuse = false; window.__keep = false; const box = [], real = window.fetch;
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  window.fetch = (u, o) => {
+    const url = String(u);
+    if (url.startsWith("api/outbox/") && window.__keep && (!o || o.method !== "POST")) return Promise.resolve(json({ ok: true, messages: box }));
+    if (!url.startsWith("api/outbox/") || !o || o.method !== "POST") return real(u, o);
+    const body = JSON.parse(o.body);
+    __posts.push(body.text);
+    if (window.__refuse) return Promise.resolve(json({ ok: false, error: "refused", messages: [] }, 500));
+    const now = Date.now();
+    const message = { id: "p" + __posts.length, cid: body.cid, text: body.text, uploads: [], state: "queued", reason: null, detail: "", error: "", created: now, updated: now, reply: body.reply };
+    if (window.__keep) box.push(message);
+    return Promise.resolve(json({ ok: true, message, messages: window.__keep ? box : [] }));
+  };
+  return ''; })()"""
+ROW = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')].find((r) => r.textContent.includes(%s))"
+
+
+def open_states(browser, served, monkeypatch, size, motion=None):
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SPY})
+    open_strip(browser, served, monkeypatch, size, waiting=[], motion=states() if motion is None else motion)
+    if size[0] < 700:
+        phone(browser, size[0])
+    click(browser, ONIT_TAB)
+    browser.settle(PIN)

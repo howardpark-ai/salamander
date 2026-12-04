@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import pytest
 
-from test_chat_session_view_ui import api_chat
-from test_v3_bar_ui import SCHEMES, SIZES, chat_at, steady
+from helpers_chat_session_view_ui import api_chat
+from helpers_v3_bar_ui import SCHEMES, SIZES, chat_at, steady
 
 MEASURE_CENTERS = r"""(() => {
   const mid = (r) => (r.top + r.bottom) / 2;

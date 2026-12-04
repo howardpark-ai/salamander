@@ -24,6 +24,7 @@ import pytest
 from conftest import CHAT_READY, NAME
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, api_chat
+from helpers_v3_advanced_ui import overview_up
 from helpers_v3_bar_ui import SIZES, open_at
 from helpers_v3_menu_ui import open_menu
 from helpers_v3_rail_ui import SESSIONS_STUB, add_peers, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
@@ -61,10 +62,6 @@ def page_at(browser, served, monkeypatch, path, on, size=DESKTOP, ready=CHAT_REA
     save_advanced(served, on)
     open_at(browser, served, monkeypatch, path, size, "light", doc=api_chat(), scripts=[SESSIONS_STUB, *scripts], ready=ready)
 
-
-def overview_up(browser) -> None:
-    assert wait_for(browser, "document.body.classList.contains('overview-open') && !!document.getElementById('v3-fleet') && !document.getElementById('v3-fleet').hidden", 20.0), browser.evaluate(
-        "[location.href, document.body.className, document.getElementById('v3-fleet') && document.getElementById('v3-fleet').outerHTML]")
 
 
 # ── the pieces ───────────────────────────────────────────────────────────────

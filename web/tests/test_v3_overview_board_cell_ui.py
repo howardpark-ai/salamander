@@ -12,13 +12,13 @@ import json
 
 import pytest
 
-from test_agents_groups_ui import row
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import DESKTOP, PHONE, api_chat
-from test_v3_advanced_ui import overview_up
-from test_v3_bar_ui import open_at
-from test_v3_rail_ui import save_advanced
-from test_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from helpers_agents_groups_ui import row
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat
+from helpers_v3_advanced_ui import overview_up
+from helpers_v3_bar_ui import open_at
+from helpers_v3_rail_ui import save_advanced
+from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 BOARDS = ["example", "stackshot-dev", "example + stackshot-dev", "none"]
 ROWS = [row(f"example-agent-{i}", "front", board=b) for i, b in enumerate(BOARDS)]
