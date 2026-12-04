@@ -1024,19 +1024,27 @@ Every pid-keyed route (`/api/s/<pid>/...`) finds nothing at pid 0, and spend, us
 ### The sidebar of the /v3 shell
 
 `/v3` has one sidebar: the page's own `#sidebar`, drawn always, with Advanced off or on (Advanced gates entries inside it, not the sidebar). From the top:
-the **sala** wordmark (`#v3-wordmark`, a link to the chat session's own view, whichever session is open; a phone's drawer closes behind it) and the fold
-button (`#v3-side-fold`); the **Screens** (Chat, Overview, and Pages with Advanced on); the search box; the sessions' rail (Advanced); and the foot
+a fixed 44 px row with the fold button (`#v3-side-fold`, at x 8 to 52, open or folded) and, only when the sidebar is open, the wordmark (`#v3-wordmark`, a link
+to the chat session's own view, whichever session is open; a phone's drawer closes behind it) that shows only the signed-in account's display name (below), or
+"salamander" when nobody is signed in; the **Screens** (Chat, Overview, and Pages with Advanced on) at the same x and y open or folded (the icons at x 20 to 40, the
+entries 44 px high from y 48, 93 and 138); the search box (in the Search entry's place); the sessions' rail (Advanced), its first row where the folded rail's
+Sessions icon is; and the foot
 (`#v3-side-foot`) with what the ⋯ menu used to hold: Account (when signed in), Theme, Language, the Advanced switch, the Fleet tools (Advanced) and the
 version line. The bar's ⋯ button stays only for what belongs to the open session (its facts and the Chat / Terminal switch, both Advanced only), so it is
-not drawn with Advanced off. The strip (Your move, On it) stays in the top bar.
+not drawn with Advanced off. The strip (Your move, On it) stays in the top bar, which is 45 px high on the chat.
 
-On a wide window the sidebar is docked: 260 px open, or 56 px folded to an icon rail (the Screens as icons with their names as labels, a search button, a
+**The display name.** The header shows the account's display name, kept per signed-in address in the machine's `prefs.json` (`displayNames`, never given by
+`GET /api/prefs` and refused by `PUT /api/prefs`). Unset it is the part of the address before the @. It is set in the menu's Account row (*Display name*, a small
+inline edit: Enter or Save keeps it, Escape cancels, empty goes back to the default; at most 40 characters) and through `PUT /api/account/name` with
+`{"name": "..."}` (the address is the one of the request's own sign-in cookie), and it is read as `name` in `GET /api/account`.
+
+On a wide window the sidebar is docked: 260 px open, or 60 px folded to an icon rail (the Screens as icons with their names as labels, a search button, a
 button that opens the sessions). With no saved choice it is open from 1100 px and folded below. The fold button (`aria-expanded`, `aria-controls="sidebar"`) saves
 the choice in this browser (`localStorage` key `sala-v3-side`, `open` or `folded`; the rest of the preferences are the server's, this one is a per-device
 layout choice) and it is there after a reload; the icon rail's search button and Ctrl+K open it for the page without saving. At 800 px with the sidebar
-open the thread keeps at least 540 px. On a phone (up to 760 px) the sidebar is the drawer the bar's ☰ button opens: Escape, a tap outside it, a row or Back
-close it, and the saved fold does not touch it. Every target is 44 px, a keyboard focus is drawn, and the colours are set for both schemes
-(`tests/test_v3_sidebar_ui.py`, `tests/test_v3_rail_ui.py`, `tests/test_v3_menu_ui.py`).
+open the thread keeps at least 540 px. On a phone (up to 760 px) the sidebar is the drawer the bar's ☰ button opens. The drawer has the same top row: its fold button sits where that ☰ button does (x 8 to 52, y 0 to 44), so the spot
+that opens it also closes it (there is no close X). Escape, a tap outside it, a row or Back close it too, and the saved fold does not touch it. Every target is 44 px, a keyboard focus is drawn, and the colours are set for both schemes
+(`tests/test_v3_sidebar_ui.py`, `tests/test_v3_sidebar_one_spot_ui.py`, `tests/test_display_name.py`, `tests/test_v3_rail_ui.py`, `tests/test_v3_menu_ui.py`).
 
 ## The header
 
@@ -1098,11 +1106,11 @@ the fold: on a 360 px phone a short name keeps Shell in the bar and "demo-docs-m
 `tests/test_header_layout.py`). Reload, the badge and the ⋯ button are hidden in the Overview, where no session is open (the
 Overview has its own Reload).
 
-**On /v3 the sidebar's wordmark is the way back to the chat.** The `sala` wordmark at the top of the /v3 sidebar links to the chat session's own view on every page
+**On /v3 the sidebar's wordmark is the way back to the chat.** The wordmark at the top of the open /v3 sidebar (the signed-in account's display name, "salamander" with nobody signed in; the fold button before it is in the 44 px top row, at the same spot open or folded) links to the chat session's own view on every page
 (the Overview, the Search page, a session) and the bar's ⋯ menu no longer holds Theme, Language, the Advanced switch or the version line (they are in the sidebar's
 foot; the ⋯ button is drawn only with Advanced on, for the open session's facts and the Chat / Terminal switch). The rule for the two logos, one CSS rule
 (`v3-rail.css`, from 761 px): **where the sidebar is drawn, its wordmark is the logo and the bar's logo (`#v3-home`, see the addresses) is not**; the icon rail (the
-sidebar folded) keeps the wordmark's icon link, so a desktop shows exactly one logo link, open or folded. **Where the sidebar is not drawn (a phone with the drawer shut)
+sidebar folded) draws no logo, only the fold button, so a desktop shows at most one logo link. **Where the sidebar is not drawn (a phone with the drawer shut)
 the bar's logo stays**, and the drawer holds the wordmark once it is open. The terminal page has no sidebar and keeps its own logo. On a phone the bar's drawer button comes
 first and the logo after it, with Advanced off too. `tests/test_v3_sidebar_ui.py`, `tests/test_v3_bar_ui.py`, `tests/test_home_link_ui.py`.
 
@@ -1120,6 +1128,14 @@ How it knows: sala-web has no sign-in of its own, so on `GET /api/account` it fo
 answer is `{"email": "<address>" | null, "source": true | false}`, plus `signOut` and `switch` (the two paths) when a source is set, with `Cache-Control:
 no-store`. Any failure (no source, no cookie, a refusal, a proxy that is down or slow, an answer that is not an address) is `null`, never an error of the page.
 The page asks once when it opens and again when the menu is opened after 30 s.
+
+**The display name.** With an address the answer also holds `name`, the text the sidebar's header shows: the name saved for that address, else the part of
+the address before the @. A **Display name** row under the address in the Account section opens a small inline edit (Enter or Save keeps it, Escape cancels,
+empty goes back to the default; at most 40 characters, one printable line). It is saved with `PUT /api/account/name` and `{"name": "<text>"}`: the address is the one of
+the request's own sign-in cookie, never one in the body (a body with any other field is a 400), so one account cannot set another's name; a request with no
+address is a 401, a body that is not JSON a 415 or 400, a request from another site a 403, and the answer is `{"ok": true, "name": "<name shown>"}`. The names
+are kept per address (lowercase) in the machine's `prefs.json` under `displayNames`; `GET /api/prefs` does not give them and `PUT /api/prefs` refuses them.
+Tests: `web/tests/test_display_name.py`.
 
 The Android app's WebView has no gate cookie: it carries the app's own session cookie (`__Host-sala_app`, *The app's Google sign-in*). With no gate
 cookie that answers, `GET /api/account` reads the address of that cookie (signed, unexpired, still on the allow list), so the row shows the same account
@@ -1294,8 +1310,8 @@ bar shifts over the load.
 Harness (New session and `/side` are not views of this page: v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `search-open`, `harness-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
 with its own Back) keep the bar as it was. The link is the chat view's own address: a press opens the view in place (the page's link handler), a new tab or a modified press loads `/chat`,
 which `chat_page` serves as the chat view, and the chat session is the one `SALA_CHAT_SESSION` names, so "the last chat" is that session, not state of its own. With no chat session set `_page`
-leaves the link out (there is no chat to go back to; a launch opens the Overview). The link is 44 px high and at least 44 wide; the bar is 44 px high on these pages (37 px on the chat), the
-three buttons keep their 36 px and sit on its middle, and the menu opens 44 px down. The tabs' 196 px minimum is off there (no tabs), so the logo, the buttons and a 390 px bar fit. Its colours are
+leaves the link out (there is no chat to go back to; a launch opens the Overview). The link is 44 px high and at least 44 wide; the bar is 45 px high on the chat and on these pages, the
+three buttons keep their 36 px and sit on its middle, and the menu opens 45 px down. The tabs' 196 px minimum is off there (no tabs), so the logo, the buttons and a 390 px bar fit. Its colours are
 the page's tokens (`--text`, `--hover`, `--accent` for the ring), the ring is 2 px inside the link. With Advanced on, on a phone, the drawer's button keeps the left and the logo starts after it. The full-size
 terminal page (`/terminal`, `terminal.html`) has the same link in a 44 px bar of its own over the frame (always dark, like the terminal). Name and tooltip: `v3.bar.home`, `v3.bar.homeTip`. Tests:
 `tests/test_home_link_ui.py` (every page of its list, a phone and a desktop, light and dark; the list is checked against the app's route table, so a new page without the link fails by its path).
@@ -2910,7 +2926,8 @@ part of `web/`.
 | `GET /op/<id>` | the log of one `sala op` operation (*Operation log pages*); `text/plain; charset=utf-8`, the last 256 KB, 404 `no such log` for anything else, the private headers on every response |
 | `GET /sessions` | redirects to `./overview`, the Overview |
 | `GET /api/config` | `terminalUrl`, the page's `version` and its style sheets' `styles` (hashes of the files' content, *Deploying*; a change of `version` makes an open page ask for a reload, a change of `styles` is swapped in place) and the server's `commit`, `shellSession` (sala's `SALA_SHELL_SESSION`, default `sala-shell`), `host` (this machine's short hostname) and the time zone every time in the page is shown in: `timezone` (`SALA_TZ`, `""` = the viewer's own zone), `tzLabel` (the zone's abbreviation now: IST, CEST, UTC) and `tzOffsetMin` (its UTC offset in minutes now) |
-| `GET /api/account` | who the sign-in proxy says the request's cookie belongs to (*The account in the menu*): `{"email": <address> or null, "source": <whether `SALA_ACCOUNT_SOURCE` is set>}`, plus `signOut` and `switch` (the menu rows' paths) when it is; `no-store`; a source that fails is a null `email`, never an error |
+| `GET /api/account` | who the sign-in proxy says the request's cookie belongs to (*The account in the menu*): `{"email": <address> or null, "source": <whether `SALA_ACCOUNT_SOURCE` is set>}`, plus `signOut` and `switch` (the menu rows' paths) when it is, and `name` (the display name, see *The display name*) when there is an address; `no-store`; a source that fails is a null `email`, never an error |
+| `PUT /api/account/name` | sets the display name of the request's own signed-in address: `{"name": "<one printable line, at most 40 characters>"}` (empty clears it), answer `{"ok": true, "name": "<name shown>"}`; 401 with no address, 400 for any other body, 403 from another site; the names are `displayNames` in `prefs.json`, which `GET`/`PUT /api/prefs` neither give nor take |
 | `GET /api/sessions` | live sessions as `scopes` → project `groups` → `sessions` (front agents first; a role other than front or back sorts after them); `Unregistered` last; also `groups`, the same projects as a flat list; every session carries `agentId` (sala's permanent id for the agent, from the registry `sessions.json`: the key of the saved order; absent when the registry has no row) and `aliases` (the names the agent had, only with `agentId` and when it has any), and `unread_count` (an integer, 0 to 10: the replies written since the owner last opened it, the front agent and sessions with no role only; 10 means 10 or more and the page shows 9+) and `unread` (`unread_count > 0`) (*The unread reply count*, *Sidebar*) |
 | `GET /api/quota` | each account lane's (subscription-1, subscription-2) usage limits from Anthropic's usage endpoint, with the sign-in token read from the lane's `.credentials.json` (never refreshed, written or kept). Served at once from the last good answer per lane (`refreshing`, `pending` as for `/api/credit`), refreshed every 5 minutes in the background and kept in `state_dir/quota-<lane>.json` (a file an earlier version saved as `quota-max.json` or `quota-team.json` is read while the new one is not there; limits, plan, `fetchedAt` and a pending wait only). `fetchedAt` (epoch ms) is the last good reading and stays on the answer while refreshes fail; a lane the dormant record lists is `{lane, dormant, plan?, fetchedAt?}` with the `fetchedAt` of its saved answer, absent when it never answered (the card's last line, "updated 7 min ago"). A failed refresh keeps the lane's answer and adds `error` (plain words), `errorKind` and `nextTry` (epoch ms): `rate_limited` is a 429, tried again when its `Retry-After` says (seconds or an HTTP date, clamped to a minute and 3 hours), else after 2, 4, 8, 16, then 30 minutes; `failed` is another status, no network or an unreadable answer, after 1, 2, 4, 8, 16, then 30 minutes; `sign_in` is no sign-in on the lane or one expired, nothing sent, looked at again at the next poll. A success resets the series; each lane counts its own; the wait is saved with the answer (`nextTry`, `errorKind`), so a restart keeps waiting and sends nothing until it is over. |
 | `GET /api/lane-names` | the lanes' display names as sala says them: `{"lanes": [{"code", "display", "aliases"}]}` (`lanenames.py`). Taken from `sala lane names --json` (4 s at most), else `lane-names.json` in sala's state directory, else the last good table this process had, else the codes alone (display = code); kept 60 s. This app holds no display name of its own; the page draws a lane's pill from here (`laneLabel` in `shared.js`, lower case). Read-only; no path, no secret |

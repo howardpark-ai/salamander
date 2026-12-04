@@ -65,7 +65,7 @@ def test_the_menu_opens_where_it_always_did_under_the_centred_icons(served, brow
     assert wait_for(browser, "document.body.classList.contains('top-menu-open') && document.querySelector('#top-tools').getClientRects().length > 0", 5.0)
     steady(browser, "#chat-pane")
     m = browser.evaluate(MENU)
-    assert abs(m["top"] - 40) <= 0.5, m   # 36 px of buttons and the 4 px gap: the stretched container (the tabs' height) does not move it
+    assert abs(m["top"] - 45) <= 0.5, m   # the bar's 45 px (it was 36 px of buttons and the 4 px gap, 40): the stretched container (the tabs' height) does not move it
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)

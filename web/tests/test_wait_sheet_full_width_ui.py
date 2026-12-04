@@ -11,7 +11,7 @@ flex item beside the buttons, so its sheets could be no wider than the space the
   - Advanced on and off at 320, 360, 390, 399, 400, 401, 412, 480 and 640 px, the face as it is and 10% wider, the label short ("helper") and long
     ("backend-reviewer-lane-3-b"), the sheet shut and open (its (?) in the tab row): every tab and button is at least 32 x 32 px, the label is drawn (Advanced on)
     at every width, from 360 px the Your move tab is at least 39 px wide (100 px with Advanced on) and at most 80 px high (the On it tab and the row of tabs too:
-    one line or two short ones, never a column of letters, and no jump across the 400 px line), the shut bar is at most 84 px high, the On it tab ends before the (?),
+    one line or two short ones, never a column of letters, and no jump across the 400 px line), the shut bar is at most 92 px high, the On it tab ends before the (?),
     the tab row is at least 120 px wide, and a press at the centre of every control reaches it;
   - at each of these there is no sideways scroll: the page, the bar and the sheet are no wider than their own box;
   - in light and in dark.
@@ -156,7 +156,7 @@ def test_with_advanced_on_a_long_session_label_leaves_the_tabs_their_room(served
         limit = 80 if advanced else 100   # Advanced off is as it was: at 360 px with the (?) and a wider face the Your move words take three lines (91 px)
         assert move["h"] <= limit and onit["h"] <= limit and got["row_h"] <= limit, ("a tab, and the row of tabs, is one line or two short ones, never a column of letters", got)
         if not opened:
-            assert got["v3bar_h"] <= 84, ("the bar is the tab row, or the buttons' row and the tab row, not a tall column", got)
+            assert got["v3bar_h"] <= 92, ("the bar is the tab row, or the buttons' row and the tab row, not a tall column", got)   # 92: the tabs are 44 px high now (36 before), so the two rows are 8 px taller
         if advanced:
             assert move["w"] >= 100, ("with Advanced on the Your move tab is wide enough for its words in one or two lines", got)
         assert onit["r"] <= (got["help"] or got["bar_r"]) + 1, ("the On it tab ends before the (?) and the tab row's end", got)

@@ -13,6 +13,14 @@ answer is `{"email": "<address>" | null, "source": true | false}`, plus `signOut
 no-store`. Any failure (no source, no cookie, a refusal, a proxy that is down or slow, an answer that is not an address) is `null`, never an error of the page.
 The page asks once when it opens and again when the menu is opened after 30 s.
 
+**The display name.** With an address the answer also holds `name`, the text the sidebar's header shows: the name saved for that address, else the part of
+the address before the @. A **Display name** row under the address in the Account section opens a small inline edit (Enter or Save keeps it, Escape cancels,
+empty goes back to the default; at most 40 characters, one printable line). It is saved with `PUT /api/account/name` and `{"name": "<text>"}`: the address is the one of
+the request's own sign-in cookie, never one in the body (a body with any other field is a 400), so one account cannot set another's name; a request with no
+address is a 401, a body that is not JSON a 415 or 400, a request from another site a 403, and the answer is `{"ok": true, "name": "<name shown>"}`. The names
+are kept per address (lowercase) in the machine's `prefs.json` under `displayNames`; `GET /api/prefs` does not give them and `PUT /api/prefs` refuses them.
+Tests: `web/tests/test_display_name.py`.
+
 The Android app's WebView has no gate cookie: it carries the app's own session cookie (`__Host-sala_app`, *The app's Google sign-in*). With no gate
 cookie that answers, `GET /api/account` reads the address of that cookie (signed, unexpired, still on the allow list), so the row shows the same account
 the app signed in with. The gate's answer wins when there is one. A request with neither, a forged or expired app cookie, or a server with no app sign-in

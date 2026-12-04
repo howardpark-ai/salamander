@@ -3,7 +3,9 @@
 
    The page's sidebar element (#sidebar) is the one sidebar of the page, drawn always (Advanced does not gate it; it gates entries inside it). Top to bottom:
 
-     the head        the sala wordmark, a link to the chat (the chat session's chat view, #chat), and on a wide screen the fold button; on a phone the drawer's close button
+     the head        one row, 44 px high, the same in every state: the toggle at x 8 to 52, and after it, only while the sidebar is open, the sala logo and the signed-in
+                     account's display name (a link to the chat, the chat session's chat view, #chat). The closed rail has no logo (Chat is the same link). On a phone the
+                     drawer has the same row, so the button of the bar that opens it and the toggle that closes it are one spot
      Screens         Chat, Overview, Pages (Pages is Advanced's: v3-advanced.js); the open one is marked (aria-current). Folded: three icons
      Search          the box of the old sidebar, moved by v3-menu.js. Folded: an icon that opens the sidebar and puts the cursor in the box
      Sessions        (Advanced only) the rail below, drawn by paint():
@@ -17,11 +19,11 @@
    (selectSession, the stream, the composer, the unread marker are app.js's). renderSidebar (app.js) hands the drawing to paint() here on /v3 and
    the old list is not drawn: no project grouping, no drag, no fold, no fork, no Unread-only or Show-all, no New session row, no colour foot.
 
-   On a wide screen the sidebar is docked beside the thread: 260 px, or a 56 px rail of icons when it is folded. The fold button toggles it and the choice
+   On a wide screen the sidebar is docked beside the thread: 260 px, or a 60 px rail of icons when it is folded. The fold button toggles it and the choice
    is kept in this browser (localStorage `sala-v3-side`, "folded" or "open", like the theme); with no choice made it is open from 1100 px and folded below
    that. A press on the Search or Sessions icon of the folded rail opens it for this page only (the saved choice is not changed). On a phone it is the
-   page's own drawer, opened by a button at the left of the bar (openDrawer: its Back entry, its scrim and its close button are the page's) and closed by
-   a row, the scrim, Escape or Back.
+   page's own drawer, opened by a button at the left of the bar (openDrawer: its Back entry and its scrim are the page's) and closed by the toggle in its own
+   top row (the same spot), a row, the scrim, Escape or Back. The icons of the rail keep their x and y open or closed (the Chat icon at x 20 to 40, y 48 to 92).
 
    Attributes on <html> carry the state: `data-v3-side` ("open" or "folded": the width of the docked sidebar), `data-v3-advanced` (the switch is on) and
    `data-advanced` (the switch is on and a session other than the front agent is open: v3-names.js names the sender by its tmux name, and the label in the
@@ -88,16 +90,24 @@
   };
 
   /* ---- the head: the wordmark (a link to the chat) and, on a wide screen, the fold button ---- */
-  const brandImg = $(".brand-icon", side), brandText = ($(".brand", side) || {}).textContent;
+  // the name beside the logo is the signed-in account's display name (api/account, v3-menu.js hands it over through setName); the last one is kept in this browser
+  // so a reload draws it at once; with none (no account source, nobody signed in) it is the bare "salamander"
+  const NAME_KEY = "sala-v3-name";
+  const keptName = () => { try { return localStorage.getItem(NAME_KEY) || ""; } catch { return ""; } };
+  const brandImg = $(".brand-icon", side);
   const mark = el("a", { id: "v3-wordmark", class: "v3-wordmark", href: "./", label: "v3.side.home" });
   const markImg = document.createElement("img");
   markImg.className = "v3-wordmark-img";
   markImg.src = brandImg ? brandImg.getAttribute("src") : "static/icons/icon-192.png";
   markImg.width = 24; markImg.height = 24; markImg.alt = "";
-  mark.append(markImg, el("span", { class: "v3-lbl v3-wordmark-t", raw: (brandText || "sala").trim() }));
+  const markName = el("span", { class: "v3-lbl v3-wordmark-t", raw: keptName() || "salamander" });
+  mark.append(markImg, markName);
+  // v3-menu.js (loaded before this script) keeps the name and says so with this event when the answer comes; one that came before this script ran is in the kept name
+  document.addEventListener("sala-v3-name", (e) => { markName.textContent = (e.detail || "").trim() || "salamander"; });
+  // the toggle is the first thing in the head, the logo and the name after it; the head is one row, 44 px high, in every state (v3-rail.css)
   const fold = el("button", { type: "button", id: "v3-side-fold", class: "v3-side-fold", "aria-controls": "sidebar", "aria-expanded": "true", label: "v3.side.toggle" });
   fold.append(icon(IC.fold));
-  if (head) { head.prepend(mark); head.insertBefore(fold, $("#side-close", head)); } else side.prepend(mark, fold);
+  if (head) head.prepend(fold, mark); else side.prepend(fold, mark);
 
   /* ---- the Screens: Chat, Overview, Pages (Pages is Advanced's: v3-advanced.js takes #v3-go-pages out of the page, and puts it back, with Advanced off and on).
      Folded, only the icons show; each link keeps its name as aria-label ---- */
@@ -125,19 +135,23 @@
   let forced = false;
   const saved = () => { try { const v = localStorage.getItem(SIDE_KEY); return v === "folded" || v === "open" ? v : null; } catch { return null; } };
   const sideState = () => (forced ? "open" : saved() || (wideMq.matches ? "open" : "folded"));
+  const narrowNow = () => window.matchMedia("(max-width: 760px)").matches;
+  // the toggle says whether the sidebar is open: on a wide screen the docked one, on a phone the drawer
+  function syncFold() {
+    fold.setAttribute("aria-expanded", String(narrowNow() ? document.body.classList.contains("side-open") : sideState() === "open"));
+  }
   function applySide() {
-    const st = sideState();
-    root.setAttribute("data-v3-side", st);
-    fold.setAttribute("aria-expanded", String(st === "open"));
+    root.setAttribute("data-v3-side", sideState());
+    syncFold();
   }
   fold.addEventListener("click", () => {
+    if (narrowNow()) { if (typeof closeDrawer === "function") closeDrawer(); return; }   // a phone: the toggle is at the drawer's top left, where the bar's button is, so it closes the drawer
     const next = sideState() === "open" ? "folded" : "open";
     forced = false;
     try { localStorage.setItem(SIDE_KEY, next); } catch { /* not kept; it still applies to this page */ }
     applySide();
     closeTip();
   });
-  const narrowNow = () => window.matchMedia("(max-width: 760px)").matches;
   // the sidebar shows its search box: a phone opens the drawer, a folded rail opens for this page
   function showSearch() {
     if (narrowNow()) { if (typeof openDrawer === "function" && !document.body.classList.contains("side-open")) openDrawer(); return; }
@@ -172,8 +186,9 @@
   const who = el("div", { id: "v3-rail-who", class: "v3-rail-who", hidden: "" });
   const slot = $("#v3-bar-strip");
   if (slot) slot.after(who); else bar.append(who);
-  new MutationObserver(() => openBtn.setAttribute("aria-expanded", String(document.body.classList.contains("side-open"))))
+  new MutationObserver(() => { openBtn.setAttribute("aria-expanded", String(document.body.classList.contains("side-open"))); syncFold(); })
     .observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  window.matchMedia("(max-width: 760px)").addEventListener("change", syncFold);
 
   /* ---- the tooltip: one box, opened by the small button beside the group's name ---- */
   const tip = el("div", { id: "v3-rail-tip", class: "v3-rail-tip", role: "note", hidden: "" });

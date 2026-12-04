@@ -151,14 +151,14 @@ def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu
     assert [t.split(" · ")[0] for t in m["tabText"]] == ["Your move", "On it"] and len(m["tabs"]) == 2, m
     assert max(t["r"] for t in m["tabs"]) <= m["shell"]["l"] + 0.5 and m["shell"]["r"] <= m["reload"]["l"] + 0.5 and m["reload"]["r"] <= m["innerW"] + 0.5, m
     tops = [t["t"] for t in m["tabs"]] + [m["shell"]["t"], m["reload"]["t"]]
-    assert max(tops) - min(tops) <= 2 and min(tops) >= m["bar"]["t"] - 0.5 and max(t["b"] for t in m["tabs"] + [m["shell"], m["reload"]]) <= m["bar"]["b"] + 0.5, m
+    assert max(tops) - min(tops) <= 4 and min(tops) >= m["bar"]["t"] - 0.5 and max(t["b"] for t in m["tabs"] + [m["shell"], m["reload"]]) <= m["bar"]["b"] + 0.5, m   # the tabs fill the 44 px row, the 36 px buttons are centred in it (4 px lower)
     # (2) every control is at least 32 x 32 and takes a tap at its centre
     for k in ("shell", "reload"):
         assert m[k]["w"] >= 32 and m[k]["h"] >= 32, (k, m[k])
     assert all(t["h"] >= 32 and t["w"] >= 32 for t in m["tabs"]) and all(v for k, v in m["hit"].items() if k != "more"), m
     # (3) the thread starts at the bar's bottom and has the header's height more than at `/`
     assert abs(m["pane"]["t"] - m["bar"]["b"]) <= 1, m
-    assert visible_thread(m) >= visible_thread(old) + old["top"]["h"] - 1, (visible_thread(m), visible_thread(old), old["top"]["h"])
+    assert visible_thread(m) >= visible_thread(old) + old["top"]["h"] - 9, (visible_thread(m), visible_thread(old), old["top"]["h"])   # the bar is 45 px high now (it was 37), so the thread has 8 px less than the old header left it
     assert m["scrollW"] <= m["innerW"] and m["barScroll"][0] <= m["barScroll"][1], m
 
 

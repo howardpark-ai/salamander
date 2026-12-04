@@ -290,7 +290,7 @@ def test_the_route_with_no_source_says_so_and_asks_nothing(client, source):
 def test_the_route_answers_the_address_of_the_request_s_own_cookie_and_the_two_paths(client, source, monkeypatch):
     monkeypatch.setenv(ACC.SOURCE_ENV, source.sock)
     r = client.get("/api/account", headers={"cookie": cookie()})
-    assert r.json() == {"email": "a@example.com", "source": True, "signOut": "/oauth2/sign_out", "switch": "/oauth2/sign_out?rd=%2Foauth2%2Fstart"}
+    assert r.json() == {"email": "a@example.com", "source": True, "name": "a", "signOut": "/oauth2/sign_out", "switch": "/oauth2/sign_out?rd=%2Foauth2%2Fstart"}
     assert r.headers["cache-control"] == "no-store"
     assert client.get("/api/account", headers={"cookie": cookie(COOKIE_B)}).json()["email"] == "b@example.com", "each request is told by its own cookie"
     none = client.get("/api/account").json()
