@@ -304,8 +304,8 @@ def test_the_strip_survives_the_thread_being_replaced_and_is_read_again_after_st
     browser.evaluate("window.__reads = 0; const f = window.fetch; window.fetch = (u, o) => { if (String(u).startsWith('api/chat')) window.__reads++; return f(u, o); }; "
                      "window.__chat = Object.assign({}, window.__chat, { waiting: [], motion: [] }); selectSession(state.selected, { force: true }); ''")
     browser.wait_ready(CHAT_READY)          # the stream's reset replaced #chat's children
-    assert wait_for(browser, "document.querySelectorAll('#chat-strip-wait .wait-row').length === 0 && document.querySelector('#chat-strip-wait').hidden", 10.0), \
-        "the strip was read again after the stream said something changed; with both lists empty nothing is pinned"
+    assert wait_for(browser, "document.querySelectorAll('#chat-strip-wait .wait-row').length === 0 && !document.querySelector('#chat-strip-wait').hidden", 10.0), \
+        "the strip was read again after the stream said something changed; with both lists empty the bar and its two tabs stay"
     s = browser.evaluate(STRIP)
     assert not s["hidden"] and s["parent"] == "chat-pane" and s["msgs"] >= 1 and browser.evaluate("window.__reads") >= 1, s
 

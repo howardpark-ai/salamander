@@ -123,8 +123,8 @@ def test_what_waits_on_the_owner_is_in_a_pinned_bar_before_the_strip_in_the_pane
     assert "wait-chev" not in build and "wait-chev" not in STYLE, "no chevron button at the far end: each tab carries its own"
     assert 'class: "wait", id: "chat-strip-wait-panel", hidden: true' in build and 'class: "wait", id: "chat-strip-onit-panel", hidden: true' in build, "a page load starts closed"
     paint = body_of(APP_JS, "function paintChatWait()")
-    assert '$("#chat-strip-wait").hidden = !shown;' in paint and '"chat.strip.line"' in paint and '"aria-expanded"' in body_of(APP_JS, "function paintChatBar(")
-    assert "shown = n > 0 || onIt.length > 0" in paint, "nothing in either list: nothing is pinned"
+    assert '$("#chat-strip-wait").hidden = !(chatSelected() && chatEntryOn());' in paint and '"chat.strip.line"' in paint and '"aria-expanded"' in body_of(APP_JS, "function paintChatBar(")
+    assert "shown" not in paint and "length > 0" not in paint, "both lists empty: the bar and both tabs still show (a count of 0 never hides them)"
 
 
 def test_the_composer_is_sala_s_own_and_nothing_here_draws_another():
@@ -480,3 +480,10 @@ def test_the_page_words_the_line_the_titles_and_the_chip_through_those_keys():
     assert "const group = chatGroupName(d.group);" in entry
     assert 'a.title = tl("ui.side.chatTip", { group });' in entry and 'tl("ui.side.chatWait", { n: waiting, group })' in entry
     assert "chat.wait.h" not in APP_JS, "the open list has no heading of its own: its tab says it"
+
+
+def test_the_minute_refresh_cannot_show_the_strip_on_another_session():
+    """paintChatWait runs from refreshChatOnit every 60 s whatever session is open, so it hides the strip by the same test chatSync uses."""
+    paint, sync = body_of(APP_JS, "function paintChatWait()"), body_of(APP_JS, "function chatSync()")
+    assert "const strip = $(\"#chat-strip\"), was = !strip.hidden, on = flagged && chatEntryOn();" in sync and "flagged = chatSelected()" in sync
+    assert "hidden = !(chatSelected() && chatEntryOn())" in paint and "hidden = false" not in paint

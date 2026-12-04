@@ -69,6 +69,7 @@ const state = { selected: "", chatOpen: false, byName: new Map() };
 const UNREAD_SHOWN_MAX = 9, unreadOf = () => 0, unreadLabel = (n) => tl("app.unread.count", { n });   // the unread chip: not under test here (test_chat_session_view_ui.py)
 let entryOn = true;
 const chatEntryOn = () => entryOn;
+const chatSelected = () => true;   // the chat session is the open one (whether the strip is hidden is not under test here)
 const chatView = { data: null, waitOpen: false, waitTab: "move", waitRove: "move", ui: Object.fromEntries(
   ["wait", "onit", "onitSum", "onitList", "onitNone", "moveNone", "moveTab", "moveLine", "onitTab", "onitLine", "lateDot", "help", "pop"].map((k) => [k, mkEl()])) };
 const chatHelp = () => {};   // opening and shutting the (?) box: not under test here (its lines are: chatHelpParts, chatHelpText)
