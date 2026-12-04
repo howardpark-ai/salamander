@@ -261,6 +261,25 @@ def test_the_usage_count_wins_over_a_lagging_record_and_the_record_fills_in_when
     assert got["weekUsd"] == record["weekUsd"] == 6.0 and got["lastWeekUsd"] == record["lastWeekUsd"] and "weekNote" not in got
 
 
+def test_a_lane_that_spent_after_the_daily_count_shows_this_week_from_the_live_month_not_zero():
+    # the count and the record end before a session moved onto aws-platform; the live month figure (spend.py) already has its dollars
+    record = {**DOC, "hours": {"2026-10-14T06": {"aws-platform": 3.0},      # last week
+                               "2026-10-21T06": {"aws-platform": 1.0}}}      # this week, before the count
+    answers = [{"weeks": [{"start": 100}], "rows": [["2026-10-22", "aws-platform", "m", "p", "a", "f", 1.0, 1, []]], "resetKnown": True},
+               {"weeks": [{"start": 50}], "rows": [["2026-10-15", "aws-platform", "m", "p", "a", "f", 3.0, 1, []]], "resetKnown": True}]
+    live_month = 4.0 + 132.48                                                # the record's 4.00 and the 132.48 spent since
+    got = LD.card_periods(record, "aws-platform", NOW, RESET, answers, live_month)
+    assert got["weekUsd"] == 133.48 and got["lastWeekUsd"] == 3.0
+    # with no count since the record (or the live figure a little behind it) nothing is added
+    assert LD.card_periods(record, "aws-platform", NOW, RESET, answers, 4.0)["weekUsd"] == 1.0
+    assert LD.card_periods(record, "aws-platform", NOW, RESET, answers, 3.99)["weekUsd"] == 1.0
+    # a lane with no hours at all in the record (the first dollars of the lane came after it) is no longer $0.00
+    assert LD.card_periods(record, "bedrock", NOW, RESET, [{"weeks": [{"start": 100}], "rows": [], "resetKnown": True}] * 2, 7.5)["weekUsd"] == 7.5
+    # a record that does not reach back to the month's start cannot say what the month held, so the week is the count's alone
+    short = {**record, "from": int(ts(10, 5))}
+    assert LD.card_periods(short, "aws-platform", NOW, RESET, answers, live_month)["weekUsd"] == 1.0
+
+
 def test_a_week_with_no_count_and_no_record_says_why_instead_of_a_dash():
     none = [{"noCount": True, "rows": []}, {"noCount": True, "rows": []}]
     got = LD.card_periods(None, "bedrock", NOW, RESET, none)
