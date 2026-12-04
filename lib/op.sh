@@ -302,7 +302,7 @@
 : "${SALA_OP_HELPER_TOOLS:=Bash(sala:*),Bash(salamander:*),Bash(tmux list-panes:*),Bash(tmux list-sessions:*),Bash(tmux display:*),Bash(tmux capture-pane:*),Bash(tail:*),Bash(cat:*),Bash(ls:*),Bash(ps:*),Bash(grep:*),Read,Grep,Glob}"
 SALA_OP_DIR="$SALA_STATE_DIR/ops"; SALA_OP_DONE="$SALA_OP_DIR/done"; SALA_OP_LOG="$SALA_LOG_DIR/salamander-op.log"
 SALA_MANDATE_DIR="$SALA_STATE_DIR/mandates"   # a queued spawn's TEXT mandate, as a file the session reads (THE MANDATE'S TRANSPORT, the header)
-SALA_AUTO_DIR="$SALA_STATE_DIR/auto"; SALA_AUTO_TSV="$SALA_STATE_DIR/autospawn.tsv"; SALA_AUTO_TEMPLATE="$SALA_ROOT/lib/templates/auto-engineer-mandate.md"   # THE AUTO SPAWN DOOR: a marker per engineer, one TSV line per spawn, the mandate's template
+SALA_AUTO_DIR="$SALA_STATE_DIR/auto"; SALA_AUTO_TSV="$SALA_STATE_DIR/autospawn.tsv"; SALA_AUTO_TEMPLATE="${SALA_ROOT:-${BASH_SOURCE[0]%/*}/..}/lib/templates/auto-engineer-mandate.md"   # THE AUTO SPAWN DOOR: a marker per engineer, one TSV line per spawn, the mandate's template
 SALA_OP_VERBS="recycle update revive restore sleep wake retire retire-machine close-shell forget-row rename lane model provision spawn reboot"
 
 op_log() { local _t; [ -d "$SALA_LOG_DIR" ] || mkdir -p "$SALA_LOG_DIR"; _iso_now_r _t; echo "[$_t] $*" >> "$SALA_OP_LOG"; }   # (no mkdir and date process on every line)

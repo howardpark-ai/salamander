@@ -157,6 +157,12 @@ tmux new-session -d -s keep-alive
 tmux set-environment -g FAKE_LOG "$FAKE_LOG"
 mkdir -p "$AUTO" && rmdir "$AUTO"   # the folder is the door's to make
 
+echo "== lib/op.sh sourced under set -u (as the suites and the web tests do): SALA_ROOT unset still sources, and the template path follows SALA_ROOT when set"
+OUT=$(env -i PATH="$PATH" HOME="$HOME" ROOT="$ROOT" bash -c 'set -u; . "$ROOT/lib/common.sh"; . "$ROOT/lib/op.sh"; printf "%s" "$SALA_AUTO_TEMPLATE"' 2>&1); RC=$?
+[ "$RC" = 0 ] && [ "$OUT" -ef "$ROOT/lib/templates/auto-engineer-mandate.md" ] && [ -r "$OUT" ] && ok "sourced with SALA_ROOT unset; the template is the checkout's own" || bad "unset SALA_ROOT: rc=$RC — $OUT"
+OUT=$(env -i PATH="$PATH" HOME="$HOME" ROOT="$ROOT" SALA_ROOT=/elsewhere bash -c 'set -u; . "$ROOT/lib/common.sh"; . "$ROOT/lib/op.sh"; printf "%s" "$SALA_AUTO_TEMPLATE"' 2>&1)
+[ "$OUT" = /elsewhere/lib/templates/auto-engineer-mandate.md ] && ok "SALA_ROOT set: the template path is under it" || bad "set SALA_ROOT: $OUT"
+
 echo "== the door is closed: exit 10, nothing queued, spawned or written"
 S0=$(state)
 setconf SALA_OP_AUTOSPAWN=off SALA_OP_AUTOSPAWN_FROM=203.0.113.9; call ops#101 projects/foo gamma-foo-engineer
