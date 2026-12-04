@@ -67,7 +67,7 @@ age_clock() { mkdir -p "$PD"; printf '%s %s\n' "$(( $(date +%s) - ${2:-100} ))" 
 revive_only() { OUT=$("$SALA" revive --force --only "$1" 2>&1); RC=$?; }
 nsock() { grep -c "^$1 .*sala note" "$FAKE_SOCK_LOG" 2>/dev/null || true; }
 escrows() { awk -F'\t' -v u="$1" -v p="${2:-}" 'substr($8,1,9)=="[escape] " && $3==u && (p=="" || $5==p)' "$NOTES" 2>/dev/null | grep -c '^'; }   # <uuid> [pid] → its [escape] note rows (on that pid)
-UA=$(uuid 31); UD=$(uuid 32); UN=$(uuid 33); UI=$(uuid 34); UW=$(uuid 35); UE=$(uuid 36); UR=$(uuid 37); UH=$(uuid 40)
+UA=$(uuid 31); UD=$(uuid 32); UN=$(uuid 33); UI=$(uuid 34); UW=$(uuid 35); UE=$(uuid 36); UR=$(uuid 37); UQ=$(uuid 60); UH=$(uuid 40)
 
 echo "== the knobs"
 SALA_PAUSE_AFTER=off pause_after_r v; [ "$v" = 0 ] && ok "SALA_PAUSE_AFTER=off reads as 0 (the old wait)" || bad "off → $v"
@@ -155,11 +155,11 @@ running '' 1 '{"ok":false,"reason":"background","holders":"the main loop"}' && b
 running '' 0 '{"ok":true}' && bad "an idle answer read as a turn" || ok "the mod answers idle: no turn"
 running '' 3 '' && bad "no hint and no mod read as a turn" || ok "no hint and no mod: no turn seen"
 
-echo "== the panes: a (the pause), d (a draft), n (SALA_NO_PAUSE), i (an Escape that does nothing), e (the switches), w (deferred), r (the retry worker)"
+echo "== the panes: a (the pause), d (a draft), n (SALA_NO_PAUSE), i (an Escape that does nothing), e (the switches), w (deferred), r (the retry worker), q (a ready pane past its clock)"
 mk a "$UA" -e FAKE_ESC_IDLE=1 -e FAKE_EXIT_DIALOG='subagent · worker'
-mk d "$UD" -e FAKE_ESC_IDLE=1; mk n "$UN" -e FAKE_ESC_IDLE=1; mk i "$UI" -e FAKE_ESC_IDLE=stay; mk e "$UE" -e FAKE_ESC_IDLE=1; mk w "$UW" -e FAKE_ESC_IDLE=1; mk r "$UR" -e FAKE_ESC_IDLE=1; mk h "$UH"
-fake_up sala-test-a sala-test-d sala-test-n sala-test-i sala-test-e sala-test-w sala-test-r sala-test-h
-for p in a d n i e w r h; do busy "$p"; done
+mk d "$UD" -e FAKE_ESC_IDLE=1; mk n "$UN" -e FAKE_ESC_IDLE=1; mk i "$UI" -e FAKE_ESC_IDLE=stay; mk e "$UE" -e FAKE_ESC_IDLE=1; mk w "$UW" -e FAKE_ESC_IDLE=1; mk r "$UR" -e FAKE_ESC_IDLE=1; mk q "$UQ" -e FAKE_ESC_IDLE=1; mk h "$UH"
+fake_up sala-test-a sala-test-d sala-test-n sala-test-i sala-test-e sala-test-w sala-test-r sala-test-q sala-test-h
+for p in a d n i e w r q h; do busy "$p"; done
 # the transcript the note reads: the pane's cwd is $HOME
 TD="$SALA_PROJECTS/$(slug_for_cwd "$HOME")"; mkdir -p "$TD"; cp "$J" "$TD/$UA.jsonl"
 
@@ -444,6 +444,15 @@ setsid "$SALA" revive --retry-worker --force -- "$RP|sala-test-r|sala-test-r:0|$
 waitfor '[ "$(starts "$UR")" = 2 ]' 120 && [ "$(escs "$UR")" = 1 ] && ok "the worker tried the pane at the clock's deadline (a sleep of 30 s, not 300 s) and the pause relaunched it" || bad "r: starts $(starts "$UR") escs $(escs "$UR") $(tail -5 "$HOME/worker.log")"
 waitfor 'has "$(slurp "$HOME/worker.log")" "sala-test-r:0: relaunched on"' 30 && has "$(slurp "$HOME/worker.log")" 'paused after' && ok "the worker's log says the pane was paused and relaunched" || bad "worker log: $(tail -5 "$HOME/worker.log")"
 waitfor 'has "$(slurp "$POSTS")" "paused at"' 60 && ok "the closure post says the session was paused" || bad "closure: $(slurp "$POSTS")"
+
+echo "== q: a pane that said ready but is still busy, past its clock: the worker pauses it at once (no first-pass floor, no SALA_READY_WAIT of ${SALA_READY_WAIT}s first)"
+revive_only sala-test-q; age_clock "$UQ" 100; wait_lock
+mkdir -p "$SALA_READY_DIR"; date +%s > "$SALA_READY_DIR/$UQ"
+QP=$(tmux display -p -t sala-test-q '#{pane_id}'); T0=$(date +%s)
+setsid "$SALA" revive --retry-worker --force -- "$QP|sala-test-q|sala-test-q:0|$(cpid q)" </dev/null >> "$HOME/worker-q.log" 2>&1 &
+waitfor '[ "$(starts "$UQ")" = 2 ]' 120 && [ "$(escs "$UQ")" = 1 ] && ok "the ready pane was paused and relaunched" || bad "q: starts $(starts "$UQ") escs $(escs "$UQ") $(tail -5 "$HOME/worker-q.log")"
+[ $(( $(date +%s) - T0 )) -lt "$SALA_READY_WAIT" ] && ok "within $(( $(date +%s) - T0 )) s: before the ready wait of ${SALA_READY_WAIT} s alone would have run out (it was 30 s + that, serially per pane)" || bad "q: the pause took $(( $(date +%s) - T0 )) s"
+wait_lock
 
 echo "== the set and the op's result carry the pause"
 set_create 9999-1 Recycle all 2 0 9.9.9 1 "out=sala-test-a"

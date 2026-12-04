@@ -181,7 +181,7 @@ recycles was counted back in only one and the other set stayed open. Now:
   (sender and first line). The wait is a clock per conversation (`pause/<id>.wait`): started by the first pass that finds the pane held,
   refreshed by every pass, stopped by a pass that finds it free; a pane last seen held more than `SALA_PAUSE_GAP` (30 min) ago starts again,
   so a pane that is busy on and off is not paused. The recycle's first sweep only starts it; the retry worker wakes for the deadline
-  (instead of its next `SALA_RETRY_EVERY` tick) and watch's deferred list does the same for a pane deferred for background work.
+  (instead of its next `SALA_RETRY_EVERY` tick; its first pass at once when the sweep that started it, a lane or model move included, outlasted the clock, and a pane that said `ready` but is still held past its clock is not waited for first) and watch's deferred list does the same for a pane deferred for background work.
   - *Who may be paused* (`SALA_PAUSE_SCOPE`, **default `all`**: every session, the front agent included; `background`: only the back agents (the
     registry's role), the front agent keeps waiting for its turn to end; `off`: nobody). *Who never is*: the pane the recycle runs from (and the pane
     that asked for a relaunch, once its worker has it), a pane running a `sala op` of its own, a pane with unsent text or a dialog showing,

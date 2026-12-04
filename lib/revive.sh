@@ -178,13 +178,15 @@ retry_worker() {
     local -A conv=() ends=()   # pane → its conversation (read now: a relaunched pid's row is gone) · pane → "mode|why" when it leaves with no relaunch
     for e in "${pending[@]}"; do IFS='|' read -r pane _ _ oldpid _ <<< "$e"; registry_conv_r _cv "$oldpid"; conv[$pane]=$_cv; waiting_raise "$_cv" "$rk" "$SET" $$; done
     rlog "watching ${#pending[@]} skipped pane(s) of the $kind set $(set_val "$SET" label) ($SET): every $((SALA_RETRY_EVERY/60)) min, or at once when a pane says \`sala ready\` (or its Stop hook sees nothing in flight), for up to $((SALA_RETRY_WINDOW/60)) min (flags: ${flags[*]:-none}; told as: $(relaunch_what "$rk"))"
-    local now uuid due woke=0 sp
+    local now uuid due woke=0 sp first=1
     dforce=0; [[ " ${flags[*]-} " == *" --force "* ]] && dforce=1   # what a deferred pane's row carries (defer_add)
     trap 'woke=1; kill "${sp:-}" 2>/dev/null' USR1          # `sala ready` in a pending pane, or its Stop hook's record, wakes the worker
     while [ ${#pending[@]} -gt 0 ] && [ "$(date +%s)" -lt "$deadline" ]; do
         # the sleep ends at the next retry, or earlier when a pane's pause clock runs out before it (pause_next_in_r; never under 30 s)
+        # The first pass does not wait the 30 s floor: the clocks began in the sweep that started this worker (a lane or model move runs for
+        # minutes before it), so a deadline already past is acted on at once (Fri Dec 4th 2026: 5 busy panes were paused 5 to 9 min in, not at 60 s)
         nap=$SALA_RETRY_EVERY; pus=(); for e in "${pending[@]}"; do IFS='|' read -r _ _ _ oldpid _ <<< "$e"; registry_conv_r _cv "$oldpid"; pus+=("$_cv"); done
-        pause_next_in_r pn ${pus[@]+"${pus[@]}"}; if [ "$pn" -ge 0 ] && [ "$pn" -lt "$nap" ]; then nap=$(( pn < 30 ? 30 : pn )); fi
+        pause_next_in_r pn ${pus[@]+"${pus[@]}"}; if [ "$pn" -ge 0 ] && [ "$pn" -lt "$nap" ]; then nap=$(( pn < 30 && first == 0 ? 30 : pn )); fi; first=0
         woke=0; sleep "$nap" & sp=$!; wait "$sp" 2>/dev/null; sp=""
         still=(); res=(); dl=(); ends=(); now=$(date +%s); [ "$woke" = 1 ] && rlog "woken (a pending pane said \`sala ready\`, or its Stop hook saw nothing in flight)"
         set_superseded "$SET" && { rlog "a newer $kind took over ($(cat "$(_set_scope_file "$(set_val "$SET" scope)")" 2>/dev/null)) — stopping"; waiting_clear_owner $$; exit 0; }
@@ -201,7 +203,9 @@ retry_worker() {
             # is tried now (once its turn has ended and settled); the others every SALA_RETRY_EVERY
             registry_conv_r uuid "$oldpid"; due=0
             if [ -n "$uuid" ] && { ready_for "$uuid" || busy_hook_idle "$oldpid" "$uuid"; }; then
-                due=1; local w=0; while [ -n "$(is_idle_reason "$oldpid")" ] && ! ready_shell_hold "$oldpid" && [ "$w" -lt "$SALA_READY_WAIT" ]; do sleep 2; w=$((w+2)); done
+                # a pane whose pause clock has run out is not waited for here (THE PAUSE): the wait is serial, SALA_READY_WAIT per pane, and
+                # five busy panes that had said ready pushed the 60 s pause back to 5-9 min; revive --only below pauses it
+                due=1; local w=0; while [ -n "$(is_idle_reason "$oldpid")" ] && ! ready_shell_hold "$oldpid" && [ "$w" -lt "$SALA_READY_WAIT" ] && ! pause_due "$uuid"; do sleep 2; w=$((w+2)); done
                 # said ready, its turn is over, and background shells alone hold it (registry 'shell'): no retry will
                 # clear that in minutes. DEFERRED, not skipped: watch relaunches it once the shells are done, and it stays
                 # outstanding in the set; nothing is relaunched earlier than before (the shells still hold the pane)
