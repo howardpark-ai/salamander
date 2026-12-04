@@ -77,6 +77,23 @@ printf 'not json' > "$A/web/tests/timings.json"
 out=$(shard "$A" 1 4); rc=$?; [ "$rc" = 2 ] && [ -z "$out" ] && grep -q 'timings.json' "$T/err" && ok "a timings file that is not valid: exit 2, named, nothing printed" || bad "bad timings: rc=$rc out='$out'"
 rm -f "$A/web/tests/timings.json"
 
+echo "== WEB_TESTS: only the named files are dealt (a lib/ or bin/ change that web tests name)"
+times "$A" test_a.py=10 test_b.py=20 test_c.py=30 test_d.py=40 test_e.py=50 test_f.py=60 test_g.py=70 test_h.py=80 test_i.py=90 test_j.py=100
+for v in "" all; do
+    got=$(WEB_TESTS=$v shard "$A" 1 4 | paste -sd' '); [ "$got" = "$want1" ] && ok "WEB_TESTS='$v': every file, shard 1 as before" || bad "WEB_TESTS='$v': '$got'"
+done
+export WEB_TESTS="tests/test_a.py tests/test_j.py"
+got=$(shard "$A" 1 4 | paste -sd' '); [ "$got" = "tests/test_j.py" ] && ok "two named files: j (the slower) alone in shard 1" || bad "named, shard 1: '$got'"
+got=$(shard "$A" 2 4 | paste -sd' '); [ "$got" = "tests/test_a.py" ] && ok "… a alone in shard 2" || bad "named, shard 2: '$got'"
+out=$(shard "$A" 3 4); rc=$?; [ "$rc" = 0 ] && [ -z "$out" ] && ok "a shard the selection left nothing: exit 0, nothing printed (the workflow skips it)" || bad "named, shard 3: rc=$rc out='$out'"
+all=$(for s in 1 2 3 4; do shard "$A" $s 4; done | sort | paste -sd' '); [ "$all" = "tests/test_a.py tests/test_j.py" ] && ok "the union of the shards is exactly the named files" || bad "named union: '$all'"
+export WEB_TESTS="tests/test_a.py tests/test_nonexistent.py tests/test_ab.py"
+got=$(for s in 1 2; do shard "$A" $s 2; done | paste -sd' '); [ "$got" = "tests/test_a.py" ] && ok "a name that is no test file is ignored, and a prefix of a name is not a match (test_ab.py)" || bad "unknown names: '$got'"
+export WEB_TESTS="tests/test_nonexistent.py"
+out=$(shard "$A" 1 4); rc=$?; [ "$rc" = 0 ] && [ -z "$out" ] && ok "a list that names no test file: exit 0, nothing, in every shard" || bad "no file named: rc=$rc out='$out'"
+unset WEB_TESTS
+out=$(shard "$A" 11 12); rc=$?; [ "$rc" = 1 ] && ok "no WEB_TESTS again: an empty shard exits 1 as before" || bad "after unset: rc=$rc"
+
 echo "== a bad argument exits 2 and prints nothing on stdout"
 for args in "" "1" "0 4" "5 4" "x 4" "1 x" "-1 4" "1 0" "1.5 4" "1 4 4" "01x 4" "1 4x"; do
     out=$(bash "$A/.github/scripts/web-shard.sh" $args 2>"$T/err"); rc=$?

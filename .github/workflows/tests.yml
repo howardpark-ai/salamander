@@ -23,7 +23,8 @@
 # - A PULL REQUEST RUNS ONLY WHAT THE CHANGE REACHES, for quick feedback. `changes` first runs `tests/suitemap.sh --check` (a suite without a line, a tracked file
 #   no line or glob covers, a line naming a file that is gone: the job and so the PR fail), and changed.sh then names the suites in its `suites` output (`all`, or the
 #   names; a docs-only change names none and the job is skipped). tests/suites.map lists, per suite, the tracked files it opened under strace.
-#   `web` (the web app's pytest, in `web-shard` jobs gathered by the gate job `web`) runs only when something under web/ changed.
+#   `web` (the web app's pytest, in `web-shard` jobs gathered by the gate job `web`) runs only when something under web/ changed, or, for the
+#   test files that name it, a lib/ or bin/ file did (`changes` outputs `webtests`; each `web-shard` runs its share of those files).
 # - A PUSH TO MAIN RUNS NO SUITE: `changes` only (the map check). The commit pushed is the one the queue tested, so a rerun would test the same tree twice
 #   (a full run's worth of runner minutes). `suites` and `web` report "skipped" on it, which a required check accepts and release.sh reads as a verdict.
 #   A direct push to main cannot skip the gate this way: the branch ruleset refuses a push of a commit the required checks have not passed on.
@@ -60,6 +61,7 @@ jobs:
       sala: ${{ steps.paths.outputs.sala }}
       web: ${{ steps.paths.outputs.web }}
       suites: ${{ steps.paths.outputs.suites }}   # `all`, the suite names to run (space-separated), or empty
+      webtests: ${{ steps.paths.outputs.webtests }}   # `all`, the web test files to run (relative to web/, space-separated), or empty
     steps:
       - name: scratch goes to the runner's temp folder
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"   # the runner context is not available in a job-level env, so this is a step
@@ -87,7 +89,7 @@ jobs:
           else
             # a push to main: the commit was tested in the queue, so nothing runs again (the map check above still ran)
             echo "a push to main: no suite and no web test run again; the queue tested this commit"
-            printf 'sala=false\nweb=false\nsuites=\n' | tee -a "$GITHUB_OUTPUT"
+            printf 'sala=false\nweb=false\nsuites=\nwebtests=\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
           .github/scripts/changed.sh "$from" "$to" | tee -a "$GITHUB_OUTPUT"
@@ -184,22 +186,38 @@ jobs:
       - name: scratch goes to the runner's temp folder
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"   # the runner context is not available in a job-level env, so this is a step
       - uses: actions/checkout@v4
+      - id: plan
+        name: this runner's share of the web test files (none when a small selection left this shard nothing, and then the rest of the job is skipped)
+        env:
+          WEB_TESTS: ${{ needs.changes.outputs.webtests }}   # `all` (a change under web/ or .github/, a queue entry), or the files a lib/ or bin/ change reaches (tests/suitemap.sh --select-web)
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}   # the length of the matrix above
+        working-directory: web
+        run: |
+          share=$(../.github/scripts/web-shard.sh "$SHARD" "$SHARDS")
+          echo "shard $SHARD of $SHARDS: $(echo "$share" | grep -c .) test files"
+          if [ -n "$share" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; fi
       - name: on a GitHub-hosted runner only, set the bare image up (Python 3.14, uv, tmux, ttyd 1.7.7, and a check that Chrome is there)
+        if: steps.plan.outputs.run == 'true'
         uses: ./.github/actions/hosted-tools
         with:
           tools: tmux ttyd chrome
           python: "3.14"
           uv: "true"
       - name: what the web app needs (uv; node for the syntax check of its scripts)
+        if: steps.plan.outputs.run == 'true'
         run: |
           for t in uv node; do command -v "$t" >/dev/null || { echo "missing on the runner: $t"; exit 1; }; done
           uv --version; node --version
       - name: uv sync --frozen (the lockfile as committed)
+        if: steps.plan.outputs.run == 'true'
         working-directory: web
         run: uv sync --frozen
       - name: pytest over this shard's test files
+        if: steps.plan.outputs.run == 'true'
         working-directory: web
         env:
+          WEB_TESTS: ${{ needs.changes.outputs.webtests }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}   # the length of the matrix above
         run: |
@@ -207,7 +225,7 @@ jobs:
           echo "shard $SHARD of $SHARDS: $(echo "$files" | wc -l) test files"
           uv run --frozen pytest $files
       - name: node --check over the app's scripts under src/ (vendored files left out; shard 1 only, the check is the same in every shard)
-        if: matrix.shard == 1
+        if: matrix.shard == 1 && steps.plan.outputs.run == 'true'
         working-directory: web
         run: find src -name '*.js' -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0 | xargs -0 -r -n1 node --check
   web:

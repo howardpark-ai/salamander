@@ -513,7 +513,7 @@ Several things keep CI small:
   shards) runs when the change touches a file
   a suite opens (*Which suites a PR runs*, below), `web-shard` (the web app's own tests under `web/`, in six shards: `uv sync --frozen`,
   `uv run --frozen pytest` over the shard's files, `node --check` over its scripts in shard 1; inert until `web/pyproject.toml`
-  exists) when something under `web/` did; a change to both runs both, a change under `.github/` too. `suites` and `web` are the gates over
+  exists) when something under `web/` did, or, for just the files that name it, when a `lib/` or `bin/` file did (the next bullet); a change to both runs both, a change under `.github/` too. `suites` and `web` are the gates over
   the shards: each fails unless every one of its shards passed and is the one check name for its tests
   (the shards show as `suites-shard (1)` and `(2)`, `web-shard (1)` to `web-shard (6)`; the branch ruleset requires `changes`, `suites` and `web`, so those three names never change, and a matrix
   job's own name carries its index, which is why the gates exist). A job that is not needed reports as
@@ -536,6 +536,18 @@ Several things keep CI small:
   session (`systemd-run --user --pipe --wait`): the suites that test sala's guards refuse a Claude ancestor, and a suite that fails under
   strace may have a partial line (the tool warns). `-j 3` at most on a shared machine. A file no suite should ever need goes on the `none`
   line with its reason beside it; code never does.
+- **A changed `lib/` or `bin/` file reaches every test whose text names it (Dec 4th 2026).** The map is what a suite opened on one
+  run, so it misses a file a suite names behind a branch that run did not take (a `. lib/op.sh` inside a helper), and the web tests were
+  chosen by `web/` and `.github/` changes alone: a PR that changed `lib/op.sh` ran no test that sources it, and every queue entry
+  with it failed. So `--select` adds, for a changed `lib/` or `bin/` file, each `tests/<suite>.sh` whose text names it, and `bash tests/suitemap.sh
+  --select-web <from> <to>` names the `web/tests/test_*.py` files that do (`changed.sh` prints them as `webtests`, `tests.yml` hands them to
+  `web-shard.sh` as `WEB_TESTS`, and a shard left with no file skips its steps). A test **names** a file when its text holds the
+  file's basename standing alone (`op.sh` in `"op.sh"`, `(op.sh)`, `/ "op.sh"`, not in `$x/op.sh`, `tests/op.sh` or `xop.sh`) or its path (`lib/op.sh`);
+  a name with no dot, `bin/salamander`, is a common word and counts by its path alone. A comment that mentions the file counts, so the selection errs
+  on the side of running more. A helper in `web/tests/` that names the file counts for the test files that mention that helper; a `conftest.py` that
+  names it, or more than half of the web test files doing so, runs every web test (the honest answer for a file nearly everything touches).
+  A path built from variables (`$LIB/$name`) is not seen: the map and the queue entry stay the net for it. A change under `web/` or `.github/` still runs every web test.
+  The rule and its limits are in the header of `tests/suitemap.sh` (*NAMING*), and `tests/ci.sh` checks it.
 - **Timings: the shards are balanced by recorded times, `tests/timings.json` and `web/tests/timings.json`.** CI splits both families
   the way pytest-split (`least_duration`) and CircleCI's split-by-timings do: a committed file records how long each test took, and
   `.github/scripts/deal.py` deals the tests to the shards by greedy longest-first bin packing (each test, the slowest first, to the shard

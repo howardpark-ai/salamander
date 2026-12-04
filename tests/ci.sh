@@ -23,9 +23,10 @@ commit() {  # <message> <file>… → the commit; each file written with the mes
     git -C "$R" add -A; git -C "$R" commit -q -m "$m"; git -C "$R" rev-parse HEAD
 }
 remove() { git -C "$R" rm -q -r "$1"; git -C "$R" commit -q -m "rm $1"; git -C "$R" rev-parse HEAD; }
-expect() {  # <from> <to> <sala> <web> <suites> <label>: the three output lines, exactly
-    local out rc; out=$(cd "$R" && bash "$CHANGED" "$1" "$2" 2>"$HOME/changed.err"); rc=$?
-    [ "$rc" = 0 ] && [ "$out" = "sala=$3"$'\n'"web=$4"$'\n'"suites=$5" ] && ok "$6: sala=$3 web=$4 suites=${5:-<none>}" \
+expect() {  # <from> <to> <sala> <web> <suites> <label> [<webtests>]: the four output lines, exactly (webtests: `all` when web is true, unless given)
+    local out rc wt=${7-}; [ -n "${7+x}" ] || { [ "$4" = true ] && wt=all || wt=; }
+    out=$(cd "$R" && bash "$CHANGED" "$1" "$2" 2>"$HOME/changed.err"); rc=$?
+    [ "$rc" = 0 ] && [ "$out" = "sala=$3"$'\n'"web=$4"$'\n'"suites=$5"$'\n'"webtests=$wt" ] && ok "$6: sala=$3 web=$4 suites=${5:-<none>} webtests=${wt:-<none>}" \
         || bad "$6: rc=$rc out=$(echo "$out" | paste -sd' ') log=$(paste -sd' ' "$HOME/changed.err")"
 }
 mkdir -p "$R/tests"; cat > "$R/tests/suites.map" <<'MAP'
@@ -59,14 +60,36 @@ expect none "$c8" true false all "no range, web/ absent: every suite"
 expect "$c0" "$c7" true true all "the whole range: both"
 expect HEAD^1 HEAD false false "" "HEAD^1 HEAD, the form tests.yml passes for a PR's merge commit (here web/ removed): resolved"
 
+echo "== changed.sh: a lib/ or bin/ file that a web test names (webtests)"
+# web/ comes back with three test files: test_a.py names lib/a.sh by its path, test_c.py names c.sh by its basename, test_x.py names no file of lib/
+mkdir -p "$R/web/tests"; echo '[project]' > "$R/web/pyproject.toml"
+printf 'import subprocess\nsubprocess.run(["bash", "-c", ". lib/a.sh"])\n' > "$R/web/tests/test_a.py"
+printf 'SCRIPT = "c.sh"\n' > "$R/web/tests/test_c.py"; printf 'print("no file named here")\n' > "$R/web/tests/test_x.py"
+git -C "$R" add -A; git -C "$R" commit -q -m "web tests"; w0=$(git -C "$R" rev-parse HEAD)
+w1=$(commit t1 lib/a.sh); w2=$(commit t2 lib/b.sh); w3=$(commit t3 lib/c.sh); w4=$(commit t4 lib/a.sh lib/c.sh)
+w5=$(commit t5 lib/a.sh web/src/x.py)
+echo '# only a comment' >> "$R/lib/a.sh"; git -C "$R" add -A; git -C "$R" commit -q -m comment; w6=$(git -C "$R" rev-parse HEAD)
+expect "$w0" "$w1" true true "alpha beta" "a lib file a web test names by its path: that test file, and web is on" tests/test_a.py
+expect "$w1" "$w2" true false "beta" "a lib file no web test names: no web test (the suites as before)" ""
+expect "$w2" "$w3" true true "gamma" "a lib file a web test names by its basename: that test file" tests/test_c.py
+expect "$w3" "$w4" true true all "two files naming two of three web tests (more than half): every web test" all
+expect "$w4" "$w5" true true "alpha beta" "a lib file and a file under web/: the web tests in full" all
+expect "$w5" "$w6" true false "gamma" "a comment-only change to a file a web test names: no web test" ""
+expect "$w0" "$w0" false false "" "no change: no web test" ""
+
 echo "== suitemap.sh"
 TOOL="$ROOT/tests/suitemap.sh"
 S="$HOME/sm"; git init -q -b main "$S"; git -C "$S" config user.email t@t; git -C "$S" config user.name t
 put() { mkdir -p "$S/$(dirname "$1")"; cat > "$S/$1"; }   # <file>: the content on stdin
 mkdir -p "$S/docs"; echo x > "$S/docs/root.txt"; git -C "$S" add -A; git -C "$S" commit -q -m root; root=$(git -C "$S" rev-parse HEAD)   # a commit with no map
-for f in lib/a.sh lib/b.sh lib/c.sh bin/salamander tests/alpha.sh tests/beta.sh tests/gamma.sh tests/lib.sh; do
+for f in lib/a.sh lib/b.sh lib/c.sh lib/d.sh lib/e.sh bin/salamander tests/alpha.sh tests/beta.sh tests/gamma.sh tests/lib.sh; do
     printf '#!/usr/bin/env bash\n# a comment\n\necho %s\n' "$f" | put "$f"
 done
+# NAMING: what the TEXT of a test names (not on the map's lines): alpha sources lib/d.sh; beta only has look-alikes of it
+printf '#!/usr/bin/env bash\n. "$ROOT/lib/d.sh"\n' | put tests/alpha.sh
+printf '#!/usr/bin/env bash\necho xd.sh "$X/d.sh" mod-d.sh tests/d.sh\n' | put tests/beta.sh
+printf 'x = "lib/b.sh"; y = "lib/d.sh"\n' | put web/tests/test_w.py; printf 'y = "d.sh"\n' | put web/tests/test_z.py; printf 'y = ("d.sh")\n' | put web/tests/test_q.py
+printf 'import helperw\n' | put web/tests/test_y.py; printf 'E = "lib/e.sh"\n' | put web/tests/helperw.py
 echo "print('x')" | put web/src/x.py; echo "# docs" | put docs/x.md; echo "# readme" | put README.md; echo "# notes" | put NOTES.md; echo "name: w" | put .github/workflows/w.yml
 put tests/suites.map <<'MAP'
 # a hand-made map of three suites
@@ -76,7 +99,7 @@ text gamma
 firstline beta
 suite alpha lib/a.sh
 suite beta lib/a.sh lib/b.sh
-suite gamma lib/c.sh web/src/x.py README.md
+suite gamma lib/c.sh lib/d.sh lib/e.sh web/src/x.py README.md
 MAP
 git -C "$S" add -A; git -C "$S" commit -q -m base; B=$(git -C "$S" rev-parse HEAD)
 variant() {  # <commands run inside the repo, on top of base> → the commit they make (additions, changes and deletions)
@@ -119,6 +142,11 @@ want "a web file no suite names: nothing" "" 'echo "print(3)" > web/src/y.py'
 want "two files whose union is every suite" "all" 'echo more >> lib/a.sh; echo more >> lib/c.sh'
 want "two files, a union of two" "alpha beta" 'echo more >> lib/a.sh; echo more >> lib/b.sh'
 want "a deleted suite file, named by no line: everything" "all" 'git rm -q tests/gamma.sh'
+# NAMING: a changed lib/ file also reaches the suites whose text names it (lib/d.sh: gamma's line, alpha's text; beta only has look-alikes)
+want "a lib file a suite's text names but the map does not: the map's suite and the naming one" "alpha gamma" 'echo "echo more" >> lib/d.sh'
+want "… a change that is comments only: the text suites, as before" "gamma" 'echo "# a note" >> lib/d.sh'
+want "a lib file no test text names: the map's suites only, as before" "gamma" 'echo "echo more" >> lib/c.sh'
+want "a lib file the text of a suite names, unmapped (a new file): everything, as before" "all" 'echo "echo n" > lib/new.sh; echo ". lib/new.sh" >> tests/beta.sh'
 v=$(variant 'echo more >> lib/a.sh')
 out=$(sel "$root" "$v"); [ "$out" = all ] && ok "select: no map at the from end → all" || bad "no map at from: '$out'"
 out=$(sel "$B" "$root"); [ "$out" = all ] && ok "select: no map at the to end → all" || bad "no map at to: '$out'"
@@ -127,6 +155,28 @@ out=$(sel "$B" nonsense); [ "$out" = all ] && ok "select: a to that does not res
 out=$(sel "$B" "$B"); [ -z "$out" ] && ok "select: an empty diff → none" || bad "empty diff: '$out'"
 v=$(variant 'echo more >> lib/b.sh'); sel "$B" "$v" >/dev/null
 grep -q 'lib/b.sh: named by the suites beta' "$HOME/sel.err" && ok "select: the reason for each file goes to stderr" || bad "stderr: $(paste -sd'|' "$HOME/sel.err")"
+
+echo "== suitemap.sh --select-web"
+# four web test files: test_w names lib/b.sh and lib/d.sh, test_z and test_q name d.sh, test_y imports helperw.py, which names lib/e.sh
+selw() { SUITEMAP_ROOT="$S" bash "$TOOL" --select-web "$1" "$2" 2>"$HOME/sel.err"; }
+wantw() {  # <label> <expected stdout> <commands>
+    local v out rc; v=$(variant "$3"); out=$(selw "$B" "$v"); rc=$?
+    [ "$rc" = 0 ] && [ "$out" = "$2" ] && ok "select-web: $1 → ${2:-<none>}" || bad "select-web: $1: rc=$rc out='$out' want '$2' log=$(paste -sd'|' "$HOME/sel.err")"
+}
+wantw "a lib file one test names by its path (lib/b.sh)" "tests/test_w.py" 'echo "echo more" >> lib/b.sh'
+wantw "a lib file three of four tests name (lib/d.sh, by path and by basename): most, so all" "all" 'echo "echo more" >> lib/d.sh'
+grep -q '3 of 4 web test files name the change' "$HOME/sel.err" && ok "select-web: the log says most of the web tests name it" || bad "select-web log: $(paste -sd'|' "$HOME/sel.err")"
+wantw "a lib file only a helper module names: the test that imports the helper" "tests/test_y.py" 'echo "echo more" >> lib/e.sh'
+wantw "a lib file no test names (lib/a.sh)" "" 'echo "echo more" >> lib/a.sh'
+wantw "a change that is comments only" "" 'echo "# a note" >> lib/b.sh'
+wantw "a deleted lib file a test names" "tests/test_w.py" 'git rm -q lib/b.sh'
+wantw "bin/salamander (a name with no dot counts by its path alone; no test has it)" "" 'echo "echo more" >> bin/salamander'
+wantw "a change outside lib/ and bin/ (docs, a suite, web/): none (changed.sh runs the web tests for web/)" "" 'echo more >> docs/x.md; echo "echo more" >> tests/beta.sh; echo "print(2)" >> web/src/x.py'
+wantw "two files, the web tests of both" "tests/test_w.py tests/test_y.py" 'echo "echo more" >> lib/b.sh; echo "echo more" >> lib/e.sh'
+wantw "a conftest.py that names the file: every web test" "all" 'echo "# lib/a.sh" > web/tests/conftest.py; echo "echo more" >> lib/a.sh'
+out=$(selw "$B" "$B"); [ -z "$out" ] && ok "select-web: an empty diff → none" || bad "select-web empty diff: '$out'"
+out=$(selw "$B" nonsense); [ "$out" = all ] && ok "select-web: a range that does not resolve → all" || bad "select-web bad range: '$out'"
+out=$(selw "$B" "$root"); [ -z "$out" ] && ok "select-web: a tree with no web/tests at the to end → none" || bad "select-web no tests: '$out'"
 
 echo "== suitemap.sh --check"
 chk() {  # <label> <expected line, as a substring> <commands run inside the repo, on the base tree>: exit 1 and that line
