@@ -15,6 +15,9 @@ after its time. A period that begins before `from` was not measured and has no f
 THE PERIODS. Month: the KST calendar month, as spend.py's. Week: from the subscription lane's weekly reset (the week the ultra card and the Usage tab
 use, `usage.week_bounds`); with no reset known, from Monday 00:00 in KST. An hour is the unit, so a week edge that is not on the hour is moved to the
 nearest hour.
+
+THE LAG. The record is as old as the daily job. `card_periods` adds to the week what the live month figure (spend.py) holds beyond the record's own
+month sum (`since_the_count`), so a lane that began spending after the job is not $0.00 for a week whose month already has dollars.
 """
 
 from __future__ import annotations
@@ -102,11 +105,29 @@ def usage_weeks(answers: list, lane: str) -> dict:
     return out
 
 
-def card_periods(doc: dict | None, lane: str, now: float, reset: float | None, answers: list) -> dict:
+def since_the_count(doc: dict | None, lane: str, now: float, month_usd: float | None, month: str | None = None) -> float:
+    """Dollars the lane spent since the record's hours end: the live month figure (spend.py, a few minutes old) less the record's own sum for the
+    KST month so far. Both are counted at list prices from the same replies, so the difference is what the daily job has not seen yet. 0 when
+    either side is unknown, when the figure is for another month than the one `now` is in (`month`, "YYYY-MM": the cached answer still holds
+    last month right after a rollover or a restart), when the record does not reach back to the month's start, or when the record is ahead of the live figure."""
+    hours, cover = (doc or {}).get("hours"), (doc or {}).get("from")
+    if month != month_start(datetime.fromtimestamp(now, timezone.utc)).strftime("%Y-%m") or not isinstance(month_usd, (int, float)) or isinstance(month_usd, bool) or not isinstance(hours, dict) or not isinstance(cover, (int, float)):
+        return 0.0
+    m0 = month_start(datetime.fromtimestamp(now, timezone.utc)).timestamp()
+    if snap(m0) < cover:
+        return 0.0
+    return max(0.0, month_usd - span_usd(hours, lane, m0, None))
+
+
+def card_periods(doc: dict | None, lane: str, now: float, reset: float | None, answers: list, month_usd: float | None = None, month: str | None = None) -> dict:
     """`periods`, with the two week figures taken from the Usage tab's count where it has them (the daily lane-hours record can be missing or a day
-    old). A week that neither knows is None with weekNote saying why: "noReset" (no weekly reset time to cut the week by) or "noCount" (not counted yet)."""
+    old). A week that neither knows is None with weekNote saying why: "noReset" (no weekly reset time to cut the week by) or "noCount" (not counted yet).
+    The count and the record are as old as the daily job, so a lane that spent since then (a session moved onto it after 05:00 KST) would show
+    $0.00 for a week its live month figure (`month_usd`) already has dollars in: this week adds what the month holds beyond the record's own month."""
     out = periods(doc, lane, now, reset)
     out.update({k: v for k, v in usage_weeks(answers, lane).items() if v is not None})
+    if out["weekUsd"] is not None:
+        out["weekUsd"] = round(out["weekUsd"] + since_the_count(doc, lane, now, month_usd, month), 2)
     if out["weekUsd"] is None or out["lastWeekUsd"] is None:
         out["weekNote"] = "noCount" if out["weekStartKnown"] else "noReset"
     return out
