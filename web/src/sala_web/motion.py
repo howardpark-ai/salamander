@@ -21,6 +21,8 @@ import stat
 import tempfile
 from pathlib import Path
 
+from . import itemref as IR
+
 MAX_STORED = 64   # the same safety bound as lib/motion.py: the open lines (at most 8) and the done ones waiting for the owner
 MAX_CHARS = 120
 MAX_FILE = 64 * 1024
@@ -51,11 +53,19 @@ ITEM_PATH_RE = re.compile(r"(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?/items/([0-9]+)/?")
 
 
 def board_item(raw: object, web_base: str) -> str | None:
-    """The item's number when `raw` is an item address on the board's host (the one of web_base), else None: the page opens such a link in its item sheet."""
+    """The item's number when `raw` is an item address of this machine's board (the host of web_base), else None: the page opens such a link in
+    its item sheet, which reads the number on this board. An address under another listed board's web address (itemref.py; on the same host
+    it differs by its path) is that board's item, not this board's item of the same number: None, so it opens on its own board."""
     b = AUTH_RE.match(web_base.strip())
     m = AUTH_RE.match(raw) if isinstance(raw, str) else None
     if b is None or m is None or m.group(1).lower() != b.group(1).lower():
         return None
+    home = web_base.strip().rstrip("/").lower()
+    low = raw.lower()
+    for o in IR.other_boards().values():
+        w = o.web.lower()
+        if w and low.startswith(w + "/") and not (low.startswith(home + "/") and len(home) >= len(w)):   # the longest web address that holds the link wins
+            return None
     p = ITEM_PATH_RE.fullmatch(raw[m.end():])
     return p.group(1) if p else None
 

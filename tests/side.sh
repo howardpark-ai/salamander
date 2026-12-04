@@ -157,7 +157,7 @@ run gamma-foo-side-mica07 --side --project projects/foo --item board#12 --agents
 run gamma-foo-side-mica07 --side --project projects/nope --item board#12 --dry-run
 [ "$RC" = 0 ] && ! has "$OUT" "NO-PAGE" && [ ! -s "$HOME/pages-calls.txt" ] && ok "a project the record does not list is no refusal (a side session is on no map and no page is asked: the board item names its project)" || bad "unlisted project: rc=$RC — $OUT"
 
-for id in s9 board-tmp-box#3 a5; do   # the forms stackshot shows (its Discuss link carries any of them)
+for id in s9 board-tmp-box#3 a5 demo-dev#s444; do   # the forms stackshot shows (its Discuss link carries any of them)
     run gamma-foo-side-mica07 --side --project projects/foo --item "$id" --dry-run
     [ "$RC" = 0 ] && has "$OUT" "item $id;" && ok "--item $id: accepted" || bad "item $id: rc=$RC — $OUT"
 done
@@ -205,6 +205,19 @@ run gamma-foo-side-mica09 --side --project projects/foo --item board-tmp-box#3 -
 M9="$MANDATES/side-gamma-foo-side-mica09.md"
 [ "$RC" = 0 ] && [ -s "$M9" ] && has "$(<"$M9")" "board-tmp-box#3" && hasnt "$(<"$M9")" "board.example.com/items" && has "$(<"$M9")" "read it with the stackshot connector" && ok "the mandate about a temporary board-tmp-box#3 has no link" || bad "temporary item mandate: rc=$RC — $(cat "$M9" 2>&1 | head -12)"
 tmux kill-session -t =gamma-foo-side-mica09 2>/dev/null
+
+echo "== an item of another board (a boards file lists it) is linked under that board's own address, never the home board's, and its letter form is accepted"
+printf '[boards.demo-dev]\nurl = "https://dev-api.example.test"\nweb = "https://dev.example.test/pier"\nletters = ["s"]\n' > "$HOME/boards-side.toml"
+export SALA_WEB_BOARDS="$HOME/boards-side.toml"
+for pair in "demo-dev#444|https://dev.example.test/pier/items/444" "demo-dev#s444|https://dev.example.test/pier/items/s444" "demo#444|https://board.example.com/items/444"; do
+    id=${pair%%|*}; want=${pair#*|}; nm="gamma-foo-side-dev$(printf '%s' "$id" | tr -dc 'a-z0-9' | tail -c 5)"
+    u=$((${u:-0} + 1)); fakeenv "$(uuid $((30 + u)))" "$nm"
+    run "$nm" --side --project projects/foo --item "$id" --no-confirm --cwd "$HOME/work"
+    MX="$MANDATES/side-$nm.md"
+    [ "$RC" = 0 ] && [ -s "$MX" ] && has "$(<"$MX")" "($want)" && ok "the mandate about $id links $want" || bad "mandate of $id: rc=$RC — $(head -c 600 "$MX" 2>&1)"
+    tmux kill-session -t ="$nm" 2>/dev/null
+done
+unset SALA_WEB_BOARDS
 
 echo "== the real fork of a running agent: its conversation, its directory, its name"
 mkdir -p "$HOME/agentcwd"

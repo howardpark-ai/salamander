@@ -11,20 +11,39 @@
 # The board server's own link carries the store id `g<N>` (item board#N is stored as g<N>): a Slack link whose target is
 # `<base>/items/g<N>` (this base only) is rewritten to `<base>/items/N`, and its label to `board#N` when the label is empty,
 # `g<N>` or `board#N`; any other label keeps its text. A bare `g<N>` word is not touched (too ambiguous), nor a link on another host.
-# One awk process per post, no python. Sourced by lib/common.sh (sala_notify_raw, `sala alert`, the stuck-question post) and by
+# A board listed in the boards file that sala-web reads (SALA_WEB_BOARDS, else $XDG_CONFIG_HOME/stackshot/boards.toml; web/src/sala_web/itemref.py) is linked
+# under its own `web` address, and its letter form (`name#s7`) too; no address there, no link. lib/itemweb.py reads that file, and only when it exists.
+# One awk process per post (and one python only when that file exists). Sourced by lib/common.sh (sala_notify_raw, `sala alert`, the stuck-question post) and by
 # contrib/briefing/lib.sh (post_slack), which does not source lib/common.sh: the one implementation both send paths run.
+_sala_board_map() {   # → one `<name> TAB <web address>` line per board of the boards file; nothing when there is no file, no python or no helper
+    local f="${SALA_WEB_BOARDS:-${XDG_CONFIG_HOME:-$HOME/.config}/stackshot/boards.toml}" h="${BASH_SOURCE[0]%/*}/itemweb.py"
+    [ -r "$f" ] && [ -r "$h" ] && command -v python3 >/dev/null 2>&1 || return 0
+    SALA_WEB_BOARDS="$f" python3 -I -S "$h" map 2>/dev/null || true
+}
 sala_board_links() {
-    local base="${1%/}"
+    local base="${1%/}" map=""
     case "$base" in ''|*[[:space:]\<\>\|]*) cat; return 0 ;; esac
-    LC_ALL=C awk -v base="$base" '
-function ids(t,   out, pre, tok, nm, id, rest, c) {   # an id is <board name>#<digits>: the text stays as it arrived, the page is /items/<digits>
+    map=$(_sala_board_map)
+    SALA_BL_MAP="$map" LC_ALL=C awk -v base="$base" '
+BEGIN {   # the other boards of the boards file: <name> TAB <web address>, one per line; an address a Slack link cannot carry is none
+    n = split(ENVIRON["SALA_BL_MAP"], ML, "\n")
+    for (i = 1; i <= n; i++) {
+        if (split(ML[i], MF, "\t") < 1 || MF[1] == "") continue
+        other[MF[1]] = 1; oweb[MF[1]] = (MF[2] ~ /[ <>|]/) ? "" : MF[2]
+        sub(/\/+$/, "", oweb[MF[1]])
+    }
+}
+function ids(t,   out, pre, tok, nm, id, rest, c, key) {   # an id is <board name>#<digits>: the text stays as it arrived, the page is /items/<digits>
     out = ""
-    while (match(t, /[A-Za-z][A-Za-z0-9_-]*#[0-9]+/)) {
+    while (match(t, /[A-Za-z][A-Za-z0-9_-]*#[a-z]?[0-9]+/)) {
         pre = substr(t, 1, RSTART - 1); tok = substr(t, RSTART, RLENGTH); rest = substr(t, RSTART + RLENGTH)
         id = substr(tok, index(tok, "#") + 1); nm = substr(tok, 1, index(tok, "#") - 1)
-        c = substr(pre, length(pre), 1)
+        c = substr(pre, length(pre), 1); key = tolower(nm)
         # not an id: part of a longer word, path, host or query (owner/repo#N, page.html#N, a=b#N), a temporary board-tmp-<word>#N, or digits then letters
+        # a board of the boards file is linked under its own web address (none given: no link); a letter number (name#s7) is only such a board has
         if (c ~ /[A-Za-z0-9_\/.@#=&?%~+-]/ || rest ~ /^[A-Za-z0-9_]/ || substr(nm, 1, 10) == "board-tmp-") out = out pre tok
+        else if (key in other) out = out pre (oweb[key] == "" ? tok : "<" oweb[key] "/items/" id "|" tok ">")
+        else if (id !~ /^[0-9]/) out = out pre tok
         else out = out pre "<" base "/items/" id "|" tok ">"
         t = rest
     }
