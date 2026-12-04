@@ -171,6 +171,17 @@ pane y live $((TT-8)); set_sync >/dev/null; [ "$(set_val "$SL" closed)" = 0 ] &&
 pane z live $((TT-6)); set_sync >/dev/null; waitfor '[ "$(hooks)" -ge 1 ]' 20
 [ "$(set_val "$SL" closed)" = 1 ] && [ "$(hooks)" = 1 ] && ok "z back: the all-panes flag clears (one call)" || bad "SL: $(<"$SALA_SET_DIR/$SL")"
 
+echo "== 5b. a long --only list (a lane move naming two dozen agents) points by a short file name"
+reset_sets
+LONG=$(for i in $(seq 1 32); do printf 'only.sala-some-long-project-agent-name-number-%02d,' "$i"; done)
+SLG="$((TT-300))-701"; set_create "$SLG" Revive "$LONG" 1 0 9.9.9 1 out=x src=lane fscope=x
+perr=$(set_point "$LONG" "$SLG" 2>&1); prc=$?
+[ "$prc" = 0 ] && [ -z "$perr" ] && ok "a 1000-character scope is written without 'File name too long'" || bad "set_point rc=$prc: $perr"
+longf=$(_set_scope_file "$LONG"); [ "${#LONG}" -gt 255 ] && [ "$(basename "$longf" | wc -c)" -lt 100 ] && [ "$(<"$longf")" = "$SLG" ] && ok "the name is short and the same call finds it" || bad "scope file: $longf"
+[ "$(_set_scope_file "$LONG")" != "$(_set_scope_file "${LONG}x")" ] && ok "two long lists with one differing name get two files" || bad "long scopes collide"
+set_superseded "$SLG" && bad "the one set of the long scope reads as superseded" || ok "set_superseded reads the long scope's pointer"
+reset_sets
+
 echo "== 6. the hook: a partial clear (a pane held past the later list's limit), strict fake of the client"
 reset_sets
 SP="$((TT-4000))-601"; flag "$SP" 3 1 recycle out=u out=v; pane u live $((TT-5000)); pane v live $((TT-5000))
