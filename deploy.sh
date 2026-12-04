@@ -9,8 +9,9 @@
 #   ./deploy.sh --dry-run    the drift check, fetch, and what a deploy would do (commits, files, install.sh, notes); the
 #                            checkout is not touched (the fetch moves only the remote-tracking ref origin/main and, best effort, adds tags, which `sala version` reads)
 #   ./deploy.sh --web        the web step alone (below), in this checkout: after a deploy whose web step failed
-#   ./deploy.sh --rollback   `git reset --keep` to the last good commit (the record below) and, when web files differ between
-#                            the two, the web step again; refuses with no record
+#   ./deploy.sh --rollback   the drift check (on main, clean, nothing unpushed), then `git reset --keep` to the last good commit
+#                            (the record below) and, when web files differ between the two, the web step again; refuses
+#                            with no record, or when the record is not HEAD or an ancestor of it, and then changes nothing
 #
 # The web app lives under web/ (sala-web, once merged in; Wed Oct 14th 2026). A deploy that brings a file under web/ runs
 # its own deploy after the fast-forward, the way its README does it: `uv sync --frozen` in web/, then
@@ -34,7 +35,7 @@
 # it restarts is the web app's, sala-web.service, and only for a file under web/ (above).
 # A deploy that finished every step (fast-forward, `bash -n`, install, the web step) writes <state>/last-good, one 40-hex commit,
 # and holds <state>/deploy.lock from the drift check to its end, so two deploys never run at once (the second refuses, or waits
-# SALA_DEPLOY_LOCK_WAIT seconds first). A deploy that fails after the fast-forward runs the rollback itself and says
+# SALA_DEPLOY_LOCK_WAIT seconds first; the same value also bounds the wait for the recycle lock, so the worst case is twice it). A deploy that fails after the fast-forward runs the rollback itself and says
 # "rolled back to <sha>"; with no record it says so and rolls nothing back. <state> is the log directory of the recycle lock
 # (SALA_LOG_DIR, the config file's, else ~/.claude); SALA_DEPLOY_STATE=<dir> sets it apart (a drill on a scratch checkout).
 # SALA_DEPLOY_CHECKOUT=<dir> points it at another checkout (default: the directory this script is in), so a branch's
@@ -49,7 +50,7 @@ case "${1:-}" in
     --dry-run) MODE=dry ;;
     --web) MODE=web ;;
     --rollback) MODE=rollback ;;
-    -h|--help) sed -n '2,41p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
     *) echo "usage: deploy.sh [--check | --dry-run | --web | --rollback]" >&2; exit 2 ;;
 esac
 g() { git -C "$CO" "$@"; }
@@ -115,28 +116,34 @@ STATE="${SALA_DEPLOY_STATE:-$LOGD}"; LASTGOOD="$STATE/last-good"
 if [ "$MODE" = deploy ] || [ "$MODE" = rollback ]; then
     mkdir -p "$STATE"
     if command -v flock >/dev/null 2>&1; then
-        exec {DLFD}>"$STATE/deploy.lock"
+        exec {DLFD}>"$STATE/deploy.lock"   # the commands that run long or start others (install.sh, the web step) are called with {DLFD}>&-, so none inherits the lock
         flock -w "${SALA_DEPLOY_LOCK_WAIT:-0}" "$DLFD" || refuse "another deploy or rollback holds the deploy lock ($STATE/deploy.lock); try again once it has ended"
+    else
+        exec {DLFD}>/dev/null   # no flock: nothing is held, but the fd is still there to close
     fi
 fi
 
 # The rollback: the checkout back to the last good commit, the web step again when web files differ between the two.
+# The record must be HEAD or an ancestor of HEAD (a rollback goes back along this branch, never sideways). RESET_DONE=1 once
+# the checkout was moved, so a caller can tell "nothing rolled back" from "rolled back, then the web step failed".
+RESET_DONE=0
 rollback() {
     local good cur f web=0
     [ -f "$LASTGOOD" ] || { echo "rollback: no last-good record ($LASTGOOD); nothing rolled back" >&2; return 1; }
     good="$(cat "$LASTGOOD")"
     [[ "$good" =~ ^[0-9a-f]{40}$ ]] && g cat-file -e "$good^{commit}" 2>/dev/null || { echo "rollback: $LASTGOOD does not hold a commit of $CO; nothing rolled back" >&2; return 1; }
     cur="$(g rev-parse HEAD)"
+    g merge-base --is-ancestor "$good" "$cur" || { echo "rollback: last-good $(short "$good") is neither HEAD ($(short "$cur")) nor an ancestor of it; nothing rolled back" >&2; return 1; }
     if [ "$cur" != "$good" ]; then
         g reset --keep --quiet "$good" || { echo "rollback: git reset --keep to $(short "$good") failed in $CO" >&2; return 1; }
+        RESET_DONE=1
         while IFS= read -r f; do
             case "$f" in web/*|lib/webunits.sh) web_file_inert "$f" || web=1 ;; esac
         done < <(g diff --name-only "$good" "$cur")
-        if [ $web = 1 ]; then deploy_web || { echo "rollback: back at $(short "$good"), but the web step failed" >&2; return 1; }; fi
+        if [ $web = 1 ]; then deploy_web {DLFD}>&- || { echo "rollback: the checkout is back at $(short "$good"), but the web step of the rollback failed; run ./deploy.sh --web in $CO once the cause is fixed" >&2; return 1; }; fi
     fi
     echo "rolled back to $good"
 }
-if [ "$MODE" = rollback ]; then rollback || exit 1; exit 0; fi
 
 # --- the drift check ---------------------------------------------------------------------------------------------------
 drift=()
@@ -149,6 +156,15 @@ ahead="$(g rev-list --count origin/main..HEAD)"
 [ "$ahead" = 0 ] || drift+=("$ahead commit(s) not on origin/main: $(g log -n5 --format=%h origin/main..HEAD | paste -sd' ')")
 untracked="$(g status --porcelain --untracked-files=normal | sed -n 's/^?? //p' | grep -v '^\.claude/$' || true)"
 behind="$(g rev-list --count HEAD..origin/main)"
+refuse_drift() {
+    refuse "the production checkout $CO has drifted — $(IFS=';'; echo "${drift[*]}" | sed 's/;/; /g'). Work happens on a branch in a worktree, never here (CONTRIBUTING.md)"
+}
+# A rollback by hand moves the checkout, so it passes the same drift check first (main, clean, nothing unpushed), then the
+# record must be HEAD or an ancestor of it (rollback() above)
+if [ "$MODE" = rollback ]; then
+    [ ${#drift[@]} = 0 ] || refuse_drift
+    rollback || exit 1; exit 0
+fi
 
 if [ "$MODE" = check ]; then
     if [ ${#drift[@]} = 0 ]; then
@@ -172,9 +188,7 @@ if [ "$MODE" = check ]; then
     [ ${#drift[@]} = 0 ]; exit
 fi
 
-if [ ${#drift[@]} -gt 0 ]; then
-    refuse "the production checkout $CO has drifted — $(IFS=';'; echo "${drift[*]}" | sed 's/;/; /g'). Work happens on a branch in a worktree, never here (CONTRIBUTING.md)"
-fi
+[ ${#drift[@]} = 0 ] || refuse_drift
 
 if command -v flock >/dev/null 2>&1 && [ -e "$LOCK" ] && ! flock -w "${SALA_DEPLOY_LOCK_WAIT:-0}" "$LOCK" true 2>/dev/null; then   # release.sh waits; by hand it is a refusal
     [ "$MODE" = dry ] && echo "note: a recycle or revive holds the recycle lock right now; a deploy would be refused until it ends" \
@@ -220,13 +234,14 @@ if [ "$MODE" = dry ]; then echo "dry run: nothing changed; a deploy would print:
 g merge --ff-only --quiet origin/main
 failed_after_ff() {  # <what failed>: back to last-good when there is a record, exit 1
     echo "deploy: $1 after the fast-forward (main was at $(short "$NEW"))" >&2
-    if rollback; then echo "deploy: failed; the checkout is back at last-good; fix the cause and deploy again" >&2
+    if rollback; then echo "deploy: failed; the checkout is at last-good; fix the cause and deploy again" >&2
+    elif [ $RESET_DONE = 1 ]; then echo "deploy: failed; the checkout was reset to last-good ($(short HEAD)), but the web step of the rollback failed; run ./deploy.sh --web in $CO once the cause is fixed" >&2
     else echo "deploy: not rolled back; sala's side is deployed; fix the cause and run ./deploy.sh --web in $CO" >&2; fi
     exit 1
 }
 syntax_at HEAD || failed_after_ff "bash -n fails on disk"
-if [ $install = 1 ]; then "$CO/install.sh" 2>&1 | sed 's/^/  install: /' || failed_after_ff "install.sh failed"; fi
-if [ $web = 1 ]; then deploy_web || failed_after_ff "the web step failed"; fi
+if [ $install = 1 ]; then "$CO/install.sh" {DLFD}>&- 2>&1 | sed 's/^/  install: /' || failed_after_ff "install.sh failed"; fi
+if [ $web = 1 ]; then deploy_web {DLFD}>&- || failed_after_ff "the web step failed"; fi
 # every step passed: this commit is the last good one (written whole, then moved into place)
 { printf '%s\n' "$(g rev-parse HEAD)" > "$LASTGOOD.tmp" && mv -f "$LASTGOOD.tmp" "$LASTGOOD"; } || echo "warning: could not write $LASTGOOD; a later failed deploy cannot roll back to this one" >&2
 echo "$summary"

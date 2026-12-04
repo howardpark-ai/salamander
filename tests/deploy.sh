@@ -148,6 +148,61 @@ commit rbweb web/src/app.py; git -C "$PROD" fetch -q origin; git -C "$PROD" merg
 [ "$rc" = 0 ] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$GOOD" ] && [ "$(calls)" = "$WEB_CALLS" ] && ok "a web difference: reset, then the sync and the restart" || bad "rb web: rc=$rc calls=$(calls) $out"
 deploy; [ "$rc" = 0 ] && landed || bad "catch up: rc=$rc $out"
 
+echo "== --rollback runs the drift check first, and the record must be HEAD or an ancestor of it; a refusal changes nothing"
+GOOD=$(git -C "$PROD" rev-parse HEAD)
+commit rbahead lib/rbahead.sh; git -C "$PROD" fetch -q origin; git -C "$PROD" merge -q --ff-only origin/main   # HEAD is one past the record
+AHEAD=$(git -C "$PROD" rev-parse HEAD)
+snap() { printf '%s\n%s\n%s\n' "$(git -C "$PROD" rev-parse HEAD)" "$(git -C "$PROD" symbolic-ref --quiet HEAD)" "$(git -C "$PROD" status --porcelain --untracked-files=no)"; }
+refused() {  # <name> <text the refusal holds>: exit 1, that text, the checkout and the record exactly as before, nothing run
+    [ "$rc" = 1 ] && [[ $out == *"$2"* ]] && [ "$(snap)" = "$before" ] && [ -f "$PROD/lib/rbahead.sh" ] && [ "$(cat "$LG")" = "$GOOD" ] && [ ! -s "$FAKE_LOG" ] \
+        && ok "$1: refused, nothing changed" || bad "$1: rc=$rc snap=$(snap) calls=$(calls) $out"
+}
+git -C "$PROD" checkout -q -b feature; before=$(snap); : > "$FAKE_LOG"; deploy --rollback
+refused "--rollback on a branch that is not main" "not on main (feature)"
+git -C "$PROD" checkout -q main
+echo '# edited' >> "$PROD/lib/common.sh"; before=$(snap); deploy --rollback
+refused "--rollback with a tracked file edited" "uncommitted changes to tracked files"
+git -C "$PROD" checkout -q -- lib/common.sh
+git -C "$PROD" -c user.name=t -c user.email=t@t commit -q --allow-empty -m local; before=$(snap); deploy --rollback
+refused "--rollback with a commit that is not on origin/main" "not on origin/main"
+git -C "$PROD" reset -q --hard "$AHEAD"
+side=$(GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git -C "$PROD" commit-tree -m side -p "$GOOD~1" "$GOOD^{tree}")
+printf '%s\n' "$side" > "$LG"; GOOD_SAVED=$GOOD; GOOD=$side; before=$(snap); deploy --rollback
+refused "--rollback to a record that is not an ancestor of HEAD" "nor an ancestor"
+GOOD=$GOOD_SAVED; printf '%s\n' "$GOOD" > "$LG"
+: > "$FAKE_LOG"; deploy --rollback
+[ "$rc" = 0 ] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$GOOD" ] && ok "a clean main with the record an ancestor: the rollback goes through" || bad "rollback ok: rc=$rc $out"
+git -C "$PROD" merge -q --ff-only origin/main
+
+echo "== a rollback whose own web step fails says what is true: the checkout was reset, the step did not run"
+commit rbwebfail web/src/app.py; git -C "$PROD" fetch -q origin; git -C "$PROD" merge -q --ff-only origin/main; : > "$FAKE_LOG"
+FAKE_UV_FAIL=1 deploy --rollback
+[ "$rc" = 1 ] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$GOOD" ] && [ "$(cat "$LG")" = "$GOOD" ] && [[ $out == *"the checkout is back at ${GOOD:0:7}, but the web step of the rollback failed"* ]] \
+    && [[ $out == *"run ./deploy.sh --web"* ]] && [[ $out != *"rolled back to"* ]] && [[ $out != *"not rolled back"* ]] \
+    && ok "--rollback, web step failing: exit 1, the checkout at the record, the message names --web, the record kept" || bad "rollback web fail: rc=$rc $out"
+: > "$FAKE_LOG"; FAKE_UV_FAIL=1 deploy
+[ "$rc" = 1 ] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$GOOD" ] && [ "$(cat "$LG")" = "$GOOD" ] && [[ $out == *"the checkout was reset to last-good (${GOOD:0:7}), but the web step of the rollback failed"* ]] \
+    && [[ $out != *"not rolled back"* ]] && [[ $out != *"sala's side is deployed"* ]] \
+    && ok "a deploy whose web step and whose rollback's web step both fail: says the checkout was reset, never 'not rolled back'" || bad "both fail: rc=$rc $out"
+deploy; [ "$rc" = 0 ] && landed || bad "catch up 2: rc=$rc $out"
+
+echo "== install.sh failing after the fast-forward rolls back as well"
+GOOD=$(git -C "$PROD" rev-parse HEAD)
+echo 'exit 1' >> "$WORK/install.sh"; push installfail; : > "$FAKE_LOG"; deploy
+[ "$rc" = 1 ] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$GOOD" ] && [ "$(cat "$LG")" = "$GOOD" ] && [[ $out == *"install.sh failed after the fast-forward"* ]] && [[ $out == *"rolled back to $GOOD"* ]] \
+    && [[ $out == *"the checkout is at last-good"* ]] && ok "install.sh failing: exit 1, rolled back to the record, the record unchanged" || bad "install fail: rc=$rc $out"
+git -C "$WORK" revert --no-edit HEAD >/dev/null; git -C "$WORK" push -q origin main; deploy; [ "$rc" = 0 ] && landed || bad "catch up 3: rc=$rc $out"
+
+echo "== the deploy lock is not inherited by what a deploy runs (install.sh, uv, systemctl)"
+cat > "$HOME/bin/fdcheck" <<'FAKE'
+#!/bin/bash
+for f in /proc/$$/fd/*; do case "$(readlink "$f" 2>/dev/null)" in *deploy.lock) echo "$1 holds the deploy lock" >> "$FAKE_FD" ;; esac; done
+FAKE
+chmod +x "$HOME/bin/fdcheck"; export FAKE_FD="$HOME/fdleak"; : > "$FAKE_FD"
+sed -i 's|^echo "uv |fdcheck uv; echo "uv |' "$HOME/bin/uv"; sed -i 's|^echo "systemctl |fdcheck systemctl; echo "systemctl |' "$HOME/bin/systemctl"
+echo 'fdcheck install' >> "$WORK/install.sh"; commit lockfd web/src/app.py; : > "$FAKE_LOG"; deploy
+[ "$rc" = 0 ] && landed && [ "$(calls)" = "$WEB_CALLS" ] && [ ! -s "$FAKE_FD" ] && ok "install.sh, uv and systemctl ran without the lock's fd" || bad "fd leak: rc=$rc leaks=$(cat "$FAKE_FD") $out"
+
 echo "== no record: --rollback refuses, and a failed deploy says it rolled nothing back"
 mv "$LG" "$LG.keep"; : > "$FAKE_LOG"; before=$(git -C "$PROD" rev-parse HEAD); deploy --rollback
 [ "$rc" = 1 ] && [[ $out == *"no last-good record"* ]] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$before" ] && [ ! -s "$FAKE_LOG" ] && ok "--rollback with no record: exit 1, the checkout untouched" || bad "no record: rc=$rc $out"
