@@ -153,6 +153,7 @@ def no_real_board(tmp_path, monkeypatch):
     monkeypatch.setenv("SALA_WEB_STACKSHOT_TOKEN", str(tmp_path / "no-stackshot-token"))
     monkeypatch.setenv("SALA_WEB_STACKSHOT_URL", str(tmp_path / "no-stackshot-url"))
     monkeypatch.delenv("STACKSHOT_URL", raising=False)
+    monkeypatch.setenv("SALA_WEB_BOARDS", str(tmp_path / "no-boards-file"))   # the Your move read asks every other board: none unless a test lists one
 
 
 @pytest.fixture(autouse=True)

@@ -827,7 +827,8 @@ function chatWaitRow(w, tagNew = true) {
   // the board id (as stackshot wrote it) is a plain label before the title; the whole title is the one link to the item (no url: plain text). A row with no subject
   // shows the id as its title, once.
   const subj = el("span", { class: "wait-subj" }), title = w.subject || w.id;
-  if (w.id && w.subject) subj.append(el("span", { class: "wait-id", text: w.id }));
+  // a row of another board names its board in that label: stackshot writes `pier#7` already; an id with no board in it takes the row's `board` in front
+  if (w.id && w.subject) subj.append(el("span", { class: "wait-id", text: w.board && !w.id.includes("#") ? w.board + "#" + w.id : w.id }));
   subj.append(w.url ? el("a", { class: "wait-link", href: w.url, target: "_blank", rel: "noopener noreferrer", text: title }) : el("span", { class: "wait-title", text: title }));
   if (tagNew && chatView.fresh.has(w.id)) subj.append(el("span", { class: "new", ...tx("chat.wait.new") }));
   // ONE row for every list: a line (the label and title, then what the row has to say or do, all on one line, `wline`) and, for a row that can be answered, its
