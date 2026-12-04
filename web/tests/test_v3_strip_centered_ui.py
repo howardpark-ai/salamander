@@ -1,0 +1,58 @@
+"""The chat page's top bar: the chips of the strip sit on the bar's centre line (a headless Chromium; skipped where none is installed, GitHub CI runs it).
+
+The two tabs ("Your move . N", "On it . N") are the chips. Each draws a dot, its words and a chevron in a row; the 2 px underline of the open tab is the tab's own
+bottom border, so a tab with no border above it has its content box 1 px above the tab's centre and draws its words above the line the icons at the bar's right
+end sit on. What is held, at 390 and 1280 px, light and dark, for a one-digit count, a two-digit count and a first tab squeezed so that its words wrap:
+  - the centre of each chip's words (the box of its text) and of the chip's tab is within 0.5 px of the centre of the bar between its top edge and the rule under it;
+  - the same centre of the words is within 0.5 px of the centre of the Shell, Reload and menu buttons at the bar's right end.
+All names are invented."""
+
+from __future__ import annotations
+
+import pytest
+
+from test_chat_session_view_ui import api_chat
+from test_v3_bar_ui import SCHEMES, SIZES, chat_at, steady
+
+MEASURE_CENTERS = r"""(() => {
+  const mid = (r) => (r.top + r.bottom) / 2;
+  const bar = document.getElementById('v3-bar'), br = bar.getBoundingClientRect(), rule = parseFloat(getComputedStyle(bar).borderBottomWidth) || 0;
+  const tabs = [...document.querySelectorAll('#chat-strip-wait .wait-tab')];
+  return {
+    bar: (br.top + br.bottom - rule) / 2, barH: br.height,
+    chips: tabs.map((t) => { const l = t.querySelector('.wait-tab-line').getBoundingClientRect();
+      return { text: t.textContent.trim(), words: mid(l), lines: Math.round(l.height / 20), tab: mid(t.getBoundingClientRect()), h: t.getBoundingClientRect().height }; }),
+    icons: ['shell-btn', 'menu-reload', 'top-menu-btn'].map((i) => { const e = document.getElementById(i); return e && e.getClientRects().length ? mid(e.getBoundingClientRect()) : null; }).filter((c) => c !== null) };
+})()"""
+
+# a first tab squeezed to 110 px: its words wrap onto several lines (the tab shrinks and wraps in what the bar leaves it), the bar grows and the icons stay centred in it
+SQUEEZE = ("(() => { const s = document.createElement('style'); s.textContent = '#chat-strip-wait .wait-tab[data-list=move] { max-width: 110px; }'; "
+           "document.head.append(s); })()")
+TOL = 0.5
+
+
+def waiting(n: int) -> list[dict]:
+    return [{"id": f"item#{i}", "subject": f"Approve the demo budget number {i}", "url": f"https://example.com/moves/{i}"} for i in range(1, n + 1)]
+
+
+CASES = [pytest.param(dict(), False, id="one-digit"), pytest.param(dict(waiting=waiting(12)), False, id="two-digit"),
+         pytest.param(dict(waiting=waiting(99)), True, id="wrapped")]
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("over,squeeze", CASES)
+def test_the_chips_are_centred_on_the_bar(served, browser, monkeypatch, size, scheme, over, squeeze):
+    chat_at(browser, served, monkeypatch, True, size, scheme, doc=api_chat(**over))
+    if squeeze:
+        browser.evaluate(SQUEEZE)
+        steady(browser, "#chat-strip-wait")
+    m = browser.evaluate(MEASURE_CENTERS)
+    assert len(m["chips"]) == 2 and m["icons"], m
+    if squeeze:
+        assert m["chips"][0]["lines"] >= 2, ("the first tab did not wrap", m)
+    for chip in m["chips"]:
+        assert abs(chip["words"] - m["bar"]) <= TOL, ("words off the bar's centre", chip, m)
+        assert abs(chip["tab"] - m["bar"]) <= TOL, ("tab off the bar's centre", chip, m)
+        for c in m["icons"]:
+            assert abs(chip["words"] - c) <= TOL, ("words off the icons' centre", chip, m)

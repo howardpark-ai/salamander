@@ -1,0 +1,7 @@
+### The strip's chips sit on the bar's centre line: `web/tests/test_v3_strip_centered_ui.py` +12 cases (browser) (Fri Dec 4th 2026)
+
+The cause: a tab of the chat strip ("Your move", "On it") draws the open tab's underline as its own `border-bottom: 2px` and had no border above it, so its content box, which the words, the dot and the chevron are centred in, lay 1 px above the tab's centre and so above the centre of the bar and of the Shell, Reload and menu buttons at its right end. `style.css` now gives the tab the same clear 2 px border above (`border-block`), so the content is centred whatever the tab's height (one line, wrapped, a 44 px touch tab).
+
+New (`test_v3_strip_centered_ui.py`, a headless Chromium, CI only): `test_the_chips_are_centred_on_the_bar`, at 390 and 1280 px, light and dark, for a count of one digit, a count of two digits and a first tab squeezed so that its words wrap onto three lines. The centre of each chip's text box and of its tab is within 0.5 px of the centre of the bar between its top edge and its rule, and the text's centre is within 0.5 px of each right-end button's centre. Before the change the text sat 1.0 px above in all 12 cases; after it, 0.0 to 0.01 px.
+
+Not covered, and why: the glyphs' own ink (a font's ascent and descent put the ink about 0.6 px off the centre of its line box in any face; the test reads the line box, which is what the layout controls); a touch phone's 44 px tabs (the same rule, the extra height is on both sides of the content).

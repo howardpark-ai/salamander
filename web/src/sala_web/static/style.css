@@ -414,7 +414,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
    tab keeps its own width (a short word and a count); the first, whose name is served, shrinks and wraps. */
 #chat-strip-wait .wait-bar { flex: none; display: flex; align-items: stretch; width: 100%; max-width: 920px; margin: 0 auto; min-width: 0; }
 #chat-strip-wait .wait-tabs { display: flex; align-items: stretch; min-width: 0; }
-#chat-strip-wait .wait-tab { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; box-sizing: border-box; padding: 4px 16px; background: none; border: 0; border-bottom: 2px solid transparent;
+#chat-strip-wait .wait-tab { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; box-sizing: border-box; padding: 4px 16px; background: none; border: 0; border-block: 2px solid transparent;   /* the open tab's underline is the bottom border: the top one, the same width and clear, keeps the words on the tab's centre line (with the bottom border alone they sat 1 px above it, over the icons' line) */
   border-radius: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--muted); text-align: left; cursor: pointer; }
 #chat-strip-wait .wait-tab[data-list="onit"] { flex: none; }
 #chat-strip-wait .wait-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
