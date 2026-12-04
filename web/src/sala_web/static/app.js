@@ -636,7 +636,7 @@ function chatTabKeys(e) {
 function paintChatWait() {
   const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [];
   const open = chatView.waitOpen;
-  $("#chat-strip-wait").hidden = false;   // the bar and both tabs are there at 0 too (an empty list opens to its empty line)
+  $("#chat-strip-wait").hidden = !(chatSelected() && chatEntryOn());   // never by the counts: the bar and both tabs are there at 0 too; only another session hides it (as chatSync does)
   u.wait.hidden = !(open && chatView.waitTab === "move");
   const group = chatGroupName(d.group);
   u.moveLine.textContent = tl("chat.strip.line", { n, group });

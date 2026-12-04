@@ -280,6 +280,18 @@ def test_the_header_and_the_composer_do_not_move_with_the_line_there_open_or_not
 
 
 @pytest.mark.parametrize("size", SIZES)
+def test_the_minute_refresh_leaves_the_strip_hidden_on_another_session(served, browser, monkeypatch, size):
+    open_pin(browser, served, monkeypatch, size, waiting=[])
+    assert wait_for(browser, f"!{PIN}.hidden", 10.0)
+    other = browser.evaluate("(() => { const n = [...state.byName.keys()].find((k) => k !== %s); return n || ''; })()" % json.dumps(NAME))
+    assert other, "the page lists a second session"
+    browser.evaluate("location.hash = '#s=' + encodeURIComponent(%s); ''" % json.dumps(other))
+    assert wait_for(browser, f"{PIN}.hidden", 10.0)
+    browser.evaluate("refreshChatOnit(); ''")        # the 60 s timer's own function
+    assert browser.evaluate(f"{PIN}.hidden"), "the refresh must not draw the strip over another session"
+
+
+@pytest.mark.parametrize("size", SIZES)
 def test_another_session_has_no_line_and_its_thread_starts_at_the_top_of_the_pane(served, browser, monkeypatch, size):
     long_thread(served, pairs=3)
     open_page(browser, served, monkeypatch, size, api_chat(session="demo-someone-else", waiting=moves()), chat="demo-someone-else")
