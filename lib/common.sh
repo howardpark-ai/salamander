@@ -7583,12 +7583,29 @@ _box_dim_run() {   # <one dim run> → appended to _BOX_DIMS, cleaned, when anyt
     _box_clean_r l "$1"
     [ -z "$l" ] || _BOX_DIMS+="${_BOX_DIMS:+$'\n'}$l"
 }
+# _box_menu <capture> → 0 when the line _box_from_capture found is the selected row of a menu or dialog (`❯ 1. Exit and stop tasks`,
+# with the other numbered choices or "Esc to cancel" under it), not the composer: nothing is typed there. Fri Dec 4th 2026: a pane
+# left at the "Background work is running" dialog read as a draft "1. Exit and stop tasks" and its relaunch was refused.
+_box_menu() {
+    local plain l i=0 sel
+    _sgr_strip_r plain "$_BOX_LINE"; _lstrip_r plain
+    [[ $plain =~ ^❯[[:space:]]*[0-9]+\.[[:space:]] ]] || return 1
+    while IFS= read -r l || [ -n "$l" ]; do
+        if [ "$i" -gt "$_BOX_AT" ]; then
+            _sgr_strip_r sel "$l"; _lstrip_r sel
+            [[ $sel =~ ^[0-9]+\.[[:space:]] || $sel == *"Esc to cancel"* || $sel == *"Enter to confirm"* ]] && return 0
+        fi
+        i=$((i + 1))
+    done <<< "$1"
+    return 1
+}
 draft_from_capture() {
     # the python it was (a start per call, 500 in a test run), in the shell. The input line is _box_from_capture's; its dim
     # spans (the suggestion, the cursor cell on its first character included: _box_spans) are not typed text, its mark is dropped.
     local cap
     cap=$(cat); _box_from_capture "$cap"
     [ -n "$_BOX_LINE" ] || return 0
+    ! _box_menu "$cap" || return 0
     _box_spans
     printf '%s\n' "$_BOX_TYPED"
 }

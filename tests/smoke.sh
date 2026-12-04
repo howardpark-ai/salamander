@@ -98,6 +98,9 @@ chk "(8) shell mode, nothing typed, old prompt above → no draft"   "$(shellscr
 chk "(9) shell mode, '! ls -la' typed → draft"                      "$(shellscreen " ls -la")" "ls -la"
 chk "(10) shell mode, '!' and spaces only → no draft"               "$(shellscreen "   ")"     ""
 chk "(11) empty ❯ box, old prompt above → no draft"                 "$(printf '%s\n' "$OLD" "" "${E}[38;5;246m${RULE}" "${E}[39m${P}${E}[2mTry \"refactor <filepath>\"${E}[22m" "${E}[38;5;246m${RULE}" "  ⏵⏵ bypass permissions on")" ""
+# the exit dialog ("Background work is running"): its selected row starts with ❯ too, and was read as a draft ("1. Exit and stop tasks")
+chk "(12) exit dialog, option 1 selected → no draft"   "$(printf '%s\n' "$OLD" "${E}[38;5;246m${RULE}" " Background work is running" " The following will stop when you exit:" "  subagent · mend the parser" "${E}[36m❯ 1. Exit and stop tasks${E}[39m" "  2. Stay" " Esc to cancel")" ""
+chk "(13) typed '1. buy milk' in the box → still a draft" "$(printf '%s\n' "$OLD" "${E}[38;5;246m${RULE}" "${E}[39m${P}1. buy milk" "${E}[38;5;246m${RULE}" "  ⏵⏵ bypass permissions on")" "1. buy milk"
 chk "(12) ❯ box with text, old prompt above → the box's text"       "$(printf '%s\n' "$OLD" "" "${E}[38;5;246m${RULE}" "${E}[39m${P}my unsent note" "${E}[38;5;246m${RULE}" "  ⏵⏵ bypass permissions on")" "my unsent note"
 chk "(13) an output rule and a ! line right under it, an empty ❯ box below → no draft" "$(printf '%s\n' "${E}[38;5;246m${RULE}" "! warning: something" "" "${E}[38;5;246m${RULE}" "${E}[39m${P}" "${E}[38;5;246m${RULE}" "  ⏵⏵ bypass permissions on")" ""
 FOOT="${E}[39m  ${E}[38;5;211m! for shell mode${E}[39m"
