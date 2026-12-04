@@ -19,7 +19,7 @@ from starlette.testclient import TestClient
 
 from sala_web.app import STATIC
 from test_credit import wait_for  # noqa: F401
-from test_lane_dormant import FRI, SINCE, open_overview, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import FRI, SINCE, open_overview, page, record, world  # noqa: F401  (fixtures)
 from test_overview_cards_order import ORDER, READY
 
 DEFAULT = ["subscription-1", "subscription-2", "api", "aws-platform", "bedrock"]

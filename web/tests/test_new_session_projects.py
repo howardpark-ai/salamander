@@ -21,7 +21,7 @@ from fake_stackshot import FakeStackshot, retired_rows
 from sala_web import projpick as PP
 from sala_web.app import create_app
 from sala_web.config import Settings
-from test_new_session import env, sala  # noqa: F401  (fixtures)
+from helpers_new_session import env, sala  # noqa: F401  (fixtures)
 
 
 def wait_job(c, job: str, timeout: float = 10.0) -> dict:

@@ -30,7 +30,7 @@ import time
 import pytest
 
 from conftest import CHAT_READY, NAME
-from test_composer_touch_row import resize
+from helpers_composer_touch_row import resize
 
 MEASURE = """(() => {
   const root = document.documentElement, banner = document.getElementById('update-banner'), btn = document.getElementById('reload-btn');

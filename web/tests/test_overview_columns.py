@@ -16,15 +16,9 @@ import re
 import pytest
 
 from sala_web.app import STATIC
+from helpers_overview_columns import row
 
 INDEX = (STATIC / "index.html").read_text()
-
-
-def row(name, model, effort, alias=None):
-    return {"name": name, "pid": 1, "sessionId": name, "scope": "example", "project": "projects/x", "projectTitle": "x",
-            "role": "front", "status": "idle", "lane": "subscription-1", "model": model, "effort": effort,
-            "modelSource": "alias" if alias else ("launch" if model else None),
-            "effortSource": "launch" if effort else None, "modelAlias": alias}
 
 
 # the server's order (the sidebar's): deliberately neither by model nor by effort

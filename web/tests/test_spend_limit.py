@@ -22,10 +22,10 @@ from starlette.testclient import TestClient
 
 from sala_web import spend as SPD
 from sala_web.app import create_app
-from test_lane_dormant import open_overview, page, world  # noqa: F401  (fixtures: the app, its page)
+from helpers_lane_dormant import open_overview, page, world  # noqa: F401  (fixtures: the app, its page)
 from test_credit import wait_for
 from test_spend import A, B, World, line, poll, w  # noqa: F401  (w: the count's World, for the endpoint)
-from test_spend_cards import READY, WHEN, ZONE, aws, cards, card_of  # noqa: F401
+from helpers_spend_cards import READY, WHEN, ZONE, aws, cards, card_of  # noqa: F401
 
 NOW = datetime(2026, 11, 20, 10, 0, 0, tzinfo=timezone.utc)
 ISO = "%Y-%m-%dT%H:%M:%SZ"
@@ -256,7 +256,7 @@ def test_the_endpoint_serves_the_file_only_while_the_organization_setting_names_
 
 
 def test_a_dormant_aws_platform_lane_still_carries_the_limit(w):
-    from test_lane_dormant import SINCE
+    from helpers_lane_dormant import SINCE
     (w.sala / "lane-state.tsv").write_text("\t".join(("aws-platform", "dormant", "paused", SINCE, "", "hand")) + "\n")
     (w.sala / SPD.LIMIT_FILE).write_text(json.dumps(doc(now=datetime.now(timezone.utc))))
     with TestClient(create_app(w.settings)) as c:

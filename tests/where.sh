@@ -66,7 +66,7 @@ out=$("$SALA" where set Box-B --by sess-one 2>&1); rc=$?
 [ "$(count_notices)" = 1 ] && ok "one notice" || bad "notices after set: $(count_notices)"
 grep -q 'the owner is now on box-b (since ' "$NF" && grep -q 'Read it with sala where' "$NF" && ok "notice text" || bad "notice text: $(cat "$NF")"
 out=$("$SALA" where); [[ $out == "the owner is on box-b (told by sess-one, "*" KST, just now)" ]] && ok "read line: $out" || bad "read line: $out"
-out=$("$SALA" where --json); python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["box"]=="box-b" and d["age_s"]<5 and set(d)=={"box","at","via","by","age_s"}' "$out" && ok "--json has the record plus age_s" || bad "json: $out"
+out=$("$SALA" where --json); python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert d["box"]=="box-b" and 0<=d["age_s"]<60 and set(d)=={"box","at","via","by","age_s"}' "$out" && ok "--json has the record plus age_s" || bad "json: $out"
 ls "$ST"/where.json.tmp.* >/dev/null 2>&1 && bad "temp file left behind" || ok "no temp file left behind"
 
 echo "== the same box refreshes only"

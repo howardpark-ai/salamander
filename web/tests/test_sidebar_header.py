@@ -16,8 +16,8 @@ from starlette.testclient import TestClient
 
 from sala_web.app import create_app
 from sala_web.config import Settings
-from test_back_button import open_app, tap_at
-from test_board_items_ui import wait_for
+from helpers_back_button import open_app, tap_at
+from helpers_board_items_ui import wait_for
 from test_sidebar_hover import BODY, BTN, OPEN, click_button, move, open_wide
 
 SUFFIX = "example fleet"

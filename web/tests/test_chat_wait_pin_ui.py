@@ -4,10 +4,10 @@ strip is test_chat_session_view_ui.py and test_chat_kept_ui.py; the second tab i
 The rule: what waits on the owner never scrolls away with the thread. #chat-strip-wait is the first child of #chat-pane and sticks to the top of the pane, right under
 sala's header. Closed it is the bar of two tabs, the first a real button with the count ("Your move · 3", aria-selected false; the tab's aria-expanded false, and a chevron inside it);
 one click, tap or Enter opens the list under the bar, and the whole pinned box stays within 40vh, the list scrolling up and down inside it. With both lists empty
-nothing is drawn. The kept-back switch still scrolls with the thread. Held here at 1280 x 800 and 390 x 844 (the width rule also at 360 and 320), with api/chat
+the bar and both tabs are still drawn, at 0. The kept-back switch still scrolls with the thread. Held here at 1280 x 800 and 390 x 844 (the width rule also at 360 and 320), with api/chat
 replaced in the page (the second list empty) and a real transcript:
   - closed by default: one line with the count, the list hidden, a button the keyboard can use; a click and Enter open and close it, and a read of the strip does not
-    close it; with both lists empty nothing is drawn;
+    close it; with both lists empty both tabs are drawn, at 0;
   - on a long thread, scrolled to the bottom and to the top, the pinned box's top is the header's bottom, closed and open; open it is never taller than 40vh, the
     list scrolls inside it, and every row shows its id and its title as the one link to the item (the address it was given, a new tab, no "Answer" link), not covered;
   - the open list has no heading row of its own (its tab is the one heading; the panel's aria-label is the tab's words), and every row is one line of one height: a long
@@ -37,8 +37,8 @@ import zlib
 import pytest
 
 from conftest import CHAT_READY, NAME, transcript_file, transcript_line
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import DESKTOP, MEASURE, SIZES, URL, WORD, api_chat, check, drawer_open, open_page
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, MEASURE, SIZES, URL, WORD, api_chat, check, drawer_open, open_page
 
 LINE = "Your move · 3"
 PIN = "document.querySelector('#chat-strip-wait')"
@@ -145,10 +145,15 @@ def test_the_keyboard_reaches_the_button_and_enter_opens_and_closes_it(served, b
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_with_both_lists_empty_nothing_is_drawn_and_the_bar_comes_back_with_a_move(served, browser, monkeypatch, size):
+def test_with_both_lists_empty_the_bar_and_both_tabs_are_still_drawn_and_a_move_counts_up(served, browser, monkeypatch, size):
     open_pin(browser, served, monkeypatch, size, waiting=[])
+    assert wait_for(browser, f"!{PIN}.hidden", 10.0)
     s = state(browser)
-    assert s["hidden"] and not s["pinShown"] and s["pinH"] == 0, s
+    assert not s["hidden"] and s["pinShown"] and s["pinH"] > 0 and s["text"] == "Your move · 0", s
+    tabs = browser.evaluate("[...document.querySelectorAll('#chat-strip-wait .wait-tab')].map((t) => [t.textContent.trim(), t.getClientRects().length > 0])")
+    assert len(tabs) == 2 and all(shown for _, shown in tabs) and tabs[1][0].endswith("· 0"), tabs
+    errors = browser.evaluate("window.__errs = []; addEventListener('error', (e) => window.__errs.push(String(e.message))); document.querySelector('#chat-strip-tab-onit').click(); document.querySelector('#chat-strip-tab-move').click(); window.__errs")
+    assert errors == [], errors
     browser.evaluate("window.__chat = Object.assign({}, window.__chat, { waiting: [{ id: 'item#1', subject: 'One move', url: '' }] }); loadChatMarks(); ''")
     assert wait_for(browser, f"!{PIN}.hidden", 10.0)
     assert state(browser)["text"] == "Your move · 1"
@@ -272,6 +277,16 @@ def test_the_header_and_the_composer_do_not_move_with_the_line_there_open_or_not
     click(browser)
     opened = browser.evaluate(rects)
     assert none == closed == opened and none["count"] == 1, (none, closed, opened)
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_minute_refresh_leaves_the_strip_hidden_on_another_session(served, browser, monkeypatch, size):
+    open_pin(browser, served, monkeypatch, size, waiting=[])
+    assert wait_for(browser, f"!{PIN}.hidden", 10.0)
+    # another session is the open one (a name no session has): the page's own test for "this is the chat session" says no
+    assert browser.evaluate("state.selected = 'no-such-session'; chatSelected()") is False
+    browser.evaluate(f"{PIN}.hidden = false; refreshChatOnit(); ''")        # force the strip showing, then the 60 s timer's own function runs
+    assert browser.evaluate(f"{PIN}.hidden"), "the refresh must not draw the strip over another session"
 
 
 @pytest.mark.parametrize("size", SIZES)

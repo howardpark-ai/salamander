@@ -25,9 +25,10 @@ import pytest
 from conftest import SID, transcript_file
 from sala_web import transcript as TR
 from sala_web import unread as UR
-from test_board_items_ui import CONTRAST, wait_for
-from test_fork_menu import box, row_sel
-from test_new_session import env, sala  # noqa: F401  (fixtures)
+from helpers_board_items_ui import CONTRAST, wait_for
+from helpers_fork_menu import box, row_sel
+from helpers_new_session import env, sala  # noqa: F401  (fixtures)
+from helpers_unread_count import call, me, scopes_of
 
 DAY_MS = 86400 * 1000
 T0 = 1_790_000_000_000   # a fixed "now", epoch ms
@@ -169,9 +170,6 @@ def test_the_count_cache_rereads_only_when_the_file_the_marker_or_the_strictness
 
 
 # ---------- the marker store ----------
-
-def scopes_of(*sessions: dict) -> list[dict]:
-    return [{"key": "example", "title": "example", "groups": [{"key": "projects/alpha", "title": "alpha", "sessions": list(sessions)}]}]
 
 
 def sdict(name: str, role: str | None = "front", status: str = "idle") -> dict:
@@ -372,26 +370,6 @@ def test_the_file_is_written_whole_with_no_temp_file_left(store):
 
 
 # ---------- the endpoints ----------
-
-def call(url: str, method: str, path: str, body=None, ctype: str | None = "application/json", headers: dict | None = None):
-    data = body if isinstance(body, bytes) else (json.dumps(body).encode() if body is not None else None)
-    req = urllib.request.Request(url + path, data=data, method=method, headers={**({"Content-Type": ctype} if ctype else {}), **(headers or {})})
-    def body_of(raw: bytes):
-        try:
-            return json.loads(raw or b"null")
-        except ValueError:
-            return raw.decode(errors="replace")   # e.g. the router's plain "Method Not Allowed"
-    try:
-        with urllib.request.urlopen(req, timeout=10) as r:
-            return r.status, body_of(r.read())
-    except urllib.error.HTTPError as e:
-        return e.code, body_of(e.read())
-
-
-def me(served, path="/api/sessions"):
-    code, data = call(served["url"], "GET", path)
-    assert code == 200
-    return next(s for sc in data["scopes"] for g in sc["groups"] for s in g["sessions"] if s["name"] == served["name"])
 
 
 def reply_now(served, uuid: str, ahead_s: int = 60) -> None:

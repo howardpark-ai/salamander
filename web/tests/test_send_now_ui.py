@@ -14,9 +14,9 @@ import json
 import pytest
 
 from sala_web import sendnow as SN
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_i18n import EN, KO
-from test_waiting_ui import STATUS, msg, opened, show
+from helpers_waiting_ui import STATUS, msg, opened, show
 
 # the send-now answers come from __answers, in order; every request is kept in __sent (other requests go on to the page's fetch)
 STUB = """(() => { window.__sent = []; window.__answers = []; const prev = window.fetch;

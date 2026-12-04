@@ -20,9 +20,9 @@ import pytest
 
 from conftest import NAME, transcript_file, transcript_line
 from send_stub import spy_send
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_chat_quote_ui import send_text
-from test_chat_session_view_ui import open_page
+from helpers_chat_session_view_ui import open_page
 
 PHONE, DESKTOP = (390, 844), (1280, 800)
 SPY = spy_send()

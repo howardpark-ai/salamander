@@ -30,11 +30,12 @@ import pytest
 
 from conftest import CHAT_READY, NAME
 from sala_web import itempanel as IP
-from test_board_items_ui import wait_for
-from test_chat_onit_ui import MOVE_TAB, click, key
-from test_v3_strip_ui import DESKTOP, FRAME_ORIGIN, PHONE, SCHEMES, SIZES, open_list, open_v3, scheme  # noqa: F401
+from helpers_board_items_ui import wait_for
+from helpers_chat_onit_ui import MOVE_TAB, click, key
+from helpers_v3_strip_ui import DESKTOP, FRAME_ORIGIN, PHONE, SCHEMES, SIZES, open_list, open_v3, scheme  # noqa: F401
 from test_v3_item_read import SAMPLE
-from test_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from helpers_v3_item_ui import wait_open
 
 # the sample's item as the route answers it, as the world's first move (the page's id "demo#5": the number is 5), the canvas links on this site and off it
 ITEM = {**IP.parse(SAMPLE, "5"), "key": "5", "title": "Approve the demo budget"}
@@ -76,14 +77,6 @@ def press(browser, k: str) -> None:
     x, y = browser.evaluate("(() => { const b = %s; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" % title_of(k))
     for t in ("mousePressed", "mouseReleased"):
         browser.send("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "clickCount": 1})
-
-
-def sheet_open(browser) -> bool:
-    return browser.evaluate("(() => { const s = document.getElementById('v3-item'); return !!s && !s.hidden && s.getClientRects().length > 0; })()")
-
-
-def wait_open(browser, want=True) -> None:
-    assert wait_for(browser, f"(() => {{ const s = document.getElementById('v3-item'); return {str(want).lower()} === (!!s && !s.hidden); }})()", 10.0), browser.evaluate("document.getElementById('v3-item') && document.getElementById('v3-item').hidden")
 
 
 def wait_content(browser, text: str = "Which of the two lantern designs") -> None:

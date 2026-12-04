@@ -35,7 +35,7 @@ from sala_web import chatkeep as CK
 from test_addresses import ADDRESS_JS, BASE, ROOTS
 from test_chatkeep import fold, get_json, pid, read_events, scenario, write
 from test_chatturns import OWNER
-from test_v3_shell import app_client, visits  # noqa: F401  (visits: the autouse fixture that keeps visits off this box)
+from helpers_v3_shell import app_client, visits  # noqa: F401  (visits: the autouse fixture that keeps visits off this box)
 
 NODE = shutil.which("node")
 needs_node = pytest.mark.skipif(not NODE, reason="node is not installed")

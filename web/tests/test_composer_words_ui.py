@@ -18,7 +18,7 @@ import pytest
 
 from conftest import CHAT_READY, NAME
 from test_i18n import EN, KO
-from test_i18n_browser import choose, open_page, wait_until
+from helpers_i18n_browser import choose, open_page, wait_until
 
 PHONE = (390, 844)
 DESKTOP = (1280, 800)

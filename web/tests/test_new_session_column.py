@@ -14,9 +14,9 @@ from __future__ import annotations
 import json
 
 import fake_stackshot as FS
-from test_board_items_ui import wait_for
-from test_new_session import click, ns, open_form, pick, set_value, wait_state
-from test_new_session import sala  # noqa: F401  (fixture)
+from helpers_board_items_ui import wait_for
+from helpers_new_session import click, ns, open_form, pick, set_value, wait_state
+from helpers_new_session import sala  # noqa: F401  (fixture)
 
 KEY = "sala.ns.list-h"
 ROW = 40                                                                                # a row's height; six of them, the list's padding and its border

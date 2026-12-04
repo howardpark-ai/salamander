@@ -25,7 +25,7 @@ from sala_web import search as SR
 from test_i18n import EN, KO
 from test_search import tree  # noqa: F401  (the fixture api builds on)
 from test_search_api import api  # noqa: F401  (the fixture: a small tree of fake transcripts behind the real app)
-from test_v3_shell import NODE, app_client, needs_node, visits  # noqa: F401  (visits: the autouse fixture that keeps visits off this box)
+from helpers_v3_shell import NODE, app_client, needs_node, visits  # noqa: F401  (visits: the autouse fixture that keeps visits off this box)
 
 ADV_JS = A.STATIC / "v3-advanced.js"
 APP_JS = A.STATIC / "app.js"

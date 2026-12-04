@@ -19,7 +19,7 @@ import pytest
 from sala_web import quota as Q
 from sala_web import swr as SWR
 from test_credit import wait_for  # noqa: F401
-from test_lane_dormant import FRI, SINCE, open_overview, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import FRI, SINCE, open_overview, page, record, world  # noqa: F401  (fixtures)
 
 MIN = 60 * 1000
 

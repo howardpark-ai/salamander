@@ -17,8 +17,8 @@ import json
 import pytest
 
 from test_credit import wait_for  # noqa: F401
-from test_lane_cards_nowrap import CREDITS, FULL, extreme_stub, viewport  # noqa: F401
-from test_lane_dormant import open_overview, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_cards_nowrap import CREDITS, FULL, extreme_stub, viewport  # noqa: F401
+from helpers_lane_dormant import open_overview, page, record, world  # noqa: F401  (fixtures)
 
 WIDTHS = [390, 760, 1024, 1280, 1600]
 

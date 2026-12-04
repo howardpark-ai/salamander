@@ -23,7 +23,7 @@ import json
 
 import pytest
 
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 
 WIDTHS = [1920, 1280, 1024, 900, 761, 760, 390]
 SLEPT = "2026-11-22T06:10:00Z"

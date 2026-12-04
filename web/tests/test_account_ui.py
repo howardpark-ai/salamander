@@ -19,11 +19,11 @@ import time
 
 import pytest
 
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import DESKTOP, PHONE, api_chat
-from test_v3_bar_ui import SCHEMES, STRIP_UP, key, open_at, steady
-from test_v3_menu_ui import CONFIG, SIDE_OPEN, center, click, mouse, open_menu, tip_state
-from test_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat
+from helpers_v3_bar_ui import SCHEMES, STRIP_UP, key, open_at, steady
+from helpers_v3_menu_ui import CONFIG, SIDE_OPEN, center, click, mouse, open_menu, tip_state
+from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 SIZES = [pytest.param(DESKTOP, id="wide"), pytest.param(PHONE, id="phone")]
 OUT, SWITCH = "/oauth2/sign_out", "/oauth2/sign_out?rd=%2Foauth2%2Fstart"

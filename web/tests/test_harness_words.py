@@ -18,7 +18,7 @@ import subprocess
 import pytest
 
 from sala_web import app as A
-from test_v3_shell import NODE, needs_node
+from helpers_v3_shell import NODE, needs_node
 
 HARNESS_JS = A.STATIC / "harness.js"
 

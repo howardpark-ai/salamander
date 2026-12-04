@@ -17,52 +17,18 @@ import time
 import pytest
 
 from conftest import CHAT_READY, NAME
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_composer_editable import enter, typed
-from test_sleeper_transcript import SPY, open_sleeper, readable, sent  # noqa: F401  (readable: a fixture)
-from test_sleeping_sessions import NAME as SLEEPER
-from test_sleeping_sessions import OP, slept, wake  # noqa: F401  (fixtures)
+from helpers_sleeper_transcript import SPY, open_sleeper, readable, sent  # noqa: F401  (readable: a fixture)
+from helpers_sleeping_sessions import NAME as SLEEPER
+from helpers_sleeping_sessions import OP, slept, wake  # noqa: F401  (fixtures)
+from helpers_waiting_ui import msg, opened, show, STATUS
 
-# JS: the outbox answered in the page. `__box` is the server's list (a GET), `__posts` every POST; a cancel waits for `__answer(status, body)`
-STUB = """(() => { window.__box = []; window.__posts = []; window.__netDown = false; const real = window.fetch;
-  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  window.fetch = (u, o) => {
-    const url = String(u);
-    if (!url.startsWith("api/outbox/")) return real(u, o);
-    if (!o || o.method !== "POST") return Promise.resolve(json({ ok: true, messages: __box }));
-    const body = JSON.parse(o.body);
-    __posts.push({ url, body });
-    if (window.__netDown) return Promise.reject(new TypeError("Failed to fetch"));
-    if (url.endsWith("/cancel")) return new Promise((res) => { window.__answer = (status, answer) => { if (answer.messages) __box = answer.messages; res(json(answer, status)); }; });
-    const now = Date.now(), m = { id: "p" + __posts.length, cid: body.cid, text: body.text, uploads: body.uploads, state: "queued", reason: null, error: "", created: now, updated: now };
-    __box = [...__box, m];
-    return Promise.resolve(json({ ok: true, message: m, messages: __box }));
-  };
-  return true; })()"""
 BUBBLES = """[...document.querySelectorAll("#chat > .msg.local")].map((n) => ({ text: n.querySelector(".bubble")?.textContent, cls: n.className,
   line: n.querySelector(".waiting-line .st span")?.textContent || "", buttons: [...n.querySelectorAll(".note-actions button:not(.send-now-help)")].map((b) => b.textContent),
   note: n.querySelector(".note.err")?.textContent || "", time: !!n.querySelector(".stamp"), copy: !!n.querySelector(".copy-btn"),
   border: n.querySelector(".bubble") ? getComputedStyle(n.querySelector(".bubble")).borderTopStyle : "" }))"""
-STATUS = "document.querySelector('#send-status').textContent"
 DIALOG = "answer Claude's question first"
-
-
-def msg(i: int, text: str, state: str = "queued", reason: str | None = None, uploads: tuple = (), error: str = "", age: int = 0) -> dict:
-    now = int(time.time() * 1000) - age
-    return {"id": f"m{i}", "cid": f"c{i}", "text": text, "uploads": list(uploads), "state": state, "reason": reason, "detail": "", "error": error,
-            "created": now + i, "updated": now + i}
-
-
-def opened(browser, served, stub: bool = True) -> None:
-    browser.open(f"{served['url']}/#s={NAME}")
-    browser.wait_ready(CHAT_READY)
-    if stub:
-        assert browser.evaluate(STUB)
-
-
-def show(browser, *messages: dict) -> None:
-    """The server's list is now `messages`, and the page is told."""
-    browser.evaluate(f"window.__box = {json.dumps(list(messages))}; SalaWaiting.sync({json.dumps(NAME)}, __box, true); ''")
 
 
 def bubbles(browser) -> list[dict]:

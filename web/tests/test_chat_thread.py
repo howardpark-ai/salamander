@@ -41,7 +41,7 @@ from sala_web import sessions as S
 from sala_web import transcript as TR
 from sala_web.app import create_app
 from test_chatturns import OWNER, assistant, bang, bang_result, human, peer, queued, tool_result, ts
-from test_sleeping_sessions import NAME as SLEEPER, SLEEP_UUID, settings_for, wake  # noqa: F401  (wake is a fixture)
+from helpers_sleeping_sessions import NAME as SLEEPER, SLEEP_UUID, settings_for, wake  # noqa: F401  (wake is a fixture)
 
 SID = "11111111-2222-3333-4444-555555555555"
 PEER = "Another Claude session sent a message:\nfrom: demo-other\n\n"

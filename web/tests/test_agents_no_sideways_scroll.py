@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import pytest
 
-from test_agents_groups_ui import SLEPT, open_agents, puts, row  # noqa: F401
-from test_board_items_ui import wait_for
+from helpers_agents_groups_ui import SLEPT, open_agents, puts, row  # noqa: F401
+from helpers_board_items_ui import wait_for
 
 WIDTHS = [1920, 1280, 1024, 900, 761, 760, 390, 320]
 LONG_LANE = "example-lane-with-a-very-long-name-for-the-width-test"

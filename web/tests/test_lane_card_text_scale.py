@@ -20,8 +20,8 @@ import pytest
 
 from test_card_updated_line import MIN, ago, open_with, stub
 from test_credit import wait_for  # noqa: F401
-from test_lane_cards_nowrap import report, measure, unfold, viewport
-from test_lane_dormant import FRI, page, world  # noqa: F401  (fixtures)
+from helpers_lane_cards_nowrap import report, measure, unfold, viewport
+from helpers_lane_dormant import FRI, page, world  # noqa: F401  (fixtures)
 
 
 def iso(days: float) -> str:

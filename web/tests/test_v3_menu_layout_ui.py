@@ -15,9 +15,9 @@ import time
 
 import pytest
 
-from test_chat_session_view_ui import PHONE
-from test_v3_bar_ui import SCHEMES
-from test_v3_menu_ui import menu_at
+from helpers_chat_session_view_ui import PHONE
+from helpers_v3_bar_ui import SCHEMES
+from helpers_v3_menu_ui import menu_at
 
 WIDE = (1440, 900)
 SIZES = [pytest.param(WIDE, id="wide"), pytest.param(PHONE, id="phone")]

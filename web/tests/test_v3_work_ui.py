@@ -24,9 +24,10 @@ import re
 import pytest
 
 from conftest import CHAT_READY
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_i18n import EN, KO
-from test_v3_shell import INDEX, app_client, visits  # noqa: F401  (visits is an autouse fixture)
+from helpers_v3_shell import INDEX, app_client, visits  # noqa: F401  (visits is an autouse fixture)
+from helpers_v3_work_ui import _blocks, set_status
 
 FRONT = {"name": "demo", "role": "front", "lane": "subscription-1", "status": "busy"}
 CSS = INDEX.parent / "v3-work.css"
@@ -43,28 +44,6 @@ def test_v3_loads_the_script_and_the_sheet_and_the_old_page_does_not(tmp_path):
     assert "v3-work" not in old and 'data-ui="v3"' not in old
 
 
-def _blocks(css: str):
-    """(selector, body) of each style rule in `css`, the ones inside @media included, @keyframes left out."""
-    css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
-    i, out = 0, []
-    while i < len(css):
-        j = css.find("{", i)
-        if j < 0:
-            break
-        head = css[i:j].strip()
-        depth, k = 1, j + 1
-        while depth:
-            depth += {"{": 1, "}": -1}.get(css[k], 0)
-            k += 1
-        body = css[j + 1:k - 1]
-        if head.startswith("@media"):
-            out += _blocks(body)
-        elif not head.startswith("@"):
-            out.append((head, body))
-        i = k
-    return out
-
-
 def test_every_rule_of_the_sheet_is_under_the_v3_scope():
     rules = _blocks(CSS.read_text())
     assert len(rules) >= 6
@@ -79,14 +58,6 @@ def test_the_label_is_in_both_tables_and_the_script_names_it():
 
 
 # ---- the browser ----
-
-def set_status(served, browser, status: str) -> None:
-    """The session's file says `status`, and the page reads it now."""
-    for f in (served["settings"].claude_dir / "sessions").glob("*.json"):
-        d = json.loads(f.read_text())
-        d["status"] = status
-        f.write_text(json.dumps(d))
-    browser.evaluate("loadSessions().then(() => 1)")
 
 
 def open_v3(browser, served, width: int = 390, height: int = 844, path: str = "/v3/s/demo", dark: bool = False) -> None:

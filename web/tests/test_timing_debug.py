@@ -33,6 +33,7 @@ from sala_web import timingdebug as TD
 from sala_web import tz as TZ
 from sala_web.app import STATIC, create_app
 from sala_web.config import Settings
+from helpers_timing_debug import log_records, wait_log
 
 APP_JS = (STATIC / "app.js").read_text()
 RECORDER_JS = (STATIC / "timing-debug.js").read_text()
@@ -144,19 +145,6 @@ def test_app_js_marks_first_and_loads_the_recorder_only_with_the_flag():
 
 
 # ---------- in the browser ----------
-
-def log_records(served) -> list[dict]:
-    with urllib.request.urlopen(f"{served['url']}/api/debug/timing?raw=1&n=2000", timeout=5) as r:
-        return [json.loads(ln) for ln in r.read().decode().splitlines() if ln]
-
-
-def wait_log(served, pred, timeout: float = 8.0) -> list[dict]:
-    t0 = time.monotonic()
-    while True:
-        recs = log_records(served)
-        if pred(recs) or time.monotonic() - t0 > timeout:
-            return recs
-        time.sleep(0.1)
 
 
 WAIT_PAINTED = """new Promise((res) => { const t0 = Date.now(); (function poll() {

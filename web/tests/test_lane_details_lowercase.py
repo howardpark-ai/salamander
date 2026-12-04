@@ -15,11 +15,11 @@ from __future__ import annotations
 
 import pytest
 
-from test_lane_cards_nowrap import CREDITS, extreme_stub, viewport
-from test_lane_details import open_lane, stub_sala  # noqa: F401  (fixture: the stand-in sala)
-from test_lane_dormant import SINCE, open_overview, page, record, world  # noqa: F401  (fixtures)
-from test_lane_status_pill import READY, theme
-from test_board_items_ui import wait_for
+from helpers_lane_cards_nowrap import CREDITS, extreme_stub, viewport
+from helpers_lane_details import open_lane, stub_sala  # noqa: F401  (fixture: the stand-in sala)
+from helpers_lane_dormant import SINCE, open_overview, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_status_pill import READY, theme
+from helpers_board_items_ui import wait_for
 from sala_web.app import STATIC
 
 CSS = (STATIC / "sessions.css").read_text()

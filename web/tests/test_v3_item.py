@@ -24,7 +24,7 @@ import pytest
 
 from sala_web import app as A
 from test_i18n import EN, KO
-from test_v3_shell import NODE, app_client, needs_node, visits  # noqa: F401  (visits: the autouse fixture that keeps visits off this box)
+from helpers_v3_shell import NODE, app_client, needs_node, visits  # noqa: F401  (visits: the autouse fixture that keeps visits off this box)
 
 ITEM_JS = A.STATIC / "v3-item.js"
 ITEM_CSS = A.STATIC / "v3-item.css"

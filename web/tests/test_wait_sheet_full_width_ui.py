@@ -26,10 +26,10 @@ import time
 
 import pytest
 
-from test_board_items_ui import wait_for
-from test_chat_onit_ui import MOVE_TAB, ONIT_TAB, click, waiting
-from test_chat_session_view_ui import api_chat
-from test_v3_bar_ui import open_at, steady
+from helpers_board_items_ui import wait_for
+from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, click, waiting
+from helpers_chat_session_view_ui import api_chat
+from helpers_v3_bar_ui import open_at, steady
 
 SHEETS = [("move", MOVE_TAB, "chat-strip-wait-panel"), ("onit", ONIT_TAB, "chat-strip-onit-panel")]
 PHONES = [pytest.param((390, 844), id="390"), pytest.param((360, 740), id="360"), pytest.param((640, 900), id="640")]

@@ -18,10 +18,10 @@ import json
 import pytest
 
 from test_credit import wait_for  # noqa: F401
-from test_lane_cards_nowrap import CREDITS, extreme_stub, viewport  # noqa: F401
-from test_lane_dormant import open_overview, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_cards_nowrap import CREDITS, extreme_stub, viewport  # noqa: F401
+from helpers_lane_dormant import open_overview, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_status_pill import READY, theme
 
-READY = "document.querySelectorAll('#q-cards .lane-chip:not(.lane-chip-pending)').length === 7"
 
 # each head's label pill and status chip: the drawn style, the colours composited over what is under them, the row
 MEASURE = r"""(sel) => {
@@ -51,10 +51,6 @@ MEASURE = r"""(sel) => {
 
 def heads(browser, sel="#q-cards .q-head"):
     return browser.evaluate(f"({MEASURE})({json.dumps(sel)})")
-
-
-def theme(browser, scheme: str) -> None:
-    browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": scheme}]})
 
 
 def check_heads(got, where):

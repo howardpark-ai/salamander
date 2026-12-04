@@ -33,7 +33,7 @@ import pytest
 
 from bigfixture import big_transcript
 from conftest import CHAT_READY, NAME, transcript_file
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 
 OWNER = "Rowan"
 DISPLAY = "Ada"
