@@ -527,7 +527,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* an empty list says so in one line, in the card's own style (the row's fill, border and corner); the words are --muted, pulled 40% to --text so they hold 4.5:1 on the light card too */
 #chat-strip-wait .wait-empty { flex: none; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--strip-row); font-size: 13px; line-height: 20px; color: color-mix(in srgb, var(--text) 40%, var(--muted)); overflow-wrap: anywhere; }
 #chat-strip-wait .wait-empty[hidden] { display: none; }
-#chat-strip-wait .wait-board-note { padding: 6px 16px; font-size: 12px; color: var(--muted, #888); }
+#chat-strip-wait .wait-board-note { padding: 4px 16px; font-size: 12px; color: var(--muted, #888); }
 #chat-strip .kept-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; border-bottom: 1px solid var(--border); min-width: 0; }
 #chat-strip .kept-toggle { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 13px; color: var(--muted); cursor: pointer; min-height: 28px; max-width: 100%; }
 #chat-strip .kept-toggle > span { min-width: 0; overflow-wrap: anywhere; }
