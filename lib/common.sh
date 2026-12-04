@@ -7587,10 +7587,14 @@ _box_dim_run() {   # <one dim run> → appended to _BOX_DIMS, cleaned, when anyt
 # with the other numbered choices or "Esc to cancel" under it), not the composer: nothing is typed there. Fri Dec 4th 2026: a pane
 # left at the "Background work is running" dialog read as a draft "1. Exit and stop tasks" and its relaunch was refused.
 _box_menu() {
-    local plain l i=0 sel
+    local plain l i=0 sel prev=""
     _sgr_strip_r plain "$_BOX_LINE"; _lstrip_r plain
     [[ $plain =~ ^❯[[:space:]]*[0-9]+\.[[:space:]] ]] || return 1
     while IFS= read -r l || [ -n "$l" ]; do
+        # a row right under a rule is the composer's first row (the box's top rule): its later rows are the draft's own, never a menu's.
+        # Not sure → a draft: typing /exit onto unsent text loses it
+        if [ "$i" -eq "$_BOX_AT" ]; then _sgr_strip_r sel "$prev"; _lstrip_r sel; [[ $sel == '───'* ]] && return 1; fi
+        prev=$l
         if [ "$i" -gt "$_BOX_AT" ]; then
             _sgr_strip_r sel "$l"; _lstrip_r sel
             [[ $sel =~ ^[0-9]+\.[[:space:]] || $sel == *"Esc to cancel"* || $sel == *"Enter to confirm"* ]] && return 0

@@ -101,6 +101,15 @@ chk "(11) empty ❯ box, old prompt above → no draft"                 "$(print
 # the exit dialog ("Background work is running"): its selected row starts with ❯ too, and was read as a draft ("1. Exit and stop tasks")
 chk "(12) exit dialog, option 1 selected → no draft"   "$(printf '%s\n' "$OLD" "${E}[38;5;246m${RULE}" " Background work is running" " The following will stop when you exit:" "  subagent · mend the parser" "${E}[36m❯ 1. Exit and stop tasks${E}[39m" "  2. Stay" " Esc to cancel")" ""
 chk "(13) typed '1. buy milk' in the box → still a draft" "$(printf '%s\n' "$OLD" "${E}[38;5;246m${RULE}" "${E}[39m${P}1. buy milk" "${E}[38;5;246m${RULE}" "  ⏵⏵ bypass permissions on")" "1. buy milk"
+# a numbered draft of several rows sits inside the composer's rules: its later rows are its own, never a menu's (losing it is the worst outcome)
+box2() { printf '%s\n' "$OLD" "${E}[38;5;246m${RULE}" "$@" "${E}[38;5;246m${RULE}" "  ⏵⏵ bypass permissions on"; }
+chk "(12a) 2-row numbered draft → the draft"     "$(box2 "${E}[39m❯ 1. step one" "  2. step two")" "1. step one"
+chk "(12b) 3-row numbered draft → the draft"     "$(box2 "${E}[39m❯ 1. a" "  2. b" "  3. c")" "1. a"
+chk "(12c) wrapped numbered item → the draft"    "$(box2 "${E}[39m❯ 1. a long item that wraps" "  2. second")" "1. a long item that wraps"
+chk "(12d) '1. note' + a row 'Esc to cancel the run' in the box → the draft" "$(box2 "${E}[39m❯ 1. note" "  Esc to cancel the run")" "1. note"
+chk "(12e) '1. note' + a row 'Enter to confirm' in the box → the draft"      "$(box2 "${E}[39m❯ 1. note" "  Enter to confirm")" "1. note"
+chk "(12f) exit dialog, option 2 selected → no draft" "$(printf '%s\n' "$OLD" "${E}[38;5;246m${RULE}" " Background work is running" "  1. Exit and stop tasks" "${E}[36m❯ 2. Stay${E}[39m" " Esc to cancel")" ""
+chk "(12g) permission menu → no draft"           "$(printf '%s\n' "$OLD" "${E}[38;5;246m${RULE}" " Do you want to proceed?" "${E}[36m❯ 1. Yes${E}[39m" "  2. Yes, and don't ask again" "  3. No, and tell Claude what to do differently" "" " Esc to cancel")" ""
 chk "(12) ❯ box with text, old prompt above → the box's text"       "$(printf '%s\n' "$OLD" "" "${E}[38;5;246m${RULE}" "${E}[39m${P}my unsent note" "${E}[38;5;246m${RULE}" "  ⏵⏵ bypass permissions on")" "my unsent note"
 chk "(13) an output rule and a ! line right under it, an empty ❯ box below → no draft" "$(printf '%s\n' "${E}[38;5;246m${RULE}" "! warning: something" "" "${E}[38;5;246m${RULE}" "${E}[39m${P}" "${E}[38;5;246m${RULE}" "  ⏵⏵ bypass permissions on")" ""
 FOOT="${E}[39m  ${E}[38;5;211m! for shell mode${E}[39m"
