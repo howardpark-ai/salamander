@@ -312,3 +312,80 @@ def test_what_the_bar_draws_holds_on_its_fill_and_the_bar_stands_apart_from_the_
         assert ratio(fg, b["hover"]) >= 4.5, (theme, name, ratio(fg, b["hover"]))
     assert ratio(b["line"], t["--bg"]) >= 2.4, theme    # the line under the bar against the thread: 2.4:1 in light, 3.7:1 in dark (it was 1.2 and 1.3)
     assert ratio(b["bg"], t["--bg"]) >= 1.1, theme      # the fill against the thread: 1.12:1 in light, 1.35:1 in dark (it was 1.05 and 1.10)
+
+
+# the v3 bar's words and icons are the body text's colour, and the open list's cards are darker in the dark theme
+BAR_SHEET = (STATIC / "v3-bar.css").read_text(encoding="utf-8")
+
+
+def _decls(sheet: str, selector: str) -> str:
+    """The declarations of the rule whose selector list is exactly `selector` (a line of its own up to the first brace)."""
+    m = re.search(r"(?:^|\n)" + re.escape(selector) + r"\s*\{([^}]*)\}", sheet)
+    assert m, selector
+    return re.sub(r"/\*.*?\*/", "", m.group(1), flags=re.S)
+
+
+def _color(sheet: str, selector: str) -> str | None:
+    m = re.search(r"(?:^|[;\s])color:\s*([^;]+);", _decls(sheet, selector))
+    return m.group(1).strip() if m else None
+
+
+def test_the_bars_tabs_and_icons_use_the_text_colour_not_the_muted_one():
+    for sel in ("#chat-strip-wait .wait-tab", "#chat-strip-wait .wait-tab.zero", "#chat-strip-wait .wait-help"):
+        assert _color(CSS, sel) == "var(--text)", sel
+    assert "var(--text)" in _decls(CSS, '#chat-strip-wait .wait-tab[data-list="onit"]::before')    # the "on it" circle
+    assert "var(--muted)" not in _decls(CSS, '#chat-strip-wait .wait-tab[data-list="onit"]::before')
+    assert "var(--faint)" not in _decls(CSS, "#chat-strip-wait .wait-tab.zero::before")           # an empty tab's dot
+    assert "bar-faint" not in BAR_SHEET and "--bar-faint" not in CSS
+    assert 'html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab.zero' not in BAR_SHEET          # no zero-tab grey in the bar sheet
+    assert _color(BAR_SHEET, 'html[data-ui="v3"] #v3-bar #shell-btn') == "var(--text)"
+    assert _color(BAR_SHEET, 'html[data-ui="v3"] #v3-bar #menu-reload:not([hidden]),\nhtml[data-ui="v3"] #v3-bar #top-menu-btn:not([hidden])') == "var(--text)"
+
+
+def _resolve(theme: dict[str, str], value: str) -> str:
+    m = re.fullmatch(r"var\((--[a-z-]+)\)", value.strip())
+    return theme[m.group(1)] if m else value.strip()
+
+
+def _card(theme: str, which: str = "") -> str:
+    """The open list's card fill in the v3 bar: the strip tint at the strip percent into the bar's fill (v3-bar.css, --strip-row)."""
+    t = {**THEMES[theme]}
+    b = _bar(theme)
+    pct = float(t[f"--strip-{which}pct"].rstrip("%"))
+    return mix(_resolve(t, t["--strip-tint"]), pct, b["bg"])
+
+
+@pytest.mark.parametrize("theme", list(THEMES))
+def test_the_card_tokens_are_in_all_three_theme_blocks_and_the_bar_sheet_reads_them(theme):
+    for block in (THEMES[theme], DARK_ATTR if theme == "dark" else THEMES["light"]):
+        assert {"--strip-tint", "--strip-pct", "--strip-hover-pct"} <= set(block), theme
+    row = _decls(BAR_SHEET, 'html[data-ui="v3"] #v3-bar #chat-strip-wait')
+    assert "--strip-row: color-mix(in srgb, var(--strip-tint) var(--strip-pct), var(--bar-bg))" in row
+    assert "--strip-row-hover: color-mix(in srgb, var(--strip-tint) var(--strip-hover-pct), var(--bar-bg))" in row
+
+
+def test_the_dark_cards_are_darker_than_they_were_and_the_light_ones_are_as_they_were():
+    for theme in THEMES:
+        t, b = THEMES[theme], _bar(theme)
+        was = mix(t["--text"], 10, b["bg"])                  # the card as shipped: the text colour 10% into the bar's fill
+        now = _card(theme)
+        if theme == "dark":
+            assert _lum(now) < _lum(was) * 0.6, (now, was)   # clearly darker, not a shade
+            assert _lum(now) < _lum(b["bg"]), "a card is darker than the bar it sits on"
+        else:
+            assert now == was, theme
+
+
+@pytest.mark.parametrize("theme", list(THEMES))
+def test_the_cards_stand_apart_from_the_thread_and_their_text_holds(theme):
+    t = THEMES[theme]
+    for which in ("", "hover-"):
+        card = _card(theme, which)
+        assert card != t["--bg"] and ratio(card, t["--bg"]) >= 1.05, (theme, which, card, ratio(card, t["--bg"]))
+        assert ratio(t["--text"], card) >= 4.5, (theme, which, ratio(t["--text"], card))    # the card's line, in both themes
+        if theme == "dark":                                  # the state word and the since text: the dimmer card must keep them readable
+            for name in ("--muted", "--faint"):
+                assert ratio(t[name], card) >= 4.5, (theme, which, name, ratio(t[name], card))
+    if theme == "dark":
+        assert ratio(_card(theme), _bar(theme)["bg"]) >= 1.05    # a card is told from the bar under it (its border helps)
+    # the light cards are the shipped ones (the light muted words on them are 4.1:1 there, as before; this change does not touch them)
