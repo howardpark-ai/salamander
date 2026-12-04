@@ -635,8 +635,8 @@ function chatTabKeys(e) {
 // the pinned bar and its two lists, the owner's moves and the session's own lines: not drawn with nothing in either; a list shows only while it is opened
 function paintChatWait() {
   const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [];
-  const shown = n > 0 || onIt.length > 0, open = chatView.waitOpen && shown;
-  $("#chat-strip-wait").hidden = !shown;
+  const open = chatView.waitOpen;
+  $("#chat-strip-wait").hidden = false;   // the bar and both tabs are there at 0 too (an empty list opens to its empty line)
   u.wait.hidden = !(open && chatView.waitTab === "move");
   const group = chatGroupName(d.group);
   u.moveLine.textContent = tl("chat.strip.line", { n, group });

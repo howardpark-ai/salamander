@@ -123,8 +123,8 @@ def test_what_waits_on_the_owner_is_in_a_pinned_bar_before_the_strip_in_the_pane
     assert "wait-chev" not in build and "wait-chev" not in STYLE, "no chevron button at the far end: each tab carries its own"
     assert 'class: "wait", id: "chat-strip-wait-panel", hidden: true' in build and 'class: "wait", id: "chat-strip-onit-panel", hidden: true' in build, "a page load starts closed"
     paint = body_of(APP_JS, "function paintChatWait()")
-    assert '$("#chat-strip-wait").hidden = !shown;' in paint and '"chat.strip.line"' in paint and '"aria-expanded"' in body_of(APP_JS, "function paintChatBar(")
-    assert "shown = n > 0 || onIt.length > 0" in paint, "nothing in either list: nothing is pinned"
+    assert '$("#chat-strip-wait").hidden = false;' in paint and '"chat.strip.line"' in paint and '"aria-expanded"' in body_of(APP_JS, "function paintChatBar(")
+    assert "shown" not in paint and "length > 0" not in paint, "both lists empty: the bar and both tabs still show (a count of 0 never hides them)"
 
 
 def test_the_composer_is_sala_s_own_and_nothing_here_draws_another():
