@@ -10,7 +10,7 @@ second list is what the chat session has promised to report back and has not yet
     End move between the tabs and Enter or Space open the one reached;
   - a row: the topic as plain text (no id, no link, no name) and, at the end of the same single line, its time since in the page's own relative words ("3 min ago",
     a small muted label; amber past 3 hours, red past 24), no "new" tag; the title shrinks with an ellipsis and the row never wraps (1280, 390, 360 px; 44 px on a
-    touch screen); the exact time is on the row's tooltip; the late count over the list; with nothing in progress the tab is a quiet 0 and the list says so; with both lists empty nothing is drawn;
+    touch screen); the exact time is on the row's tooltip; the late count over the list; with nothing in progress the tab is a quiet 0 and the list says so; with both lists empty the bar stays, both tabs reading 0;
   - a line the session marks done leaves this list (it moves to the "my turn" list, with its confirm button; test_chat_motion_done.py), and the count and the dot
     follow; nothing of the lines is drawn anywhere else in the strip;
   - the list's help line is behind a (?) in the bar, there only while that list is open: a button with an accessible name and aria-expanded, a press shows the line in a
@@ -388,7 +388,7 @@ def test_a_line_taken_off_leaves_the_list_and_the_count_and_the_dot_follow(serve
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_with_nothing_in_progress_the_tab_is_a_quiet_zero_and_with_both_lists_empty_nothing_is_drawn(served, browser, monkeypatch, size):
+def test_with_nothing_in_progress_the_tab_is_a_quiet_zero_and_with_both_lists_empty_both_tabs_stay_at_zero(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size, motion=[])
     s = state(browser)
     assert s["bar"] and [t["text"] for t in s["tabs"]] == ["Your move · 2", "On it · 0"] and [t["zero"] for t in s["tabs"]] == [False, True] and not s["dot"], s
@@ -401,9 +401,10 @@ def test_with_nothing_in_progress_the_tab_is_a_quiet_zero_and_with_both_lists_em
     s = state(browser)
     assert s["pin"] and [t["zero"] for t in s["tabs"]] == [True, False] and s["open"] == [ONIT_PANEL] and browser.evaluate(ROWS)["empty"] is None, s
     change(browser, motion=[])
-    assert wait_for(browser, f"{PIN}.hidden", 10.0)
+    assert wait_for(browser, f"{MOVE_TAB}.textContent.trim() === 'Your move · 0' && {ONIT_TAB}.textContent.trim() === 'On it · 0'", 10.0)
     s = state(browser)
-    assert not s["pin"] and s["h"] == 0, s
+    assert s["pin"] and not browser.evaluate(f"{PIN}.hidden") and s["h"] > 0, s
+    assert [t["text"] for t in s["tabs"]] == ["Your move · 0", "On it · 0"] and [t["zero"] for t in s["tabs"]] == [True, True], s
 
 
 @pytest.mark.parametrize("size", SIZES)
