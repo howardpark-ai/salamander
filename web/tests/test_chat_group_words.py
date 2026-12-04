@@ -37,10 +37,10 @@ SERVED_EN = "Decide"
 SERVED_KO = cp(0xACB0, 0xC815)                # a made-up Korean label for the renamed group
 GROUP = {"en": SERVED_EN, "ko": SERVED_KO}
 
-# the keys that carry the group's name as a parameter: the strip's line, the second list's help line (it says where a done line goes), and the
+# the keys that carry the group's name as a parameter: the strip's line, the first list's empty line, the second list's help line (it says where a done line goes), and the
 # entry's tooltip and chip title
-GROUP_KEYS = {"chat.strip.line", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait.one", "ui.side.chatWait.other"}
-KEY_HEADS = ("chat.strip.", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait")
+GROUP_KEYS = {"chat.strip.line", "chat.wait.none", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait.one", "ui.side.chatWait.other"}
+KEY_HEADS = ("chat.strip.", "chat.wait.none", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait")
 
 
 def piece_of(src: str, pattern: str) -> str:
@@ -70,7 +70,7 @@ const UNREAD_SHOWN_MAX = 9, unreadOf = () => 0, unreadLabel = (n) => tl("app.unr
 let entryOn = true;
 const chatEntryOn = () => entryOn;
 const chatView = { data: null, waitOpen: false, waitTab: "move", waitRove: "move", ui: Object.fromEntries(
-  ["wait", "onit", "onitSum", "onitList", "onitNone", "moveTab", "moveLine", "onitTab", "onitLine", "lateDot", "help", "pop"].map((k) => [k, mkEl()])) };
+  ["wait", "onit", "onitSum", "onitList", "onitNone", "moveNone", "moveTab", "moveLine", "onitTab", "onitLine", "lateDot", "help", "pop"].map((k) => [k, mkEl()])) };
 const chatHelp = () => {};   // opening and shutting the (?) box: not under test here (its lines are: chatHelpParts, chatHelpText)
 %(view)s
 %(group_word)s
@@ -333,5 +333,5 @@ def test_the_served_name_is_drawn_as_text_only_and_the_group_reaches_the_strip_t
 
 def test_the_group_parameter_is_given_only_by_these_calls_of_app_js():
     calls = [line.strip() for line in APP_JS.splitlines() if ("tl(" in line or '["chat.onit.note"' in line) and re.search(r"\{[^}]*\bgroup\b", line)]
-    assert len(calls) == 4, calls      # the tooltip, the chip, the first tab's words, the second list's help line (the second tab's name takes the same place there)
+    assert len(calls) == 5, calls      # the tooltip, the chip, the first tab's words, the first list's empty line, the second list's help line (the second tab's name takes the same place there)
     assert all(any(head in c for head in KEY_HEADS) for c in calls), calls
