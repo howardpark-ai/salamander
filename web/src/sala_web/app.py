@@ -389,6 +389,7 @@ from . import lanenames as LNM
 from . import lanes as LN
 from . import lanestate as LS
 from . import machines as MCH
+from . import itemref as IR
 from . import mockup as MK
 from . import harness as HX
 from . import modbox as MB
@@ -1045,7 +1046,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # Forwarding to the board, off unless SALA_CANVAS_FORWARD is on. Here, after the proxy's sign-in like every answer of this
         # route, and only for GET/HEAD (the 405 above is first). The target is mockup.forward_target's: the configured base and the integer, nothing else.
         if MK.forward_on(await run_in_threadpool(sala_setting, "SALA_CANVAS_FORWARD")):
-            url, why = MK.forward_target(raw, await run_in_threadpool(sala_setting, "SALA_CANVAS_FORWARD_URL"))
+            url, why = MK.forward_target(raw, await run_in_threadpool(sala_setting, "SALA_CANVAS_FORWARD_URL"), IR.other_boards())
             if why:
                 log.warning("canvas forward is on but not used: %s", why)
             if url:
@@ -3131,9 +3132,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
         """?id=<the item as stackshot shows it> -> {"item", "project", "owner", "status"}: what the Discuss link (side?<id>) prefills the form with."""
         raw = (request.query_params.get("id") or "").strip()
         sid = SP.store_id(raw)
-        if not sid:
+        ref = IR.parse(raw) if sid else None
+        if not sid or ref is None:
             return _err(400, "id must be a board item id as stackshot shows it (<board name>#N such as ops#9023, board#N, board-tmp-box#N, sN)")
-        rep = await run_in_threadpool(stackshot.item_facts, sid)
+        # the item's own board (itemref.py): a listed board's name (`pier#7`, the older `pier#s7`) is asked of that board with its token, never of this one
+        # under the same digits; a name that is no listed board is this board's (`board#7`, `ops#9023`), a bare id is this board's by its own store id
+        route = IR.boards().route(ref) if ref.board else None
+        if ref.board and route is None:
+            return JSONResponse({"ok": False, "code": "not-found", "error": f"{raw} is on no board this machine reads"}, status_code=404, headers={"Cache-Control": "no-store"})
+        other = route.board if route else None
+        rep = await run_in_threadpool(stackshot.item_facts, sid, other)
         rows = rep.data.get("items") if rep.status == 200 and isinstance(rep.data, dict) else None
         if not isinstance(rows, dict):
             status, body = PP.failure(rep, "item")

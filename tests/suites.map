@@ -19,9 +19,9 @@
 # `bash tests/suitemap.sh --check` fails a PR when a suite has no line, a tracked file is neither full, none nor on a line, or a
 # line names a file that is gone.
 #
-# full: the shared code and harness every suite runs through (bin/salamander, lib/common.sh and lib/boardlinks.sh and lib/slacksafe.sh, which it sources, lib/api-credit.sh and lib/stackshot-path.sh, which common.sh sources, tests/lib.sh, tests/run.sh,
+# full: the shared code and harness every suite runs through (bin/salamander, lib/common.sh and lib/boardlinks.sh and lib/slacksafe.sh, which it sources (lib/itemweb.py is the helper boardlinks.sh runs when a boards file exists), lib/api-credit.sh and lib/stackshot-path.sh, which common.sh sources, tests/lib.sh, tests/run.sh,
 # tests/fake-claude.c) and the tool that reads this file (tests/suitemap.sh).
-full bin/salamander lib/common.sh lib/api-credit.sh lib/stackshot-path.sh lib/boardlinks.sh lib/slacksafe.sh tests/lib.sh tests/run.sh tests/fake-claude.c tests/suitemap.sh
+full bin/salamander lib/common.sh lib/api-credit.sh lib/stackshot-path.sh lib/boardlinks.sh lib/itemweb.py lib/slacksafe.sh tests/lib.sh tests/run.sh tests/fake-claude.c tests/suitemap.sh
 # The part files of the generated pages (CONTRIBUTING.md, *Generated files*): docs/subcommands.md, web/README.md and tests/help-snapshot.txt are made from them, so a change to a part
 # always comes with the regenerated page in the same pull request, and that page already runs the suites that read it. The parts are plainly not code, so a change to one alone runs no suite.
 none docs/subcommands/* web/readme/* tests/help-snapshots/*

@@ -33,7 +33,6 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import board as B
 from . import itemref as IR
 from . import projpick as PP
 
@@ -130,18 +129,7 @@ class ItemReader:
         path = "items/" + urllib.parse.quote(route.id, safe="")
         if route.board is None:
             return PP._request(self.token_path, self.url_path, "GET", path, None, None, TIMEOUT)
-        # another board: its own token and address, never this machine's (STACKSHOT_URL names the home board only)
-        b = route.board
-        try:
-            if b.token_file is None:
-                raise B.ConfigError("No token is set for that board.")
-            token = B.read_token(b.token_file)
-            base = b.url or (B.read_url(b.url_file) if b.url_file else "")
-        except B.ConfigError as e:
-            return PP.Reply(-1, {"error": str(e)})
-        if not base.startswith(("http://", "https://")):
-            return PP.Reply(-1, {"error": "The address of that board is not set."})
-        return PP._send(f"{base}/client/{path}", "GET", token, None, TIMEOUT)
+        return PP.board_get(route.board, path, None, TIMEOUT)
 
     def read(self, key: object, ref: object = None, home: bool = False) -> tuple[int, dict]:
         """(status, body) for the route. Never raises. `key` is the item's number; `ref` (optional) the reference as written (itemref.py),

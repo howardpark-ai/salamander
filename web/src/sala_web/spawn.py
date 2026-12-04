@@ -57,7 +57,7 @@ NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")   # agent_name_ok: lo
 SEGMENT_RE = NAME_RE                                         # page_key_ok: each segment of <dir>/<slug>[/<sub>…] the same
 ROLES = ("back", "none")   # the form makes no front agent (the installation has one, SALA_CHAT_SESSION). back: a project's lead. none: a session to work with, on no agents map (`op spawn --role none`: nothing is registered, it starts in the home folder)
 EFFORTS = ("low", "medium", "high", "xhigh", "max")          # lib/spawn.sh's list
-ITEM_RE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9_-]*#\d+|[a-z]\d+)$")   # lib/common.sh item_id_ok
+ITEM_RE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9_-]*#[a-z]?\d+|[a-z]\d+)$")   # lib/common.sh item_id_ok (`dev#s7`: a board's name and its older letter number)
 AGENTS_RE = re.compile(r"^[a-z0-9-]+(?:,[a-z0-9-]+)*$")                                      # spawn --agents
 MODEL_RE = re.compile(r"^[A-Za-z0-9._-]+$")                  # spawn's --model check: typed unquoted into the pane's shell
 MODELS = ("opus", "sonnet", "haiku", "fable")                # the family aliases the form offers (the CLI resolves each to the family's latest)
@@ -95,13 +95,14 @@ def name_ok(name: str) -> bool:
 
 def store_id(shown: str) -> str:
     """An item id as stackshot shows it -> the id of its store, which the client API's item-facts takes (pages.py item_key):
-    <board name>#N (ops#9023, board#N) -> gN, a temporary board-tmp-box#N -> lN, an older sN -> sN; "" when it is none of them."""
+    <board name>#N (ops#9023, board#N) -> gN, a temporary board-tmp-box#N -> lN, an older sN or <board name>#sN -> sN; "" when it is none of them."""
     if not isinstance(shown, str) or not ITEM_RE.match(shown):
         return ""
     if shown.startswith("board-tmp-"):
         return "l" + shown.rsplit("#", 1)[1]
     if "#" in shown:
-        return "g" + shown.rsplit("#", 1)[1]
+        n = shown.rsplit("#", 1)[1]
+        return n if n[0].isalpha() else "g" + n
     return shown
 
 
