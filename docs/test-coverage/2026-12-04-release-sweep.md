@@ -1,0 +1,7 @@
+### `tests/release.sh`: the sweep of dropped merge-queue runs (Fri Dec 4th 2026)
+
+The paths guarded: when GitHub's merge queue rebuilds, the runs of the groups it dropped hold runner slots. `release.sh` cancels them (`--sweep-queue`, and inside a release after the enqueue and every 3 minutes of the wait). A wrong answer cancels a live entry's checks, or cancels anything while the queue is unreadable.
+
+Covered, against the fake `gh` (no real run is touched): a run whose head is a queue entry's is kept; a dropped queued or in-progress run older than the grace is cancelled with `force-cancel` and logged once; a dropped run younger than the grace is kept (`SALA_SWEEP_GRACE` sets it); an entry with no head commit, an unreadable queue, a queue answer with no data and a failing run list cancel nothing; an empty queue cancels old runs only; only the `merge_group` event is ever listed; a run of a live head whose branch answers 404 is cancelled, a 500 on the branch read or a null head commit cancels nothing, and the grace holds for it; `--dry-run` names what it would cancel and cancels nothing; an unknown flag is refused and `--help` lists the mode; a release sweeps once after its enqueue, a failing cancel never fails it, and a queue wait of 600 s at a 60 s poll sweeps four times (after the enqueue, then at 180, 360 and 540 s).
+
+Not covered, and why: the real GitHub answers (a 404 of the ref read, `force-cancel` on a queued run) are only seen on a real queue, and the cap of 50 entries (the sweep cancels nothing at 50 or more) has no test.

@@ -61,7 +61,7 @@ A PR passes the required checks (*main is protected at GitHub*, above) by runnin
 
 A PR can also merge through a queue that tests it on top of `main` (and of the entries ahead of it) before `main` moves: GitHub's merge queue, or `sala mq` (`docs/mq.md`). The tests workflow runs for an entry of either one
 (a `merge_group` event, or a push to `queue/**`) with every suite and the web tests, plus `gate` for the sala queue to require (*CI layout*, below). `.github/mergequeue.toml` holds the sala queue's rules. Which way a PR goes in, how to switch
-and what stays out of the repo (the rulesets, the host file) is in `docs/merge-queues.md`; `SALA_RELEASE_MERGE=direct` makes `release.sh` skip the queue question and merge as before.
+and what stays out of the repo (the rulesets, the host file) is in `docs/merge-queues.md`; `SALA_RELEASE_MERGE=direct` makes `release.sh` skip the queue question and merge as before. `release.sh --sweep-queue [--dry-run]` cancels the runs of merge groups GitHub's queue dropped (a release also does it while it waits for the queue).
 
 ## What a deploy does
 
