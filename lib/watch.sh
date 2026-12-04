@@ -1514,6 +1514,7 @@ unset _TICK_PANES_SET _TICK_PANES   # what follows may relaunch panes: it reads 
 # THE OPERATION QUEUE (lib/op.sh): the oldest queued operation starts as its own sala-op-<id> unit, one at a time;
 # a runner that ended without a result is settled. One started here counts as this run's automatic
 # launch (OP_LAUNCHED → AUTO_LAUNCHED below), so no auto-update, auto-relaunch or auto-recycle starts beside it in the same run.
+[ "$CHECK_ONLY" = 1 ] || op_auto_idle_tick   # THE IDLE TICK (lib/op.sh, THE AUTO RETIRE): an auto engineer idle past SALA_OP_AUTOSPAWN_IDLE_MIN whose item is completed has its retire queued here, so the queue below starts it in this run; off with SALA_OP_AUTOSPAWN (default off): nothing is read then
 OP_LAUNCHED=0; [ "$CHECK_ONLY" = 1 ] || op_tick
 # THE RETIRED SALA_MASTER LINE: the watchdog keeps no session of its own, and a SALA_MASTER line left in the
 # config is retired and ignored. It is said once per value, never an error: a changed value says

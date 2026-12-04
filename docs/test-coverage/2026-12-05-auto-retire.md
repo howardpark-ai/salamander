@@ -1,0 +1,13 @@
+### The auto retire and the idle tick: `tests/autospawn.sh` extended (Sat Dec 5th 2026)
+
+The change: `sala op retire NAME --auto --item <board>#N --from stackshot-auto` retires an auto engineer with no owner's words, and sala-watch's idle tick retires one that has been idle `SALA_OP_AUTOSPAWN_IDLE_MIN` minutes (30) with its item completed (`lib/op.sh`, THE AUTO RETIRE). Both ship off: the switch is `SALA_OP_AUTOSPAWN`, default off.
+
+New (`tests/autospawn.sh`, sections "the auto retire door" and "the idle tick"):
+  - the door's refusals for a retire (switch off, `--from` other than `stackshot-auto`, a source that is not allowed, a session's pane) queue nothing; a name with no auto marker, a marker of another item and a name with no live session each get their own exit code (16, 17); words, another flag or a second name are refused with exit 2;
+  - a retire with no `--auto` and no words is still refused, and `--item` with a retire and no `--auto` is refused;
+  - the accepted call: a queued marker with `autoretire=`, `auto=1`, the peer, a tsv line with verb `retire`, the op log line, and a plan that writes nothing;
+  - the runner asks again: the switch turned off after queueing leaves the operation stuck with nothing ended and no `claude -p`;
+  - a run for real against the fake claude: the session ends, the marker goes, the lane row and tsv are as expected;
+  - the idle tick: nothing with the switch off; nothing for an engineer that is busy, idle for too short a time, or whose item is open or unreadable; one queued retire for an idle engineer whose item is completed; no second one while the first is queued; the tick's own call is accepted only from its subshell (`--from sala-watch` from a shell or with the variable exported is refused).
+
+Not covered, and why: a real ssh login for the retire door (the logind stand-in of the spawn section is reused; the real-login section is the spawn's); stackshot's own `get item-record` (a stand-in command answers); help text, the contract's full entry and the mandate wording (a later change).
