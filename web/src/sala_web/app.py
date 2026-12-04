@@ -105,7 +105,7 @@ none itself):
                                   the file the briefing job keeps in sala's state dir (spend.py read_api_limit; null when it is
                                   missing or unreadable)
   GET  /api/account               the signed-in account of this request (account.py), asked of the sign-in proxy with the request's gate cookie:
-                                  {"email": addr | null, "source": bool} (+ "signOut", "switch": the menu rows' paths, when source); source is false (SALA_ACCOUNT_SOURCE
+                                  {"email": addr | null, "source": bool} (+ "signOut", "switch": the menu rows' paths, when source; both /app-signin/signout for the app's own session); source is false (SALA_ACCOUNT_SOURCE
                                   unset, the default) -> no call, email null. Read-only, no-store; a source that fails is a null email
   GET  /api/usage?week=<0|1|2>    the Overview's Usage analysis tab (usage.py): what the Claude Code replies on THIS machine cost, at list prices, over one weekly
                                   range (0 = the running week, 1 and 2 = seven days back each; a week runs from one weekly reset of the subscription lane to the

@@ -43,6 +43,7 @@ SOURCE_ENV = "SALA_ACCOUNT_SOURCE"
 SIGN_OUT_ENV = "SALA_ACCOUNT_SIGN_OUT_PATH"
 SWITCH_ENV = "SALA_ACCOUNT_SWITCH_PATH"
 DEFAULT_SIGN_OUT = "/oauth2/sign_out"
+APP_SIGN_OUT = "/app-signin/signout"   # appgoogle.py: clears the app's cookie, 303 to "/"
 DEFAULT_SWITCH = "/oauth2/sign_out?rd=%2Foauth2%2Fstart"
 USERINFO = "/oauth2/userinfo"
 OK_TTL = 60.0
@@ -192,9 +193,12 @@ class Account:
         """The body of GET /api/account. The gate's answer for the request's gate cookie, else the address of the app's own session cookie (the Android
         app's WebView carries that one and no gate cookie); a request with neither has no address."""
         src = source()
-        email = (self.email_of(cookie_header) or (self.app_email(cookie_header) if self.app_email else None)) if src else None
-        out: dict = {"email": email, "source": bool(src)}
-        if src:
+        gate = self.email_of(cookie_header) if src else None
+        app = (self.app_email(cookie_header) if self.app_email else None) if src and not gate else None
+        out: dict = {"email": gate or app, "source": bool(src)}
+        if app:   # the app's session, not the gate's: both rows end it and land on the app's own sign-in (the WebView cannot take the gate's)
+            out["signOut"] = out["switch"] = APP_SIGN_OUT
+        elif src:
             out["signOut"] = path_setting(SIGN_OUT_ENV, DEFAULT_SIGN_OUT)
             out["switch"] = path_setting(SWITCH_ENV, DEFAULT_SWITCH)
         return out

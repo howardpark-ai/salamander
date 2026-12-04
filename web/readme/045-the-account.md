@@ -18,6 +18,11 @@ cookie that answers, `GET /api/account` reads the address of that cookie (signed
 the app signed in with. The gate's answer wins when there is one. A request with neither, a forged or expired app cookie, or a server with no app sign-in
 has no address, and with no account source the section stays off as before.
 
+When the address came from the app's cookie, `signOut` and `switch` are both `/app-signin/signout` and not the proxy's paths: the gate's sign-in cannot run in
+a WebView (Google refuses it there) and the proxy's sign-out would leave the app's cookie in place. That path (`GET`, behind the gate, 404 with the app sign-in
+off) expires `__Host-sala_app` and answers a 303 to `/`, where the app has no session and shows its own sign-in with Google's account picker, so **Switch
+account** in the app is a sign-out that lands on the picker. The app keeps no address.
+
 Settings (the environment, else a line `NAME=value` of sala's config file; read on each request, so a change needs no restart):
 
 | Setting | Default | What it is |

@@ -349,6 +349,14 @@ def routes(g: AppGoogle) -> list[Route]:
             return Response(status_code=401, headers=appsignin.HEADERS)
         return Response(status_code=200, headers={**appsignin.HEADERS, "X-Auth-Request-Email": email})
 
+    async def signout(request: Request) -> Response:
+        # the app's Sign out and Switch account: the WebView cannot take the gate's sign-in (Google refuses it there), so both end the app's own session and
+        # land on "/", where the gate answers 401 and the app shows its own sign-in. Nothing is stored; a cookie that is not good clears the same way.
+        if not g.on:
+            return off()
+        return Response(status_code=303, headers={**appsignin.HEADERS, "Location": "/",
+                        "Set-Cookie": f"{COOKIE}=; Secure; HttpOnly; Path=/; SameSite=Lax; {appsignin.COOKIE_AGE_ATTR}=0"})
+
     def only(method, handler, path):
         async def view(request: Request) -> Response:
             if request.method != method:
@@ -360,4 +368,5 @@ def routes(g: AppGoogle) -> list[Route]:
         only("POST", nonce, "/app-signin/nonce"),
         only("POST", google, "/app-signin/google"),
         only("GET", verify, "/app-signin/verify"),
+        only("GET", signout, "/app-signin/signout"),
     ]
