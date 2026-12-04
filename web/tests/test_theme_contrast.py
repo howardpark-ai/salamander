@@ -364,31 +364,39 @@ def test_the_card_tokens_are_in_all_three_theme_blocks_and_the_bar_sheet_reads_t
     assert "--strip-row-hover: color-mix(in srgb, var(--strip-tint) var(--strip-hover-pct), var(--bar-bg))" in row
 
 
-def test_the_dark_cards_are_darker_than_they_were_and_the_light_ones_are_as_they_were():
+def _card_words(theme: str, name: str) -> str:
+    """A word colour as the card draws it: the page's token pulled --strip-pull of the way to --text (style.css, --strip-<name>)."""
+    t = THEMES[theme]
+    return mix(t["--text"], float(t["--strip-pull"].rstrip("%")), t[name])
+
+
+def test_the_cards_are_darker_than_they_were_in_both_themes():
     for theme in THEMES:
         t, b = THEMES[theme], _bar(theme)
         was = mix(t["--text"], 10, b["bg"])                  # the card as shipped: the text colour 10% into the bar's fill
-        now = _card(theme)
-        if theme == "dark":
-            assert _lum(now) < _lum(was) * 0.6, (now, was)   # clearly darker, not a shade
-            assert _lum(now) < _lum(b["bg"]), "a card is darker than the bar it sits on"
-        else:
-            assert now == was, theme
+        for which, old_pct in (("", 10), ("hover-", 16)):
+            assert _lum(_card(theme, which)) < _lum(mix(t["--text"], old_pct, b["bg"])) * (0.6 if theme == "dark" else 0.95), (theme, which)
+        assert _lum(_card(theme)) < _lum(was), theme
+    assert _lum(_card("dark")) < _lum(_bar("dark")["bg"]), "a dark card is darker than the bar it sits on"
 
 
 @pytest.mark.parametrize("theme", list(THEMES))
-def test_the_cards_stand_apart_from_the_thread_and_their_text_holds(theme):
+def test_the_cards_stand_apart_from_the_thread_and_all_their_text_holds(theme):
     t = THEMES[theme]
+    sheet = _decls(CSS, "#chat-strip-wait .wait-row")        # the card's scope takes the pulled words, the page-wide tokens stay
+    for tok in ("muted", "faint", "link", "warn", "waiting"):
+        assert f"--{tok}: var(--strip-{tok});" in sheet, tok
+        assert f"--strip-{tok}: color-mix(in srgb, var(--text) var(--strip-pull), var(--{tok}))" in CSS, tok
     for which in ("", "hover-"):
         card = _card(theme, which)
         assert card != t["--bg"] and ratio(card, t["--bg"]) >= 1.05, (theme, which, card, ratio(card, t["--bg"]))
-        assert ratio(t["--text"], card) >= 4.5, (theme, which, ratio(t["--text"], card))    # the card's line, in both themes
-        if theme == "dark":                                  # the state word and the since text: the dimmer card must keep them readable
-            for name in ("--muted", "--faint"):
-                assert ratio(t[name], card) >= 4.5, (theme, which, name, ratio(t[name], card))
-    if theme == "dark":
-        assert ratio(_card(theme), _bar(theme)["bg"]) >= 1.05    # a card is told from the bar under it (its border helps)
-    # the light cards are the shipped ones (the light muted words on them are 4.1:1 there, as before; this change does not touch them)
+        assert ratio(t["--text"], card) >= 4.5, (theme, which, ratio(t["--text"], card))    # the title and the id
+        for name in ("--muted", "--faint", "--link", "--warn", "--waiting"):
+            words = _card_words(theme, name)
+            assert ratio(words, card) >= 4.5, (theme, which, name, words, card, ratio(words, card))
+    assert ratio(_card(theme), _bar(theme)["bg"]) >= 1.05    # a card is told from the bar under it (its border helps)
+    # the tab's dot (--waiting) and the late dot (--warn) are status colours, outside the cards: they keep the page-wide tokens
+    assert "background: var(--waiting)" in _decls(CSS, '#chat-strip-wait .wait-tab::before') and "background: var(--warn)" in _decls(CSS, "#chat-strip-wait .wait-latedot")
 
 
 @pytest.mark.parametrize("theme", list(THEMES))
