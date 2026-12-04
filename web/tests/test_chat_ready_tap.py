@@ -336,15 +336,16 @@ def test_a_tap_turn_is_not_edited_whatever_its_state(env, lines):
 # ── the turn names its item with its board ─────────────────────────────────────────────────────────────────
 HOME_TURN = TURN.replace(f"ready · {LINE}", f"ready · demo#2386 · {LINE}")
 DEV_TURN = TURN.replace(f"ready · {LINE}", f"ready · demo-dev#s441 · {LINE}")
+DEV_TURN_PLAIN = TURN.replace(f"ready · {LINE}", f"ready · demo-dev#71 · {LINE}")      # the dev board's number with no letter: the same digits as a home item
 
 
-@pytest.mark.parametrize("turn, ref", [(HOME_TURN, "demo#2386"), (DEV_TURN, "demo-dev#s441"), (TURN, None), (OLD_TURN, None)])
+@pytest.mark.parametrize("turn, ref", [(HOME_TURN, "demo#2386"), (DEV_TURN, "demo-dev#s441"), (DEV_TURN_PLAIN, "demo-dev#71"), (TURN, None), (OLD_TURN, None)])
 def test_the_server_reads_the_item_reference_and_the_line_of_every_shape(turn, ref):
     assert OB.ready_tap_line(turn) == LINE and OB.ready_tap_ref(turn) == ref
     assert OB.ready_tap_names(turn, LINE)
 
 
-@pytest.mark.parametrize("turn", [HOME_TURN, DEV_TURN])
+@pytest.mark.parametrize("turn", [HOME_TURN, DEV_TURN, DEV_TURN_PLAIN])
 def test_a_tap_with_the_board_qualified_reference_is_typed_as_it_came_and_the_line_leaves(env, lines, turn):
     r = env.post(turn, reply=TAP, cid="c1")
     assert r.status_code == 200, r.text
@@ -353,6 +354,14 @@ def test_a_tap_with_the_board_qualified_reference_is_typed_as_it_came_and_the_li
     append(transcript(env), [user_line(turn, m["sentAt"] + 400, "00000000-0000-4000-8000-000000000004")])
     assert until(lambda: env.states() == [(turn, "delivered", None)]), env.states()
     assert until(lambda: lines() == without_tapped()), lines()
+
+
+@pytest.mark.parametrize("stored, named", [("demo-dev#s77", "demo-dev#s77"), ("s77", "s77"), ("demo-dev#77", "demo-dev#77"), ("77", "board" + "#77")])
+def test_the_turn_of_a_row_names_the_board_of_its_item_whose_number_another_board_shares(stored, named):
+    # the page names `item.ref || item.id` (app.js): a dev line's turn carries the dev reference, a bare number the home board's older `board` form
+    item = CP.with_item({"text": LINE, "at": 1, "item": stored}, {}, "https://home.example.test/harbor")["item"]
+    turn = TURN.replace(f"ready · {LINE}", f"ready · {item.get('ref') or item['id']} · {LINE}")
+    assert OB.ready_tap_ref(turn) == named and OB.ready_tap_line(turn) == LINE
 
 
 LOOKALIKES = [
@@ -378,7 +387,7 @@ def test_the_page_words_the_turn_with_the_reference_as_the_server_reads_it():
     prog = f"""global.window = {{}}; global.document = {{ addEventListener() {{}} }};
       require({json.dumps(str(AP.STATIC / 'waiting.js'))});
       const W = window.SalaWaiting;
-      console.log(JSON.stringify([W.readyTapText({json.dumps(LINE)}, "09:05 KST", "demo#2386"), W.readyTapText({json.dumps(LINE)}, "09:05 KST", "demo-dev#s441"), W.readyTapText({json.dumps(LINE)}, "09:05 KST", "")]));"""
+      console.log(JSON.stringify([W.readyTapText({json.dumps(LINE)}, "09:05 KST", "demo#2386"), W.readyTapText({json.dumps(LINE)}, "09:05 KST", "demo-dev#s441"), W.readyTapText({json.dumps(LINE)}, "09:05 KST", ""), W.readyTapText({json.dumps(LINE)}, "09:05 KST", "demo-dev#71")]));"""
     out = json.loads(subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=60, check=True).stdout)
-    assert out == [HOME_TURN, DEV_TURN, TURN]
-    assert [OB.ready_tap_ref(t) for t in out] == ["demo#2386", "demo-dev#s441", None]
+    assert out == [HOME_TURN, DEV_TURN, TURN, DEV_TURN_PLAIN]
+    assert [OB.ready_tap_ref(t) for t in out] == ["demo#2386", "demo-dev#s441", None, "demo-dev#71"]
