@@ -2,9 +2,9 @@
 
 The chat session (SALA_CHAT_SESSION) keeps back every turn its owner did not start (chatturns.py is the rule, chatkeep.Keeper draws the thread from it):
 a reply to such a turn shows only when it opens with the owner's mark, `[for <owner>]`. The count follows the same rule, because a number the page
-cannot explain is worse than none: an unmarked reply to a turn something else started (another session, the board, sala, a background task, a hook)
-shows nothing to the owner, so it is no unread reply and moves no marker. A reply counts when it is a reply (chatturns.reply_of: the closing text of a
-turn, not narration before a tool call, not a line still being written while the session works) and the chat view shows it:
+cannot explain is worse than none: an unmarked reply to a turn something else started (another session, the board, sala, a hook)
+shows nothing to the owner, so it is no unread reply and moves no marker. A background task's turn is the exception: its text reply shows, but a
+mark alone or no text does not. A reply counts when it is a reply (chatturns.reply_of: the closing text of a turn, not narration before a tool call, not a line still being written while the session works) and the chat view shows it:
 
   - a reply in a turn the owner started (or spoke into), and
   - a reply that opens with the owner's mark (and says more than the mark) in a turn something else started.
