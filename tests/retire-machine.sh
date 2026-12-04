@@ -220,7 +220,7 @@ PY
 
 echo "== a run that stops part-way keeps its manifest and says so"
 build
-rm -f "$FS/box-d-os.lock"; python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "$FS/box-d-os.lock"
+rm -f "$FS/box-d-os.lock"; (cd "$FS" && python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' box-d-os.lock)   # a relative name: a socket path over 107 bytes does not bind, and a runner's TMPDIR can be long
 rm_run "${ARGS[@]}"
 b=$(ls -d "$BK"/box-d-* 2>/dev/null | head -1)
 [ "$rc" = 1 ] && has "$out" "stopped at $FS/box-d-os.lock" && has "$out" "did not finish" && ! has "$out" "hit remain" && ok "exit 1, the place that failed is named, the sentence says the run did not finish" || bad "abort: rc=$rc $out"
