@@ -95,7 +95,7 @@ def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=N
     the header's bare name, nor the stream before one has shown the loading line. The delays alone do not order these: a slow server or a late frame undoes them."""
     req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"lang": lang}).encode(), method="PUT",
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=10) as r:
+    with urllib.request.urlopen(req, timeout=60) as r:
         assert r.status == 200
     monkeypatch.setenv("SALA_CHAT_NAME", LABEL)
     real = APP.RevalidatedStatic.get_response
@@ -113,7 +113,7 @@ def prepare(browser, served, monkeypatch, lang="en", fail=(), extra=(), broken=N
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": source})
 
 
-def until(browser, expr: str, secs: float = 25.0) -> None:
+def until(browser, expr: str, secs: float = 90.0) -> None:   # a bound for a machine under load: it ends as soon as the condition holds
     end, last = time.time() + secs, None
     while time.time() < end:
         try:
@@ -128,7 +128,7 @@ def until(browser, expr: str, secs: float = 25.0) -> None:
 
 def chat_hop(served) -> str:
     """/chat is the page itself (the chat view, no redirect); this gives the old page's address of the same session ("s/<name>", which the old page draws as the chat view)."""
-    with urllib.request.urlopen(served["url"] + "/chat", timeout=20) as r:
+    with urllib.request.urlopen(served["url"] + "/chat", timeout=60) as r:
         assert r.status == 200 and r.geturl() == served["url"] + "/chat", r.geturl()
     return "s/" + NAME
 
