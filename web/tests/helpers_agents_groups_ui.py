@@ -7,10 +7,10 @@ from helpers_board_items_ui import wait_for
 SLEPT = "2026-11-22T06:10:00Z"
 
 
-def row(name, role, *, status="idle", lane="subscription-1", surface=None, project="alpha", model="claude-opus-5-5", effort="high", sleeping=None):
+def row(name, role, *, status="idle", lane="subscription-1", surface=None, project="alpha", model="claude-opus-5-5", effort="high", sleeping=None, board="home"):
     d = {"name": name, "pid": 0 if sleeping else 1, "sessionId": name, "scope": "example", "project": ("projects/" + project) if project else None,
          "projectTitle": project or None, "role": role, "status": status, "lane": lane, "model": model, "effort": effort,
-         "modelSource": "launch", "effortSource": "launch", "modelAlias": None}
+         "modelSource": "launch", "effortSource": "launch", "modelAlias": None, "board": board}
     if surface:
         d["surface"] = surface
     if sleeping:

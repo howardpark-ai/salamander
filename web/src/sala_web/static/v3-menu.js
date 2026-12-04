@@ -225,7 +225,10 @@
   /* ---- the sidebar: the search box under the Screens (v3-rail.js puts the wordmark and the Screens above it and the session list under it), the foot below
      everything. The tip box is in the body: the sidebar and the menu both open it, and the sidebar clips what is inside it ---- */
   side.append(sSearch, foot);
-  foot.append(sAccount, sView, sSettings, sAdvanced);   // the Fleet tools (v3-advanced.js) follow the switch, the version line (v3.js) is last
+  // Advanced is the owner's (owner.py): the server marks the page data-owner="0" for any other account, and then the switch is not in the page at all
+  // (v3-advanced.js builds the Fleet tools after it, so with no switch there is no group either)
+  foot.append(sAccount, sView, sSettings);   // the Fleet tools (v3-advanced.js) follow the switch, the version line (v3.js) is last
+  if (document.documentElement.dataset.owner !== "0") foot.append(sAdvanced);
   document.body.append(tip);
 
   // what the entries show is read when the sidebar is painted (v3-rail.js calls it): the saved switch (the page's copy of the prefs), the pressed colour, the account

@@ -24,14 +24,15 @@ WIDTHS = [1920, 1280, 1024, 900, 761, 760, 390, 320]
 LONG_LANE = "example-lane-with-a-very-long-name-for-the-width-test"
 LONG_MODEL = "example-model-with-a-very-long-identifier-for-the-width-test-20261101"
 LONG_NAME = "example-width-check-agent-with-a-very-long-name-that-keeps-going-for-the-test-"
+LONG_BOARD = "example-board-with-a-very-long-name-for-the-width-test"
 
 ROWS = [
     row(LONG_NAME + "front-sala", "front", project="a-project-with-a-rather-long-title-for-the-width-test"),
     row(LONG_NAME + "front-slack", "front", surface="slack", status="needs input", model=LONG_MODEL),
-    row(LONG_NAME + "back", "back", status="shell", lane=LONG_LANE, model="claude-fable-5-1[1m]", effort=None),
+    row(LONG_NAME + "back", "back", status="shell", lane=LONG_LANE, model="claude-fable-5-1[1m]", effort=None, board=LONG_BOARD + " + " + LONG_BOARD),
     row(LONG_NAME + "sleeper", "front", status="sleeping", lane=LONG_LANE, model=LONG_MODEL, sleeping=True),
     row("example-short", "front"),
-    row("example-no-role", "", project=None, model=None, effort=None),
+    row("example-no-role", "", project=None, model=None, effort=None, board="none"),
     row("example-odd-role", "a-role-word-an-old-registry-row-could-carry-that-is-long", status="working"),
 ]
 # the group buttons and what each makes of ROWS (a lane the cards do not know, the long one, is a group of its own)

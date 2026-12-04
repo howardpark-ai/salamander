@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import outbox as OB
 from . import schedules as SCH
 from . import transcript as TR
 
@@ -299,7 +300,7 @@ def _user_text(text: str) -> str:
     m = TR.TAG_RE.match(text)
     if m and m.group(1) not in ("p", "b", "i"):
         return ""
-    return text
+    return OB.ready_tap_short(text) or text   # a tap on a ready row is found, and shown, as the owner sees it (outbox.tap_view), never as the page's instruction
 
 
 def entries(d: dict, subagent: bool = False):

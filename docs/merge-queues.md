@@ -44,11 +44,21 @@ Anything that cannot be read counts as "does not hold". The PR is then enqueued 
 - **What the report says:** a green one ends `· queued twice: the first merge group failed its required checks (<run>, failed jobs: …) · log …`; a second drop for failed checks reads `FAILED at merge queue: removed from the merge queue: the merge group failed its required checks twice, the second time after the one retry (first: <run>…; second: <run>…); …`; any other failure after the retry carries `(this release queued the PR a second time, …)`.
 - **Time:** each pass has its own `SALA_RELEASE_QUEUE_WAIT` from its enqueue, so a release waits at most twice that (4 h at the default) for the queue. A pass ends much sooner when the entry's checks finish; the queue gives them 60 minutes to respond (`check_response_timeout_minutes`, below).
 
+## The queue marker
+
+A PR that `release.sh` is waiting on, for its checks or in GitHub's queue, is not an unqueued PR. So while it waits on an open PR the run keeps one file for it, for a watcher (an alarm for "green and mergeable but not queued") to read:
+
+- **Path:** `<state>/releases/queue/pr-<N>`, next to the release log (`~/.local/state/salamander/releases/pr-<N>.log` by default; `XDG_STATE_HOME` moves both). Plain text, one `key=value` per line.
+- **Keys:** `pr` (the number), `head` (the commit the release is working on), `state` (`checks` while it waits for the checks, `queued` once GitHub accepted the enqueue call; the one retry's second enqueue keeps `queued`), `pid` (the `release.sh` process), `since` (epoch seconds, when the release started waiting), `updated` (epoch seconds of the last write).
+- **Written:** when the checks wait starts, and again, atomically (a temp file in the folder, then `mv -f`), when `state` or `head` changes (the head moves when the PR is pushed to while it waits). Not written for an already merged PR or `--merged`.
+- **Removed:** when the release ends for any reason (pass, failure, SIGINT, SIGTERM), and only when `pid=` is its own. A marker whose pid is alive and not its own belongs to another release of the PR and is left as it is.
+- **Stale:** a release killed hard (SIGKILL, a reboot) leaves its marker. A reader treats a marker whose `pid` is not alive as stale: the PR is not being waited on.
+
 ## What stays outside the repository
 
 Two rulesets and a host file. Ruleset ids are those of the repository the commands below were run against; `<owner>/<repo>` stands for it in them.
 
-**The queue ruleset** (created `disabled`; `bypass_actors` is empty on purpose: nobody, administrators included, merges around the queue). Required checks are the three that branch protection requires:
+**The queue ruleset** (created `disabled`; `bypass_actors` is empty on purpose: nobody, administrators included, merges around the queue). The required check is the one that branch protection requires, `gate` (until the switch, the three it replaces: `changes`, `suites`, `web`):
 
 ```
 gh api repos/<owner>/<repo>/rulesets -X POST --input - <<'JSON'
@@ -155,7 +165,8 @@ Then set the mode back to `off`. Exit codes of `mq wait`: 0 merged, 1 failed, 2 
 - A lone PR is tested twice: its own run (the suites its change reaches) and the queue entry's (every suite); the queue's response timeout is 60 minutes.
 - A PR merged through the queue lands as the very commit the entry's checks ran on, so the push to `main` runs no suite again; `release.sh` deploys that commit.
 - `release.sh --merged <pr>` judges the checks of the merge commit by their newest run: the entry's `suites` and `web` passes, then the push run's `changes` pass and skipped `suites` and `web`, which counts as a pass.
-- Branch protection on `main` stays (`changes`, `suites`, `web`, administrators included), so the required checks apply to the queue's ref and to `main` both.
+- Branch protection on `main` stays (one required check, `gate`, administrators included), so the required check applies to the queue's ref and to `main` both. (The ruleset's switch from `changes`, `suites` and `web` to `gate` follows the change that added this line.)
 - `merge_group.base_sha` is `main`'s head for an entry at the front of the queue; for an entry stacked on another it may be the entry ahead. Either only changes which suites are selected, never whether a required check reports.
+- When GitHub's queue rebuilds (a PR ahead leaves), the runs of the groups it dropped (event `merge_group`) can keep running or sit queued and hold runner slots. `release.sh` sweeps them: right after an enqueue and every 3 minutes of the queue wait, and by hand with `release.sh --sweep-queue [--dry-run]`, it force-cancels the queued or running `merge_group` runs older than 10 minutes (`SALA_SWEEP_GRACE`, seconds) whose head is no queue entry's group or whose `gh-readonly-queue/…` branch no longer exists. It cancels nothing when the queue cannot be read or an entry shows no head commit yet, and a failed cancel never fails a release. The workflow's concurrency block is not used for this: a `merge_group` ref is unique per entry, and one shared group would cancel live entries.
 - Only GitHub's queue and `sala mq` write `gh-readonly-queue/…` and `queue/…` branches; neither is a branch to work on.
 - GitHub's merge queue was proven on Sun Nov 8th 2026: a lone PR went through `release.sh` and merged through the queue.

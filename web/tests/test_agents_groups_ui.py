@@ -34,7 +34,7 @@ def click(browser, sel: str) -> None:
 
 def test_the_list_is_plain_by_default_with_a_surface_column_and_the_project_in_the_names_tooltip(served, browser):
     open_agents(browser, served)
-    assert browser.evaluate("[...document.querySelectorAll('#sp-table th')].map((th) => th.dataset.key)") == ["name", "role", "surface", "status", "model", "effort", "lane"]
+    assert browser.evaluate("[...document.querySelectorAll('#sp-table th')].map((th) => th.dataset.key)") == ["name", "role", "surface", "status", "model", "effort", "lane", "board"]
     assert browser.evaluate("document.querySelectorAll('#sp-table .ag-g').length") == 0 and len(browser.evaluate(SHOWN)) == 1
     assert browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:false"]
     cells = browser.evaluate("""Object.fromEntries([...document.querySelectorAll('#sp-table tbody tr')].map((tr) => { const c = tr.children;
