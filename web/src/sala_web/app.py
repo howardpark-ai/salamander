@@ -62,7 +62,9 @@ none itself):
                                   (state_dir/read-state.json, so the phone and the desktop agree; unread.py)
   GET  /api/overview              the same sessions as flat rows in sidebar order, each with the model and effort its
                                   pane runs now (its command line, else sala's record, else its latest reply; a bare
-                                  alias resolved to the exact version as the claude binary it runs resolves it)
+                                  alias resolved to the exact version as the claude binary it runs resolves it) and its
+                                  "board": the board whose project record lists the agent (the home board's name, read live
+                                  from stackshot's roles; two joined with " + " if two records list it; "none" if none does)
   GET  /api/lane-names            the lanes' display names as sala says them (lanenames.py): {"lanes": [{"code", "display", "aliases"}]},
                                   from `sala lane names --json`, else the lane-names.json sala writes in its state dir, else the
                                   codes alone (display = code); this app holds no display name of its own, and the page reads each
@@ -378,6 +380,7 @@ from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
 from . import account as ACC
+from . import owner as OW
 from . import credit as CR
 from . import debuglog as DL
 from . import keylog as KL
@@ -879,7 +882,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # every view's address serves this page. s/<name> and lane/<id> are a folder below the app's root, so the page's <base> climbs back up;
         # counted on the path as sent, where a %2F inside a name is no step
         sent = request.scope.get("raw_path") or request.url.path.encode()
-        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui)
+        owner = await run_in_threadpool(owners.is_owner, request)   # owner.py: a page for any other account has no Advanced switch (data-owner="0")
+        return _page("index.html", base="../" * (sent.split(b"?")[0].count(b"/") - 1) or "./", ui=ui, owner=owner)
 
     async def session_page(request: Request, ui: str = "") -> Response:
         # the route takes any rest, since a name may hold "/" (sent as %2F, decoded before routing)
@@ -982,7 +986,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(409, "no done line to confirm (not done, already confirmed, or no such line)")
         return JSONResponse({"ok": True})
 
-    def _page(name: str, base: str = "./", ui: str = "") -> Response:
+    def _page(name: str, base: str = "./", ui: str = "", owner: bool = True) -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
         suffix = brand_suffix()
         brand = htmllib.escape("salamander : " + suffix if suffix else "salamander")
@@ -990,7 +994,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = ((STATIC / name).read_text().replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", _read_prefs(prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
-                .replace("{{base}}", base).replace("{{ui}}", f' data-ui="{ui}"' if ui else "")
+                .replace("{{base}}", base).replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"'))
                 .replace("{{pre}}", {"old": "old/"}.get(ui, "")))   # the markup's own links to the page's views carry the page's address prefix
         # the v3 script and style sheet are in the /v3 page only: the old page is the markup without them, byte for byte. The old menu's row
         # that opens /v3 is in the old page only (the /v3 menu has its own row to /old/: v3-menu.js)
@@ -1103,7 +1107,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
                              "rolesError": roles.last_error})
 
     def _overview_rows(r: dict[str, dict], types: dict[str, str] | None) -> list[dict]:
-        rows = S.overview_rows(_live_and_sleeping(), r, S.side_records(settings.sala_state_dir / "side"), types)
+        # the project record is the home board's: an agent the roles map gives a project is on that board
+        rows = S.overview_rows(_live_and_sleeping(), r, S.side_records(settings.sala_state_dir / "side"), types,
+                               S.agent_boards({settings.home_board or "board": r}))
         records = S.sala_models(settings.sala_models)  # read once per poll; {} when sala keeps no record
         # what the CLI follows with no flag and no record: the default lane's settings.json, as the New session
         # form reads it; one small file, read once per poll like the record ("" for what it cannot read: no default)
@@ -1385,16 +1391,17 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 d = await run_in_threadpool(TR.read_around, path, s.session_id, around, n)
             except TR.BadCursor as e:
                 return _err(400, str(e))
+            d["messages"] = OB.tap_view(d["messages"])
             return JSONResponse({"session": s.to_json(), **d})
         if after is not None:
             try:
                 msgs, cursor, at_end = await run_in_threadpool(TR.read_after, path, s.session_id, after, n)
             except TR.BadCursor as e:
                 return _err(400, str(e))
-            return JSONResponse({"session": s.to_json(), "messages": msgs, "after": cursor, "end": at_end})
+            return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "after": cursor, "end": at_end})
         if before is None:
             msgs, cursor, off = await run_in_threadpool(TR.read_tail_page, path, s.session_id, n)
-            return JSONResponse({"session": s.to_json(), "messages": msgs, "offset": off, "path": str(path),
+            return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "offset": off, "path": str(path),
                                  "before": cursor, "start": cursor == 0})
         # an older page: the messages that end before the cursor a page gave (a byte offset into this session's own
         # transcript; the path is the server's, never the client's)
@@ -1402,7 +1409,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             msgs, cursor, at_start = await run_in_threadpool(TR.read_before, path, s.session_id, before, n)
         except TR.BadCursor as e:
             return _err(400, str(e))
-        return JSONResponse({"session": s.to_json(), "messages": msgs, "before": cursor, "start": at_start})
+        return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": at_start})
 
     def _is_chat(s: S.Session) -> bool:
         return bool(s.name) and s.name == chat_session()
@@ -1419,21 +1426,22 @@ def create_app(settings: Settings | None = None) -> Starlette:
             if around is not None:
                 d = await run_in_threadpool(CK.read_around, path, s.session_id, owner, around, n, strict)
                 await run_in_threadpool(CK.with_cards, d["messages"], host)
+                d["messages"] = OB.tap_view(d["messages"])
                 return JSONResponse({"session": s.to_json(), **d})
             if after is not None:
                 msgs, cursor, at_end = await run_in_threadpool(CK.read_after, path, s.session_id, owner, after, n, strict)
                 await run_in_threadpool(CK.with_cards, msgs, host)
-                return JSONResponse({"session": s.to_json(), "messages": msgs, "after": cursor, "end": at_end})
+                return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "after": cursor, "end": at_end})
             if before is None:
                 msgs, cursor, off, _kp = await run_in_threadpool(CK.read_tail_page, path, s.session_id, owner, n, strict)
                 await run_in_threadpool(CK.with_cards, msgs, host)
-                return JSONResponse({"session": s.to_json(), "messages": msgs, "offset": off, "path": str(path),
+                return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "offset": off, "path": str(path),
                                      "before": cursor, "start": cursor == 0})
             msgs, cursor, at_start = await run_in_threadpool(CK.read_before, path, s.session_id, owner, before, n, strict)
             await run_in_threadpool(CK.with_cards, msgs, host)
         except TR.BadCursor as e:
             return _err(400, str(e))
-        return JSONResponse({"session": s.to_json(), "messages": msgs, "before": cursor, "start": at_start})
+        return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": at_start})
 
     async def stream(request: Request) -> Response:
         s0 = _session(request)
@@ -1498,7 +1506,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                                 keeper = None
                                 msgs, cursor, off = await run_in_threadpool(TR.read_tail_page, path, s.session_id, TAIL_N)
                             # before: the cursor for an older page (GET transcript?before=); start: there is none
-                            yield ev("reset", {"session": s.to_json(), "messages": msgs, "before": cursor, "start": cursor == 0})
+                            yield ev("reset", {"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": cursor == 0})
                             announced_empty = False
                             # the reset replaced the chat, the live block with it: ask again from the transcript
                             bang = await run_in_threadpool(TR.bang_running, path)
@@ -1523,7 +1531,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                         else:
                             msgs, off = await run_in_threadpool(TR.read_from, path, s.session_id, off)
                         if msgs:
-                            yield ev("append", {"messages": msgs})
+                            yield ev("append", {"messages": OB.tap_view(msgs)})
                         if off > before:
                             bang = await run_in_threadpool(TR.bang_scan, path, before, off, bang)
                             live_every, idle_looks = LIVE_EVERY if bang else LIVE_LOOK_EVERY, 0
@@ -2478,6 +2486,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
             reply = _reply_ref(name, body["reply"], text)
             if isinstance(reply, Response):
                 return reply
+            if reply.get("ready"):
+                text = OB.normalize_tap(text)   # a tap from a page opened before the English turn: the session gets the current one, never the old Korean question
         try:
             passed = None if reply else await _dialog_pass(s, text, paths)
             if passed is not None:
@@ -2980,7 +2990,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse({"ok": True, "n": n})
 
     async def get_prefs(request: Request) -> Response:
-        return JSONResponse(await run_in_threadpool(_read_prefs, prefs_path), headers={"Cache-Control": "no-store"})
+        prefs = await run_in_threadpool(_read_prefs, prefs_path)
+        if not await run_in_threadpool(owners.is_owner, request):
+            prefs = {**prefs, "v3Advanced": False}   # Advanced is the owner's (owner.py): another account never reads it as on, whatever the file holds
+        return JSONResponse(prefs, headers={"Cache-Control": "no-store"})
 
     async def put_prefs(request: Request) -> Response:
         if _cross_origin(request):
@@ -2999,6 +3012,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         patch = _validate_prefs(body)
         if isinstance(patch, str):
             return _err(400, patch)
+        # the owner check is a thread hop: only a patch that sets Advanced waits on it before the write, so the saves of a quick run of moves (the
+        # card order) keep the order they came in; the answer's own check comes after the write
+        if "v3Advanced" in patch and not await run_in_threadpool(owners.is_owner, request):
+            return OW.refusal()   # the saved Advanced setting is the owner's to change (owner.py)
         async with prefs_lock:
             prefs = await run_in_threadpool(_read_prefs, prefs_path)
             prefs.update(patch)
@@ -3008,7 +3025,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 await run_in_threadpool(_write_prefs, prefs_path, prefs)
             except OSError as e:
                 return _err(500, f"could not save prefs: {e.strerror or e}")
-        return JSONResponse({"ok": True, **prefs})
+        is_owner = await run_in_threadpool(owners.is_owner, request)
+        return JSONResponse({"ok": True, **prefs, **({} if is_owner else {"v3Advanced": False})})
 
     async def post_read(request: Request) -> Response:
         """The owner opened a session: its read marker moves up to its latest reply (unread.py). The server takes the time from
@@ -3446,6 +3464,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
         doc = await run_in_threadpool(account.answer, request.headers.get("cookie"))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
+    owners = OW.Owner(account, app_google)
+
+    def owned(handler):
+        """The owner's routes (owner.py): a request that is not the owner's gets 403 "owner only" and the handler does not run."""
+        async def view(request: Request) -> Response:
+            if not await run_in_threadpool(owners.is_owner, request):
+                return OW.refusal()
+            return await handler(request)
+        return view
+
     routes = [
         # the page (v3) is served at the root and at each view's path; /v3 and /v3/<path> are a 302 to the same path without the prefix; the old page is still served under /old/, unlinked
         Route("/", index_v3),
@@ -3453,9 +3481,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/s/{name:path}", session_page_v3),
         # the old page: the same views under /old/ (static/address.js reads <html data-ui="old"> and puts "old/" in front of every view's path)
         Route("/old", old_root),
-        Route("/old/", index_old),
-        *(Route("/old" + path, index_old) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
-        Route("/old/s/{name:path}", session_page_old),
+        Route("/old/", owned(index_old)),
+        *(Route("/old" + path, owned(index_old)) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
+        Route("/old/s/{name:path}", owned(session_page_old)),
         # the same views under /v3 (static/address.js reads <html data-ui> and puts "v3/" in front of every view's path)
         # the bare /v3 is this same page for every launch; the page opens its default view (static/address.js fallback: the chat view when a chat
         # session is set, else the Overview) by rewriting the address in place, so a saved view (the phone's last one) can still win. No redirect here.
@@ -3486,14 +3514,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/quota", get_quota),
         Route("/api/credit", get_credit),
         Route("/api/spend", get_spend),
-        Route("/api/schedules", get_schedules),
-        Route("/api/machines", get_machines),
-        Route("/api/harness", get_harness),
-        Route("/api/usage", get_usage),
-        Route("/api/usage/digest", get_usage_digest),
-        Route("/api/usage/replies", get_usage_replies),
+        Route("/api/schedules", owned(get_schedules)),
+        Route("/api/machines", owned(get_machines)),
+        Route("/api/harness", owned(get_harness)),
+        Route("/api/usage", owned(get_usage)),
+        Route("/api/usage/digest", owned(get_usage_digest)),
+        Route("/api/usage/replies", owned(get_usage_replies)),
         Route("/api/search", get_search),
-        Route("/api/lanes/{lane}", get_lane),
+        Route("/api/lanes/{lane}", owned(get_lane)),
         Route("/api/board-items", get_board_items),
         Route("/api/v3/item/{key:path}", get_v3_item, methods=["GET"]),
         Route("/api/colors/combos", get_colors_combos),
@@ -3515,9 +3543,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/file-image/{sid}/{uuid}/{i:int}/{k:int}", file_image),
         Route("/api/md-image/{sid}/{uuid}/{i:int}/{n:int}", md_image),
         Route("/api/upload", logged("upload", upload), methods=["POST"]),
-        Route("/api/shell/open", shell_open, methods=["POST"]),
-        Route("/api/shell/keys", shell_keys, methods=["POST"]),
-        Route("/api/shell/keylog", shell_keylog, methods=["POST"]),
+        Route("/api/shell/open", owned(shell_open), methods=["POST"]),
+        Route("/api/shell/keys", owned(shell_keys), methods=["POST"]),
+        Route("/api/shell/keylog", owned(shell_keylog), methods=["POST"]),
         Route("/api/prefs", get_prefs, methods=["GET"]),
         Route("/api/prefs", put_prefs, methods=["PUT"]),
         Route("/api/read", post_read, methods=["POST"]),

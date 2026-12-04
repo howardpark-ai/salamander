@@ -89,6 +89,7 @@ from pathlib import Path
 
 from . import chatkeep as CK
 from . import chatturns as CT
+from . import outbox as OB
 from . import sentimages as SI
 from . import transcript as TR
 
@@ -622,7 +623,7 @@ def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None
             path, sid = (other, session) if other is not None and other.is_file() else (None, sid)
         m = TR.read_entry(path, sid, at) if path is not None else None
         if m is not None and m.get("uuid") not in hold:     # a reply an open ready line holds is not readable here before its row is pressed, as in the thread
-            msgs = CK.with_cards([dict(m)], host)
+            msgs = OB.tap_view(CK.with_cards([dict(m)], host))   # a tap on a ready row is drawn as its short bubble, never as the page's instruction (outbox.tap_view)
     return {"session": name, "messages": msgs, "entry": True, "busy": False,
             "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}
 
@@ -656,6 +657,6 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
             msgs, cursor, at_start = read_before(path, sid, owner, before, n, rest)
             page = {"messages": msgs, "before": cursor, "start": at_start}
         open_ = working and is_open(path, sid, owner)
-    msgs = CK.with_cards([dict(m) for m in page["messages"] if m.get("uuid") not in hold], host)
+    msgs = OB.tap_view(CK.with_cards([dict(m) for m in page["messages"] if m.get("uuid") not in hold], host))   # as in entry_answer
     return {"session": name, **page, "messages": msgs, "busy": working and open_,
             "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}

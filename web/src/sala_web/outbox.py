@@ -286,7 +286,7 @@ def reply_text(line: str, own: str) -> str:
 #   (a line that names no board item has no reference part: `ready \u00b7 <the line>`, and a turn of the page before the reference was added has none either)
 #   <READY_HINT: two English sentences for the session's model>
 # The session answers it as a new question, from live reads; nothing was written ahead. The turn is the page's instruction, not the owner's words:
-# the page never draws it as a bubble, sent or waiting (static/waiting.js isReadyTapText: any user turn that starts with READY_TAP), and it holds no Hangul, which a language hook would read as the owner writing Korean.
+# the page draws only a short bubble of it, `\u21a9 <ref> <line>`, sent or waiting (ready_tap_short; static/waiting.js isReadyTapText: any user turn that starts with READY_TAP), and it holds no Hangul, which a language hook would read as the owner writing Korean.
 # An older page sent a header with the Korean ready word (READY_WORD_OLD) and a Korean question (READY_ASK_OLD) in place of the English ones: such a turn is still a tap.
 READY_TAP = "[ready-tap]"
 READY_WORD = "ready"
@@ -316,6 +316,49 @@ def ready_tap_line(text: str) -> str | None:
     (the current one, the one before the reference was added, or the older Korean one)."""
     p = _ready_parts(text)
     return p[1] if p else None
+
+
+TAP_MARK = "↩"   # the arrow the owner's bubble of a tap starts with (static/waiting.js TAP_MARK)
+
+
+def normalize_tap(text: str) -> str:
+    """A tap's turn of the older shape (the Korean ready word and question, from a page opened before the English turn) as the current shape, with the
+    same time and line and no Korean: what the session is sent and what is stored. Any other text comes back as it is."""
+    m = _READY_TURN_OLD.fullmatch(text)
+    if not m:
+        return text
+    return f"{READY_TAP} {m.group(1)} {READY_WORD} · {m.group(2)}\n{READY_HINT}"
+
+
+def ready_tap_short(text: str) -> str | None:
+    """What the owner sees of a tap's turn: `↩ <reference> <line>` (no reference part when the turn names none), `↩ ready` when the line is empty or the
+    turn is only the tag. None when `text` is no tap's turn (it does not start with READY_TAP). The turn itself is never changed: this is the view
+    of it (tap_view), the same text static/waiting.js readyTapShort makes."""
+    if not text.startswith(READY_TAP):
+        return None
+    p = _ready_parts(text)
+    line = " ".join(p[1].split()) if p else ""
+    if not line:
+        return TAP_MARK + " " + READY_WORD
+    return TAP_MARK + " " + (p[0] + " " if p[0] else "") + line
+
+
+def _is_tap_block(b: dict) -> bool:
+    return b.get("kind") == "text" and isinstance(b.get("text"), str) and b["text"].startswith(READY_TAP)
+
+
+def tap_view(msgs: list[dict]) -> list[dict]:
+    """`msgs` (display messages, transcript.parse_line's shape) as a browser may be given them: a user text block that is a tap's turn (starts with
+    READY_TAP, whatever shape) holds `ready_tap_short` of it instead, so no page, old or new, shows the tap's header, its sentences or the older
+    Korean question. The messages passed in are never changed (they may be cached): a changed one is a copy. The stored transcript and what the
+    session read are untouched. An assistant answer that quotes the tap in its own words is not touched."""
+    out = []
+    for m in msgs:
+        blocks = m.get("blocks") if m.get("role") == "user" else None
+        if blocks and any(_is_tap_block(b) for b in blocks):
+            m = {**m, "blocks": [{**b, "text": ready_tap_short(b["text"]), "truncated": False, "tap": True} if _is_tap_block(b) else b for b in blocks]}
+        out.append(m)
+    return out
 
 
 def ready_tap_ref(text: str) -> str | None:

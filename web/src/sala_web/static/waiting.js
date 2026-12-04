@@ -29,13 +29,22 @@
     (own.trim() ? (/^ {0,3}>/.test(own) ? "\n\n" : "\n") + own : "");
 
   // the turn a tap on a ready row sends, the same text as outbox.py ready_tap_line takes: the row's title with the time it became ready (the English ready word), then two English
-  // sentences for the session's model. It is the page's instruction, not the owner's words: no Hangul in it, and the page draws no bubble for it (isReadyTapText), sent or waiting
+  // sentences for the session's model. It is the page's instruction, not the owner's words: no Hangul in it, and the page draws it only as the short bubble of readyTapShort, sent or waiting
   const READY_HINT = "The owner tapped this ready row. Answer now about this line from live reads, not from memory of what was written earlier: " +
     "start by naming the line in a few words, and give every time relative to now.";
   // `ref` is the line's board item as the row draws it, with its board (demo#2386, demo-dev#s441); none for a line that names no item
   const readyTapText = (line, when, ref) => "[ready-tap] " + when + " ready \u00b7 " + (ref ? ref + " \u00b7 " : "") + line + "\n" + READY_HINT;
   // any user turn that starts with the tag, whatever follows (a turn of an older shape too); a message that only mentions it further in is none
   const isReadyTapText = (t) => /^\[ready-tap\]/.test(String(t || ""));
+  // What the owner sees of a tap's turn, the same text as outbox.py ready_tap_short: "↩ <ref> <line>" (no ref when the turn names none), "↩ ready" when the line is empty.
+  // The server gives the transcript's copy of a tap this way already; a page asks here for its own pending turn, and for a turn it is given raw.
+  const TAP_MARK = "↩";
+  const TAP_HEAD = /^\[ready-tap\][^\n·]*· (?:((?:[A-Za-z][A-Za-z0-9_-]{0,39}#[a-z]?|[a-z])[1-9][0-9]{0,8}) · )?([^\n]*)/;
+  const readyTapShort = (t) => {
+    const m = TAP_HEAD.exec(String(t || ""));
+    const line = m ? m[2].split(/\s+/).filter(Boolean).join(" ") : "";
+    return line ? TAP_MARK + " " + (m[1] ? m[1] + " " : "") + line : TAP_MARK + " ready";
+  };
   const isReadyTap = (p) => !!(p.reply && p.reply.ready) || isReadyTapText(p.sent || p.text);
 
   // a message that waits to be read: any bubble of this page but a failed one and a "!" command's (which nothing reads as a message)
@@ -308,5 +317,5 @@
     toComposer(p);
   }
 
-  window.SalaWaiting = { newCid, replyText, readyTapText, isReadyTapText, isReadyTap, cancelTap, isSlash, waits, active, line, repaint, sync, refresh, tick, unsent, forget, firstSeen, post, retry, edit };
+  window.SalaWaiting = { newCid, replyText, readyTapText, readyTapShort, TAP_MARK, isReadyTapText, isReadyTap, cancelTap, isSlash, waits, active, line, repaint, sync, refresh, tick, unsent, forget, firstSeen, post, retry, edit };
 })();

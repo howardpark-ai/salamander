@@ -124,7 +124,7 @@ def test_the_cell_is_a_flex_row_on_the_grid_with_an_icon_that_does_not_shrink_an
     assert re.search(r"\.ag-ico-sala \{[^}]*border-radius: 4px", CSS)
     # the columns of the table are as they were
     widths = dict(re.findall(r"\.c-(\w+) \{ width: (\d+)%; \}", CSS))
-    assert list(widths.values()) == ["25", "8", "11", "13", "17", "12", "14"]
+    assert list(widths.values()) == ["21", "8", "10", "12", "16", "10", "13", "10"]
 
 
 # ── the files and the route ─────────────────────────────────────────────────────────────────────────────────────

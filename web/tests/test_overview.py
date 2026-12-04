@@ -533,7 +533,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(S.CatalogCache, "for_pid", lambda self, p: dict(catalog))
     settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
                         tmux_socket_name="salaweb-pytest-unused", roles_cmd=["echo", json.dumps(roles)],
-                        sala_models=tmp_path / "models.tsv")
+                        sala_models=tmp_path / "models.tsv", home_board="home")
     return {"client": TestClient(create_app(settings)), "claude": claude, "pid": pid, "launch": launch,
             "menv": menv, "catalog": catalog, "cfgdir": cfgdir,
             "transcript": proj / f"{SID_A}.jsonl", "models": tmp_path / "models.tsv"}
@@ -546,7 +546,7 @@ def test_overview_endpoint(env):
     assert body["rolesError"] is None
     assert body["sessions"] == [{
         "name": "example-x", "pid": env["pid"], "sessionId": SID_A, "scope": "example", "project": "projects/x",
-        "projectTitle": "x", "role": "front", "status": "working", "lane": "api",
+        "projectTitle": "x", "role": "front", "status": "working", "lane": "api", "board": "home",
         "model": "claude-opus-5-5", "effort": "medium", "modelSource": "reply", "effortSource": "reply", "modelAlias": None}]
 
 
@@ -695,3 +695,40 @@ def test_sessions_overview_is_a_view_of_the_main_page(env):
     # shared helpers, then the overview, then app.js, which drives it
     assert index.index("static/shared.js") < index.index("static/sessions.js?v=") < index.index("static/app.js")
     assert env["client"].get("/static/sessions.js").status_code == 200
+
+
+def test_overview_rows_say_which_board_lists_each_agent():
+    def sess(name):
+        return S.Session(pid=1, session_id=name, name=name, cwd="/tmp", status="idle", tmux="", lane="subscription-1")
+    roles = {"example-x": {"role": "front", "project": "projects/x"}, "example-y": {"role": "back", "project": "projects/y"},
+             "example-z": {"role": "back", "project": None}}
+    live = [sess("example-x"), sess("example-y"), sess("scratch-1"), sess("example-z")]
+    # the one record sala reads is the home board's: an agent it gives a project is on that board, one it does not list is on none
+    one = {r["name"]: r["board"] for r in S.overview_rows(live, roles, boards=S.agent_boards({"home": roles}))}
+    assert one == {"example-x": "home", "example-y": "home", "scratch-1": "none", "example-z": "none"}
+    # an agent two boards' records list shows both, joined, so the violation is visible; a later board's record lists only its own
+    other = {"example-x": {"role": "front", "project": "projects/x2"}, "example-w": {"role": "back", "project": "projects/w"}}
+    both = S.agent_boards({"a": roles, "b": other})
+    assert both["example-x"] == ["a", "b"] and both["example-w"] == ["b"] and "scratch-1" not in both and "example-z" not in both
+    rows = {r["name"]: r["board"] for r in S.overview_rows(live + [sess("example-w")], {**roles, **other}, boards=both)}
+    assert rows == {"example-x": "a + b", "example-y": "a", "scratch-1": "none", "example-z": "none", "example-w": "b"}
+    # the roles map keys a session by its id too: that lists the agent
+    by_id = S.Session(pid=1, session_id="sid-1", name="example-q", cwd="/tmp", status="idle", tmux="", lane="subscription-1")
+    assert S.overview_rows([by_id], {}, boards=S.agent_boards({"home": {"sid-1": {"role": "front", "project": "projects/q"}}}))[0]["board"] == "home"
+    # a caller that passes no record: none, never a missing key
+    assert S.overview_rows([sess("example-x")], roles)[0]["board"] == "none"
+
+
+def test_the_home_board_is_named_by_the_environment_then_the_board_address_then_the_instance(tmp_path, monkeypatch):
+    monkeypatch.setenv("SALA_WEB_HOME_BOARD", "homeboard")
+    assert Settings().home_board == "homeboard"
+    monkeypatch.delenv("SALA_WEB_HOME_BOARD")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    (tmp_path / "stackshot").mkdir()
+    toml = tmp_path / "stackshot" / "stackshot.toml"
+    toml.write_text('[instance]\nname = "inst"\nboard_url = "https://board.example/home/"\n')
+    assert Settings().home_board == "home"   # the last segment of the board's address
+    toml.write_text('[instance]\nname = "inst"\nboard_url = "https://board.example"\n')
+    assert Settings().home_board == "inst"     # a bare host names no board: the instance's name
+    toml.unlink()
+    assert Settings().home_board == ""

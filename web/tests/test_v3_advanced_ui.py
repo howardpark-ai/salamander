@@ -86,8 +86,8 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     got = browser.evaluate("""({ links: [...document.querySelectorAll('#v3-sec-fleet a.v3-link')].map((a) => a.id + ' ' + a.textContent.trim() + ' ' + new URL(a.href).pathname),
       head: document.getElementById('v3-h-fleet').textContent, after: document.getElementById('v3-sec-advanced').nextElementSibling.id })""")
     assert got["head"] == "Fleet tools" and got["after"] == "v3-sec-fleet", got
-    assert [x.split(" ")[0] for x in got["links"]] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
-    assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage"))), got
+    assert [x.split(" ")[0] for x in got["links"]] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-go-sessions"], got
+    assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage", "/old/overview"))), got   # the last is the session list: the old page, with its Show all / Show sleeping / Unread toggles
 
 
 def test_the_overview_has_no_tabs_table_or_panels_with_advanced_off_and_all_of_them_with_it_on(served, browser, monkeypatch):
@@ -235,3 +235,20 @@ def test_the_old_page_has_no_gate_no_fleet_line_and_every_piece_in_it(served, br
     assert found(browser, ["#shell-btn", "#shell-drawer", "#menu-session", "#menu-view .tabs", "#overview-pane .ov-bar", "#ov-agents", "#ov-schedules", "#ov-machines", "#ov-usage"]) != []
     assert browser.evaluate("document.getElementById('v3-fleet') === null && document.getElementById('v3-sec-fleet') === null")
     assert browser.evaluate("(() => { const w = document.createTreeWalker(document, NodeFilter.SHOW_COMMENT); let n = 0; while (w.nextNode()) if (w.currentNode.data.startsWith('v3-advanced')) n++; return n; })()") == 0
+
+
+# -- the owner's accounts only (owner.py) ---------------------------------------------------
+def test_for_an_account_that_is_not_the_owner_the_switch_and_the_fleet_tools_are_not_in_the_page(served, browser, monkeypatch):
+    save_advanced(served, True)   # the saved setting is on (the owner's own, saved before the list is set): the page must still not show it
+    monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it
+    open_at(browser, served, monkeypatch, f"/v3/s/{NAME}", DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready=CHAT_READY)
+    assert browser.evaluate("document.documentElement.dataset.owner") == "0"
+    assert browser.evaluate("[document.getElementById('v3-advanced'), document.getElementById('v3-sec-advanced'), document.getElementById('v3-sec-fleet'), document.getElementById('v3-go-sessions')].every((n) => n === null)")
+    assert found(browser, PIECES) == []
+    assert browser.evaluate("document.documentElement.hasAttribute('data-v3-advanced')") is False
+
+
+def test_for_the_owner_the_switch_and_the_fleet_tools_are_in_the_page(served, browser, monkeypatch):
+    page_at(browser, served, monkeypatch, f"/v3/s/{NAME}", True)   # no list set: a single-user install, every request is the owner's
+    assert browser.evaluate("document.documentElement.dataset.owner === undefined")
+    assert browser.evaluate("!!document.getElementById('v3-advanced') && !!document.getElementById('v3-sec-fleet')")
