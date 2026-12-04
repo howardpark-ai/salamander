@@ -555,5 +555,173 @@ case "$N6" in gamma-baz-engineer-2) ok "the engineer is named <lead>-2" ;; *) ba
 [ -z "$(tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -v '^keep-alive$' | grep -v "^$N6$")" ] && ok "no other session was made" || bad "sessions: $(tmux list-sessions -F '#{session_name}' | paste -sd' ' -)"
 tmux kill-session -t "=$N6" 2>/dev/null
 
+echo "== the auto retire door: refusals, the accepted call, the runner asking again, a run for real"
+resetauto; rm -f "$TSV"; confdef
+cat > "$HOME/fake-client-retire.py" <<'PY'
+import json, os, sys
+a = sys.argv[1:]
+open(os.environ["HOME"] + "/client-calls.txt", "a").write(" ".join(a) + "\n")
+if a[:2] == ["post", "project-agent-retire"]:
+    print(json.dumps({"result": "line removed"})); sys.exit(0)
+os.execv(sys.executable, [sys.executable, os.environ["HOME"] + "/fake-client.py"] + a)
+PY
+export SALA_STACKSHOT_CLIENT="$HOME/fake-client-retire.py"
+printf '%s\n' '#!/bin/bash' 'case "$(cat "$HOME/item.mode" 2>/dev/null)" in completed) echo "{\"record\":{\"status\":\"completed\"}}" ;; open) echo "{\"record\":{\"status\":\"open\"}}" ;; *) echo "[500] the board is down" >&2; exit 1 ;; esac' > "$HOME/item-stub.sh"
+itemmode() { printf '%s\n' "$1" > "$HOME/item.mode"; }
+rcall() { door retire "$1" --auto --item "$2" --from "${FROM:-stackshot-auto}"; }   # <name> <item>
+mkreal() {   # <item> <project> <lead> <uuid number> [idle seconds] → MKN: a real engineer (the fake claude in its pane, the spawn op done), the door's marker
+    call "$1" "$2" "$3"; MKOP=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); MKN=$(mval "$MKOP" arg)
+    tmux set-environment -g FAKE_SESSION_ID "$(uuid "$4")"; tmux set-environment -g FAKE_NAME "$MKN"; tmux set-environment -g FAKE_IDLE_AGE "${5:-60}"
+    "$SALA" op --run "$MKOP" >"$HOME/run-mk.out" 2>&1
+    [ "$(mval "$MKOP" state)" = done ] || bad "mkreal $MKN: state=$(mval "$MKOP" state) — $(tail -3 "$HOME/run-mk.out")"
+}
+mkreal ops#900 projects/foo gamma-foo-engineer 71; E1=$MKN; OP900=$MKOP
+[ -f "$AUTO/$E1" ] && tmux has-session -t "=$E1" 2>/dev/null && ok "an auto engineer $E1 is up for the retire sections" || bad "no engineer: $E1"
+OPLOG="$SALA_LOG_DIR/salamander-op.log"; S0=$(state); : > "$HOME/helper-runs.txt"
+setconf SALA_OP_AUTOSPAWN=off SALA_OP_AUTOSPAWN_FROM=203.0.113.9; rcall "$E1" ops#900
+[ "$RC" = 10 ] && has "$OUT" "the auto spawn door is off here" && has "$OUT" "a retire takes" && [ "$(state)" = "$S0" ] && ok "the switch off: exit 10, nothing queued" || bad "off: rc=$RC state=$(state) — $OUT"
+confdef; FROM=somebody rcall "$E1" ops#900
+[ "$RC" = 10 ] && has "$OUT" "takes --from stackshot-auto, not 'somebody'" && has "$OUT" "sala op retire NAME --auto --item BOARD#N --from stackshot-auto" && [ "$(state)" = "$S0" ] && ok "another --from: refused, the message names the retire shape" || bad "from: rc=$RC — $OUT"
+NOSSHD=1 rcall "$E1" ops#900
+[ "$RC" = 10 ] && has "$OUT" "over ssh" && [ "$(state)" = "$S0" ] && ok "a plain shell: refused" || bad "no ssh: rc=$RC — $OUT"
+TMUX_PANE=%1 rcall "$E1" ops#900
+[ "$RC" = 10 ] && has "$OUT" "never a session's pane" && ok "a call with TMUX_PANE set: refused" || bad "TMUX_PANE: rc=$RC — $OUT"
+peer "yes 198.51.100.7 sshd anc"; rcall "$E1" ops#900; peer "yes 203.0.113.9 sshd anc"
+[ "$RC" = 10 ] && has "$OUT" "does not take a call from 198.51.100.7" && ok "another ssh source: refused" || bad "source: rc=$RC — $OUT"
+FROM=sala-watch rcall "$E1" ops#900
+[ "$RC" = 10 ] && has "$OUT" "takes --from stackshot-auto, not 'sala-watch'" && [ "$(state)" = "$S0" ] && ok "--from sala-watch from the CLI: refused" || bad "watch from: rc=$RC — $OUT"
+OP_AUTO_TICK=1 FROM=sala-watch rcall "$E1" ops#900
+[ "$RC" = 10 ] && has "$OUT" "not 'sala-watch'" && [ "$(state)" = "$S0" ] && ok "...and with OP_AUTO_TICK=1 in the environment: refused (the tick's variable is never an exported one)" || bad "watch env: rc=$RC — $OUT"
+door retire "$E1" --auto --item ops#900 --from stackshot-auto --words "go on"
+[ "$RC" = 2 ] && has "$OUT" "takes no words" && ok "--words: refused" || bad "words: rc=$RC — $OUT"
+door retire "$E1" --force --auto --item ops#900 --from stackshot-auto
+[ "$RC" = 2 ] && [ "$(state)" = "$S0" ] && ok "another flag, or a second name: refused, exit 2" || bad "flag: rc=$RC — $OUT"
+door retire --auto --item ops#900 --from stackshot-auto
+[ "$RC" = 2 ] && ok "no name: refused, exit 2" || bad "no name: rc=$RC — $OUT"
+door retire "$E1" --auto --item notanitem --from stackshot-auto
+[ "$RC" = 2 ] && has "$OUT" "is not a board item id" && ok "a bad item id: refused" || bad "bad item: rc=$RC — $OUT"
+door retire "$E1" --item ops#900 --from stackshot-auto
+[ "$RC" != 0 ] && has "$OUT" "and \`op retire NAME --auto --item NAME#N\` for an auto engineer" && [ "$(state)" = "$S0" ] && ok "--item with no --auto: refused" || bad "item no auto: rc=$RC — $OUT"
+door retire "$E1" --from stackshot-auto
+[ "$RC" != 0 ] && has "$OUT" "no --words" && [ "$(state)" = "$S0" ] && ok "a retire with no --auto and no words: refused as before" || bad "plain retire: rc=$RC — $OUT"
+rcall gamma-nobody-engineer-2 ops#900
+[ "$RC" = 16 ] && has "$OUT" "is not an auto engineer sala registered for ops#900" && [ "$(state)" = "$S0" ] && ok "a name with no auto marker: exit 16" || bad "no marker: rc=$RC — $OUT"
+rcall "$E1" ops#901
+[ "$RC" = 16 ] && [ "$(state)" = "$S0" ] && ok "an auto engineer of another item: exit 16" || bad "other item: rc=$RC — $OUT"
+rcall keep-alive ops#900
+[ "$RC" = 16 ] && ok "a live session that is no auto engineer: exit 16" || bad "keep-alive: rc=$RC — $OUT"
+# a marker whose session is gone: nothing to retire
+printf 'item=ops#902\nproject=projects/bar\nlead=gamma-bar-engineer\nname=gamma-bar-engineer-9\nlane=subscription-1\nts=%s\nop=none\ntmuxid=$0:0\n' "$(date +%s)" > "$AUTO/gamma-bar-engineer-9"
+rcall gamma-bar-engineer-9 ops#902
+[ "$RC" = 17 ] && has "$OUT" "no session 'gamma-bar-engineer-9' is live" && ok "a marker with no live session: exit 17" || bad "no session: rc=$RC — $OUT"
+rm -f "$AUTO/gamma-bar-engineer-9"
+S0=$(state)
+door --plan retire "$E1" --auto --item ops#900 --from stackshot-auto
+[ "$RC" = 0 ] && has "$OUT" "plan only" && [ "$(state)" = "$S0" ] && ok "--plan: every check runs, nothing is queued or written" || bad "plan: rc=$RC state=$(state) — $OUT"
+: > "$OPLOG"; rcall "$E1" ops#900; R1=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+[ "$RC" = 0 ] && [ -n "$R1" ] && ok "the accepted call queues op $R1" || bad "accepted: rc=$RC — $OUT"
+[ "$(mval "$R1" verb)" = retire ] && [ "$(mvals "$R1" arg)" = "$E1" ] && [ "$(mval "$R1" auto)" = 1 ] && [ "$(mval "$R1" autoretire)" = "$E1" ] && [ "$(mval "$R1" autopeer)" = 203.0.113.9 ] && [ "$(mval "$R1" item)" = ops#900 ] && [ -z "$(mval "$R1" words)" ] && [ "$(mval "$R1" nowords)" = "auto retire item ops#900" ] && ok "the marker: retire NAME alone, auto=1, autoretire, the peer, the item, no words" || bad "marker: $(cat "$OPS/$R1.op")"
+[ "$(sed -n '$p' "$TSV" | cut -f2-6,8 | tr '\t' ' ')" = "$(printf 'retire\tops#900\tgamma-foo-engineer\t%s\tsubscription-1\t203.0.113.9' "$E1" | tr '\t' ' ')" ] && [ "$(sed -n '$p' "$TSV" | cut -f7)" = "$R1" ] && ok "one tsv line for the retire (verb retire, item, lead, name, lane, op, peer)" || bad "tsv: $(cat "$TSV")"
+grep -q "op $R1 queued by stackshot-auto: retire $E1 — auto retire item ops#900 (peer 203.0.113.9)" "$OPLOG" && ok "the op log's queued line names the retire and the peer" || bad "op log: $(cat "$OPLOG")"
+rcall "$E1" ops#900; R1B=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+[ "$RC" = 0 ] && [ -n "$R1B" ] && [ "$R1B" != "$R1" ] && ok "a second retire of the same name queues (two of one verb are no conflict: it finds the first's result)" || bad "twice: rc=$RC — $OUT"
+[ -z "$R1B" ] || rm -f "$OPS/$R1B.op"
+# the runner asks again
+setconf SALA_OP_AUTOSPAWN=off SALA_OP_AUTOSPAWN_FROM=203.0.113.9; "$SALA" op --run "$R1" >/dev/null 2>&1; confdef
+[ "$(mval "$R1" state)" = stuck ] && tmux has-session -t "=$E1" 2>/dev/null && [ -f "$AUTO/$E1" ] && ok "the switch turned off after queueing: stuck, the session and its marker stand" || bad "off at run: state=$(mval "$R1" state)"
+[ ! -s "$HOME/helper-runs.txt" ] && ok "...and no claude -p was started for it" || bad "helper ran: $(cat "$HOME/helper-runs.txt")"
+rm -f "$OPS/$R1.op" "$DONE/$R1.op"
+rcall "$E1" ops#900; R2=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+sed -i 's/^autoretire=.*/autoretire=other-name/' "$OPS/$R2.op"; "$SALA" op --run "$R2" >/dev/null 2>&1
+[ "$(mval "$R2" state)" = stuck ] && tmux has-session -t "=$E1" 2>/dev/null && ok "a marker edited to another name: stuck, nothing ended" || bad "edited: state=$(mval "$R2" state)"
+rm -f "$OPS/$R2.op" "$DONE/$R2.op"
+rcall "$E1" ops#900; R3=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+"$SALA" op --run "$R3" >"$HOME/run-r3.out" 2>&1
+[ "$(mval "$R3" state)" = done ] && ! tmux has-session -t "=$E1" 2>/dev/null && ok "a run for real: the engineer's session is gone, the operation is done" || bad "retire run: state=$(mval "$R3" state) — $(tail -5 "$HOME/run-r3.out")"
+[ ! -e "$AUTO/$E1" ] && ok "its marker went with it: the place is free again" || bad "marker left after the retire"
+grep -q "^post project-agent-retire projects/foo $E1 " "$HOME/client-calls.txt" && ok "stackshot was asked to take the name off the project (retire's own path)" || bad "no retire call: $(tail -3 "$HOME/client-calls.txt")"
+
+echo "== the idle tick: only an idle engineer whose item is completed, once"
+resetauto; rm -f "$TSV" "$HOME"/item.mode; confdef
+tick() { OUT=$(SALA_AUTO_ITEM_CMD="bash $HOME/item-stub.sh" bash -c 'set -u; . "$SALA_ROOT/lib/common.sh"; . "$SALA_ROOT/lib/op.sh"; op_auto_idle_tick' 2>&1); RC=$?; }
+mkreal ops#910 projects/bar gamma-bar-engineer 72 60; E2=$MKN
+mkreal ops#911 projects/baz gamma-baz-engineer 73 7200; E3=$MKN
+S0=$(state); itemmode completed
+setconf SALA_OP_AUTOSPAWN=off SALA_OP_AUTOSPAWN_FROM=203.0.113.9; tick
+[ "$RC" = 0 ] && [ -z "$OUT" ] && [ "$(state)" = "$S0" ] && ok "the switch off: the tick does nothing" || bad "off: rc=$RC state=$(state) — $OUT"
+confdef; itemmode open; tick
+[ "$(nops)" = "$(echo "$S0" | cut -d/ -f2)" ] && ok "an idle engineer whose item is open: nothing" || bad "open item: $(state) — $OUT"
+[ -f "$AUTO/.try-$E3" ] && [ ! -e "$AUTO/.try-$E2" ] && ok "...the board was asked about the idle one only (the one idle for a minute is not looked at)" || bad "try files: $(ls -A "$AUTO")"
+itemmode down; rm -f "$AUTO/.try-$E3"; tick
+[ "$(nops)" = "$(echo "$S0" | cut -d/ -f2)" ] && ok "an item the board cannot answer for: nothing (never a guess)" || bad "unreadable item: $(state) — $OUT"
+itemmode completed; tick
+[ "$(nops)" = "$(echo "$S0" | cut -d/ -f2)" ] && ok "a look at the board is not repeated within 5 minutes" || bad "looked again at once: $(state)"
+rm -f "$AUTO/.try-$E3"; setconf SALA_OP_AUTOSPAWN=on SALA_OP_AUTOSPAWN_FROM=203.0.113.9 SALA_OP_AUTOSPAWN_IDLE_MIN=300; tick
+[ "$(nops)" = "$(echo "$S0" | cut -d/ -f2)" ] && ok "SALA_OP_AUTOSPAWN_IDLE_MIN=300 keeps a two-hour-idle engineer" || bad "idle min: $(state)"
+confdef; rm -f "$AUTO/.try-$E3"; : > "$OPLOG"; tick
+RT=$(ls "$OPS"/*.op 2>/dev/null | xargs -n1 basename 2>/dev/null | sed 's/\.op$//' | while read -r o; do [ "$(mval "$o" verb)" = retire ] && echo "$o"; done)
+[ "$RC" = 0 ] && [ -n "$RT" ] && [ "$(echo "$RT" | wc -l)" = 1 ] && ok "an idle engineer with a completed item: one retire queued ($RT)" || bad "tick: rc=$RC ops=$(ls "$OPS") — $OUT"
+[ "$(mvals "$RT" arg)" = "$E3" ] && [ "$(mval "$RT" from)" = sala-watch ] && [ "$(mval "$RT" autopeer)" = sala-watch ] && [ "$(mval "$RT" nowords)" = "auto retire item ops#911" ] && [ "$(mval "$RT" state)" = queued ] && ok "...for $E3 as sala-watch, with no words, the queue not kicked" || bad "tick marker: $(cat "$OPS/$RT.op" 2>/dev/null)"
+grep -q "auto idle retire of $E3 (item ops#911, idle 1[0-9][0-9] min): queued" "$OPLOG" && ok "one op log line says so" || bad "op log: $(cat "$OPLOG")"
+[ "$(sed -n '$p' "$TSV" | cut -f2,3,5,8 | tr '\t' ' ')" = "retire ops#911 $E3 sala-watch" ] && ok "one tsv line (verb retire, peer sala-watch)" || bad "tsv: $(tail -2 "$TSV")"
+: > "$OPLOG"; tick
+[ "$(ls "$OPS"/*.op | wc -l)" = "$(( $(echo "$S0" | cut -d/ -f2) + 1 ))" ] && ok "a second tick while it is queued: no second retire" || bad "second tick: $(ls "$OPS")"
+"$SALA" op --run "$RT" >"$HOME/run-rt.out" 2>&1
+[ "$(mval "$RT" state)" = done ] && ! tmux has-session -t "=$E3" 2>/dev/null && [ ! -e "$AUTO/$E3" ] && ok "the queue runs it: $E3 is gone, its marker too" || bad "tick run: state=$(mval "$RT" state) — $(tail -5 "$HOME/run-rt.out")"
+[ -f "$AUTO/$E2" ] && tmux has-session -t "=$E2" 2>/dev/null && ok "the young engineer was left alone" || bad "young engineer gone"
+# the tick's own call is accepted only from inside the tick: a plain shell that sets the variable itself is refused
+OUT=$(OP_AUTO_TICK=1 "$SALA" op retire "$E2" --auto --item ops#910 --from sala-watch 2>&1); RC=$?
+[ "$RC" = 10 ] && ok "OP_AUTO_TICK=1 exported into a plain sala call: refused" || bad "env tick: rc=$RC — $OUT"
+OUT=$(bash -c 'set -u; . "$SALA_ROOT/lib/common.sh"; . "$SALA_ROOT/lib/op.sh"; OP_AUTO_TICK=1; export OP_AUTO_TICK; op_main retire "$1" --auto --item ops#910 --from sala-watch' x "$E2" 2>&1); RC=$?
+[ "$RC" = 10 ] && ok "OP_AUTO_TICK exported inside a sourced call: refused" || bad "exported tick: rc=$RC — $OUT"
+tmux kill-session -t "=$E2" 2>/dev/null; tmux set-environment -g FAKE_IDLE_AGE 60
+
+echo "== the marker is bound to its session: another session under the name, an old marker, the matching one"
+resetauto; rm -f "$TSV" "$HOME"/item.mode; confdef; : > "$OPLOG"
+mkreal ops#920 projects/foo gamma-foo-engineer 74 7200; E4=$MKN
+grep -q '^tmuxid=\$[0-9][0-9]*:[0-9][0-9]*$' "$AUTO/$E4" && [ "$(tmux list-sessions -F '#{session_name} #{session_id}:#{session_created}' | awk -v n="$E4" '$1==n {print $2}')" = "$(sed -n 's/^tmuxid=//p' "$AUTO/$E4")" ] && ok "the done spawn bound its marker: a tmuxid line equal to the live session's id and creation epoch" || bad "no tmuxid: $(paste -sd' ' "$AUTO/$E4")"
+GOODID=$(sed -n 's/^tmuxid=//p' "$AUTO/$E4"); itemmode completed
+# (1) a live session of that name that is not the one the marker was written for: the door refuses, the tick queues nothing and removes nothing
+sed -i 's/^tmuxid=.*/tmuxid=$9999:1/' "$AUTO/$E4"; S0=$(state)
+rcall "$E4" ops#920
+[ "$RC" = 16 ] && has "$OUT" "does not belong to the live session" && [ "$(state)" = "$S0" ] && ok "a marker whose identity is not the live session's: the door exits 16, nothing queued" || bad "other session, door: rc=$RC state=$(state) — $OUT"
+rm -f "$AUTO/.try-$E4"; : > "$OPLOG"; tick
+[ "$RC" = 0 ] && [ "$(state)" = "$S0" ] && [ -f "$AUTO/$E4" ] && tmux has-session -t "=$E4" 2>/dev/null && ! grep -q "auto idle retire of $E4" "$OPLOG" && [ ! -e "$AUTO/.try-$E4" ] && ok "the tick skips it: no retire queued, no board look, the marker and the session stand" || bad "other session, tick: rc=$RC state=$(state) log=$(cat "$OPLOG") — $OUT"
+# (3) an old marker with no identity line
+sed -i '/^tmuxid=/d' "$AUTO/$E4"
+rcall "$E4" ops#920
+[ "$RC" = 16 ] && has "$OUT" "does not belong to the live session" && [ "$(state)" = "$S0" ] && ok "an old marker with no identity line: refused with 16" || bad "no identity, door: rc=$RC state=$(state) — $OUT"
+tick
+[ "$RC" = 0 ] && [ "$(state)" = "$S0" ] && [ -f "$AUTO/$E4" ] && ok "...and skipped by the tick, its marker left in place" || bad "no identity, tick: rc=$RC state=$(state) — $OUT"
+# the runner asks again: a retire queued while the marker matched, the session replaced before it runs
+printf 'tmuxid=%s\n' "$GOODID" >> "$AUTO/$E4"; rcall "$E4" ops#920; R5=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+[ "$RC" = 0 ] && [ -n "$R5" ] && ok "(the matching marker queues $R5)" || bad "matching, queue: rc=$RC — $OUT"
+sed -i 's/^tmuxid=.*/tmuxid=$9999:1/' "$AUTO/$E4"; "$SALA" op --run "$R5" >/dev/null 2>&1
+[ "$(mval "$R5" state)" = stuck ] && has "$(mval "$R5" result)" "does not belong to the live session" && tmux has-session -t "=$E4" 2>/dev/null && ok "a retire queued before the session was replaced: stuck by the runner's re-check, nothing ended" || bad "runner: state=$(mval "$R5" state) result=$(mval "$R5" result)"
+rm -f "$OPS/$R5.op" "$DONE/$R5.op"
+# ...and again once the recycle lock is held: the runner waits for the lock, the session is replaced meanwhile, and the retire must not run (a wait can last minutes)
+sed -i '/^tmuxid=/d' "$AUTO/$E4"; printf 'tmuxid=%s\n' "$GOODID" >> "$AUTO/$E4"; rm -f "$AUTO/.try-$E4"; rcall "$E4" ops#920; R6=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+[ "$RC" = 0 ] && [ -n "$R6" ] && ok "(the matching marker queues $R6)" || bad "matching, queue for the lock: rc=$RC — $OUT"
+( exec 9>>"$SALA_LOG_DIR/salamander-recycle.lock"; flock -x 9; sleep 3 ) & LKH=$!; sleep 1
+"$SALA" op --run "$R6" >"$HOME/run-r6.out" 2>&1 & RUNP=$!; sleep 1
+sed -i 's/^tmuxid=.*/tmuxid=$9999:1/' "$AUTO/$E4"   # the session under the name is another one now, while the runner waits
+wait "$RUNP" 2>/dev/null; wait "$LKH" 2>/dev/null
+[ "$(mval "$R6" state)" = stuck ] && has "$(mval "$R6" result)" "does not belong to the live session" && has "$(mval "$R6" result)" "nothing was ended" && ! grep -q "running: salamander" "$HOME/run-r6.out" && [ ! -s "$HOME/helper-runs.txt" ] && tmux has-session -t "=$E4" 2>/dev/null && [ -f "$AUTO/$E4" ] && ok "a session replaced while the runner waited for the lock: stuck, no retire run, no helper, the session and its marker stand" || bad "after the lock: state=$(mval "$R6" state) result=$(mval "$R6" result) — $(tail -4 "$HOME/run-r6.out")"
+rm -f "$OPS/$R6.op" "$DONE/$R6.op" "$HOME/run-r6.out"
+# (2) the matching session retires as before, by the door and by the tick
+sed -i '/^tmuxid=/d' "$AUTO/$E4"; printf 'tmuxid=%s\n' "$GOODID" >> "$AUTO/$E4"; rm -f "$AUTO/.try-$E4"; : > "$OPLOG"; tick
+RT2=$(ls "$OPS"/*.op 2>/dev/null | xargs -n1 basename 2>/dev/null | sed 's/\.op$//' | while read -r o; do [ "$(mval "$o" verb)" = retire ] && echo "$o"; done)
+[ "$(echo "$RT2" | wc -l)" = 1 ] && [ "$(mvals "$RT2" arg)" = "$E4" ] && grep -q "auto idle retire of $E4 .*: queued" "$OPLOG" && ok "the matching session: the tick queues its retire as before" || bad "matching, tick: ops=$RT2 log=$(cat "$OPLOG") — $OUT"
+"$SALA" op --run "$RT2" >"$HOME/run-rt2.out" 2>&1
+[ "$(mval "$RT2" state)" = done ] && ! tmux has-session -t "=$E4" 2>/dev/null && [ ! -e "$AUTO/$E4" ] && ok "...and the run ends it: the session is gone, its marker too" || bad "matching, run: state=$(mval "$RT2" state) — $(tail -5 "$HOME/run-rt2.out")"
+# (1, the probe) the engineer's session killed and another started under the same name
+resetauto; mkreal ops#921 projects/baz gamma-baz-engineer 75 7200; E5=$MKN
+tmux kill-session -t "=$E5"; tmux new-session -d -s "$E5"; S0=$(state)
+rcall "$E5" ops#921
+[ "$RC" = 16 ] && has "$OUT" "does not belong to the live session" && [ "$(state)" = "$S0" ] && ok "the session killed and another made under its name: the door refuses (16), nothing queued" || bad "probe: rc=$RC state=$(state) — $OUT"
+rm -f "$AUTO/.try-$E5"; : > "$OPLOG"; tick
+[ "$(state)" = "$S0" ] && [ -f "$AUTO/$E5" ] && ! grep -q "auto idle retire of $E5" "$OPLOG" && ok "...and the tick queues nothing and keeps the marker" || bad "probe, tick: state=$(state) log=$(cat "$OPLOG")"
+tmux kill-session -t "=$E5" 2>/dev/null; tmux set-environment -g FAKE_IDLE_AGE 60; rm -f "$HOME"/item.mode
+
 [ "$fail" = 0 ] && echo "autospawn: pass" || echo "autospawn: FAIL"
 exit $fail
