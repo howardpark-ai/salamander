@@ -10,7 +10,8 @@ Held here, in a headless Chromium:
 - on a 412 px touch screen (`(pointer: coarse)`): the one-line row is 48 px, the Send button is drawn 30 x 30 and its tap
   area is 44 x 44, read two ways: the `::after` box's computed size, and what a tap lands on (the point just inside each
   edge of the 44 px square hits the button, the point just outside does not);
-- the other controls still follow `--ctl` there: the Shell button is at least 44 px tall;
+- the Shell button, which on the v3 page sits in the 36 px bar (v3-bar.css), is drawn 36 x 36 and reaches a 44 px tap area with its own `::after` box, a tap
+  anywhere in that height lands on it (on the old page it was 44 px tall by `--ctl`; the bar's own height is the v3 promise);
 - with a mouse, at 1280 px: the row is 50 px, the button 32 x 32, and the button has no `::after` box (desktop is as it was).
 
 Runs in a headless Chromium when one is installed, else skipped.
@@ -23,22 +24,33 @@ import time
 import pytest
 
 from conftest import CHAT_READY, NAME
-from helpers_composer_touch_row import resize
+
+
+def resize(browser, width: int, height: int, mobile: bool) -> None:
+    """helpers_composer_touch_row.resize waits on animation frames, which the v3 page's headless tab does not get ("chromium did not answer within 30 s"):
+    this waits on the width and a timer instead (the measure forces its own layout)."""
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": mobile})
+    deadline = time.monotonic() + 10
+    while browser.evaluate("innerWidth") != width:
+        assert time.monotonic() < deadline, f"the {width}px viewport never took effect"
+        time.sleep(0.05)
+    browser.evaluate("new Promise((ok) => setTimeout(ok, 200))")
 
 MEASURE = """(() => {
   const send = document.querySelector('.send-btn'), row = document.querySelector('.compose-row');
   const s = send.getBoundingClientRect(), r = row.getBoundingClientRect(), a = getComputedStyle(send, '::after');
+  const shell = document.querySelector('#shell-btn'), sr = shell.getBoundingClientRect(), sa = getComputedStyle(shell, '::after');
   const hits = (x, y) => document.elementFromPoint(x, y) === send;
   const cx = s.left + s.width / 2, cy = s.top + s.height / 2;
   return { coarse: matchMedia('(pointer: coarse)').matches, width: innerWidth, row: r.height, send: [s.width, s.height],
-           shell: document.querySelector('#shell-btn').getBoundingClientRect().height,
+           shell: [sr.width, sr.height], shellAfter: [sa.width, sa.height, sa.content],
+           shellTap: [document.elementFromPoint(sr.left + sr.width / 2, sr.top + sr.height / 2 + 21) === shell],   // 3 px under its 36 px box: the 44 px area (the area's top is above the window)
            after: { content: a.content, w: a.width, h: a.height },
            inside: [hits(cx - 21, cy), hits(cx + 21, cy), hits(cx, cy - 21), hits(cx, cy + 21)],
            outside: [hits(cx - 23, cy), hits(cx + 23, cy), hits(cx, cy - 23), hits(cx, cy + 23)] };
 })()"""
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_a_phone_keeps_the_one_line_row_at_48px_with_a_30px_send_and_a_44px_tap_area(served, browser):
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
@@ -50,10 +62,9 @@ def test_a_phone_keeps_the_one_line_row_at_48px_with_a_30px_send_and_a_44px_tap_
     assert m["send"] == [30, 30], m              # drawn at 30 px
     assert m["after"]["content"] == '""' and (m["after"]["w"], m["after"]["h"]) == ("44px", "44px"), m   # its tap area, 44 px
     assert all(m["inside"]) and not any(m["outside"]), m   # a tap anywhere in the 44 px square lands on the button, none beyond it
-    assert m["shell"] >= 44, m                   # the other controls keep the 44 px of --ctl
+    assert m["shell"] == [36, 36] and (m["shellAfter"][1], m["shellAfter"][2]) == ("44px", '""') and all(m["shellTap"]), m   # the bar's button: 36 px, a 44 px tap area
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_a_desktop_keeps_the_row_at_50px_and_the_send_button_at_32px_with_no_extra_tap_area(served, browser):
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
