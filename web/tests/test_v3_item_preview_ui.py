@@ -45,6 +45,8 @@ BOX = """(() => { const b = document.querySelector('#v3-item .v3-item-canvas'); 
     toggle: shown(t) ? { text: t.textContent, h: Math.round(t.getBoundingClientRect().height), expanded: t.getAttribute('aria-expanded') } : null,
     note: shown(n) ? { text: n.textContent, role: n.getAttribute('role') } : null,
     links: [...b.querySelectorAll('a')].map((a) => a.getAttribute('href')), colours: { bg: getComputedStyle(v).backgroundColor, border: getComputedStyle(v).borderTopColor, want },
+    fit: (() => { if (!f) return null; const r = f.getBoundingClientRect(), cs = getComputedStyle(f);
+      return { dw: Math.abs(r.width - v.clientWidth), dh: Math.abs(r.height - v.clientHeight), border: cs.borderTopWidth + '/' + cs.borderRightWidth + '/' + cs.borderBottomWidth + '/' + cs.borderLeftWidth, display: cs.display }; })(),
     wide: Math.max(document.documentElement.scrollWidth, sc.scrollWidth) > vw, right: v.getBoundingClientRect().right <= vw }; })()"""
 
 
@@ -63,6 +65,12 @@ def box(browser, state: str) -> dict:
     return browser.evaluate(BOX)
 
 
+def assert_frame_fills_its_box(got: dict) -> None:
+    """The frame's own box, not the view's: it fills the view's content box, has no border and is a block (a rule that misses leaves the browser's 300 x 150 with a border)."""
+    fit = got["fit"]
+    assert fit["dw"] <= 1 and fit["dh"] <= 1 and fit["border"] == "0px/0px/0px/0px" and fit["display"] == "block", got
+
+
 @pytest.mark.parametrize("dark", SCHEMES)
 def test_on_a_phone_the_canvas_is_collapsed_with_an_expand_button_and_opens_and_closes_without_sideways_scroll(served, browser, monkeypatch, dark):
     open_canvas_page(browser, served, monkeypatch, PHONE, dark=dark)
@@ -70,10 +78,12 @@ def test_on_a_phone_the_canvas_is_collapsed_with_an_expand_button_and_opens_and_
     assert got["open"] == "0" and got["view"] == 220 and got["frame"], got
     assert got["toggle"] == {"text": "Expand", "h": got["toggle"]["h"], "expanded": "false"} and got["toggle"]["h"] >= 44, got
     assert got["touch"] == "none", "a collapsed frame takes no touch: a swipe over it scrolls the sheet"
+    assert_frame_fills_its_box(got)
     assert not got["wide"] and got["right"], got
     click(browser, "document.querySelector('#v3-item .v3-item-canvas-toggle')")
     got = browser.evaluate(BOX)
     assert got["open"] == "1" and 220 < got["view"] <= 560 and got["toggle"]["text"] == "Collapse" and got["toggle"]["expanded"] == "true" and got["touch"] == "auto", got
+    assert_frame_fills_its_box(got)
     assert not got["wide"] and got["right"], got
     click(browser, "document.querySelector('#v3-item .v3-item-canvas-toggle')")
     got = browser.evaluate(BOX)
@@ -85,6 +95,7 @@ def test_on_a_desktop_the_canvas_has_one_set_height_and_no_button(served, browse
     open_canvas_page(browser, served, monkeypatch, DESKTOP, dark=dark)
     got = box(browser, "ready")
     assert got["view"] == 480 and got["frame"] and got["toggle"] is None and not got["wide"] and got["right"], got
+    assert_frame_fills_its_box(got)
 
 
 @pytest.mark.parametrize("size", SIZES)
