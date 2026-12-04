@@ -250,7 +250,7 @@ def test_no_derived_row_when_the_session_is_not_busy_or_the_message_is_older_tha
     assert _asked(tmp_path, lines, now_s=ASK_AT + 31 * 60) == []
 
 
-# ---------- case B: the derived "Reply ready" row (chatpending.unmarked) ----------
+# ---------- no derived "Reply ready" row: every reply shows in the chat ----------
 
 def _note(sec, uuid):
     return {"type": "user", "uuid": uuid, "timestamp": _t(sec), "origin": {"kind": "task-notification"},
@@ -267,55 +267,30 @@ def _ready(tmp_path, lines, **kw):
     return [m for m in _asked(tmp_path, lines, status=kw.pop("status", "idle"), now_s=kw.pop("now_s", ASK_AT + 120), **kw) if m.get("derived") == "ready"]
 
 
-def test_a_reply_nobody_marked_is_a_derived_ready_row_with_no_jump_and_the_same_one_on_every_poll(tmp_path):
-    cache: dict = {}
-    first = _ready(tmp_path, _after_task(), cache=cache)
-    assert len(first) == 1
-    row = first[0]
-    assert {k: row[k] for k in ("text", "at", "ready", "derived", "id")} == {"text": "The build passed.", "at": ASK_AT + 90, "ready": ASK_AT + 90, "derived": "ready", "id": "r-2"}
-    assert "jump" not in row and "released" not in row, "a tap sends a turn; no press goes to a place in the thread"
-    assert _ready(tmp_path, _after_task(), now_s=ASK_AT + 150, cache=cache) == first       # the same key from the cached read: no flicker
+def test_a_reply_nobody_marked_makes_no_derived_ready_row_it_shows_in_the_chat(tmp_path):
+    """Every reply of the session shows in the chat (chatthread.py), so no row stands in for one (it used to for a task's or a peer's turn)."""
+    for status in ("idle", "busy"):
+        assert _ready(tmp_path, _after_task(), status=status) == []
+    assert _ready(tmp_path, _after_task("[for Rowan] The build passed.")) == []
+    assert _asked(tmp_path, _after_task(), status="idle", now_s=ASK_AT + 120) == [], "and no other row takes its place"
 
 
-def test_no_ready_row_while_the_session_works_once_the_owner_wrote_or_after_a_day(tmp_path):
-    assert _ready(tmp_path, _after_task(), status="busy") == [] and _ready(tmp_path, _after_task(), status="waiting") == []
-    assert _ready(tmp_path, _after_task() + [_line("user", "Thanks", ASK_AT + 100, "m-2")]) == []     # answered
-    assert _ready(tmp_path, _after_task(), now_s=ASK_AT + 24 * 3600 + 91) == [] and len(_ready(tmp_path, _after_task(), now_s=ASK_AT + 24 * 3600 + 90)) == 1
-    assert _ready(tmp_path, _after_task("[for Rowan] The build passed.")) == []                         # in the chat already
+def test_a_stored_ready_row_still_says_tapped_and_one_whose_turn_was_read_is_left_out(tmp_path):
+    from zoneinfo import ZoneInfo
+    line = {"text": "Build", "at": ASK_AT + 2, "ready": ASK_AT + 70}
 
-
-def test_a_ready_or_done_line_of_the_session_that_points_at_the_reply_means_no_second_row(tmp_path):
-    for mark in ({"ready": ASK_AT + 70}, {"done": ASK_AT + 80}):
-        assert _ready(tmp_path, _after_task(), motion=[{"text": "Build", "at": ASK_AT + 2, **mark}]) == []
-    got = _asked(tmp_path, _after_task(), status="idle", now_s=ASK_AT + 120, motion=[{"text": "Build", "at": ASK_AT + 2}])      # an open line that is not ready says nothing about the reply
-    assert [m.get("derived") for m in got] == [None, "ready"]
-    # a ready mark set after the reply points at a later reply, so it does not hide this one
-    assert len(_ready(tmp_path, _after_task(), motion=[{"text": "Build", "at": ASK_AT + 2, "ready": ASK_AT + 100}])) == 1
-
-
-def test_a_ready_row_whose_tap_turn_waits_says_tapped_and_one_whose_turn_was_read_is_left_out(tmp_path):
     def rows(taps):
-        from zoneinfo import ZoneInfo
         proj = tmp_path / "projects"
         (proj / "-w").mkdir(parents=True, exist_ok=True)
         (proj / "-w" / f"{ASK_SID}.jsonl").write_text("\n".join(json.dumps(x) for x in _after_task()) + "\n")
+        write_motion(tmp_path / "motion", "chat-a", [line])
         return CP.assemble(name="chat-a", display="A", owner="Rowan", sess=_Sess("/w", "idle"), projects_dir=proj, zone=ZoneInfo("UTC"), now_ms=(ASK_AT + 120) * 1000,
                            motion_dir=tmp_path / "motion", board_doc={"sessions": {}}, cache={}, taps=taps)["motion"]
-    key = ("The build passed.", ASK_AT + 90)
+    key = ("Build", ASK_AT + 2)
     plain = rows({})
-    assert len(plain) == 1 and plain[0]["derived"] == "ready" and "tapped" not in plain[0] and "released" not in plain[0]
-    assert rows(None) == plain, "no taps given is no taps"
-    waiting = rows({key: True})
-    assert len(waiting) == 1 and waiting[0]["tapped"] is True and waiting[0]["derived"] == "ready"
+    assert len(plain) == 1 and plain[0]["ready"] == ASK_AT + 70 and "derived" not in plain[0] and "tapped" not in plain[0]
+    assert rows({key: True})[0]["tapped"] is True
     assert rows({key: False}) == [], "the session has read the turn the tap sent: the row is done"
-    assert rows({("another line", ASK_AT + 90): False, (key[0], key[1] + 1): False}) == plain, "a tap is by its line's text and time, not by either alone"
-
-
-def test_the_derived_ready_row_is_never_stored_and_is_outside_the_real_lines_limit(tmp_path):
-    rows = [{"text": f"line {i}", "at": ASK_AT - 500 + i} for i in range(8)]
-    got = _asked(tmp_path, _after_task(), status="idle", now_s=ASK_AT + 120, motion=rows)
-    assert len(got) == 9 and got[-1]["derived"] == "ready"
-    assert len(MO.read_lines(tmp_path / "motion", "chat-a")) == 8
 
 
 # ---------- the page and its data, served ----------

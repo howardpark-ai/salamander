@@ -17,8 +17,8 @@ with the two endings below; what a final reply is, chatturns.reply_of's (strict)
      "tool_use", so a reply cut off at max_tokens counts; not a sidechain, not meta, not synthetic), its text blocks only. A leading [for <owner>] mark is
      taken off (a reply that is only the mark keeps its text). A final reply shows only once the turn's Stop hooks have passed (STOP HOOKS, below). The reply or replies that stand directly before a refusal (a user line, meta,
      "Stop hook feedback:") never show, so a hook that sends the turn back for one more reply leaves only the later reply. Only the record that follows decides, never what the texts say;
-  4. a reply of a turn something else started (another session, a background task, a hook or a plugin, the board, a line sala typed) only when it opens with
-     that mark and says something after it; it shows without the mark. A reply that belongs to no turn the read knows of is held to the same rule.
+  4. a reply of a turn something else started (another session, a background task, a hook or a plugin, the board, a line sala typed): every one, in file order, under the
+     same Stop-hook hold, whether it opens with the mark or not (the mark, when there, is taken off). A reply that belongs to no turn the read knows of is shown the same way.
 
 STOP HOOKS. A session's Stop hooks run after its final reply is written, and a hook that refuses sends the session back for another reply. So a final reply is held
 back until the transcript says its hooks passed, and shown, in file order, when:
@@ -258,6 +258,7 @@ class Selector(CK.Keeper):
     def __init__(self, session_id: str, owner: str, rest: bool = False):
         super().__init__(session_id, owner)
         self.rest = rest
+        self.every = True                   # every reply of a hidden turn shows, in file order (the same Stop-hook hold), marked or not
         self.before: tuple | None = None    # (open, by) as the owner's slash command found them, while its local output may still follow
         self.hold: list[dict] = []          # the final replies still waiting for their Stop hooks (items as _items makes them)
         self.hooks = False                  # a stop_hook_summary line has been read: the session has Stop hooks
@@ -474,7 +475,6 @@ def finals_from(path: Path, sid: str, owner: str, pos: int) -> list[dict]:
     (a reply of a turn something else started is, though the thread keeps it out): the same read as the thread's, so a caller that holds the first of them keeps out what the thread would print."""
     end = TR.complete_end(path)
     sel = Selector(sid, owner, False)
-    sel.every = True   # every reply counts, a reply of a turn something else started too: that is the kind a ready row is about
     items = _items(path, _turn_start(path, pos), end, sel)
     return [{"at": it["at"], "m": it["m"]} for it in items + sel.hold if "at" in it]
 

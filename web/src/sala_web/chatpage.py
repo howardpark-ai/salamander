@@ -4,7 +4,7 @@ Pure functions over what the server already reads, so each can be tested alone:
 
   cards(text, host)   the link cards under a message: a /mockup/<n> link of this site and a claude.ai artifact link (chatkeep.with_cards)
   waiting(board_doc, your_move)    the owner's moves: stackshot's whole Your move list (yourmove.py) when there is one, else the board feed (board.py's cache)
-  assemble(...)                    (its `motion` also carries the derived "asked" row and the derived "Reply ready" row, chatpending.py) the whole answer: whether a session is set, its name, whether it is live, sleeping or absent and works, the count of kept-back lines, the moves, the motion lines
+  assemble(...)                    (its `motion` also carries the derived "asked" row, chatpending.py) the whole answer: whether a session is set, its name, whether it is live, sleeping or absent and works, the count of kept-back lines, the moves, the motion lines
                                    (the strip's second list)
 
 No address is ever fetched from here and no file is read for a card: a /mockup/<n> card has no title (the page says "Canvas <n>"; the address answers a
@@ -252,8 +252,8 @@ def _reply_since(path: Path, start: int, done_ms: int, strict: bool) -> tuple[tu
 def ready_hit(path: Path, ready_s: int, owner: str, cache: dict) -> tuple[int, str] | None:
     """(the byte offset of the line, the uuid) of the reply a ready line at `ready_s` (epoch seconds) is about: the first final reply at or after that time
     THE CHAT THREAD SHOWS (chatthread.finals_from: a reply a Stop hook refused, one with no stop reason yet, and one the thread drops as unplaced do not count;
-    one still waiting for its Stop hooks does), None when there is none yet. The hold (held_by_ready) and the derived row's guard (marked_uuids) take their
-    reply from here, so they cannot point at different ones. Kept in `cache` while the transcript is unchanged."""
+    one still waiting for its Stop hooks does), None when there is none yet. The hold (held_by_ready) takes its
+    reply from here. Kept in `cache` while the transcript is unchanged."""
     from . import chatthread as CTH     # here, not at the top: chatkeep imports this module and chatthread builds on chatkeep
     ms = ready_s * 1000
     first = reply_pos(path, ms, True, cache)     # the first line that is a final reply by its own shape: what the thread shows is at or after it
@@ -281,33 +281,6 @@ def ready_hit(path: Path, ready_s: int, owner: str, cache: dict) -> tuple[int, s
         cache.clear()
     cache[key] = (stamp, hit)
     return hit
-
-
-def marked_uuids(lines: list[dict], path: Path | None, strict: bool, cache: dict, owner: str = "") -> set[str]:
-    """The uuids of the replies the session's own ready and done lines point at (a done line's `jump` is the same find): what the derived ready row (chatpending.py) leaves alone."""
-    out: set[str] = set()
-    for r in lines:
-        t = r.get("done") or r.get("ready")
-        if t and path is not None:
-            hit = reply_pos(path, t * 1000, strict, cache) if "done" in r else ready_hit(path, t, owner, cache)
-            if hit is not None:
-                out.add(hit[1])
-    return out
-
-
-def derived_ready(rep: dict | None, path: Path | None, status: str, lines: list[dict], now_ms: int, cache: dict, owner: str = "") -> dict | None:
-    """The derived "Reply ready" row for `rep` (chatpending.unmarked), or None: the guard (chatpending.ready_row) drops it, or the reply is not found in
-    the transcript at its own time (then no row: the reply the row is about is not there)."""
-    if rep is None or path is None:
-        return None
-    strict = status in ("busy", "waiting")
-    row = PD.ready_row(rep, strict, marked_uuids(lines, path, strict, cache, owner), now_ms)
-    if row is None:
-        return None
-    hit = reply_pos(path, rep["ts"], strict, cache)
-    if hit is None or hit[1] != rep["uuid"]:
-        return None
-    return row
 
 
 def held_by_ready(lines: list[dict], path: Path | None, strict: bool, cache: dict, owner: str = "") -> frozenset:
@@ -393,7 +366,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     `tapped` (the page says "Waiting" on it), and one whose turn the session has read is left out (its line is removed when the turn is read, outbox
     delivery; this covers the moment between, and a removal that failed). `answers`: also leave out the ready rows the chat has answered (`answered`),
     and add their (text, at) to `answered_out` when a list is given (the caller removes those lines for good)."""
-    kept_today, kept_lines, floor, ask, rep, asks = 0, 0, False, None, None, ()
+    kept_today, kept_lines, floor, ask, asks = 0, 0, False, None, ()
     counts, replies = cache.setdefault("counts", {}), cache.setdefault("replies", {})   # apart: emptying the one leaves the other
     present = "absent"
     status = ""
@@ -412,17 +385,16 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 stamp = None
             hit = counts.get(str(path))
             if stamp is not None and hit is not None and hit[0] == stamp:
-                kept_today, floor, kept_lines, ask, rep, asks = hit[1], hit[2], hit[3], hit[4], hit[5], hit[6]
+                kept_today, floor, kept_lines, ask, asks = hit[1], hit[2], hit[3], hit[4], hit[5]
             elif stamp is not None:
                 turns, reached = CT.read_turns(path, now_ms, zone, strict)
                 kept_today, floor = CT.kept_today(turns, owner, midnight), not reached
                 kept_lines = CT.kept_today(turns, owner, midnight, with_taken=True)
                 ask = PD.asked(turns)   # the same read: the owner's last message with no reply (chatpending.py)
-                rep = PD.unmarked(turns, owner)   # and the newest turn's reply nobody marked (chatpending.py, case B)
                 if len(counts) > 8:
                     counts.clear()
                 asks = asks_of(turns)
-                counts[str(path)] = (stamp, kept_today, floor, kept_lines, ask, rep, asks)
+                counts[str(path)] = (stamp, kept_today, floor, kept_lines, ask, asks)
     lines = MO.read_lines(motion_dir, name, web_base)
     lines = CA.sweep(motion_dir, name, lines, path, status in ("busy", "waiting"), owner, zone, now_ms, cache.setdefault("answered", {}))   # chatanswer.py
     mine = []
@@ -440,9 +412,6 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 row["jump"] = {"pos": hit[0], "uuid": hit[1], "session": sess.session_id}
         mine.append(row)
     motion = on_it(lines, board_doc, your_move, web_base)
-    unmarked = derived_ready(rep, path, status, lines, now_ms, replies, owner)   # never stored: a ready row the session did not set
-    if unmarked is not None:
-        motion.append(unmarked)
     gone = answered([x for x in motion if "ready" in x], asks) if answers else set()
     if gone and answered_out is not None:
         answered_out.extend(sorted(gone))
