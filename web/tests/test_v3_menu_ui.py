@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import json
 import re
-import statistics
 import subprocess
 import time
 import urllib.request
@@ -701,20 +700,24 @@ OPEN_TIME_V3 = """(async () => { const frame = () => new Promise((r) => requestA
 COUNT = "performance.getEntriesByType('resource').length"
 
 
-def median_open(browser, served, monkeypatch, size, v3) -> float:
-    open_at(browser, served, monkeypatch, ("/chat" if v3 else f"/s/{NAME}"), size, doc=api_chat())
-    assert wait_for(browser, STRIP_UP, 15.0)
-    steady(browser, "#chat-pane") if v3 else time.sleep(1.5)
-    times = browser.evaluate(OPEN_TIME_V3 if v3 else OPEN_TIME)
-    return statistics.median(times)
+def best_open(browser, served, monkeypatch, size, v3, rounds: int = 3) -> float:
+    """The fastest open in `rounds` page loads of 10 opens each. A busy machine only ever adds time to a sample, so the minimum is the cost of the page itself;
+    a median or one load's figure moves with the load on the runner (23 ms against 6 ms was seen in CI on a loaded runner)."""
+    best = []
+    for _ in range(rounds):
+        open_at(browser, served, monkeypatch, ("/chat" if v3 else f"/s/{NAME}"), size, doc=api_chat())
+        assert wait_for(browser, STRIP_UP, 15.0)
+        steady(browser, "#chat-pane") if v3 else time.sleep(1.5)
+        best.append(min(browser.evaluate(OPEN_TIME_V3 if v3 else OPEN_TIME)))
+    return min(best)
 
 
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.old_page   # compares with the old page
 def test_opening_the_menu_takes_at_most_one_frame_more_than_at_the_root_and_costs_no_request(served, browser, monkeypatch, size):
-    old = median_open(browser, served, monkeypatch, size, False)
-    new = median_open(browser, served, monkeypatch, size, True)
-    print(f"menu open, median of 10 (ms): / {old:.1f}  /v3 {new:.1f}")
+    old = best_open(browser, served, monkeypatch, size, False)
+    new = best_open(browser, served, monkeypatch, size, True)
+    print(f"menu open, fastest of 3 x 10 (ms): / {old:.1f}  /v3 {new:.1f}")
     assert new <= old + 16.7, (old, new)
     # open, open a tooltip, type in the box, close: no request goes out
     steady(browser, "#chat-pane")

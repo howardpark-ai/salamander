@@ -99,6 +99,13 @@ class Fake:
         self.keys.append(key)
 
 
+def wait_keys(fake, n: int, timeout: float = 30):
+    """Wait until the fake has recorded `n` keys."""
+    deadline = time.time() + timeout
+    while len(fake.keys) < n and time.time() < deadline:
+        time.sleep(0.05)
+
+
 @pytest.fixture
 def fake(monkeypatch):
     f = Fake()
@@ -210,21 +217,20 @@ def test_the_key_row_sends_fixed_key_names_and_ctrl_arms_the_next_key(chat, fake
     assert [x["text"] for x in boxes] == ["Esc", "Tab", "Ctrl", "↑", "↓", "Ctrl+C"], boxes
     assert all(x["w"] >= 44 and x["h"] >= 40 and "mono" in x["font"].lower() for x in boxes), boxes
     assert all(x["r"] <= 390 for x in boxes)
-    for k in ("Escape", "Tab", "Up", "Down", "C-c"):
+    # each tap is its own request and the page does not queue them, so the server may see two taps made within a few
+    # milliseconds in either order; a person's taps are far apart. Wait for each key's request before the next tap.
+    for n, k in enumerate(("Escape", "Tab", "Up", "Down", "C-c"), 1):
         click(b, f"#shell-keys [data-key='{k}']")
-    deadline = time.time() + 5
-    while len(fake.keys) < 5 and time.time() < deadline:
-        time.sleep(0.05)
+        wait_keys(fake, n)
     assert fake.keys == ["Escape", "Tab", "Up", "Down", "C-c"], fake.keys
     # Ctrl is sticky for one key: armed (pressed), the next row key goes, Ctrl disarms
     fake.keys.clear()
     click(b, "#shell-ctrl")
     assert b.evaluate("document.querySelector('#shell-ctrl').getAttribute('aria-pressed')") == "true"
     click(b, "#shell-keys [data-key='C-c']")
+    wait_keys(fake, 1)
     click(b, "#shell-keys [data-key='Tab']")
-    deadline = time.time() + 5
-    while len(fake.keys) < 2 and time.time() < deadline:
-        time.sleep(0.05)
+    wait_keys(fake, 2)
     assert fake.keys == ["C-c", "Tab"] and b.evaluate("document.querySelector('#shell-ctrl').getAttribute('aria-pressed')") == "false"
     # and a letter typed in the terminal while Ctrl is armed goes as Ctrl+letter (the frame is same-origin: ttyd is behind this server)
     fake.keys.clear()

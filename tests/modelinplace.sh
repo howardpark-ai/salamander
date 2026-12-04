@@ -24,6 +24,8 @@ unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"   # short timings, ok/bad/waitfor, tmux_socket_rm
 export SALA_MODEL_INPLACE=on SALA_MODEL_INPLACE_WAIT=8 SALA_MODEL_INPLACE_SETTLE=0.3   # lib.sh turns the switch off for the other suites
+# lib.sh sets the resume wait to 5 s; resume_wait polls and returns when the pane is live, so a longer bound costs nothing on a quiet box and a loaded runner (a 5 s miss in CI) gets time
+export SALA_RESUME_WAIT=30
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC
 mkdir -p "$HOME/.claude/sessions" "$HOME/.claude/projects/x" "$HOME/.local/bin" "$HOME/.local/share/tmux/resurrect" "$HOME/.claude-team"
 touch "$HOME/.claude/salamander-rc.stopped"      # no Remote Control server in the sandbox
