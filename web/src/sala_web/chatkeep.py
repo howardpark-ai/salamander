@@ -17,9 +17,11 @@ recognize counts as delivered):
   - the owner's `!` shell command is their message: it, its output and what the session answers to it are shown. A command that found no turn
     open ends its turn at the output, so the next delivered line is kept back as any other; a line of the model's takes the turn up again;
   - a background task's notice (a `<task-notification>` line: a subagent or a background command finished) is not drawn at all: not as the pill it is in a
-    turn the owner started, and not as a kept line when it starts a turn of its own (that turn's lines stay back, as any hidden turn's, and a reply that
-    opens with the owner's mark still shows). Such a turn is not counted either (chatturns.kept_today skips `Turn.task`), so the count stays the number
-    of lines. Only this view drops it; the transcript file and every other session's reads keep it.
+    turn the owner started, and not as a kept line when it starts a turn of its own (that turn's tool calls and narration stay back, as any hidden turn's).
+    The text reply of such a turn shows as any reply does, with no kept line (chatturns.unmarked_words, the test the ready row asks too: a marked reply
+    shows with the mark off, one that is only the mark shows nothing). Such a turn is not counted as a kept line (chatturns.kept_today skips `Turn.task`),
+    so the count stays the number of lines; its shown reply counts as unread like any shown reply (chatunread). Only this view drops the notice; the
+    transcript file and every other session's reads keep it.
 
 One state machine does all of it (Keeper), fed the transcript's lines in FILE order, so a page of history, an older page, a page around a Search
 result and the live stream agree. A read starts from a point where no turn is open (just after a closing reply, found by looking back), and pages
@@ -99,6 +101,7 @@ class Keeper:
         self.turn = 0
         self.bang: bool | None = None   # the owner's `!` command whose output is still to come: whether a turn was open as it was typed
         self.stopped = False            # the turn ended with no reply: a line of the model's takes it up again
+        self.task = False               # the hidden turn was started by a background task's notice: its text reply shows (the ready row is about that reply)
         self.every = False   # every reply of a hidden turn shows as one that speaks to the owner (finals_from asks for it: it finds the replies a ready row is about)
 
     # -- the parts ---------------------------------------------------------
@@ -111,7 +114,7 @@ class Keeper:
         return [m]
 
     def _start(self, by: str) -> None:
-        self.by, self.open, self.replies, self.kept, self.owned = by, True, 0, None, False
+        self.by, self.open, self.replies, self.kept, self.owned, self.task = by, True, 0, None, False, False
         self.turn += 1
 
     def _stop(self) -> None:
@@ -169,7 +172,8 @@ class Keeper:
             return [] if self.by == "other" else self._shown(d)
         self._start("other")
         if task:
-            return []          # a hidden turn with no kept line (and no count: chatturns.kept_today); its reply for the owner still shows
+            self.task = True
+            return []          # a hidden turn with no kept line (and no count: chatturns.kept_today); its text reply shows (_assistant)
         uuid = e.get("uuid") or f"kept-{e.get('ts') or self.turn}"
         src = {**e["src"], "text": e["text"], "images": e["images"]}
         self.kept = _kept_msg(uuid, d.get("timestamp"), e["src"], CT._phrase(src), "", True)
@@ -198,6 +202,8 @@ class Keeper:
                 self.kept = None
             self.owned = True
             return out
+        if self.task and CT.unmarked_words(text, self.mark):
+            return self._shown(d)      # a turn a task's notice started: its text reply is the one the ready row is about, so the chat shows it, as any reply
         if self.kept is None or self.owned:
             return []
         self.kept["kept"]["did"] = CT._last_line(self.mark.sub("", text, count=1))

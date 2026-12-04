@@ -84,9 +84,9 @@ def unmarked(turns: list, owner: str) -> dict | None:
     if last is None or not last["uuid"] or not last["ts"]:
         return None
     mark = CT._mark_re(owner)
-    words = mark.sub("", last["text"], count=1).strip()
-    if mark.match(last["text"]) or not words:
-        return None   # marked with words: the chat has it already; a mark alone says nothing
+    words = CT.unmarked_words(last["text"], mark)
+    if not words:
+        return None   # marked (with words: the chat has it already; a mark alone says nothing)
     return {"uuid": last["uuid"], "ts": last["ts"], "text": CT._clip(words, MO.MAX_CHARS), "uuids": frozenset(r["uuid"] for r in t.replies if r["uuid"])}
 
 

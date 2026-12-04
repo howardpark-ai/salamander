@@ -217,6 +217,7 @@ THREAD = [
     ("assistant", "Let me look."),                    # written on the way to a tool call: shown, above the final reply
     ("assistant", "The deck is due at noon."),
     ("assistant", "demo#7 needs your answer today."),
+    ("assistant", "Filed the job."),                  # the text reply of a turn a task's notice started: shown with no line (the ready row is about it)
     ("assistant", "The job finished."),
     ("user", "Draw slide 4"),
     ("assistant", "On it."),
@@ -261,7 +262,7 @@ def endings() -> dict[str, tuple[list[dict], list[tuple[str, str]]]]:
             [("user", "/model")]),
         "output as a system line, then a task notice": (
             [caveat(14), slash("/status", "", 14), system_output("fine", 14), task(14), assistant("Filed the job.", 15)],
-            [("user", "/status")]),
+            [("user", "/status"), ("assistant", "Filed the job.")]),
         "two commands, then a follow-up": (
             [*local("/one", 16, error_output), *local("/two", 16), follow_up("a plugin adds", 17), assistant("Added.", 17)],
             [("user", "/one"), ("user", "/two")]),

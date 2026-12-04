@@ -54,10 +54,13 @@ a hook sends back for one more reply shows both replies. The "final reply" of a 
 A `!` command may be answered by nothing at all: one that found no turn open ends its turn at its output line, so the next delivered line
 starts a hidden turn of its own, and a line the session's model writes before that takes the person's turn up again (the reply is theirs).
 
-A BACKGROUND TASK'S NOTICE is shown nowhere in the chat session (running a subagent is fine, and the view need not show it): a `<task-notification>`
+A BACKGROUND TASK'S NOTICE is drawn nowhere in the chat session (running a subagent is fine, and the view need not show it): a `<task-notification>`
 line (origin task-notification, or a queued_command of that mode) that joins a turn the person started draws no row, and one that starts a turn of its
-own leaves no kept line and no count (`Turn.task`, kept_today). The rule above still classifies the line as delivered, and the transcript is
-untouched; the other views of the session show the notice as before (chatkeep.py draws the chat session's thread).
+own leaves no kept line and no count (`Turn.task`, kept_today). The turn's own tool calls and narration stay back as any hidden turn's, but its text reply
+shows, as any reply does, with no line: it is the reply the derived "reply ready" row is about (chatpending.unmarked), so the two ask one test
+(unmarked_words) and the row is never there while the page has nothing. A reply that opens with the owner's mark shows with the mark off, and one that
+is only the mark shows nothing. The rule above still classifies the line as delivered, and the transcript is untouched; the other views of the
+session show the notice as before (chatkeep.py draws the chat session's thread).
 
 Not here: the check on turns nobody marked (a later build), and anything that changes how a session is routed. A doubtful line goes to the
 kept-back list, never nowhere.
@@ -280,6 +283,12 @@ def _mark_re(owner: str) -> re.Pattern:
     names = {owner.strip(), "owner", "the owner"}
     alt = "|".join(re.escape(n) for n in sorted((n for n in names if n), key=len, reverse=True))
     return re.compile(r"^\s*\[for (?:%s)\][ \t]*:?[ \t]*\n?" % alt, re.I)
+
+
+def unmarked_words(text: str, mark: re.Pattern) -> str:
+    """The words of a reply that does not open with the owner's mark, else "" (a marked reply is in the chat already, and one that is only the mark says
+    nothing). The one test both the ready row (chatpending.unmarked) and the chat's own thread (chatkeep.Keeper, for a turn a task started) ask."""
+    return "" if mark.match(text) else text.strip()
 
 
 def reply_of(d: dict, strict: bool) -> dict | None:

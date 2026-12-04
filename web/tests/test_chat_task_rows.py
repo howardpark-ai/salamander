@@ -5,6 +5,8 @@ A `<task-notification>` line (a subagent or a background command finished) is th
     messages, the replies and the tool calls of that turn stay exactly as they were;
   - when it starts a turn of its own there is no kept line for it and the turn is not counted: the count of the switch (chatturns.kept_today with_taken)
     still equals the number of kept lines, for a transcript cut anywhere, with other kinds of hidden turn beside it counted as before;
+  - the text reply of such a turn shows as any reply does (the reply the derived ready row is about), its tool calls and narration stay back, and a turn with no
+    text reply, or one whose reply is only the mark, stays hidden;
   - a reply of such a turn that opens with the owner's mark still shows (the mark off), and the owner speaking into the turn makes it his with no line left behind;
   - the stream gives the thread the history gives, cut anywhere;
   - only the chat session's view drops it: the line itself is still classified as delivered (chatturns.classify_user) and the ordinary reader, which every
@@ -21,6 +23,7 @@ import shutil
 import pytest
 
 from sala_web import chatkeep as CK
+from sala_web import chatpending as PD
 from sala_web import chatturns as CT
 from sala_web import transcript as TR
 from test_chatkeep import SID, fold, texts, whole, write
@@ -93,10 +96,10 @@ def test_the_ordinary_reader_still_draws_the_notice_and_the_line_is_still_delive
 def test_a_notice_that_starts_a_turn_has_no_kept_line_and_is_not_counted(tmp_path):
     lines = [human("hello", 1), assistant("hi", 2), task('Background command "build" completed', 3), assistant("Noted.\nAll fine.", 3)]
     _, msgs = whole(tmp_path, lines)
-    assert [m["role"] for m in msgs] == ["user", "assistant"] and CK.KEPT not in [m["role"] for m in msgs]
+    assert [m["role"] for m in msgs] == ["user", "assistant", "assistant"] and CK.KEPT not in [m["role"] for m in msgs]
     turns = CT.build_turns(lines)
     assert CT.kept_today(turns, OWNER, 0, with_taken=True) == 0 and CT.kept_today(turns, OWNER, 0) == 0
-    assert "Noted." not in json.dumps(msgs), "the turn's own lines stay back, as every hidden turn's"
+    assert texts(msgs[-1]) == "Noted.\nAll fine." and "completed" not in json.dumps(msgs), "its text reply shows (no line, no count); the notice does not"
 
 
 def test_a_reply_for_the_owner_in_such_a_turn_still_shows_without_the_mark_and_with_no_line(tmp_path):
@@ -167,3 +170,24 @@ def test_the_transcript_file_is_not_touched(tmp_path):
     before = p.read_bytes()
     CK.read_tail_page(p, SID, OWNER, 10_000)
     assert p.read_bytes() == before and before.count(b"<task-notification>") == 4
+
+
+# ── a task-started turn's text reply shows ───────────────────────────────────
+@pytest.mark.parametrize("make", [task, task_queued])
+def test_the_text_reply_of_a_turn_a_task_started_shows_with_no_line_and_matches_the_ready_row(tmp_path, make):
+    """The reply the derived ready row (chatpending.unmarked) is made for is on the page too: the final text of a turn a notice started, with the
+    narration of the turn before it still kept back."""
+    reply = assistant("Cleanup is done.\nThe cause was as you said.", 4)
+    lines = [human("hello", 1), assistant("hi", 2), make(minute=3), assistant("Looking", 3, stop="tool_use", tool=True), tool_result(3), reply]
+    assert PD.unmarked(CT.build_turns(lines), OWNER)["uuid"] == reply["uuid"]
+    _, msgs = whole(tmp_path, lines)
+    assert [m["role"] for m in msgs] == ["user", "assistant", "assistant"] and CK.KEPT not in [m["role"] for m in msgs]
+    assert msgs[-1]["uuid"] == reply["uuid"] and texts(msgs[-1]) == "Cleanup is done.\nThe cause was as you said."
+    assert "Looking" not in json.dumps(msgs) and "finished" not in json.dumps(msgs), "the narration and the notice stay back"
+
+
+def test_a_task_started_turn_with_no_text_reply_or_a_mark_alone_stays_hidden(tmp_path):
+    _, msgs = whole(tmp_path, [task(minute=1), assistant("Looking", 1, stop="tool_use", tool=True), tool_result(1)])
+    assert msgs == []
+    _, msgs = whole(tmp_path, [task(minute=1), assistant("[for Rowan]", 2)])
+    assert msgs == []

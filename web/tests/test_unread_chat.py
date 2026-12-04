@@ -1,12 +1,12 @@
 """The chat session's unread count follows what its page shows (chatunread.py, unread.py).
 
 The chat session (SALA_CHAT_SESSION) keeps back every turn its owner did not start, and a reply to such a turn shows only when it opens with
-the owner's mark, `[for Rowan]` (chatturns.py, chatkeep.py). The sidebar's count and the read marker follow the same rule for that session alone: an
-unmarked reply to a turn the owner did not start shows nothing, so it is no unread reply and moves no marker. Every other session counts every reply.
+the owner's mark, `[for Rowan]`, or the turn was started by a task notice (chatturns.py, chatkeep.py). The sidebar's count and the read marker follow the
+same rule for that session alone: an unmarked reply to any other turn the owner did not start shows nothing, so it is no unread reply and moves no marker. Every other session counts every reply.
 
 Held here, without a browser (the lines are the shapes test_chatturns.py holds, with invented names):
   - a turn the owner typed, with its reply: counted; a turn he spoke into (a delivered turn he then typed into): counted;
-  - a turn a peer session, the board or a task notice started, with an unmarked reply: not counted; a reply that opens with the mark: counted;
+  - a turn a peer session or the board started, with an unmarked reply: not counted; one a task notice started: counted (the page shows it); a reply that opens with the mark: counted;
   - a non-chat session over the same lines: every reply counts, as before;
   - the read marker (POST /api/read) moves to the latest reply the owner would see, never to a hidden one, and a hidden reply after it adds nothing;
   - a turn still running does not count yet (strict), and the count stops at COUNT_MAX;
@@ -106,11 +106,14 @@ def test_a_reply_that_is_only_the_mark_is_not_a_reply_for_the_owner(store):
     assert store.count() == 0
 
 
-def test_a_task_notification_turn_with_an_unmarked_reply_does_not_count(store):
+def test_a_task_notification_turn_with_an_unmarked_reply_counts_as_the_reply_the_page_shows(store):
+    """The page shows the text reply of a turn a task's notice started (chatkeep.Keeper, the reply the ready row is about), so it is an unread reply."""
     store.write([task_notice(1), assistant("The build finished; nothing to do.", 2)])
-    assert store.count() == 0
-    store.append([task_notice(3), assistant("[for Rowan] The build failed.", 4)])
     assert store.count() == 1
+    store.append([task_notice(3), assistant("[for Rowan] The build failed.", 4)])
+    assert store.count() == 2
+    store.append([task_notice(5), assistant("Looking", 5, stop="tool_use", tool=True), tool_result(5), task_notice(6), assistant("[for Rowan]", 6)])
+    assert store.count() == 2, "a turn with no text reply, and one whose reply is only the mark, show nothing"
 
 
 def test_a_sala_typed_line_and_a_hook_turn_are_not_the_owners(store):
@@ -160,7 +163,7 @@ def test_a_session_that_is_not_the_chat_session_counts_every_reply(store):
              peer("Another Claude session sent a message:\nfrom: chat-other\n\nbuild green", 3), assistant("Fine.", 4), task_notice(5), assistant("Done.", 6)]
     store.write(lines)
     assert store.count(name="example-alpha-main") == 3 == TR.count_replies_since(store.transcript, 0)
-    assert store.count(name=CHAT) == 1
+    assert store.count(name=CHAT) == 2
     # no chat session configured at all: the same plain rule for everyone
     plain = UR.ReadState(store.path, store.transcript.parent.parent, chat=lambda: "", owner=lambda: OWNER)
     assert plain.reply_count(CWD, SID, 0, name=CHAT) == 3
@@ -223,7 +226,12 @@ def shown_replies(lines) -> int:
 
 def rule_replies(lines) -> int:
     """The same, by the rule's plain view (chatturns.build_turns: a reply of a turn the owner started, a marked reply of a turn something else started)."""
-    return sum(1 for e in view(CT.build_turns(lines)) if e["k"] in ("reply", "own"))
+    turns = CT.build_turns(lines)
+    mark = CT._mark_re(OWNER)
+    # plus the text reply of a turn a task's notice started (the plain view keeps it as a kept entry; the page shows it with no line)
+    task_replies = sum(1 for t in turns if t.task and t.by == "other"
+                       and (last := next((r for r in reversed(t.replies) if r["text"]), None)) is not None and CT.unmarked_words(last["text"], mark))
+    return sum(1 for e in view(turns) if e["k"] in ("reply", "own")) + task_replies
 
 
 def mixed() -> list[dict]:
@@ -239,8 +247,8 @@ def mixed() -> list[dict]:
 def test_the_count_equals_what_the_chat_view_shows_over_the_same_transcript(store):
     lines = mixed()
     store.write(lines)
-    # his own turn's reply, the marked reply, and the reply of the review he spoke into; the peer, task, sala and hook turns' unmarked replies are not
-    assert shown_replies(lines) == rule_replies(lines) == store.count() == 3
+    # his own turn's reply, the marked reply, the task turn's text reply and the reply of the review he spoke into; the peer, sala and hook turns' unmarked replies are not
+    assert shown_replies(lines) == rule_replies(lines) == store.count() == 4
 
 
 def test_the_count_and_the_view_agree_at_every_marker_and_every_window(store):
