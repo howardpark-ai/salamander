@@ -691,7 +691,7 @@ models and lanes; `tests/test_table_width.py` holds both tables with sleeping ro
 
 **The columns and Group by.** The Agents table's columns are Agent, Role, Surface, Status, Model, Effort, Lane and Board; there is no Project column, the project
 (`scope/project`, or "unregistered") is the tooltip of the agent's name, and the lane page's table has the same columns. **Board** (its words are the key `ui.col.board`, in both languages; last and
-narrow, 10 % of the table) is the board whose project record lists the agent: the row's `board` in `api/overview`, which is the home board's name (`SALA_WEB_HOME_BOARD`,
+wide enough for the longest single name, 17 % of the table; a name wraps in the cell, a joined one at its `+`, and breaks last in a narrow table, to two lines at most with the ellipsis after them) is the board whose project record lists the agent: the row's `board` in `api/overview`, which is the home board's name (`SALA_WEB_HOME_BOARD`,
 else the last segment of stackshot's `board_url`, else the instance's name) for an agent the roles read from stackshot gives a project, `none` (drawn muted) for one in no
 record, and, if records of two boards ever list the same agent, both names joined with ` + ` so the fault shows. A board agent belongs to one board. The column sorts like the others,
 with `none` last either way, and a phone's card carries it after the lane. **Surface** says where a front

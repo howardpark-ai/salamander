@@ -22,14 +22,16 @@
    sessions.js (fitTable) puts .fold on the box and the rows become cards (index.html, "Agents as cards"). The Schedules table keeps its own box (schedules.css). */
 #overview-pane .sp-wrap { overflow: clip; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 #overview-pane :is(#sp-table, #ld-table) { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 15px; white-space: nowrap; }
-#overview-pane :is(#sp-table, #ld-table) .c-name { width: 21%; }
+#overview-pane :is(#sp-table, #ld-table) .c-name { width: 18%; }
 #overview-pane :is(#sp-table, #ld-table) .c-role { width: 8%; }
 #overview-pane :is(#sp-table, #ld-table) .c-surface { width: 10%; }
 #overview-pane :is(#sp-table, #ld-table) .c-status { width: 12%; }
-#overview-pane :is(#sp-table, #ld-table) .c-model { width: 16%; }
-#overview-pane :is(#sp-table, #ld-table) .c-effort { width: 10%; }
-#overview-pane :is(#sp-table, #ld-table) .c-lane { width: 13%; }
-#overview-pane :is(#sp-table, #ld-table) .c-board { width: 10%; }
+#overview-pane :is(#sp-table, #ld-table) .c-model { width: 14%; }
+#overview-pane :is(#sp-table, #ld-table) .c-effort { width: 9%; }
+#overview-pane :is(#sp-table, #ld-table) .c-lane { width: 12%; }
+#overview-pane :is(#sp-table, #ld-table) .c-board { width: 17%; }
+/* A board name is read whole: a joined one wraps at its " + " and a narrow table breaks a name last; two lines at most, so a very long name cannot make a row tall. */
+#overview-pane .sp-wrap:not(.fold) :is(#sp-table, #ld-table) .sp-board { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
 #overview-pane :is(#sp-table, #ld-table) th, #overview-pane :is(#sp-table, #ld-table) td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--border);
   overflow: hidden; text-overflow: ellipsis; }
 #overview-pane :is(#sp-table, #ld-table) tbody:last-child tr:last-child td { border-bottom: 0; }
