@@ -238,6 +238,19 @@ chk 'len([e for e in L if e["op"]=="pass"])==0' && ok "a trade that just failed 
 SALA_STACKSHOT_PASS_BACKOFF=0 python3 "$FORM" run "$CLIENT" post project-agent x y >/dev/null 2>&1 </dev/null
 chk 'len([e for e in L if e["op"]=="pass"])==1' && ok "with the backoff over, the next call trades and gets its pass" || bad "no trade after the backoff"
 
+echo "== a failed pass trade is visible: one line on stderr, never the token; a deliberate switch-off stays silent"
+FORMLINE='stackshot_form.py: the pass trade failed, the machine token is used'
+reset_fallback; admin '{"fail": 500}'
+cap python3 "$FORM" run "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn
+[ "$RC" = 0 ] && grep -qF "$FORMLINE" <<< "$OUT" && ok "trade failed (server 500): the line is on stderr, the client still ran" || bad "trade failure line: rc=$RC $OUT"
+[ "$(grep -cF "$FORMLINE" <<< "$OUT")" = 1 ] && ! grep -qE 'ssp_|token=' <<< "$OUT" && ok "exactly one line, and no pass or token in it" || bad "line count or secret: $OUT"
+admin '{"fail": 0}'
+reset_fallback
+cap env SALA_STACKSHOT_PASS=off python3 "$FORM" run "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn
+! grep -qF "$FORMLINE" <<< "$OUT" && ok "SALA_STACKSHOT_PASS=off: no line (a choice, not a failure)" || bad "off printed the line: $OUT"
+reset_fallback; cap python3 "$FORM" run "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn
+! grep -qF "$FORMLINE" <<< "$OUT" && ok "a trade that works prints no line" || bad "good trade printed the line: $OUT"
+
 echo "== the key's verb"
 cap $SALA stackshot-key
 [ "$RC" = 2 ] && grep -q 'usage: sala stackshot-key init' <<< "$OUT" && ok "no argument: the usage, exit 2" || bad "no argument: rc=$RC"
