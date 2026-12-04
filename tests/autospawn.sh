@@ -506,11 +506,34 @@ call ops#703 projects/foo gamma-foo-engineer
 setstate "$HN2" stuck
 call ops#703 projects/foo gamma-foo-engineer
 [ "$RC" = 0 ] && ok "a spawn that ended stuck with no session is swept too" || bad "stuck sweep: rc=$RC — $OUT"
+# a finished marker is swept only when tmux answers "no such session": a server that cannot be reached keeps it
+resetauto; rm -f "$TSV"; tmux new-session -d -s sweepkeeper
+call ops#720 projects/foo gamma-foo-engineer; OPK=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT"); NK=$(mval "$OPK" arg); setstate "$OPK" done
+tmux new-session -d -s "$NK"
+eval "tmux() { return 1; }"; export -f tmux; : > "$OPLOG"
+call ops#721 projects/foo gamma-foo-engineer
+[ "$RC" = 11 ] && [ -f "$AUTO/$NK" ] && ok "tmux unreachable, a finished marker of a live engineer: kept, its place held" || bad "tmux down: rc=$RC marker=$([ -e "$AUTO/$NK" ] && echo kept || echo gone)"
+[ "$(grep -c 'auto marker sweep: no tmux server answers' "$OPLOG")" = 1 ] && ! grep -q "auto marker $NK swept" "$OPLOG" && ok "...one op log line for the sweep, no marker logged as swept" || bad "tmux down log: $(cat "$OPLOG")"
+eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
+tmux kill-session -t "=$NK" 2>/dev/null
+: > "$OPLOG"; call ops#722 projects/foo gamma-foo-engineer
+[ "$RC" = 0 ] && grep -q "auto marker $NK swept: op $OPK ended (done)" "$OPLOG" && ok "the same marker with a reachable server and no session is swept" || bad "tmux up, swept: rc=$RC log=$(cat "$OPLOG")"
+tmux kill-session -t "=sweepkeeper" 2>/dev/null
+# a cap that would wrap 64-bit arithmetic is the default, with the one log line
+for V in 99999999999999999999 18446744073709551617 18446744073709551616 9223372036854775808 1000001; do
+    resetauto; rm -f "$TSV"; setconf SALA_OP_AUTOSPAWN=on SALA_OP_AUTOSPAWN_FROM=203.0.113.9 SALA_OP_AUTOSPAWN_CAP_PROJECT=$V
+    call ops#730 projects/foo gamma-foo-engineer; : > "$OPLOG"; call ops#731 projects/foo gamma-foo-engineer
+    [ "$RC" = 11 ] && [ "$(grep -c "SALA_OP_AUTOSPAWN_CAP_PROJECT='$V'.*using the default 1" "$OPLOG")" = 1 ] && ok "a cap of $V is the default (1), with one log line" || bad "cap $V: rc=$RC log=$(cat "$OPLOG")"
+done
+confdef
 # the refusal line carries the caller's facts, no environment dump
 resetauto; : > "$OPLOG"; OLDUSER=${USER-}; export USER=probe-user SALA_TEST_SECRET=hunter2-probe
 FROM=someone-else call ops#801 projects/foo gamma-foo-engineer
 [ "$RC" = 10 ] && grep -Eq 'op refused: spawn by someone-else: .* \(caller pid=[0-9]+ ppid=[0-9]+ parent=[^ ]+ uid=[0-9]+ user=probe-user\)$' "$OPLOG" && ok "a refused call logs the claimed --from and the caller's pid, ppid, parent, uid and user, on one line" || bad "caller facts: rc=$RC log=$(cat "$OPLOG")"
 [ "$(grep -c 'op refused' "$OPLOG")" = 1 ] && ! grep -q 'hunter2-probe\|SSH_CONNECTION\|PATH=' "$OPLOG" && ok "...one line, no environment dump, no secret" || bad "log: $(cat "$OPLOG")"
+resetauto; : > "$OPLOG"; export USER='a) (caller pid=1'
+FROM=someone-else call ops#802 projects/foo gamma-foo-engineer; export USER=$OLDUSER
+[ "$(grep -o '(caller' "$OPLOG" | wc -l)" = 1 ] && [ "$(grep -o '[( ]pid=' "$OPLOG" | wc -l)" = 1 ] && grep -q 'user=a___caller_pid_1)' "$OPLOG" && ok "a user name with spaces, a parenthesis and x=y cannot fake a field on the refusal line" || bad "user fake: $(cat "$OPLOG")"
 unset SALA_TEST_SECRET; export USER=$OLDUSER
 resetauto; rm -f "$TSV"; confdef
 

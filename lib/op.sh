@@ -184,7 +184,7 @@
 #   sala builds the rest: the name <lead>-N (sala spawn --suggest-name --project KEY --role back --numbered-of LEAD: N the lowest number from 2 that is free; the base is the lead's name, minus a trailing -<digits> only when what is left is itself on the project's agents map), role back, the LEAD'S OWN LANE (--lane), its OWN MODEL AND EFFORT (--model, --effort: read from its row in the models table at queue time; none recorded, no flag), and a mandate TEXT made from lib/templates/auto-engineer-mandate.md that names the one item. Its first line, the one stackshot lists the engineer with, is the lead's own mandate line from the project record + " (scoped to one item)" (none recorded: "<lead> engineer (scoped to one item)"), so the lead's builder words (build, maintain, merge, engineer) carry over.
 #   The spawn then goes through the normal queue and the spawn gate (it registers the name with stackshot). The policy is `auto` in op_words_policy: the marker validates with no words only for exactly
 #   NAME --project K --role back --mandate M --lane L [--model M] [--effort E], from stackshot-auto, with the marker $SALA_STATE_DIR/auto/<name> (item, project, lead, name, lane, ts, op) sala wrote at queue time; the caps count those markers. A cap in the config that is not a whole number above 0 is the default (1, 4) with one op log line, never unlimited.
-#   The sweep (before the count): a marker whose session is live stays; with none live it goes when its operation ended (done, stuck, cancelled), else after SALA_OP_AUTOSPAWN_TTL_MIN. A refusal's op log line also carries `(caller pid= ppid= parent= uid= user=)`.
+#   The sweep (before the count): a marker whose session is live stays; with none live it goes when its operation ended (done, stuck, cancelled or failed), else after SALA_OP_AUTOSPAWN_TTL_MIN. A refusal's op log line also carries `(caller pid= ppid= parent= uid= user=)`.
 #   A spawn that does not happen (a failed or cancelled operation, a refused plan) removes its marker. One line per queued spawn goes to $SALA_STATE_DIR/autospawn.tsv (ts_iso, verb, item, lead, name, lane, op_id, autopeer; the header once)
 #   and the op log's queued line carries `auto item NAME#N (peer ADDR)` (a refusal line is unchanged). `op --plan spawn --auto …` runs every check and writes nothing. Retire and the idle tick are a later change.
 # THE REASON DOOR (a session revives sessions with no words): `revive --only NAME [--only NAME]… [--force] (--item NAME#N (or board#N) | --why "<reason>") --from YOU`, queued when ALL hold:
@@ -797,14 +797,16 @@ op_auto_valid() {  # <marker file> → 0 for a well-formed marker: a plain file 
 }
 op_auto_live() { tmux has-session -t "=$1" 2>/dev/null; }   # <name> → 0 while a tmux session of that name exists (the engineer, or what a failed spawn left)
 op_auto_sweep() {  # → removes what no longer holds a place, logged to the op log; the caller holds the door's lock
-    # A marker of a session that is live is never removed. With no live session: a marker whose operation has ended (done, stuck, cancelled: anything but queued, running or waiting) goes at once,
+    # A marker of a session that is live is never removed. With no live session: a marker whose operation has ended (done, stuck, cancelled or failed: anything but queued, running or waiting) goes at once,
+    # a marker is kept whenever no tmux server answers (the check cannot tell a missing session from an unreachable server).
     # one whose operation is still queued, running, waiting or unknown goes only after SALA_OP_AUTOSPAWN_TTL_MIN (a killed runner). So finished spawns never keep a project full.
-    local f n o ts now st ttl=$(op_auto_conf SALA_OP_AUTOSPAWN_TTL_MIN 30); [ -d "$SALA_AUTO_DIR" ] || return 0
+    local f n o ts now st blind=0 ttl=$(op_auto_conf SALA_OP_AUTOSPAWN_TTL_MIN 30); [ -d "$SALA_AUTO_DIR" ] || return 0
     case $ttl in ''|*[!0-9]*) ttl=30 ;; esac; now=$(date +%s)
     for f in "$SALA_AUTO_DIR"/*.tmp; do [ -f "$f" ] && rm -f "$f"; done   # a half-written marker: its writer holds the lock the caller holds, so none is in flight
     for f in "$SALA_AUTO_DIR"/*; do
         op_auto_valid "$f" || continue; n=${f##*/}; ts=$(op_auto_val "$f" ts); o=$(op_auto_val "$f" op)
         op_auto_live "$n" && continue   # the engineer (or what a failed spawn left) is alive: its place is held
+        if ! tmux_server_up; then blind=1; continue; fi   # no tmux server answers: "no such session" cannot be told from "cannot tell", so the marker stays
         st=$(op_val "$o" state)
         case $st in
             done|stuck|cancelled|failed) rm -f "$f"; op_log "auto marker $n swept: op $o ended ($st) and no session $n is live"; continue ;;
@@ -813,16 +815,17 @@ op_auto_sweep() {  # → removes what no longer holds a place, logged to the op 
         [ $((now - ts)) -ge $((ttl * 60)) ] || continue
         rm -f "$f"; op_log "auto marker $n swept: op $o did not reach done within $ttl min and no session $n is live"
     done
+    [ "$blind" != 1 ] || op_log "auto marker sweep: no tmux server answers, so no marker was swept (a marker stays until a session check can be made)"
 }
 op_auto_count() {  # [<key> <value>] → how many well-formed auto markers carry key=value (a project's engineers); with no key, how many there are
     local f n=0; [ -d "$SALA_AUTO_DIR" ] || { echo 0; return; }
     for f in "$SALA_AUTO_DIR"/*; do op_auto_valid "$f" || continue; if [ -z "${1:-}" ] || [ "$(op_auto_val "$f" "$1")" = "$2" ]; then n=$((n+1)); fi; done
     echo "$n"
 }
-op_auto_cap() {  # <KEY> <default> → the cap from the config file; a value that is not a whole number above 0 is not used: the default, with one op log line saying so (never unlimited)
+op_auto_cap() {  # <KEY> <default> → the cap from the config file; a value that is not a whole number from 1 to 1000000 (more than 6 digits cannot wrap the arithmetic) is not used: the default, with one op log line saying so (never unlimited)
     local v; v=$(op_auto_conf "$1" "$2")
-    case $v in ''|*[!0-9]*) ;; *) [ "$((10#$v))" -gt 0 ] && { echo "$((10#$v))"; return 0; } ;; esac
-    op_log "auto spawn door: $1='$(op_one_line "${v:0:40}")' in the config file is not a whole number above 0: using the default $2"; echo "$2"
+    case $v in ''|*[!0-9]*) ;; *) [ "${#v}" -le 6 ] && [ "$((10#$v))" -gt 0 ] && [ "$((10#$v))" -le 1000000 ] && { echo "$((10#$v))"; return 0; } ;; esac
+    op_log "auto spawn door: $1='$(op_one_line "${v:0:40}")' in the config file is not a whole number from 1 to 1000000: using the default $2"; echo "$2"
 }
 op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] rebuilt as the whole spawn (OP_AUTO_*; in add mode the marker is reserved); else the exit code (2 shape, 10 door, 11 cap, 12 item has one, 13 lead off the map, 14 lead has no lane, 15 no free name), the reason said
     local mode=$1 project="" lead="" aitem="" name="" lane="" mandate m rc=0 f afd rec capp capt held mrow lmodel leffort; shift
@@ -979,7 +982,8 @@ op_bad() { OP_BAD="$*"; OP_REFUSAL="$*"; echo "✗ $*" >&2; }
 OP_Q_VERB=""; OP_Q_FROM=""; OP_Q_WORDS=""; OP_QUEUED=0; OP_REFUSAL=""; OP_AUTO_TRIED=0
 op_caller_facts() {  # → one line of what the shell can read of this call without privileges: pid, ppid, the parent's name, uid, the user the environment names; no environment dump, no secret
     local pc="" u; [ -r "/proc/$PPID/comm" ] && read -r pc < "/proc/$PPID/comm"; u=${USER:-${LOGNAME:-}}
-    op_one_line "pid=$$ ppid=$PPID parent=${pc:0:30} uid=$(id -u 2>/dev/null) user=${u:0:40}"
+    pc=${pc:0:30}; u=${u:0:40}; pc=${pc//[^[:alnum:]._-]/_}; u=${u//[^[:alnum:]._-]/_}   # a name is data: no space, parenthesis or x=y can fake a field on the line
+    op_one_line "pid=$$ ppid=$PPID parent=$pc uid=$(id -u 2>/dev/null) user=$u"
 }
 op_refused_exit() {
     local rc=$? why w v f
