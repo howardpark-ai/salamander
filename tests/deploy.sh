@@ -8,7 +8,8 @@
 # a web-only change (its dry run says it and runs nothing; for real: synced, restarted, nothing of sala's install), a
 # lib-only change (neither; sala's note as before), a change under web/ that only holds tests or documents (nothing synced or
 # restarted: deploy.sh web_file_inert; any other file under web/ still restarts, and so does a change that mixes the two), install.sh changed (re-run as before), both, the web step failing
-# after the fast-forward (exit 1, the sala side landed, the last line names --web), --web by hand, nothing to deploy; and the drift check's
+# after the fast-forward (rolled back to the last good commit, which a deploy that passed every step records under the deploy lock; with no
+# record: exit 1, the sala side landed, the last line names --web; --rollback by hand and its refusal with no record; two deploys serialize on the lock), --web by hand, nothing to deploy; and the drift check's
 # fetch time, written in SALA_TZ's zone (the environment or sala's config file) with the zone's own label, else in this machine's local time;
 # and an install whose web units still have their old name (lib/webunits.sh): its dry run says so, the deploy migrates them
 # (old units stopped and aliased, their drop-ins copied to the new units, new ones started, the state moved, the old socket path in a
@@ -23,7 +24,7 @@ export FAKE_LOG="$HOME/calls"
 cat > "$HOME/bin/uv" <<'FAKE'
 #!/bin/bash
 echo "uv $* (in $PWD)" >> "$FAKE_LOG"
-[ -z "${FAKE_UV_FAIL:-}" ] || { echo "error: the lockfile needs to be updated" >&2; exit 1; }
+[ -z "${FAKE_UV_FAIL:-}" ] && [ ! -e BAD ] || { echo "error: the lockfile needs to be updated" >&2; exit 1; }
 echo "Audited 3 packages"
 FAKE
 cat > "$HOME/bin/systemctl" <<'FAKE'
@@ -119,14 +120,55 @@ commit docsonly README.md docs/guide.md tests/other.sh web/README.md; : > "$FAKE
 [ "$rc" = 0 ] && [ ! -s "$FAKE_LOG" ] && [[ $out != *"web: venv"* ]] && [[ $out != *"sala-web synced"* ]] && landed \
     && ok "documents and tests outside and under web/: nothing synced or restarted" || bad "docs only: rc=$rc calls=$(calls) $out"
 
-echo "== the web step failing"
-commit webfail web/src/app.py; : > "$FAKE_LOG"; FAKE_UV_FAIL=1 deploy
-[ "$rc" = 1 ] && landed && [ "$(calls)" = "uv sync --frozen (in $PROD/web)" ] && [[ "$(echo "$out" | tail -1)" == *"run ./deploy.sh --web in $PROD"* ]] && ! echo "$out" | grep -q '^changed: ' \
-    && ok "uv failing: exit 1, the fast-forward done, no restart, the last line names --web" || bad "fail: rc=$rc calls=$(calls) $out"
+echo "== the last-good record: written after a deploy that passed every step, never before"
+LG="$HOME/.claude/last-good"
+[ "$(cat "$LG" 2>/dev/null)" = "$(git -C "$PROD" rev-parse HEAD)" ] && [[ "$(cat "$LG")" =~ ^[0-9a-f]{40}$ ]] && ok "after the deploys above: last-good is the checkout's commit, one 40-hex line" || bad "record: $(cat "$LG" 2>/dev/null)"
+GOOD=$(git -C "$PROD" rev-parse HEAD)
+: > "$FAKE_LOG"; deploy
+[ "$rc" = 0 ] && [[ $out == *"already at origin/main"* ]] && [ "$(cat "$LG")" = "$GOOD" ] && ok "nothing to deploy: the record is left alone" || bad "noop record: rc=$rc $out"
+
+echo "== the web step failing: the deploy rolls back to last-good and says so"
+commit webfail web/src/app.py web/BAD; : > "$FAKE_LOG"; deploy
+[ "$rc" = 1 ] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$GOOD" ] && ! landed && [ "$(cat "$LG")" = "$GOOD" ] && [[ $out == *"rolled back to $GOOD"* ]] && ! echo "$out" | grep -q '^changed: ' \
+    && [ "$(calls)" = "uv sync --frozen (in $PROD/web)"$'\n'"uv sync --frozen (in $PROD/web)"$'\n'"systemctl --user restart sala-web.service" ] && [ ! -e "$PROD/web/BAD" ] \
+    && ok "uv failing: exit 1, the checkout back at last-good, the web step run again on the old tree and sala-web restarted, the record unchanged" || bad "fail: rc=$rc calls=$(calls) $out"
+: > "$FAKE_LOG"; deploy --rollback
+[ "$rc" = 0 ] && [[ $out == *"rolled back to $GOOD"* ]] && [ ! -s "$FAKE_LOG" ] && ok "--rollback at last-good: nothing to move, nothing run" || bad "rollback noop: rc=$rc calls=$(calls) $out"
+git -C "$WORK" revert --no-edit HEAD >/dev/null; git -C "$WORK" push -q origin main
+: > "$FAKE_LOG"; deploy
+[ "$rc" = 0 ] && landed && [ "$(cat "$LG")" = "$(git -C "$PROD" rev-parse HEAD)" ] && ok "after the fix the next deploy lands and moves the record" || bad "after fix: rc=$rc $out"
 : > "$FAKE_LOG"; deploy --web
 [ "$rc" = 0 ] && [ "$(calls)" = "$WEB_CALLS" ] && [[ $out == *"web: venv synced"* ]] && ok "--web by hand: the sync and the restart, nothing else" || bad "--web: rc=$rc calls=$(calls) $out"
-: > "$FAKE_LOG"; deploy
-[ "$rc" = 0 ] && [[ $out == *"already at origin/main"* ]] && [ ! -s "$FAKE_LOG" ] && ok "nothing to deploy: nothing run" || bad "nothing: rc=$rc calls=$(calls) $out"
+
+echo "== --rollback by hand: back to last-good, the web step only when web files differ"
+GOOD=$(git -C "$PROD" rev-parse HEAD)
+commit rbdocs docs/rb.md; git -C "$PROD" fetch -q origin; git -C "$PROD" merge -q --ff-only origin/main; : > "$FAKE_LOG"; deploy --rollback
+[ "$rc" = 0 ] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$GOOD" ] && [ ! -s "$FAKE_LOG" ] && [[ $out == *"rolled back to $GOOD"* ]] && ok "a docs-only difference: reset, no web step" || bad "rb docs: rc=$rc calls=$(calls) $out"
+commit rbweb web/src/app.py; git -C "$PROD" fetch -q origin; git -C "$PROD" merge -q --ff-only origin/main; : > "$FAKE_LOG"; deploy --rollback
+[ "$rc" = 0 ] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$GOOD" ] && [ "$(calls)" = "$WEB_CALLS" ] && ok "a web difference: reset, then the sync and the restart" || bad "rb web: rc=$rc calls=$(calls) $out"
+deploy; [ "$rc" = 0 ] && landed || bad "catch up: rc=$rc $out"
+
+echo "== no record: --rollback refuses, and a failed deploy says it rolled nothing back"
+mv "$LG" "$LG.keep"; : > "$FAKE_LOG"; before=$(git -C "$PROD" rev-parse HEAD); deploy --rollback
+[ "$rc" = 1 ] && [[ $out == *"no last-good record"* ]] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$before" ] && [ ! -s "$FAKE_LOG" ] && ok "--rollback with no record: exit 1, the checkout untouched" || bad "no record: rc=$rc $out"
+commit webfail2 web/BAD; : > "$FAKE_LOG"; deploy
+[ "$rc" = 1 ] && landed && [[ $out == *"not rolled back"* ]] && [[ "$(echo "$out" | tail -1)" == *"run ./deploy.sh --web in $PROD"* ]] && [ ! -e "$LG" ] && ok "a failed deploy with no record: exit 1, sala's side landed, the last line names --web, no record written" || bad "fail no record: rc=$rc $out"
+git -C "$WORK" revert --no-edit HEAD >/dev/null; git -C "$WORK" push -q origin main; deploy
+[ "$rc" = 0 ] && landed && [ "$(cat "$LG")" = "$(git -C "$PROD" rev-parse HEAD)" ] && ok "the next deploy writes the record" || bad "record again: rc=$rc $out"
+rm -f "$LG.keep"
+
+echo "== two deploys never run at once: the deploy lock"
+commit locked lib/locked.sh
+flock "$HOME/.claude/deploy.lock" sleep 4 & holder=$!; sleep 0.5
+deploy
+[ "$rc" = 1 ] && [[ $out == *"holds the deploy lock"* ]] && ! landed && ok "a deploy while the lock is held: refused, nothing landed" || bad "lock refuse: rc=$rc $out"
+t0=$SECONDS; SALA_DEPLOY_LOCK_WAIT=30 deploy
+[ "$rc" = 0 ] && landed && [ $((SECONDS - t0)) -ge 2 ] && ok "with SALA_DEPLOY_LOCK_WAIT it waited for the holder, then landed" || bad "lock wait: rc=$rc after $((SECONDS - t0)) s $out"
+wait "$holder"
+flock "$HOME/.claude/deploy.lock" sleep 2 & holder=$!; sleep 0.5
+deploy --rollback
+[ "$rc" = 1 ] && [[ $out == *"holds the deploy lock"* ]] && ok "--rollback takes the same lock" || bad "lock rollback: rc=$rc $out"
+wait "$holder"
 
 echo "== a web change on an install whose web units still have their old name: migrated instead of restarted"
 # the real units in the incoming tree (web_units_install copies them); the old ones under a neutral stand-in name, as an
