@@ -186,6 +186,9 @@ none itself):
                                   field is empty), plus "stale": true when the board could not be read and the last copy is
                                   answered; 404 no such item, 400 a key that is no number, 502 {"ok": false, "error": a sentence}
                                   for the board unreachable, slow or refusing; read only, no-store
+  GET  /api/v3/canvas/<n>         one canvas for the item sheet's inline view (previewpanel.py): {number, title, html, csp}, read from the board of the item named by ?ref=
+                                  (a listed other board with its own token, else the home board); 404 unknown canvas, 400 a bad number or reference, 502
+                                  {"ok": false, "error"} for anything else; 3 s, kept 5 s; read only, no-store
   GET  /api/colors/combos         the color tool's saved combinations (colors.py): stackshot's one list on the
                                   account, not cached: {"combos": [{id, name, values: {the 14 colors}, saved, via}], "max"};
                                   a failure is {"error": a sentence, "field": the field at fault | null} (400 bad body, 403,
@@ -373,6 +376,7 @@ from . import chatpage as CP
 from . import motion as MO
 from . import chatthread as CTH
 from . import yourmove as YM
+from . import previewpanel as CVP
 from . import itempanel as IP
 from . import wheresight as WS
 from . import colors as CLR
@@ -832,6 +836,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json")
     # one board item for the v3 item panel (itempanel.py): read on request with the same token, a copy kept per key
     item_reader = IP.ItemReader(settings.stackshot_token, settings.stackshot_url)
+    canvas_reader = CVP.CanvasReader(item_reader)       # the item sheet's inline canvas (previewpanel.py): 3 s, kept 5 s
     # the color tool's saved combinations (colors.py): stackshot's one list on the account, not cached, sala's pass or else the same token
     color_calls = CLR.Calls(settings.stackshot_token, settings.stackshot_url)
     send_locks: dict[str, asyncio.Lock] = {}
@@ -3311,6 +3316,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def get_v3_item(request: Request) -> Response:
         status, body = await run_in_threadpool(item_reader.read, request.path_params["key"], request.query_params.get("ref"), request.query_params.get("home") == "1")
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
+    # One canvas for the item sheet's inline view (previewpanel.py), read from the board of the item named by ?ref= (the home board with none).
+    async def get_v3_canvas(request: Request) -> Response:
+        status, body = await run_in_threadpool(canvas_reader.read, request.path_params["n"], request.query_params.get("ref"), request.query_params.get("home") == "1")
+        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
     # The color tool's saved combinations (colors.py; the panel is the pinned static/colortool.js): proxied to stackshot's one list with sala's
     # pass (or this machine's token) and the label sala-web, which this server sets (the browser sends a name and the 14 colors, or an id); not
     # cached; every answer is the list or {"error", "field"}
@@ -3534,6 +3543,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/lanes/{lane}", owned(get_lane)),
         Route("/api/board-items", get_board_items),
         Route("/api/v3/item/{key:path}", get_v3_item, methods=["GET"]),
+        Route("/api/v3/canvas/{n}", get_v3_canvas, methods=["GET"]),
         Route("/api/colors/combos", get_colors_combos),
         Route("/api/colors/combos", post_colors_combos, methods=["POST"]),
         Route("/api/colors/combos/delete", post_colors_combos_delete, methods=["POST"]),
@@ -3698,6 +3708,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.board = board
     app.state.your_move = your_move_cache
     app.state.item_reader = item_reader
+    app.state.canvas_reader = canvas_reader
     app.state.schedules = schedules
     app.state.outbox = outbox
     app.state.ready_auto_tick = _ready_auto_tick

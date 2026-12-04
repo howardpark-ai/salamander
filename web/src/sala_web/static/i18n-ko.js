@@ -897,5 +897,9 @@ window.SALA_I18N_KO = {
   "v3.item.failed": "\uc774 \ud56d\ubaa9\uc744 \ubd88\ub7ec\uc624\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4.",
   "v3.item.missing": "\uc774 \ud56d\ubaa9\uc744 \ud574\ub2f9 \ubcf4\ub4dc\uc5d0\uc11c \ucc3e\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4.",
   "v3.item.retry": "\ub2e4\uc2dc \uc2dc\ub3c4",
+  "v3.item.canvas.expand": "\ud3bc\uce58\uae30",
+  "v3.item.canvas.collapse": "\uc811\uae30",
+  "v3.item.canvas.none": "\ubbf8\ub9ac\ubcf4\uae30\ub97c \ubd88\ub7ec\uc624\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4.",
+  "v3.item.canvas.frame": "\uce94\ubc84\uc2a4 \ubbf8\ub9ac\ubcf4\uae30",
   "v3.choice.from": "{name} \ub2d8\uc774 \uc120\ud0dd\uc744 \uae30\ub2e4\ub9ac\uace0 \uc788\uc2b5\ub2c8\ub2e4"
 };

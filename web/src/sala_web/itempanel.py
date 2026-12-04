@@ -125,11 +125,22 @@ class ItemReader:
         self._good: dict[tuple[str, str], tuple[float, dict]] = {}
         self._lock = threading.Lock()
 
-    def _get(self, route: IR.Route) -> PP.Reply:
-        path = "items/" + urllib.parse.quote(route.id, safe="")
+    def _get(self, route: IR.Route, path: str | None = None, timeout: float | None = None) -> PP.Reply:
+        """One GET of the route's board: the item (`path` None) or another client path of the same board (previewpanel.py)."""
+        path = path or "items/" + urllib.parse.quote(route.id, safe="")
+        timeout = TIMEOUT if timeout is None else timeout
         if route.board is None:
-            return PP._request(self.token_path, self.url_path, "GET", path, None, None, TIMEOUT)
-        return PP.board_get(route.board, path, None, TIMEOUT)
+            return PP._request(self.token_path, self.url_path, "GET", path, None, None, timeout)
+        return PP.board_get(route.board, path, None, timeout)
+
+    def route_of(self, ref: object, home: bool = False) -> IR.Route | None | str:
+        """Where a reference is read: its Route; None when it names no board sala can read; "bad" when it is no reference. No reference is the home board."""
+        if ref is None:
+            return IR.Boards().route(IR.Ref("", "", 0))
+        r = IR.parse(ref)
+        if r is None:
+            return "bad"
+        return IR.Route(None, f"{r.letter}{r.number}", r, "") if home and r.letter and not r.board else IR.boards().route(r)
 
     def read(self, key: object, ref: object = None, home: bool = False) -> tuple[int, dict]:
         """(status, body) for the route. Never raises. `key` is the item's number; `ref` (optional) the reference as written (itemref.py),

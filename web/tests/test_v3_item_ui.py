@@ -268,7 +268,7 @@ def test_links_a_canvas_on_this_site_is_the_link_card_another_is_a_plain_link_an
     wait_open(browser)
     wait_content(browser)
     got = browser.evaluate("""(() => { const s = document.getElementById('v3-item'), origin = location.origin, a = (n) => ({ href: n.getAttribute('href'), target: n.getAttribute('target'), rel: n.getAttribute('rel'), cls: n.className, text: n.textContent });
-      return { cards: [...s.querySelectorAll('.v3-item-cards > a')].map(a), text: [...s.querySelectorAll('.v3-item-text a')].map(a), board: a(s.querySelector('.v3-item-board')), origin }; })()""")
+      return { cards: [...s.querySelectorAll('.v3-item-cards a')].map(a), text: [...s.querySelectorAll('.v3-item-text a')].map(a), board: a(s.querySelector('.v3-item-board')), origin }; })()""")
     site, foreign = got["cards"]
     assert site["cls"] == "link-card" and site["href"] == "mockup/12" and "Pier lighting sketch" in site["text"] and "noopener" in (site["rel"] or ""), got
     assert foreign["cls"] == "v3-item-link" and foreign["href"] == "https://other.example.test/mockup/13" and foreign["target"] == "_blank" and "noopener" in foreign["rel"], got

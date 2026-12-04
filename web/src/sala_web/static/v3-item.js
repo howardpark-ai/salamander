@@ -6,7 +6,10 @@
 
      Back, the item's id and title, who has the move and since when,
      Description, Ask          the board's text, its [text](url) links as links, the rest as written
-     Canvas                    one card per canvas link: a page of this site (/mockup/<n>) is the page's own link card (linkCard), another link a plain link
+     Canvas                    the item's first canvas inline, in a sandboxed frame (srcdoc of api/v3/canvas/<n>, previewpanel.py; allow-scripts only, never allow-same-origin),
+                               collapsed to a set height with an Expand button on a phone, a set height on a desktop; under it one card per canvas link: a page of
+                               this site (/mockup/<n>) is the page's own link card (linkCard, the way to open it full size), another link a plain link. A canvas the
+                               board cannot return shows the link alone and one quiet line, never an error
      Ask                       the ask's words (links as in the texts above) and, under them, the board's answer frame (chatanswer.js attach: the same frame a strip row makes, a
                                frame of its own, so no frame is moved), while the item has something to pick
      Step                      the words
@@ -145,6 +148,70 @@
     const a = el("a", { class: "v3-item-link", href: c.url, target: "_blank", rel: "noopener noreferrer", raw: has(c.title) ? c.title.trim() : c.url });
     return a;
   }
+  /* ---- the inline canvas ---- */
+  const canv = new Map();   // ck/number -> { box, view, frame, slot, note, toggle, n, at, busy, html, state }: the frame is made once and kept, so a repaint never reloads it
+  const CANV_KEEP = 6;
+  // the number of the board's canvas a link stands for: its own number, else the one in a link to a page of this site
+  function canvasNumber(c) { return Number.isSafeInteger(c.number) && c.number > 0 ? c.number : mockupOf(c.url, location.origin); }
+  function canvasState(e, state) {
+    e.state = state;
+    e.box.dataset.state = state;
+    setHidden(e.view, state === "none");
+    setHidden(e.note, state !== "none");
+    setHidden(e.toggle, state !== "ready");
+  }
+  function toggleLabel(e) {
+    const key = e.box.dataset.open === "1" ? "v3.item.canvas.collapse" : "v3.item.canvas.expand";
+    e.toggle.textContent = I.t(key);
+    e.toggle.setAttribute("data-i18n", key);
+    e.toggle.setAttribute("aria-expanded", e.box.dataset.open === "1" ? "true" : "false");
+    if (e.frame) e.frame.tabIndex = e.box.dataset.open === "1" ? 0 : -1;
+  }
+  function makeCanvas(n) {
+    const view = el("div", { class: "v3-item-canvas-view" });   // the frame is put in once the board has answered, so a canvas that cannot be read leaves no frame in the sheet
+    const toggle = el("button", { type: "button", class: "v3-item-canvas-toggle", "aria-expanded": "false", hidden: "" });
+    const note = el("p", { class: "v3-item-canvas-note", text: "v3.item.canvas.none", hidden: "" });
+    const slot = el("div", { class: "v3-item-canvas-link" });
+    const box = el("div", { class: "v3-item-canvas", "data-state": "loading", "data-open": "0" }, view, el("div", { class: "v3-item-canvas-bar" }, toggle), note, slot);
+    const e = { box, view, frame: null, slot, note, toggle, n, at: 0, busy: false, html: "", state: "loading" };
+    toggle.addEventListener("click", () => { box.dataset.open = box.dataset.open === "1" ? "0" : "1"; toggleLabel(e); });
+    toggleLabel(e);
+    return e;
+  }
+  function makeFrame() {
+    return el("iframe", { class: "v3-item-canvas-frame", title: I.t("v3.item.canvas.frame"), "data-i18n-title": "v3.item.canvas.frame", sandbox: "allow-scripts", referrerpolicy: "no-referrer", tabindex: "-1" });
+  }
+  async function loadCanvas(s, e) {
+    e.busy = true; e.at = Date.now();
+    try {
+      const r = await apiFetch("api/v3/canvas/" + e.n + (s.ref ? "?ref=" + encodeURIComponent(s.ref) + (s.home ? "&home=1" : "") : ""), { cache: "no-store" }, { tries: 1 });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      if (!d || typeof d.html !== "string" || !d.html) throw new Error("no canvas");
+      if (!e.frame) { e.frame = makeFrame(); e.view.append(e.frame); toggleLabel(e); }
+      if (d.html !== e.html) {   // the same page again is left as it is: setting srcdoc would reload it
+        if (typeof d.csp === "string" && d.csp) e.frame.setAttribute("csp", d.csp);
+        e.frame.srcdoc = d.html;
+        e.html = d.html;
+      }
+      canvasState(e, "ready");
+    } catch {
+      if (!e.html) canvasState(e, "none");   // a copy already shown stays when only the refresh failed
+    } finally { e.busy = false; }
+  }
+  // the inline view of canvas `n` of the open item, its `link` (the full-size card) under it; reads the canvas when none was read in the last 15 s
+  function inlineCanvas(s, n, link) {
+    const id = s.ck + "/" + n;
+    let e = canv.get(id);
+    if (!e) {
+      e = makeCanvas(n);
+      canv.set(id, e);
+      while (canv.size > CANV_KEEP) canv.delete(canv.keys().next().value);
+    }
+    e.slot.replaceChildren(link);
+    if (!e.busy && Date.now() - e.at >= FRESH) loadCanvas(s, e);
+    return e.box;
+  }
   function paintFacts(item) {
     const d = typeof chatView !== "undefined" && chatView.data ? chatView.data : {};
     const who = moverWord(item.mover, d.session, d.name);
@@ -164,7 +231,15 @@
       if (s[k]) fill(parts[k], item[k]);
     }
     setHidden(parts.canvasSec, !s.canvases.length);
-    parts.canvas.replaceChildren(...s.canvases.map(card).filter(Boolean));
+    let inlined = false;
+    parts.canvas.replaceChildren(...s.canvases.map((c) => {
+      const link = card(c);
+      if (!link) return null;
+      const n = !inlined && cur ? canvasNumber(c) : 0;   // the first canvas with a number is drawn inline; the others are links
+      if (!n) return link;
+      inlined = true;
+      return inlineCanvas(cur, n, link);
+    }).filter(Boolean));
     fill(parts.askText, has(item.ask) ? item.ask.trim() : "");
     setHidden(parts.askText, !s.ask);
     showAsk();

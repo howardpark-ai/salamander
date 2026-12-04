@@ -913,5 +913,9 @@ window.SALA_I18N_EN = {
   "v3.item.failed": "This item could not be loaded.",
   "v3.item.missing": "This item was not found on its board.",
   "v3.item.retry": "Try again",
+  "v3.item.canvas.expand": "Expand",
+  "v3.item.canvas.collapse": "Collapse",
+  "v3.item.canvas.none": "The preview is not available.",
+  "v3.item.canvas.frame": "Canvas preview",
   "v3.choice.from": "{name} is waiting for your choice"
 };
