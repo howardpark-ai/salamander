@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from . import chatturns as CT
 from . import motion as MO
+from . import outbox as OB
 
 ASKED_MAX_MS = 30 * 60 * 1000
 READY_MAX_MS = 24 * 3600 * 1000
@@ -37,7 +38,10 @@ def asked(turns: list) -> dict | None:
         return None
     uuid = last.user.get("uuid") or last.uuid
     ts = last.user.get("ts") or last.start_ts
-    text = CT._clip(last.user.get("text") or "", MO.MAX_CHARS)
+    raw = last.user.get("text") or ""
+    if raw.lstrip().startswith(OB.READY_TAP):   # a tap on a ready row is the page's own turn (new shape or old), never a message of the owner's that waits for an answer: no row
+        return None
+    text = CT._clip(raw, MO.MAX_CHARS)
     if not uuid or not ts or not text:
         return None
     return {"uuid": uuid, "ts": ts, "text": text}
