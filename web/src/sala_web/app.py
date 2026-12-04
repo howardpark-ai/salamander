@@ -3455,7 +3455,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     static_app = RevalidatedStatic(directory=STATIC)
     app_signin = AS.AppSignin()
-    account = ACC.Account(settings.state_dir)
+    account = ACC.Account(settings.state_dir, app_email=lambda header: app_google.email_of_cookie(AG.cookie_value(header)) if app_google.on else None)
     app_google = AG.AppGoogle(record=lambda email: account._record(email, "app-google"))
 
     async def api_account(request: Request) -> Response:
