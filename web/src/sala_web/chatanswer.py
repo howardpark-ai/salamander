@@ -12,6 +12,11 @@ THE RULE (the narrowest one that ties a visible reply to a line by what the line
     (chatturns.kept_today's rule for a turn something else started: the same reply the chat thread draws). A turn still working, one whose last reply
     is not marked, or one from before the line, does not clear it.
 
+THE LOG DECIDES. "The chat" is what was rendered on the owner's screen (chatrendered.py, the delivered log), never what the transcript holds. So the
+reply above must itself be in the delivered log for the session, as an `assistant` message of that reply's id: a reply the page never drew (the tab was
+shut, hidden or scrolled away) clears nothing, and the line stays. Where the log cannot speak, the rule above stands alone, as before: no log at all, or a
+line older than the log's oldest entry (the log began at 01:24 KST on Dec 5th 2026, and a line from before it was never in a position to be reported).
+
 An unrelated reply (another session's turn, a turn the owner started, a peer's turn whose last reply is hidden) clears nothing: the line stays until its
 session marks it done. The removal is motion.drop_answered (the CLI's lock, the same write as `confirm`), and leaves one `answered` line in motion.log.
 """
@@ -21,6 +26,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from . import chatrendered as RN
 from . import chatturns as CT
 from . import motion as MO
 
@@ -35,18 +41,25 @@ def asked_peer(row: dict) -> str | None:
     return m.group(1) if m else None
 
 
-def visible_reply_ts(turn: CT.Turn, mark: re.Pattern) -> int | None:
-    """When the turn's last reply was written (epoch ms), when the chat shows it (it opens with the owner's mark and says more), else None."""
+def visible_reply(turn: CT.Turn, mark: re.Pattern) -> dict | None:
+    """The turn's last reply, when the chat shows it (it opens with the owner's mark and says more) and it has a time, else None."""
     if turn.open:
         return None
     last = next((r for r in reversed(turn.replies) if r["text"]), None)
     if last is None or last["ts"] is None or not mark.match(last["text"]) or not mark.sub("", last["text"], count=1).strip():
         return None
-    return last["ts"]
+    return last
 
 
-def answered(rows: list[dict], turns: list[CT.Turn], owner: str) -> list[dict]:
-    """The open lines among `rows` (read_lines' dicts) that the chat has answered, by the rule above."""
+def visible_reply_ts(turn: CT.Turn, mark: re.Pattern) -> int | None:
+    """When the turn's last reply was written (epoch ms), when the chat shows it (visible_reply), else None."""
+    last = visible_reply(turn, mark)
+    return None if last is None else last["ts"]
+
+
+def answered(rows: list[dict], turns: list[CT.Turn], owner: str, shown: RN.Shown | None = None) -> list[dict]:
+    """The open lines among `rows` (read_lines' dicts) that the chat has answered, by the rule above. With `shown` (the delivered log), a reply must
+    also be in it, by its id, for a line the log can speak for (Shown.knows); `shown` None, or a line from before the log, keeps the transcript alone."""
     mark = CT._mark_re(owner)
     out = []
     for r in rows:
@@ -56,16 +69,21 @@ def answered(rows: list[dict], turns: list[CT.Turn], owner: str) -> list[dict]:
         for t in turns:
             if t.by != "other" or t.task or not t.src or t.src.get("kind") != "session" or t.src.get("name") != peer:
                 continue
-            ts = visible_reply_ts(t, mark)
-            if ts is not None and ts >= r["at"] * 1000:
-                out.append(r)
-                break
+            rep = visible_reply(t, mark)
+            if rep is None or rep["ts"] < r["at"] * 1000:
+                continue
+            if shown is not None and shown.knows(r["at"]) and rep.get("uuid") not in shown.ids:
+                continue   # the transcript has the reply, the owner's screen never showed it: the line stays
+            out.append(r)
+            break
     return out
 
 
-def sweep(root: Path, session: str, rows: list[dict], path: Path | None, strict: bool, owner: str, zone: object, now_ms: int, cache: dict) -> list[dict]:
+def sweep(root: Path, session: str, rows: list[dict], path: Path | None, strict: bool, owner: str, zone: object, now_ms: int, cache: dict,
+          rendered: Path | None = None) -> list[dict]:
     """`rows` without the lines the chat has answered, which are taken off the file too. Reads the transcript only when an open line names a peer; a
-    transcript or a file that cannot be read leaves every line in place."""
+    transcript or a file that cannot be read leaves every line in place. `rendered`: sala's state directory, where the delivered log is (None: no log,
+    the transcript alone decides)."""
     if path is None or not any(asked_peer(r) for r in rows):
         return rows
     try:
@@ -81,7 +99,7 @@ def sweep(root: Path, session: str, rows: list[dict], path: Path | None, strict:
         if len(cache) > 8:
             cache.clear()
         cache[str(path)] = (stamp, turns)
-    gone = answered(rows, turns, owner)
+    gone = answered(rows, turns, owner, RN.shown(rendered, session, cache.setdefault("shown", {})) if rendered is not None else None)
     for r in gone:
         try:
             MO.drop_answered(root, session, r["text"], r["at"])

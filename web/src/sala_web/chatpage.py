@@ -356,7 +356,8 @@ def _row_ref(row: dict) -> str:
 
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int,
              motion_dir: Path, board_doc: dict, cache: dict, your_move: list[dict] | None = None, group: dict | None = None, web_base: str = "",
-             taps: dict[tuple[str, int], bool] | None = None, answers: bool = False, answered_out: list | None = None) -> dict:
+             taps: dict[tuple[str, int], bool] | None = None, answers: bool = False, answered_out: list | None = None,
+             rendered_dir: Path | None = None) -> dict:
     """The whole answer of GET /api/chat for the configured session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts), and apart from it, what reply_pos found for each done line. `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
@@ -365,7 +366,8 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     (the outbox's, outbox.READY_TAP), {(line text, line `at`): whether the turn is still waiting to be read}: a ready row with a waiting turn carries
     `tapped` (the page says "Waiting" on it), and one whose turn the session has read is left out (its line is removed when the turn is read, outbox
     delivery; this covers the moment between, and a removal that failed). `answers`: also leave out the ready rows the chat has answered (`answered`),
-    and add their (text, at) to `answered_out` when a list is given (the caller removes those lines for good)."""
+    and add their (text, at) to `answered_out` when a list is given (the caller removes those lines for good). `rendered_dir`: sala's state directory, with the delivered
+    log (chatrendered.py): a stored line the chat answered is taken off only when the log shows the answer was drawn (chatanswer.py); None: the transcript alone."""
     kept_today, kept_lines, floor, ask, asks = 0, 0, False, None, ()
     counts, replies = cache.setdefault("counts", {}), cache.setdefault("replies", {})   # apart: emptying the one leaves the other
     present = "absent"
@@ -396,7 +398,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 asks = asks_of(turns)
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines, ask, asks)
     lines = MO.read_lines(motion_dir, name, web_base)
-    lines = CA.sweep(motion_dir, name, lines, path, status in ("busy", "waiting"), owner, zone, now_ms, cache.setdefault("answered", {}))   # chatanswer.py
+    lines = CA.sweep(motion_dir, name, lines, path, status in ("busy", "waiting"), owner, zone, now_ms, cache.setdefault("answered", {}), rendered_dir)   # chatanswer.py
     mine = []
     known = known_items(board_doc, your_move)
     for r in (x for x in lines if "done" in x):

@@ -23,7 +23,7 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           or a mover that is no lead does nothing. A closed item with the line still open means an answer was missed. Adding a line already open changes nothing but its item: it keeps the time it was first added. After a
           line is done in the chat session, the same text added again starts a new open line; the done one stays.
           A line with no --item that ends in "(session-name)", the peer the question went to, goes by itself when a turn that session's message started has a reply
-          shown in the chat at or after the line was added (sala-web takes it off on its next read of the chat, one `answered` line in motion.log); done still works, and every other line stays until its session ends it.
+          shown in the chat at or after the line was added and the delivered log shows the owner's screen drew that reply (no log data for the line: the transcript alone decides) (sala-web takes it off on its next read of the chat, one `answered` line in motion.log); done still works, and every other line stays until its session ends it.
   done    marks a line done, by its exact text or by its number in `list`. For any session but the chat session this takes the line off: no
           page shows its lines. The chat session's (setting SALA_CHAT_SESSION) line is not removed: it waits, with the time it was done and its
           result link, in the owner's "my turn" list on the chat page until he confirms it or replies to it there. --link URL: the result's address, one of: https,
@@ -60,7 +60,7 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           on this machine, no token, a refusal, no answer) no item notice is sent and the pass says so in one line (never a guess that an item is
           completed); a session that is not live or is paused for a relaunch is tried again at the next pass. sala-watch's tick runs the pass
           every SALA_MOTION_NOTIFY_EVERY seconds (600; SALA_MOTION_NOTIFY=off turns it off), its lines in the watch log; by hand it is the
-          same pass. --dry-run says what it would send and sends and writes nothing. The board is read with this machine's own stackshot client
+          same pass. The delivered log (chat-rendered.log, what the chat view drew) decides for the chat session's lines: a message of that session drawn since the line was added holds the notice back (the stale-line reminder still follows), and none drawn makes the notice say the answer was not delivered; with no log data for the line (no log, a line older than the log's oldest entry, a session other than the chat session) the notice is as it was. --dry-run says what it would send and sends and writes nothing. The board is read with this machine's own stackshot client
           (the token it already has); no browser has to be open.
           The same pass reminds the session about a stale line (to the session only; nothing goes to the owner): a line open for SALA_MOTION_STALE_AFTER
           seconds (10800, three hours; off or 0 turns it off) gets ONE message with its number, text and hours open: if you already answered in the chat,
