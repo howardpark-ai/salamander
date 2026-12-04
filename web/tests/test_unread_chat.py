@@ -105,6 +105,25 @@ def test_a_reply_that_is_only_the_mark_counts_as_the_reply_the_page_shows(store)
     assert store.count() == 1
 
 
+def test_the_stub_with_an_image_block_still_counts(store):
+    reply = assistant("No response requested.", 2)
+    reply["message"]["content"].append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0K"}})
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), reply])
+    assert store.count() == 1
+
+
+def test_the_stub_reply_of_a_peer_turn_counts_for_nothing_and_a_near_miss_counts(store):
+    stub = "No response requested."
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), assistant(stub, 2)])
+    assert store.count() == 0
+    assert CU.latest(store.transcript, OWNER) is None
+    assert store.count(name="example-alpha-main") == 1       # another session counts every reply, as it always did
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), assistant(stub + " Thanks", 2),
+                 peer("Another Claude session sent a message:\nfrom: chat-other\n\nAgain.", 3), assistant(stub.lower(), 4),
+                 peer("Another Claude session sent a message:\nfrom: chat-other\n\nOnce more.", 5), assistant("  " + stub + " \n", 6)])
+    assert store.count() == 2
+
+
 def test_a_task_notification_turn_with_an_unmarked_reply_counts(store):
     store.write([task_notice(1), assistant("The build finished; nothing to do.", 2)])
     assert store.count() == 1

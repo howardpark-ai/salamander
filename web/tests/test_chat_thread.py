@@ -396,6 +396,41 @@ def test_a_line_sala_typed_is_not_the_owners_and_its_reply_shows_with_or_without
     assert said(msgs) == [("assistant", "Awake."), ("assistant", "Wrapped up."), ("assistant", "Going on.")]
 
 
+STUB = "No response requested."
+
+
+def test_the_stub_reply_of_a_turn_the_owner_did_not_start_is_not_drawn(tmp_path):
+    """The reply whose whole text is the stub (spaces around it trimmed) is hidden; the turns around it show as before."""
+    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(STUB, 2), peer(PEER + "Again.", 3), assistant("  " + STUB + "\n", 4),
+                                human("Status?", 5), assistant("Drawn.", 6)])
+    assert said(msgs) == [("user", "Status?"), ("assistant", "Drawn.")]
+
+
+@pytest.mark.parametrize("text", [STUB + " Thanks", "no response requested.", "No response requested", "No response requested.\n\nSee item 7.", "Thanks. " + STUB,
+                                  "[for Rowan] " + STUB])
+def test_a_near_miss_of_the_stub_still_shows(tmp_path, text):
+    shown = text.removeprefix("[for Rowan] ")
+    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(text, 2)])
+    assert said(msgs) == [("assistant", shown)]
+
+
+def test_the_stub_is_hidden_only_in_a_turn_the_owner_did_not_start(tmp_path):
+    """An answer to the owner's own message is never swallowed."""
+    msgs, _ = thread(tmp_path, [human("Anything?", 1), assistant(STUB, 2)])
+    assert said(msgs) == [("user", "Anything?"), ("assistant", STUB)]
+
+
+@pytest.mark.parametrize("extra", [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0K"}},
+                                   {"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "x"}}])
+def test_the_stub_with_a_non_text_block_is_still_drawn(tmp_path, extra):
+    """Only a reply of the stub's text alone is hidden: one that also carries an image or any other block must not vanish unseen."""
+    reply = assistant(STUB, 2)
+    reply["message"]["content"].append(extra)
+    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), reply])
+    assert [m["role"] for m in msgs] == ["assistant"]
+    assert msgs[0]["uuid"] == reply["uuid"]
+
+
 def test_an_image_the_owner_sent_keeps_its_address(tmp_path):
     line = human([{"type": "text", "text": "look at this"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0K"}}], 1)
     msgs, _ = thread(tmp_path, [line])

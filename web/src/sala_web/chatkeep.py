@@ -10,6 +10,7 @@ recognize counts as delivered):
     their place goes ONE message of role "kept", at the place the turn started: {"uuid", "role": "kept", "ts", "blocks": [], "kept": {"src":
     {kind, name}, "what", "did", "open"}}. It is sent again with the same uuid when the turn's reply lands (the page replaces the line it has),
     so a line is never lost and never doubled;
+  - a hidden turn whose whole reply is exactly `No response requested.` (trimmed; no other case or extra word, and no image or other block beside it) shows nothing and is not counted unread;
   - a hidden turn whose reply opens with the owner's mark, `[for <owner>]`, is shown as that reply alone, the mark taken off, and its kept line
     is withdrawn: {"uuid", "role": "kept", "gone": true} (the mark is never displayed, in any turn);
   - the owner speaking into a turn something else started makes it his: its kept line stays (the delivered message is on record) with "open"
@@ -43,6 +44,7 @@ from . import chatturns as CT
 from . import transcript as TR
 
 KEPT = "kept"
+STUB = "No response requested."   # a reply of this text alone (trimmed, no image or other block) of a turn the owner did not start is not drawn and not counted
 SYNC_MAX = 8 << 20        # how far back a read looks for a point where no turn is open
 WINDOW_FIRST = 1 << 20    # the first window of a read of the end of the file; doubled until the page is full
 SCAN_MAX = 64 << 20       # a read gives up growing here (as read_tail does), the cursor says where to go on from
@@ -81,6 +83,11 @@ def with_cards(msgs: list[dict], host: str) -> list[dict]:
         if c:
             m["cards"] = c
     return msgs
+
+
+def _text_only(content: object) -> bool:
+    """Whether a message holds text and nothing else: a block of any other kind (an image, a file) keeps the message in sight."""
+    return isinstance(content, str) or (isinstance(content, list) and all(isinstance(b, dict) and b.get("type") == "text" for b in content))
 
 
 class Keeper:
@@ -184,6 +191,12 @@ class Keeper:
         if self.by != "other":
             return self._shown(d)
         text = r["text"]
+        if text == STUB and _text_only(d["message"]["content"]):
+            # the session's "nothing to say" to a peer or a task: no message, so no row and no unread count; the kept line, if one stands, closes
+            if self.kept is None or self.owned:
+                return []
+            self.kept["kept"]["open"] = False
+            return [self._kept_copy()]
         if self.every or (self.mark.match(text) and self.mark.sub("", text, count=1).strip()):
             # a hidden turn that speaks to the owner: the reply alone, without the mark, and its kept line withdrawn
             m = TR.parse_line(d, self.sid)

@@ -275,6 +275,11 @@ def test_a_reply_nobody_marked_makes_no_derived_ready_row_it_shows_in_the_chat(t
     assert _asked(tmp_path, _after_task(), status="idle", now_s=ASK_AT + 120) == [], "and no other row takes its place"
 
 
+def test_the_stub_reply_makes_no_ready_row_either(tmp_path):
+    assert _ready(tmp_path, _after_task("No response requested.")) == []
+    assert _asked(tmp_path, _after_task("No response requested."), status="idle", now_s=ASK_AT + 120) == []
+
+
 def test_a_stored_ready_row_still_says_tapped_and_one_whose_turn_was_read_is_left_out(tmp_path):
     from zoneinfo import ZoneInfo
     line = {"text": "Build", "at": ASK_AT + 2, "ready": ASK_AT + 70}
