@@ -16,6 +16,8 @@ class IdentityError(GitError):
 
 
 REMOTE_OPS = ("clone", "fetch", "ls-remote", "push")
+# A push to a public repo runs the public scan first (25 to 36 s, and it may wait on a shared lane), so the queue's two pushes allow 1800 s.
+PUSH_TIMEOUT = 1800
 # The git verbs that never write a commit run with no identity, so a refused identity does not stop `mq doctor` from reading the clone. Every other verb
 # (commit, merge, cherry-pick, …) needs a safe identity, so a verb added later is held back until it is listed here on purpose.
 NO_IDENT = ("add", "branch", "clone", "diff", "fetch", "ls-remote", "merge-base", "merge-tree", "push", "remote", "reset", "rev-parse", "show", "update-ref", "worktree")
@@ -139,7 +141,8 @@ class Git:
 
     def push_branch(self, local, branch, counts=None):
         self._may_push(branch)
-        self.run(["push", "--quiet", "origin", "%s:refs/heads/%s" % (local, branch)], counts=counts, timeout=300)
+        # the pre-push public scan runs first, so this push may take PUSH_TIMEOUT
+        self.run(["push", "--quiet", "origin", "%s:refs/heads/%s" % (local, branch)], counts=counts, timeout=PUSH_TIMEOUT)
 
     def is_ancestor(self, a, b):
         """True when commit a is in the history of commit b (or is b)."""
@@ -163,7 +166,8 @@ class Git:
     def push_fast_forward(self, sha, branch, counts=None):
         """sha → origin's branch, as a fast-forward only: no force and no lease. The remote refuses a push that is not one (the branch moved), and so does this."""
         self._may_push(branch)
-        self.run(["push", "--quiet", "origin", "%s:refs/heads/%s" % (sha, branch)], counts=counts, timeout=300)
+        # the pre-push public scan runs first, so this push may take PUSH_TIMEOUT
+        self.run(["push", "--quiet", "origin", "%s:refs/heads/%s" % (sha, branch)], counts=counts, timeout=PUSH_TIMEOUT)
 
     def delete_remote_branch(self, branch, counts=None):
         """True when the branch was deleted, False when there was none. Reads before it writes, so nothing is pushed for a branch that is not there."""
