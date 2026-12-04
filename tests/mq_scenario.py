@@ -2295,6 +2295,23 @@ def sc_identity():
     check("identity (unit): IdentityError is a GitError, so no caller lets it through as a crash", issubclass(mq_git.IdentityError, mq_git.GitError))
 
 
+def sc_push_timeout():
+    # both of the queue's pushes allow PUSH_TIMEOUT (the pre-push public scan runs first): read the timeout each call passes to run, through a fake run
+    import mq_git
+    check("push timeout: PUSH_TIMEOUT is 1800 s", mq_git.PUSH_TIMEOUT == 1800, mq_git.PUSH_TIMEOUT)
+    seen = []
+
+    def fake_run(args, cwd=None, check=True, timeout=300, counts=None, input=None):
+        seen.append((list(args), timeout))
+
+    g = mq_git.Git(os.path.join(HERE, "no-such-work-clone"), "origin-url", "n", "e@x")
+    g.run = fake_run
+    g.push_branch("HEAD", "queue/main/g1")
+    g.push_fast_forward("HEAD", "main")
+    check("push timeout: push_branch passes PUSH_TIMEOUT", len(seen) >= 1 and seen[0][0][:2] == ["push", "--quiet"] and seen[0][1] == mq_git.PUSH_TIMEOUT, seen)
+    check("push timeout: push_fast_forward passes PUSH_TIMEOUT", len(seen) == 2 and seen[1][0][:2] == ["push", "--quiet"] and seen[1][1] == mq_git.PUSH_TIMEOUT, seen)
+
+
 SCENARIOS = [sc_state_files, sc_entry_passes, sc_etag_without_poller, sc_failing_entry, sc_lone_pr_and_rerun, sc_conflicts, sc_snapshot_hook, sc_graphql_ejections,
              sc_pr_checks_refuse, sc_conflict_after_main_moves,
              sc_head_moved, sc_config_inflight, sc_invalid_config_blocks, sc_gh_failures, sc_no_verdict_in_time, sc_crash_recovery, sc_code_reexec, sc_driver_lock, sc_driver_start_race, sc_drop,
@@ -2302,7 +2319,7 @@ SCENARIOS = [sc_state_files, sc_entry_passes, sc_etag_without_poller, sc_failing
              sc_pause_resume, sc_push_failure_pauses, sc_status_best_effort, sc_conflict_on_notifies, sc_rebuild_limit,
              sc_replay_facts_from_file, sc_replay_missing_and_ejected, sc_replay_guard_blocks, sc_replay_bad_file, sc_replay_mode, sc_replay_never_writes, sc_replay_unit_name,
              sc_replay_ci_skip, sc_replay_doctor,
-             sc_chain_config, sc_retired_keys, sc_chain_in_order, sc_chain_middle_fails, sc_chain_first_fails, sc_chain_conflict_ahead, sc_chain_drop, sc_chain_inflight, sc_chain_shadow, sc_legacy_group_state, sc_identity]
+             sc_chain_config, sc_retired_keys, sc_chain_in_order, sc_chain_middle_fails, sc_chain_first_fails, sc_chain_conflict_ahead, sc_chain_drop, sc_chain_inflight, sc_chain_shadow, sc_legacy_group_state, sc_identity, sc_push_timeout]
 
 
 def main():

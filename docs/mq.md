@@ -175,7 +175,7 @@ Phases, in order: `building`, `built`, `pushed`, `testing`, `verdict`, then by t
   after the entry was built is treated the same.
 - Then `git push origin <head>:refs/heads/main`: a fast-forward by construction, with no force and no lease, so a `main` that moved in between makes the remote refuse; mq reads `main`
   again, and if it moved the entry is stale, otherwise the push is retried like any step. After `MQ_MAX_FAILS` failures the queue **pauses** (`by: driver`) with the reason and the entry keeps
-  waiting in `merging`; it is not failed, it was tested. `mq resume` goes on.
+  waiting in `merging`; it is not failed, it was tested. `mq resume` goes on. The queue's pushes (the entry branch and this merge push) allow 1800 s, because the pre-push public scan runs first.
 - GitHub marks each PR merged by itself, because `main` now contains its head. mq does not delete PR branches.
 
 **A failure.** The PR is `failed` alone (reason: which check, which entry: `group g2 failed suites`), once the entry ahead has passed (*The chain*); the entries behind it are restacked. A timeout, an error or an empty entry (every PR ejected) fails or
