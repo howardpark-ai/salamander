@@ -187,7 +187,7 @@
 #   The sweep (before the count): a marker whose session is live stays; with none live it goes when its operation ended (done, stuck, cancelled or failed), else after SALA_OP_AUTOSPAWN_TTL_MIN. A refusal's op log line also carries `(caller pid= ppid= parent= uid= user=)`.
 #   A spawn that does not happen (a failed or cancelled operation, a refused plan) removes its marker. One line per queued spawn goes to $SALA_STATE_DIR/autospawn.tsv (ts_iso, verb, item, lead, name, lane, op_id, autopeer; the header once)
 #   and the op log's queued line carries `auto item NAME#N (peer ADDR)` (a refusal line is unchanged). `op --plan spawn --auto …` runs every check and writes nothing.
-#   THE AUTO RETIRE (the same switch; it ships off with the spawn): `retire NAME --auto --item NAME#N --from stackshot-auto`, no words, no other flag. The door's checks above (switch, --from, ssh source, never a pane) hold, and NAME must be an auto engineer with a marker whose item is exactly --item (16) and a live session (17);
+#   THE AUTO RETIRE (the same switch; it ships off with the spawn): `retire NAME --auto --item NAME#N --from stackshot-auto`, no words, no other flag. The door's checks above (switch, --from, ssh source, never a pane) hold, and NAME must be an auto engineer with a marker whose item is exactly --item (16) and a live session (17). The marker is bound to the tmux session id it was written for (its tmuxid line, added when the spawn is done): a replaced session under the same name, or a marker with no tmuxid line (an engineer spawned before this rule: it cannot be auto-retired until it is respawned), is refused with 16 at the door, skipped by the tick, stuck by the runner, and checked again once the recycle lock is held (stuck, nothing ended);
 #   retire's own guards still run (an idle pane, no open board items it moves, never --busy or --leave-items). The marker carries autoretire=NAME and is judged again by the runner (op_auto_retire_run_ok); a finished retire frees the place (the marker goes). One line per queued retire goes to autospawn.tsv (verb retire).
 #   THE IDLE TICK (op_auto_idle_tick, sala-watch, before the queue): an auto engineer whose session has been idle SALA_OP_AUTOSPAWN_IDLE_MIN minutes (30; the registry row's statusUpdatedAt, status idle) and whose item the board says is completed is retired by the tick itself, as --from sala-watch
 #   (the tick's call is a shell variable set inside its own subshell, never one in the environment: op_auto_door refuses sala-watch from anywhere else). An item that is open, unknown or cannot be read retires nothing. A look at the board is repeated after 5 min, a retire after 30 min.
@@ -721,7 +721,7 @@ op_words_policy() {  # <verb> <args…> → OP_POLICY: what a marker with NO wor
 }
 # ── THE AUTO SPAWN DOOR (the header): the one spawn that takes no words ───────
 OP_AUTO_SHAPE='sala op spawn --auto --item BOARD#N --project projects/KEY --lead NAME --from stackshot-auto   (no --words, --name, --mandate or --lane: sala fills them)'
-OP_AUTO_SHAPE_RETIRE='sala op retire NAME --auto --item BOARD#N --from stackshot-auto   (no --words and no other flag; NAME is an auto engineer of that item)'
+OP_AUTO_SHAPE_RETIRE='sala op retire NAME --auto --item BOARD#N --from stackshot-auto   (no --words and no other flag; NAME is an auto engineer of that item, and its live session is the one its marker was written for)'
 op_auto_logind() {  # → key=value lines (Remote, RemoteHost, Service, Leader) of the login session this process belongs to, as systemd-logind recorded it; nothing when it cannot say
     # logind is the authority: pam_systemd (run by root's sshd) registered the session with the peer address of its socket and the session leader's pid;
     # the session is found from this process's own cgroup (session-N.scope), which systemd put it in and the caller cannot change. The caller's environment
@@ -1924,6 +1924,11 @@ op_run() {  # <id> — the unit's main process
     if [ "$OP_LOCK" = share ]; then lk=recycle_lock_shared; else lk=recycle_lock; fi
     if ! $lk "op-$id" "$SALA_OP_LOCK_WAIT"; then op_stuck "$id" "$(recycle_holder_line) — still held after $(op_dur "$SALA_OP_LOCK_WAIT"), so the operation did not start"; return 0; fi
     [ "$OP_LOCK" = own ] && exec 9>&-
+    if [ "${OP_POLICY:-}" = autoretire ] && ! op_auto_bound "${OP_ARGS[0]:-}"; then   # the wait for the lock can last minutes: the session under the name may be another one now, so the identity is asked once more before anything is ended
+        flock -u 9 2>/dev/null; exec 9>&-   # the lock given back; op_finish, never op_stuck (its claude -p helper can run salamander retire with none of these checks)
+        op_say "$id" "stuck — the auto marker of '${OP_ARGS[0]:-}' does not belong to the live session of that name any more (checked again once the recycle lock was held)"
+        op_finish "$id" stuck "the auto marker of '${OP_ARGS[0]:-}' does not belong to the live session of that name any more (its identity changed while the operation waited for the recycle lock); nothing was ended"; return 0
+    fi
     t0=$(date +%s)
     op_say "$id" "running: salamander ${OP_RUN[*]}"
     export SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)

@@ -699,6 +699,15 @@ printf 'tmuxid=%s\n' "$GOODID" >> "$AUTO/$E4"; rcall "$E4" ops#920; R5=$(sed -n 
 sed -i 's/^tmuxid=.*/tmuxid=$9999:1/' "$AUTO/$E4"; "$SALA" op --run "$R5" >/dev/null 2>&1
 [ "$(mval "$R5" state)" = stuck ] && has "$(mval "$R5" result)" "does not belong to the live session" && tmux has-session -t "=$E4" 2>/dev/null && ok "a retire queued before the session was replaced: stuck by the runner's re-check, nothing ended" || bad "runner: state=$(mval "$R5" state) result=$(mval "$R5" result)"
 rm -f "$OPS/$R5.op" "$DONE/$R5.op"
+# ...and again once the recycle lock is held: the runner waits for the lock, the session is replaced meanwhile, and the retire must not run (a wait can last minutes)
+sed -i '/^tmuxid=/d' "$AUTO/$E4"; printf 'tmuxid=%s\n' "$GOODID" >> "$AUTO/$E4"; rm -f "$AUTO/.try-$E4"; rcall "$E4" ops#920; R6=$(sed -n 's/^queued op \([^:]*\):.*/\1/p' <<< "$OUT")
+[ "$RC" = 0 ] && [ -n "$R6" ] && ok "(the matching marker queues $R6)" || bad "matching, queue for the lock: rc=$RC — $OUT"
+( exec 9>>"$SALA_LOG_DIR/salamander-recycle.lock"; flock -x 9; sleep 3 ) & LKH=$!; sleep 1
+"$SALA" op --run "$R6" >"$HOME/run-r6.out" 2>&1 & RUNP=$!; sleep 1
+sed -i 's/^tmuxid=.*/tmuxid=$9999:1/' "$AUTO/$E4"   # the session under the name is another one now, while the runner waits
+wait "$RUNP" 2>/dev/null; wait "$LKH" 2>/dev/null
+[ "$(mval "$R6" state)" = stuck ] && has "$(mval "$R6" result)" "does not belong to the live session" && has "$(mval "$R6" result)" "nothing was ended" && ! grep -q "running: salamander" "$HOME/run-r6.out" && [ ! -s "$HOME/helper-runs.txt" ] && tmux has-session -t "=$E4" 2>/dev/null && [ -f "$AUTO/$E4" ] && ok "a session replaced while the runner waited for the lock: stuck, no retire run, no helper, the session and its marker stand" || bad "after the lock: state=$(mval "$R6" state) result=$(mval "$R6" result) — $(tail -4 "$HOME/run-r6.out")"
+rm -f "$OPS/$R6.op" "$DONE/$R6.op" "$HOME/run-r6.out"
 # (2) the matching session retires as before, by the door and by the tick
 sed -i '/^tmuxid=/d' "$AUTO/$E4"; printf 'tmuxid=%s\n' "$GOODID" >> "$AUTO/$E4"; rm -f "$AUTO/.try-$E4"; : > "$OPLOG"; tick
 RT2=$(ls "$OPS"/*.op 2>/dev/null | xargs -n1 basename 2>/dev/null | sed 's/\.op$//' | while read -r o; do [ "$(mval "$o" verb)" = retire ] && echo "$o"; done)
