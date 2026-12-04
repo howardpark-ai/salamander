@@ -283,11 +283,9 @@ def test_the_header_and_the_composer_do_not_move_with_the_line_there_open_or_not
 def test_the_minute_refresh_leaves_the_strip_hidden_on_another_session(served, browser, monkeypatch, size):
     open_pin(browser, served, monkeypatch, size, waiting=[])
     assert wait_for(browser, f"!{PIN}.hidden", 10.0)
-    other = browser.evaluate("(() => { const n = [...state.byName.keys()].find((k) => k !== %s); return n || ''; })()" % json.dumps(NAME))
-    assert other, "the page lists a second session"
-    browser.evaluate("location.hash = '#s=' + encodeURIComponent(%s); ''" % json.dumps(other))
-    assert wait_for(browser, f"{PIN}.hidden", 10.0)
-    browser.evaluate("refreshChatOnit(); ''")        # the 60 s timer's own function
+    # another session is the open one (a name no session has): the page's own test for "this is the chat session" says no
+    assert browser.evaluate("state.selected = 'no-such-session'; chatSelected()") is False
+    browser.evaluate(f"{PIN}.hidden = false; refreshChatOnit(); ''")        # force the strip showing, then the 60 s timer's own function runs
     assert browser.evaluate(f"{PIN}.hidden"), "the refresh must not draw the strip over another session"
 
 
