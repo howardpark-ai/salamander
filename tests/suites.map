@@ -127,6 +127,7 @@ suite psets lib/heartbeat.sh lib/provision.sh lib/step-words.tsv
 suite rc-titles lib/rc.sh
 suite reauth lib/reauth.sh
 suite recordlive lib/sessions.py lib/stackshot_record.py
+suite registration-e2e lib/barepane.sh lib/continuedin.sh lib/lanewords.py lib/op.sh lib/plugin-reload.sh lib/revive.sh lib/sessions.py lib/settings-apply.sh lib/spawn.sh lib/stackshot_form.py lib/stackshot_key.py lib/stackshot_record.py lib/stuck.sh lib/watch.sh lib/wrapup.sh tests/registration-e2e-setup.py
 suite release lib/cipoll.py release.sh
 suite release-daily .github/scripts/clean_text.py lib/release-daily.sh
 suite rename lib/adopt.sh lib/heartbeat.sh lib/rename.sh lib/sessions.py lib/snapshot.sh lib/stackshot_form.py lib/stackshot_record.py
