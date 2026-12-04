@@ -81,7 +81,7 @@ reset_fallback
 cap python3 "$KEY" status
 [ "$RC" = 0 ] && grep -q '^key: none' <<< "$OUT" && ok "status with no key: 'key: none'" || bad "status with no key: rc=$RC $OUT"
 cap python3 "$FORM" run "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn
-[ "$RC" = 0 ] && [ "$OUT" = "$(python3 "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn 2>&1 </dev/null)" ] && ok "no key: the client's own output and exit code, byte for byte" || bad "no key: rc=$RC out=$OUT"
+[ "$RC" = 0 ] && [ "$(grep -vF 'stackshot_form.py: the pass trade failed' <<< "$OUT")" = "$(python3 "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn 2>&1 </dev/null)" ] && ok "no key: the client's own output and exit code, byte for byte (the wrapper's one line about the failed trade apart)" || bad "no key: rc=$RC out=$OUT"
 rec 'R[0]["credential"] == "machine-token" and R[0]["argv"][:2] == ["post", "project-agent"]' && ok "no key: the client got no pass" || bad "no key: the client was given a pass"
 [ "$(lines "$LOG")" = 1 ] && grep -q 'no key yet' "$LOG" && ok "no key: one log line says so" || bad "no key log: $(cat "$LOG" 2>/dev/null)"
 [ ! -d "$KEYD" ] && ok "no key: the wrapper made none" || bad "the wrapper made a key"
@@ -207,6 +207,7 @@ fb() {  # <name> <log keyword|-> <env assignments…> → the wrapper twice unde
     printf 'x\n' | env "$@" python3 "$FORM" run "$CLIENT" post project-agent projects/x a --sender sala-spawn > "$T/f.out" 2> "$T/f.err"; local rc=$?
     printf 'x\n' | env -u STACKSHOT_CLIENT_PASS python3 "$CLIENT" post project-agent projects/x a --sender sala-spawn > "$T/g.out" 2> "$T/g.err"; local drc=$?
     cat "$T/f.out" "$T/f.err" >> "$T/out/fb-$name.txt"
+    grep -vF 'stackshot_form.py: the pass trade failed' "$T/f.err" > "$T/f.err2"; if [ "$kw" = - ]; then cmp -s "$T/f.err" "$T/f.err2" || bad "$name: a switched-off pass printed the trade line"; fi; mv "$T/f.err2" "$T/f.err"   # the wrapper's own line about a failed trade is the one difference from the client's stderr; a deliberate switch-off prints none
     [ "$rc" = "$drc" ] && cmp -s "$T/f.out" "$T/g.out" && cmp -s "$T/f.err" "$T/g.err" && ok "$name: exit code and output are the client's own" || bad "$name: rc $rc vs $drc"
     rec 'R[0]["credential"]=="machine-token"' && ok "$name: the machine token (no pass in the client's environment)" || bad "$name: the client got a pass"
     if [ "$kw" = - ]; then
@@ -237,6 +238,19 @@ SALA_STACKSHOT_PASS_BACKOFF=30 python3 "$FORM" run "$CLIENT" post project-agent 
 chk 'len([e for e in L if e["op"]=="pass"])==0' && ok "a trade that just failed is not asked again within the backoff (30 s here)" || bad "no backoff"
 SALA_STACKSHOT_PASS_BACKOFF=0 python3 "$FORM" run "$CLIENT" post project-agent x y >/dev/null 2>&1 </dev/null
 chk 'len([e for e in L if e["op"]=="pass"])==1' && ok "with the backoff over, the next call trades and gets its pass" || bad "no trade after the backoff"
+
+echo "== a failed pass trade is visible: one line on stderr, never the token; a deliberate switch-off stays silent"
+FORMLINE='stackshot_form.py: the pass trade failed, the machine token is used'
+reset_fallback; admin '{"fail": 500}'
+cap python3 "$FORM" run "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn
+[ "$RC" = 0 ] && grep -qF "$FORMLINE" <<< "$OUT" && ok "trade failed (server 500): the line is on stderr, the client still ran" || bad "trade failure line: rc=$RC $OUT"
+[ "$(grep -cF "$FORMLINE" <<< "$OUT")" = 1 ] && ! grep -qE 'ssp_|token=' <<< "$OUT" && ok "exactly one line, and no pass or token in it" || bad "line count or secret: $OUT"
+admin '{"fail": 0}'
+reset_fallback
+cap env SALA_STACKSHOT_PASS=off python3 "$FORM" run "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn
+! grep -qF "$FORMLINE" <<< "$OUT" && ok "SALA_STACKSHOT_PASS=off: no line (a choice, not a failure)" || bad "off printed the line: $OUT"
+reset_fallback; cap python3 "$FORM" run "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn
+! grep -qF "$FORMLINE" <<< "$OUT" && ok "a trade that works prints no line" || bad "good trade printed the line: $OUT"
 
 echo "== the key's verb"
 cap $SALA stackshot-key

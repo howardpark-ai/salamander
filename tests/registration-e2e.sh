@@ -16,6 +16,11 @@
 #   b  a live name nobody registered: project_record_agent rc 3; ONE post "is live but not registered on stackshot"; none within the 21600 s back-off (21599 s after the
 #      post still none, 21600 s after it one again)
 #   c  the same name registered after the fact (sala's agent_register, the call the spawn makes): its key goes, nothing posted
+#   d  a name listed on the SECOND board only (the one-board rule: registered on any board is registered): project_record_agent_any answers rc 0 and `watch --unregistered` posts
+#      nothing for it. Reported XPASS/XFAIL (never counted) until sala can reach the second board.
+# SALA_E2E_SECOND_BOARD_ENV (optional; used by case d only): a string of `VAR=value` words, split on whitespace and passed through `env` to the case's sala calls, after
+#   SALA_E2E_BOARD2_URL (http://127.0.0.1:<port> of the second throwaway server) and SALA_E2E_BOARD2_CONFIG (that instance's stackshot.toml, its secrets), which the suite always sets.
+#   It carries whatever variables make sala's stackshot client read that second board (e.g. a second STACKSHOT_CONFIG or roles file); no value may contain a space. Unset: only the first board is configured.
 # Needs: a stackshot checkout (SALA_E2E_STACKSHOT) or a clone source (SALA_E2E_STACKSHOT_REPO; neither: the suite prints skip and passes), and network for `uv sync` (PyPI) unless SALA_E2E_STACKSHOT names a checkout and uv's cache is warm. No board folder of the owner, no live server, no real session.
 # SALA_E2E_STACKSHOT_REF: the ref the clone takes (default main). Usage: bash tests/registration-e2e.sh   (exit 0 = pass; ~90 s with a warm uv cache)
 set -u
@@ -152,16 +157,16 @@ rec=$(project_record_agent "" "$G"); rrc=$?
 [ ! -s "$POSTS" ] && ! grep -q "^unreg\.$G=" "$WSTATE" && ok "c: no post, its key is gone" || bad "c: posts=$(slurp "$POSTS") state=$(grep unreg "$WSTATE")"
 
 echo "== d: a name registered on ANOTHER board only (the one-board rule: registered on any board is registered)"
-# KNOWN-FAILING until sala's check reads every board's record: today it reads one board's record (stackshot_record.py, SALA_PROJECT_RECORD / STACKSHOT_URL), so $OTHER, listed only
-# on the second board, answers rc 3 and is posted as unregistered. XFAIL = expected to fail, not counted; XPASS = the change has landed: move the case into the counted ones.
+# The watch and the spawn name check ask project_record_agent_any (the first board's project record, then stackshot's merged roles list, which holds every board's sessions).
+# It still reports XFAIL here while sala is not told how to reach the second board (SALA_E2E_SECOND_BOARD_ENV unset): $OTHER, listed only on the second board, answers rc 3. XFAIL = expected to fail, not counted; XPASS = the change has landed: move the case into the counted ones.
 # The way sala is told the second board is not settled: SALA_E2E_SECOND_BOARD_ENV (VAR=value ... words) carries it once it is; unset, only the first board is configured.
 tmux set-environment -g FAKE_SESSION_ID "$(uuid 53)"; tmux set-environment -g FAKE_NAME "$OTHER"
 $T new-session -d -s "$OTHER" -x 160 -y 40 -c "$HOME" -e FAKE_SESSION_ID="$(uuid 53)" -e FAKE_NAME="$OTHER" -e FAKE_LOG="$FAKE_LOG"; $T send-keys -t "$OTHER" "claude" Enter
 fake_up "$OTHER" || bad "the fake claude of $OTHER did not come up"
 S2="SALA_E2E_BOARD2_URL=http://127.0.0.1:$PORT2 SALA_E2E_BOARD2_CONFIG=$INST2/stackshot.toml ${SALA_E2E_SECOND_BOARD_ENV:-}"
-rec=$(env $S2 bash -c '. "$0/lib/common.sh"; project_record_agent "" "$1"' "$ROOT" "$OTHER" 2>&1); rrc=$?
-if [ "$rrc" = 0 ]; then echo "  XPASS d: $OTHER on the second board only: project_record_agent rc 0 (sala now reads every board: make this case counted)"
-else echo "  XFAIL d: $OTHER on the second board only: project_record_agent rc=$rrc, expected 0 once sala reads every board ($rec)"; fi
+rec=$(env $S2 bash -c '. "$0/lib/common.sh"; project_record_agent_any "$1"' "$ROOT" "$OTHER" 2>&1); rrc=$?
+if [ "$rrc" = 0 ]; then echo "  XPASS d: $OTHER on the second board only: project_record_agent_any rc 0 (sala now reads every board: make this case counted)"
+else echo "  XFAIL d: $OTHER on the second board only: project_record_agent_any rc=$rrc, expected 0 once sala reads every board ($rec)"; fi
 : > "$POSTS"; env $S2 SALA_UNREGISTERED_GRACE=0 "$SALA" watch --unregistered >/dev/null 2>&1
 if ! grep -q "$OTHER $HEAD" "$POSTS"; then echo "  XPASS d: no 'not registered' notice for $OTHER"
 else echo "  XFAIL d: a notice is posted for $OTHER though the second board lists it (expected until sala reads every board)"; fi

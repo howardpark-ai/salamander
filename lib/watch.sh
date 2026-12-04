@@ -1391,6 +1391,7 @@ lane_names_tick() {
 # when the pane is listed, exempt or gone, in a tick where the record can answer (a tick in which it cannot, rec_down or nbad, deletes no key and not the unreg_record key either). SALA_UNREGISTERED_CHECK=off turns the watch off.
 # The post says what is true and what to do in plain words, and gives no time of day (only minutes and hours), so no timezone is involved.
 : "${SALA_UNREGISTERED_CHECK:=on}"; : "${SALA_UNREGISTERED_GRACE:=600}"; : "${SALA_UNREGISTERED_BACKOFF:=21600}"
+UNREG_ABSENT_TICKS=3   # a name's key (its grace and back-off stamps) goes only after its pane has been missing from this many ticks in a row; one tick with the pane gone (tmux busy, a pane being recycled) keeps it, so a pane that comes back never posts sooner than the back-off
 unreg_due() {  # <state key> <now> → rc 0 when a post is due (first seen at least GRACE ago and none within BACKOFF); the key is stamped; UNREG_AGE = seconds since first seen
     local k=$1 now=$2 sv first last
     _kv_first_r sv "$WSTATE" "$k"
@@ -1414,19 +1415,21 @@ print("%s\t%s\t%s" % ("1" if r.get("side") else "0", "1" if r.get("throwaway") e
 unregistered_tick() {
     case "$SALA_UNREGISTERED_CHECK" in off|no|false|0) return 0;; esac
     [ "${SALA_AGENT_CHECK:-on}" != off ] && stackshot_present || return 0
+    local present=" " sets=() n an name
     local pt sess c tm kk k now rec rrc hub pmain role rel side seen=" " keep=" " cand=() nbad=0 why="" l del=() hint cmd rec_down="" held=0
     _now_r now; _panes_get_r pt
     while IFS='|' read -r sess c; do
         [ -n "$sess" ] && [ "$sess" != "${SALA_RC_SESSION:-}" ] || continue
         case "$seen" in *" $sess "*) continue;; esac; seen="$seen$sess "
         registry_field_r tm "$c" tmux; [ -n "$tm" ] || continue; is_rc_child "$c" && continue   # a pane session, not a `claude -p` under it
+        _key_r kk "$sess"; present="$present""unreg.$kk "   # a pane the scan holds, exempt or not: its key is never an absent one
         if side_is "$sess"; then side=1; else side=0; fi
         agent_gate_exempt "$sess" "$side" 0 >/dev/null && continue
         cand+=("$sess")
     done <<< "$pt"
     for sess in ${cand[@]+"${cand[@]}"}; do
         _key_r kk "$sess"; k="unreg.$kk"
-        rec=$(project_record_agent "" "$sess"); rrc=$?
+        rec=$(project_record_agent_any "$sess"); rrc=$?
         if [ "$rrc" = 1 ]; then rec_down=1; elif [ -z "$rec_down" ]; then rec_down=0; fi   # this read is the tick's record-level answer: the record could not answer (1) or it could
         case "$rrc" in
             1) unreg_tag_exempt "$sess" && continue   # a registry tag exempts it whatever the record says: it is not one of the panes the record could not answer for
@@ -1443,7 +1446,7 @@ unregistered_tick() {
             hint="its name starts like the project $hub"
         else hub='<page key>'; hint="no project of the record owns its name, so the project's page key is for the person registering it to name"; fi
         stackshot_rel_r rel "${SALA_STACKSHOT_DIR:-$HOME/stackshot}" client
-        cmd="python3 $SALA_FORM_PY run ~/stackshot/$rel post project-agent $hub $sess --role $role --front|--back --mandate \"<one line>\""
+        cmd="python3 $SALA_FORM_PY run ~/stackshot/$rel post project-agent $hub $sess --role $role --front|--back --mandate \"<one line>\" --sender ${SALA_SPAWN_SENDER:-sala-spawn}"
         wlog "unregistered: '$sess' is live and on no project's agents map in stackshot's project record (missing for $((UNREG_AGE / 60)) min); $hint"
         notify "⚠️ *$sess is live but not registered on stackshot*" \
             "stackshot shows it under Unregistered: its name is on no project's agents map in the project record, so no project knows this session" \
@@ -1454,20 +1457,38 @@ unregistered_tick() {
     if [ -z "$rec_down" ]; then   # no pane was read (an empty scan, or only panes exempt by name): the record's own answer is needed all the same, but only when there is a key it could delete
         rec_down=0
         if [ -r "$WSTATE" ]; then while IFS= read -r l || [ -n "$l" ]; do case "$l" in unreg.*=*|unreg_record=*) held=1; break;; esac; done < "$WSTATE"; fi
-        [ "$held" = 0 ] || { project_record_agent "" "unreg-probe-nobody" >/dev/null 2>&1; [ $? != 1 ] || rec_down=1; }   # a name that is never a real session: rc 1 = the record cannot answer, any other rc = it can (a file read, like the per-pane reads)
+        [ "$held" = 0 ] || { project_record_agent_any "unreg-probe-nobody" >/dev/null 2>&1; [ $? != 1 ] || rec_down=1; }   # a name that is never a real session: rc 1 = the record cannot answer, any other rc = it can (a file read, like the per-pane reads)
     fi
     if [ "$nbad" -gt 0 ]; then   # the record could not answer for the panes it was asked about: one post per back-off, and no pane reported
         if unreg_due unreg_record "$now"; then
             wlog "unregistered: could not check $nbad live agent pane(s): $why"
             notify "⚠️ *Could not check whether live agents are registered on stackshot*" \
-                "$nbad live agent session(s) could not be checked against stackshot's project record: $why" \
+                "$nbad live agent session(s) could not be checked against stackshot's project record and roles list: $why" \
                 "panes this check could not read an answer for were not reported as unregistered, because an answer from this record would not be trustworthy" \
                 "this repeats every $UNREG_NEXT h while the record still cannot answer; it stops when stackshot's project record is readable and fresh again"
         fi
     elif [ "$rec_down" != 1 ]; then st_del unreg_record; fi   # the outage post's key goes only when the record answers
-    # a key whose pane is listed, exempt or gone goes; but when the record could not answer (rec_down: a pane's read or the probe got rc 1, whatever panes the scan holds) nothing is deleted, whether the pane is in this scan or not (tmux down, a pane just gone), so grace and back-off survive an outage
-    [ "$nbad" -gt 0 ] || [ "$rec_down" = 1 ] || while IFS= read -r l || [ -n "$l" ]; do case "$l" in unreg.*=*) k=${l%%=*}; case "$keep" in *" $k "*) ;; *) del+=("$k");; esac;; esac; done < "$WSTATE"
+    # when the record could not answer (rec_down: a pane's read or the probe got rc 1, whatever panes the scan holds) nothing is deleted, whether the pane is in this scan or not (tmux down, a pane just gone), so grace and back-off survive an outage
+    # A key whose pane is listed or exempt now goes at once. A key whose pane is not in the scan at all goes only after UNREG_ABSENT_TICKS ticks in a row (the count is the key unreg_absent.<name>, which a pane that is back resets).
+    if [ "$nbad" -eq 0 ] && [ "$rec_down" != 1 ] && [ -r "$WSTATE" ]; then
+        local -A ab=() mains=()
+        while IFS= read -r l || [ -n "$l" ]; do
+            case "$l" in
+                unreg_absent.*=*) k=${l%%=*}; ab["unreg.${k#unreg_absent.}"]=${l#*=} ;;
+                unreg.*=*) mains["${l%%=*}"]=1 ;;
+            esac
+        done < "$WSTATE"
+        for k in "${!ab[@]}"; do [ -n "${mains[$k]:-}" ] || del+=("unreg_absent.${k#unreg.}"); done   # a count whose key is already gone
+        for k in "${!mains[@]}"; do
+            name=${k#unreg.}; an="unreg_absent.$name"
+            case "$keep" in *" $k "*) [ -z "${ab[$k]:-}" ] || del+=("$an"); continue;; esac   # still unregistered and here: the count starts over
+            case "$present" in *" $k "*) del+=("$k" "$an"); continue;; esac   # listed, exempt or a side session now
+            n=${ab[$k]:-0}; case "$n" in *[!0-9]*|'') n=0;; esac; n=$((n + 1))
+            if [ "$n" -ge "$UNREG_ABSENT_TICKS" ]; then del+=("$k" "$an"); else sets+=("$an=$n"); fi
+        done
+    fi
     for k in ${del[@]+"${del[@]}"}; do st_del "$k"; done
+    for k in ${sets[@]+"${sets[@]}"}; do st_set "${k%%=*}" "${k#*=}"; done
     return 0
 }
 [ "$STUCK_ONLY" = 1 ] && { stuck_tick; exit 0; }

@@ -9,7 +9,8 @@ it is live the variable is ignored and the client uses the machine token, which 
 client's own: nothing is read, printed or caught here, and the process IS the client after the exec.
 
 Any failure to get a pass (no key made yet, the key still waiting for approval, the server not reached, the `cryptography` package missing, an error answer) runs the client plainly with the
-machine token, as it ran before this wrapper; at most one line per five minutes in $SALA_LOG_DIR/salamander-stackshot-key.log says why. SALA_STACKSHOT_PASS=off skips the pass step.
+machine token, as it ran before this wrapper; at most one line per five minutes in $SALA_LOG_DIR/salamander-stackshot-key.log says why, and every such call prints one line on standard
+error before the client runs ("the pass trade failed, the machine token is used"; never the token), so the fallback is visible. SALA_STACKSHOT_PASS=off skips the pass step, silently.
 The wrapper is for the form's calls only (`post project-agent`, `post project-agent-rename`, `post project-agent-retire`); every other client call keeps the machine token and is not run
 through it. The pass is never printed, logged or put in an argv."""
 from __future__ import annotations
@@ -32,6 +33,13 @@ def main(argv: list[str]) -> int:
         pw = None
     if pw:
         env["STACKSHOT_CLIENT_PASS"] = pw
+    else:
+        try:
+            off = stackshot_key.pass_off()
+        except Exception:
+            off = False
+        if not off:     # SALA_STACKSHOT_PASS=off is a choice and stays silent; any other reason for no pass is said, once per call, never with the pass or the token
+            print("stackshot_form.py: the pass trade failed, the machine token is used (salamander-stackshot-key.log says why)", file=sys.stderr)
     try:
         os.execvpe("python3", ["python3", *argv[2:]], env)
     except OSError as e:
