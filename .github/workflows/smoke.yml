@@ -1,4 +1,4 @@
-# Smoke on demand (Actions > smoke > Run workflow): the Linux leg on GitHub's hosted `ubuntu-latest`, the macOS leg on GitHub's
+# Smoke on demand (Actions > smoke > Run workflow): the Linux leg on the runner HEAVY_RUNNER names, else GitHub's hosted `ubuntu-latest`, the macOS leg on GitHub's
 # macos-latest.
 # NO PUSH TRIGGER. The Linux leg ran tests/smoke.sh and tests/phases.sh on every push of every
 # branch and of main, and tests.yml's `suites` job runs both whenever a change touches the files they open (tests/suites.map)
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   smoke-linux:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.HEAVY_RUNNER || '["ubuntu-latest"]') }}   # heavy: the long run (tests.yml, WHERE THE JOBS RUN); unset or empty it is a hosted runner. smoke-macos below stays on macos-latest
     timeout-minutes: 70
     steps:
       - name: scratch goes to the runner's temp folder

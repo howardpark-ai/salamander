@@ -500,9 +500,11 @@ regenerated combined file in the same pull request runs the suites that read it.
 
 ## CI
 
-CI runs on GitHub's hosted runners: every Linux job (`tests.yml`'s `changes`, `suites-shard`, `suites`, `web-shard`, `web` and `gate`,
-`clean-text.yml`'s `clean-text`, `smoke.yml`'s `smoke-linux`) has `runs-on: ubuntu-latest` and `smoke-macos` has `macos-latest`, so a fork's pull
-request and an outside contributor's run CI with nothing to configure. The suites are written against Ubuntu 26.04's tmux 3.6
+CI runs on GitHub's hosted runners unless a maintainer routes it elsewhere. `web-shard`, `fast-check`, `pr-title-version` and `gate` have
+`runs-on: ubuntu-latest` and `smoke-macos` has `macos-latest`. The heavy jobs (`tests.yml`'s `suites-shard`, `smoke.yml`'s `smoke-linux`) read the
+repository variable `HEAVY_RUNNER`, and the light ones (`tests.yml`'s `changes`, `suites` and `web`, `clean-text.yml`'s `clean-text`) read
+`LIGHT_RUNNER`: each a JSON list of runner labels, set while a self-hosted runner of that kind is online. Unset or empty, the job runs on
+`ubuntu-latest`, and a pull request from a fork always does, so a fork's pull request and an outside contributor's run CI with nothing to configure. The suites are written against Ubuntu 26.04's tmux 3.6
 (`hosted-setup.sh` warns on another). A hosted runner runs two suites per CPU at once, not all of them.
 
 A hosted runner is a bare image, so a job that needs tools asks the local action `.github/actions/hosted-tools` (every step asks

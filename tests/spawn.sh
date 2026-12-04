@@ -249,8 +249,9 @@ echo "== listed: the dry run passes and makes, records and calls nothing; a name
 list projects/foo gamma-foo-main "Rowan's contact for foo"
 run gamma-foo-main --project projects/foo --role front --dry-run
 [ "$RC" = 0 ] && has "$OUT" "[dry-run] would spawn 'gamma-foo-main' as a front agent of projects/foo (on its agents map: Rowan's contact for foo) on the Ultra lane" && has "$OUT" "[dry-run] mandate: none" && has "$OUT" "nothing made, recorded or typed" && ok "listed, front, no mandate: the plan" || bad "dry run: rc=$RC — $OUT"
-run gamma-foo-main --project projects/foo --role front --lane subscription-1 --mandate "$HOME/nope.md" --dry-run
-[ "$RC" = 0 ] && has "$OUT" "on the Ultra lane (recorded)" && has "$OUT" "[dry-run] mandate: the text typed as the first message: $HOME/nope.md" && [ ! -r "$SALA_LANES" ] && ok "--lane subscription-1 --dry-run: the lane named as recorded, no row written; --mandate of no such file is text" || bad "dry lane: rc=$RC — $OUT / $(slurp "$SALA_LANES")"
+NOPE="$HOME/nope.md"   # the plan line shows the first 70 characters of the mandate, so a long HOME shortens it
+run gamma-foo-main --project projects/foo --role front --lane subscription-1 --mandate "$NOPE" --dry-run
+[ "$RC" = 0 ] && has "$OUT" "on the Ultra lane (recorded)" && has "$OUT" "[dry-run] mandate: the text typed as the first message: ${NOPE:0:70}" && [ ! -r "$SALA_LANES" ] && ok "--lane subscription-1 --dry-run: the lane named as recorded, no row written; --mandate of no such file is text" || bad "dry lane: rc=$RC — $OUT / $(slurp "$SALA_LANES")"
 [ -z "$(sessions)" ] && [ ! -f "$HOME/reg-args.txt" ] && [ ! -f "$SALA_SIDECAR" ] && ok "the dry runs made no session, no pane-map row, no hook call" || bad "sessions: $(sessions)"
 run --project projects/foo --role front --dry-run; [ "$RC" = 0 ] && has "$OUT" "would spawn 'gamma-foo-main'" && ok "no NAME with --project: the suggested name (gamma-foo-main) is used" || bad "no name: rc=$RC — $OUT"
 tmux new-session -d -s gamma-foo-taken "sleep 300"
