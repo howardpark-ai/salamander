@@ -8,6 +8,8 @@
 # with a hand-made map of three suites: --select for each rule (a suite file, a mapped file, a full file, comments only in a
 # full file, a code line beside the comments, a shebang, a mode change, docs, an unmapped file, a changed suite line, a changed
 # full line, a deleted mapped file, .github/, web/, no range, no map) and --check clean and for each kind of problem.
+# gate.sh (the decision of tests.yml's `gate` job) over a table of result mixes: all success, a skip by design, a skip that
+# is not by design, a failure, a cancel, `changes` failed with the rest skipped, a missing or unknown result.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
@@ -152,6 +154,42 @@ git -C "$S" checkout -q -f "$B"; git -C "$S" clean -fdq; sed -i 's|^suite beta .
 out=$(SUITEMAP_ROOT="$S" bash "$TOOL" --check 2>&1); rc=$?
 [ "$rc" = 0 ] && ok "check: a firstline suite may name a none file (it opens everything for line 1)" || bad "text suite none: rc=$rc $out"
 git -C "$S" checkout -q -f "$B"; SUITEMAP_ROOT="$S" bash "$TOOL" --bogus >/dev/null 2>&1; [ $? = 2 ] && ok "an unknown subcommand: usage, exit 2" || bad "usage exit"
+
+echo "== gate.sh"
+GATE="$ROOT/.github/scripts/gate.sh"
+gate() {  # <label> <want: pass|fail> <changes> <suites-shard> <suites> <web-shard> <web> <sala> <web needed>; an empty result is passed as unset
+    local label=$1 want=$2 rc; shift 2
+    env -u GATE_CHANGES -u GATE_SUITES_SHARD -u GATE_SUITES -u GATE_WEB_SHARD -u GATE_WEB -u GATE_SALA -u GATE_WEB_NEEDED \
+        ${1:+GATE_CHANGES=$1} ${2:+GATE_SUITES_SHARD=$2} ${3:+GATE_SUITES=$3} ${4:+GATE_WEB_SHARD=$4} ${5:+GATE_WEB=$5} \
+        ${6:+GATE_SALA=$6} ${7:+GATE_WEB_NEEDED=$7} bash "$GATE" >"$HOME/gate.out" 2>&1; rc=$?
+    if { [ "$want" = pass ] && [ "$rc" = 0 ]; } || { [ "$want" = fail ] && [ "$rc" = 1 ]; }; then ok "gate: $label → $want"
+    else bad "gate: $label: wanted $want, rc=$rc: $(paste -sd'|' "$HOME/gate.out")"; fi
+}
+#    label                                                     want  changes suitesS suites  webS    web     sala  webneeded
+gate "all success, both needed"                                 pass  success success success success success true  true
+gate "suites skipped, sala=false (web needed)"                  pass  success skipped skipped success success false true
+gate "web skipped, web=false (suites needed)"                   pass  success success success skipped skipped true  false
+gate "everything skipped but changes (docs only)"               pass  success skipped skipped skipped skipped false false
+gate "suites skipped although sala=true"                        fail  success skipped skipped success success true  true
+gate "only the suites gate skipped although sala=true"          fail  success success skipped success success true  true
+gate "web skipped although web=true"                            fail  success success success skipped skipped true  true
+gate "suites-shard failure"                                     fail  success failure success success success true  true
+gate "suites failure"                                           fail  success success failure success success true  true
+gate "web-shard failure"                                        fail  success success success failure success true  true
+gate "web failure"                                              fail  success success success success failure true  true
+gate "changes failure"                                          fail  failure success success success success true  true
+gate "suites cancelled"                                         fail  success success cancelled success success true  true
+gate "web-shard cancelled"                                      fail  success success success cancelled success true  true
+gate "changes cancelled, the rest skipped"                      fail  cancelled skipped skipped skipped skipped false false
+gate "changes failure, suites and web skipped"                  fail  failure skipped skipped skipped skipped "" ""
+gate "changes failure, suites and web skipped, outputs false"   fail  failure skipped skipped skipped skipped false false
+gate "changes skipped"                                          fail  skipped success success success success true  true
+gate "a job ran though not needed (sala=false, suites success)" fail  success success success skipped skipped false false
+gate "suites missing from the inputs"                           fail  success success ""      success success true  true
+gate "web missing from the inputs"                              fail  success success success success ""      true  true
+gate "changes missing from the inputs"                          fail  ""      skipped skipped skipped skipped false false
+gate "an unknown result"                                        fail  success success weird   success success true  true
+gate "no input at all"                                          fail  ""      ""      ""      ""      ""      ""    ""
 
 [ "$fail" = 0 ] && echo "ci: pass" || echo "ci: FAIL"
 exit $fail

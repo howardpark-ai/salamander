@@ -48,7 +48,7 @@ Anything that cannot be read counts as "does not hold". The PR is then enqueued 
 
 Two rulesets and a host file. Ruleset ids are those of the repository the commands below were run against; `<owner>/<repo>` stands for it in them.
 
-**The queue ruleset** (created `disabled`; `bypass_actors` is empty on purpose: nobody, administrators included, merges around the queue). Required checks are the three that branch protection requires:
+**The queue ruleset** (created `disabled`; `bypass_actors` is empty on purpose: nobody, administrators included, merges around the queue). The required check is the one that branch protection requires, `gate` (until the switch, the three it replaces: `changes`, `suites`, `web`):
 
 ```
 gh api repos/<owner>/<repo>/rulesets -X POST --input - <<'JSON'
@@ -155,7 +155,7 @@ Then set the mode back to `off`. Exit codes of `mq wait`: 0 merged, 1 failed, 2 
 - A lone PR is tested twice: its own run (the suites its change reaches) and the queue entry's (every suite); the queue's response timeout is 60 minutes.
 - A PR merged through the queue lands as the very commit the entry's checks ran on, so the push to `main` runs no suite again; `release.sh` deploys that commit.
 - `release.sh --merged <pr>` judges the checks of the merge commit by their newest run: the entry's `suites` and `web` passes, then the push run's `changes` pass and skipped `suites` and `web`, which counts as a pass.
-- Branch protection on `main` stays (`changes`, `suites`, `web`, administrators included), so the required checks apply to the queue's ref and to `main` both.
+- Branch protection on `main` stays (one required check, `gate`, administrators included), so the required check applies to the queue's ref and to `main` both. (The ruleset's switch from `changes`, `suites` and `web` to `gate` follows the change that added this line.)
 - `merge_group.base_sha` is `main`'s head for an entry at the front of the queue; for an entry stacked on another it may be the entry ahead. Either only changes which suites are selected, never whether a required check reports.
 - Only GitHub's queue and `sala mq` write `gh-readonly-queue/…` and `queue/…` branches; neither is a branch to work on.
 - GitHub's merge queue was proven on Sun Nov 8th 2026: a lone PR went through `release.sh` and merged through the queue.

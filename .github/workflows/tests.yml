@@ -31,8 +31,8 @@
 # A job that is not needed reports "skipped", which release.sh's check gate reads as a verdict; a workflow kept from running by `on: paths` would report nothing,
 # and the gate would wait on it. Job names stay: the branch ruleset and release.sh read `changes`, `suites` and `web` (`web` stays the name of the one check
 # for the web tests), and a required check that never reports makes the queue wait until its timeout, so every required job reports on every event.
-# `gate` is the one job that always runs and fails only when `changes`, `suites` or `web` failed or was cancelled (skipped counts as passing); it is the check
-# `.github/mergequeue.toml` names for sala's queue, which reads a skipped job as not passed.
+# `gate` is the one job that always runs and the one required check (target state; the branch rule switches to it after this change): it passes only when every job above
+# that was needed passed (.github/scripts/gate.sh). It is also the check `.github/mergequeue.toml` names for sala's queue, which reads a skipped job as not passed.
 #
 # The events. GitHub's queue: `merge_group` (types: checks_requested), on the branch `gh-readonly-queue/main/pr-<n>-<sha>`. That branch is NOT in the `push` list
 # below (the event is the trigger; both would run every entry twice). sala's queue: a push to `queue/**` (main plus the PRs ahead plus this one).
@@ -224,19 +224,27 @@ jobs:
           SHARDS_RESULT: ${{ needs.web-shard.result }}
         run: '[ "$SHARDS_RESULT" = success ] || { echo "the web-shard jobs ended as $SHARDS_RESULT"; exit 1; }'
   gate:
-    # The one job that always runs on every event, and the check sala's merge queue reads (.github/mergequeue.toml `required`): that queue judges a check completed without `success` as failed, and `suites` and `web`
-    # are skipped when a change does not need them. Fails when `changes`, `suites` or `web` failed or was cancelled; success and skipped pass. Not a required check of the branch rule or of GitHub's queue (those name
-    # `changes`, `suites` and `web` themselves).
-    needs: [changes, suites, web]
+    # THE ONE REQUIRED CHECK. It always runs, and it passes only when every job of this workflow that was needed passed: `needs` lists them ALL, so a job added to the
+    # workflow is added to `needs` and to .github/scripts/gate.sh, and the branch rule never changes. A failed or cancelled job fails it; a skipped job passes only when
+    # the skip is by design (suites-shard and suites when `changes` says sala=false, web-shard and web when it says web=false), and a job skipped while its condition said it
+    # should run (an upstream job failed) fails it. The decision is that script, tested in tests/ci.sh. Also the check sala's merge queue reads (.github/mergequeue.toml
+    # `required`): that queue judges a check completed without `success` as failed, and `suites` and `web` are skipped when a change does not need them.
+    # Target state: main's branch rule requires `gate` alone; until the rule is switched it still names `changes`, `suites` and `web`.
+    needs: [changes, suites-shard, suites, web-shard, web]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: changes, suites and web each passed or were not needed
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
+      - name: every job that was needed passed
         env:
-          RESULTS: changes=${{ needs.changes.result }} suites=${{ needs.suites.result }} web=${{ needs.web.result }}
-        run: |
-          echo "$RESULTS"
-          for r in $RESULTS; do
-            case "${r#*=}" in success|skipped) ;; *) echo "not passed: $r"; exit 1 ;; esac
-          done
+          GATE_CHANGES: ${{ needs.changes.result }}
+          GATE_SUITES_SHARD: ${{ needs.suites-shard.result }}
+          GATE_SUITES: ${{ needs.suites.result }}
+          GATE_WEB_SHARD: ${{ needs.web-shard.result }}
+          GATE_WEB: ${{ needs.web.result }}
+          GATE_SALA: ${{ needs.changes.outputs.sala }}
+          GATE_WEB_NEEDED: ${{ needs.changes.outputs.web }}
+        run: bash .github/scripts/gate.sh
