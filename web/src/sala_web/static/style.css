@@ -20,6 +20,8 @@
   --user-bubble: #f0efeb;
   --code-bg: #f4f3ef;
   --hover: #f0efeb;
+  /* the open list's cards in the v3 bar (v3-bar.css, --strip-row): this tint at this percent into the bar's fill. Light: the text colour 10% (16% hovered); dark: the page colour 55% (35% hovered), so a card is darker than the bar */
+  --strip-tint: var(--text); --strip-pct: 10%; --strip-hover-pct: 16%;
   --selected: #e9e8e3;
   --busy: #876208;
   --idle: #2e8b57;
@@ -67,6 +69,7 @@
     --user-bubble: #2a2a2c;
     --code-bg: #1f1f21;
     --hover: #232325;
+    --strip-tint: var(--bg); --strip-pct: 55%; --strip-hover-pct: 35%;
     --selected: #2c2c2e;
     --busy: #e3b341;
     --idle: #6fcf97;
@@ -92,6 +95,7 @@
 :root[data-theme="dark"] {
   --bg: #161617; --side-bg: #161617; --panel: #1f1f21; --text: #ececea; --muted: #a3a29d; --faint: #929190;
   --border: #2c2c2e; --accent: #f0a06a; --accent-text: #1f1f21; --link: #f0a06a; --user-bubble: #2a2a2c; --code-bg: #1f1f21; --hover: #232325;
+  --strip-tint: var(--bg); --strip-pct: 55%; --strip-hover-pct: 35%;
   --selected: #2c2c2e; --busy: #e3b341; --idle: #6fcf97; --other: #6b6a66; --waiting: #ff7b7b; --waiting-text: #1f1f21;
   --error: #ff7b7b; --error-bg: #3d1c1c; --call: #f0a06a; --warn: #e3b341;
   --lane-subscription-1: #60a5fa; --lane-subscription-2: #2dd4bf; --lane-sdk: #a78bfa;
@@ -111,12 +115,11 @@
 
 /* The v3 bar's own colours (v3-bar.css), mixed from the theme's tokens so they follow light and dark: they resolve on :root, where the dark blocks redefine --text and --panel.
    The fill is the text colour 8% into the panel's (#ededed light, #2f2f31 dark) and the line under it 40% (#a3a3a3, #717171), so the bar stands apart from the thread.
-   The hover is 12% (a tab's muted text keeps 4.5:1 on it). The zero tab's text is --faint pulled 20% to --text, as --faint itself is under 4.5:1 on the fill. */
+   The hover is 12%. The tabs' words and the buttons' icons are --text itself (4.5:1 or better on the fill and on the hover). */
 :root {
   --bar-bg: color-mix(in srgb, var(--text) 8%, var(--panel));
   --bar-line: color-mix(in srgb, var(--text) 40%, var(--panel));
   --bar-hover: color-mix(in srgb, var(--text) 12%, var(--panel));
-  --bar-faint: color-mix(in srgb, var(--text) 20%, var(--faint));
 }
 
 * { box-sizing: border-box; }
@@ -425,23 +428,22 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .wait-bar { flex: none; display: flex; align-items: stretch; width: 100%; max-width: 920px; margin: 0 auto; min-width: 0; }
 #chat-strip-wait .wait-tabs { display: flex; align-items: stretch; min-width: 0; }
 #chat-strip-wait .wait-tab { flex: 0 1 auto; display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 36px; box-sizing: border-box; padding: 4px 16px; background: none; border: 0; border-block: 2px solid transparent;   /* the open tab's underline is the bottom border: the top one, the same width and clear, keeps the words on the tab's centre line (with the bottom border alone they sat 1 px above it, over the icons' line) */
-  border-radius: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--muted); text-align: left; cursor: pointer; }
+  border-radius: 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--text); text-align: left; cursor: pointer; }
 #chat-strip-wait .wait-tab[data-list="onit"] { flex: none; }
 #chat-strip-wait .wait-tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
-#chat-strip-wait .wait-tab.zero { color: var(--faint); }
+#chat-strip-wait .wait-tab.zero { color: var(--text); }
 #chat-strip-wait .wait-tab::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--waiting); }
-#chat-strip-wait .wait-tab.zero::before { background: var(--faint); }
-#chat-strip-wait .wait-tab[data-list="onit"]::before { width: 8px; height: 8px; box-sizing: border-box; background: none; border: 1.5px solid var(--muted); }
+#chat-strip-wait .wait-tab.zero::before { background: var(--text); }
+#chat-strip-wait .wait-tab[data-list="onit"]::before { width: 8px; height: 8px; box-sizing: border-box; background: none; border: 1.5px solid var(--text); }
 #chat-strip-wait .wait-tab-line { min-width: 0; overflow-wrap: anywhere; }
 #chat-strip-wait .wait-latedot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
-/* Each tab carries its own chevron after its words: down (a shut list), up on the tab whose list is open. It takes the tab's own text colour (muted, the open tab's
-   text colour, the faint of an empty one), so it reads in the light and the dark palette alike. */
+/* Each tab carries its own chevron after its words: down (a shut list), up on the tab whose list is open. It takes the tab's own text colour (the text colour), so it reads in the light and the dark palette alike. */
 #chat-strip-wait .wait-tab .chev { margin: 0 0 0 2px; color: inherit; border-color: currentColor; }
 #chat-strip-wait .wait-tab[aria-expanded="true"] .chev { transform: translateY(1px) rotate(-135deg); }
 /* The (?) of the bar sits at its far end while a list is open, and a press on it shows the list's help line in a small box under the bar, inside the bar's
    width (right edge 12 px in, at most 320 px wide and never wider than the bar less 24 px, its text wrapping), shown by that press alone. */
 #chat-strip-wait .wait-bar { position: relative; }
-#chat-strip-wait .wait-help { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; min-height: 36px; margin-left: auto; padding: 0; background: none; border: 0; border-radius: 0; color: var(--muted); cursor: pointer; }
+#chat-strip-wait .wait-help { flex: none; display: flex; align-items: center; justify-content: center; width: 36px; min-height: 36px; margin-left: auto; padding: 0; background: none; border: 0; border-radius: 0; color: var(--text); cursor: pointer; }
 #chat-strip-wait .wait-help[hidden] { display: none; }
 #chat-strip-wait .wait-help .q { box-sizing: border-box; width: 18px; height: 18px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 12px; font-weight: 600; line-height: 15px; text-align: center; }
 #chat-strip-wait .wait-help[aria-expanded="true"] { color: var(--text); }
@@ -520,7 +522,9 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .wait-meta .red { font-weight: 600; color: var(--waiting); }
 #chat-strip-wait .wait-meta .wait-exact { color: var(--muted); font-variant-numeric: tabular-nums; }
 #chat-strip-wait .wait-sum { padding-top: 4px; font-size: 12px; font-weight: 600; color: var(--warn); overflow-wrap: anywhere; }
-#chat-strip-wait .wait-empty { padding: 16px 0 8px; font-size: 13px; color: var(--faint); overflow-wrap: anywhere; }
+/* an empty list says so in one line, in the card's own style (the row's fill, border and corner); the words are --muted, pulled 40% to --text so they hold 4.5:1 on the light card too */
+#chat-strip-wait .wait-empty { flex: none; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--strip-row); font-size: 13px; line-height: 20px; color: color-mix(in srgb, var(--text) 40%, var(--muted)); overflow-wrap: anywhere; }
+#chat-strip-wait .wait-empty[hidden] { display: none; }
 #chat-strip .kept-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; border-bottom: 1px solid var(--border); min-width: 0; }
 #chat-strip .kept-toggle { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 13px; color: var(--muted); cursor: pointer; min-height: 28px; max-width: 100%; }
 #chat-strip .kept-toggle > span { min-width: 0; overflow-wrap: anywhere; }

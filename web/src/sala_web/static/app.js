@@ -543,7 +543,7 @@ function buildChatStrip() {
   const waitList = el("ul", { class: "wait-list" }), waitNote = el("p", { class: "wait-err" });
   // no heading of its own: the tab above already says "<group> · N", and paintChatWait gives the panel that text as its aria-label
   // the note on what these lines are is not drawn under the list either: it sits behind the (?) in the bar, with the second list's (see chatHelpText)
-  const wait = el("section", { class: "wait", id: "chat-strip-wait-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-move" }, waitList, waitNote);
+  const moveNone = el("p", { class: "wait-empty", hidden: true }), wait = el("section", { class: "wait", id: "chat-strip-wait-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-move" }, waitList, moveNone, waitNote);   // moveNone: the one line of an empty list (paintChatWait gives it its words with the group name)
   // the second list and the bar of two tabs over both: closed is how every page load starts
   const onitSum = el("p", { class: "wait-sum", hidden: true }), onitList = el("ul", { class: "wait-list" }), onitNone = el("p", { class: "wait-empty", ...tx("chat.onit.none") });
   // the help line of this list is not drawn under it: it sits behind a (?) in the bar and shows only while that is pressed (chatHelp)
@@ -580,7 +580,7 @@ function buildChatStrip() {
   const kept = el("div", { class: "kept-row" },
     el("label", { class: "kept-toggle", for: "chat-strip-kept" }, sw, swText, countEl));
   $("#chat-strip").replaceChildren(kept);
-  chatView.ui = { waitList, waitNote, onitNote, wait, onit, onitSum, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, lateDot, swText, countEl };
+  chatView.ui = { waitList, waitNote, moveNone, onitNote, wait, onit, onitSum, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, lateDot, swText, countEl };
 }
 // the lines of the open list's (?), each [key] or [key, vars]: the second list has its own note, which names the first list (where a done line goes); the
 // first has the note on the owner's moves, the note on the done lines to confirm, or both, by what the list holds (with nothing in it, the one on the moves)
@@ -640,6 +640,8 @@ function paintChatWait() {
   u.wait.hidden = !(open && chatView.waitTab === "move");
   const group = chatGroupName(d.group);
   u.moveLine.textContent = tl("chat.strip.line", { n, group });
+  u.moveNone.hidden = n > 0;
+  u.moveNone.textContent = tl("chat.wait.none", { group });
   u.wait.setAttribute("aria-label", u.moveLine.textContent);
   paintChatBar(onIt, n, group, open);
 }

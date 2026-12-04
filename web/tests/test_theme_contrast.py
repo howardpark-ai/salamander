@@ -100,7 +100,7 @@ def test_the_token_blocks_agree_and_are_plain_hex():
     assert THEMES["dark"] == DARK_ATTR, {k: (THEMES["dark"].get(k), DARK_ATTR.get(k)) for k in set(THEMES["dark"]) | set(DARK_ATTR) if THEMES["dark"].get(k) != DARK_ATTR.get(k)}
     for theme in THEMES:
         for tok, val in THEMES[theme].items():
-            if tok in ("--font", "--mono", "color-scheme"):
+            if tok in ("--font", "--mono", "color-scheme") or tok.startswith("--strip-"):   # --strip-* are the open list's card recipe (a tint and two percents), not colours
                 continue
             assert HEX.match(val), (theme, tok, val)
     assert set(THEMES["light"]) - {"--font", "--mono"} == set(THEMES["dark"]), "a token the light theme sets is missing in the dark one (or the reverse)"
@@ -291,12 +291,12 @@ def test_the_orange_scan_catches_a_stray_orange():
 def _bar(theme: str) -> dict[str, str]:
     t = THEMES[theme]
     return {"bg": mix(t["--text"], 8, t["--panel"]), "line": mix(t["--text"], 40, t["--panel"]),
-            "hover": mix(t["--text"], 12, t["--panel"]), "faint": mix(t["--text"], 20, t["--faint"])}
+            "hover": mix(t["--text"], 12, t["--panel"])}
 
 
 def test_the_bar_tokens_are_the_agreed_mixes_and_the_bar_sheet_uses_them():
     for tok, mx in (("bg", "var(--text) 8%, var(--panel)"), ("line", "var(--text) 40%, var(--panel)"),
-                    ("hover", "var(--text) 12%, var(--panel)"), ("faint", "var(--text) 20%, var(--faint)")):
+                    ("hover", "var(--text) 12%, var(--panel)")):
         assert f"--bar-{tok}: color-mix(in srgb, {mx});" in CSS, tok
     sheet = (STATIC / "v3-bar.css").read_text(encoding="utf-8")
     assert "background: var(--bar-bg);" in sheet and "border-bottom: 1px solid var(--bar-line);" in sheet
@@ -306,9 +306,9 @@ def test_the_bar_tokens_are_the_agreed_mixes_and_the_bar_sheet_uses_them():
 @pytest.mark.parametrize("theme", list(THEMES))
 def test_what_the_bar_draws_holds_on_its_fill_and_the_bar_stands_apart_from_the_thread(theme):
     t, b = THEMES[theme], _bar(theme)
-    for name, fg in (("--text", t["--text"]), ("--muted", t["--muted"]), ("--accent", t["--accent"]), ("--waiting", t["--waiting"]), ("zero tab", b["faint"])):
+    for name, fg in (("--text", t["--text"]), ("--muted", t["--muted"]), ("--accent", t["--accent"]), ("--waiting", t["--waiting"]), ("zero tab", t["--text"])):
         assert ratio(fg, b["bg"]) >= 4.5, (theme, name, ratio(fg, b["bg"]))
-    for name, fg in (("--text", t["--text"]), ("--muted", t["--muted"]), ("zero tab", b["faint"])):   # a hovered tab or button
+    for name, fg in (("--text", t["--text"]), ("--muted", t["--muted"])):   # a hovered tab or button
         assert ratio(fg, b["hover"]) >= 4.5, (theme, name, ratio(fg, b["hover"]))
     assert ratio(b["line"], t["--bg"]) >= 2.4, theme    # the line under the bar against the thread: 2.4:1 in light, 3.7:1 in dark (it was 1.2 and 1.3)
     assert ratio(b["bg"], t["--bg"]) >= 1.1, theme      # the fill against the thread: 1.12:1 in light, 1.35:1 in dark (it was 1.05 and 1.10)
@@ -389,3 +389,12 @@ def test_the_cards_stand_apart_from_the_thread_and_their_text_holds(theme):
     if theme == "dark":
         assert ratio(_card(theme), _bar(theme)["bg"]) >= 1.05    # a card is told from the bar under it (its border helps)
     # the light cards are the shipped ones (the light muted words on them are 4.1:1 there, as before; this change does not touch them)
+
+
+@pytest.mark.parametrize("theme", list(THEMES))
+def test_the_empty_list_line_holds_on_the_card_it_is_drawn_on(theme):
+    t = THEMES[theme]
+    assert "color: color-mix(in srgb, var(--text) 40%, var(--muted))" in _decls(CSS, "#chat-strip-wait .wait-empty")
+    words = mix(t["--text"], 40, t["--muted"])
+    for which in ("", "hover-"):
+        assert ratio(words, _card(theme, which)) >= 4.5, (theme, which, ratio(words, _card(theme, which)))

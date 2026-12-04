@@ -352,6 +352,7 @@ window.SALA_I18N_EN = {
   "chat.state.busy": "working",
   "chat.strip.line": "{group} · {n}",
   "chat.wait.new": "new",
+  "chat.wait.none": "Nothing in \u201c{group}\u201d right now",
   "chat.wait.note": "Lines not marked Done are the board's own. No model writes them or decides whether you see them.",
   "common.close": "Close",
   "common.copy": "Copy",
