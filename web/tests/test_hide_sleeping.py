@@ -23,9 +23,9 @@ import urllib.request
 import pytest
 
 from sala_web.app import STATIC
-from test_board_items_ui import wait_for
-from test_sleeping_sessions import NAME, SIDEBAR_ROW, Wake, no_tmux_names, open_page, slept, wake  # noqa: F401 (fixtures)
-from test_unread_filter import get_prefs, put_prefs, show_panel
+from helpers_board_items_ui import wait_for
+from helpers_sleeping_sessions import NAME, SIDEBAR_ROW, Wake, no_tmux_names, open_page, slept, wake  # noqa: F401 (fixtures)
+from helpers_unread_filter import get_prefs, put_prefs, show_panel
 
 SLEEP_AT = "2026-11-22T06:10:00Z"
 # alpha: two awake, one asleep; beta: every session asleep; gamma: one awake, one asleep (beside a background agent)

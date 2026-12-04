@@ -37,8 +37,8 @@ import zlib
 import pytest
 
 from conftest import CHAT_READY, NAME, transcript_file, transcript_line
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import DESKTOP, MEASURE, SIZES, URL, WORD, api_chat, check, drawer_open, open_page
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, MEASURE, SIZES, URL, WORD, api_chat, check, drawer_open, open_page
 
 LINE = "Your move · 3"
 PIN = "document.querySelector('#chat-strip-wait')"

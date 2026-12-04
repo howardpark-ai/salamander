@@ -23,23 +23,15 @@ import shutil
 import pytest
 
 from conftest import NAME, transcript_file, transcript_line
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import DESKTOP, MEASURE, PHONE, SIZES, URL, WORD, check, drawer_open, open_page
-
-ART = "https://claude.ai/artifact/AbC123_x-9"
-ART_LONG = "https://claude.ai/artifact/" + "a" * 80
-PLAIN = "https://example.com/some/page"
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, MEASURE, PHONE, SIZES, URL, WORD, check, drawer_open, open_page
+from helpers_chat_link_cards_ui import ART, ART_LONG, PLAIN, reply_text
 
 
 @pytest.fixture(autouse=True)
 def _rm_tmp(tmp_path):
     yield
     shutil.rmtree(tmp_path, ignore_errors=True)
-
-
-def reply_text() -> str:
-    return (f"Both pages are up: [the pricing page](/mockup/3) and [the plan]({ART}), and the bare {ART_LONG}.\n\n"
-            f"Not a card: {PLAIN}, and [a docs page](https://docs.example.test/guide/start).")
 
 
 def write(served, *lines: str) -> None:

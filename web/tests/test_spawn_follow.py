@@ -24,7 +24,7 @@ import pytest
 from i18n_node import prelude
 from sala_web import spawn as SP
 from sala_web.app import STATIC
-from test_new_session import env, sala  # noqa: F401  (fixtures)
+from helpers_new_session import env, sala  # noqa: F401  (fixtures)
 
 NODE = shutil.which("node")
 APP_JS = (STATIC / "app.js").read_text()

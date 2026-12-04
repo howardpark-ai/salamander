@@ -16,10 +16,10 @@ from sala_web import apicredit as AC
 from sala_web import sessions as S
 from sala_web.app import STATIC, create_app
 from sala_web.config import Settings
-from test_board_items_ui import wait_for
-from test_lane_details import LANE_PAGE, get, open_lane, stub_sala  # noqa: F401  (fixture: the lane table's stand-in)
-from test_lane_dormant import page, record, world  # noqa: F401  (fixtures: the app, its page)
-from test_new_session import GOOD, env, sala  # noqa: F401  (fixtures: the form with sala's stand-in)
+from helpers_board_items_ui import wait_for
+from helpers_lane_details import LANE_PAGE, get, open_lane, stub_sala  # noqa: F401  (fixture: the lane table's stand-in)
+from helpers_lane_dormant import page, record, world  # noqa: F401  (fixtures: the app, its page)
+from helpers_new_session import GOOD, env, sala  # noqa: F401  (fixtures: the form with sala's stand-in)
 
 EPOCH = 1767582000   # 2026-01-05T03:00:00Z
 SINCE = "2026-01-05T03:00:00Z"

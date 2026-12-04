@@ -15,9 +15,9 @@ import json
 
 import pytest
 
-from test_agents_groups_ui import open_agents, row
+from helpers_agents_groups_ui import open_agents, row
 from test_agents_no_sideways_scroll import MEASURE, check, resize
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 
 pytestmark = pytest.mark.old_page
 

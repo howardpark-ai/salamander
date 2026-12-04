@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from test_board_items_ui import wait_for
-from test_v3_bar_ui import SCHEMES, SIZES, chat_at, open_at, steady
+from helpers_board_items_ui import wait_for
+from helpers_v3_bar_ui import SCHEMES, SIZES, chat_at, open_at, steady
 
 CENTRES = r"""(() => {
   const c = (s) => { const e = document.querySelector(s); if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return b.top + b.height / 2; };
@@ -70,7 +70,7 @@ def test_the_menu_opens_where_it_always_did_under_the_centred_icons(served, brow
 
 @pytest.mark.parametrize("scheme", SCHEMES)
 def test_with_advanced_on_the_icons_are_centred_on_the_drawer_button(served, browser, monkeypatch, scheme):
-    from test_v3_rail_ui import rail_at
+    from helpers_v3_rail_ui import rail_at
 
     rail_at(browser, served, monkeypatch, (390, 800), scheme, on=True)
     browser.touch(True)

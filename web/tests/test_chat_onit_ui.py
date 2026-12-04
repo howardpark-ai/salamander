@@ -43,26 +43,45 @@ import time
 import pytest
 
 from conftest import NAME, transcript_file
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_chat_motion_done import write_motion
-from test_chat_session_view_ui import DESKTOP, MEASURE, MEASURE_PARITY, SIZES, URL, WORD, api_chat, check, code_transcript, drawer_open, open_page
+from helpers_chat_session_view_ui import DESKTOP, MEASURE, MEASURE_PARITY, SIZES, URL, WORD, api_chat, check, code_transcript, drawer_open, open_page
+from helpers_chat_onit_ui import (
+    change,
+    click,
+    cp,
+    CUT,
+    DAY,
+    HELP,
+    HELP_BTN,
+    helped,
+    hostile,
+    key,
+    line,
+    MOVE_NOTE,
+    MOVE_PANEL,
+    MOVE_TAB,
+    NOTE,
+    NOTE_TEXT,
+    ONIT_PANEL,
+    ONIT_TAB,
+    open_states,
+    open_strip,
+    phone,
+    PIN,
+    press_at,
+    promises,
+    rested,
+    ROW,
+    SPY_POST,
+    state,
+    waiting,
+    WIDE,
+)
 
-DAY = 86400
 WIDTHS = [1280, 390, 360, 320]
-PIN = "document.querySelector('#chat-strip-wait')"
-MOVE_TAB = "document.querySelector('#chat-strip-tab-move')"
-ONIT_TAB = "document.querySelector('#chat-strip-tab-onit')"
-HELP_BTN = "document.querySelector('#chat-strip-wait .wait-help')"
-MOVE_PANEL, ONIT_PANEL = "chat-strip-wait-panel", "chat-strip-onit-panel"
 NOTHING = "Nothing in progress right now"
-NOTE_TEXT = "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap shows only a short bubble marked with an arrow on your side, and nothing else of its own text; if the session is busy, Cancel on the row takes it back."
-NOTE = NOTE_TEXT.replace("{group}", "Your move")   # no group served: sala's own name for the first list
 HELP_LABEL = "About this list"
-MOVE_NOTE = "Lines not marked Done are the board's own. No model writes them or decides whether you see them."
-
-
-def cp(*codes) -> str:
-    return "".join(chr(c) for c in codes)
 
 
 NOTE_KO_TEXT = (cp(0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0xC11C, 0x20, 0xACB0, 0xACFC, 0xB97C, 0x20, 0xC54C, 0xB824, 0x20, 0xB4DC, 0xB9AC, 0xAE30, 0xB85C, 0x20, 0xD55C, 0x20,
@@ -70,75 +89,6 @@ NOTE_KO_TEXT = (cp(0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0xC11C, 0x20, 0xACB0, 0
                 + "{group}" + cp(0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E)
                 + " \ub2f5\ubcc0 \uc900\ube44\ub428 \uc904\uc744 \ub204\ub974\uba74 \uc138\uc158\uc774 \uadf8 \uc77c\uc758 \uc9c0\uae08 \uc0c1\ud0dc\ub97c \ud655\uc778\ud574 \ucc44\ud305 \ub9e8 \uc544\ub798\uc5d0 \ub2f5\ud569\ub2c8\ub2e4. \ub204\ub978 \uc904\uc740 \ud654\uc0b4\ud45c\uac00 \ubd99\uc740 \uc9e7\uc740 \ub9d0\ud48d\uc120\uc73c\ub85c\ub9cc \ubcf4\uc774\uba70, \uc138\uc158\uc774 \ub2e4\ub978 \uc77c\uc744 \ud558\ub294 \uc911\uc774\uba74 \uc904\uc758 \ucde8\uc18c\ub85c \ub418\ub3cc\ub9b4 \uc218 \uc788\uc2b5\ub2c8\ub2e4.")
 NOTE_KO = NOTE_KO_TEXT.replace("{group}", cp(0xB0B4, 0x20, 0xCC28, 0xB840))
-
-
-def line(text: str, ago: float = 60) -> dict:
-    """One line of `motion`: what was promised, first set `ago` seconds ago."""
-    return {"text": text, "at": int(time.time() - ago)}
-
-
-def promises() -> list[dict]:
-    """One late (4 hours), one red (2 days), one set an hour ago and one just now."""
-    return [line("Promise 11", 4 * 3600 + 60), line("Promise 12", 2 * DAY + 3600), line("Promise 13", 3600), line("Promise 14")]
-
-
-def hostile(n: int = 3) -> list[dict]:
-    """Lines no width can hold unwrapped: one very long word, an address, Korean with and without spaces (longer than the server sends, which is stricter)."""
-    long_text = "a promise that keeps going and going " * 6 + WORD + " " + URL
-    first = [line(long_text, 8 * DAY), line("w" * 400, 3 * DAY + 3600), line(cp(0xD50C, 0xB8E8, 0xB9AC, 0xC6C0) * 60), line(URL.replace(" ", "") * 3), line(WORD)]
-    return (first + [line(long_text, 8 * DAY) for _ in range(len(first), n)])[:n]
-
-
-def waiting(n: int = 2, long: bool = False) -> list[dict]:
-    subject = ("an item subject that keeps going " * 6 + WORD + " " + URL) if long else "to answer"
-    return [{"id": f"demo#{i}", "subject": f"Move {i} {subject}", "url": f"https://example.com/moves/{i}"} for i in range(1, n + 1)]
-
-
-def open_strip(browser, served, monkeypatch, size, **over) -> None:
-    over.setdefault("waiting", waiting())
-    over.setdefault("motion", promises())
-    open_page(browser, served, monkeypatch, size, api_chat(**over))
-    assert wait_for(browser, "!document.querySelector('#chat-strip').hidden", 15.0)
-    if over["waiting"] or over["motion"]:
-        assert wait_for(browser, f"!{PIN}.hidden", 15.0)
-
-
-def change(browser, **over) -> None:
-    """api/chat answers differently from now on (a key set to None is left out of it), and the page reads it."""
-    browser.evaluate("(() => { const d = Object.assign({}, window.__chat, " + json.dumps(over) + "); for (const k of Object.keys(d)) if (d[k] === null) delete d[k]; "
-                     "window.__chat = d; loadChatMarks(); return ''; })()")
-
-
-def click(browser, node: str) -> None:
-    browser.evaluate(node + ".click(); ''")
-
-
-def phone(browser, width: int) -> None:
-    browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
-    assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
-
-
-STATE = """(() => { const p = document.querySelector('#chat-strip-wait'), shown = (n) => !!n && n.getClientRects().length > 0, q = (s) => p.querySelector(s);
-  const list = q('[role=tablist]');
-  return { pin: shown(p), h: p.getBoundingClientRect().height, bar: shown(q('.wait-bar')), text: p.innerText.trim(),
-    tablist: list ? list.getAttribute('aria-label') : null,
-    tabs: [...p.querySelectorAll('[role=tab]')].map((t) => ({ id: t.id, text: t.textContent.trim(), selected: t.getAttribute('aria-selected'), index: t.getAttribute('tabindex'),
-      controls: t.getAttribute('aria-controls'), label: t.getAttribute('aria-label'), zero: t.classList.contains('zero'), tag: t.tagName, type: t.type,
-      expanded: t.getAttribute('aria-expanded'), chevs: t.querySelectorAll('.chev').length, up: [...t.querySelectorAll('.chev')].map((c) => new DOMMatrix(getComputedStyle(c).transform).a < 0)[0] === true })),
-    dot: shown(q('.wait-latedot')), farChev: !!q('.wait-chev'),
-    panels: [...p.querySelectorAll('.wait')].map((w) => ({ id: w.id, shown: shown(w), role: w.getAttribute('role'), by: w.getAttribute('aria-labelledby'), rows: w.querySelectorAll('.wait-row').length })),
-    open: [...p.querySelectorAll('.wait')].filter(shown).map((w) => w.id), focus: document.activeElement ? document.activeElement.id : null }; })()"""
-
-
-def rested(browser) -> None:
-    """The chevron turns over .12 s (style.css .chev), so a read straight after a press sees it mid-turn: the turn is taken out of the page, and the chevron is at its end."""
-    browser.evaluate("(() => { if (!document.getElementById('no-turn')) { const s = document.createElement('style'); s.id = 'no-turn'; "
-                     "s.textContent = '#chat-strip-wait .chev { transition: none !important; }'; document.head.append(s); } return ''; })()")
-
-
-def state(browser) -> dict:
-    rested(browser)
-    return browser.evaluate(STATE)
 
 
 def selected(s: dict) -> list[str]:
@@ -189,14 +139,6 @@ def test_a_tab_opens_its_list_one_at_a_time_and_a_second_press_closes_it(served,
     assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'On it · 5'", 10.0)
     s = state(browser)
     assert s["open"] == [ONIT_PANEL] and selected(s) == ["false", "true"] and s["panels"][1]["rows"] == 5, s
-
-
-def key(browser, name: str, code: str, vk: int, text: str | None = None) -> None:
-    down = {"type": "keyDown", "key": name, "code": code, "windowsVirtualKeyCode": vk}
-    if text is not None:
-        down["text"] = text
-    browser.send("Input.dispatchKeyEvent", down)
-    browser.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": name, "code": code, "windowsVirtualKeyCode": vk})
 
 
 def test_the_keyboard_moves_between_the_tabs_and_opens_the_one_reached(served, browser, monkeypatch):
@@ -428,20 +370,6 @@ def test_a_korean_page_names_the_tab_and_words_the_rows_the_empty_line_and_the_h
     assert wait_for(browser, f"document.querySelector('#{ONIT_PANEL} .wait-empty').textContent === {json.dumps(nothing)}", 10.0), browser.evaluate(ROWS)
 
 
-# ── the (?) and its help line ────────────────────────────────────────────────
-HELP = """(() => { const p = document.querySelector('#chat-strip-wait'), b = p.querySelector('.wait-help'), pop = p.querySelector('.wait-pop'), vw = document.documentElement.clientWidth;
-  const shown = (n) => !!n && n.getClientRects().length > 0, r = pop.getBoundingClientRect(), bar = p.querySelector('.wait-bar').getBoundingClientRect();
-  return { btn: shown(b), expanded: b.getAttribute('aria-expanded'), label: b.getAttribute('aria-label'), controls: b.getAttribute('aria-controls'), type: b.type, tag: b.tagName,
-    inTabs: !!b.closest('[role=tablist]'), inBar: !!b.closest('.wait-bar'), pop: shown(pop), popId: pop.id, text: pop.textContent, role: pop.getAttribute('role'),
-    box: shown(pop) ? { left: r.left, right: r.right, bottom: r.bottom, w: r.width, vw, vh: innerHeight, below: r.top >= bar.bottom - 0.5, scrollW: pop.scrollWidth, clientW: pop.clientWidth } : null,
-    elsewhere: [__NOTE__, __MOVE__].some((n) => document.body.innerText.includes(n) && !shown(pop)), caps: p.querySelectorAll('.wait-cap').length }; })()""".replace(
-    "__NOTE__", json.dumps(NOTE)).replace("__MOVE__", json.dumps(MOVE_NOTE))
-
-
-def helped(browser) -> dict:
-    return browser.evaluate(HELP)
-
-
 def on_second_list(browser) -> None:
     """The second list is the open one (a press on its tab opens it; a press on it while open would close it)."""
     if state(browser)["open"] != [ONIT_PANEL]:
@@ -610,26 +538,6 @@ def test_markup_in_a_line_is_drawn_as_text(served, browser, monkeypatch, size):
     assert browser.evaluate(f"[document.querySelectorAll('#chat-strip-wait img, #chat-strip-wait b, #{ONIT_PANEL} a').length, window.__ran === undefined]") == [0, True]
 
 
-# ── no sideways scroll, the height cap, the touch targets ────────────────────
-WIDE = """(() => { const root = document.scrollingElement, p = document.querySelector('#chat-strip-wait'), pane = document.querySelector('#chat-pane'), vw = document.documentElement.clientWidth;
-  const shown = (n) => n.getClientRects().length > 0, name = (n) => (n.id || n.className || n.tagName) + ' ';
-  // what is seen of a box: its rect cut by every ancestor that clips sideways (a title that ends in an ellipsis is wider than what is shown of it)
-  const seen = (n) => { const r = n.getBoundingClientRect(); let left = r.left, right = r.right;
-    for (let a = n.parentElement; a && a !== p.parentElement; a = a.parentElement) { if (getComputedStyle(a).overflowX === 'visible') continue;
-      const c = a.getBoundingClientRect(); left = Math.max(left, c.left); right = Math.min(right, c.right); }
-    return { left, right }; };
-  const over = [...p.querySelectorAll('*')].filter(shown).filter((n) => { const r = seen(n); return r.right > vw + 0.5 || r.left < -0.5; }).map(name);
-  const wide = [p, ...p.querySelectorAll('.wait-bar, .wait-tabs, .wait-tab, .wait, .wait-list, .wait-row, .wait-meta, .wait-sum, .wait-cap')].filter(shown)
-    .filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => name(n) + n.scrollWidth + '>' + n.clientWidth);
-  const outRow = [];
-  for (const row of [...p.querySelectorAll('.wait-row')].filter(shown)) { const rr = row.getBoundingClientRect();
-    for (const n of row.querySelectorAll('.wait-id, .wait-link, .wait-title, .wait-meta, .wait-meta > span')) { const r = seen(n); if (r.right > rr.right + 0.5 || r.left < rr.left - 0.5) outRow.push(name(n)); } }
-  const parts = [...p.querySelectorAll('.wait-tab, .wait-help')].filter(shown).map((n) => n.getBoundingClientRect());
-  const overlap = parts.some((a, i) => parts.slice(i + 1).some((b) => a.right > b.left + 0.5 && b.right > a.left + 0.5));
-  return { vw, doc: [root.scrollWidth, root.clientWidth], body: [document.body.scrollWidth, document.body.clientWidth], pane: [pane.scrollWidth, pane.clientWidth], over, wide, outRow, overlap,
-           open: [...p.querySelectorAll('.wait')].filter(shown).map((w) => w.id), parts: parts.length }; })()"""
-
-
 @pytest.mark.parametrize("which", ["closed", "move", "onit"])
 @pytest.mark.parametrize("drawer", [False, True], ids=["drawer-shut", "drawer-open"])
 @pytest.mark.parametrize("width", WIDTHS)
@@ -743,20 +651,6 @@ def test_with_a_mouse_a_title_link_has_no_padding_of_its_own(served, browser, mo
     assert got == ["0px 0px static"] * 6, got
 
 
-# The selected tab's underline against its list: at rest where the list's first line starts, then scrolled to the end: how far under the underline the list is
-# cut, what of the list answers in the 4 px under it, and (`below`) at how many of the same places across it answers just under the cut, so an empty `inside` is
-# not a probe that finds nothing anywhere. elementFromPoint answers for the 1 px square that starts at its point, so the last place wholly in the gap is 3 px
-# under the underline: from 3.5 the square already reaches the list.
-CUT = """(() => { const w = document.getElementById('__PANEL__'); w.style.scrollBehavior = 'auto'; w.scrollTop = 0;
-  const under = document.querySelector('#chat-strip-wait .wait-tab[aria-selected="true"]').getBoundingClientRect().bottom;
-  const first = [...w.children].find((n) => n.getClientRects().length).getBoundingClientRect().top;
-  w.scrollTop = w.scrollHeight; const r = w.getBoundingClientRect(), inside = []; let below = 0;
-  const list = (x, y) => { const n = document.elementFromPoint(x, y); return n && n.closest('.wait') ? n : null; };
-  for (const x of [r.left + 20, r.left + r.width / 2, r.right - 20]) { for (const dy of [0, 1, 2, 3]) { const n = list(x, under + dy); if (n) inside.push([x, dy, n.className]); }
-    if (list(x, r.top + 1)) below++; }
-  return { rest: first - under, gap: r.top - under, scrolled: Math.round(w.scrollTop), inside, below }; })()"""
-
-
 @pytest.mark.parametrize("size", SIZES)
 def test_a_list_scrolled_to_its_end_is_cut_below_the_selected_tabs_underline_not_on_it(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size, waiting=waiting(30), motion=hostile(30))
@@ -771,41 +665,6 @@ def test_a_list_scrolled_to_its_end_is_cut_below_the_selected_tabs_underline_not
 
 
 # ── the state of an open line ───────────────────────────────────────────────
-READY_AT = int(time.time()) - 100
-
-
-def states() -> list[dict]:
-    """A working line, two ready ones, and a ready one that carries a board item."""
-    now = int(time.time())
-    return [{"text": "Working line", "at": now - 400}, {"text": "Ready line", "at": now - 300, "ready": READY_AT},
-            {"text": "Ready, second", "at": now - 200, "ready": READY_AT},
-            {"text": "Item line", "at": now - 100, "ready": READY_AT, "item": {"id": "demo#7", "url": "https://example.com/moves/seven"}}]
-
-
-SPY = """(() => { window.__errs = []; window.__opened = [];
-  window.addEventListener('error', (e) => window.__errs.push(String(e.message)));
-  window.addEventListener('unhandledrejection', (e) => window.__errs.push(String(e.reason)));
-  const ce = console.error; console.error = (...a) => { window.__errs.push(a.join(' ')); ce.apply(console, a); };
-  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#chat-strip-wait a')) e.preventDefault(); });   // no new tab
-})()"""
-# a tap sends the session a turn (POST api/outbox/<name>): the page's fetch records each one and answers it as taken (queued), or as refused when `__refuse` is set;
-# with `__keep` set it also holds each taken turn and lists it (GET api/outbox/<name>) the way the server does, so the page's own refresh does not find the turn gone
-SPY_POST = """(() => { window.__posts = []; window.__refuse = false; window.__keep = false; const box = [], real = window.fetch;
-  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-  window.fetch = (u, o) => {
-    const url = String(u);
-    if (url.startsWith("api/outbox/") && window.__keep && (!o || o.method !== "POST")) return Promise.resolve(json({ ok: true, messages: box }));
-    if (!url.startsWith("api/outbox/") || !o || o.method !== "POST") return real(u, o);
-    const body = JSON.parse(o.body);
-    __posts.push(body.text);
-    if (window.__refuse) return Promise.resolve(json({ ok: false, error: "refused", messages: [] }, 500));
-    const now = Date.now();
-    const message = { id: "p" + __posts.length, cid: body.cid, text: body.text, uploads: [], state: "queued", reason: null, detail: "", error: "", created: now, updated: now, reply: body.reply };
-    if (window.__keep) box.push(message);
-    return Promise.resolve(json({ ok: true, message, messages: window.__keep ? box : [] }));
-  };
-  return ''; })()"""
-ROW = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')].find((r) => r.textContent.includes(%s))"
 STATE_ROWS = """(() => { const probe = (c) => { const i = document.createElement('i'); i.style.color = c; document.body.append(i); const v = getComputedStyle(i).color; i.remove(); return v; };
   const accent = probe('var(--accent)');
   return { sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
@@ -815,14 +674,6 @@ STATE_ROWS = """(() => { const probe = (c) => { const i = document.createElement
         weight: cs.fontWeight, cursor: getComputedStyle(r).cursor }; }) }; })()"""
 
 
-def open_states(browser, served, monkeypatch, size, motion=None):
-    browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SPY})
-    open_strip(browser, served, monkeypatch, size, waiting=[], motion=states() if motion is None else motion)
-    if size[0] < 700:
-        phone(browser, size[0])
-    click(browser, ONIT_TAB)
-    browser.settle(PIN)
 
 
 @pytest.mark.parametrize("width", WIDTHS)
@@ -909,7 +760,6 @@ def test_a_press_a_tap_or_a_key_on_a_ready_row_sends_a_turn_each_time_and_the_it
     assert browser.evaluate("window.__errs") == []
 
 
-
 # ── a tap outside the open list closes it ────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
 def test_a_tap_in_the_thread_closes_the_open_list_and_a_tap_on_a_tab_or_a_scroll_does_not(served, browser, monkeypatch, size):
@@ -930,12 +780,6 @@ def test_a_tap_in_the_thread_closes_the_open_list_and_a_tap_on_a_tab_or_a_scroll
     assert state(browser)["open"] == []
     click(browser, MOVE_TAB)
     assert state(browser)["open"] == [MOVE_PANEL]
-
-
-def press_at(browser, x: float, y: float) -> None:
-    """A real mouse press and release at a point of the page (what a finger or a mouse does: it carries a position, which click() does not)."""
-    for kind in ("mousePressed", "mouseReleased"):
-        browser.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1})
 
 
 PIN_RECT = "(() => { const r = document.querySelector('#chat-strip-wait').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; })()"

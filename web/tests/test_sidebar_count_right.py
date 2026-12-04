@@ -10,11 +10,11 @@ test_fork_menu.py's stub, with 3 unread replies on the first session."""
 
 from __future__ import annotations
 
-import test_fork_menu
-from test_board_items_ui import wait_for
-from test_fork_menu import SESS, hover, open_list
-from test_new_session import env, sala  # noqa: F401  (fixtures)
-from test_sidebar_no_twitch import away
+import helpers_fork_menu
+from helpers_board_items_ui import wait_for
+from helpers_fork_menu import SESS, hover, open_list
+from helpers_new_session import env, sala  # noqa: F401  (fixtures)
+from helpers_sidebar_no_twitch import away
 
 FIRST = 'sess("example-alpha-main"), sess('
 STUB = SESS.replace(FIRST, 'sess("example-alpha-main", { unread: true, unread_count: 3 }), sess(')
@@ -26,7 +26,7 @@ GEO = """(() => { const row = document.querySelector('#session-list .sess[data-k
 
 def test_the_count_stays_at_the_far_right_and_the_more_button_appears_left_of_it(sala, served, browser, monkeypatch):
     assert FIRST in SESS and STUB != SESS                          # the unread stub was put in
-    monkeypatch.setattr(test_fork_menu, "SESS", STUB)
+    monkeypatch.setattr(helpers_fork_menu, "SESS", STUB)
     open_list(browser, served)
     assert wait_for(browser, "document.querySelector('#session-list .ucount') !== null", 10.0)
     away(browser)

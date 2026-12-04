@@ -26,9 +26,9 @@ from starlette.testclient import TestClient
 from conftest import CHAT_READY, NAME
 from sala_web.app import create_app
 from sala_web.config import Settings
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import DESKTOP, PHONE
-from test_v3_bar_ui import SCHEMES, open_at
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, PHONE
+from helpers_v3_bar_ui import SCHEMES, open_at
 
 # page -> (address as opened, the route's path in the table). The route of each is in the app's table; the terminal page is a page of its own, the rest are views of the one page.
 PAGES = {

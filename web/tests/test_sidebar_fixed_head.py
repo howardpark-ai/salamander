@@ -22,8 +22,8 @@ import time
 
 import pytest
 
-from test_back_button import open_app, tap_at
-from test_board_items_ui import wait_for
+from helpers_back_button import open_app, tap_at
+from helpers_board_items_ui import wait_for
 from test_sidebar_hover import BODY, BTN, CLOSED, OPEN, click_button, move, open_wide
 
 TEXT = "salamander : example fleet"

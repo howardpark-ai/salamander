@@ -21,7 +21,7 @@ from sala_web import lanestate as LS
 from sala_web import spawn as SP
 from sala_web import spend as SPD
 from sala_web.app import STATIC
-from test_lane_details import TABLE, get, open_lane, stub_sala, world, page  # noqa: F401  (fixtures: sala's stand-in, the app, its page)
+from helpers_lane_details import TABLE, get, open_lane, stub_sala, world, page  # noqa: F401  (fixtures: sala's stand-in, the app, its page)
 from test_spend import A, line, w  # noqa: F401  (the spend world)
 
 OLD, NEW = "awsplatform", "aws-platform"

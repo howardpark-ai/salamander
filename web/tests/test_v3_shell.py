@@ -33,10 +33,8 @@ from starlette.testclient import TestClient
 from sala_web import app as A
 from sala_web.config import Settings
 from test_i18n import EN, KO
+from helpers_v3_shell import app_client, needs_node, NODE, visits  # noqa: F401 (visits used only as fixtures)
 
-NODE = shutil.which("node")
-needs_node = pytest.mark.skipif(not NODE, reason="node is not installed")
-INDEX = A.STATIC / "index.html"
 BASE = re.compile(r'<base href="([^"]*)">')
 VIEWS = {"/": "./", "/overview": "./", "/schedules": "./", "/machines": "./", "/usage": "./", "/new": "./",
          "/side": "./", "/search": "./", "/harness": "./", "/lane/api": "../", "/s/x": "../", "/s/a%2Fb": "../",
@@ -49,23 +47,9 @@ MOVED = {"/v3": "./", "/v3/": "../", "/v3/overview": "../overview", "/v3/schedul
          "/v3?entry=5": "./?entry=5", "/v3/overview?x=1&y=2": "../overview?x=1&y=2"}
 
 
-def app_client(tmp_path, **kw) -> TestClient:
-    claude = tmp_path / "claude"
-    (claude / "sessions").mkdir(parents=True, exist_ok=True)
-    (claude / "projects").mkdir(exist_ok=True)
-    return TestClient(A.create_app(Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
-                                            tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"], **kw)))
-
-
 @pytest.fixture
 def client(tmp_path):
     return app_client(tmp_path)
-
-
-@pytest.fixture(autouse=True)
-def visits(monkeypatch):
-    """No visit is recorded on this box (`sala where`)."""
-    monkeypatch.setattr(A.WS, "note", lambda request, settings: None)
 
 
 def fake_sala(tmp_path, body: str, name: str = "sala"):

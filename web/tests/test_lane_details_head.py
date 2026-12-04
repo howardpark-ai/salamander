@@ -20,9 +20,9 @@ from __future__ import annotations
 
 import pytest
 
-from test_board_items_ui import wait_for
-from test_lane_details import INDEX, SESSIONS_JS, open_lane, stub_sala  # noqa: F401  (fixture: the stand-in sala)
-from test_lane_dormant import SINCE, page, record, world  # noqa: F401  (fixtures)
+from helpers_board_items_ui import wait_for
+from helpers_lane_details import INDEX, SESSIONS_JS, open_lane, stub_sala  # noqa: F401  (fixture: the stand-in sala)
+from helpers_lane_dormant import SINCE, page, record, world  # noqa: F401  (fixtures)
 
 CHIP_STYLE = r"""(() => { const out = {};
   const ctx = document.createElement("canvas").getContext("2d");

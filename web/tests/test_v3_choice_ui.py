@@ -23,9 +23,9 @@ import time
 import pytest
 
 from conftest import CHAT_READY, NAME, transcript_file
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import api_chat, code_transcript, open_page
-from test_question_card_ui import choice, multi
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import api_chat, code_transcript, open_page
+from helpers_question_card_ui import choice, multi
 
 PHONE, DESKTOP = (390, 844), (1280, 800)
 SIZES = [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")]

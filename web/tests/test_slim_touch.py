@@ -12,7 +12,7 @@ is installed, else is skipped; GitHub CI runs it. All names are invented.
 from __future__ import annotations
 
 from conftest import CHAT_READY, NAME
-from test_composer_touch_row import resize
+from helpers_composer_touch_row import resize
 
 NO_SIDEWAYS = "(() => { const r = document.scrollingElement; return { sw: r.scrollWidth, cw: r.clientWidth, w: innerWidth }; })()"
 

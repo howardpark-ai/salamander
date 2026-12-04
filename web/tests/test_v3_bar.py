@@ -24,7 +24,7 @@ import subprocess
 import pytest
 
 from sala_web import app as A
-from test_v3_shell import INDEX, NODE, app_client, needs_node, visits  # noqa: F401  (visits: the autouse fixture that keeps visits off this box)
+from helpers_v3_shell import INDEX, NODE, app_client, needs_node, visits  # noqa: F401  (visits: the autouse fixture that keeps visits off this box)
 
 BAR_JS = A.STATIC / "v3-bar.js"
 BAR_CSS = A.STATIC / "v3-bar.css"

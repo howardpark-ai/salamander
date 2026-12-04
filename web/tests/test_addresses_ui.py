@@ -11,7 +11,7 @@ import pytest
 
 import conftest
 from conftest import CHAT_READY, NAME, PAGE_READY
-from test_back_button import B, C, back, forward, hist, in_session, on_overview, open_app, reload, row, tap
+from helpers_back_button import B, C, back, forward, hist, in_session, on_overview, open_app, reload, row, tap
 
 AT = "location.pathname + location.search + location.hash"
 # what the page asked for under a view's folder instead of the app's root: a relative address that was resolved against the view's

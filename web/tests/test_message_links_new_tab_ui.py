@@ -23,9 +23,9 @@ import time
 import pytest
 
 from conftest import NAME, transcript_file, transcript_line
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import DESKTOP, open_page
-from test_search_ui import page_targets
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import DESKTOP, open_page
+from helpers_search_ui import page_targets
 
 KINDS = ["same host", "other host", "relative"]
 

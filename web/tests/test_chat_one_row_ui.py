@@ -23,9 +23,9 @@ import json
 
 import pytest
 
-from test_chat_answer_ui import frames, open_answer, own_setup, ready, row, wait  # noqa: F401  (fixtures and helpers)
-from test_chat_onit_ui import MOVE_TAB, ONIT_TAB, change, click
-from test_chat_session_view_ui import DESKTOP, PHONE
+from helpers_chat_answer_ui import frames, open_answer, own_setup, ready, row, wait  # noqa: F401  (fixtures and helpers)
+from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, change, click
+from helpers_chat_session_view_ui import DESKTOP, PHONE
 
 LONG = "A title that goes on and on, much longer than a phone's strip can hold in one line, with many more words after them"
 ITEM = {"id": "board#9", "url": ""}      # an item the lists do not carry: its number shows, its title is not a link

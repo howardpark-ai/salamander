@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import time
 
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 
 SESS = """(() => {
   const real = window.fetch.bind(window), json = (o) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } });

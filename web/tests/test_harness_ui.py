@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_composer_editable import key
 
 SAMPLE = Path(__file__).parent / "fixtures" / "harness-catalog-sample.json"

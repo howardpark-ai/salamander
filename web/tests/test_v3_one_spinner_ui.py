@@ -12,11 +12,11 @@ from __future__ import annotations
 import pytest
 
 from conftest import NAME
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import api_chat, open_page
-from test_chat_layer_ui import strip_only, write
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import api_chat, open_page
+from helpers_chat_layer_ui import strip_only, write
 from test_chatturns import assistant, human, tool_result
-from test_v3_work_ui import set_status
+from helpers_v3_work_ui import set_status
 
 BUSY = {"status": "busy"}
 SIZES = [pytest.param((390, 844), id="phone"), pytest.param((1280, 800), id="desktop")]

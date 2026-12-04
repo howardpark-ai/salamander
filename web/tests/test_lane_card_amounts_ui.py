@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import pytest
 
-from test_card_figures_proportional import answers
+from helpers_card_figures_proportional import answers
 from test_card_updated_line import open_with
 from test_credit import wait_for  # noqa: F401
-from test_lane_dormant import page, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import page, world  # noqa: F401  (fixtures)
 
 # every amount of every card: its lane, text, right edge, the card's inner right edge, the label's right edge, the digit style and the alignment
 READ = """(() => [...document.querySelectorAll('#q-cards > .q-card')].flatMap((card) => {

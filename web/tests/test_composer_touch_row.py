@@ -23,9 +23,8 @@ import time
 import pytest
 
 from conftest import CHAT_READY, NAME
+from helpers_composer_touch_row import resize
 
-# The viewport override reaches the renderer a moment after its DevTools call returns: wait until the page is that wide.
-SETTLED = "new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(innerWidth))))"
 MEASURE = """(() => {
   const send = document.querySelector('.send-btn'), row = document.querySelector('.compose-row');
   const s = send.getBoundingClientRect(), r = row.getBoundingClientRect(), a = getComputedStyle(send, '::after');
@@ -37,14 +36,6 @@ MEASURE = """(() => {
            inside: [hits(cx - 21, cy), hits(cx + 21, cy), hits(cx, cy - 21), hits(cx, cy + 21)],
            outside: [hits(cx - 23, cy), hits(cx + 23, cy), hits(cx, cy - 23), hits(cx, cy + 23)] };
 })()"""
-
-
-def resize(browser, width: int, height: int, mobile: bool) -> None:
-    browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": mobile})
-    deadline = time.monotonic() + 10
-    while browser.evaluate(SETTLED) != width:
-        assert time.monotonic() < deadline, f"the {width}px viewport never took effect"
-        time.sleep(0.05)
 
 
 @pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws

@@ -15,9 +15,9 @@ import json
 import time
 
 import fake_stackshot as FS
-from test_board_items_ui import wait_for
-from test_new_session import click, ns, open_form, pick, set_scope, set_value, unfold, wait_state
-from test_new_session import sala  # noqa: F401  (fixture)
+from helpers_board_items_ui import wait_for
+from helpers_new_session import click, ns, open_form, pick, set_scope, set_value, unfold, wait_state
+from helpers_new_session import sala  # noqa: F401  (fixture)
 
 ORDER_JS = ("JSON.stringify([...document.querySelector('#ns-projects').children].map("
             "(c) => (c.classList.contains('ns-divider') ? '--divider--' : c.dataset.key || '(empty)')))")

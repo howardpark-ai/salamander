@@ -21,7 +21,8 @@ import urllib.request
 import pytest
 
 from sala_web.app import STATIC
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
+from helpers_unread_filter import get_prefs, put_prefs, show_panel, SIDE_IN
 
 # ── the pure rules, in node ───────────────────────────────────────────────────
 NODE = r"""
@@ -125,18 +126,6 @@ ENTRY = """(() => { const b = document.querySelector('#side-unread'), c = b.quer
            count: c ? c.textContent : null, countLabel: c ? c.getAttribute('aria-label') : null, tag: b.tagName,
            empty: [...document.querySelectorAll('#session-list .empty')].map((e) => e.textContent) }; })()"""
 WIDTHS = [pytest.param(390, id="phone"), pytest.param(1280, id="desktop")]
-SIDE_IN = "document.getElementById('sidebar').getBoundingClientRect().left === 0"
-
-
-def put_prefs(served, prefs: dict) -> None:
-    req = urllib.request.Request(f"{served['url']}/api/prefs", data=json.dumps(prefs).encode(), method="PUT", headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        assert r.status == 200
-
-
-def get_prefs(served) -> dict:
-    with urllib.request.urlopen(f"{served['url']}/api/prefs", timeout=10) as r:
-        return json.load(r)
 
 
 def open_panel(browser, served, width: int, unread=None, hash_="#sessions", slack=()) -> None:
@@ -154,12 +143,6 @@ def open_panel(browser, served, width: int, unread=None, hash_="#sessions", slac
         browser.send("Page.navigate", {"url": url})
     browser.wait_ready()   # the stub's sessions have no transcript: no chat message on this page, whatever the hash
     show_panel(browser)
-
-
-def show_panel(browser) -> None:
-    browser.evaluate("(() => { if (document.getElementById('sidebar').getBoundingClientRect().left !== 0) document.querySelector('#side-open').click(); return ''; })()")
-    assert wait_for(browser, SIDE_IN, 5.0)
-    assert wait_for(browser, "document.querySelectorAll('#session-list .sess').length > 0 || document.querySelector('#session-list .empty') !== null", 8.0)
 
 
 def tap_unread(browser) -> None:

@@ -31,10 +31,10 @@ import pytest
 from conftest import transcript_file
 from sala_web import chatpage as CP
 from sala_web import motion as MO
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_chat_motion_done import filler_line, reply_line, write_motion
-from test_chat_onit_ui import HELP_BTN, MOVE_NOTE, MOVE_PANEL, MOVE_TAB, NOTE, ONIT_PANEL, ONIT_TAB, PIN, click, phone, waiting
-from test_chat_session_view_ui import DESKTOP, SIZES, open_page
+from helpers_chat_onit_ui import HELP_BTN, MOVE_NOTE, MOVE_PANEL, MOVE_TAB, NOTE, ONIT_PANEL, ONIT_TAB, PIN, click, phone, waiting
+from helpers_chat_session_view_ui import DESKTOP, SIZES, open_page
 from test_composer_editable import typed
 from test_outbox_send import until
 

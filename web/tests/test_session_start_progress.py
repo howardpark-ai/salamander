@@ -22,11 +22,11 @@ import re
 
 import pytest
 
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_composer_editable import key
-from test_new_session import OP, click, ns, open_form, pick
-from test_new_session import env, sala  # noqa: F401  (fixtures)
-from test_side_sessions import form, open_hash, settle  # noqa: F401
+from helpers_new_session import OP, click, ns, open_form, pick
+from helpers_new_session import env, sala  # noqa: F401  (fixtures)
+from helpers_side_sessions import form, open_hash, settle  # noqa: F401
 
 NAME_NS = "gamma-harbor-pink"
 NAME_SD = "demo-side-wren42"

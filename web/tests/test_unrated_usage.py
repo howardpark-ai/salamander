@@ -14,7 +14,7 @@ import pytest
 from test_card_updated_line import ago, open_with, stub
 from test_credit import wait_for  # noqa: F401
 from test_i18n import EN, KO
-from test_lane_dormant import page, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import page, world  # noqa: F401  (fixtures)
 
 SONNET, HAIKU = "claude-sonnet-5-5", "claude-haiku-4-5"
 

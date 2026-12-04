@@ -17,9 +17,9 @@ import time
 import pytest
 
 from conftest import NAME
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import open_page
-from test_question_card_ui import choice
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import open_page
+from helpers_question_card_ui import choice
 
 STUB = """(() => {
   const real = window.fetch.bind(window), json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });

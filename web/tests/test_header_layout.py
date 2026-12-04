@@ -21,11 +21,11 @@ import time
 import pytest
 
 from sala_web.app import STATIC
-from test_back_button import FAKE
-from test_board_items_ui import CONTRAST, wait_for
+from helpers_back_button import FAKE
+from helpers_board_items_ui import CONTRAST, wait_for
 from test_sidebar_hover import OPEN, click_button, move, open_wide
 from conftest import CHAT_READY
-from test_header_fold import inside, set_width
+from helpers_header_fold import inside, set_width
 
 CSS = (STATIC / "style.css").read_text()
 NAME = "board-main"

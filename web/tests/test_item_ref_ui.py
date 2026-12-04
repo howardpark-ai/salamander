@@ -17,13 +17,13 @@ from __future__ import annotations
 import time
 
 from sala_web import chatpage as CP
-from test_board_items_ui import wait_for
-from test_chat_onit_ui import MOVE_TAB, ONIT_TAB, click
-from test_chat_session_view_ui import api_chat
+from helpers_board_items_ui import wait_for
+from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, click
+from helpers_chat_session_view_ui import api_chat
 from test_item_ref import DEV_WEB, HOME_WEB, asked, world  # noqa: F401  (world: the two stand-in boards, the boards file and the app's settings)
-from test_v3_item_ui import sheet_open, wait_open
-from test_v3_strip_ui import DESKTOP, open_v3
-from test_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from helpers_v3_item_ui import sheet_open, wait_open
+from helpers_v3_strip_ui import DESKTOP, open_v3
+from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 SHEET_TITLE = "document.getElementById('v3-item-title').textContent"
 SHEET_ID = "document.querySelector('#v3-item .v3-item-id').textContent"

@@ -22,9 +22,9 @@ import json
 
 import pytest
 
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import MEASURE, SIZES, api_chat, check, open_page, phone
-from test_unread_filter import show_panel
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import MEASURE, SIZES, api_chat, check, open_page, phone
+from helpers_unread_filter import show_panel
 
 NAME = "demo-one"
 OTHER = "demo-two"

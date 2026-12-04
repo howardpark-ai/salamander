@@ -21,8 +21,8 @@ import pytest
 
 from conftest import NAME, transcript_file, transcript_line
 from send_stub import spy_send
-from test_board_items_ui import wait_for
-from test_chat_session_view_ui import api_chat, open_page
+from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import api_chat, open_page
 from test_composer_editable import typed
 
 REPLY = "Alpha line one is here.\n\nBeta second paragraph text.\n\nGamma third line ends now."

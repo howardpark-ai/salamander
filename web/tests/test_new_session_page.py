@@ -13,9 +13,9 @@ import json
 import re
 
 import fake_stackshot as FS
-from test_board_items_ui import wait_for
-from test_new_session import APP_JS, INDEX, STATIC, click, ns, open_form, pick, set_value, wait_state
-from test_new_session import sala  # noqa: F401  (fixture)
+from helpers_board_items_ui import wait_for
+from helpers_new_session import APP_JS, INDEX, STATIC, click, ns, open_form, pick, set_value, wait_state
+from helpers_new_session import sala  # noqa: F401  (fixture)
 
 LONG = ("Repaint the garden shed: the colour samples, the primer, the brush list, the weekend plan "
         "and the tool shelf layout")                                                  # under 120 characters; stackshot's title limit is 120
