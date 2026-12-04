@@ -5,6 +5,8 @@
 #
 #   ./deploy.sh              the drift check, fetch, `bash -n` the incoming tree, fast-forward main, `bash -n` again on
 #                            disk, re-run install.sh when the change needs it, one `changed:` line
+#   DEPLOY_TO=<sha> ./deploy.sh   (also with --dry-run) deploy exactly that 40-hex commit, which must be on origin/main: a fast-forward to it, never to a later tip;
+#                            a checkout already at it or past it prints "changed: nothing". release.sh sets it to the PR's merge commit
 #   ./deploy.sh --check      the drift check only: report, change nothing (no fetch; GitHub's main is read with ls-remote)
 #   ./deploy.sh --dry-run    the drift check, fetch, and what a deploy would do (commits, files, install.sh, notes); the
 #                            checkout is not touched (the fetch moves only the remote-tracking ref origin/main and, best effort, adds tags, which `sala version` reads)
@@ -50,7 +52,7 @@ case "${1:-}" in
     --dry-run) MODE=dry ;;
     --web) MODE=web ;;
     --rollback) MODE=rollback ;;
-    -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,44p' "$0"; exit 0 ;;
     *) echo "usage: deploy.sh [--check | --dry-run | --web | --rollback]" >&2; exit 2 ;;
 esac
 g() { git -C "$CO" "$@"; }
@@ -204,8 +206,17 @@ fi
 # this fetch exit 1 ("would clobber existing tag"), and that must never fail a deploy whose main fetch worked.
 g fetch --quiet --tags origin 2>/dev/null || true
 OLD="$(g rev-parse HEAD)"; NEW="$(g rev-parse origin/main)"
+# DEPLOY_TO=<40-hex commit>: deploy exactly that commit (release.sh passes the PR's merge commit), never a later tip of main. It must be a commit of origin/main (after the fetch above);
+# a checkout already at it or past it has nothing to deploy.
+if [ -n "${DEPLOY_TO:-}" ]; then
+    [[ "$DEPLOY_TO" =~ ^[0-9a-f]{40}$ ]] || refuse "DEPLOY_TO is '$DEPLOY_TO': it must be a full 40-hex commit"
+    g cat-file -e "$DEPLOY_TO^{commit}" 2>/dev/null || refuse "DEPLOY_TO ${DEPLOY_TO:0:7} is not a commit of $CO, even after the fetch of main"
+    g merge-base --is-ancestor "$DEPLOY_TO" origin/main || refuse "DEPLOY_TO ${DEPLOY_TO:0:7} is not on origin/main ($(short origin/main))"
+    if g merge-base --is-ancestor "$DEPLOY_TO" "$OLD"; then echo "already at or past ${DEPLOY_TO:0:7} (HEAD is $(short HEAD)); nothing to deploy"; echo "changed: nothing"; exit 0; fi
+    NEW="$DEPLOY_TO"
+fi
 if [ "$OLD" = "$NEW" ]; then echo "already at origin/main ($(short HEAD)); nothing to deploy"; echo "changed: nothing"; exit 0; fi
-g merge-base --is-ancestor "$OLD" "$NEW" || refuse "origin/main ($(short "$NEW")) does not contain HEAD ($(short "$OLD")); this checkout has commits of its own, or main was rewritten"
+g merge-base --is-ancestor "$OLD" "$NEW" || refuse "${DEPLOY_TO:+DEPLOY_TO }origin/main ($(short "$NEW")) does not contain HEAD ($(short "$OLD")); this checkout has commits of its own, or main was rewritten"
 files="$(g diff --name-only "$OLD" "$NEW")"
 ncommits="$(g rev-list --count "$OLD..$NEW")"; nfiles="$(echo "$files" | grep -c . || true)"
 echo "deploying $(short "$OLD")..$(short "$NEW") to $CO, $ncommits commit(s):"; g log --oneline "$OLD..$NEW" | sed 's/^/  /'
@@ -231,9 +242,9 @@ summary="changed: $(short "$OLD")..$(short "$NEW"), $ncommits commit(s), $nfiles
 if [ "$MODE" = dry ]; then echo "dry run: nothing changed; a deploy would print:"; echo "  $summary"; exit 0; fi
 
 # --- land it -------------------------------------------------------------------------------------------------------------
-g merge --ff-only --quiet origin/main
+g merge --ff-only --quiet "$NEW"
 failed_after_ff() {  # <what failed>: back to last-good when there is a record, exit 1
-    echo "deploy: $1 after the fast-forward (main was at $(short "$NEW"))" >&2
+    echo "deploy: $1 after the fast-forward (to $(short "$NEW"))" >&2
     if rollback; then echo "deploy: failed; the checkout is at last-good; fix the cause and deploy again" >&2
     elif [ $RESET_DONE = 1 ]; then echo "deploy: failed; the checkout was reset to last-good ($(short HEAD)), but the web step of the rollback failed; run ./deploy.sh --web in $CO once the cause is fixed" >&2
     else echo "deploy: not rolled back; sala's side is deployed; fix the cause and run ./deploy.sh --web in $CO" >&2; fi
