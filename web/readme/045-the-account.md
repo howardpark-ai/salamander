@@ -17,7 +17,7 @@ The page asks once when it opens and again when the menu is opened after 30 s.
 the address before the @. A **Display name** row under the address in the Account section opens a small inline edit (Enter or Save keeps it, Escape cancels,
 empty goes back to the default; at most 40 characters, one printable line). It is saved with `PUT /api/account/name` and `{"name": "<text>"}`: the address is the one of
 the request's own sign-in cookie, never one in the body (a body with any other field is a 400), so one account cannot set another's name; a request with no
-address is a 401, a body that is not JSON a 415 or 400, a request from another site a 403, and the answer is `{"ok": true, "name": "<name shown>"}`. The names
+address is a 403 (not a 401, which the sign-in script takes for the sign-in proxy's and answers by reloading the page), a body that is not JSON a 415 or 400, a request from another site a 403, and the answer is `{"ok": true, "name": "<name shown>"}`. The names
 are kept per address (lowercase) in the machine's `prefs.json` under `displayNames`; `GET /api/prefs` does not give them and `PUT /api/prefs` refuses them.
 Tests: `web/tests/test_display_name.py`.
 
