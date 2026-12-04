@@ -33,6 +33,7 @@
 #   branch, and deploys the merge commit GitHub made. A PR the queue removes (but for ONE RETRY, below), closes or leaves waiting fails the release, nothing deployed (a PR
 #   that merges after the wait gave up is deployed by `release.sh --merged <pr>`). `direct` never asks GitHub and always merges at once (--admin); `queue` fails
 #   when main has no queue. docs/merge-queues.md.
+#   The queue marker: while it waits on an open PR (checks, then the queue) the run keeps <state>/releases/queue/pr-<n> (pr, head, state=checks|queued, pid, since, updated) and removes it when it ends; a marker whose pid is dead is stale (docs/merge-queues.md).
 #   ONE RETRY of the queue, once per release run: a PR removed because the merge group failed its required checks (GitHub's removal reason `failed_checks`, no
 #   other) is put in the queue again when all of this, read again after the removal, holds: the merge group GitHub removed it with was built from the queued head
 #   and shows a failed job of a workflow run; the PR is open, not a draft and mergeable; its head is still the queued commit; its own checks pass; main still has
@@ -166,6 +167,24 @@ say() { echo "$(date -u +%FT%TZ) $*"; }
 tell() {  # one message to the project; never fails the run
     [ -n "$CLIENT" ] && python3 "$CLIENT" message projects/salamander "$1" --sender release >/dev/null 2>&1 || say "message not sent: $1"
 }
+
+# The queue marker (docs/merge-queues.md): <state>/releases/queue/pr-<n>, key=value lines (pr, head, state=checks|queued, pid, since, updated), so a
+# watcher can tell a PR this release is waiting on from one nobody is queuing. Written for an open PR only, atomically (a temp file in the folder, then
+# mv -f), rewritten when state or head changes, removed when the release ends for any reason, and only when its pid= is this process's. A marker
+# whose pid is alive and not ours was written by another release of the PR: never rewritten or removed here. It never fails the release.
+QDIR="$LOGDIR/queue"; q_pr=""; q_head=""; q_state=""; q_since=""
+q_owner() { sed -n 's/^pid=//p' "$QDIR/pr-$q_pr" 2>/dev/null | head -1; }
+q_write() {  # <state> <head>
+    [ -n "$q_pr" ] || return 0
+    [ "$1" = "$q_state" ] && [ "$2" = "$q_head" ] && [ -f "$QDIR/pr-$q_pr" ] && return 0
+    local p tmp="$QDIR/.pr-$q_pr.$$.tmp"; p="$(q_owner)"
+    { [ -z "$p" ] || [ "$p" = "$$" ] || ! kill -0 "$p" 2>/dev/null; } || return 0
+    mkdir -p "$QDIR" 2>/dev/null && printf 'pr=%s\nhead=%s\nstate=%s\npid=%s\nsince=%s\nupdated=%s\n' "$q_pr" "$2" "$1" "$$" "$q_since" "$(date +%s)" > "$tmp" 2>/dev/null \
+        && mv -f "$tmp" "$QDIR/pr-$q_pr" 2>/dev/null || { rm -f "$tmp" 2>/dev/null; return 0; }
+    q_state="$1"; q_head="$2"
+}
+q_end() { [ -n "$q_pr" ] || return 0; [ "$(q_owner)" = "$$" ] && rm -f "$QDIR/pr-$q_pr"; rm -f "$QDIR/.pr-$q_pr.$$.tmp"; return 0; }
+q_begin() { q_pr="$1"; q_since="$(date +%s)"; trap q_end EXIT; trap 'exit 143' TERM; trap 'exit 130' INT; }
 
 # report_live <pr> <merge commit>: the release is live, so tell stackshot (client.py released --pr <PR url> --sha <merge commit>): the server settles
 # the open items whose step is `release PR #N` (closes one whose only open step it is, ticks the step of another and tells its mover). A repo
@@ -458,6 +477,7 @@ run() {
     # skipped would wait like one with none (it cannot happen while `changes` itself reports, but a gate that merges on
     # nothing is the wrong default).
     local waited=0 checks head_sha
+    [ "$mode" = open ] && q_begin "$pr"
     while :; do
         # Conditional, shared reads: gh_read sends the url's last ETag, a 304 is not counted by GitHub, and a read made
         # in the last GH_TTL s by any release on this box is reused. An open PR: its head commit (the PR can be pushed to while it
@@ -468,6 +488,7 @@ import json,sys
 try: print(json.load(sys.stdin)["head"]["sha"])
 except Exception: print("")')" || head_sha=""
         fi
+        q_write checks "${head_sha:-$q_head}"
         if [ -z "$head_sha" ]; then checks="[]"
         elif ci_note="$(ci_file_pending "$head_sha")"; then
             # the CI-run poller's file (lib/cipoll.py) shows a workflow run of this commit still going, so there is nothing to
@@ -520,6 +541,7 @@ except Exception: print("?")')"
                 # a removal counts for a pass when it is dated at or after its enqueue, and after the removal that ended the first pass
                 since="$(date +%s)"; [ "$since" -gt "$first_at" ] || since=$((first_at + 1))
                 enqueue "$pr" "$head_sha"
+                q_write queued "$head_sha"
                 sweep_dropped_queue_runs || true
                 wait_queue "$pr" "$since"; rcq=$?
                 case "$rcq" in

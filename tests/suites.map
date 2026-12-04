@@ -14,6 +14,8 @@
 #   suite <name> <file>…   MEASURED, one line per suite, files sorted: the tracked files the suite opened when it ran under
 #                   strace, minus the `full` files and the suite's own tests/<name>.sh. Written by
 #                   `bash tests/suitemap.sh --measure <name>…`; NEVER edited by hand (the next measure rewrites the line).
+# The map is not the only way a file reaches a suite: a changed lib/ or bin/ file also runs the suites, and the web test files, whose
+# text names it (tests/suitemap.sh, NAMING; CONTRIBUTING.md *CI*), because a measured line misses a file a suite names but did not open.
 # `bash tests/suitemap.sh --check` fails a PR when a suite has no line, a tracked file is neither full, none nor on a line, or a
 # line names a file that is gone.
 #
