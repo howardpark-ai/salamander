@@ -1,0 +1,90 @@
+"""A stored "On it" line that the chat has answered goes by itself (GET /api/chat, chatpage.assemble).
+
+A stored line (motion.py, `sala motion add`) only left when its session ran `done`, `drop` or `clear`, or the owner confirmed it. A session that asked a
+peer and then answered in the chat, in a turn the peer's reply started, often forgot the `done`, and the row stayed for hours.
+
+THE RULE (the narrowest one that ties a visible reply to a line by what the line itself says; no model, no guess at meaning). A line goes when
+
+  - it is OPEN: not done, not marked ready (a ready row waits for the owner's tap), and it names no board item (the item carries such a line);
+  - its text ENDS in a parenthesis that holds a session name and nothing else, "... (peer-b)": the peer the question went to;
+  - a turn that a message FROM THAT PEER started (Turn.src kind "session", that name; never a turn the owner took over, a task's notice or another
+    session's message) has a VISIBLE reply at or after the line's `at`: its last reply, and it opens with the owner's mark and says more than the mark
+    (chatturns.kept_today's rule for a turn something else started: the same reply the chat thread draws). A turn still working, one whose last reply
+    is not marked, or one from before the line, does not clear it.
+
+An unrelated reply (another session's turn, a turn the owner started, a peer's turn whose last reply is hidden) clears nothing: the line stays until its
+session marks it done. The removal is motion.drop_answered (the CLI's lock, the same write as `confirm`), and leaves one `answered` line in motion.log.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from . import chatturns as CT
+from . import motion as MO
+
+PEER_RE = re.compile(r"\(([A-Za-z0-9][A-Za-z0-9._-]{0,63})\)$")
+
+
+def asked_peer(row: dict) -> str | None:
+    """The session an open stored line says its question went to (its trailing "(name)"), else None: a done, ready or item line never has one."""
+    if "done" in row or "ready" in row or row.get("item"):
+        return None
+    m = PEER_RE.search(row["text"].rstrip())
+    return m.group(1) if m else None
+
+
+def visible_reply_ts(turn: CT.Turn, mark: re.Pattern) -> int | None:
+    """When the turn's last reply was written (epoch ms), when the chat shows it (it opens with the owner's mark and says more), else None."""
+    if turn.open:
+        return None
+    last = next((r for r in reversed(turn.replies) if r["text"]), None)
+    if last is None or last["ts"] is None or not mark.match(last["text"]) or not mark.sub("", last["text"], count=1).strip():
+        return None
+    return last["ts"]
+
+
+def answered(rows: list[dict], turns: list[CT.Turn], owner: str) -> list[dict]:
+    """The open lines among `rows` (read_lines' dicts) that the chat has answered, by the rule above."""
+    mark = CT._mark_re(owner)
+    out = []
+    for r in rows:
+        peer = asked_peer(r)
+        if peer is None:
+            continue
+        for t in turns:
+            if t.by != "other" or t.task or not t.src or t.src.get("kind") != "session" or t.src.get("name") != peer:
+                continue
+            ts = visible_reply_ts(t, mark)
+            if ts is not None and ts >= r["at"] * 1000:
+                out.append(r)
+                break
+    return out
+
+
+def sweep(root: Path, session: str, rows: list[dict], path: Path | None, strict: bool, owner: str, zone: object, now_ms: int, cache: dict) -> list[dict]:
+    """`rows` without the lines the chat has answered, which are taken off the file too. Reads the transcript only when an open line names a peer; a
+    transcript or a file that cannot be read leaves every line in place."""
+    if path is None or not any(asked_peer(r) for r in rows):
+        return rows
+    try:
+        st = path.stat()
+        stamp = (st.st_size, st.st_mtime_ns, strict)
+    except OSError:
+        return rows
+    hit = cache.get(str(path))
+    if hit is not None and hit[0] == stamp:
+        turns = hit[1]
+    else:
+        turns, _ = CT.read_turns(path, now_ms, zone, strict)
+        if len(cache) > 8:
+            cache.clear()
+        cache[str(path)] = (stamp, turns)
+    gone = answered(rows, turns, owner)
+    for r in gone:
+        try:
+            MO.drop_answered(root, session, r["text"], r["at"])
+        except OSError:
+            return rows
+    return [r for r in rows if not any(r is g for g in gone)]

@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 
 from . import board as B
+from . import chatanswer as CA
 from . import chatpending as PD
 from . import chatturns as CT
 from . import itemref as IR
@@ -370,6 +371,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                     counts.clear()
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines, ask, rep)
     lines = MO.read_lines(motion_dir, name, web_base)
+    lines = CA.sweep(motion_dir, name, lines, path, status in ("busy", "waiting"), owner, zone, now_ms, cache.setdefault("answered", {}))   # chatanswer.py
     mine = []
     known = known_items(board_doc, your_move)
     for r in (x for x in lines if "done" in x):
