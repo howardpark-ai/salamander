@@ -3,7 +3,7 @@
 A tap sends the session a turn (`[ready-tap] <time> ready · <ref> · <line>` and two English sentences, outbox.READY_TAP). The owner sees a short bubble of it instead
 ("↩ <ref> <line>", outbox.ready_tap_short). The stored transcript and what the session reads stay as they are; every answer that returns turns to a browser goes through
 `outbox.tap_view`, and the strip never makes a row of the turn. What a wrong answer costs: a page opened before this change (it still sends the older Korean shape) shows the
-raw turn, the search tab shows it, the strip shows a "Working" row whose title is the tag. Held here:
+raw turn, the search tab shows it. Held here:
 
 - `ready_tap_short` for the new shape, the older Korean shape, a turn with and without a board reference, an empty line and the bare tag; a text that is no tap's is None;
 - `tap_view` copies and never changes a cached message, flags the block (`tap`), leaves an assistant's answer that quotes the tap, a message that only mentions the tag and
@@ -11,7 +11,7 @@ raw turn, the search tab shows it, the strip shows a "Working" row whose title i
 - an older-shape tap from a stale tab is stored and typed in the current shape, with the same time and line, and holds no Hangul (`normalize_tap`, POST /api/outbox/<name>);
 - GET /api/s/<pid>/transcript (the plain view and the chat view, a page of the end and one around a line) and the search's snippets show the short form, while the file holds
   the turn untouched;
-- the strip: `chatpending.asked` makes no row of a tap's turn (either shape) and still makes one of a message; GET /api/chat has no row that holds the tag after a tap.
+- the strip: GET /api/chat has no row that holds the tag after a tap.
 
 All names are invented."""
 
@@ -21,12 +21,9 @@ import json
 import os
 import time
 
-from sala_web import chatpending as PD
-from sala_web import chatturns as CT
 from sala_web import outbox as OB
 from sala_web import search as SE
 from test_chat_ready_tap import HINT, LINE, OLD_TURN, TAP, TURN, lines, rows  # noqa: F401  (lines: a fixture)
-from test_chatturns import assistant, human
 from test_outbox_send import NAME, SID, append, env, iso, transcript, until, user_line  # noqa: F401  (env: a fixture)
 
 ARROW = "↩"
@@ -145,16 +142,6 @@ def test_the_search_finds_and_shows_a_tap_as_the_owner_sees_it():
     old = {"type": "user", "uuid": "u-2", "message": {"role": "user", "content": [{"type": "text", "text": OLD_TURN}]}}
     assert list(SE.entries(old)) == [("messages", "", f"{ARROW} {LINE}")]
     assert list(SE.entries({"type": "assistant", "uuid": "a", "message": {"role": "assistant", "content": [{"type": "text", "text": TURN}]}})) == [("messages", "", TURN)], "an answer's text is not filtered"
-
-
-def test_a_tap_is_no_asked_row_in_either_shape_and_a_message_still_is():
-    for turn in (TURN, OLD_TURN, HOME_TURN, "[ready-tap]"):
-        assert PD.asked(CT.build_turns([human("A question", 1), assistant("An answer.", 2), human(turn, 3)])) is None, turn
-    assert PD.asked(CT.build_turns([human("A question", 1), assistant("An answer.", 2), human(TURN, 3), assistant("Now it is ready.", 4)])) is None, "answered: no row either way"
-    got = PD.asked(CT.build_turns([human(TURN, 1), assistant("Now it is ready.", 2), human("Is the deck done?", 3)]))
-    assert got is not None and got["text"] == "Is the deck done?", "a real message after a tap is a row as before"
-    mention = PD.asked(CT.build_turns([human("please look at the [ready-tap] marker", 3)]))
-    assert mention is not None and mention["text"] == "please look at the [ready-tap] marker"
 
 
 def test_the_strips_rows_hold_no_tap_after_a_tap(env, lines):

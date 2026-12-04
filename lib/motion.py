@@ -40,9 +40,10 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         as done (an unknown line is refused; a line already done is refused). For any session but the chat session no page shows the line, so ready
                         takes it off as done does
   clear                 empty the list. The chat session's done lines the owner has not acknowledged stay; another session's go too
-  list [--json]         the lines on the list, numbered; a done line and a ready line are marked. For the chat session it then also prints the two rows the
-                        strip derives on each read and never stores (see derived_rows): "asked" (the owner's last message, no reply yet) and "ready" (a reply no
-                        line marks), each labeled "derived", with no number; --json adds them to the array as {"derived": "asked"|"ready", ...} as sala-web gives them.
+  list [--json]         the lines on the list, numbered; a done line and a ready line are marked. For the chat session it then also prints any row the
+                        strip derives on each read and never stores (see derived_rows), labeled "derived", with no number; --json adds it to the array as
+                        {"derived": "asked"|"ready", ...} as sala-web gives it. The current sala-web derives none (a question asked in the chat makes no row, and
+                        every reply shows in the chat); an older one sent "asked" and "ready" rows.
                         Read-only; sala-web unreachable, slow (3 s), not JSON or on another chat session: nothing extra, the exit code unchanged
 
   notify [--dry-run]    the item-closed notice, for every session with open lines that name an item (--for NAME: that session's only). Run by sala-watch's
@@ -137,7 +138,7 @@ BIDI = dict.fromkeys(list(range(0x202A, 0x202F)) + list(range(0x2066, 0x206A)) +
 
 def derived_rows(name):
     """The rows the chat strip works out on each read of the transcript and never stores, as sala-web's GET /api/chat gives them: [row, ...] with
-    row["derived"] "asked" or "ready", for the chat session only. Read-only. Any trouble (no socket, 3 s, not JSON, another session) is [], never an error."""
+    row["derived"] "asked" or "ready" (the current sala-web sends none; an older one does), for the chat session only. Read-only. Any trouble (no socket, 3 s, not JSON, another session) is [], never an error."""
     try:
         deadline = time.monotonic() + WEB_TIMEOUT
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
