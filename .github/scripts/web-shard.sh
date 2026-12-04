@@ -10,6 +10,10 @@
 # .github/scripts/update_timings.py (CONTRIBUTING.md, *Timings*). Every shard (a job on another runner) computes the whole deal
 # itself and the deal is deterministic. Exit 0 with the files; 2 for a bad argument or a timings file that is not valid; 1 when the
 # shard has no file (more shards than test files), which fails the job rather than letting an empty `pytest` run every test.
+# WEB_TESTS (env, optional): `all` or empty is every test file, as above. Otherwise a space-separated list of test files relative to web/
+# (changed.sh's `webtests`, from tests/suitemap.sh --select-web: the files a lib/ or bin/ change reaches): only those that exist are
+# dealt, by the same deal over the same recorded times, so a shard may get none. Then it prints nothing and exits 0 (tests.yml's
+# `plan` step reads the empty answer as "nothing to run here"); a list that names no existing file is the same for every shard.
 set -euo pipefail
 if [ $# -ne 2 ] || ! [[ $1 =~ ^[1-9][0-9]*$ && $2 =~ ^[1-9][0-9]*$ ]] || [ "$1" -gt "$2" ]; then
     echo "usage: web-shard.sh <shard 1..N> <N>" >&2; exit 2
@@ -19,8 +23,15 @@ cd "$here/../../web"
 shopt -s nullglob
 files=(tests/test_*.py)
 [ "${#files[@]}" -gt 0 ] || { echo "web-shard.sh: no tests/test_*.py under web/" >&2; exit 1; }
+filtered=0
+case "${WEB_TESTS-}" in ''|all) ;; *)
+    filtered=1; want=" $WEB_TESTS "; keep=()
+    for f in "${files[@]}"; do case "$want" in *" $f "*) keep+=("$f") ;; esac; done
+    files=("${keep[@]+"${keep[@]}"}")
+    [ "${#files[@]}" -gt 0 ] || exit 0 ;;
+esac
 rc=0
 out=$(printf '%s\n' "${files[@]}" | python3 -I "$here/deal.py" --timings tests/timings.json --shard "$1" --of "$2" --report -) || rc=$?
 [ "$rc" = 0 ] || [ "$rc" = 1 ] || exit "$rc"
-[ -n "$out" ] || { echo "web-shard.sh: shard $1 of $2 has no test file" >&2; exit 1; }
+[ -n "$out" ] || { [ "$filtered" = 1 ] && exit 0; echo "web-shard.sh: shard $1 of $2 has no test file" >&2; exit 1; }
 echo "$out"

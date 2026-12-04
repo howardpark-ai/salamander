@@ -7,6 +7,7 @@
 # Usage: bash tests/suitemap.sh --measure [-j N] [-T secs] [suite…]   (no suite named: every suite, as tests/run.sh would run)
 #        bash tests/suitemap.sh --check
 #        bash tests/suitemap.sh --select <from> <to>
+#        bash tests/suitemap.sh --select-web <from> <to>
 #   --measure   runs each suite under `strace -f -y` (open, openat, openat2), keeps the paths that are tracked files of this
 #               checkout, drops the `full` files and the suite's own tests/<name>.sh, and rewrites ONLY that suite's `suite`
 #               line in tests/suites.map (the header and the hand-written full/none/text/firstline lines stay). For a
@@ -31,10 +32,28 @@
 #                 5. F = tests/<suite>.sh, a suite    → that suite (and any suite whose line names it)
 #                 6. F = tests/suites.map             → the suites whose `suite` line differs; any full/none/text/firstline change → all
 #                 7. otherwise                        → the suites whose line names F in the map at <to> or at <from> (deleted and
-#                                                       renamed files are named only at <from>)
+#                                                       renamed files are named only at <from>); for F under lib/ or bin/ also the
+#                                                       suites whose tests/<suite>.sh text names F (NAMING, below)
 #                 8. still nothing: F matches `none` → nothing; else → all (unmapped: --check fails such a PR anyway)
 #               A <from> or <to> that does not resolve, or a map missing at either end, → all (as changed.sh counts a range it
 #               cannot resolve). When the union is every suite the answer is `all`. The suites of the answer are those at <to>.
+#   --select-web  prints ONE line: `all`, or the web test files to run (paths relative to web/, such as tests/test_oplog.py, separated
+#               by spaces; empty: none). It answers only for the changed files under lib/ and bin/ (a change under web/ or .github/
+#               runs the web tests in full, which changed.sh decides): the web test files at <to> whose text names such a file
+#               (NAMING, below). A change that is comments and blank lines only selects none, as in --select. A helper module in
+#               web/tests/ (not test_*.py) that names the file counts for the test files that mention that module by name; a
+#               conftest.py that names it, or a selection of more than half of the test files, is `all` (said on stderr). A range
+#               that does not resolve is `all`; a tree without web/tests/test_*.py gives nothing.
+# NAMING. The map is measured: it holds what a suite opened when it ran, so a file a suite names but did not open on that run
+# (a path behind a branch the run never took) was missing from it, and the PR that changed such a file ran no test that sources it
+# while the queue entry, which runs everything, failed. So a changed file under lib/ or bin/ also reaches every test whose TEXT
+# names it: the tests/<suite>.sh suites (--select) and the web/tests/test_*.py files (--select-web). A test names F when its text
+# holds F's basename standing alone (the character before it is none of a letter, digit, `_`, `.`, `-`, `/`; the one after it none
+# of a letter, digit, `_`, `-`: `"op.sh"`, `(op.sh)` and `/ "motion.py"` name lib/op.sh and lib/motion.py, `$x/op.sh` and
+# `tests/op.sh` do not; a name with no dot, bin/salamander, is a common word and counts by its path alone) or F's whole path
+# (`lib/op.sh`, after any character but a letter, digit, `_`, `.`, `-`). One `git grep -P`
+# per changed file over the tests at <to>. A comment that mentions the file counts: over-selecting is the safe side. A path built
+# from variables (`$LIB/$name`) is not seen: the map and the queue entry are the net for it.
 # SUITEMAP_ROOT=<dir> points the tool at another checkout (tests/ci.sh runs it against a throwaway repo); default: this one.
 # SUITEMAP_MAPFILE=<file> makes --select read that file as the map at both ends: a what-if over past merges, whose own trees
 # carry no map (the change that made the map tabulated its last 40 merges that way).
@@ -87,6 +106,19 @@ suites_naming() {  # <assoc array> <file> → appends to SN the suites whose lin
     for n in ${_m[names]:-}; do [[ " ${_m[suite:$n]} " == *" $2 "* ]] && SN+=("$n"); done
     return 0
 }
+
+name_regex() {  # <file> → the PCRE a test's text must match to name that file (NAMING in the header)
+    local e b=${1##*/}
+    b=$(printf '%s' "$b" | sed 's/[][\.*^$()+?{|\\/]/\\&/g')
+    if [[ $b == *.* ]]; then printf '%s|' "(?<![A-Za-z0-9_./-])$b(?![A-Za-z0-9_-])"; fi   # a name with no dot (bin/salamander) is a common word: its path only
+    e=$(printf '%s' "$1" | sed 's/[][\.*^$()+?{|\\/]/\\&/g')
+    printf '%s' "(?<![A-Za-z0-9_.-])$e(?![A-Za-z0-9_-])"
+}
+tests_naming() {  # <rev> <file> <pathspec>… → the files at <rev> under the pathspecs whose text names the file, one per line
+    local rev=$1 f=$2; shift 2
+    g grep -l -P -e "$(name_regex "$f")" "$rev" -- "$@" 2>/dev/null | sed 's/^[^:]*://'
+}
+shared_code() { case $1 in lib/*|bin/*) return 0 ;; esac; return 1; }   # the files NAMING reaches tests from
 
 # ---------------------------------------------------------------- --check
 cmd_check() {
@@ -160,7 +192,7 @@ comment_only() {  # <from> <to> <file>: the file changed in content only, and ev
 cmd_select() {
     local from="${1:?usage: suitemap.sh --select <from> <to>}" to="${2:?usage: suitemap.sh --select <from> <to>}"
     local -A MF=() MT=() sel=(); local tf tt F n why rev all=0 sh
-    local -a files SN
+    local -a files SN SS; local t
     if ! has "$from" || ! has "$to"; then echo "  no range $from..$to in this checkout: everything" >&2; echo all; return 0; fi
     if [ -n "${SUITEMAP_MAPFILE:-}" ]; then   # a what-if: this map file stands for the map at both ends (the fraction a map would have saved over past merges)
         tf=$(<"$SUITEMAP_MAPFILE") || { echo all; return 0; }; tt=$tf
@@ -192,7 +224,10 @@ cmd_select() {
             fi
         else
             suites_naming MF "$F"; suites_naming MT "$F"
-            if [ ${#SN[@]} -gt 0 ]; then pick "${SN[@]}"; why="named by the suites ${SN[*]}"
+            SS=(); if shared_code "$F"; then
+                while IFS= read -r t; do [[ $t == tests/*.sh && $t != tests/*/* ]] && { t=${t#tests/}; SS+=("${t%.sh}"); }; done < <(tests_naming "$to" "$F" 'tests/*.sh')
+            fi
+            if [ ${#SN[@]} -gt 0 ]; then pick "${SN[@]}" ${SS[@]+"${SS[@]}"}; why="named by the suites ${SN[*]}${SS[*]:+, and by the text of the suites ${SS[*]}}"
             elif match_any "$F" "${MT[none]-}"; then why="a none file: no suite needs it"
             else all=1; why="named by no suite and not none (unmapped): everything runs"; fi
         fi
@@ -201,6 +236,40 @@ cmd_select() {
     if [ "$all" = 1 ] || { [ ${#SUITES[@]} -gt 0 ] && [ ${#sel[@]} -eq ${#SUITES[@]} ]; }; then echo all; return 0; fi
     sh=""; for n in "${SUITES[@]}"; do [ -n "${sel[$n]+x}" ] && sh="${sh:+$sh }$n"; done
     echo "$sh"
+}
+
+# ---------------------------------------------------------------- --select-web
+cmd_select_web() {
+    local from="${1:?usage: suitemap.sh --select-web <from> <to>}" to="${2:?usage: suitemap.sh --select-web <from> <to>}"
+    local -A sel=(); local F t u m rev why all=0 n=0
+    local -a files tests named imp
+    if ! has "$from" || ! has "$to"; then echo "  no range $from..$to in this checkout: everything" >&2; echo all; return 0; fi
+    mapfile -t tests < <(g ls-tree --name-only "$to" web/tests/ 2>/dev/null | grep -E '^web/tests/test_[^/]*\.py$')
+    [ ${#tests[@]} -gt 0 ] || { echo "  no web/tests/test_*.py at $to: no web test" >&2; echo; return 0; }
+    mapfile -d '' -t files < <(g diff -z --name-only --no-renames "$from" "$to")
+    for F in ${files[@]+"${files[@]}"}; do
+        shared_code "$F" || continue
+        rev=$to; g cat-file -e "$to:$F" 2>/dev/null || rev=$from
+        if shellish "$F" "$rev" && comment_only "$from" "$to" "$F"; then echo "  $F: comments and blank lines only: no web test" >&2; continue; fi
+        mapfile -t named < <(tests_naming "$to" "$F" 'web/tests/*.py')
+        imp=(); why=""
+        for t in ${named[@]+"${named[@]}"}; do
+            if [[ $t == web/tests/test_*.py && $t != web/tests/*/* ]]; then sel[$t]=1; imp+=("${t#web/tests/}")
+            elif [ "$t" = web/tests/conftest.py ]; then all=1; why="conftest.py names it: every web test"
+            elif [[ $t == web/tests/*.py && $t != web/tests/*/* ]]; then   # a helper module: the test files that mention it by name
+                m=${t#web/tests/}; m=${m%.py}
+                while IFS= read -r u; do [ -n "$u" ] && { sel[$u]=1; imp+=("${u#web/tests/} (through $m)"); }; done \
+                    < <(g grep -l -P -e "(?<![A-Za-z0-9_])$m(?![A-Za-z0-9_])" "$to" -- 'web/tests/test_*.py' 2>/dev/null | sed 's/^[^:]*://')
+            fi
+        done
+        echo "  $F: ${why:-named by the web tests ${imp[*]:-none}}" >&2
+    done
+    n=${#sel[@]}
+    if [ "$all" = 1 ] || [ $((n * 2)) -gt ${#tests[@]} ]; then
+        [ "$all" = 1 ] || echo "  $n of ${#tests[@]} web test files name the change: most of them, so every web test runs" >&2
+        echo all; return 0
+    fi
+    for t in "${!sel[@]}"; do echo "${t#web/}"; done | LC_ALL=C sort | paste -sd' '
 }
 
 # ---------------------------------------------------------------- --measure
@@ -297,6 +366,7 @@ case "${1:-}" in
     --measure) shift; cmd_measure "$@"; exit $? ;;
     --check) cmd_check; exit $? ;;
     --select) shift; cmd_select "$@"; exit $? ;;
+    --select-web) shift; cmd_select_web "$@"; exit $? ;;
     -h|--help) awk 'NR==1{next} /^#/{print; next} {exit}' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "usage: suitemap.sh --measure [-j N] [-T secs] [suite…] | --check | --select <from> <to>" >&2; exit 2 ;;
+    *) echo "usage: suitemap.sh --measure [-j N] [-T secs] [suite…] | --check | --select <from> <to> | --select-web <from> <to>" >&2; exit 2 ;;
 esac
