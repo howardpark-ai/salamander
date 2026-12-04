@@ -595,10 +595,10 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           other session's list is emptied, done lines left from when it was the chat session included.
   list    the lines on the list, numbered ("nothing right now" when there are none); a done line and a ready line are marked; --json: the same as an array of
           {n, text, at, done, link, item, ready}, done, link, item and ready null when there is none. For the chat session, after the stored lines it also
-          prints the rows the strip derives on each read and never stores, each labeled "derived asked:" (the owner's last message with no reply while the
-          session is busy) or "derived ready:" (a reply no line marks): the text, then "(not stored; ...)". They have no number, so `done N` keeps indexing
-          the stored lines; --json adds them to the array as {"derived": "asked" or "ready", text, at, id, ...} as sala-web gives them (a ready one also has
-          ready, and no jump). Read-only, from sala-web's socket (SALA_WEB_SOCKET, else the runtime folder's sala-web/sala-web.sock): not reachable within 3 s, not
+          prints any row the strip derives on each read and never stores, labeled "derived asked:" or "derived ready:": the text, then "(not stored; ...)".
+          It has no number, so `done N` keeps indexing the stored lines; --json adds it to the array as {"derived": "asked" or "ready", text, at, id, ...} as
+          sala-web gives it (a ready one also has ready, and no jump). The current sala-web derives none (a question asked in the chat makes no row, and
+          every reply shows in the chat); an older one sent both. Read-only, from sala-web's socket (SALA_WEB_SOCKET, else the runtime folder's sala-web/sala-web.sock): not reachable within 3 s, not
           JSON, or on another chat session: nothing extra and nothing else changes.
 
   notify  the two reminders, for every session at once (--for NAME: one). A session whose OPEN line names an item (--item) that the board

@@ -4,7 +4,7 @@ Pure functions over what the server already reads, so each can be tested alone:
 
   cards(text, host)   the link cards under a message: a /mockup/<n> link of this site and a claude.ai artifact link (chatkeep.with_cards)
   waiting(board_doc, your_move)    the owner's moves: stackshot's whole Your move list (yourmove.py) when there is one, else the board feed (board.py's cache)
-  assemble(...)                    (its `motion` also carries the derived "asked" row, chatpending.py) the whole answer: whether a session is set, its name, whether it is live, sleeping or absent and works, the count of kept-back lines, the moves, the motion lines
+  assemble(...)                    (its `motion` is the session's own lines only: a question the owner asks in the chat makes no row) the whole answer: whether a session is set, its name, whether it is live, sleeping or absent and works, the count of kept-back lines, the moves, the motion lines
                                    (the strip's second list)
 
 No address is ever fetched from here and no file is read for a card: a /mockup/<n> card has no title (the page says "Canvas <n>"; the address answers a
@@ -19,7 +19,6 @@ from pathlib import Path
 
 from . import board as B
 from . import chatanswer as CA
-from . import chatpending as PD
 from . import chatturns as CT
 from . import itemref as IR
 from . import motion as MO
@@ -327,7 +326,7 @@ def answered(rows: list[dict], asks: tuple) -> set[tuple[str, int]]:
     (`demo#2386`, never the start of `demo#23860`), or hold the row's whole text (at least ASK_TEXT_MIN characters). Whoever sent the message does not
     matter and no message is read for who it is from. What is NOT enough: a reply that only mentions the item (the answer is never searched, only what
     was asked), a turn still running or one that ended with no text, a message from before the row was ready, and a reference two rows share (which of
-    the two it meant cannot be told, so neither is taken). A derived row (`derived`) is not read: it leaves by its own rule (chatpending.py)."""
+    the two it meant cannot be told, so neither is taken). A derived row (`derived`) is not read: there is none now."""
     refs: dict[str, int] = {}
     for r in rows:
         ref = _row_ref(r)
@@ -368,7 +367,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     delivery; this covers the moment between, and a removal that failed). `answers`: also leave out the ready rows the chat has answered (`answered`),
     and add their (text, at) to `answered_out` when a list is given (the caller removes those lines for good). `rendered_dir`: sala's state directory, with the delivered
     log (chatrendered.py): a stored line the chat answered is taken off only when the log shows the answer was drawn (chatanswer.py); None: the transcript alone."""
-    kept_today, kept_lines, floor, ask, asks = 0, 0, False, None, ()
+    kept_today, kept_lines, floor, asks = 0, 0, False, ()
     counts, replies = cache.setdefault("counts", {}), cache.setdefault("replies", {})   # apart: emptying the one leaves the other
     present = "absent"
     status = ""
@@ -387,16 +386,15 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 stamp = None
             hit = counts.get(str(path))
             if stamp is not None and hit is not None and hit[0] == stamp:
-                kept_today, floor, kept_lines, ask, asks = hit[1], hit[2], hit[3], hit[4], hit[5]
+                kept_today, floor, kept_lines, asks = hit[1], hit[2], hit[3], hit[4]
             elif stamp is not None:
                 turns, reached = CT.read_turns(path, now_ms, zone, strict)
                 kept_today, floor = CT.kept_today(turns, owner, midnight), not reached
                 kept_lines = CT.kept_today(turns, owner, midnight, with_taken=True)
-                ask = PD.asked(turns)   # the same read: the owner's last message with no reply (chatpending.py)
                 if len(counts) > 8:
                     counts.clear()
                 asks = asks_of(turns)
-                counts[str(path)] = (stamp, kept_today, floor, kept_lines, ask, asks)
+                counts[str(path)] = (stamp, kept_today, floor, kept_lines, asks)
     lines = MO.read_lines(motion_dir, name, web_base)
     lines = CA.sweep(motion_dir, name, lines, path, status in ("busy", "waiting"), owner, zone, now_ms, cache.setdefault("answered", {}), rendered_dir)   # chatanswer.py
     mine = []
@@ -429,9 +427,6 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 row["tapped"] = True
         out.append(row)
     motion = out
-    derived = PD.row(ask, status in ("busy", "waiting"), lines, now_ms)   # never stored, outside the 8-line limit of real lines
-    if derived is not None:
-        motion.append(derived)
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,
