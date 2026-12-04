@@ -261,7 +261,8 @@ def test_each_chevron_is_inside_its_tab_in_the_tab_colour_and_readable_in_both_p
 
 
 # ── the rows ─────────────────────────────────────────────────────────────────
-ROWS ="""(() => { const probe = (v) => { const i = document.createElement('i'); i.style.color = 'var(' + v + ')'; (document.querySelector('#chat-strip-onit-panel .wait-row') || document.body).append(i);   // in a card: its --warn and --waiting are the page's pulled toward the text colour, so the tone is read where the card holds them const c = getComputedStyle(i).color; i.remove(); return c; };
+# the tone probe sits in a card: its --warn and --waiting are the page's pulled toward the text colour, so the tone is read where the card holds them
+ROWS ="""(() => { const probe = (v) => { const i = document.createElement('i'); i.style.color = 'var(' + v + ')'; (document.querySelector('#chat-strip-onit-panel .wait-row') || document.body).append(i); const c = getComputedStyle(i).color; i.remove(); return c; };
   const warn = probe('--warn'), red = probe('--waiting'), tone = (n) => { const c = getComputedStyle(n).color; return c === warn ? 'amber' : c === red ? 'red' : ''; };
   const p = document.querySelector('#chat-strip-onit-panel'), shown = (n) => !!n && n.getClientRects().length > 0, sum = p.querySelector('.wait-sum');
   return { sum: shown(sum) ? sum.textContent : null, empty: shown(p.querySelector('.wait-empty')) ? p.querySelector('.wait-empty').textContent : null,
