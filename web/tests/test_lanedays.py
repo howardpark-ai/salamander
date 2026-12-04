@@ -268,16 +268,28 @@ def test_a_lane_that_spent_after_the_daily_count_shows_this_week_from_the_live_m
     answers = [{"weeks": [{"start": 100}], "rows": [["2026-10-22", "aws-platform", "m", "p", "a", "f", 1.0, 1, []]], "resetKnown": True},
                {"weeks": [{"start": 50}], "rows": [["2026-10-15", "aws-platform", "m", "p", "a", "f", 3.0, 1, []]], "resetKnown": True}]
     live_month = 4.0 + 132.48                                                # the record's 4.00 and the 132.48 spent since
-    got = LD.card_periods(record, "aws-platform", NOW, RESET, answers, live_month)
+    got = LD.card_periods(record, "aws-platform", NOW, RESET, answers, live_month, "2026-10")
     assert got["weekUsd"] == 133.48 and got["lastWeekUsd"] == 3.0
     # with no count since the record (or the live figure a little behind it) nothing is added
-    assert LD.card_periods(record, "aws-platform", NOW, RESET, answers, 4.0)["weekUsd"] == 1.0
-    assert LD.card_periods(record, "aws-platform", NOW, RESET, answers, 3.99)["weekUsd"] == 1.0
+    assert LD.card_periods(record, "aws-platform", NOW, RESET, answers, 4.0, "2026-10")["weekUsd"] == 1.0
+    assert LD.card_periods(record, "aws-platform", NOW, RESET, answers, 3.99, "2026-10")["weekUsd"] == 1.0
     # a lane with no hours at all in the record (the first dollars of the lane came after it) is no longer $0.00
-    assert LD.card_periods(record, "bedrock", NOW, RESET, [{"weeks": [{"start": 100}], "rows": [], "resetKnown": True}] * 2, 7.5)["weekUsd"] == 7.5
+    assert LD.card_periods(record, "bedrock", NOW, RESET, [{"weeks": [{"start": 100}], "rows": [], "resetKnown": True}] * 2, 7.5, "2026-10")["weekUsd"] == 7.5
     # a record that does not reach back to the month's start cannot say what the month held, so the week is the count's alone
     short = {**record, "from": int(ts(10, 5))}
-    assert LD.card_periods(short, "aws-platform", NOW, RESET, answers, live_month)["weekUsd"] == 1.0
+    assert LD.card_periods(short, "aws-platform", NOW, RESET, answers, live_month, "2026-10")["weekUsd"] == 1.0
+
+
+def test_a_month_figure_of_the_month_before_is_not_added_to_the_week():
+    # Nov 30th 05:00 KST record with $500 of November; the cached spend answer still holds November's $540 at Dec 1st 00:02 KST
+    now = ts(11, 30, 15, 2)
+    record = {"v": 1, "generated": int(ts(11, 29, 20)), "from": int(ts(10, 31, 15)), "hours": {"2026-11-10T00": {"aws-platform": 500.0}}}
+    answers = [{"weeks": [{"start": 100}], "rows": [["2026-11-29", "aws-platform", "m", "p", "a", "f", 100.0, 1, []]], "resetKnown": True},
+               {"weeks": [{"start": 50}], "rows": [], "resetKnown": True}]
+    reset = ts(12, 2, 5)
+    assert LD.card_periods(record, "aws-platform", now, reset, answers, 540.0, "2026-11")["weekUsd"] == 100.0      # last month's answer: ignored
+    assert LD.card_periods(record, "aws-platform", now, reset, answers, 540.0)["weekUsd"] == 100.0                 # no month named: ignored
+    assert LD.card_periods(record, "aws-platform", now, reset, answers, 3.0, "2026-12")["weekUsd"] == 103.0       # this month's answer: added
 
 
 def test_a_week_with_no_count_and_no_record_says_why_instead_of_a_dash():
