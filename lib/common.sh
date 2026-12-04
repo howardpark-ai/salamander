@@ -1847,6 +1847,42 @@ PY
     case "$rc" in 0|3|4|5) printf '%s\n' "$out"; return "$rc" ;; esac
     _lastline "$out${note:+ ($note)}"; return 1   # a copy that cannot answer says how old it is and that stackshot was asked first
 }
+# REGISTERED ON ANY BOARD. A session counts as registered when ANY board's project record lists it. The project record sala reads (`get projects-record`) is the first board's alone;
+# stackshot's merged roles list (`client.py get roles`: {generated, ids, sessions}, merged from every board's roles-own.json, an entry older than an hour dropped by the server; it has no board
+# field) holds every board's sessions. roles_list_has asks it with the same bound the list is read under everywhere else here (SALA_ROLES_FILE_MAX_AGE): a list that is missing, unreadable,
+# has no `generated` stamp or is older than that bound CANNOT ANSWER (rc 1), and a cannot-answer is never read as "not registered".
+roles_list_has() {  # <name> → rc 0 the fresh list names it (a key of `sessions` or of `ids`) · 3 a fresh list does not · 1 the list cannot answer (stdout: why)
+    local rr rc note
+    record_file_r rr roles; rc=$?; note=$REC_NOTE
+    if [ "$rc" != 0 ]; then echo "the roles list is missing or unreadable${REC_WHY:+ ($note)}"; return 1; fi
+    python3 -I - "$rr" "$SALA_ROLES_FILE_MAX_AGE" "$1" <<'PY'
+import datetime, json, sys
+path, max_age, name = sys.argv[1:4]
+def no(why): print(why); sys.exit(1)
+try:
+    d = json.load(open(path, encoding="utf-8"))
+    if not isinstance(d, dict) or not isinstance(d.get("sessions"), dict): no("the roles list has no sessions")
+    age = datetime.datetime.now(datetime.timezone.utc).timestamp() - datetime.datetime.fromisoformat(str(d["generated"]).replace("Z", "+00:00")).timestamp()
+    if age > float(max_age) or age < -60: no("the roles list is stale (written %d s ago)" % age)
+    ids = d.get("ids")
+    sys.exit(0 if name in d["sessions"] or (isinstance(ids, dict) and name in ids) else 3)
+except SystemExit: raise
+except KeyError: no("the roles list has no generated stamp")
+except Exception as e: no("the roles list is unreadable (%s)" % e)
+PY
+}
+project_record_agent_any() {  # <name> → project_record_agent "" <name> with the merged roles list (any board) also asked: rc 0 listed on any board (stdout as project_record_agent's) · 3 a fresh record AND a fresh roles list list it nowhere · 1 either cannot answer (the why), never 3. Only the unregistered watch and the spawn name check use it; the other callers of project_record_agent keep the first board's record alone
+    local out rc rout rrc
+    out=$(project_record_agent "" "$1"); rc=$?
+    if [ "$rc" != 3 ] && [ "$rc" != 1 ]; then printf '%s\n' "$out"; return "$rc"; fi
+    rout=$(roles_list_has "$1"); rrc=$?
+    case "$rrc" in
+        0) echo "listed on another board's record (stackshot's roles list)"; echo ""; return 0 ;;
+        3) printf '%s\n' "$out"; return "$rc" ;;
+    esac
+    if [ "$rc" = 1 ]; then printf '%s\n' "$out"; return 1; fi
+    echo "$rout"; return 1   # the project record says "on no project" but the roles list could not be read: that is no answer
+}
 # THE SPAWN GATE (lib/spawn.sh; docs/stackshot-contracts.md, interface 34): every agent session sala creates is on stackshot's project record BEFORE its pane
 # exists. stackshot answers first (the record, then the register call `client.py post project-agent … --sender sala-spawn`); the pane starts only on its yes. Rename and
 # retire are requests to stackshot too (rename_list_run above, retire_ask_first above). Every change is read back (agent_record_read_back below).

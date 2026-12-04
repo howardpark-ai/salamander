@@ -81,7 +81,7 @@ reset_fallback
 cap python3 "$KEY" status
 [ "$RC" = 0 ] && grep -q '^key: none' <<< "$OUT" && ok "status with no key: 'key: none'" || bad "status with no key: rc=$RC $OUT"
 cap python3 "$FORM" run "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn
-[ "$RC" = 0 ] && [ "$OUT" = "$(python3 "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn 2>&1 </dev/null)" ] && ok "no key: the client's own output and exit code, byte for byte" || bad "no key: rc=$RC out=$OUT"
+[ "$RC" = 0 ] && [ "$(grep -vF 'stackshot_form.py: the pass trade failed' <<< "$OUT")" = "$(python3 "$CLIENT" post project-agent projects/x some-agent --sender sala-spawn 2>&1 </dev/null)" ] && ok "no key: the client's own output and exit code, byte for byte (the wrapper's one line about the failed trade apart)" || bad "no key: rc=$RC out=$OUT"
 rec 'R[0]["credential"] == "machine-token" and R[0]["argv"][:2] == ["post", "project-agent"]' && ok "no key: the client got no pass" || bad "no key: the client was given a pass"
 [ "$(lines "$LOG")" = 1 ] && grep -q 'no key yet' "$LOG" && ok "no key: one log line says so" || bad "no key log: $(cat "$LOG" 2>/dev/null)"
 [ ! -d "$KEYD" ] && ok "no key: the wrapper made none" || bad "the wrapper made a key"
@@ -207,6 +207,7 @@ fb() {  # <name> <log keyword|-> <env assignments…> → the wrapper twice unde
     printf 'x\n' | env "$@" python3 "$FORM" run "$CLIENT" post project-agent projects/x a --sender sala-spawn > "$T/f.out" 2> "$T/f.err"; local rc=$?
     printf 'x\n' | env -u STACKSHOT_CLIENT_PASS python3 "$CLIENT" post project-agent projects/x a --sender sala-spawn > "$T/g.out" 2> "$T/g.err"; local drc=$?
     cat "$T/f.out" "$T/f.err" >> "$T/out/fb-$name.txt"
+    grep -vF 'stackshot_form.py: the pass trade failed' "$T/f.err" > "$T/f.err2"; if [ "$kw" = - ]; then cmp -s "$T/f.err" "$T/f.err2" || bad "$name: a switched-off pass printed the trade line"; fi; mv "$T/f.err2" "$T/f.err"   # the wrapper's own line about a failed trade is the one difference from the client's stderr; a deliberate switch-off prints none
     [ "$rc" = "$drc" ] && cmp -s "$T/f.out" "$T/g.out" && cmp -s "$T/f.err" "$T/g.err" && ok "$name: exit code and output are the client's own" || bad "$name: rc $rc vs $drc"
     rec 'R[0]["credential"]=="machine-token"' && ok "$name: the machine token (no pass in the client's environment)" || bad "$name: the client got a pass"
     if [ "$kw" = - ]; then

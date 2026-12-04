@@ -128,8 +128,8 @@ mkrec 5 delta-demo-main "$B"
 mkrec 5 delta-demo-main; : > "$POSTS"; uw SALA_UNREGISTERED_GRACE=0
 [ "$(nmiss)" = 1 ] && [ "$(nkeys)" = 1 ] && ok "missing again: a fresh episode posts again" || bad "fresh episode: posts=$(nmiss) keys=$(nkeys)"
 $T kill-session -t "=$B"; waitfor "! tmux has-session -t =$B 2>/dev/null" 20
-: > "$POSTS"; uw SALA_UNREGISTERED_GRACE=0
-[ "$(nmiss)" = 0 ] && [ "$(nkeys)" = 0 ] && ok "the pane is gone: its key is gone, nothing posted" || bad "gone: posts=$(nmiss) keys=$(nkeys) $(grep unreg "$WSTATE")"
+: > "$POSTS"; uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0   # three ticks without the pane (UNREG_ABSENT_TICKS)
+[ "$(nmiss)" = 0 ] && [ "$(nkeys)" = 0 ] && ok "the pane is gone for three ticks: its key is gone, nothing posted" || bad "gone: posts=$(nmiss) keys=$(nkeys) $(grep unreg "$WSTATE")"
 mk "$B" "$D1"; fake_up "$B"; reset
 mkdir -p "$SALA_STATE_DIR/side"; uw SALA_UNREGISTERED_GRACE=0
 [ "$(nkeys)" = 1 ] && ok "back (a new pane under the name): a key again" || bad "key: $(nkeys)"
@@ -200,19 +200,19 @@ echo "== r: registered on ANY board: the merged roles list counts, the project r
 mkrec 5 delta-demo-main; mkroles 5 "$B"    # the first board's record does not list $B; the second board's does (it is in the merged list)
 reset; uw SALA_UNREGISTERED_GRACE=0
 [ "$(nmiss)" = 0 ] && [ "$(ncant)" = 0 ] && [ "$(nkeys)" = 0 ] && ok "r1: a session only the second board lists is registered: no post, no key" || bad "r1: miss=$(nmiss) cant=$(ncant) keys=$(nkeys): $(slurp "$POSTS")"
-project_record_agent "" "$B" >/dev/null 2>&1; [ "$?" = 0 ] && ok "r1: project_record_agent (any project) says listed (0)" || bad "r1: project_record_agent rc=$?"
+project_record_agent_any "$B" >/dev/null 2>&1; [ "$?" = 0 ] && ok "r1: project_record_agent (any project) says listed (0)" || bad "r1: project_record_agent rc=$?"
 mkroles 5 some-other-name; reset; uw SALA_UNREGISTERED_GRACE=0
 [ "$(nmiss)" = 1 ] && ok "r1: a fresh list that lacks the name: unregistered, one post" || bad "r1: fresh list without it: miss=$(nmiss)"
-project_record_agent "" "$B" >/dev/null 2>&1; [ "$?" = 3 ] && ok "r1: and project_record_agent says on no project (3)" || bad "r1: rc=$?"
+project_record_agent_any "$B" >/dev/null 2>&1; [ "$?" = 3 ] && ok "r1: and project_record_agent says on no project (3)" || bad "r1: rc=$?"
 echo "== r: a stale, missing or broken roles list is could-not-check, never unregistered"
 for what in stale missing broken; do
     case "$what" in stale) mkroles 7200 some-other-name;; missing) rm -f "$SALA_ROLES_FILE";; broken) echo '{"generated": "2026-01-01T00:0' > "$SALA_ROLES_FILE";; esac
     reset; uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0
     [ "$(ncant)" = 1 ] && [ "$(nmiss)" = 0 ] && grep -q 'roles list' "$POSTS" && ok "r2: $what list: one could-not-check post naming the roles list, no per-pane post" || bad "r2: $what: cant=$(ncant) miss=$(nmiss): $(slurp "$POSTS")"
-    project_record_agent "" "$B" >/dev/null 2>&1; [ "$?" = 1 ] && ok "r2: $what list: project_record_agent cannot answer (1), not 3" || bad "r2: $what: rc=$?"
+    project_record_agent_any "$B" >/dev/null 2>&1; [ "$?" = 1 ] && ok "r2: $what list: project_record_agent cannot answer (1), not 3" || bad "r2: $what: rc=$?"
 done
-mkroles 7200 "$B"; project_record_agent "" "$B" >/dev/null 2>&1; [ "$?" = 1 ] && ok "r2: a stale list that names the session does not make it registered" || bad "r2: stale list naming it: rc=$?"
-echo '{"sessions": {}}' > "$SALA_ROLES_FILE"; project_record_agent "" "$B" >/dev/null 2>&1; [ "$?" = 1 ] && ok "r2: a list with no generated stamp cannot answer" || bad "r2: no generated: rc=$?"
+mkroles 7200 "$B"; project_record_agent_any "$B" >/dev/null 2>&1; [ "$?" = 1 ] && ok "r2: a stale list that names the session does not make it registered" || bad "r2: stale list naming it: rc=$?"
+echo '{"sessions": {}}' > "$SALA_ROLES_FILE"; project_record_agent_any "$B" >/dev/null 2>&1; [ "$?" = 1 ] && ok "r2: a list with no generated stamp cannot answer" || bad "r2: no generated: rc=$?"
 echo "== r: a spawn's name check counts a second board's name as taken; a list that cannot answer says so, it never frees a name as unregistered"
 mkroles 5 delta-demo-builder-2; mkrec 5 delta-demo-main
 nn=$("$SALA" spawn --suggest-name --project projects/delta-demo --role back --numbered-of "$B" 2>&1)
@@ -267,7 +267,7 @@ if [ -n "$TG" ] && [ -n "$SG" ] && [ "$TG" != "$SG" ] && sessions_py set "$SG" s
     grep -q 'panes this check could not read an answer for were not reported' "$POSTS" && ! grep -q 'no session was reported' "$POSTS" && ok "c: the line says the panes it could not read an answer for were not reported, and no longer claims that no session was reported" || bad "c: wording: $(slurp "$POSTS")"
     ! grep -qE '[0-9]{1,2}:[0-9]{2}|UTC|KST|20[0-9]{2}' "$POSTS" && ok "c: no time of day or zone in it" || bad "c: a time in the post: $(slurp "$POSTS")"
     : > "$POSTS"; mkrec 5 delta-demo-main "$B"
-    uw SALA_UNREGISTERED_GRACE=0
+    uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0   # the gone pane's key goes after three ticks, the listed pane's at once
     [ "$(nkeys)" = 0 ] && [ "$(nmiss)" = 0 ] && [ "$(ncant)" = 0 ] && ! grep -q '^unreg_record=' "$WSTATE" && ok "b: a readable record that lists the live pane: the keys of the listed pane and the gone pane go, nothing posted" || bad "b: readable again: keys=$(grep unreg "$WSTATE") miss=$(nmiss) cant=$(ncant)"
 else bad "f: could not set up the tagged panes: throwaway='$TG' side='$SG'"; fi
 
@@ -279,7 +279,7 @@ if [ -n "$TG" ] && [ -n "$SG" ]; then
     mkrec 3600 delta-demo-main    # stale
     hseed; uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0
     [ ! -s "$POSTS" ] && hkept && ok "b: stale record, only exempt live panes (the tagged throwaway and side session, and the exempt names): both keys kept, nothing posted" || bad "b: exempt only: posts=$(slurp "$POSTS") keys=$(grep unreg "$WSTATE")"
-    mkrec 5 delta-demo-main; uw SALA_UNREGISTERED_GRACE=0
+    mkrec 5 delta-demo-main; uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0
     [ "$(nkeys)" = 0 ] && ! grep -q '^unreg_record=' "$WSTATE" && [ ! -s "$POSTS" ] && ok "c: the same panes, a readable record: both keys go, nothing posted" || bad "c: readable again: keys=$(grep unreg "$WSTATE") posts=$(slurp "$POSTS")"
     $T kill-session -t "=$TG" 2>/dev/null; $T kill-session -t "=$SG" 2>/dev/null; waitfor "! tmux has-session -t =$TG 2>/dev/null && ! tmux has-session -t =$SG 2>/dev/null" 20
     mkrec 3600 delta-demo-main
@@ -290,7 +290,7 @@ $T kill-server 2>/dev/null; waitfor "! tmux has-session 2>/dev/null" 20   # no l
 mkrec 3600 delta-demo-main
 hseed; uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0
 [ ! -s "$POSTS" ] && hkept && ok "a: stale record, no live pane at all (empty scan): both keys kept, nothing posted" || bad "a: empty scan: posts=$(slurp "$POSTS") keys=$(grep unreg "$WSTATE")"
-mkrec 5 delta-demo-main; uw SALA_UNREGISTERED_GRACE=0
+mkrec 5 delta-demo-main; uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0; uw SALA_UNREGISTERED_GRACE=0
 [ "$(nkeys)" = 0 ] && ! grep -q '^unreg_record=' "$WSTATE" && [ ! -s "$POSTS" ] && ok "c: an empty scan and a readable record: both keys go, nothing posted" || bad "c: empty scan, readable: keys=$(grep unreg "$WSTATE") posts=$(slurp "$POSTS")"
 
 # only the outage post's key is seeded (no pane key): the empty-scan probe must still count it as a key it could delete, so a stale record keeps it and a readable one clears it

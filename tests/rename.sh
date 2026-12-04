@@ -697,7 +697,8 @@ echo "$out" | sed 's/^/    /' | cut -c1-260
     && ok "renamed with no stackshot call: no project-agent post, no record read" || bad "chat rename: rc=$rc calls=$(calls) (was $n0)"
 ended sala-test-side-k1 gamma-foo-kept && ok "the side record ended (retired, no was= line, no marker owed); the row: side fields cleared, project projects/foo, no_role=1, no role" || bad "chat state: $(kstate gamma-foo-kept)"
 # (c) the unregistered-session watch says nothing about it (a row with no_role is no agent to list), and does report an ordinary unlisted pane
-: > "$POSTS"; SALA_UNREGISTERED_GRACE=0 "$SALA" watch --unregistered >/dev/null 2>&1
+python3 -c 'import datetime,json;print(json.dumps({"generated":datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),"ids":{},"sessions":{}}))' > "$HOME/fresh-roles.json"   # the watch also asks the merged roles list (any board); a fresh one that names nobody
+: > "$POSTS"; SALA_ROLES_FILE="$HOME/fresh-roles.json" SALA_RECORD_LIVE=off SALA_UNREGISTERED_GRACE=0 "$SALA" watch --unregistered >/dev/null 2>&1
 grep -qF '*gamma-foo-control is live but not registered' "$POSTS" && ! grep -qF 'gamma-foo-kept' "$POSTS" \
     && ok "the watch posts about the control pane only, never about the renamed session" || bad "watch posts: $(grep -o '[a-z0-9-]* is live but not registered' "$POSTS" | tr '\n' ';')"
 # (d) no project on the record: the origin's row gives it

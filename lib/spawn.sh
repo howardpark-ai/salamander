@@ -241,7 +241,7 @@ PY
 }
 name_taken() {  # <name> → 0 when a tmux session or a live claude carries it, or any project's agents map in stackshot's record lists it
     side_name_taken "$1" && return 0
-    project_record_agent "" "$1" >/dev/null 2>&1 && return 0
+    project_record_agent_any "$1" >/dev/null 2>&1 && return 0
     return 1
 }
 numbered_name() {  # <page key> <lead> [except csv] → <base>-N, N the lowest number from 2 that is free (name_taken, and not in the except list); rc 1 when none fits
