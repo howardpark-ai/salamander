@@ -26,8 +26,8 @@
 #   notify    the item-closed notice (`notify`, `watch --motion`), the board and the inbox stubbed: a completed item's open line tells its session once (each
 #             session, one board read per item), marks the line and removes nothing; an open, unknown or absent item sends nothing; a repeat sends nothing; another
 #             item on the same line tells again; a refused push marks nothing and is retried; a board that cannot be read sends nothing and says so; --dry-run
-#   notify-log the delivered log (chat-rendered.log) gating the notice: no log, a log that began after the line and another session keep the old notice; a message drawn since
-#             the line holds it back; none drawn says the answer was not delivered; a strip row is no delivery
+#   notify-log the delivered log (chat-rendered.log) wording the notice: no log, a log that began after the line and another session keep the old notice; a message drawn since
+#             the line, even an unrelated one, leaves it sent with the old text; none drawn says the answer was not delivered; a strip row is no delivery
 #   add-item  `add --item` with the board stubbed: a completed item adds one more line ("that item is already completed"), the line is added, exit 0; an open,
 #             unknown or unreadable item and a machine with no client add nothing to the output; a line given a completed item as its new item says so too
 #             an open item whose mover is a lead session (-engineer) other than the chat session is refused (exit 2, nothing written, also for the item replaced on a
@@ -493,8 +493,8 @@ $S list --dry-run --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--dry-run o
 # nothing to do starts no read: no lines with an item
 rm -rf "$D"; : > "$T/reads.log"; $S add "Plain" --for chat-test >/dev/null; $N >/dev/null 2>&1
 [ ! -s "$T/reads.log" ] && ok "notify: no line with an item reads nothing" || bad "needless read"
-# the delivered log (<state>/chat-rendered.log) decides what a delivery is: with data for the line, a message of the chat session drawn since the line means
-# the notice is held back, and none drawn means it says so; with no log, a log that began after the line or another session, the notice is as it was
+# the delivered log (<state>/chat-rendered.log) decides what a delivery is: with data for the line, the notice is still sent (a drawn message is no proof the answer
+# was delivered) with its old text, and none drawn means it says so; with no log, a log that began after the line or another session, the notice is as it was
 rl() { python3 -I -c 'import datetime,sys; print(datetime.datetime.fromtimestamp(int(sys.argv[1]) + int(sys.argv[2])).astimezone().isoformat(timespec="seconds"))' "${SALA_MOTION_NOW:-$(date +%s)}" "$1"; }   # the suite's clock (SALA_MOTION_NOW) plus seconds
 R=$SALA_STATE_DIR/chat-rendered.log
 rm -rf "$D" "$R"; : > "$T/told.log"; echo completed > "$T/items/demo_1"
@@ -509,7 +509,7 @@ rm -rf "$D"; : > "$T/told.log"; $S add "Report R" --item "demo#1" --for chat-tes
 printf '%s\tchat-test\tu-new\tassistant\t0123456789ab\tlater\n' "$(rl 60)" >> "$R"
 out=$($N --dry-run 2>&1)
 $N >/dev/null 2>&1
-[ "$(told)" = 0 ] && has "$out" "would not tell chat-test" && ! grep -q '"told"' "$D/chat-test.json" && ok "notify: a message drawn since the line holds the notice back (the line stays, unmarked)" || bad "drawn: [$out] $(cat "$T/told.log")"
+[ "$(told)" = 1 ] && has "$out" "would tell chat-test" && ! has "$out" "would not tell" && grep -q "probably missed" "$T/told.log" && ! grep -q "was not delivered" "$T/told.log" && ok "notify: an unrelated message drawn since the line does not hold the notice back, and it does not claim the answer was not delivered" || bad "drawn: [$out] $(cat "$T/told.log")"
 printf '%s\tchat-test\tu-old\tassistant\t0123456789ab\tearlier\n%s\tchat-test\tr1\trow\t0123456789ab\tonly a row\n' "$(rl -3600)" "$(rl 90)" > "$R"
 $N >/dev/null 2>&1
 [ "$(told)" = 1 ] && ok "notify: a row of the strip is no delivery" || bad "row counted: $(cat "$T/told.log")"

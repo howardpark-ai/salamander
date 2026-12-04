@@ -50,7 +50,7 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         the session gets ONE message, once per line and item, as a warning: the line is still open although its item is closed, so an answer
                         was probably missed; if it was already given, mark the line done now, else give it in the chat now, then mark it done. The line is never
                         removed or marked done by it; the notice is remembered on the line ("told": the item id the notice was for), so a repeat pass sends nothing, and a line given another item is told again. A line whose
-                        item is open, that names none or that the board does not know sends nothing. The delivered log (chat-rendered.log, what the chat view drew) decides for the chat session's lines: a message of that session drawn since the line was added holds the notice back (the stale-line reminder still follows), and none drawn makes the notice say the answer was not delivered; with no log data for the line (no log, a line older than the log's oldest entry, a session other than the chat session) the notice is as it was. A board that cannot be read (no client, no token, a
+                        item is open, that names none or that the board does not know sends nothing. The notice is always sent. The delivered log (chat-rendered.log, what the chat view drew) only words it for the chat session's lines: when the log speaks for the line and no message of that session was drawn since the line was added, the notice says the answer was not delivered; otherwise (a message drawn, no log, a line older than the log's oldest entry, a session other than the chat session) the text is as it was and claims nothing about delivery. A board that cannot be read (no client, no token, a
                         refusal, no answer) sends no item notice: it is one log line, never a guess that the item is completed. --dry-run: says what it would send, sends and writes nothing.
                         The same pass sends the stale-line reminder, to the owning session only (nothing goes to the owner): an open line that has been open
                         for SALA_MOTION_STALE_AFTER seconds (10800, three hours; off or 0 turns it off) gets ONE message with its number, text and hours open: if
@@ -527,13 +527,9 @@ def notify(only, dry):
                     continue
                 if verdict != "completed":
                     continue
+                # the delivered log only words the notice (notice_text): it is always sent, as before the log. Any message of the chat session drawn since the line
+                # is too weak a sign of delivery to hold it back (an active chat always has one); no data in the log leaves shown None and the old text.
                 shown = rendered_since(session, row["at"])
-                if shown:
-                    # the delivered log shows the owner's screen drew a message of this session since the line: a delivery was made. No missed-answer notice;
-                    # the line stays and the stale-line reminder below still follows. (With no data in the log, shown is None and the notice goes as before.)
-                    if dry:
-                        log("would not tell %s: line %d (%s), item %s is closed, but the chat's delivered log shows %d message(s) drawn since" % (session, number, row["text"], item, shown))
-                    continue
                 due.add((session, row["text"]))
                 if dry:
                     log("would tell %s: line %d (%s) is still open although item %s is closed" % (session, number, row["text"], item))
