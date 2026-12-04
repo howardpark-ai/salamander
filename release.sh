@@ -12,8 +12,10 @@
 #   ./release.sh --sweep-queue [--dry-run]
 #                                 only the sweep, once: cancels the Actions runs of merge groups GitHub's queue dropped (event merge_group, queued or in
 #                                 progress, head not in the queue or branch gone, older than SALA_SWEEP_GRACE s, 600 by default); --dry-run prints what it would cancel.
-#                                 A release runs it after its enqueue and every 3 min of the queue wait. Cancels nothing when the queue cannot be read
-#                                 or an entry shows no head commit yet. Never changes a release's exit status.
+#                                 A release runs it after its enqueue and every 3 min of the queue wait. Cancels nothing when the queue cannot be read;
+#                                 an empty queue cancels only runs whose branch is gone; an entry with no head commit yet counts as live (its runs are kept);
+#                                 each gh call has a timeout (SALA_SWEEP_GH_TIMEOUT s, 120) and the sweep a deadline (SALA_SWEEP_TIMEOUT s, 300), then it stops.
+#                                 Never changes a release's exit status.
 #   ./release.sh --run [--merged] <pr>
 #                                 the steps themselves (what the unit runs):
 #                                 1. the PR is open and mergeable; 2. (the drift check of the production checkout is no longer here: it runs after the merge, step 5,
@@ -308,36 +310,46 @@ wait_queue() {
 
 # sweep_dropped_queue_runs [--dry-run]: cancel the Actions runs (event merge_group, queued or in progress) of merge groups GitHub's queue dropped when it rebuilt, so they stop
 # holding runner slots. A run is dropped when its head sha is no queue entry's headCommit, or when its branch (gh-readonly-queue/main/pr-<n>-<sha>) no longer exists (a clean 404 on
-# git/ref/heads/<branch>; any other answer keeps the run); a live entry's group has both. Cancels nothing when the queue cannot be read, has no data (no queue),
-# has an entry with no headCommit yet (a just-enqueued group may not show), or lists 50 entries (more may be live); touches only runs older than SALA_SWEEP_GRACE s (600), an empty queue
-# included. A cancel is `force-cancel` (a plain cancel left queued runs stuck as queued). Idempotent, so releases running at once may all sweep. Never fails: always returns 0.
+# git/ref/heads/<branch>; any other answer keeps the run); a live entry's group has both. An EMPTY queue (a good answer with no entry) is not proof alone: every run then needs
+# its branch confirmed gone (the same 404) before it is cancelled. An entry with no headCommit yet (a just-enqueued group) counts as live: the runs of its pull request (the
+# <n> in the branch name) are kept, and the sweep goes on for the others. Cancels nothing when the queue cannot be read or is malformed, has no data (no queue), or lists 50 entries
+# (more may be live); touches only runs older than SALA_SWEEP_GRACE s (600). Every gh call has a timeout (SALA_SWEEP_GH_TIMEOUT s, 120) and the whole sweep a deadline
+# (SALA_SWEEP_TIMEOUT s, 300): either one stops the sweep with one log line, cancelling nothing more. A cancel is `force-cancel` (a plain cancel left queued runs stuck as queued).
+# Idempotent, so releases running at once may all sweep. Never fails: always returns 0.
 sweep_dropped_queue_runs() {
-    local dry="${1:-}" q qs ip id sha mins live br ref
-    q="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){mergeQueue(branch:"main"){entries(first:50){nodes{headCommit{oid} pullRequest{number}}}}}}' \
-        -f o="${REPO%%/*}" -f n="${REPO##*/}" 2>/dev/null)" || return 0
-    qs="$(gh run list --repo "$REPO" --event merge_group --status queued --json databaseId,headSha,headBranch,createdAt --limit 100 2>/dev/null)" || return 0
-    ip="$(gh run list --repo "$REPO" --event merge_group --status in_progress --json databaseId,headSha,headBranch,createdAt --limit 100 2>/dev/null)" || return 0
+    local dry="${1:-}" q qs ip id sha mins live br ref rc t0=$SECONDS
+    sweep_gh() { local left=$(( ${SALA_SWEEP_TIMEOUT:-300} - (SECONDS - t0) )) each="${SALA_SWEEP_GH_TIMEOUT:-120}"; [ "$left" -gt 0 ] || return 124; [ "$left" -lt "$each" ] && each=$left; timeout "$each" gh "$@"; }
+    sweep_stop() { [ "$1" = 124 ] && say "sweep: a gh call timed out (or the sweep ran past its ${SALA_SWEEP_TIMEOUT:-300} s limit); stopped, nothing more cancelled"; return 0; }
+    q="$(sweep_gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){mergeQueue(branch:"main"){entries(first:50){nodes{headCommit{oid} pullRequest{number}}}}}}' \
+        -f o="${REPO%%/*}" -f n="${REPO##*/}" 2>/dev/null)" || { sweep_stop $?; return 0; }
+    qs="$(sweep_gh run list --repo "$REPO" --event merge_group --status queued --json databaseId,headSha,headBranch,createdAt --limit 100 2>/dev/null)" || { sweep_stop $?; return 0; }
+    ip="$(sweep_gh run list --repo "$REPO" --event merge_group --status in_progress --json databaseId,headSha,headBranch,createdAt --limit 100 2>/dev/null)" || { sweep_stop $?; return 0; }
     while read -r id sha mins live br; do
         [ -n "$id" ] || continue
-        if [ "$live" = 1 ]; then   # the group is a queue entry's: dropped all the same when its branch is gone (only a clean 404 says so; any other answer keeps the run)
+        if [ "$live" = 1 ]; then   # the group is a queue entry's (or the queue read empty): dropped all the same when its branch is gone (only a clean 404 says so; any other answer keeps the run)
             [ -n "$br" ] && [ "$br" != - ] || continue
-            ref="$(gh api "repos/$REPO/git/ref/heads/$br" 2>&1)" && continue
+            ref="$(sweep_gh api "repos/$REPO/git/ref/heads/$br" 2>&1)" && continue
+            rc=$?; [ "$rc" != 124 ] || { sweep_stop 124; return 0; }
             [[ "$ref" == *"HTTP 404"* ]] || continue
         fi
         if [ "$dry" = --dry-run ]; then say "would sweep dropped merge-queue run $id (${sha:0:7}, $mins min old)"; continue; fi
-        if gh api -X POST "repos/$REPO/actions/runs/$id/force-cancel" >/dev/null 2>&1; then say "swept dropped merge-queue run $id (${sha:0:7}, $mins min old)"
-        else say "sweep: cancelling merge-queue run $id failed; left alone"; fi
+        if sweep_gh api -X POST "repos/$REPO/actions/runs/$id/force-cancel" >/dev/null 2>&1; then say "swept dropped merge-queue run $id (${sha:0:7}, $mins min old)"
+        else rc=$?; [ "$rc" != 124 ] || { sweep_stop 124; return 0; }; say "sweep: cancelling merge-queue run $id failed; left alone"; fi
     done < <(Q="$q" QS="$qs" IP="$ip" GRACE_S="${SALA_SWEEP_GRACE:-600}" python3 -c '
-import datetime, json, os, time
+import datetime, json, os, re, time
 try:
     nodes = json.loads(os.environ["Q"])["data"]["repository"]["mergeQueue"]["entries"]["nodes"]
-    if len(nodes) >= 50 or any(n is None or not (n.get("headCommit") or {}).get("oid") for n in nodes): raise SystemExit
-    live = {n["headCommit"]["oid"] for n in nodes}
+    if len(nodes) >= 50 or any(n is None for n in nodes): raise SystemExit
+    live = {n["headCommit"]["oid"] for n in nodes if (n.get("headCommit") or {}).get("oid")}
+    pending = {int(n["pullRequest"]["number"]) for n in nodes if not (n.get("headCommit") or {}).get("oid")}   # no head commit yet: counts as live, its runs are kept
     runs = json.loads(os.environ["QS"]) + json.loads(os.environ["IP"])
     grace = int(os.environ["GRACE_S"])
     for r in runs:
         age = time.time() - datetime.datetime.fromisoformat(r["createdAt"].replace("Z", "+00:00")).timestamp()
-        if age >= grace: print(int(r["databaseId"]), r["headSha"], int(age // 60), int(r["headSha"] in live), r.get("headBranch") or "-")
+        m = re.search(r"/pr-(\d+)-", r.get("headBranch") or "")
+        if m and int(m.group(1)) in pending: continue
+        # an empty queue is no proof alone: every run is then treated as a live group, cancelled only when its branch is confirmed gone
+        if age >= grace: print(int(r["databaseId"]), r["headSha"], int(age // 60), int(r["headSha"] in live or not nodes), r.get("headBranch") or "-")
 except Exception: pass' 2>/dev/null)
     return 0
 }

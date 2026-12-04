@@ -59,6 +59,7 @@ case "$1 $2" in
                 echo "gh $1 $2 must not be used" >> "$FAKE_DIR/bad"; exit 1 ;;
     "pr checks") echo "gh $1 $2 must not be used" >> "$FAKE_DIR/bad"; exit 1 ;;
     "api -X") [[ "$*" == *"/force-cancel" ]] || { echo "unexpected: $*" >> "$FAKE_DIR/bad"; exit 1; }   # the sweep's cancel
+              [ -e "$FAKE_DIR/hangcancel" ] && exec sleep 30   # a cancel that never answers (the sweep's timeout must cut it)
               [ -e "$FAKE_DIR/cancelfail" ] && exit 1; exit 0 ;;
     "pr merge") exit 0 ;;
 esac
@@ -68,7 +69,8 @@ if [ "$1" = api ]; then   # gh api <path> -i [-H "If-None-Match: <etag>"]: heade
     if [ "$path" = graphql ]; then   # GitHub's merge queue: main's queue (mq: 1 or 0), the enqueue mutation, the PR's state and queue entry (gq.<n>.json, the n-th read or the last), the removal reason
         [ -e "$FAKE_DIR/gqfail" ] && { echo "gh: HTTP 502" >&2; exit 1; }
         case "$allargs" in
-            *"entries(first:50)"*)  [ -e "$FAKE_DIR/qentfail" ] && { echo "gh: HTTP 502" >&2; exit 1; }   # the sweep's read of the queue: qent.json (default: no queue data)
+            *"entries(first:50)"*)  [ -e "$FAKE_DIR/hangq" ] && exec sleep 30   # a queue read that never answers
+                                    [ -e "$FAKE_DIR/qentfail" ] && { echo "gh: HTTP 502" >&2; exit 1; }   # the sweep's read of the queue: qent.json (default: no queue data)
                                     cat "$FAKE_DIR/qent.json" 2>/dev/null || echo '{"data":{"repository":{"mergeQueue":null}}}'; exit 0 ;;
             *"mergeQueue(branch"*) n=$(nth mq); on="$(cat "$FAKE_DIR/mq.$n" 2>/dev/null || cat "$FAKE_DIR/mq" 2>/dev/null)"   # mq.<n>: what the n-th ask alone gets (1, 0 or err)
                                     [ "$on" = err ] && { echo "gh: HTTP 502" >&2; exit 1; }
@@ -849,11 +851,11 @@ reset; release --merged 21
 [ "$rc" = 0 ] && called "release.sh --run --merged 21\$" && [[ "$out" == *"deploys the already merged PR #21"* ]] && ok "release.sh --merged <pr>: the unit runs --run --merged <pr>" || bad "start --merged: rc=$rc calls=$(calls) $out"
 
 echo "== the sweep of dropped merge-queue runs (release.sh --sweep-queue, and after each enqueue)"
-# qent <headCommit oid or null>…: the queue's entries; runs <status> <id:sha:minutes old>…: the merge_group runs GitHub lists in that status
-qent() { local b="" o; for o in "$@"; do b="$b${b:+,}{\"headCommit\":$([ "$o" = null ] && echo null || echo "{\"oid\":\"$o\"}"),\"pullRequest\":{\"number\":1}}"; done
+# qent <headCommit oid or null[:pr number, 1 by default]>…: the queue's entries; runs <status> <id:sha:minutes old[:pr number, 1 by default]>…: the merge_group runs GitHub lists in that status
+qent() { local b="" o n; for o in "$@"; do n="${o#*:}"; [ "$n" = "$o" ] && n=1; o="${o%%:*}"; b="$b${b:+,}{\"headCommit\":$([ "$o" = null ] && echo null || echo "{\"oid\":\"$o\"}"),\"pullRequest\":{\"number\":$n}}"; done
          echo "{\"data\":{\"repository\":{\"mergeQueue\":{\"entries\":{\"nodes\":[$b]}}}}}" > "$FAKE_DIR/qent.json"; }
-runs() { local st="$1" b="" r id sha m at; shift
-         for r in "$@"; do IFS=: read -r id sha m <<< "$r"; at=$(date -u -d "$m minutes ago" +%FT%TZ); b="$b${b:+,}{\"databaseId\":$id,\"headSha\":\"$sha\",\"headBranch\":\"gh-readonly-queue/main/pr-1-$sha\",\"createdAt\":\"$at\"}"; done
+runs() { local st="$1" b="" r id sha m pr at; shift
+         for r in "$@"; do pr=1; IFS=: read -r id sha m pr <<< "$r"; pr="${pr:-1}"; at=$(date -u -d "$m minutes ago" +%FT%TZ); b="$b${b:+,}{\"databaseId\":$id,\"headSha\":\"$sha\",\"headBranch\":\"gh-readonly-queue/main/pr-$pr-$sha\",\"createdAt\":\"$at\"}"; done
          echo "[$b]" > "$FAKE_DIR/runs.$st.json"; }
 cancelled() { grep -c -- "-X POST repos/o/r/actions/runs/$1/force-cancel" "$FAKE_DIR/calls" || true; }
 LIVE=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; DROP=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -877,7 +879,16 @@ release --sweep-queue
 [ "$rc" = 0 ] && [ "$(cancelled 107)" = 0 ] && ok "sweep: the answer has no queue data: nothing cancelled" || bad "no data: rc=$rc calls=$(calls) $out"
 reset; qent; runs queued "108:$DROP:60" "109:$DROP:2"
 release --sweep-queue
-[ "$rc" = 0 ] && [ "$(cancelled 108)" = 1 ] && [ "$(cancelled 109)" = 0 ] && ok "sweep: an empty queue: an old run is cancelled, a young one still kept" || bad "empty queue: rc=$rc calls=$(calls) $out"
+[ "$rc" = 0 ] && [ "$(cancelled 108)" = 0 ] && [ "$(cancelled 109)" = 0 ] && ok "sweep: an empty queue alone cancels nothing while the run's branch still exists" || bad "empty queue: rc=$rc calls=$(calls) $out"
+reset; qent; runs queued "108:$DROP:60" "109:$DROP:2" "125:$LIVE:60"; printf '%s\n' "gh-readonly-queue/main/pr-1-$DROP" "gh-readonly-queue/main/pr-1-$LIVE" > "$FAKE_DIR/gone"
+release --sweep-queue
+[ "$rc" = 0 ] && [ "$(cancelled 108)" = 1 ] && [ "$(cancelled 125)" = 1 ] && [ "$(cancelled 109)" = 0 ] && ok "sweep: an empty queue: an old run whose branch is confirmed gone (404) is cancelled, a young one still kept" || bad "empty queue gone: rc=$rc calls=$(calls) $out"
+reset; qent; runs queued "126:$DROP:60"; : > "$FAKE_DIR/ref500"
+release --sweep-queue
+[ "$rc" = 0 ] && [ "$(cancelled 126)" = 0 ] && ok "sweep: an empty queue and a 500 on the branch read: nothing cancelled" || bad "empty queue 500: rc=$rc calls=$(calls) $out"
+reset; runs queued "127:$DROP:60"; echo '{"data":{"repository":{"mergeQueue":{"entries":{}}}}}' > "$FAKE_DIR/qent.json"; echo "gh-readonly-queue/main/pr-1-$DROP" > "$FAKE_DIR/gone"
+release --sweep-queue
+[ "$rc" = 0 ] && [ "$(cancelled 127)" = 0 ] && ok "sweep: a malformed queue answer cancels nothing even when a branch is gone" || bad "malformed: rc=$rc calls=$(calls) $out"
 reset; qent "$LIVE"; runs queued "110:$DROP:60"; : > "$FAKE_DIR/runsfail"
 release --sweep-queue
 [ "$rc" = 0 ] && [ "$(cancelled 110)" = 0 ] && ok "sweep: the run list fails: nothing cancelled" || bad "runs fail: rc=$rc calls=$(calls) $out"
@@ -899,12 +910,29 @@ release --sweep-queue
 reset; qent "$LIVE"; runs queued "121:$LIVE:60" "122:$LIVE:1"; echo "gh-readonly-queue/main/pr-1-$LIVE" > "$FAKE_DIR/gone"
 release --sweep-queue
 [ "$rc" = 0 ] && [ "$(cancelled 121)" = 1 ] && [ "$(cancelled 122)" = 0 ] && ok "sweep: the grace holds for the branch signal too" || bad "branch grace: rc=$rc calls=$(calls) $out"
+# an entry with no head commit counts as live: its pull request's runs are kept, the other dropped runs are still swept
+reset; qent "$LIVE" null:2; runs queued "130:$DROP:60:2" "131:$DROP:60:3" "132:$DROP:60:1"
+release --sweep-queue
+[ "$rc" = 0 ] && [ "$(cancelled 130)" = 0 ] && [ "$(cancelled 131)" = 1 ] && [ "$(cancelled 132)" = 1 ] && ok "sweep: an entry with no head commit is live: its run is kept and the sweep goes on for the dropped ones" || bad "null live: rc=$rc calls=$(calls) $out"
+reset; qent null:2; runs queued "133:$DROP:60:2" "134:$DROP:60:3"; echo "gh-readonly-queue/main/pr-2-$DROP" > "$FAKE_DIR/gone"
+release --sweep-queue
+[ "$rc" = 0 ] && [ "$(cancelled 133)" = 0 ] && [ "$(cancelled 134)" = 1 ] && ok "sweep: only an entry with no head commit: its run is kept, a run of another pull request is still swept" || bad "null only: rc=$rc calls=$(calls) $out"
 reset; qent "$LIVE" null; runs queued "123:$LIVE:60"; echo "gh-readonly-queue/main/pr-1-$LIVE" > "$FAKE_DIR/gone"
 release --sweep-queue
 [ "$(cancelled 123)" = 0 ] && ok "sweep: a null head commit cancels nothing even when a branch is gone" || bad "branch+null: $(calls)"
 reset; qent "$LIVE"; runs queued "124:$LIVE:60"
 release --sweep-queue
 [ "$(cancelled 124)" = 0 ] && ok "sweep: a live run with its branch is never cancelled" || bad "live: $(calls)"
+# timeouts: every gh call of the sweep is cut after SALA_SWEEP_GH_TIMEOUT s and the sweep after SALA_SWEEP_TIMEOUT s; a timeout stops it quietly (one line), never cancels on a partial read
+reset; qent "$LIVE"; runs queued "140:$DROP:60"; : > "$FAKE_DIR/hangq"
+t0=$SECONDS; SALA_SWEEP_GH_TIMEOUT=1 release --sweep-queue; el=$((SECONDS - t0))
+[ "$rc" = 0 ] && [ "$el" -lt 15 ] && [ "$(cancelled 140)" = 0 ] && ! called "run list" && [[ "$out" == *"timed out"* ]] && ok "sweep: a queue read that hangs is cut by the timeout: one line, nothing cancelled, rc 0" || bad "hang read: rc=$rc el=$el calls=$(calls) $out"
+reset; qent "$LIVE"; runs queued "141:$DROP:60" "142:$DROP:60"; : > "$FAKE_DIR/hangcancel"
+t0=$SECONDS; SALA_SWEEP_GH_TIMEOUT=1 release --sweep-queue; el=$((SECONDS - t0))
+[ "$rc" = 0 ] && [ "$el" -lt 15 ] && [ "$(cancelled 141)" = 1 ] && [ "$(cancelled 142)" = 0 ] && [[ "$out" == *"timed out"* ]] && ok "sweep: a cancel that hangs is cut by the timeout and the sweep stops (the next run is not tried)" || bad "hang cancel: rc=$rc el=$el calls=$(calls) $out"
+reset; qent "$LIVE"; runs queued "143:$DROP:60"
+SALA_SWEEP_TIMEOUT=0 release --sweep-queue
+[ "$rc" = 0 ] && ! called "^gh " && [[ "$out" == *"timed out"* ]] && ok "sweep: a spent deadline stops it before any gh call" || bad "deadline: rc=$rc calls=$(calls) $out"
 # the cadence: the fake sleep returns at once, so 600 s of queue wait at a 60 s poll is 10 looks: one sweep after the enqueue, then at 180, 360 and 540 s
 printf '#!/bin/bash\nexit 0\n' > "$HOME/bin/sleep"; chmod +x "$HOME/bin/sleep"
 reset; mqon; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; gq 1 OPEN - QUEUED 1; qent "$LIVE"
@@ -919,6 +947,9 @@ release --run 82
 reset; mqon; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; gq 1 OPEN - QUEUED 1; gq 2 MERGED "$QSHA"; qent "$LIVE"; runs queued "114:$DROP:60"; : > "$FAKE_DIR/cancelfail"
 release --run 82
 [ "$rc" = 0 ] && called "force-cancel" && called "^deploy.sh $" && [[ "$out" == *"cancelling merge-queue run 114 failed"* ]] && ok "a cancel that fails is logged and ignored: the release still deploys" || bad "cancel fail: rc=$rc calls=$(calls) $out"
+reset; mqon; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; gq 1 OPEN - QUEUED 1; gq 2 MERGED "$QSHA"; qent "$LIVE"; runs queued "144:$DROP:60"; : > "$FAKE_DIR/hangq"
+SALA_SWEEP_GH_TIMEOUT=1 release --run 82
+[ "$rc" = 0 ] && called "^deploy.sh $" && ok "a hanging sweep never hangs the release: it deploys" || bad "release hang: rc=$rc calls=$(calls) $out"
 
 echo "== usage"
 release; [ "$rc" = 2 ] && [[ "$out" == *"--merged <pr>"* ]] && [[ "$out" == *"ALREADY MERGED"* ]] && ok "no argument: the header with the merged mode, exit 2" || bad "help: rc=$rc $out"
