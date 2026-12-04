@@ -83,14 +83,14 @@ def test_the_longest_name_and_a_korean_one_are_kept(client, on):
 
 
 def test_a_request_that_is_not_signed_in_sets_nothing(client, on, source):  # noqa: F811
-    assert client.put("/api/account/name", json={"name": "HP"}).status_code == 401
-    assert client.put("/api/account/name", json={"name": "HP"}, headers={"cookie": "__Host-sala_signin=forged"}).status_code == 401
+    assert client.put("/api/account/name", json={"name": "HP"}).status_code == 403
+    assert client.put("/api/account/name", json={"name": "HP"}, headers={"cookie": "__Host-sala_signin=forged"}).status_code == 403
     assert not (client.app.state.settings.state_dir / "prefs.json").exists()
 
 
 def test_with_no_account_source_nobody_can_set_a_name(client, source, monkeypatch):  # noqa: F811
     monkeypatch.delenv(ACC.SOURCE_ENV, raising=False)
-    assert client.put("/api/account/name", json={"name": "HP"}, headers={"cookie": cookie()}).status_code == 401
+    assert client.put("/api/account/name", json={"name": "HP"}, headers={"cookie": cookie()}).status_code == 403
 
 
 def test_the_route_takes_json_from_its_own_site_only_and_is_a_put_only(client, on):

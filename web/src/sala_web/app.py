@@ -109,7 +109,7 @@ none itself):
                                   unset, the default) -> no call, email null. Read-only, no-store; a source that fails is a null email.
                                   With an address, "name" too: the display name saved for it, else the part of the address before the @
   PUT  /api/account/name          {"name": text}: save the display name of the signed-in account of this request (the sidebar header shows it); one line, at most
-                                  40 characters; "" takes the saved name away. Kept in state_dir/prefs.json under the address (displayNames); 401 when not signed in.
+                                  40 characters; "" takes the saved name away. Kept in state_dir/prefs.json under the address (displayNames); 403 when not signed in (never 401: signin.js takes that for the proxy's).
                                   PUT /api/prefs does not take displayNames, and GET /api/prefs does not give them
   GET  /api/usage?week=<0|1|2>    the Overview's Usage analysis tab (usage.py): what the Claude Code replies on THIS machine cost, at list prices, over one weekly
                                   range (0 = the running week, 1 and 2 = seven days back each; a week runs from one weekly reset of the subscription lane to the
@@ -3561,7 +3561,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(400, f'body must be {{"name": text}}, one line of at most {NAME_MAX} characters')
         email = (await run_in_threadpool(account.answer, request.headers.get("cookie"))).get("email")
         if not email:
-            return _err(401, "not signed in")
+            return _err(403, "not signed in")
         async with prefs_lock:
             prefs = await run_in_threadpool(_read_prefs, prefs_path)
             names = dict(prefs.get("displayNames") or {})

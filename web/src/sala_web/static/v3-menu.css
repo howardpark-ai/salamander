@@ -182,7 +182,7 @@ html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-name-btn:focus-visible { ou
 html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-name-v { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-name-edit { gap: 8px; padding-right: 8px; }
 html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-name-in {
-  flex: 1 1 auto; width: 80px; min-width: 0; box-sizing: border-box; min-height: 36px; padding: 0 8px; font: inherit; font-size: 16px; color: var(--text);
+  flex: 1 1 auto; width: 80px; min-width: 0; box-sizing: border-box; min-height: 36px; padding: 0 8px; font: inherit; font-size: 15px; color: var(--text);
   background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
 }
 html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-name-in:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
