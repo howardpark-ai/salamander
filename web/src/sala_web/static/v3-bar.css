@@ -19,9 +19,14 @@ html[data-ui="v3"] #v3-bar {
   align-items: start;
   box-sizing: border-box;
   min-height: 37px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--border);
+  background: var(--bar-bg);   /* a slight tint and a stronger line (style.css, --bar-*): the bar stands apart from the thread below it */
+  border-bottom: 1px solid var(--bar-line);
+  --hover: var(--bar-hover);   /* the buttons' and tabs' hover is drawn on the tint: the page's hover shade is as light as the tint itself */
 }
+/* what was drawn for a panel-coloured bar: a row of an open list is the text colour 10% into the fill it sits on (16% hovered), and the list's end cover is that fill, not the panel */
+html[data-ui="v3"] #v3-bar #chat-strip-wait { --strip-row: color-mix(in srgb, var(--text) 10%, var(--bar-bg)); --strip-row-hover: color-mix(in srgb, var(--text) 16%, var(--bar-bg)); }
+html[data-ui="v3"] #v3-bar #chat-strip-wait .wait { background: linear-gradient(to top, var(--bar-bg) 60%, transparent) bottom / 100% 48px no-repeat local, linear-gradient(to bottom, transparent, color-mix(in srgb, var(--text) 20%, transparent)) bottom / 100% 24px no-repeat scroll; }
+html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab.zero { color: var(--bar-faint); }
 /* The strip covers the bar's whole row and takes its columns over (subgrid): the tabs sit in the second, left of the label and the buttons, and an open list (a .wait panel)
    spans all four, so it is as wide as the bar, not as wide as the space the buttons leave. What shares the first row with the strip is placed in it by hand and is positioned
    (so it paints over the strip's own box and a press reaches it); the sheet is in the second row, under them. */
