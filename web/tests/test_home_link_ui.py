@@ -162,7 +162,7 @@ def test_the_keyboard_reaches_the_logo_and_it_has_a_focus_ring(served, browser, 
 
 
 LUMA = """(() => {
-  const rgb = (s) => (s.match(/[\\d.]+/g) || []).slice(0, 3).map(Number);
+  const rgb = (s) => (s.match(/[\\d.]+/g) || []).slice(0, 3).map(Number).map((v) => (/^color\\(srgb/.test(s) ? v * 255 : v)); // a color-mix() ground computes to color(srgb 0..1 ...), not rgb(0..255)
   const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
   const L = (c) => 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]);
   const ratio = (a, b) => { const x = L(a), y = L(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
