@@ -410,3 +410,11 @@ def test_the_hash_and_the_check_agree_for_an_astral_text_cut_at_the_limit(tmp_pa
     assert written == 1
     assert lines(tmp_path)[0][4] == CR.text_hash(text)
     assert run(tmp_path, "log", "--session", NAME, "--check", text)[0] == 0
+
+
+def test_the_page_runs_no_interval_so_no_page_holds_a_short_standing_timer():
+    src = (Path(__file__).resolve().parents[1] / "src" / "sala_web" / "static" / "chatrendered.js").read_text()
+    assert "setInterval" not in src          # the safety net is a timeout that re-arms itself, and only ticks fast in the chat view
+    tick = src[src.index("function tick()"):]
+    tick = tick[:tick.index("\n  }\n")]
+    assert "inChatView()" in tick and "visible()" in tick and "setTimeout(tick" in tick

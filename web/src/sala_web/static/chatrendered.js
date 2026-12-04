@@ -6,11 +6,11 @@
    when the tab shows; what was seen is sent when the tab hides or closes. The same code runs at 390 px and at 1280 px: it reads the DOM and the boxes the
    browser laid out, never a width. It takes nothing from app.js: the chat view is the one the body marks (body.chat-session), the thread is #chat, the
    strip's "On it" rows are #chat-strip .back-row (the line they were drawn from is row.line).
-   The look is by geometry, on the page's own events and a short timer, not by IntersectionObserver: that one is driven by painted frames, which a page the
+   The look is by geometry, on the page's own events and a short self-re-arming timeout (only while the chat view is open and visible), not by IntersectionObserver: that one is driven by painted frames, which a page the
    browser throttles (a web view, a window behind another) does not always get, and "in view" has to be answered then too. */
 (() => {
   "use strict";
-  const ENDPOINT = "api/chat/rendered", WAIT = 1500, EVERY = 600, BATCH = 50, MAX_TRIES = 3, MIN_OPACITY = 0.1;
+  const ENDPOINT = "api/chat/rendered", WAIT = 1500, EVERY = 600, IDLE = 2000, BATCH = 50, MAX_TRIES = 3, MIN_OPACITY = 0.1;
   const reported = new Set();   // keys of what this page load has already sent (or queued): one report per message per load
   const queue = new Map();      // key -> { key, id, kind, text, at, node, tries }: seen in view, not sent yet
   const last = { status: 0, items: 0 };   // the answer to the last report: for the tests
@@ -87,6 +87,14 @@
     if (!looking) looking = setTimeout(look, 80);   // a scroll, a draw or a resize is looked at once it has settled
   }
 
+  /* the short safety net: a timeout that re-arms itself (never a repeating interval: no standing short one on any page). It looks every EVERY ms only while the
+     chat view is open and the tab is visible; otherwise it re-arms slowly, and the visibilitychange handler looks at once when the tab shows. */
+  function tick() {
+    const on = inChatView() && visible();
+    if (on) later();
+    setTimeout(tick, on ? EVERY : IDLE);
+  }
+
   function body(items) {
     return JSON.stringify({ items: items.map((q) => {
       const live = q.node && q.node.isConnected ? describe(q.node, true) : null;   // the text as it stands now (a streaming reply has settled), else as it was seen
@@ -128,7 +136,7 @@
       else later();
     });
     addEventListener("pagehide", () => { if (queue.size) flush(true); });
-    setInterval(later, EVERY);
+    tick();
     later();
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
