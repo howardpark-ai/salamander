@@ -9,6 +9,11 @@
 #                                 other way, below
 #   ./release.sh --merged <pr>    the same start, but the PR must already be merged: an open one is refused, never merged
 #   ./release.sh --status [<pr>]  the unit's state and the log's tail (the latest release when no pr is given)
+#   ./release.sh --sweep-queue [--dry-run]
+#                                 only the sweep, once: cancels the Actions runs of merge groups GitHub's queue dropped (event merge_group, queued or in
+#                                 progress, head not in the queue or branch gone, older than SALA_SWEEP_GRACE s, 600 by default); --dry-run prints what it would cancel.
+#                                 A release runs it after its enqueue and every 3 min of the queue wait. Cancels nothing when the queue cannot be read
+#                                 or an entry shows no head commit yet. Never changes a release's exit status.
 #   ./release.sh --run [--merged] <pr>
 #                                 the steps themselves (what the unit runs):
 #                                 1. the PR is open and mergeable; 2. (the drift check of the production checkout is no longer here: it runs after the merge, step 5,
@@ -35,7 +40,7 @@
 #   (when=, pr=, reason=, one per line). While it exists a release still merges its PR but reports "merged, not deployed: deploys paused" and exits 0: only the deploy is skipped.
 #   A deploy refused before it touched the checkout (drift, a lock, no fetch) pauses nothing. The way out: `release.sh deploy --resume`, then `release.sh --merged <pr>` for a
 #   merged PR; or `release.sh --merged <pr>` alone for a later green one: a release of an already merged PR is never held by the pause, deploys when main's checks on its
-#   commit pass, and a deploy that succeeds removes the file itself. CONTRIBUTING.md, What a deploy does.
+#   commit pass, and a deploy that moved the checkout (not `changed: nothing`) removes the file itself; `when=` is UTC, like the log. CONTRIBUTING.md, What a deploy does.
 #   The queue marker: while it waits on an open PR (checks, then the queue) the run keeps <state>/releases/queue/pr-<n> (pr, head, state=checks|queued, pid, since, updated) and removes it when it ends; a marker whose pid is dead is stale (docs/merge-queues.md).
 #   ONE RETRY of the queue, once per release run: a PR removed because the merge group failed its required checks (GitHub's removal reason `failed_checks`, no
 #   other) is put in the queue again when all of this, read again after the removal, holds: the merge group GitHub removed it with was built from the queued head
@@ -276,7 +281,7 @@ print(WORDS.get(raw.lower(), raw).replace(" FAILED ", " failed ").replace(" done
 # QUEUE_WAIT s have passed (3). GitHub shows a new entry a moment late and a merged PR a moment after its entry is gone, so "left the queue" is believed on the second look after the entry was seen,
 # and "never showed" on the third look without it. A look that cannot be read is waited out like a pending one.
 wait_queue() {
-    local waited=0 seen=0 absent=0 said=-1
+    local waited=0 seen=0 absent=0 said=-1 swept=0
     gq_checks=0 gq_mg=- gq_parents=- gq_at=0
     while :; do
         if ghq_read "$1"; then
@@ -291,11 +296,50 @@ wait_queue() {
                 else removed_why="the PR did not show in the merge queue after the enqueue call and is not merged"; fi
                 return 1
             fi
-            if [ -n "$gq_entry" ] && { [ "$said" -lt 0 ] || [ $((waited - said)) -ge 300 ]; }; then said=$waited; say "in the merge queue ($gq_entry): $((waited/60)) min since the enqueue, up to $((QUEUE_WAIT/60)) min"; fi
+            if [ -n "$gq_entry" ] && { [ "$said" -lt 0 ] || [ $((waited - said)) -ge 300 ]; }; then
+                said=$waited; say "in the merge queue ($gq_entry): $((waited/60)) min since the enqueue, up to $((QUEUE_WAIT/60)) min"
+            fi
+            if [ "$waited" -gt 0 ] && [ $((waited - swept)) -ge 180 ]; then swept=$waited; sweep_dropped_queue_runs || true; fi   # every 3 min; the sweep right after the enqueue is the one at 0
         fi
         [ "$waited" -lt "$QUEUE_WAIT" ] || return 3
         sleep "$POLL"; waited=$((waited + POLL))
     done
+}
+
+# sweep_dropped_queue_runs [--dry-run]: cancel the Actions runs (event merge_group, queued or in progress) of merge groups GitHub's queue dropped when it rebuilt, so they stop
+# holding runner slots. A run is dropped when its head sha is no queue entry's headCommit, or when its branch (gh-readonly-queue/main/pr-<n>-<sha>) no longer exists (a clean 404 on
+# git/ref/heads/<branch>; any other answer keeps the run); a live entry's group has both. Cancels nothing when the queue cannot be read, has no data (no queue),
+# has an entry with no headCommit yet (a just-enqueued group may not show), or lists 50 entries (more may be live); touches only runs older than SALA_SWEEP_GRACE s (600), an empty queue
+# included. A cancel is `force-cancel` (a plain cancel left queued runs stuck as queued). Idempotent, so releases running at once may all sweep. Never fails: always returns 0.
+sweep_dropped_queue_runs() {
+    local dry="${1:-}" q qs ip id sha mins live br ref
+    q="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){mergeQueue(branch:"main"){entries(first:50){nodes{headCommit{oid} pullRequest{number}}}}}}' \
+        -f o="${REPO%%/*}" -f n="${REPO##*/}" 2>/dev/null)" || return 0
+    qs="$(gh run list --repo "$REPO" --event merge_group --status queued --json databaseId,headSha,headBranch,createdAt --limit 100 2>/dev/null)" || return 0
+    ip="$(gh run list --repo "$REPO" --event merge_group --status in_progress --json databaseId,headSha,headBranch,createdAt --limit 100 2>/dev/null)" || return 0
+    while read -r id sha mins live br; do
+        [ -n "$id" ] || continue
+        if [ "$live" = 1 ]; then   # the group is a queue entry's: dropped all the same when its branch is gone (only a clean 404 says so; any other answer keeps the run)
+            [ -n "$br" ] && [ "$br" != - ] || continue
+            ref="$(gh api "repos/$REPO/git/ref/heads/$br" 2>&1)" && continue
+            [[ "$ref" == *"HTTP 404"* ]] || continue
+        fi
+        if [ "$dry" = --dry-run ]; then say "would sweep dropped merge-queue run $id (${sha:0:7}, $mins min old)"; continue; fi
+        if gh api -X POST "repos/$REPO/actions/runs/$id/force-cancel" >/dev/null 2>&1; then say "swept dropped merge-queue run $id (${sha:0:7}, $mins min old)"
+        else say "sweep: cancelling merge-queue run $id failed; left alone"; fi
+    done < <(Q="$q" QS="$qs" IP="$ip" GRACE_S="${SALA_SWEEP_GRACE:-600}" python3 -c '
+import datetime, json, os, time
+try:
+    nodes = json.loads(os.environ["Q"])["data"]["repository"]["mergeQueue"]["entries"]["nodes"]
+    if len(nodes) >= 50 or any(n is None or not (n.get("headCommit") or {}).get("oid") for n in nodes): raise SystemExit
+    live = {n["headCommit"]["oid"] for n in nodes}
+    runs = json.loads(os.environ["QS"]) + json.loads(os.environ["IP"])
+    grace = int(os.environ["GRACE_S"])
+    for r in runs:
+        age = time.time() - datetime.datetime.fromisoformat(r["createdAt"].replace("Z", "+00:00")).timestamp()
+        if age >= grace: print(int(r["databaseId"]), r["headSha"], int(age // 60), int(r["headSha"] in live), r.get("headBranch") or "-")
+except Exception: pass' 2>/dev/null)
+    return 0
 }
 
 # enqueue <pr> <head>: put the PR in the queue, pinned to <head> (the node id is ghq_target's $gq_prid). Returns when GitHub accepted it, or when the call
@@ -510,6 +554,7 @@ except Exception: print("?")')"
                 since="$(date +%s)"; [ "$since" -gt "$first_at" ] || since=$((first_at + 1))
                 enqueue "$pr" "$head_sha"
                 q_write queued "$head_sha"
+                sweep_dropped_queue_runs || true
                 wait_queue "$pr" "$since"; rcq=$?
                 case "$rcq" in
                     0) break ;;
@@ -560,7 +605,7 @@ except Exception: print("?")')"
     not_deployed() { say "merged, not deployed: $1"; tell "[release] PR #$pr merged, not deployed: $1 — $title · log $log"; }
     [ -n "$live_sha" ] || { not_deployed "neither GitHub nor this checkout names the merge commit of PR #$pr, so there is nothing to pin the deploy to (release.sh --merged $pr deploys it once it shows)"; return 0; }
     msha="${live_sha:0:7}"
-    # A deploy pause (docs/merge-queues.md, Deploys): the merge goes through, the deploy waits. A release of an already merged PR is the by-hand
+    # A deploy pause (CONTRIBUTING.md, What a deploy does): the merge goes through, the deploy waits. A release of an already merged PR is the by-hand
     # way past it: it deploys when main's checks on its commit pass, and a deploy that succeeds clears the pause.
     deploy_paused_why() {
         [ "$mode" = open ] && [ -f "$PAUSE" ] || return 1
@@ -585,8 +630,9 @@ except Exception: print("?")')"
         printf 'when=%s\npr=%s\nreason=%s\n' "$(date -u +%FT%TZ)" "$pr" "$(echo "$why" | tr '\n\r' '  ' | cut -c1-300 | sed 's/ *$//')" > "$PAUSE.tmp" && mv -f "$PAUSE.tmp" "$PAUSE"
         fail "deploy" "$why (main is merged; the production checkout is at $sha; deploys are paused: release.sh deploy --resume lifts it, or release.sh --merged <pr> of a later green commit deploys)"
     fi
-    if [ -f "$PAUSE" ]; then rm -f "$PAUSE"; say "this deploy succeeded: the deploy pause is lifted"; fi
     changed="$(echo "$out" | sed -n 's/^changed: //p' | tail -1)"; changed="${changed:-see the log}"
+    # only a deploy that moved the checkout to the pinned commit lifts the pause: one that changed nothing (the checkout was already at or past it) proves nothing about the failure that wrote it
+    if [ -f "$PAUSE" ] && [ "$changed" != nothing ]; then rm -f "$PAUSE"; say "this deploy succeeded: the deploy pause is lifted"; fi
     say "done: $sha — $changed"
     report_live "$pr" "$live_sha"
     # a deploy that changed nothing (the production checkout was already at origin/main: deploy.sh printed "changed: nothing") tells the
@@ -606,6 +652,8 @@ case "${1:-}" in
         case "$st" in active|activating|deactivating) ;; *) st=finished ;; esac
         echo "unit salamander-release-$pr: $st"
         tail -n 15 "$LOGDIR/pr-$pr.log" 2>/dev/null ;;
+    --sweep-queue)
+        case "${2:-}" in ''|--dry-run) sweep_dropped_queue_runs "${2:-}"; exit 0 ;; *) echo "usage: release.sh --sweep-queue [--dry-run]" >&2; exit 2 ;; esac ;;
     deploy)
         case "${2:-}" in
             --resume)
@@ -613,7 +661,7 @@ case "${1:-}" in
                 else echo "deploys were not paused ($PAUSE does not exist)"; fi ;;
             *) echo "usage: release.sh deploy --resume" >&2; exit 2 ;;
         esac ;;
-    ''|-h|--help) sed -n '2,44p' "$0"; exit 2 ;;
+    ''|-h|--help) sed -n '2,75p' "$0"; exit 2 ;;
     *)
         flag=; [ "$1" = --merged ] && { flag=--merged; shift; }
         pr="${1:-}"; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: release.sh [--merged] <pr> | --status [pr] | --run [--merged] <pr> | deploy --resume" >&2; exit 2; }
