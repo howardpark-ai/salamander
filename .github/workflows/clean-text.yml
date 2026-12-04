@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   clean-text:
-    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: reads text and runs one python3 script (tests.yml, WHERE THE JOBS RUN); unset or empty it is a hosted runner
+    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON('["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: reads text and runs one python3 script (tests.yml, WHERE THE JOBS RUN); unset or empty it is a hosted runner; a merge-queue entry (GitHub's queue, or a push to queue/**) is hosted
     timeout-minutes: 70
     steps:
       - name: scratch goes to the runner's temp folder

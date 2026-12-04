@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   smoke-linux:
-    runs-on: ${{ fromJSON(vars.HEAVY_RUNNER || '["ubuntu-latest"]') }}   # heavy: the long run (tests.yml, WHERE THE JOBS RUN); unset or empty it is a hosted runner. smoke-macos below stays on macos-latest
+    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON('["ubuntu-latest"]') || fromJSON(vars.HEAVY_RUNNER || '["ubuntu-latest"]') }}   # heavy: the long run (tests.yml, WHERE THE JOBS RUN); unset or empty it is a hosted runner, and a merge-queue entry (GitHub's queue, or a push to queue/**) is always hosted. smoke-macos below stays on macos-latest
     timeout-minutes: 70
     steps:
       - name: scratch goes to the runner's temp folder
