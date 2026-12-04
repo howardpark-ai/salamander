@@ -168,9 +168,11 @@ jobs:
           tools: tmux lsof
           python: "3.14"
           uv: "true"
-      - name: on a GitHub-hosted runner only, web/.venv for tests/neutral-install.sh (its web check runs offline from a warm uv cache, which a bare runner has not)
-        if: runner.environment == 'github-hosted' && steps.plan.outputs.run == 'true'
-        run: if [ -f web/pyproject.toml ]; then cd web && uv sync --frozen; fi
+      - name: on every runner, web/.venv for tests/neutral-install.sh (its web check runs offline from a warm uv cache; a self-hosted runner's cache is not guaranteed warm, so this online sync warms it and web/.venv)
+        if: steps.plan.outputs.run == 'true'
+        run: |
+          command -v uv >/dev/null || { echo "missing on the runner: uv (a self-hosted runner has it on PATH, ~/.local/bin)"; exit 1; }
+          if [ -f web/pyproject.toml ]; then cd web && uv sync --frozen; fi
       - name: what the suites need (tmux; cc for the fake claude; python3; lsof and flock for the process and lock helpers)
         if: steps.plan.outputs.run == 'true'
         run: |
