@@ -958,7 +958,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
             motion_dir=settings.motion_dir, board_doc=board_doc, cache=chat_cache, your_move=your_move, group=group, web_base=settings.stackshot_web,
-            taps=taps, answers=answers, answered_out=answered_out))
+            taps=taps, answers=answers, answered_out=answered_out, rendered_dir=settings.sala_state_dir))
 
     async def _is_open_ready_row(name: str, line: str, at: int, ready: int) -> bool:
         """Whether (line, at) is a ready row the strip shows now with this ready time: a stored open ready line, or the current derived ready row."""

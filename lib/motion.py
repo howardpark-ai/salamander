@@ -17,7 +17,7 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         it through, and is for the one case where the owner asked you for this answer in his last message and it comes within about an hour;
                         otherwise drop --item or the line and keep the job on the item. --asked with no --item, or with an item that is not a lead's, does nothing
                         A line with no --item that ends in "(session-name)", the peer the question went to, goes by itself when a turn that session's message
-                        started has a reply shown in the chat at or after the line was added (sala-web takes it off on its next read of the chat, one `answered`
+                        started has a reply shown in the chat at or after the line was added and the delivered log shows the owner's screen drew that reply (no log data for the line: the transcript alone decides) (sala-web takes it off on its next read of the chat, one `answered`
                         line in motion.log); `done` still works, and every other line (no such ending, an item, ready) stays until its session ends it
   done "<line>" | N [--link URL]
                         mark one done, by its exact text or its number in `list`. For any session but the chat session the line is taken off (no page
@@ -50,7 +50,7 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         the session gets ONE message, once per line and item, as a warning: the line is still open although its item is closed, so an answer
                         was probably missed; if it was already given, mark the line done now, else give it in the chat now, then mark it done. The line is never
                         removed or marked done by it; the notice is remembered on the line ("told": the item id the notice was for), so a repeat pass sends nothing, and a line given another item is told again. A line whose
-                        item is open, that names none or that the board does not know sends nothing. A board that cannot be read (no client, no token, a
+                        item is open, that names none or that the board does not know sends nothing. The notice is always sent. The delivered log (chat-rendered.log, what the chat view drew) only words it for the chat session's lines: when the log speaks for the line and no message of that session was drawn since the line was added, the notice says the answer was not delivered; otherwise (a message drawn, no log, a line older than the log's oldest entry, a session other than the chat session) the text is as it was and claims nothing about delivery. A board that cannot be read (no client, no token, a
                         refusal, no answer) sends no item notice: it is one log line, never a guess that the item is completed. --dry-run: says what it would send, sends and writes nothing.
                         The same pass sends the stale-line reminder, to the owning session only (nothing goes to the owner): an open line that has been open
                         for SALA_MOTION_STALE_AFTER seconds (10800, three hours; off or 0 turns it off) gets ONE message with its number, text and hours open: if
@@ -381,7 +381,50 @@ def read_item_record(cmd, item, timeout=ITEM_TIMEOUT):
     return ("completed" if status == "completed" else "open"), "", (mover.strip() if isinstance(mover, str) else "")
 
 
-def notice_text(session, row, number):
+RENDERED_LOG = "chat-rendered.log"
+
+
+def rendered_since(session, at):
+    """What the delivered log (<state>/chat-rendered.log and .1, web/src/sala_web/chatrendered.py) holds for `session` from `at` (epoch seconds) on:
+    the number of `assistant` messages the chat view drew then, or None when the log cannot speak for that moment. It cannot when it has no line at all
+    (no page ever reported) or its oldest line, of any session, is newer than `at` (the log began at 01:24 KST on Dec 5th 2026): the caller then keeps the
+    behavior it had before the log, which never looked at it. The state folder is SALA_STATE_DIR, else the one folder() uses (the tests set it)."""
+    state = os.environ.get("SALA_STATE_DIR") or os.path.join(
+        os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "salamander")
+    if not session or session != chat_session():
+        return None
+    began, n = None, 0
+    for fn in (RENDERED_LOG + ".1", RENDERED_LOG):
+        try:
+            f = open(os.path.join(state, fn), encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with f:
+            for line in f:
+                c = line.rstrip("\n").split("\t")
+                if len(c) < 5:
+                    continue
+                try:
+                    t = datetime.datetime.fromisoformat(c[0])
+                except ValueError:
+                    continue
+                if t.tzinfo is None:
+                    continue
+                ts = t.timestamp()
+                began = ts if began is None or ts < began else began
+                if c[1] == session and c[3] == "assistant" and ts >= at:
+                    n += 1
+    if began is None or at < began:
+        return None
+    return n
+
+
+def notice_text(session, row, number, shown=None):
+    if shown == 0:
+        return ("[sala motion] Your \"On it\" line %d (%s) is still open although its item %s is closed, and the chat's delivered log shows that no message of yours "
+                "has been drawn on the owner's screen since the line was added: the answer was not delivered. Give the answer in the chat now, then mark the line done with `salamander motion done %d`. "
+                "(An automatic message from salamander, not from the owner. It is sent once for this line and item, and salamander never removes the line itself.)"
+                % (number, row["text"], row["item"], number))
     return ("[sala motion] Your \"On it\" line %d (%s) is still open although its item %s is closed, so an answer was probably missed: "
             "if you already gave the answer in the chat, mark the line done now with `salamander motion done %d`; otherwise give the answer in the chat now, then mark it done. "
             "(An automatic message from salamander, not from the owner. It is sent once for this line and item, and salamander never removes the line itself.)"
@@ -484,11 +527,14 @@ def notify(only, dry):
                     continue
                 if verdict != "completed":
                     continue
+                # the delivered log only words the notice (notice_text): it is always sent, as before the log. Any message of the chat session drawn since the line
+                # is too weak a sign of delivery to hold it back (an active chat always has one); no data in the log leaves shown None and the old text.
+                shown = rendered_since(session, row["at"])
                 due.add((session, row["text"]))
                 if dry:
                     log("would tell %s: line %d (%s) is still open although item %s is closed" % (session, number, row["text"], item))
                     continue
-                ok, why = send(tell_cmd, session, notice_text(session, row, number))
+                ok, why = send(tell_cmd, session, notice_text(session, row, number, shown))
                 if not ok:
                     log("%s: not told about item %s (%s); tried again at the next pass" % (session, item, why))
                 elif mark_told(d, session, row["text"], item, t):

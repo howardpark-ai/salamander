@@ -148,3 +148,60 @@ def record(root: Path, session: str, items: list[dict], zone=None, now: float | 
         return len(lines)
     finally:
         os.close(lock)
+
+
+class Shown:
+    """What the log holds, read for one session: `ids` the ids of its `assistant` messages (what the page drew), `began` the epoch second of the oldest
+    line of any session (None: the log has no line at all), the moment from which an absence in the log means "not shown"."""
+
+    __slots__ = ("ids", "began")
+
+    def __init__(self, ids: set[str], began: float | None):
+        self.ids, self.began = ids, began
+
+    def knows(self, at: float) -> bool:
+        """Whether the log can speak for a moment `at` (epoch seconds): it has lines, and the oldest is not newer than `at`. Before that (the log began
+        later) or with no log at all, nothing is known and the caller keeps the older rule (the transcript's)."""
+        return self.began is not None and at >= self.began
+
+
+def shown(root: Path, session: str, cache: dict | None = None) -> Shown:
+    """The log of `root` (sala's state directory) as a Shown for `session`. A missing or unreadable file is an empty Shown. `cache` (a dict the caller
+    keeps) holds the last read, keyed by the size and time of both files, so a poll of an unchanged log costs two stats."""
+    paths = [root / (LOG_NAME + ".1"), root / LOG_NAME]
+    stamp = []
+    for p in paths:
+        try:
+            st = p.stat()
+            stamp.append((st.st_size, st.st_mtime_ns))
+        except OSError:
+            stamp.append(None)
+    key = (str(root), session, tuple(stamp))
+    if cache is not None and cache.get("key") == key:
+        return cache["val"]
+    ids: set[str] = set()
+    began: float | None = None
+    for p in paths:
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    cols = line.rstrip("\n").split("\t")
+                    if len(cols) < 5:
+                        continue
+                    try:
+                        t = datetime.datetime.fromisoformat(cols[0])
+                    except ValueError:
+                        continue
+                    if t.tzinfo is None:
+                        continue
+                    ts = t.timestamp()
+                    began = ts if began is None or ts < began else began
+                    if cols[1] == session and cols[3] == "assistant":
+                        ids.add(cols[2])
+        except OSError:
+            pass
+    val = Shown(ids, began)
+    if cache is not None:
+        cache.clear()
+        cache.update(key=key, val=val)
+    return val
