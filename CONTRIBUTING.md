@@ -27,13 +27,15 @@ does not have.
 4. **The releaser merges it.** The releaser is the project's builder session (a background agent, `demo-builder` here), which also reviews: it reads the
    diff first (the maintainer agent reviews, and a small change goes on CI alone). Then it runs one
    command on the coordinator machine, `~/salamander/release.sh <pr>`. That
-   runs detached (a transient user unit, `salamander-release-<pr>`): it checks the PR is open and mergeable and that the
-   production checkout has not drifted, waits for the PR's checks (a job the change did not need reports as skipped,
+   runs detached (a transient user unit, `salamander-release-<pr>`): it checks the PR is open and mergeable (the production
+   checkout's drift check comes after the merge, below: a dirty checkout never stops a PR from merging), waits for the PR's checks (a job the change did not need reports as skipped,
    which counts as a verdict; a pass is still needed), merges, either with `gh pr merge --merge --delete-branch --admin`
    (`--admin` because a ruleset limits who may update branches, which makes a plain merge refused client-side; the required checks still apply to it)
    or, when GitHub's merge queue is on for `main`, by putting the PR in that queue and waiting until GitHub has merged it (`docs/merge-queues.md`),
-   runs `deploy.sh` in the production checkout, and reports once to `projects/salamander` as a `[release]` message:
-   green with the PR, the commit and what changed, or red with the step that failed and the log. Just before a green message the
+   runs `deploy.sh` in the production checkout (pinned to the merge commit, once that commit's own checks on `main` have passed;
+   *The deploy lane* in *What a deploy does*, below), and reports once to `projects/salamander` as a `[release]` message:
+   green with the PR, the commit and what changed, or red with the step that failed and the log, or "merged, not deployed: <why>"
+   (the PR is merged and the release succeeded; only the deploy was skipped). Just before a green message the
    live release is also reported to stackshot (`client.py released --pr <PR url> --sha <merge commit>`), which settles the items whose
    step is `release PR #N`; stackshot refuses it until its server accepts this repository (then it is only logged), and a failure of
    it never fails the release.
@@ -93,6 +95,23 @@ deploy step failed):
 - one `changed:` line with the range, the commits and the files, and `note:` lines for what a deploy does not do: a
   changed unit under `systemd/` is not copied into `~/.config/systemd/user`, and `sala-follow.service`, being resident,
   keeps the code it started with until its next restart.
+
+**The deploy lane.** A merge never waits on the deploy side, and a deploy never moves past the commit it was asked for:
+
+- `DEPLOY_TO=<40-hex commit> ./deploy.sh` (also with `--dry-run`) fast-forwards to exactly that commit, which must be on `origin/main`
+  after the fetch, never to a later tip; a checkout already at it or past it prints `changed: nothing`, and a name that is not a full
+  commit, an unknown commit or one that is not on `origin/main` is refused, changing nothing. `release.sh` sets it to the PR's merge commit.
+- After the merge, in this order, each ending the release as **merged, not deployed: <why>** (one `[release]` message, exit 0, the
+  PR stays merged): a deploy pause (below); the production checkout's drift check (`deploy.sh --check`, which used to run before the
+  merge). Then `release.sh` waits for the merge commit's own check runs on `main` the way it waited for the PR's (a failing one fails the
+  release, nothing is deployed, nothing is paused: the revert is the way back), and only a green commit is deployed.
+- A deploy that fails after it started (it rolled the checkout back to `last-good` itself) writes `<state>/releases/deploy.paused`
+  (`~/.local/state/salamander/releases/`; three lines, `when=`, `pr=`, `reason=`). While it exists the next releases still merge and say
+  "merged, not deployed: deploys paused (since <when>, after PR #<n> failed to deploy: <reason>)", and deploy nothing. A refusal that
+  touched nothing (drift, a lock, no fetch: `deploy refused: ...`) fails that release but pauses nothing.
+- The way out: `release.sh deploy --resume` removes the file; then `release.sh --merged <pr>` deploys a merged PR (pinned to its commit,
+  so the checkout lands on that commit and everything before it). `release.sh --merged <pr>` (or `release.sh <pr>` for a merged one) is
+  never held by the pause: it deploys when main's checks on the commit pass, and a deploy that succeeds and moved the checkout removes the file by itself (one that printed `changed: nothing`, the checkout already at or past that commit, leaves it). `when=` is UTC, like the release log.
 
 It never restarts the tmux server, a session or a unit of sala's (sala-web.service, above, is the one unit it restarts).
 `deploy.sh --check` reports drift and changes nothing;

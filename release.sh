@@ -16,11 +16,13 @@
 #                                 or an entry shows no head commit yet. Never changes a release's exit status.
 #   ./release.sh --run [--merged] <pr>
 #                                 the steps themselves (what the unit runs):
-#                                 1. the PR is open and mergeable; 2. the production checkout has not drifted
-#                                 (./deploy.sh --check), so a merge never lands where it cannot be deployed; 3. its checks
+#                                 1. the PR is open and mergeable; 2. (the drift check of the production checkout is no longer here: it runs after the merge, step 5,
+#                                 so a dirty checkout never stops a PR from merging); 3. its checks
 #                                 pass (waits up to 45 min for a pending one, looking every SALA_RELEASE_POLL s, 60 by default); 4. `gh pr merge --merge --delete-branch --admin`;
-#                                 5. ./deploy.sh (drift check, fast-forward, bash -n, install.sh when needed; waits up to
-#                                 15 min for a recycle that holds the recycle lock); 6. one message to projects/salamander:
+#                                 5. the deploy side, from the merge commit: a deploy pause (below) or a drifted production checkout (./deploy.sh --check) ends it as
+#                                 "merged, not deployed: <why>" (one message, exit 0, the PR stays merged); then the merge commit's own checks on main are waited for like step 3
+#                                 (a failing one fails the release, nothing deployed), and `DEPLOY_TO=<merge commit> ./deploy.sh` runs (drift check, fast-forward to exactly
+#                                 that commit, never a later tip, bash -n, install.sh when needed; waits up to 15 min for a recycle that holds the recycle lock); 6. one message to projects/salamander:
 #                                 green with the PR, the commit and what changed, or red with the step that failed and the log
 #                                 (no green message when the deploy changed nothing: deploy.sh said "changed: nothing", one log line instead).
 #                                 The live release is also reported to stackshot (`client.py released --pr <PR url> --sha <merge commit>`, just
@@ -33,6 +35,12 @@
 #   branch, and deploys the merge commit GitHub made. A PR the queue removes (but for ONE RETRY, below), closes or leaves waiting fails the release, nothing deployed (a PR
 #   that merges after the wait gave up is deployed by `release.sh --merged <pr>`). `direct` never asks GitHub and always merges at once (--admin); `queue` fails
 #   when main has no queue. docs/merge-queues.md.
+#   ./release.sh deploy --resume  removes <state>/releases/deploy.paused (below), so the next release deploys again
+#   The deploy pause: a deploy that FAILS after it started (deploy.sh rolled the checkout back to its last-good commit itself) writes <state>/releases/deploy.paused
+#   (when=, pr=, reason=, one per line). While it exists a release still merges its PR but reports "merged, not deployed: deploys paused" and exits 0: only the deploy is skipped.
+#   A deploy refused before it touched the checkout (drift, a lock, no fetch) pauses nothing. The way out: `release.sh deploy --resume`, then `release.sh --merged <pr>` for a
+#   merged PR; or `release.sh --merged <pr>` alone for a later green one: a release of an already merged PR is never held by the pause, deploys when main's checks on its
+#   commit pass, and a deploy that moved the checkout (not `changed: nothing`) removes the file itself; `when=` is UTC, like the log. CONTRIBUTING.md, What a deploy does.
 #   The queue marker: while it waits on an open PR (checks, then the queue) the run keeps <state>/releases/queue/pr-<n> (pr, head, state=checks|queued, pid, since, updated) and removes it when it ends; a marker whose pid is dead is stale (docs/merge-queues.md).
 #   ONE RETRY of the queue, once per release run: a PR removed because the merge group failed its required checks (GitHub's removal reason `failed_checks`, no
 #   other) is put in the queue again when all of this, read again after the removal, holds: the merge group GitHub removed it with was built from the queued head
@@ -69,6 +77,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; cd "$HERE"
 REPO="$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/|ssh://git@github.com/)##; s#\.git$##')"
 LOGDIR="${XDG_STATE_HOME:-$HOME/.local/state}/salamander/releases"; mkdir -p "$LOGDIR"
+PAUSE="$LOGDIR/deploy.paused"   # written by a deploy that failed (when, pr, reason: one key=value per line); while it stands a release still merges but does not deploy; `release.sh deploy --resume` removes it
 # stackshot's client: STACKSHOT_CLIENT, else stackshot/fleet/client.py under SALA_STACKSHOT_DIR (client.py there on an older checkout: lib/stackshot-path.sh; from the environment only: this script reads no config;
 # unset: ~/stackshot; set empty: no stackshot, nothing is sent and each message is only logged)
 SS_DIR="${SALA_STACKSHOT_DIR-$HOME/stackshot}"
@@ -455,7 +464,7 @@ run() {
     local state mergeable; state="$(echo "$view" | python3 -c 'import json,sys; print(json.load(sys.stdin)["state"])')"; mergeable="$(echo "$view" | python3 -c 'import json,sys; print(json.load(sys.stdin)["mergeable"])')"
     # MERGED: somebody merged it already (by hand, a merge helper), so main moved and the production checkout may not have
     # followed. The merge is skipped and the checks that matter are the ones on main's merge commit.
-    local mode=open merge_sha= msha= what=checks via=direct via_note= twice_note= branch= removed_why=
+    local mode=open merge_sha= msha= head_sha= what=checks via=direct via_note= twice_note= branch= removed_why=
     if [ "$state" = MERGED ]; then
         mode=merged
         merge_sha="$(echo "$view" | python3 -c 'import json,sys; print((json.load(sys.stdin).get("mergeCommit") or {}).get("oid") or "")')"
@@ -469,58 +478,61 @@ run() {
     fi
     say "PR #$pr: $title$([ "$mode" = merged ] && echo " (already merged as $msha)")"
     if [ "$mode" = open ]; then codex_review_start "$pr" || true; else say "codex-review not started: the PR is already merged"; fi
-    local out; out="$(./deploy.sh --check 2>&1)" || { echo "$out"; fail "drift" "the production checkout has drifted, so nothing was $([ "$mode" = merged ] && echo deployed || echo merged): $(echo "$out" | sed -n 2p | sed 's/^ *//')"; }
-    say "production checkout clean"
+    # (The production checkout's drift check is not here any more: it runs after the merge, below, so a dirty checkout never stops a PR from merging.)
     # The buckets gh pr checks sorts a check into: pass, fail, pending, skipping, cancel. A job tests.yml's `changes` job
     # did not need (the web tests for a sala change, the suites for a web-only one) reports as skipping, which is a
     # verdict: it counts as neither a pass nor a pending. Only a pass settles the PR, so a PR whose every check were
     # skipped would wait like one with none (it cannot happen while `changes` itself reports, but a gate that merges on
     # nothing is the wrong default).
-    local waited=0 checks head_sha
-    [ "$mode" = open ] && q_begin "$pr"
-    while :; do
-        # Conditional, shared reads: gh_read sends the url's last ETag, a 304 is not counted by GitHub, and a read made
-        # in the last GH_TTL s by any release on this box is reused. An open PR: its head commit (the PR can be pushed to while it
-        # waits) and then that commit's check runs, which is what `gh pr checks` listed, in the same buckets.
-        if [ "$mode" = merged ]; then head_sha="$merge_sha"
-        else head_sha="$(gh_read "repos/$REPO/pulls/$pr" | python3 -c '
+    # await_checks <sha>: wait for the checks and settle them (returns on a pass; a failure or the wait running out ends the release through `fail`). With no <sha> it
+    # is the open PR before the merge (its head commit, followed when it moves, and the queue marker); with a <sha> it is that commit on main. $head_sha is the commit judged.
+    await_checks() {
+        local onsha="$1" waited=0 checks
+        while :; do
+            # Conditional, shared reads: gh_read sends the url's last ETag, a 304 is not counted by GitHub, and a read made
+            # in the last GH_TTL s by any release on this box is reused. An open PR: its head commit (the PR can be pushed to while it
+            # waits) and then that commit's check runs, which is what `gh pr checks` listed, in the same buckets.
+            if [ -n "$onsha" ]; then head_sha="$onsha"
+            else head_sha="$(gh_read "repos/$REPO/pulls/$pr" | python3 -c '
 import json,sys
 try: print(json.load(sys.stdin)["head"]["sha"])
 except Exception: print("")')" || head_sha=""
-        fi
-        q_write checks "${head_sha:-$q_head}"
-        if [ -z "$head_sha" ]; then checks="[]"
-        elif ci_note="$(ci_file_pending "$head_sha")"; then
-            # the CI-run poller's file (lib/cipoll.py) shows a workflow run of this commit still going, so there is nothing to
-            # ask GitHub: wait, exactly as a pending check run would make this loop wait. Only a "still going" can come from the file; a
-            # finished, absent or stale answer falls to the check-runs read below, which alone gives a pass or a fail.
-            say "$what: $ci_note; waiting on the ci-runs file, no GitHub call"
-            checks='[{"name":"ci-runs file","bucket":"pending"}]'
-        else
-            checks="$(checks_of "$head_sha")" || checks="[]"
-        fi
-        local verdict; verdict="$(echo "$checks" | checks_verdict)"
-        case "$verdict" in
-            pass) say "$what pass: $(echo "$checks" | python3 -c '
+            fi
+            [ -n "$onsha" ] || q_write checks "${head_sha:-$q_head}"
+            if [ -z "$head_sha" ]; then checks="[]"
+            elif ci_note="$(ci_file_pending "$head_sha")"; then
+                # the CI-run poller's file (lib/cipoll.py) shows a workflow run of this commit still going, so there is nothing to
+                # ask GitHub: wait, exactly as a pending check run would make this loop wait. Only a "still going" can come from the file; a
+                # finished, absent or stale answer falls to the check-runs read below, which alone gives a pass or a fail.
+                say "$what: $ci_note; waiting on the ci-runs file, no GitHub call"
+                checks='[{"name":"ci-runs file","bucket":"pending"}]'
+            else
+                checks="$(checks_of "$head_sha")" || checks="[]"
+            fi
+            local verdict; verdict="$(echo "$checks" | checks_verdict)"
+            case "$verdict" in
+                pass) say "$what pass: $(echo "$checks" | python3 -c '
 import json,sys
 cs=json.load(sys.stdin)
 passed=[c["name"] for c in cs if c["bucket"]=="pass"]; skipped=[c["name"] for c in cs if c["bucket"]=="skipping"]
 print(", ".join(passed) + ("; skipped, not needed by this change: " + ", ".join(skipped) if skipped else ""))')"; break ;;
-            none) say "no check with a verdict yet$(echo "$checks" | python3 -c 'import json,sys; cs=json.load(sys.stdin); print(" (skipped: "+", ".join(c["name"] for c in cs)+")" if cs else "")')"
-                # main's commit with no check run at all: believed only after the grace, and only when GitHub also lists no
-                # workflow run for the commit (a run that was queued but has no job yet keeps the wait going)
-                if [ "$mode" = merged ] && [ $waited -ge "$GRACE" ]; then
-                    local nruns; nruns="$(gh_read "repos/$REPO/actions/runs?head_sha=$merge_sha&per_page=1" | python3 -c '
+                none) say "no check with a verdict yet$(echo "$checks" | python3 -c 'import json,sys; cs=json.load(sys.stdin); print(" (skipped: "+", ".join(c["name"] for c in cs)+")" if cs else "")')"
+                    # main's commit with no check run at all: believed only after the grace, and only when GitHub also lists no
+                    # workflow run for the commit (a run that was queued but has no job yet keeps the wait going)
+                    if [ -n "$onsha" ] && [ $waited -ge "$GRACE" ]; then
+                        local nruns; nruns="$(gh_read "repos/$REPO/actions/runs?head_sha=$onsha&per_page=1" | python3 -c '
 import json,sys
 try: print(int(json.load(sys.stdin)["total_count"]))
 except Exception: print("?")')"
-                    [ "$nruns" = 0 ] && { say "no workflow run on $msha either: nothing to wait for"; break; }
-                fi ;;
-            fail) fail "checks" "a check failed$([ "$mode" = merged ] && echo " on main ($msha), so nothing was deployed"): $(echo "$checks" | python3 -c 'import json,sys; print(", ".join(c["name"]+"="+c["bucket"] for c in json.load(sys.stdin)))')" ;;
-        esac
-        [ $waited -lt $WAIT_CHECKS ] || fail "checks" "still pending after $((WAIT_CHECKS/60)) min$([ "$mode" = merged ] && echo " on main ($msha), so nothing was deployed")"
-        sleep "$POLL"; waited=$((waited+POLL))
-    done
+                        [ "$nruns" = 0 ] && { say "no workflow run on $msha either: nothing to wait for"; break; }
+                    fi ;;
+                fail) fail "checks" "a check failed$([ -n "$onsha" ] && echo " on main ($msha), so nothing was deployed"): $(echo "$checks" | python3 -c 'import json,sys; print(", ".join(c["name"]+"="+c["bucket"] for c in json.load(sys.stdin)))')" ;;
+            esac
+            [ $waited -lt $WAIT_CHECKS ] || fail "checks" "still pending after $((WAIT_CHECKS/60)) min$([ -n "$onsha" ] && echo " on main ($msha), so nothing was deployed")"
+            sleep "$POLL"; waited=$((waited+POLL))
+        done
+    }
+    if [ "$mode" = open ]; then q_begin "$pr"; await_checks ""; else await_checks "$merge_sha"; fi
     if [ "$mode" = merged ]; then
         say "PR #$pr was already merged (main's commit $msha); no merge, on to the deploy"
     else
@@ -576,19 +588,53 @@ except Exception: print("?")')"
             say "merged"
         fi
     fi
-    out="$(SALA_RELEASE_RUN=1 SALA_DEPLOY_LOCK_WAIT=900 ./deploy.sh 2>&1)"; local rc=$?; echo "$out"
-    sha="$(git rev-parse --short HEAD)"
-    [ $rc -eq 0 ] || fail "deploy" "$(echo "$out" | tail -1) (main is merged; the production checkout is at $sha; run ./deploy.sh there once the cause is fixed)"
-    changed="$(echo "$out" | sed -n 's/^changed: //p' | tail -1)"; changed="${changed:-see the log}"
-    say "done: $sha — $changed"
-    # the PR's merge commit: main's commit when it was already merged, else what GitHub names after our merge, else the first-parent
-    # merge in this checkout (the deploy just fast-forwarded it to main)
+    # 5. The PR is merged: nothing below can un-merge it. The marker goes now (the PR is not waited on any more).
+    q_end
+    # The PR's merge commit, which the deploy is pinned to: main's commit when it was already merged or the queue made it, else what GitHub names
+    # after our merge, else the first-parent merge of this checkout's origin/main or HEAD (a checkout that has not fetched yet does not show it)
     live_sha="$merge_sha"
     if [ -z "$live_sha" ]; then
-        live_sha="$(gh pr view "$pr" --repo "$REPO" --json mergeCommit --jq '.mergeCommit.oid // empty' 2>/dev/null)"; [ "$live_sha" = null ] && live_sha=
-        [ -n "$live_sha" ] || live_sha="$(git -C "$HERE" log --first-parent --merges --format=%H --grep "Merge pull request #$pr from" -n1 2>/dev/null)"
+        for tries in 1 2 3; do
+            live_sha="$(gh pr view "$pr" --repo "$REPO" --json mergeCommit --jq '.mergeCommit.oid // empty' 2>/dev/null)"; [ "$live_sha" = null ] && live_sha=
+            [ -z "$live_sha" ] || break
+            [ $tries = 3 ] || sleep "$((POLL < 3 ? POLL : 3))"
+        done
+        [ -n "$live_sha" ] || live_sha="$(git -C "$HERE" log --first-parent --merges --format=%H --grep "Merge pull request #$pr from" -n1 $(git -C "$HERE" rev-parse --verify --quiet origin/main >/dev/null && echo origin/main) HEAD 2>/dev/null)"
     fi
-    if [ -n "$live_sha" ]; then report_live "$pr" "$live_sha"; else say "live release not reported to stackshot: neither GitHub nor this checkout names the merge commit of PR #$pr"; fi
+    # From here every refusal is "merged, not deployed: <why>": the merge stands, the deploy is skipped, and the release itself succeeds (exit 0).
+    not_deployed() { say "merged, not deployed: $1"; tell "[release] PR #$pr merged, not deployed: $1 — $title · log $log"; }
+    [ -n "$live_sha" ] || { not_deployed "neither GitHub nor this checkout names the merge commit of PR #$pr, so there is nothing to pin the deploy to (release.sh --merged $pr deploys it once it shows)"; return 0; }
+    msha="${live_sha:0:7}"
+    # A deploy pause (CONTRIBUTING.md, What a deploy does): the merge goes through, the deploy waits. A release of an already merged PR is the by-hand
+    # way past it: it deploys when main's checks on its commit pass, and a deploy that succeeds clears the pause.
+    deploy_paused_why() {
+        [ "$mode" = open ] && [ -f "$PAUSE" ] || return 1
+        local w p r; w="$(sed -n 's/^when=//p' "$PAUSE" | head -1)"; p="$(sed -n 's/^pr=//p' "$PAUSE" | head -1)"; r="$(sed -n 's/^reason=//p' "$PAUSE" | head -1)"
+        echo "deploys paused (since ${w:-?}, after PR #${p:-?} failed to deploy: ${r:-no reason recorded}); release.sh deploy --resume lifts it, then release.sh --merged $pr deploys this one"
+    }
+    local why out rc
+    if why="$(deploy_paused_why)"; then not_deployed "$why"; return 0; fi
+    out="$(./deploy.sh --check 2>&1)" || { echo "$out"; not_deployed "the production checkout has drifted: $(echo "$out" | sed -n 2p | sed 's/^ *//'); once it is clean, release.sh --merged $pr deploys it"; return 0; }
+    say "production checkout clean"
+    # the merge commit's own checks on main (a merged PR's were waited for above): the deploy runs only on a commit whose run passed
+    if [ "$mode" = open ]; then what="checks on main ($msha)"; await_checks "$live_sha"; fi
+    if why="$(deploy_paused_why)"; then not_deployed "$why"; return 0; fi   # a deploy that failed while this release waited
+    out="$(DEPLOY_TO="$live_sha" SALA_RELEASE_RUN=1 SALA_DEPLOY_LOCK_WAIT=900 ./deploy.sh 2>&1)"; rc=$?; echo "$out"
+    sha="$(git rev-parse --short HEAD)"
+    if [ $rc -ne 0 ]; then
+        # deploy.sh rolled the checkout back to last-good itself; one that refused before it touched the checkout (drift, a lock, a fetch) leaves nothing to pause for
+        why="$(echo "$out" | tail -1)"
+        case "$why" in
+            "deploy refused:"*) fail "deploy" "$why (main is merged; the production checkout is unchanged at $sha; deploys are not paused; release.sh --merged $pr deploys it once the cause is fixed)" ;;
+        esac
+        printf 'when=%s\npr=%s\nreason=%s\n' "$(date -u +%FT%TZ)" "$pr" "$(echo "$why" | tr '\n\r' '  ' | cut -c1-300 | sed 's/ *$//')" > "$PAUSE.tmp" && mv -f "$PAUSE.tmp" "$PAUSE"
+        fail "deploy" "$why (main is merged; the production checkout is at $sha; deploys are paused: release.sh deploy --resume lifts it, or release.sh --merged <pr> of a later green commit deploys)"
+    fi
+    changed="$(echo "$out" | sed -n 's/^changed: //p' | tail -1)"; changed="${changed:-see the log}"
+    # only a deploy that moved the checkout to the pinned commit lifts the pause: one that changed nothing (the checkout was already at or past it) proves nothing about the failure that wrote it
+    if [ -f "$PAUSE" ] && [ "$changed" != nothing ]; then rm -f "$PAUSE"; say "this deploy succeeded: the deploy pause is lifted"; fi
+    say "done: $sha — $changed"
+    report_live "$pr" "$live_sha"
     # a deploy that changed nothing (the production checkout was already at origin/main: deploy.sh printed "changed: nothing") tells the
     # project nothing that its sessions do not already have: the line goes to the log only
     if [ "$changed" = nothing ]; then say "no message: the deploy changed nothing (the production checkout was already at main)"; return 0; fi
@@ -608,10 +654,17 @@ case "${1:-}" in
         tail -n 15 "$LOGDIR/pr-$pr.log" 2>/dev/null ;;
     --sweep-queue)
         case "${2:-}" in ''|--dry-run) sweep_dropped_queue_runs "${2:-}"; exit 0 ;; *) echo "usage: release.sh --sweep-queue [--dry-run]" >&2; exit 2 ;; esac ;;
-    ''|-h|--help) sed -n '2,49p' "$0"; exit 2 ;;
+    deploy)
+        case "${2:-}" in
+            --resume)
+                if [ -f "$PAUSE" ]; then echo "deploys resumed: removed $PAUSE ($(paste -sd' ' "$PAUSE" 2>/dev/null))"; rm -f "$PAUSE"
+                else echo "deploys were not paused ($PAUSE does not exist)"; fi ;;
+            *) echo "usage: release.sh deploy --resume" >&2; exit 2 ;;
+        esac ;;
+    ''|-h|--help) sed -n '2,75p' "$0"; exit 2 ;;
     *)
         flag=; [ "$1" = --merged ] && { flag=--merged; shift; }
-        pr="${1:-}"; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: release.sh [--merged] <pr> | --status [pr] | --run [--merged] <pr>" >&2; exit 2; }
+        pr="${1:-}"; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: release.sh [--merged] <pr> | --status [pr] | --run [--merged] <pr> | deploy --resume" >&2; exit 2; }
         if systemctl --user is-active --quiet "salamander-release-$pr.service" 2>/dev/null; then echo "release of PR #$pr is already running (release.sh --status $pr)"; exit 1; fi
         systemd-run --user --quiet --collect --unit "salamander-release-$pr" -p WorkingDirectory="$HERE" \
             --setenv=PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$HERE/release.sh" --run $flag "$pr"     # gh and python3 as the shell sees them

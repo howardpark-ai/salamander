@@ -141,8 +141,9 @@ chmod +x "$HOME/bin/gh" "$HOME/bin/systemd-run" "$HOME/bin/systemctl"
 CO="$HOME/co"; mkdir -p "$CO/lib"; cp "$ROOT/release.sh" "$CO/release.sh"; cp "$ROOT/lib/cipoll.py" "$CO/lib/cipoll.py"; cp "$ROOT/lib/stackshot-path.sh" "$CO/lib/stackshot-path.sh"
 cat > "$CO/deploy.sh" <<'FAKE'
 #!/bin/bash
-echo "deploy.sh $*" >> "$FAKE_DIR/calls"
+echo "deploy.sh $*" >> "$FAKE_DIR/calls"; [ "${1:-}" = --check ] || echo "${DEPLOY_TO:-}" >> "$FAKE_DIR/deployto"   # the commit a deploy was pinned to
 [ "${1:-}" = --check ] && exit "${FAKE_DRIFT:-0}"
+[ -n "${FAKE_DEPLOY_REFUSE:-}" ] && { echo "deploy refused: the production checkout has drifted"; exit 1; }
 [ -n "${FAKE_DEPLOY_FAIL:-}" ] && { echo "deploy boom"; exit 1; }
 [ -n "${FAKE_DEPLOY_NOCHANGE:-}" ] && { echo "already at origin/main (0123456); nothing to deploy"; echo "changed: nothing"; exit 0; }
 echo "changed: lib/common.sh"
@@ -162,7 +163,7 @@ prhead() { echo "{\"head\":{\"sha\":\"$2\"}}" > "$FAKE_DIR/pr.$1.json"; }   # <n
 wruns() { echo "{\"total_count\":$1,\"workflow_runs\":[]}" > "$FAKE_DIR/wr.1.json"; }   # the workflow runs GitHub lists for main's commit
 n200() { grep -c -- "$1" "$FAKE_DIR/c200" 2>/dev/null || true; }
 n304() { grep -c -- "$1" "$FAKE_DIR/c304" 2>/dev/null || true; }
-reset() { rm -f "$FAKE_DIR"/*; : > "$FAKE_DIR/calls"; wruns 0; rm -rf "$HOME/state"; unset FAKE_DRIFT FAKE_DEPLOY_FAIL FAKE_DEPLOY_NOCHANGE FAKE_RELEASED_FAIL; }
+reset() { rm -f "$FAKE_DIR"/*; : > "$FAKE_DIR/calls"; wruns 0; echo "$SHA" > "$FAKE_DIR/mergeoid"; rm -rf "$HOME/state"; unset FAKE_DEPLOY_REFUSE FAKE_DRIFT FAKE_DEPLOY_FAIL FAKE_DEPLOY_NOCHANGE FAKE_RELEASED_FAIL; }
 release() { out=$(bash "$CO/release.sh" "$@" 2>&1); rc=$?; }
 calls() { cat "$FAKE_DIR/calls"; }
 called() { calls | grep -q -- "$1"; }
@@ -225,11 +226,13 @@ release --run --merged 17
 echo "== a drifted checkout"
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "suites:completed:success"; export FAKE_DRIFT=1
 release --run 18
-[ "$rc" = 1 ] && ! called "pr merge" && [ "$(grep -c '^deploy.sh' "$FAKE_DIR/calls")" = 1 ] && ok "open + drift: nothing merged" || bad "drift open: rc=$rc calls=$(calls) $out"
+[ "$rc" = 0 ] && called "pr merge 18" && [ "$(grep -c '^deploy.sh' "$FAKE_DIR/calls")" = 1 ] && [ ! -e "$FAKE_DIR/deployto" ] && [[ "$out" == *"merged, not deployed: the production checkout has drifted"* ]] \
+    && [[ "$(msgs)" == *"[release] PR #18 merged, not deployed: the production checkout has drifted"* ]] && [ ! -e "$HOME/state/salamander/releases/deploy.paused" ] \
+    && ok "open + a dirty checkout: still merged (the drift check runs after the merge), the real deploy never ran, 'merged, not deployed' is the message, exit 0, nothing paused" || bad "drift open: rc=$rc calls=$(calls) msgs=$(msgs) $out"
 reset; view MERGED "" "$MERGED_C"; cruns 1 "${PASS3[@]}"; export FAKE_DRIFT=1
 release --run 18
-[ "$rc" = 1 ] && [ "$(grep -c '^deploy.sh' "$FAKE_DIR/calls")" = 1 ] && [[ "$(msgs)" == *"FAILED at drift: the production checkout has drifted, so nothing was deployed"* ]] \
-    && ok "merged + drift: the real deploy never ran, the message says nothing was deployed" || bad "drift merged: rc=$rc calls=$(calls) msgs=$(msgs) $out"
+[ "$rc" = 0 ] && [ "$(grep -c '^deploy.sh' "$FAKE_DIR/calls")" = 1 ] && [[ "$(msgs)" == *"[release] PR #18 merged, not deployed: the production checkout has drifted"* ]] \
+    && ok "merged + drift: the real deploy never ran, the message says merged, not deployed" || bad "drift merged: rc=$rc calls=$(calls) msgs=$(msgs) $out"
 
 echo "== the live release is reported to stackshot (client.py released), before the final message, never failing the release"
 MSHA=89abcdef0123456789abcdef0123456789abcdef
@@ -287,13 +290,13 @@ release --run 13
 # GitHub names no merge commit: the first-parent merge of this checkout is used; with neither, a line and no call
 git -C "$CO" checkout -q -b side; echo x > "$CO/x"; git -C "$CO" add x; git -C "$CO" commit -q -m side; git -C "$CO" checkout -q main
 git -C "$CO" merge -q --no-ff side -m "Merge pull request #70 from o/side"; GITSHA=$(git -C "$CO" rev-parse HEAD)
-reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; rm -f "$FAKE_DIR/mergeoid"
 release --run 70
-[ "$rc" = 0 ] && [ "$(released_of)" = "--pr https://github.com/o/r/pull/70 --sha $GITSHA" ] && ok "GitHub names none: the PR's merge in the checkout's first-parent history is reported" || bad "git fallback: rc=$rc released=$(released_of) $out"
-reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"
+[ "$rc" = 0 ] && [ "$(released_of)" = "--pr https://github.com/o/r/pull/70 --sha $GITSHA" ] && [ "$(cat "$FAKE_DIR/deployto")" = "$GITSHA" ] && ok "GitHub names none: the PR's merge in the checkout's first-parent history is reported, and the deploy is pinned to it" || bad "git fallback: rc=$rc released=$(released_of) $out"
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; rm -f "$FAKE_DIR/mergeoid"
 release --run 71
-[ "$rc" = 0 ] && [ ! -e "$FAKE_DIR/released" ] && [[ "$out" == *"live release not reported to stackshot: neither GitHub nor this checkout names the merge commit of PR #71"* ]] && [[ "$(msgs)" == *"[release] PR #71 merged and deployed"* ]] \
-    && ok "no merge commit anywhere: nothing reported, the reason in the log, the final message sent" || bad "no sha: rc=$rc released=$(released_of) $out"
+[ "$rc" = 0 ] && [ ! -e "$FAKE_DIR/released" ] && ! called "^deploy.sh $" && [[ "$out" == *"merged, not deployed: neither GitHub nor this checkout names the merge commit of PR #71"* ]] && [[ "$(msgs)" == *"[release] PR #71 merged, not deployed: neither GitHub"* ]] \
+    && ok "no merge commit anywhere: merged, not deployed (nothing to pin the deploy to), nothing reported, exit 0" || bad "no sha: rc=$rc released=$(released_of) $out"
 
 echo "== GitHub's API budget: the poll interval"
 # a fake sleep that logs its argument and returns at once, so the real default (60 s) can be observed without waiting; the wait is 3 s, so the first sleep ends it
@@ -378,7 +381,7 @@ release --run 51
 # the run completed: the check-runs read decides (pass here)
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; cifile 5 "$SHA:completed"
 release --run 52
-[ "$rc" = 0 ] && [ "$(ncr)" = 1 ] && called "pr merge 52" && ok "file says completed: one check-runs read, which passes; merged and deployed" || bad "completed: rc=$rc cr=$(ncr) $out"
+[ "$rc" = 0 ] && [ "$(ncr)" = 2 ] && called "pr merge 52" && ok "file says completed: the check-runs read before the merge passes (and one more on main after it); merged and deployed" || bad "completed: rc=$rc cr=$(ncr) $out"
 # a completed file never passes what the check runs fail
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "changes:completed:success" "suites:completed:failure"; cifile 5 "$SHA:completed"
 release --run 53
@@ -386,27 +389,27 @@ release --run 53
 # a stale file is not believed: the check-runs read as before
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; cifile 600 "$SHA:in_progress"
 release --run 54
-[ "$rc" = 0 ] && [ "$(ncr)" = 1 ] && called "pr merge 54" && ok "a 600 s old file (limit 120): ignored, the check-runs read passes" || bad "stale: rc=$rc cr=$(ncr) $out"
+[ "$rc" = 0 ] && [ "$(ncr)" = 2 ] && called "pr merge 54" && ok "a 600 s old file (limit 120): ignored, the check-runs read passes" || bad "stale: rc=$rc cr=$(ncr) $out"
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; cifile 100 "$SHA:in_progress"
 SALA_RELEASE_CIFILE_MAX_AGE=60 release --run 54
-[ "$rc" = 0 ] && [ "$(ncr)" = 1 ] && ok "SALA_RELEASE_CIFILE_MAX_AGE=60 turns a 100 s old file away" || bad "max-age knob: rc=$rc cr=$(ncr) $out"
+[ "$rc" = 0 ] && [ "$(ncr)" = 2 ] && ok "SALA_RELEASE_CIFILE_MAX_AGE=60 turns a 100 s old file away" || bad "max-age knob: rc=$rc cr=$(ncr) $out"
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; cifile 5 "$SHA:in_progress"
 SALA_RELEASE_CIFILE_MAX_AGE=0 release --run 54
-[ "$rc" = 0 ] && [ "$(ncr)" = 1 ] && ok "SALA_RELEASE_CIFILE_MAX_AGE=0: the file is never used" || bad "max-age 0: rc=$rc cr=$(ncr) $out"
+[ "$rc" = 0 ] && [ "$(ncr)" = 2 ] && ok "SALA_RELEASE_CIFILE_MAX_AGE=0: the file is never used" || bad "max-age 0: rc=$rc cr=$(ncr) $out"
 # no run of this sha in the file, no file, a corrupt file, no poller code: all fall back
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; cifile 5 "$OTHER:in_progress"
 release --run 55
-[ "$rc" = 0 ] && [ "$(ncr)" = 1 ] && ok "a fresh file with no run of this commit: absence is not believed (it lists only the latest 30 runs), the check-runs read" || bad "other sha: rc=$rc cr=$(ncr) $out"
+[ "$rc" = 0 ] && [ "$(ncr)" = 2 ] && ok "a fresh file with no run of this commit: absence is not believed (it lists only the latest 30 runs), the check-runs read" || bad "other sha: rc=$rc cr=$(ncr) $out"
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"
 release --run 56
-[ "$rc" = 0 ] && [ "$(ncr)" = 1 ] && ok "no file: the check-runs read, as before" || bad "no file: rc=$rc cr=$(ncr) $out"
+[ "$rc" = 0 ] && [ "$(ncr)" = 2 ] && ok "no file: the check-runs read, as before" || bad "no file: rc=$rc cr=$(ncr) $out"
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; cifile 5 "$SHA:in_progress"; printf '{"repo":"o/r","updated":' > "$CIF"
 release --run 56
-[ "$rc" = 0 ] && [ "$(ncr)" = 1 ] && ok "a torn or corrupt file: the check-runs read" || bad "corrupt: rc=$rc cr=$(ncr) $out"
+[ "$rc" = 0 ] && [ "$(ncr)" = 2 ] && ok "a torn or corrupt file: the check-runs read" || bad "corrupt: rc=$rc cr=$(ncr) $out"
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; cifile 5 "$SHA:in_progress"; mv "$CO/lib/cipoll.py" "$CO/lib/cipoll.py.off"
 release --run 56
 mv "$CO/lib/cipoll.py.off" "$CO/lib/cipoll.py"
-[ "$rc" = 0 ] && [ "$(ncr)" = 1 ] && ok "a checkout with no lib/cipoll.py: the check-runs read" || bad "no code: rc=$rc cr=$(ncr) $out"
+[ "$rc" = 0 ] && [ "$(ncr)" = 2 ] && ok "a checkout with no lib/cipoll.py: the check-runs read" || bad "no code: rc=$rc cr=$(ncr) $out"
 # the file turns completed while the release waits (the poller saw the run finish): going → one check-runs read → pass
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; cifile 5 "$SHA:in_progress"
 cat > "$FAKE_DIR/on-pr-2" <<FLIP
@@ -421,7 +424,7 @@ PY
 FLIP
 chmod +x "$FAKE_DIR/on-pr-2"
 SALA_RELEASE_WAIT=30 release --run 57
-[ "$rc" = 0 ] && [ "$(ncr)" = 1 ] && called "pr merge 57" && [[ "$out" == *"waiting on the ci-runs file, no GitHub call"* ]] && ok "the file turns completed during the wait: the going look made no check-runs call, the next one made one and passed" || bad "flip: rc=$rc cr=$(ncr) calls=$(calls) $out"
+[ "$rc" = 0 ] && [ "$(ncr)" = 2 ] && called "pr merge 57" && [[ "$out" == *"waiting on the ci-runs file, no GitHub call"* ]] && ok "the file turns completed during the wait: the going look made no check-runs call, the next one made one and passed" || bad "flip: rc=$rc cr=$(ncr) calls=$(calls) $out"
 
 echo "== a check is judged by its newest run (same check, several runs on one commit)"
 # <n> <name|status|conclusion|started_at|id>… → cr.<n>.json with start times, ids and the app, as GitHub lists them (in any order)
@@ -476,7 +479,8 @@ release --run 80
 [ "$(released_of)" = "--pr https://github.com/o/r/pull/80 --sha $QSHA" ] && [[ "$(msgs)" == *"[release] PR #80 merged and deployed through GitHub's merge queue — Fix the thing"* ]] \
     && ok "queue on: stackshot is told the merge commit GitHub made (no extra read), and the message says it went through the merge queue" || bad "queue report: released=$(released_of) msgs=$(msgs)"
 called "gh api repos/o/r/git/refs/heads/b -X DELETE" && [[ "$out" == *"deleted the head branch b"* ]] && ok "queue on: the head branch is deleted after the merge, as --delete-branch does" || bad "queue branch: calls=$(calls) $out"
-! called "commits/$QSHA/check-runs" && ok "queue on: no wait on main's check runs (the entry's checks were the merge group's)" || bad "queue waited on main: $(calls)"
+called "commits/$QSHA/check-runs" && [ "$(lineno "commits/$QSHA/check-runs")" -lt "$(lineno '^deploy.sh $')" ] && [ "$(cat "$FAKE_DIR/deployto")" = "$QSHA" ] \
+    && ok "queue on: the merge commit's own check runs (the merge group's) are read after the merge and before the deploy, which is pinned to that commit" || bad "queue main read: $(calls) deployto=$(cat "$FAKE_DIR/deployto" 2>/dev/null)"
 # the branch of a fork is never deleted; a refused delete is only a log line
 reset; mqon; printf '{"state":"OPEN","mergeable":"MERGEABLE","title":"Fix the thing","headRefName":"b","isCrossRepository":true,"mergeCommit":null}\n' > "$FAKE_DIR/view.json"; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; gq 1 MERGED "$QSHA"
 release --run 80
@@ -768,6 +772,75 @@ reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"
 release --run 12
 [ "$rc" = 0 ] && ! called "salamander-codex-review" && [[ "$out" == *"codex-review not started: no bin/salamander in $CO"* ]] && called "^deploy.sh $" && ok "no bin/salamander next to release.sh: not started, the line says why, the release goes on" || bad "codex nobin: rc=$rc calls=$(calls) $out"
 rmdir "$CO/bin"
+
+echo "== the merge never waits on the deploy side: the deploy is pinned to the merge commit and runs only when that commit's run on main passed"
+PINSHA=1111111111111111111111111111111111111111; LATER=2222222222222222222222222222222222222222
+PF="$HOME/state/salamander/releases/deploy.paused"
+mgcr() { echo "{\"total_count\":$#,\"check_runs\":[$(for r in "${@:2}"; do IFS=: read -r a b c <<< "$r"; printf '{"name":"%s","status":"%s","conclusion":%s},' "$a" "$b" "$([ "$c" = - ] && echo null || echo "\"$c\"")"; done | sed 's/,$//')]}" > "$FAKE_DIR/mgcr.$1.json"; }   # <sha> <name:status:conclusion>… → the checks of that one commit on main
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; echo "$PINSHA" > "$FAKE_DIR/mergeoid"; mgcr "$PINSHA" "changes:completed:success" "suites:completed:success"
+release --run 100
+[ "$rc" = 0 ] && [ "$(cat "$FAKE_DIR/deployto")" = "$PINSHA" ] && [ "$(wc -l < "$FAKE_DIR/deployto")" = 1 ] && [ "$(released_of)" = "--pr https://github.com/o/r/pull/100 --sha $PINSHA" ] \
+    && ok "the deploy is pinned: deploy.sh got DEPLOY_TO=<the PR's merge commit>, once (a later tip of main is not what it is told to deploy)" || bad "pinned: rc=$rc deployto=$(cat "$FAKE_DIR/deployto" 2>/dev/null) $out"
+[ "$(lineno 'pr merge 100')" -lt "$(lineno "commits/$PINSHA/check-runs")" ] && [ "$(lineno "commits/$PINSHA/check-runs")" -lt "$(lineno '^deploy.sh $')" ] \
+    && ok "order: merge, then the merge commit's own check runs on main, then the deploy" || bad "order: $(calls)"
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; echo "$PINSHA" > "$FAKE_DIR/mergeoid"; mgcr "$PINSHA" "changes:completed:success" "suites:completed:failure"
+release --run 101
+[ "$rc" = 1 ] && called "pr merge 101" && ! called "^deploy.sh $" && [ ! -e "$PF" ] && [[ "$(msgs)" == *"[release] PR #101 FAILED at checks: a check failed on main (1111111), so nothing was deployed: changes=pass, suites=fail"* ]] \
+    && ok "the merge commit's run failed on main: merged, no deploy, exit 1, and no pause (a red main is the revert's business, not the deploy lane's)" || bad "red main: rc=$rc calls=$(calls) msgs=$(msgs) $out"
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; echo "$PINSHA" > "$FAKE_DIR/mergeoid"; mgcr "$PINSHA" "changes:completed:success" "suites:in_progress:-"
+release --run 102
+[ "$rc" = 1 ] && called "pr merge 102" && ! called "^deploy.sh $" && [[ "$(msgs)" == *"FAILED at checks: still pending after 0 min on main (1111111), so nothing was deployed"* ]] \
+    && ok "the merge commit's run still going when the wait ends: no deploy (it waits like the PR's own checks do)" || bad "pending main: rc=$rc msgs=$(msgs) $out"
+
+echo "== a failed deploy pauses deploys, the next release still merges and says so, and the pause is lifted two ways"
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; export FAKE_DEPLOY_FAIL=1
+release --run 110
+[ "$rc" = 1 ] && [[ "$(msgs)" == *"[release] PR #110 FAILED at deploy: deploy boom"* ]] && [ -f "$PF" ] && [ "$(sed -n 2p "$PF")" = pr=110 ] && [ "$(sed -n 3p "$PF")" = "reason=deploy boom" ] \
+    && [[ "$(sed -n 1p "$PF")" =~ ^when=20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]+Z$ ]] && [ "$(wc -l < "$PF")" = 3 ] \
+    && ok "a deploy that failed: exit 1, <state>/releases/deploy.paused holds when=, pr=110, reason=deploy boom (one per line)" || bad "pause written: rc=$rc msgs=$(msgs) pf=$(cat "$PF" 2>/dev/null) $out"
+unset FAKE_DEPLOY_FAIL; rm -f "$FAKE_DIR/deployto"; : > "$FAKE_DIR/calls"; rm -f "$FAKE_DIR/messages" "$FAKE_DIR/released"
+view OPEN MERGEABLE null; release --run 111
+[ "$rc" = 0 ] && called "pr merge 111" && ! called "^deploy.sh $" && [ ! -e "$FAKE_DIR/deployto" ] && [ ! -e "$FAKE_DIR/released" ] && [ -f "$PF" ] \
+    && [[ "$out" == *"merged, not deployed: deploys paused (since 20"*"after PR #110 failed to deploy: deploy boom)"* ]] && [[ "$(msgs)" == *"[release] PR #111 merged, not deployed: deploys paused"* ]] \
+    && ok "the next release, while paused: merged, the real deploy never ran, 'merged, not deployed: deploys paused', exit 0, the pause stays" || bad "next release: rc=$rc calls=$(calls) msgs=$(msgs) $out"
+release --run 111; [ "$rc" = 0 ] && ! called "^deploy.sh $" && ok "and again: still merged and not deployed" || bad "again: rc=$rc $out"
+# an already merged PR is the by-hand way past the pause: it deploys (its checks on main passed) and the successful deploy lifts the pause
+mkpause() { mkdir -p "$(dirname "$PF")"; printf 'when=2026-12-04T00:00:00Z\npr=110\nreason=deploy boom\n' > "$PF"; }
+reset; mkpause; view MERGED "" "$MERGED_C"; cruns 1 "${PASS3[@]}"
+release --run --merged 112
+[ "$rc" = 0 ] && called "^deploy.sh $" && [ "$(cat "$FAKE_DIR/deployto")" = "$SHA" ] && [ ! -e "$PF" ] && [[ "$out" == *"this deploy succeeded: the deploy pause is lifted"* ]] && [[ "$(msgs)" == *"[release] PR #112 merged and deployed"* ]] \
+    && ok "release.sh --merged <pr> through the pause: deployed (pinned to its commit), the pause lifted by the deploy that succeeded" || bad "merged through: rc=$rc pf=$(ls "$PF" 2>&1) msgs=$(msgs) $out"
+# a failed deploy of that kind keeps the pause (and refreshes it)
+reset; mkpause; view MERGED "" "$MERGED_C"; cruns 1 "${PASS3[@]}"; export FAKE_DEPLOY_FAIL=1
+release --run --merged 113
+[ "$rc" = 1 ] && [ "$(sed -n 2p "$PF")" = pr=113 ] && ok "a failed deploy through the pause: the pause stays, now naming that PR" || bad "merged fail: rc=$rc pf=$(cat "$PF" 2>&1)"
+unset FAKE_DEPLOY_FAIL
+release deploy --resume
+[ "$rc" = 0 ] && [ ! -e "$PF" ] && [[ "$out" == *"deploys resumed: removed "*"deploy.paused (when="*"pr=113"*"reason=deploy boom)"* ]] && ok "release.sh deploy --resume: the file is removed, what it held is printed" || bad "resume: rc=$rc pf=$(ls "$PF" 2>&1) $out"
+release deploy --resume; [ "$rc" = 0 ] && [[ "$out" == *"deploys were not paused"* ]] && ok "release.sh deploy --resume with no pause: a line, exit 0" || bad "resume none: rc=$rc $out"
+# a deploy that changed nothing (the checkout was already at or past that commit) says nothing about the failure that wrote the pause: it stays
+reset; mkpause; view MERGED "" "$MERGED_C"; cruns 1 "${PASS3[@]}"; export FAKE_DEPLOY_NOCHANGE=1
+release --run --merged 115
+[ "$rc" = 0 ] && called "^deploy.sh $" && [ -f "$PF" ] && [ "$(sed -n 2p "$PF")" = pr=110 ] && [[ "$out" != *"the deploy pause is lifted"* ]] \
+    && ok "a deploy through the pause that changed nothing: exit 0, the earlier pause stays untouched" || bad "nochange through pause: rc=$rc pf=$(cat "$PF" 2>&1) $out"
+unset FAKE_DEPLOY_NOCHANGE
+release deploy; [ "$rc" = 2 ] && [[ "$out" == *"usage: release.sh deploy --resume"* ]] && ok "release.sh deploy with no flag: its usage line, exit 2" || bad "deploy usage: rc=$rc $out"
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; export FAKE_DEPLOY_FAIL=1; release --run 114; unset FAKE_DEPLOY_FAIL
+[ -f "$PF" ] || bad "no pause after the failed deploy of 114"
+release deploy --resume; : > "$FAKE_DIR/calls"; rm -f "$FAKE_DIR/deployto" "$FAKE_DIR/messages"; release --run 115
+[ "$rc" = 0 ] && called "^deploy.sh $" && [ "$(cat "$FAKE_DIR/deployto")" = "$SHA" ] && [[ "$(msgs)" == *"[release] PR #115 merged and deployed"* ]] && ok "after --resume the next release deploys again" || bad "after resume: rc=$rc $out"
+# a deploy that refused before it touched the checkout (drift, a lock) pauses nothing
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; export FAKE_DEPLOY_REFUSE=1
+release --run 116
+[ "$rc" = 1 ] && [ ! -e "$PF" ] && [[ "$(msgs)" == *"FAILED at deploy: deploy refused: the production checkout has drifted (main is merged; the production checkout is unchanged"* ]] \
+    && ok "a deploy.sh refusal (nothing was touched): exit 1, merged, no pause file" || bad "refusal: rc=$rc pf=$(ls "$PF" 2>&1) msgs=$(msgs) $out"
+unset FAKE_DEPLOY_REFUSE
+# a pause that appears while this release waits for main's run (another deploy failed meanwhile) is honored before the deploy
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"
+printf '#!/bin/bash\nmkdir -p "$(dirname "%s")"; printf "when=t\\npr=9\\nreason=late\\n" > "%s"\n' "$PF" "$PF" > "$FAKE_DIR/on-cr-2"; chmod +x "$FAKE_DIR/on-cr-2"
+release --run 117
+[ "$rc" = 0 ] && called "pr merge 117" && ! called "^deploy.sh $" && [[ "$out" == *"merged, not deployed: deploys paused (since t, after PR #9 failed to deploy: late)"* ]] \
+    && ok "a pause written while this release waited for main's run: merged, not deployed (read again just before the deploy)" || bad "late pause: rc=$rc calls=$(calls) $out"
 
 echo "== the start: a transient unit that runs the steps (systemd-run is a fake; nothing starts)"
 reset; release 20
