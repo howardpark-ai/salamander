@@ -204,6 +204,20 @@ def _request(token_path: Path, url_path: Path, method: str, path: str, query: di
     return rep
 
 
+def board_get(board: object, path: str, query: dict | None, timeout: float) -> Reply:
+    """GET /client/<path> of another board (itemref.Board): its own token and address, never this machine's (STACKSHOT_URL names the home board only)."""
+    try:
+        if board.token_file is None:
+            raise B.ConfigError("No token is set for that board.")
+        token = B.read_token(board.token_file)
+        base = board.url or (B.read_url(board.url_file) if board.url_file else "")
+    except B.ConfigError as e:
+        return Reply(-1, {"error": str(e)})
+    if not base.startswith(("http://", "https://")):
+        return Reply(-1, {"error": "The address of that board is not set."})
+    return _send(f"{base}/client/{path}" + ("?" + urllib.parse.urlencode(query) if query else ""), "GET", token, None, timeout)
+
+
 def _send(url: str, method: str, bearer: str, data: bytes | None, timeout: float) -> Reply:
     headers = {"Authorization": f"Bearer {bearer}", "User-Agent": "sala-web"}
     if data is not None:
@@ -242,9 +256,13 @@ class Stackshot:
     def list_project(self, body: dict) -> Reply:
         return _request(self.token_path, self.url_path, "POST", "project-list", None, body, TIMEOUT_LIST)
 
-    def item_facts(self, store_id: str) -> Reply:
-        """The client API's item-facts row of one item (status, owner, project), asked as the web UI ("sala-web")."""
-        return _request(self.token_path, self.url_path, "GET", "item-facts", {"key": "sala-web", "ids": store_id}, None, TIMEOUT_GET)
+    def item_facts(self, store_id: str, board: object = None) -> Reply:
+        """The client API's item-facts row of one item (status, owner, project), asked as the web UI ("sala-web"). `board` (itemref.Board): the
+        item is on that board, asked with its own token and address; None: this machine's board."""
+        q = {"key": "sala-web", "ids": store_id}
+        if board is not None:
+            return board_get(board, "item-facts", q, TIMEOUT_GET)
+        return _request(self.token_path, self.url_path, "GET", "item-facts", q, None, TIMEOUT_GET)
 
     def add_agent(self, body: dict) -> Reply:
         return _request(self.token_path, self.url_path, "POST", "project-agent", None, body, TIMEOUT_AGENT, form=True)

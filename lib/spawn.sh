@@ -741,8 +741,9 @@ fi
 
 # THE SIDE SESSION'S MANDATE (the header): written for it, read by it; a --mandate FILE|TEXT of the caller is appended as the owner's own words
 side_write_mandate() {
-    local n="${ITEM##*#}" kind_line link="(the id as the board shows it; read it with the stackshot connector)"
-    case "$ITEM" in board-tmp-*) ;; ?*#*) [ -n "${SALA_STACKSHOT_WEB:-}" ] && link="(${SALA_STACKSHOT_WEB%/}/items/$n)";; esac
+    local kind_line link="(the id as the board shows it; read it with the stackshot connector)" page=""
+    # the page is on the item's own board: itemweb.py reads the reference like the web app does (a listed board's name goes to that board's web address)
+    case "$ITEM" in board-tmp-*) ;; ?*#*) page=$(SALA_STACKSHOT_WEB="${SALA_STACKSHOT_WEB:-}" python3 -I -S "$SALA_ROOT/lib/itemweb.py" page "$ITEM" 2>/dev/null) || page=""; [ -z "$page" ] || link="($page)";; esac
     if [ "$SIDE_KIND" = fork ]; then kind_line="a fork of the conversation of \`$FORK_OF\` (you have its history up to now)"; else kind_line="a fresh session (not a fork) about $ITEM"; fi
     _mkparent "$SIDE_MFILE" || return 1
     {

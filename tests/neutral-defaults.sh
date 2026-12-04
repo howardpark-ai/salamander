@@ -263,6 +263,7 @@ echo "== a side session's mandate: the board link only when the address is set"
 eval "$(sed -n '/^side_write_mandate() {/,/^}/p' "$ROOT/lib/spawn.sh")"
 _mkparent() { mkdir -p "$(dirname "$1")"; }
 SALA_OWNER_NAME="the owner"   # this shell never sourced common.sh, which sets it for the function above
+SALA_ROOT="$ROOT"             # the function asks lib/itemweb.py (which board's address the item is under) from here
 ITEM="board#12" SIDE_KIND=discuss NAME=alice-side FORK_OF="" SIDE_PROJECT=projects/example SIDE_TO=alice-main AGENTS="" MFILE="" MTEXT=""
 SIDE_MFILE="$T/mandate-a.md"; SALA_STACKSHOT_WEB="" side_write_mandate
 grep -q 'read it with the stackshot connector' "$SIDE_MFILE" && ! grep -q 'http' "$SIDE_MFILE" && ok "no SALA_STACKSHOT_WEB: the mandate names the id and says how to read it, no web link" || bad "mandate without address: $(grep -n 'board#12' "$SIDE_MFILE")"

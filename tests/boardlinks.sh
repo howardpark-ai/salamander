@@ -37,6 +37,18 @@ check "a store-id link labelled with a name keeps its label" "<$I/g46|ops#46> do
 check "owner/repo#N (an issue or pull request of a repo) is not an id" 'see example-org/example-repo#411 and a/b#7' 'see example-org/example-repo#411 and a/b#7'
 check "a #N in a path, a file name or a query is not an id" 'docs/readme#12 page.html#12 x?a=b#12 user@host#5' 'docs/readme#12 page.html#12 x?a=b#12 user@host#5'
 check "a bare #N, a color code and a name that starts with a digit are not ids" 'PR #411, color #123456, 9x#4 and #12' 'PR #411, color #123456, 9x#4 and #12'
+# a board of the boards file is linked under its own web address; the same number on the home board and on that board are two items
+printf '[boards.demo-dev]\nweb = "https://dev.example.test/pier"\nletters = ["s"]\n[boards.quiet-dev]\nurl = "https://quiet.example.test"\n' > "$HOME/boards.toml"
+DEV=https://dev.example.test/pier/items
+export SALA_WEB_BOARDS="$HOME/boards.toml"
+check "the same number on the home board and on a listed board: each links its own board" 'demo#444 and demo-dev#444' "<$I/444|demo#444> and <$DEV/444|demo-dev#444>"
+check "the letter form of a listed board links that board, whatever the case of the name" 'demo-dev#s444 Demo-Dev#s5' "<$DEV/s444|demo-dev#s444> <$DEV/s5|Demo-Dev#s5>"
+check "a listed board with no web address is not linked under the home board" 'quiet-dev#7 and board#7' "quiet-dev#7 and <$I/7|board#7>"
+check "a letter form of a board that is not listed is left as written" 'ops#s7 and ops#7' "ops#s7 and <$I/7|ops#7>"
+check "a listed board's id inside a link or a code span is left alone" "<$DEV/444|demo-dev#444> \`demo-dev#444\`" "<$DEV/444|demo-dev#444> \`demo-dev#444\`"
+export SALA_WEB_BOARDS="$HOME/no-such-boards.toml"
+check "no boards file: every id is the home board's, as before" 'demo-dev#444' "<$I/444|demo-dev#444>"
+unset SALA_WEB_BOARDS
 tmpkind=board-tmp   # built at run time: no literal temporary id sits in this public file
 check "a temporary ${tmpkind}-box#N stays as it is" "see ${tmpkind}-box#4 now" "see ${tmpkind}-box#4 now"
 check "a name on its own and a # with no number are not ids" 'ops# and ops#x and ops' 'ops# and ops#x and ops'

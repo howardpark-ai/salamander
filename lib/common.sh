@@ -1694,7 +1694,7 @@ side_val() {  # <session> <key> → the first value in its .side record (empty: 
     awk -F= -v k="$2" '$1==k {print substr($0, length(k)+2); exit}' "$(side_file "$1")" 2>/dev/null
 }
 item_id_ok() {  # <id> → 0 for a board item id in the forms stackshot shows: <board name>#N (ops#9023, or the older board#N), a temporary board-tmp-box#N, an older sN / aN (the web's Discuss link carries any of them)
-    [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_-]*#[0-9]+$ || "$1" =~ ^[a-z][0-9]+$ ]]
+    [[ "$1" =~ ^[A-Za-z][A-Za-z0-9_-]*#[a-z]?[0-9]+$ || "$1" =~ ^[a-z][0-9]+$ ]]
 }
 side_is() { [ -f "$(side_file "$1")" ]; }   # <session> → 0 when it is a side session (spawn --side made its record)
 # THE PROJECT SPAWN'S CHECKS (Thu Oct 15th 2026; lib/spawn.sh, `spawn NAME --project <page key> --role front|back`).
