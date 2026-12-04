@@ -16,10 +16,9 @@ says it ended its turn counts, so the text being written at this moment is left 
 ended stay counted. A session with no entry yet is on first sight: its entry is made at the latest reply's time, so
 nothing is unread on the first list after a deploy, and only a reply after that is.
 
-The CHAT SESSION (SALA_CHAT_SESSION) is the one exception. Its page keeps back every turn the owner did not start (chatturns.py, chatkeep.py), and a reply to
-such a turn shows only when it opens with the owner's mark, `[for <owner>]`; a reply the page does not show is not unread, so for that session alone `unread_count`
-counts, and "read" moves to, only the replies the owner would see (chatunread.py: the same Keeper the page runs, the same owner name). An unmarked reply to a
-turn another session, the board, sala, a task notice or a hook started shows nothing: no count, no marker move. Every other session keeps the plain rule above.
+The CHAT SESSION (SALA_CHAT_SESSION) is the one exception. Its page shows every reply the session writes, whatever started the turn (chatthread.py), so for that
+session alone `unread_count` counts, and "read" moves to, the replies the owner would see (chatunread.py: the same Keeper the page runs, the same owner name), a reply
+of a turn another session, the board, sala, a task notice or a hook started included. Every other session keeps the plain rule above.
 
 The count is read from the transcript's tail (transcript.count_replies_since; the chat session's: chatunread.count_since) and capped at COUNT_MAX = transcript.REPLY_COUNT_MAX
 (10): the scan stops there, so `10` means "10 or more" and the page shows 9+ for anything above 9. A session so far behind that

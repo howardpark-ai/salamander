@@ -263,46 +263,6 @@ def test_the_server_reads_its_own_turn_back_and_nothing_else():
         assert OB.ready_tap_line(bad) is None, bad
 
 
-# ── a derived ready row (a reply no line marks) ────────────────────────────────────────────────────────────
-
-def _derived_reply(env, reply: str) -> dict:
-    """The session was asked, a background task finished, and the session answered: the strip shows a derived ready row for that reply."""
-    now = int(time.time() * 1000)
-    asst = lambda text, ms, uuid: {"type": "assistant", "uuid": uuid, "timestamp": iso(ms), "sessionId": SID,
-                                   "message": {"role": "assistant", "model": "m", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}
-    note = {"type": "user", "uuid": "n-1", "timestamp": iso(now - 20000), "sessionId": SID, "origin": {"kind": "task-notification"},
-            "message": {"role": "user", "content": "<task-notification>build finished</task-notification>"}}
-    append(transcript(env), [{**user_line("Build it", now - 60000, "m-1"), "origin": {"kind": "human"}, "promptSource": "typed"},
-                             asst("On it.", now - 50000, "r-1"), note, asst(reply, now - 10000, "r-2")])
-    env.register("idle")
-    row = next((m for m in env.client.get("/api/chat").json()["motion"] if m.get("derived") == "ready"), None)
-    assert row is not None, "the fixture should make a derived ready row"
-    return row
-
-
-def _derived_tap(row: dict) -> tuple[str, dict]:
-    return TURN.replace(LINE, row["text"]), {"text": row["text"], "at": row["at"], "ready": row["ready"]}
-
-
-def test_a_tap_on_a_derived_ready_row_is_accepted_and_typed_once(env, lines):
-    row = _derived_reply(env, "The build passed.")
-    text, ref = _derived_tap(row)
-    first = env.post(text, reply=ref, cid="c1")
-    second = env.post(text, reply=ref, cid="c2")
-    assert first.status_code == second.status_code == 200, (first.text, second.text)
-    assert env.pane.submitted == [text] and len(env.msgs()) == 1 and first.json()["message"]["id"] == second.json()["message"]["id"]
-    assert next(m for m in env.client.get("/api/chat").json()["motion"] if m.get("derived") == "ready")["tapped"] is True
-
-
-def test_a_reply_with_control_characters_is_a_derived_row_that_can_be_tapped(env, lines):
-    row = _derived_reply(env, "The build \x1b[31mpassed\x07 \x7f ok.")
-    assert not any(ord(c) < 32 or 127 <= ord(c) < 160 for c in row["text"]), row["text"]
-    text, ref = _derived_tap(row)
-    r = env.post(text, reply=ref)
-    assert r.status_code == 200, r.text
-    assert env.pane.submitted == [text]
-
-
 def test_two_taps_at_once_with_different_ids_on_one_row_send_one_turn(env, lines, monkeypatch):
     real = CP.assemble
 

@@ -195,9 +195,9 @@ def mixed() -> list[dict]:
             assistant(f"[for {OWNER}] A demo step needs your answer.", 5)]
 
 
-SHOWN = [["me", EN], ["reply", "Reading the build log first."], ["reply", "The demo build passed."], ["reply", "A demo step needs your answer."]]
-NEVER = ["subagent is narrating", "Peer text", "Checking the peer", "Noted for the record", "Filed the finished job", "job finished",
-         "Second note"]
+SHOWN = [["me", EN], ["reply", "Reading the build log first."], ["reply", "The demo build passed."], ["reply", "Noted for the record."],
+         ["reply", "Filed the finished job."], ["reply", "A demo step needs your answer."]]
+NEVER = ["subagent is narrating", "Peer text", "Checking the peer", "job finished", "Second note"]
 
 
 # ── what is drawn ────────────────────────────────────────────────────────────
@@ -216,9 +216,9 @@ def test_only_the_owners_messages_and_the_replies_to_them_are_drawn_also_as_the_
     append(served, assistant("All the tests passed.", 7))
     thread_is(browser, SHOWN + [["me", "And the tests?"], ["reply", "Running them now, one moment."], ["reply", "All the tests passed."]])
     append(served, task(8), assistant("Another job was filed.", 8), human("Thanks.", 9))
-    thread_is(browser, SHOWN + [["me", "And the tests?"], ["reply", "Running them now, one moment."], ["reply", "All the tests passed."], ["me", "Thanks."]])
+    thread_is(browser, SHOWN + [["me", "And the tests?"], ["reply", "Running them now, one moment."], ["reply", "All the tests passed."], ["reply", "Another job was filed."], ["me", "Thanks."]])
     words, cards = browser.evaluate(clean)
-    assert cards == 0 and "Another job" not in words, words
+    assert cards == 0 and "Another job was filed." in words, words
     assert browser.evaluate("window.__first === document.querySelector('#chat > .msg')"), "a drawn message is not drawn again"
     assert browser.evaluate("!document.querySelector('#chat > .cl-mark')"), "an idle session has no working mark"
 
@@ -1464,15 +1464,15 @@ def open_entry(browser, uuid: str, pos: int, session: str) -> None:
 def test_a_result_the_thread_keeps_back_opens_in_place_lit_with_its_text(served, browser, monkeypatch):
     lines = mixed()
     write(served, *lines)
-    kept = next(d for d in lines if "Noted for the record." in json.dumps(d))
+    kept = next(d for d in lines if "Checking the peer" in json.dumps(d))
     open_chat(browser, served, monkeypatch, DESKTOP)
     thread_is(browser, SHOWN)
     open_entry(browser, kept["uuid"], line_start(served, kept["uuid"]), SID)
     assert wait_for(browser, "!!document.querySelector('#chat > .msg.search-hit')", 20.0), browser.evaluate("document.querySelector('#send-status').textContent")
     lit = browser.evaluate("(() => { const m = document.querySelector('#chat > .msg.search-hit'); return [m.dataset.uuid, m.textContent, "
                            "!!m.querySelector('.cl-borrowed-note'), [...document.querySelectorAll('#chat > .msg')].indexOf(m)]; })()")
-    assert lit[0] == kept["uuid"] and "Noted for the record." in lit[1] and lit[2] is True
-    assert lit[3] == 3, "after the build's answer and before the later reply: where its time puts it"
+    assert lit[0] == kept["uuid"] and "Checking the peer" in lit[1] and lit[2] is True
+    assert lit[3] == 4, "after the build's answer and the peer turn's reply (same minute): where its time puts it"
     assert "not in this chat" not in browser.evaluate("document.querySelector('#send-status').textContent")
 
 

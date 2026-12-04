@@ -99,7 +99,7 @@ class Keeper:
         self.turn = 0
         self.bang: bool | None = None   # the owner's `!` command whose output is still to come: whether a turn was open as it was typed
         self.stopped = False            # the turn ended with no reply: a line of the model's takes it up again
-        self.every = False   # every reply of a hidden turn shows as one that speaks to the owner (finals_from asks for it: it finds the replies a ready row is about)
+        self.every = False   # every reply of a hidden turn shows as one that speaks to the owner (the thread's Selector and the unread count set it; the default Keeper keeps the kept lines)
 
     # -- the parts ---------------------------------------------------------
     def _shown(self, d: dict) -> list[dict]:

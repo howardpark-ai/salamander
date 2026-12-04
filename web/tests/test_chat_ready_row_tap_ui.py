@@ -145,27 +145,6 @@ def test_once_the_session_has_read_the_turn_the_row_leaves_in_progress(served, b
     assert browser.evaluate(f"{ROWS}.length") == before - 1
 
 
-def test_a_tap_on_a_derived_ready_row_posts_the_turn_with_the_row_as_its_reference(served, browser, monkeypatch):
-    now = int(time.time())
-    iso = lambda sec: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(sec))   # noqa: E731
-    reply = "Derived ready line"
-    asst = lambda text, sec, uuid: json.dumps({"type": "assistant", "uuid": uuid, "timestamp": iso(sec), "message": {"role": "assistant", "model": "m", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}) + "\n"   # noqa: E731
-    note = json.dumps({"type": "user", "uuid": "n-1", "timestamp": iso(now - 20), "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": "<task-notification>done</task-notification>"}}) + "\n"
-    transcript_file(served).write_text("".join(filler_line(f"u-{i}", (now - 3000 + i * 20) * 1000) for i in range(40)) + asst("On it.", now - 30, "r-1") + note + asst(reply, now - 10, "r-2"))
-    write_motion(served["settings"].motion_dir, served["name"], [])
-    open_chat_view(browser, served, monkeypatch, ONIT_TAB)
-    row = f"{ROWS}.find((x) => x.textContent.includes('{reply}'))"
-    assert wait_for(browser, f"({row})?.querySelector('.back-state')?.textContent === 'Reply ready'", 15.0), browser.evaluate(f"({ROWS}).map((x) => x.textContent)")
-    assert browser.evaluate(STUB)
-    assert browser.evaluate(f"(() => {{ ({row}).click(); return true; }})()") is True
-    assert wait_for(browser, "window.__posts.length >= 1", 10.0)
-    time.sleep(0.5)
-    posts = browser.evaluate("window.__posts")
-    body = posts[0]["body"]
-    assert len(posts) == 1 and body["text"].split("\n")[0].endswith(f" ready · {reply}"), posts
-    assert body["reply"]["text"] == reply and body["reply"]["ready"] == body["reply"]["at"] and body["reply"]["ready"] > now - 60, body["reply"]
-
-
 def tap_turns_in_the_transcript(served, now: int) -> None:
     iso = lambda sec: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(sec))   # noqa: E731
     user = lambda text, sec, uuid: json.dumps({"type": "user", "uuid": uuid, "timestamp": iso(sec), "origin": {"kind": "human"}, "promptSource": "typed", "message": {"role": "user", "content": text}}) + "\n"   # noqa: E731

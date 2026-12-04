@@ -47,9 +47,9 @@ narration a turn writes between tool calls is not one. While the session is not 
 `waiting`) only a line that says it ended counts, so the text being written at this moment is left out and the replies
 of turns that already ended stay counted; an idle session counts a line with no `stop_reason` too (older transcripts). The
 **The chat session is the one exception** (`SALA_CHAT_SESSION`, only that session; every other front agent and project session counts every reply as above): its page
-keeps back each turn the owner did not start, and a reply to such a turn shows only when it opens with `[for <owner>]`, so for that session the count, and the marker
-below, take only the replies the owner would see (`chatunread.py`): a reply in a turn he started (or spoke into), and a reply that opens with his mark in a turn another
-session, the board, sala, a task notice or a hook started. An unmarked reply to such a turn adds no number and moves no marker. The scan feeds the lines to the same
+shows every reply the session writes, whatever started the turn, so for that session the count, and the marker
+below, take only the replies the owner would see (`chatunread.py`): a reply in a turn he started (or spoke into), and a reply in a turn another
+session, the board, sala, a task notice or a hook started. Such a reply counts like any other. The scan feeds the lines to the same
 `chatkeep.Keeper` the page runs, with the owner name the page uses (`SALA_OWNER_NAME`), starting just after the first closing reply inside the window (so a turn is never
 cut); it reads no more of the file than the plain scan, and widens only when that first closing reply is itself newer than the marker. A chat session so far behind that no
 such start lies within 16 MB of tail counts from the first line it holds, the plain count's floor. **Cost bound:** because that marker can lag far behind the file's tail (hidden turns pile up after the last visible reply), a scan that had to widen past the first 256 KB window is reused for 15 s (`chatunread.CHAT_TTL`) even when the file changed, so the chat session's count is at most 15 s stale for such a reader and a poll storm rescans at most once per 15 s; a scan inside the first window is exact on every poll, and a changed `SALA_OWNER_NAME` takes effect at once (it is part of the cache key). scan reads the transcript from its tail, newest first, and stops at the first reply that is not newer than the marker, so a
