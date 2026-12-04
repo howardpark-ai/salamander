@@ -415,7 +415,7 @@ def test_a_near_miss_of_the_stub_still_shows(tmp_path, text):
 
 
 def test_the_stub_is_hidden_only_in_a_turn_the_owner_did_not_start(tmp_path):
-    """An answer to the owner's own message is never swallowed, and a real reply after the stub in the same turn still shows."""
+    """An answer to the owner's own message is never swallowed."""
     msgs, _ = thread(tmp_path, [human("Anything?", 1), assistant(STUB, 2)])
     assert said(msgs) == [("user", "Anything?"), ("assistant", STUB)]
 
