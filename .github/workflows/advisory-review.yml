@@ -24,9 +24,7 @@ jobs:
     concurrency:
       group: advisory-review-${{ github.event.pull_request.number }}
       cancel-in-progress: true
-    # release.sh reads every check run of the head and fails a release on a failed one, so this
-    # advisory job always ends green (as pr-title-version does): a broken review never blocks a merge.
-    continue-on-error: true
+    # No job-level continue-on-error: it leaves the check run red. The review step carries it instead.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,7 +33,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      # release.sh reads every check run of the head and fails a release on a failed one, so this
+      # advisory step may fail without failing the job (pr-title-version stays green the same way):
+      # a broken review never blocks a merge.
       - uses: anthropics/claude-code-action@8691f69327002595490e21392d8cf8d0308763df # v1.0.294
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         with:
@@ -43,6 +45,9 @@ jobs:
           # The workflow token (contents read, pull-requests write) is the only GitHub
           # credential, so the review cannot push code even if steered.
           github_token: ${{ github.token }}
+          # Every PR here is opened by this GitHub App; the action refuses a bot actor otherwise.
+          # One named bot, never '*'.
+          allowed_bots: stackshot-billy
           prompt: |
             REPO: ${{ github.repository }}
             PR NUMBER: ${{ github.event.pull_request.number }}
