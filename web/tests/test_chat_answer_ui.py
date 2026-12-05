@@ -26,7 +26,7 @@ Held here:
   - a changed question loads its frame once more, and not in a loop; the list's changes and the theme are posted to the frames;
   - with the keyboard up the open list takes the room, the thread keeps about three lines, and the open item's title stays in view;
   - on a touch screen, under the bar of tabs, a plain row's title link, a card's title and its link to the board each give a finger 44 px, a plain row is no
-    taller (old page only: the list cut 4 px below the tab underline), where the open title stays at the list top;
+    taller (the list case of the cut 4 px below the tab underline is held on v3; the keyboard case is not, see cap_lists), where the open title stays at the list top;
   - a running command's live block stays under the cards, and neither it nor a reconnect moves or remakes a frame;
   - no sideways scroll at 1280, 390, 360 and 320 px;
   - off, and on another session's page, nothing of this is there.
@@ -666,7 +666,7 @@ def kbd_holds(browser, where: str) -> None:
     assert g["page"][0] <= g["page"][1], (where, g)
 
 
-# old page only for now: on v3 the open list is not bounded in the pane (the bar grows past the window, see cap_lists), so the keyboard layout (--ans-max) cannot be measured
+# old page only for now: the keyboard layout (`ans-kbd`, `--ans-max`) is set on v3 too, but v3's open list is not bounded in the pane (the bar grows past the window, see cap_lists), so it cannot be measured there
 @pytest.mark.old_page
 def test_with_the_keyboard_up_the_open_list_takes_the_room_and_the_title_stays(served, browser, monkeypatch, frames):
     frames.first["1"] = {"state": "open", "height": 900}
@@ -800,7 +800,7 @@ def test_under_the_bar_of_tabs_every_target_gives_a_finger_44px(served, browser,
     assert len(got["flat"]) == 18 and max(got["flat"]) <= 84, got
     assert got["wide"][0] <= got["wide"][1], got
     # the list scrolled to its end is cut 4 px under the selected tab's underline, not on it (style.css `#chat-strip-wait .wait[role="tabpanel"] { margin-top: 4px; padding-top: 2px }`);
-    # the keyboard case and the open row's head that stays at the top of the list are the old page's (`ans-kbd`, chatanswer.css:60: v3 has no keyboard layout, see cap_lists)
+    # the keyboard case of this cut and the `stuck` check (the open row's head at the top of the list) are not ported: chatanswer.js `layout()` sets `body.ans-kbd` and `--ans-max` on v3 too (chatanswer.css:57-61 has no data-ui scope), but v3's open list is unbounded (see cap_lists), so that layout cannot be measured here (a product gap)
     cut = browser.evaluate(CUT.replace("__PANEL__", "chat-strip-wait-panel"))
     assert cut["scrolled"] > 0 and cut["gap"] >= 3.5 and cut["inside"] == [] and cut["below"] == 3, cut
     assert 3.5 <= cut["rest"] <= 6.5, ("at rest the list starts about where it did", cut)

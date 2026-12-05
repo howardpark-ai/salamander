@@ -20,8 +20,7 @@ the page (the second list empty) and a real transcript:
   - NO SIDEWAYS SCROLL, at 1280, 390, 360 and 320 px, closed and open, with long item text (an 80-character id, a 300-character word, a long address): the page, the
     pane, the strip, its list and every id and title inside its row are never wider than the window.
 
-Not held here (old page only, not on v3): the strip pinned at the top of the pane with the header and the composer where they were, the box of at most 40vh with the list
-scrolling inside it, and the open box's cover over the thread (v3 puts the strip in the bar at `position: static`; test_v3_bar_ui.py and test_v3_sidebar_ui.py hold the bar).
+Not held here (old page only, not on v3): the strip pinned at the top of the pane with the header and the composer where they were, the box of at most 40vh, and the open box's cover over the thread (v3 puts the strip in the bar at `position: static`; test_v3_bar_ui.py and test_v3_sidebar_ui.py hold the bar).
 
 What a wrong answer costs: a button the keyboard cannot reach, a page that scrolls sideways. Runs in a headless Chromium when one is installed (conftest.py: `served`,
 `browser`), else is skipped; GitHub CI runs it. All names are invented."""

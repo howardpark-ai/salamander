@@ -24,6 +24,8 @@ second list is what the chat session has promised to report back and has not yet
     list is read at a 40vh bound (cap_lists: v3 does not cut it itself); on a touch screen the tabs and every row give 44 px;
   - on a touch screen, 390 x 844 and 1280 x 800, a finger anywhere along a title link of the first list has 44 px of that link (read with elementFromPoint), no two
     links' areas overlap, the rest of the row is no link and a row with a one-line title is no taller; with a mouse the link has no padding of its own;
+  - under the bar a list scrolled to its end is cut 4 px below the selected tab's underline, never on it, and a list scrolls inside its own box (both held on v3, with the 40vh cap of
+    cap_lists put on the list, as v3 does not bound it itself);
   - a row says its state after its time: "Working" for an open line and "Reply ready" (the accent pill, the accent left border, a button for the keyboard and a
     screen reader) for one the session marked ready; a press or Enter on a ready row sends the session a new turn through the outbox (and lights no reply: there is no jump),
     a turn that fails says so and leaves the row plain, and the board item's link inside a ready row does not press the row;
