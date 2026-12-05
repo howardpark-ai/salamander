@@ -187,6 +187,9 @@ def _home_board() -> str:
     return str(inst.get("name") or "").strip()
 
 
+home_board_name = _home_board   # the name lib/motion.py gives a bare item id of this machine's own board when the machine reads more than one
+
+
 def _brain_dir() -> Path | None:
     """The pages checkout (the brain mirror): SALA_WEB_BRAIN_DIR, else stackshot's own [paths] brain, else sala's setting
     SALA_BRAIN_DIR; None when none of them names one (the project list is then empty, with that reason)."""

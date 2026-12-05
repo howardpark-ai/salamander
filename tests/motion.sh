@@ -718,6 +718,55 @@ rm -rf "$D" "$T/log"; mkdir -p "$SALA_LOG_DIR"; : > "$T/told.log"; echo complete
 $S add "Look into Q" --item "demo#40" --for chat-test >/dev/null
 SALA_MOTION_NOW=$((NOW + 20000)) bash "$ROOT/bin/salamander" watch --motion >/dev/null 2>&1
 [ "$(told)" = 1 ] && grep -q "motion notify: reminded chat-test" "$SALA_LOG_DIR/salamander-watch.log" && ok "stale: the watch tick sends the reminder and logs it" || bad "tick: told=$(told) $(cat "$SALA_LOG_DIR/salamander-watch.log" 2>/dev/null)"
+# -- notify with more than one board: each item is read on its own board, a board that does not answer is said and the others still read --------------
+# A boards file lists `pier` (this machine's own board is named by SALA_WEB_HOME_BOARD). The stub client tells the boards apart by what the pass puts in its
+# environment (the address and the token of the board an item is on) and logs only a word and the item id, never either.
+mkdir -p "$T/items-home" "$T/items-pier"
+printf 'tok-pier-test\n' > "$T/pier.token"; chmod 600 "$T/pier.token"
+printf '[boards.pier]\nurl = "http://pier.invalid"\ntoken_file = "%s/pier.token"\n' "$T" > "$T/boards.toml"
+cat > "$T/item-multi.sh" <<'STUB'
+#!/usr/bin/env bash
+id=$1; who=home
+if [ "${STACKSHOT_URL:-}" = http://pier.invalid ]; then
+    who=pier
+    [ "${STACKSHOT_CLIENT_PASS:-}" = tok-pier-test ] || { echo "[401] refused"; exit 1; }
+fi
+echo "$who $id" >> "$T/multi-reads.log"
+f="$T/items-$who/${id//#/_}"
+[ -f "$f" ] || { echo "[404] no item $id"; exit 1; }
+c=$(cat "$f")
+[ "$c" = down ] && { echo "[0] URLError: connection refused"; exit 1; }
+printf '{"id":"x","shown":"%s","record":{"subject":"s","status":"%s","metadata":{"mover":""}}}\n' "$id" "$c"
+STUB
+export SALA_WEB_BOARDS=$T/boards.toml SALA_WEB_HOME_BOARD=main SALA_MOTION_ITEM_CMD="bash $T/item-multi.sh"
+echo completed > "$T/items-home/board_7"; echo completed > "$T/items-pier/pier_3"
+multi_lines() { rm -rf "$D"; : > "$T/told.log"; $S add "Home line" --item 7 --for chat-test >/dev/null; $S add "Pier line" --item "pier#3" --for chat-test >/dev/null; : > "$T/multi-reads.log"; }
+secretless() { ! has "$1" "tok-pier-test" && ! has "$1" "pier.invalid" && ! grep -q "tok-pier-test\|pier.invalid" "$T/told.log"; }
+multi_lines
+out=$($N 2>&1)
+[ "$(told)" = 2 ] && grep -q "line 1 (Home line) is still open although its item main#7 is closed" "$T/told.log" && grep -q "line 2 (Pier line) is still open although its item pier#3 is closed" "$T/told.log" \
+    && [ "$(sort "$T/multi-reads.log" | tr '\n' ,)" = "$(printf 'home %s#7,pier pier#3,' board)" ] && secretless "$out" \
+    && ok "boards: each item is read on its own board and the notice names it (never a bare number)" || bad "boards: told=$(told) reads=[$(cat "$T/multi-reads.log")] [$out] $(cat "$T/told.log")"
+multi_lines; echo down > "$T/items-pier/pier_3"
+out=$($N 2>&1)
+[ "$(told)" = 1 ] && grep -q "Home line" "$T/told.log" && has "$out" "the board cannot be read (pier: not reached, no answer" && ! grep -q '"told"[^}]*pier#3' "$D/chat-test.json" && secretless "$out" \
+    && ok "boards: a board that does not answer is said as no answer and the other board's item is still told" || bad "boards, one silent: told=$(told) [$out]"
+echo completed > "$T/items-pier/pier_3"; printf 'tok-other\n' > "$T/pier.token"
+multi_lines
+out=$($N 2>&1)
+[ "$(told)" = 1 ] && grep -q "Home line" "$T/told.log" && has "$out" "pier: not reached, refused sign-in" && secretless "$out" \
+    && ok "boards: a board that refuses the token is said as refused sign-in, the other still read" || bad "boards, one refusing: told=$(told) [$out]"
+rm -f "$T/pier.token"
+multi_lines; : > "$T/multi-reads.log"
+out=$($N 2>&1)
+[ "$(told)" = 1 ] && has "$out" "pier: not reached, no token file" && ! grep -q "^pier" "$T/multi-reads.log" && secretless "$out" \
+    && ok "boards: a missing token file is said as no token file and that board is not asked" || bad "boards, no token file: told=$(told) [$out]"
+printf 'tok-pier-test\n' > "$T/pier.token"; chmod 600 "$T/pier.token"
+rm -rf "$D"; : > "$T/told.log"; $S add "Ghost line" --item "ghost#s4" --for chat-test >/dev/null
+out=$($N 2>&1)
+[ "$(told)" = 0 ] && has "$out" "ghost#s4 is on a board this machine does not list" && ok "boards: an item of a board the file does not list sends nothing and says so" || bad "boards, unlisted: [$out]"
+unset SALA_WEB_BOARDS SALA_WEB_HOME_BOARD
+export SALA_MOTION_ITEM_CMD="bash $T/item-stub.sh"
 export SALA_MOTION_NOW=$NOW
 unset SALA_MOTION_ITEM_CMD SALA_MOTION_TELL_CMD
 
