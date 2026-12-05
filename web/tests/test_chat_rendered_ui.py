@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from helpers_chat_kept_ui import open_real, stamp, write
 from helpers_chat_session_view_ui import SIZES
 from test_chatkeep import scenario
