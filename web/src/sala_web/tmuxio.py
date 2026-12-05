@@ -283,7 +283,7 @@ def _is_rule(line: str) -> bool:
     Claude Code draws labels inside the rule of the input box: the session name ("──── name ─────"), and, on the top
     rule of a box that has scrolled, "↑ N more" in front of it ("──── ↑ 1 more ──── name ──"). A long name or a narrow
     pane leaves far less than the 60% of rule characters a plain rule needs (a 25-character name at 80 columns leaves
-    about 20%), and the pane can draw a single rule character after the last label ("───────── example-main ─").
+    about 20%), and the pane can draw a single rule character after the last label ("───────── example-engineer ─").
     So a line counts too when it starts with a run of 3 or more rule characters, ends with 1 or more, and between
     them holds up to three labels set off by spaces and separated by runs of 2 or more rule characters. A label is
     either at most 40 characters or a single word of at most 64 (a session name; prose has spaces). Rule characters
