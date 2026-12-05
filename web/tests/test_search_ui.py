@@ -332,7 +332,7 @@ def test_a_snippet_is_text_never_markup(served, browser):
     assert xss[0]["marks"] == ["zebra"]
 
 
-@pytest.mark.old_page   # v3 has no tabs on the Overview (checked in a browser run: no `#overview-pane .ov-tab` and no `.ov-panel` at /#sessions)
+@pytest.mark.old_page   # the Overview's tab bar is hidden unless Advanced is on (v3-advanced.js:38), and this test opens the page with Advanced off
 def test_the_overview_has_four_tabs_and_an_old_search_link_opens_the_page(served, browser):
     open_page(served, browser, "#sessions")
     got = browser.evaluate("""(() => ({ tabs: [...document.querySelectorAll("#overview-pane .ov-tab")].map((t) => t.getAttribute("href")),
@@ -358,7 +358,8 @@ def test_the_phone_has_the_box_at_the_drawers_top_and_does_not_scroll_sideways(s
     wait(browser, 'document.body.classList.contains("side-open") && document.activeElement === document.querySelector("#side-q")', "the drawer opens with the cursor in the box")
     time.sleep(0.35)                                                                           # the slide is over
     m = browser.evaluate("""(() => { const r = (s) => { const b = [...document.querySelectorAll(s)].pop().getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, height: b.height }; };
-      return { box: r("#side-q"), head: r("#sidebar .side-head"), top: r("#sidebar .v3-nav"), sb: r("#sidebar")}; })()""")
+      return { box: r("#side-q"), head: r("#sidebar .side-head"), top: r("#v3-go-overview"), sb: r("#sidebar")}; })()""")
+    assert m["top"]["height"] > 0, m                                                            # the Overview link is visible, so its rect is not zero
     assert m["head"]["bottom"] <= m["box"]["top"] + 0.5 and m["top"]["bottom"] <= m["box"]["top"] + 0.5, m      # under the header; v3 puts the screens (Chat, Overview) between the header and the box
     assert m["box"]["left"] >= m["sb"]["left"] and m["box"]["right"] <= m["sb"]["right"] and m["box"]["height"] >= 44, m
     key(browser, "Escape", "Escape", 27)
