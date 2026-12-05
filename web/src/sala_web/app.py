@@ -11,9 +11,9 @@ none itself):
   GET  /                          the page (v3; /?arg=<tmux session> redirects to /terminal first)
   GET  /s/<name>, /overview,      the same page: each view of it has an address of its own (static/address.js): a session, the sessions overview (every live
        /schedules, /machines,     session's role, status, model and lane, with account usage and API spend above them) and its other tabs, a lane's details,
-       /usage, /lane/<id>,        the New session page and its quick form, the search results, and the Harness page (/harness). /s/ with no name is a 404. An
+       /usage, /lane/<id>,        the New session page and its quick form, the search results, the Harness page (/harness) and the Session list (/list, the v3 page only). /s/ with no name is a 404. An
        /new, /side, /search,      address of before (/#s=<name>, /#sessions) reaches the server as "/" and the page rewrites it to the view's path. The page's
-       /harness, /chat            <base> climbs back to the app's root from a deeper path. /chat is its chat view (the strip and panel, the kept-back replies)
+       /harness, /list, /chat     <base> climbs back to the app's root from a deeper path. /chat is its chat view (the strip and panel, the kept-back replies)
                                   with a chat session set (SALA_CHAT_SESSION), and a relative 302 to `./` with none; /s/<chat session> is the same session as a
                                   plain session view (every turn, no strip)
   GET  /v3, /v3/<path>            the addresses the page had before it was served at the root: a relative 302 to the same path without the prefix, the query kept
@@ -328,7 +328,8 @@ none itself):
                                   queued, 200 "awake" when the name is not asleep (nothing queued), 409 with the queue's reason, 502 when sala cannot be run, 400 for no name
   GET  /api/spawn/status          ?op=<id> -> the queued operation's state from sala's own marker (queued, running, waiting,
                                   done, stuck, …) and its result line; while it is queued, also what it waits behind
-                                  ("behind": [{op, verb, arg, state}], "behind_line": "Waiting behind 2 retires …")
+                                  ("behind": [{op, verb, arg, state}], "behind_line": "Waiting behind 2 retires …");
+                                  owner only, except that any account gets {op, state, result} for a wake operation
   POST /api/debug/<kind>          a record, or a list of them, from a page -> one JSON line each in
                                   state_dir/<kind>-debug.log (temporary; debuglog.py): "timing", where a page
                                   load's milliseconds went (timingdebug.py); 204
@@ -3356,7 +3357,17 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return colors_reply(*CLR.answer(await run_in_threadpool(color_calls.delete, req)))
 
     async def spawn_status(request: Request) -> Response:
+        # Not behind owned(): POST /api/wake is open to every account, so its page follows the wake here. An account that is not the owner
+        # reads a wake operation's state and result and nothing else; every other case (no op id, a bad id, no such op, another verb) is 403.
+        is_owner = await run_in_threadpool(owners.is_owner, request)
         op = (request.query_params.get("op") or "").strip()
+        if not is_owner:
+            if not SP.OP_ID_RE.match(op):
+                return OW.refusal()
+            rec = await run_in_threadpool(SP.op_state, settings.sala_state_dir, op)
+            if rec is None or rec.get("verb") != "wake":
+                return OW.refusal()
+            return JSONResponse({"op": op, "state": rec["state"], "result": rec["result"]}, headers={"Cache-Control": "no-store"})
         if not SP.OP_ID_RE.match(op):
             return _err(400, "op must be an operation id (<epoch>-<pid>)")
         rec = await run_in_threadpool(SP.op_status, settings.sala_state_dir, op)
@@ -3494,7 +3505,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     routes = [
         # the page (v3) is served at the root and at each view's path; /v3 and /v3/<path> are a 302 to the same path without the prefix; the old page is still served under /old/, unlinked
         Route("/", index_v3),
-        *(Route(path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
+        *(Route(path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness", "/list")),
         Route("/s/{name:path}", session_page_v3),
         # the old page: the same views under /old/ (static/address.js reads <html data-ui="old"> and puts "old/" in front of every view's path)
         Route("/old", old_root),
@@ -3506,7 +3517,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # session is set, else the Overview) by rewriting the address in place, so a saved view (the phone's last one) can still win. No redirect here.
         Route("/v3", to_root),
         Route("/v3/{rest:path}", to_root),
-        Route("/terminal", terminal_page),
+        Route("/terminal", owned(terminal_page)),
         Route("/chat", chat_page),
         Route("/api/chat", api_chat),
         Route("/api/chat/thread", api_chat_thread),
@@ -3568,20 +3579,20 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/prefs", put_prefs, methods=["PUT"]),
         Route("/api/read", post_read, methods=["POST"]),
         # the New session form: the options, the suggested name, the spawn through the queue, its state
-        Route("/api/spawn/options", spawn_options),
-        Route("/api/spawn/suggest", spawn_suggest),
+        Route("/api/spawn/options", owned(spawn_options)),
+        Route("/api/spawn/suggest", owned(spawn_suggest)),
         Route("/api/spawn/status", spawn_status),
-        Route("/api/spawn/item", spawn_item),
-        Route("/api/spawn/projects", spawn_projects),
-        Route("/api/spawn/project", spawn_project_new, methods=["POST"]),
-        Route("/api/spawn/project/job", spawn_project_job),
-        Route("/api/spawn/project-list", spawn_project_list, methods=["POST"]),
-        Route("/api/spawn/project-agent", spawn_project_agent, methods=["POST"]),
-        Route("/api/spawn", spawn_post, methods=["POST"]),
+        Route("/api/spawn/item", owned(spawn_item)),
+        Route("/api/spawn/projects", owned(spawn_projects)),
+        Route("/api/spawn/project", owned(spawn_project_new), methods=["POST"]),
+        Route("/api/spawn/project/job", owned(spawn_project_job)),
+        Route("/api/spawn/project-list", owned(spawn_project_list), methods=["POST"]),
+        Route("/api/spawn/project-agent", owned(spawn_project_agent), methods=["POST"]),
+        Route("/api/spawn", owned(spawn_post), methods=["POST"]),
         Route("/api/wake", wake_post, methods=["POST"]),
         # the debug logs (temporary): the timing log by kind
-        Route("/api/debug/{kind}", get_debug, methods=["GET"]),
-        Route("/api/debug/{kind}", post_debug, methods=["POST"]),
+        Route("/api/debug/{kind}", owned(get_debug), methods=["GET"]),
+        Route("/api/debug/{kind}", owned(post_debug), methods=["POST"]),
         Mount("/static", static_app, name="static"),
     ]
     vouching = VCH.Vouching(settings.sala_state_dir / VCH.FILE_NAME, VCH.make_poster(settings.stackshot_url))

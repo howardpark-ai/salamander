@@ -335,14 +335,17 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"] body.new-open #v3-bar #v3-home { margin-left: 44px; }
   html[data-ui="v3"] body.search-open #v3-bar #v3-home { margin-left: 44px; }
   html[data-ui="v3"] body.harness-open #v3-bar #v3-home { margin-left: 44px; }
+  html[data-ui="v3"] body.list-open #v3-bar #v3-home { margin-left: 44px; }
   html[data-ui="v3"]:not([data-v3-advanced]) body.overview-open #v3-bar #v3-home { margin-left: 40px; }
   html[data-ui="v3"]:not([data-v3-advanced]) body.new-open #v3-bar #v3-home { margin-left: 40px; }
   html[data-ui="v3"]:not([data-v3-advanced]) body.search-open #v3-bar #v3-home { margin-left: 40px; }
   html[data-ui="v3"]:not([data-v3-advanced]) body.harness-open #v3-bar #v3-home { margin-left: 40px; }
+  html[data-ui="v3"]:not([data-v3-advanced]) body.list-open #v3-bar #v3-home { margin-left: 40px; }
   html[data-ui="v3"] body.overview-open #v3-bar #v3-rail-open { align-self: center; }
   html[data-ui="v3"] body.new-open #v3-bar #v3-rail-open { align-self: center; }
   html[data-ui="v3"] body.search-open #v3-bar #v3-rail-open { align-self: center; }
   html[data-ui="v3"] body.harness-open #v3-bar #v3-rail-open { align-self: center; }
+  html[data-ui="v3"] body.list-open #v3-bar #v3-rail-open { align-self: center; }
   html[data-ui="v3"] #v3-bar { --v3-fixed: 164px; }
   html[data-ui="v3"][data-v3-advanced] #v3-bar { --v3-fixed: 196px; }   /* the bar's three buttons, the drawer's button and the label's margins and padding: the tabs' column gets the rest */
 }
