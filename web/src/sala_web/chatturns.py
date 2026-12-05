@@ -59,6 +59,11 @@ line (origin task-notification, or a queued_command of that mode) that joins a t
 own leaves no kept line and no count (`Turn.task`, kept_today). The rule above still classifies the line as delivered, and the transcript is
 untouched; the other views of the session show the notice as before (chatkeep.py draws the chat session's thread).
 
+SCHEDULED TURNS. A delivered message whose text, past its arrival header, starts with `[scheduled-turn]` (SCHEDULED_MARK; is_scheduled has the header shapes) starts a
+scheduled turn: classify_user says "scheduled": True, Turn.scheduled is set, and every reply of the turn reaches the chat (chatkeep.Keeper, chatthread.Selector,
+chatunread), where no other reply of a turn the owner did not start does but one that opens with the owner's mark. kept_today skips it. A line the owner types is his
+own turn whatever its text says; a line sala typed is told by its own mark (so `<!-- sala --> [scheduled-turn] ...` is scheduled), and a relayed message by its origin.
+
 Not here: the check on turns nobody marked (a later build), and anything that changes how a session is routed. A doubtful line goes to the
 kept-back list, never nowhere.
 """
@@ -91,6 +96,9 @@ _CONTINUATION_TEXT = ("Stop hook feedback:",)
 _BANG_OUTPUT = ("<bash-stdout>", "<bash-stderr>")
 SALA_MARK = "<!-- sala -->"      # lib/common.sh SALA_MSG_MARK, docs/stackshot-contracts.md interface 2: fixed, the start of every line sala types
 _SALA_MARK_AT_START = re.compile(r"^\s*" + re.escape(SALA_MARK) + r"(?:\s+|$)")
+SCHEDULED_MARK = "[scheduled-turn]"    # a script writes it as the start of a message's text: the turn it starts is a timed one, and shows every reply
+_LEADING_TAG = re.compile(r"^\[(?:stackshot|sala|anchor|board)[^\]\n]{0,60}\]\s*", re.I)
+_CROSS_TAG = re.compile(r"^<cross-session-message\b[^>]*>\s*")
 
 
 def _ms(ts: object) -> int | None:
@@ -186,7 +194,7 @@ def classify_user(d: dict) -> dict | None:
     if marked:
         # sala typed this into the pane: recorded as the person's keys, but delivered (module docstring); the mark never reaches a phrase
         body = text[marked.end():].strip()
-        return {**base, "text": body, "by": "other", "src": {"kind": "sala", "name": ""}, "cont": False}
+        return {**base, "text": body, "by": "other", "src": {"kind": "sala", "name": ""}, "cont": False, "scheduled": is_scheduled(body)}
     if kind == "human" and not meta:
         return {**base, "by": "human"}
     if origin is None and not meta and prompt_source != "sdk":
@@ -204,7 +212,32 @@ def classify_user(d: dict) -> dict | None:
     if not text and not images:
         return None
     src, cont = _source(kind, text, meta)
-    return {**base, "by": "other", "src": src, "cont": cont}
+    return {**base, "by": "other", "src": src, "cont": cont, "scheduled": is_scheduled(text)}
+
+
+def is_scheduled(text: str) -> bool:
+    """Whether a delivered message carries the scheduled-turn mark at its start: its first line past the arrival header starts with SCHEDULED_MARK. The header is
+    what the line brings with it, never the sender's words: the peer prefix, a `from: NAME` line, a `[stackshot message] from NAME ...` line, a
+    `<cross-session-message ...>` tag (its own line or ahead of the text), a leading `[sala ...]` / `[stackshot]` / `[anchor]` tag; sala's own mark is already off.
+    A mark in the middle of the text does not count."""
+    text = text.strip()
+    if text.startswith(TR.PEER_PREFIX):
+        text = text[len(TR.PEER_PREFIX):].strip()
+    lines = text.split("\n")
+    while lines:
+        ln = lines[0].strip()
+        if not ln or (_HEAD_FROM.match(ln) and len(ln) < 120) or _HEAD_MSG.match(ln):
+            lines.pop(0)
+            continue
+        ln = _CROSS_TAG.sub("", ln)
+        if not ln:
+            lines.pop(0)
+            continue
+        lines[0] = ln
+        break
+    if not lines:
+        return False
+    return _LEADING_TAG.sub("", lines[0].strip()).startswith(SCHEDULED_MARK)
 
 
 def _source(kind: object, text: str, meta: bool) -> tuple[dict, bool]:
@@ -300,12 +333,13 @@ def reply_of(d: dict, strict: bool) -> dict | None:
 
 
 class Turn:
-    __slots__ = ("by", "user", "src", "replies", "open", "start_ts", "uuid", "taken", "task")
+    __slots__ = ("by", "user", "src", "replies", "open", "start_ts", "uuid", "taken", "task", "scheduled")
 
     def __init__(self, by: str, user: dict | None, src: dict | None, ts: int | None, uuid: str):
         self.by, self.user, self.src, self.replies, self.open = by, user, src, [], True
         self.start_ts, self.uuid = ts, uuid
         self.taken = False       # something else started it and the person spoke into it: it is theirs now, and its first line stays on record
+        self.scheduled = False   # its first message carries the scheduled-turn mark: every reply of the turn shows, and the turn is no kept line
         self.task = bool(src and src.get("kind") == "task")   # a background task's notice started it: the chat session draws no line for it, and counts none
 
 
@@ -355,6 +389,7 @@ def build_turns(lines, strict: bool = False) -> list[Turn]:
             cur.open = True            # a hook's follow-up: the same turn goes on
             continue
         cur = Turn("other", None, {**e["src"], "text": e["text"], "images": e["images"]}, e["ts"], e["uuid"])
+        cur.scheduled = bool(e.get("scheduled"))
         turns.append(cur)
     return turns
 
@@ -420,8 +455,8 @@ def kept_today(turns: list[Turn], owner: str, midnight_ms: int, with_taken: bool
     mark = _mark_re(owner)
     n = 0
     for t in turns:
-        if (t.start_ts or 0) < midnight_ms or t.task:
-            continue
+        if (t.start_ts or 0) < midnight_ms or t.task or (t.by != "human" and t.scheduled):
+            continue     # a scheduled turn shows all its replies: it is no kept line
         if t.by == "human":
             n += 1 if (with_taken and t.taken) else 0
             continue
