@@ -382,7 +382,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 18 | Parked-question seams (`client.py post question`, `client.py get answer`) | sala → stackshot | stable | `tests/boardseam.sh` (a fake client with the board's limits) |
 | 19 | Session registry file (`session-registry.json`) | sala → stackshot | stable | `tests/sessions.sh` (phase 3 section) |
 | 20 | Project record (`~/.local/state/stackshot/projects.json`) | stackshot → sala | stable | `tests/spawn.sh` (the project record section) |
-| 21 | sala-web project calls (`GET /client/projects`, `POST /client/project`, `project-list`, `project-agent`) and, from `sala rename` (version 13), `POST /client/project-agent-rename`, and (version 14, a side session renamed to an agent; version 66: only with `SALA_CHAT_SESSION` unset) `project-agent` from the CLI | sala web, `sala rename` → stackshot | stable | `web/tests/test_new_session_projects.py`, `test_new_session_scope.py` (a fake stackshot); `tests/rename.sh` (a stub client.py) |
+| 21 | sala-web project calls (`GET /client/projects`, `POST /client/project`, `project-list`, `project-agent`) and, from `sala rename` (version 13), `POST /client/project-agent-rename`, and (version 14, a side session renamed to an agent; version 66: only with `SALA_CHAT_SESSION` unset) `project-agent` from the CLI | sala web, `sala rename` → stackshot | stable | `web/tests/test_new_session_projects.py` (a fake stackshot); `tests/rename.sh` (a stub client.py) |
 | 22 | sala-web For you calls (`GET /client/for-you`, `POST /client/for-you/seen`, `POST /client/items/<key>/watch`) | sala web → stackshot | retired in version 74 | none (the calls went with it) |
 | 23 | CLI update hook (`SALA_POST_UPDATE_CMD` → `publish.py bump`, stackshot's `bump_versions`) | sala → stackshot | stable | none (the suites blank the command) |
 | 24 | Terminal-prompt "Your move" row (`client.py post terminal-prompt open` / `clear`) | sala → stackshot | stable from version 15 (stackshot side unreleased when written) | `tests/stuckpost.sh`, `tests/instantalert.sh` (a stub client.py) |
@@ -875,8 +875,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   `POST /client/project-agent-retire` (`post project-agent-retire`, interface 25) with `copy_project_lines=false` on the project writes NO page block and NO timeline line:
   the record alone changes (`line removed`, `dropped` or `not listed`), so nothing is left for a page keeper to do.
 - **Credential (version 57)**: `project-agent` goes with sala's own pass when sala has one (interface 37; the shell calls through `lib/stackshot_form.py`, the web app's `add_agent` through `formpass.py`), the machine token otherwise; `project-agent-rename` the same; everything else here keeps the machine token.
-- **Test**: `web/tests/test_new_session_projects.py` (the server side against a fake stackshot on 127.0.0.1) and
-  `web/tests/test_new_session_scope.py` (the form in a browser against the same fake); `web/tests/fake_stackshot.py` holds the
+- **Test**: `web/tests/test_new_session_projects.py` (the server side against a fake stackshot on 127.0.0.1); `web/tests/fake_stackshot.py` holds the
   shapes above.
 - **Stable**: yes from version 6.
 

@@ -1462,7 +1462,7 @@ project page, the lane must be able to launch, one live session per name). What 
   create, and a start that ends without the session, leave the name in place and Create usable for the retry. Nothing fills the
   field again by itself (reading the project list again skips the suggestion; picking a project, changing the role or typing in
   the box asks for one on purpose). Typing a name afterwards works as usual, the running-already warning for another running
-  session's name included (`nsOwnSeen` in `app.js`; `test_new_session_created_name.py`).
+  session's name included (`nsOwnSeen` in `app.js`).
 - **Mandate**: a plain textarea, no key of it intercepted (Enter is a new line, Tab leaves the box; an IME's
   keys are its own). Optional for a session, required for a back one (nobody briefs a background agent). 20 KB.
 - **Lane, model, effort** fold away under *Lane, model, effort*; the first choice of each is **use default (<value>)** with the
