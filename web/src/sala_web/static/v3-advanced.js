@@ -5,7 +5,7 @@
    page (an element, by selector) or a view (by the form of its address) and says when it is shown. It is the design's Keep / Advanced / Drop table as data:
 
      when "advanced"   shown with Advanced on, absent with it off
-     when "never"      no state shows it (the New session page and its quick form: no new session on /v3)
+     when "never"      no state shows it (no row uses it today: the New session page, its quick form and the Session list are Advanced's, the owner's only)
 
    Absent is not in the page: with Advanced off the element is taken out of the document (`replaceWith` a comment that holds its place) and is put back, the same
    node, when the switch goes on; nothing is hidden by a style or a zero size, and nothing is cloned, so every handler the page wired stays on it. A view in the table
@@ -17,7 +17,7 @@
    cached node stays good while it is out of the page.
 
    Besides the gate this script adds three things the table names or the Overview needs:
-     the Fleet tools group in the sidebar Schedules, Machines and Usage analysis, the entries of what the table brings back
+     the Fleet tools group in the sidebar Schedules, Machines and Usage analysis, New session and the Session list, the entries of what the table brings back
      the fleet line on the Overview      one line, drawn from the rows the Overview already loads for its own table (sessions.js hands them over: no request)
      the search scope                    the Search page's request carries `scope=all` (search.py: background agents' messages are in it)
 
@@ -44,8 +44,9 @@
     { name: "machines-view", kind: "view", at: "^#machines$", when: "advanced" },
     { name: "usage-view", kind: "view", at: "^#usage$", when: "advanced" },
     { name: "lane-view", kind: "view", at: "^#lane=", when: "advanced" },
-    { name: "new-view", kind: "view", at: "^#new$", when: "never" },
-    { name: "side-view", kind: "view", at: "^#side=", when: "never" },
+    { name: "new-view", kind: "view", at: "^#new$", when: "advanced" },
+    { name: "side-view", kind: "view", at: "^#side=", when: "advanced" },
+    { name: "list-view", kind: "view", at: "^#list$", when: "advanced" },
   ];
   // is a row shown, given the switch
   const shown = (row, on) => row.when === "advanced" && on === true;
@@ -89,7 +90,7 @@
     after.after(el("section", { class: "menu-sec v3-sec", id: "v3-sec-fleet", "aria-labelledby": h.id }, h,
       el("div", { class: "v3-grp" },
         link("v3-go-schedules", "ui.ov.schedules", "#schedules"), link("v3-go-machines", "common.machines", "#machines"), link("v3-go-usage", "ui.ov.usage", "#usage"),
-        link("v3-go-sessions", "v3.adv.sessionList", "", "old/overview"))));   // every session, with the old page's Show all / Show sleeping / Unread toggles
+        link("v3-go-new", "ui.newSession", "#new"), link("v3-go-sessions", "v3.adv.sessionList", "#list"))));   // New session (its page has the Quick session switch), and every session with the old sidebar's toggles
   }
 
   /* ---- the fleet line on the Overview ---- */

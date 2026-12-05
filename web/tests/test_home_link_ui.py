@@ -39,13 +39,16 @@ PAGES = {
     "lane": ("/lane/subscription-1", "/lane/{id}"),
     "search": ("/search?q=demo", "/search"),
     "harness": ("/harness", "/harness"),
+    "new": ("/new", "/new"),
+    "side": ("/side", "/side"),
+    "list": ("/list", "/list"),
     "terminal": ("/terminal?arg=demo", "/terminal"),
 }
 # the routes that show the chat (or a session's own view of it): no logo there, by the rule
 CHAT_VIEWS = {"/": "the root opens the chat (or the Overview when no chat session is set)", "/chat": "the chat view",
               "/s/{name:path}": "a session's own view: the conversation, like the chat"}
-# the views the v3 page does not have at all (v3-advanced.js, "never": an address of one opens the chat in its place; they live on the old page only)
-CLOSED_ON_V3 = {"/new": "New session", "/side": "the quick session form"}
+# the views the v3 page does not have at all (v3-advanced.js, "never": an address of one opens the chat in its place); none today
+CLOSED_ON_V3: dict[str, str] = {}
 # the routes that are not a page of the app (a person never reads them as one): data, an asset, a redirect, a plain-text log
 NOT_PAGES = {
     "/manifest.webmanifest": "the install manifest", "/sw.js": "the service worker", "/sessions": "a redirect to /overview",
@@ -59,6 +62,8 @@ NOT_PAGE_PREFIXES = {"/api/": "data", "/static": "files", "/app-signin": "the An
 
 SIZES = [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")]
 ROW = [pytest.param(name, id=name) for name in PAGES]
+FORMS = {"new", "side"}   # the form puts the cursor in its name field on open, so a Tab starts after the logo, not before it
+ROW_KEYS = [pytest.param(name, id=name) for name in PAGES if name not in FORMS]
 
 
 def _routes(tmp_path) -> list[str]:
@@ -82,7 +87,7 @@ def test_every_page_the_app_serves_is_in_the_list(tmp_path):
 
 
 # the views the daily page does not have: with Advanced off they open the Overview instead (v3-advanced.js), so the test saves the setting first, which also draws the drawer's button on a phone
-ADVANCED = {"schedules", "machines", "usage", "lane"}
+ADVANCED = {"schedules", "machines", "usage", "lane", "new", "side", "list"}
 
 
 def _open(browser, served, monkeypatch, name, size, scheme="dark"):
@@ -102,7 +107,7 @@ def _open(browser, served, monkeypatch, name, size, scheme="dark"):
     else:
         open_at(browser, served, monkeypatch, "/v3" + path, size, scheme=scheme, ready="")   # /v3/<view> is a 302 to the view; a plain view path would open the old page in these tests (conftest old_url)
         assert wait_for(browser, "document.body.classList.contains('overview-open') || document.body.classList.contains('new-open') || "
-                                 "document.body.classList.contains('search-open') || document.body.classList.contains('harness-open')", 30.0), f"{name}: no page opened"
+                                 "document.body.classList.contains('search-open') || document.body.classList.contains('harness-open') || document.body.classList.contains('list-open')", 30.0), f"{name}: no page opened"
 
 
 FACTS = r"""(() => {
@@ -143,12 +148,12 @@ def test_the_logo_is_in_the_header_and_goes_to_the_chat(served, browser, monkeyp
     browser.evaluate("document.getElementById('v3-home').click()")
     assert wait_for(browser, "location.pathname === '/chat'", 15.0), f"{name}: the logo did not open the chat: {browser.evaluate('location.href')}"
     browser.wait_ready()
-    after = browser.evaluate("""(() => ({ pages: ['overview-open', 'new-open', 'search-open', 'harness-open'].filter((c) => document.body.classList.contains(c)),
+    after = browser.evaluate("""(() => ({ pages: ['overview-open', 'new-open', 'search-open', 'harness-open', 'list-open'].filter((c) => document.body.classList.contains(c)),
       chat: document.getElementById('chat-pane').getClientRects().length, home: (document.getElementById('v3-home') || {getClientRects: () => []}).getClientRects().length }))()""")
     assert after["pages"] == [] and after["chat"] > 0 and after["home"] == 0, f"{name}: after the logo the page is not the chat, or still has the logo: {after}"
 
 
-@pytest.mark.parametrize("name", ROW)
+@pytest.mark.parametrize("name", ROW_KEYS)
 def test_the_keyboard_reaches_the_logo_and_it_has_a_focus_ring(served, browser, monkeypatch, name):
     _open(browser, served, monkeypatch, name, PHONE)
     for _ in range(12):
@@ -240,7 +245,7 @@ def test_on_a_desktop_the_sidebars_wordmark_is_the_one_logo_and_goes_to_the_chat
     browser.evaluate(f"document.getElementById('{way}').click()")
     assert wait_for(browser, "location.pathname === '/chat'", 15.0), f"{name}: {way} did not open the chat: {browser.evaluate('location.href')}"
     browser.wait_ready()
-    after = browser.evaluate("""(() => ({ pages: ['overview-open', 'new-open', 'search-open', 'harness-open'].filter((c) => document.body.classList.contains(c)), chat: document.getElementById('chat-pane').getClientRects().length }))()""")
+    after = browser.evaluate("""(() => ({ pages: ['overview-open', 'new-open', 'search-open', 'harness-open', 'list-open'].filter((c) => document.body.classList.contains(c)), chat: document.getElementById('chat-pane').getClientRects().length }))()""")
     assert after["pages"] == [] and after["chat"] > 0, f"{name}: after the wordmark the page is not the chat: {after}"
 
 

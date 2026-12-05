@@ -29,6 +29,7 @@ from helpers_v3_shell import INDEX, NODE, app_client, needs_node, visits  # noqa
 BAR_JS = A.STATIC / "v3-bar.js"
 BAR_CSS = A.STATIC / "v3-bar.css"
 BUTTONS = ("menu-reload", "top-menu-btn")
+LIST_IDS = {"list-pane", "list-title", "list-show-all", "list-show-sleeping", "list-unread-only", "list-rows"}   # the Session list (v3 only, v3-list.js)
 
 
 @pytest.fixture
@@ -47,8 +48,8 @@ def test_the_page_at_v3_has_the_two_buttons_once_with_the_ids_of_the_old_page_an
     for i in BUTTONS:
         assert ids(page).count(i) == 1 and ids(old).count(i) == 1, i
     assert ids(page).count("v3-bar") == 1 and ids(page).count("v3-bar-strip") == 1 and ids(page).count("v3-bar-end") == 1
-    assert sorted(set(ids(page)) - {"v3-bar", "v3-bar-strip", "v3-bar-end"}) == sorted(set(ids(old)) - {"v3-entry"}), "the bar adds three ids and takes none away"
-    assert len(ids(page)) == len(ids(old)) - 1 + 3   # the old page has the row to /v3 (v3-entry), which /v3 does not
+    assert sorted(set(ids(page)) - {"v3-bar", "v3-bar-strip", "v3-bar-end"} - LIST_IDS) == sorted(set(ids(old)) - {"v3-entry"}), "the bar adds three ids and the Session list its own, and nothing is taken away"
+    assert len(ids(page)) == len(ids(old)) - 1 + 3 + len(LIST_IDS)   # the old page has the row to /v3 (v3-entry), which /v3 does not
     assert ids(page).index("top") < ids(page).index("v3-bar") < ids(page).index("chat-pane"), "the bar is the header's place, over the panes"
 
 
