@@ -28,7 +28,7 @@ import time
 
 import pytest
 
-from conftest import transcript_file
+from conftest import CDP, transcript_file
 from sala_web import chatpage as CP
 from sala_web import motion as MO
 from helpers_board_items_ui import wait_for
@@ -46,6 +46,11 @@ MINE_NOTE = "Lines the assistant has marked done in this chat. Confirm or reply 
 HEAD = '> In reply to the done "On it" line: '
 
 
+def v3() -> str | None:
+    """The chat view of the v3 page."""
+    return None if CDP.old_default else "v3/chat"
+
+
 def open_mine(browser, served, monkeypatch, size) -> list[dict]:
     """Two moves, a done line with a link, a done line whose result is a reply in the thread, and one line still open; the first list opened. The moves
     the app answers with are the list returned: a test changes it in place."""
@@ -57,13 +62,15 @@ def open_mine(browser, served, monkeypatch, size) -> list[dict]:
     transcript_file(served).write_text(filler_line("u-ask", (now - 200) * 1000) + reply_line("a-result", (now - 100) * 1000))
     moves = waiting()
     monkeypatch.setattr(CP, "waiting", lambda board_doc, your_move=None: moves)
-    open_page(browser, served, monkeypatch, size)
+    open_page(browser, served, monkeypatch, size, hash_=v3())
     assert wait_for(browser, f"!document.querySelector('#chat-strip').hidden && !{PIN}.hidden", 15.0)
     if size[0] < 700:
         phone(browser, size[0])
     click(browser, MOVE_TAB)
     assert wait_for(browser, f"document.querySelectorAll('#{MOVE_PANEL} .mine-row').length === 2", 15.0)
     browser.settle(PIN)
+    if v3():   # the v3 page's strip: the moves' titles are buttons, and the done rows keep their own markup
+        assert wait_for(browser, f"document.querySelectorAll('#{MOVE_PANEL} button.v3-title').length === 2", 15.0)
     return moves
 
 
@@ -362,8 +369,3 @@ def test_the_one_help_button_says_what_the_open_list_holds(served, browser, monk
     pressed(browser, [MOVE_NOTE, MINE_NOTE])
 
 
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

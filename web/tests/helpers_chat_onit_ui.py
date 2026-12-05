@@ -51,10 +51,10 @@ def waiting(n: int = 2, long: bool = False) -> list[dict]:
     return [{"id": f"demo#{i}", "subject": f"Move {i} {subject}", "url": f"https://example.com/moves/{i}"} for i in range(1, n + 1)]
 
 
-def open_strip(browser, served, monkeypatch, size, **over) -> None:
+def open_strip(browser, served, monkeypatch, size, hash_=None, **over) -> None:
     over.setdefault("waiting", waiting())
     over.setdefault("motion", promises())
-    open_page(browser, served, monkeypatch, size, api_chat(**over))
+    open_page(browser, served, monkeypatch, size, api_chat(**over), hash_=hash_)   # hash_ "v3/chat": the chat view of the v3 page
     assert wait_for(browser, "!document.querySelector('#chat-strip').hidden", 15.0)
     if over["waiting"] or over["motion"]:
         assert wait_for(browser, f"!{PIN}.hidden", 15.0)
@@ -193,11 +193,18 @@ SPY_POST = """(() => { window.__posts = []; window.__refuse = false; window.__ke
 ROW = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')].find((r) => r.textContent.includes(%s))"
 
 
-def open_states(browser, served, monkeypatch, size, motion=None):
+def open_states(browser, served, monkeypatch, size, motion=None, hash_=None):
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SPY})
-    open_strip(browser, served, monkeypatch, size, waiting=[], motion=states() if motion is None else motion)
+    open_strip(browser, served, monkeypatch, size, hash_=hash_, waiting=[], motion=states() if motion is None else motion)
     if size[0] < 700:
         phone(browser, size[0])
     click(browser, ONIT_TAB)
     browser.settle(PIN)
+
+
+# WIDE for the v3 page: a row's parts that are not drawn (v3 hides the old time text, `.wait-meta > span`, and draws its own `.v3-ago`) have no place to be outside the row,
+# so only the parts that are shown are measured against it, and the v3 title and time are among them.
+_OUT = "for (const n of row.querySelectorAll('.wait-id, .wait-link, .wait-title, .wait-meta, .wait-meta > span')) { const r"
+assert _OUT in WIDE
+WIDE_V3 = WIDE.replace(_OUT, "for (const n of [...row.querySelectorAll('.wait-id, .wait-link, .wait-title, .wait-meta, .wait-meta > span, .v3-title, .v3-ago')].filter(shown)) { const r")
