@@ -124,6 +124,15 @@ def test_the_stub_reply_of_a_peer_turn_counts_for_nothing_and_a_near_miss_counts
     assert store.count() == 2
 
 
+def test_the_stub_with_a_stop_hook_footer_counts_for_nothing_and_with_other_words_counts(store):
+    note = "Another Claude session sent a message:\nfrom: chat-other\n\nFYI."
+    store.write([peer(note, 1), assistant("No response requested.\n\nWrite-up: none\nBoard:\n- 12: no change, read only", 2)])
+    assert store.count() == 0
+    assert CU.latest(store.transcript, OWNER) is None
+    store.write([peer(note, 1), assistant("No response requested. Thanks\nBoard: no change", 2)])
+    assert store.count() == 1
+
+
 def test_a_task_notification_turn_with_an_unmarked_reply_counts(store):
     store.write([task_notice(1), assistant("The build finished; nothing to do.", 2)])
     assert store.count() == 1

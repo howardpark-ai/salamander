@@ -37,6 +37,7 @@ The count of the switch is chatturns.kept_today (the same rule, over the turns o
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 from . import chatpage as CP
@@ -45,6 +46,22 @@ from . import transcript as TR
 
 KEPT = "kept"
 STUB = "No response requested."   # a reply of this text alone (trimmed, no image or other block) of a turn the owner did not start is not drawn and not counted
+def is_stub(text: str) -> bool:
+    """Whether a reply is the stub alone: `No response requested.` and, besides it, only the Write-up:/Board: footer a Stop hook has the session append
+    (a line starting `Write-up:` or `Board:`, and `- <id>: no change|updated, <reason>` bullets under a Board: line); blank lines are ignored. Any
+    other word, before or after the stub, makes it a reply. The one place that decides it."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines or lines[0] != STUB:
+        return False
+    board = False
+    for ln in lines[1:]:
+        if ln.startswith(("Write-up:", "Board:")):
+            board = ln.startswith("Board:")
+        elif not (board and re.fullmatch(r"- \S+: (?:no change|updated)(?:, .*)?", ln)):
+            return False
+    return True
+
+
 SYNC_MAX = 8 << 20        # how far back a read looks for a point where no turn is open
 WINDOW_FIRST = 1 << 20    # the first window of a read of the end of the file; doubled until the page is full
 SCAN_MAX = 64 << 20       # a read gives up growing here (as read_tail does), the cursor says where to go on from
@@ -191,7 +208,7 @@ class Keeper:
         if self.by != "other":
             return self._shown(d)
         text = r["text"]
-        if text == STUB and _text_only(d["message"]["content"]):
+        if is_stub(text) and _text_only(d["message"]["content"]):
             # the session's "nothing to say" to a peer or a task: no message, so no row and no unread count; the kept line, if one stands, closes
             if self.kept is None or self.owned:
                 return []
