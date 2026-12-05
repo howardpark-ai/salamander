@@ -3,7 +3,7 @@
 
    The page's sidebar element is the one sidebar of /v3, drawn always (Advanced gates entries in it, not the sidebar): the wordmark and the fold button, the Screens,
    the search box, the sessions' rail (Advanced), the foot (v3-menu.js). The old list's parts (the brand line, the views, the project list, the two filters, the note,
-   the old foot) are not drawn. A wide screen docks it beside the thread: 260 px, or a 56 px rail of icons when folded (<html data-v3-side>, v3-rail.js). A phone
+   the old foot) are not drawn. A wide screen docks it beside the thread: 260 px, or a 60 px rail of icons when folded (<html data-v3-side>, v3-rail.js). The head (the toggle, 44 px high) and the entries under it are where they are open or folded. A phone
    keeps the page's own drawer, opened by the button in the bar. Every target is at least 44 px. The colours of what is new here are set below for each scheme (the
    system's, and a choice made in the menu: <html data-theme>). */
 
@@ -76,31 +76,30 @@ html[data-ui="v3"]:not([data-v3-advanced]) #v3-sec-fleet,   /* what the Advanced
 html[data-ui="v3"]:not([data-v3-advanced]) .v3-nav-adv { display: none !important; }
 html[data-ui="v3"]:not([data-v3-advanced]) body #v3-bar #top-menu-btn { display: none; }
 
-/* the head: the wordmark (a link to the chat) and the fold button */
+/* the head: ONE row, 44 px high, the same in every state (open, folded, a phone's drawer): the toggle first, at x 8 to 52, y 0 to 44, then (open only) the logo and the
+   account's display name (a link to the chat). Everything under the row starts at y 44 whatever the state, so no icon moves when the sidebar opens or folds */
 html[data-ui="v3"] #sidebar { box-sizing: border-box; overflow: hidden; }
-html[data-ui="v3"] #sidebar .side-head { position: static; width: auto; height: auto; padding: 8px 8px 4px; gap: 4px; justify-content: space-between; pointer-events: auto; }
+html[data-ui="v3"] #sidebar .side-head { position: static; width: auto; height: 44px; box-sizing: border-box; padding: 0 8px; gap: 4px; justify-content: flex-start; pointer-events: auto; flex: none; }
 html[data-ui="v3"] #sidebar .v3-wordmark {
-  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 44px; padding: 0 8px; border-radius: 8px;
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 44px; padding: 0 8px 0 4px; border-radius: 8px;
   color: var(--text); text-decoration: none; font-size: 17px; font-weight: 600;
 }
 html[data-ui="v3"] #sidebar .v3-wordmark-img { flex: none; width: 24px; height: 24px; border-radius: 8px; }
 html[data-ui="v3"] #sidebar .v3-wordmark-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-html[data-ui="v3"] #sidebar .v3-side-fold,
-html[data-ui="v3"] #sidebar #side-close {
-  flex: none; display: none; align-items: center; justify-content: center; box-sizing: border-box; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px;
-  background: none; color: var(--v3r-btn-fg); cursor: pointer; font-size: 22px; line-height: 1;
+html[data-ui="v3"] #sidebar .v3-side-fold {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px;
+  background: none; color: var(--v3r-btn-fg); cursor: pointer;
 }
-html[data-ui="v3"] #sidebar #side-close { display: inline-flex; }
+html[data-ui="v3"] #sidebar #side-close { display: none; }   /* the old page's close X: the toggle in the head closes the drawer */
 html[data-ui="v3"] #sidebar .v3-side-fold:hover,
-html[data-ui="v3"] #sidebar #side-close:hover,
 html[data-ui="v3"] #sidebar .v3-wordmark:hover { background: var(--hover); }
 html[data-ui="v3"] #sidebar .v3-wordmark:focus-visible,
 html[data-ui="v3"] #sidebar .v3-side-fold:focus-visible,
-html[data-ui="v3"] #sidebar #side-close:focus-visible,
 html[data-ui="v3"] #sidebar .v3-nav:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
 
-/* the Screens, and the icon rail's own entries */
-html[data-ui="v3"] #sidebar .v3-screens { display: flex; flex-direction: column; gap: 1px; padding: 4px 8px; }
+/* the Screens, and the icon rail's own entries: the first entry is at y 48 (the row's 44 and 4), each 44 px high with 1 px between, and the search box in the slot of the
+   rail's Search icon (the fifth entry's, 44 px from y 183) so the entries of the rail are where the open list's are */
+html[data-ui="v3"] #sidebar .v3-screens { display: flex; flex-direction: column; gap: 1px; padding: 4px 8px 0; }
 html[data-ui="v3"] #sidebar .v3-nav {
   display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px;
   background: none; color: var(--text); font: inherit; font-size: 15px; line-height: 1.2; text-align: left; text-decoration: none; cursor: pointer;
@@ -110,7 +109,8 @@ html[data-ui="v3"] #sidebar .v3-nav[aria-current="page"] { background: var(--v3r
 html[data-ui="v3"] #sidebar .v3-nav-folded { display: none; }
 html[data-ui="v3"] #sidebar .v3-ic { flex: none; width: 20px; height: 20px; display: inline-flex; }
 html[data-ui="v3"] #sidebar .v3-ic svg { display: block; }
-html[data-ui="v3"] #sidebar #v3-sec-search { padding: 4px 8px; flex: none; }
+html[data-ui="v3"] #sidebar #v3-sec-search { box-sizing: border-box; padding: 0 8px; margin-top: 1px; min-height: 44px; flex: none; display: flex; align-items: center; }
+html[data-ui="v3"] #sidebar #v3-sec-search > * { flex: 1 1 auto; min-width: 0; }
 
 /* the foot: Account, Theme, Language, Advanced, Fleet tools, the version. A tall window shows it whole under the list; a short one scrolls it inside itself */
 html[data-ui="v3"] #sidebar .v3-side-foot {
@@ -124,17 +124,21 @@ html[data-ui="v3"] #v3-rail {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 4px 8px 12px;
+  padding: 0 8px 12px; margin-top: -1px;   /* the first row at the Sessions icon's y of the folded rail (the sentence of the title is read by a screen reader only) */
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 html[data-ui="v3"] .v3-rail-title {
-  margin: 0;
-  padding: 8px 8px 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 html[data-ui="v3"] .v3-rail-row {
   display: flex;
@@ -267,9 +271,9 @@ html[data-ui="v3"] #v3-bar #v3-rail-open {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: 36px;
-  min-width: 36px;
-  height: 36px;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
   margin: 0 0 0 8px;
   padding: 0;
   border: 0;
@@ -311,43 +315,29 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
     box-shadow: none;
     transition: none;
   }
-  html[data-ui="v3"] #sidebar #side-close { display: none; }
-  html[data-ui="v3"] #v3-bar #v3-home { display: none !important; }   /* the one rule for the two logos: where the sidebar is drawn (docked, open or folded, both carry the wordmark link) the bar's logo is not; on a phone it is, until the drawer is open */
-  html[data-ui="v3"] #sidebar .v3-side-fold { display: inline-flex; }
+  html[data-ui="v3"] #v3-bar #v3-home { display: none !important; }   /* the one rule for the two logos: where the sidebar is drawn (docked) the bar's logo is not (the open sidebar has its own, the closed rail has none: Chat is the same link); on a phone it is, until the drawer is open */
   html[data-ui="v3"][data-v3-side="folded"] #sidebar,
-  html[data-ui="v3"][data-v3-side="folded"] #sidebar:has(:focus-visible) { width: 56px; }
-  html[data-ui="v3"][data-v3-side="folded"] #sidebar .side-head { flex-direction: column; align-items: center; padding: 8px 0 4px; }
-  html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-wordmark { flex: none; width: 44px; justify-content: center; padding: 0; }
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar:has(:focus-visible) { width: 60px; }   /* 8 + the 44 px entries + 8: the icons are where the open list's are */
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-wordmark,
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-lbl,
   html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-sec-search,
   html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-rail,
   html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-side-foot { display: none; }
-  html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-screens { align-items: center; padding: 4px; }
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav { width: 44px; justify-content: center; padding: 0; }
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav-folded { display: flex; }
 }
 /* a phone: the page's own drawer (its scrim, its Back entry, its close button); the button in the bar opens it */
 @media (max-width: 760px) {
-  html[data-ui="v3"] #v3-bar #v3-rail-open { display: inline-flex; }
-  html[data-ui="v3"]:not([data-v3-advanced]) #v3-bar #v3-rail-open { width: 32px; min-width: 32px; margin-left: 4px; position: relative; }   /* one row with Advanced off: the tabs keep their room */
-  html[data-ui="v3"]:not([data-v3-advanced]) #v3-bar #v3-rail-open::after { content: ""; position: absolute; left: -6px; right: -6px; top: 50%; height: 44px; transform: translateY(-50%); }
-  html[data-ui="v3"] body.overview-open #v3-bar #v3-home { margin-left: 44px; }   /* the sala logo of the non-chat pages sits after the drawer's button (36 px and its 8 px margin; 32 px and 4 with Advanced off) */
-  html[data-ui="v3"] body.new-open #v3-bar #v3-home { margin-left: 44px; }
-  html[data-ui="v3"] body.search-open #v3-bar #v3-home { margin-left: 44px; }
-  html[data-ui="v3"] body.harness-open #v3-bar #v3-home { margin-left: 44px; }
-  html[data-ui="v3"] body.list-open #v3-bar #v3-home { margin-left: 44px; }
-  html[data-ui="v3"]:not([data-v3-advanced]) body.overview-open #v3-bar #v3-home { margin-left: 40px; }
-  html[data-ui="v3"]:not([data-v3-advanced]) body.new-open #v3-bar #v3-home { margin-left: 40px; }
-  html[data-ui="v3"]:not([data-v3-advanced]) body.search-open #v3-bar #v3-home { margin-left: 40px; }
-  html[data-ui="v3"]:not([data-v3-advanced]) body.harness-open #v3-bar #v3-home { margin-left: 40px; }
-  html[data-ui="v3"]:not([data-v3-advanced]) body.list-open #v3-bar #v3-home { margin-left: 40px; }
-  html[data-ui="v3"] body.overview-open #v3-bar #v3-rail-open { align-self: center; }
-  html[data-ui="v3"] body.new-open #v3-bar #v3-rail-open { align-self: center; }
-  html[data-ui="v3"] body.search-open #v3-bar #v3-rail-open { align-self: center; }
-  html[data-ui="v3"] body.harness-open #v3-bar #v3-rail-open { align-self: center; }
-  html[data-ui="v3"] body.list-open #v3-bar #v3-rail-open { align-self: center; }
+  html[data-ui="v3"] #v3-bar #v3-rail-open { display: inline-flex; align-self: start; }   /* x 8 to 52, y 0 to 44: the drawer's own toggle is at the same spot */
+  html[data-ui="v3"] body.overview-open #v3-bar #v3-home { margin-left: 52px; }   /* the sala logo of the non-chat pages sits after the drawer's button (44 px and its 8 px margin) */
+  html[data-ui="v3"] body.new-open #v3-bar #v3-home { margin-left: 52px; }
+  html[data-ui="v3"] body.search-open #v3-bar #v3-home { margin-left: 52px; }
+  html[data-ui="v3"] body.harness-open #v3-bar #v3-home { margin-left: 52px; }
+  html[data-ui="v3"] body.list-open #v3-bar #v3-home { margin-left: 52px; }
+  html[data-ui="v3"] #v3-bar #v3-bar-end { padding: 0 4px 0 0; }   /* the drawer's button is 44 px now (it was 36): the buttons give those 8 px back to the tabs */
+  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab { padding-inline: 8px; }   /* and the tabs take 4 px less at each side (12 px before), so the Your move words keep their three lines in a wide face at 360 px */
   html[data-ui="v3"] #v3-bar { --v3-fixed: 164px; }
-  html[data-ui="v3"][data-v3-advanced] #v3-bar { --v3-fixed: 196px; }   /* the bar's three buttons, the drawer's button and the label's margins and padding: the tabs' column gets the rest */
+  html[data-ui="v3"][data-v3-advanced] #v3-bar { --v3-fixed: 204px; }   /* the bar's three buttons, the drawer's button and the label's margins and padding: the tabs' column gets the rest */
 }
 /* a narrow phone, up to 640 px: the drawer's button, the tabs (the Your move dot, the On it tab, the open list's (?): about 280 px, more in a wider face) and the three
    buttons do not fit one row, so the bar is two: the first holds the drawer's button, the session's label (all of its own room, ellipsized) and the buttons, the second holds the

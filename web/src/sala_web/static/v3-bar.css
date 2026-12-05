@@ -2,7 +2,7 @@
    html[data-ui="v3"], so none can reach the old page.
 
    The header row is not drawn. The bar takes its place at the top of #main: the thread's tabs (#chat-strip-wait, moved into #v3-bar-strip) at the
-   left, Shell, Reload and the ⋯ button (#v3-bar-end) at the right end, the menu under the two buttons. The row is as high as the tabs (36 px and the rule),
+   left, Shell, Reload and the ⋯ button (#v3-bar-end) at the right end, the menu under the two buttons. The row is as high as the sidebar's head (44 px and the rule),
    drawn or not, so the tabs coming in after the first read move nothing. */
 
 /* the header: hidden, not removed (app.js still writes the title and the status into it). Its sidebar toggle, the name, the status badge and the
@@ -18,7 +18,7 @@ html[data-ui="v3"] #v3-bar {
   grid-template-columns: auto minmax(min(196px, calc(100% - var(--v3-fixed))), 1fr) fit-content(26%) auto;   /* the tabs' column: at least 196 px (the Your move dot 40, the On it tab up to 120 (about 103 now, 115 in a face 10% wider), the (?) of an open list 36), less on a screen too narrow for that beside the other columns, so the bar never outgrows it */
   align-items: start;
   box-sizing: border-box;
-  min-height: 37px;
+  min-height: 45px;   /* the toggle's row (44 px) and the rule under it: the bar lines up with the sidebar's head */
   background: var(--bar-bg);   /* a slight tint and a stronger line (style.css, --bar-*): the bar stands apart from the thread below it */
   border-bottom: 1px solid var(--bar-line);
   --hover: var(--bar-hover);   /* the buttons' and tabs' hover is drawn on the tint: the page's hover shade is as light as the tint itself */
@@ -34,6 +34,7 @@ html[data-ui="v3"] #v3-bar.v3-nostrip #v3-bar-strip { display: none; }
 /* The Your move tab keeps its dot (its words shrink and wrap in what is left, as before; the On it tab keeps its own width). It cannot be sized by its content (a squeezed tab's least
    width is one letter of its words), so the tabs' column above has the room of both tabs and of the (?) that an open list adds at the row's end (36 px), in any face. */
 html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="move"] { min-width: 40px; }
+html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab { min-height: 44px; }   /* the tabs fill the bar's 44 px row (its rule is the 45th), so their words sit on the bar's centre line, as the sidebar's head is as high */
 html[data-ui="v3"] #v3-bar #v3-rail-open { grid-column: 1; grid-row: 1; position: relative; }
 html[data-ui="v3"] #v3-bar #v3-rail-who { grid-column: 3; grid-row: 1; align-self: start; margin-top: 8px; position: relative; }   /* in the first row's 36 px, not centred in a row the open list has made tall */
 html[data-ui="v3"] #v3-bar.v3-nostrip #v3-rail-who { grid-column: 2; }
@@ -70,13 +71,13 @@ html[data-ui="v3"] #v3-bar #shell-btn:hover { background: var(--hover); color: v
 html[data-ui="v3"] #v3-bar #shell-btn[aria-expanded="true"] { background: var(--hover); color: var(--accent); }
 
 /* the menu: the page's own, under the buttons and 8 px in from the bar's right edge, as the buttons are (also on the overview and the New session page, which hide it in the header) */
-html[data-ui="v3"] #v3-bar #top-tools { top: 40px; right: 8px; }   /* 36 px of buttons and a 4 px gap, whatever the height the container has been stretched to (the tab row) */
+html[data-ui="v3"] #v3-bar #top-tools { top: 45px; right: 8px; }   /* 36 px of buttons and a 4 px gap, whatever the height the container has been stretched to (the tab row) */
 html[data-ui="v3"] body.top-menu-open #v3-bar #top-tools { display: flex; }
 
 /* THE LOGO, on every page but the chat. The sala icon and the word, at the left of the bar, a plain link to the chat view (index.html #v3-home: href "chat"; the page's link handler
    opens the view in place, a modified click or a new tab loads /chat, which the server serves as the chat view). The views that are not the chat are the Overview (its tabs and a lane's
    page), New session (and the quick form), Search and Harness: the body's class names them, so the chat, a session's view and the item sheet keep the bar as it is.
-   44 px high and 44 wide at least (the bar is as high on these pages, 44 px instead of 37: the buttons keep their 36 px, centred), colours of the page's own tokens (both themes
+   44 px high and 44 wide at least (the bar is 45 px high on every page: the buttons keep their 36 px, centred), colours of the page's own tokens (both themes
    define them), the drawer's button's focus ring drawn inside the link. On a phone with Advanced on, the drawer's button (36 px and its 8 px margin) is at the left of the same
    cell and the logo starts after it. */
 html[data-ui="v3"] #v3-bar #v3-home {
@@ -95,16 +96,16 @@ html[data-ui="v3"] body.new-open #v3-bar #v3-home { display: inline-flex; }
 html[data-ui="v3"] body.search-open #v3-bar #v3-home { display: inline-flex; }
 html[data-ui="v3"] body.harness-open #v3-bar #v3-home { display: inline-flex; }
 html[data-ui="v3"] body.list-open #v3-bar #v3-home { display: inline-flex; }
-html[data-ui="v3"] body.overview-open #v3-bar { min-height: 44px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }   /* no tabs on these pages: the tabs' 196 px minimum goes, so the logo, the buttons and a 390 px bar fit */
-html[data-ui="v3"] body.new-open #v3-bar { min-height: 44px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
-html[data-ui="v3"] body.search-open #v3-bar { min-height: 44px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
-html[data-ui="v3"] body.harness-open #v3-bar { min-height: 44px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
-html[data-ui="v3"] body.list-open #v3-bar { min-height: 44px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
-html[data-ui="v3"] body.overview-open #v3-bar #top-tools { top: 44px; }
-html[data-ui="v3"] body.new-open #v3-bar #top-tools { top: 44px; }
-html[data-ui="v3"] body.search-open #v3-bar #top-tools { top: 44px; }
-html[data-ui="v3"] body.harness-open #v3-bar #top-tools { top: 44px; }
-html[data-ui="v3"] body.list-open #v3-bar #top-tools { top: 44px; }
+html[data-ui="v3"] body.overview-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }   /* no tabs on these pages: the tabs' 196 px minimum goes, so the logo, the buttons and a 390 px bar fit */
+html[data-ui="v3"] body.new-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
+html[data-ui="v3"] body.search-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
+html[data-ui="v3"] body.harness-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
+html[data-ui="v3"] body.overview-open #v3-bar #top-tools { top: 45px; }
+html[data-ui="v3"] body.new-open #v3-bar #top-tools { top: 45px; }
+html[data-ui="v3"] body.search-open #v3-bar #top-tools { top: 45px; }
+html[data-ui="v3"] body.harness-open #v3-bar #top-tools { top: 45px; }
+html[data-ui="v3"] body.list-open #v3-bar { min-height: 45px; grid-template-columns: auto minmax(0, 1fr) fit-content(26%) auto; }
+html[data-ui="v3"] body.list-open #v3-bar #top-tools { top: 45px; }
 html[data-ui="v3"] #v3-bar #v3-home:hover { background: var(--hover); color: var(--text); }
 html[data-ui="v3"] #v3-bar #v3-home:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 html[data-ui="v3"] #v3-bar #v3-home .brand-icon { display: block; width: 20px; height: 20px; flex: none; }

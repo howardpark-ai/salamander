@@ -2752,7 +2752,7 @@ function setDrawer(on) {
   document.body.classList.toggle("side-open", on);
   if (!on && was && $("#sidebar").contains(document.activeElement)) { const back = [$("#side-open"), $("#v3-rail-open")].find((b) => b && b.offsetParent); if (back) back.focus({ preventScroll: true }); }   // /v3 hides #side-open: its button in the bar takes the focus
 }
-function showDrawer() { setDrawer(true); $("#side-close").focus({ preventScroll: true }); }
+function showDrawer() { setDrawer(true); const first = [$("#v3-side-fold"), $("#side-close")].find((b) => b && b.offsetParent); if (first) first.focus({ preventScroll: true }); }   // /v3 hides #side-close: the toggle at the drawer's top left takes the focus
 function openDrawer() { showDrawer(); pushLayer("drawer"); }
 function closeDrawer() { setDrawer(false); popLayer("drawer"); }
 defineLayer("drawer", { isOpen: drawerIsOpen, show: () => { if (narrow()) showDrawer(); }, hide: () => setDrawer(false), close: closeDrawer });

@@ -8,7 +8,7 @@
 
      (search)    the sidebar's box, #side-q       no title: the box is the row. The same form and input, moved: Ctrl+K and "/" and Enter work as they did
    and in the foot of the sidebar (#v3-side-foot, the last block, pinned to the bottom of a tall window and scrolling with the list in a short one):
-     Account     the signed-in email, Sign out, Switch account   only where the server has an account source (api/account, account.py); see below
+     Account     the signed-in email, the display name (a small inline edit), Sign out, Switch account   only where the server has an account source (api/account, account.py); see below
      View        Theme                            one icon button that steps Auto, Light, Dark
      Settings    Language                         the sidebar foot's switch, moved, drawn small
      (advanced)  one switch, no title             the saved setting v3Advanced (api/prefs, saved by the page's savePrefs)
@@ -131,7 +131,46 @@
   accId.append(accDot, accMail);
   const accTip = tipButton("v3.menu.accountTip");   // in the row only while someone is signed in
   accId.hidden = true;
-  const sAccount = section("account", "v3.menu.account", accId, accNone, accOut, accSwitch);
+  /* the display name, the sidebar header's text: a row with the name on a button; a press turns it into a small inline edit (Enter or Save keeps it, Escape
+     leaves it, an empty name takes the saved one away and the part of the address before the @ shows again). Saved by the server for this signed-in address only */
+  const nameLabel = el("span", { class: "v3-grow", text: "v3.menu.name" });
+  const nameShown = el("span", { class: "v3-acc-name-v" });
+  const nameBtn = el("button", { type: "button", class: "v3-row v3-acc-name-btn", id: "v3-acc-name" }, nameLabel, nameShown);
+  const nameIn = el("input", { type: "text", class: "v3-acc-name-in", id: "v3-acc-name-in", maxlength: "40", autocomplete: "off", label: "v3.menu.name" });
+  const nameSave = el("button", { type: "button", class: "v3-acc-name-save", id: "v3-acc-name-save", text: "v3.menu.nameSave" });
+  const nameEdit = el("div", { class: "v3-row v3-acc-name-edit", hidden: "" }, nameIn, nameSave);
+  const nameFail = el("div", { class: "v3-row v3-acc-name-fail", role: "alert", text: "v3.menu.nameFail", hidden: "" });
+  const accName = el("div", { class: "v3-acc-name", hidden: "" }, nameBtn, nameEdit, nameFail);
+  let accNameNow = "";
+  function nameMode(editing) {
+    nameBtn.hidden = editing;
+    nameEdit.hidden = !editing;
+    if (editing) { nameFail.hidden = true; nameIn.value = accNameNow; nameIn.focus({ preventScroll: true }); nameIn.select(); }
+    else if (nameEdit.contains(document.activeElement)) nameBtn.focus({ preventScroll: true });
+  }
+  function showName(name) {
+    accNameNow = name;
+    nameShown.textContent = name;
+    try { if (name) localStorage.setItem("sala-v3-name", name); else localStorage.removeItem("sala-v3-name"); } catch { /* not kept; it still shows */ }   // the header's name (v3-rail.js) reads it at start
+    document.dispatchEvent(new CustomEvent("sala-v3-name", { detail: name }));
+  }
+  async function saveName() {
+    nameSave.disabled = true;
+    try {
+      const r = await fetch("api/account/name", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: nameIn.value }) });
+      if (!r.ok) throw new Error(String(r.status));
+      showName((await r.json()).name);
+      nameMode(false);
+    } catch { nameFail.hidden = false; } finally { nameSave.disabled = false; }
+  }
+  nameBtn.addEventListener("click", () => nameMode(true));
+  nameSave.addEventListener("click", saveName);
+  nameIn.addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Enter") { e.preventDefault(); saveName(); }
+    else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); nameMode(false); }
+  });
+  const sAccount = section("account", "v3.menu.account", accId, accName, accNone, accOut, accSwitch);
   sAccount.hidden = true;
   let accSeq = 0, accAt = 0;
   async function paintAccount() {
@@ -146,10 +185,12 @@
     const email = typeof doc.email === "string" && doc.email ? doc.email : "";
     sAccount.hidden = !doc.source;
     accId.hidden = !email;
+    accName.hidden = !(email && typeof doc.name === "string" && doc.name);   // the server names every signed-in address (the saved name, else the part before the @)
     accNone.hidden = !!email;
     accOut.hidden = accSwitch.hidden = !email;
-    if (!email) { if (tipBtn === accTip) closeTip(); accTip.remove(); return; }
+    if (!email) { if (tipBtn === accTip) closeTip(); accTip.remove(); nameMode(false); showName(""); return; }
     accId.append(accTip);
+    if (typeof doc.name === "string" && doc.name && !nameEdit.contains(document.activeElement)) showName(doc.name);
     accMail.textContent = email;
     accDot.textContent = (Array.from(email)[0] || "").toUpperCase();
     if (typeof doc.signOut === "string") accOut.setAttribute("href", doc.signOut);

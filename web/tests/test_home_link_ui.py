@@ -231,13 +231,19 @@ def test_on_a_desktop_the_sidebars_wordmark_is_the_one_logo_and_goes_to_the_chat
         assert wait_for(browser, f"document.documentElement.getAttribute('data-v3-side') === '{want}'", 5.0)
     assert browser.evaluate("getComputedStyle(document.getElementById('v3-bar')).gridTemplateColumns.split(' ')[0]") == "0px", f"{name}: the bar leaves a gap at its left end where the logo was"
     got = browser.evaluate(LINKS)
-    assert got["logos"] == ["v3-wordmark"] and not got["home"], f"{name}: exactly one logo link must be drawn on a desktop, the sidebar's wordmark: {got}"
-    assert got["side"] == (56 if folded else 260), got
-    assert "v3-wordmark" in got["chat"], f"{name}: at least one drawn link to the chat must exist: {got}"
-    assert got["tag"] == "A" and got["path"] == "/chat" and "sala" in got["name"].lower(), f"{name}: the wordmark is not a named link to the chat: {got}"
-    assert got["box"]["w"] >= 44 and got["box"]["h"] >= 44 and got["reached"] and got["scrollW"] <= got["innerW"], f"{name}: the wordmark's target is under 44 px, covered, or the page scrolls sideways: {got}"
-    browser.evaluate("document.getElementById('v3-wordmark').click()")
-    assert wait_for(browser, "location.pathname === '/chat'", 15.0), f"{name}: the wordmark did not open the chat: {browser.evaluate('location.href')}"
+    assert got["side"] == (60 if folded else 260), got
+    if folded:   # the closed rail has the toggle and the icons only: no logo link, and the bar's logo is not drawn either; the Chat entry is the way to the chat
+        assert got["logos"] == [] and not got["home"] and not got["mark"], f"{name}: no logo link is drawn on the folded rail: {got}"
+        assert "v3-go-chat" in got["chat"] and got["scrollW"] <= got["innerW"], f"{name}: the Chat entry must be drawn and go to the chat: {got}"
+        way = "v3-go-chat"
+    else:
+        assert got["logos"] == ["v3-wordmark"] and not got["home"], f"{name}: exactly one logo link must be drawn on a desktop, the sidebar's wordmark: {got}"
+        assert "v3-wordmark" in got["chat"], f"{name}: at least one drawn link to the chat must exist: {got}"
+        assert got["tag"] == "A" and got["path"] == "/chat" and "sala" in got["name"].lower(), f"{name}: the wordmark is not a named link to the chat: {got}"
+        assert got["box"]["w"] >= 44 and got["box"]["h"] >= 44 and got["reached"] and got["scrollW"] <= got["innerW"], f"{name}: the wordmark's target is under 44 px, covered, or the page scrolls sideways: {got}"
+        way = "v3-wordmark"
+    browser.evaluate(f"document.getElementById('{way}').click()")
+    assert wait_for(browser, "location.pathname === '/chat'", 15.0), f"{name}: {way} did not open the chat: {browser.evaluate('location.href')}"
     browser.wait_ready()
     after = browser.evaluate("""(() => ({ pages: ['overview-open', 'new-open', 'search-open', 'harness-open', 'list-open'].filter((c) => document.body.classList.contains(c)), chat: document.getElementById('chat-pane').getClientRects().length }))()""")
     assert after["pages"] == [] and after["chat"] > 0, f"{name}: after the wordmark the page is not the chat: {after}"

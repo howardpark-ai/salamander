@@ -7,9 +7,9 @@ The sidebar is the page's own sidebar element, the one sidebar of /v3, drawn alw
   - the wordmark is a link to the chat (the chat session's own view), on every page, and a phone's drawer closes behind it;
   - what the ⋯ menu held (Theme, Language, the Advanced switch, the version line) is inside the sidebar's foot and works there; the ⋯ button is not drawn with
     Advanced off, and with it on its menu holds only what belongs to the open session (its facts, the Chat / Terminal switch);
-  - a wide window docks it: 260 px open, 56 px folded to icons; with no saved choice it is open from 1100 px and folded below; the fold button saves the
+  - a wide window docks it: 260 px open, 60 px folded to icons; with no saved choice it is open from 1100 px and folded below; the fold button saves the
     choice in this browser and it is there after a reload; the icon rail's search button opens it for the page without saving; Ctrl+K does the same;
-  - a phone has the drawer: opened by the bar's button, closed by Escape, a tap outside it, a row or Back; the fold choice does not touch it;
+  - a phone has the drawer: opened by the bar's button, closed by its own toggle (the same spot), Escape, a tap outside it, a row or Back; the fold choice does not touch it;
   - the thread keeps at least 540 px at 800 px with the sidebar open, and nothing scrolls sideways at any of the three widths, open or folded;
   - the fold button has aria-expanded, every target is 44 px, a keyboard focus is drawn, the colours are set for both schemes;
   - the strip (Your move, On it) stays in the top bar.
@@ -90,7 +90,7 @@ def test_on_a_phone_the_sidebar_is_the_drawer_the_bars_button_opens_on_the_chat_
     got = browser.evaluate(f"""({{ mark: {SHOWN}(document.getElementById('v3-wordmark')), label: {SHOWN}(document.querySelector('#v3-go-chat .v3-lbl')),
       nav: [...document.querySelectorAll('#v3-screens .v3-nav:not(.v3-nav-folded)')].map((a) => a.id), fold: {SHOWN}(document.getElementById('v3-side-fold')),
       close: {SHOWN}(document.getElementById('side-close')), search: {SHOWN}(document.getElementById('side-q')), overflow: {OVERFLOW} }})""")
-    assert got["mark"] and got["label"] and got["close"] and got["search"] and not got["fold"] and got["overflow"] == 0, got
+    assert got["mark"] and got["label"] and got["fold"] and got["search"] and not got["close"] and got["overflow"] == 0, got
     assert got["nav"] == ["v3-go-chat", "v3-go-overview"] + (["v3-go-pages"] if on else []), got
 
 
@@ -164,7 +164,7 @@ def test_with_no_saved_choice_the_sidebar_is_open_from_1100_px_and_folded_below(
     side_at(browser, served, monkeypatch, "/chat", size)
     assert browser.evaluate(f"localStorage.getItem({json.dumps(SIDE)})") is None
     assert browser.evaluate(STATE) == want
-    assert browser.evaluate(WIDTH) == (260 if want == "open" else 56)
+    assert browser.evaluate(WIDTH) == (260 if want == "open" else 60)
     assert browser.evaluate("document.getElementById('v3-side-fold').getAttribute('aria-expanded')") == str(want == "open").lower()
 
 
@@ -177,11 +177,11 @@ def test_the_fold_button_folds_to_an_icon_rail_and_the_choice_is_there_after_a_r
       rail: {SHOWN}(document.getElementById('v3-rail')), icons: [...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).map((a) => a.id),
       names: [...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).every((a) => !!a.getAttribute('aria-label')), mark: {SHOWN}(document.getElementById('v3-wordmark')),
       mainLeft: document.getElementById('main').getBoundingClientRect().left, overflow: {OVERFLOW} }})""")
-    assert got["state"] == "folded" and got["saved"] == "folded" and got["width"] == 56 and got["expanded"] == "false", got
-    assert got["labels"] == 0 and not got["search"] and not got["foot"] and not got["rail"] and got["names"] and got["mark"], got
-    assert got["icons"] == ["v3-go-chat", "v3-go-overview", "v3-go-pages", "v3-nav-search", "v3-nav-sessions"] and got["mainLeft"] == 56 and got["overflow"] == 0, got
+    assert got["state"] == "folded" and got["saved"] == "folded" and got["width"] == 60 and got["expanded"] == "false", got
+    assert got["labels"] == 0 and not got["search"] and not got["foot"] and not got["rail"] and got["names"] and not got["mark"], got
+    assert got["icons"] == ["v3-go-chat", "v3-go-overview", "v3-go-pages", "v3-nav-search", "v3-nav-sessions"] and got["mainLeft"] == 60 and got["overflow"] == 0, got
     reload(browser)
-    assert browser.evaluate(STATE) == "folded" and browser.evaluate(WIDTH) == 56 and browser.evaluate(f"localStorage.getItem({json.dumps(SIDE)})") == "folded"
+    assert browser.evaluate(STATE) == "folded" and browser.evaluate(WIDTH) == 60 and browser.evaluate(f"localStorage.getItem({json.dumps(SIDE)})") == "folded"
     fold(browser)
     assert browser.evaluate(STATE) == "open" and browser.evaluate(WIDTH) == 260 and browser.evaluate(f"localStorage.getItem({json.dumps(SIDE)})") == "open"
     reload(browser)
@@ -234,7 +234,7 @@ def test_the_phone_drawer_opens_from_the_bar_and_closes_on_escape_and_on_a_tap_o
     click_at(browser, (right + 390) / 2, 500)                                       # a tap outside the drawer
     assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0)
     open_drawer(browser)
-    press(browser, "#side-close")                                                   # its own close button
+    press(browser, "#v3-side-fold")                                               # the toggle in its top row, where the bar's button is
     assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0)
     assert browser.evaluate(f"localStorage.getItem({json.dumps(SIDE)})") == "folded", "the drawer does not touch the saved fold"
 

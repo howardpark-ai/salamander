@@ -102,6 +102,10 @@ none itself):
   GET  /api/account               the signed-in account of this request (account.py), asked of the sign-in proxy with the request's gate cookie:
                                   {"email": addr | null, "source": bool} (+ "signOut", "switch": the menu rows' paths, when source; both /app-signin/signout for the app's own session); source is false (SALA_ACCOUNT_SOURCE
                                   unset, the default) -> no call, email null. Read-only, no-store; a source that fails is a null email
+                                  With an address, "name" too: the display name saved for it, else the part of the address before the @
+  PUT  /api/account/name          {"name": text}: save the display name of the signed-in account of this request (the sidebar header shows it); one line, at most
+                                  40 characters; "" takes the saved name away. Kept in state_dir/prefs.json under the address (displayNames); 403 when not signed in (never 401: signin.js takes that for the proxy's).
+                                  PUT /api/prefs does not take displayNames, and GET /api/prefs does not give them
   GET  /api/usage?week=<0|1|2>    the Overview's Usage analysis tab (usage.py): what the Claude Code replies on THIS machine cost, at list prices, over one weekly
                                   range (0 = the running week, 1 and 2 = seven days back each; a week runs from one weekly reset of the subscription lane to the
                                   next), counted from the transcripts under ~/.claude/projects and each second login's folder, subagents included (no AWS or Anthropic
@@ -463,7 +467,9 @@ OUTBOX_GIVE_UP = 30 * 60      # a held message whose session is not listed, or w
 PREFS_MAX_BYTES = 64 * 1024
 PREFS_MAX_GROUPS = 500
 PREFS_DEFAULTS = {"scopeOrder": [], "groupOrder": [], "sessionOrder": [], "collapsed": [],
-                  "laneOrder": [], "agentsGroup": "", "agentsFolded": [], "showAll": False, "showSleeping": False, "unreadOnly": False, "showTools": False, "v3Advanced": False, "shellHeight": 300, "lang": "en"}
+                  "laneOrder": [], "agentsGroup": "", "agentsFolded": [], "showAll": False, "showSleeping": False, "unreadOnly": False, "showTools": False, "v3Advanced": False, "shellHeight": 300, "lang": "en",
+                  "displayNames": {}}   # displayNames: signed-in address (lower case) -> the name its header shows; set only by PUT /api/account/name, never by PUT /api/prefs
+NAME_MAX = 40       # characters of a display name
 PREFS_LISTS = ("scopeOrder", "groupOrder", "sessionOrder", "collapsed", "laneOrder", "agentsFolded")
 PREFS_BOOLS = ("showAll", "showSleeping", "unreadOnly", "showTools", "v3Advanced")
 PREFS_AGENT_GROUPS = ("", "status", "lane", "role")   # how the Agents list is grouped ("" is the plain list); the page's AGENT_GROUPS (static/shared.js)
@@ -705,6 +711,8 @@ def _validate_prefs(body: object) -> dict | str:
     """The known keys of a prefs object, checked; an error message for anything else (unknown keys included)."""
     if not isinstance(body, dict):
         return "prefs must be a JSON object"
+    if "displayNames" in body:
+        return "displayNames is set with PUT /api/account/name"
     unknown = sorted(set(body) - set(PREFS_DEFAULTS))
     if unknown:
         return f"unknown prefs keys: {', '.join(unknown)}"
@@ -741,6 +749,23 @@ def _validate_prefs(body: object) -> dict | str:
     return out
 
 
+def clean_name(value: object) -> str | None:
+    """A display name as saved: one line, trimmed, at most NAME_MAX characters, no control character; "" (no name, the default shows) is allowed.
+    None for anything else."""
+    if not isinstance(value, str):
+        return None
+    name = value.strip()
+    if len(name) > NAME_MAX or not name.isprintable():
+        return None
+    return name
+
+
+def display_name(prefs: dict, email: str) -> str:
+    """The name the header shows for a signed-in address: the one saved for it, else the part of the address before the @."""
+    saved = (prefs.get("displayNames") or {}).get(email.lower())
+    return saved if isinstance(saved, str) and saved else email.split("@", 1)[0]
+
+
 def _read_prefs(path: Path) -> dict:
     """Saved prefs over the defaults; a missing or unreadable file gives the defaults."""
     prefs = json.loads(json.dumps(PREFS_DEFAULTS))
@@ -750,7 +775,10 @@ def _read_prefs(path: Path) -> dict:
         return prefs
     if isinstance(saved, dict):
         for k in PREFS_DEFAULTS:  # key by key: one bad or unknown key does not lose the others
-            if k in saved and isinstance(ok := _validate_prefs({k: saved[k]}), dict):
+            if k == "displayNames":
+                if isinstance(saved.get(k), dict):
+                    prefs[k] = {a.lower(): n for a, v in saved[k].items() if isinstance(a, str) and a and (n := clean_name(v))}
+            elif k in saved and isinstance(ok := _validate_prefs({k: saved[k]}), dict):
                 prefs.update(ok)
     return prefs
 
@@ -2997,7 +3025,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse({"ok": True, "n": n})
 
     async def get_prefs(request: Request) -> Response:
-        prefs = await run_in_threadpool(_read_prefs, prefs_path)
+        prefs = {k: v for k, v in (await run_in_threadpool(_read_prefs, prefs_path)).items() if k != "displayNames"}   # the names are in /api/account, each for its own address
         if not await run_in_threadpool(owners.is_owner, request):
             prefs = {**prefs, "v3Advanced": False}   # Advanced is the owner's (owner.py): another account never reads it as on, whatever the file holds
         return JSONResponse(prefs, headers={"Cache-Control": "no-store"})
@@ -3033,7 +3061,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             except OSError as e:
                 return _err(500, f"could not save prefs: {e.strerror or e}")
         is_owner = await run_in_threadpool(owners.is_owner, request)
-        return JSONResponse({"ok": True, **prefs, **({} if is_owner else {"v3Advanced": False})})
+        return JSONResponse({"ok": True, **{k: v for k, v in prefs.items() if k != "displayNames"}, **({} if is_owner else {"v3Advanced": False})})
 
     async def post_read(request: Request) -> Response:
         """The owner opened a session: its read marker moves up to its latest reply (unread.py). The server takes the time from
@@ -3490,7 +3518,47 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # the signed-in account of THIS request, asked of the sign-in proxy (account.py): {"email": addr | null, "source": whether a source is set}, plus the two
         # paths the menu's rows go to when a source is set. Read-only, no-store; a source that fails is a null email, never an error.
         doc = await run_in_threadpool(account.answer, request.headers.get("cookie"))
+        if doc.get("email"):
+            doc["name"] = display_name(await run_in_threadpool(_read_prefs, prefs_path), doc["email"])   # the header's name: the saved one, else the address before the @
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
+
+    async def put_account_name(request: Request) -> Response:
+        # the display name of the signed-in account of THIS request, saved in the prefs under its address ("" takes the saved name away, the default shows again).
+        # The address is the proxy's answer for the request's own cookie, never a field of the body: nobody sets another account's name
+        if _cross_origin(request):
+            return _err(403, "cross-origin request refused")
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return _err(415, "the name takes application/json")
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > 4096:
+                return _err(413, "body too large")
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            return _err(400, "body must be JSON")
+        name = clean_name(body.get("name")) if isinstance(body, dict) and set(body) == {"name"} else None
+        if name is None:
+            return _err(400, f'body must be {{"name": text}}, one line of at most {NAME_MAX} characters')
+        email = (await run_in_threadpool(account.answer, request.headers.get("cookie"))).get("email")
+        if not email:
+            return _err(403, "not signed in")
+        async with prefs_lock:
+            prefs = await run_in_threadpool(_read_prefs, prefs_path)
+            names = dict(prefs.get("displayNames") or {})
+            if name:
+                names[email.lower()] = name
+            else:
+                names.pop(email.lower(), None)
+            prefs["displayNames"] = names
+            if len(json.dumps(prefs, ensure_ascii=False).encode()) > PREFS_MAX_BYTES:
+                return _err(413, "prefs too large")
+            try:
+                await run_in_threadpool(_write_prefs, prefs_path, prefs)
+            except OSError as e:
+                return _err(500, f"could not save the name: {e.strerror or e}")
+        return JSONResponse({"ok": True, "name": display_name(prefs, email)}, headers={"Cache-Control": "no-store"})
 
     owners = OW.Owner(account, app_google)
 
@@ -3535,6 +3603,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/op", op_log_app),
         Route("/api/config", config),
         Route("/api/account", api_account),
+        Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),
         Route("/api/sessions", list_sessions),
         Route("/api/overview", overview),

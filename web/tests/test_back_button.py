@@ -137,7 +137,7 @@ def test_back_closes_the_drawer_and_stays_and_a_row_tapped_in_it_leaves_no_stale
     open_app(browser, served, f"#s={A}")
     open_drawer(browser)
     h = hist(browser)
-    assert h["drawer"] and h["past"] == [f"#s={A}"] * 2 and h["i"] == 1 and h["state"]["layers"] == ["drawer"] and h["active"] == "side-close", h
+    assert h["drawer"] and h["past"] == [f"#s={A}"] * 2 and h["i"] == 1 and h["state"]["layers"] == ["drawer"] and h["active"] == "v3-side-fold", h
     h = back(browser)   # Back on the sidebar-open view closes the sidebar, it does not exit the app
     in_session(h, A)
     one_entry(h, f"#s={A}")
@@ -149,7 +149,7 @@ def test_back_closes_the_drawer_and_stays_and_a_row_tapped_in_it_leaves_no_stale
     assert not h["drawer"], h
     one_entry(h, f"#s={A}")
     open_drawer(browser)
-    tap(browser, "#side-close")
+    tap(browser, "#v3-side-fold")
     h = hist(browser)
     assert not h["drawer"] and h["active"] == "v3-rail-open", h   # the focus back on the button that opened it
     one_entry(h, f"#s={A}")
@@ -350,7 +350,7 @@ def test_escape_closes_the_layer_and_then_has_nothing_to_close(served, browser):
 def test_no_beforeunload_handler_stands_between_back_and_leaving(served, browser):
     open_app(browser, served, f"#s={A}")
     open_drawer(browser)
-    tap(browser, "#side-close")
+    tap(browser, "#v3-side-fold")   # the page's toggle, at the drawer's top left, closes it (#side-close is the old page's X)
     r = browser.send("Runtime.evaluate", {"expression": "getEventListeners(window).beforeunload", "includeCommandLineAPI": True, "returnByValue": True})
     assert r["result"].get("type") == "undefined", r   # no listener registered
     assert browser.evaluate("window.onbeforeunload === null")

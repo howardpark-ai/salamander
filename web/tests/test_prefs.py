@@ -41,7 +41,7 @@ def test_round_trip_and_merge(env):
     assert c.put("/api/prefs", json={"showAll": True}).status_code == 200
     want = {**DEFAULTS, "groupOrder": ["projects/b", "Unregistered", "projects/a"], "showAll": True}
     assert c.get("/api/prefs").json() == want
-    assert json.loads(env["file"].read_text()) == want
+    assert json.loads(env["file"].read_text()) == {**want, "displayNames": {}}  # the file also holds the per-address names, which GET never gives
     # the scope order and the collapsed list are lists of keys too
     r = c.put("/api/prefs", json={"scopeOrder": ["gamma", "example"], "collapsed": ["scope:beta", "projects/b"]})
     assert r.status_code == 200 and r.json()["collapsed"] == ["scope:beta", "projects/b"]

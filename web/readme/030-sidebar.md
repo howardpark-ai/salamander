@@ -444,17 +444,25 @@ Every pid-keyed route (`/api/s/<pid>/...`) finds nothing at pid 0, and spend, us
 ### The sidebar of the /v3 shell
 
 `/v3` has one sidebar: the page's own `#sidebar`, drawn always, with Advanced off or on (Advanced gates entries inside it, not the sidebar). From the top:
-the **sala** wordmark (`#v3-wordmark`, a link to the chat session's own view, whichever session is open; a phone's drawer closes behind it) and the fold
-button (`#v3-side-fold`); the **Screens** (Chat, Overview, and Pages with Advanced on); the search box; the sessions' rail (Advanced); and the foot
+a fixed 44 px row with the fold button (`#v3-side-fold`, at x 8 to 52, open or folded) and, only when the sidebar is open, the wordmark (`#v3-wordmark`, a link
+to the chat session's own view, whichever session is open; a phone's drawer closes behind it) that shows only the signed-in account's display name (below), or
+"salamander" when nobody is signed in; the **Screens** (Chat, Overview, and Pages with Advanced on) at the same x and y open or folded (the icons at x 20 to 40, the
+entries 44 px high from y 48, 93 and 138); the search box (in the Search entry's place); the sessions' rail (Advanced), its first row where the folded rail's
+Sessions icon is; and the foot
 (`#v3-side-foot`) with what the ⋯ menu used to hold: Account (when signed in), Theme, Language, the Advanced switch, the Fleet tools (Advanced) and the
 version line. The bar's ⋯ button stays only for what belongs to the open session (its facts and the Chat / Terminal switch, both Advanced only), so it is
-not drawn with Advanced off. The strip (Your move, On it) stays in the top bar.
+not drawn with Advanced off. The strip (Your move, On it) stays in the top bar, which is 45 px high on the chat.
 
-On a wide window the sidebar is docked: 260 px open, or 56 px folded to an icon rail (the Screens as icons with their names as labels, a search button, a
+**The display name.** The header shows the account's display name, kept per signed-in address in the machine's `prefs.json` (`displayNames`, never given by
+`GET /api/prefs` and refused by `PUT /api/prefs`). Unset it is the part of the address before the @. It is set in the menu's Account row (*Display name*, a small
+inline edit: Enter or Save keeps it, Escape cancels, empty goes back to the default; at most 40 characters) and through `PUT /api/account/name` with
+`{"name": "..."}` (the address is the one of the request's own sign-in cookie), and it is read as `name` in `GET /api/account`.
+
+On a wide window the sidebar is docked: 260 px open, or 60 px folded to an icon rail (the Screens as icons with their names as labels, a search button, a
 button that opens the sessions). With no saved choice it is open from 1100 px and folded below. The fold button (`aria-expanded`, `aria-controls="sidebar"`) saves
 the choice in this browser (`localStorage` key `sala-v3-side`, `open` or `folded`; the rest of the preferences are the server's, this one is a per-device
 layout choice) and it is there after a reload; the icon rail's search button and Ctrl+K open it for the page without saving. At 800 px with the sidebar
-open the thread keeps at least 540 px. On a phone (up to 760 px) the sidebar is the drawer the bar's ☰ button opens: Escape, a tap outside it, a row or Back
-close it, and the saved fold does not touch it. Every target is 44 px, a keyboard focus is drawn, and the colours are set for both schemes
-(`tests/test_v3_sidebar_ui.py`, `tests/test_v3_rail_ui.py`, `tests/test_v3_menu_ui.py`).
+open the thread keeps at least 540 px. On a phone (up to 760 px) the sidebar is the drawer the bar's ☰ button opens. The drawer has the same top row: its fold button sits where that ☰ button does (x 8 to 52, y 0 to 44), so the spot
+that opens it also closes it (there is no close X). Escape, a tap outside it, a row or Back close it too, and the saved fold does not touch it. Every target is 44 px, a keyboard focus is drawn, and the colours are set for both schemes
+(`tests/test_v3_sidebar_ui.py`, `tests/test_v3_sidebar_one_spot_ui.py`, `tests/test_display_name.py`, `tests/test_v3_rail_ui.py`, `tests/test_v3_menu_ui.py`).
 
