@@ -1,11 +1,12 @@
 """The card a waiting question is drawn as, in a headless Chromium (the server's reading of the screen is test_question_card.py).
 
-The rules held here, on the v3 page (the card is the first child of its box `#v3-choice`, above the thread; test_v3_choice_ui.py holds the box):
+The rules held here, on the v3 page (the card is drawn in the box `#v3-choice`, after the box's name line; the box is the first child of `#chat-pane`, above the thread, which MEASURE checks; test_v3_choice_ui.py holds the box):
   - while the session's status is "waiting" and api/s/<pid>/dialog says a card, the pane has a card: the question's words, a button for each option
     (a question of one answer) or a checkbox row for each (a question of several) with one Send and a hint that names it (both say Next, in the page's
     language, when the pane's button is Next), and a Cancel; the options are not a numbered list;
   - one tap on a button sends that option's number with the words of the question; ticking boxes and tapping Send sends the picks, in order; Cancel sends esc;
   - when the pane shows no question the card is gone;
+  - a session that does not wait has no card: a session whose status is "busy" gets none even when its dialog would answer one, its box stays hidden and no request goes out;
   - every tap target is at least 44 px tall;
   - NO SIDEWAYS SCROLL, at 1280, 390, 360 and 320 px, with long words, a long address and a long list of options: the page, the pane, the thread, the card and
     everything in it are never wider than the window, and nothing in the card scrolls by its own overflow.

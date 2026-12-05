@@ -10,7 +10,7 @@ Held here, in a headless Chromium:
 - on a 412 px touch screen (`(pointer: coarse)`): the one-line row is 48 px, the Send button is drawn 30 x 30 and its tap
   area is 44 x 44, read two ways: the `::after` box's computed size, and what a tap lands on (the point just inside each
   edge of the 44 px square hits the button, the point just outside does not);
-- the Shell button, which on the v3 page sits in the 36 px bar (v3-bar.css), is drawn 36 x 36 and reaches a 44 px tap area with its own `::after` box, a tap
+- the Shell button, which on the v3 page sits in the bar (v3-bar.css: 37 px high, 36 px of tabs and a 1 px rule), is drawn 36 x 36 and reaches a 44 px tap area with its own `::after` box, a tap
   anywhere in that height lands on it (on the old page it was 44 px tall by `--ctl`; the bar's own height is the v3 promise);
 - with a mouse, at 1280 px: the row is 50 px, the button 32 x 32, and the button has no `::after` box (desktop is as it was).
 
