@@ -2738,7 +2738,8 @@ Settings (environment):
 | `SALA_WEB_FLEET_NAMES` | `[paths] fleet_names` in `stackshot.toml`, else none: the fleet's names file (a TSV of OS hostname, fleet name, board letter) that gives the Machines tab its names (read through sala's machine list, which also reads the files beside it) |
 | `SALA_WEB_MACHINE_FOLLOW_MACHINES` | a `machines.toml` beside the names file's folder, else none: the list of machines that follow another (`run_on`, `[machines.<host>]`), read for each card's last line |
 | `SALA_WEB_MACHINE_FOLLOW_STATE` | a state folder under `$XDG_STATE_HOME`: the folder of per-machine records (`<host>.json`, `at_epoch`) |
-| `SALA_WEB_BRAIN_DIR` | stackshot's `[paths] brain` (a local mirror of the pages): the pages checkout the project list is read from |
+| `SALA_WEB_PROJECTS_CMD` | `python3 $SALA_STACKSHOT_DIR/stackshot/fleet/client.py get projects --scope all`: stackshot's project record, which the New session form's project list is read from (20 s, cached 30 s; a `listed` project is a project, a hidden or retired one is left out). When it does not answer, the pages checkout below is scanned |
+| `SALA_WEB_BRAIN_DIR` | stackshot's `[paths] brain` (a local mirror of the pages): the pages checkout the project list falls back to when the project record cannot be read |
 | `SALA_WEB_PAGE_DIRS` | stackshot's `[pages] dirs` (`projects` among them): the page folders, space- or comma-separated |
 
 ## Install as a user service

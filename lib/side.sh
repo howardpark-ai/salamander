@@ -13,7 +13,7 @@
 #      without --item): the check is skipped, and said so.
 #   2. THE PROJECT PAGE has a timeline line from the session: `- **YYYY-MM-DD** | <name> — …`, dated on or after the day it started, in
 #      the brain mirror ($SALA_BRAIN_DIR; the coordinator commits every put to it at once, so a put shows there). Where the
-#      mirror is not on this box (or SALA_BRAIN_DIR is not set), the page's last-change time from stackshot's client (`get page-ts`) after the start counts, said as the
+#      mirror is not on this box (or SALA_BRAIN_DIR is not set), or has no such line, or holds a pointer page (a `type: redirect` / `redirect_to:` page, or one whose first heading is `# moved`: the page moved to stackshot's brain), the page's last-change time from stackshot's client (`get page-ts`) after the start counts, said as the
 #      weaker proof it is. No project on the record (a fork of an agent with none): skipped, and said so.
 #   3. THE SUMMARY reached the origin agent (a fork) or the project's contact (a start about an item; its front -main, else its lead): the full write-up stays on the item and
 #      the page (checks 1 and 2 proved it); sala sends only a POINTER to the receiver, once all the other checks hold, through stackshot's
@@ -118,17 +118,36 @@ sys.exit(1)' "$1" <<< "$out" 2>/dev/null) && [ -n "$ep" ] && { ITEM_UPD="$ep"; r
     ITEM_WHY="stackshot's client lists an item only under its owner and the sessions named in its needs, and none of $(tr -s ' ' <<< "$list" | sed 's/^ //; s/ $//; s/ /, /g') lists $1 (it may be closed): read $1 with the stackshot connector and pass the time it shows as --item-updated <epoch or ISO time>"
     return 1
 }
+page_ts_proof() {  # <page key> <the mirror's state, for a failure> <the same, for the proof> → 0 with the weaker proof (stackshot's last change of the page is after the start); 1 with the why
+    local out ts
+    [ -n "$SALA_SIDE_PAGE_TS_CMD" ] || { echo "$2 and SALA_SIDE_PAGE_TS_CMD is empty: the page cannot be looked at"; return 1; }
+    out=$(run_cmd "$SALA_SIDE_TIMEOUT" "$SALA_SIDE_PAGE_TS_CMD" "$1") \
+        && ts=$(python3 -c 'import json,sys; print(int(json.loads(sys.stdin.read()).get("ts") or 0))' <<< "$out" 2>/dev/null) \
+        || { echo "$2 and stackshot's client could not give the page's last change"; return 1; }
+    if [ "${ts:-0}" -gt "$STARTED" ]; then echo "$1 changed at $(local_human "$ts") ($3: the page's last change from stackshot is the weaker proof of a timeline line)"; return 0; fi
+    echo "$1 has not changed since the session started ($(local_human "$STARTED")): add a timeline line with source $NAME"; return 1
+}
 page_line() {  # <page key> → 0 when a timeline line from this session is on the page (stdout: the proof); 1 with the why
-    local f="" since ts out mirror
+    local f="" since out mirror rc
     [ -n "$SALA_BRAIN_DIR" ] && f="$SALA_BRAIN_DIR/$1.md"
     mirror="the brain mirror ${SALA_BRAIN_DIR:-(SALA_BRAIN_DIR, not set)}"
     since=$(cs_date -d "@$STARTED" +%Y-%m-%d)
     if [ -n "$f" ] && [ -r "$f" ]; then
+        # rc 0: a matching timeline line (proof on stdout) · 1: the page has none · 2: the page is a pointer page (it moved to stackshot's brain)
         out=$(python3 - "$f" "$NAME" "$since" <<'PY' 2>/dev/null
 import re, sys
 path, name, since = sys.argv[1:4]
+lines = open(path, encoding="utf-8", errors="replace").read().splitlines()
+# a pointer page: front matter `type: redirect` or a `redirect_to:` key, else a first body heading `# moved ...`
+body = [l for l in lines if l.strip()]
+if lines and lines[0].strip() == "---":
+    for i, line in enumerate(lines[1:], 1):
+        if line.strip() == "---":
+            body = [x for x in lines[i + 1:] if x.strip()]; break
+        if re.match(r"^type:\s*['\"]?redirect['\"]?\s*$", line) or re.match(r"^redirect_to:\s*\S", line): sys.exit(2)
+if body and re.match(r"^#\s+moved\b", body[0], re.I): sys.exit(2)
 timeline = False
-for line in open(path, encoding="utf-8", errors="replace"):
+for line in lines:
     if re.match(r"^#{1,6}\s+Timeline\s*$", line):
         timeline = True; continue
     if timeline and re.match(r"^#{1,6}\s", line):
@@ -140,15 +159,16 @@ for line in open(path, encoding="utf-8", errors="replace"):
         print("a timeline line of %s on %s" % (m.group(1), path)); sys.exit(0)
 sys.exit(1)
 PY
-        ) && { echo "$out"; return 0; }
-        echo "no timeline line from $NAME dated $since or later in $1 (a line \`- **YYYY-MM-DD** | $NAME — what happened\`: add_timeline_entry with source $NAME)"; return 1
+        ); rc=$?
+        [ "$rc" = 0 ] && { echo "$out"; return 0; }
+        if [ "$rc" = 2 ]; then
+            out=$(page_ts_proof "$1" "$f is a pointer page (it moved to stackshot's brain), so it is no proof" "$f is a pointer page") && { echo "$out"; return 0; }
+            echo "$out (the mirror's $1 is a pointer page: the page moved to stackshot's brain, so only the page's last change can be checked)"; return 1
+        fi
+        out=$(page_ts_proof "$1" "the mirror has no such line" "no timeline line from $NAME on the mirror $f") && { echo "$out"; return 0; }
+        echo "no timeline line from $NAME dated $since or later in $1 (a line \`- **YYYY-MM-DD** | $NAME — what happened\`: add_timeline_entry with source $NAME); the page-ts check was made too: $out"; return 1
     fi
-    [ -n "$SALA_SIDE_PAGE_TS_CMD" ] || { echo "$mirror is not here and SALA_SIDE_PAGE_TS_CMD is empty: the page cannot be looked at"; return 1; }
-    out=$(run_cmd "$SALA_SIDE_TIMEOUT" "$SALA_SIDE_PAGE_TS_CMD" "$1") \
-        && ts=$(python3 -c 'import json,sys; print(int(json.loads(sys.stdin.read()).get("ts") or 0))' <<< "$out" 2>/dev/null) \
-        || { echo "$mirror is not here and stackshot's client could not give the page's last change"; return 1; }
-    if [ "${ts:-0}" -gt "$STARTED" ]; then echo "$1 changed at $(local_human "$ts") (the brain mirror is not on this box: the page's last change from stackshot is the weaker proof of a timeline line)"; return 0; fi
-    echo "$1 has not changed since the session started ($(local_human "$STARTED")): add a timeline line with source $NAME"; return 1
+    page_ts_proof "$1" "$mirror is not here" "the brain mirror is not on this box"
 }
 
 MISSING=0; LINES=()
