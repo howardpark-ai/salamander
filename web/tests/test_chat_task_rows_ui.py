@@ -27,7 +27,6 @@ NOTICES = "document.querySelectorAll('#chat details.fold.notice').length"
 EMPTY = """[...document.querySelectorAll('#chat > .msg:not(.kept)')].filter((m) => !m.textContent.trim() && !m.querySelector('img, svg, details, pre')).length"""
 
 
-@pytest.mark.old_page  # reads the chat strip (#chat-strip), which only the old page draws
 @pytest.mark.parametrize("size", SIZES)
 def test_the_chat_session_view_draws_no_task_row_and_keeps_everything_else(served, browser, monkeypatch, size):
     prepare(served)

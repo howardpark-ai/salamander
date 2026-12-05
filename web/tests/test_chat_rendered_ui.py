@@ -25,8 +25,8 @@ from pathlib import Path
 import pytest
 
 from test_board_items_ui import wait_for
-from test_chat_kept_ui import open_real, stamp, write
-from test_chat_session_view_ui import SIZES
+from helpers_chat_kept_ui import open_real, stamp, write
+from helpers_chat_session_view_ui import SIZES
 from test_chatkeep import scenario
 
 LOG = "chat-rendered.log"
@@ -161,5 +161,3 @@ def test_a_message_that_is_not_on_the_screen_is_not_logged_until_it_is(served, b
     browser.evaluate(UNCOVER)
     assert wait_log(browser, served, 2), "the same messages are reported once they are on the screen"
 
-
-pytestmark = pytest.mark.old_page   # the old page: its own address is the chat view (inChatView), as the kept-back tests run it
