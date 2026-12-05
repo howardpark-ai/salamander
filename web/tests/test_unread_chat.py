@@ -107,9 +107,9 @@ def test_a_reply_that_is_only_the_mark_is_not_a_reply_for_the_owner(store):
 
 
 def test_the_stub_with_an_image_block_still_counts(store):
-    reply = assistant("[for Rowan] No response requested.", 2)
+    reply = assistant("No response requested.", 2)
     reply["message"]["content"].append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0K"}})
-    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), reply])
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\n[scheduled-turn] FYI.", 1), reply])
     assert store.count() == 1
 
 
@@ -126,7 +126,7 @@ def test_the_stub_reply_of_a_peer_turn_counts_for_nothing_and_a_near_miss_counts
 
 
 def test_the_stub_with_a_stop_hook_footer_counts_for_nothing_and_with_other_words_counts(store):
-    note = "Another Claude session sent a message:\nfrom: chat-other\n\nFYI."
+    note = "Another Claude session sent a message:\nfrom: chat-other\n\n[scheduled-turn] FYI."
     store.write([peer(note, 1), assistant("No response requested.\n\nWrite-up: none\nBoard:\n- 12: no change, read only", 2)])
     assert store.count() == 0
     assert CU.latest(store.transcript, OWNER) is None
@@ -136,13 +136,13 @@ def test_the_stub_with_a_stop_hook_footer_counts_for_nothing_and_with_other_word
 
 @pytest.mark.parametrize("footer", ["\nBoard: updated, x", "\nWrite-up: none, r\nBoard: no change, r", "\nBoard:\n- acme#2498: no change, r\n- 7: updated, s"])
 def test_the_stub_with_a_known_footer_shape_counts_for_nothing(store, footer):
-    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), assistant("No response requested." + footer, 2)])
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\n[scheduled-turn] FYI.", 1), assistant("No response requested." + footer, 2)])
     assert store.count() == 0
 
 
 @pytest.mark.parametrize("footer", ["\nBoard: The real answer.", "\nWrite-up: lesson saved to page X", "\nBoard: nochange", "\nBoard:\nthe answer", "\nBoard:\n- x#y: updated, r"])
 def test_the_stub_followed_by_a_real_answer_in_a_footer_line_counts(store, footer):
-    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), assistant("No response requested." + footer, 2)])
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\n[scheduled-turn] FYI.", 1), assistant("No response requested." + footer, 2)])
     assert store.count() == 1
 
 
@@ -157,6 +157,24 @@ def test_a_sala_typed_line_and_a_hook_turn_are_not_the_owners(store):
     sala = human("<!-- sala --> wake up", 1)
     store.write([sala, assistant("Awake.", 2)])
     assert store.count() == 0
+    hook = {"type": "user", "uuid": "hook-3", "timestamp": ts(3), "isMeta": True, "message": {"role": "user", "content": "A hook says the build is red."}}
+    assert CT.classify_user(hook)["by"] == "other" and CT.classify_user(sala)["by"] == "other"
+    store.append([hook, assistant("Seen.", 4)])
+    assert store.count() == 0
+
+
+STARTERS = {
+    "a plugin": lambda m: {**peer("A plugin has a note.", m), "origin": {"kind": "plugin"}},
+    "a queued task notification": lambda m: queued("<task-notification><summary>a job finished</summary></task-notification>", m, origin="task-notification"),
+    "a hook line with no origin": lambda m: {"type": "user", "uuid": f"hook-{m}", "timestamp": ts(m), "isMeta": True, "message": {"role": "user", "content": "A hook says the build is red."}},
+}
+
+
+@pytest.mark.parametrize("name", list(STARTERS))
+def test_a_turn_a_plugin_a_queued_task_notice_or_a_hook_started_counts_no_unmarked_reply(store, name):
+    store.write([STARTERS[name](1), assistant("Noted. Nothing for you; I filed it.", 2)])
+    assert store.count() == 0
+    assert store.count(name="example-alpha-main") == 1       # another session counts it, as it always did
 
 
 def test_a_scheduled_turns_replies_count_and_those_of_an_unprompted_turn_and_a_mid_text_mark_do_not(store):

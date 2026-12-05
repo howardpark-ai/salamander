@@ -232,6 +232,22 @@ def test_the_count_holds_for_a_transcript_cut_anywhere(tmp_path, cut):
     assert len([m for m in msgs if m["role"] == CK.KEPT]) == CT.kept_today(CT.build_turns(lines), OWNER, 0, with_taken=True)
 
 
+SCHED_PEER = "Another Claude session sent a message:\n[stackshot message] from chat-timer \u00b7 Sat 10:00 \u00b7 to chat-test\n\n[scheduled-turn] Summarize the night."
+
+
+@pytest.mark.parametrize("ending", [[assistant("No response requested.", 2)], []], ids=["ends in the stub", "no reply yet"])
+def test_a_scheduled_turn_that_ends_in_the_stub_or_has_no_reply_yet_has_no_kept_line_and_the_count_agrees(tmp_path, ending):
+    """A scheduled turn shows every reply and is no kept line (chatturns.kept_today skips it), so Keeper emits none, and the count equals the kept lines."""
+    lines = [human("Hello", 1), assistant("Hi.", 1), peer(SCHED_PEER, 3), *ending]
+    _, msgs = whole(tmp_path, lines)
+    assert [m for m in msgs if m["role"] == CK.KEPT] == []
+    assert CT.kept_today(CT.build_turns(lines), OWNER, 0, with_taken=True) == 0
+    if ending:     # the turn is closed: an unprompted turn after it still has its line, and the count still agrees
+        more = lines + [peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI", 4), assistant("Noted.", 5)]
+        _, after = whole(tmp_path, more)
+        assert len([m for m in after if m["role"] == CK.KEPT]) == 1 == CT.kept_today(CT.build_turns(more), OWNER, 0, with_taken=True)
+
+
 # ── the owner's "!" command ──────────────────────────────────────────────────
 def banged() -> list[dict]:
     """The owner's "!" commands: after a closed turn with nothing answering, answered, and typed into a delivered turn."""

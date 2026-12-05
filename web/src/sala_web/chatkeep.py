@@ -205,7 +205,7 @@ class Keeper:
             return [] if self.by == "other" else self._shown(d)
         self._start("other")
         self.scheduled = bool(e.get("scheduled"))
-        if task:
+        if task or self.scheduled:
             return []          # a hidden turn with no kept line (and no count: chatturns.kept_today); its reply for the owner still shows
         uuid = e.get("uuid") or f"kept-{e.get('ts') or self.turn}"
         src = {**e["src"], "text": e["text"], "images": e["images"]}

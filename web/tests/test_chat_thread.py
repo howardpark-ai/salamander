@@ -428,19 +428,19 @@ FOOTER_PLUS_WORDS = ["\nBoard: no change\nThanks", "\nThanks\nBoard: no change",
 
 @pytest.mark.parametrize("footer", FOOTER_ONLY)
 def test_the_stub_with_only_a_stop_hook_footer_is_not_drawn(tmp_path, footer):
-    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(STUB + footer, 2), human("Status?", 3), assistant("Drawn.", 4)])
+    msgs, _ = thread(tmp_path, [peer(PEER + SCHED + "FYI, the slides are drawn.", 1), assistant(STUB + footer, 2), human("Status?", 3), assistant("Drawn.", 4)])
     assert said(msgs) == [("user", "Status?"), ("assistant", "Drawn.")]
 
 
 @pytest.mark.parametrize("footer", FOOTER_PLUS_WORDS)
 def test_the_stub_with_a_footer_and_any_other_content_is_drawn(tmp_path, footer):
-    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(STUB + footer, 2)])
+    msgs, _ = thread(tmp_path, [peer(PEER + SCHED + "FYI, the slides are drawn.", 1), assistant(STUB + footer, 2)])
     assert said(msgs) == [("assistant", (STUB + footer).strip())]
 
 
 def test_the_stub_in_the_middle_of_other_text_is_drawn(tmp_path):
     text = "Done.\n" + STUB + "\nBoard: no change"
-    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(text, 2)])
+    msgs, _ = thread(tmp_path, [peer(PEER + SCHED + "FYI, the slides are drawn.", 1), assistant(text, 2)])
     assert said(msgs) == [("assistant", text)]
 
 
@@ -450,7 +450,7 @@ SCHED_PEER = "Another Claude session sent a message:\n[stackshot message] from c
 def test_a_queued_command_joined_to_the_owners_turn_shows_its_reply_in_order(tmp_path):
     """Unchanged by the rule: the owner's own turn shows whole whatever joins it."""
     lines = [human("Draw slide 4", 1), assistant("On it.", 1, stop="tool_use", tool=True), tool_result(1), queued_peer("The build is green.", 2),
-             assistant("Slide 4 is drawn; the build is green.", 3)]
+             assistant("Slide 4 is drawn; the build is green.", 3), passed(3)]
     assert said(thread(tmp_path, lines)[0]) == [("user", "Draw slide 4"), ("assistant", "On it."), ("assistant", "Slide 4 is drawn; the build is green.")]
 
 
@@ -482,6 +482,45 @@ def test_the_mark_in_a_later_message_of_a_turn_does_not_show_it(tmp_path):
     """Only the turn's first message counts: a second delivered message joins the open turn and changes nothing."""
     msgs, _ = thread(tmp_path, [peer(PEER + "FYI", 1), peer(SCHED_PEER, 1), assistant("Night summary.", 2)])
     assert msgs == []
+
+
+HELD = {"a scheduled turn": (lambda: peer(SCHED_PEER, 1), lambda t: t),
+        "a reply for the owner in an unprompted turn": (lambda: peer(PEER + "news", 1), lambda t: "[for Rowan] " + t)}
+
+
+@pytest.mark.parametrize("name", list(HELD))
+def test_an_unfinished_reply_is_held_and_one_without_its_hooks_waits_for_them_in_a_turn_that_shows_its_replies(tmp_path, monkeypatch, name):
+    first, words = HELD[name]
+    clock(monkeypatch, at(2, T.BARE_WAIT - 1))
+    msgs, _ = thread(tmp_path, [first(), assistant(words("Half a thou"), 2, stop=None)])
+    assert msgs == [], "no stop reason yet: the reply is still being written"
+    msgs, sel = thread(tmp_path, [first(), assistant(words("Noted."), 2)])
+    assert msgs == [] and sel.due() == at(2, T.BARE_WAIT), "the Stop hooks have not passed yet: the same hold as any reply"
+    clock(monkeypatch, at(2, T.BARE_WAIT + 1))
+    assert said(thread(tmp_path, [first(), assistant(words("Noted."), 2)])[0]) == [("assistant", "Noted.")]
+
+
+@pytest.mark.parametrize("name", list(HELD))
+def test_a_reply_that_passed_its_hooks_shows_and_one_a_hook_refused_gives_way_to_the_redo(tmp_path, monkeypatch, name):
+    first, words = HELD[name]
+    clock(monkeypatch, at(2, T.BARE_WAIT - 1))
+    msgs, _ = thread(tmp_path, [first(), assistant(words("Noted."), 2), passed(2)])
+    assert said(msgs) == [("assistant", "Noted.")], "the hooks passed: it shows before the wait is over"
+    msgs, _ = thread(tmp_path, [first(), assistant(words("Noted."), 2), *refusal(2), assistant(words("Noted, and the line is added."), 3), passed(3)])
+    assert said(msgs) == [("assistant", "Noted, and the line is added.")], "a reply a Stop hook refused never shows"
+
+
+HIDDEN_STARTERS = {
+    "a plugin": lambda m: follow_up("A plugin has a note.", m),
+    "a queued task notification": lambda m: queued("<task-notification><summary>a job finished</summary></task-notification>", m, origin="task-notification"),
+    "a hook line with no origin": lambda m: meta("A hook says the build is red.", m),
+}
+
+
+@pytest.mark.parametrize("name", list(HIDDEN_STARTERS))
+def test_a_plain_reply_of_a_turn_a_plugin_a_queued_task_notice_or_a_hook_started_stays_hidden(tmp_path, name):
+    msgs, _ = thread(tmp_path, [HIDDEN_STARTERS[name](1), assistant("Noted. Nothing for you; I filed it.", 2), passed(2), human("Next?", 3), assistant("Slide 2.", 4), passed(4)])
+    assert said(msgs) == [("user", "Next?"), ("assistant", "Slide 2.")]
 
 
 def test_a_scheduled_turn_does_not_show_the_stub_and_the_owners_own_turn_is_unchanged(tmp_path):
