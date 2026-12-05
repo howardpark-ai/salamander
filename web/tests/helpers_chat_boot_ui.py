@@ -10,7 +10,7 @@ from sala_web import app as APP
 from sala_web import sessions as S
 from starlette.responses import PlainTextResponse
 
-from conftest import CWD, NAME, old_url, transcript_file, transcript_line
+from conftest import CWD, NAME, transcript_file, transcript_line
 from helpers_chat_session_view_ui import NO_LAYER
 from helpers_sleeping_sessions import SLEEP_UUID
 from test_chat_session_view import EN_T, KO_T
@@ -29,12 +29,15 @@ STREAM_MS = 500
 RECORDER = """(() => {
   const frames = window.__frames = [];
   const seen = (n) => n.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true });
-  const text = (root) => { if (!root) return ""; let out = ""; const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let n; (n = walk.nextNode());) if (seen(n.parentElement)) out += n.data; return out.trim(); };
+  const text = (root, shown = seen) => { if (!root) return ""; let out = ""; const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n; (n = walk.nextNode());) if (shown(n.parentElement)) out += n.data; return out.trim(); };
+  // The v3 page draws no header (#top is display: none; the bar and the sidebar show instead), but app.js still writes the session's name into the header's name
+  // and chatboot.js still hides it with visibility: so a frame reads the name by its own visibility and display, which is what the page and the script do to it.
+  const named = (n) => { const cs = getComputedStyle(n); return cs.visibility === "visible" && cs.display !== "none"; };
   const read = () => {
     const name = document.querySelector("#title .name"), chat = document.querySelector("#chat"), root = document.documentElement;
     const pane = document.querySelector("#chat-pane"), strip = document.querySelector("#chat-strip"), bar = document.querySelector("#chat-strip-wait");
-    if (name) frames.push({ t: performance.now(), head: text(name), chat: text(chat).slice(0, 400), raw: name.textContent,
+    if (name) frames.push({ t: performance.now(), head: text(name, named), chat: text(chat).slice(0, 400), raw: name.textContent,
       pick: !!document.querySelector('#chat > [data-i18n="ui.chat.pick"]'), msgs: document.querySelectorAll("#chat > .msg").length,
       loading: !!document.querySelector('#chat > .empty[data-i18n="app.loadingTranscript"]'), on: !!strip && !strip.hidden,
       rows: strip ? [...strip.querySelectorAll(".kept-row")].filter(seen).length : 0, bar: !!bar && seen(bar),
@@ -104,11 +107,10 @@ def until(browser, expr: str, secs: float = 90.0) -> None:   # a bound for a mac
     raise AssertionError(f"never true: {expr}; the page: {state}; last error: {last}")
 
 
-def chat_hop(served) -> str:
-    """/chat is the page itself (the chat view, no redirect); this gives the old page's address of the same session ("s/<name>", which the old page draws as the chat view)."""
+def chat_hop(served) -> None:
+    """/chat is the page itself (the chat view, no redirect)."""
     with urllib.request.urlopen(served["url"] + "/chat", timeout=60) as r:
         assert r.status == 200 and r.geturl() == served["url"] + "/chat", r.geturl()
-    return "s/" + NAME
 
 
 def load(browser, served, monkeypatch, size, path: str, chat=NAME) -> None:
@@ -120,14 +122,14 @@ def load(browser, served, monkeypatch, size, path: str, chat=NAME) -> None:
     browser.send("Page.navigate", {"url": "about:blank"})
     until(browser, "location.href === 'about:blank'", 10.0)
     browser.width, browser.height = size
-    if path == "chat":   # /chat is the page, no redirect (asserted by chat_hop); this test draws the old page's chat view, the session's own address under /old/
-        path = "old/" + chat_hop(served)
+    if path == "chat":
+        chat_hop(served)   # the address of the chat view is the page itself, no redirect
     url = f"{served['url']}/{path}"
     if size[0] < 700:
         browser.open(url, dark=True)
     else:
         browser.send("Emulation.setDeviceMetricsOverride", {"width": size[0], "height": size[1], "deviceScaleFactor": 1, "mobile": False})
-        browser.send("Page.navigate", {"url": old_url(url)})
+        browser.send("Page.navigate", {"url": url})
 
 
 def frames(browser) -> list[dict]:
@@ -205,7 +207,7 @@ def check_rows_above_a_long_thread(browser, rows: int = ROWS) -> None:
     end = browser.evaluate(PANE)
     assert (end["stripH"] > 0) is (rows > 0) and end["top"] > 0 and end["below"] <= 1 and end["wide"] <= 0, end
     assert end["stripBottom"] <= end["paneTop"] + 1, end
-    assert end["barH"] > 0 and abs(end["barTop"] - end["paneTop"]) <= 1, end
+    assert end["barH"] > 0 and 0 <= end["paneTop"] - end["barBottom"] <= 1, end      # v3: the pinned bar is the row of #v3-bar, which ends where the pane starts (its own rule is the 1 px)
     top = browser.evaluate(f"(document.querySelector('#chat-pane').scrollTop = 0, {PANE})")     # one call: nothing scrolls between the two
     assert top["barBottom"] - 1 <= top["stripTop"] <= top["stripBottom"] <= top["paneBottom"], top
-    assert abs(top["barTop"] - top["paneTop"]) <= 1, top
+    assert 0 <= top["paneTop"] - top["barBottom"] <= 1, top

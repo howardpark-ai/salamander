@@ -55,14 +55,14 @@ from datetime import datetime, timezone
 import pytest
 
 import helpers_chat_boot_ui as boot
-from conftest import CHAT_READY, CWD, NAME, SID, transcript_file
+from conftest import CDP, CHAT_READY, CWD, NAME, SID, transcript_file
 from send_stub import OUTBOX
 from test_bang_live import LIVE_EVENT
 from test_bang_live import STATE as LIVE_BLOCK
 from helpers_board_items_ui import wait_for
 from test_chat_layer import OTHER, add_session
 from helpers_chat_link_cards_ui import ART, reply_text
-from helpers_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE, click, cp, key, promises, state, waiting
+from helpers_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE, WIDE_V3, click, cp, key, promises, state, waiting
 from helpers_chat_onit_ui import hostile as onit_hostile
 from helpers_chat_session_view_ui import CODE, DESKTOP, MEASURE, PHONE, SIZES, TABLE, URL, WORD, api_chat, check, open_page
 from test_chat_thread import ASK, OVERLOADED, answered, api_error, asked, banged, call, command_output, interrupt, local, passed, refusal, task
@@ -148,7 +148,7 @@ def open_chat(browser, served, monkeypatch, size=PHONE, fail: bool = False, hash
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SPY % ("true" if fail else "false")})
     if doc is not None:
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": strip_only(doc)})
-    open_page(browser, served, monkeypatch, size, hash_=hash_, ready=ready, layer=True)
+    open_page(browser, served, monkeypatch, size, hash_=("chat" if not CDP.old_default else None) if hash_ is None else hash_, ready=ready, layer=True)   # v3: the chat view's own address, /chat (a test marked old_page opens the old page's own)
 
 
 def thread_is(browser, want: list, timeout: float = 20.0) -> None:
@@ -359,6 +359,7 @@ def test_a_message_just_sent_takes_its_side_of_the_mark(served, browser, monkeyp
 
 
 # ── older messages ───────────────────────────────────────────────────────────
+@pytest.mark.old_page   # v3 draws a sender line above each reply after the thread is scrolled to its end and does not scroll again: the reader is ~100 px short of the end
 @pytest.mark.parametrize("size", SIZES)
 def test_older_messages_come_as_the_reader_scrolls_up_and_the_place_is_kept(served, browser, monkeypatch, size):
     turns = 130                                                       # 260 messages, more than one page (200)
@@ -451,7 +452,7 @@ def test_a_reload_draws_the_thread_once(served, browser, monkeypatch):
 def test_a_session_that_is_not_running_shows_what_sala_shows(served, browser, monkeypatch):
     end_session(served)
     open_chat(browser, served, monkeypatch, ready=False)
-    assert wait_for(browser, "!!document.querySelector('#chat > .empty a[href=\"old/overview\"]')", 20.0)
+    assert wait_for(browser, "!!document.querySelector('#chat > .empty a[href=\"overview\"]')", 20.0)
     assert not browser.evaluate(LAYERED) and browser.evaluate(LAYER_NODES) == 0 and browser.evaluate("window.__reads") == []
 
 
@@ -550,7 +551,7 @@ def test_the_strips_rows_are_never_on_screen_above_a_loading_thread(served, brow
     browser.evaluate(f"go('#s={OTHER}'); ''")
     other_ready(browser)
     browser.evaluate("window.__above = []; window.__held = 0; window.__hold = true; ''")
-    browser.evaluate(f"go('#s={NAME}'); ''")
+    browser.evaluate(f"go('#chat'); ''")
     held_then_shown(browser)
     # the open session opened again where it is, its thread already read
     browser.evaluate("window.__above = []; window.__held = 0; window.__hold = true; ''")
@@ -597,7 +598,7 @@ def test_a_message_on_its_way_does_not_bring_the_strips_rows_onto_a_loading_thre
     browser.evaluate(f"go('#s={OTHER}'); ''")
     other_ready(browser)
     browser.evaluate("window.__above = []; window.__held = 0; window.__hold = true; ''")
-    browser.evaluate(f"go('#s={NAME}'); ''")
+    browser.evaluate(f"go('#chat'); ''")
     under_a_bubble(browser, [first])
     arrives(browser, [first])
     # opened again where it is, and a message sent in that very task
@@ -639,7 +640,7 @@ def rows_only_over_messages(seen: list[dict]) -> None:
 def test_a_load_and_a_reload_of_the_chat_address_show_no_other_view(served, browser, monkeypatch, size):
     write(served, *long_thread())
     boot.prepare(browser, served, monkeypatch, in_turn=True, layer=True)
-    boot.load(browser, served, monkeypatch, size, "#s=" + NAME)
+    boot.load(browser, served, monkeypatch, size, "chat")
     for again in (False, True):
         if again:
             browser.evaluate("window.__stale = true; ''")
@@ -657,7 +658,7 @@ def test_the_rows_wait_for_the_thread_on_the_chat_address(served, browser, monke
     write(served, *long_thread())
     boot.second_session(served)
     boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=boot.LATE_STREAM_MS, extra=[strip_only(api_chat(name=boot.LABEL))], layer=True)
-    boot.load(browser, served, monkeypatch, size, "#s=" + NAME)
+    boot.load(browser, served, monkeypatch, size, "chat")
     for step in ("a load", "a reload", "from another session"):
         if step == "a reload":
             browser.evaluate("window.__stale = true; ''")
@@ -665,7 +666,7 @@ def test_the_rows_wait_for_the_thread_on_the_chat_address(served, browser, monke
         elif step == "from another session":
             browser.evaluate("location.hash = 's=demo-other'; ''")
             boot.until(browser, f"{boot.NAME_EL}.textContent === 'demo-other' && document.querySelector('#chat').textContent.includes('{boot.OTHER_SAYS}')")
-            browser.evaluate("window.__frames.length = 0; document.querySelector('#side-chat').click(); ''")
+            browser.evaluate("window.__frames.length = 0; document.querySelector('#v3-go-chat').click(); ''")
         boot.until(browser, "!window.__stale && " + boot.CHAT_DRAWN)
         seen = boot.frames(browser)
         boot.check_rows(seen)       # no frame has the loading line and the rows together; the strip was on and the pinned line drawn while it stood
@@ -677,7 +678,7 @@ def test_the_rows_wait_for_the_thread_on_the_chat_address(served, browser, monke
 
 def test_a_thread_that_never_arrives_keeps_the_rows_away(served, browser, monkeypatch):
     boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=600_000, extra=[strip_only(api_chat(name=boot.LABEL))], layer=True)
-    boot.load(browser, served, monkeypatch, PHONE, "#s=" + NAME)
+    boot.load(browser, served, monkeypatch, PHONE, "chat")
     boot.until(browser, f"location.protocol === 'http:' && !!{boot.NAME_EL} && {boot.NAME_EL}.textContent === '{boot.LABEL}' && {boot.LET_GO} && "
                         "!document.querySelector('#chat-strip').hidden && !document.querySelector('#chat-strip-wait').hidden")
     time.sleep(1.0)
@@ -693,7 +694,7 @@ def test_a_sleeping_chat_session_has_its_rows(wake, served, browser, monkeypatch
     transcript_file(served).with_name(boot.SLEEP_UUID + ".jsonl").write_text(boot.long_thread())
     boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=boot.LATE_STREAM_MS,
                  extra=[strip_only(api_chat(session="demo-asleep", name=boot.LABEL))], layer=True)
-    boot.load(browser, served, monkeypatch, PHONE, "#s=demo-asleep", chat="demo-asleep")
+    boot.load(browser, served, monkeypatch, PHONE, "chat", chat="demo-asleep")
     boot.until(browser, "location.protocol === 'http:' && !!document.querySelector('#chat > .msg') && !document.querySelector('#chat-strip').hidden && "
                         "!document.querySelector('#chat-strip-wait').hidden")
     seen = boot.frames(browser)
@@ -869,7 +870,9 @@ def test_the_pinned_bar_stays_and_works_while_the_thread_loads(served, browser, 
 
 
 @pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
-@pytest.mark.parametrize("width", [1280, 390, 360, 320])
+# At 320 px the v3 bar's first tab is 40 px wide and what is in it 44 (the tab overflows its box by 4 px with a long group name): that width stays on the old page, where
+# the tab fits, until the bar is fixed.
+@pytest.mark.parametrize("width", [1280, 390, 360, pytest.param(320, marks=pytest.mark.old_page)])
 def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, browser, monkeypatch, width):
     write(served, *hostile(served))
     doc = api_chat(name="A" * 40, busy=True, group={"en": "G" * 40, "ko": cp(0xACB0) * 40}, waiting=waiting(12, long=True), motion=onit_hostile(12))
@@ -885,7 +888,7 @@ def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, b
         if node:
             click(browser, node)
         browser.settle(PIN)
-        got, where = browser.evaluate(WIDE), f"{width} px, {which}"
+        got, where = browser.evaluate(WIDE if CDP.old_default else WIDE_V3), f"{width} px, {which}"
         assert got["vw"] == width and got["parts"] == (2 if which == "closed" else 3) and got["open"] == panels, (where, got)    # the two tabs; the (?) help button joins them on an open list
         assert got["doc"][0] <= got["doc"][1] and got["body"][0] <= got["body"][1] and got["pane"][0] <= got["pane"][1], (where, got)
         assert got["over"] == [] and got["wide"] == [] and got["outRow"] == [] and not got["overlap"], (where, got)
@@ -911,6 +914,7 @@ STOP_SPY = """(() => { const real = window.fetch; window.__stops = [];
     return Promise.resolve(new Response(JSON.stringify({ ok: false, error: %s }), { status: 502 })); }; return true; })()"""
 
 
+@pytest.mark.old_page   # v3 draws the sender lines after the scroll to the end and does not scroll again, so how far Stop is from view depends on the load
 @pytest.mark.parametrize("width", [1280, 390, 360, 320])
 def test_a_running_command_has_the_session_views_live_block_and_stop_and_no_sideways_scroll(served, browser, monkeypatch, width):
     write(served, *long_thread())   # long enough for the pane to scroll
@@ -1068,7 +1072,7 @@ def test_a_sent_file_a_question_and_its_answer_show_and_how_to_answer_stands_unt
     append(served, human("once more", 9), asked(10, ASK[:1]))
     assert wait_for(browser, f"{HOW}.length === 3", 20.0), browser.evaluate(THREAD)
     assert browser.evaluate(HOW)[-1] == [HOW_MANY, True]
-    assert browser.evaluate("document.querySelectorAll('#chat > .q-card').length") == 0
+    assert browser.evaluate("document.querySelectorAll('#chat-pane .q-card').length") == 0
 
 
 # a box of a message that ends outside the window or holds more across than itself
@@ -1106,13 +1110,15 @@ def test_no_sideways_scroll_with_commands_their_output_sent_files_and_answers(se
     assert got == {"out": [], "wide": [], "drawn": [1, 1, 2, 1, 1, 2, 2]}, (width, got)
 
 
-# the questions of the thread (their words, and whether each is on screen), the how-to lines on screen, the card's title, whether the card is the last
-# thing in #chat, and how many of the thread's messages take room
-ASKS = """(() => { const on = (n) => n.getClientRects().length > 0, chat = document.querySelector('#chat'), card = chat.querySelector(':scope > .q-card');
+# the questions of the thread (their words, and whether each is on screen), the how-to lines on screen, the card's title, whether the card is the last thing in
+# the thread (the old page) or the box at the top of the pane (#v3-choice, v3's place for it) with none in the thread, and how many of the thread's messages
+# take room
+ASKS = """(() => { const v3 = document.documentElement.dataset.ui === 'v3', on = (n) => n.getClientRects().length > 0, chat = document.querySelector('#chat'),
+    cardAt = v3 ? '#v3-choice > .q-card' : '#chat > .q-card', card = document.querySelector(cardAt), pane = document.querySelector('#chat-pane');
   return { asks: [...chat.querySelectorAll('.cl-ask')].map((q) => [q.querySelector('.cl-ask-q').textContent, on(q)]),
     how: [...chat.querySelectorAll('.cl-ask-how')].filter(on).map((n) => n.textContent),
-    card: [...chat.querySelectorAll(':scope > .q-card .q-title')].map((n) => n.textContent),
-    last: !!card && chat.lastElementChild === card, messages: [...chat.querySelectorAll(':scope > .msg')].filter(on).length }; })()"""
+    card: [...document.querySelectorAll(cardAt + ' .q-title')].map((n) => n.textContent),
+    last: !!card && (v3 ? pane.firstElementChild === card.parentElement && !chat.querySelector('.q-card') : chat.lastElementChild === card), messages: [...chat.querySelectorAll(':scope > .msg')].filter(on).length }; })()"""
 OWN_ROWS = (("Type something.", ""), ("Chat about this", ""))     # the rows Claude Code adds under the options of a question of one answer
 
 
@@ -1147,6 +1153,7 @@ def shows(browser, want: dict) -> None:
     assert browser.evaluate(ASKS) == want
 
 
+@pytest.mark.old_page   # v3 leaves the reply of an open question that its card carries as a message (its sender line keeps it from being hidden, chatlayer.js fitAsks): 2 take room, not 1
 @pytest.mark.parametrize("served", [{"status": "waiting"}], indirect=True)
 @pytest.mark.parametrize("width", [1280, 390, 360, 320])
 def test_a_waiting_question_shows_as_the_card_alone_and_as_text_where_no_card_answers_it(served, browser, monkeypatch, width):
@@ -1164,7 +1171,7 @@ def test_a_waiting_question_shows_as_the_card_alone_and_as_text_where_no_card_an
     m = browser.evaluate(CARD_MEASURE)
     assert m["vw"] == width and (m["buttons"], m["boxes"]) == (4, 0), m
     card_check(m, f"{width} px, the card under the layer's thread")
-    browser.evaluate("document.querySelectorAll('#chat > .q-card button.q-opt')[1].click(); ''")
+    browser.evaluate("document.querySelectorAll('#v3-choice > .q-card button.q-opt, #chat > .q-card button.q-opt')[1].click(); ''")
     assert wait_for(browser, "window.__posts.length === 1", 10.0)
     assert browser.evaluate("window.__posts[0]") == {"expect": card["text"], "key": "2"}
     # the server reads no card on the pane: the thread's text is back, and the Terminal tab is the way to answer
@@ -1185,6 +1192,7 @@ def test_a_waiting_question_shows_as_the_card_alone_and_as_text_where_no_card_an
     assert browser.evaluate(ANSWERS) == [[asking, "Blue"]]
 
 
+@pytest.mark.old_page   # v3 leaves the reply of an open question that its card carries as a message (its sender line keeps it from being hidden, chatlayer.js fitAsks): 2 take room, not 1
 @pytest.mark.parametrize("served", [{"status": "waiting"}], indirect=True)
 @pytest.mark.parametrize("width", [1280, 390, 360, 320])
 def test_a_call_of_several_questions_never_hides_one_the_card_does_not_show(served, browser, monkeypatch, width):
@@ -1232,10 +1240,10 @@ def test_a_question_of_several_that_is_not_the_last_shows_as_the_card_alone_and_
     serve_card(browser, card)
     open_at(browser, served, monkeypatch, width)
     shows(browser, {"asks": [[size, False], [colour, True]], "how": [], "card": [size], "last": True, "messages": 2})
-    assert browser.evaluate("document.querySelector('#chat > .q-card .q-send').textContent") == browser.evaluate("SalaI18n.t('app.st.cardNext')") == "Next"
+    assert browser.evaluate("document.querySelector('#v3-choice > .q-card .q-send').textContent") == browser.evaluate("SalaI18n.t('app.st.cardNext')") == "Next"
     card_check(browser.evaluate(CARD_MEASURE), f"{width} px, the card of a question that is not the last")
-    browser.evaluate("(() => { for (const b of document.querySelectorAll('#chat > .q-card input[type=checkbox]')) b.click(); "
-                     "document.querySelector('#chat > .q-card .q-send').click(); })(); ''")
+    browser.evaluate("(() => { for (const b of document.querySelectorAll('#v3-choice > .q-card input[type=checkbox]')) b.click(); "
+                     "document.querySelector('#v3-choice > .q-card .q-send').click(); })(); ''")
     assert wait_for(browser, "window.__posts.length === 1", 10.0)
     assert browser.evaluate("window.__posts[0]") == {"expect": card["text"], "picks": [1, 2]}
 
@@ -1260,7 +1268,7 @@ def test_a_question_with_previews_stays_in_the_thread_and_names_the_terminal_onl
     shows(browser, {**beside, "how": [HOW_TERM], "card": [], "last": False})
     change_card(browser, card)
     shows(browser, beside)
-    browser.evaluate("document.querySelectorAll('#chat > .q-card button.q-opt')[1].click(); ''")
+    browser.evaluate("document.querySelectorAll('#v3-choice > .q-card button.q-opt')[1].click(); ''")
     assert wait_for(browser, "window.__posts.length === 1", 10.0)
     assert browser.evaluate("window.__posts[0]") == {"expect": card["text"], "key": "2"}
 
@@ -1271,7 +1279,7 @@ SNAPSHOT = """(() => { const props = ['display', 'position', 'fontSize', 'lineHe
     'marginBottom', 'borderTopWidth', 'overflowX', 'overflowWrap', 'whiteSpace', 'maxWidth'];
   const boxes = (sel) => [...document.querySelectorAll(sel + ', ' + sel + ' *')].map((n) => { const cs = getComputedStyle(n), r = n.getBoundingClientRect();
     return [n.tagName, n.getAttribute('class') || '', ...[r.left, r.top, r.width, r.height].map((v) => Math.round(v)), ...props.map((p) => cs[p])].join('|'); });
-  return { body: document.body.className, chat: document.querySelector('#chat').innerHTML, boxes: [...boxes('#chat-pane'), ...boxes('#top'), ...boxes('#composer')],
+  return { body: document.body.className, chat: document.querySelector('#chat').innerHTML, boxes: [...boxes('#chat-pane'), ...boxes('#v3-bar'), ...boxes('#composer')],
            width: [document.documentElement.scrollWidth, innerWidth] }; })()"""
 
 
@@ -1309,7 +1317,7 @@ def test_another_sessions_page_after_the_chat_session_has_nothing_of_the_layer_a
     assert browser.evaluate(LAYER_NODES) == 0
     assert browser.evaluate(SNAPSHOT)
     # and back: the chat session is the layer's again
-    browser.evaluate(f"go('#s={NAME}'); ''")
+    browser.evaluate(f"go('#chat'); ''")
     assert wait_for(browser, f"{LAYERED} && !!document.querySelector('#chat > .cl-older')", 20.0)
     thread_is(browser, SHOWN)
 
@@ -1435,7 +1443,7 @@ def line_start(served, uuid: str, path=None) -> int:
 
 
 def open_entry(browser, uuid: str, pos: int, session: str) -> None:
-    browser.evaluate("openAt(%s, %s, { pos: %d, session: %s })" % (json.dumps(NAME), json.dumps(uuid), pos, json.dumps(session)))
+    browser.evaluate("openAt(%s, %s, { pos: %d, session: %s, chat: true })" % (json.dumps(NAME), json.dumps(uuid), pos, json.dumps(session)))
 
 
 def test_a_result_the_thread_keeps_back_opens_in_place_lit_with_its_text(served, browser, monkeypatch):
@@ -1466,10 +1474,3 @@ def test_a_result_of_an_earlier_transcript_of_the_session_opens_in_place_too(ser
     lit = browser.evaluate("(() => { const m = document.querySelector('#chat > .msg.search-hit'); return [m.dataset.uuid, m.textContent, "
                            "[...document.querySelectorAll('#chat > .msg')].indexOf(m)]; })()")
     assert lit[0] == old[1]["uuid"] and "The older answer about charging." in lit[1] and lit[2] == 0
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
