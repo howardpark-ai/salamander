@@ -16,7 +16,7 @@ The old page is still served at `/old/`, unlinked from every page and menu, unti
 
 ### The page
 
-The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`).
+The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`, `/list`).
 It is one `index.html` and `app.js` with `<html data-ui="v3">`, the script `static/v3.js` and the style sheet `static/v3.css` added (the server writes the
 block between `<!--v3-->` and `<!--/v3-->` into the page and drops it from the old page). Every rule in `v3.css` sits under
 `html[data-ui="v3"]`. `static/address.js` reads the attribute: on the page a view's path has no prefix (`s/<name>`, and `./` for the root), and a link
@@ -69,7 +69,7 @@ bar shifts over the load.
 
 **The logo, the way back to the chat.** (From 761 px wide the /v3 sidebar is drawn and its wordmark is the logo: the bar's logo below is not drawn there, see the header's section; it is drawn on a phone with the drawer shut and on the terminal page.) On every page that is not the chat, the bar's left end is the sala logo (`#v3-home` in `index.html`: the app's icon and the word
 "sala"), a plain link to `chat`. The pages are the Overview (its tabs Schedules, Machines and Usage, and a lane's page), Search and
-Harness (New session and `/side` are not views of this page: v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `search-open`, `harness-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
+Harness, New session and the Session list (`/new`, `/side` and `/list` are Advanced's, the owner's only: with Advanced off v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `new-open`, `search-open`, `harness-open`, `list-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
 with its own Back) keep the bar as it was. The link is the chat view's own address: a press opens the view in place (the page's link handler), a new tab or a modified press loads `/chat`,
 which `chat_page` serves as the chat view, and the chat session is the one `SALA_CHAT_SESSION` names, so "the last chat" is that session, not state of its own. With no chat session set `_page`
 leaves the link out (there is no chat to go back to; a launch opens the Overview). The link is 44 px high and at least 44 wide; the bar is 44 px high on these pages (37 px on the chat), the

@@ -102,6 +102,7 @@
 <!--v3--><link rel="stylesheet" href="static/v3-rail.css?v={{sv}}"><!--/v3-->
 <!--v3--><link rel="stylesheet" href="static/v3-item.css?v={{sv}}"><!--/v3-->
 <!--v3--><link rel="stylesheet" href="static/v3-choice.css?v={{sv}}"><!--/v3-->
+<!--v3--><link rel="stylesheet" href="static/v3-list.css?v={{sv}}"><!--/v3-->
 <!-- the views' addresses (address.js): before any script that reads the address or writes it -->
 <script src="static/address.js?v={{v}}"></script>
 <!-- the color tool: stackshot's shared file, pinned byte for byte (colortool.js, with its sha256 beside it), then sala's own wiring, which applies the stored
@@ -558,6 +559,18 @@
         <ul id="hx-rows" class="hx-rows"></ul>
       </div>
     </section>
+<!--v3-->    <!-- the Session list (/list; Advanced > Fleet tools, the owner's only: v3-list.js, app.js "the session list"): every session with the old sidebar's three toggles. The server drops this block from every other address -->
+    <section id="list-pane" class="pane" aria-label="Session list" data-i18n-aria-label="v3.adv.sessionList">
+      <div class="v3-list">
+        <h2 id="list-title" class="v3-list-title" data-i18n="v3.adv.sessionList">Session list</h2>
+        <div class="v3-list-toggles">
+          <label class="v3-list-toggle"><input type="checkbox" id="list-show-all"> <span data-i18n="ui.side.showAll">Show all sessions</span></label>
+          <label class="v3-list-toggle"><input type="checkbox" id="list-show-sleeping"> <span data-i18n="ui.side.showSleeping">Show sleeping sessions</span></label>
+          <label class="v3-list-toggle"><input type="checkbox" id="list-unread-only"> <span data-i18n="app.unread.only">Unread only</span></label>
+        </div>
+        <div id="list-rows" class="v3-list-rows"></div>
+      </div>
+    </section><!--/v3-->
     <!-- the New session page (/new): a view of the
          main area like the Overview, with a link of its own, so Back, a reload and a shared link reach it (app.js, "new
          session" and "selection, address, history"). It queues `sala op spawn` through POST api/spawn and makes nothing itself.
@@ -762,6 +775,7 @@
 <!--v3--><script src="static/v3-rail.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-item.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-choice.js?v={{v}}"></script><!--/v3-->
+<!--v3--><script src="static/v3-list.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-advanced.js?v={{v}}"></script><!--/v3-->
 <script src="static/app.js?v={{v}}"></script>
 <!-- the color tool's button, in the side panel (#side-colors): colortool.js and colortool-sala.js are in the head, which applied the stored look before the first paint -->

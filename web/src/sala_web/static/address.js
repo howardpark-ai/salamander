@@ -4,7 +4,8 @@
      view form                  address
      #sessions                  overview
      #schedules, #machines,     schedules, machines,
-     #usage, #new, #harness     usage, new, harness
+     #usage, #new, #harness,    usage, new, harness,
+     #list                      list                (the /v3 page: the Session list)
      #s=<name>                  s/<name>
      #chat                      chat                (the /v3 page only: the chat session's chat view, its strip and panel; #s=<that session> is its plain view)
      #lane=<id>                 lane/<id>
@@ -35,7 +36,7 @@
   const V3 = UI === "v3";
   const PRE = UI === "old" ? "old" : "";   // the address prefix of this page's views ("" on the v3 page, which is served at the root, and on a page with none: the terminal, a test page)
   const HOME = PRE === "old" ? "old/" : PRE;   // the root view's path: the old page's is the folder (the server redirects a bare /old to it), the v3 page's is bare
-  const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"]]);
+  const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#list", "list"]]);
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
   const hasPayload = (view) => /^#(search|side=)/.test(view);   // a view whose address has a query of its own
