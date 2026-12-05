@@ -49,6 +49,7 @@ from helpers_chat_session_view_ui import DESKTOP, MEASURE, MEASURE_PARITY, SIZES
 from helpers_chat_onit_ui import (
     change,
     click,
+    CUT,
     cp,
     DAY,
     HELP,
@@ -658,6 +659,37 @@ def test_with_a_mouse_a_title_link_has_no_padding_of_its_own(served, browser, mo
     assert browser.evaluate("matchMedia('(pointer: coarse)').matches") is False
     got = browser.evaluate("""[...document.querySelectorAll('#chat-strip-wait .wait-link')].map((a) => { const c = getComputedStyle(a); return [c.paddingTop, c.paddingBottom, c.position].join(' '); })""")
     assert got == ["0px 0px static"] * 6, got
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_list_scrolled_to_its_end_is_cut_below_the_selected_tabs_underline_not_on_it(served, browser, monkeypatch, size):
+    # depends on style.css `#chat-strip-wait .wait[role="tabpanel"] { margin-top: 4px; padding-top: 2px }`: without the margin the list is cut on the underline (gap 0, `inside` not empty)
+    open_strip(browser, served, monkeypatch, size, waiting=waiting(30), motion=hostile(30))
+    if size[0] < 700:
+        phone(browser, size[0])
+    cap_lists(browser)   # v3 does not cut the open list at 40vh by itself (see cap_lists): put the cap on it, so the list scrolls
+    for tab, panel in ((MOVE_TAB, MOVE_PANEL), (ONIT_TAB, ONIT_PANEL)):
+        click(browser, tab)
+        browser.settle(PIN)
+        got = browser.evaluate(CUT.replace("__PANEL__", panel))
+        assert got["scrolled"] > 0 and got["gap"] >= 3.5 and got["inside"] == [] and got["below"] == 3, (panel, got)
+        assert 3.5 <= got["rest"] <= 6.5, (panel, "at rest the list starts about where it did", got)
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_open_the_second_list_scrolls_inside_its_own_box_up_and_down_only_with_12px_under_its_last_row(served, browser, monkeypatch, width):
+    # depends on style.css `#chat-strip-wait .wait { ... padding: 4px 16px 12px; overflow-x: hidden; overflow-y: auto }`
+    open_strip(browser, served, monkeypatch, (width, 800 if width > 700 else 844), motion=hostile(30))
+    if width < 700:
+        phone(browser, width)
+    cap_lists(browser)   # v3 does not cut the open list at 40vh by itself (see cap_lists): put the cap on it, so the list scrolls
+    click(browser, ONIT_TAB)
+    browser.settle(PIN)
+    got = browser.evaluate("""(() => { const w = document.querySelector('#chat-strip-onit-panel'); w.style.scrollBehavior = 'auto'; w.scrollTop = w.scrollHeight; const rows = w.querySelectorAll('.wait-row');
+      return { room: w.scrollHeight - w.clientHeight, at: Math.round(w.scrollTop), over: getComputedStyle(w).overflowY + ' ' + getComputedStyle(w).overflowX,
+               under: Math.round(w.getBoundingClientRect().bottom - rows[rows.length - 1].getBoundingClientRect().bottom) }; })()""")
+    assert got["room"] > 0 and got["at"] > 0 and got["over"] == "auto hidden", got
+    assert got["under"] >= 12, got
 
 
 

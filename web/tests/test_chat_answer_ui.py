@@ -51,7 +51,7 @@ from conftest import CDP, NAME, chromium_binary
 from helpers_board_items_ui import wait_for
 from test_chat_layer import OTHER, OTHER_SID, add_session
 from helpers_chat_layer_ui import LIVE_LAST, WAITING, append, live, write
-from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, change, click, promises
+from helpers_chat_onit_ui import CUT, MOVE_TAB, ONIT_TAB, change, click, promises
 from helpers_chat_session_view_ui import DESKTOP, MEASURE, PHONE, api_chat, check, open_page
 from test_chatturns import assistant, human
 from helpers_v3_strip_ui import cap_lists, open_answer_v3 as open_answer
@@ -799,6 +799,11 @@ def test_under_the_bar_of_tabs_every_target_gives_a_finger_44px(served, browser,
     assert got["short"] == [], ("under 44 px of the target's own at these places (item, kind, how far across, px)", got)
     assert len(got["flat"]) == 18 and max(got["flat"]) <= 84, got
     assert got["wide"][0] <= got["wide"][1], got
+    # the list scrolled to its end is cut 4 px under the selected tab's underline, not on it (style.css `#chat-strip-wait .wait[role="tabpanel"] { margin-top: 4px; padding-top: 2px }`);
+    # the keyboard case and the open row's head that stays at the top of the list are the old page's (`ans-kbd`, chatanswer.css:60: v3 has no keyboard layout, see cap_lists)
+    cut = browser.evaluate(CUT.replace("__PANEL__", "chat-strip-wait-panel"))
+    assert cut["scrolled"] > 0 and cut["gap"] >= 3.5 and cut["inside"] == [] and cut["below"] == 3, cut
+    assert 3.5 <= cut["rest"] <= 6.5, ("at rest the list starts about where it did", cut)
 
 
 def test_a_running_commands_live_block_stays_under_the_cards_and_moves_no_frame(served, browser, monkeypatch, frames):

@@ -399,6 +399,24 @@ def test_a_list_that_scrolls_shows_a_band_at_its_bottom_edge_until_its_end_is_in
     check(browser.evaluate(MEASURE), f"{width} px, the band showing")
 
 
+@pytest.mark.parametrize("width", WIDTHS)
+def test_the_open_list_scrolls_inside_its_own_box_up_and_down_only_and_the_last_row_has_room_under_it(served, browser, monkeypatch, width):
+    # depends on style.css `#chat-strip-wait .wait { ... padding: 4px 16px 12px; overflow-x: hidden; overflow-y: auto }`: 12 px of padding follow the last row, which the box's edge does not clip
+    open_pin(browser, served, monkeypatch, (width, 800 if width > 700 else 844), waiting=moves(30, long=True))
+    if width < 700:
+        phone(browser, width)
+    cap_lists(browser)   # v3's open list is not cut at 40vh by itself (see cap_lists): put the cap on it, so the list scrolls
+    click(browser)
+    browser.settle(PIN)
+    got = browser.evaluate("""(() => { const w = document.querySelector('#chat-strip-wait .wait'), ws = getComputedStyle(w);
+      return { over: [ws.overflowY, ws.overflowX], padBottom: ws.paddingBottom, room: w.scrollHeight - w.clientHeight }; })()""")
+    assert got["over"] == ["auto", "hidden"] and got["padBottom"] == "12px" and got["room"] > 0, got      # up and down only
+    # at the end of the list the last row is not clipped by the box's edge: 12 px of padding follow it (polled: the scroll lands a frame later)
+    END = """(() => { const w = document.querySelector('#chat-strip-wait .wait'); w.style.scrollBehavior = 'auto'; w.scrollTop = w.scrollHeight; const rows = w.querySelectorAll('.wait-row');
+      return Math.round(w.getBoundingClientRect().bottom - rows[rows.length - 1].getBoundingClientRect().bottom); })()"""
+    assert wait_for(browser, f"{END} >= 12", 3.0), browser.evaluate(END)
+
+
 # A row that is "new" (a move that came after the page's first answer) gets the tag. It stands on the first row after the number, 8 px from it, level with it, and never wraps: the title's text is
 # swapped for a short one and then for one far too long for the line, and the tag stays on the first row, whole and inside the row, above the title, the title being cut instead.
 WRAP = """(() => { const tag = document.querySelector('#chat-strip-wait .wait-row .new'), row = tag.closest('.wait-row'), link = row.querySelector('.wait-link'), id = row.querySelector('.wait-id'), out = {};
