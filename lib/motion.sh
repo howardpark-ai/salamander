@@ -20,8 +20,9 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
           line to that item, a completed item too. When the board says the item is already completed, add says so in one more line ("that item is
           already completed"; the line is added, exit 0); an item the board does not know, or a board that cannot be read, says nothing. When the item is open and its mover is a lead
           session (a name ending in -engineer) other than the chat session, add is REFUSED (exit 2, nothing added or changed, a changed item on a line already listed
-          included): a build item's result reaches the owner from the board at completion, and a line on it would stay for days. Pass --asked only when the owner asked
-          you for this answer in his last message and it comes within about an hour; otherwise drop --item or the line and keep the job on the item. --asked with no --item
+          included): a build item's result reaches the owner from the board at completion, and a line on it would stay for days. --asked is for an answer the owner asked you
+          for in his last message that comes within about an hour, never for a build or fix landing: its item reaches him when it lands, and no session promises its live time
+          through the strip. Otherwise drop --item or the line and keep the job on the item. --asked with no --item
           or a mover that is no lead does nothing. A closed item with the line still open means an answer was missed. Adding a line already open changes nothing but its item: it keeps the time it was first added.
           A line, with or without --item, that ends in "(session-name)", the peer the question went to, goes by itself when a turn that session's message started has a reply
           shown in the chat at or after the line was added and the delivered log shows the owner's screen drew that reply (no log data for the line: the transcript alone decides) (sala-web takes it off on its next read of the chat, one `answered` line in motion.log); done still works, and every other line (no such ending, ready) stays until its session ends it.
@@ -71,6 +72,7 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
   Each action also appends one line to $SALA_STATE_DIR/motion.log (time, action, session, item, text cut at 120, who; 1 MB, then motion.log.1).
 USAGE
 }
+for _mo_a in "$@"; do case $_mo_a in -h|--help) motion_usage; exit 0 ;; esac; done   # `add --help` prints the usage, never adds a line "--help"
 case "${1:-}" in
     ''|-h|--help|help) motion_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
     add|done|ready|drop|clear|list|notify) ;;

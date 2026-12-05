@@ -13,9 +13,9 @@ answer names the item. Nobody else writes the lines and no model filters them.
                         says the item is already completed, add also prints "that item is already completed" (the line is added, exit 0); an item the
                         board does not know, or a board that cannot be read, adds nothing to the output. When the item is open and its mover is a lead session (a name ending in
                         -engineer) other than the chat session, add is REFUSED (exit 2, nothing added or changed, the item replaced on an already listed line
-                        included): a build item's result reaches the owner from the board at completion, and an On it line on it would stay for days. --asked lets
-                        it through, and is for the one case where the owner asked you for this answer in his last message and it comes within about an hour;
-                        otherwise drop --item or the line and keep the job on the item. --asked with no --item, or with an item that is not a lead's, does nothing
+                        included): a build item's result reaches the owner from the board at completion, and an On it line on it would stay for days. --asked is
+                        for an answer the owner asked you for in his last message that comes within about an hour, never for a build or fix landing: its item
+                        reaches him when it lands, and no session promises its live time through the strip. Otherwise drop --item or the line and keep the job on the item. --asked with no --item, or with an item that is not a lead's, does nothing
                         A line, with or without --item, that ends in "(session-name)", the peer the question went to, goes by itself when a turn that session's message
                         started has a reply shown in the chat at or after the line was added and the delivered log shows the owner's screen drew that reply (no log data for the line: the transcript alone decides) (sala-web takes it off on its next read of the chat, one `answered`
                         line in motion.log); `done` still works, and every other line (no such ending, ready) stays until its session ends it
@@ -303,10 +303,11 @@ def clear_events(d, name, texts):
 ITEM_TIMEOUT = 30
 ADD_ITEM_TIMEOUT = 10
 CLOSED_NOTICE = "motion: that item is already completed (%s); the line is added all the same"
-LEAD_REFUSAL = ("refused: item %s is a build item moved by a lead session, and its result reaches the owner from the board at completion; an On it line on it "
-                "would stay for days, because only the session takes a line off. An On it line is only for an answer the owner asked you for. "
-                "Pass --asked only if the owner asked you for this answer in his last message and it comes within about an hour. "
-                "Otherwise drop --item or the line, and keep the job on the item.")
+LEAD_REFUSAL = ("refused: item %s is a build item moved by a lead session. An On it line is for an answer the owner asked you for, never for a build or fix "
+                "landing: the item reaches him when it lands. Pass --asked only if he asked you for this answer in his last message and it comes within about an hour. "
+                "Otherwise drop --item or the line.")
+USAGE_LINE = ("usage: sala motion add \"<line>\" [--item ID [--asked]] | done \"<line>\"|N | ready \"<line>\"|N | drop \"<line>\"|N --why \"<reason>\" | clear | "
+              "list [--json] | notify [--dry-run]   [--for NAME]")
 LEAD_SUFFIX = "-engineer"   # a project lead session's name
 TELL_TIMEOUT = 40
 
@@ -679,11 +680,13 @@ def main(argv):
             as_json = True
         elif a == "--dry-run":
             dry = True
+        elif a.startswith("-"):
+            die("unknown option '%s' (a line that starts with a dash is refused too)\n%s" % (a, USAGE_LINE), 2)
         else:
             args.append(a)
         i += 1
     if not args:
-        die("usage: sala motion add \"<line>\" [--item ID [--asked]] | done \"<line>\"|N | ready \"<line>\"|N | drop \"<line>\"|N --why \"<reason>\" | clear | list [--json] | notify [--dry-run]   [--for NAME]", 2)
+        die(USAGE_LINE, 2)
     verb, rest = args[0], args[1:]
     if verb not in ("add", "done", "ready", "drop", "clear", "list", "notify"):
         die("unknown verb '%s' (add, done, ready, drop, clear, list, notify)" % verb, 2)
