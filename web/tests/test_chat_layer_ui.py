@@ -148,7 +148,7 @@ def open_chat(browser, served, monkeypatch, size=PHONE, fail: bool = False, hash
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SPY % ("true" if fail else "false")})
     if doc is not None:
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": strip_only(doc)})
-    open_page(browser, served, monkeypatch, size, hash_=hash_, ready=ready, layer=True)
+    open_page(browser, served, monkeypatch, size, hash_="chat" if hash_ is None else hash_, ready=ready, layer=True)   # v3: the chat view's own address, /chat
 
 
 def thread_is(browser, want: list, timeout: float = 20.0) -> None:
@@ -451,7 +451,7 @@ def test_a_reload_draws_the_thread_once(served, browser, monkeypatch):
 def test_a_session_that_is_not_running_shows_what_sala_shows(served, browser, monkeypatch):
     end_session(served)
     open_chat(browser, served, monkeypatch, ready=False)
-    assert wait_for(browser, "!!document.querySelector('#chat > .empty a[href=\"old/overview\"]')", 20.0)
+    assert wait_for(browser, "!!document.querySelector('#chat > .empty a[href=\"overview\"]')", 20.0)
     assert not browser.evaluate(LAYERED) and browser.evaluate(LAYER_NODES) == 0 and browser.evaluate("window.__reads") == []
 
 
@@ -550,7 +550,7 @@ def test_the_strips_rows_are_never_on_screen_above_a_loading_thread(served, brow
     browser.evaluate(f"go('#s={OTHER}'); ''")
     other_ready(browser)
     browser.evaluate("window.__above = []; window.__held = 0; window.__hold = true; ''")
-    browser.evaluate(f"go('#s={NAME}'); ''")
+    browser.evaluate(f"go('#chat'); ''")
     held_then_shown(browser)
     # the open session opened again where it is, its thread already read
     browser.evaluate("window.__above = []; window.__held = 0; window.__hold = true; ''")
@@ -597,7 +597,7 @@ def test_a_message_on_its_way_does_not_bring_the_strips_rows_onto_a_loading_thre
     browser.evaluate(f"go('#s={OTHER}'); ''")
     other_ready(browser)
     browser.evaluate("window.__above = []; window.__held = 0; window.__hold = true; ''")
-    browser.evaluate(f"go('#s={NAME}'); ''")
+    browser.evaluate(f"go('#chat'); ''")
     under_a_bubble(browser, [first])
     arrives(browser, [first])
     # opened again where it is, and a message sent in that very task
@@ -639,7 +639,7 @@ def rows_only_over_messages(seen: list[dict]) -> None:
 def test_a_load_and_a_reload_of_the_chat_address_show_no_other_view(served, browser, monkeypatch, size):
     write(served, *long_thread())
     boot.prepare(browser, served, monkeypatch, in_turn=True, layer=True)
-    boot.load(browser, served, monkeypatch, size, "#s=" + NAME)
+    boot.load(browser, served, monkeypatch, size, "chat")
     for again in (False, True):
         if again:
             browser.evaluate("window.__stale = true; ''")
@@ -657,7 +657,7 @@ def test_the_rows_wait_for_the_thread_on_the_chat_address(served, browser, monke
     write(served, *long_thread())
     boot.second_session(served)
     boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=boot.LATE_STREAM_MS, extra=[strip_only(api_chat(name=boot.LABEL))], layer=True)
-    boot.load(browser, served, monkeypatch, size, "#s=" + NAME)
+    boot.load(browser, served, monkeypatch, size, "chat")
     for step in ("a load", "a reload", "from another session"):
         if step == "a reload":
             browser.evaluate("window.__stale = true; ''")
@@ -665,7 +665,7 @@ def test_the_rows_wait_for_the_thread_on_the_chat_address(served, browser, monke
         elif step == "from another session":
             browser.evaluate("location.hash = 's=demo-other'; ''")
             boot.until(browser, f"{boot.NAME_EL}.textContent === 'demo-other' && document.querySelector('#chat').textContent.includes('{boot.OTHER_SAYS}')")
-            browser.evaluate("window.__frames.length = 0; document.querySelector('#side-chat').click(); ''")
+            browser.evaluate("window.__frames.length = 0; document.querySelector('#v3-go-chat').click(); ''")
         boot.until(browser, "!window.__stale && " + boot.CHAT_DRAWN)
         seen = boot.frames(browser)
         boot.check_rows(seen)       # no frame has the loading line and the rows together; the strip was on and the pinned line drawn while it stood
@@ -677,7 +677,7 @@ def test_the_rows_wait_for_the_thread_on_the_chat_address(served, browser, monke
 
 def test_a_thread_that_never_arrives_keeps_the_rows_away(served, browser, monkeypatch):
     boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=600_000, extra=[strip_only(api_chat(name=boot.LABEL))], layer=True)
-    boot.load(browser, served, monkeypatch, PHONE, "#s=" + NAME)
+    boot.load(browser, served, monkeypatch, PHONE, "chat")
     boot.until(browser, f"location.protocol === 'http:' && !!{boot.NAME_EL} && {boot.NAME_EL}.textContent === '{boot.LABEL}' && {boot.LET_GO} && "
                         "!document.querySelector('#chat-strip').hidden && !document.querySelector('#chat-strip-wait').hidden")
     time.sleep(1.0)
@@ -693,7 +693,7 @@ def test_a_sleeping_chat_session_has_its_rows(wake, served, browser, monkeypatch
     transcript_file(served).with_name(boot.SLEEP_UUID + ".jsonl").write_text(boot.long_thread())
     boot.prepare(browser, served, monkeypatch, reads=boot.QUICK, stream_ms=boot.LATE_STREAM_MS,
                  extra=[strip_only(api_chat(session="demo-asleep", name=boot.LABEL))], layer=True)
-    boot.load(browser, served, monkeypatch, PHONE, "#s=demo-asleep", chat="demo-asleep")
+    boot.load(browser, served, monkeypatch, PHONE, "chat", chat="demo-asleep")
     boot.until(browser, "location.protocol === 'http:' && !!document.querySelector('#chat > .msg') && !document.querySelector('#chat-strip').hidden && "
                         "!document.querySelector('#chat-strip-wait').hidden")
     seen = boot.frames(browser)
@@ -1271,7 +1271,7 @@ SNAPSHOT = """(() => { const props = ['display', 'position', 'fontSize', 'lineHe
     'marginBottom', 'borderTopWidth', 'overflowX', 'overflowWrap', 'whiteSpace', 'maxWidth'];
   const boxes = (sel) => [...document.querySelectorAll(sel + ', ' + sel + ' *')].map((n) => { const cs = getComputedStyle(n), r = n.getBoundingClientRect();
     return [n.tagName, n.getAttribute('class') || '', ...[r.left, r.top, r.width, r.height].map((v) => Math.round(v)), ...props.map((p) => cs[p])].join('|'); });
-  return { body: document.body.className, chat: document.querySelector('#chat').innerHTML, boxes: [...boxes('#chat-pane'), ...boxes('#top'), ...boxes('#composer')],
+  return { body: document.body.className, chat: document.querySelector('#chat').innerHTML, boxes: [...boxes('#chat-pane'), ...boxes('#v3-bar'), ...boxes('#composer')],
            width: [document.documentElement.scrollWidth, innerWidth] }; })()"""
 
 
@@ -1309,7 +1309,7 @@ def test_another_sessions_page_after_the_chat_session_has_nothing_of_the_layer_a
     assert browser.evaluate(LAYER_NODES) == 0
     assert browser.evaluate(SNAPSHOT)
     # and back: the chat session is the layer's again
-    browser.evaluate(f"go('#s={NAME}'); ''")
+    browser.evaluate(f"go('#chat'); ''")
     assert wait_for(browser, f"{LAYERED} && !!document.querySelector('#chat > .cl-older')", 20.0)
     thread_is(browser, SHOWN)
 
@@ -1466,10 +1466,3 @@ def test_a_result_of_an_earlier_transcript_of_the_session_opens_in_place_too(ser
     lit = browser.evaluate("(() => { const m = document.querySelector('#chat > .msg.search-hit'); return [m.dataset.uuid, m.textContent, "
                            "[...document.querySelectorAll('#chat > .msg')].indexOf(m)]; })()")
     assert lit[0] == old[1]["uuid"] and "The older answer about charging." in lit[1] and lit[2] == 0
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

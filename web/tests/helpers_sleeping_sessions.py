@@ -120,11 +120,15 @@ def slept(wake, served):
     return served
 
 
-def open_page(browser, served, hash_: str = "") -> None:
+LIST_READY = "!!document.querySelector('#session-list .sess')"   # the old page's own sidebar list
+V3_READY = "state.byName.size > 0"   # the v3 page draws no such list (its rail is Advanced's): the sessions the page has read
+
+
+def open_page(browser, served, hash_: str = "", ready: str = LIST_READY) -> None:
     browser.send("Page.enable")
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 1100, "height": 800, "deviceScaleFactor": 1, "mobile": False})
     browser.send("Page.navigate", {"url": served["url"] + "/" + hash_})
-    assert wait_for(browser, "document.readyState === 'complete' && typeof loadSessions === 'function' && !!document.querySelector('#session-list .sess')")
+    assert wait_for(browser, f"document.readyState === 'complete' && typeof loadSessions === 'function' && {ready}")
 
 SIDEBAR_ROW = ("(() => { const r = [...document.querySelectorAll('#session-list .sess')].find(e => e.querySelector('.label').textContent === %s);"
                " return r ? { dot: r.querySelector('.dot').className, tag: (r.querySelector('.slp') || {}).textContent || '', title: r.title } : null; })()")
