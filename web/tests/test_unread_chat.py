@@ -1,21 +1,22 @@
 """The chat session's unread count follows what its page shows (chatunread.py, unread.py).
 
-The chat session (SALA_CHAT_SESSION) shows every reply the session writes, whatever started the turn (chatturns.py, chatkeep.py, chatthread.py). The sidebar's count
-and the read marker follow the same rule for that session alone: a reply of a turn the owner did not start is an unread reply and moves the marker. Every other
-session counts every reply, as before.
+The chat session (SALA_CHAT_SESSION) keeps back every turn its owner did not start, and a reply to such a turn shows only when it opens with
+the owner's mark, `[for Rowan]` (chatturns.py, chatkeep.py). The sidebar's count and the read marker follow the same rule for that session alone: an
+unmarked reply to a turn the owner did not start shows nothing, so it is no unread reply and moves no marker. Every other session counts every reply.
 
 Held here, without a browser (the lines are the shapes test_chatturns.py holds, with invented names):
   - a turn the owner typed, with its reply: counted; a turn he spoke into (a delivered turn he then typed into): counted;
-  - a turn a peer session, the board, a task notice, a cross-session message or a queued command started, with an unmarked reply: counted; a reply that opens with the mark: counted;
+  - a turn a peer session, the board or a task notice started, with an unmarked reply: not counted; a reply that opens with the mark: counted;
   - a non-chat session over the same lines: every reply counts, as before;
-  - the read marker (POST /api/read) moves to the latest reply the owner would see, whoever started its turn;
+  - the read marker (POST /api/read) moves to the latest reply the owner would see, never to a hidden one, and a hidden reply after it adds nothing;
   - a turn still running does not count yet (strict), and the count stops at COUNT_MAX;
   - the count equals what the chat view shows over the same transcript, whatever the window, and the scan does not read further back than the plain one;
   - a reader far behind (a hidden pile past the first window): the widened scan is kept 15 s (CHAT_TTL) though the file changes, then rescanned; a first-window scan is
-    exact on every call; a changed owner name does not change the count of a hidden turn's reply;
+    exact on every call; a changed owner name changes the count with the file untouched;
   - the HTTP route: the chat session's list entry and POST /api/read.
 
-What a wrong answer costs: an orange number for a reply the owner cannot find on the page, or a reply on the page that raises no number. Every temporary folder is removed as the test ends."""
+What a wrong answer costs: an orange number for a reply the owner cannot find on the page, a marker moved onto a reply he never saw, or a reply for him that
+raises no number. Every temporary folder is removed as the test ends."""
 
 from __future__ import annotations
 
@@ -86,10 +87,10 @@ def test_a_turn_the_owner_typed_and_its_reply_count(store):
     assert store.count() == 1                       # the narration before the tool call is no reply
 
 
-def test_a_peer_message_turn_with_an_unmarked_reply_counts(store):
+def test_a_peer_message_turn_with_an_unmarked_reply_does_not_count(store):
     store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nThe slides are drawn.", 1),
                  assistant("Noted. Nothing for you; I filed it.", 2)])
-    assert store.count() == 1
+    assert store.count() == 0
     assert store.count(name="example-alpha-main") == 1       # another session counts it, as it always did
 
 
@@ -99,14 +100,14 @@ def test_a_peer_turn_whose_reply_opens_with_the_owners_mark_counts(store):
     assert store.count() == 1
 
 
-def test_a_reply_that_is_only_the_mark_counts_as_the_reply_the_page_shows(store):
-    """The page shows every reply (its text kept when it is only the mark), so it is counted."""
+def test_a_reply_that_is_only_the_mark_is_not_a_reply_for_the_owner(store):
+    """The page shows nothing for it (chatkeep: the turn stays kept back), so nothing is counted."""
     store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nhi", 1), assistant("[for Rowan]", 2)])
-    assert store.count() == 1
+    assert store.count() == 0
 
 
 def test_the_stub_with_an_image_block_still_counts(store):
-    reply = assistant("No response requested.", 2)
+    reply = assistant("[for Rowan] No response requested.", 2)
     reply["message"]["content"].append({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0K"}})
     store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), reply])
     assert store.count() == 1
@@ -118,9 +119,9 @@ def test_the_stub_reply_of_a_peer_turn_counts_for_nothing_and_a_near_miss_counts
     assert store.count() == 0
     assert CU.latest(store.transcript, OWNER) is None
     assert store.count(name="example-alpha-main") == 1       # another session counts every reply, as it always did
-    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), assistant(stub + " Thanks", 2),
-                 peer("Another Claude session sent a message:\nfrom: chat-other\n\nAgain.", 3), assistant(stub.lower(), 4),
-                 peer("Another Claude session sent a message:\nfrom: chat-other\n\nOnce more.", 5), assistant("  " + stub + " \n", 6)])
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\n[scheduled-turn] FYI.", 1), assistant(stub + " Thanks", 2),
+                 peer("Another Claude session sent a message:\nfrom: chat-other\n\n[scheduled-turn] Again.", 3), assistant(stub.lower(), 4),
+                 peer("Another Claude session sent a message:\nfrom: chat-other\n\n[scheduled-turn] Once more.", 5), assistant("  " + stub + " \n", 6)])
     assert store.count() == 2
 
 
@@ -145,23 +146,28 @@ def test_the_stub_followed_by_a_real_answer_in_a_footer_line_counts(store, foote
     assert store.count() == 1
 
 
-def test_a_task_notification_turn_with_an_unmarked_reply_counts(store):
+def test_a_task_notification_turn_with_an_unmarked_reply_does_not_count(store):
     store.write([task_notice(1), assistant("The build finished; nothing to do.", 2)])
-    assert store.count() == 1
+    assert store.count() == 0
     store.append([task_notice(3), assistant("[for Rowan] The build failed.", 4)])
-    assert store.count() == 2
+    assert store.count() == 1
 
 
-def test_a_sala_typed_line_is_not_the_owners_but_its_reply_counts(store):
+def test_a_sala_typed_line_and_a_hook_turn_are_not_the_owners(store):
     sala = human("<!-- sala --> wake up", 1)
     store.write([sala, assistant("Awake.", 2)])
-    assert store.count() == 1
+    assert store.count() == 0
 
 
-def test_a_cross_session_message_and_a_queued_command_joined_to_a_turn_count(store):
-    peer_msg = "Another Claude session sent a message:\nfrom: chat-other\n\nhello"
-    store.write([peer(peer_msg, 1), assistant("Hello back.", 2), queued("<!-- sala --> go on", 3), assistant("Going on.", 4)])
+def test_a_scheduled_turns_replies_count_and_those_of_an_unprompted_turn_and_a_mid_text_mark_do_not(store):
+    sched = "Another Claude session sent a message:\n[stackshot message] from chat-timer · Sat 10:00 · to chat-test\n\n[scheduled-turn] Summarize the night."
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI", 1), assistant("Noted.", 2),
+                 peer("Another Claude session sent a message:\nfrom: chat-other\n\nSee [scheduled-turn] here", 3), assistant("Seen.", 4)])
+    assert store.count() == 0
+    store.append([peer(sched, 5), assistant("Night summary.", 6), human("<!-- sala --> [scheduled-turn] noon round", 7), assistant("Noon round.", 8)])
     assert store.count() == 2
+    store.append([human("and the owner's own?", 9), assistant("Yes.", 10)])
+    assert store.count() == 3
 
 
 def test_the_owner_speaking_into_a_delivered_turn_makes_it_his(store):
@@ -175,17 +181,16 @@ def test_the_owner_speaking_into_a_delivered_turn_makes_it_his(store):
     assert store.count() == 1
 
 
-def test_only_the_replies_after_the_marker_count_hidden_turns_included(store):
+def test_only_the_replies_after_the_marker_count_and_hidden_ones_between_do_not(store):
     store.write([human("one", 1), assistant("Reply one.", 2),
                  peer("Another Claude session sent a message:\nfrom: chat-other\n\nbuild green", 3), assistant("Fine.", 4),
                  human("two", 5), assistant("Reply two.", 6),
                  peer("Another Claude session sent a message:\nfrom: chat-other\n\nagain", 7), assistant("[for Rowan] Look at this.", 8),
                  peer("Another Claude session sent a message:\nfrom: chat-other\n\nlast", 9), assistant("Fine.", 10)])
-    assert store.count(0) == 5
-    assert store.count(MS(2)) == 4
-    assert store.count(MS(6)) == 2
-    assert store.count(MS(8)) == 1
-    assert store.count(MS(10)) == 0
+    assert store.count(0) == 3
+    assert store.count(MS(2)) == 2
+    assert store.count(MS(6)) == 1
+    assert store.count(MS(8)) == 0
 
 
 def test_a_reply_still_being_written_does_not_count_while_the_session_works(store):
@@ -206,7 +211,7 @@ def test_a_session_that_is_not_the_chat_session_counts_every_reply(store):
              peer("Another Claude session sent a message:\nfrom: chat-other\n\nbuild green", 3), assistant("Fine.", 4), task_notice(5), assistant("Done.", 6)]
     store.write(lines)
     assert store.count(name="example-alpha-main") == 3 == TR.count_replies_since(store.transcript, 0)
-    assert store.count(name=CHAT) == 3
+    assert store.count(name=CHAT) == 1
     # no chat session configured at all: the same plain rule for everyone
     plain = UR.ReadState(store.path, store.transcript.parent.parent, chat=lambda: "", owner=lambda: OWNER)
     assert plain.reply_count(CWD, SID, 0, name=CHAT) == 3
@@ -224,29 +229,29 @@ def test_first_sight_and_mark_read_stop_at_the_latest_reply_the_owner_would_see(
     now = MS(20)
     s = sd()
     store.st.annotate(scopes_of(s), now)
-    assert json.loads(store.path.read_text())["sessions"][CHAT]["read"] == MS(4)       # the peer turn's reply is one the owner sees
-    # a reply of a peer's turn lands: one; a marked one and another unmarked one: three
+    assert json.loads(store.path.read_text())["sessions"][CHAT]["read"] == MS(2)       # not the hidden reply at minute 4
+    # a hidden reply lands: no number; a reply for him lands: one
     store.append([peer("Another Claude session sent a message:\nfrom: chat-other\n\nagain", 5), assistant("Fine.", 6)])
     s = sd()
     store.st.annotate(scopes_of(s), now)
-    assert (s["unread"], s["unread_count"]) == (True, 1)
+    assert (s["unread"], s["unread_count"]) == (False, 0)
     store.append([peer("Another Claude session sent a message:\nfrom: chat-other\n\nlook", 7), assistant("[for Rowan] Look.", 8),
                   peer("Another Claude session sent a message:\nfrom: chat-other\n\nlast", 9), assistant("Fine.", 10)])
     s = sd()
     store.st.annotate(scopes_of(s), now)
-    assert (s["unread"], s["unread_count"]) == (True, 3)
+    assert (s["unread"], s["unread_count"]) == (True, 1)
     assert store.st.mark_read(CHAT, CWD, SID, now) is True
-    assert json.loads(store.path.read_text())["sessions"][CHAT]["read"] == MS(10)      # the latest reply, whoever started its turn
-    assert store.st.mark_read(CHAT, CWD, SID, now) is False
+    assert json.loads(store.path.read_text())["sessions"][CHAT]["read"] == MS(8)       # the marked reply, not the hidden one after it
+    assert store.st.mark_read(CHAT, CWD, SID, now) is False                            # the hidden reply after it moves nothing
     s = sd()
     store.st.annotate(scopes_of(s), now)
     assert (s["unread"], s["unread_count"]) == (False, 0)
 
 
-def test_a_peer_turns_reply_alone_moves_the_marker_to_it(store):
+def test_a_hidden_reply_alone_leaves_the_marker_where_it_was(store):
     store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nhi", 1), assistant("Fine.", 2)])
-    store.st.mark_read(CHAT, CWD, SID, MS(20))
-    assert json.loads(store.path.read_text())["sessions"][CHAT]["read"] == MS(2)
+    store.st.mark_read(CHAT, CWD, SID, MS(20))                       # the entry is made, but there is no reply the owner would see to move it to
+    assert json.loads(store.path.read_text())["sessions"][CHAT]["read"] == 0
     assert store.st.mark_read(CHAT, CWD, SID, MS(21)) is False
     other = UR.ReadState(store.path, store.transcript.parent.parent, chat=lambda: CHAT, owner=lambda: OWNER)
     assert other.mark_read("example-alpha-main", CWD, SID, MS(20)) is True      # another session's marker moves to its latest reply as ever
@@ -257,7 +262,6 @@ def test_a_peer_turns_reply_alone_moves_the_marker_to_it(store):
 def shown_replies(lines) -> int:
     """The replies of the thread the chat view draws (chatkeep.Keeper over the lines): a message of the model that holds text and no tool call is a closing reply."""
     kp = CK.Keeper(SID, OWNER)
-    kp.every = True     # the thread shows every reply of a hidden turn (chatthread.Selector)
     n = 0
     for d in lines:
         if d["type"] == "assistant":
@@ -269,8 +273,8 @@ def shown_replies(lines) -> int:
 
 
 def rule_replies(lines) -> int:
-    """The same, by the rule's plain view (chatturns.build_turns: a reply of a turn the owner started, a reply of any other turn, marked or not)."""
-    return sum(1 for e in view(CT.build_turns(lines)) if e["k"] in ("reply", "own") or (e["k"] == "kept" and not e["open"]))
+    """The same, by the rule's plain view (chatturns.build_turns: a reply of a turn the owner started, a marked reply of a turn something else started)."""
+    return sum(1 for e in view(CT.build_turns(lines)) if e["k"] in ("reply", "own"))
 
 
 def mixed() -> list[dict]:
@@ -286,8 +290,8 @@ def mixed() -> list[dict]:
 def test_the_count_equals_what_the_chat_view_shows_over_the_same_transcript(store):
     lines = mixed()
     store.write(lines)
-    # every reply the session wrote: his own turn's, the peer, task, sala and hook turns' (marked or not) and the review he spoke into
-    assert shown_replies(lines) == rule_replies(lines) == store.count() == 7
+    # his own turn's reply, the marked reply, and the reply of the review he spoke into; the peer, task, sala and hook turns' unmarked replies are not
+    assert shown_replies(lines) == rule_replies(lines) == store.count() == 3
 
 
 def test_the_count_and_the_view_agree_at_every_marker_and_every_window(store):
@@ -318,9 +322,9 @@ def test_the_scan_reads_no_further_back_than_the_plain_one_for_a_reader_who_is_c
 # ---------- the cost of a reader far behind ----------
 
 def _hidden_pile(n=20, kb=20):
-    """`n` hidden turns (a peer message and a tool call with no reply, `kb` KB each): more than the first window of traffic with no reply in it."""
+    """`n` hidden turns (a peer message and its unmarked reply, `kb` KB each): more than the first window of traffic the owner never sees."""
     pad = "x" * (kb * 1024)
-    return [d for i in range(n) for d in (peer(f"from: board\n\n{pad}", 3 + i), assistant(f"working {i}", 3 + i, stop="tool_use", tool=True), tool_result(3 + i))]
+    return [d for i in range(n) for d in (peer(f"from: board\n\n{pad}", 3 + i), assistant(f"done {i}", 3 + i))]
 
 
 def _clocked(store, monkeypatch):
@@ -336,7 +340,7 @@ def _clocked(store, monkeypatch):
 def test_a_widened_scan_is_not_repeated_within_the_ttl_and_is_rescanned_after_it(store, monkeypatch):
     store.write([human("q", 1), assistant("a", 2)] + _hidden_pile())
     clock, windows = _clocked(store, monkeypatch)
-    assert store.count(MS(2)) == 0                       # the pile holds no reply
+    assert store.count(MS(2)) == 0                       # the hidden pile is no unread reply
     assert max(windows) > TR.REPLY_TAIL                  # it had to widen past the first window
     first = len(windows)
     store.append([human("q2", 30), assistant("a2", 31)])  # the file changes, the clock does not move on
@@ -368,11 +372,11 @@ def test_a_scan_inside_the_first_window_is_exact_on_every_call(store, monkeypatc
     assert set(windows) == {TR.REPLY_TAIL}
 
 
-def test_a_changed_owner_name_does_not_change_the_count_of_a_peer_turns_reply(store):
+def test_a_changed_owner_name_changes_the_count_without_a_file_change(store):
     store.write([peer("from: board\n\nItem 7 changed.", 1), assistant("[for Rowan] Item 7 needs your answer.", 2)])
     assert store.count() == 1
     store.st._owner = lambda: "Dana"
-    assert store.count() == 1       # the mark no longer lets it in (every reply shows), so the name decides nothing here
+    assert store.count() == 0
     store.st._owner = lambda: OWNER
     assert store.count() == 1
 
@@ -400,19 +404,10 @@ def test_the_chat_sessions_list_entry_and_post_read_follow_the_page(served, monk
     put([stamped(human("hello", 0), 60), stamped(assistant("Hi.", 0), 61)])
     assert me(served)["unread_count"] == 1
     put([stamped(peer("Another Claude session sent a message:\nfrom: chat-other\n\nbuild green", 0), 62), stamped(assistant("Fine.", 0), 63)])
-    assert me(served)["unread_count"] == 2                     # the unmarked reply to it counts
+    assert me(served)["unread_count"] == 1                     # the unmarked reply to it adds none
     code, body = call(served["url"], "POST", "/api/read", {"name": served["name"]})
     assert (code, body["ok"], body["moved"]) == (200, True, True)
     assert me(served)["unread_count"] == 0
     put([stamped(peer("Another Claude session sent a message:\nfrom: chat-other\n\nagain", 0), 64), stamped(assistant("Fine.", 0), 65)])
-    assert me(served)["unread_count"] == 1
-    assert call(served["url"], "POST", "/api/read", {"name": served["name"]})[1]["moved"] is True
-    assert call(served["url"], "POST", "/api/read", {"name": served["name"]})[1]["moved"] is False   # nothing newer
-
-
-def test_the_four_replies_count_in_order_a_task_turn_three_peer_turns_and_the_owners_turn(store):
-    peer_msg = "Another Claude session sent a message:\nfrom: chat-other\n\n"
-    store.write([task_notice(1), assistant("The job finished.", 2), peer(peer_msg + "one", 3), assistant("Got one.", 4), peer(peer_msg + "two", 5), assistant("Got two.", 6),
-                 peer(peer_msg + "three", 7), assistant("Got three.", 8), human("What did I miss?", 9), assistant("Four things.", 10)])
-    assert store.count() == 5
-    assert store.count(MS(6)) == 2
+    assert me(served)["unread_count"] == 0
+    assert call(served["url"], "POST", "/api/read", {"name": served["name"]})[1]["moved"] is False   # nothing the owner would see is newer
