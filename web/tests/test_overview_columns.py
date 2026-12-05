@@ -13,8 +13,6 @@ from __future__ import annotations
 import json
 import re
 
-import pytest
-
 from sala_web.app import STATIC
 from helpers_overview_columns import row
 
@@ -110,8 +108,7 @@ def test_the_table_has_an_effort_column_right_after_model_and_no_project_column(
     assert "c.colSpan = 8;" in js and '" @ "' not in js   # the effort is no longer glued to the model
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
-def test_model_and_effort_cells(served, browser):
+def test_model_and_effort_cells(served, advanced, browser):
     open_overview(served, browser)
     cells = {c["name"]: c for c in browser.evaluate(CELLS)}
     # the model's name only, the effort in its own cell
@@ -144,8 +141,7 @@ def test_model_and_effort_cells(served, browser):
     assert len({eff[k]["bg"] for k in ("low", "medium", "high", "xhigh")}) == 1 and eff["max"]["bg"] != eff["low"]["bg"]
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
-def test_default_model_and_effort_are_labelled_as_the_default(served, browser):
+def test_default_model_and_effort_are_labelled_as_the_default(served, advanced, browser):
     # a session nothing names a model for shows the CLI's default, with "(default)" beside it and a tooltip
     rows = [dict(row("s-default", "claude-opus-5-5", "high"), modelSource="default", effortSource="default"),
             row("s-launch", "claude-opus-5-5", "high")]
@@ -165,8 +161,7 @@ def effort_order(browser) -> list[str]:
     return browser.evaluate("""[...document.querySelectorAll("#sp-table tbody tr")].map((tr) => tr.children[5].textContent)""")
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
-def test_sort_by_effort_level_and_by_model(served, browser):
+def test_sort_by_effort_level_and_by_model(served, advanced, browser):
     open_overview(served, browser)
     # effort, ascending: by level, never alphabetically; an unknown level after max; none set last
     assert click(browser, "effort") == "ascending"
@@ -199,8 +194,7 @@ def check_contrast(tags: list[dict]) -> float:
     return min(t["ratio"] for t in tags)
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
-def test_labels_hold_aa_contrast_in_both_themes(served, browser):
+def test_labels_hold_aa_contrast_in_both_themes(served, advanced, browser):
     open_overview(served, browser, dark=True)
     dark = browser.evaluate(CONTRAST)
     check_contrast(dark)
@@ -221,8 +215,7 @@ def check_no_page_overflow(m: dict, vw: int) -> None:
     assert [t["key"] for t in m["ths"]] == ["name", "role", "surface", "status", "model", "effort", "lane", "board"], m
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
-def test_no_sideways_page_scroll_at_phone_and_desktop_width(served, browser):
+def test_no_sideways_page_scroll_at_phone_and_desktop_width(served, advanced, browser):
     open_overview(served, browser)
     phone = browser.evaluate(MEASURE)
     check_no_page_overflow(phone, 390)

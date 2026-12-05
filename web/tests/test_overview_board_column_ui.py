@@ -15,11 +15,20 @@ import json
 
 import pytest
 
-from helpers_agents_groups_ui import open_agents, row
+from helpers_agents_groups_ui import row, stub
 from test_agents_no_sideways_scroll import MEASURE, check, resize
 from helpers_board_items_ui import wait_for
 
-pytestmark = pytest.mark.old_page
+
+def open_agents(browser, served, rows, width=1280) -> None:
+    """The v3 page's Agents table (Advanced saved on by the `advanced` fixture) with `rows` as api/overview's answer, at `width`."""
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub(rows, {})})
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": False})
+    browser.send("Page.navigate", {"url": served["url"] + "/#sessions"})
+    assert wait_for(browser, f"document.readyState === 'complete' && document.querySelectorAll('#sp-table tbody tr td a').length === {len(rows)}", 30.0)
+    browser.settle("document.getElementById('overview-pane')")
+
 
 ROWS = [
     row("example-alpha-main", "front", board="home"),
@@ -34,7 +43,7 @@ CELLS = """Object.fromEntries([...document.querySelectorAll('#sp-table tbody tr'
 NAMES = "[...document.querySelectorAll('#sp-table tbody tr td:first-child a')].map((a) => a.textContent)"
 
 
-def test_the_board_column_is_the_last_one_and_names_each_agents_board(served, browser):
+def test_the_board_column_is_the_last_one_and_names_each_agents_board(served, advanced, browser):
     open_agents(browser, served, ROWS)
     assert browser.evaluate("[...document.querySelectorAll('#sp-table th')].map((th) => th.dataset.key + ':' + th.textContent)")[-1] == "board:Board"
     cells = browser.evaluate(CELLS)
@@ -44,7 +53,7 @@ def test_the_board_column_is_the_last_one_and_names_each_agents_board(served, br
     assert cells["scratch-20261203-amber"] == {"text": "none", "muted": True, "title": ""}   # in no record: the word none, muted
 
 
-def test_a_click_on_the_header_sorts_by_board_with_none_last_either_way(served, browser):
+def test_a_click_on_the_header_sorts_by_board_with_none_last_either_way(served, advanced, browser):
     open_agents(browser, served, ROWS)
     sel = "document.querySelector('#sp-table th[data-key=\"board\"] button').click()"
     browser.evaluate(sel)
@@ -56,7 +65,7 @@ def test_a_click_on_the_header_sorts_by_board_with_none_last_either_way(served, 
 
 
 @pytest.mark.parametrize("width", [1280, 390])
-def test_the_board_column_fits_at_a_desktops_and_a_phones_width(served, browser, width):
+def test_the_board_column_fits_at_a_desktops_and_a_phones_width(served, advanced, browser, width):
     open_agents(browser, served, ROWS, width=1280)
     resize(browser, width)
     m = browser.evaluate(MEASURE)
@@ -69,7 +78,7 @@ def test_the_board_column_fits_at_a_desktops_and_a_phones_width(served, browser,
         assert browser.evaluate("(() => { const b = document.querySelector('#sp-table th[data-key=\"board\"]').getBoundingClientRect(); return b.width; })()") >= 80
 
 
-def test_the_board_header_is_worded_in_korean(served, browser):
+def test_the_board_header_is_worded_in_korean(served, advanced, browser):
     open_agents(browser, served, ROWS)
     browser.evaluate("document.querySelector('.side-lang [data-lang=\"ko\"]').click()")
     want = chr(0xC18C) + chr(0xC18D) + " " + chr(0xBCF4) + chr(0xB4DC)   # the key's Korean words, written as code points (no Hangul outside i18n-ko.js)
