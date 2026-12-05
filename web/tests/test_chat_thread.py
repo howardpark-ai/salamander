@@ -45,6 +45,7 @@ from helpers_sleeping_sessions import NAME as SLEEPER, SLEEP_UUID, settings_for,
 
 SID = "11111111-2222-3333-4444-555555555555"
 PEER = "Another Claude session sent a message:\nfrom: demo-other\n\n"
+SCHED = "[scheduled-turn] "     # the mark a timed turn's first message starts with (chatturns.SCHEDULED_MARK)
 ART = "https://claude.ai/artifact/demo-plan"
 
 
@@ -216,11 +217,8 @@ THREAD = [
     ("user", "What is due on Friday?"),
     ("assistant", "Let me look."),                    # written on the way to a tool call: shown, above the final reply
     ("assistant", "The deck is due at noon."),
-    ("assistant", "Noted, nothing to report."),        # a reply of a turn a peer started shows, marked or not
     ("assistant", "demo#7 needs your answer today."),
-    ("assistant", "Filed the job."),                  # a task notice's turn too
     ("assistant", "The job finished."),
-    ("assistant", "Awake."),                          # and a line sala typed
     ("user", "Draw slide 4"),
     ("assistant", "On it."),
     ("assistant", "And the line is added."),
@@ -234,7 +232,6 @@ THREAD = [
     ("assistant", "Recorded."),
     ("user", "/demo one two"),
     ("assistant", "The command is done."),
-    ("assistant", "Skill read."),
     ("user", "hold on, what is this?"),
     ("assistant", "A review request; I will pass it on."),
 ]
@@ -247,7 +244,7 @@ def endings() -> dict[str, tuple[list[dict], list[tuple[str, str]]]]:
     return {
         "interrupt, then a delivered message": (
             [human("Draw slide 1", 1), *work(1), interrupt(1, tool=True), peer(news, 2), assistant("Filed the news.", 2)],
-            [("user", "Draw slide 1"), ("assistant", "Filed the news.")]),
+            [("user", "Draw slide 1")]),
         "interrupt, then a delivered reply for the owner": (
             [human("Draw slide 2", 3), interrupt(3), peer(news, 4), assistant("[for Rowan] The build broke.", 4)],
             [("user", "Draw slide 2"), ("assistant", "The build broke.")]),
@@ -259,19 +256,19 @@ def endings() -> dict[str, tuple[list[dict], list[tuple[str, str]]]]:
             [("user", "Draw slide 5"), ("assistant", "Slide 5 is drawn.")]),
         "interrupt of a delivered turn": (
             [peer(news, 10), interrupt(10), peer(news, 10), assistant("Filed.", 11)],
-            [("assistant", "Filed.")]),
+            []),
         "local command, then a delivered message": (
             [*local("/model", 12), peer(news, 12), assistant("Filed the model news.", 13)],
-            [("user", "/model"), ("assistant", "Filed the model news.")]),
+            [("user", "/model")]),
         "output as a system line, then a task notice": (
             [caveat(14), slash("/status", "", 14), system_output("fine", 14), task(14), assistant("Filed the job.", 15)],
-            [("user", "/status"), ("assistant", "Filed the job.")]),
+            [("user", "/status")]),
         "two commands, then a follow-up": (
             [*local("/one", 16, error_output), *local("/two", 16), follow_up("a plugin adds", 17), assistant("Added.", 17)],
-            [("user", "/one"), ("user", "/two"), ("assistant", "Added.")]),
+            [("user", "/one"), ("user", "/two")]),
         "command after an interrupt": (
             [human("Draw slide 6", 17), interrupt(17), *local("/clear-up", 17), peer(news, 17), assistant("Filed.", 17)],
-            [("user", "Draw slide 6"), ("user", "/clear-up"), ("assistant", "Filed.")]),
+            [("user", "Draw slide 6"), ("user", "/clear-up")]),
         "command while the owner's turn works": (
             [human("Draw slide 7", 18), *work(18), *local("/effort", 19), peer(news, 19), assistant("Slide 7 is drawn.", 20)],
             [("user", "Draw slide 7"), ("user", "/effort"), ("assistant", "Slide 7 is drawn.")]),
@@ -280,7 +277,7 @@ def endings() -> dict[str, tuple[list[dict], list[tuple[str, str]]]]:
             [("user", "Draw slide 8"), ("user", "/fast"), ("assistant", "Slide 8 is drawn.")]),
         "command while a delivered turn works": (
             [peer(PEER + "review", 21), *work(21), *local("/cost", 21), peer(news, 21), assistant("Review filed.", 22)],
-            [("user", "/cost"), ("assistant", "Review filed.")]),
+            [("user", "/cost")]),
         "command while a delivered turn works, reply for the owner": (
             [peer(PEER + "review", 21), *work(21), *local("/usage", 21), assistant("[for Rowan] Review done.", 22)],
             [("user", "/usage"), ("assistant", "Review done.")]),
@@ -294,7 +291,7 @@ def endings() -> dict[str, tuple[list[dict], list[tuple[str, str]]]]:
         "interrupt of a follow-up, then another": (
             [human("Send it", 27), assistant("Sent.", 27), follow_up("add a line", 27), interrupt(27), follow_up("add it again", 27),
              assistant("Added again.", 27)],
-            [("user", "Send it"), ("assistant", "Sent."), ("assistant", "Added again.")]),
+            [("user", "Send it"), ("assistant", "Sent.")]),
         "output after the session began to answer": (
             [skill("/deep", 28), *work(28), command_output("ran", 28), peer(news, 28), assistant("Done in depth.", 28)],
             [("user", "/deep"), ("assistant", "Done in depth.")]),
@@ -306,7 +303,7 @@ def endings() -> dict[str, tuple[list[dict], list[tuple[str, str]]]]:
             [("user", "Draw slide 9"), ("assistant", "Slide 9 is drawn.")]),
         "a reply cut off": (
             [human("Write it all", 30), assistant("The first half", 30, stop="max_tokens"), peer(news, 31), assistant("Filed.", 31)],
-            [("user", "Write it all"), ("assistant", "The first half"), ("assistant", "Filed.")]),
+            [("user", "Write it all"), ("assistant", "The first half")]),
     }
 
 
@@ -323,7 +320,7 @@ def commands() -> dict[str, tuple[list[dict], list[tuple[str, str]]]]:
     return {
         "after a closed turn, then a delivered message": (
             [human("List it", 1), assistant("Listed.", 1), *banged("ls one", 2), peer(news, 3), assistant("Filed.", 3)],
-            [("user", "List it"), ("assistant", "Listed."), ("user", "! ls one"), ("assistant", "Filed.")]),
+            [("user", "List it"), ("assistant", "Listed."), ("user", "! ls one")]),
         "answered": (
             [*banged("ls two", 4), assistant("Two files.", 5)],
             [("user", "! ls two"), ("assistant", "Two files.")]),
@@ -338,10 +335,10 @@ def commands() -> dict[str, tuple[list[dict], list[tuple[str, str]]]]:
             [("user", "! ls five"), ("assistant", "Seen.")]),
         "two in a row": (
             [*banged("ls six", 12), *banged("ls seven", 13), peer(news, 13), assistant("Filed.", 14)],
-            [("user", "! ls six"), ("user", "! ls seven"), ("assistant", "Filed.")]),
+            [("user", "! ls six"), ("user", "! ls seven")]),
         "then a follow-up": (
             [*banged("ls eight", 15), follow_up("a plugin adds", 15), assistant("Added.", 15)],
-            [("user", "! ls eight"), ("assistant", "Added.")]),
+            [("user", "! ls eight")]),
         "then a delivered reply for the owner": (
             [*banged("ls nine", 16), peer(news, 16), assistant("[for Rowan] The build broke.", 17)],
             [("user", "! ls nine"), ("assistant", "The build broke.")]),
@@ -389,11 +386,11 @@ def test_what_the_owner_wrote_is_drawn_as_the_sessions_page_draws_it(tmp_path, l
     assert msgs == [TR.parse_line(line, SID)] and sel.open is True
 
 
-def test_a_line_sala_typed_is_not_the_owners_and_its_reply_shows_with_or_without_the_mark(tmp_path):
+def test_a_line_sala_typed_is_not_the_owners_and_its_reply_shows_only_when_marked(tmp_path):
     msgs, _ = thread(tmp_path, [human("<!-- sala --> wake up", 1), assistant("Awake.", 1),
                                 sourced("<!-- sala --> wrap up", "queued", 2), assistant("[for Rowan] Wrapped up.", 2),
                                 queued("<!-- sala --> go on", 3), assistant("Going on.", 3)])
-    assert said(msgs) == [("assistant", "Awake."), ("assistant", "Wrapped up."), ("assistant", "Going on.")]
+    assert said(msgs) == [("assistant", "Wrapped up.")]
 
 
 STUB = "No response requested."
@@ -410,7 +407,7 @@ def test_the_stub_reply_of_a_turn_the_owner_did_not_start_is_not_drawn(tmp_path)
                                   "[for Rowan] " + STUB])
 def test_a_near_miss_of_the_stub_still_shows(tmp_path, text):
     shown = text.removeprefix("[for Rowan] ")
-    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(text, 2)])
+    msgs, _ = thread(tmp_path, [peer(PEER + SCHED + "FYI, the slides are drawn.", 1), assistant(text, 2)])
     assert said(msgs) == [("assistant", shown)]
 
 
@@ -431,20 +428,104 @@ FOOTER_PLUS_WORDS = ["\nBoard: no change\nThanks", "\nThanks\nBoard: no change",
 
 @pytest.mark.parametrize("footer", FOOTER_ONLY)
 def test_the_stub_with_only_a_stop_hook_footer_is_not_drawn(tmp_path, footer):
-    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(STUB + footer, 2), human("Status?", 3), assistant("Drawn.", 4)])
+    msgs, _ = thread(tmp_path, [peer(PEER + SCHED + "FYI, the slides are drawn.", 1), assistant(STUB + footer, 2), human("Status?", 3), assistant("Drawn.", 4)])
     assert said(msgs) == [("user", "Status?"), ("assistant", "Drawn.")]
 
 
 @pytest.mark.parametrize("footer", FOOTER_PLUS_WORDS)
 def test_the_stub_with_a_footer_and_any_other_content_is_drawn(tmp_path, footer):
-    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(STUB + footer, 2)])
+    msgs, _ = thread(tmp_path, [peer(PEER + SCHED + "FYI, the slides are drawn.", 1), assistant(STUB + footer, 2)])
     assert said(msgs) == [("assistant", (STUB + footer).strip())]
 
 
 def test_the_stub_in_the_middle_of_other_text_is_drawn(tmp_path):
     text = "Done.\n" + STUB + "\nBoard: no change"
-    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(text, 2)])
+    msgs, _ = thread(tmp_path, [peer(PEER + SCHED + "FYI, the slides are drawn.", 1), assistant(text, 2)])
     assert said(msgs) == [("assistant", text)]
+
+
+SCHED_PEER = "Another Claude session sent a message:\n[stackshot message] from chat-timer · Sat 10:00 · to chat-test\n\n[scheduled-turn] Summarize the night."
+
+
+def test_a_queued_command_joined_to_the_owners_turn_shows_its_reply_in_order(tmp_path):
+    """Unchanged by the rule: the owner's own turn shows whole whatever joins it."""
+    lines = [human("Draw slide 4", 1), assistant("On it.", 1, stop="tool_use", tool=True), tool_result(1), queued_peer("The build is green.", 2),
+             assistant("Slide 4 is drawn; the build is green.", 3), passed(3)]
+    assert said(thread(tmp_path, lines)[0]) == [("user", "Draw slide 4"), ("assistant", "On it."), ("assistant", "Slide 4 is drawn; the build is green.")]
+
+
+def test_every_reply_of_a_scheduled_turn_shows_and_an_unprompted_turns_does_not(tmp_path):
+    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant("Filed it.", 2),
+                                peer(SCHED_PEER, 3), assistant("Night summary.", 4), follow_up("a plugin adds", 4), assistant("And the last line.", 5),
+                                peer(PEER + "Later news.", 6), assistant("Noted.", 7)])
+    assert said(msgs) == [("assistant", "Night summary."), ("assistant", "And the last line.")]
+
+
+@pytest.mark.parametrize("first", [
+    lambda: peer(SCHED_PEER, 1),
+    lambda: peer(PEER + "[scheduled-turn] Summarize the night.", 1),
+    lambda: queued_peer("[scheduled-turn] Summarize the night.", 1),
+    lambda: human("<!-- sala --> [scheduled-turn] Summarize the night.", 1),
+    lambda: queued("<!-- sala --> [scheduled-turn] Summarize the night.", 1)], ids=["stackshot message", "from line", "queued peer", "sala typed", "sala typed, queued"])
+def test_the_mark_shows_the_turn_in_every_arrival_shape(tmp_path, first):
+    msgs, _ = thread(tmp_path, [first(), assistant("Night summary.", 2)])
+    assert said(msgs) == [("assistant", "Night summary.")]
+
+
+@pytest.mark.parametrize("text", ["Please note [scheduled-turn] is a mark.", "First line.\n[scheduled-turn] second line", "scheduled-turn", "[scheduled turn] go"])
+def test_the_mark_mid_text_or_misspelled_does_not_show_the_turn(tmp_path, text):
+    msgs, _ = thread(tmp_path, [peer(PEER + text, 1), assistant("Night summary.", 2)])
+    assert msgs == []
+
+
+def test_the_mark_in_a_later_message_of_a_turn_does_not_show_it(tmp_path):
+    """Only the turn's first message counts: a second delivered message joins the open turn and changes nothing."""
+    msgs, _ = thread(tmp_path, [peer(PEER + "FYI", 1), peer(SCHED_PEER, 1), assistant("Night summary.", 2)])
+    assert msgs == []
+
+
+HELD = {"a scheduled turn": (lambda: peer(SCHED_PEER, 1), lambda t: t),
+        "a reply for the owner in an unprompted turn": (lambda: peer(PEER + "news", 1), lambda t: "[for Rowan] " + t)}
+
+
+@pytest.mark.parametrize("name", list(HELD))
+def test_an_unfinished_reply_is_held_and_one_without_its_hooks_waits_for_them_in_a_turn_that_shows_its_replies(tmp_path, monkeypatch, name):
+    first, words = HELD[name]
+    clock(monkeypatch, at(2, T.BARE_WAIT - 1))
+    msgs, _ = thread(tmp_path, [first(), assistant(words("Half a thou"), 2, stop=None)])
+    assert msgs == [], "no stop reason yet: the reply is still being written"
+    msgs, sel = thread(tmp_path, [first(), assistant(words("Noted."), 2)])
+    assert msgs == [] and sel.due() == at(2, T.BARE_WAIT), "the Stop hooks have not passed yet: the same hold as any reply"
+    clock(monkeypatch, at(2, T.BARE_WAIT + 1))
+    assert said(thread(tmp_path, [first(), assistant(words("Noted."), 2)])[0]) == [("assistant", "Noted.")]
+
+
+@pytest.mark.parametrize("name", list(HELD))
+def test_a_reply_that_passed_its_hooks_shows_and_one_a_hook_refused_gives_way_to_the_redo(tmp_path, monkeypatch, name):
+    first, words = HELD[name]
+    clock(monkeypatch, at(2, T.BARE_WAIT - 1))
+    msgs, _ = thread(tmp_path, [first(), assistant(words("Noted."), 2), passed(2)])
+    assert said(msgs) == [("assistant", "Noted.")], "the hooks passed: it shows before the wait is over"
+    msgs, _ = thread(tmp_path, [first(), assistant(words("Noted."), 2), *refusal(2), assistant(words("Noted, and the line is added."), 3), passed(3)])
+    assert said(msgs) == [("assistant", "Noted, and the line is added.")], "a reply a Stop hook refused never shows"
+
+
+HIDDEN_STARTERS = {
+    "a plugin": lambda m: follow_up("A plugin has a note.", m),
+    "a queued task notification": lambda m: queued("<task-notification><summary>a job finished</summary></task-notification>", m, origin="task-notification"),
+    "a hook line with no origin": lambda m: meta("A hook says the build is red.", m),
+}
+
+
+@pytest.mark.parametrize("name", list(HIDDEN_STARTERS))
+def test_a_plain_reply_of_a_turn_a_plugin_a_queued_task_notice_or_a_hook_started_stays_hidden(tmp_path, name):
+    msgs, _ = thread(tmp_path, [HIDDEN_STARTERS[name](1), assistant("Noted. Nothing for you; I filed it.", 2), passed(2), human("Next?", 3), assistant("Slide 2.", 4), passed(4)])
+    assert said(msgs) == [("user", "Next?"), ("assistant", "Slide 2.")]
+
+
+def test_a_scheduled_turn_does_not_show_the_stub_and_the_owners_own_turn_is_unchanged(tmp_path):
+    msgs, _ = thread(tmp_path, [peer(SCHED_PEER, 1), assistant(STUB, 2), human("[scheduled-turn] my test", 3), assistant("Plain answer.", 4)])
+    assert said(msgs) == [("user", "[scheduled-turn] my test"), ("assistant", "Plain answer.")]
 
 
 def test_the_stub_is_hidden_only_in_a_turn_the_owner_did_not_start(tmp_path):
@@ -459,7 +540,7 @@ def test_the_stub_with_a_non_text_block_is_still_drawn(tmp_path, extra):
     """Only a reply of the stub's text alone is hidden: one that also carries an image or any other block must not vanish unseen."""
     reply = assistant(STUB, 2)
     reply["message"]["content"].append(extra)
-    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), reply])
+    msgs, _ = thread(tmp_path, [peer(PEER + SCHED + "FYI, the slides are drawn.", 1), reply])
     assert [m["role"] for m in msgs] == ["assistant"]
     assert msgs[0]["uuid"] == reply["uuid"]
 
@@ -491,20 +572,20 @@ def test_the_owners_mark_lets_a_hidden_turns_reply_through_and_is_taken_off(tmp_
     assert said(msgs) == [("assistant", "Read this.")]
 
 
-def test_a_reply_that_is_only_the_mark_keeps_its_text_in_every_turn(tmp_path):
+def test_a_reply_that_is_only_the_mark_keeps_its_text_in_the_owners_turn_and_shows_nowhere_else(tmp_path):
     msgs, _ = thread(tmp_path, [peer(PEER + "news", 1), assistant("[for Rowan]", 2), human("and?", 3), assistant("[for Rowan]", 4)])
-    assert said(msgs) == [("assistant", "[for Rowan]"), ("user", "and?"), ("assistant", "[for Rowan]")]
+    assert said(msgs) == [("user", "and?"), ("assistant", "[for Rowan]")]
 
 
-def test_a_mark_in_the_middle_of_a_reply_or_for_someone_else_is_no_mark_and_the_text_stays_whole(tmp_path):
+def test_a_mark_in_the_middle_of_a_reply_or_for_someone_else_is_no_mark(tmp_path):
     msgs, _ = thread(tmp_path, [peer(PEER + "news", 1), assistant("Read this [for Rowan]", 2),
                                 peer(PEER + "more", 3), assistant("[for demo-other] Done.", 4)])
-    assert said(msgs) == [("assistant", "Read this [for Rowan]"), ("assistant", "[for demo-other] Done.")]
+    assert msgs == []
 
 
-def test_a_line_that_belongs_to_no_turn_shows_its_reply_and_a_marked_one_without_the_mark(tmp_path):
+def test_a_line_that_belongs_to_no_turn_shows_a_reply_only_when_marked(tmp_path):
     msgs, _ = thread(tmp_path, [assistant("Left over from before.", 1)])
-    assert said(msgs) == [("assistant", "Left over from before.")]
+    assert msgs == []
     msgs, _ = thread(tmp_path, [assistant("[for Rowan] Left over, for you.", 1)])
     assert said(msgs) == [("assistant", "Left over, for you.")]
 
@@ -521,11 +602,11 @@ def test_sidechain_synthetic_and_compaction_lines_are_nothing(tmp_path):
 @pytest.mark.parametrize("stop", ["end_turn", "max_tokens", "stop_sequence", "refusal"])
 def test_a_final_reply_shows_whatever_stopped_it_and_closes_its_turn(tmp_path, stop):
     msgs, sel = thread(tmp_path, [human("go", 1), assistant("half a sen", 2, stop=stop), peer(PEER + "news", 3), assistant("Noted.", 4)])
-    assert said(msgs) == [("user", "go"), ("assistant", "half a sen"), ("assistant", "Noted.")] and sel.open is False
+    assert said(msgs) == [("user", "go"), ("assistant", "half a sen")] and sel.open is False
     msgs, sel = thread(tmp_path, [peer(PEER + "news", 1), assistant("[for Rowan] half a sen", 2, stop=stop)])
     assert said(msgs) == [("assistant", "half a sen")] and sel.open is False
     msgs, _ = thread(tmp_path, [peer(PEER + "news", 1), assistant("half a sen", 2, stop=stop)])
-    assert said(msgs) == [("assistant", "half a sen")]
+    assert msgs == []
 
 
 @pytest.mark.parametrize("kind", ["no stop reason", "synthetic", "sidechain", "meta"])
@@ -571,9 +652,9 @@ def test_words_on_the_way_to_a_tool_call_lose_the_owners_mark_and_keep_the_calls
     assert all(b["kind"] == "text" for m in msgs for b in m["blocks"])
 
 
-def test_words_on_the_way_to_a_tool_call_of_a_turn_something_else_started_stay_hidden_and_its_final_reply_shows(tmp_path):
+def test_words_on_the_way_to_a_tool_call_of_a_turn_something_else_started_stay_hidden(tmp_path):
     lines = [peer(PEER + "Please review.", 1), on_the_way("Looking at it.", 1), tool_result(1), on_the_way("Still reading.", 2, True), tool_result(2)]
-    assert said(thread(tmp_path, lines + [assistant("Reviewed.", 3)])[0]) == [("assistant", "Reviewed.")]
+    assert thread(tmp_path, lines + [assistant("Reviewed.", 3)])[0] == []
     msgs, _ = thread(tmp_path, lines + [assistant("[for Rowan] Reviewed, one thing to fix.", 3)])
     assert said(msgs) == [("assistant", "Reviewed, one thing to fix.")]
     # the owner speaking into it takes the turn over: what is written after that shows, what was written before stays hidden
@@ -659,7 +740,7 @@ def test_a_turn_is_open_until_a_reply_closes_it(tmp_path):
 # ── pages ────────────────────────────────────────────────────────────────────
 def long_lines() -> list[dict]:
     """The scenario four times, with a long stretch that shows nothing in the middle and a large tool result in an owner's turn."""
-    quiet = [x for i in range(12) for x in (peer(PEER + f"item {i}", 30), on_the_way(f"Filed {i}.", 30), tool_result(30))]
+    quiet = [x for i in range(12) for x in (peer(PEER + f"item {i}", 30), assistant(f"Filed {i}.", 30))]
     big = tool_result(31)
     big["toolUseResult"] = {"stdout": "y" * 5000}
     return (scenario() + quiet + [human("read the big file", 31), assistant("Reading.", 31, stop="tool_use", tool=True), big, assistant("Read it.", 31)]
@@ -668,13 +749,13 @@ def long_lines() -> list[dict]:
 
 def long_endings() -> list[dict]:
     """The turns with no reply three times over, with stretches that show nothing between them."""
-    quiet = [x for i in range(12) for x in (peer(PEER + f"item {i}", 30), on_the_way(f"Filed {i}.", 30), tool_result(30))]
+    quiet = [x for i in range(12) for x in (peer(PEER + f"item {i}", 30), assistant(f"Filed {i}.", 30))]
     return endings_lines() + quiet + endings_lines() + endings_lines()
 
 
 def long_commands() -> list[dict]:
     """The `!` commands three times over, with stretches that show nothing between them."""
-    quiet = [x for i in range(12) for x in (peer(PEER + f"item {i}", 30), on_the_way(f"Filed {i}.", 30), tool_result(30))]
+    quiet = [x for i in range(12) for x in (peer(PEER + f"item {i}", 30), assistant(f"Filed {i}.", 30))]
     return commands_lines() + quiet + commands_lines() + commands_lines()
 
 
@@ -902,17 +983,17 @@ def test_a_held_ready_answer_is_decided_before_the_hooks_are(tmp_path, monkeypat
     answer = assistant("It is ready.", 4)
     lines = [human("go", 1), assistant("Done.", 2), passed(2), peer(PEER + "please check", 3), answer, passed(4)]
     msgs, _ = thread(tmp_path, lines)
-    assert said(msgs) == [("user", "go"), ("assistant", "Done."), ("assistant", "It is ready.")], "an unmarked answer to a delivered message shows once its hooks passed"
+    assert said(msgs) == [("user", "go"), ("assistant", "Done.")], "an unmarked answer to a delivered message stays out, hooks or not"
     # the owner's tap on a ready row is the owner's own turn (a message typed through the outbox): its answer shows once its hooks passed, and waits for them like any reply
     p = tmp_path / f"{SID}.jsonl"
     tap = "[ready-tap] 09:05 KST \uc900\ube44\ub428 · the line\n\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?"
     asked = [human("go", 1), assistant("Done.", 2), passed(2), peer(PEER + "please check", 3), assistant("Stub.", 4), passed(4), human(tap, 5), assistant("Now it is ready.", 6), passed(6)]
     write(p, asked)
     msgs = T.read_tail_page(p, SID, OWNER, 100)[0]
-    assert said(msgs) == [("user", "go"), ("assistant", "Done."), ("assistant", "Stub."), ("user", tap), ("assistant", "Now it is ready.")], "the answer to the tap shows once its hooks passed, the stub of the peer's turn shows in its place"
+    assert said(msgs) == [("user", "go"), ("assistant", "Done."), ("user", tap), ("assistant", "Now it is ready.")], "the answer to the tap shows once its hooks passed, the stub of the peer's turn stays out"
     write(p, asked[:-1])
     msgs = T.read_tail_page(p, SID, OWNER, 100)[0]
-    assert said(msgs) == [("user", "go"), ("assistant", "Done."), ("assistant", "Stub."), ("user", tap)], "and waits for them like any reply"
+    assert said(msgs) == [("user", "go"), ("assistant", "Done."), ("user", tap)], "and waits for them like any reply"
 
 
 def test_three_replies_and_two_refusals_leave_the_last(tmp_path, monkeypatch):
@@ -1092,7 +1173,7 @@ def test_a_stretch_that_shows_nothing_does_not_end_a_page_empty(tmp_path, monkey
     monkeypatch.setattr(T, "WINDOW_FIRST", 100)
     monkeypatch.setattr(T, "PAGE_BYTES", 200)
     p = tmp_path / f"{SID}.jsonl"
-    write(p, [human("first", 1), assistant("One.", 1)] + [x for i in range(80) for x in (peer(PEER + f"{i}", 2), on_the_way("Filed.", 2), tool_result(2))])
+    write(p, [human("first", 1), assistant("One.", 1)] + [x for i in range(80) for x in (peer(PEER + f"{i}", 2), assistant("Filed.", 2))])
     msgs, cursor, _, _ = T.read_tail_page(p, SID, OWNER, 5)
     assert said(msgs) == [("user", "first"), ("assistant", "One.")] and cursor == 0
 
@@ -1528,90 +1609,3 @@ def test_a_sleeping_chat_session_is_read_from_its_file_and_not_woken(tmp_path, m
     assert d["session"] == SLEEPER and d["busy"] is False
     assert said(d["messages"]) == [("user", "before you sleep"), ("assistant", "Good night.")]
     assert wake.records() == []
-
-
-# ── every reply of the session shows, whatever started the turn ──────────────
-STARTERS = {
-    "a task notification": lambda m: task(m),
-    "a peer message": lambda m: peer(PEER + "The slides are drawn.", m),
-    "a message of another session": lambda m: peer(PEER.replace("demo-other", "stackshot") + "demo#7 changed.", m),
-    "a queued peer message": lambda m: queued_peer("Another thing.", m),
-    "a line sala typed": lambda m: human("<!-- sala --> wake up", m),
-}
-
-
-@pytest.mark.parametrize("name", list(STARTERS))
-def test_a_plain_reply_of_a_turn_something_else_started_shows_in_the_chat(tmp_path, name):
-    reply = "Noted. I filed it and changed nothing else, so there is nothing to decide."
-    msgs, sel = thread(tmp_path, [human("Draw slide 1", 1), assistant("Drawn.", 1), passed(1), STARTERS[name](2), assistant(reply, 2), passed(2)])
-    assert said(msgs) == [("user", "Draw slide 1"), ("assistant", "Drawn."), ("assistant", reply)] and sel.open is False
-
-
-def test_a_queued_command_joined_to_the_owners_turn_shows_its_reply_in_order(tmp_path):
-    lines = [human("Draw slide 4", 1), assistant("On it.", 1, stop="tool_use", tool=True), tool_result(1), queued_peer("The build is green.", 2), assistant("Slide 4 is drawn; the build is green.", 3), passed(3)]
-    assert said(thread(tmp_path, lines)[0]) == [("user", "Draw slide 4"), ("assistant", "On it."), ("assistant", "Slide 4 is drawn; the build is green.")]
-
-
-def test_four_replies_in_order_a_task_turn_three_peer_turns_then_the_owners_turn(tmp_path):
-    lines = [task(1), assistant("The job finished.", 1), passed(1),
-             peer(PEER + "one", 2), assistant("Got one.", 2), passed(2),
-             peer(PEER + "two", 3), assistant("Got two.", 3), passed(3),
-             peer(PEER + "three", 4), assistant("Got three.", 4), passed(4),
-             human("What did I miss?", 5), assistant("Four things, listed above.", 5), passed(5)]
-    assert said(thread(tmp_path, lines)[0]) == [("assistant", "The job finished."), ("assistant", "Got one."), ("assistant", "Got two."), ("assistant", "Got three."),
-                                                ("user", "What did I miss?"), ("assistant", "Four things, listed above.")]
-
-
-def test_an_unfinished_reply_of_a_peer_turn_is_held_and_one_without_its_hooks_waits_for_them(tmp_path, monkeypatch):
-    clock(monkeypatch, at(2, T.BARE_WAIT - 1))
-    msgs, sel = thread(tmp_path, [peer(PEER + "news", 1), assistant("Half a thou", 2, stop=None)])
-    assert msgs == [], "no stop reason yet: the reply is still being written"
-    msgs, sel = thread(tmp_path, [peer(PEER + "news", 1), assistant("Noted.", 2)])
-    assert msgs == [] and sel.due() == at(2, T.BARE_WAIT), "the Stop hooks have not passed yet: the same hold as any reply"
-    clock(monkeypatch, at(2, T.BARE_WAIT + 1))
-    assert said(thread(tmp_path, [peer(PEER + "news", 1), assistant("Noted.", 2)])[0]) == [("assistant", "Noted.")]
-    msgs, _ = thread(tmp_path, [peer(PEER + "news", 1), assistant("Noted.", 2), *refusal(2), assistant("Noted, and the line is added.", 3), passed(3)])
-    assert said(msgs) == [("assistant", "Noted, and the line is added.")], "a reply a Stop hook refused never shows"
-
-
-# ── one test for each kind of starter that is not the owner's own message ────
-def task_notice_real(minute: int, task_id: str = "bg-7") -> dict:
-    """A subagent's or background job's notice in the shape Claude Code writes it (neutral names): a user line with origin task-notification."""
-    body = (f"<task-notification>\n<task-id>{task_id}</task-id>\n<tool-use-id>toolu_demo_{task_id}</tool-use-id>\n<output-file>/tmp/demo/{task_id}.output</output-file>\n"
-            "<status>completed</status>\n<summary>Agent \"review the draft\" completed</summary>\n<result>The draft reads well; two typos fixed.</result>\n</task-notification>")
-    return {"type": "user", "uuid": f"tn-{minute}-{task_id}", "timestamp": ts(minute), "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": body}}
-
-
-def task_notice_queued(minute: int) -> dict:
-    """The same notice, queued while the session worked: a queued_command attachment."""
-    return {"type": "attachment", "uuid": f"tq-{minute}", "timestamp": ts(minute),
-            "attachment": {"type": "queued_command", "prompt": task_notice_real(minute)["message"]["content"], "origin": {"kind": "task-notification"}, "commandMode": "task-notification"}}
-
-
-def plugin_turn(text: str, minute: int) -> dict:
-    """A turn a hook or a plugin starts (a scheduled check, a folder-watch hook): origin plugin, meta."""
-    return {"type": "user", "uuid": f"plug-{minute}", "timestamp": ts(minute), "isMeta": True, "origin": {"kind": "plugin"}, "message": {"role": "user", "content": text}}
-
-
-TURN_STARTERS = {
-    "a task notification": [task_notice_real(2)],
-    "a queued task notification": [task_notice_queued(2)],
-    "a peer message": [peer(PEER + "The slides are drawn.", 2)],
-    "a scheduled turn of a plugin": [plugin_turn("Scheduled check: the nightly sweep is due. Run it and report.", 2)],
-    "a hook's message with no origin": [meta("A folder-watch hook says: the notes folder changed since yesterday.", 2)],
-    "a line sala typed": [human("<!-- sala --> check the inbox", 2)],
-}
-
-
-@pytest.mark.parametrize("name", list(TURN_STARTERS))
-def test_the_reply_of_each_kind_of_turn_the_owner_did_not_start_shows_in_order_with_the_others(tmp_path, name):
-    lines = [human("Draw slide 1", 1), assistant("Slide 1 is drawn.", 1), passed(1), *TURN_STARTERS[name], assistant("Filed, nothing for you to decide.", 3), passed(3),
-             human("And slide 2?", 4), assistant("Slide 2 is drawn.", 4), passed(4)]
-    assert said(thread(tmp_path, lines)[0]) == [("user", "Draw slide 1"), ("assistant", "Slide 1 is drawn."), ("assistant", "Filed, nothing for you to decide."),
-                                                ("user", "And slide 2?"), ("assistant", "Slide 2 is drawn.")]
-
-
-def test_the_reply_to_a_ready_tap_shows_it_is_the_owners_own_turn(tmp_path):
-    tap = "[ready-tap] 09:05 KST ready · the draft\nAnswer now from live state, with every time relative to now."
-    lines = [task_notice_real(1), assistant("The draft is reviewed.", 1), passed(1), human(tap, 2), assistant("The draft is reviewed: two typos fixed, nothing else.", 3), passed(3)]
-    assert said(thread(tmp_path, lines)[0]) == [("assistant", "The draft is reviewed."), ("user", tap), ("assistant", "The draft is reviewed: two typos fixed, nothing else.")]
