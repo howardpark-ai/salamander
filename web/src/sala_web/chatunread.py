@@ -1,16 +1,12 @@
 """The chat session's unread replies: only the replies its owner would see (the sidebar's orange count and the read marker of that one session).
 
-The chat session (SALA_CHAT_SESSION) shows the replies of the turns its owner started, and of the timed turns (chatturns.py is the rule, chatkeep.Keeper draws the
-thread from it). The count follows the same rule, because a number the page cannot explain is worse than none. A reply counts
+The chat session (SALA_CHAT_SESSION) shows every reply it writes, whatever started the turn (chatturns.py is the rule, chatkeep.Keeper draws the thread from it,
+with `every` set as the thread's Selector sets it). The count follows the same rule, because a number the page cannot explain is worse than none. A reply counts
 when it is a reply (chatturns.reply_of: the closing text of a turn, not narration before a tool call, not a line still being written while the session works)
 and the chat view shows it:
 
-  - a reply in a turn the owner started (or spoke into),
-  - a reply in a turn something else started (another session, the board, sala, a background task, a hook) whose first message carries the scheduled-turn mark
-    (`[scheduled-turn]` at the start of its text, chatturns.is_scheduled), and
-  - a reply that opens with the owner's mark (and says more than the mark) in any other such turn.
-
-No other reply of a turn the owner did not start counts, and none moves the read marker.
+  - a reply in a turn the owner started (or spoke into), and
+  - a reply in a turn something else started (another session, the board, sala, a background task, a hook), marked or not.
 
 There is no second copy of "who started a turn": the lines are fed to chatkeep.Keeper, the state machine the chat view runs, and a reply counts when the
 Keeper draws it as a message. The owner's name is the one the view uses (config.owner_name).
@@ -42,6 +38,7 @@ CHAT_TTL = 15.0   # seconds a widened scan's answer is kept (see above)
 def _feed(lines: list[dict], owner: str, strict: bool) -> list[dict]:
     """The replies (chatturns.reply_of's {"text", "ts", "uuid"}) of `lines`, in file order, that the chat view draws for `owner`."""
     kp = CK.Keeper("", owner)
+    kp.every = True   # the count agrees with the thread: every reply of a hidden turn shows (chatthread.Selector)
     out: list[dict] = []
     for d in lines:
         shown = kp.feed(d, strict)

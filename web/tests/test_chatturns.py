@@ -388,53 +388,6 @@ def test_kept_today_counts_the_hidden_turns_since_midnight_in_the_zone():
     assert CT.kept_today(turns, OWNER, midnight) == 2   # "new one" and "new three"; the marked one is shown, the old one is yesterday
 
 
-# ---------- the scheduled-turn mark: a timed turn shows every reply, any other turn the owner did not start shows none ----------
-SCHED_SHAPES = {
-    "a stackshot message": "Another Claude session sent a message:\n[stackshot message] from chat-timer · Sat 10:00 · to chat-test\n\n[scheduled-turn] Summarize the night.",
-    "a message with a from line": "Another Claude session sent a message:\nfrom: chat-timer\n\n[scheduled-turn] Summarize the night.",
-    "a cross-session tag": 'Another Claude session sent a message:\n<cross-session-message from-name="chat-timer">[scheduled-turn] Summarize the night.',
-    "a sala notice": "Another Claude session sent a message:\n[sala notice 7 from chat-timer] [scheduled-turn] Summarize the night.",
-    "a bare mark": "[scheduled-turn] Summarize the night.",
-}
-
-
-@pytest.mark.parametrize("shape", list(SCHED_SHAPES))
-def test_the_mark_at_the_start_of_a_delivered_message_past_its_header_is_recognized(shape):
-    assert CT.is_scheduled(SCHED_SHAPES[shape]) is True
-    e = CT.classify_user(peer(SCHED_SHAPES[shape], 1))
-    assert e["by"] == "other" and e["scheduled"] is True
-
-
-@pytest.mark.parametrize("text", [
-    "Another Claude session sent a message:\nfrom: chat-timer\n\nPlease note [scheduled-turn] is a mark.",
-    "Another Claude session sent a message:\n[stackshot message] from chat-timer · Sat 10:00\n\nFirst line.\n[scheduled-turn] second line",
-    "Another Claude session sent a message:\n[stackshot message] from chat-timer · Sat 10:00 · [scheduled-turn]\n\nhello",
-    "Another Claude session sent a message:\nfrom: chat-timer\n\nscheduled-turn without the brackets",
-    "Another Claude session sent a message:\nfrom: chat-timer\n\n",
-    ""])
-def test_the_mark_anywhere_but_the_start_is_no_mark(text):
-    assert CT.is_scheduled(text) is False
-
-
-def test_a_line_sala_typed_carries_the_mark_after_its_own_and_one_without_it_does_not():
-    e = CT.classify_user(human("<!-- sala --> [scheduled-turn] morning round", 1))
-    assert e["by"] == "other" and e["src"]["kind"] == "sala" and e["scheduled"] is True
-    assert CT.classify_user(human("<!-- sala --> morning round [scheduled-turn]", 1))["scheduled"] is False
-
-
-def test_a_line_the_owner_typed_with_the_mark_stays_the_owners():
-    e = CT.classify_user(human("[scheduled-turn] my own test", 1))
-    assert e["by"] == "human" and "scheduled" not in e
-
-
-def test_a_scheduled_turn_is_no_kept_line():
-    lines = [peer(SCHED_SHAPES["a stackshot message"], 1), assistant("Done.", 2),
-             peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI", 3), assistant("ok", 4)]
-    turns = CT.build_turns(lines)
-    assert [t.scheduled for t in turns] == [True, False]
-    assert CT.kept_today(turns, OWNER, 0) == 1
-
-
 def test_read_turns_reads_a_transcript_from_the_end_and_says_when_it_reached_today(tmp_path):
     p = tmp_path / "t.jsonl"
     p.write_text("\n".join(json.dumps(d) for d in [human("hello", 1), assistant("hi", 2)]) + "\n")

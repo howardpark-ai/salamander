@@ -13,9 +13,6 @@ recognize counts as delivered):
   - a hidden turn whose whole reply is `No response requested.` (trimmed; no other case or extra word, and no image or other block beside it), alone or with only the Stop-hook footer in its known shapes (see is_stub), shows nothing and is not counted unread;
   - a hidden turn whose reply opens with the owner's mark, `[for <owner>]`, is shown as that reply alone, the mark taken off, and its kept line
     is withdrawn: {"uuid", "role": "kept", "gone": true} (the mark is never displayed, in any turn);
-  - a hidden turn whose first message carries the scheduled-turn mark (`[scheduled-turn]` at the start of the text, past the arrival header: chatturns.is_scheduled)
-    shows every reply, as a reply with the owner's mark shows, and has no kept line. No other reply of a hidden turn reaches the page; the thread and the unread
-    count run the same rule;
   - the owner speaking into a turn something else started makes it his: its kept line stays (the delivered message is on record) with "open"
     false, and everything from there on is shown;
   - the owner's `!` shell command is their message: it, its output and what the session answers to it are shown. A command that found no turn
@@ -135,7 +132,7 @@ class Keeper:
         self.turn = 0
         self.bang: bool | None = None   # the owner's `!` command whose output is still to come: whether a turn was open as it was typed
         self.stopped = False            # the turn ended with no reply: a line of the model's takes it up again
-        self.scheduled = False   # the hidden turn's first message carries the scheduled-turn mark (chatturns.is_scheduled): every reply of it shows
+        self.every = False   # every reply of a hidden turn shows as one that speaks to the owner (the thread's Selector and the unread count set it; the default Keeper keeps the kept lines)
 
     # -- the parts ---------------------------------------------------------
     def _shown(self, d: dict) -> list[dict]:
@@ -147,7 +144,7 @@ class Keeper:
         return [m]
 
     def _start(self, by: str) -> None:
-        self.by, self.open, self.replies, self.kept, self.owned, self.scheduled = by, True, 0, None, False, False
+        self.by, self.open, self.replies, self.kept, self.owned = by, True, 0, None, False
         self.turn += 1
 
     def _stop(self) -> None:
@@ -204,8 +201,7 @@ class Keeper:
             self.open = True
             return [] if self.by == "other" else self._shown(d)
         self._start("other")
-        self.scheduled = bool(e.get("scheduled"))
-        if task or self.scheduled:
+        if task:
             return []          # a hidden turn with no kept line (and no count: chatturns.kept_today); its reply for the owner still shows
         uuid = e.get("uuid") or f"kept-{e.get('ts') or self.turn}"
         src = {**e["src"], "text": e["text"], "images": e["images"]}
@@ -227,7 +223,7 @@ class Keeper:
                 return []
             self.kept["kept"]["open"] = False
             return [self._kept_copy()]
-        if self.scheduled or (self.mark.match(text) and self.mark.sub("", text, count=1).strip()):
+        if self.every or (self.mark.match(text) and self.mark.sub("", text, count=1).strip()):
             # a hidden turn that speaks to the owner: the reply alone, without the mark, and its kept line withdrawn
             m = TR.parse_line(d, self.sid)
             out: list[dict] = []

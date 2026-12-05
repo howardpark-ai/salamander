@@ -15,7 +15,6 @@ import pytest
 from starlette.testclient import TestClient
 
 from fake_stackshot import FakeStackshot
-from sala_web import motion as MO
 from sala_web import spawn as SP
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -104,19 +103,6 @@ def test_the_side_conversation_takes_the_item_as_written_for_the_cli(item):
     req = SP.validate(body, ["projects"], [])
     assert not isinstance(req, tuple), req
     assert req.item == item
-
-
-@pytest.mark.parametrize("link,num", [
-    (HOME_WEB + "/items/444", "444"),
-    ("https://home.example.test" + "/items/444", "444"),
-    (DEV_WEB + "/items/444", None),                      # another host: not the home board's sheet (it was never opened there)
-    (SAME_HOST_DEV + "/items/444", None),                # the same host, the dev board's path: the home sheet would read the home item 444
-])
-def test_a_done_links_item_sheet_number_is_the_home_boards_only(two, monkeypatch, tmp_path, link, num):
-    boards = tmp_path / "boards2.toml"
-    boards.write_text(f'[boards.demo-dev]\nweb = "{SAME_HOST_DEV}"\n[boards.far-dev]\nweb = "{DEV_WEB}"\n')
-    monkeypatch.setenv("SALA_WEB_BOARDS", str(boards))
-    assert MO.board_item(link, HOME_WEB) == num
 
 
 @pytest.mark.parametrize("path,target", [

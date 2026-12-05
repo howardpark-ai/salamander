@@ -37,7 +37,7 @@ SERVED_EN = "Decide"
 SERVED_KO = cp(0xACB0, 0xC815)                # a made-up Korean label for the renamed group
 GROUP = {"en": SERVED_EN, "ko": SERVED_KO}
 
-# the keys that carry the group's name as a parameter: the strip's line, the first list's empty line, the second list's help line (it says where a done line goes), and the
+# the keys that carry the group's name as a parameter: the strip's line, the first list's empty line, the second list's help line (it names the list that holds what waits for the owner), and the
 # entry's tooltip and chip title
 GROUP_KEYS = {"chat.strip.line", "chat.wait.none", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait.one", "ui.side.chatWait.other"}
 KEY_HEADS = ("chat.strip.", "chat.wait.none", "chat.onit.note", "ui.side.chatTip", "ui.side.chatWait")
@@ -90,7 +90,7 @@ const read = () => ({ line: chatView.ui.moveLine.textContent, aria: chatView.ui.
 function paint(c) {
   SalaI18n.setLang(c.lang);
   chatView.data = { session: "demo-one", name: "Demo", waiting: Array.from({ length: c.n }, (_, i) => ({ id: "demo#" + (i + 1) })), group: c.group,
-                    mine: Array.from({ length: c.mine || 0 }, () => ({})), motion: Array.from({ length: c.motion || 0 }, () => ({})) };
+                    motion: Array.from({ length: c.motion || 0 }, () => ({})) };
   chatView.waitOpen = !!c.open;
   chatView.waitTab = c.tab || "move";
   paintChatEntry(); paintChatWait();
@@ -136,24 +136,23 @@ def test_a_served_group_is_the_name_in_every_word_of_the_strip_in_both_languages
 
 @needs_node
 @pytest.mark.parametrize("group,lang,name", [(GROUP, "en", SERVED_EN), (GROUP, "ko", SERVED_KO), (None, "en", OWN_EN), (None, "ko", OWN_KO)])
-def test_the_second_list_s_help_line_names_the_first_list_where_a_done_line_goes(group, lang, name):
+def test_the_second_list_s_help_line_names_the_first_list_where_what_waits_for_the_owner_is(group, lang, name):
     got = run_cases([{"group": group, "lang": lang, "n": 3, "open": True, "tab": "onit"}])[0]
     assert got["note"] == (KO_T if lang == "ko" else EN_T)["chat.onit.note"].replace("{group}", name) and name in got["note"], got
     assert json.loads(got["noteVars"]) == {"group": name}, got      # the line holds the name, so the static applier never words it with a bare {group}
 
 
-# what the one (?) says, by the open list and what the first one holds: the moves (n), the done lines waiting for a confirm (mine)
-STATES = {"moves": (3, 0, "move", ["chat.wait.note"]), "moves and done lines": (3, 2, "move", ["chat.wait.note", "chat.mine.note"]),
-          "done lines": (0, 2, "move", ["chat.mine.note"]), "an empty first list": (0, 0, "move", ["chat.wait.note"]),
-          "the second list, done lines in the first": (3, 2, "onit", ["chat.onit.note"])}
+# what the one (?) says, by the open list and what the first one holds (the moves, n); there is no list of done lines to confirm
+STATES = {"moves": (3, "move", ["chat.wait.note"]), "an empty first list": (0, "move", ["chat.wait.note"]),
+          "the second list": (3, "onit", ["chat.onit.note"])}
 
 
 @needs_node
 @pytest.mark.parametrize("lang", ["en", "ko"])
 @pytest.mark.parametrize("state", STATES)
 def test_the_one_help_box_says_the_notes_of_what_the_open_list_holds(state, lang):
-    n, mine, tab, keys = STATES[state]
-    got = run_cases([{"group": None, "lang": lang, "n": n, "mine": mine, "motion": 1, "open": True, "tab": tab}])[0]
+    n, tab, keys = STATES[state]
+    got = run_cases([{"group": None, "lang": lang, "n": n, "motion": 1, "open": True, "tab": tab}])[0]
     table, own = (KO_T, OWN_KO) if lang == "ko" else (EN_T, OWN_EN)
     assert got["note"] == " | ".join(table[k].replace("{group}", own) for k in keys), (state, got)
 

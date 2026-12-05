@@ -2,10 +2,11 @@
 
 What is held:
   - the real case, rebuilt from a transcript and a stored file (fixtures/answered-peer-*): a turn that a peer's message started, a reply that opens with the
-    owner's mark, a line added during the turn that nobody marked done: the line goes, from the page and from the file, and motion.log says so;
+    owner's mark, a line added during the turn that nobody ended: the line goes, from the page and from the file, and motion.log says so;
   - a reply in another session's turn, in a turn the owner started, or in an earlier turn of that peer clears nothing;
   - a line whose answer is not visible stays: the reply is hidden (no mark, only the mark), the turn still works, or no reply is there yet;
-  - a ready line, a done line, a line with an item and a line with no trailing "(name)" keep today's behavior;
+  - a line with an item clears by the same rule; a ready line, a row of a file from before that is marked done and a line with no trailing "(name)" keep
+    today's behavior;
   - the CLI's help, docs/subcommands, the sala guide and the web README say the same rule.
 All names are invented."""
 
@@ -161,18 +162,52 @@ def test_a_row_whose_answer_is_not_visible_yet_stays(world, lines, status):
     assert world.stored() == [ROW]
 
 
-@pytest.mark.parametrize("extra", [
-    pytest.param({"ready": AT + 5}, id="ready"),
-    pytest.param({"done": AT + 5}, id="done"),
-    pytest.param({"item": "demo#12"}, id="item"),
-])
-def test_a_ready_done_or_item_row_keeps_today_s_behavior(world, extra):
-    world.store([{**ROW, **extra}])
+def test_a_ready_row_keeps_today_s_behavior(world):
+    world.store([{**ROW, "ready": AT + 5}])
+    world.transcript([_peer("p-1", AT + 30, "peer-b"), _say("r-1", AT + 90, "[for Rowan]\nThe answer.")])
+    assert [m["text"] for m in world.poll()] == [ROW["text"]]       # a ready row waits for the owner's tap
+    assert world.stored() == [{**ROW, "ready": AT + 5}] and world.log() == []
+
+
+def test_a_row_a_file_from_before_marks_done_is_shown_nowhere_and_not_touched(world):
+    world.store([{**ROW, "done": AT + 5}])
     world.transcript([_peer("p-1", AT + 30, "peer-b"), _say("r-1", AT + 90, "[for Rowan]\nThe answer.")])
     got = world.assemble()
-    shown = [m["text"] for m in got["motion"] + got["mine"] if "derived" not in m]
-    assert shown == [ROW["text"]]       # a done row waits in the owner's "my turn" list ("mine"), the others on the strip
-    assert world.stored() == [{**ROW, **extra}] and world.log() == []
+    assert [m["text"] for m in got["motion"] if "derived" not in m] == [] and "mine" not in got
+    assert world.stored() == [{**ROW, "done": AT + 5}] and world.log() == []
+
+
+ITEM_ROW = {**ROW, "item": "demo#12"}
+
+
+def test_a_row_with_an_item_clears_by_the_same_rule(world):
+    world.store([ITEM_ROW])
+    world.transcript([_peer("p-1", AT + 30, "peer-b"), _say("r-1", AT + 90, "[for Rowan]\nThe answer.")])
+    assert world.poll() == [] and world.stored() == []
+    rows = world.log()
+    assert len(rows) == 1 and rows[0][1] == "answered" and rows[0][3] == "demo#12" and rows[0][5] == "web"
+
+
+@pytest.mark.parametrize("lines,status", [
+    pytest.param([_peer("p-1", AT + 30, "peer-c"), _say("r-1", AT + 90, "[for Rowan]\nAbout something else.")], "idle", id="another session's turn"),
+    pytest.param([_human("h-1", AT + 30, "And the deck?"), _say("r-1", AT + 90, "The deck is done.")], "idle", id="a turn the owner started"),
+    pytest.param([_peer("p-1", AT + 30, "peer-b"), _say("r-1", AT + 90, "No mark, so the chat keeps it back.")], "idle", id="a hidden reply"),
+    pytest.param([_peer("p-1", AT + 30, "peer-b")], "busy", id="no reply yet"),
+    pytest.param([_peer("p-1", AT - 60, "peer-b"), _say("r-1", AT - 30, "[for Rowan]\nBefore the line was added.")], "idle", id="a reply before the line"),
+])
+def test_a_row_with_an_item_stays_when_nothing_answers_it(world, lines, status):
+    world.store([ITEM_ROW])
+    world.transcript(lines)
+    assert [m["text"] for m in world.poll(status)] == [ROW["text"]]
+    assert world.stored() == [ITEM_ROW] and world.log() == []
+
+
+def test_a_ready_row_with_an_item_stays_and_so_does_one_with_no_peer_name(world):
+    rows = [{**ITEM_ROW, "ready": AT + 5}, {"text": "Why the finish page is only a link", "at": AT + 1, "item": "demo#13"}]
+    world.store(rows)
+    world.transcript([_peer("p-1", AT + 30, "peer-b"), _say("r-1", AT + 90, "[for Rowan]\nThe answer.")])
+    assert [m["text"] for m in world.poll()] == [r["text"] for r in rows]
+    assert world.stored() == rows
 
 
 def test_a_row_with_no_trailing_name_and_a_parenthesis_in_the_middle_stay(world):
@@ -222,3 +257,4 @@ def test_the_help_and_every_doc_state_the_rule(path):
     flat = " ".join(text.split())
     assert PHRASE in flat, path
     assert "answered" in flat, path
+    assert "with or without --item," in flat.replace("`", ""), path

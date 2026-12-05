@@ -118,23 +118,11 @@ def test_a_done_line_carries_its_item_like_an_open_one_and_keeps_its_text(tmp_pa
     assert "item" not in with_item({**done, "item": "demo#9"}, known) and "item" not in with_item({"text": "t", "at": 1, "done": 2}, known)
 
 
-@needs_node
-def test_a_done_row_is_the_item_card_with_the_id_once_before_its_title():
-    got = helpers(r"""
-const flat = (n) => ({ cls: n.cls, text: n.text, href: n.href, kids: n.kids.map(flat) });
-const d = { session: "demo" };
-const item = { id: "demo#7", url: "https://example.com/things/7" };
-const open = chatWaitRow({ id: item.id, subject: "fixed the form", url: item.url }, false);
-const done = chatMineRow({ text: "fixed the form (demo#7)", at: 1, done: 2, link: "https://example.com/r", item }, d);
-const plain = chatMineRow({ text: "fixed the form (demo#7)", at: 1, done: 2 }, d);
-console.log(JSON.stringify([flat(open.kids[0].kids[0]), flat(done.kids[0].kids[0]), done.cls, flat(done.kids[0].kids[1]), flat(plain.kids[0].kids[0]), plain.cls]));
-""")
-    first, subj, cls, meta, plain, plain_cls = got
-    assert subj == first and [k["cls"] for k in subj["kids"]] == ["wait-id", "wait-link"] and subj["kids"][1]["text"] == "fixed the form"
-    assert cls.split() == ["wait-row", "mine-row"] and meta["cls"] == "wait-meta"
-    assert [k["cls"] for k in meta["kids"]] == ["mine-state", "wait-link mine-result", "mine-acts"]
-    assert [k["cls"] for k in meta["kids"][2]["kids"]] == ["mine-reply", "mine-confirm"]
-    assert [k["cls"] for k in plain["kids"]] == ["wait-title"] and plain["kids"][0]["text"] == "fixed the form (demo#7)" and plain_cls.split() == ["wait-row", "mine-row"]
+def test_no_done_row_is_drawn_for_the_owner_and_nothing_is_left_to_confirm():
+    """The page has no card for a done line and no confirm call; the count of moves is the first list's length alone."""
+    assert "chatMineRow" not in APP_JS and "confirmMine" not in APP_JS and "/api/chat/motion/confirm" not in APP_JS
+    assert "const chatMoveCount = (d) => (d.waiting || []).length;" in APP_JS
+    assert "d.mine" not in APP_JS
 
 
 @needs_node

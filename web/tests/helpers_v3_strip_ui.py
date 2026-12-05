@@ -18,8 +18,6 @@ LONGEST = "Decide which venue the whole group books for the autumn offsite, then
 
 FRAME_ORIGIN = "http://127.0.0.1:1"          # nothing listens: the row's frame is made, and loads nothing
 
-RESULT = "https://example.com/results/4"
-
 # api/chat (the strip) answers window.__chat, which a test changes; the rest of the page talks to the real server
 STUB = """(() => { if (window.top !== window) return; const real = window.fetch.bind(window); window.__chat = %s;
   window.fetch = (u, o) => String(u) === 'api/chat' ? Promise.resolve(new Response(JSON.stringify(window.__chat), { headers: { 'Content-Type': 'application/json' } })) : real(u, o); })()"""
@@ -27,14 +25,13 @@ STUB = """(() => { if (window.top !== window) return; const real = window.fetch.
 
 def world(now: int) -> dict:
     """Two moves (the first can be answered: its address is a board item's page), three lines of the second list (one of them with the longest title and
-    one with no board item) and one done line."""
+    one with no board item)."""
     return api_chat(
         waiting=[{"id": "demo#5", "subject": "Approve the demo budget", "url": FRAME_ORIGIN + "/items/5"},
                  {"id": "demo#6", "subject": "Pick a venue", "url": "https://example.com/moves/6"}],
         motion=[{"text": LONGEST, "at": now - 7200, "item": {"id": "demo#7", "url": "https://example.com/moves/7"}},
                 {"text": "Book the room", "at": now - 300, "item": {"id": "demo#8", "url": "https://example.com/moves/8"}},
-                {"text": "Draw slide 4", "at": now - 20}],
-        mine=[{"text": "Compare the two venues", "at": now - 900, "done": now - 600, "link": RESULT}])
+                {"text": "Draw slide 4", "at": now - 20}])
 
 
 def open_v3(browser, served, monkeypatch, size, dark=False, path="v3/chat", doc=None) -> None:

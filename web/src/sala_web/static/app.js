@@ -416,7 +416,7 @@ function chatSessionName() {
 }
 const chatEntryOn = () => !!(chatView.data && chatView.data.configured);
 // the owner's count in the first list: his moves (stackshot's list) and the session's done lines waiting for his confirm (api/chat `mine`)
-const chatMoveCount = (d) => (d.waiting || []).length + (d.mine || []).length;
+const chatMoveCount = (d) => (d.waiting || []).length;
 // the session row the entry stands for: hidden from the list while the entry exists
 const isChatRow = (s) => !!s && s.chat === true && chatEntryOn();
 const chatSelected = () => { const s = state.selected && state.byName.get(state.selected); return inChatView(s); };
@@ -582,12 +582,11 @@ function buildChatStrip() {
   $("#chat-strip").replaceChildren(kept);
   chatView.ui = { waitList, waitNote, moveNone, onitNote, wait, onit, onitSum, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, lateDot, swText, countEl };
 }
-// the lines of the open list's (?), each [key] or [key, vars]: the second list has its own note, which names the first list (where a done line goes); the
-// first has the note on the owner's moves, the note on the done lines to confirm, or both, by what the list holds (with nothing in it, the one on the moves)
+// the lines of the open list's (?), each [key] or [key, vars]: the second list has its own note, which names the first list; the
+// first has the note on the owner's moves
 function chatHelpParts(group) {
   if (chatView.waitTab === "onit") return [["chat.onit.note", { group }]];
-  const d = chatView.data || {}, moves = (d.waiting || []).length, done = (d.mine || []).length;
-  return [...(moves || !done ? [["chat.wait.note"]] : []), ...(done ? [["chat.mine.note"]] : [])];
+  return [["chat.wait.note"]];
 }
 // the box says each line on its own, built anew only when the lines change, so a read leaves an open box alone (SalaI18n.apply re-words the lines on a
 // language change); the (?) has one name for every list
@@ -778,49 +777,6 @@ function refreshChatOnit() {
   paintChatWait();
 }
 setInterval(refreshChatOnit, 60000);
-// a done line of the session's own, in the owner's list: its text, "done", the result (the given link, else a jump to the reply's place in the chat), a reply
-// button (the composer's next message answers this line) and the confirm button. The link is the server's (lib/motion.py takes only https, a path or one of this page's anchors); all of it is set as text or as an attribute value, never as markup.
-function chatMineRow(m, d) {
-  const meta = [el("span", { class: "mine-state", ...tx("chat.mine.done") })];
-  if (m.link) {
-    const web = m.link.startsWith("https://");
-    meta.push(el("a", { class: "wait-link mine-result", href: m.link, text: tl("chat.mine.result"), ...(m.boardItem ? { "data-board-item": m.boardItem } : {}), ...(web ? { target: "_blank", rel: "noopener noreferrer" } : {}) }));
-  } else if (m.jump) {
-    const go = el("button", { type: "button", class: "wait-link mine-result", text: tl("chat.mine.result") });
-    go.addEventListener("click", () => openAt(d.session, m.jump.uuid, { pos: m.jump.pos, session: m.jump.session, chat: true }));
-    meta.push(go);
-  }
-  const ok = el("button", { type: "button", class: "mine-confirm", ...tx("chat.mine.confirm") });
-  ok.addEventListener("click", () => confirmMine(d.session, m));
-  const reply = el("button", { type: "button", class: "mine-reply", ...tx("chat.mine.reply"), ...tx("chat.mine.replyTip", null, "title") });
-  reply.addEventListener("click", () => { setReplyRef(d.session, { text: m.text, at: m.at }); clearStatus(); focusEnd(); });
-  meta.push(el("span", { class: "mine-acts" }, reply, ok));
-  // the item's card in its plain form (chatWaitRow, as a row of the second list): the item's id once, as the label before the title, the title the link to the item
-  const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
-  row.classList.add("mine-row");
-  row.wline.append(el("span", { class: "wait-meta" }, ...meta));
-  return row;
-}
-// the owner's confirm: the server removes the line (POST, the same guard as the other posts). A refusal (already confirmed, no such line) or a failure says so, and the list is read again.
-// One confirm a line: a second press while it is on its way, or while its row waits for the read that takes it off, posts nothing; after a failure the line can be pressed again
-async function confirmMine(session, m) {
-  const u = chatView.ui, key = JSON.stringify([m.text, m.at, m.done]);
-  if (chatView.confirming.has(key)) return;
-  chatView.confirming.add(key);
-  u.waitNote.textContent = "";
-  try {
-    const r = await apiFetch("api/chat/motion/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: m.text, at: m.at }) }, { tries: 1 });
-    if (r.ok) {
-      const ref = replyRef(session);
-      if (ref && ref.text === m.text && ref.at === m.at) setReplyRef(session, null);
-      loadChatMarks();
-      return;
-    }
-  } catch { /* the failure is said below */ }
-  chatView.confirming.delete(key);
-  u.waitNote.textContent = tl("chat.mine.fail");
-  loadChatMarks();
-}
 // the board ids a tap's bubble links (tapBubble): a row of a list gives its item's address
 const tapRefUrls = new Map();
 function chatWaitRow(w, tagNew = true) {
@@ -847,7 +803,7 @@ function paintChatStrip() {
   if (!chatView.ui) buildChatStrip();
   // the lists are rebuilt only when what they draw from changed (the language and the "new" marks are part of it; chatView.drawn = "" forces a draw): a rebuild
   // puts their scroll back to the top. Everything else below is set at every call, as chatSync hides parts of the strip that only this puts back.
-  const u = chatView.ui, key = JSON.stringify([SalaI18n.lang, d.session, d.name, d.group, d.waiting, d.mine, d.motion, (d.waiting || []).map((w) => chatView.fresh.has(w.id))]);
+  const u = chatView.ui, key = JSON.stringify([SalaI18n.lang, d.session, d.name, d.group, d.waiting, d.motion, (d.waiting || []).map((w) => chatView.fresh.has(w.id))]);
   let scrolls = [];
   if (key !== chatView.drawn) {
     chatView.drawn = key;
@@ -858,13 +814,6 @@ function paintChatStrip() {
     // chatanswer.js draws these rows itself, so one of them can hold the item's answer frame
     if (window.SalaAnswerFrame) SalaAnswerFrame.strip(u.waitList, waiting, chatWaitRow);
     else u.waitList.replaceChildren(...waiting.map((w) => chatWaitRow(w)));
-    // the done lines follow the owner's moves, in the same list (strip() keeps only the moves' rows, so these are put after it). With a move to answer the list
-    // is a flex column that strip() orders by a number on each of its rows, so a done row takes the number after the last move's: with none it would sort among them
-    for (const m of d.mine || []) {
-      const row = chatMineRow(m, d);
-      row.style.order = String(waiting.length);
-      u.waitList.append(row);
-    }
     const now = Date.now();
     u.onitList.replaceChildren(...(d.motion || []).map((m) => chatBackRow(m, now)));
   }
@@ -4668,18 +4617,9 @@ function setReplyRef(name, ref) {
   } catch { /* storage unavailable */ }
   paintReplyRef();
 }
-// With each read of api/chat: a reference whose done line is no longer listed (confirmed here or on another device) goes, as does one of a session
-// that is not, or is no longer, the chat session. One that Edit gave back from a message the server had (`back`) stays while its session is the
-// chat session and its line is not listed (its own reply took it); once a read lists the line again, it is a reference like any other.
+// With each read of api/chat: a reference is dropped (no list holds a line a reply could answer now).
 function dropGoneReplyRef(d) {
-  for (const name of new Set([d.session, state.selected])) {
-    const ref = replyRef(name);
-    if (!ref) continue;
-    const here = d.configured && name === d.session;
-    const listed = here && (d.mine || []).some((m) => m.text === ref.text && m.at === ref.at);
-    if (listed && ref.back) setReplyRef(name, { text: ref.text, at: ref.at });
-    else if (!listed && !(here && ref.back)) setReplyRef(name, null);
-  }
+  for (const name of new Set([d.session, state.selected])) if (replyRef(name)) setReplyRef(name, null);
 }
 function paintReplyRef() {
   const ref = replyRef(state.selected);

@@ -113,6 +113,15 @@ def test_the_id_as_another_kind_or_for_another_session_is_no_delivery(world, kin
     assert world.stored() == [ROW]
 
 
+def test_a_row_with_an_item_clears_when_the_log_has_the_reply_and_stays_when_it_has_not(world):
+    item_row = {**ROW, "item": "demo#12"}
+    world.store([item_row])
+    world.said("u-old", AT - 3600)
+    assert world.poll() == [ROW["text"]] and world.stored() == [item_row] and not world.logged()   # the log speaks for the row and has no r-1
+    world.said("r-1", AT + 100)
+    assert world.poll() == [] and world.stored() == [] and world.logged()
+
+
 def test_a_later_report_clears_the_row_on_the_next_poll(world):
     world.said("u-old", AT - 3600)
     assert world.poll() == [ROW["text"]]
