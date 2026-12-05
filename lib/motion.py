@@ -68,7 +68,10 @@ The chat session is the one SALA_CHAT_SESSION names, read at each command the wa
 takes it off the list, in every session. A file from before that, with a done line in it, loses the line at the next write.
 
 The item-closed notice (`notify`) reads each item with stackshot's `client.py get item-record <id>` (this machine's token, as every other read of
-the board here: nothing new to configure) and tells a session through the same inbox push the CI-run poller uses (lib/cipoll-tell.sh: exit 0 delivered, 2 not
+the board here: nothing new to configure; an item of a board of the boards file (SALA_WEB_BOARDS, else $XDG_CONFIG_HOME/stackshot/boards.toml, read by
+web/src/sala_web/itemref.py) is read on that board with its own address and token, put in the client's environment and in no log line, and the notice
+names the item with its board, `name#7`; a board that does not answer is said once as not reached with the class of why (no answer, refused sign-in, no
+token file) and the other boards' items are still read) and tells a session through the same inbox push the CI-run poller uses (lib/cipoll-tell.sh: exit 0 delivered, 2 not
 live, 3 paused, 4 no inbox). A line is marked told (or nudged) only after the push was delivered, under the lock and only if it is still the same open line (with the same item for told); a
 failed or refused push marks nothing and is tried again at the next pass. One pass at a time: a second one that starts while one runs does nothing.
 
@@ -313,6 +316,56 @@ def log(msg):
     print("motion notify: " + msg, flush=True)
 
 
+def board_kit():
+    """The one reader of the boards file (web/src/sala_web/itemref.py, with board.py's token and address reading), or None when it cannot be loaded
+    (then every item is read from this machine's own board, as before). -> (board, itemref, home board's name)."""
+    try:
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web", "src"))
+        from sala_web import board, itemref, config
+        return board, itemref, (config.home_board_name() or "board")
+    except Exception:   # noqa: BLE001 - the notice then reads the one board it always read
+        return None
+
+
+class Where:
+    """Where one item is read and how it is called: `key` the board ("" = this machine's own), `label` the board's name for a log line, `shown` the item id as
+    the notice names it (with more than one board never bare: `name#7`), `item` what the client is asked for, `env` the client's own environment
+    (the board's address and token, never logged) or None, `down` the reason class when this machine has no usable setup for the board, `unlisted` when the
+    reference names a board the file does not list."""
+
+    def __init__(self, key, label, shown, item, env=None, down=None, unlisted=False):
+        self.key, self.label, self.shown, self.item, self.env, self.down, self.unlisted = key, label, shown, item, env, down, unlisted
+
+
+def locate(item, kit=None):
+    """The board `item` (a stored reference: `7`, `s7`, `name#7`, `name#s7`) is read on. With no boards file it is always this machine's own, read as given."""
+    kit = kit or board_kit()
+    others = kit[1].other_boards() if kit else {}
+    if not others:
+        return Where("", "", item, item)
+    board, ir, home = kit
+    ref = ir.parse(item)
+    route = ir.Boards(others).route(ref) if ref else None
+    if ref is not None and route is None:
+        return Where("?" + item, ref.board or "?", item, item, unlisted=True)
+    if route is None or route.board is None or route.board.name == home:
+        legacy = ref is not None and ref.board in ("", "board")   # a bare id, or the older `board#N` a bare number is stored as
+        return Where("", home, "%s#%s%s" % (home, ref.letter, ref.number) if legacy else item, item)
+    try:
+        token, base = board.board_target(route.board)
+    except board.ConfigError as e:
+        return Where(route.board.name, route.board.name, route.id, route.id, down=board.reason_of(e))
+    return Where(route.board.name, route.board.name, route.id if "#" in route.id else "%s#%s" % (route.board.name, route.id), route.id,
+                 env=dict(os.environ, STACKSHOT_URL=base, STACKSHOT_CLIENT_PASS=token))
+
+
+def reason_class(detail):
+    """The class of why a board was not read, from the client's one-line failure ("[401] ...", "[0] URLError ..."): refused sign-in (401, 403) or no answer."""
+    m = re.search(r"\[(\d{3})\]", detail or "")
+    return "refused sign-in" if m and m.group(1) in ("401", "403") else "no answer"
+
+
 def read_item(cmd, item, timeout=ITEM_TIMEOUT):
     """The board's word on one item through the item-read command. -> ("completed" | "open" | "unknown" | "unreadable", detail). A completed item has
     status "completed" in its stored record. "unknown" is the board's own no (404 or 400: it names no item); anything else that is not a record
@@ -320,10 +373,11 @@ def read_item(cmd, item, timeout=ITEM_TIMEOUT):
     return read_item_record(cmd, item, timeout)[:2]
 
 
-def read_item_record(cmd, item, timeout=ITEM_TIMEOUT):
-    """read_item, and the item's mover as its record names it (record.metadata.mover, a session's name; "" when the record names none) as the third part."""
+def read_item_record(cmd, item, timeout=ITEM_TIMEOUT, env=None):
+    """read_item, and the item's mover as its record names it (record.metadata.mover, a session's name; "" when the record names none) as the third part.
+    `env`: the client's environment when the item is on another board (locate())."""
     try:
-        r = subprocess.run(cmd + [item], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+        r = subprocess.run(cmd + [item], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, env=env)
     except (OSError, subprocess.TimeoutExpired) as e:
         return "unreadable", type(e).__name__, ""
     out = (r.stdout or "").strip()
@@ -380,16 +434,18 @@ def rendered_since(session, at):
     return n
 
 
-def notice_text(session, row, number, shown=None):
-    if shown == 0:
+def notice_text(session, row, number, drawn=None, item=None):
+    """The item-closed notice. `drawn`: how many messages of the session the chat drew since the line was added (None: the log cannot say). `item`: the item as
+    the board names it (`name#7`), else the line's own."""
+    if drawn == 0:
         return ("[sala motion] Your \"On it\" line %d (%s) is still open although its item %s is closed, and the chat's delivered log shows that no message of yours "
                 "has been drawn on the owner's screen since the line was added: the answer was not delivered. Give the answer in the chat now, then mark the line done with `salamander motion done %d`. "
                 "(An automatic message from salamander, not from the owner. It is sent once for this line and item, and salamander never removes the line itself.)"
-                % (number, row["text"], row["item"], number))
+                % (number, row["text"], item or row["item"], number))
     return ("[sala motion] Your \"On it\" line %d (%s) is still open although its item %s is closed, so an answer was probably missed: "
             "if you already gave the answer in the chat, mark the line done now with `salamander motion done %d`; otherwise give the answer in the chat now, then mark it done. "
             "(An automatic message from salamander, not from the owner. It is sent once for this line and item, and salamander never removes the line itself.)"
-            % (number, row["text"], row["item"], number))
+            % (number, row["text"], item or row["item"], number))
 
 
 def span(seconds):
@@ -475,33 +531,54 @@ def notify(only, dry):
             log("the board cannot be read (no stackshot client.py on this machine: SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR); %d line(s) with an item not checked, no item notice sent" % len(work))
         elif work:
             state = {}
+            place = {}      # item -> locate() (the board it is on)
+            down = set()    # the boards (locate().key) that did not answer in this pass: said once, their items left for the next pass, the other boards' still read
+            kit = board_kit()
             for session, row, number in work:
                 item = row["item"]
+                if item not in place:
+                    place[item] = locate(item, kit)
+                w = place[item]
+                if w.unlisted:
+                    if item not in state:
+                        state[item] = ("unlisted", "")
+                        log("%s: item %s is on a board this machine does not list; nothing sent" % (session, w.shown))
+                    continue
+                if w.key in down:
+                    continue
                 if item not in state:
-                    state[item] = read_item(item_cmd, item)
-                    if state[item][0] == "unreadable":
+                    if w.down:
+                        state[item] = ("unreadable", "", w.down)
+                    else:
+                        v, why, _mover = read_item_record(item_cmd, w.item, ITEM_TIMEOUT, w.env)
+                        state[item] = (v, why, reason_class(why) if v == "unreadable" else "")
+                if state[item][0] == "unreadable":
+                    down.add(w.key)
+                    if w.label:
+                        log("the board cannot be read (%s: not reached, %s%s); no item notice sent for its items" % (w.label, state[item][2], (": " + state[item][1]) if state[item][1] else ""))
+                    else:
                         log("the board cannot be read (%s); no item notice sent, the check stops here" % state[item][1])
-                        break
-                verdict, why = state[item]
+                    continue
+                verdict, why = state[item][:2]
                 if verdict == "unknown":
-                    log("%s: item %s is not known to the board; nothing sent" % (session, item))
+                    log("%s: item %s is not known to the board; nothing sent" % (session, w.shown))
                     continue
                 if verdict != "completed":
                     continue
                 # the delivered log only words the notice (notice_text): it is always sent, as before the log. Any message of the chat session drawn since the line
-                # is too weak a sign of delivery to hold it back (an active chat always has one); no data in the log leaves shown None and the old text.
-                shown = rendered_since(session, row["at"])
+                # is too weak a sign of delivery to hold it back (an active chat always has one); no data in the log leaves drawn None and the old text.
+                drawn = rendered_since(session, row["at"])
                 due.add((session, row["text"]))
                 if dry:
-                    log("would tell %s: line %d (%s) is still open although item %s is closed" % (session, number, row["text"], item))
+                    log("would tell %s: line %d (%s) is still open although item %s is closed" % (session, number, row["text"], w.shown))
                     continue
-                ok, why = send(tell_cmd, session, notice_text(session, row, number, shown))
+                ok, why = send(tell_cmd, session, notice_text(session, row, number, drawn, w.shown))
                 if not ok:
-                    log("%s: not told about item %s (%s); tried again at the next pass" % (session, item, why))
+                    log("%s: not told about item %s (%s); tried again at the next pass" % (session, w.shown, why))
                 elif mark_told(d, session, row["text"], item, t):
-                    log("told %s: line %d (%s) is still open although item %s is closed" % (session, number, row["text"], item))
+                    log("told %s: line %d (%s) is still open although item %s is closed" % (session, number, row["text"], w.shown))
                 else:
-                    log("told %s about item %s, but the line changed meanwhile and carries no mark" % (session, item))
+                    log("told %s about item %s, but the line changed meanwhile and carries no mark" % (session, w.shown))
         for session, row, number in stale:
             if (session, row["text"]) in due:
                 continue
@@ -643,10 +720,12 @@ def main(argv):
     if verb in ("add", "done", "ready", "drop") and len(rest) != 1:
         die("sala motion %s takes one argument (quote the line)" % verb, 2)
 
+    w = None
     closed = False   # `add --item`: the board says the item is already completed (said after the add; the add never waits on the board for more than ADD_ITEM_TIMEOUT)
     if verb == "add" and item is not None:
         item_cmd = shlex.split(os.environ.get("SALA_MOTION_ITEM_CMD", ""))
-        verdict, _why, mover = read_item_record(item_cmd, item, ADD_ITEM_TIMEOUT) if item_cmd else ("unreadable", "", "")
+        w = locate(item) if item_cmd else None
+        verdict, _why, mover = ("unreadable", "", "") if w is None or w.down or w.unlisted else read_item_record(item_cmd, w.item, ADD_ITEM_TIMEOUT, w.env)
         closed = verdict == "completed"
         if verdict == "open" and mover.endswith(LEAD_SUFFIX) and mover != chat_session() and not asked:
             die(LEAD_REFUSAL % item, 2)   # before any write: nothing is added or changed
@@ -697,7 +776,7 @@ def main(argv):
                 event(d, "add", name, text, item)
                 print("motion: already listed, its item is now %s (%d of %d open)" % (item, len(lines), MAX_LINES))
                 if closed:
-                    print(CLOSED_NOTICE % item)
+                    print(CLOSED_NOTICE % (w.shown if w else item))
                 return 0
             if same:
                 print("motion: already listed, nothing changed (%d of %d open)" % (len(lines), MAX_LINES))
@@ -712,7 +791,7 @@ def main(argv):
             event(d, "add", name, text, item)
             print("motion: added (%d of %d open): %s" % (len(lines), MAX_LINES, text))
             if closed:
-                print(CLOSED_NOTICE % item)
+                print(CLOSED_NOTICE % (w.shown if w else item))
             return 0
         # done (and ready and drop, which pick the line the same way)
         want = rest[0].strip()

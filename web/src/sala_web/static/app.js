@@ -803,7 +803,7 @@ function paintChatStrip() {
   if (!chatView.ui) buildChatStrip();
   // the lists are rebuilt only when what they draw from changed (the language and the "new" marks are part of it; chatView.drawn = "" forces a draw): a rebuild
   // puts their scroll back to the top. Everything else below is set at every call, as chatSync hides parts of the strip that only this puts back.
-  const u = chatView.ui, key = JSON.stringify([SalaI18n.lang, d.session, d.name, d.group, d.waiting, d.motion, (d.waiting || []).map((w) => chatView.fresh.has(w.id))]);
+  const u = chatView.ui, key = JSON.stringify([SalaI18n.lang, d.session, d.name, d.group, d.waiting, d.motion, d.notReached, (d.waiting || []).map((w) => chatView.fresh.has(w.id))]);
   let scrolls = [];
   if (key !== chatView.drawn) {
     chatView.drawn = key;
@@ -814,6 +814,13 @@ function paintChatStrip() {
     // chatanswer.js draws these rows itself, so one of them can hold the item's answer frame
     if (window.SalaAnswerFrame) SalaAnswerFrame.strip(u.waitList, waiting, chatWaitRow);
     else u.waitList.replaceChildren(...waiting.map((w) => chatWaitRow(w)));
+    // a board the feeds could not read is said, with the class of why: never left out unsaid (the items it had are the last ones read)
+    const reasonKey = { "no answer": "chat.board.reason.noanswer", "refused sign-in": "chat.board.reason.refused", "no token file": "chat.board.reason.notoken" };
+    for (const nr of d.notReached || []) {
+      const note = el("div", { class: "wait-board-note", text: tl("chat.board.notReached", { board: nr.board, reason: tl(reasonKey[nr.reason] || "chat.board.reason.noanswer") }) });
+      note.style.order = String(waiting.length);
+      u.waitList.append(note);
+    }
     const now = Date.now();
     u.onitList.replaceChildren(...(d.motion || []).map((m) => chatBackRow(m, now)));
   }

@@ -356,7 +356,7 @@ def _row_ref(row: dict) -> str:
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int,
              motion_dir: Path, board_doc: dict, cache: dict, your_move: list[dict] | None = None, group: dict | None = None, web_base: str = "",
              taps: dict[tuple[str, int], bool] | None = None, answers: bool = False, answered_out: list | None = None,
-             rendered_dir: Path | None = None) -> dict:
+             rendered_dir: Path | None = None, not_reached: list[dict] | None = None) -> dict:
     """The whole answer of GET /api/chat for the configured session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts). `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
@@ -366,7 +366,8 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     `tapped` (the page says "Waiting" on it), and one whose turn the session has read is left out (its line is removed when the turn is read, outbox
     delivery; this covers the moment between, and a removal that failed). `answers`: also leave out the ready rows the chat has answered (`answered`),
     and add their (text, at) to `answered_out` when a list is given (the caller removes those lines for good). `rendered_dir`: sala's state directory, with the delivered
-    log (chatrendered.py): a stored line the chat answered is taken off only when the log shows the answer was drawn (chatanswer.py); None: the transcript alone."""
+    log (chatrendered.py): a stored line the chat answered is taken off only when the log shows the answer was drawn (chatanswer.py); None: the transcript alone.
+    `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid."""
     kept_today, kept_lines, floor, asks = 0, 0, False, ()
     counts = cache.setdefault("counts", {})
     present = "absent"
@@ -416,4 +417,4 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,
-            "motion": motion}
+            "motion": motion, **({"notReached": list(not_reached)} if not_reached else {})}

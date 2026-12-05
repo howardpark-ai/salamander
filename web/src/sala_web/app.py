@@ -829,10 +829,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return r if r is not None else usage.anchor()
     lane_hours = LD.Record(settings.state_dir / LD.HOURS_FILE)   # the aws lanes' dollars per hour, written by the daily job (lanedays.py)
     # the board items of every live session: one round of client-API reads a minute, served from the cache
+    def feed_sources() -> list:
+        """The boards the feeds read: this machine's own, then every one of the boards file (itemref.py), asked again at each refresh so a board added to the file is read."""
+        return B.sources(settings.home_board or "board", settings.stackshot_token, settings.stackshot_url, settings.stackshot_web, IR.other_boards())
     board = B.BoardCache(settings.stackshot_token, settings.stackshot_url, settings.stackshot_web,
-                         settings.state_dir / "board-items.json")
-    # the owner's whole Your move list for the chat session's strip (yourmove.py): one background read per 30 s with the same token
-    your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json")
+                         settings.state_dir / "board-items.json", sources=feed_sources)
+    # the owner's whole Your move list for the chat session's strip (yourmove.py): one background read per 30 s, of each board
+    your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json", home_name=settings.home_board or "board")
     # one board item for the v3 item panel (itempanel.py): read on request with the same token, a copy kept per key
     item_reader = IP.ItemReader(settings.stackshot_token, settings.stackshot_url)
     canvas_reader = CVP.CanvasReader(item_reader)       # the item sheet's inline canvas (previewpanel.py): 3 s, kept 5 s
@@ -957,7 +960,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
             motion_dir=settings.motion_dir, board_doc=board_doc, cache=chat_cache, your_move=your_move, group=group, web_base=settings.stackshot_web,
-            taps=taps, answers=answers, answered_out=answered_out, rendered_dir=settings.sala_state_dir))
+            taps=taps, answers=answers, answered_out=answered_out, rendered_dir=settings.sala_state_dir,
+            not_reached=B.not_reached(board_doc, {"boards": your_move_cache.statuses()})))
 
     async def _is_open_ready_row(name: str, line: str, at: int, ready: int) -> bool:
         """Whether (line, at) is a ready row the strip shows now with this ready time: a stored open ready line, or the current derived ready row."""
