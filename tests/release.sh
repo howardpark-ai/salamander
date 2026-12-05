@@ -33,6 +33,9 @@
 # still names the first run; never retried: any other removal reason or none, never shown, closed, the wait running out, a refused enqueue, a deploy failure,
 # a head that moved, a PR closed, merged, draft, conflicting, of unknown mergeability or unreadable, head checks not green, the queue off or unreadable, a merge
 # group not built from the head or showing no failed job; no line before the last holds 'done:' or 'FAILED', which log waiters stop at.
+# The conflict mend (docs/merge-queues.md, docs/test-coverage/2026-12-06-release-conflict-mend.md), against a local bare repository as origin: a conflict only in generated files (main's
+# .github/single-writer-files) is mended once per release and pushed plainly, at the first look or after a queue removal for merge_conflict; a hand-written file in the conflict, a fork,
+# a rejected push, a generator that fails or touches a hand-written file, the switch off, and a second conflict are refused with nothing pushed.
 # Not checked: the systemd-run start (a real user unit), the real gh and deploy.sh.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -43,7 +46,8 @@ export SALA_STACKSHOT_DIR= XDG_STATE_HOME="$HOME/state"   # empty: nothing is se
 trap 'rm -rf "$HOME"' EXIT
 export FAKE_DIR="$HOME/fake"; mkdir -p "$FAKE_DIR"
 export STACKSHOT_CLIENT="$HOME/client.py"
-export SALA_RELEASE_POLL=1 SALA_RELEASE_WAIT=3 SALA_RELEASE_GRACE=1 SALA_RELEASE_GH_TTL=0   # TTL 0: every look asks GitHub (the fake); the cache cases below set their own
+export SALA_RELEASE_MEND=off   # the conflict mend talks to git's origin (a made-up url here): only its own cases below turn it on, against a local bare repository
+export SALA_RELEASE_POLL=1 SALA_RELEASE_WAIT=3 SALA_RELEASE_GRACE=1 SALA_RELEASE_GH_TTL=0  # TTL 0: every look asks GitHub (the fake); the cache cases below set their own
 
 cat > "$HOME/bin/gh" <<'FAKE'
 #!/bin/bash
@@ -53,6 +57,7 @@ last() { local n="$2"; while [ "$n" -gt 0 ] && [ ! -f "$FAKE_DIR/$1.$n.json" ]; 
 case "$1 $2" in
     "pr view") if [[ "$*" == *--jq* ]]; then cat "$FAKE_DIR/mergeoid" 2>/dev/null; exit 0; fi   # the merge commit asked for by itself: what the test put in mergeoid (nothing: GitHub names none)
                if [[ "$*" == *isDraft* ]]; then n=$(nth view2); [ -f "$FAKE_DIR/view2.$n.json" ] || n=$(last view2 "$n"); cat "$FAKE_DIR/view2.$n.json"; exit; fi   # the re-read before the one retry of the queue
+               if [[ "$*" == *"--json headRefOid,state"* ]]; then printf '{"state":"OPEN","headRefOid":"%s"}\n' "$(git -C "${FAKE_BARE:-/nonexistent}" rev-parse refs/heads/b 2>/dev/null)"; exit; fi   # the conflict mend's wait for the PR head to move: the head of branch b in the fake origin (FAKE_BARE)
                cat "$FAKE_DIR/view.json"; exit ;;
     "run list") if [[ "$*" == *"--event merge_group "* ]]; then   # the sweep's reads: runs.queued.json / runs.in_progress.json (default []); only the merge_group event is ever asked for
                     st="$*"; st="${st#*--status }"; st="${st%% *}"; [ -e "$FAKE_DIR/runsfail" ] && exit 1; cat "$FAKE_DIR/runs.$st.json" 2>/dev/null || echo '[]'; exit 0; fi
@@ -950,6 +955,104 @@ release --run 82
 reset; mqon; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; gq 1 OPEN - QUEUED 1; gq 2 MERGED "$QSHA"; qent "$LIVE"; runs queued "144:$DROP:60"; : > "$FAKE_DIR/hangq"
 SALA_SWEEP_GH_TIMEOUT=1 release --run 82
 [ "$rc" = 0 ] && called "^deploy.sh $" && ok "a hanging sweep never hangs the release: it deploys" || bad "release hang: rc=$rc calls=$(calls) $out"
+
+echo "== a merge conflict: mended when every conflicted path is a generated file, refused (nothing pushed) otherwise"
+# A local bare repository stands for origin (the checkout copy gets a second remote, SALA_RELEASE_REMOTE, that points at it: no network). Branch b and
+# refs/pull/<n>/head are the PR; main moved on. A stub .github/scripts/regen-generated.sh in the PR's tree writes docs/subcommands.md and
+# tests/help-snapshots/count.txt from docs/subcommands/*.md, so both sides of the conflict are generated files; web/src/app.py is the hand-written one.
+BARE="$HOME/bare.git"; export FAKE_BARE="$BARE" SALA_RELEASE_MEND=on SALA_RELEASE_REMOTE=mendorigin TMPDIR="$HOME/tmp"; mkdir -p "$TMPDIR"
+git -C "$CO" remote add mendorigin "$BARE"
+gsd() { git -C "$HOME/seed" "$@"; }
+sw() { mkdir -p "$(dirname "$HOME/seed/$1")"; printf '%s' "$2" > "$HOME/seed/$1"; }   # <path> <content> in the seed clone
+mkmend() {  # <gen|mixed> <pr>: main and branch b conflict on the generated files (gen) and on web/src/app.py as well (mixed); sets OLDB (b) and OLDMAIN (main)
+    local kind="$1" n="$2"
+    rm -rf "$BARE" "$HOME/seed" "$HOME/pushes" "$HOME/reject"
+    git init -q --bare -b main "$BARE"
+    printf '#!/bin/bash\necho "$*" >> "%s/pushes"\n' "$HOME" > "$BARE/hooks/post-update"      # one line per accepted push
+    printf '#!/bin/bash\n[ ! -e "%s/reject" ]\n' "$HOME" > "$BARE/hooks/pre-receive"           # a push is refused while $HOME/reject exists
+    chmod +x "$BARE/hooks/post-update" "$BARE/hooks/pre-receive"
+    git init -q -b main "$HOME/seed"; export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+    sw .github/single-writer-files $'# generated files\ndocs/subcommands.md\ntests/help-snapshots/\n'
+    sw .github/scripts/regen-generated.sh $'#!/usr/bin/env bash\nset -euo pipefail\ncd "$(dirname "$0")/../.."\n[ -z "${FAKE_REGEN_FAIL:-}" ] || exit 1\ncat docs/subcommands/*.md > docs/subcommands.md\nmkdir -p tests/help-snapshots\nls docs/subcommands | wc -l > tests/help-snapshots/count.txt\n[ -z "${FAKE_REGEN_TOUCH:-}" ] || echo touched > web/src/app.py\n'
+    sw docs/subcommands/a.md $'a1\n'; sw web/src/app.py $'l1\nl2\nl3\n'
+    bash "$HOME/seed/.github/scripts/regen-generated.sh"; gsd add -A; gsd commit -q -m base
+    gsd checkout -q -b b; sw docs/subcommands/b.md $'b1\n'; [ "$kind" = mixed ] && sw web/src/app.py $'l1\npr\nl3\n'
+    bash "$HOME/seed/.github/scripts/regen-generated.sh"; gsd add -A; gsd commit -q -m "the PR"
+    gsd checkout -q main; sw docs/subcommands/c.md $'c1\n'; sw docs/subcommands/d.md $'d1\n'; [ "$kind" = mixed ] && sw web/src/app.py $'l1\nmain\nl3\n'
+    bash "$HOME/seed/.github/scripts/regen-generated.sh"; gsd add -A; gsd commit -q -m "main moved"
+    gsd push -q "$BARE" main b "b:refs/pull/$n/head"; rm -f "$HOME/pushes"
+    OLDB="$(git -C "$BARE" rev-parse refs/heads/b)"; OLDMAIN="$(git -C "$BARE" rev-parse refs/heads/main)"
+}
+cview() { printf '{"state":"OPEN","mergeable":"%s","title":"Fix the thing","headRefName":"b","isCrossRepository":%s,"mergeCommit":null}\n' "$1" "$2" > "$FAKE_DIR/view.json"; }   # <mergeable> <fork: true|false>
+bnhook() { printf '#!/bin/bash\nprintf '"'"'{"head":{"sha":"%%s"}}\\n'"'"' "$(git -C %s rev-parse refs/heads/b)" > %s/pr.%s.json\n' "$BARE" "$FAKE_DIR" "$1" > "$FAKE_DIR/on-pr-$1"; chmod +x "$FAKE_DIR/on-pr-$1"; }   # the <n>-th read of the PR shows branch b's head as it is then
+pushes() { wc -l < "$HOME/pushes" 2>/dev/null || echo 0; }
+mend_left() { echo "$(git -C "$CO" worktree list | wc -l) $(ls "$TMPDIR" | wc -l)"; }   # worktrees of the checkout and entries in the temp folder: "1 0" once the mend cleaned up
+
+mkmend gen 120; reset; mqon; cview CONFLICTING false; prhead 1 "$OLDB"; bnhook 2; cruns 1 "${PASS3[@]}"; gq 1 OPEN - QUEUED 1; gq 2 MERGED "$QSHA"
+release --run 120
+NEWB="$(git -C "$BARE" rev-parse refs/heads/b)"
+[ "$rc" = 0 ] && [ "$NEWB" != "$OLDB" ] && git -C "$BARE" merge-base --is-ancestor "$OLDB" "$NEWB" && git -C "$BARE" merge-base --is-ancestor "$OLDMAIN" "$NEWB" \
+    && [ "$(git -C "$BARE" rev-list --parents -n1 "$NEWB" | wc -w)" = 3 ] && [ "$(pushes)" = 1 ] && [ "$(git -C "$BARE" rev-parse refs/heads/main)" = "$OLDMAIN" ] \
+    && ok "generated-only conflict (GitHub says CONFLICTING): one plain push of a merge of main into b, main untouched" || bad "mend gen: rc=$rc old=$OLDB new=$NEWB pushes=$(pushes) $out"
+[ "$(git -C "$BARE" show "$NEWB:docs/subcommands.md" | paste -sd,)" = "a1,b1,c1,d1" ] && [ "$(git -C "$BARE" show "$NEWB:tests/help-snapshots/count.txt")" = 4 ] \
+    && git -C "$BARE" cat-file -e "$NEWB:docs/subcommands/b.md" && git -C "$BARE" cat-file -e "$NEWB:docs/subcommands/c.md" \
+    && ok "the generated files in the pushed merge are regenerated from both sides' part files" || bad "mend gen content: $(git -C "$BARE" show "$NEWB:docs/subcommands.md")"
+[[ "$out" == *"mend: PR #120 conflicted with main only in generated files (docs/subcommands.md, tests/help-snapshots/count.txt): took main's, ran regen-generated.sh, pushed the merge ${NEWB:0:7} to b"* ]] \
+    && [ "$(printf '%s\n' "$out" | grep -c 'mend: PR #120')" = 1 ] && ok "the mend writes one plain line to the release log" || bad "mend line: $out"
+[ "$(grep 'enqueuePullRequest' "$FAKE_DIR/calls" | grep -c -- "-f h=$NEWB")" = 1 ] && [ "$(nq)" = 1 ] && called "^deploy.sh $" && ! called "pr merge" \
+    && ok "the new head is waited for and the PR is queued pinned to it, then deployed" || bad "mend new head: nq=$(nq) calls=$(calls) $out"
+[ "$(mend_left)" = "1 0" ] && ok "the temporary worktree and its folder are gone" || bad "mend leftovers: $(mend_left)"
+
+mkmend gen 121; reset; mqon; cview MERGEABLE false; prhead 1 "$OLDB"; bnhook 2; cruns 1 "${PASS3[@]}"; gq 1 OPEN - QUEUED 1; gq 2 OPEN -; reasons 1 "$(ev 00 merge_conflict -)"; again MERGED "$QSHA"
+release --run 121
+NEWB="$(git -C "$BARE" rev-parse refs/heads/b)"
+[ "$rc" = 0 ] && [ "$NEWB" != "$OLDB" ] && [ "$(pushes)" = 1 ] && [ "$(nq)" = 2 ] && [ "$(grep 'enqueuePullRequest' "$FAKE_DIR/calls" | grep -c -- "-f h=$NEWB")" = 1 ] && called "^deploy.sh $" \
+    && [[ "$out" == *"mend: PR #121 conflicted with main only in generated files"* ]] && [ "$(mend_left)" = "1 0" ] \
+    && ok "the queue removed the PR for a merge conflict (generated files only): mended, queued again on the new head, deployed" || bad "mend queue: rc=$rc nq=$(nq) pushes=$(pushes) $out"
+
+mkmend mixed 122; reset; mqon; cview CONFLICTING false; prhead 1 "$OLDB"; cruns 1 "${PASS3[@]}"
+release --run 122
+[ "$rc" = 1 ] && [ "$(git -C "$BARE" rev-parse refs/heads/b)" = "$OLDB" ] && [ "$(pushes)" = 0 ] && ! called "enqueuePullRequest" && ! called "^deploy.sh $" \
+    && [[ "$(msgs)" == *"[release] PR #122 FAILED at mergeable: merge conflict in hand-written files: web/src/app.py; the PR author merges main and resolves them · log "* ]] \
+    && [[ "$(msgs)" != *"docs/subcommands.md"* ]] && [ "$(mend_left)" = "1 0" ] \
+    && ok "a conflict in a hand-written file too: nothing pushed, the failure names the hand-written file (not the generated ones), worktree cleaned" || bad "mixed: rc=$rc pushes=$(pushes) msgs=$(msgs) $out"
+mkmend mixed 123; reset; mqon; cview MERGEABLE false; prhead 1 "$OLDB"; cruns 1 "${PASS3[@]}"; gq 1 OPEN - QUEUED 1; gq 2 OPEN -; reasons 1 "$(ev 00 merge_conflict -)"
+release --run 123
+[ "$rc" = 1 ] && [ "$(pushes)" = 0 ] && [ "$(nq)" = 1 ] && [[ "$(msgs)" == *"FAILED at merge queue: merge conflict in hand-written files: web/src/app.py; the PR author merges main and resolves them"* ]] \
+    && ok "removed by the queue for a conflict with a hand-written file: not mended, named, nothing pushed" || bad "mixed queue: rc=$rc pushes=$(pushes) msgs=$(msgs) $out"
+
+mkmend gen 124; reset; mqon; cview CONFLICTING true; prhead 1 "$OLDB"; cruns 1 "${PASS3[@]}"
+release --run 124
+[ "$rc" = 1 ] && [ "$(pushes)" = 0 ] && [ "$(git -C "$BARE" rev-parse refs/heads/b)" = "$OLDB" ] && [[ "$out" == *"mend refused: the PR comes from a fork"* ]] \
+    && [[ "$(msgs)" == *"FAILED at mergeable: GitHub says CONFLICTING (a conflict with main, or still computing)"* ]] && ! called "enqueuePullRequest" \
+    && ok "a PR from a fork is not mended: one refusal line, nothing pushed, the usual failure" || bad "fork: rc=$rc pushes=$(pushes) $out"
+
+mkmend gen 125; reset; mqon; cview CONFLICTING false; prhead 1 "$OLDB"; cruns 1 "${PASS3[@]}"
+SALA_RELEASE_MEND=off release --run 125
+[ "$rc" = 1 ] && [ "$(pushes)" = 0 ] && [ "$(git -C "$BARE" rev-parse refs/heads/b)" = "$OLDB" ] && [[ "$out" != *"mend"* ]] && [[ "$(msgs)" == *"FAILED at mergeable: GitHub says CONFLICTING"* ]] \
+    && ok "SALA_RELEASE_MEND=off: no mend, no line about it, the usual failure" || bad "off: rc=$rc pushes=$(pushes) $out"
+out=$(SALA_RELEASE_MEND=sideways bash "$CO/release.sh" --status 2>&1); rc=$?
+[ "$rc" = 2 ] && [[ "$out" == *"SALA_RELEASE_MEND is 'sideways': on or off"* ]] && ok "a bad SALA_RELEASE_MEND: exit 2 with the two values" || bad "bad mend switch: rc=$rc $out"
+
+mkmend gen 126; reset; mqon; cview CONFLICTING false; prhead 1 "$OLDB"; bnhook 2; cruns 1 "${PASS3[@]}"; gq 1 OPEN - QUEUED 1; gq 2 OPEN -; reasons 1 "$(ev 00 merge_conflict -)"
+release --run 126
+[ "$rc" = 1 ] && [ "$(pushes)" = 1 ] && [ "$(nq)" = 1 ] && [ "$(printf '%s\n' "$out" | grep -c 'mend: PR #126')" = 1 ] && [[ "$out" == *"mend refused: a conflict was mended 1 time(s) in this release already (SALA_RELEASE_MEND_MAX=1)"* ]] \
+    && [[ "$(msgs)" == *"FAILED at merge queue: removed from the merge queue: a merge conflict with main; nothing was merged or deployed"* ]] && ! called "^deploy.sh $" \
+    && ok "the mend runs once per release: a second conflict after it is refused (one push in all) and fails as before" || bad "once: rc=$rc pushes=$(pushes) nq=$(nq) $out"
+
+mkmend gen 127; reset; mqon; cview CONFLICTING false; prhead 1 "$OLDB"; cruns 1 "${PASS3[@]}"; : > "$HOME/reject"
+release --run 127
+[ "$rc" = 1 ] && [ "$(pushes)" = 0 ] && [ "$(git -C "$BARE" rev-parse refs/heads/b)" = "$OLDB" ] && [[ "$out" == *"mend refused: the push to b was rejected"* ]] && [[ "$(msgs)" == *"FAILED at mergeable: GitHub says CONFLICTING"* ]] && [ "$(mend_left)" = "1 0" ] \
+    && ok "a rejected push (never forced): refused with one line, the usual failure, cleaned up" || bad "rejected: rc=$rc $out"
+mkmend gen 128; reset; mqon; cview CONFLICTING false; prhead 1 "$OLDB"; cruns 1 "${PASS3[@]}"
+FAKE_REGEN_TOUCH=1 release --run 128
+[ "$rc" = 1 ] && [ "$(pushes)" = 0 ] && [[ "$out" == *"mend refused: the generator changed files that are not generated: web/src/app.py"* ]] && [ "$(mend_left)" = "1 0" ] \
+    && ok "a regeneration that leaves a hand-written file changed: refused, nothing pushed" || bad "regen touches: rc=$rc pushes=$(pushes) $out"
+mkmend gen 129; reset; mqon; cview CONFLICTING false; prhead 1 "$OLDB"; cruns 1 "${PASS3[@]}"
+FAKE_REGEN_FAIL=1 release --run 129
+[ "$rc" = 1 ] && [ "$(pushes)" = 0 ] && [[ "$out" == *"mend refused: .github/scripts/regen-generated.sh failed"* ]] && [ "$(mend_left)" = "1 0" ] \
+    && ok "a generator that fails: refused, nothing pushed" || bad "regen fails: rc=$rc pushes=$(pushes) $out"
+export SALA_RELEASE_MEND=off; unset FAKE_BARE SALA_RELEASE_REMOTE TMPDIR GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 
 echo "== usage"
 release; [ "$rc" = 2 ] && [[ "$out" == *"--merged <pr>"* ]] && [[ "$out" == *"ALREADY MERGED"* ]] && ok "no argument: the header with the merged mode, exit 2" || bad "help: rc=$rc $out"
