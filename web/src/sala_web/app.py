@@ -3128,7 +3128,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             if not SP.prefix_ok(prefix):
                 return _err(400, "prefix must be lowercase letters, digits and dashes, no dash at either end")
             args += ["--prefix", prefix]
-        if request.query_params.get("new") == "1":   # the project has no page yet (the form's new project): -main is right though no record can know it
+        if request.query_params.get("new") == "1":   # the project has no page yet (the form's new project): -engineer is right though no record can know it
             args.append("--new")
         name, bad = await suggest_name(args)
         return _err(*bad) if bad else JSONResponse({"name": name}, headers={"Cache-Control": "no-store"})

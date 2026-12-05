@@ -27,7 +27,7 @@ line says `SALA_FALLBACK_FABLE_MODEL` (opus), and `sala lane <lane>` puts the re
 
 **Through the operation queue** (Sun Oct 25th 2026; a verb to change an agent's model and effort, self-modification included): `sala op model <session> <model> [--effort <level>] --from NAME --words "<the owner's
 words>"`, or `sala op model <session> --clear …`; since Thu Oct 29th 2026 (so that a batch of model changes does
-not wake a front agent once per session) also `sala op model <model> [--effort <level>] <session>… --from NAME --words "…"`
+not wake the front agent once per session) also `sala op model <model> [--effort <level>] <session>… --from NAME --words "…"`
 for several sessions as ONE operation (and `sala op model --clear <session>…`). **Which shape:** a first word that is a model
 (`opus`, `sonnet`, `haiku`, `fable`, or `claude-…`, `model_batch_shape`) is the many-session form; any other first word is the
 session of the single-session form, which is unchanged. The two corner cases: `<session> --clear` is always the single form

@@ -19,7 +19,7 @@
 #                                                                              several sessions in one command (see below)
 #   salamander model --clear <session> <session>… [--dry-run]   drop the records of several sessions
 #
-# THE BATCH (a batch of model changes should not wake a front agent once per session; the
+# THE BATCH (a batch of model changes should not wake the front agent once per session; the
 # queue's `sala op model <model> [--effort <level>] <session>…` runs it and sends ONE result notice). Which shape a command line has
 # (model_batch_shape, common.sh): the first word is a model (opus · sonnet · haiku · fable · claude-…) → the batch; otherwise it
 # is the session of the single-session shape above, which is unchanged. All sessions are checked first (a name sala does not know
