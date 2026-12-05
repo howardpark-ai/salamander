@@ -22,7 +22,7 @@ NOTE_TEXT = "What the assistant has said it will report back on in this chat. Wh
 
 NOTE = NOTE_TEXT.replace("{group}", "Your move")   # no group served: sala's own name for the first list
 
-MOVE_NOTE = "Lines not marked Done are the board's own. No model writes them or decides whether you see them."
+MOVE_NOTE = "These lines are the board's own. No model writes them or decides whether you see them."
 
 
 def cp(*codes) -> str:
