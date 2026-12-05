@@ -86,7 +86,7 @@ MEASURE = """(panel) => [...document.querySelectorAll('#' + panel + ' .wait-row'
   const first = [id, chip, meta, ago].filter(shown), acts = meta ? [...meta.querySelectorAll('.mine-state, .mine-result, button')].filter(shown) : [];
   const own = [...line.children].filter((n) => n.getClientRects().length), t = title.getBoundingClientRect();
   const inBox = (n) => { const q = n.getBoundingClientRect(); return q.left >= box.left - 0.5 && q.right <= box.right + 0.5 && q.top >= box.top - 0.5 && q.bottom <= box.bottom + 0.5; };
-  return { text: subj.textContent, kinds: [...(meta ? meta.children : [])].map((n) => n.className), h: r.getBoundingClientRect().height, line: box.height, subj: font(subj), title: font(title), id: id && font(id),
+  return { text: subj.textContent, kinds: [...(meta ? meta.children : [])].map((n) => n.className), h: r.getBoundingClientRect().height, line: box.height, linked: title.matches('.v3-title'), subj: font(subj), title: font(title), id: id && font(id),
     before: !!id && id.getBoundingClientRect().bottom <= t.top + 0.5,
     under: first.every((n) => n.getBoundingClientRect().bottom <= t.top + 0.5), flush: Math.abs(t.left - box.left) <= 1,
     inside: own.every(inBox), level: first.length ? Math.max(...first.map(mid)) - Math.min(...first.map(mid)) : 0,
@@ -129,15 +129,17 @@ def test_every_row_of_both_tabs_is_the_same_two_row_line_with_its_number_before_
     assert len(mine) == 5 and len(onit) == 2, (mine, onit)
     assert {(r["subj"], r["title"]) for r in rows} == {("13px 600 20px", "13px 600 20px")}, rows
     assert {r["id"] for r in rows if r["id"]} == {"12px 400 20px"}, ("the number label is 12px, weight 400, line 20px (style.css .wait-id)", rows)
-    # v3-strip.css: row 1 is 20px and row 2 is 20px; at a phone's width (line 83 there, scoped to `.wait-subj .v3-title`, the moves' title button) a move's second row is 44px (the button's target).
-    # A done line and an On it row have a plain title, so they stay 20px. Each kind of row is held to its own height.
+    # v3-strip.css: row 1 is 20px and row 2 is 20px; at a phone's width (line 83, `.wait-subj .v3-title` under #chat-strip-wait) a row whose title is the `.v3-title` button has a 44px second row.
+    # That follows the title, not the kind of row: the first done line (item without a url) has a plain `.wait-title`, the second done line (item with a url) has the button. On it rows are outside the rule.
     phone = size == PHONE
-    kinds = (("move", mine[:3], 82 if phone else 58, 64 if phone else 40), ("done", mine[3:], 58, 40), ("onit", onit, 58, 40))
-    seen = [(k, r["h"], r["line"]) for k, g, _, _ in kinds for r in g]
-    for kind, group, h, line in kinds:
-        assert all(abs(r["h"] - h) <= 0.5 and r["line"] == line for r in group), (f"{kind}: h {h}, line {line}", seen)
-    others = {r["h"] for r in mine[3:] + onit}
-    assert {r["h"] for r in mine[:3]}.isdisjoint(others) == phone, ("only a phone's moves differ in height from every other row", seen)
+    assert [r["linked"] for r in mine] == [True, True, True, False, True], ("mine: 3 moves (linked), done line 1 (item without url: plain), done line 2 (item with url: linked)", mine)
+    assert [r["linked"] for r in onit] == [False, False], ("On it rows are not under the #chat-strip-wait rule: plain titles", onit)
+    seen = [(i, r["linked"], r["h"], r["line"]) for i, r in enumerate(rows)]
+    for i, r in enumerate(rows):
+        h, line = (82, 64) if phone and r["linked"] else (58, 40)
+        assert abs(r["h"] - h) <= 0.5 and r["line"] == line, (f"row {i}: h {h}, line {line}", seen)
+    heights = lambda flag: {r["h"] for r in rows if r["linked"] == flag}
+    assert heights(True).isdisjoint(heights(False)) == phone, ("only on a phone do linked rows differ in height from plain rows", seen)
     assert all(r["inside"] and r["wide"] and r["level"] <= 2 for r in rows), [(r["inside"], r["wide"], r["level"]) for r in rows]
     assert all(r["under"] and r["flush"] for r in rows), ("the title is alone on the second row, flush left, under everything of the first", rows)
     labelled = [r for r in rows if r["id"]]
