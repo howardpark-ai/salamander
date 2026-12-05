@@ -73,6 +73,51 @@ def test_wake_is_not_gated_because_the_daily_session_view_calls_it(env):
     assert not refused(env["client"].post("/api/wake", content=b"{}", headers={**JSON_HEAD, **as_(OTHER)}))
 
 
+WAKE_OP, SPAWN_OP = "1760000000-111", "1760000001-222"
+
+
+@pytest.fixture
+def ops(tmp_path, monkeypatch):
+    """An app with a list of owners and a queue folder holding a failed wake op and a spawn op (marker files as lib/op.sh writes them)."""
+    for k in ("SALA_OWNER_EMAILS", "SALA_OWNER_IDENTITY_HEADER", "SALA_ACCOUNT_SOURCE"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-config"))
+    claude = tmp_path / "claude"
+    (claude / "sessions").mkdir(parents=True)
+    (claude / "projects").mkdir()
+    state = tmp_path / "sala-state"
+    (state / "ops" / "done").mkdir(parents=True)
+    (state / "ops" / "done" / f"{WAKE_OP}.op").write_text(
+        "state=stuck\nresult=pane gone\nverb=wake\nfrom=sala-web\ntime=2026-12-05T01:00:00Z\narg=--only\narg=ada\nunit=secret-unit\n")
+    (state / "ops" / "done" / f"{SPAWN_OP}.op").write_text("state=stuck\nresult=boom\nverb=spawn\narg=--project\narg=projects/secret\n")
+    settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude, tmux_socket_name="salaweb-pytest-unused",
+                        roles_cmd=["false"], sala_state_dir=state)
+    monkeypatch.setenv("SALA_OWNER_EMAILS", OWNER)
+    monkeypatch.setenv("SALA_OWNER_IDENTITY_HEADER", HEADER)
+    return TestClient(create_app(settings), follow_redirects=False)
+
+
+def test_a_non_owner_reads_a_wake_op_s_state_and_result_and_nothing_else(ops):
+    for headers in (as_(OTHER), {}):
+        r = ops.get(f"/api/spawn/status?op={WAKE_OP}", headers=headers)
+        assert r.status_code == 200 and r.json() == {"op": WAKE_OP, "state": "stuck", "result": "pane gone"}, (headers, r.text)
+
+
+@pytest.mark.parametrize("query", [f"?op={SPAWN_OP}", "?op=1760000002-333", "?op=nonsense", "?op=", ""])
+def test_a_non_owner_gets_403_for_a_non_wake_op_an_unknown_op_and_no_op_id(ops, query):
+    for headers in (as_(OTHER), {}):
+        assert refused(ops.get("/api/spawn/status" + query, headers=headers)), (query, headers)
+
+
+def test_the_owner_s_status_read_is_unchanged(ops):
+    for op, verb in ((WAKE_OP, "wake"), (SPAWN_OP, "spawn")):
+        d = ops.get(f"/api/spawn/status?op={op}", headers=as_(OWNER)).json()
+        assert d["op"] == op and d["verb"] == verb and d["state"] == "stuck" and d["args"], d
+    assert ops.get(f"/api/spawn/status?op={WAKE_OP}", headers=as_(OWNER)).json()["unit"] == "secret-unit"
+    assert ops.get("/api/spawn/status?op=nonsense", headers=as_(OWNER)).status_code == 400
+    assert ops.get("/api/spawn/status?op=1760000002-333", headers=as_(OWNER)).status_code == 404
+
+
 def test_the_list_s_address_is_the_v3_page(env):
     r = env["client"].get("/list")
     assert r.status_code == 200 and 'data-ui="v3"' in r.text and 'id="list-pane"' in r.text

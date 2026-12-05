@@ -328,7 +328,8 @@ none itself):
                                   queued, 200 "awake" when the name is not asleep (nothing queued), 409 with the queue's reason, 502 when sala cannot be run, 400 for no name
   GET  /api/spawn/status          ?op=<id> -> the queued operation's state from sala's own marker (queued, running, waiting,
                                   done, stuck, …) and its result line; while it is queued, also what it waits behind
-                                  ("behind": [{op, verb, arg, state}], "behind_line": "Waiting behind 2 retires …")
+                                  ("behind": [{op, verb, arg, state}], "behind_line": "Waiting behind 2 retires …");
+                                  owner only, except that any account gets {op, state, result} for a wake operation
   POST /api/debug/<kind>          a record, or a list of them, from a page -> one JSON line each in
                                   state_dir/<kind>-debug.log (temporary; debuglog.py): "timing", where a page
                                   load's milliseconds went (timingdebug.py); 204
@@ -3356,7 +3357,17 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return colors_reply(*CLR.answer(await run_in_threadpool(color_calls.delete, req)))
 
     async def spawn_status(request: Request) -> Response:
+        # Not behind owned(): POST /api/wake is open to every account, so its page follows the wake here. An account that is not the owner
+        # reads a wake operation's state and result and nothing else; every other case (no op id, a bad id, no such op, another verb) is 403.
+        is_owner = await run_in_threadpool(owners.is_owner, request)
         op = (request.query_params.get("op") or "").strip()
+        if not is_owner:
+            if not SP.OP_ID_RE.match(op):
+                return OW.refusal()
+            rec = await run_in_threadpool(SP.op_state, settings.sala_state_dir, op)
+            if rec is None or rec.get("verb") != "wake":
+                return OW.refusal()
+            return JSONResponse({"op": op, "state": rec["state"], "result": rec["result"]}, headers={"Cache-Control": "no-store"})
         if not SP.OP_ID_RE.match(op):
             return _err(400, "op must be an operation id (<epoch>-<pid>)")
         rec = await run_in_threadpool(SP.op_status, settings.sala_state_dir, op)
@@ -3570,7 +3581,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # the New session form: the options, the suggested name, the spawn through the queue, its state
         Route("/api/spawn/options", owned(spawn_options)),
         Route("/api/spawn/suggest", owned(spawn_suggest)),
-        Route("/api/spawn/status", owned(spawn_status)),
+        Route("/api/spawn/status", spawn_status),
         Route("/api/spawn/item", owned(spawn_item)),
         Route("/api/spawn/projects", owned(spawn_projects)),
         Route("/api/spawn/project", owned(spawn_project_new), methods=["POST"]),
