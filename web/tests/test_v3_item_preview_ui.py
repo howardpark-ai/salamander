@@ -20,7 +20,7 @@ import time
 
 import pytest
 
-from test_board_items_ui import wait_for
+from helpers_board_items_ui import wait_for
 from test_chat_onit_ui import click
 from test_v3_item_ui import open_item_page, press, wait_content, wait_open
 from test_v3_strip_ui import DESKTOP, PHONE, SCHEMES, SIZES
