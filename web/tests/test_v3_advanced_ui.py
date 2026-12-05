@@ -6,7 +6,7 @@ nine others, as test_v3_rail_ui.py builds it):
     (not found by a selector: absent is not hidden), and the Overview has no tabs, no table and no schedules, machines or usage panel;
   - Advanced on: each of them is in the page, the Shell button inside the Fleet tools group, and the Overview has its tabs and its table;
   - a view only Advanced shows (Schedules, Machines, Usage, a lane's page) asked for with it off is replaced in place by the chat's or the Overview's address
-    with no new history entry; the New session page and the side page are replaced with it on too; with it on the fleet views open;
+    with no new history entry; with it on the fleet views open, the New session page, the side page and the Session list among them (test_v3_new_session_list.py);
   - the menu's switch takes the pieces out and brings them back in place, with no reload, and the Shell button is the same node that went out; with a gated view
     open the switch off leaves it;
   - the fleet line on the Overview: one line over the table's place, "N sessions are waiting for you." or that none is, from the rows the Overview loaded; a
@@ -83,8 +83,8 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     got = browser.evaluate("""({ links: [...document.querySelectorAll('#v3-sec-fleet a.v3-link')].map((a) => a.id + ' ' + a.textContent.trim() + ' ' + new URL(a.href).pathname),
       head: document.getElementById('v3-h-fleet').textContent, after: document.getElementById('v3-sec-advanced').nextElementSibling.id })""")
     assert got["head"] == "Fleet tools" and got["after"] == "v3-sec-fleet", got
-    assert [x.split(" ")[0] for x in got["links"]] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-go-sessions"], got
-    assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage", "/old/overview"))), got   # the last is the session list: the old page, with its Show all / Show sleeping / Unread toggles
+    assert [x.split(" ")[0] for x in got["links"]] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-go-new", "v3-go-sessions"], got
+    assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage", "/new", "/list"))), got   # the last two are New session and the Session list, the page's own views
 
 
 def test_the_overview_has_no_tabs_table_or_panels_with_advanced_off_and_all_of_them_with_it_on(served, browser, monkeypatch):
@@ -100,25 +100,17 @@ def test_the_overview_has_no_tabs_table_or_panels_with_advanced_off_and_all_of_t
 
 
 # ── the views ────────────────────────────────────────────────────────────────
-GATED = ["/v3/schedules", "/v3/machines", "/v3/usage", "/v3/lane/api"]
-NEVER = ["/v3/new", "/v3/side"]
-LEFT = "!/^\\/(schedules|machines|usage|lane|new|side)(\\/|$)/.test(location.pathname)"
+GATED = ["/v3/schedules", "/v3/machines", "/v3/usage", "/v3/lane/api", "/v3/new", "/v3/side", "/v3/list"]
+LEFT = "!/^\\/(schedules|machines|usage|lane|new|side|list)(\\/|$)/.test(location.pathname)"
 
 
-@pytest.mark.parametrize("path", GATED + NEVER)
+@pytest.mark.parametrize("path", GATED)
 def test_a_gated_view_asked_for_with_advanced_off_is_replaced_in_place_by_the_chat_or_the_overview(served, browser, monkeypatch, path):
     page_at(browser, served, monkeypatch, path, False, ready="")
     assert wait_for(browser, f"{LEFT} && document.documentElement.dataset.ui === 'v3'", 20.0), browser.evaluate("location.href")
     assert wait_for(browser, "document.body.classList.contains('overview-open') || document.getElementById('chat-pane').getClientRects().length > 0", 20.0)
     assert browser.evaluate("history.length") <= 2, "the address was rewritten in place: Back does not return to the closed view"
     assert browser.evaluate("document.querySelector('#ov-schedules, #ov-machines, #ov-usage')") is None
-
-
-@pytest.mark.parametrize("path", NEVER)
-def test_the_new_session_page_and_the_side_page_are_closed_with_advanced_on_too(served, browser, monkeypatch, path):
-    page_at(browser, served, monkeypatch, path, True, ready="")
-    assert wait_for(browser, f"{LEFT} && document.documentElement.dataset.ui === 'v3'", 20.0), browser.evaluate("location.href")
-    assert browser.evaluate("history.length") <= 2
 
 
 @pytest.mark.parametrize("path, pane", [("/v3/schedules", "#ov-schedules"), ("/v3/machines", "#ov-machines"), ("/v3/usage", "#ov-usage")])
