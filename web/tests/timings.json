@@ -65,7 +65,6 @@
   "tests/test_field_font_size.py": 31.4,
   "tests/test_fork_menu.py": 10.5,
   "tests/test_formpass.py": 4.7,
-  "tests/test_header_fold.py": 12.7,
   "tests/test_header_hover.py": 20.1,
   "tests/test_header_layout.py": 56.3,
   "tests/test_header_menu.py": 10.6,

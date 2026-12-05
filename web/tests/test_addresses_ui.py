@@ -11,7 +11,13 @@ import pytest
 
 import conftest
 from conftest import CHAT_READY, NAME, PAGE_READY
-from helpers_back_button import B, C, back, forward, hist, in_session, on_overview, open_app, reload, row, tap
+from helpers_back_button import B, C, back, forward, hist, in_session, on_overview, open_app as _open_app, reload, row, tap
+
+
+def open_app(*args, **kw) -> None:
+    """The page under test is the v3 page, served at the root (the helper's default is the old page under /old/)."""
+    _open_app(*args, ui="", **kw)
+
 
 AT = "location.pathname + location.search + location.hash"
 # what the page asked for under a view's folder instead of the app's root: a relative address that was resolved against the view's
@@ -44,18 +50,18 @@ def test_a_reload_on_a_session_s_address_shows_that_session(served, browser, wid
     open_app(browser, served, f"s/{B}", width=width)
     for _ in range(2):
         in_session(hist(browser), B)
-        assert browser.evaluate(AT) == f"/old/s/{B}" and browser.evaluate(MISPLACED) == []
+        assert browser.evaluate(AT) == f"/s/{B}" and browser.evaluate(MISPLACED) == []
         reload(browser, f"state.selected === '{B}'")
-    assert addresses(browser) == [f"/old/s/{B}"]
+    assert addresses(browser) == [f"/s/{B}"]
 
 
 @pytest.mark.parametrize("old, new, shown", [
-    (f"#s={B}", f"/old/s/{B}", f"state.selected === '{B}'"),
-    ("#sessions", "/old/overview", "document.body.classList.contains('overview-open')"),
-    ("#usage", "/old/usage", "document.querySelector('#overview-pane').dataset.tab === 'usage'"),
-    ("#new", "/old/new", "ns.open"),
-    ("#lane=api", "/old/lane/api", "document.body.classList.contains('lane-open')"),
-    ("#search?q=zebra&hours=24", "/old/search?q=zebra&hours=24", "SalaAddress.here().startsWith('#search?')"),
+    (f"#s={B}", f"/s/{B}", f"state.selected === '{B}'"),
+    ("#sessions", "/overview", "document.body.classList.contains('overview-open')"),
+    ("#usage", "/usage", "document.querySelector('#overview-pane').dataset.tab === 'usage'"),
+    pytest.param("#new", "/old/new", "ns.open", marks=pytest.mark.old_page),   # v3 has no New session view (v3-advanced.js lists `#new` as "never": the Overview replaces it)
+    ("#lane=api", "/lane/api", "document.body.classList.contains('lane-open')"),
+    ("#search?q=zebra&hours=24", "/search?q=zebra&hours=24", "SalaAddress.here().startsWith('#search?')"),
 ])
 def test_a_link_of_before_opens_its_view_at_the_view_s_address(served, browser, old, new, shown):
     open_app(browser, served, old, width=1280)
@@ -70,22 +76,22 @@ def test_a_link_of_before_opens_its_view_at_the_view_s_address(served, browser, 
 def test_back_and_forward_walk_the_addresses_before_and_after_a_reload(served, browser):
     open_app(browser, served, "overview", width=1280)
     on_overview(hist(browser))
-    for name in (B, C):
-        tap(browser, row(name))
-    assert addresses(browser) == ["/old/overview", f"/old/s/{B}", f"/old/s/{C}"]
+    tap(browser, f"#sp-table a[href='s/{B}']")   # from the Overview the v3 sidebar draws no session rows: the Overview's own list is the way in
+    tap(browser, row(C))
+    assert addresses(browser) == ["/overview", f"/s/{B}", f"/s/{C}"]
     in_session(back(browser), B)
-    assert browser.evaluate(AT) == f"/old/s/{B}"
+    assert browser.evaluate(AT) == f"/s/{B}"
     on_overview(back(browser))
-    assert browser.evaluate(AT) == "/old/overview"
+    assert browser.evaluate(AT) == "/overview"
     in_session(forward(browser), B)
     # after a reload the entries around are other documents, each loaded from the server at its own address
     reload(browser, f"state.selected === '{B}'")
-    for step, path, shown in ((1, f"/old/s/{C}", f"state.selected === '{C}'"), (-1, f"/old/s/{B}", f"state.selected === '{B}'"),
-                              (-1, "/old/overview", "document.body.classList.contains('overview-open')")):
+    for step, path, shown in ((1, f"/s/{C}", f"state.selected === '{C}'"), (-1, f"/s/{B}", f"state.selected === '{B}'"),
+                              (-1, "/overview", "document.body.classList.contains('overview-open')")):
         browser.evaluate(f"history.go({step}); ''")
         until(browser, f"{PAGE_READY} && location.pathname === '{path}' && {shown}")
         assert browser.evaluate(MISPLACED) == []
-    assert addresses(browser) == ["/old/overview", f"/old/s/{B}", f"/old/s/{C}"]
+    assert addresses(browser) == ["/overview", f"/s/{B}", f"/s/{C}"]
 
 
 @pytest.fixture
@@ -116,22 +122,15 @@ def prefixed(monkeypatch):
 
 def test_under_a_path_prefix_the_addresses_stay_inside_it(prefixed, served, browser):
     root = served["url"] + PREFIX
-    browser.open(f"{root}/old/s/{NAME}")
+    browser.open(f"{root}/s/{NAME}")
     browser.wait_ready(CHAT_READY)
-    assert browser.evaluate(AT) == f"{PREFIX}/old/s/{NAME}"
+    assert browser.evaluate(AT) == f"{PREFIX}/s/{NAME}"
     browser.reload(CHAT_READY)
     browser.evaluate("document.querySelector('#side-ovw').click(); ''")
-    until(browser, f"location.pathname === '{PREFIX}/old/overview' && document.body.classList.contains('overview-open')")
+    until(browser, f"location.pathname === '{PREFIX}/overview' && document.body.classList.contains('overview-open')")
     browser.reload("document.body.classList.contains('overview-open')")
     browser.evaluate("window.__stale = true; ''")
-    browser.open(f"{root}/old/#s={NAME}")
+    browser.open(f"{root}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
-    assert browser.evaluate(AT) == f"{PREFIX}/old/s/{NAME}" and browser.evaluate(MISPLACED) == []
+    assert browser.evaluate(AT) == f"{PREFIX}/s/{NAME}" and browser.evaluate(MISPLACED) == []
     assert prefixed == [], "every address the page asked for was under the prefix"
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
