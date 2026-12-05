@@ -150,11 +150,18 @@ def test_chatanswer_offers_a_frame_of_its_own_and_moves_no_frame():
     assert "attach," in src[src.rindex("return { strip"):]
 
 
+def test_the_inline_canvas_frame_is_sandboxed_without_same_origin_and_is_filled_by_srcdoc_never_by_markup():
+    src = re.sub(r"/\*.*?\*/", "", ITEM_JS.read_text(), flags=re.S)
+    assert 'sandbox: "allow-scripts"' in src and "allow-same-origin" not in src and "allow-top-navigation" not in src and "allow-popups" not in src
+    assert "frame.srcdoc = d.html" in src and "api/v3/canvas/" in src
+
+
 def test_every_word_the_script_names_is_in_both_tables_and_the_korean_is_escaped():
     keys = set(re.findall(r"""["'](v3\.item\.[A-Za-z0-9_.]*[A-Za-z0-9_])["']""", ITEM_JS.read_text()))
     assert not [k for k in EN.keys() | KO.keys() if "item.brief" in k], "the brief block's word is gone from both tables"
     assert keys == {"v3.item.back", "v3.item.description", "v3.item.canvas", "v3.item.ask", "v3.item.step", "v3.item.board",
-                    "v3.item.loading", "v3.item.failed", "v3.item.missing", "v3.item.retry"}, keys
+                    "v3.item.loading", "v3.item.failed", "v3.item.missing", "v3.item.retry",
+                    "v3.item.canvas.expand", "v3.item.canvas.collapse", "v3.item.canvas.none", "v3.item.canvas.frame"}, keys
     for k in keys:
         assert EN[k].strip() and KO[k].strip() and EN[k] != KO[k], k
     assert re.search(r"[^\x00-\x7f]", (A.STATIC / "i18n-ko.js").read_text()) is None

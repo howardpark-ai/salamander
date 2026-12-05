@@ -92,6 +92,10 @@ class FakeStackshot:
         self.items: dict[str, object] = {}
         self.item_reply: tuple[int, object] | None = None
         self.item_delay = 0.0
+        # one canvas (`GET /client/canvases/<n>`, bodies keyed by the number as text: {number, title, html}), a forced answer and a delay; an unknown number is a 404
+        self.canvases: dict[str, object] = {}
+        self.canvas_reply: tuple[int, object] | None = None
+        self.canvas_delay = 0.0
         self._lock = threading.Lock()
         outer = self
 
@@ -136,6 +140,15 @@ class FakeStackshot:
                     if key not in outer.items:
                         return self._send(404, {"error": f"no item {key}"})
                     return self._send(200, outer.items[key])
+                if u.path.startswith("/client/canvases/") and u.path.count("/") == 3:
+                    if outer.canvas_delay:
+                        time.sleep(outer.canvas_delay)
+                    if outer.canvas_reply:
+                        return self._send(*outer.canvas_reply)
+                    n = unquote(u.path.rsplit("/", 1)[1])
+                    if n not in outer.canvases:
+                        return self._send(404, {"error": f"no canvas {n}"})
+                    return self._send(200, outer.canvases[n])
                 if u.path == "/client/item-facts":
                     ids = [i for i in q.get("ids", "").split(",") if i]
                     return self._send(200, {"items": {i: outer.item_facts[i] for i in ids if i in outer.item_facts}})

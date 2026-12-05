@@ -91,7 +91,7 @@ project, to sala's builder session: one message through stackshot's client (`cli
 (set it to the name of sala's builder session in the fleet: the repository names none, so unset the report cannot be sent and the run says `report needed`), the command `SALA_BGAGENTS_REPORT_CMD`. What it reads, from a test:
 
 ```
-alpha-main-builder (the session named by SALA_BGAGENTS_REPORT_TO)
+alpha-engineer (the session named by SALA_BGAGENTS_REPORT_TO)
 text     bg-agents could not give projects/example its background agent: its attempts reached the maximum and the job has stopped trying.
          Agent: example-engineer. Attempts: 5 of 5 (failures: 5).
          Last error: listing example-engineer failed: HTTP 403: refused: sender 'sala-web' is a name, and a name proves nothing. Send the asking session's id: ...

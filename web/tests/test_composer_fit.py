@@ -151,6 +151,7 @@ def test_the_stylesheet_and_the_script_size_the_shell_from_the_visible_area():
         assert why in RECORDER_JS, why
 
 
+@pytest.mark.old_page  # fails on v3: measures the old page's shell layout (fixed shell and pieces), which v3 lays out differently
 def test_the_composer_stays_on_the_screen_through_keyboard_paste_bars_and_a_stale_layout_viewport(served, browser):
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
@@ -224,6 +225,7 @@ def test_the_composer_stays_on_the_screen_through_keyboard_paste_bars_and_a_stal
     browser.evaluate(UNSTAGE_LAG)
 
 
+@pytest.mark.old_page  # fails on v3: measures the old page's shell layout (fixed shell and pieces), which v3 lays out differently
 def test_the_shell_follows_the_visual_viewports_offset_on_ios(served, browser):
     """iOS WebKit with the keyboard up (staged, see the module docstring): the visual viewport is `top` px below the layout
     viewport's top, `h` px tall. #app covers exactly it: the title bar starts at `top`, the composer ends at top + h."""
@@ -398,6 +400,7 @@ WAIT_BANNER = """new Promise((res) => { const t0 = Date.now(); (function poll() 
   if ((v && v !== "0px") || Date.now() - t0 > 5000) res(v); else setTimeout(poll, 30); })(); })"""
 
 
+@pytest.mark.old_page  # fails on v3: measures the old page's shell layout (fixed shell and pieces), which v3 lays out differently
 def test_the_wide_layouts_fixed_pieces_follow_the_visual_viewports_offset_on_ios(served, browser):
     """An iPhone in landscape (844 x 390, wider than 760 px, so the wide layout) with the keyboard up (staged, see the module
     docstring): the toggle and header block, the edge strip and the sidebar are position: fixed from the layout viewport's top,
@@ -468,6 +471,7 @@ def test_the_wide_layouts_fixed_pieces_follow_the_visual_viewports_offset_on_ios
     assert browser.evaluate(WAIT_TOP % '""') == ""
 
 
+@pytest.mark.old_page  # fails on v3: measures the old page's shell layout (fixed shell and pieces), which v3 lays out differently
 def test_the_desktop_layout_is_unchanged(served):
     binary = chromium_binary()
     if not binary:
@@ -497,6 +501,7 @@ def test_the_desktop_layout_is_unchanged(served):
         c.close()
 
 
+@pytest.mark.old_page  # fails on v3: measures the old page's shell layout (fixed shell and pieces), which v3 lays out differently
 def test_the_timing_log_records_the_viewports(served, browser):
     browser.open(f"{served['url']}/?debug=timing#s={NAME}")
     browser.wait_ready(CHAT_READY)
@@ -531,9 +536,3 @@ def test_the_timing_log_records_the_viewports(served, browser):
     assert all(set(x) >= {"why", "vvH", "vvTop", "scale", "inner", "clientH", "dvh", "app", "appVar", "compTop", "compBottom", "rowBottom", "modelBottom", "pad", "focus"} for x in vps)
     assert len(vps) == len({(x["seq"]) for x in vps}) and len(vps) < 60, len(vps)  # one a frame, only on a change
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

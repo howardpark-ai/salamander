@@ -32,7 +32,9 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from . import swr as SWR
 
@@ -52,6 +54,10 @@ class ConfigError(Exception):
     """A plain message for the page (never carries a secret)."""
 
 
+class NoToken(ConfigError):
+    """The board's token file is missing, unreadable or empty (the reason class "no token file")."""
+
+
 class Unauthorized(Exception):
     pass
 
@@ -60,25 +66,99 @@ def read_token(path: Path) -> str:
     try:
         token = path.read_text().strip()
     except FileNotFoundError:
-        raise ConfigError("No stackshot token on this machine.") from None
+        raise NoToken("No stackshot token on this machine.") from None
     except OSError:
-        raise ConfigError("The stackshot token file could not be read.") from None
+        raise NoToken("The stackshot token file could not be read.") from None
     if not token:
-        raise ConfigError("The stackshot token file is empty.")
+        raise NoToken("The stackshot token file is empty.")
     return token
+
+
+def read_url_file(path: Path) -> str:
+    """The address in a file (one line), checked to be a URL; ConfigError otherwise."""
+    try:
+        url = path.read_text().strip()
+    except OSError:
+        raise ConfigError("No stackshot server address on this machine.") from None
+    if not url.startswith(("http://", "https://")):
+        raise ConfigError("The stackshot server address is not a URL.")
+    return url.rstrip("/")
 
 
 def read_url(path: Path) -> str:
     """The board server's address: STACKSHOT_URL in the environment (stackshot's own override), else the file."""
     url = os.environ.get("STACKSHOT_URL", "").strip()
     if not url:
-        try:
-            url = path.read_text().strip()
-        except OSError:
-            raise ConfigError("No stackshot server address on this machine.") from None
+        return read_url_file(path)
     if not url.startswith(("http://", "https://")):
         raise ConfigError("The stackshot server address is not a URL.")
     return url.rstrip("/")
+
+
+def board_target(board: object) -> tuple[str, str]:
+    """(token, address) of a board of the boards file (itemref.Board): its own token and address, never this machine's (STACKSHOT_URL names
+    the home board only). ConfigError with a plain message, NoToken when the token is the problem; never carries a secret."""
+    if board.token_file is None:
+        raise NoToken("No token is set for that board.")
+    token = read_token(board.token_file)
+    base = board.url.rstrip("/") if board.url else (read_url_file(board.url_file) if board.url_file else "")
+    if not base.startswith(("http://", "https://")):
+        raise ConfigError("The address of that board is not set.")
+    return token, base
+
+
+# ── the boards a feed reads ──────────────────────────────────────────────────
+NO_ANSWER = "no answer"
+REFUSED_SIGN_IN = "refused sign-in"
+NO_TOKEN_FILE = "no token file"
+
+
+@dataclass(frozen=True)
+class Source:
+    """One board a feed reads: its name (what its item ids carry), the web address its items are linked under, and `target()`, which
+    gives (token, address) when called (ConfigError when this machine has no usable setup for it)."""
+    name: str
+    web: str
+    target: Callable[[], tuple[str, str]]
+
+
+def sources(home_name: str, home_token: Path, home_url: Path, home_web: str, others: dict | None = None) -> list[Source]:
+    """This machine's own board first, then every board of the boards file (itemref.other_boards) in the file's order; a listed board that
+    has the home board's name is the home board."""
+    out = [Source(home_name, home_web, lambda: (read_token(home_token), read_url(home_url)))]
+    for name, b in (others or {}).items():
+        if name != home_name:
+            out.append(Source(name, b.web, lambda b=b: board_target(b)))
+    return out
+
+
+def reason_of(exc: BaseException) -> str:
+    """The class of a board's failure, as a feed shows it: no token file, refused sign-in (401, 403) or no answer (anything else)."""
+    if isinstance(exc, NoToken):
+        return NO_TOKEN_FILE
+    if isinstance(exc, Unauthorized):
+        return REFUSED_SIGN_IN
+    return NO_ANSWER
+
+
+def qualify(board: str, shown: str, multi: bool) -> str:
+    """An item id as shown: with more than one board it always names its board (`name#7`, `name#s7`), never a bare number or letter id."""
+    return f"{board}#{shown}" if multi and "#" not in shown else shown
+
+
+def board_status(name: str, reason: str | None) -> dict:
+    return {"name": name, "reached": reason is None, **({"reason": reason} if reason else {})}
+
+
+def not_reached(*docs: object) -> list[dict]:
+    """The boards a feed's answers say were not reached, once each, as {"board", "reason"} (the first reason said), in the order met."""
+    out: dict[str, dict] = {}
+    for doc in docs:
+        rows = doc.get("boards") if isinstance(doc, dict) else None
+        for b in rows if isinstance(rows, list) else []:
+            if isinstance(b, dict) and b.get("reached") is False and isinstance(b.get("name"), str) and b["name"] not in out:
+                out[b["name"]] = {"board": b["name"], "reason": str(b.get("reason") or NO_ANSWER)}
+    return list(out.values())
 
 
 def fetch_items(url: str, token: str, key: str) -> dict:
@@ -90,7 +170,7 @@ def fetch_items(url: str, token: str, key: str) -> dict:
         with urllib.request.urlopen(req, timeout=15) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
-        if e.code == 401:
+        if e.code in (401, 403):
             raise Unauthorized() from None
         raise RuntimeError(f"stackshot answered HTTP {e.code}") from None
     except urllib.error.URLError as e:  # the reason names the network fault (refused, reset, a timeout); no token or URL in it
@@ -176,9 +256,9 @@ def list_fields(it: dict) -> dict:
     return out
 
 
-def parse_items(body: object, web_base: str) -> list[dict]:
+def parse_items(body: object, web_base: str, board: str = "", multi: bool = False) -> list[dict]:
     """The items of one session's answer, in the page's shape: waiting ones first, then the rest, held ones last (the page
-    groups them by `state` or `list`)."""
+    groups them by `state` or `list`). With more than one board (`multi`) each item carries its `board` and its id names it (`qualify`)."""
     items = body.get("items") if isinstance(body, dict) else None
     if not isinstance(items, list):
         raise RuntimeError("stackshot sent an unexpected answer")
@@ -189,13 +269,14 @@ def parse_items(body: object, web_base: str) -> list[dict]:
         shown = str(it.get("shown") or it.get("gid") or "").strip()
         if not shown:
             continue
+        shown = qualify(board, shown, multi)
         raw = it.get("needs")
         needs = [n for n in raw if isinstance(n, str)] if isinstance(raw, list) else []
         held = bool(it.get("held"))
         fields = {**wait_fields(it), **list_fields(it)}
         waiting = waits_on_owner_by_mover(fields["mover"]) if "mover" in fields else waits_on_owner(needs, held)
         out.append({"id": shown, "subject": str(it.get("subject") or "").strip()[:SUBJECT_MAX], "needs": needs,
-                    "waiting": waiting, "held": held, "url": item_url(web_base, shown), **fields})
+                    "waiting": waiting, "held": held, "url": item_url(web_base, shown), **({"board": board} if multi else {}), **fields})
     out.sort(key=lambda i: (i["held"], not i["waiting"]))  # a stable sort: the server's order within each group
     return out
 
@@ -204,20 +285,43 @@ def session_entry(items: list[dict]) -> dict:
     return {"items": items, "waiting": sum(1 for i in items if i["waiting"])}
 
 
+class _Read:
+    """One board's round: `sessions` (session -> items, None where its read failed), the exception of a failed read per session, and
+    `config` when this machine has no usable setup for the board (nothing was asked then)."""
+
+    def __init__(self, sessions: dict, errors: dict, config: ConfigError | None = None):
+        self.sessions, self.errors, self.config = sessions, errors, config
+
+    def reason(self) -> str | None:
+        """None when the board answered (a session or two failing leaves it reached), else the class of why it did not."""
+        if self.config is not None:
+            return reason_of(self.config)
+        errs = list(self.errors.values())
+        if any(isinstance(e, Unauthorized) for e in errs):
+            return REFUSED_SIGN_IN
+        return NO_ANSWER if errs and len(errs) == len(self.sessions) else None
+
+
 class BoardCache:
     """Every live session's items, served at once from the last good answer (kept in memory and in a file under the
     state dir, so a restart has it too) and refreshed in the background once it is TTL old: however many pages poll,
     the board is asked one round per TTL, CONCURRENCY sessions at a time. A session whose read fails keeps its last
     answer while the others are refreshed; a round in which nothing could be read keeps everything, adds an error and
-    is retried ERROR_RETRY later. The file holds the items as text (ids, subjects, needs, urls), never the token."""
+    is retried ERROR_RETRY later. The file holds the items as text (ids, subjects, needs, urls), never the token.
+
+    More than one board (`sources`: this machine's own and every one of the boards file, `sources()` above) are each asked, one after
+    the other failing alone: every item carries its `board` and an id that names it (`name#7`), and the answer says per board
+    whether it was reached ("boards": [{"name", "reached", "reason"?}], the reason a class: no answer, refused sign-in, no token file).
+    A board not reached keeps its last answer's items; its status is the word. No round of several boards is a failure: the statuses are the answer."""
 
     def __init__(self, token_path: Path, url_path: Path, web_base: str, state_path: Path | None = None,
-                 fetch=fetch_items, concurrency: int = CONCURRENCY):
+                 fetch=fetch_items, concurrency: int = CONCURRENCY, sources: Callable[[], list[Source]] | None = None):
         self.token_path = token_path
         self.url_path = url_path
         self.web_base = web_base
         self.fetch = fetch
         self.concurrency = max(1, concurrency)
+        self._sources = sources or (lambda: [Source("", web_base, lambda: (read_token(token_path), read_url(url_path)))])
         self._swr = SWR.Revalidating(state_path, TTL, ERROR_RETRY, {"sessions": {}},
                                      valid=lambda d: isinstance(d.get("sessions"), dict))
 
@@ -225,40 +329,69 @@ class BoardCache:
         names = list(dict.fromkeys(n for n in names if isinstance(n, str) and n))
         return self._swr.serve(lambda: self._refresh(names))
 
-    async def _refresh(self, names: list[str]) -> dict:
+    async def _read(self, src: Source, names: list[str], multi: bool) -> _Read:
         try:
-            token, url = read_token(self.token_path), read_url(self.url_path)
+            token, url = src.target()
         except ConfigError as e:
-            raise SWR.Failed(str(e)) from None
+            return _Read({}, {}, e)
         sem = asyncio.Semaphore(self.concurrency)
 
-        async def one(name: str) -> tuple[str, list[dict] | None, str | None]:
+        async def one(name: str) -> tuple[str, list[dict] | None, BaseException | None]:
             async with sem:
                 try:
-                    return name, parse_items(await asyncio.to_thread(self.fetch, url, token, name), self.web_base), None
-                except Unauthorized:
-                    return name, None, REFUSED
-                except RuntimeError as e:
-                    return name, None, str(e)
+                    return name, parse_items(await asyncio.to_thread(self.fetch, url, token, name), src.web, src.name, multi), None
+                except (Unauthorized, RuntimeError) as e:
+                    return name, None, e
                 except Exception as e:  # never str(e): an unexpected error could carry anything
-                    return name, None, f"board could not be read ({type(e).__name__})"
+                    return name, None, RuntimeError(f"board could not be read ({type(e).__name__})")
 
-        results = await asyncio.gather(*(one(n) for n in names))
+        rows = await asyncio.gather(*(one(n) for n in names))
+        return _Read({n: items for n, items, _ in rows}, {n: e for n, items, e in rows if e is not None})
+
+    @staticmethod
+    def _message(e: BaseException) -> str:
+        return REFUSED if isinstance(e, Unauthorized) else (str(e) or "board could not be read")
+
+    async def _refresh(self, names: list[str]) -> dict:
+        srcs = self._sources()
+        multi = len(srcs) > 1
+        reads = await asyncio.gather(*(self._read(src, names, multi) for src in srcs))
         prev = self._swr.state.get("sessions") or {}
-        sessions: dict[str, dict] = {}
-        errors: list[str] = []
-        for name, items, err in results:
-            if items is None:
-                errors.append(err or "board could not be read")
-                if name in prev:
-                    sessions[name] = prev[name]  # the last answer stands for a session whose read failed
-            else:
-                sessions[name] = session_entry(items)
-        if REFUSED in errors:
-            raise SWR.Failed(REFUSED)
-        if errors and len(errors) == len(results):
-            raise SWR.Failed(errors[0])
-        out: dict = {"sessions": sessions}
-        if errors:
-            out["partial"] = len(errors)  # how many sessions kept their earlier answer this round
+        if not multi:
+            r = reads[0]
+            if r.config is not None:
+                raise SWR.Failed(str(r.config))
+            sessions: dict[str, dict] = {}
+            for name in names:
+                items = r.sessions.get(name)
+                if items is None:
+                    if name in prev:
+                        sessions[name] = prev[name]  # the last answer stands for a session whose read failed
+                else:
+                    sessions[name] = session_entry(items)
+            errors = [self._message(e) for e in r.errors.values()]
+            if REFUSED in errors:
+                raise SWR.Failed(REFUSED)
+            if errors and len(errors) == len(names):
+                raise SWR.Failed(errors[0])
+            out: dict = {"sessions": sessions}
+            if errors:
+                out["partial"] = len(errors)  # how many sessions kept their earlier answer this round
+            return out
+        merged: dict[str, list[dict]] = {n: [] for n in names}
+        statuses = []
+        partial = 0
+        for src, r in zip(srcs, reads):
+            statuses.append(board_status(src.name, r.reason()))
+            for name in names:
+                items = r.sessions.get(name)
+                if items is None:   # not read: this board's items of the last answer stand
+                    items = [i for i in ((prev.get(name) or {}).get("items") or []) if isinstance(i, dict) and i.get("board") == src.name]
+                    partial += 1 if r.config is None and r.reason() is None else 0
+                merged[name].extend(items)
+        for items in merged.values():
+            items.sort(key=lambda i: (i["held"], not i["waiting"]))
+        out = {"sessions": {n: session_entry(items) for n, items in merged.items()}, "boards": statuses}
+        if partial:
+            out["partial"] = partial
         return out

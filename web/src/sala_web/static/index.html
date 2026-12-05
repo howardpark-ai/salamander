@@ -686,7 +686,7 @@
       <!-- a sleeping session's chat: it sleeps, and a message wakes it (app.js, "a sleeping session"); drawn by the script, hidden otherwise -->
       <div id="sleep-band" class="sleep-band" role="status" hidden></div>
       <div id="chips"></div>
-      <!-- the done line the next message replies to: set by that row's Reply in the chat session's strip, removed by the button (app.js) -->
+      <!-- the row the next message replies to: put back by Edit of a reply that did not go out, removed by the button or the next read of api/chat (app.js) -->
       <div id="reply-ref" hidden>
         <span class="rr-label" title="Your next message goes out as a reply to this line. The line leaves the list once the message is accepted." data-i18n-title="ui.cmp.replyTip" data-i18n="ui.cmp.reply">Replying to</span>
         <span id="reply-ref-line"></span>

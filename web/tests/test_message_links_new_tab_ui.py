@@ -92,14 +92,13 @@ ALL_LINKS = """(() => [...document.querySelectorAll('#chat .msg .md a, #chat .ms
                  target: a.getAttribute('target'), rel: a.getAttribute('rel') })))()"""
 
 
-@pytest.mark.old_page  # fails on v3 (the link to the session page is not drawn as the test reads it)
 @pytest.mark.parametrize("installed", [False, True], ids=["browser", "installed app"])
 def test_links_to_sala_s_own_pages_open_in_the_same_window_only_in_the_installed_app(served, browser, monkeypatch, installed):
     write_thread(served)
     script = browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STANDALONE}) if installed else None
     try:
-        open_page(browser, served, monkeypatch, DESKTOP, None, chat=NAME, ready=False)
-        assert wait_for(browser, "document.querySelectorAll('#chat .msg a[href]').length >= 6", 15.0), browser.evaluate("({ href: location.href, chat: document.getElementById('chat').innerHTML.slice(0, 400), body: document.body.innerText.slice(0, 300) })")
+        open_page(browser, served, monkeypatch, DESKTOP, None, chat=NAME, hash_="v3/chat", ready=False)
+        assert wait_for(browser, "document.querySelectorAll('#chat .msg a[href]').length >= 6", 15.0), browser.evaluate("({ href: location.href, links: [...document.querySelectorAll('#chat a')].map((a) => a.outerHTML.slice(0, 160)) })")
         assert browser.evaluate("matchMedia('(display-mode: standalone)').matches") is installed
         links = browser.evaluate(ALL_LINKS)
         cards = [l for l in links if l["where"] == "card"]

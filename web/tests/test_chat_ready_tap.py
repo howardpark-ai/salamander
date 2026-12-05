@@ -214,11 +214,13 @@ def test_a_turn_of_this_shape_without_the_reference_is_a_plain_message_and_remov
     assert until(lambda: env.states() == [(TURN, "delivered", None)]) and lines() == ROWS and LINE in rows(env)
 
 
-def test_a_done_lines_reply_is_unchanged_next_to_a_tap(env, lines):
-    write_motion(env.settings.state_dir.parent / "sala" / "motion", NAME, [*ROWS, {"text": "finished", "at": 90, "done": 95}])
+def test_a_reply_naming_an_open_row_removes_nothing_next_to_a_tap(env, lines):
+    # no line waits for a reply: the message goes as any other, and the file is as it was
+    rows_before = [*ROWS, {"text": "finished", "at": 90}]
+    write_motion(env.settings.state_dir.parent / "sala" / "motion", NAME, rows_before)
     r = env.post("thanks", reply={"text": "finished", "at": 90})
     assert r.status_code == 200 and r.json()["message"]["text"] == OB.reply_text("finished", "thanks")
-    assert [x["text"] for x in lines()] == [x["text"] for x in ROWS], "only the done line left; the ready rows stay"
+    assert lines() == rows_before, "the open row and the ready rows all stay"
     assert "tapped" not in rows(env)[LINE]
 
 

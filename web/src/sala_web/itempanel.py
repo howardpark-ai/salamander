@@ -15,7 +15,8 @@ request to the board.
 `?ref=<reference>` names the item's board (itemref.py: `pier#s7`, `s7`, `name#7`; its number is the key). Without it the key is read
 on this machine's board, as before. The reference is read once, there; the board it names is asked with that board's own address and
 token, and a cached copy is kept per board and id, so two boards never share an entry. A reference that names no board sala can read is a
-404 with no request (never another board's item); a malformed one is a 400 with none.
+404 with no request (never another board's item); a malformed one is a 400 with none. An item of another listed board is answered with one more
+key, `board` (that board's name), so the sheet's canvas cards keep the board; an item of the home board has no such key.
 
 Answers, as (HTTP status, body):
   - 200 the item; a read of the same key less than TTL ago is served from memory, with no second request;
@@ -117,6 +118,12 @@ def parse(body: object, asked: str) -> dict | None:
     }
 
 
+def _on(item: dict, route: IR.Route) -> dict:
+    """A copy of `item` for the browser. An item of another listed board also carries `board`, that board's name, so the sheet's canvas cards open
+    `mockup/<board>/<n>`; an item of the home board carries no such key and the answer is the eleven fields as before."""
+    return {**item, "board": route.board.name} if route.board is not None else dict(item)
+
+
 class ItemReader:
     """Reads one item at a time (blocking: run it in a thread) and keeps each item's last good answer in memory, under its board and id."""
 
@@ -125,11 +132,22 @@ class ItemReader:
         self._good: dict[tuple[str, str], tuple[float, dict]] = {}
         self._lock = threading.Lock()
 
-    def _get(self, route: IR.Route) -> PP.Reply:
-        path = "items/" + urllib.parse.quote(route.id, safe="")
+    def _get(self, route: IR.Route, path: str | None = None, timeout: float | None = None) -> PP.Reply:
+        """One GET of the route's board: the item (`path` None) or another client path of the same board (previewpanel.py)."""
+        path = path or "items/" + urllib.parse.quote(route.id, safe="")
+        timeout = TIMEOUT if timeout is None else timeout
         if route.board is None:
-            return PP._request(self.token_path, self.url_path, "GET", path, None, None, TIMEOUT)
-        return PP.board_get(route.board, path, None, TIMEOUT)
+            return PP._request(self.token_path, self.url_path, "GET", path, None, None, timeout)
+        return PP.board_get(route.board, path, None, timeout)
+
+    def route_of(self, ref: object, home: bool = False) -> IR.Route | None | str:
+        """Where a reference is read: its Route; None when it names no board sala can read; "bad" when it is no reference. No reference is the home board."""
+        if ref is None:
+            return IR.Boards().route(IR.Ref("", "", 0))
+        r = IR.parse(ref)
+        if r is None:
+            return "bad"
+        return IR.Route(None, f"{r.letter}{r.number}", r, "") if home and r.letter and not r.board else IR.boards().route(r)
 
     def read(self, key: object, ref: object = None, home: bool = False) -> tuple[int, dict]:
         """(status, body) for the route. Never raises. `key` is the item's number; `ref` (optional) the reference as written (itemref.py),
@@ -152,7 +170,7 @@ class ItemReader:
         with self._lock:
             hit = self._good.get(ck)
         if hit and now - hit[0] < TTL:
-            return 200, dict(hit[1])
+            return 200, _on(hit[1], route)
         rep = self._get(route)
         item = parse(rep.data, route.ref.shown) if rep.status == 200 else None
         if item is not None:
@@ -161,13 +179,13 @@ class ItemReader:
                 self._good[ck] = (now, item)
                 while len(self._good) > KEEP:
                     self._good.pop(next(iter(self._good)))
-            return 200, dict(item)
+            return 200, _on(item, route)
         if rep.status == 404:
             with self._lock:
                 self._good.pop(ck, None)
             return 404, {"ok": False, "error": "That item was not found on this board." if ref is not None else "That item is not on the board."}
         if hit and now - hit[0] <= STALE_MAX:
-            return 200, {**hit[1], "stale": True}
+            return 200, {**_on(hit[1], route), "stale": True}
         if rep.status == 200:
             return 502, {"ok": False, "error": "stackshot sent an unexpected answer"}
         status, msg = _sentence(rep, "read the item", "That item is not on the board.")

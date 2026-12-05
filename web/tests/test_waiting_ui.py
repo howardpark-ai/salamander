@@ -21,7 +21,7 @@ from helpers_board_items_ui import wait_for
 from test_composer_editable import enter, typed
 from helpers_sleeper_transcript import SPY, open_sleeper, readable, sent  # noqa: F401  (readable: a fixture)
 from helpers_sleeping_sessions import NAME as SLEEPER
-from helpers_sleeping_sessions import OP, slept, wake  # noqa: F401  (fixtures)
+from helpers_sleeping_sessions import OP, V3_READY, slept, wake  # noqa: F401  (fixtures)
 from helpers_waiting_ui import msg, opened, show, STATUS
 
 BUBBLES = """[...document.querySelectorAll("#chat > .msg.local")].map((n) => ({ text: n.querySelector(".bubble")?.textContent, cls: n.className,
@@ -266,11 +266,10 @@ def test_a_reload_draws_the_waiting_message_again_and_cancel_withdraws_it_on_the
     assert [m["state"] for m in server_list(browser, NAME)] == ["withdrawn"]
 
 
-@pytest.mark.old_page   # opens the sleeper through test_sleeping_sessions.open_page, which waits for the old sidebar list
 def test_a_sleepers_message_is_held_by_the_server_and_a_reload_follows_the_same_wake(readable, wake, browser):
     wake.mode("queued")
     wake.op("queued")
-    open_sleeper(browser, readable)
+    open_sleeper(browser, readable, ready=V3_READY)   # the v3 page draws no sidebar list to wait for
     assert wait_for(browser, "document.querySelectorAll('#chat > .msg').length === 2", 15.0)
     send(browser, "wake and answer me")
     stored = "JSON.parse(localStorage.getItem('salaweb.held') || '{}')['%s']" % SLEEPER

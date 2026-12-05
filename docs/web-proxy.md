@@ -304,7 +304,7 @@ What to expect once it runs:
 - A browser that sends no `Sec-Fetch-Dest` (Safari before 16.4) gets the 401 for a page load too; it signs in at
   `https://sala.example.com/oauth2/sign_in`.
 
-The page's ⋯ menu can show who is signed in, with **Sign out** and **Switch account** rows (`web/readme/045-the-account.md`). It is off until sala-web is told where the proxy
+The page's ⋯ menu can show who is signed in, with **Sign out** and **Switch account** rows (`web/readme/045-the-account.md`; in the Android app both rows end the app's own session at `/app-signin/signout` and land on its sign-in). It is off until sala-web is told where the proxy
 is: in sala's config file (the socket of the unit above, as an absolute path, since `%t` is not expanded there)
 
 ```

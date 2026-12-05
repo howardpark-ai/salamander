@@ -24,13 +24,8 @@ none itself):
                                   {configured, session, name, present: live|sleeping|absent, busy, keptToday, keptTodayFloor, keptLines (how many
                                   kept-back lines the session's own view draws today, which also counts a turn he then spoke into), waiting (his moves:
                                   stackshot's Your move list, else the board feed), motion (the session's own `sala motion` lines, what it has promised to
-                                  report back: [{text, at: when first set}], motion.py), mine (its done lines, the owner's "my turn" list:
-                                  [{text, at, done: when marked done, link (the result's address, when given), jump (a transcript cursor for
-                                  transcript?around= of the first reply at or after done, when no link)}]); with no
+                                  report back: [{text, at: when first set}], motion.py); with no
                                   session set just {configured: false} (read-only; it sends nothing, the composer uses /api/s/<pid>/send)
-  POST /api/chat/motion/confirm   {"text", "at"} -> the owner's confirm of a done line in "my turn" (motion.py confirm): the line is removed
-                                  -> {"ok": true}. 409 when no such done line (not done, or already confirmed), 404 with no chat session,
-                                  400 for a bad body, 403 cross-origin, 415 without application/json
   POST /api/chat/rendered         the page's report of what the chat view put on a visible screen (chatrendered.py): {"items": [{"id", "kind", "text"}, ...]}
                                   (a row: {"kind": "row", "at", "text"}), at most 100 and 64 KB -> {"ok": true, "written": n}; each message once for the
                                   configured chat session (never named by the body) in <sala state>/chat-rendered.log. 404 with no chat session, 400 for a bad
@@ -105,8 +100,8 @@ none itself):
                                   the file the briefing job keeps in sala's state dir (spend.py read_api_limit; null when it is
                                   missing or unreadable)
   GET  /api/account               the signed-in account of this request (account.py), asked of the sign-in proxy with the request's gate cookie:
-                                  {"email": addr | null, "source": bool} (+ "signOut", "switch": the menu rows' paths, when source); source is false (SALA_ACCOUNT_SOURCE
-                                  unset, the default) -> no call, email null. Read-only, no-store; a source that fails is a null email.
+                                  {"email": addr | null, "source": bool} (+ "signOut", "switch": the menu rows' paths, when source; both /app-signin/signout for the app's own session); source is false (SALA_ACCOUNT_SOURCE
+                                  unset, the default) -> no call, email null. Read-only, no-store; a source that fails is a null email
                                   With an address, "name" too: the display name saved for it, else the part of the address before the @
   PUT  /api/account/name          {"name": text}: save the display name of the signed-in account of this request (the sidebar header shows it); one line, at most
                                   40 characters; "" takes the saved name away. Kept in state_dir/prefs.json under the address (displayNames); 403 when not signed in (never 401: signin.js takes that for the proxy's).
@@ -194,6 +189,9 @@ none itself):
                                   field is empty), plus "stale": true when the board could not be read and the last copy is
                                   answered; 404 no such item, 400 a key that is no number, 502 {"ok": false, "error": a sentence}
                                   for the board unreachable, slow or refusing; read only, no-store
+  GET  /api/v3/canvas/<n>         one canvas for the item sheet's inline view (previewpanel.py): {number, title, html, csp}, read from the board of the item named by ?ref=
+                                  (a listed other board with its own token, else the home board); 404 unknown canvas, 400 a bad number or reference, 502
+                                  {"ok": false, "error"} for anything else; 3 s, kept 5 s; read only, no-store
   GET  /api/colors/combos         the color tool's saved combinations (colors.py): stackshot's one list on the
                                   account, not cached: {"combos": [{id, name, values: {the 14 colors}, saved, via}], "max"};
                                   a failure is {"error": a sentence, "field": the field at fault | null} (400 bad body, 403,
@@ -265,9 +263,8 @@ none itself):
   POST /api/outbox/<name>         {"text", "uploads", "cid"?, "reply"?} -> typed at once when the pane can take it, else HELD and typed when it can,
                                   in order (a dialog is open, the terminal's box holds text, no input box, asleep, no pane); a lone option
                                   number or "esc" over a dialog is pressed at once; a `!` command is refused (400: it goes through /send).
-                                  "reply" ({"text", "at"}, a done line of the chat session as GET /api/chat sent it) makes the message a reply
-                                  to that line: it is typed with the line quoted in front of it, is never pressed as a key, and once taken
-                                  (not failed) removes that done line and no other (400: another session, a slash command, a bad shape).
+                                  "reply" ({"text", "at"}, a line of the chat session) makes the message a reply to that line: it is typed with the
+                                  line quoted in front of it, is never pressed as a key, and removes no line (400: another session, a slash command, a bad shape).
                                   With "ready" in it ({"text", "at", "ready": <seconds the row became ready>}: a tap on a ready row, the text the
                                   header and the English sentences static/waiting.js readyTapText makes; outbox.READY_TAP; a turn of the older shape, with
                                   the Korean word and question, still names its line) the message is the turn that asks the
@@ -382,6 +379,7 @@ from . import chatrendered as RN
 from . import motion as MO
 from . import chatthread as CTH
 from . import yourmove as YM
+from . import previewpanel as CVP
 from . import itempanel as IP
 from . import wheresight as WS
 from . import colors as CLR
@@ -859,12 +857,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return r if r is not None else usage.anchor()
     lane_hours = LD.Record(settings.state_dir / LD.HOURS_FILE)   # the aws lanes' dollars per hour, written by the daily job (lanedays.py)
     # the board items of every live session: one round of client-API reads a minute, served from the cache
+    def feed_sources() -> list:
+        """The boards the feeds read: this machine's own, then every one of the boards file (itemref.py), asked again at each refresh so a board added to the file is read."""
+        return B.sources(settings.home_board or "board", settings.stackshot_token, settings.stackshot_url, settings.stackshot_web, IR.other_boards())
     board = B.BoardCache(settings.stackshot_token, settings.stackshot_url, settings.stackshot_web,
-                         settings.state_dir / "board-items.json")
-    # the owner's whole Your move list for the chat session's strip (yourmove.py): one background read per 30 s with the same token
-    your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json")
+                         settings.state_dir / "board-items.json", sources=feed_sources)
+    # the owner's whole Your move list for the chat session's strip (yourmove.py): one background read per 30 s, of each board
+    your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json", home_name=settings.home_board or "board")
     # one board item for the v3 item panel (itempanel.py): read on request with the same token, a copy kept per key
     item_reader = IP.ItemReader(settings.stackshot_token, settings.stackshot_url)
+    canvas_reader = CVP.CanvasReader(item_reader)       # the item sheet's inline canvas (previewpanel.py): 3 s, kept 5 s
     # the color tool's saved combinations (colors.py): stackshot's one list on the account, not cached, sala's pass or else the same token
     color_calls = CLR.Calls(settings.stackshot_token, settings.stackshot_url)
     send_locks: dict[str, asyncio.Lock] = {}
@@ -986,41 +988,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
             motion_dir=settings.motion_dir, board_doc=board_doc, cache=chat_cache, your_move=your_move, group=group, web_base=settings.stackshot_web,
-            taps=taps, answers=answers, answered_out=answered_out, rendered_dir=settings.sala_state_dir))
+            taps=taps, answers=answers, answered_out=answered_out, rendered_dir=settings.sala_state_dir,
+            not_reached=B.not_reached(board_doc, {"boards": your_move_cache.statuses()})))
 
     async def _is_open_ready_row(name: str, line: str, at: int, ready: int) -> bool:
         """Whether (line, at) is a ready row the strip shows now with this ready time: a stored open ready line, or the current derived ready row."""
         doc = await _chat_doc(name, None)
         return any(m.get("text") == line and m.get("at") == at and m.get("ready") == ready for m in doc.get("motion", []))
-
-    async def api_chat_confirm(request: Request) -> Response:
-        # the owner's confirm of a done line in the "my turn" list (motion.py confirm): removes that line. Body {"text", "at"} (the line as GET /api/chat
-        # sent it); the session is the configured one, never named by the body. 404 when the chat session is not set, 409 for a line that is not
-        # done or is already confirmed (or no such line): nothing is written then. Same guards as the other POSTs: the origin check and JSON.
-        if _cross_origin(request):
-            return _err(403, "cross-origin request refused")
-        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
-            return _err(415, "chat/motion/confirm takes application/json")
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw += chunk
-            if len(raw) > 4096:
-                return _err(413, "body too large")
-        try:
-            body = json.loads(raw)
-        except ValueError:
-            return _err(400, "body must be JSON")
-        text = body.get("text") if isinstance(body, dict) else None
-        at = body.get("at") if isinstance(body, dict) else None
-        if not isinstance(text, str) or not text or len(text) > MO.MAX_CHARS or isinstance(at, bool) or not isinstance(at, int):
-            return _err(400, 'body must be {"text": "<line>", "at": <seconds>}')
-        name = chat_session()
-        if not name:
-            return _err(404, "no chat session is set")
-        result = await run_in_threadpool(lambda: MO.confirm(settings.motion_dir, name, text, at))
-        if result != "ok":
-            return _err(409, "no done line to confirm (not done, already confirmed, or no such line)")
-        return JSONResponse({"ok": True})
 
     rendered_rate = RN.Rate()
 
@@ -2465,7 +2439,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 return None
 
     def _reply_ref(name: str, raw: object, text: str) -> dict | Response:
-        """The done line a message says it answers, as the body carried it: {"text", "at"}. Only the chat session's lines can be answered, and
+        """The line a message says it answers, as the body carried it: {"text", "at"}. Only the chat session's lines can be answered, and
         not by a command: the line goes in front of the message, which would turn a slash command into plain words."""
         line = raw.get("text") if isinstance(raw, dict) else None
         at = raw.get("at") if isinstance(raw, dict) else None
@@ -2510,15 +2484,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if created:
             outbox_kick.set()
             await _pump_name(name, s)   # try it now: the answer says where the message is
-        view = _view(name, e["id"])
-        # a reply the server has taken (held, typed or read) is the owner's answer to its line: that done line, and no other, leaves the list.
-        # The kept message's own reference counts, so a repeated cid clears what that message names. A message that failed clears nothing
-        if view and view.get("reply") and not view["reply"].get("ready") and view["state"] not in (OB.FAILED, OB.WITHDRAWN):
-            try:
-                await run_in_threadpool(MO.confirm, settings.motion_dir, name, view["reply"]["text"], view["reply"]["at"])
-            except OSError as ex:   # the message is taken all the same: the line stays, to be confirmed by hand
-                log.warning("outbox: %s: the line replied to was not cleared: %s", name, type(ex).__name__)
-        return view
+        # a reply that is not a tap on a ready row removes no line: no line waits for the owner's reply (a done line is taken off by the session itself)
+        return _view(name, e["id"])
 
     async def outbox_get(request: Request) -> Response:
         name = _outbox_name(request)
@@ -2529,8 +2496,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def outbox_post(request: Request) -> Response:
         """A message from a page. 200 {ok, message, messages}: `message.state` says where it is (held with its reason, queued, delivered or failed);
         a lone option number or esc that answers a dialog open now is pressed at once and not kept ({ok, dialogAnswer}); a `!` command is refused
-        here (400, bang: true) and goes through api/s/<pid>/send, which holds nothing. With `reply` (_reply_ref) the message answers a done line
-        of the chat session: it is always kept (never pressed as a key), names the line, and takes it off the list once taken (_enqueue)."""
+        here (400, bang: true) and goes through api/s/<pid>/send, which holds nothing. With `reply` (_reply_ref) the message answers a line
+        of the chat session: it is always kept (never pressed as a key) and names the line; no line is removed by it (_enqueue)."""
         if _cross_origin(request):
             return _err(403, "cross-origin request refused")
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
@@ -3375,6 +3342,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def get_v3_item(request: Request) -> Response:
         status, body = await run_in_threadpool(item_reader.read, request.path_params["key"], request.query_params.get("ref"), request.query_params.get("home") == "1")
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
+    # One canvas for the item sheet's inline view (previewpanel.py), read from the board of the item named by ?ref= (the home board with none).
+    async def get_v3_canvas(request: Request) -> Response:
+        status, body = await run_in_threadpool(canvas_reader.read, request.path_params["n"], request.query_params.get("ref"), request.query_params.get("home") == "1")
+        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
     # The color tool's saved combinations (colors.py; the panel is the pinned static/colortool.js): proxied to stackshot's one list with sala's
     # pass (or this machine's token) and the label sala-web, which this server sets (the browser sends a name and the 14 colors, or an id); not
     # cached; every answer is the list or {"error", "field"}
@@ -3510,7 +3481,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         def hold() -> frozenset:
             # the replies an open ready line keeps out (chatpage.held_by_ready), read on every request: a reload before the press hides them too
             path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
-            return CP.held_by_ready(MO.read_lines(settings.motion_dir, name, settings.stackshot_web), path, sess is not None and sess.status in ("busy", "waiting"),
+            return CP.held_by_ready(MO.read_lines(settings.motion_dir, name), path, sess is not None and sess.status in ("busy", "waiting"),
                                     chat_cache.setdefault("replies", {}), owner_name())
         if entry is not None:   # one message a Search result names, kept back or not (chatthread.entry_answer)
             try:
@@ -3607,7 +3578,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/chat", chat_page),
         Route("/api/chat", api_chat),
         Route("/api/chat/thread", api_chat_thread),
-        Route("/api/chat/motion/confirm", api_chat_confirm, methods=["POST"]),
         Route("/api/chat/rendered", api_chat_rendered, methods=["POST"]),
         *AG.routes(app_google),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *AS.routes(app_signin),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
@@ -3640,6 +3610,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/lanes/{lane}", owned(get_lane)),
         Route("/api/board-items", get_board_items),
         Route("/api/v3/item/{key:path}", get_v3_item, methods=["GET"]),
+        Route("/api/v3/canvas/{n}", get_v3_canvas, methods=["GET"]),
         Route("/api/colors/combos", get_colors_combos),
         Route("/api/colors/combos", post_colors_combos, methods=["POST"]),
         Route("/api/colors/combos/delete", post_colors_combos_delete, methods=["POST"]),
@@ -3804,6 +3775,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.board = board
     app.state.your_move = your_move_cache
     app.state.item_reader = item_reader
+    app.state.canvas_reader = canvas_reader
     app.state.schedules = schedules
     app.state.outbox = outbox
     app.state.ready_auto_tick = _ready_auto_tick

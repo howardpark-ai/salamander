@@ -1,31 +1,29 @@
-"""The chat session's "Your move" list is pinned under the header, in a headless Chromium (the text of the page is test_chat_session_view.py; the rest of the
-strip is test_chat_session_view_ui.py and test_chat_kept_ui.py; the second tab is test_chat_onit_ui.py).
+"""The chat session's "Your move" list on the v3 page (the strip's tab and list in the top bar), in a headless Chromium (the text of the page is test_chat_session_view.py;
+the rest of the strip is test_chat_session_view_ui.py and test_chat_kept_ui.py; the second tab is test_chat_onit_ui.py; the bar's own layout is test_v3_bar_ui.py).
 
-The rule: what waits on the owner never scrolls away with the thread. #chat-strip-wait is the first child of #chat-pane and sticks to the top of the pane, right under
-sala's header. Closed it is the bar of two tabs, the first a real button with the count ("Your move · 3", aria-selected false; the tab's aria-expanded false, and a chevron inside it);
-one click, tap or Enter opens the list under the bar, and the whole pinned box stays within 40vh, the list scrolling up and down inside it. With both lists empty
-the bar and both tabs are still drawn, at 0. The kept-back switch still scrolls with the thread. Held here at 1280 x 800 and 390 x 844 (the width rule also at 360 and 320), with api/chat
-replaced in the page (the second list empty) and a real transcript:
+The rule: what waits on the owner is a tab in the bar, #chat-strip-wait (in #v3-bar-strip, at `position: static`). Closed it is the bar of two tabs, the first a real
+button with the count ("Your move · 3", aria-selected false; the tab's aria-expanded false, and a chevron inside it); one click, tap or Enter opens the list under the bar.
+With both lists empty the bar and both tabs are still drawn, at 0. Held here at 1280 x 800 and 390 x 844 (the width rule also at 360 and 320), with api/chat replaced in
+the page (the second list empty) and a real transcript:
   - closed by default: one line with the count, the list hidden, a button the keyboard can use; a click and Enter open and close it, and a read of the strip does not
     close it; with both lists empty both tabs are drawn, at 0;
-  - on a long thread, scrolled to the bottom and to the top, the pinned box's top is the header's bottom, closed and open; open it is never taller than 40vh, the
-    list scrolls inside it, and every row shows its id and its title as the one link to the item (the address it was given, a new tab, no "Answer" link), not covered;
+  - every row shows its id and its title as the one button (`button.v3-title`, with the address it was given as data-url and the id as data-id; no link), not covered;
   - the open list has no heading row of its own (its tab is the one heading; the panel's aria-label is the tab's words), and every row is one line of one height: a long
     title (a 300-character word, a long Korean title with a long address) is cut with an ellipsis at 1280, 390, 360 and 320, the label stays before it, and nothing leaves the row;
-  - the box covers the thread cleanly: opaque panel colour, a 1 px bottom border and a soft shadow, and the list's own scroll ends with 12 px under the last row;
   - each row shows the board id as a plain, selectable label before the title (the id as written; a row with no id shows the title alone, a row with no address shows the
-    title as plain text, a row with no subject shows the id once as its title); the title is a keyboard-focusable link with a 44 px touch target on a touch screen;
-  - the header and the composer are where they were with the pinned box there or not, and a session that is not the chat session has none and a thread that starts
-    at the top of the pane;
+    title as plain text, a row with no subject shows the id once as its title); the title is a keyboard-focusable button with a 44 px touch target on a touch screen;
   - the open list shows that it scrolls: at 390 px with eight long moves a soft band of the text colour sits on the list's last 24 px at first open (read as a pixel of a
     screenshot, in the gutter beside the rows where no text or line is, against a pixel of the same gutter near the top), and it is gone once the list is scrolled to its end,
-    where the last row's title link is not covered; no sideways scroll with it showing;
+    where the last row's title is not covered; no sideways scroll with it showing;
   - a "new" tag stays on the title's line, 8 px after the text, whole and inside the row, whatever the title's length: a long title is cut instead;
+  - a session that is not the chat session has no strip;
   - NO SIDEWAYS SCROLL, at 1280, 390, 360 and 320 px, closed and open, with long item text (an 80-character id, a 300-character word, a long address): the page, the
-    pane, the pinned box, its list and every id and title inside its row are never wider than the window.
+    pane, the strip, its list and every id and title inside its row are never wider than the window.
 
-What a wrong answer costs: a line a long thread carries thousands of pixels away, a list that covers the thread on a phone, a button the keyboard cannot reach, a page that
-scrolls sideways. Runs in a headless Chromium when one is installed (conftest.py: `served`, `browser`), else is skipped; GitHub CI runs it. All names are invented."""
+Not held here (old page only, not on v3): the strip pinned at the top of the pane with the header and the composer where they were, the box of at most 40vh, and the open box's cover over the thread (v3 puts the strip in the bar at `position: static`; test_v3_bar_ui.py and test_v3_sidebar_ui.py hold the bar).
+
+What a wrong answer costs: a button the keyboard cannot reach, a page that scrolls sideways. Runs in a headless Chromium when one is installed (conftest.py: `served`,
+`browser`), else is skipped; GitHub CI runs it. All names are invented."""
 
 from __future__ import annotations
 
@@ -39,6 +37,7 @@ import pytest
 from conftest import CHAT_READY, NAME, transcript_file, transcript_line
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import DESKTOP, MEASURE, SIZES, URL, WORD, api_chat, check, drawer_open, open_page
+from helpers_v3_strip_ui import cap_lists
 
 LINE = "Your move · 3"
 PIN = "document.querySelector('#chat-strip-wait')"
@@ -66,7 +65,7 @@ def long_thread(served, pairs: int = 40) -> None:
 def open_pin(browser, served, monkeypatch, size, waiting=None, thread=True) -> None:
     if thread:
         long_thread(served)
-    open_page(browser, served, monkeypatch, size, api_chat(waiting=moves() if waiting is None else waiting, motion=[]))
+    open_page(browser, served, monkeypatch, size, api_chat(waiting=moves() if waiting is None else waiting, motion=[]), hash_="v3/chat")
     assert wait_for(browser, "!document.querySelector('#chat-strip').hidden", 15.0)
     if moves() if waiting is None else waiting:
         assert wait_for(browser, f"!{PIN}.hidden", 15.0)
@@ -78,31 +77,24 @@ def click(browser) -> None:
 
 def state(browser) -> dict:
     return browser.evaluate("""(() => { const p = document.querySelector('#chat-strip-wait'), b = p.querySelector('#chat-strip-tab-move'),
-      w = p.querySelector('#chat-strip-wait-panel'), top = document.querySelector('#top').getBoundingClientRect(), pane = document.querySelector('#chat-pane').getBoundingClientRect(), r = p.getBoundingClientRect(),
+      w = p.querySelector('#chat-strip-wait-panel'), r = p.getBoundingClientRect(),
       shown = (n) => n.getClientRects().length > 0;
       return { hidden: p.hidden, pinShown: shown(p), listShown: shown(w), expanded: b.getAttribute('aria-expanded'), selected: b.getAttribute('aria-selected'), tag: b.tagName, type: b.type,
-               text: b.textContent.trim(), pinTop: r.top, pinH: r.height, pinW: r.width, headBottom: top.bottom, paneTop: pane.top, vh: window.innerHeight,
-               listScroll: [w.scrollHeight, w.clientHeight], listOverflow: [getComputedStyle(w).overflowY, getComputedStyle(w).overflowX],
+               text: b.textContent.trim(), pinTop: r.top, pinH: r.height, pinW: r.width, vh: window.innerHeight,
                pos: getComputedStyle(p).position, rows: p.querySelectorAll('.wait-row').length }; })()""")
 
 
-# The index-th row's id label and title link, after the link is scrolled to the way a person would (the list's own scroll, `nearest`; a row may be taller than the box on a
-# phone, so what is measured is the slice of the link that shows inside the box). `seen`: some of the link is inside the box and the point in the middle of that slice
-# lands on the link (nothing covers it) and the id label is real text of the same row, before the link. Pure reads apart from the scroll: poll it, never sleep.
-LINK_AT = """(() => { const rows = document.querySelectorAll('#chat-strip-wait .wait-row'), row = rows[__INDEX__], a = row.querySelector('a'), id = row.querySelector('.wait-id'),
+# The index-th row's id label and title button, after the button is scrolled to the way a person would (the list's own scroll, nearest; a row may be taller than the box on a
+# phone, so what is measured is the slice of the button that shows inside the box). `seen`: some of the button is inside the box and the point in the middle of that slice
+# lands on the button (nothing covers it) and the id label is real text of the same row, before the button. Pure reads apart from the scroll: poll it, never sleep.
+LINK_AT = """(() => { const rows = document.querySelectorAll('#chat-strip-wait .wait-row'), row = rows[__INDEX__], a = row.querySelector('button.v3-title'), id = row.querySelector('.wait-id'),
   w = document.querySelector('#chat-strip-wait .wait'); w.style.scrollBehavior = 'auto'; a.scrollIntoView({ block: 'nearest' });
   const r = a.getBoundingClientRect(), b = document.querySelector('#chat-strip-wait').getBoundingClientRect(), wr = w.getBoundingClientRect();
   const top = Math.max(r.top, wr.top), bottom = Math.min(r.bottom, wr.bottom), ok = bottom - top >= Math.min(r.height, 16) && top >= b.top - 0.5 && bottom <= b.bottom + 0.5;
   const hit = ok ? document.elementFromPoint(r.left + Math.min(r.width, 40) / 2, (top + bottom) / 2) : null;
   return { seen: ok && !!hit && (hit === a || a.contains(hit)), covered: ok ? !(hit === a || a.contains(hit)) : null, h: b.height, rows: rows.length,
            id: id ? id.textContent : null, idIsText: !!id && id.firstChild.nodeType === 3 && getComputedStyle(id).userSelect !== 'none', idBefore: !!id && !!(id.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING),
-           text: a.textContent, href: a.getAttribute('href'), target: a.target, rel: a.rel, tab: a.tabIndex, box: [Math.round(b.top), Math.round(b.bottom)], link: [Math.round(r.top), Math.round(r.bottom)] }; })()"""
-
-
-def scroll_pane(browser, to_bottom: bool) -> int:
-    top = browser.evaluate("(() => { const p = document.querySelector('#chat-pane'); p.scrollTop = " + ("p.scrollHeight" if to_bottom else "0") + "; return Math.round(p.scrollTop); })()")
-    time.sleep(0.3)
-    return top
+           text: a.textContent, url: a.dataset.url, dataId: a.dataset.id, tag: a.tagName, tab: a.tabIndex, box: [Math.round(b.top), Math.round(b.bottom)], link: [Math.round(r.top), Math.round(r.bottom)] }; })()"""
 
 
 # ── the line ─────────────────────────────────────────────────────────────────
@@ -110,7 +102,7 @@ def scroll_pane(browser, to_bottom: bool) -> int:
 def test_closed_by_default_one_line_with_the_count_and_a_real_button(served, browser, monkeypatch, size):
     open_pin(browser, served, monkeypatch, size)
     s = state(browser)
-    assert s["pinShown"] and not s["hidden"] and s["pos"] == "sticky", s
+    assert s["pinShown"] and not s["hidden"] and s["pos"] == "static", s    # v3: in the bar, not pinned to the pane
     assert s["tag"] == "BUTTON" and s["type"] == "button" and s["text"] == LINE and s["expanded"] == "false" and s["selected"] == "false", s
     assert not s["listShown"] and s["pinH"] <= 48, s                    # one line: the list is not drawn, the box is as high as its button
     assert browser.evaluate(BTN + ".getAttribute('aria-controls') === document.querySelector('#chat-strip-wait .wait').id")
@@ -158,66 +150,13 @@ def test_with_both_lists_empty_the_bar_and_both_tabs_are_still_drawn_and_a_move_
     assert wait_for(browser, f"!{PIN}.hidden", 10.0)
     assert state(browser)["text"] == "Your move · 1"
 
-
-# ── pinned ───────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("opened", [False, True], ids=["closed", "open"])
-@pytest.mark.parametrize("size", SIZES)
-def test_on_a_long_thread_the_line_stays_at_the_header_whether_the_thread_is_at_the_top_or_the_bottom(served, browser, monkeypatch, size, opened):
-    open_pin(browser, served, monkeypatch, size, waiting=moves(12, long=True))
-    if opened:
-        click(browser)
-    before = state(browser)
-    assert before["pinShown"] and abs(before["pinTop"] - before["headBottom"]) < 1, before
-    far = scroll_pane(browser, True)
-    assert far > 2000, f"the thread is long enough to prove it: scrolled {far}px"
-    bottom = state(browser)
-    assert abs(bottom["pinTop"] - bottom["headBottom"]) < 1 and bottom["pinShown"], bottom
-    assert scroll_pane(browser, False) == 0
-    top = state(browser)
-    assert abs(top["pinTop"] - top["headBottom"]) < 1 and top["pinH"] == bottom["pinH"] == before["pinH"], (before, bottom, top)
-    # in the middle of the thread too
-    browser.evaluate("(() => { const p = document.querySelector('#chat-pane'); p.scrollTop = Math.round(p.scrollHeight / 2); return ''; })()")
-    time.sleep(0.3)
-    assert abs(state(browser)["pinTop"] - top["headBottom"]) < 1
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_open_it_is_never_taller_than_40vh_the_list_scrolls_inside_and_the_titles_are_links(served, browser, monkeypatch, size):
-    open_pin(browser, served, monkeypatch, size, waiting=moves(30, long=True))
-    click(browser)
-    s = state(browser)
-    assert s["pinH"] <= 0.4 * s["vh"] + 0.5, s
-    assert s["listScroll"][0] > s["listScroll"][1], f"thirty long moves do not fit: the list scrolls inside the box: {s}"
-    assert s["listOverflow"] == ["auto", "hidden"], s                   # up and down only
-    assert browser.evaluate("document.querySelectorAll('#chat-strip-wait .answer').length") == 0
-    assert wait_for(browser, "(" + LINK_AT.replace("__INDEX__", "0") + ").seen", 3.0), browser.evaluate(LINK_AT.replace("__INDEX__", "0"))
-    got = browser.evaluate(LINK_AT.replace("__INDEX__", "0"))
-    assert got["id"] == "demo#1" and got["text"].startswith("Move 1 an item subject") and got["href"] == "https://example.com/moves/1", got
-    assert got["target"] == "_blank" and got["rel"] == "noopener noreferrer", got
-    assert got["seen"] and not got["covered"], got
-    # the list scrolls: the last move is reachable, the box does not grow and the thread's own scroll does not move
-    before = browser.evaluate("document.querySelector('#chat-pane').scrollTop")
-    # the list reaches its end and the box does not grow. A row of a long word and a long address may be taller than the box on a phone (its title is the whole link), so the
-    # link is brought into view the way a person would (scrollIntoView, nearest), polled, and then measured: what shows of it is inside the box and nothing covers it.
-    END = """(() => { const w = document.querySelector('#chat-strip-wait .wait'); w.style.scrollBehavior = 'auto'; w.scrollTop = w.scrollHeight;
-      return { top: Math.round(w.scrollTop), max: Math.round(w.scrollHeight - w.clientHeight), h: document.querySelector('#chat-strip-wait').getBoundingClientRect().height }; })()"""
-    end = browser.evaluate(END)
-    assert end["top"] == end["max"] > 0 and end["h"] <= 0.4 * s["vh"] + 0.5, end
-    reach = LINK_AT.replace("__INDEX__", "29")
-    assert wait_for(browser, "(" + reach + ").seen", 3.0), browser.evaluate(reach)       # polled: the scroll may take a frame or two to land
-    last = browser.evaluate(reach)
-    assert last["id"] == "demo#30" and last["href"] == "https://example.com/moves/30", last
-    assert last["seen"] and not last["covered"] and last["h"] <= 0.4 * s["vh"] + 0.5, last
-    assert browser.evaluate("document.querySelector('#chat-pane').scrollTop") == before
-
-
-ROWS = """(() => [...document.querySelectorAll('#chat-strip-wait .wait-row')].map((row) => { const id = row.querySelector('.wait-id'), a = row.querySelector('a'), t = row.querySelector('.wait-title');
-  return { id: id ? id.textContent : null, idText: id ? id.firstChild.nodeType === 3 : null, link: a ? a.textContent : null, href: a ? a.getAttribute('href') : null,
+ROWS = """(() => [...document.querySelectorAll('#chat-strip-wait .wait-row')].map((row) => { const id = row.querySelector('.wait-id'), a = row.querySelector('button.v3-title'), t = row.querySelector('.wait-title');
+  return { id: id ? id.textContent : null, idText: id ? id.firstChild.nodeType === 3 : null, link: a ? a.textContent : null, url: a ? a.dataset.url : null, dataId: a ? a.dataset.id : null,
            plain: t ? t.textContent : null, anchors: row.querySelectorAll('a').length, answers: row.querySelectorAll('.answer').length, text: row.querySelector('.wait-subj').textContent }; }))()"""
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_each_row_shows_its_id_and_the_title_is_the_link_and_a_row_missing_a_part_shows_the_rest(served, browser, monkeypatch, size):
+def test_each_row_shows_its_id_and_the_title_is_the_button_and_a_row_missing_a_part_shows_the_rest(served, browser, monkeypatch, size):
     waiting = [{"id": "demo#1", "subject": "With an address", "url": "https://example.com/moves/1"},
                {"id": "demo#2", "subject": "No address", "url": ""},
                {"id": "", "subject": "No id", "url": "https://example.com/moves/3"},
@@ -226,32 +165,33 @@ def test_each_row_shows_its_id_and_the_title_is_the_link_and_a_row_missing_a_par
     click(browser)
     rows = browser.evaluate(ROWS)
     assert rows == [
-        {"id": "demo#1", "idText": True, "link": "With an address", "href": "https://example.com/moves/1", "plain": None, "anchors": 1, "answers": 0, "text": "demo#1With an address"},
-        {"id": "demo#2", "idText": True, "link": None, "href": None, "plain": "No address", "anchors": 0, "answers": 0, "text": "demo#2No address"},
-        {"id": None, "idText": None, "link": "No id", "href": "https://example.com/moves/3", "plain": None, "anchors": 1, "answers": 0, "text": "No id"},
-        {"id": None, "idText": None, "link": "demo#4", "href": "https://example.com/moves/4", "plain": None, "anchors": 1, "answers": 0, "text": "demo#4"},
+        {"id": "demo#1", "idText": True, "link": "With an address", "url": "https://example.com/moves/1", "dataId": "demo#1", "plain": None, "anchors": 0, "answers": 0, "text": "demo#1With an address"},
+        {"id": "demo#2", "idText": True, "link": None, "url": None, "dataId": None, "plain": "No address", "anchors": 0, "answers": 0, "text": "demo#2No address"},
+        {"id": None, "idText": None, "link": "No id", "url": "https://example.com/moves/3", "dataId": "No id", "plain": None, "anchors": 0, "answers": 0, "text": "No id"},   # v3-strip.js gives a row with no id the title as its data-id
+        {"id": None, "idText": None, "link": "demo#4", "url": "https://example.com/moves/4", "dataId": "demo#4", "plain": None, "anchors": 0, "answers": 0, "text": "demo#4"},
     ], rows
-    # a new row carries the "new" tag after its link; the link and the id are still there
+    # a new row carries the "new" tag after its title; the title and the id are still there
     browser.evaluate("window.__chat = Object.assign({}, window.__chat, { waiting: window.__chat.waiting.concat([{ id: 'demo#9', subject: 'A late move', url: 'https://example.com/moves/5' }]) }); loadChatMarks(); ''")
     assert wait_for(browser, f"{PIN}.querySelectorAll('.wait-row').length === 5", 10.0)
     last = browser.evaluate("(() => { const r = [...document.querySelectorAll('#chat-strip-wait .wait-row')].pop(); return [...r.querySelector('.wait-subj').children].map((n) => n.className + ':' + n.textContent); })()")
-    assert last == ["wait-id:demo#9", "wait-link:A late move", "new:new"], last
+    assert last == ["wait-id:demo#9", "wait-link v3-title:A late move", "new:new"], last
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_title_link_is_in_the_tab_order_the_id_is_selectable_text_and_the_ring_rule_is_there(served, browser, monkeypatch, size):
+def test_the_title_button_is_in_the_tab_order_the_id_is_selectable_text_and_the_ring_rule_is_there(served, browser, monkeypatch, size):
     open_pin(browser, served, monkeypatch, size)
     click(browser)
-    s = browser.evaluate("""(() => { const a = document.querySelector('#chat-strip-wait .wait-link'), id = document.querySelector('#chat-strip-wait .wait-id'); a.focus();
+    s = browser.evaluate("""(() => { const a = document.querySelector('#chat-strip-wait button.v3-title'), id = document.querySelector('#chat-strip-wait .wait-id'); a.focus();
       const sel = window.getSelection(); sel.removeAllRanges(); const range = document.createRange(); range.selectNodeContents(id); sel.addRange(range);
       return { tab: a.tabIndex, focused: document.activeElement === a, display: getComputedStyle(a).display, pe: getComputedStyle(a).pointerEvents, idUserSelect: getComputedStyle(id).userSelect,
-               selected: sel.toString(), idInLink: a.contains(id), links: document.querySelectorAll('#chat-strip-wait a').length }; })()""")
+               selected: sel.toString(), idInLink: a.contains(id), links: document.querySelectorAll('#chat-strip-wait .wait-row a').length,
+               buttons: document.querySelectorAll('#chat-strip-wait .wait-row button.v3-title').length }; })()""")
     assert s["tab"] >= 0 and s["focused"] and s["pe"] != "none" and s["idUserSelect"] != "none", s
-    assert s["selected"] == "demo#1" and not s["idInLink"] and s["links"] == 3, s       # the id can be selected and copied; one link per row
+    assert s["selected"] == "demo#1" and not s["idInLink"] and s["links"] == 0 and s["buttons"] == 3, s       # the id can be selected and copied; one title button per row
 
 
 @pytest.mark.parametrize("width", [390, 360, 320])
-def test_on_a_touch_screen_every_row_and_its_title_link_give_a_44px_target(served, browser, monkeypatch, width):
+def test_on_a_touch_screen_every_row_and_its_title_button_give_a_44px_target(served, browser, monkeypatch, width):
     open_pin(browser, served, monkeypatch, (width, 844), waiting=moves(3))
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
     assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
@@ -259,24 +199,10 @@ def test_on_a_touch_screen_every_row_and_its_title_link_give_a_44px_target(serve
     assert wait_for(browser, "matchMedia('(pointer: coarse)').matches", 10.0)
     click(browser)
     browser.settle(PIN)
-    # the title is inline text (it wraps), so the row has its own 44 px and the link's padding gives the link's box as much (what a finger hits: test_chat_onit_ui.py)
-    got = browser.evaluate("""(() => [...document.querySelectorAll('#chat-strip-wait .wait-row')].map((row) => { const a = row.querySelector('a'), r = row.getBoundingClientRect(), q = a.getBoundingClientRect();
+    # the title button is 44 px high on a phone (v3-strip.css min-height), and so is its row
+    got = browser.evaluate("""(() => [...document.querySelectorAll('#chat-strip-wait .wait-row')].map((row) => { const a = row.querySelector('button.v3-title'), r = row.getBoundingClientRect(), q = a.getBoundingClientRect();
       return { row: Math.round(r.height * 10) / 10, link: Math.round(q.height * 10) / 10 }; }))()""")
     assert len(got) == 3 and all(g["row"] >= 44 and g["link"] >= 44 for g in got), got
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_the_header_and_the_composer_do_not_move_with_the_line_there_open_or_not(served, browser, monkeypatch, size):
-    rects = """(() => { const q = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((x) => Math.round(x * 10) / 10); };
-      return { top: q('#top'), composer: q('#composer'), input: q('#composer-editor'), count: document.querySelectorAll('#composer').length }; })()"""
-    open_pin(browser, served, monkeypatch, size, waiting=[])
-    none = browser.evaluate(rects)
-    browser.evaluate("window.__chat = Object.assign({}, window.__chat, { waiting: " + json.dumps(moves(12, long=True)) + " }); loadChatMarks(); ''")
-    assert wait_for(browser, f"!{PIN}.hidden", 10.0)
-    closed = browser.evaluate(rects)
-    click(browser)
-    opened = browser.evaluate(rects)
-    assert none == closed == opened and none["count"] == 1, (none, closed, opened)
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -293,7 +219,7 @@ def test_the_minute_refresh_leaves_the_strip_hidden_on_another_session(served, b
 def test_another_session_has_no_line_and_its_thread_starts_at_the_top_of_the_pane(served, browser, monkeypatch, size):
     long_thread(served, pairs=3)
     open_page(browser, served, monkeypatch, size, api_chat(session="demo-someone-else", waiting=moves()), chat="demo-someone-else")
-    assert wait_for(browser, "!document.querySelector('#side-chat').hidden", 8.0)
+    assert wait_for(browser, "!!(chatView.data && chatView.data.configured)", 8.0)   # the read of api/chat is in (v3 keeps the entry hidden)
     browser.evaluate("document.querySelector('#chat-pane').scrollTop = 0; ''")       # the page opens at the newest message: measure from the top of the pane
     time.sleep(0.3)
     s = browser.evaluate("""(() => { const p = document.querySelector('#chat-strip-wait'), pane = document.querySelector('#chat-pane').getBoundingClientRect(),
@@ -338,21 +264,7 @@ def test_no_sideways_scroll_with_the_line_closed_and_open_and_long_item_text(ser
     check(browser.evaluate(MEASURE), where)
 
 
-@pytest.mark.parametrize("width", WIDTHS)
-def test_the_open_list_does_not_cover_the_thread_on_a_phone(served, browser, monkeypatch, width):
-    open_pin(browser, served, monkeypatch, (width, 800 if width > 700 else 844), waiting=moves(30, long=True))
-    if width < 700:
-        browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
-        assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
-    click(browser)
-    browser.settle(PIN)
-    s = state(browser)
-    assert s["pinH"] <= 0.4 * s["vh"] + 0.5, s
-    # what is left of the pane under the open line is the thread's: a quarter of the window at least
-    assert browser.evaluate("document.querySelector('#chat-pane').getBoundingClientRect().height - document.querySelector('#chat-strip-wait').getBoundingClientRect().height") > 0.25 * s["vh"], s
-
-
-# ── the open list: one heading (the line), one-line rows, a clean cover ────────────────────────────────────────────────────────────────────────────────────────────────────────
+# ── the open list: one heading (the line), one-line rows ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 # A long real-looking Korean title (escapes only: no Hangul in this file) and a long address, a 300-character word, a short title: every row is one line of the same height,
 # the title is cut with an ellipsis when it is too long, the label stays before it, and nothing leaves the row.
 KO_TITLE = ("[hp] \ud50c\ub8e8\ub9ac\uc6c0 \ub0c9\uc7a5\uace0 LG \ucee8\ubc84\ud130\ube14 1\ub3c4\uc5b4 3\ub300 \uc8fc\ubb38\ud558\uace0 \uc785\uc8fc \uc804\uc5d0 \uc124\uce58\ud558\uae30 "
@@ -362,7 +274,7 @@ HANG = """(() => [...document.querySelectorAll('#chat-strip-wait .wait-row')].ma
   const r = row.getBoundingClientRect(), subj = row.querySelector('.wait-subj'), sr = subj.getBoundingClientRect(), id = row.querySelector('.wait-id'),
     link = row.querySelector('.wait-link') || row.querySelector('.wait-title');
   return { dot: getComputedStyle(row, '::before').content, h: r.height, subjH: sr.height, lines: link.getClientRects().length, cut: link.scrollWidth > link.clientWidth + 1,
-           idBefore: !id || id.getBoundingClientRect().bottom <= link.getBoundingClientRect().top + 0.5, over: sr.right > r.right + 0.5 || link.getBoundingClientRect().right > r.right + 0.5 }; }))()"""
+           idAbove: !id || id.getBoundingClientRect().bottom <= link.getBoundingClientRect().top + 0.5, linkH: link.getBoundingClientRect().height, over: sr.right > r.right + 0.5 || link.getBoundingClientRect().right > r.right + 0.5 }; }))()"""
 
 
 def hang_rows() -> list[dict]:
@@ -373,7 +285,7 @@ def hang_rows() -> list[dict]:
 
 
 @pytest.mark.parametrize("width", WIDTHS)
-def test_a_long_title_is_one_line_cut_with_an_ellipsis_on_the_second_row_and_every_row_is_as_tall_as_the_short_one(served, browser, monkeypatch, width):
+def test_a_long_title_is_one_line_cut_with_an_ellipsis_and_every_row_is_as_tall_as_the_short_one(served, browser, monkeypatch, width):
     open_pin(browser, served, monkeypatch, (width, 800 if width > 700 else 844), waiting=hang_rows())
     if width < 700:
         browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
@@ -384,8 +296,9 @@ def test_a_long_title_is_one_line_cut_with_an_ellipsis_on_the_second_row_and_eve
     assert len(rows) == 4
     for i, g in enumerate(rows):
         where = f"{width} px, row {i}: {g}"
-        assert g["dot"] in ("none", "normal") and g["lines"] == 1 and g["subjH"] <= 40.5 and g["idBefore"] and not g["over"], where
-        assert abs(g["h"] - rows[2]["h"]) <= 0.5, where
+        assert g["dot"] in ("none", "normal") and g["lines"] == 1 and g["subjH"] <= 64.5 and g["linkH"] <= 44.5 and g["idAbove"] and not g["over"], where
+        # a row with no id has no id line on v3 (the id sits above the title), so it is shorter by that line; the rows with an id are as tall as the short one
+        assert abs(g["h"] - rows[2]["h"]) <= 0.5 or (i == 3 and g["h"] < rows[2]["h"]), where
     assert rows[0]["cut"] and rows[1]["cut"] and rows[3]["cut"] and not rows[2]["cut"], ("the long titles are cut, the short one is not", rows)
 
 
@@ -398,24 +311,6 @@ def test_the_open_list_has_no_heading_row_and_is_named_by_its_tab(served, browse
                line: document.querySelector('#chat-strip-wait .wait-tab-line').textContent, note: w.querySelector('.wait-cap') === null }; })()""")
     assert got["kids"][0] == "UL.wait-list" and got["headings"] == 0 and "straight from the board" not in got["text"], got
     assert got["label"] == got["line"] == LINE and got["note"], got           # one heading only: the tab; the note is not under the list (the (?) has it)
-
-
-@pytest.mark.parametrize("width", WIDTHS)
-def test_the_open_box_covers_the_thread_cleanly_and_the_last_row_has_room_under_it(served, browser, monkeypatch, width):
-    open_pin(browser, served, monkeypatch, (width, 800 if width > 700 else 844), waiting=moves(30, long=True))
-    if width < 700:
-        browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
-        assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
-    click(browser)
-    browser.settle(PIN)
-    box = browser.evaluate("""(() => { const p = document.querySelector('#chat-strip-wait'), cs = getComputedStyle(p), w = p.querySelector('.wait'), ws = getComputedStyle(w);
-      const alpha = (c) => { const a = c.slice(c.indexOf('(') + 1, c.lastIndexOf(')')).split(',').map((x) => parseFloat(x)); return a.length > 3 ? a[3] : 1; };
-      return { alpha: alpha(cs.backgroundColor), border: cs.borderBottomWidth + ' ' + cs.borderBottomStyle, shadow: cs.boxShadow, pos: cs.position, padBottom: ws.paddingBottom }; })()""")
-    assert box["alpha"] == 1 and box["border"] == "1px solid" and box["shadow"] != "none" and box["pos"] == "sticky" and box["padBottom"] == "12px", box
-    # at the end of the list the last row is not clipped by the box's edge: 12 px of padding follow it (polled: the scroll lands a frame later)
-    END = """(() => { const w = document.querySelector('#chat-strip-wait .wait'); w.style.scrollBehavior = 'auto'; w.scrollTop = w.scrollHeight; const rows = w.querySelectorAll('.wait-row');
-      return Math.round(w.getBoundingClientRect().bottom - rows[rows.length - 1].getBoundingClientRect().bottom); })()"""
-    assert wait_for(browser, f"{END} >= 12", 3.0), browser.evaluate(END)
 
 
 # ── the list scrolls and more is below: a cue at its bottom edge; a wrapped "new" tag starts at the content's left edge ──────────────────────────────────────────────────────────
@@ -469,6 +364,7 @@ def phone(browser, width: int) -> None:
 def test_a_list_that_scrolls_shows_a_band_at_its_bottom_edge_until_its_end_is_in_view(served, browser, monkeypatch, width):
     open_pin(browser, served, monkeypatch, (width, 844), waiting=moves(8, long=True))
     phone(browser, width)
+    cap_lists(browser)   # v3's open list is not cut at 40vh by itself (see cap_lists): put the cap on it, so the list scrolls and the cue can show
     click(browser)
     browser.settle(PIN)
     assert wait_for(browser, f"{PIN}.querySelectorAll('.wait-row').length === 8", 10.0)
@@ -500,6 +396,24 @@ def test_a_list_that_scrolls_shows_a_band_at_its_bottom_edge_until_its_end_is_in
     assert p["pin"][0] <= p["pin"][1] and p["list"][0] <= p["list"][1] and p["btn"][0] <= p["btn"][1], p
     assert p["over"] == [] and p["outRow"] == [], p
     check(browser.evaluate(MEASURE), f"{width} px, the band showing")
+
+
+@pytest.mark.parametrize("width", WIDTHS)
+def test_the_open_list_scrolls_inside_its_own_box_up_and_down_only_and_the_last_row_has_room_under_it(served, browser, monkeypatch, width):
+    # depends on style.css `#chat-strip-wait .wait { ... padding: 4px 16px 12px; overflow-x: hidden; overflow-y: auto }`: 12 px of padding follow the last row, which the box's edge does not clip
+    open_pin(browser, served, monkeypatch, (width, 800 if width > 700 else 844), waiting=moves(30, long=True))
+    if width < 700:
+        phone(browser, width)
+    cap_lists(browser)   # v3's open list is not cut at 40vh by itself (see cap_lists): put the cap on it, so the list scrolls
+    click(browser)
+    browser.settle(PIN)
+    got = browser.evaluate("""(() => { const w = document.querySelector('#chat-strip-wait .wait'), ws = getComputedStyle(w);
+      return { over: [ws.overflowY, ws.overflowX], padBottom: ws.paddingBottom, room: w.scrollHeight - w.clientHeight }; })()""")
+    assert got["over"] == ["auto", "hidden"] and got["padBottom"] == "12px" and got["room"] > 0, got      # up and down only
+    # at the end of the list the last row is not clipped by the box's edge: 12 px of padding follow it (polled: the scroll lands a frame later)
+    END = """(() => { const w = document.querySelector('#chat-strip-wait .wait'); w.style.scrollBehavior = 'auto'; w.scrollTop = w.scrollHeight; const rows = w.querySelectorAll('.wait-row');
+      return Math.round(w.getBoundingClientRect().bottom - rows[rows.length - 1].getBoundingClientRect().bottom); })()"""
+    assert wait_for(browser, f"{END} >= 12", 3.0), browser.evaluate(END)
 
 
 # A row that is "new" (a move that came after the page's first answer) gets the tag. It stands on the first row after the number, 8 px from it, level with it, and never wraps: the title's text is
@@ -552,7 +466,7 @@ def set_group(browser, group) -> None:
 
 
 def open_group(browser, served, monkeypatch, size, group) -> None:
-    open_page(browser, served, monkeypatch, size, api_chat(waiting=moves(), group=group, motion=[]))
+    open_page(browser, served, monkeypatch, size, api_chat(waiting=moves(), group=group, motion=[]), hash_="v3/chat")
     assert wait_for(browser, f"!{PIN}.hidden", 15.0)
 
 
@@ -603,9 +517,3 @@ def test_a_group_that_changes_on_a_later_read_repaints_and_a_bad_one_is_no_group
         assert wait_for(browser, line_is(LINE), 10.0), (bad, state(browser))
         assert browser.evaluate("document.querySelectorAll('#chat-strip-wait b').length") == 0
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

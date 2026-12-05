@@ -4,19 +4,19 @@
 #   add       a line is stored in <state>/motion/<session>.json (folder 700, file 600) and nothing else is left in the folder but the lock; the same line
 #             again changes nothing (not listed twice, and `at` stays the time it was first added); white space is folded to single spaces; an empty line,
 #             a line of 121 characters and a ninth open line are refused with a sentence and change nothing; exactly 120 characters and exactly 8 open lines are taken;
-#             done lines waiting for the owner take no room from open ones (3 done + 8 open are listed, a ninth open one is refused)
-#   done      by exact text and by number; the line stays, marked done (list says so), and the sentence says where it went; a done line is refused
-#             again; --link keeps an https, /path or page-anchor address; a bad link is refused (exit 2); an unknown line or number is refused; add of
-#             the same text after done starts a new open line and leaves the done one
-#   clear     (the chat session, which every section but "elsewhere" is run as) takes the open lines off and leaves each done one with its time and link, saying how many stayed (also when the list holds only done
-#             lines, where an open line is still taken); an emptied list says "nothing right now"; --json is an array of {n, text, at}
+#             lines marked done take no room (3 done + 8 open: every add is taken, only the open ones are listed, a ninth open one is refused)
+#   done      by exact text and by number; the line is taken off in every session, the chat session too (nothing waits for the owner, no warning); a line
+#             already gone is refused; --link is refused (exit 2) whatever the address; an unknown line or number is refused; list --json has no done mark
+#             and a ready line can be marked done
+#   clear     (the chat session, which every section but "elsewhere" is run as) takes every line off and says how many; an emptied list says
+#             "nothing right now"; --json is an array of {n, text, at, item, ready}; the help names no done-waiting state and no --link
 #   kept      nothing expires a line (the clock injected): a month later it is listed and a write keeps it with its first time
 #   session   --for NAME names the session; with none and outside a session the command asks for it (exit 1); a name that is not one is refused;
 #             one session's lines are not another's; a file that is not the format reads as no lines
 #   parallel  several adds at once under the lock: every one lands, none is lost, the file is always whole JSON
-#   elsewhere a session that is not the chat session (another is set, or none): done takes the line off, so eight add and done leave room for a ninth;
-#             done lines left from when it was the chat session are taken off by done and by clear; the setting is read from the config file too, the
-#             what that file assigns counting over a value the shell had; a link is checked and not kept
+#   elsewhere a session that is not the chat session (another is set, or none): done takes the line off, so nine add and done all go through;
+#             rows an older sala marked done are on no list, not counted, and left out by the next write; the setting is read from the config file too;
+#             every --link is refused, whatever the board host is set to
 #   derived   the chat session's `list` (and --json) also prints the strip's derived rows (asked, ready) after the stored lines, from a fake sala-web on a
 #             unix socket: labeled, unnumbered, `done N` unchanged, the motion file untouched; nothing extra for another session, another chat session in the
 #             answer, an answer that is not JSON, a 500, a sala-web that never answers (given up on in about 3 s) or no socket, exit 0 in each
@@ -96,58 +96,44 @@ $S add "$exact" --for chat-test >/dev/null 2>&1 && ok "exactly 120 characters ar
 $S clear --for chat-test >/dev/null
 for n in 1 2 3 4 5 6 7 8; do $S add "line $n" --for chat-test >/dev/null 2>&1 || bad "add line $n refused"; done
 $S add "line 9" --for chat-test >/dev/null 2>"$T/err"; rc=$?
-[ "$rc" = 1 ] && has "$(cat "$T/err")" "8 open lines are listed" && has "$(cat "$T/err")" "closing or confirming one makes room" && ! has "$(cat "$T/err")" "done ones included" && ok "a ninth open line is refused with a sentence" || bad "ninth: rc=$rc err=[$(cat "$T/err")]"
+[ "$rc" = 1 ] && has "$(cat "$T/err")" "8 open lines are listed" && has "$(cat "$T/err")" "take one off with" && ! has "$(cat "$T/err")" "done ones included" && ok "a ninth open line is refused with a sentence" || bad "ninth: rc=$rc err=[$(cat "$T/err")]"
 [ "$($S list --for chat-test | wc -l)" = 8 ] && ok "eight lines stay eight" || bad "list after a ninth: $($S list --for chat-test | wc -l)"
-# done lines waiting for the owner take no room from open ones
+# done takes the line off, so it leaves no room taken and nothing waits for the owner
 $S clear --for chat-test >/dev/null
 for n in 1 2 3; do $S add "d$n" --for chat-test >/dev/null 2>&1; $S done "d$n" --for chat-test >/dev/null 2>&1; done
-refused=""; for n in 1 2 3 4 5 6 7; do $S add "o$n" --for chat-test >/dev/null 2>&1 || refused="$refused o$n"; done
-[ -z "$refused" ] && [ "$($S list --for chat-test | wc -l)" = 10 ] && ok "3 done lines waiting and 7 open lines: every add is accepted" || bad "3 done + 7 open:$refused $($S list --for chat-test)"
-$S add "o8" --for chat-test >/dev/null 2>&1; rc=$?
-[ "$rc" = 0 ] && [ "$($S list --for chat-test | wc -l)" = 11 ] && [ "$($S list --for chat-test | sed -n 11p)" = "11. o8" ] && ok "the eighth open line is accepted behind 3 done ones and is listed" || bad "3 done + 8 open: rc=$rc $($S list --for chat-test)"
+refused=""; for n in 1 2 3 4 5 6 7 8; do $S add "o$n" --for chat-test >/dev/null 2>&1 || refused="$refused o$n"; done
+[ -z "$refused" ] && [ "$($S list --for chat-test | wc -l)" = 8 ] && ok "3 lines marked done and 8 open lines: every add is accepted and only the open lines are listed" || bad "3 done + 8 open:$refused $($S list --for chat-test)"
 $S add "o9" --for chat-test >/dev/null 2>"$T/err"; rc=$?
-[ "$rc" = 1 ] && has "$(cat "$T/err")" "8 open lines are listed" && has "$(cat "$T/err")" "closing or confirming one makes room" && ! has "$(cat "$T/err")" "done ones included" && [ "$($S list --for chat-test | wc -l)" = 11 ] \
-    && ok "8 open lines (3 done ones beside them): a ninth open line is refused with the open-line sentence" || bad "8 open + 3 done: rc=$rc err=[$(cat "$T/err")]"
+[ "$rc" = 1 ] && has "$(cat "$T/err")" "8 open lines are listed" && ! has "$(cat "$T/err")" "done ones included" && [ "$($S list --for chat-test | wc -l)" = 8 ] \
+    && ok "8 open lines: a ninth open line is refused with the open-line sentence" || bad "8 open: rc=$rc err=[$(cat "$T/err")]"
 $S done "o8" --for chat-test >/dev/null 2>&1; $S add "o9" --for chat-test >/dev/null 2>&1 && ok "marking an open line done makes room for another" || bad "room after done"
-rm -f "$D/chat-test.json"   # it holds done lines, which no command takes off here
+$S clear --for chat-test >/dev/null
 
 # -- done ----------------------------------------------------------------------------------------------------------------------------------
-$S clear --for chat-test >/dev/null
 for n in 1 2 3 4; do $S add "line $n" --for chat-test >/dev/null 2>&1; done
-out=$($S done 3 --for chat-test 2>&1); has "$out" "done: line 3" && has "$out" "my turn" && [ "$($S list --for chat-test | sed -n 3p)" = "3. line 3  [done, waiting for the owner's confirm or reply]" ] && [ "$($S list --for chat-test | wc -l)" = 4 ] \
-    && ok "done N keeps the line, marked done, and the sentence says where it went" || bad "done 3: [$out] [$($S list --for chat-test)]"
-$S done "line 1" --for chat-test >/dev/null 2>&1 && [ "$($S list --for chat-test | head -1)" = "1. line 1  [done, waiting for the owner's confirm or reply]" ] && ok "done takes a line by its exact text" || bad "done by text: [$($S list --for chat-test)]"
+out=$($S done 3 --for chat-test 2>&1); has "$out" "done: line 3" && ! has "$out" "my turn" && [ "$($S list --for chat-test)" = "$(printf '1. line 1\n2. line 2\n3. line 4')" ] && ! grep -q done "$D/chat-test.json" \
+    && ok "done N takes the line off the list in the chat session, and says nothing about a list of the owner's" || bad "done 3: [$out] [$($S list --for chat-test)]"
+$S done "line 1" --for chat-test >/dev/null 2>&1 && [ "$($S list --for chat-test)" = "$(printf '1. line 2\n2. line 4')" ] && ok "done takes a line by its exact text" || bad "done by text: [$($S list --for chat-test)]"
 $S done "line 1" --for chat-test >/dev/null 2>"$T/err"; rc=$?
-[ "$rc" = 1 ] && has "$(cat "$T/err")" "already done" && ok "done on a done line is refused (exit 1, a sentence)" || bad "done twice: rc=$rc err=[$(cat "$T/err")]"
+[ "$rc" = 1 ] && has "$(cat "$T/err")" "no such line" && ok "done on a line that is gone is refused (exit 1, a sentence)" || bad "done twice: rc=$rc err=[$(cat "$T/err")]"
 $S done "line 9" --for chat-test >/dev/null 2>"$T/err"; rc=$?
 [ "$rc" = 1 ] && [ -s "$T/err" ] && ok "done on a line that is not there is refused" || bad "done unknown: rc=$rc"
 $S done 99 --for chat-test >/dev/null 2>&1; [ $? = 1 ] && ok "done on a number out of range is refused" || bad "done 99"
 $S done "line" --for chat-test >/dev/null 2>&1; [ $? = 1 ] && ok "done does not match part of a line" || bad "done partial"
-out=$($S done 4 --link https://example.com/r --for chat-test 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; r=json.load(sys.stdin)[3]; print(r["link"], r["done"] is not None)')" = "https://example.com/r True" ] \
-    && ok "done --link keeps the address with the line" || bad "done link: rc=$rc [$out]"
-$S done 2 --link "javascript:alert" --for chat-test >/dev/null 2>&1; rc=$?
-[ "$rc" = 2 ] && [ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; print(json.load(sys.stdin)[1]["done"])')" = None ] && ok "a link that is not https, /path or a page anchor is refused (exit 2, nothing done)" || bad "bad link: rc=$rc"
-refused=""
-for l in "#nope" "#" "#s=" "#lane=a&b" "//example.com/x" "/\\example.com/x"; do
+before=$(cat "$D/chat-test.json"); refused=""
+for l in "https://example.com/r" "#s=chat-test" "javascript:alert"; do
     $S done 2 --link "$l" --for chat-test >/dev/null 2>"$T/err"; rc=$?
-    [ "$rc" = 2 ] && has "$(cat "$T/err")" "#s=SESSION" && has "$(cat "$T/err")" "#sessions" && has "$(cat "$T/err")" "https address" || refused="$refused [$l rc=$rc]"
+    [ "$rc" = 2 ] && has "$(cat "$T/err")" "--link is gone" && [ "$(cat "$D/chat-test.json")" = "$before" ] || refused="$refused [$l rc=$rc]"
 done
-[ -z "$refused" ] && [ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; print(json.load(sys.stdin)[1]["done"])')" = None ] \
-    && ok "an anchor that names no view, and another site written as a path, are refused with the forms that are taken (nothing done)" || bad "bad anchors:$refused"
-$S done 2 --link "#s=chat-test" --for chat-test >/dev/null 2>&1; rc=$?
-[ "$rc" = 0 ] && [ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; print(json.load(sys.stdin)[1]["link"])')" = "#s=chat-test" ] \
-    && ok "done --link keeps one of the page's own anchors" || bad "anchor link: rc=$rc"
-SALA_CHAT_SESSION=warn-test $S add "w1" --for warn-test >/dev/null 2>&1; SALA_CHAT_SESSION=warn-test $S add "w2" --for warn-test >/dev/null 2>&1
-out=$(SALA_CHAT_SESSION=warn-test $S done "w1" --for warn-test 2>"$T/err"); rc=$?
-[ "$rc" = 0 ] && has "$out" "done: w1" && ! has "$out" "warning" && has "$(cat "$T/err")" "motion: warning: without --link the page links the first chat reply" && has "$(cat "$T/err")" "pass --link" \
-    && [ "$(SALA_CHAT_SESSION=warn-test $S list --json --for warn-test | python3 -I -c 'import json,sys; print([x["done"] is not None for x in json.load(sys.stdin) if x["text"]=="w1"])')" = "[True]" ] \
-    && ok "chat session: done without --link warns on stderr only, exits 0 and still marks the line done" || bad "no-link warning: rc=$rc out=[$out] err=[$(cat "$T/err")]"
-out=$(SALA_CHAT_SESSION=warn-test $S done "w2" --link https://example.com/w --for warn-test 2>"$T/err"); rc=$?
-[ "$rc" = 0 ] && [ ! -s "$T/err" ] && ok "chat session: done with --link prints no warning" || bad "link no warning: rc=$rc err=[$(cat "$T/err")]"
-out=$($S add "line 1" --for chat-test 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; r=json.load(sys.stdin); print(len(r), [x["done"] is None for x in r if x["text"]=="line 1"])')" = "5 [False, True]" ] \
-    && ok "add after done starts a new open line and leaves the done one" || bad "add after done: rc=$rc [$out]"
+$S done 2 "--link=https://example.com/r" --for chat-test >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$D/chat-test.json")" = "$before" ] && [ -z "${refused:-}" ] && ok "done --link, in any form, is refused (exit 2, the sentence says the link is gone, nothing done)" || bad "link refused:$refused rc=$rc"
+out=$(SALA_CHAT_SESSION=warn-test $S add "w1" --for warn-test 2>&1; SALA_CHAT_SESSION=warn-test $S done "w1" --for warn-test 2>"$T/err"); rc=$?
+[ "$rc" = 0 ] && has "$out" "done: w1" && [ ! -s "$T/err" ] && [ "$(SALA_CHAT_SESSION=warn-test $S list --for warn-test)" = "nothing right now" ] \
+    && ok "chat session: done prints no warning, exits 0 and takes the line off" || bad "done in chat: rc=$rc out=[$out] err=[$(cat "$T/err")]"
+$S add "line 2" --for chat-test >/dev/null 2>&1; rc=$?
+$S add "line 1" --for chat-test >/dev/null 2>&1
+[ "$rc" = 0 ] && [ "$($S list --json --for chat-test | python3 -I -c 'import json,sys; r=json.load(sys.stdin); print(len(r), [x["text"] for x in r], ["done" in x for x in r])')" = "3 ['line 2', 'line 4', 'line 1'] [False, False, False]" ] \
+    && ok "list --json carries no done mark" || bad "add after done: rc=$rc [$($S list --json --for chat-test)]"
 
 # -- ready: an open line whose work is done (no answer written ahead; the owner's tap sends a turn) -----------------------------------------------------------------------------------------------
 # the line stays open (not on the done list, still counted), stores "ready" (epoch seconds), a second ready keeps the first time; list --json shows it
@@ -169,9 +155,9 @@ $S ready 9 --for chat-test >/dev/null 2>&1; [ $? = 1 ] && ok "ready on a number 
 $S ready --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "ready with no line is a usage error (exit 2)" || bad "ready no arg"
 $S ready "rd a" --link /x --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "ready --link is refused (exit 2)" || bad "ready --link"
 $S done "rd c" --for chat-test >/dev/null 2>&1; $S ready "rd c" --for chat-test >/dev/null 2>"$T/err"; rc=$?
-[ "$rc" = 1 ] && has "$(cat "$T/err")" "already done" && ok "ready on a done line is refused" || bad "ready on done: rc=$rc [$(cat "$T/err")]"
+[ "$rc" = 1 ] && has "$(cat "$T/err")" "no such line" && ok "ready on a line that done took off is refused" || bad "ready on done: rc=$rc [$(cat "$T/err")]"
 $S done "rd b" --for chat-test >/dev/null 2>&1
-[ "$($S list --for chat-test | sed -n 2p)" = "2. rd b  [done, waiting for the owner's confirm or reply]" ] && ok "a ready line can then be marked done (the done list takes it)" || bad "ready then done: $($S list --for chat-test)"
+[ "$($S list --for chat-test)" = "$(printf '1. rd a')" ] && ok "a ready line can then be marked done (the line is taken off)" || bad "ready then done: $($S list --for chat-test)"
 # the room: a ready line still counts against the 8 open lines
 rm -f "$D/chat-test.json"
 for n in 1 2 3 4 5 6 7 8; do $S add "full $n" --for chat-test >/dev/null 2>&1; done
@@ -193,20 +179,15 @@ out=$(SALA_CHAT_SESSION=other-test $S ready "elsewhere r" --for chat-test 2>&1);
 cp "$T/before-ready.json" "$D/chat-test.json"; rm -f "$T/before-ready.json"
 
 # -- clear, list ---------------------------------------------------------------------------------------------------------------------------
-# the list now: line 1 (done), line 2 (done, link), line 3 (done), line 4 (done, link), line 1 (open)
-want=$(python3 -I -c 'import json,sys; print(json.dumps([x for x in json.load(open(sys.argv[1]))["lines"] if "done" in x], sort_keys=True))' "$D/chat-test.json")
+# the list now: line 2, line 4, line 1 (three open lines)
 out=$($S clear --for chat-test 2>&1); rc=$?
-got=$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["lines"], sort_keys=True))' "$D/chat-test.json")
-[ "$rc" = 0 ] && [ "$got" = "$want" ] && ok "clear takes the open line off and leaves every done one as it was" || bad "clear with done lines: rc=$rc kept=[$got]"
-has "$out" "cleared 1 line for chat-test; 4 done lines kept until the owner confirms or replies" && ok "clear says how many done lines it kept" || bad "clear sentence: [$out]"
+[ "$rc" = 0 ] && [ "$out" = "motion: cleared 3 lines for chat-test" ] && [ "$($S list --for chat-test)" = "nothing right now" ] && ok "clear takes every line off and says how many" || bad "clear: rc=$rc [$out] [$($S list --for chat-test)]"
 for n in 5 6 7 8; do $S add "line $n" --for chat-test >/dev/null 2>&1; done
-$S done "line 5" --for chat-test >/dev/null 2>&1; $S done "line 6" --for chat-test >/dev/null 2>&1; $S done "line 7" --for chat-test >/dev/null 2>&1; $S done "line 8" --for chat-test >/dev/null 2>&1
+$S done "line 5" --for chat-test >/dev/null 2>&1; $S done "line 6" --for chat-test >/dev/null 2>&1
 out=$($S clear --for chat-test 2>&1)
-$S add "line 9" --for chat-test >/dev/null 2>"$T/err"; rc=$?
-has "$out" "cleared 0 lines" && has "$out" "8 done lines kept" && [ "$rc" = 0 ] \
-    && ok "8 done lines stay through clear and leave room for an open line" || bad "full of done: [$out] rc=$rc err=[$(cat "$T/err")]"
-has "$($S --help 2>&1)" "In the chat session a done line the owner has not acknowledged stays" && ok "the help says clear leaves the chat session's unacknowledged done lines" || bad "help on clear"
-rm -f "$D/chat-test.json"   # no command takes a done line off: the file is removed for the checks below
+has "$out" "cleared 2 lines" && ! has "$out" "kept" && ok "lines marked done are gone before clear, and clear keeps nothing" || bad "clear after done: [$out]"
+h=$($S --help 2>&1)
+! has "$h" "done line the owner has not acknowledged" && ! has "$h" "waiting for the owner" && has "$h" "--link is gone" && ok "the help has no done-waiting state and says --link is gone" || bad "help still names the done state or --link"
 $S add "one" --for chat-test >/dev/null
 out=$($S clear --for chat-test 2>&1)
 [ "$out" = "motion: cleared 1 line for chat-test" ] && ok "clear of open lines alone says only what it took off" || bad "clear open: [$out]"
@@ -225,7 +206,7 @@ SALA_MOTION_NOW=$later $S add "new line" --for chat-test >/dev/null
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); n=int(sys.argv[2]); assert [(x["text"], x["at"]) for x in d["lines"]]==[("old line", n), ("new line", n + 30 * 86400)], d' "$D/chat-test.json" "$NOW" \
     && ok "a write keeps the old line with its first time" || bad "old line dropped or moved: $(cat "$D/chat-test.json")"
 SALA_MOTION_NOW=$later $S done "old line" --for chat-test >/dev/null 2>&1
-[ "$(SALA_MOTION_NOW=$later $S list --for chat-test | head -1)" = "1. old line  [done, waiting for the owner's confirm or reply]" ] && ok "done keeps an old line, marked done" || bad "done old: [$($S list --for chat-test)]"
+[ "$(SALA_MOTION_NOW=$later $S list --for chat-test)" = "1. new line" ] && ok "done takes an old line off" || bad "done old: [$($S list --for chat-test)]"
 
 # -- session ---------------------------------------------------------------------------------------------------------------------------------
 rm -f "$D/chat-test.json"   # it holds a done line
@@ -261,86 +242,65 @@ for chat in chat-test ""; do
     [ -z "$refused" ] && [ "$(count)" = 0 ] && ok "elsewhere (chat session '$chat'): done takes the line off, nine add and done all go through" || bad "elsewhere '$chat':$refused $(cat "$D/$W.json")"
 done
 $S add "a" --for $W >/dev/null; $S add "b" --for $W >/dev/null
-out=$($S done 1 --link https://example.com/r --for $W 2>&1); rc=$?
-[ "$rc" = 0 ] && has "$out" "motion: done: a" && has "$out" "link is not kept" && [ "$($S list --for $W)" = "1. b" ] && ok "elsewhere: done N with a link takes the line off and says the link is not kept" || bad "elsewhere link: rc=$rc [$out]"
-$S done 1 --link "javascript:alert" --for $W >/dev/null 2>&1; [ $? = 2 ] && [ "$(count)" = 1 ] && ok "elsewhere: a bad link is still refused" || bad "elsewhere bad link"
-# the board's own host (the web address in SALA_STACKSHOT_WEB) takes only an item or a canvas address (STACK_FORMS); other hosts and paths are as before
-stk=https://board.example.invalid
-export SALA_STACKSHOT_WEB=$stk
+out=$($S done 1 --link https://example.com/r --for $W 2>"$T/err"); rc=$?
+[ "$rc" = 2 ] && has "$(cat "$T/err")" "--link is gone" && [ "$($S list --for $W)" = "$(printf '1. a\n2. b')" ] && ok "elsewhere: --link is refused as well (exit 2, nothing done)" || bad "elsewhere link: rc=$rc [$out] [$(cat "$T/err")]"
+$S done 1 --link "javascript:alert" --for $W >/dev/null 2>&1; [ $? = 2 ] && [ "$(count)" = 2 ] && ok "elsewhere: a bad link is refused too" || bad "elsewhere bad link"
+# no address is checked any more, whatever the board host is set to
+export SALA_STACKSHOT_WEB=https://board.example.invalid
 bad_l=""
-for l in "$stk/board/items/42" "$stk/board/canvas/17" "$stk/items/43" "$stk/canvas/9/" "https://example.com/board/item/1"; do
-    $S add "s" --for $W >/dev/null 2>&1
-    $S done "s" --link "$l" --for $W >/dev/null 2>"$T/err"; rc=$?
-    [ "$rc" = 0 ] || bad_l="$bad_l [$l rc=$rc]"
+for l in "https://board.example.invalid/board/items/42" "https://board.example.invalid/board/item/42" "https://example.com/board/item/1"; do
+    $S done 1 --link "$l" --for $W >/dev/null 2>"$T/err"; rc=$?
+    [ "$rc" = 2 ] && has "$(cat "$T/err")" "--link is gone" && [ "$(count)" = 2 ] || bad_l="$bad_l [$l rc=$rc]"
 done
-[ -z "$bad_l" ] && ok "a board item or canvas address (four forms) and another host's any path are taken" || bad "board taken:$bad_l"
-bad_l=""
-for l in "$stk/board/item/42" "$stk/board/canvas/abc" "$stk/items/" "$stk/board/items/42/../x" "$stk" "$stk/board/items/42?x=1"; do
-    $S add "s" --for $W >/dev/null 2>&1
-    $S done "s" --link "$l" --for $W >/dev/null 2>"$T/err"; rc=$?
-    [ "$rc" = 2 ] && has "$(cat "$T/err")" "/<board>/items/N" && has "$(cat "$T/err")" "/<board>/canvas/N" && has "$(cat "$T/err")" "/items/N" || bad_l="$bad_l [$l rc=$rc]"
-done
-[ -z "$bad_l" ] && ok "any other path on the board host is refused (exit 2) with the accepted forms named" || bad "board refused:$bad_l"
-# no board host set (the setting empty): no address is the board's, so the item-shaped forms are held to nothing and any https address is taken
-SALA_STACKSHOT_WEB= $S done "s" --link "$stk/board/item/42" --for $W >/dev/null 2>&1; [ $? = 0 ] && ok "no board host set: an address is not held to the board forms" || bad "no board host set"
-$S add "s" --for $W >/dev/null 2>&1
 unset SALA_STACKSHOT_WEB
-$S done "s" --for $W >/dev/null 2>&1   # the last refused line off again
+[ -z "$bad_l" ] && ok "no address is taken, the board's own host included: every --link is refused with the same sentence" || bad "board link:$bad_l"
+$S clear --for $W >/dev/null
 $S add "c" --for $W >/dev/null; out=$($S done "c" --for $W 2>"$T/err"); rc=$?
-[ "$rc" = 0 ] && ! has "$(cat "$T/err")" "warning" && [ "$(count)" = 1 ] && ok "elsewhere: done without --link prints no warning (the line is taken off)" || bad "elsewhere no link: rc=$rc err=[$(cat "$T/err")]"
+[ "$rc" = 0 ] && [ ! -s "$T/err" ] && [ "$(count)" = 0 ] && ok "elsewhere: done prints no warning and takes the line off" || bad "elsewhere no link: rc=$rc err=[$(cat "$T/err")]"
+$S add "d" --for $W >/dev/null
 out=$($S clear --for $W 2>&1)
 [ "$out" = "motion: cleared 1 line for $W" ] && [ "$(count)" = 0 ] && ok "elsewhere: clear empties the list" || bad "elsewhere clear: [$out]"
-# eight done lines held from when the session was the chat session, two of them of one text
-held() {
-    rm -f "$D/$W.json"
-    for n in 1 2 3 4 5 6 7; do SALA_CHAT_SESSION=$W $S add "old $n" --for $W >/dev/null; SALA_CHAT_SESSION=$W $S done "old $n" --for $W >/dev/null; done
-    SALA_CHAT_SESSION=$W $S add "old 7" --for $W >/dev/null; SALA_CHAT_SESSION=$W $S done "old 7" --for $W >/dev/null
-}
-held
-SALA_CHAT_SESSION=$W $S add "next" --for $W >/dev/null 2>&1; [ $? = 0 ] && [ "$(count)" = 9 ] && ok "as the chat session, eight done lines take no room from an open one" || bad "held setup: $(cat "$D/$W.json")"
-[ "$($S list --for $W | head -1)" = "1. old 1  [done, on no page: \`done\`, \`drop\` or \`clear\` takes it off]" ] && ok "elsewhere: list says a held done line is on no page" || bad "held list: [$($S list --for $W | head -1)]"
-for n in 2 3 4 5 6 7 8; do $S add "next $n" --for $W >/dev/null 2>&1 || bad "held add next $n refused"; done
+# a file written by an older sala holds rows marked done: nothing lists or counts them, and the next write leaves them out
+old_file() { printf '{"v":1,"lines":[{"text":"old 1","at":%s,"done":%s,"link":"https://example.com/x"},{"text":"old 2","at":%s,"done":%s},{"text":"next","at":%s}]}' "$NOW" "$NOW" "$NOW" "$NOW" "$NOW" > "$D/$W.json"; }
+old_file
+[ "$($S list --for $W)" = "1. next" ] && [ "$(count)" = 1 ] && ok "a row an older sala marked done is on no list and is not counted" || bad "old rows listed: [$($S list --for $W)]"
+for n in 2 3 4 5 6 7 8; do $S add "next $n" --for $W >/dev/null 2>&1 || bad "old rows add next $n refused"; done
 $S add "next 9" --for $W >/dev/null 2>"$T/err"; rc=$?
-[ "$rc" = 1 ] && has "$(cat "$T/err")" "8 open lines are listed" && has "$(cat "$T/err")" "sala motion done N" && [ "$(count)" = 16 ] \
-    && ok "elsewhere: eight open lines behind held done ones refuse a ninth, naming the way out" || bad "held full: rc=$rc err=[$(cat "$T/err")]"
-$S done 1 --for $W >/dev/null 2>&1; rc=$?
-$S done "old 7" --for $W >/dev/null 2>&1; rc2=$?
-$S done "next 8" --for $W >/dev/null 2>&1; rc3=$?
-[ "$rc$rc2$rc3" = 000 ] && [ "$(count)" = 13 ] && $S add "next 9" --for $W >/dev/null 2>&1 && ok "elsewhere: done takes a held done line off, by number and by a text two lines hold" || bad "held done: rc=$rc$rc2$rc3 $(cat "$D/$W.json")"
-held
+[ "$rc" = 1 ] && has "$(cat "$T/err")" "8 open lines are listed" && [ "$(count)" = 8 ] && ! grep -q '"done"' "$D/$W.json" \
+    && ok "eight open lines behind such rows refuse a ninth, and the write left the old rows out" || bad "old rows full: rc=$rc err=[$(cat "$T/err")] $(cat "$D/$W.json")"
+old_file
 out=$($S clear --for $W 2>&1)
-[ "$out" = "motion: cleared 8 lines for $W" ] && [ "$(count)" = 0 ] && ok "elsewhere: clear takes held done lines off too" || bad "held clear: [$out]"
-# the setting in sala's config file, as sala-web reads it; a changed setting counts at the next command
+[ "$out" = "motion: cleared 1 line for $W" ] && [ "$(count)" = 0 ] && ok "clear counts the open lines only and leaves no old row" || bad "old rows clear: [$out] $(cat "$D/$W.json")"
+# the chat session is read from the config file too: ready keeps a line in the chat session and takes it off elsewhere
 printf 'export SALA_CHAT_SESSION="%s"   # the chat\n' "$W" > "$T/config"
 conf() { env -u SALA_CHAT_SESSION SALA_CONFIG="$T/config" bash "$ROOT/bin/salamander" motion "$@" --for $W; }
-conf add "from config" >/dev/null; conf done "from config" >/dev/null 2>&1; conf clear >/dev/null
-[ "$(count)" = 1 ] && ok "a chat session set in the config file keeps its done line" || bad "config chat: $(cat "$D/$W.json")"
-SALA_CONFIG="$T/config" $S clear --for $W >/dev/null
-[ "$(count)" = 1 ] && ok "what the config file assigns counts over a value the shell had" || bad "config over shell: $(cat "$D/$W.json")"
-printf 'SALA_CHAT_SESSION=another\n' > "$T/config"
+conf add "from config" >/dev/null; conf ready "from config" >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 0 ] && [ ! -s "$T/err" ] && [ "$(count)" = 1 ] && ok "a chat session set in the config file: ready keeps the line" || bad "config chat: rc=$rc $(cat "$D/$W.json")"
+printf 'export SALA_CHAT_SESSION="another"\n' > "$T/config"
+conf add "from config 2" >/dev/null; conf ready "from config 2" >/dev/null 2>&1
+[ "$(count)" = 1 ] && ok "after the config file names another session, ready takes the line off" || bad "config change: $(cat "$D/$W.json")"
 conf clear >/dev/null
-[ "$(count)" = 0 ] && ok "after the config file names another session, clear empties the list" || bad "config change: $(cat "$D/$W.json")"
 
 # -- text -----------------------------------------------------------------------------------------------------------------------------------
 $S add "$(printf 'a\x7fb\xc2\x9bc\xc2\x85d\x01e')" --for $W >/dev/null 2>&1
 [ "$($S list --for $W)" = "1. abc de" ] && ok "control characters, DEL and U+0080-U+009F among them, are not kept" || bad "control characters: $(cat "$D/$W.json")"
 printf '{"v":1,"lines":[{"text":"x\\u009by","at":%s}]}' "$NOW" > "$D/chat-test.json"
 $S done "xy" --for chat-test >/dev/null 2>&1; rc=$?
-[ "$rc" = 0 ] && python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))["lines"][0]["text"]=="xy"' "$D/chat-test.json" \
-    && ok "a stored line with such a character is cleaned when it is marked done" || bad "stored control character: rc=$rc $(cat "$D/chat-test.json")"
+[ "$rc" = 0 ] && [ "$($S list --for chat-test)" = "nothing right now" ] \
+    && ok "a stored line with such a character is found by its cleaned text and taken off by done" || bad "stored control character: rc=$rc $(cat "$D/chat-test.json")"
 
 # -- drop: a line taken off outright, with a reason -------------------------------------------------------------------------------------------
 texts() { $S list --json --for "$1" | python3 -I -c 'import json,sys; print("|".join(r["text"] for r in json.load(sys.stdin)))'; }
 rm -f "$D/chat-test.json"
 for t in alpha bravo charlie delta; do $S add "$t" --for chat-test >/dev/null; done
-$S done delta --for chat-test >/dev/null   # a done line waiting for the owner (the chat session keeps it)
+$S done delta --for chat-test >/dev/null   # done takes it off, in the chat session too
 out=$($S drop bravo --why "wrong line, the item carries it" --for chat-test 2>&1); rc=$?
-[ "$rc" = 0 ] && has "$out" "dropped: bravo" && has "$out" "why: wrong line, the item carries it" && [ "$(texts chat-test)" = "alpha|charlie|delta" ] \
+[ "$rc" = 0 ] && has "$out" "dropped: bravo" && has "$out" "why: wrong line, the item carries it" && [ "$(texts chat-test)" = "alpha|charlie" ] \
     && ok "drop: an open line goes, the sentence says why, the others keep their order" || bad "drop open: rc=$rc [$out] $(texts chat-test)"
 grep -q "wrong line" "$D/chat-test.json" && bad "drop: the reason was stored in the line file" || ok "drop: the reason is not stored in the file"
 out=$($S drop delta --why "answer goes to a board item" --for chat-test 2>&1); rc=$?
-[ "$rc" = 0 ] && has "$out" "dropped a done line: delta" && [ "$(texts chat-test)" = "alpha|charlie" ] \
-    && ok "drop: a done line waiting for the owner goes too, in the chat session" || bad "drop done: rc=$rc [$out] $(texts chat-test)"
+[ "$rc" = 1 ] && has "$out" "no such line" && [ "$(texts chat-test)" = "alpha|charlie" ] \
+    && ok "drop: a line done took off is no line" || bad "drop done: rc=$rc [$out] $(texts chat-test)"
 $S add "echo" --for chat-test >/dev/null
 out=$($S drop 2 --why="by number" --for chat-test 2>&1); rc=$?
 [ "$rc" = 0 ] && has "$out" "dropped: charlie" && [ "$(texts chat-test)" = "alpha|echo" ] && ok "drop: by number in list" || bad "drop N: rc=$rc [$out] $(texts chat-test)"
@@ -373,9 +333,9 @@ wait
 [ "$rc" = 0 ] && [ $((SECONDS - start)) -ge 1 ] && [ "$(texts chat-test)" = "keep" ] && python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$D/chat-test.json" \
     && ok "drop: waits for the exclusive lock, then writes whole JSON" || bad "drop lock: rc=$rc after $((SECONDS - start))s"
 # duplicate text (a done line and a new open line of the same text): drop takes the open row, the one done would pick
-rm -f "$D/chat-test.json"; $S add dup --for chat-test >/dev/null 2>&1; $S done dup --for chat-test >/dev/null 2>&1; $S add dup --for chat-test >/dev/null 2>&1; $S add other --for chat-test >/dev/null 2>&1
-$S drop dup --why "same row check" --for chat-test >/dev/null 2>&1; rest_=$($S list --for chat-test | sed 's/^\([0-9]*\)\. /\1:/; s/  \[done.*/ done/' | tr '\n' '|')
-[ "$rest_" = "1:dup done|2:other|" ] && ok "drop: with duplicate text the open row goes and the done row stays, as done would pick" || bad "drop duplicate: left [$rest_]"
+printf '{"v":1,"lines":[{"text":"dup","at":%s,"done":%s},{"text":"dup","at":%s},{"text":"other","at":%s}]}' "$NOW" "$NOW" "$NOW" "$NOW" > "$D/chat-test.json"   # a row an older sala marked done, beside an open row of the same text
+$S drop dup --why "same row check" --for chat-test >/dev/null 2>&1; rest_=$(texts chat-test)
+[ "$rest_" = "other" ] && ok "drop: a row an older sala marked done is not in the way of the open row of the same text" || bad "drop duplicate: left [$rest_]"
 # control characters and a newline in --why: one output line, no ESC
 rm -f "$D/chat-test.json"; $S add "ctl" --for chat-test >/dev/null 2>&1
 out=$($S drop ctl --why $'bad\x1b[31m reason\nsecond line\x07' --for chat-test 2>&1); rc=$?
@@ -395,7 +355,7 @@ $S add "x" --json --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--json on a
 $S notify --why x --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--why on notify: exit 2" || bad "--why on notify"
 
 # -- item: the board item a line belongs to --------------------------------------------------------------------------------------------------
-rm -f "$D/chat-test.json"   # a done line left by the sections above would shift the numbers
+rm -f "$D/chat-test.json"   # a line left by the sections above would shift the numbers
 $S add "Report on the first move" --item "demo#12" --for chat-test >/dev/null 2>&1; rc=$?
 $S add "A line with no item" --for chat-test >/dev/null 2>&1
 python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["lines"]; assert d[0]["item"]=="demo#12" and "item" not in d[1], d' "$D/chat-test.json" \
@@ -459,10 +419,10 @@ echo completed > "$T/items/demo_2"; $N >/dev/null 2>&1
 [ "$(told)" = $((before + 1)) ] && ok "notify: another line whose item completes later is told then" || bad "later item: $(cat "$T/told.log")"
 $S add "Report A" --item "demo#9" --for chat-test >/dev/null; echo completed > "$T/items/demo_9"; before=$(told); $N >/dev/null 2>&1
 [ "$(told)" = $((before + 1)) ] && ok "notify: the same line given another item is told again, once" || bad "new item: $(cat "$T/told.log")"
-# done lines (the chat session keeps them) and the web writer's rewrite keep the mark
+# done takes the line off (it is not told), and the later rewrite of the file keeps the mark of the others
 $S done "Report B" --for chat-test >/dev/null; before=$(told); $N >/dev/null 2>&1
-[ "$(told)" = "$before" ] && ok "notify: a line marked done is not told" || bad "done line told"
-python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["lines"]; assert d[0]["told"]=="demo#9" and "done" in d[1], d' "$D/chat-test.json" \
+[ "$(told)" = "$before" ] && ok "notify: a line taken off by done is not told" || bad "done line told"
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["lines"]; assert d[0]["told"]=="demo#9" and "Report B" not in [x["text"] for x in d] and all("done" not in x for x in d), d' "$D/chat-test.json" \
     && ok "notify: a later write of the file keeps the mark" || bad "mark lost: $(cat "$D/chat-test.json")"
 
 # a push that is refused marks nothing and is tried again; a dry run sends and writes nothing
@@ -638,8 +598,8 @@ out=$(at $((10800 + 43200)))
 [ "$(told)" = 2 ] && [ "$(nudged)" = $((NOW + 10800 + 43200)) ] && tail -1 "$T/told.log" | grep -q "open for 15 hours" && ok "stale: again after the repeat time, with the hours then" || bad "repeat: told=$(told) [$out]"
 $S add "Done soon" --item "demo#40" --for chat-test >/dev/null; $S done "Done soon" --for chat-test >/dev/null
 before=$(told); at $((NOW + 999999)) >/dev/null
-tail -n +$((before + 1)) "$T/told.log" | grep -q "Done soon" && bad "a done line was reminded" || ok "stale: a done line is never reminded"
-python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["lines"]; assert d[0]["text"]=="Look into X" and "done" not in d[0] and "nudged" in d[0] and "done" in d[1], d' "$D/chat-test.json" \
+tail -n +$((before + 1)) "$T/told.log" | grep -q "Done soon" && bad "a done line was reminded" || ok "stale: a line taken off by done is never reminded"
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["lines"]; assert d[0]["text"]=="Look into X" and "done" not in d[0] and "nudged" in d[0] and "Done soon" not in [x["text"] for x in d], d' "$D/chat-test.json" \
     && ok "stale: nothing was removed and no line was marked done" || bad "stale marks: $(cat "$D/chat-test.json")"
 # a ready line is open but is neither reminded as stale nor told its item closed (the answer is waiting on the page)
 rm -rf "$D"; : > "$T/told.log"; echo completed > "$T/items/demo_1"
@@ -718,6 +678,55 @@ rm -rf "$D" "$T/log"; mkdir -p "$SALA_LOG_DIR"; : > "$T/told.log"; echo complete
 $S add "Look into Q" --item "demo#40" --for chat-test >/dev/null
 SALA_MOTION_NOW=$((NOW + 20000)) bash "$ROOT/bin/salamander" watch --motion >/dev/null 2>&1
 [ "$(told)" = 1 ] && grep -q "motion notify: reminded chat-test" "$SALA_LOG_DIR/salamander-watch.log" && ok "stale: the watch tick sends the reminder and logs it" || bad "tick: told=$(told) $(cat "$SALA_LOG_DIR/salamander-watch.log" 2>/dev/null)"
+# -- notify with more than one board: each item is read on its own board, a board that does not answer is said and the others still read --------------
+# A boards file lists `pier` (this machine's own board is named by SALA_WEB_HOME_BOARD). The stub client tells the boards apart by what the pass puts in its
+# environment (the address and the token of the board an item is on) and logs only a word and the item id, never either.
+mkdir -p "$T/items-home" "$T/items-pier"
+printf 'tok-pier-test\n' > "$T/pier.token"; chmod 600 "$T/pier.token"
+printf '[boards.pier]\nurl = "http://pier.invalid"\ntoken_file = "%s/pier.token"\n' "$T" > "$T/boards.toml"
+cat > "$T/item-multi.sh" <<'STUB'
+#!/usr/bin/env bash
+id=$1; who=home
+if [ "${STACKSHOT_URL:-}" = http://pier.invalid ]; then
+    who=pier
+    [ "${STACKSHOT_CLIENT_PASS:-}" = tok-pier-test ] || { echo "[401] refused"; exit 1; }
+fi
+echo "$who $id" >> "$T/multi-reads.log"
+f="$T/items-$who/${id//#/_}"
+[ -f "$f" ] || { echo "[404] no item $id"; exit 1; }
+c=$(cat "$f")
+[ "$c" = down ] && { echo "[0] URLError: connection refused"; exit 1; }
+printf '{"id":"x","shown":"%s","record":{"subject":"s","status":"%s","metadata":{"mover":""}}}\n' "$id" "$c"
+STUB
+export SALA_WEB_BOARDS=$T/boards.toml SALA_WEB_HOME_BOARD=main SALA_MOTION_ITEM_CMD="bash $T/item-multi.sh"
+echo completed > "$T/items-home/board_7"; echo completed > "$T/items-pier/pier_3"
+multi_lines() { rm -rf "$D"; : > "$T/told.log"; $S add "Home line" --item 7 --for chat-test >/dev/null; $S add "Pier line" --item "pier#3" --for chat-test >/dev/null; : > "$T/multi-reads.log"; }
+secretless() { ! has "$1" "tok-pier-test" && ! has "$1" "pier.invalid" && ! grep -q "tok-pier-test\|pier.invalid" "$T/told.log"; }
+multi_lines
+out=$($N 2>&1)
+[ "$(told)" = 2 ] && grep -q "line 1 (Home line) is still open although its item main#7 is closed" "$T/told.log" && grep -q "line 2 (Pier line) is still open although its item pier#3 is closed" "$T/told.log" \
+    && [ "$(sort "$T/multi-reads.log" | tr '\n' ,)" = "$(printf 'home %s#7,pier pier#3,' board)" ] && secretless "$out" \
+    && ok "boards: each item is read on its own board and the notice names it (never a bare number)" || bad "boards: told=$(told) reads=[$(cat "$T/multi-reads.log")] [$out] $(cat "$T/told.log")"
+multi_lines; echo down > "$T/items-pier/pier_3"
+out=$($N 2>&1)
+[ "$(told)" = 1 ] && grep -q "Home line" "$T/told.log" && has "$out" "the board cannot be read (pier: not reached, no answer" && ! grep -q '"told"[^}]*pier#3' "$D/chat-test.json" && secretless "$out" \
+    && ok "boards: a board that does not answer is said as no answer and the other board's item is still told" || bad "boards, one silent: told=$(told) [$out]"
+echo completed > "$T/items-pier/pier_3"; printf 'tok-other\n' > "$T/pier.token"
+multi_lines
+out=$($N 2>&1)
+[ "$(told)" = 1 ] && grep -q "Home line" "$T/told.log" && has "$out" "pier: not reached, refused sign-in" && secretless "$out" \
+    && ok "boards: a board that refuses the token is said as refused sign-in, the other still read" || bad "boards, one refusing: told=$(told) [$out]"
+rm -f "$T/pier.token"
+multi_lines; : > "$T/multi-reads.log"
+out=$($N 2>&1)
+[ "$(told)" = 1 ] && has "$out" "pier: not reached, no token file" && ! grep -q "^pier" "$T/multi-reads.log" && secretless "$out" \
+    && ok "boards: a missing token file is said as no token file and that board is not asked" || bad "boards, no token file: told=$(told) [$out]"
+printf 'tok-pier-test\n' > "$T/pier.token"; chmod 600 "$T/pier.token"
+rm -rf "$D"; : > "$T/told.log"; $S add "Ghost line" --item "ghost#s4" --for chat-test >/dev/null
+out=$($N 2>&1)
+[ "$(told)" = 0 ] && has "$out" "ghost#s4 is on a board this machine does not list" && ok "boards: an item of a board the file does not list sends nothing and says so" || bad "boards, unlisted: [$out]"
+unset SALA_WEB_BOARDS SALA_WEB_HOME_BOARD
+export SALA_MOTION_ITEM_CMD="bash $T/item-stub.sh"
 export SALA_MOTION_NOW=$NOW
 unset SALA_MOTION_ITEM_CMD SALA_MOTION_TELL_CMD
 

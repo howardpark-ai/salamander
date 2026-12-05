@@ -1,11 +1,10 @@
-"""A press on a done line's "View result" stays in the chat view, and a "Reply ready" row jumps nowhere, in a headless Chromium at 390 x 844 (the ready row's tap is test_chat_ready_row_tap_ui.py).
+"""A "Reply ready" row jumps nowhere, in a headless Chromium at 390 x 844 (the ready row's tap is test_chat_ready_row_tap_ui.py).
 
 The rule: the owner's front view is the chat view (/v3 at "#chat"): a turn a peer started is kept back as one quiet line and a reply's `[for <owner>]` mark is taken
-off. The reply a done line's result points at is in that thread, so the press ends on the chat view with the reply lit (.search-hit), not on the chat session's plain
-view ("#s=<name>": every turn, a "message from ..." notice for the peer's message, the mark as written). A ready row has no reply to show (the answer comes on its tap).
+off. A ready row has no reply to show (the answer comes on its tap), so a press leaves the owner on the chat view, not on the chat session's plain
+view ("#s=<name>": every turn, a "message from ..." notice for the peer's message, the mark as written).
 Held here:
   - a "Reply ready" row: the session's own reply after the line is held out of the chat, a press leaves the page at "#chat" and lights nothing;
-  - a press on a done line's "View result" does the same;
   - the same page opened at the plain view (Search's address) does show the notice, so the check above can fail.
 
 What a wrong answer costs: the front view left for a log of every turn, with the peer's message and the literal mark, by a tap meant to read one reply. Runs in a
@@ -29,9 +28,6 @@ IN_THREAD = "!!document.querySelector('#chat > .msg[data-uuid=\"" + REPLY_ID + "
 LIT = "document.querySelector('#chat > .msg[data-uuid=\"" + REPLY_ID + "\"]')?.classList.contains('search-hit') === true"
 ROW = "document.querySelector('#chat-strip-onit-panel .wait-row')"
 WHERE = "location.pathname + location.hash"
-THREAD = """(() => { const c = document.querySelector('#chat'), pane = document.querySelector('#chat-pane'), r = pane.getBoundingClientRect();
-  return { text: c.innerText, notice: !!c.querySelector('.notice, [data-kind=notice]'), shown: c.getClientRects().length > 0 && r.height > 0,
-           reply: (c.querySelector('[data-uuid="%s"]') || {}).textContent || null, label: !!document.querySelector('#chat-strip') && !document.querySelector('#chat-strip').hidden }; })()""" % REPLY_ID
 
 
 def delivered(served, now: int, rows: list[dict]) -> None:
@@ -56,14 +52,6 @@ def open_chat_view(browser, served, monkeypatch, tab: str) -> None:
     click(browser, tab)
 
 
-def ends_in_the_chat_view(browser) -> None:
-    assert wait_for(browser, LIT, 15.0), browser.evaluate(WHERE)
-    assert browser.evaluate(WHERE) == "/chat", "the press left the chat view"
-    got = browser.evaluate(THREAD)
-    assert got["shown"] and got["reply"] and "The long work is done." in got["reply"], got
-    assert "[for " not in got["text"] and "message from" not in got["text"].lower() and got["notice"] is False, got
-
-
 def test_a_ready_row_is_not_a_jump_the_stub_stays_out_of_the_chat_and_a_press_leaves_the_chat_view_where_it_is(served, browser, monkeypatch):
     now = int(time.time())
     delivered(served, now, [{"text": "Ready line", "at": now - 300, "ready": now - 50}])
@@ -73,15 +61,6 @@ def test_a_ready_row_is_not_a_jump_the_stub_stays_out_of_the_chat_and_a_press_le
     browser.evaluate(ROW + ".click(); ''")        # the tap sends a turn (test_chat_ready_row_tap_ui.py); the real server has no pane here, so nothing is delivered
     time.sleep(1.0)
     assert browser.evaluate(WHERE) == "/chat" and browser.evaluate(LIT) is False and browser.evaluate(IN_THREAD) is False
-
-
-def test_a_press_on_a_done_lines_result_ends_on_the_chat_view_with_the_reply_lit(served, browser, monkeypatch):
-    now = int(time.time())
-    delivered(served, now, [{"text": "Done line", "at": now - 300, "done": now - 100}])
-    open_chat_view(browser, served, monkeypatch, "document.querySelector('#chat-strip-tab-move')")
-    assert wait_for(browser, "!!document.querySelector('#chat-strip-wait-panel button.mine-result')", 15.0)
-    browser.evaluate("document.querySelector('#chat-strip-wait-panel button.mine-result').click(); ''")
-    ends_in_the_chat_view(browser)
 
 
 def test_the_plain_view_of_the_same_chat_does_show_the_peers_notice(served, browser, monkeypatch):
