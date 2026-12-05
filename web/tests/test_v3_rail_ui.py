@@ -147,7 +147,7 @@ def set_unread(browser, n: int):
 def test_the_count_reads_9_plus_above_nine_and_the_number_at_nine_or_fewer_and_the_label_says_the_real_number(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch, path="/v3/s/peer-1")
     for n, text in [(1, "1"), (9, "9"), (10, "9+"), (12, "9+")]:
-        assert set_unread(browser, n) == {"text": text, "label": f"{n} unread replies"}, n
+        assert set_unread(browser, n) == {"text": text, "label": f"{n} unread repl" + ("y" if n == 1 else "ies")}, n
     assert set_unread(browser, 0) is None, "no unread, no count"
 
 
@@ -156,7 +156,7 @@ def test_the_overview_lists_the_front_agents_session_and_links_to_it_in_this_pag
     rail_at(browser, served, monkeypatch, path="/v3/overview", ready="")
     link = f"document.querySelector('#overview-pane #sp-table a[href$=\"s/{NAME}\"]')"
     assert wait_for(browser, f"!!{link}", 20.0), browser.evaluate("[location.href, document.body.className]")
-    assert browser.evaluate(f"new URL({link}.href).pathname") == f"/v3/s/{NAME}"
+    assert browser.evaluate(f"new URL({link}.href).pathname") == f"/s/{NAME}"
     assert browser.evaluate(f"{ROWS}.filter((r) => r.dataset.key === {json.dumps(NAME)}).length") == 1, "the rail still has its one row"
 
 
