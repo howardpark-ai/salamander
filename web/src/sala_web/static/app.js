@@ -818,13 +818,6 @@ function paintChatStrip() {
     const reasonKey = { "no answer": "chat.board.reason.noanswer", "refused sign-in": "chat.board.reason.refused", "no token file": "chat.board.reason.notoken" };
     for (const nr of d.notReached || []) {
       const note = el("div", { class: "wait-board-note", text: tl("chat.board.notReached", { board: nr.board, reason: tl(reasonKey[nr.reason] || "chat.board.reason.noanswer") }) });
-      note.style.order = String(waiting.length);
-      u.waitList.append(note);
-    }
-    // a board the feeds could not read is said, with the class of why: never left out unsaid (the items it had are the last ones read)
-    const reasonKey = { "no answer": "chat.board.reason.noanswer", "refused sign-in": "chat.board.reason.refused", "no token file": "chat.board.reason.notoken" };
-    for (const nr of d.notReached || []) {
-      const note = el("div", { class: "wait-board-note", text: tl("chat.board.notReached", { board: nr.board, reason: tl(reasonKey[nr.reason] || "chat.board.reason.noanswer") }) });
       note.style.order = String(waiting.length + 1);
       u.waitList.append(note);
     }
