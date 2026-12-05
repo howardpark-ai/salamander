@@ -1,10 +1,12 @@
 """A line of the chat session's strip does not jump under the owner's finger, on the v3 page, in a headless Chromium (the frame's own rules: test_chat_answer_ui.py).
 
-Held here: a tap on a line's arrow (on v3 a press on the title opens the item's sheet instead) changes neither its box nor its font, a frame that says there is nothing to pick (or says nothing) leaves the line as it was,
+Held here: every line of both tabs is the same two-row line (the number label 12px 400 20px before the title, the title alone on row 2 and cut with an ellipsis, a done line's mark,
+result and both buttons whole and inside the line on row 1); at 390 px the number and the "new" tag (and the time) are at one height in both palettes and the number is whole on one line;
+a tap on a line's arrow (on v3 a press on the title opens the item's sheet instead) changes neither its box nor its font, a frame that says there is nothing to pick (or says nothing) leaves the line as it was,
 and the body of a line that opens is under the line, which keeps its box and font, at 1280 and at 390 px.
 
-The old page's two-row line (number and since text on row 1, the title alone on row 2, the arrow centred between the rows, the number and the "new" tag at one
-height) is not drawn on v3, which draws the number, the title button and the facts (`.v3-facts`); the shape, the title's look and its ellipsis are held by
+v3 keeps the old page's two-row grid (style.css `#chat-strip-wait .wait-line`: the number `.wait-id` and the "new" tag `.new` on row 1, the title alone on row 2), puts the title in a button and the
+time in `.v3-facts` (v3-strip.css); the title's look and its ellipsis are also held by
 test_v3_strip_ui.py, test_v3_strip_centered_ui.py and test_v3_strip_row_time_ui.py. Runs in a headless Chromium when one is installed (conftest.py), else is
 skipped; GitHub CI runs it. Names and texts are invented."""
 
@@ -15,7 +17,7 @@ import json
 import pytest
 
 from helpers_chat_answer_ui import ROWS, STUB, frames, ready, row, talk, wait, write, own_setup  # noqa: F401  (fixtures and helpers)
-from helpers_chat_onit_ui import MOVE_TAB, click
+from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, change, click
 from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat, open_page
 
 
@@ -67,3 +69,100 @@ def test_a_tap_changes_neither_the_box_nor_the_font_of_a_row_and_a_frame_that_sa
     title(browser, 2)
     wait(browser, f"!{row(2)}.classList.contains('ans-open')")
     assert look(browser, 2) == second
+
+
+LONG = "A title that goes on and on, much longer than a phone's strip can hold in one line, with many more words after them"
+ITEM = {"id": "board#9", "url": ""}      # an item the lists do not carry: its number shows, its title is not a link
+MOVE_PANEL, ONIT_PANEL = "chat-strip-wait-panel", "chat-strip-onit-panel"
+
+# what a line of a panel is on v3: its box, fonts and where its parts stand. Row 1 holds the number label (`.wait-id`), the "new" tag, what the line says (a done line's `.wait-meta`: mark,
+# result and buttons) and the time (`.v3-facts`); row 2 holds the title alone (the `.v3-title` button, or the plain `.wait-title`).
+MEASURE = """(panel) => [...document.querySelectorAll('#' + panel + ' .wait-row')].map((r) => {
+  const line = r.querySelector(':scope > .wait-line'), subj = line.querySelector(':scope > .wait-subj'), id = subj.querySelector('.wait-id'), chip = subj.querySelector('.new'),
+    title = subj.querySelector('.wait-link, .wait-title'), box = line.getBoundingClientRect(), font = (n) => { const s = getComputedStyle(n); return [s.fontSize, s.fontWeight, s.lineHeight].join(' '); };
+  const shown = (n) => !!n && n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden' && n.getBoundingClientRect().width > 0;
+  const mid = (n) => { const q = n.getBoundingClientRect(); return (q.top + q.bottom) / 2; };
+  const meta = line.querySelector(':scope > .wait-meta'), ago = line.querySelector(':scope > .v3-facts > .v3-ago');
+  const first = [id, chip, meta, ago].filter(shown), acts = meta ? [...meta.querySelectorAll('.mine-state, .mine-result, button')].filter(shown) : [];
+  const own = [...line.children].filter((n) => n.getClientRects().length), t = title.getBoundingClientRect();
+  const inBox = (n) => { const q = n.getBoundingClientRect(); return q.left >= box.left - 0.5 && q.right <= box.right + 0.5 && q.top >= box.top - 0.5 && q.bottom <= box.bottom + 0.5; };
+  return { text: subj.textContent, kinds: [...(meta ? meta.children : [])].map((n) => n.className), h: r.getBoundingClientRect().height, line: box.height, subj: font(subj), title: font(title), id: id && font(id),
+    before: !!id && id.getBoundingClientRect().bottom <= t.top + 0.5,
+    under: first.every((n) => n.getBoundingClientRect().bottom <= t.top + 0.5), flush: Math.abs(t.left - box.left) <= 1,
+    inside: own.every(inBox), level: first.length ? Math.max(...first.map(mid)) - Math.min(...first.map(mid)) : 0,
+    acts: acts.length, actsWhole: acts.every((n) => inBox(n) && n.getBoundingClientRect().bottom <= t.top + 0.5 && n.scrollWidth <= n.clientWidth + 1),
+    cut: title.scrollWidth > title.clientWidth + 1, wide: r.scrollWidth <= r.clientWidth + 0.5 }; })"""
+
+# at a phone's width, in each palette: the number and the "new" tag are at one height (centre within 1 px), the number is whole, and a long title ends in an ellipsis
+FIRST_ROW = """(panel) => [...document.querySelectorAll('#' + panel + ' .wait-row')].map((r) => {
+  const id = r.querySelector('.wait-id'), chip = r.querySelector('.new'), ago = r.querySelector(':scope > .wait-line > .v3-facts > .v3-ago'),
+    title = r.querySelector('.wait-link, .wait-title'), line = r.querySelector(':scope > .wait-line').getBoundingClientRect(),
+    mid = (n) => { const q = n.getBoundingClientRect(); return (q.top + q.bottom) / 2; };
+  const range = document.createRange(); if (id) range.selectNodeContents(id);
+  return { text: r.querySelector('.wait-subj').textContent, id: id ? id.textContent : null, idMid: id ? mid(id) : null, chipMid: chip ? mid(chip) : null,
+    agoMid: ago && ago.getClientRects().length ? mid(ago) : null,
+    idCut: id ? id.scrollWidth > id.clientWidth : null, idRects: id ? id.getClientRects().length : null, idInside: id ? id.getBoundingClientRect().right <= line.right + 0.5 : null,
+    idFull: id ? Math.abs(range.getBoundingClientRect().width - id.getBoundingClientRect().width) <= 1 : null,
+    titleCut: title.scrollWidth > title.clientWidth + 1, ellipsis: getComputedStyle(title).textOverflow, titleBelow: title.getBoundingClientRect().top >= (id ? id.getBoundingClientRect().bottom : line.top) - 0.5 }; })"""
+
+
+def both_tabs(browser, served, monkeypatch, frames, size) -> None:
+    """The v3 chat view: three moves (the second with a long title), two done lines, two lines of the second list."""
+    frames.first["1"] = None
+    moves = [frames.row(1), frames.row(2, LONG), {"id": "board#3", "subject": "Not on the board's pages", "url": "https://example.com/moves/3"}]
+    open_v3_answer(browser, served, monkeypatch, moves, size)
+    mine = [{"text": "fixed the form", "at": 1, "done": 2, "link": "https://example.com/r", "item": ITEM},
+            {"text": LONG, "at": 1, "done": 2, "item": {"id": "board#8", "url": "https://example.com/items/8"}}]
+    motion = [{"text": "research on the venues", "at": 3, "item": ITEM}, {"text": LONG, "at": 4}]
+    change(browser, mine=mine, motion=motion)
+    wait(browser, f"document.querySelectorAll('#{MOVE_PANEL} .wait-row').length === 5")
+
+
+@pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
+def test_every_row_of_both_tabs_is_the_same_two_row_line_with_its_number_before_its_title(served, browser, monkeypatch, frames, size):
+    both_tabs(browser, served, monkeypatch, frames, size)
+    mine = browser.evaluate(f"({MEASURE})({MOVE_PANEL!r})")
+    click(browser, ONIT_TAB)
+    wait(browser, f"!document.querySelector('#{ONIT_PANEL}').hidden")
+    onit = browser.evaluate(f"({MEASURE})({ONIT_PANEL!r})")
+    rows = mine + onit
+    assert len(mine) == 5 and len(onit) == 2, (mine, onit)
+    assert {(r["subj"], r["title"]) for r in rows} == {("13px 600 20px", "13px 600 20px")}, rows
+    assert {r["id"] for r in rows if r["id"]} == {"12px 400 20px"}, ("the number label is 12px, weight 400, line 20px (style.css .wait-id)", rows)
+    # v3-strip.css: row 1 is 20px and row 2 is 20px, 44px at a phone's width (the title button's target)
+    assert max(r["h"] for r in rows) - min(r["h"] for r in rows) <= 0.5 and {r["line"] for r in rows} == {64 if size == PHONE else 40}, ("one height, two rows each", rows)
+    assert all(r["inside"] and r["wide"] and r["level"] <= 2 for r in rows), [(r["inside"], r["wide"], r["level"]) for r in rows]
+    assert all(r["under"] and r["flush"] for r in rows), ("the title is alone on the second row, flush left, under everything of the first", rows)
+    labelled = [r for r in rows if r["id"]]
+    assert [r["before"] for r in labelled] == [True] * len(labelled) and len(labelled) == 6, ("the number label comes before the title (on the row above it), done rows too", rows)
+    assert any(r["text"].startswith("board#9") for r in mine[3:]) and any(r["text"].startswith("board#9") for r in onit), rows
+    done = mine[3:]
+    assert [r["kinds"][0] for r in done] == ["mine-state"] * 2 and all(r["acts"] >= 3 for r in done) and all(r["actsWhole"] for r in done), ("a done line's mark, result and both buttons are whole, inside the line, on its first row", done)
+    assert [r["kinds"][-1] for r in done] == ["mine-acts"] * 2, done
+    if size == PHONE:
+        assert [r["cut"] for r in rows if LONG in r["text"]] == [True] * 3, ("a long title is cut with an ellipsis, never wrapped", [(r["text"], r["cut"]) for r in rows])
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+def test_at_390_px_the_number_and_the_new_tag_share_a_height_the_number_is_whole_and_the_title_ends_in_an_ellipsis(served, browser, monkeypatch, frames, theme):
+    both_tabs(browser, served, monkeypatch, frames, PHONE)
+    assert browser.evaluate("document.documentElement.clientWidth") == 390
+    browser.evaluate("document.documentElement.setAttribute('data-theme', %s); ''" % json.dumps(theme))
+    browser.evaluate("(() => { chatView.fresh.add('item#1'); chatView.fresh.add('item#2'); paintChatStrip(); return ''; })()")
+    wait(browser, f"document.querySelectorAll('#{MOVE_PANEL} .new').length === 2")
+    moves = browser.evaluate(f"({FIRST_ROW})({MOVE_PANEL!r})")
+    tagged = [r for r in moves if r["chipMid"] is not None]
+    assert [r["id"] for r in tagged] == ["item#1", "item#2"], moves
+    for r in tagged:
+        assert abs(r["idMid"] - r["chipMid"]) <= 1, ("the number and the tag stand at one height", theme, r)
+    for r in moves:
+        if r["id"]:
+            assert not r["idCut"] and r["idRects"] == 1 and r["idInside"] and r["idFull"], ("the number is whole, on one line", theme, r)
+        assert r["titleBelow"], ("the title is on the second row", theme, r)
+    long_move = next(r for r in moves if LONG in r["text"])
+    assert long_move["titleCut"] and long_move["ellipsis"] == "ellipsis", ("a long title is cut with an ellipsis", theme, long_move)
+    click(browser, ONIT_TAB)
+    wait(browser, f"!document.querySelector('#{ONIT_PANEL}').hidden")
+    onit = browser.evaluate(f"({FIRST_ROW})({ONIT_PANEL!r})")
+    labelled = [r for r in onit if r["idMid"] is not None]
+    assert labelled and all(r["agoMid"] is not None and abs(r["idMid"] - r["agoMid"]) <= 1 for r in labelled), ("the number and the time (v3's .v3-ago) stand at one height", theme, onit)
