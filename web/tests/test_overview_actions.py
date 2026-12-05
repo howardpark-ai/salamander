@@ -10,8 +10,6 @@ from __future__ import annotations
 import re
 import time
 
-import pytest
-
 from sala_web.app import STATIC
 
 INDEX = (STATIC / "index.html").read_text()
@@ -73,12 +71,11 @@ def check_chips(m: dict, vw: int) -> None:
         assert c["inHead"] and c["svg"] and c["border"] >= 1 and c["radius"] >= 8, (k, c)   # a chip with the look's 8 px corners
         assert 0 <= c["left"] and c["right"] <= vw, (k, c)
     assert m["reload"]["text"] == "Reload" and m["help"]["text"] == "Get Help", m
-    assert m["help"]["href"] == "old/s/help-session" and "help-session" in m["help"]["title"], m
+    assert m["help"]["href"] == "s/help-session" and "help-session" in m["help"]["title"], m
     # Reload first, Get Help after it, on one row
     assert m["reload"]["right"] <= m["help"]["left"] and abs(m["reload"]["top"] - m["help"]["top"]) < 1, m
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_overview_reload_and_get_help_in_the_browser(served, browser):
     browser.open(f"{served['url']}/#sessions")
     assert wait_overview(browser)

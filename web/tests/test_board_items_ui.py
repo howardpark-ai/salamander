@@ -10,7 +10,7 @@ items of the live sessions. The page still asks for the board once a minute (the
 (api/board-items, board.py) is untouched: test_board_items.py.
 
 This module is also the shared harness of the browser tests: `stub` (api/sessions, api/overview and api/board-items as fixed
-answers installed before the page loads), `open_page`, `wait_for`, `wait_side`, `CONTRAST`, and the fake sessions. Runs in a
+answers installed before the page loads), `open_page`, `wait_for`, `CONTRAST`, and the fake sessions. Runs in a
 headless Chromium when one is installed (conftest.py: `served`, `browser`), else skipped."""
 
 from __future__ import annotations
@@ -35,7 +35,6 @@ from helpers_board_items_ui import (
     sess,
     stub,
     wait_for,
-    wait_side,
 )
 
 INDEX = (STATIC / "index.html").read_text()
@@ -118,7 +117,7 @@ AGENTS = """(() => ({
   sheet: !!document.getElementById("board-sheet"), docScroll: document.documentElement.scrollWidth, vw: innerWidth }))()"""
 
 
-def test_a_session_with_open_items_has_no_button_in_the_title_bar_and_the_agents_table_has_no_count(served, browser):
+def test_a_session_with_open_items_has_no_button_in_the_title_bar_and_the_agents_table_has_no_count(served, advanced, browser):
     # the board answers items for the open session (three, one of them waiting on the owner): the page holds them, and draws none of them
     open_page(browser, served, f"#s={FAKE}", width=1280, height=800)
     browser.wait_ready(CHAT_READY)
@@ -141,18 +140,17 @@ def test_a_session_with_open_items_has_no_button_in_the_title_bar_and_the_agents
     assert a["docScroll"] <= a["vw"], a
 
 
-def test_the_sidebar_rows_carry_no_board_count(served, browser):
-    """the board count left the sidebar rows earlier (the unread reply count took the row's right end); it is on no row now."""
-    open_page(browser, served, f"#s={FAKE}")
+def test_the_sidebar_rows_carry_no_board_count(served, advanced, browser):
+    """the board count left the session rows earlier (the unread reply count took the row's right end); it is on no row now. v3's list of every
+    session is the Session list (#list, Advanced)."""
+    open_page(browser, served, "#list")
     assert browser.evaluate(WAIT_BOARD)
-    click(browser, "#side-open")
-    wait_side(browser)
-    assert browser.evaluate("document.querySelectorAll('#session-list .sess').length") == len(NAMES)
-    assert browser.evaluate("document.querySelectorAll('#session-list .bmark').length") == 0
+    assert wait_for(browser, "document.querySelectorAll('#list-rows .v3-list-row').length === %d" % len(NAMES))
+    assert browser.evaluate("document.querySelectorAll('#list-rows .bmark, #v3-rail .bmark').length") == 0
     assert not re.search(r"\.bmark\b|boardMark", (STATIC / "style.css").read_text() + (STATIC / "app.js").read_text())
 
 
-def test_the_new_session_picker_still_gets_the_items_of_the_live_sessions(served, browser):
+def test_the_new_session_picker_still_gets_the_items_of_the_live_sessions(served, advanced, browser):
     # the Quick session form's board item picker reads the same data (board.sessions, from api/board-items), newest number first
     open_page(browser, served, "#side=", width=1280, height=800)
     assert browser.evaluate(WAIT_BOARD)
@@ -197,10 +195,3 @@ def test_the_page_asks_for_the_board_once_a_minute(served, browser):
     browser.evaluate("loadBoard()")
     assert browser.evaluate("JSON.stringify(board.sessions)") == before
     assert browser.evaluate("document.body.textContent").count("503") == 0
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
