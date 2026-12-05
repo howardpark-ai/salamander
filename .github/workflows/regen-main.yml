@@ -1,0 +1,33 @@
+# After a merge to main: regenerate the generated files and commit them when they differ (CONTRIBUTING.md, *Generated files*).
+# The files in .github/single-writer-files (docs/subcommands.md, web/README.md, tests/help-snapshot.txt, tests/help-snapshots/) are made from part
+# files by .github/scripts/regen-generated.sh. A pull request still commits them with its parts and the single-writer check refuses a stale one, so
+# while that holds this job finds no difference and does nothing. It matters once a pull request may leave the combined files to this job.
+#
+# The logic is .github/scripts/regen-main.sh (tested by tests/regenmain.sh against a local bare repository): one commit by the neutral identity, a
+# plain push, no loop (it skips a tip that is its own commit; a push made with GITHUB_TOKEN starts no workflow either), a refused push retried on the
+# new tip up to 3 times. Its own workflow, not a job of tests.yml: it runs no suite, and `gate` and the merge queue never wait on it. It is a check run on the
+# merge commit all the same, so release.sh's wait for main's checks reads it: pending until it ends, a pass when it commits or finds nothing, a
+# failure (three refused pushes, or a generator that touched a path outside the list) stops that deploy until it is looked at.
+# Runs where the light jobs run (tests.yml, WHERE THE JOBS RUN): git, bash and python3 only, no install.
+name: regen-main
+on:
+  push:
+    branches: [main]   # main only: not a queue/** branch, not a pull request
+permissions:
+  contents: write   # the one push, to main; nothing else
+# One run at a time, none cancelled: a second merge waits for the first run's push, then regenerates on the new tip.
+concurrency:
+  group: regen-main
+  cancel-in-progress: false
+jobs:
+  regen-main:
+    runs-on: ${{ fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light (tests.yml, WHERE THE JOBS RUN): unset or empty it is a hosted runner
+    timeout-minutes: 20
+    steps:
+      - name: scratch goes to the runner's temp folder
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"   # as tests.yml's jobs
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}   # the commit this push made; the script fetches main's tip and works on that
+      - name: regenerate, and commit and push when a listed file differs (.github/scripts/regen-main.sh)
+        run: bash .github/scripts/regen-main.sh origin main

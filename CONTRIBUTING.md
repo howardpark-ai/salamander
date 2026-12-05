@@ -498,6 +498,8 @@ is named `NNN-<words>.md` (a help screen `<screen>.txt`); the generator stops on
 Part files are plainly not code, so `tests/suites.map` lists them as `none`: a change to a part runs no suite by itself, and the
 regenerated combined file in the same pull request runs the suites that read it.
 
+Main's copies are regenerated after each merge: `.github/workflows/regen-main.yml` runs `.github/scripts/regen-main.sh` on every push to `main`, which runs the generator and, when a listed file differs, makes one commit by the neutral identity (`chore: regenerate the generated files`) and pushes it plainly, retrying up to three times when main moved. A pull request still commits the regenerated files with its parts, so today the job finds nothing to do; that changes with a later change. `tests/regenmain.sh` tests the script.
+
 ## CI
 
 CI runs on GitHub's hosted runners unless a maintainer routes it elsewhere. `web-shard`, `fast-check`, `pr-title-version` and `gate` have
