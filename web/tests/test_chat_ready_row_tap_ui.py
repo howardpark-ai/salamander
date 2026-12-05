@@ -25,7 +25,9 @@ from conftest import transcript_file
 from sala_web.outbox import READY_HINT
 from helpers_board_items_ui import wait_for
 from test_chat_motion_done import filler_line, write_motion
-from helpers_chat_onit_ui import ONIT_TAB, SPY_POST, open_states
+from helpers_chat_onit_ui import ONIT_TAB, SPY_POST, states
+from helpers_chat_session_view_ui import api_chat
+from helpers_v3_strip_ui import open_list, open_v3
 from helpers_chat_onit_ui import ROW as ONIT_ROW
 from helpers_chat_ready_row_tap_ui import STUB
 from test_chat_reply_ready_chat_view_ui import WHERE, open_chat_view
@@ -155,10 +157,10 @@ LINK_STATE = """(() => { const b = document.querySelector('#chat .msg.user .bubb
            inside: !!b && box.left >= 0 && box.right <= doc.clientWidth, raw: /ready-tap\\]/.test(document.querySelector('#chat').innerText) }; })()"""
 
 
-@pytest.mark.old_page   # the strip and its list are the old page's (the helpers it borrows from test_chat_onit_ui open it there)
 @pytest.mark.parametrize("width", [390, 1280])
 def test_a_tap_on_a_row_with_an_item_draws_a_muted_bubble_that_starts_with_the_arrow_and_links_the_board_id(served, browser, monkeypatch, width):
-    open_states(browser, served, monkeypatch, (width, 844))
+    open_v3(browser, served, monkeypatch, (width, 844), doc=api_chat(waiting=[], motion=states()))   # the v3 page: the strip is in the bar, a title is a button
+    open_list(browser, ONIT_TAB)
     browser.evaluate(SPY_POST)
     browser.evaluate("window.__keep = true; ''")   # the outbox keeps the turn (queued) as the server does: the page's refresh after the post finds it
     browser.evaluate((ONIT_ROW % json.dumps("Item line")) + ".click(); ''")

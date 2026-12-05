@@ -3974,7 +3974,8 @@ function linkCard(c) {
   if (!c || typeof c !== "object") return null;
   let href, label;
   if (c.kind === "mockup" && Number.isSafeInteger(c.n) && c.n > 0) {
-    href = "mockup/" + c.n;   // relative: the page may sit under a path prefix
+    // relative: the page may sit under a path prefix. A card of another board's item (`board`, a name as itemref.py reads one) opens mockup/<board>/<n>, which sala forwards to that board
+    href = "mockup/" + (typeof c.board === "string" && /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(c.board) ? c.board + "/" : "") + c.n;
     label = tx("chat.card.mockup", { n: c.n });
   } else if (c.kind === "artifact" && /^https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]+\/?$/.test(String(c.url))) {
     href = c.url;

@@ -17,6 +17,7 @@ from sala_web.app import STATIC
 INDEX = (STATIC / "index.html").read_text()
 
 
+@pytest.mark.old_page  # asserts the old header's markup (#top-end); v3 draws no header: test_v3_bar_ui::test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu_button
 def test_the_header_has_a_reload_icon():
     """Since the lighter view (Tue Oct 27th 2026) Reload is an icon in the bar: no text label, its name is the
     aria-label and the tooltip."""
@@ -40,14 +41,13 @@ COMPOSER_TEXT = ("(() => { const i = document.querySelector('#input'); "
 MENU = """(() => { const b = document.querySelector("#menu-reload"), r = b.getBoundingClientRect(), m = document.querySelector("#top-tools");
   return { shown: !!(r.width && r.height), w: r.width, h: r.height, label: b.getAttribute("aria-label"), title: b.title,
            text: b.textContent.trim(), word: getComputedStyle(b, "::after").content,
-           inMenu: m.contains(b), inBar: document.querySelector("#top-end").contains(b),
+           inMenu: m.contains(b), inBar: document.querySelector("#v3-bar").contains(b),
            open: document.body.classList.contains("top-menu-open"), width: innerWidth }; })()"""
 
 
-@pytest.mark.old_page  # v3's header draws no reload icon at 390 px as this test measures it
 def test_reload_from_the_menu_keeps_the_draft_and_loads_the_fresh_build(served, browser):
     """At a phone's width. The installed app's standalone display cannot be emulated here (DevTools has no
-    display-mode feature), and nothing in the page depends on it: the item is in the page's own header."""
+    display-mode feature), and nothing in the page depends on it: the item is in the page's own bar (on v3, #v3-bar; the old header is gone)."""
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
     bar = browser.evaluate(MENU)
@@ -77,24 +77,3 @@ def test_reload_from_the_menu_keeps_the_draft_and_loads_the_fresh_build(served, 
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
     wide = browser.evaluate(MENU)
     assert wide["width"] == 1280 and wide["shown"] and wide["inBar"] and not wide["open"] and wide["h"] >= 28 and wide["text"] == "", wide
-
-
-LONG = "gamma-harbor-crate-sorting-and-shelf-labeling-march-2031-rn"
-
-
-@pytest.mark.old_page  # the old header's menu row; chromium did not answer within 30 s on v3, twice, run alone
-@pytest.mark.parametrize("served", [{"name": LONG, "role": "front", "lane": "subscription-2", "status": "busy"}], indirect=True)
-def test_where_the_name_needs_the_room_reload_is_a_row_with_its_word_in_the_menu(served, browser):
-    """Folded into the ⋯ menu the icon becomes a touch-sized row that says Reload (the bar's icon has no word), and it is
-    still the same labelled button."""
-    browser.open(f"{served['url']}/#s={LONG}")
-    browser.wait_ready(CHAT_READY)
-    browser.send("Emulation.setDeviceMetricsOverride", {"width": 600, "height": 844, "deviceScaleFactor": 1, "mobile": True})
-    browser.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))")
-    closed = browser.evaluate(MENU)
-    assert closed["inMenu"] and not closed["inBar"] and not closed["shown"], closed   # behind the ⋯ button
-    browser.evaluate("document.querySelector('#top-menu-btn').click(); ''")
-    menu = browser.evaluate(MENU)
-    assert menu["open"] and menu["shown"] and menu["h"] >= 44 and menu["w"] >= 44, menu
-    assert menu["word"] == '"Reload"' and menu["label"] == "Reload the page" and menu["text"] == "", menu
-

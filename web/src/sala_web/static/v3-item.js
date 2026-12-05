@@ -8,7 +8,7 @@
      Description, Ask          the board's text, its [text](url) links as links, the rest as written
      Canvas                    the item's first canvas inline, in a sandboxed frame (srcdoc of api/v3/canvas/<n>, previewpanel.py; allow-scripts only, never allow-same-origin),
                                collapsed to a set height with an Expand button on a phone, a set height on a desktop; under it one card per canvas link: a page of
-                               this site (/mockup/<n>) is the page's own link card (linkCard, the way to open it full size), another link a plain link. A canvas the
+                               this site (/mockup/<n>, or /mockup/<board>/<n> for an item of another board) is the page's own link card (linkCard, the way to open it full size), another link a plain link. A canvas the
                                board cannot return shows the link alone and one quiet line, never an error
      Ask                       the ask's words (links as in the texts above) and, under them, the board's answer frame (chatanswer.js attach: the same frame a strip row makes, a
                                frame of its own, so no frame is moved), while the item has something to pick
@@ -139,10 +139,11 @@
       return el("a", { class: "v3-item-link", href: p.url, target: "_blank", rel: "noopener noreferrer", raw: p.text });
     }));
   }
-  function card(c) {
+  // `board`: the name of the item's board when it is another listed board (the item's answer says), so the card opens that board's canvas, not the home board's of that number
+  function card(c, board) {
     const n = mockupOf(c.url, location.origin) || (Number.isSafeInteger(c.number) && c.number > 0 && !has(c.url) ? c.number : 0);
     if (n && typeof linkCard === "function") {
-      const k = linkCard({ kind: "mockup", n, title: has(c.title) ? c.title.trim() : "" });
+      const k = linkCard({ kind: "mockup", n, board, title: has(c.title) ? c.title.trim() : "" });
       if (k) return k;
     }
     const a = el("a", { class: "v3-item-link", href: c.url, target: "_blank", rel: "noopener noreferrer", raw: has(c.title) ? c.title.trim() : c.url });
@@ -233,7 +234,7 @@
     setHidden(parts.canvasSec, !s.canvases.length);
     let inlined = false;
     parts.canvas.replaceChildren(...s.canvases.map((c) => {
-      const link = card(c);
+      const link = card(c, item.board);
       if (!link) return null;
       const n = !inlined && cur ? canvasNumber(c) : 0;   // the first canvas with a number is drawn inline; the others are links
       if (!n) return link;
