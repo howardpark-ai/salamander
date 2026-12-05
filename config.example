@@ -50,7 +50,8 @@
 #SALA_BRAIN_DIR=                 # the brain mirror on this box: a checkout of the pages (<dir>/<slug>.md), read only. `side done` looks for the
                                  #   session's timeline line there; the web UI lists the projects of the new-session form from it (after SALA_WEB_BRAIN_DIR
                                  #   and stackshot's own [paths] brain). Unset or empty (the default): no mirror, so `side done` asks stackshot's client
-                                 #   for the page's last change instead and the web UI's project list is empty with that reason
+                                 #   for the page's last change instead (also when the mirror has no such line or holds a pointer page). The web UI's project list
+                                 #   is read from stackshot's project record (SALA_WEB_PROJECTS_CMD); this directory is its fallback when the client does not answer
 #SALA_AGENT_CHECK=on              # the spawn gate's check, from stackshot's project record alone (asked of stackshot first through its client; only when stackshot cannot be reached, the file copy SALA_PROJECT_RECORD, default ~/.local/state/stackshot/projects.json, at most
                                  #   SALA_PROJECT_RECORD_MAX_AGE seconds old, 600, its age said): a listed name starts; an unlisted one with --role and --mandate is registered with stackshot first; a record
                                  #   that cannot answer (missing, stale, unreadable) refuses the spawn (exit 6, no pane) for any name the closed exception list does not cover. off: not checked

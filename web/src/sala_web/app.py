@@ -881,7 +881,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     typed_direct: dict[str, list[dict]] = {}      # per pane: what api/s/<pid>/send typed in the last LINE_PATIENCE s (a take-back waits for its line too)
     prefs_lock = asyncio.Lock()
     # the New session form (spawn.py): the project pages, cached; one spawn through the queue at a time
-    pages = SP.PagesCache(settings.brain_dir, settings.page_dirs)
+    pages = SP.PagesCache(settings.brain_dir, settings.page_dirs, settings.projects_cmd)
     spawn_lock = asyncio.Lock()
     # the form's project step (projpick.py): stackshot's project calls with this machine's board token; a new project's
     # page is made by a job the page asks about, since it can take minutes

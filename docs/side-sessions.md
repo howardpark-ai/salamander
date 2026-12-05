@@ -51,7 +51,7 @@ Run by the side session itself (its own tmux session is the default `--name`). I
    `--item`): skipped, and said.
 2. **The project page has a timeline line from the session**: `- **YYYY-MM-DD** | <name> — …`, dated on or after the day it
    started, in the local mirror of the pages (`$SALA_BRAIN_DIR`, unset by default; every put is committed to it at once). Where the
-   mirror is not on the box, the page's last change from stackshot (`get page-ts`) after the start counts, said as the weaker proof.
+   mirror is not on the box, holds no such line, or holds a pointer page (front matter `type: redirect` or `redirect_to:`, or a first heading `# moved`: the page moved to stackshot's brain), the page's last change from stackshot (`get page-ts`) after the start counts, said as the weaker proof.
    No project on the record: skipped, and said.
 3. **The summary reached the origin agent (a fork) or the project's contact, its lead (not the chat session) (a start about an item).** The full write-up stays
    on the item and the page (checks 1 and 2 prove it); `side done` sends the receiver a **pointer** through stackshot's client

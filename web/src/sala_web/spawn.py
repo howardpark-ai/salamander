@@ -70,6 +70,7 @@ QUEUE_TIMEOUT = 90.0        # the plan runs spawn --dry-run: the record read and
 SUGGEST_TIMEOUT = 20.0
 LANE_DEFAULT_TIMEOUT = 4.0   # `sala lane --json` for the form's "use default (<lane>)": past this the label says "use default" alone
 PAGES_TTL = 30.0
+RECORD_TIMEOUT = 20.0   # `client.py get projects` (projpick.TIMEOUT_GET: the wait the form's other project reads give stackshot)
 MANDATE_RE = re.compile(r"^[0-9a-f]{16}-[a-z0-9-]{1,48}\.md$")
 
 
@@ -249,23 +250,77 @@ def page_types(brain: Path, dirs: list[str]) -> dict[str, str]:
     return _types_of(_scan(brain, dirs))
 
 
+def _record_rows(stdout: bytes | str) -> list[dict]:
+    """The project rows of `client.py get projects --scope all`; ValueError for an answer that is not the list."""
+    data = json.loads(stdout)
+    rows = data.get("projects") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("the answer has no `projects` list")
+    return [r for r in rows if isinstance(r, dict) and isinstance(r.get("key"), str)]
+
+
+def _record_gone(row: dict) -> bool:
+    """A hidden or retired project (projpick.is_retired's test: `retired` true, or a page status of archived or retired)."""
+    status = row.get("status")
+    return (row.get("hidden") is True or row.get("retired") is True
+            or (isinstance(status, str) and status.strip().lower() in ("archived", "retired")))
+
+
+def _pages_of_record(rows: list[dict]) -> list[dict]:
+    """[{key, title}] from the project record, sorted by key; a hidden or retired project is left out."""
+    return sorted(({"key": r["key"], "title": str(r.get("title") or "")} for r in rows if not _record_gone(r)), key=lambda p: p["key"])
+
+
+def _types_of_record(rows: list[dict]) -> dict[str, str]:
+    """{key: "project"} for a listed project (the record has no `type`: `listed` is what a type: project page is), "" for a row that is not listed."""
+    return {r["key"]: ("project" if r.get("listed") is True else "") for r in rows if not _record_gone(r)}
+
+
 class PagesCache:
-    """The project list, read from the pages at most every PAGES_TTL seconds; a missing pages checkout is an empty list
+    """The project list, read at most every PAGES_TTL seconds from stackshot's project record (`cmd`: `client.py get projects --scope all`),
+    else, when the client does not answer or there is no command, from the pages checkout; a missing checkout then is an empty list
     with its reason. The same read keeps each page's `type` (`types()`), which says which pages are registered projects."""
 
-    def __init__(self, brain: Path | None, dirs: list[str]):
+    def __init__(self, brain: Path | None, dirs: list[str], cmd: list[str] | None = None, timeout: float = RECORD_TIMEOUT):
         self.brain = brain
         self.dirs = dirs
+        self.cmd = list(cmd or [])
+        self.timeout = timeout
         self._pages: list[dict] = []
         self._types: dict[str, str] | None = None
         self._at: float | None = None   # None: not read yet. Never 0.0: the monotonic clock counts from the machine's boot, so within PAGES_TTL of it 0.0 looks "just read"
         self._lock = asyncio.Lock()
         self.error: str | None = None
+        self.source = ""                # "record" or "checkout": where the last read came from
+        self.record_error: str | None = None   # why the client was not used on the last read (None: it answered, or there is no command)
+
+    async def _read_record(self) -> tuple[list[dict], dict[str, str]]:
+        proc = await asyncio.create_subprocess_exec(*self.cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        try:
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=self.timeout)
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):
+                proc.kill()
+            await proc.wait()
+            raise
+        if proc.returncode != 0:
+            raise RuntimeError(f"the project record command exited {proc.returncode}")
+        rows = _record_rows(stdout)
+        return _pages_of_record(rows), _types_of_record(rows)
 
     async def _refresh(self) -> None:
         if self._at is not None and time.monotonic() - self._at < PAGES_TTL:
             return
         self._at = time.monotonic()
+        self.record_error = None
+        if self.cmd:
+            try:
+                self._pages, self._types = await self._read_record()
+                self.error, self.source = None, "record"
+                return
+            except Exception as e:   # the client did not answer: the checkout scan below, as before
+                self.record_error = f"{type(e).__name__}: {e}"[:300]
+        self.source = "checkout"
         if self.brain is None or not self.brain.is_dir():
             self.error = (f"no pages checkout at {self.brain}" if self.brain is not None
                           else "no pages checkout: SALA_BRAIN_DIR is not set")

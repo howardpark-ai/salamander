@@ -132,6 +132,21 @@ def _stackshot_client_in(d: Path) -> Path:
     return old if old.is_file() and not new.is_file() else new
 
 
+def _stackshot_get_cmd(*args: str) -> list[str]:
+    """`python3 <stackshot client.py> <args>` under SALA_STACKSHOT_DIR (unset: ~/stackshot; set empty: no stackshot, no command)."""
+    d = os.environ.get("SALA_STACKSHOT_DIR")
+    if d is None:
+        d = str(Path.home() / "stackshot")
+    return ["python3", str(_stackshot_client_in(Path(d).expanduser())), *args] if d else []
+
+
+def _projects_cmd() -> list[str]:
+    """The project record command the New session form reads: SALA_WEB_PROJECTS_CMD, else `python3 <client.py> get projects --scope all`
+    (the same stackshot directory as the roles command; empty when SALA_STACKSHOT_DIR is empty, then the form scans the pages checkout)."""
+    explicit = os.environ.get("SALA_WEB_PROJECTS_CMD", "").split()
+    return explicit or _stackshot_get_cmd("get", "projects", "--scope", "all")
+
+
 def _roles_cmd() -> list[str]:
     """The roles command: SALA_WEB_ROLES_CMD, else `python3 <stackshot dir>/stackshot/fleet/client.py get roles`
     (`<stackshot dir>/client.py` on a checkout from before stackshot's package). The directory is sala's knob
@@ -288,6 +303,7 @@ class Settings:
     tmux_socket_name: str = field(default_factory=lambda: os.environ.get("SALA_WEB_TMUX_SOCKET", ""))
     roles_cmd: list[str] = field(default_factory=_roles_cmd)
     roles_ttl: float = 30.0
+    projects_cmd: list[str] = field(default_factory=_projects_cmd)   # the New session form's project list (stackshot's project record)
     # sala's record of the model and effort a session is relaunched on (salamander lib/common.sh "models"): one
     # "<tmux session>\t<model>\t<effort or ->" row per session with a model of its own; read-only here
     sala_models: Path = field(default_factory=lambda: Path(
