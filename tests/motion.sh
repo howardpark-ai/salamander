@@ -271,11 +271,15 @@ $S add "next 9" --for $W >/dev/null 2>"$T/err"; rc=$?
 old_file
 out=$($S clear --for $W 2>&1)
 [ "$out" = "motion: cleared 1 line for $W" ] && [ "$(count)" = 0 ] && ok "clear counts the open lines only and leaves no old row" || bad "old rows clear: [$out] $(cat "$D/$W.json")"
-# the chat session is no different: done takes the line off whatever the setting
+# the chat session is read from the config file too: ready keeps a line in the chat session and takes it off elsewhere
 printf 'export SALA_CHAT_SESSION="%s"   # the chat\n' "$W" > "$T/config"
 conf() { env -u SALA_CHAT_SESSION SALA_CONFIG="$T/config" bash "$ROOT/bin/salamander" motion "$@" --for $W; }
-conf add "from config" >/dev/null; conf done "from config" >/dev/null 2>"$T/err"; rc=$?
-[ "$rc" = 0 ] && [ ! -s "$T/err" ] && [ "$(count)" = 0 ] && ok "a chat session set in the config file: done takes the line off, with no warning" || bad "config chat: rc=$rc $(cat "$D/$W.json")"
+conf add "from config" >/dev/null; conf ready "from config" >/dev/null 2>"$T/err"; rc=$?
+[ "$rc" = 0 ] && [ ! -s "$T/err" ] && [ "$(count)" = 1 ] && ok "a chat session set in the config file: ready keeps the line" || bad "config chat: rc=$rc $(cat "$D/$W.json")"
+printf 'export SALA_CHAT_SESSION="another"\n' > "$T/config"
+conf add "from config 2" >/dev/null; conf ready "from config 2" >/dev/null 2>&1
+[ "$(count)" = 1 ] && ok "after the config file names another session, ready takes the line off" || bad "config change: $(cat "$D/$W.json")"
+conf clear >/dev/null
 
 # -- text -----------------------------------------------------------------------------------------------------------------------------------
 $S add "$(printf 'a\x7fb\xc2\x9bc\xc2\x85d\x01e')" --for $W >/dev/null 2>&1
