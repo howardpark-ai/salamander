@@ -6,8 +6,9 @@ a tap on a line's arrow (on v3 a press on the title opens the item's sheet inste
 and the body of a line that opens is under the line, which keeps its box and font, at 1280 and at 390 px.
 
 v3 keeps the old page's two-row grid (style.css `#chat-strip-wait .wait-line`: the number `.wait-id` and the "new" tag `.new` on row 1, the title alone on row 2), puts the title in a button and the
-time in `.v3-facts` (v3-strip.css); the title's look and its ellipsis are also held by
-test_v3_strip_ui.py, test_v3_strip_centered_ui.py and test_v3_strip_row_time_ui.py. Runs in a headless Chromium when one is installed (conftest.py), else is
+time in `.v3-facts` (v3-strip.css); test_v3_strip_ui.py holds the title's look and its ellipsis
+(test_titles_are_in_the_text_colour_tall_enough_and_cut_with_an_ellipsis, both tabs), test_v3_strip_centered_ui.py the tab chips on the bar's centre line and
+test_v3_strip_row_time_ui.py the time's place. Runs in a headless Chromium when one is installed (conftest.py), else is
 skipped; GitHub CI runs it. Names and texts are invented."""
 
 from __future__ import annotations
@@ -82,14 +83,15 @@ MEASURE = """(panel) => [...document.querySelectorAll('#' + panel + ' .wait-row'
     title = subj.querySelector('.wait-link, .wait-title'), box = line.getBoundingClientRect(), font = (n) => { const s = getComputedStyle(n); return [s.fontSize, s.fontWeight, s.lineHeight].join(' '); };
   const shown = (n) => !!n && n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden' && n.getBoundingClientRect().width > 0;
   const mid = (n) => { const q = n.getBoundingClientRect(); return (q.top + q.bottom) / 2; };
-  const meta = line.querySelector(':scope > .wait-meta'), ago = line.querySelector(':scope > .v3-facts > .v3-ago');
-  const first = [id, chip, meta, ago].filter(shown), acts = meta ? [...meta.querySelectorAll('.mine-state, .mine-result, button')].filter(shown) : [];
+  const meta = line.querySelector(':scope > .wait-meta'), toggle = line.querySelector(':scope > .ans-toggle'), ago = line.querySelector(':scope > .v3-facts > .v3-ago');
+  const first = [id, chip, meta, ago].filter(shown), acts = meta ? [...meta.querySelectorAll('.mine-state, .mine-result, .mine-reply, .mine-confirm')].filter(shown) : [];
   const own = [...line.children].filter((n) => n.getClientRects().length), t = title.getBoundingClientRect();
   const inBox = (n) => { const q = n.getBoundingClientRect(); return q.left >= box.left - 0.5 && q.right <= box.right + 0.5 && q.top >= box.top - 0.5 && q.bottom <= box.bottom + 0.5; };
   return { text: subj.textContent, kinds: [...(meta ? meta.children : [])].map((n) => n.className), h: r.getBoundingClientRect().height, line: box.height, linked: title.matches('.v3-title'), subj: font(subj), title: font(title), id: id && font(id),
-    before: !!id && id.getBoundingClientRect().bottom <= t.top + 0.5,
+    before: !!id && id.getBoundingClientRect().right <= t.left + t.width + 0.5 && id.getBoundingClientRect().bottom <= t.top + 0.5,
     under: first.every((n) => n.getBoundingClientRect().bottom <= t.top + 0.5), flush: Math.abs(t.left - box.left) <= 1,
     inside: own.every(inBox), level: first.length ? Math.max(...first.map(mid)) - Math.min(...first.map(mid)) : 0,
+    arrow: shown(toggle) ? Math.abs(mid(toggle) - (box.top + box.bottom) / 2) : null,
     acts: acts.length, actsWhole: acts.every((n) => inBox(n) && n.getBoundingClientRect().bottom <= t.top + 0.5 && n.scrollWidth <= n.clientWidth + 1),
     cut: title.scrollWidth > title.clientWidth + 1, wide: r.scrollWidth <= r.clientWidth + 0.5 }; })"""
 
@@ -113,7 +115,7 @@ def both_tabs(browser, served, monkeypatch, frames, size) -> None:
     open_v3_answer(browser, served, monkeypatch, moves, size)
     mine = [{"text": "fixed the form", "at": 1, "done": 2, "link": "https://example.com/r", "item": ITEM},
             {"text": LONG, "at": 1, "done": 2, "item": {"id": "board#8", "url": "https://example.com/items/8"}}]
-    motion = [{"text": "research on the venues", "at": 3, "item": ITEM}, {"text": LONG, "at": 4}]
+    motion = [{"text": "research on the venues", "at": 3, "item": ITEM}, {"text": LONG, "at": 4, "item": mine[1]["item"]}]
     change(browser, mine=mine, motion=motion)
     wait(browser, f"document.querySelectorAll('#{MOVE_PANEL} .wait-row').length === 5")
 
@@ -130,10 +132,11 @@ def test_every_row_of_both_tabs_is_the_same_two_row_line_with_its_number_before_
     assert {(r["subj"], r["title"]) for r in rows} == {("13px 600 20px", "13px 600 20px")}, rows
     assert {r["id"] for r in rows if r["id"]} == {"12px 400 20px"}, ("the number label is 12px, weight 400, line 20px (style.css .wait-id)", rows)
     # v3-strip.css: row 1 is 20px and row 2 is 20px; at a phone's width (line 83, `.wait-subj .v3-title` under #chat-strip-wait) a row whose title is the `.v3-title` button has a 44px second row.
-    # That follows the title, not the kind of row: the first done line (item without a url) has a plain `.wait-title`, the second done line (item with a url) has the button. On it rows are outside the rule.
+    # That follows the title, not the kind of row: the first done line (item without a url) has a plain `.wait-title`, the second done line (item with a url) has the button. On it rows are inside the rule too
+    # (#chat-strip-onit-panel is a child of #chat-strip-wait): the first On it row (item without a url) is plain, the second (item with a url) has the button.
     phone = size == PHONE
     assert [r["linked"] for r in mine] == [True, True, True, False, True], ("mine: 3 moves (linked), done line 1 (item without url: plain), done line 2 (item with url: linked)", mine)
-    assert [r["linked"] for r in onit] == [False, False], ("On it rows are not under the #chat-strip-wait rule: plain titles", onit)
+    assert [r["linked"] for r in onit] == [False, True], ("On it: row 1 (item without url: plain), row 2 (item with url: linked, and under the same #chat-strip-wait rule)", onit)
     seen = [(i, r["linked"], r["h"], r["line"]) for i, r in enumerate(rows)]
     for i, r in enumerate(rows):
         h, line = (82, 64) if phone and r["linked"] else (58, 40)
@@ -142,11 +145,13 @@ def test_every_row_of_both_tabs_is_the_same_two_row_line_with_its_number_before_
     assert heights(True).isdisjoint(heights(False)) == phone, ("only on a phone do linked rows differ in height from plain rows", seen)
     assert all(r["inside"] and r["wide"] and r["level"] <= 2 for r in rows), [(r["inside"], r["wide"], r["level"]) for r in rows]
     assert all(r["under"] and r["flush"] for r in rows), ("the title is alone on the second row, flush left, under everything of the first", rows)
+    assert all(r["arrow"] is None or r["arrow"] <= 1.5 for r in rows) and any(r["arrow"] is not None for r in mine), ("the arrow is centred between the two rows", rows)
     labelled = [r for r in rows if r["id"]]
-    assert [r["before"] for r in labelled] == [True] * len(labelled) and len(labelled) == 6, ("the number label comes before the title (on the row above it), done rows too", rows)
+    assert [r["before"] for r in labelled] == [True] * len(labelled) and len(labelled) == 7, ("the number label comes before the title (on the row above it), done rows too", rows)
     assert any(r["text"].startswith("board#9") for r in mine[3:]) and any(r["text"].startswith("board#9") for r in onit), rows
     done = mine[3:]
-    assert [r["kinds"][0] for r in done] == ["mine-state"] * 2 and all(r["acts"] >= 3 for r in done) and all(r["actsWhole"] for r in done), ("a done line's mark, result and both buttons are whole, inside the line, on its first row", done)
+    assert [r["kinds"][0] for r in done] == ["mine-state"] * 2 and all(r["actsWhole"] for r in done), ("a done line's mark, result and both buttons are whole, inside the line, on its first row", done)
+    assert [r["acts"] for r in done] == [4, 3], ("done line 1 has mark, result link, reply and confirm (4); done line 2 has no link in its fixture: mark, reply and confirm (3)", done)
     assert [r["kinds"][-1] for r in done] == ["mine-acts"] * 2, done
     if size == PHONE:
         assert [r["cut"] for r in rows if LONG in r["text"]] == [True] * 3, ("a long title is cut with an ellipsis, never wrapped", [(r["text"], r["cut"]) for r in rows])
@@ -173,5 +178,10 @@ def test_at_390_px_the_number_and_the_new_tag_share_a_height_the_number_is_whole
     click(browser, ONIT_TAB)
     wait(browser, f"!document.querySelector('#{ONIT_PANEL}').hidden")
     onit = browser.evaluate(f"({FIRST_ROW})({ONIT_PANEL!r})")
+    for r in onit:
+        if r["id"]:
+            assert not r["idCut"] and r["idRects"] == 1 and r["idInside"] and r["idFull"], ("the number is whole, on one line", theme, r)
+        assert r["titleBelow"], ("the title is on the second row", theme, r)
+    assert [r["idCut"] for r in onit if r["id"]] == [False, False] and any(LONG in r["text"] and r["titleCut"] and r["ellipsis"] == "ellipsis" for r in onit), (theme, onit)
     labelled = [r for r in onit if r["idMid"] is not None]
-    assert labelled and all(r["agoMid"] is not None and abs(r["idMid"] - r["agoMid"]) <= 1 for r in labelled), ("the number and the time (v3's .v3-ago) stand at one height", theme, onit)
+    assert len(labelled) == 2 and all(r["agoMid"] is not None and abs(r["idMid"] - r["agoMid"]) <= 1 for r in labelled), ("the number and the time (v3's .v3-ago) stand at one height", theme, onit)
