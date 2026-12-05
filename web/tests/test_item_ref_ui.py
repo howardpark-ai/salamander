@@ -111,14 +111,16 @@ def three_items(world) -> None:
     world["dev"].items["s9"] = {"title": "Dev letter nine"}
 
 
-def test_a_done_line_of_a_letter_id_of_this_board_opens_that_exact_item_while_another_board_lists_the_letter(world, served, browser, monkeypatch):  # noqa: F811
+def test_a_done_line_of_a_letter_id_is_drawn_in_no_list_and_opens_nothing_while_its_item_still_resolves_to_the_home_board(world, served, browser, monkeypatch):  # noqa: F811
     three_items(world)
     now = int(time.time())
     done = CP.with_item({"text": "Finished line", "at": now - 900, "done": now - 600, "link": "https://result.example.test/r", "item": "s9"},
                         {"s9": HOME_WEB + "/items/s9"}, HOME_WEB)
-    assert done["item"]["ref"] == "s9" and done["item"]["home"] is True
+    assert done["item"]["ref"] == "s9" and done["item"]["home"] is True     # the server still resolves its item (a line leaves the panel, not the board)
     open_v3(browser, served, monkeypatch, DESKTOP, doc=api_chat(waiting=[], motion=[], mine=[done]))
-    opens_home_letter_nine(world, browser)
+    time.sleep(0.5)
+    assert browser.evaluate("document.getElementById('chat-strip').textContent.includes('Finished line') || !!document.querySelector('#chat-strip [data-id=\"s9\"]')") is False
+    assert not sheet_open(browser) and asked(world["home"]) == [] and asked(world["dev"]) == []
 
 
 def test_a_row_of_the_first_list_with_a_letter_id_opens_that_exact_item(world, served, browser, monkeypatch):  # noqa: F811
