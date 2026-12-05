@@ -10,7 +10,7 @@ recognize counts as delivered):
     their place goes ONE message of role "kept", at the place the turn started: {"uuid", "role": "kept", "ts", "blocks": [], "kept": {"src":
     {kind, name}, "what", "did", "open"}}. It is sent again with the same uuid when the turn's reply lands (the page replaces the line it has),
     so a line is never lost and never doubled;
-  - a hidden turn whose whole reply is exactly `No response requested.` (trimmed; no other case or extra word, and no image or other block beside it) shows nothing and is not counted unread;
+  - a hidden turn whose whole reply is `No response requested.` (trimmed; no other case or extra word, and no image or other block beside it), alone or with only the Stop-hook footer in its known shapes (see is_stub), shows nothing and is not counted unread;
   - a hidden turn whose reply opens with the owner's mark, `[for <owner>]`, is shown as that reply alone, the mark taken off, and its kept line
     is withdrawn: {"uuid", "role": "kept", "gone": true} (the mark is never displayed, in any turn);
   - the owner speaking into a turn something else started makes it his: its kept line stays (the delivered message is on record) with "open"
@@ -46,18 +46,27 @@ from . import transcript as TR
 
 KEPT = "kept"
 STUB = "No response requested."   # a reply of this text alone (trimmed, no image or other block) of a turn the owner did not start is not drawn and not counted
+_REASON = r"(?:[,:].*)?"
+_WRITEUP = re.compile(r"Write-up:(?:\s*|\s*none" + _REASON + ")")
+_BOARD = re.compile(r"Board:(?:\s*|\s*(?:no change|updated)" + _REASON + ")")
+_BULLET = re.compile(r"- (?:[A-Za-z0-9_-]+#)?\d+: (?:no change|updated)" + _REASON)
+
+
 def is_stub(text: str) -> bool:
-    """Whether a reply is the stub alone: `No response requested.` and, besides it, only the Write-up:/Board: footer a Stop hook has the session append
-    (a line starting `Write-up:` or `Board:`, and `- <id>: no change|updated, <reason>` bullets under a Board: line); blank lines are ignored. Any
-    other word, before or after the stub, makes it a reply. The one place that decides it."""
+    """Whether a reply is the stub and nothing a reader needs: `No response requested.` and, besides it, only the footer a Stop hook has the session
+    append, in its known shapes: `Write-up: none` (then end of line, or `,`/`:` and a reason); `Board: no change|updated` (same ending); a bare
+    `Board:` with `- <item id>: no change|updated, <reason>` bullets under it (an id is `<name>#<number>` or a number). Blank lines are ignored. Any
+    other line, a `Write-up:` that says anything but none, or a bullet with no `Board:` line above it, is a reply and shows. The one place that decides it."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if not lines or lines[0] != STUB:
         return False
     board = False
     for ln in lines[1:]:
-        if ln.startswith(("Write-up:", "Board:")):
-            board = ln.startswith("Board:")
-        elif not (board and re.fullmatch(r"- \S+: (?:no change|updated)(?:, .*)?", ln)):
+        if _WRITEUP.fullmatch(ln):
+            board = False
+        elif _BOARD.fullmatch(ln):
+            board = True
+        elif not (board and _BULLET.fullmatch(ln)):
             return False
     return True
 

@@ -416,11 +416,17 @@ def test_a_near_miss_of_the_stub_still_shows(tmp_path, text):
 
 FOOTER_ONLY = ["\n\nBoard: no change, this turn changed no board item",
                "\nWrite-up: none\nBoard: no change",
-               "\n\nWrite-up: sent\nBoard:\n- 12: no change, read only\n- 13: updated, status set\n",
+               "\n\nWrite-up: none, nothing to save\nBoard:\n- 12: no change, read only\n- acme#13: updated, status set\n",
+               "\nWrite-up: none: read only\nBoard: no change, reason",
+               "\nBoard: updated, x",
+               "\nBoard:\n- proj-a#12: no change, a\n- tasks#7: updated, b",
                "\nBoard:\n\n",
                "\nWrite-up:"]
 FOOTER_PLUS_WORDS = ["\nBoard: no change\nThanks", "\nThanks\nBoard: no change", "\n- 12: no change, read only", "\nboard: no change", " Thanks\nBoard: no change",
-                     "\nBoard:\n- 12: no change, read only\nSee item 7.", "\nBoard:\n- twelve changed"]
+                     "\nBoard:\n- 12: no change, read only\nSee item 7.", "\nBoard:\n- twelve changed",
+                     "\nBoard: The real answer is 42.", "\nWrite-up: lesson saved to page X", "\nWrite-up: nonexistent", "\nBoard: nochange", "\nBoard: no changes",
+                     "\nWrite-up: none, r\nBoard: a real answer", "\nBoard:\nthe answer", "\nBoard:\n- acme#2498 no change", "\nBoard:\n- x#y: updated, r",
+                     "\nBoard: no change\nWrite-up: saved\n- 12: no change, r"]
 
 
 @pytest.mark.parametrize("footer", FOOTER_ONLY)
