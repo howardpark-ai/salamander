@@ -53,6 +53,7 @@ def says_name(text: str) -> str:
             f"&& !n.hasAttribute('title') && n.querySelectorAll('[title]').length === 0; }})()")
 
 
+@pytest.mark.old_page   # v3 draws no #side-chat entry and its header keeps the raw name (the label is the rail row's only: test_v3_rail_ui.py)
 @pytest.mark.parametrize("served", [{"name": NAME}], indirect=True)
 @pytest.mark.parametrize("size", SIZES)
 def test_the_chat_session_header_and_tab_title_say_what_the_sidebar_entry_says(served, browser, monkeypatch, size):
@@ -64,6 +65,7 @@ def test_the_chat_session_header_and_tab_title_say_what_the_sidebar_entry_says(s
     assert got["hash"] == "#s=" + NAME and got["selected"] == NAME, got                    # the route and the selection are the real name
 
 
+@pytest.mark.old_page   # v3 draws no #side-chat entry and its header keeps the raw name (the label is the rail row's only: test_v3_rail_ui.py)
 @pytest.mark.parametrize("served", [{"name": NAME}], indirect=True)
 @pytest.mark.parametrize("size", SIZES)
 def test_a_renamed_label_is_drawn_again_in_the_entry_the_header_and_the_tab(served, browser, monkeypatch, size):
@@ -85,6 +87,7 @@ def test_with_no_label_the_header_and_the_tab_say_the_name_and_have_no_tooltip(s
     assert wait_for(browser, says_name(NAME), 10.0), browser.evaluate(READ)
 
 
+@pytest.mark.old_page   # v3 draws no #side-chat entry and its header keeps the raw name (the label is the rail row's only: test_v3_rail_ui.py)
 @pytest.mark.parametrize("served", [{"name": OTHER}], indirect=True)
 @pytest.mark.parametrize("size", SIZES)
 def test_another_session_keeps_its_name_in_the_header_the_tab_and_the_overview(served, browser, monkeypatch, size):
@@ -107,6 +110,7 @@ SCROLL = """(() => { const n = document.querySelector('#title .name'), s = n.que
            inside: r.left >= t.left - 0.5 && r.right <= t.right + 0.5 }; })()"""
 
 
+@pytest.mark.old_page   # v3 draws no #side-chat entry and its header keeps the raw name (the label is the rail row's only: test_v3_rail_ui.py)
 @pytest.mark.parametrize("served", [{"name": NAME}], indirect=True)
 @pytest.mark.parametrize("size", SIZES)
 def test_a_long_label_never_scrolls_the_page_sideways(served, browser, monkeypatch, size):
@@ -121,10 +125,3 @@ def test_a_long_label_never_scrolls_the_page_sideways(served, browser, monkeypat
         assert got["doc"] <= got["vw"] and got["inside"], (w, got)      # cut by the ellipsis inside the bar, the page never wider than the screen
         assert got["text"] == long and got["cut"], (w, got)             # the whole label is in the text, only the drawing is cut
         check(browser.evaluate(MEASURE), f"{w} px, a {len(long)}-character label")   # the measure of the thread test: no box, the label's span included, ends outside the window
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
