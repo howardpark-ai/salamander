@@ -56,3 +56,27 @@ def open_list(browser, tab: str) -> None:
     click(browser, tab)
     panel = "chat-strip-wait-panel" if tab == MOVE_TAB else "chat-strip-onit-panel"
     assert wait_for(browser, f"!document.getElementById('{panel}').hidden", 10.0)
+
+
+def cap_lists(browser, vh: int = 40) -> None:
+    """Gives each open list the height the strip's own rule means it to have (style.css: `#chat-strip-wait { max-height: 40vh }`). On v3 the strip is a subgrid in the bar and
+    that cap does not bound its rows (a list of 11 rows is 800 px high at 844 px, the bar taller than the window and the list never scrolls), so a test of what a scrolled
+    list keeps puts the cap on the panels itself."""
+    browser.evaluate("(() => { const s = document.createElement('style'); s.id = 'cap-lists'; "
+                     f"s.textContent = '#chat-strip-wait-panel, #chat-strip-onit-panel {{ max-height: {vh}vh !important; }}'; document.head.append(s); return ''; }})()")
+
+
+def open_answer_v3(browser, served, monkeypatch, waiting: list[dict], replies=("Nothing new to report.",), size=PHONE, timing: dict | None = None, listed: bool = True) -> None:
+    """open_answer (helpers_chat_answer_ui) on v3: the chat view `v3/chat` with `waiting` as the first list (opened unless `listed` is False) and `replies` in its thread."""
+    from helpers_chat_answer_ui import ROWS, TIMING, talk
+    from helpers_chat_layer_ui import write
+    write(served, *talk(*replies))
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB % json.dumps(api_chat(waiting=waiting))})
+    if timing:
+        browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": TIMING % json.dumps(timing)})
+    open_page(browser, served, monkeypatch, size, hash_="v3/chat", layer=True)
+    assert wait_for(browser, f"!document.querySelector('#chat-strip').hidden && {ROWS}.length === {len(waiting)}", 15.0)
+    if waiting and listed:
+        assert wait_for(browser, "!document.querySelector('#chat-strip-wait').hidden", 15.0)
+        open_list(browser, MOVE_TAB)

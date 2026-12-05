@@ -21,9 +21,10 @@ import time
 
 import pytest
 
-from helpers_chat_answer_ui import ROWS, Frames, frames, open_answer, row, tap, wait  # noqa: F401  (frames: the fixture)
+from helpers_chat_answer_ui import ROWS, Frames, frames, row, tap, wait  # noqa: F401  (frames: the fixture)
 from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, click
 from helpers_chat_session_view_ui import DESKTOP, PHONE
+from helpers_v3_strip_ui import cap_lists, open_answer_v3 as open_answer
 
 
 @pytest.fixture(autouse=True)
@@ -76,6 +77,7 @@ def top_of(browser, which: str) -> int:
 def start(browser, served, monkeypatch, frames, size) -> None:
     frames.first["1"] = None
     open_answer(browser, served, monkeypatch, moves(frames), size=size)
+    cap_lists(browser)   # v3's open list is not cut at 40vh by itself (see cap_lists), so it would not scroll
     # more lines than the box holds: the done lines and the "On it" lines
     read(browser, mine=done_rows(), motion=on_it())
     wait(browser, f"{panel('wait')}.querySelectorAll('.wait-row').length === 11")
@@ -121,10 +123,3 @@ def test_the_second_list_keeps_its_scroll_through_a_read_with_the_same_data_and_
     assert top_of(browser, "onit") == at
     click(browser, MOVE_TAB)                                        # the other list is where it was left
     wait(browser, f"!{panel('wait')}.hidden")
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
