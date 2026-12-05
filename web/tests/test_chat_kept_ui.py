@@ -106,10 +106,10 @@ def test_the_header_stays_when_the_thread_scrolls_and_there_is_one_composer(serv
         lines += [human(f"question {i}", 1), assistant(("An answer that goes on. " * 30) + str(i), 2)]
     write(served, stamp(lines))
     open_real(browser, served, monkeypatch, DESKTOP)
-    before = browser.evaluate("(() => { const r = document.querySelector('#top').getBoundingClientRect(); return [r.top, r.height]; })()")
+    before = browser.evaluate("(() => { const r = document.querySelector('#v3-bar').getBoundingClientRect(); return [r.top, r.height]; })()")
     browser.evaluate("(() => { const p = document.querySelector('#chat-pane'); p.scrollTop = p.scrollHeight; window.scrollTo(0, 99999); return ''; })()")
     time.sleep(0.4)
-    after = browser.evaluate("(() => { const r = document.querySelector('#top').getBoundingClientRect(), p = document.querySelector('#chat-pane');"
+    after = browser.evaluate("(() => { const r = document.querySelector('#v3-bar').getBoundingClientRect(), p = document.querySelector('#chat-pane');"
                              " return [r.top, r.height, p.scrollTop, document.scrollingElement.scrollTop]; })()")
     assert after[0] == before[0] and after[1] == before[1] > 0 and after[2] > 0 and after[3] == 0, (before, after)
     assert browser.evaluate("[document.querySelectorAll('#composer').length, document.querySelectorAll('#input').length, document.querySelectorAll('#attach-btn, #attach').length]")[:2] == [1, 1]
@@ -155,9 +155,3 @@ def test_no_sideways_scroll_with_the_switch_off_and_on_and_hostile_text_in_the_o
     check(m, f"{width} px, drawer {'open' if drawer else 'shut'}, switch {'on' if on else 'off'}")
     assert browser.evaluate(KEPT_MEASURE) == [], "a kept line is never wider than the thread"
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

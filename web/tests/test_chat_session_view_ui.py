@@ -1,14 +1,12 @@
 """The chat session's own view in a headless Chromium (the text and the payload are test_chat_session_view.py).
 
-The rule: the chat session (SALA_CHAT_SESSION) opens in sala's own view of a session, with three additions: its entry in the sidebar, the strip above the thread
-and the assistant's text capped to the left. Nothing else differs, and NO SIDEWAYS SCROLL at any width, whatever a session or the board wrote.
+The rule: the chat session (SALA_CHAT_SESSION) opens, at "/chat", in sala's own view of a session, with two additions: the strip (on v3 the tabs are in the bar, the
+kept-back switch above the thread) and the assistant's text capped to the left. Nothing else differs, and NO SIDEWAYS SCROLL at any width, whatever a session or the
+board wrote. (The chat session's entry in the old sidebar is not on v3, where the rail's rows are test_v3_rail_ui.py's.)
 
 Held here, at 1280 x 800 and 390 x 844 (the width rule also at 360 and 320), with api/chat replaced in the page and the real server behind everything else:
-  - the entry is the first line of the views above New session, with its name, "chat", a working dot and a red count; it is hidden when no session is configured;
-  - a click opens #s=<name> (selected, aria-current), a phone's drawer closes, the session's own row is hidden while the entry exists and shown when it does not,
-    and the Overview still lists the session;
-  - the strip shows what waits on the owner, what is in progress and the kept-back switch with its count, sits before #chat in #chat-pane, survives the thread
-    being replaced, and is hidden for any other session;
+  - the strip shows what waits on the owner, what is in progress and the kept-back switch with its count (the tabs pinned in the bar, the switch before #chat in
+    #chat-pane), survives the thread being replaced, and is hidden for any other session;
   - one composer, and an image pasted into it is one chip; a working session shows the spinner with no code of its own;
   - the chat session and another session, given the same transcript, differ only in the strip and the cap (header, composer, bubbles, copy button, buttons);
   - no sideways scroll with hostile text (a 300-character word, a long address, wide code, a wide table) in the thread, a waiting subject and a promised
@@ -28,7 +26,7 @@ import pytest
 from conftest import CHAT_READY, NAME, transcript_file, transcript_line
 from helpers_board_items_ui import wait_for
 from test_composer_attach import WAIT_CHIPS
-from helpers_unread_filter import SIDE_IN, show_panel
+from helpers_v3_rail_ui import save_advanced
 from helpers_chat_session_view_ui import (
     api_chat,
     check,
@@ -46,159 +44,6 @@ from helpers_chat_session_view_ui import (
 )
 
 
-ENTRY = """(() => { const a = document.querySelector('#side-chat'), q = (s) => a.querySelector(s), r = a.getBoundingClientRect();
-  const probe = document.createElement('i'); probe.style.background = 'var(--waiting)'; document.body.append(probe);
-  const waiting = getComputedStyle(probe).backgroundColor; probe.remove();
-  const chip = q('.wchip'), dot = q('.dot'), label = q('.label'), role = q('.role');
-  const vis = [...document.querySelectorAll('.side-top > *')].filter((e) => !e.hidden).map((e) => e.id);
-  return { hidden: a.hidden, vis, href: a.getAttribute('href'), label: label.textContent, labelW: label.getBoundingClientRect().width,
-           cut: label.scrollWidth > label.clientWidth, role: role.textContent, roleRight: role.getBoundingClientRect().right,
-           dot: !dot.hidden, chip: chip.hidden ? null : chip.textContent, chipRight: chip.hidden ? 0 : chip.getBoundingClientRect().right,
-           chipBg: getComputedStyle(chip).backgroundColor, waiting, right: r.right, left: r.left, top: r.top, bottom: r.bottom,
-           newTop: document.querySelector('#side-new').getBoundingClientRect().top, selected: a.classList.contains('selected'),
-           current: a.getAttribute('aria-current'), svgs: a.querySelectorAll(':scope > svg').length }; })()"""
-
-
-# ── the entry ────────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("size", SIZES)
-def test_the_entry_is_the_first_line_above_new_session_with_its_marks(served, browser, monkeypatch, size):
-    open_page(browser, served, monkeypatch, size, api_chat(busy=True), hash_="#sessions", ready=False)
-    show_panel(browser)
-    assert wait_for(browser, "!document.querySelector('#side-chat').hidden", 8.0)
-    e = browser.evaluate(ENTRY)
-    assert e["vis"][:3] == ["side-chat", "side-new", "side-ovw"], e
-    assert e["bottom"] <= e["newTop"] + 1 and e["svgs"] == 1, e
-    assert (e["label"], e["role"], e["dot"], e["chip"], e["href"]) == ("Ada", "chat", True, "2", "old/s/" + NAME), e
-    assert e["chipBg"] == e["waiting"], e                    # the red of the waiting chips, not the orange unread count
-    # the marks follow a changed answer: no working dot, one item in Your move, the singular word
-    browser.evaluate("window.__chat = Object.assign({}, window.__chat, { busy: false, waiting: window.__chat.waiting.slice(0, 1) }); loadChatMarks(); ''")
-    assert wait_for(browser, "document.querySelector('#side-chat .dot').hidden && document.querySelector('#side-chat .wchip').textContent === '1'", 8.0)
-    assert browser.evaluate("document.querySelector('#side-chat .wchip').title") == "1 item in Your move"
-    browser.evaluate("window.__chat = Object.assign({}, window.__chat, { waiting: [] }); loadChatMarks(); ''")
-    assert wait_for(browser, "document.querySelector('#side-chat .wchip').hidden", 8.0)
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_the_entry_is_hidden_when_no_chat_session_is_configured(served, browser, monkeypatch, size):
-    open_page(browser, served, monkeypatch, size, api_chat(configured=False), chat=None, hash_="#sessions", ready=False)
-    show_panel(browser)
-    assert browser.evaluate("document.querySelector('#side-chat').hidden")
-    assert browser.evaluate("[...document.querySelectorAll('.side-top > *')].filter((e) => !e.hidden)[0].id") == "side-new"
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_a_long_name_is_cut_by_the_ellipsis_and_the_marks_stay_whole(served, browser, monkeypatch, size):
-    open_page(browser, served, monkeypatch, size, api_chat(name="A" * 40, busy=True), hash_="#sessions", ready=False)
-    widths = [size[0]] if not phone(size) else [390, 360, 320]
-    for w in widths:
-        browser.send("Emulation.setDeviceMetricsOverride", {"width": w, "height": size[1], "deviceScaleFactor": 1, "mobile": phone(size)})
-        assert wait_for(browser, f"document.documentElement.clientWidth === {w}", 10.0)
-        show_panel(browser)
-        assert wait_for(browser, "!document.querySelector('#side-chat').hidden", 8.0)
-        e = browser.evaluate(ENTRY)
-        assert e["cut"] and e["labelW"] >= 48, (w, e)         # cut by its ellipsis, never squeezed to nothing
-        assert e["roleRight"] <= e["right"] + 0.5 and e["chipRight"] <= e["right"] + 0.5 and e["dot"], (w, e)
-        if phone(size):
-            assert e["right"] <= min(300, 0.85 * w) + 1, (w, e)
-
-
-COUNTS = """(() => { const a = document.querySelector('#side-chat'), w = a.querySelector('.wchip'), u = a.querySelector('.ucount'), r = a.getBoundingClientRect();
-  const box = (e) => { const b = e.getBoundingClientRect(); return { left: b.left, right: b.right, top: b.top, bottom: b.bottom }; };
-  return { w: w.hidden ? null : w.textContent, u: u.hidden ? null : u.textContent, wBox: box(w), uBox: box(u), row: { left: r.left, right: r.right },
-           wTitle: w.title, uTitle: u.title, uAria: u.getAttribute('aria-label'), inlineWords: [...a.children].map((e) => e.textContent).filter(Boolean).join(' ') }; })()"""
-TAP = """(() => { const c = document.querySelector('#side-chat ' + %s);
-  const ev = new PointerEvent('click', { bubbles: true, cancelable: true, pointerType: 'touch', button: 0 }); c.dispatchEvent(ev);
-  const t = document.querySelector('.chip-tip'); return { prevented: ev.defaultPrevented, tip: t ? t.textContent : null, here: SalaAddress.here() }; })()"""
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_the_entry_shows_the_unread_count_right_of_the_waiting_count_with_both_explained_by_a_tooltip(served, browser, monkeypatch, size):
-    open_page(browser, served, monkeypatch, size, api_chat(), hash_="#sessions", ready=False)
-    widths = [size[0]] if not phone(size) else [390, 360]
-    for w in widths:
-        browser.send("Emulation.setDeviceMetricsOverride", {"width": w, "height": size[1], "deviceScaleFactor": 1, "mobile": phone(size)})
-        assert wait_for(browser, f"document.documentElement.clientWidth === {w}", 10.0)
-        show_panel(browser)
-        assert wait_for(browser, "!document.querySelector('#side-chat').hidden && !!state.byName.get(%s)" % json.dumps(NAME), 8.0)
-        browser.evaluate("(() => { const s = state.byName.get(%s); s.role = 'front'; s.surface = ''; s.unread_count = 3; s.unread = true; paintChatEntry(); })(); ''" % json.dumps(NAME))
-        c = browser.evaluate(COUNTS)
-        assert (c["w"], c["u"]) == ("2", "3"), (w, c)
-        assert c["wBox"]["right"] <= c["uBox"]["left"] + 0.5 and c["uBox"]["right"] <= c["row"]["right"] + 0.5, (w, c)       # the waiting count immediately left, unread at the far right
-        assert c["uBox"]["left"] - c["wBox"]["right"] <= 12 and abs(c["wBox"]["top"] - c["uBox"]["top"]) < 1, (w, c)
-        assert c["wTitle"] == "2 items in Your move" and c["uTitle"] == "3 unread replies" and c["uAria"] == c["uTitle"], (w, c)
-        assert c["inlineWords"] == "Ada chat 2 3", (w, c)      # no explanation in the row itself
-        # the same chip the other rows wear
-        assert browser.evaluate("document.querySelector('#side-chat .ucount').className") == "ucount"
-        # above nine it reads 9+
-        browser.evaluate("(() => { state.byName.get(%s).unread_count = 12; paintChatEntry(); })(); ''" % json.dumps(NAME))
-        assert browser.evaluate("document.querySelector('#side-chat .ucount').textContent") == "9+"
-        browser.evaluate("(() => { state.byName.get(%s).unread_count = 3; paintChatEntry(); })(); ''" % json.dumps(NAME))
-        # a tap (touch) on each count shows its tooltip and does not open the session
-        for sel, words in ((".wchip", "2 items in Your move"), (".ucount", "3 unread replies")):
-            t = browser.evaluate(TAP % json.dumps(sel))
-            assert t["prevented"] and t["tip"] == words and t["here"] != "#s=" + NAME, (w, sel, t)
-            tip = browser.evaluate("(() => { const b = document.querySelector('.chip-tip').getBoundingClientRect(); return { l: b.left, r: b.right, vw: document.documentElement.clientWidth }; })()")
-            assert tip["l"] >= 0 and tip["r"] <= tip["vw"], (w, sel, tip)
-        browser.evaluate("document.body.click(); ''")
-        assert browser.evaluate("document.querySelectorAll('.chip-tip').length") == 0
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_a_mouse_click_on_a_count_opens_the_session_and_the_open_session_shows_no_unread(served, browser, monkeypatch, size):
-    open_page(browser, served, monkeypatch, size, api_chat(), hash_="#sessions", ready=False)
-    show_panel(browser)
-    assert wait_for(browser, "!document.querySelector('#side-chat').hidden && !!state.byName.get(%s)" % json.dumps(NAME), 8.0)
-    browser.evaluate("(() => { const s = state.byName.get(%s); s.role = 'front'; s.surface = ''; s.unread_count = 3; s.unread = true; paintChatEntry(); })(); ''" % json.dumps(NAME))
-    if browser.evaluate("matchMedia('(hover: none)').matches"):
-        pytest.skip("a touch-only emulation: a click is a tap there")
-    browser.evaluate("document.querySelector('#side-chat .ucount').dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, pointerType: 'mouse', button: 0 })); ''")
-    assert wait_for(browser, "SalaAddress.here() === '#s=" + NAME + "'", 8.0)
-    assert wait_for(browser, "document.querySelector('#side-chat .ucount').hidden", 8.0), "opened: its replies count as read, like any row"
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_a_click_opens_the_sessions_own_view_and_a_phones_drawer_closes(served, browser, monkeypatch, size):
-    open_page(browser, served, monkeypatch, size, api_chat(), hash_="#sessions", ready=False)
-    show_panel(browser)
-    assert wait_for(browser, "!document.querySelector('#side-chat').hidden", 8.0)
-    browser.evaluate("document.querySelector('#side-chat').click(); ''")
-    assert wait_for(browser, "SalaAddress.here() === '#s=" + NAME + "'", 8.0)
-    browser.wait_ready(CHAT_READY)
-    e = browser.evaluate(ENTRY)
-    assert e["selected"] and e["current"] == "page", e
-    assert browser.evaluate("document.body.classList.contains('overview-open')") is False
-    assert browser.evaluate("state.selected") == NAME and browser.evaluate("document.querySelectorAll('#top').length") == 1      # sala's own title bar, the one header
-    if phone(size):
-        assert wait_for(browser, "document.getElementById('sidebar').getBoundingClientRect().left < 0", 5.0), "the drawer closes"
-    # leaving it clears both
-    browser.evaluate("go('#sessions'); ''")
-    assert wait_for(browser, "!document.querySelector('#side-chat').classList.contains('selected') && !document.querySelector('#side-chat').hasAttribute('aria-current')", 8.0)
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_the_sessions_row_is_hidden_while_the_entry_exists_and_the_overview_still_lists_it(served, browser, monkeypatch, size):
-    open_page(browser, served, monkeypatch, size, api_chat(), hash_="#sessions", ready=False)
-    show_panel(browser)
-    assert wait_for(browser, "!document.querySelector('#side-chat').hidden", 8.0)
-    wait_for(browser, "typeof state !== 'undefined' && state.byName.has('" + NAME + "')", 8.0)
-    row = f"document.querySelectorAll('#session-list .sess[data-key=\"{NAME}\"]').length"
-    assert browser.evaluate(row) == 0
-    assert wait_for(browser, f"!!document.querySelector('#overview-pane a[href=\"old/s/{NAME}\"]')", 10.0), "the Overview lists it and links to s/<name>"
-    # open: still no second row
-    browser.evaluate(f"go('#s={NAME}'); ''")
-    browser.wait_ready(CHAT_READY)
-    assert browser.evaluate(row) == 0 and browser.evaluate("document.querySelectorAll('#side-chat').length") == 1
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_with_no_chat_session_the_sessions_row_is_its_ordinary_row(served, browser, monkeypatch, size):
-    open_page(browser, served, monkeypatch, size, api_chat(configured=False), chat=None, hash_="#sessions", ready=False)
-    show_panel(browser)
-    row = f"document.querySelectorAll('#session-list .sess[data-key=\"{NAME}\"]').length"
-    assert wait_for(browser, row + " === 1", 8.0)
-    assert browser.evaluate("document.querySelector('#side-chat').hidden")
-
-
 # ── the strip ────────────────────────────────────────────────────────────────
 STRIP = """(() => { const s = document.querySelector('#chat-strip'), pane = document.querySelector('#chat-pane'), chat = document.querySelector('#chat');
   const w = document.querySelector('#chat-strip-wait');
@@ -206,7 +51,7 @@ STRIP = """(() => { const s = document.querySelector('#chat-strip'), pane = docu
   const sw = s.querySelector('#chat-strip-kept');
   return { hidden: s.hidden, parent: s.parentElement.id, before: !!(s.compareDocumentPosition(chat) & Node.DOCUMENT_POSITION_FOLLOWING), inside: chat.contains(s),
            cls: document.body.classList.contains('chat-session'), position: getComputedStyle(s).position,
-           waiting: tw('.wait-row .wait-link'), ids: tw('.wait-row .wait-id'), hrefs: [...w.querySelectorAll('.wait-row .wait-link')].map((a) => a.getAttribute('href')), answers: w.querySelectorAll('.answer').length, fresh: tw('.wait-subj .new'), pinned: getComputedStyle(w).position, pinHidden: w.hidden,
+           waiting: tw('.wait-row .wait-link'), ids: tw('.wait-row .wait-id'), hrefs: [...w.querySelectorAll('.wait-row .wait-link')].map((a) => a.getAttribute('data-url')), answers: w.querySelectorAll('.answer').length, fresh: tw('.wait-subj .new'), pinHidden: w.hidden, pinInBar: !!w.closest('#v3-bar') && !pane.contains(w), bar: getComputedStyle(document.querySelector('#v3-bar')).position,
            pinParent: w.parentElement.id, pinBefore: !!(w.compareDocumentPosition(s) & Node.DOCUMENT_POSITION_FOLLOWING), motion: tw('#chat-strip-onit-panel .back-row .wait-title'),
            none: [...w.querySelectorAll('#chat-strip-onit-panel .wait-empty')].filter((n) => !n.hidden).map((n) => n.textContent.trim()), count: t('.count'),
            switchOn: !!sw && !sw.disabled && !sw.checked, switchText: t('.kept-toggle > span'), msgs: chat.querySelectorAll(':scope > .msg').length }; })()"""
@@ -214,11 +59,11 @@ STRIP = """(() => { const s = document.querySelector('#chat-strip'), pane = docu
 
 @pytest.mark.parametrize("size", SIZES)
 def test_the_strip_shows_what_waits_what_is_in_progress_and_the_kept_back_switch_with_its_count(served, browser, monkeypatch, size):
-    open_page(browser, served, monkeypatch, size, api_chat(keptToday=12, keptTodayFloor=True))
+    open_page(browser, served, monkeypatch, size, api_chat(keptToday=12, keptTodayFloor=True), hash_="chat")
     assert wait_for(browser, "!document.querySelector('#chat-strip').hidden && document.querySelectorAll('#chat-strip-wait-panel .wait-row').length === 2", 10.0)
     s = browser.evaluate(STRIP)
     assert s["parent"] == "chat-pane" and s["before"] and not s["inside"] and s["cls"] and s["position"] == "static", s    # the switch scrolls with the thread
-    assert s["pinned"] == "sticky" and not s["pinHidden"] and s["pinParent"] == "chat-pane" and s["pinBefore"], s          # what waits is pinned, before the rest of the strip
+    assert not s["pinHidden"] and s["pinParent"] == "v3-bar-strip" and s["pinInBar"] and s["pinBefore"], s   # what waits is pinned (v3: in the bar, outside the thread's scroll box), before the rest of the strip
     assert s["waiting"] == ["Approve the demo budget", "Pick a venue"] and s["ids"] == ["item#1", "item#2"], s       # the id as a label, the title as the link
     assert s["hrefs"] == ["https://example.com/moves/1", "https://example.com/moves/2"] and s["answers"] == 0, s
     assert s["motion"] == ["drawing slide 4"] and s["none"] == [] and s["count"] == ["12+ kept back today"], s
@@ -232,7 +77,7 @@ def test_the_strip_shows_what_waits_what_is_in_progress_and_the_kept_back_switch
 
 
 def test_the_strip_survives_the_thread_being_replaced_and_is_read_again_after_stream_activity(served, browser, monkeypatch):
-    open_page(browser, served, monkeypatch, DESKTOP, api_chat())
+    open_page(browser, served, monkeypatch, DESKTOP, api_chat(), hash_="chat")
     assert wait_for(browser, "document.querySelectorAll('#chat-strip-wait-panel .wait-row').length === 2", 10.0)
     browser.evaluate("window.__reads = 0; const f = window.fetch; window.fetch = (u, o) => { if (String(u).startsWith('api/chat')) window.__reads++; return f(u, o); }; "
                      "window.__chat = Object.assign({}, window.__chat, { waiting: [], motion: [] }); selectSession(state.selected, { force: true }); ''")
@@ -245,17 +90,18 @@ def test_the_strip_survives_the_thread_being_replaced_and_is_read_again_after_st
 
 @pytest.mark.parametrize("size", SIZES)
 def test_no_strip_and_no_class_for_any_other_session(served, browser, monkeypatch, size):
+    save_advanced(served, True)         # the rail (the sessions list on v3) is drawn with Advanced on
     open_page(browser, served, monkeypatch, size, api_chat(session="demo-someone-else"), chat="demo-someone-else")
-    assert wait_for(browser, "!document.querySelector('#side-chat').hidden", 8.0)
     s = browser.evaluate(STRIP)
     assert s["hidden"] and not s["cls"] and s["msgs"] >= 1, s
-    assert browser.evaluate(f"document.querySelectorAll('#session-list .sess[data-key=\"{NAME}\"]').length") == 1     # its ordinary row stays
+    assert wait_for(browser, "!!state.byName.get(%s) && !!document.querySelector('#v3-rail a[data-key=\"%s\"]')" % (json.dumps(NAME), NAME), 8.0), "its ordinary row stays"
+    assert browser.evaluate("document.querySelectorAll('#v3-rail a[data-key]').length") == 1, "the one session is the rail's only row (no front-agent row for another session's name)"
 
 
 # ── everything else is sala's own ────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
 def test_one_composer_and_a_pasted_image_makes_a_chip(served, browser, monkeypatch, size):
-    open_page(browser, served, monkeypatch, size, api_chat())
+    open_page(browser, served, monkeypatch, size, api_chat(), hash_="chat")
     assert wait_for(browser, "!document.querySelector('#chat-strip').hidden", 10.0)
     assert browser.evaluate("[document.querySelectorAll('#composer').length, document.querySelectorAll('#composer-editor').length, document.querySelectorAll('#attach').length, "
                             "document.querySelectorAll('#send').length]") == [1, 1, 1, 1]
@@ -274,7 +120,7 @@ def test_a_working_chat_session_shows_the_sessions_own_spinner(served, browser, 
         d = json.loads(f.read_text())
         d["status"] = "busy"
         f.write_text(json.dumps(d))
-    open_page(browser, served, monkeypatch, DESKTOP, api_chat(busy=True))
+    open_page(browser, served, monkeypatch, DESKTOP, api_chat(busy=True), hash_="chat")
     assert wait_for(browser, "!!document.querySelector('#chat > .inflight .spinner')", 15.0)
     assert browser.evaluate("document.querySelectorAll('#chat-strip .spinner').length") == 0
 
@@ -284,7 +130,7 @@ def test_the_chat_session_and_another_session_differ_only_in_the_strip_and_the_c
     """The same transcript opened as the chat session and as an ordinary one: header, title, composer, send and attach buttons, the owner's bubble, the copy
     button and the spacing are the same boxes with the same computed style; the assistant's text is capped in one and not in the other."""
     transcript_file(served).write_text(code_transcript())
-    open_page(browser, served, monkeypatch, size, None, chat=NAME)
+    open_page(browser, served, monkeypatch, size, None, chat=NAME, hash_="chat")
     assert wait_for(browser, "!document.querySelector('#chat-strip').hidden && document.body.classList.contains('chat-session')", 10.0)
     browser.settle("document.querySelector('#chat')")
     chat = browser.evaluate(MEASURE_PARITY)
@@ -292,7 +138,7 @@ def test_the_chat_session_and_another_session_differ_only_in_the_strip_and_the_c
     assert wait_for(browser, "document.querySelector('#chat-strip').hidden && !document.body.classList.contains('chat-session')", 10.0)
     browser.settle("document.querySelector('#chat')")
     other = browser.evaluate(MEASURE_PARITY)
-    for key in ("header", "title", "composer", "input", "send", "attach", "bubble", "copy", "userMsg", "assistantMsg", "ts", "fontSize"):
+    for key in ("header", "bar", "title", "composer", "input", "send", "attach", "bubble", "copy", "userMsg", "assistantMsg", "ts", "fontSize"):
         a, b = chat[key], other[key]
         # the header's name says the chat session's label (its entry's text) and the other session's its name, so the text's width and where the centred name starts differ
         follows_cap = {"copy": {"left"}, "assistantMsg": {"h"}, "ts": {"w", "h"}, "title": {"w", "left"}}.get(key, set())   # the cap narrows the text, so a paragraph wraps in more lines (taller) and the copy button, at its block's right edge, moves in
@@ -311,7 +157,7 @@ def test_no_sideways_scroll_with_hostile_text_in_the_thread_the_strip_and_the_en
     doc = api_chat(name="A" * 40, busy=True, keptToday=123456, keptTodayFloor=True,
                    waiting=[{"id": f"item#{i}", "subject": "[demo] " + "an item subject that keeps going and going " * 8 + WORD, "url": URL} for i in range(3)],
                    motion=[{"text": WORD + " " + "m" * 100, "at": int(time.time())} for _ in range(6)])
-    open_page(browser, served, monkeypatch, (width, 800 if width > 700 else 844), doc)
+    open_page(browser, served, monkeypatch, (width, 800 if width > 700 else 844), doc, hash_="chat")
     assert wait_for(browser, "document.querySelectorAll('#chat-strip-wait-panel .wait-row').length === 3 && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 6", 10.0)
     browser.evaluate("document.querySelector('#chat-strip-tab-onit').click(); ''")          # the promised lines' list is the open one while the page is measured
     if width < 700:
@@ -325,9 +171,3 @@ def test_no_sideways_scroll_with_hostile_text_in_the_thread_the_strip_and_the_en
     assert m["vw"] == width and m["waiting"] == 3 and m["motion"] == 6 and m["msgs"] >= 2, m
     check(m, f"{width} px, drawer {'open' if drawer else 'shut'}")
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

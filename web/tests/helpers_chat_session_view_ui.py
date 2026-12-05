@@ -100,7 +100,7 @@ MEASURE_PARITY = """(() => {
   const one = (sel, pos) => { const n = document.querySelector(sel); if (!n) return null; const r = n.getBoundingClientRect(), cs = getComputedStyle(n);
     const o = { w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10, left: Math.round(r.left * 10) / 10 }; if (pos) o.top = Math.round(r.top * 10) / 10;
     for (const p of props) o[p] = cs[p]; return o; };
-  return { header: one('#top', true), title: one('#title .name', true), composer: one('#composer', true), input: one('#composer-editor', true), send: one('#send', true), attach: one('#attach', true),
+  return { header: one('#top', true), bar: one('#v3-bar', true), title: one('#title .name', true), composer: one('#composer', true), input: one('#composer-editor', true), send: one('#send', true), attach: one('#attach', true),
            bubble: one('#chat .msg.user .bubble'), copy: one('#chat .code-copy'), userMsg: one('#chat .msg.user'), assistantMsg: one('#chat .msg.assistant'),
            ts: one('#chat .msg.assistant .md p'), md: getComputedStyle(document.querySelector('#chat .msg.assistant .md')).maxWidth,
            mdW: document.querySelector('#chat .msg.assistant .md').getBoundingClientRect().width,
@@ -110,7 +110,7 @@ MEASURE_PARITY = """(() => {
 MEASURE = r"""(() => {
   const vw = document.documentElement.clientWidth, root = document.scrollingElement, out = [], scrollers = [];
   const sidebar = document.getElementById('sidebar'), open = sidebar.getBoundingClientRect().left >= 0;
-  for (const n of document.querySelectorAll('#sidebar *, #chat-strip, #chat-strip *, #chat, #chat *, #composer, #composer *, #top, #top *')) {
+  for (const n of document.querySelectorAll('#sidebar *, #chat-strip, #chat-strip *, #chat, #chat *, #composer, #composer *, #top, #top *, #v3-bar, #v3-bar *')) {
     if (!open && sidebar.contains(n)) continue;       // a shut drawer is off the screen on purpose
     if (n.closest('.md table')) continue;             // sala's own rule for every session: a table wider than the thread scrolls inside its own block (.md table), the page never does
     const cs = getComputedStyle(n);

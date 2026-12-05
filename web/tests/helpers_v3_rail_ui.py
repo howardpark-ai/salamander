@@ -78,11 +78,11 @@ def save_advanced(served, on: bool) -> None:
     urllib.request.urlopen(req, timeout=10).read()
 
 
-def rail_at(browser, served, monkeypatch, size=DESKTOP, scheme="dark", path=None, on=True, v3=True, ready=CHAT_READY) -> None:
-    """The page at `path` (default: the front agent's) in `size` and `scheme`, Advanced saved `on`; with it on, waits until the rail has its ten rows."""
+def rail_at(browser, served, monkeypatch, size=DESKTOP, scheme="dark", path=None, on=True, v3=True, ready=CHAT_READY, doc=None) -> None:
+    """The page at `path` (default: the front agent's) in `size` and `scheme`, Advanced saved `on`, api/chat answering `doc` (default: api_chat()); with it on, waits until the rail has its ten rows."""
     add_peers(served)
     save_advanced(served, on)
-    open_at(browser, served, monkeypatch, path or ("/chat" if v3 else f"/old/s/{NAME}"), size, scheme, doc=api_chat(), scripts=[SESSIONS_STUB], ready=ready)
+    open_at(browser, served, monkeypatch, path or ("/chat" if v3 else f"/old/s/{NAME}"), size, scheme, doc=doc or api_chat(), scripts=[SESSIONS_STUB], ready=ready)
     if v3 and on:
         assert wait_for(browser, f"{ROWS}.length === 10", 20.0), browser.evaluate(f"JSON.stringify({ROWS}.map((r) => r.dataset.key))")
 

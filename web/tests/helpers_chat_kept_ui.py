@@ -28,7 +28,7 @@ def write(served, lines: list[dict]) -> None:
 
 def open_real(browser, served, monkeypatch, size, **kw) -> None:
     monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
-    open_page(browser, served, monkeypatch, size, None, **kw)
+    open_page(browser, served, monkeypatch, size, None, **{"hash_": "chat", **kw})   # the chat view, v3's address "/chat"; no layer by default: with the layer (chatlayer.js) the thread draws no kept line
     assert wait_for(browser, "!document.querySelector('#chat-strip').hidden && document.querySelector('#chat-strip .count') !== null", 15.0)
 
 LINES = """(() => { const chat = document.querySelector('#chat'), shown = (n) => n.getClientRects().length > 0;
