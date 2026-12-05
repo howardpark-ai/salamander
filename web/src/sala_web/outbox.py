@@ -221,7 +221,7 @@ class Outbox:
     # ── writing ───────────────────────────────────────────────────────────────────────────────────────────
     def add(self, name: str, text: str, uploads: list[str], cid: str | None = None, reply: dict | None = None) -> tuple[dict, bool]:
         """A new held entry at the end of the list. A `cid` the list already has (the page asked twice) returns that entry, created False.
-        With `reply` ({"text", "at"}, the done line this message answers) the entry's text, which is what is typed and what the transcript is
+        With `reply` ({"text", "at"}, the line this message answers) the entry's text, which is what is typed and what the transcript is
         matched against, names that line (reply_text); the sender's own words are kept as `own`. A `reply` with "ready" (a tap on a ready row) is typed as
         it came: its text already names the line (ready_tap_line)."""
         box = self._load(name)
@@ -267,7 +267,7 @@ class Outbox:
         return self.update(name, mid, state=WITHDRAWN, reason=None, detail="")
 
 
-# ── a message that answers a done line ────────────────────────────────────────────────────────────────────
+# ── a message that answers a line ────────────────────────────────────────────────────────────────────
 # The line goes in front of the message as a quote (static/waiting.js replyText makes the same text).
 REPLY_HEAD = '> In reply to the done "On it" line: '
 

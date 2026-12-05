@@ -140,11 +140,11 @@ def on_it(lines: list[dict], board_doc: dict, your_move: list[dict] | None = Non
     """The open lines of the second list, each with its item as with_item resolves it (the same sources the first list is drawn from, then the board's
     page address for an item they do not know); a line that names none carries no `item`, and the page draws it as plain text."""
     known = known_items(board_doc, your_move)
-    return [with_item(x, known, web_base) for x in lines if "done" not in x]
+    return [with_item(x, known, web_base) for x in lines]
 
 
-REPLY_WINDOW_FIRST = 2 << 20     # the first look back from the end of a transcript for a reply at or after a done time
-REPLY_WINDOW_MAX = 32 << 20      # and the most it reads (a done line whose reply is further back links nothing)
+REPLY_WINDOW_FIRST = 2 << 20     # the first look back from the end of a transcript for a reply at or after a time
+REPLY_WINDOW_MAX = 32 << 20      # and the most it reads (a ready line whose reply is further back holds nothing)
 
 
 def reply_pos(path: Path, done_ms: int, strict: bool, cache: dict) -> tuple[int, str] | None:
@@ -359,7 +359,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
              rendered_dir: Path | None = None, not_reached: list[dict] | None = None) -> dict:
     """The whole answer of GET /api/chat for the configured session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
-    file costs a stat (the strip's counts), and apart from it, what reply_pos found for each done line. `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
+    file costs a stat (the strip's counts). `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
     `group`: stackshot's own name for that group, {"en", "ko"}, when its answer carried one (yourmove.py), else None: the strip's words use it in place of sala's own.
     `motion` in the answer: the lines of `name` alone, the configured chat session (motion.py). `taps`: the turns the owner's taps on ready rows sent
     (the outbox's, outbox.READY_TAP), {(line text, line `at`): whether the turn is still waiting to be read}: a ready row with a waiting turn carries
@@ -369,7 +369,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     log (chatrendered.py): a stored line the chat answered is taken off only when the log shows the answer was drawn (chatanswer.py); None: the transcript alone.
     `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid."""
     kept_today, kept_lines, floor, asks = 0, 0, False, ()
-    counts, replies = cache.setdefault("counts", {}), cache.setdefault("replies", {})   # apart: emptying the one leaves the other
+    counts = cache.setdefault("counts", {})
     present = "absent"
     status = ""
     path = None
@@ -396,22 +396,8 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                     counts.clear()
                 asks = asks_of(turns)
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines, asks)
-    lines = MO.read_lines(motion_dir, name, web_base)
+    lines = MO.read_lines(motion_dir, name)
     lines = CA.sweep(motion_dir, name, lines, path, status in ("busy", "waiting"), owner, zone, now_ms, cache.setdefault("answered", {}), rendered_dir)   # chatanswer.py
-    mine = []
-    known = known_items(board_doc, your_move)
-    for r in (x for x in lines if "done" in x):
-        row = with_item(r, known, web_base)
-        num = MO.board_item(row.get("link"), web_base)
-        if num is not None:
-            row["boardItem"] = num   # the page opens this link in its item sheet (v3-strip.js), by the number alone
-        if "link" not in row and path is not None:
-            # a done time is epoch seconds (motion.py); the transcript's times are milliseconds (chatturns._ms)
-            hit = reply_pos(path, r["done"] * 1000, status in ("busy", "waiting"), replies)
-            if hit is not None:
-                # the page's own jump (app.js openAt): the transcript cursor (GET transcript?around=), the reply's uuid and the session's id
-                row["jump"] = {"pos": hit[0], "uuid": hit[1], "session": sess.session_id}
-        mine.append(row)
     motion = on_it(lines, board_doc, your_move, web_base)
     gone = answered([x for x in motion if "ready" in x], asks) if answers else set()
     if gone and answered_out is not None:
@@ -431,4 +417,4 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,
-            "motion": motion, "mine": mine, **({"notReached": list(not_reached)} if not_reached else {})}
+            "motion": motion, **({"notReached": list(not_reached)} if not_reached else {})}

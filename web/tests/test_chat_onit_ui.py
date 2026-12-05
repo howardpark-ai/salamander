@@ -11,7 +11,7 @@ second list is what the chat session has promised to report back and has not yet
   - a row: the topic as plain text (no id, no link, no name) and, on the first line above it, its time since in the page's own relative words ("3 min ago",
     a small muted label; amber past 3 hours, red past 24), no "new" tag; the title shrinks with an ellipsis (1280, 390, 360 px; 44 px on a
     touch screen); the exact time is on the row's tooltip; the late count over the list; with nothing in progress the tab is a quiet 0 and the list says so; with both lists empty the bar stays, both tabs reading 0;
-  - a line the session marks done leaves this list (it moves to the "my turn" list, with its confirm button; test_chat_motion_done.py), and the count and the dot
+  - a line the session marks done leaves this list like any other session's line (test_chat_motion_done.py), and the count and the dot
     follow; nothing of the lines is drawn anywhere else in the strip;
   - the list's help line is behind a (?) in the bar, there only while that list is open: a button with an accessible name and aria-expanded, a press shows the line in a
     small box under the bar and a second press, a press anywhere else, Escape, and the list closing or the other tab opening shut it; a read leaves it as it is; it is
@@ -97,8 +97,10 @@ def open_states(browser, served, monkeypatch, size, motion=None) -> None:
 
 
 NOTE_KO_TEXT = (cp(0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0xC11C, 0x20, 0xACB0, 0xACFC, 0xB97C, 0x20, 0xC54C, 0xB824, 0x20, 0xB4DC, 0xB9AC, 0xAE30, 0xB85C, 0x20, 0xD55C, 0x20,
-                   0xC77C, 0xC785, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB05D, 0xB098, 0xBA74, 0x20)
-                + "{group}" + cp(0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E)
+                   0xC77C, 0xC785, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB05D, 0xB098, 0xBA74, 0x20,
+                   0xC774, 0x20, 0xBAA9, 0xB85D, 0xC5D0, 0xC11C, 0x20, 0xC0AC, 0xB77C, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E, 0x20,
+                   0xB0B4, 0xAC00, 0x20, 0xD560, 0x20, 0xC77C, 0xC740, 0x20)
+                + "{group}" + cp(0x20, 0xBAA9, 0xB85D, 0xC5D0, 0x20, 0xC788, 0xC2B5, 0xB2C8, 0xB2E4, 0x2E)
                 + " \ub2f5\ubcc0 \uc900\ube44\ub428 \uc904\uc744 \ub204\ub974\uba74 \uc138\uc158\uc774 \uadf8 \uc77c\uc758 \uc9c0\uae08 \uc0c1\ud0dc\ub97c \ud655\uc778\ud574 \ucc44\ud305 \ub9e8 \uc544\ub798\uc5d0 \ub2f5\ud569\ub2c8\ub2e4. \ub204\ub978 \uc904\uc740 \ud654\uc0b4\ud45c\uac00 \ubd99\uc740 \uc9e7\uc740 \ub9d0\ud48d\uc120\uc73c\ub85c\ub9cc \ubcf4\uc774\uba70, \uc138\uc158\uc774 \ub2e4\ub978 \uc77c\uc744 \ud558\ub294 \uc911\uc774\uba74 \uc904\uc758 \ucde8\uc18c\ub85c \ub418\ub3cc\ub9b4 \uc218 \uc788\uc2b5\ub2c8\ub2e4.")
 NOTE_KO = NOTE_KO_TEXT.replace("{group}", cp(0xB0B4, 0x20, 0xCC28, 0xB840))
 

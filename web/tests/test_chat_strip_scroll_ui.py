@@ -1,13 +1,13 @@
-"""The chat session's strip keeps its scroll and its open card through a read of api/chat, in a headless Chromium (the rows are test_chat_answer_ui.py and
-test_chat_mine_ui.py, the second tab test_chat_onit_ui.py).
+"""The chat session's strip keeps its scroll and its open card through a read of api/chat, in a headless Chromium (the rows are test_chat_answer_ui.py,
+the second tab test_chat_onit_ui.py).
 
-The rule: a person who has scrolled inside an open list of the strip (the first list with its answer rows and done lines, or the second list of "On it" lines) and
+The rule: a person who has scrolled inside an open list of the strip (the first list with its answer rows, or the second list of "On it" lines) and
 then waits must stay where they are. The page reads api/chat every 25 seconds and when the stream says something changed; a read that brings the same lines draws
 nothing, and a read that changes a line draws again with each list's scroll put back and the open answer row still open. (The cause was paintChatStrip: it drew the
-lists again at every read, and while the first list was drawn the done rows were out of it for a moment, a read of the layout in that moment (the thread's scroll to
+lists again at every read, and while the first list was drawn its rows were out of it for a moment, a read of the layout in that moment (the thread's scroll to
 its end) cut the list's scroll to the short list's, and the scroll stayed there.) Held here at 390 x 844 and 1280 x 800, with api/chat replaced in the page:
-  - the first list, open and scrolled: a read with the same data leaves its rows (the same elements), its scroll and its open row alone; a read with a changed done
-    line keeps the scroll and the open row;
+  - the first list, open and scrolled: a read with the same data leaves its rows (the same elements), its scroll and its open row alone; a read with a changed move
+    keeps the scroll and the open row;
   - the second list, open and scrolled: the same two reads keep its scroll;
   - a read that changes a move (a new one) keeps the scroll and the open row too.
 
@@ -34,9 +34,8 @@ def own_setup(tmp_path, monkeypatch):
     shutil.rmtree(tmp_path, ignore_errors=True)
 
 
-def done_rows(n: int = 8) -> list[dict]:
-    now = int(time.time())
-    return [{"text": f"Finished line {i} " + ("with some more words " * 4), "at": now - 900 - i, "done": now - 600 - i} for i in range(n)]
+def more_moves(frames: Frames, n: int = 8) -> list[dict]:
+    return [frames.row(10 + i, f"Another move {i} " + ("with some more words " * 4)) for i in range(n)]
 
 
 def on_it(n: int = 14) -> list[dict]:
@@ -78,8 +77,8 @@ def start(browser, served, monkeypatch, frames, size) -> None:
     frames.first["1"] = None
     open_answer(browser, served, monkeypatch, moves(frames), size=size)
     cap_lists(browser)   # v3's open list is not cut at 40vh by itself (see cap_lists), so it would not scroll
-    # more lines than the box holds: the done lines and the "On it" lines
-    read(browser, mine=done_rows(), motion=on_it())
+    # more lines than the box holds: the moves and the "On it" lines
+    read(browser, waiting=moves(frames) + more_moves(frames), motion=on_it())
     wait(browser, f"{panel('wait')}.querySelectorAll('.wait-row').length === 11")
 
 
@@ -94,13 +93,13 @@ def test_the_first_list_keeps_its_scroll_and_its_open_row_through_a_read_with_th
     assert top_of(browser, "wait") == at
     assert browser.evaluate(f"{ROWS}.every((r) => r.dataset.drawn === '1')"), "a read with the same data drew the rows again"
     assert browser.evaluate(f"{row(1)}.querySelector('button.ans-toggle').getAttribute('aria-expanded')") == "true"
-    changed = done_rows()
-    changed[-1] = dict(changed[-1], text="A done line that was reworded")
-    read(browser, mine=changed)                                     # a done line changed
+    changed = moves(frames) + more_moves(frames)
+    changed[-1] = dict(changed[-1], subject="A move that was reworded")
+    read(browser, waiting=changed)                                  # a move changed
     assert top_of(browser, "wait") == at
     assert browser.evaluate(f"{row(1)}.querySelector('button.ans-toggle').getAttribute('aria-expanded')") == "true"
-    assert browser.evaluate(f"{panel('wait')}.textContent.includes('A done line that was reworded')")
-    read(browser, waiting=moves(frames) + [frames.row(4, "A new move")])    # a move came
+    assert browser.evaluate(f"{panel('wait')}.textContent.includes('A move that was reworded')")
+    read(browser, waiting=changed + [frames.row(4, "A new move")])    # a move came
     wait(browser, f"{ROWS}.length === 12")
     assert top_of(browser, "wait") == at
     assert browser.evaluate(f"{row(1)}.querySelector('button.ans-toggle').getAttribute('aria-expanded')") == "true"

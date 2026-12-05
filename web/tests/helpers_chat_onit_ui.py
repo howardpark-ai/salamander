@@ -18,11 +18,11 @@ HELP_BTN = "document.querySelector('#chat-strip-wait .wait-help')"
 
 MOVE_PANEL, ONIT_PANEL = "chat-strip-wait-panel", "chat-strip-onit-panel"
 
-NOTE_TEXT = "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap shows only a short bubble marked with an arrow on your side, and nothing else of its own text; if the session is busy, Cancel on the row takes it back."
+NOTE_TEXT = "What the assistant has said it will report back on in this chat. When it is done, the line leaves this list; what waits for you is in the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap shows only a short bubble marked with an arrow on your side, and nothing else of its own text; if the session is busy, Cancel on the row takes it back."
 
 NOTE = NOTE_TEXT.replace("{group}", "Your move")   # no group served: sala's own name for the first list
 
-MOVE_NOTE = "Lines not marked Done are the board's own. No model writes them or decides whether you see them."
+MOVE_NOTE = "These lines are the board's own. No model writes them or decides whether you see them."
 
 
 def cp(*codes) -> str:

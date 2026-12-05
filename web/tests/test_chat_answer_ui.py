@@ -148,17 +148,15 @@ def test_a_row_opens_to_its_frame_by_a_tap_one_at_a_time_and_keeps_it(served, br
 
 
 @pytest.mark.parametrize("size", [PHONE, DESKTOP], ids=["phone", "desktop"])
-def test_a_done_line_stands_after_every_move_in_a_list_with_moves_to_answer(served, browser, monkeypatch, frames, size):
+def test_the_list_holds_the_moves_in_the_order_given_and_a_done_line_of_an_old_server_draws_nothing(served, browser, monkeypatch, frames, size):
     rows = [frames.row(1), frames.row(2, "Pick a venue")]
     open_answer(browser, served, monkeypatch, rows, size=size)
-    seen = (f"{ROWS}.map((r) => [r.getBoundingClientRect().top, r.classList.contains('mine-row') ? 'done' : r.querySelector('.wait-id').textContent])"
-            ".sort((a, b) => a[0] - b[0]).map((x) => x[1])")
+    seen = f"{ROWS}.map((r) => [r.getBoundingClientRect().top, r.querySelector('.wait-id').textContent]).sort((a, b) => a[0] - b[0]).map((x) => x[1])"
     change(browser, mine=[{"text": "Draw slide 4", "at": 1, "done": 2}])
-    wait(browser, f"{ROWS}.length === 3")
-    assert browser.evaluate(seen) == ["item#1", "item#2", "done"], browser.evaluate(seen)
+    assert browser.evaluate(f"{ROWS}.length") == 2 and browser.evaluate(seen) == ["item#1", "item#2"], browser.evaluate(seen)
     change(browser, waiting=[rows[1], rows[0], frames.row(3, "Name the demo")])
-    wait(browser, f"{ROWS}.length === 4")
-    assert browser.evaluate(seen) == ["item#2", "item#1", "item#3", "done"], browser.evaluate(seen)
+    wait(browser, f"{ROWS}.length === 3")
+    assert browser.evaluate(seen) == ["item#2", "item#1", "item#3"], browser.evaluate(seen)
 
 
 def test_no_repaint_and_no_growing_thread_moves_or_remakes_a_live_frame(served, browser, monkeypatch, frames):

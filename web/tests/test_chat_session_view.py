@@ -264,7 +264,7 @@ def test_the_strips_strings_are_in_both_languages(key):
 # The second list's help line is behind a (?), not drawn under the list (the browser side is test_chat_onit_ui.py).
 def test_the_second_lists_help_line_is_the_one_the_owner_chose_in_both_languages_as_escapes():
     en = re.search(r'"chat\.onit\.note": "([^"]*)"', EN).group(1)
-    assert en == "What the assistant has said it will report back on in this chat. When it is done, the line moves to the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap shows only a short bubble marked with an arrow on your side, and nothing else of its own text; if the session is busy, Cancel on the row takes it back."
+    assert en == "What the assistant has said it will report back on in this chat. When it is done, the line leaves this list; what waits for you is in the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap shows only a short bubble marked with an arrow on your side, and nothing else of its own text; if the session is busy, Cancel on the row takes it back."
     assert re.search(r'"chat\.onit\.help": "About this list"', EN)
     ko_note = re.search(r'"chat\.onit\.note": "([^"]*)"', KO).group(1)
     ko_help = re.search(r'"chat\.onit\.help": "([^"]*)"', KO).group(1)
@@ -272,8 +272,8 @@ def test_the_second_lists_help_line_is_the_one_the_owner_chose_in_both_languages
     # the first sentence, the owner's own, in code points (the file holds no Hangul)
     want = "".join(chr(c) for c in (0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0xC11C, 0x20, 0xACB0, 0xACFC, 0xB97C, 0x20, 0xC54C, 0xB824, 0x20, 0xB4DC, 0xB9AC, 0xAE30, 0xB85C, 0x20, 0xD55C, 0x20,
                                     0xC77C, 0xC785, 0xB2C8, 0xB2E4, 0x2E, 0x20))
-    # and, once done, that the line moves to the first list, by its served name
-    want += "".join(chr(c) for c in (0xB05D, 0xB098, 0xBA74, 0x20)) + "{group}" + "".join(chr(c) for c in (0x20, 0xBAA9, 0xB85D, 0xC73C, 0xB85C, 0x20, 0xC62E, 0xACA8, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E))
+    # and, once done, that the line leaves this list and what waits for the owner is in the first one, by its served name
+    want += "".join(chr(c) for c in (0xB05D, 0xB098, 0xBA74, 0x20, 0xC774, 0x20, 0xBAA9, 0xB85D, 0xC5D0, 0xC11C, 0x20, 0xC0AC, 0xB77C, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E, 0x20, 0xB0B4, 0xAC00, 0x20, 0xD560, 0x20, 0xC77C, 0xC740, 0x20)) + "{group}" + "".join(chr(c) for c in (0x20, 0xBAA9, 0xB85D, 0xC5D0, 0x20, 0xC788, 0xC2B5, 0xB2C8, 0xB2E4, 0x2E))
     want += " \ub2f5\ubcc0 \uc900\ube44\ub428 \uc904\uc744 \ub204\ub974\uba74 \uc138\uc158\uc774 \uadf8 \uc77c\uc758 \uc9c0\uae08 \uc0c1\ud0dc\ub97c \ud655\uc778\ud574 \ucc44\ud305 \ub9e8 \uc544\ub798\uc5d0 \ub2f5\ud569\ub2c8\ub2e4. \ub204\ub978 \uc904\uc740 \ud654\uc0b4\ud45c\uac00 \ubd99\uc740 \uc9e7\uc740 \ub9d0\ud48d\uc120\uc73c\ub85c\ub9cc \ubcf4\uc774\uba70, \uc138\uc158\uc774 \ub2e4\ub978 \uc77c\uc744 \ud558\ub294 \uc911\uc774\uba74 \uc904\uc758 \ucde8\uc18c\ub85c \ub418\ub3cc\ub9b4 \uc218 \uc788\uc2b5\ub2c8\ub2e4."
     assert json.loads('"' + ko_note + '"') == want
 
@@ -296,7 +296,7 @@ def test_the_help_line_is_a_pressed_button_and_a_hidden_box_never_a_line_under_t
     assert 'u.pop.getAttribute("data-says") !== JSON.stringify(parts)' in paint_bar, "a box whose lines are no longer these is shut"
     pick = body_of(APP_JS, "function chatHelpParts(")
     assert 'if (chatView.waitTab === "onit") return [["chat.onit.note", { group }]];' in pick, "the second list says its own note, with the first list\'s name"
-    assert 'moves || !done ? [["chat.wait.note"]] : []' in pick and 'done ? [["chat.mine.note"]] : []' in pick, "the first says the moves\' note, the done lines\' or both"
+    assert 'return [["chat.wait.note"]];' in pick and "chat.mine" not in pick, "the first says the moves\' note only: no done lines wait for the owner"
     assert 'el("span", tx(key, vars))' in body_of(APP_JS, "function chatHelpText("), "worded again on a language change"
     assert '"aria-expanded", String(on)' in body_of(APP_JS, "function chatHelp(")
 

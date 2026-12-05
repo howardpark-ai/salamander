@@ -1,11 +1,12 @@
 """A stored "On it" line that the chat has answered goes by itself (GET /api/chat, chatpage.assemble).
 
-A stored line (motion.py, `sala motion add`) only left when its session ran `done`, `drop` or `clear`, or the owner confirmed it. A session that asked a
-peer and then answered in the chat, in a turn the peer's reply started, often forgot the `done`, and the row stayed for hours.
+A stored line (motion.py, `sala motion add`) only left when its session ran `done`, `drop` or `clear`. A session that asked a
+peer and then answered in the chat, in a turn the peer's reply started, often forgot the `done`, and the row stayed for hours; a line added with `--item`
+stayed the same way (an item line waits for its session's own `done`, and a `done` of the chat session once put it on the owner's "my turn" list).
 
 THE RULE (the narrowest one that ties a visible reply to a line by what the line itself says; no model, no guess at meaning). A line goes when
 
-  - it is OPEN: not done, not marked ready (a ready row waits for the owner's tap), and it names no board item (the item carries such a line);
+  - it is OPEN: not done and not marked ready (a ready row waits for the owner's tap); a board item on the line does not matter;
   - its text ENDS in a parenthesis that holds a session name and nothing else, "... (peer-b)": the peer the question went to;
   - a turn that a message FROM THAT PEER started (Turn.src kind "session", that name; never a turn the owner took over, a task's notice or another
     session's message) has a VISIBLE reply at or after the line's `at`: its last reply, and it opens with the owner's mark and says more than the mark
@@ -34,8 +35,9 @@ PEER_RE = re.compile(r"\(([A-Za-z0-9][A-Za-z0-9._-]{0,63})\)$")
 
 
 def asked_peer(row: dict) -> str | None:
-    """The session an open stored line says its question went to (its trailing "(name)"), else None: a done, ready or item line never has one."""
-    if "done" in row or "ready" in row or row.get("item"):
+    """The session an open stored line says its question went to (its trailing "(name)"), else None: a done or ready line never has one (a line with a
+    board item does, as one with none)."""
+    if "done" in row or "ready" in row:
         return None
     m = PEER_RE.search(row["text"].rstrip())
     return m.group(1) if m else None
