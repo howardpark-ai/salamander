@@ -19,7 +19,7 @@ import pytest
 
 from test_credit import wait_for  # noqa: F401
 from helpers_lane_cards_nowrap import CREDITS, extreme_stub, viewport  # noqa: F401
-from helpers_lane_dormant import open_overview, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import adv, open_overview, page, record, world  # noqa: F401  (fixtures)
 from helpers_lane_status_pill import READY, theme
 
 
@@ -81,7 +81,7 @@ def check_heads(got, where):
 def test_the_status_is_a_pill_in_the_lane_labels_style_lower_case_and_coloured(world, page, browser, width, scheme):
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": extreme_stub(CREDITS["figures"])})
-    open_overview(browser, page(), width=width)
+    open_overview(browser, adv(page()), width=width)
     theme(browser, scheme)
     viewport(browser, width)
     assert wait_for(browser, READY)
@@ -92,12 +92,11 @@ def test_the_status_is_a_pill_in_the_lane_labels_style_lower_case_and_coloured(w
     assert "bedrock" in labels and "aws-platform" in labels and all(t == t.lower() for t in labels), labels
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("width", [1280, 390])
 def test_a_lane_page_and_the_session_views_say_the_labels_in_lower_case(world, page, browser, width):
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": extreme_stub(CREDITS["figures"])})
-    open_overview(browser, page(), width=width)
+    open_overview(browser, adv(page()), width=width)
     viewport(browser, width)
     assert wait_for(browser, READY)
     browser.evaluate("location.hash = '#lane=bedrock'")

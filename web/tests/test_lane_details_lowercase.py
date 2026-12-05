@@ -17,7 +17,7 @@ import pytest
 
 from helpers_lane_cards_nowrap import CREDITS, extreme_stub, viewport
 from helpers_lane_details import open_lane, stub_sala  # noqa: F401  (fixture: the stand-in sala)
-from helpers_lane_dormant import SINCE, open_overview, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import adv, SINCE, open_overview, page, record, world  # noqa: F401  (fixtures)
 from helpers_lane_status_pill import READY, theme
 from helpers_board_items_ui import wait_for
 from sala_web.app import STATIC
@@ -26,31 +26,31 @@ CSS = (STATIC / "sessions.css").read_text()
 
 
 def test_a_bedrock_page_names_its_lane_and_its_status_in_lower_case(stub_sala, world, page, browser):
-    p = open_lane(browser, page(), "#lane=bedrock")
+    p = open_lane(browser, adv(page()), "#lane=bedrock")
     assert p["title"] == "bedrock" + "bedrock lane" and p["name"] == "Lane bedrock" and p["docTitle"] == "Lane bedrock", p
     assert p["chip"] == "not configured" and p["line"] == "No session can be put on this lane yet.", p
     assert "Bedrock" not in p["title"] and "Not configured" not in p["chip"] + p["line"]
 
 
 def test_an_aws_platform_page_uses_the_label_words_not_the_records_capitalised_label(stub_sala, world, page, browser):
-    p = open_lane(browser, page(), "#lane=aws-platform")
+    p = open_lane(browser, adv(page()), "#lane=aws-platform")
     assert p["title"] == "aws-platform" + "aws-platform lane", p["title"]
     assert "Claude Platform on AWS" not in p["title"] and p["name"] == "Lane aws-platform" and p["docTitle"] == "Lane aws-platform", p
     assert p["chip"] == "not configured", p
 
 
 def test_the_active_and_dormant_status_words_are_lower_case_too(stub_sala, world, page, browser):
-    p = open_lane(browser, page(), "#lane=subscription-1")
+    p = open_lane(browser, adv(page()), "#lane=subscription-1")
     assert p["chip"] == "active" and p["title"] == "ultra" + "ultra lane", p
     record(world["rec"], ("subscription-2", "dormant", "no seat", SINCE, "", "signal"))
-    p = open_lane(browser, page(), "#lane=subscription-2", ready="document.querySelector('#ld-title .lane-chip-dormant')")
+    p = open_lane(browser, adv(page()), "#lane=subscription-2", ready="document.querySelector('#ld-title .lane-chip-dormant')")
     assert p["chip"] == "dormant" and p["title"] == "team" + "team lane", p
 
 
 def test_the_aria_labels_of_the_details_links_use_the_lower_case_lane_words(world, page, browser):
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": extreme_stub(CREDITS["figures"])})
-    open_overview(browser, page(), width=1280)
+    open_overview(browser, adv(page()), width=1280)
     viewport(browser, 1280)
     assert wait_for(browser, READY)
     labels = browser.evaluate("[...document.querySelectorAll('#q-cards .q-details')].map((a) => a.getAttribute('aria-label'))")
@@ -68,7 +68,7 @@ DETAILS_COLOURS = r"""(() => [...document.querySelectorAll('#q-cards .q-card')].
 def test_the_details_link_is_the_cards_plain_text_colour_and_not_the_lane_labels(world, page, browser, scheme):
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": extreme_stub(CREDITS["figures"])})
-    open_overview(browser, page(), width=1280)
+    open_overview(browser, adv(page()), width=1280)
     theme(browser, scheme)
     viewport(browser, 1280)
     assert wait_for(browser, READY)
@@ -88,8 +88,3 @@ def test_the_details_link_keeps_its_hover_underline_and_focus_ring():
     assert "#overview-pane .q-details:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }" in CSS
 
 
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

@@ -5,6 +5,7 @@ import pytest
 import socket
 import threading
 import time
+import urllib.request
 from sala_web import credit as CR
 from sala_web import sessions as S
 from sala_web.app import create_app
@@ -113,6 +114,13 @@ def page(world):
     for server, t in servers:
         server.should_exit = True
         t.join(timeout=10)
+
+
+def adv(url):
+    """The page's address with Advanced saved on: v3 draws a lane card's "Details ›" link and a lane's page only then (v3-advanced.js)."""
+    req = urllib.request.Request(url + "/api/prefs", data=json.dumps({"v3Advanced": True}).encode(), method="PUT", headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=10).read()
+    return url
 
 
 def open_overview(browser, url, width=390):

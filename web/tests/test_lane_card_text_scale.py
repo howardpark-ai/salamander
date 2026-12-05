@@ -21,7 +21,7 @@ import pytest
 from test_card_updated_line import MIN, ago, open_with, stub
 from test_credit import wait_for  # noqa: F401
 from helpers_lane_cards_nowrap import report, measure, unfold, viewport
-from helpers_lane_dormant import FRI, page, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import adv, FRI, page, world  # noqa: F401  (fixtures)
 
 
 def iso(days: float) -> str:
@@ -74,7 +74,7 @@ READ = """(sels) => Object.fromEntries(sels.map((s) => { const els = [...documen
 
 @pytest.mark.parametrize("width", [1280, 390])
 def test_every_piece_of_the_lane_cards_is_on_the_three_step_scale_and_no_label_wraps(world, page, browser, width):
-    open_with(browser, page, answers(), width=width)
+    open_with(browser, lambda: adv(page()), answers(), width=width)
     viewport(browser, width)
     unfold(browser, width)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .lane-chip:not(.lane-chip-pending)').length === 5 && !document.querySelector('#q-cards .q-pending')")
@@ -91,8 +91,3 @@ def test_every_piece_of_the_lane_cards_is_on_the_three_step_scale_and_no_label_w
     report(measure(browser, "#q-cards > .q-card"), width)
 
 
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

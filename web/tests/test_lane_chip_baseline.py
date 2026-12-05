@@ -18,7 +18,7 @@ import pytest
 
 from test_credit import wait_for  # noqa: F401
 from helpers_lane_cards_nowrap import CREDITS, FULL, extreme_stub, viewport  # noqa: F401
-from helpers_lane_dormant import open_overview, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import adv, open_overview, page, record, world  # noqa: F401  (fixtures)
 
 WIDTHS = [390, 760, 1024, 1280, 1600]
 
@@ -79,7 +79,7 @@ def assert_one_baseline(got: list[dict], where) -> None:
 def test_the_invisible_pending_chip_holds_the_same_baseline(world, page, browser, width):
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": PENDING_STUB})
-    open_overview(browser, page(), width=width)
+    open_overview(browser, adv(page()), width=width)
     viewport(browser, width)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .q-pending .lane-chip-pending').length >= 2")
     assert browser.evaluate("[...document.querySelectorAll('#q-cards .lane-chip')].every((c) => getComputedStyle(c).visibility === 'hidden')")
@@ -93,7 +93,7 @@ def test_real_cards_keep_chip_and_details_on_one_baseline(world, page, browser, 
     """active, dormant (filled) and not configured (outlined), with a stale 'as of' and the widest figures in the mix."""
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": extreme_stub(CREDITS["figures"])})
-    open_overview(browser, page(), width=width)
+    open_overview(browser, adv(page()), width=width)
     viewport(browser, width)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .lane-chip:not(.lane-chip-pending)').length === 7")
     got = baselines(browser, "#q-cards .q-head")
@@ -109,7 +109,7 @@ def test_a_details_page_card_head_has_the_pill_and_no_chip_on_one_line(world, pa
     the plan name and, for the API lane, the Billing link, on one line."""
     world["app"].state.quota.fetch = lambda token: FULL
     record(world["rec"])
-    open_overview(browser, page(), width=width)
+    open_overview(browser, adv(page()), width=width)
     viewport(browser, width)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .lane-chip:not(.lane-chip-pending)').length >= 3 && !document.querySelector('#q-cards .q-pending')")
     browser.evaluate(f"location.hash = '#lane={lane}'")
@@ -120,8 +120,3 @@ def test_a_details_page_card_head_has_the_pill_and_no_chip_on_one_line(world, pa
     assert h["rows"] == 1 and h["headH"] <= 24, h
 
 
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

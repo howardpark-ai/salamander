@@ -22,7 +22,7 @@ import pytest
 
 from helpers_board_items_ui import wait_for
 from helpers_lane_details import INDEX, SESSIONS_JS, open_lane, stub_sala  # noqa: F401  (fixture: the stand-in sala)
-from helpers_lane_dormant import SINCE, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import adv, SINCE, page, record, world  # noqa: F401  (fixtures)
 
 CHIP_STYLE = r"""(() => { const out = {};
   const ctx = document.createElement("canvas").getContext("2d");
@@ -48,7 +48,7 @@ def test_the_status_section_and_its_card_are_gone_from_the_page_and_its_code():
 
 @pytest.mark.parametrize("width", [1280, 390])
 def test_the_pill_sits_in_the_head_after_the_lane_name_and_before_the_session_count(stub_sala, world, page, browser, width):
-    p = open_lane(browser, page(), "#lane=subscription-1", width=width)
+    p = open_lane(browser, adv(page()), "#lane=subscription-1", width=width)
     assert not p["statusCard"], p
     assert p["headOrder"] == ["label", "name", "chip"] and p["chip"] == "active" and p["title"] == "ultraultra lane", p
     r = p["headRects"]
@@ -66,7 +66,7 @@ def test_the_pill_is_the_overview_cards_pill_style_active_green_dormant_grey_not
     seen = {}
     for lane, state, ready in (("subscription-1", "active", "true"), ("subscription-2", "dormant", "document.querySelector('#ld-title .lane-chip-dormant')"),
                                ("bedrock", "not configured", "document.querySelector('#ld-title .lane-chip-unconfigured')")):
-        p = open_lane(browser, page(), f"#lane={lane}", width=1280, ready=ready)
+        p = open_lane(browser, adv(page()), f"#lane={lane}", width=1280, ready=ready)
         assert p["chip"] == state and p["chipCls"].split()[:2] == ["sp-pill", "lane-chip"], p
         st = browser.evaluate(CHIP_STYLE)
         h, c = st["head"], st["label"]
@@ -88,7 +88,7 @@ def test_a_dormant_or_not_configured_lane_has_its_note_as_one_plain_line_under_t
     for lane, ready, line in (("subscription-2", "document.querySelector('#ld-title .lane-chip-dormant')",
                                "No usage check is made for it, and the New session form does not offer it."),
                               ("aws-platform", "document.querySelector('#ld-title .lane-chip-unconfigured')", "No session can be put on this lane yet.")):
-        p = open_lane(browser, page(), f"#lane={lane}", width=width, ready=ready)
+        p = open_lane(browser, adv(page()), f"#lane={lane}", width=width, ready=ready)
         r = p["headRects"]
         assert p["line"] == line and p["lineShown"], p
         assert r["line"]["top"] >= r["head"]["bottom"] - 0.5, ("the line is not under the head", r)
@@ -99,28 +99,28 @@ def test_a_dormant_or_not_configured_lane_has_its_note_as_one_plain_line_under_t
 
 
 def test_an_active_lane_has_no_line_and_the_unreadable_record_keeps_its_line_without_a_pill(stub_sala, world, page, browser):
-    p = open_lane(browser, page(), "#lane=subscription-1", width=1280)
+    p = open_lane(browser, adv(page()), "#lane=subscription-1", width=1280)
     assert p["line"] == "" and not p["lineShown"], p
     r = p["headRects"]
     assert p["cols"][0]["top"] - r["head"]["bottom"] <= 20, ("an empty line should take no room", p["cols"], r)     # nothing between head and sections but their margin
     stub_sala.mode("fail")
-    p = open_lane(browser, page(), "#lane=subscription-1", width=1280, ready="document.querySelector('#ld-record .ld-none')")
+    p = open_lane(browser, adv(page()), "#lane=subscription-1", width=1280, ready="document.querySelector('#ld-record .ld-none')")
     assert p["chip"] is None and p["headOrder"] == ["label", "name"], p                                           # no state known, no pill
     assert p["line"].startswith("Not available just now. sala's record of this lane could not be read") and p["lineShown"], p
     assert not p["statusCard"]
 
 
 def test_an_unknown_lane_has_no_pill_and_says_so_in_its_line(stub_sala, world, page, browser):
-    p = open_lane(browser, page(), "#lane=nope", width=1280, ready="document.querySelector('#ld-record .ld-none')")
+    p = open_lane(browser, adv(page()), "#lane=nope", width=1280, ready="document.querySelector('#ld-record .ld-none')")
     assert p["chip"] is None and p["line"] == "sala does not know this lane." and p["lineShown"], p
 
 
 def test_record_and_usage_are_side_by_side_on_a_wide_screen_and_stacked_on_a_phone(stub_sala, world, page, browser):
-    wide = open_lane(browser, page(), "#lane=subscription-1", width=1280)
+    wide = open_lane(browser, adv(page()), "#lane=subscription-1", width=1280)
     rec, use = wide["cols"]
     assert rec["right"] <= use["left"] and abs(rec["top"] - use["top"]) < 2, ("not side by side", wide["cols"])     # one row, two columns
     assert wide["docScroll"] <= wide["vw"] and wide["paneScroll"] <= wide["paneClient"] and wide["right"] <= wide["vw"], wide
-    phone = open_lane(browser, page(), "#lane=subscription-1", width=390)
+    phone = open_lane(browser, adv(page()), "#lane=subscription-1", width=390)
     rec, use = phone["cols"]
     assert rec["bottom"] <= use["top"] + 0.5 and abs(rec["left"] - use["left"]) < 2 and abs(rec["right"] - use["right"]) < 2, ("not stacked", phone["cols"])
     assert phone["docScroll"] <= phone["vw"] and phone["paneScroll"] <= phone["paneClient"] and phone["right"] <= phone["vw"], phone
@@ -128,7 +128,7 @@ def test_record_and_usage_are_side_by_side_on_a_wide_screen_and_stacked_on_a_pho
 
 @pytest.mark.parametrize("lane", ["api", "bedrock", "aws-platform"])
 def test_the_spend_lanes_keep_their_usage_next_to_the_record_with_no_gap_where_the_status_was(stub_sala, world, page, browser, lane):
-    p = open_lane(browser, page(), f"#lane={lane}", width=1280)
+    p = open_lane(browser, adv(page()), f"#lane={lane}", width=1280)
     rec, use = p["cols"]
     assert rec["right"] <= use["left"] and abs(rec["top"] - use["top"]) < 2, p["cols"]
     assert p["usage"]["cards"] == 1 and p["usage"]["details"] == 0 and not p["statusCard"], p["usage"]
@@ -144,7 +144,7 @@ def test_the_usage_card_has_no_status_pill_the_page_head_has_one_and_the_overvie
                         ("api", "document.querySelector('#ld-usage .c-figs')"),
                         ("bedrock", "document.querySelector('#ld-title .lane-chip-unconfigured')"),
                         ("aws-platform", "document.querySelector('#ld-title .lane-chip-unconfigured')")):
-        p = open_lane(browser, page(), f"#lane={lane}", width=width, ready=ready)
+        p = open_lane(browser, adv(page()), f"#lane={lane}", width=width, ready=ready)
         u = p["usage"]
         assert p["headPills"] == 1 and p["headOrder"] == ["label", "name", "chip"], (lane, p)             # exactly one status pill in the page head
         assert u["chips"] == [] and u["headEnds"] == 0 and u["details"] == 0, (lane, u)                     # none in the card: no chip, no link, no right end
@@ -157,15 +157,10 @@ def test_the_usage_card_has_no_status_pill_the_page_head_has_one_and_the_overvie
           details: c.querySelectorAll('.q-head .q-details').length }))""")
         assert len(ov) >= 5 and all(c == {"chips": 1, "details": 1} for c in ov), (lane, ov)
     # the lane that is not active keeps its one line under the page head, and an unreadable record its own
-    p = open_lane(browser, page(), "#lane=subscription-2", width=width, ready="document.querySelector('#ld-title .lane-chip-dormant')")
+    p = open_lane(browser, adv(page()), "#lane=subscription-2", width=width, ready="document.querySelector('#ld-title .lane-chip-dormant')")
     assert p["line"] == "No usage check is made for it, and the New session form does not offer it." and p["lineShown"], p
     stub_sala.mode("fail")
-    p = open_lane(browser, page(), "#lane=subscription-1", width=width, ready="document.querySelector('#ld-record .ld-none')")
+    p = open_lane(browser, adv(page()), "#lane=subscription-1", width=width, ready="document.querySelector('#ld-record .ld-none')")
     assert p["headPills"] == 0 and p["usage"]["chips"] == [] and p["usage"]["emptyHeadKids"] == 0 and p["lineShown"], p
 
 
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

@@ -28,7 +28,7 @@ from sala_web.app import create_app
 from sala_web.config import Settings
 from helpers_new_session import GOOD, env, sala  # noqa: F401  (fixtures: the form with sala's stand-in)
 from test_credit import wait_for  # noqa: F401
-from helpers_lane_dormant import CARDS, creds, FRI, open_overview, page, quota_lanes, record, SINCE, TOKEN, world
+from helpers_lane_dormant import adv, CARDS, creds, FRI, open_overview, page, quota_lanes, record, SINCE, TOKEN, world
 
 
 # ── the record, read ─────────────────────────────────────────────────────────
@@ -176,10 +176,9 @@ def test_the_form_leaves_a_dormant_lane_out_and_refuses_it(env):
     assert c.get("/api/spawn/options").json()["lanes"] == ["subscription-1", "subscription-2", "api", "bedrock"]           # a lane id from the table needs nothing more
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_overview_keeps_the_head_of_a_dormant_team_lane_with_one_line_under_it(world, page, browser):
     record(world["rec"], ("subscription-2", "dormant", "no seat", SINCE, "", "signal"))
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, "document.querySelectorAll('#q-cards > *').length >= 3 && !document.querySelector('#q-cards .q-pending')")
     cards = browser.evaluate(CARDS)
     team = next(c for c in cards if "lane-subscription-2" in c["cls"])
@@ -202,7 +201,7 @@ def test_the_overview_keeps_the_head_of_a_dormant_team_lane_with_one_line_under_
 def test_a_dormant_team_card_without_a_plan_still_has_its_pill(world, page, browser):
     record(world["rec"], ("subscription-2", "dormant", "no seat", SINCE, "", "signal"))
     (world["tmp"] / "claude-team" / ".credentials.json").write_text("garbage")
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, "[...document.querySelectorAll('#q-cards > *')].some((c) => c.textContent.includes('dormant'))")
     team = next(c for c in browser.evaluate(CARDS) if "lane-subscription-2" in c["cls"])
     assert team["pills"] == ["team"] and team["plan"] is None and team["line"] == "No seat since Mon Jan 5th", team
@@ -210,7 +209,7 @@ def test_a_dormant_team_card_without_a_plan_still_has_its_pill(world, page, brow
 
 def test_the_overview_shows_the_api_card_with_its_spend_and_the_reason(world, page, browser):
     record(world["rec"], ("api", "dormant", "credit used up", "2026-01-05T20:30:00Z", "", "signal"))   # 00:30 +04 the next day
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, "[...document.querySelectorAll('#q-cards > *')].some((c) => c.textContent.includes('dormant') && c.textContent.includes('This month'))"
                     " && !document.querySelector('#q-cards .c-card.q-pending')")
     cards = browser.evaluate(CARDS)
@@ -228,7 +227,7 @@ def test_a_dormant_api_card_whose_figures_cannot_be_read_says_usage_unavailable(
         raise RuntimeError("Admin API answered HTTP 401")
     monkeypatch.setattr(CR, "compute", refuse)
     record(world["rec"], ("api", "dormant", "credit used up", "2026-01-05T20:30:00Z", "", "signal"))   # 00:30 +04 the next day
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, "[...document.querySelectorAll('#q-cards > *')].some((c) => c.textContent.includes('Usage unavailable'))")
     api = next(c for c in browser.evaluate(CARDS) if "lane-api" in c["cls"])
     assert api["line"] == "No credit on the API key since Tue Jan 6th" and api["chips"] == ["dormant"], api
@@ -237,7 +236,7 @@ def test_a_dormant_api_card_whose_figures_cannot_be_read_says_usage_unavailable(
 
 def test_the_overview_comes_back_to_full_cards_when_the_record_says_active(world, page, browser):
     record(world["rec"], ("subscription-2", "dormant", "no seat", SINCE, "", "signal"))
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, "[...document.querySelectorAll('#q-cards > *')].some((c) => c.textContent.includes('dormant'))")
     record(world["rec"], ("subscription-2", "active", "", "2026-01-06T01:00:00Z", "", ""))
     browser.evaluate("document.dispatchEvent(new Event(\"visibilitychange\"))")             # the page refreshes when it is shown again; ask now
@@ -267,9 +266,8 @@ def test_the_chip_words_the_page_reads_are_the_servers_own_words():
     assert '"ov.chip.active": "active"' in en and '"ov.chip.dormant": "dormant"' in en
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_a_working_lane_has_a_green_active_pill_left_of_details(world, page, browser):
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, CHIPS_READY)
     cards = browser.evaluate(CARDS)
     for lane in ("subscription-1", "subscription-2", "api"):
@@ -285,16 +283,15 @@ def test_an_expired_sign_in_is_still_an_active_lane(world, page, browser):
     creds_file = world["tmp"] / "claude-team" / ".credentials.json"
     creds_file.write_text(json.dumps({"claudeAiOauth": {"accessToken": TOKEN, "expiresAt": 1000,
                                                          "subscriptionType": "team", "rateLimitTier": "tier_b"}}))
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, CHIPS_READY)
     team = card_of(browser.evaluate(CARDS), "subscription-2")
     assert team["chips"] == ["active"] and "sign-in expired" in team["text"], team
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_a_lane_with_no_sign_in_file_is_not_configured(world, page, browser):
     (world["tmp"] / "claude-team" / ".credentials.json").unlink()
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, CHIPS_READY)
     cards = browser.evaluate(CARDS)
     team = card_of(cards, "subscription-2")
@@ -302,10 +299,9 @@ def test_a_lane_with_no_sign_in_file_is_not_configured(world, page, browser):
     assert card_of(cards, "subscription-1")["chips"] == ["active"]
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_api_lane_with_no_admin_key_is_not_configured(world, page, browser):
     world["settings"].admin_key.unlink()
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, CHIPS_READY)
     api = card_of(browser.evaluate(CARDS), "api")
     assert api["chips"] == ["not configured"] and api["chipLeftOfDetails"], api
@@ -314,7 +310,7 @@ def test_the_api_lane_with_no_admin_key_is_not_configured(world, page, browser):
 def test_the_unconfigured_chip_is_unfilled_and_the_dormant_chip_is_filled(world, page, browser):
     record(world["rec"], ("api", "dormant", "credit used up", FRI, "", "signal"))
     (world["tmp"] / "claude-team" / ".credentials.json").unlink()
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, CHIPS_READY)
     got = browser.evaluate("""(() => { const s = (k) => getComputedStyle(document.querySelector('#q-cards .lane-chip-' + k));
       return { un: { border: s('unconfigured').borderTopWidth, style: s('unconfigured').borderTopStyle, bg: s('unconfigured').backgroundColor,
@@ -332,16 +328,15 @@ def test_the_unconfigured_chip_is_unfilled_and_the_dormant_chip_is_filled(world,
 ])
 def test_the_dormant_line_is_the_reason_as_a_sentence_and_the_day_without_the_word(world, page, browser, reason, line):
     record(world["rec"], ("subscription-2", "dormant", reason, FRI, "", "signal"))
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, CHIPS_READY)
     team = card_of(browser.evaluate(CARDS), "subscription-2")
     assert team["line"] == line and team["chips"] == ["dormant"], team
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_a_phone_keeps_the_chip_and_the_link_inside_the_head(world, page, browser):
     record(world["rec"], ("subscription-2", "dormant", "usage check refused", FRI, "", "signal"))
-    open_overview(browser, page(), width=320)
+    open_overview(browser, adv(page()), width=320)
     assert wait_for(browser, CHIPS_READY)
     got = browser.evaluate("""[...document.querySelectorAll('#q-cards > .q-card')].map((c) => { const h = c.querySelector('.q-head'), hr = h.getBoundingClientRect();
       const kids = [...h.children].map((k) => k.getBoundingClientRect());

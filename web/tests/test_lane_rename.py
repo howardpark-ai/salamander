@@ -21,6 +21,7 @@ from sala_web import lanestate as LS
 from sala_web import spawn as SP
 from sala_web import spend as SPD
 from sala_web.app import STATIC
+from helpers_lane_dormant import adv  # noqa: E402
 from helpers_lane_details import TABLE, get, open_lane, stub_sala, world, page  # noqa: F401  (fixtures: sala's stand-in, the app, its page)
 from test_spend import A, line, w  # noqa: F401  (the spend world)
 
@@ -137,14 +138,9 @@ def test_laneNorm_in_node():
 
 
 def test_a_saved_link_to_the_old_name_opens_the_lane_s_page(stub_sala, world, page, browser):
-    p = open_lane(browser, page(), "#lane=awsplatform")
+    p = open_lane(browser, adv(page()), "#lane=awsplatform")
     assert p["title"] == "aws-platform" + "aws-platform lane" and p["record"]["Project"] == "wrkspc_01EXAMPLE", p
     assert browser.evaluate("SalaAddress.here()") in ("#lane=awsplatform", "#lane=aws-platform")
     assert "lane-aws-platform" in browser.evaluate("document.querySelector('#ld-title .sp-pill').className")
 
 
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
