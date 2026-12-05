@@ -25,7 +25,7 @@ import pytest
 from sala_web.app import STATIC
 from i18n_node import prelude
 from test_credit import wait_for  # noqa: F401
-from helpers_lane_dormant import FRI, SINCE, TOKEN, open_overview, page, record, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import adv, FRI, SINCE, TOKEN, open_overview, page, record, world  # noqa: F401  (fixtures)
 from helpers_lane_cards_nowrap import (
     CREDITS,
     extreme_stub,
@@ -53,7 +53,7 @@ WIDEST_TEXT = "Resets Wed May 30 10:44 AM"
 def test_cards_drawn_from_extreme_answers_keep_every_label_on_one_line(world, page, browser, width, credit):
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": extreme_stub(CREDITS[credit])})
-    open_overview(browser, page(), width=width)
+    open_overview(browser, adv(page()), width=width)
     viewport(browser, width)
     unfold(browser, width)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .lane-chip:not(.lane-chip-pending)').length === 7")
@@ -73,7 +73,7 @@ def test_cards_drawn_from_extreme_answers_keep_every_label_on_one_line(world, pa
 def test_the_overview_cards_keep_every_label_on_one_line_at_any_width(world, page, browser, width):
     world["app"].state.quota.fetch = lambda token: FULL
     record(world["rec"])
-    open_overview(browser, page(), width=width)
+    open_overview(browser, adv(page()), width=width)
     viewport(browser, width)
     unfold(browser, width)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .lane-chip:not(.lane-chip-pending)').length >= 3 && !document.querySelector('#q-cards .q-pending')")
@@ -102,7 +102,7 @@ def test_the_plan_name_is_on_the_details_page_and_not_on_the_overview(world, pag
                ("api", "dormant", "credit used up", FRI, "", "signal"))
     else:
         record(world["rec"])
-    open_overview(browser, page(), width=1280)
+    open_overview(browser, adv(page()), width=1280)
     ready = "document.querySelectorAll('#q-cards .lane-chip:not(.lane-chip-pending)').length >= 3 && !document.querySelector('#q-cards .q-pending')"
     assert wait_for(browser, ready)
     assert browser.evaluate("document.querySelectorAll('#q-cards .q-plan').length") == 0
@@ -120,7 +120,7 @@ def test_the_plan_name_is_on_the_details_page_and_not_on_the_overview(world, pag
 def test_a_lane_details_page_keeps_every_label_on_one_line(world, page, browser, lane, width):
     world["app"].state.quota.fetch = lambda token: FULL
     record(world["rec"])
-    open_overview(browser, page(), width=width)
+    open_overview(browser, adv(page()), width=width)
     viewport(browser, width)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .lane-chip:not(.lane-chip-pending)').length >= 3 && !document.querySelector('#q-cards .q-pending')")
     browser.evaluate(f"location.hash = '#lane={lane}'")
@@ -137,7 +137,7 @@ def test_a_lane_details_page_keeps_every_label_on_one_line(world, page, browser,
 
 def test_the_details_page_card_with_a_dormant_api_lane_stays_one_line_too(world, page, browser):
     record(world["rec"], ("api", "dormant", "no credit on the API key (Alex, Tue Jan 6th)", FRI, "", "hand"))
-    open_overview(browser, page(), width=390)
+    open_overview(browser, adv(page()), width=390)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .lane-chip:not(.lane-chip-pending)').length >= 3")
     browser.evaluate("location.hash = '#lane=api'")
     assert wait_for(browser, "document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .q-dormant-line')")
@@ -194,14 +194,9 @@ def test_dormant_line_joins_the_reason_and_the_day():
 def test_a_hand_set_reason_with_its_who_and_day_reads_once_on_the_overview_card(world, page, browser):
     record(world["rec"], ("api", "dormant", "no credit on the API key (Alex, Tue Jan 6th)", FRI, "", "hand"),
            ("subscription-2", "dormant", "Usage check refused (Alex, Tue Jan 6th)", SINCE, "", "hand"))
-    open_overview(browser, page(), width=390)
+    open_overview(browser, adv(page()), width=390)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .q-dormant-line').length === 2")
     lines = browser.evaluate("[...document.querySelectorAll('#q-cards .q-dormant-line')].map((l) => l.textContent)")
     assert sorted(lines) == ["No credit on the API key since Tue Jan 6th", "Usage check refused since Mon Jan 5th"], lines
 
 
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

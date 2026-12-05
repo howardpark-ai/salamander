@@ -25,7 +25,7 @@ from sala_web import lanes as LN
 from sala_web.app import STATIC
 from helpers_back_button import back, forward, hist, open_app, settle, tap
 from helpers_board_items_ui import wait_for
-from helpers_lane_dormant import CARDS, SINCE, TOKEN, creds, page, quota_lanes, record, world  # noqa: F401  (fixtures: the app, its page)
+from helpers_lane_dormant import adv, CARDS, SINCE, TOKEN, creds, page, quota_lanes, record, world  # noqa: F401  (fixtures: the app, its page)
 from helpers_lane_details import get, INDEX, KEY_FILE, open_lane, SESSIONS_JS, stub_sala, TABLE, WS_FILE
 
 APP_JS = (STATIC / "app.js").read_text()
@@ -125,7 +125,7 @@ def test_the_page_has_the_pieces_once():
 def test_every_lane_card_has_a_details_link_in_its_head_dormant_ones_too(stub_sala, world, page, browser):
     record(world["rec"], ("subscription-2", "dormant", "no seat", SINCE, "", "signal"))
     browser.width, browser.height = 390, 844
-    browser.open(f"{page()}/#sessions")
+    browser.open(f"{adv(page())}/#sessions")
     assert wait_for(browser, "document.querySelectorAll('#q-cards > *').length >= 5 && !document.querySelector('#q-cards .q-pending')")
     got = browser.evaluate("""[...document.querySelectorAll("#q-cards > .q-card")].map((c) => { const a = c.querySelector(".q-head a.q-details");
       const h = c.querySelector(".q-head").getBoundingClientRect(), r = a && a.getBoundingClientRect(), cr = c.getBoundingClientRect();
@@ -135,7 +135,7 @@ def test_every_lane_card_has_a_details_link_in_its_head_dormant_ones_too(stub_sa
     assert set(by) == {"lane-subscription-1", "lane-subscription-2", "lane-api", "lane-bedrock", "lane-aws-platform"}, got   # the two AWS spend cards too
     for lane, c in (("subscription-1", by["lane-subscription-1"]), ("subscription-2", by["lane-subscription-2"]), ("api", by["lane-api"]),
                     ("bedrock", by["lane-bedrock"]), ("aws-platform", by["lane-aws-platform"])):
-        assert c["href"] == f"old/lane/{lane}" and c["text"] == "Details ›" and c["inHead"], c
+        assert c["href"] == f"lane/{lane}" and c["text"] == "Details ›" and c["inHead"], c
         assert c["label"].startswith("Details of the ") and c["label"].endswith(" lane"), c
         # at the head's right end (the card pads 16 px); the API card has no Billing link here, it is on the details page
         assert c["rightEdge"] <= 20, c
@@ -146,7 +146,7 @@ def test_every_lane_card_has_a_details_link_in_its_head_dormant_ones_too(stub_sa
 
 
 def test_the_max_page_has_its_record_its_state_its_limits_and_its_own_sessions(stub_sala, world, page, browser):
-    p = open_lane(browser, page())
+    p = open_lane(browser, adv(page()))
     assert p["laneOpen"] and p["overviewOpen"] and p["shown"] and p["listHidden"] and p["hash"] == "#lane=subscription-1"
     assert p["name"] == "Lane ultra" and p["docTitle"] == "Lane ultra" and p["title"] == "ultraultra lane", p
     assert p["record"] == {"Provider": "anthropic", "Client": "claude-code", "Organization": "Example Org", "Billing": "Subscription",
@@ -159,16 +159,16 @@ def test_the_max_page_has_its_record_its_state_its_limits_and_its_own_sessions(s
     assert p["usage"]["emptyHeadKids"] == 0 and p["usage"]["pills"] == ["ultra"], p["usage"]            # no empty stand-in left in its head; the lane label stays
     assert "ultraMax (20x)" in p["usage"]["text"], p["usage"]                               # the plan name stays on the details page
     # only the sessions on this lane, in the overview's order, each a link to the session
-    assert [s["link"] for s in p["sessions"]] == ["old/s/on-max-a", "old/s/on-max-b"] and p["count"] == "2 live sessions", p["sessions"]
+    assert [s["link"] for s in p["sessions"]] == ["s/on-max-a", "s/on-max-b"] and p["count"] == "2 live sessions", p["sessions"]
     assert all("ultra" in s["lane"] for s in p["sessions"])
     # a phone: nothing wider than the screen, the Back chip a full control (32 px here; the look makes it 44 px under a coarse pointer, which a headless page cannot emulate)
     assert p["docScroll"] <= p["vw"] and p["paneScroll"] <= p["paneClient"] and p["right"] <= p["vw"], p
-    assert p["back"] == {"href": "old/overview", "text": "Back", "h": p["back"]["h"]} and p["back"]["h"] >= 32, p["back"]
+    assert p["back"] == {"href": "overview", "text": "Back", "h": p["back"]["h"]} and p["back"]["h"] >= 32, p["back"]
     assert world["calls"].count(TOKEN) == 2                                           # one usage check per lane, as the Overview makes them: the page asks nothing more
 
 
 def test_the_api_page_has_the_spend_the_billing_link_and_the_sdk_sessions_and_no_path(stub_sala, world, page, browser):
-    p = open_lane(browser, page(), "#lane=api", ready="document.querySelector('#ld-usage .c-figs')")
+    p = open_lane(browser, adv(page()), "#lane=api", ready="document.querySelector('#ld-usage .c-figs')")
     assert p["name"] == "Lane metered" and p["title"] == "meteredmetered lane", p
     assert p["record"] == {"Provider": "anthropic", "Client": "claude-code", "Organization": "unconfirmed", "Billing": "Usage",
                            "Payment": "Prepaid", "Account": "alex@example.com", "Signs in with": "Key file + workspace id file"}, p["record"]
@@ -176,36 +176,36 @@ def test_the_api_page_has_the_spend_the_billing_link_and_the_sdk_sessions_and_no
     assert p["usage"]["figs"] == ["$1.00", "\u2014", "\u2014", "$2.00", "\u2014"] and p["usage"]["bill"] == ["https://platform.claude.com/settings/billing"], p["usage"]
     assert "Spent today" in p["usage"]["text"] and p["usage"]["details"] == 0 and p["usage"]["chips"] == []
     assert p["usage"]["emptyHeadKids"] == 0 and p["headPills"] == 1 and p["usage"]["pills"] == ["metered", "sdk"], p["usage"]   # the billing link is the card's only right end now
-    assert [s["link"] for s in p["sessions"]] == ["old/s/on-api", "old/s/on-sdk"], p["sessions"]
+    assert [s["link"] for s in p["sessions"]] == ["s/on-api", "s/on-sdk"], p["sessions"]
     assert [s["lane"] for s in p["sessions"]] == ["metered", "sdk"], p["sessions"]     # the pill says which client
     assert world["spend"]                                                              # the figures are credit.py's, asked once for the card
 
 
 def test_a_dormant_lane_says_so_and_why_and_its_usage_is_the_cards_one_line(stub_sala, world, page, browser):
     record(world["rec"], ("subscription-2", "dormant", "no seat", SINCE, "", "signal"))
-    p = open_lane(browser, page(), "#lane=subscription-2", ready="document.querySelector('#ld-title .lane-chip-dormant')")
+    p = open_lane(browser, adv(page()), "#lane=subscription-2", ready="document.querySelector('#ld-title .lane-chip-dormant')")
     assert p["chip"] == "dormant" and "lane-chip-dormant" in p["chipCls"], p
     assert p["line"] == "No usage check is made for it, and the New session form does not offer it." and "since" not in p["line"], p["line"]   # the day is on the card's line, not said twice
     assert p["usage"]["chips"] == [] and p["usage"]["headEnds"] == 0 and p["headPills"] == 1, p["usage"]   # no pill in the card's head, one in the page's
     assert p["usage"]["emptyHeadKids"] == 0, p["usage"]
     assert p["usage"]["dormant"] == ["No seat since Mon Jan 5th"] and p["usage"]["bars"] == 0, p["usage"]
     assert p["record"]["Organization"] == "ExampleOrg" and "Plan" not in p["record"]        # an empty field is left out
-    assert [s["link"] for s in p["sessions"]] == ["old/s/on-team"], p["sessions"]
-    api = open_lane(browser, page(), "#lane=api", ready="document.querySelector('#ld-usage')")
+    assert [s["link"] for s in p["sessions"]] == ["s/on-team"], p["sessions"]
+    api = open_lane(browser, adv(page()), "#lane=api", ready="document.querySelector('#ld-usage')")
     assert api["chip"] == "active" and api["line"] == ""                              # the others are not dormant
 
 
 def test_a_dormant_per_use_lane_keeps_its_spend_on_its_page_and_does_not_say_no_check_is_made(stub_sala, world, page, browser):
     # only the account lanes (team, max) are asked nothing when dormant; api keeps its figures beside the reason
     record(world["rec"], ("api", "dormant", "credit used up", SINCE, "", "signal"))
-    p = open_lane(browser, page(), "#lane=api", ready="document.querySelector('#ld-title .lane-chip-dormant') && document.querySelector('#ld-usage .c-month .c-v')")
+    p = open_lane(browser, adv(page()), "#lane=api", ready="document.querySelector('#ld-title .lane-chip-dormant') && document.querySelector('#ld-usage .c-month .c-v')")
     assert p["chip"] == "dormant" and p["line"] == "The New session form does not offer it.", p
     assert p["usage"]["dormant"] == ["No credit on the API key since Mon Jan 5th"], p["usage"]
     assert "$2.00" in p["usage"]["text"] and "No usage check" not in p["usage"]["text"], p["usage"]
 
 
 def test_a_lane_not_set_up_shows_the_spend_card_saying_so(stub_sala, world, page, browser):
-    p = open_lane(browser, page(), "#lane=bedrock")
+    p = open_lane(browser, adv(page()), "#lane=bedrock")
     assert p["chip"] == "not configured" and "lane-chip-unconfigured" in p["chipCls"] and p["line"] == "No session can be put on this lane yet.", p
     assert p["record"]["Region"] == "us-east-1" and p["record"]["Payment"] == "Postpaid", p["record"]
     # the lane's spend card says in plain words that nothing is set up, with no chip of its own and no figures
@@ -219,7 +219,7 @@ def test_the_aws_platform_lane_s_record_shows_its_workspace_and_the_not_set_up_s
     d = get(world, "aws-platform").json()
     assert d["lane"] == "aws-platform" and d["record"]["label"] == "Claude Platform on AWS" and d["record"]["provider"] == "anthropic"
     assert d["record"]["project"] == "wrkspc_01EXAMPLE" and d["record"]["credential"] == "AWS profile"   # the workspace id is no secret
-    p = open_lane(browser, page(), "#lane=aws-platform")
+    p = open_lane(browser, adv(page()), "#lane=aws-platform")
     assert p["chip"] == "not configured" and "lane-chip-unconfigured" in p["chipCls"] and p["line"] == "No session can be put on this lane yet.", p
     assert p["record"]["Region"] == "us-east-1" and p["record"]["Payment"] == "Postpaid", p["record"]
     assert p["record"]["Project"] == "wrkspc_01EXAMPLE" and p["record"]["Provider"] == "anthropic", p["record"]
@@ -229,7 +229,7 @@ def test_the_aws_platform_lane_s_record_shows_its_workspace_and_the_not_set_up_s
 
 def test_a_table_sala_cannot_print_blanks_one_section_and_not_the_page(stub_sala, world, page, browser):
     stub_sala.mode("fail")
-    p = open_lane(browser, page(), "#lane=subscription-1", ready="document.querySelector('#ld-record .ld-none')")
+    p = open_lane(browser, adv(page()), "#lane=subscription-1", ready="document.querySelector('#ld-record .ld-none')")
     assert p["recordText"] == "The lane record is not available just now." and p["record"] is None, p
     assert "could not be read just now (sala exited 1)" in p["note"] and p["chip"] is None and p["line"].startswith("Not available just now"), p
     assert p["usage"]["bars"] >= 1 and len(p["sessions"]) == 2                          # usage and sessions are the cards' answers
@@ -240,15 +240,15 @@ def test_a_table_sala_cannot_print_blanks_one_section_and_not_the_page(stub_sala
 
 
 def test_an_unknown_lane_says_so(stub_sala, world, page, browser):
-    p = open_lane(browser, page(), "#lane=nope", ready="document.querySelector('#ld-record .ld-none')")
+    p = open_lane(browser, adv(page()), "#lane=nope", ready="document.querySelector('#ld-record .ld-none')")
     assert p["recordText"] == "sala's lane table has no lane called nope." and p["note"] == "", p
     assert p["usage"]["text"] == "No usage check is made for this lane." and p["title"].endswith("nope lane")
 
 
 # ── Back ─────────────────────────────────────────────────────────────────────
 def test_in_a_browser_the_details_link_pushes_and_the_back_button_is_the_browsers_back(stub_sala, served, browser):
-    open_app(browser, served, "#sessions", width=1280)
-    tap(browser, "a.q-details[href='old/lane/subscription-1']")
+    open_app(browser, served, "#sessions", width=1280, ui="")
+    tap(browser, "a.q-details[href='lane/subscription-1']")
     h = hist(browser)
     assert h["hash"] == "#lane=subscription-1" and h["overview"] and h["entries"] == ["#sessions", "#lane=subscription-1"] and h["i"] == 1, h
     assert wait_for(browser, "document.body.classList.contains('lane-open')")
@@ -261,7 +261,7 @@ def test_in_a_browser_the_details_link_pushes_and_the_back_button_is_the_browser
 
 
 def test_a_lane_page_opened_by_its_address_has_no_overview_under_it_so_back_pushes_one(stub_sala, served, browser):
-    open_app(browser, served, "#lane=subscription-2", width=1280)
+    open_app(browser, served, "#lane=subscription-2", width=1280, ui="")
     h = hist(browser)
     assert h["hash"] == "#lane=subscription-2" and h["overview"] and h["entries"] == ["#lane=subscription-2"], h
     assert browser.evaluate("document.querySelector('#title .name').textContent") == "Lane team"
@@ -272,26 +272,26 @@ def test_a_lane_page_opened_by_its_address_has_no_overview_under_it_so_back_push
 
 
 def test_on_a_phone_the_lane_page_replaces_the_view_and_one_back_leaves(stub_sala, served, browser):
-    open_app(browser, served, "#sessions", width=390)
+    open_app(browser, served, "#sessions", width=390, ui="")
     assert wait_for(browser, "document.readyState !== 'loading' && !!document.getElementById('q-strip') && getComputedStyle(document.getElementById('q-strip')).display !== 'none'")
     tap(browser, "#q-strip")     # a phone folds the lane cards into one chip strip: a tap opens them
     assert wait_for(browser, "document.getElementById('quota').classList.contains('q-open')")
-    tap(browser, "a.q-details[href='old/lane/api']")
+    tap(browser, "a.q-details[href='lane/api']")
     h = hist(browser)
     assert h["hash"] == "#lane=api" and h["entries"] == ["#lane=api"] and h["replace"], h        # one entry, replaced
     tap(browser, "#ld-back")
     h = hist(browser)
     assert h["hash"] == "#sessions" and h["entries"] == ["#sessions"] and h["name"] == "Overview", h
-    tap(browser, "a.q-details[href='old/lane/subscription-1']")
+    tap(browser, "a.q-details[href='lane/subscription-1']")
     assert hist(browser)["hash"] == "#lane=subscription-1"
     assert back(browser)["left"]      # Back left sala: nothing walked between the views
 
 
 def test_a_session_opened_from_the_lane_page_comes_back_to_it_in_a_browser(stub_sala, served, browser):
-    open_app(browser, served, "#sessions", width=1280)
-    tap(browser, "a.q-details[href='old/lane/subscription-1']")
-    assert wait_for(browser, "!!document.querySelector('#ld-table a[href^=\"old/s/\"]')")
-    tap(browser, "#ld-table a[href^='old/s/']")
+    open_app(browser, served, "#sessions", width=1280, ui="")
+    tap(browser, "a.q-details[href='lane/subscription-1']")
+    assert wait_for(browser, "!!document.querySelector('#ld-table a[href^=\"s/\"]')")
+    tap(browser, "#ld-table a[href^='s/']")
     h = hist(browser)
     assert h["hash"].startswith("#s=") and not h["overview"], h
     h = back(browser)
@@ -299,15 +299,10 @@ def test_a_session_opened_from_the_lane_page_comes_back_to_it_in_a_browser(stub_
 
 
 def test_a_reload_keeps_the_lane_page(stub_sala, served, browser):
-    open_app(browser, served, "#lane=subscription-1", width=1280)
+    open_app(browser, served, "#lane=subscription-1", width=1280, ui="")
     browser.send("Page.reload")
     assert wait_for(browser, "typeof nav !== 'undefined' && !!nav.cur && document.body.classList.contains('lane-open') && !!document.querySelector('#ld-record dl')", 15.0)
     settle(browser)
     assert hist(browser)["hash"] == "#lane=subscription-1"
 
 
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
