@@ -414,6 +414,39 @@ def test_a_near_miss_of_the_stub_still_shows(tmp_path, text):
     assert said(msgs) == [("assistant", shown)]
 
 
+FOOTER_ONLY = ["\n\nBoard: no change, this turn changed no board item",
+               "\nWrite-up: none\nBoard: no change",
+               "\n\nWrite-up: none, nothing to save\nBoard:\n- 12: no change, read only\n- acme#13: updated, status set\n",
+               "\nWrite-up: none: read only\nBoard: no change, reason",
+               "\nBoard: updated, x",
+               "\nBoard:\n- proj-a#12: no change, a\n- tasks#7: updated, b",
+               "\nBoard:\n\n",
+               "\nWrite-up:"]
+FOOTER_PLUS_WORDS = ["\nBoard: no change\nThanks", "\nThanks\nBoard: no change", "\n- 12: no change, read only", "\nboard: no change", " Thanks\nBoard: no change",
+                     "\nBoard:\n- 12: no change, read only\nSee item 7.", "\nBoard:\n- twelve changed",
+                     "\nBoard: The real answer is 42.", "\nWrite-up: lesson saved to page X", "\nWrite-up: nonexistent", "\nBoard: nochange", "\nBoard: no changes",
+                     "\nWrite-up: none, r\nBoard: a real answer", "\nBoard:\nthe answer", "\nBoard:\n- acme#2498 no change", "\nBoard:\n- x#y: updated, r",
+                     "\nBoard: no change\nWrite-up: saved\n- 12: no change, r"]
+
+
+@pytest.mark.parametrize("footer", FOOTER_ONLY)
+def test_the_stub_with_only_a_stop_hook_footer_is_not_drawn(tmp_path, footer):
+    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(STUB + footer, 2), human("Status?", 3), assistant("Drawn.", 4)])
+    assert said(msgs) == [("user", "Status?"), ("assistant", "Drawn.")]
+
+
+@pytest.mark.parametrize("footer", FOOTER_PLUS_WORDS)
+def test_the_stub_with_a_footer_and_any_other_content_is_drawn(tmp_path, footer):
+    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(STUB + footer, 2)])
+    assert said(msgs) == [("assistant", (STUB + footer).strip())]
+
+
+def test_the_stub_in_the_middle_of_other_text_is_drawn(tmp_path):
+    text = "Done.\n" + STUB + "\nBoard: no change"
+    msgs, _ = thread(tmp_path, [peer(PEER + "FYI, the slides are drawn.", 1), assistant(text, 2)])
+    assert said(msgs) == [("assistant", text)]
+
+
 def test_the_stub_is_hidden_only_in_a_turn_the_owner_did_not_start(tmp_path):
     """An answer to the owner's own message is never swallowed."""
     msgs, _ = thread(tmp_path, [human("Anything?", 1), assistant(STUB, 2)])

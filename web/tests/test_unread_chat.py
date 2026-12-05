@@ -124,6 +124,27 @@ def test_the_stub_reply_of_a_peer_turn_counts_for_nothing_and_a_near_miss_counts
     assert store.count() == 2
 
 
+def test_the_stub_with_a_stop_hook_footer_counts_for_nothing_and_with_other_words_counts(store):
+    note = "Another Claude session sent a message:\nfrom: chat-other\n\nFYI."
+    store.write([peer(note, 1), assistant("No response requested.\n\nWrite-up: none\nBoard:\n- 12: no change, read only", 2)])
+    assert store.count() == 0
+    assert CU.latest(store.transcript, OWNER) is None
+    store.write([peer(note, 1), assistant("No response requested. Thanks\nBoard: no change", 2)])
+    assert store.count() == 1
+
+
+@pytest.mark.parametrize("footer", ["\nBoard: updated, x", "\nWrite-up: none, r\nBoard: no change, r", "\nBoard:\n- acme#2498: no change, r\n- 7: updated, s"])
+def test_the_stub_with_a_known_footer_shape_counts_for_nothing(store, footer):
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), assistant("No response requested." + footer, 2)])
+    assert store.count() == 0
+
+
+@pytest.mark.parametrize("footer", ["\nBoard: The real answer.", "\nWrite-up: lesson saved to page X", "\nBoard: nochange", "\nBoard:\nthe answer", "\nBoard:\n- x#y: updated, r"])
+def test_the_stub_followed_by_a_real_answer_in_a_footer_line_counts(store, footer):
+    store.write([peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI.", 1), assistant("No response requested." + footer, 2)])
+    assert store.count() == 1
+
+
 def test_a_task_notification_turn_with_an_unmarked_reply_counts(store):
     store.write([task_notice(1), assistant("The build finished; nothing to do.", 2)])
     assert store.count() == 1
