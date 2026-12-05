@@ -47,11 +47,22 @@
 #   ONE RETRY of the queue, once per release run: a PR removed because the merge group failed its required checks (GitHub's removal reason `failed_checks`, no
 #   other) is put in the queue again when all of this, read again after the removal, holds: the merge group GitHub removed it with was built from the queued head
 #   and shows a failed job of a workflow run; the PR is open, not a draft and mergeable; its head is still the queued commit; its own checks pass; main still has
-#   the queue. When one does not hold the release fails as for any removal, the line ending "not queued again: <why>". No retry for a conflict, a removal by hand,
-#   any other reason or none, a closed PR, the queue wait running out, a refused or errored enqueue call, or a deploy. Nothing is hidden by it: the log names the
+#   the queue. When one does not hold the release fails as for any removal, the line ending "not queued again: <why>". No retry for a removal by hand,
+#   any other reason or none, a closed PR, the queue wait running out, a refused or errored enqueue call, or a deploy; a conflict is not retried either, but it may be mended
+#   (THE CONFLICT MEND, below). Nothing is hidden by it: the log names the
 #   failed run (id and url) and its failed jobs and says the PR is queued again, the final report says it was queued twice (a later failure's line says so too),
 #   and a second drop for failed checks fails the release naming both runs. SALA_RELEASE_QUEUE_WAIT counts for each of the two passes from its own enqueue, so a
 #   release waits at most twice that for the queue.
+#   THE CONFLICT MEND, once per release run (SALA_RELEASE_MEND_MAX, 1; SALA_RELEASE_MEND=off turns it off, on by default): a PR that GitHub says is CONFLICTING at step 1, or that the queue
+#   removed for a merge conflict (removal reason `merge_conflict`), is mended when every conflicted file is a generated one. It fetches main and refs/pull/<n>/head (git only,
+#   SALA_RELEASE_REMOTE, origin), merges main into the PR head in a temporary worktree (removed on every way out), and reads the conflicted paths. Generated = listed in main's
+#   .github/single-writer-files (a folder entry stands for the files under it; never a list in this script). When every conflicted path is generated: main's copy is taken, `bash
+#   .github/scripts/regen-generated.sh` and `tests/suitemap.sh --check` run, any file the generator changed that is not generated refuses the mend, the merge is committed and pushed to the PR
+#   branch (a plain push, never forced, through the named remote), and GitHub must show that commit as the PR head (SALA_RELEASE_MEND_WAIT s, 180). The release then goes on as for any new head: the
+#   checks of that head are waited for (step 3), and a PR the queue removed is queued again. One log line says it was mended ("mend: PR #n conflicted with main only in generated files (...)"), and
+#   the final report says so. A conflict in ANY hand-written file is never resolved: the merge is aborted, nothing is pushed, and the release fails naming the files ("FAILED at mergeable: merge
+#   conflict in hand-written files: a, b; the PR author merges main and resolves them"). A PR from a fork, a clean merge, a generator that fails or changes a hand-written file, a rejected push, a
+#   second conflict in the same release, or the switch off: no mend, one "mend refused: <why>" line (none with the switch off), and the release fails as before. lib/mq's on_conflict is for the `sala mq` driver only.
 #   An already merged PR (state MERGED at step 1) skips the mergeable test and step 4, and step 3 waits instead for the check
 #   runs on the PR's merge commit on main (`gh api repos/<repo>/commits/<sha>/check-runs`, the same 45 min; all must
 #   pass, a failing one stops the release before the deploy). When none show up it waits a 2 min grace, then goes on only if
@@ -95,6 +106,12 @@ CIFILE_MAX_AGE="${SALA_RELEASE_CIFILE_MAX_AGE:-120}"   # how old the CI-run poll
 MERGE_MODE="${SALA_RELEASE_MERGE:-auto}"   # step 4: auto (ask GitHub whether main has a merge queue), direct (never ask: always `gh pr merge --admin`), queue (the queue or a failure)
 QUEUE_WAIT="${SALA_RELEASE_QUEUE_WAIT:-7200}"   # seconds a PR may stay in GitHub's merge queue, per pass (the one retry is a second pass), before the release gives up waiting (an entry's checks time out well before)
 case "$MERGE_MODE" in auto|direct|queue) ;; *) echo "SALA_RELEASE_MERGE is '$MERGE_MODE': auto, direct or queue" >&2; exit 2 ;; esac
+MEND="${SALA_RELEASE_MEND:-on}"   # the conflict mend (header, THE CONFLICT MEND): on, or off = a conflict fails the release as it always did
+MEND_MAX="${SALA_RELEASE_MEND_MAX:-1}"   # mends at most in one release, so a second conflict after the first push cannot loop
+MEND_WAIT="${SALA_RELEASE_MEND_WAIT:-180}"   # seconds GitHub may take to show the pushed head on the PR
+MEND_REMOTE="${SALA_RELEASE_REMOTE:-origin}"   # the git remote the mend fetches from and pushes to (the tests point it at a local bare repository)
+case "$MEND" in on|off) ;; *) echo "SALA_RELEASE_MEND is '$MEND': on or off" >&2; exit 2 ;; esac
+mends=0; mend_head=""; mend_note=""; MEND_TMP=""
 # ci_file_pending <sha>: exit 0 (and one line on stdout) when the poller's file for this repo is fresh and shows a workflow run of <sha> that has not completed; any other case (no file, stale, no run of the sha, all completed, no poller code in this checkout) exit 1: ask GitHub
 ci_file_pending() { [ -f "$HERE/lib/cipoll.py" ] && python3 -I "$HERE/lib/cipoll.py" pending "$REPO" "$1" --max-age "$CIFILE_MAX_AGE" 2>/dev/null; }
 
@@ -247,7 +264,7 @@ except Exception: sys.exit(1)' 2>/dev/null)" || return 1
     if [ "$es" = "-" ] || [ -z "$es" ]; then gq_entry=""; else gq_entry="$es position $ep"; fi
 }
 # ghq_reason <pr> <epoch>: GitHub's latest removal of the PR from the queue (the timeline's RemovedFromMergeQueueEvent) dated at or after <epoch> (an older one belongs to an earlier enqueue):
-# $gq_reason = the reason in words; $gq_checks = 1 only when GitHub's own reason is `failed_checks`, else 0; $gq_mg = the event's beforeCommit, which for such a removal is the commit the queue built
+# $gq_reason = the reason in words; $gq_checks = 1 only when GitHub's own reason is `failed_checks`, else 0; $gq_conflict = 1 only when it is `merge_conflict`, else 0; $gq_mg = the event's beforeCommit, which for such a removal is the commit the queue built
 # and tested (the merge group), "-" when none; $gq_parents = that commit's parents, comma-separated, "-" when none; $gq_at = the event's epoch. 1 when there is none yet or it cannot be read.
 # A word a log waiter looks for (" FAILED ", " done: ") is softened.
 ghq_reason() {
@@ -275,16 +292,16 @@ try:
     group = last.get("beforeCommit") or {}
     mg, parents = oid(group), ",".join(filter(None, (oid(p) for p in (group.get("parents") or {}).get("nodes") or [])))
 except Exception: mg, parents = "", ""
-print(1 if raw.lower() == "failed_checks" else 0, mg or "-", parents or "-", epoch(last))
+print(1 if raw.lower() == "failed_checks" else 0, 1 if raw.lower() == "merge_conflict" else 0, mg or "-", parents or "-", epoch(last))
 print(WORDS.get(raw.lower(), raw).replace(" FAILED ", " failed ").replace(" done: ", " done "))' 2>/dev/null)" || return 1
-    { read -r gq_checks gq_mg gq_parents gq_at; IFS= read -r gq_reason; } <<< "$out"
+    { read -r gq_checks gq_conflict gq_mg gq_parents gq_at; IFS= read -r gq_reason; } <<< "$out"
 }
 # wait_queue <pr> <epoch of the enqueue call>: reads the PR every POLL s until it is MERGED (0, the merge commit in $merge_sha), or has left the queue without merging (1, the reason in $removed_why), or is CLOSED (2), or
 # QUEUE_WAIT s have passed (3). GitHub shows a new entry a moment late and a merged PR a moment after its entry is gone, so "left the queue" is believed on the second look after the entry was seen,
 # and "never showed" on the third look without it. A look that cannot be read is waited out like a pending one.
 wait_queue() {
     local waited=0 seen=0 absent=0 said=-1 swept=0
-    gq_checks=0 gq_mg=- gq_parents=- gq_at=0
+    gq_checks=0 gq_conflict=0 gq_mg=- gq_parents=- gq_at=0
     while :; do
         if ghq_read "$1"; then
             case "$gq_state" in
@@ -438,6 +455,107 @@ print(d["state"], d["mergeable"], "no" if d["isDraft"] is False else "yes", d["h
     [ "$gq_mq" = 1 ] || { retry_no="main's merge queue is off, or GitHub's answer about it cannot be read"; return 1; }
 }
 
+# ---- the conflict mend (the header, THE CONFLICT MEND). git only, no GitHub call but the one read of the PR head after the push. Runs inside run(): $pr, $view and fail are its.
+mgit() { GIT_TERMINAL_PROMPT=0 timeout "${SALA_RELEASE_MEND_GIT_TIMEOUT:-120}" git "$@"; }   # a git call that talks to the remote: never asks for a password, never hangs
+mend_clean() {  # the temporary worktree and its folder, on every way out
+    [ -n "$MEND_TMP" ] || return 0
+    git -C "$HERE" worktree remove --force "$MEND_TMP/wt" >/dev/null 2>&1; git -C "$HERE" worktree prune >/dev/null 2>&1
+    rm -rf "$MEND_TMP"; MEND_TMP=""
+}
+# mend_work <branch>: merge main into the PR head in $MEND_TMP/wt. Returns 0 when the merge was pushed to the PR branch ($mend_sha the pushed commit, $mend_files the generated paths that conflicted);
+# 1 when it was refused ($mend_why); 2 when a conflicted path is hand-written ($mend_files, nothing pushed). A path is generated when .github/single-writer-files on main lists it (a folder
+# entry, with or without a closing /, stands for every file under it); the list is main's, so a PR cannot widen it. Never forces a push.
+mend_work() {
+    local branch="$1" wt="$MEND_TMP/wt" main head p e rc remote_head
+    local -a conflicted=() hand=() gen=() changed=() bad=()
+    mend_why=""; mend_files=""; mend_sha=""
+    mgit -C "$HERE" fetch -q "$MEND_REMOTE" main >/dev/null 2>&1 && main="$(git -C "$HERE" rev-parse --verify -q 'FETCH_HEAD^{commit}')" \
+        && mgit -C "$HERE" fetch -q "$MEND_REMOTE" "refs/pull/$pr/head" >/dev/null 2>&1 && head="$(git -C "$HERE" rev-parse --verify -q 'FETCH_HEAD^{commit}')" \
+        || { mend_why="cannot fetch main and the PR head from $MEND_REMOTE"; return 1; }
+    mapfile -t gen < <(git -C "$HERE" show "$main:.github/single-writer-files" 2>/dev/null | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | grep -v -e '^#' -e '^$')
+    [ "${#gen[@]}" -gt 0 ] || { mend_why="main has no .github/single-writer-files, so no file is known to be generated"; return 1; }
+    git -C "$HERE" worktree add -q --detach "$wt" "$head" >/dev/null 2>&1 || { mend_why="cannot make a temporary worktree"; return 1; }
+    git -C "$wt" merge -q --no-commit --no-ff "$main" >/dev/null 2>&1; rc=$?
+    mapfile -d '' -t conflicted < <(git -C "$wt" diff --name-only --diff-filter=U -z 2>/dev/null)
+    if [ "${#conflicted[@]}" = 0 ]; then
+        git -C "$wt" merge --abort >/dev/null 2>&1
+        mend_why="merging main ${main:0:7} into the PR head ${head:0:7} here gives no conflicted file (merge exit $rc), so there is nothing to mend"; return 1
+    fi
+    for p in "${conflicted[@]}"; do
+        for e in "${gen[@]}"; do e="${e%/}"; if [ "$p" = "$e" ] || [[ "$p" == "$e"/* ]]; then continue 2; fi; done
+        hand+=("$p")
+    done
+    if [ "${#hand[@]}" -gt 0 ]; then
+        git -C "$wt" merge --abort >/dev/null 2>&1
+        mend_files="$(printf '%s, ' "${hand[@]}")"; mend_files="${mend_files%, }"; return 2
+    fi
+    mend_files="$(printf '%s, ' "${conflicted[@]}")"; mend_files="${mend_files%, }"
+    for p in "${conflicted[@]}"; do   # in a merge of main into the PR head, "theirs" is main
+        git -C "$wt" checkout -q --theirs -- "$p" >/dev/null 2>&1 && git -C "$wt" add -- "$p" >/dev/null 2>&1 || { mend_why="cannot take main's copy of $p"; return 1; }
+    done
+    [ -f "$wt/.github/scripts/regen-generated.sh" ] || { mend_why="the merged tree has no .github/scripts/regen-generated.sh"; return 1; }
+    ( cd "$wt" && timeout "${SALA_RELEASE_MEND_GEN_TIMEOUT:-600}" bash .github/scripts/regen-generated.sh ) > "$MEND_TMP/regen.log" 2>&1 </dev/null \
+        || { mend_why=".github/scripts/regen-generated.sh failed: $(tail -n 1 "$MEND_TMP/regen.log" | cut -c1-200)"; return 1; }
+    if [ -f "$wt/tests/suitemap.sh" ]; then   # the check the generated files' own change is judged by in CI
+        ( cd "$wt" && timeout 120 bash tests/suitemap.sh --check ) > "$MEND_TMP/check.log" 2>&1 </dev/null \
+            || { mend_why="tests/suitemap.sh --check failed on the merged tree: $(tail -n 1 "$MEND_TMP/check.log" | cut -c1-200)"; return 1; }
+    fi
+    mapfile -d '' -t changed < <(git -C "$wt" diff --name-only -z 2>/dev/null; git -C "$wt" ls-files --others --exclude-standard -z 2>/dev/null)
+    for p in "${changed[@]}"; do
+        for e in "${gen[@]}"; do e="${e%/}"; if [ "$p" = "$e" ] || [[ "$p" == "$e"/* ]]; then continue 2; fi; done
+        bad+=("$p")
+    done
+    if [ "${#bad[@]}" -gt 0 ]; then mend_why="the generator changed files that are not generated: $(printf '%s, ' "${bad[@]}" | sed 's/, $//')"; return 1; fi
+    if [ "${#changed[@]}" -gt 0 ]; then git -C "$wt" add -A -- "${changed[@]}" >/dev/null 2>&1 || { mend_why="cannot stage the regenerated files"; return 1; }; fi
+    git -C "$wt" commit -q -m "Merge main into $branch: take main's generated files and regenerate them" >/dev/null 2>"$MEND_TMP/commit.log" \
+        || { mend_why="cannot commit the merge: $(tail -n 1 "$MEND_TMP/commit.log" | cut -c1-200)"; return 1; }
+    mend_sha="$(git -C "$wt" rev-parse HEAD)"
+    mgit -C "$wt" push -q "$MEND_REMOTE" "HEAD:refs/heads/$branch" >/dev/null 2>"$MEND_TMP/push.log" \
+        || { mend_why="the push to $branch was rejected ($(tail -n 1 "$MEND_TMP/push.log" | cut -c1-200))"; mend_sha=""; return 1; }
+    remote_head="$(mgit -C "$wt" ls-remote "$MEND_REMOTE" "refs/heads/$branch" 2>/dev/null | cut -f1)"
+    [ "$remote_head" = "$mend_sha" ] || { mend_why="pushed ${mend_sha:0:7}, but $MEND_REMOTE shows ${remote_head:-nothing} for $branch"; mend_sha=""; return 1; }
+    return 0
+}
+# mend_wait_head <sha>: 0 once GitHub shows <sha> as the PR's head (looked for up to MEND_WAIT s), 1 when it does not ($mend_seen = what it shows).
+mend_wait_head() {
+    local want="$1" waited=0 step=$((POLL < 5 ? POLL : 5))
+    while :; do
+        mend_seen="$(gh pr view "$pr" --repo "$REPO" --json headRefOid,state 2>/dev/null | python3 -c '
+import json,sys
+try: print(json.load(sys.stdin)["headRefOid"])
+except Exception: print("")')"
+        [ "$mend_seen" != "$want" ] || return 0
+        [ "$waited" -lt "$MEND_WAIT" ] || return 1
+        sleep "$step"; waited=$((waited + step))
+    done
+}
+# mend_run <step>: the one mend of a release, for a PR in conflict with main ($pr, $view). 0 = the merge is pushed and GitHub shows it as the PR's head (the caller waits for the checks of that head,
+# $mend_head); 1 = nothing was pushed, one "mend refused" line says why (the caller fails as it always did); a conflict in a hand-written file ends the release here, naming the files.
+mend_run() {
+    local step="$1" branch cross rc old_traps
+    [ "$MEND" = on ] || return 1
+    if [ "$mends" -ge "$MEND_MAX" ]; then say "mend refused: a conflict was mended $mends time(s) in this release already (SALA_RELEASE_MEND_MAX=$MEND_MAX)"; return 1; fi
+    cross="$(echo "$view" | python3 -c 'import json,sys; print("fork" if json.load(sys.stdin).get("isCrossRepository") else "")')"
+    branch="$(echo "$view" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("headRefName") or "")')"
+    if [ -n "$cross" ]; then say "mend refused: the PR comes from a fork, whose branch this repository cannot push to"; return 1; fi
+    [ -n "$branch" ] || { say "mend refused: GitHub names no head branch for the PR"; return 1; }
+    mends=$((mends + 1))
+    MEND_TMP="$(mktemp -d "${TMPDIR:-/tmp}/salamander-mend-$pr.XXXXXX")" || { MEND_TMP=""; say "mend refused: cannot make a temporary folder"; return 1; }
+    old_traps="$(trap -p EXIT TERM INT)"
+    trap 'mend_clean; q_end' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
+    mend_work "$branch"; rc=$?
+    mend_clean; trap - EXIT TERM INT; [ -z "$old_traps" ] || eval "$old_traps"
+    case "$rc" in
+        0) ;;
+        2) fail "$step" "merge conflict in hand-written files: $mend_files; the PR author merges main and resolves them" ;;
+        *) say "mend refused: $mend_why"; return 1 ;;
+    esac
+    say "mend: PR #$pr conflicted with main only in generated files ($mend_files): took main's, ran regen-generated.sh, pushed the merge ${mend_sha:0:7} to $branch"
+    mend_wait_head "$mend_sha" || fail "$step" "the conflict was mended and ${mend_sha:0:7} pushed to $branch, but GitHub still shows ${mend_seen:0:7} as the PR's head after $MEND_WAIT s; release.sh $pr again"
+    mend_head="$mend_sha"; mend_note=" · a merge conflict in generated files was mended: the merge ${mend_sha:0:7} was pushed to $branch"
+    return 0
+}
+
 # codex_review_start <pr>: start `salamander codex-review <repo> <pr>` (the trial review, docs/codex-review.md) detached and leave it. It gets its own transient user
 # unit, because this script runs in one and systemd ends a unit's whole cgroup when its main process exits, which would cut a review that outlives the release; with
 # no user manager (or no systemd-run) it falls back to `setsid nohup`. The output goes to its own log, never into the release's. Always returns 0 and says one line.
@@ -486,6 +604,7 @@ run() {
         fail "pr state" "the PR is $state, not merged (--merged is for a PR somebody already merged; release.sh <pr> merges an open one)"
     else
         [ "$state" = OPEN ] || fail "pr state" "the PR is $state"
+        if [ "$mergeable" = CONFLICTING ] && mend_run "mergeable"; then mergeable=MERGEABLE; fi   # the one conflict mend; a refusal falls through to the failure below
         [ "$mergeable" = MERGEABLE ] || fail "mergeable" "GitHub says $mergeable (a conflict with main, or still computing)"
     fi
     say "PR #$pr: $title$([ "$mode" = merged ] && echo " (already merged as $msha)")"
@@ -509,6 +628,8 @@ run() {
 import json,sys
 try: print(json.load(sys.stdin)["head"]["sha"])
 except Exception: print("")')" || head_sha=""
+                # after a conflict mend: the head GitHub shows must be the pushed one before any check is believed (a cached read can still show the old head)
+                if [ -n "$mend_head" ]; then if [ "$head_sha" = "$mend_head" ]; then mend_head=""; else head_sha=""; fi; fi
             fi
             [ -n "$onsha" ] || q_write checks "${head_sha:-$q_head}"
             if [ -z "$head_sha" ]; then checks="[]"
@@ -570,7 +691,12 @@ except Exception: print("?")')"
                 wait_queue "$pr" "$since"; rcq=$?
                 case "$rcq" in
                     0) break ;;
-                    1) [ "$gq_checks" = 1 ] || fail "merge queue" "$removed_why; nothing was merged or deployed"
+                    1) if [ "$gq_conflict" = 1 ] && mend_run "merge queue"; then   # removed for a conflict with main: mended, then the new head's checks, then the queue again
+                           first_at="$gq_at"; q_write checks "$mend_head"; await_checks ""
+                           say "queuing PR #$pr again because the conflict with main was mended; the new head ${head_sha:0:7}'s checks pass"
+                           continue
+                       fi
+                       [ "$gq_checks" = 1 ] || fail "merge queue" "$removed_why; nothing was merged or deployed"
                        if mg_failed_run "$gq_mg"; then say "the merge group GitHub removed (commit ${gq_mg:0:7}): $mg_desc"; fi
                        if [ "$pass" = 2 ]; then
                            retry_note=""
@@ -650,7 +776,7 @@ except Exception: print("?")')"
     # a deploy that changed nothing (the production checkout was already at origin/main: deploy.sh printed "changed: nothing") tells the
     # project nothing that its sessions do not already have: the line goes to the log only
     if [ "$changed" = nothing ]; then say "no message: the deploy changed nothing (the production checkout was already at main)"; return 0; fi
-    tell "[release] PR #$pr merged and deployed$via_note$([ "$mode" = merged ] && echo " (it was already merged; the checks on main passed)") — $title — main at $sha; changed: $changed$twice_note · log $log"
+    tell "[release] PR #$pr merged and deployed$via_note$([ "$mode" = merged ] && echo " (it was already merged; the checks on main passed)") — $title — main at $sha; changed: $changed$twice_note$mend_note · log $log"
 }
 
 case "${1:-}" in
@@ -673,7 +799,7 @@ case "${1:-}" in
                 else echo "deploys were not paused ($PAUSE does not exist)"; fi ;;
             *) echo "usage: release.sh deploy --resume" >&2; exit 2 ;;
         esac ;;
-    ''|-h|--help) sed -n '2,75p' "$0"; exit 2 ;;
+    ''|-h|--help) sed -n '2,86p' "$0"; exit 2 ;;
     *)
         flag=; [ "$1" = --merged ] && { flag=--merged; shift; }
         pr="${1:-}"; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: release.sh [--merged] <pr> | --status [pr] | --run [--merged] <pr> | deploy --resume" >&2; exit 2; }

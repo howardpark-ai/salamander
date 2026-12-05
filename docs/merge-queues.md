@@ -39,10 +39,21 @@ Most drops for failed checks pass the next time on the very same head (flaky bro
 
 Anything that cannot be read counts as "does not hold". The PR is then enqueued again, pinned to the same head.
 
-- **Never retried:** a merge conflict, a removal by hand, a branch protection failure, any other reason or no reason in the timeline, an entry that never showed, a closed PR, the queue wait running out, a refused or errored enqueue call (handled as before), a deploy failure, a direct merge, `--merged`.
+- **Never retried:** a merge conflict (it may be mended, below), a removal by hand, a branch protection failure, any other reason or no reason in the timeline, an entry that never showed, a closed PR, the queue wait running out, a refused or errored enqueue call (handled as before), a deploy failure, a direct merge, `--merged`.
 - **What the log says:** the failed run (id, url) with its failed jobs (and how many were still running, since GitHub removes an entry at the first required failure), then `queuing PR #N again, …`. When a drop for failed checks is not retried, the failure line ends `not queued again: <why>`. No line before the last holds `done:` or `FAILED`, so a waiter on the log is not woken early.
 - **What the report says:** a green one ends `· queued twice: the first merge group failed its required checks (<run>, failed jobs: …) · log …`; a second drop for failed checks reads `FAILED at merge queue: removed from the merge queue: the merge group failed its required checks twice, the second time after the one retry (first: <run>…; second: <run>…); …`; any other failure after the retry carries `(this release queued the PR a second time, …)`.
 - **Time:** each pass has its own `SALA_RELEASE_QUEUE_WAIT` from its enqueue, so a release waits at most twice that (4 h at the default) for the queue. A pass ends much sooner when the entry's checks finish; the queue gives them 60 minutes to respond (`check_response_timeout_minutes`, below).
+
+## The conflict mend
+
+A PR the queue drops for a merge conflict stays open and in conflict, and the by-hand fix for a generated file is always the same (take main's copy, run the generator). So `release.sh` does that once per release run, when GitHub says the PR is `CONFLICTING` at step 1 or the queue removed it with the reason `merge_conflict`. GitHub's queue never runs lib/mq's `on_conflict` hook (that is for `sala mq`), so this is `release.sh`'s own step.
+
+- **What it does:** fetches main and `refs/pull/<n>/head` (git only), merges main into the PR head in a temporary worktree (removed on every way out) and reads the conflicted paths. When every one is a generated file, it takes main's copy of each, runs `bash .github/scripts/regen-generated.sh` and `tests/suitemap.sh --check`, commits the merge and pushes it to the PR branch (a plain push through the named remote, never forced). It then waits for GitHub to show that commit as the PR head, waits for that head's checks like any new head, and queues the PR again if the queue had dropped it.
+- **What is generated:** the paths listed in main's `.github/single-writer-files` (a folder entry stands for the files under it). The list is main's, so a PR cannot widen it, and `release.sh` holds no list of its own.
+- **A hand-written file in the conflict:** never resolved. The merge is aborted, nothing is pushed, and the release fails naming the files: `FAILED at mergeable: merge conflict in hand-written files: <files>; the PR author merges main and resolves them` (`merge queue` in place of `mergeable` when the queue dropped it).
+- **Refused, with one `mend refused: <why>` log line and the usual failure:** a PR from a fork, a merge that is clean here, a generator that fails or leaves a file changed that is not generated, a rejected push, a second conflict in the same release.
+- **Knobs:** `SALA_RELEASE_MEND=off` turns it off (no mend, no line), `SALA_RELEASE_MEND_MAX` (1) is how many a release may do, `SALA_RELEASE_MEND_WAIT` (180 s) is how long GitHub may take to show the pushed head, `SALA_RELEASE_REMOTE` (`origin`) is the git remote it fetches from and pushes to.
+- **What the log and the report say:** `mend: PR #<n> conflicted with main only in generated files (<files>): took main's, ran regen-generated.sh, pushed the merge <sha> to <branch>`; the final green report ends `· a merge conflict in generated files was mended: the merge <sha> was pushed to <branch>`.
 
 ## The queue marker
 

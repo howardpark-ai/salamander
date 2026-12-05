@@ -495,6 +495,7 @@ merge conflict in a generated file, take either side and run the command; do not
 The part files never conflict, but a combined file still conflicts when two pull requests both regenerate it. The one that lands
 second takes either side of the conflict and runs `bash .github/scripts/regen-generated.sh` again. Every file in a parts folder
 is named `NNN-<words>.md` (a help screen `<screen>.txt`); the generator stops on any other name, a `README.md` included.
+When `release.sh` finds a pull request in conflict with main on generated files alone, it does that step itself, once per release (*The conflict mend*, `docs/merge-queues.md`); a conflict in any hand-written file it never resolves: the author merges main.
 Part files are plainly not code, so `tests/suites.map` lists them as `none`: a change to a part runs no suite by itself, and the
 regenerated combined file in the same pull request runs the suites that read it.
 
