@@ -1,0 +1,5 @@
+### `sala motion add`: `--help` prints the usage, a flag-looking line is refused, and `--asked` is never for a build or fix landing: `tests/motion.sh` (Sun Dec 6th 2026)
+
+The path guarded: `sala motion add --help` added a row whose text was "--help", and any other line that started with a dash (`--bogus`, `-x`) was added the same way; the help and the refusal for a lead's item did not say that `--asked` is never for a build or fix landing.
+Held (`tests/motion.sh`, a temporary tree, the board and the inbox stubbed, no tmux): `add --help` and `add -h` print the usage and exit 0 with nothing on stderr and the lines file byte for byte unchanged; `add "--help" --item ID` prints the usage and adds nothing; `add --bogus` and `add -x` exit 2 with no output on stdout, a message that names the flag and the usage line on stderr, and nothing added; `add --item` with no value is exit 2 and adds nothing; a line with a dash inside is still added; the help text and the lead-item refusal both say "never for a build"; every earlier case is unchanged.
+Not covered, and why: a line that starts with a dash has no way in (there is no `--` end-of-flags form), by choice.

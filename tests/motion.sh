@@ -44,6 +44,8 @@
 #   log       every add, ready, done, drop and clear leaves one line in <state>/motion.log (time, action, session, item, text cut at 120, who), a
 #             repeated add none; a drop keeps its reason; past 1 MB the file is moved to motion.log.1
 #   usage     the help, a wrong verb, a missing argument (exit 2)
+#             --help and -h (also on add) print the usage and add nothing; a flag-looking line (--bogus, -x) is refused (exit 2) naming the flag; the
+#             help and the lead-item refusal say --asked is never for a build or fix landing
 # Usage: bash tests/motion.sh   (exit 0 = pass; a few seconds)
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
@@ -353,6 +355,26 @@ $S add --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "add with no line: exit
 $S clear extra --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "clear with an argument: exit 2" || bad "clear arg"
 $S add "x" --json --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--json on add: exit 2" || bad "--json on add"
 $S notify --why x --for chat-test >/dev/null 2>&1; [ $? = 2 ] && ok "--why on notify: exit 2" || bad "--why on notify"
+has "$($S --help 2>&1)" "never for a build" && ok "the help says --asked is never for a build or fix landing" || bad "help lacks the --asked sentence"
+# --help / -h print the usage (exit 0) and add nothing; any other flag-looking line is refused (exit 2) with the flag named and the usage line, and never becomes a row
+rm -rf "$D"; $S add "Plain line" --for chat-test >/dev/null; before=$(cat "$D/chat-test.json")
+for h in --help -h; do
+    out=$($S add $h --for chat-test 2>"$T/err"); rc=$?
+    [ "$rc" = 0 ] && has "$out" "usage: sala motion add" && has "$out" "never for a build" && [ ! -s "$T/err" ] && [ "$(cat "$D/chat-test.json")" = "$before" ] \
+        && ok "add $h: the usage, exit 0, nothing added" || bad "add $h: rc=$rc out=[$out] err=[$(cat "$T/err")]"
+done
+out=$($S add "--help" --item "demo#12" --for chat-test 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "usage: sala motion add" && [ "$(cat "$D/chat-test.json")" = "$before" ] && ok "add \"--help\" as the line with an item: the usage, nothing added" || bad "add --help line: rc=$rc [$out]"
+for f in --bogus -x; do
+    out=$($S add "$f" --for chat-test 2>"$T/err"); rc=$?
+    [ "$rc" = 2 ] && [ -z "$out" ] && has "$(cat "$T/err")" "unknown option '$f'" && has "$(cat "$T/err")" "usage: sala motion add" && [ "$(cat "$D/chat-test.json")" = "$before" ] \
+        && ok "add $f: refused (exit 2), the flag named, the usage line printed, nothing added" || bad "add $f: rc=$rc out=[$out] err=[$(cat "$T/err")]"
+done
+$S add "--item" --for chat-test >/dev/null 2>&1; rc=$?
+[ "$rc" = 2 ] && [ "$(cat "$D/chat-test.json")" = "$before" ] && ok "add --item with no value: exit 2, nothing added" || bad "add --item bare: rc=$rc"
+$S add "Wait -- not yet, a dash inside" --for chat-test >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && $S list --for chat-test | grep -q "Wait -- not yet, a dash inside" && ok "a line with a dash inside is still added" || bad "dash inside: rc=$rc"
+rm -rf "$D"
 
 # -- item: the board item a line belongs to --------------------------------------------------------------------------------------------------
 rm -f "$D/chat-test.json"   # a line left by the sections above would shift the numbers
@@ -513,8 +535,8 @@ echo down > "$T/items/demo_34"; echo demo-engineer > "$T/movers/demo_34"
 echo completed > "$T/items/demo_35"; echo demo-engineer > "$T/movers/demo_35"
 $S add "Plain line" --for chat-test >/dev/null; before=$(cat "$D/chat-test.json")
 out=$($S add "Lead line" --item "demo#30" --for chat-test 2>"$T/err"); rc=$?
-[ "$rc" = 2 ] && [ -z "$out" ] && has "$(cat "$T/err")" "refused: item demo#30 is a build item moved by a lead session" && has "$(cat "$T/err")" "Pass --asked only if the owner asked you for this answer in his last message and it comes within about an hour" \
-    && has "$(cat "$T/err")" "drop --item or the line, and keep the job on the item" && [ "$(cat "$D/chat-test.json")" = "$before" ] \
+[ "$rc" = 2 ] && [ -z "$out" ] && has "$(cat "$T/err")" "refused: item demo#30 is a build item moved by a lead session" && has "$(cat "$T/err")" "never for a build" \
+    && has "$(cat "$T/err")" "Pass --asked only if he asked you for this answer in his last message and it comes within about an hour" && has "$(cat "$T/err")" "drop --item or the line" && [ "$(cat "$D/chat-test.json")" = "$before" ] \
     && ok "add --item: an open item moved by a lead session is refused (exit 2, the rule and both ways out on stderr), the lines file is unchanged" || bad "lead refusal: rc=$rc out=[$out] err=[$(cat "$T/err")]"
 out=$($S add "Lead line" --item "demo#30" --asked --for chat-test 2>&1); rc=$?
 [ "$rc" = 0 ] && has "$out" "added (2 of 8 open)" && [ "$(printf '%s\n' "$out" | wc -l)" = 1 ] && ! has "$out" "refused" && ! has "$out" "only for an answer" && $S list --json --for chat-test | grep -q '"item": "demo#30"' \
