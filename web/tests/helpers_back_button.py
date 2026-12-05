@@ -2,6 +2,7 @@
 
 import json
 import time
+import urllib.request
 from urllib.parse import urlsplit
 
 from helpers_board_items_ui import BOARD, FAKE, NAMES, PIDS, stub, wait_for
@@ -22,6 +23,18 @@ STANDALONE = """(() => { const real = window.matchMedia.bind(window);
 # the list drawn, no layers of an earlier page still being walked back over (a reload with layers)
 READY = """typeof nav !== 'undefined' && !!nav.cur && nav.reload === 0 && document.querySelectorAll('#session-list .sess').length === %d""" % len(NAMES)
 
+# the same on the v3 page, whose sidebar lists the sessions as rail rows (Advanced on, which open_app saves for it)
+RAIL = "#v3-rail .v3-rail-row"
+READY_V3 = """typeof nav !== 'undefined' && !!nav.cur && nav.reload === 0 && document.querySelectorAll('%s').length === %d""" % (RAIL, len(NAMES))
+
+# set by open_app: the page the tests are on (the old one under /old/, or v3 at the root)
+ON_V3 = False
+
+
+def ready() -> str:
+    return READY_V3 if ON_V3 else READY
+
+
 # no history step in flight, and the drawer not mid-slide (.18 s; a tap meanwhile would land on it)
 SETTLED = """typeof nav === 'undefined' || (!nav.busy && nav.pending === null && nav.reload === 0
   && (() => { const r = document.getElementById("sidebar").getBoundingClientRect();
@@ -35,9 +48,14 @@ PAGE = """(() => typeof nav === 'undefined' ? { sala: false, href: location.href
   active: document.activeElement && (document.activeElement.id || document.activeElement.className) })()"""
 
 
-def open_app(browser, served, hash_: str, width: int = 390, standalone: bool = False, remembered: str | None = None) -> None:
+def open_app(browser, served, hash_: str, width: int = 390, standalone: bool = False, remembered: str | None = None, ui: str = "old/") -> None:
     """The sentinel first (its storage emptied, then `remembered` as the last view when given), then sala at `hash_`;
-    the page is ready (the list rendered, the record made)."""
+    the page is ready (the list rendered, the record made). `ui` is the page's path prefix: "old/" the old page, "" the v3 page."""
+    global ON_V3
+    ON_V3 = ui == "" and not browser.old   # a test marked old_page opens the old page for "/" too
+    if ON_V3:   # the v3 sidebar lists the sessions only with Advanced on
+        urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"v3Advanced": True}).encode(), method="PUT",
+                                                      headers={"Content-Type": "application/json"}), timeout=10).read()
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub(PIDS, BOARD)})
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": width <= 760})
@@ -47,8 +65,8 @@ def open_app(browser, served, hash_: str, width: int = 390, standalone: bool = F
     browser.send("Page.navigate", {"url": served["url"] + SENTINEL})
     assert wait_for(browser, f"location.pathname === {json.dumps(SENTINEL)}")
     browser.evaluate(f"localStorage.clear(); sessionStorage.clear(); {('localStorage.setItem(%s, %s);' % (json.dumps(LAST), json.dumps(remembered))) if remembered else ''} ''")
-    browser.send("Page.navigate", {"url": f"{served['url']}/old/{hash_}"})
-    assert wait_for(browser, READY)
+    browser.send("Page.navigate", {"url": f"{served['url']}/{ui}{hash_}"})
+    assert wait_for(browser, ready())
     # READY holds before the load event can have fired (under CPU load the document may still be 'interactive'), and a hash
     # set from outside before the load completes is a replace, not a push (HTML "navigate": a document not completely loaded
     # makes the navigation a replace): it would overwrite the launch entry the history assertions count on
@@ -68,7 +86,7 @@ def reload(browser, extra: str = "") -> None:
     old page, and a step taken meanwhile (a spy installed, a tap) is lost with it, or lands on a new page whose script has not wired
     its controls yet. browser.reload marks the old document first (window.__stale) and also waits for the new one to be loaded
     and past its first walk over the history."""
-    browser.reload(f"{READY} && ({extra})" if extra else READY)
+    browser.reload(f"{ready()} && ({extra})" if extra else ready())
 
 
 def view_of(url: str) -> str:
@@ -140,7 +158,7 @@ def wide_side(browser, sel: str) -> None:
     """On a wide window the sidebar is over the page and closed: a target in it is reached the way a person
     does, the pointer on the left edge brings it in; a target elsewhere with the pointer away from it, so the sidebar is
     not over the target (a sidebar pinned by a click stays, and is the test's own business)."""
-    if not browser.evaluate("innerWidth > 760"):
+    if ON_V3 or not browser.evaluate("innerWidth > 760"):   # the v3 sidebar is docked beside the page on a wide window: nothing to bring in
         return
     if browser.evaluate(f"!!document.querySelector({json.dumps(sel)}).closest('#sidebar')"):
         mouse_to(browser, 3, 400)
@@ -160,7 +178,7 @@ def tap(browser, sel: str) -> None:
 
 
 def row(name: str) -> str:
-    return f"#session-list .sess[href='old/s/{name}']"
+    return f"{RAIL}[href='s/{name}']" if ON_V3 else f"#session-list .sess[href='old/s/{name}']"
 
 
 def in_session(h: dict, name: str) -> None:

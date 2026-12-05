@@ -35,6 +35,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+import helpers_back_button as _hb
 from send_stub import spy_send
 from helpers_board_items_ui import BOARD, FAKE, NAMES, PIDS, stub, wait_for, wait_side
 from helpers_back_button import (
@@ -47,7 +48,7 @@ from helpers_back_button import (
     in_session,
     LAST,
     on_overview,
-    open_app,
+    open_app as _open_app,
     reload,
     row,
     SENTINEL,
@@ -55,6 +56,13 @@ from helpers_back_button import (
     tap,
     tap_at,
 )
+
+
+
+def open_app(*args, **kw) -> None:
+    """The page under test is the v3 page, served at the root (the helper's default is the old page under /old/)."""
+    _open_app(*args, ui="", **kw)
+
 
 APP_JS = Path(__file__).resolve().parents[1] / "src" / "sala_web" / "static" / "app.js"
 
@@ -66,12 +74,12 @@ def key(browser, k: str, code: int) -> None:
 
 
 def open_drawer(browser) -> None:
-    tap(browser, "#side-open")
+    tap(browser, "#v3-rail-open")
     wait_side(browser)
 
 
 def table(name: str) -> str:
-    return f"#sp-table a[href='old/s/{name}']"
+    return f"#sp-table a[href='{'s' if _hb.ON_V3 else 'old/s'}/{name}']"
 
 
 def one_entry(h: dict, view: str, layers=()) -> None:
@@ -95,7 +103,7 @@ def test_on_a_phone_the_sessions_and_the_overview_are_peer_views_of_one_entry_an
         one_entry(h, f"#s={name}")
     # the Overview is a peer view: the drawer's row replaces the entry too, the Overview's table opens a session the same way
     open_drawer(browser)
-    tap(browser, "#side-ovw")
+    tap(browser, "#sidebar a.v3-nav[href='overview']")
     h = hist(browser)
     on_overview(h)
     one_entry(h, "#sessions")
@@ -143,7 +151,7 @@ def test_back_closes_the_drawer_and_stays_and_a_row_tapped_in_it_leaves_no_stale
     open_drawer(browser)
     tap(browser, "#side-close")
     h = hist(browser)
-    assert not h["drawer"] and h["active"] == "side-open", h   # the focus back on the button that opened it
+    assert not h["drawer"] and h["active"] == "v3-rail-open", h   # the focus back on the button that opened it
     one_entry(h, f"#s={A}")
     # a row in the drawer: the drawer's entry is popped, the one entry is replaced; no stale entry is left under it
     open_drawer(browser)
@@ -228,7 +236,7 @@ def test_every_view_is_remembered_for_the_next_launch(served, browser):
     get = f"localStorage.getItem({json.dumps(LAST)})"
     assert browser.evaluate(get) == f"#s={A}"
     open_drawer(browser)
-    tap(browser, "#side-ovw")
+    tap(browser, "#sidebar a.v3-nav[href='overview']")
     assert browser.evaluate(get) == "#sessions"
     tap(browser, table(B))
     assert browser.evaluate(get) == f"#s={B}"
@@ -255,7 +263,7 @@ def test_an_older_address_set_from_outside_is_taken_as_the_browser_made_it_and_a
     in_session(h, B)
     assert h["entries"] == [f"#s={A}", f"#s={B}"] and h["i"] == 1 and h["state"]["layers"] == [], h
     # a link in the page (here put into the chat) is sala's: the entry is replaced, none added
-    browser.evaluate(f"""const a = document.createElement("a"); a.href = "old/s/{C}"; a.id = "probe-link"; a.textContent = "C";
+    browser.evaluate(f"""const a = document.createElement("a"); a.href = "s/{C}"; a.id = "probe-link"; a.textContent = "C";
       document.getElementById("chat").append(a); ''""")
     browser.evaluate("document.getElementById('probe-link').click(); ''")
     settle(browser)
@@ -334,7 +342,7 @@ def test_escape_closes_the_layer_and_then_has_nothing_to_close(served, browser):
     key(browser, "Escape", 27)
     h = hist(browser)
     in_session(h, A)
-    assert h["i"] == 0 and h["active"] == "side-open", h   # the focus back on the button that opened the drawer
+    assert h["i"] == 0 and h["active"] == "v3-rail-open", h   # the focus back on the button that opened the drawer
     key(browser, "Escape", 27)   # nothing open: nothing to close, nothing to leave
     assert not hist(browser)["left"]
 
@@ -394,7 +402,7 @@ def test_the_installed_app_at_a_tablet_or_desktop_width_replaces_like_a_phone(se
     h = hist(browser)
     in_session(h, C)
     one_entry(h, f"#s={C}")
-    tap(browser, "#side-ovw")
+    tap(browser, "#sidebar a.v3-nav[href='overview']")
     h = hist(browser)
     on_overview(h)
     one_entry(h, "#sessions")
@@ -416,8 +424,9 @@ def test_a_desktop_browser_pushes_a_view_per_entry_and_back_walks_the_sessions_v
     h = hist(browser)
     on_overview(h)
     assert not h["replace"], h
-    for name in (A, B, C):
-        tap(browser, row(name))   # the sidebar is static on a desktop: a row is a tap away
+    tap(browser, table(A))   # on the Overview v3's rail draws no session rows: its table opens a session
+    for name in (B, C):
+        tap(browser, row(name))   # the sidebar is docked on a desktop: a row is a tap away
     h = hist(browser)
     in_session(h, C)
     assert h["entries"] == ["#sessions", f"#s={A}", f"#s={B}", f"#s={C}"] and h["i"] == 3, h
@@ -429,7 +438,7 @@ def test_a_desktop_browser_pushes_a_view_per_entry_and_back_walks_the_sessions_v
     on_overview(back(browser))
     in_session(forward(browser), A)
     # the Overview is a view of its own and pushes too
-    tap(browser, "#side-ovw")
+    tap(browser, "#sidebar a.v3-nav[href='overview']")
     h = hist(browser)
     on_overview(h)
     assert h["entries"] == ["#sessions", f"#s={A}", "#sessions"] and h["i"] == 2, h   # the push cut the Forward entries
@@ -437,17 +446,24 @@ def test_a_desktop_browser_pushes_a_view_per_entry_and_back_walks_the_sessions_v
     # nothing is laid over the view in push mode (the items popover that was a layer here was removed): no layer in the record
     h = hist(browser)
     assert h["i"] == 1 and h["state"]["layers"] == [], h
+    # Get Help on the Overview: a view entry pushed from there
+    tap(browser, "#sidebar a.v3-nav[href='overview']")
+    tap(browser, "#sp-help")
+    h = hist(browser)
+    assert h["hash"] == "#s=help-session" and h["entries"][-2:] == ["#sessions", "#s=help-session"], h
+
+
+@pytest.mark.old_page   # v3 has no New session view (static/v3-advanced.js lists `#new` as "never"; in a browser run #side-new has no box on /)
+def test_the_new_session_page_is_a_view_with_a_link_of_its_own_in_push_mode(served, browser):
+    open_app(browser, served, "#sessions", width=1280)
+    tap(browser, table(A))
+    in_session(hist(browser), A)
     # the New session page is a view with a link of its own (/new, an entry in either mode), not a layer: Back returns from it
     tap(browser, "#side-new")
     h = hist(browser)
     assert h["newOpen"] and h["hash"] == "#new" and h["state"]["layers"] == [] and h["i"] == 2 and h["entries"][-1] == "#new" and not h["drawer"], h
     h = back(browser)
     assert not h["newOpen"] and h["i"] == 1 and h["hash"] == f"#s={A}", h
-    # Get Help on the Overview: a view entry pushed from there
-    tap(browser, "#side-ovw")
-    tap(browser, "#sp-help")
-    h = hist(browser)
-    assert h["hash"] == "#s=help-session" and h["entries"][-2:] == ["#sessions", "#s=help-session"], h
 
 
 def test_a_wide_browser_with_no_hash_opens_on_the_overview_by_replacing_the_launch_entry(served, browser):
@@ -466,7 +482,7 @@ def test_a_wide_browser_with_no_hash_opens_on_the_overview_by_replacing_the_laun
     on_overview(h)
     assert h["entries"] == ["#sessions"], h
     # the views pushed from it are entries over that base: Back walks them and returns to the Overview, then leaves
-    tap(browser, row(A))
+    tap(browser, table(A))
     h = hist(browser)
     in_session(h, A)
     assert h["entries"] == ["#sessions", f"#s={A}"] and h["i"] == 1, h
@@ -490,6 +506,7 @@ def test_a_phone_in_landscape_wider_than_the_drawer_layout_pushes_like_a_browser
     h = hist(browser)
     in_session(h, A)
     assert not h["replace"], h
+    tap(browser, "#v3-nav-sessions")   # below 1100 px v3's sidebar is the folded icon rail: its sessions icon opens it for this page
     tap(browser, row(B))
     h = hist(browser)
     in_session(h, B)
@@ -500,13 +517,13 @@ def test_a_phone_in_landscape_wider_than_the_drawer_layout_pushes_like_a_browser
 
 def test_modified_clicks_and_links_to_other_pages_are_the_browser_s(served, browser):
     open_app(browser, served, "#sessions")
-    assert wait_for(browser, "!!document.querySelector('#sp-table a[href^=\"old/s/\"]')")
+    assert wait_for(browser, "!!document.querySelector('#sp-table a[href^=\"s/\"]')")
     # a click is dispatched and what sala left of it read at the window (after sala's handler), then stopped there so
     # the browser opens nothing in the test
     probe = """((sel, init) => { const a = document.querySelector(sel); let left = null;
       window.addEventListener("click", (e) => { left = !e.defaultPrevented; e.preventDefault(); }, { once: true });
       a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0, ...init })); return left; })"""
-    link = f"#sp-table a[href='old/s/{A}']"
+    link = f"#sp-table a[href='s/{A}']"
     for init in ({"ctrlKey": True}, {"metaKey": True}, {"shiftKey": True}, {"altKey": True}):
         assert browser.evaluate(probe + f"({json.dumps(link)}, {json.dumps(init)})") is True, init   # the browser's: a new tab
     assert hist(browser)["entries"] == ["#sessions"]
@@ -518,8 +535,8 @@ def test_modified_clicks_and_links_to_other_pages_are_the_browser_s(served, brow
     assert h["past"] == [f"#s={A}"], h
 
 
-# the old page's own addresses are under /old/ (static/address.js): a link written without the prefix is the /v3 page's now (the server sends / and the old view paths there)
-REPLY_LINKS = {"bare": "old/#s=demo", "full": "{origin}/old/#s=demo", "overview": "old/#sessions", "path": "{origin}/old/s/demo", "page": "old/overview",
+# the v3 page's own addresses are at the root (static/address.js), written with the "#" form, the view's path or the full address
+REPLY_LINKS = {"bare": "#s=demo", "full": "{origin}/#s=demo", "overview": "#sessions", "path": "{origin}/s/demo", "page": "overview",
                "stack": "https://board.example.test/items/133", "gh": "https://github.com/example-org/salamander/pull/1",
                "api": "{origin}/api/sessions"}
 
@@ -568,6 +585,7 @@ def test_a_link_in_a_reply_to_sala_s_own_page_stays_in_sala(served, browser, wid
     assert h["past"] == want, h   # the sidebar click's history: a phone's one entry became the view, a browser pushed one
 
 
+@pytest.mark.old_page   # only the old page leaves a link without its "old/" prefix to the browser; on v3 those links are sala's (the test above)
 @pytest.mark.parametrize("width", [390, 1280])
 @pytest.mark.parametrize("link", ["#s=demo", "{origin}/#s=demo", "#sessions", "{origin}/s/demo", "overview"])
 def test_a_link_in_a_reply_written_without_the_old_page_s_prefix_is_the_browser_s_and_opens_the_new_page(served, browser, width, link):
@@ -604,7 +622,7 @@ def test_the_overview_link_keeps_working_at_both_widths(served, browser, width):
     # the Overview link (#sessions) from the deep link
     if width <= 760:
         open_drawer(browser)
-    tap(browser, "#side-ovw")
+    tap(browser, "#sidebar a.v3-nav[href='overview']")
     h = hist(browser)
     on_overview(h)
     if width <= 760:
@@ -645,7 +663,7 @@ def test_unsent_text_is_kept_per_session_and_the_composer_is_emptied_on_a_switch
     assert browser.evaluate(f"localStorage.getItem('salaweb.draft.{B}')") == "text for B"
     # the Overview round trip: the text is kept while it is shown and back after
     open_drawer(browser)
-    tap(browser, "#side-ovw")
+    tap(browser, "#sidebar a.v3-nav[href='overview']")
     assert browser.evaluate(f"localStorage.getItem('salaweb.draft.{A}')") == "draft for A 초안" and browser.evaluate("getText()") == ""
     tap(browser, table(A))
     assert browser.evaluate("getText()") == "draft for A 초안"
@@ -684,10 +702,3 @@ def test_a_draft_emptied_by_hand_is_dropped_and_one_of_the_first_build_is_carrie
     # capped, text only
     browser.evaluate("setText('y'.repeat(25000)); saveDraft(); ''")
     assert browser.evaluate(f"localStorage.getItem('salaweb.draft.{A}').length") == 20000
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
