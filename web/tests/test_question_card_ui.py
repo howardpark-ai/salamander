@@ -16,9 +16,11 @@ Runs in a headless Chromium when one is installed (conftest.py: `served`, `brows
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
+from test_v3_choice_ui import open_v3
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import api_chat, open_page
 from helpers_question_card_ui import check, choice, MEASURE, multi, serve_card
@@ -103,5 +105,13 @@ def test_the_card_goes_when_the_pane_shows_no_question(served, browser, monkeypa
     assert wait_for(browser, f"!document.querySelector('{CARD}')", 10.0)
 
 
-# Not ported: test_a_session_that_is_busy_has_no_card. test_v3_choice_ui::test_no_question_gives_no_card_and_a_session_that_does_not_wait_is_read_no_faster_than_the_old_page_reads_it
-# opens a session that does not wait and asserts no card and a hidden box.
+# A session whose status is "busy" has no card even when its dialog would answer one: dialogcard.js's modeOf gives it no mode, so nothing polls the dialog.
+# Waits past the slowest poll (the idle pace, 5 s), so a card that would be drawn has been.
+@pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
+def test_a_session_that_is_busy_has_no_card(served, browser, monkeypatch):
+    open_v3(browser, served, monkeypatch, (390, 844), choice(2))
+    assert wait_for(browser, "document.getElementById('v3-choice') !== null", 20.0)
+    time.sleep(7.0)
+    assert browser.evaluate("document.querySelectorAll('#v3-choice > .q-card').length") == 0
+    assert browser.evaluate("document.getElementById('v3-choice').hidden")
+    assert browser.evaluate("window.__gets.length") == 0

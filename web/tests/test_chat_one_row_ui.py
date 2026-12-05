@@ -53,7 +53,7 @@ def test_a_tap_changes_neither_the_box_nor_the_font_of_a_row_and_a_frame_that_sa
     frames.first["1"] = {"state": "closed", "height": 200}
     open_v3_answer(browser, served, monkeypatch, [frames.row(1), frames.row(2, "Pick a venue")], size)
     first, second = look(browser, 1), look(browser, 2)
-    assert first["font"] == second["font"] and first["row"][1] == second["row"][1], (first, second)
+    assert first["font"] == second["font"] == "13px 600 20px" and first["row"][1] == second["row"][1], (first, second)
     title(browser, 1)
     ready(frames, "1")
     wait(browser, f"{row(1)}.classList.contains('ans-plain')")
