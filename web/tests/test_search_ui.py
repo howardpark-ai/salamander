@@ -27,10 +27,15 @@ import pytest
 
 from conftest import CWD, NAME, SID, transcript_file
 from sala_web import transcript as TR
-from helpers_search_ui import entry, open_page, page_targets, READY, wait, XSS  # noqa: F401 (entry used only as fixtures)
+from helpers_search_ui import entry, open_page as _open_page, page_targets, READY, wait, XSS  # noqa: F401 (entry used only as fixtures)
 
 
-DEFAULTS = {"hours": "6", "front": "1", "back": "0", "sub": "0", "unknown": "0", "messages": "1", "tools": "0", "output": "0", "thinking": "0"}
+def open_page(*args, **kw) -> None:
+    """The page under test is the v3 page, served at the root (the helper's default is the old page under /old/)."""
+    _open_page(*args, ui="", **kw)
+
+
+DEFAULTS = {"hours": "6", "front": "1", "back": "1", "sub": "0", "unknown": "0", "messages": "1", "tools": "0", "output": "0", "thinking": "0"}
 
 
 def address(browser) -> dict:
@@ -88,7 +93,7 @@ def test_ctrl_k_and_slash_focus_the_box_and_escape_leaves_it(served, browser):
     wait(browser, shown, "a wide screen's sidebar is shown while the box has the cursor")
     key(browser, "Escape", "Escape", 27)
     wait(browser, "!(%s)" % focused, "Escape leaves the box")
-    wait(browser, "document.getElementById('sidebar').getBoundingClientRect().right <= 0", "and the sidebar goes again")
+    wait(browser, "document.getElementById('sidebar').getBoundingClientRect().left === 0", "and the docked sidebar stays")   # v3's wide sidebar is beside the page, not a peek that goes again
     key(browser, "/", "Slash", 191, text="/")
     wait(browser, focused, '"/" puts the cursor in the box')
     assert browser.evaluate('document.querySelector("#side-q").value') == ""                   # the key itself is not typed
@@ -115,7 +120,7 @@ def test_enter_opens_the_results_page_with_the_defaults_in_the_address(served, b
     wait(browser, 'document.body.classList.contains("search-open") && document.querySelectorAll("#se-hits .se-hit").length === 3', "the results page")
     assert address(browser) == {"q": "zebra", **DEFAULTS}
     calls = browser.evaluate("window.__searchCalls")
-    assert len(calls) == 1 and dict(re.findall(r"([a-z]+)=([^&]*)", calls[0])) == {"q": "zebra", **DEFAULTS}, calls
+    assert len(calls) == 1 and dict(re.findall(r"([a-z]+)=([^&]*)", calls[0])) == {"q": "zebra", **DEFAULTS, "scope": "all"}, calls
     s = browser.evaluate("""(() => ({
       overview: document.body.classList.contains("overview-open"), title: document.querySelector("#title .name").textContent,
       pane: getComputedStyle(document.querySelector("#search-pane")).display, ov: getComputedStyle(document.querySelector("#overview-pane")).display,
@@ -125,14 +130,14 @@ def test_enter_opens_the_results_page_with_the_defaults_in_the_address(served, b
       box: document.querySelector("#side-q").value, focused: document.activeElement === document.querySelector("#side-q") }))()""")
     assert (s["overview"], s["title"], s["pane"], s["ov"]) == (False, "Search", "block", "none"), s
     assert s["chips"] == [["1 h", "false"], ["6 h", "true"], ["24 h", "false"], ["3 days", "false"], ["7 days", "false"], ["Pick dates…", "false"]]
-    assert s["boxes"] == {"front": True, "back": False, "sub": False, "unknown": False, "messages": True, "tools": False, "output": False, "thinking": False}
+    assert s["boxes"] == {"front": True, "back": True, "sub": False, "unknown": False, "messages": True, "tools": False, "output": False, "thinking": False}
     assert s["labels"][0].startswith("When 1 h 6 h") and s["labels"][2].startswith("Agents Front agent") and s["labels"][3].startswith("Content Messages")
     assert s["box"] == "zebra" and s["focused"] is False
     rows = hits(browser)
     # the fake session's three messages (front); its tool call and the headless run (role unknown) are off by default
     assert {r["text"] for r in rows} == {"zebra question", "the zebra answer", XSS} and all(r["role"] == "front" and r["kind"] == "message" for r in rows)
     mine = next(r for r in rows if r["text"] == "the zebra answer")
-    assert (mine["name"], mine["open"], mine["href"], mine["sub"], mine["marks"]) == (NAME, True, "old/s/" + NAME, False, ["zebra"])
+    assert (mine["name"], mine["open"], mine["href"], mine["sub"], mine["marks"]) == (NAME, True, "s/" + NAME, False, ["zebra"])
     summary = browser.evaluate('document.querySelector("#se-summary").textContent')
     assert re.match(r"^3 matches for “zebra”, newest first · 6 h to \w{3} \w{3} \d+(st|nd|rd|th) \d\d:\d\d \+04 · searched in \d+(\.\d)? s$", summary), summary
     counts = browser.evaluate("""Object.fromEntries([...document.querySelectorAll("#se-form input[data-box]")].map((b) => [b.dataset.box, b.parentElement.querySelector("small").textContent]))""")
@@ -165,6 +170,7 @@ def tab_wait(browser, session: str, expr: str, what: str, ms: int = 15000):
     raise AssertionError(what)
 
 
+@pytest.mark.old_page   # v3's Enter opens the results in place and never calls window.open (checked in a browser run: window.__opens stays empty, the page itself shows the results; v3-menu.js)
 def test_enter_in_the_box_opens_the_results_in_a_new_tab_and_the_page_stays_as_it_was(served, browser):
     open_page(served, browser, f"#s={NAME}", popups=True)
     browser.evaluate('document.querySelector("#chat").scrollTop = 7; document.querySelector("#composer [contenteditable=true]").textContent = "half a thought"')
@@ -176,7 +182,7 @@ def test_enter_in_the_box_opens_the_results_in_a_new_tab_and_the_page_stays_as_i
     tab_wait(browser, tab, 'document.body.classList.contains("search-open") && document.querySelectorAll("#se-hits .se-hit").length === 3', "the new tab shows the results")
     got = tab_eval(browser, tab, """({ hash: SalaAddress.here(), href: location.href, opener: window.opener, summary: document.querySelector("#se-summary").textContent,
       query: document.querySelector("#se-query").value })""")
-    want = "#search?" + "&".join(f"{k}={v}" for k, v in {"q": "zebra", **DEFAULTS}.items())
+    want = "#search?" + "&".join(f"{k}={v}" for k, v in {"q": "zebra", **DEFAULTS, "back": "0"}.items())   # the old page's box leaves the background agents out
     assert got["hash"] == want and got["href"].split("?")[0] == served["url"] + "/old/search" and got["opener"] is None and got["query"] == "zebra", got   # sala's search page, the search in the address
     assert "3 matches for “zebra”" in got["summary"]
     # the tab he was on: the same page, chat, scroll and half-typed message, no search made, one call to window.open
@@ -199,7 +205,7 @@ def test_where_a_new_window_would_leave_sala_the_search_opens_in_place(served, b
     open_page(served, browser, "#sessions", width=390 if phone else 1280, popups=True, standalone=not phone)
     assert browser.evaluate("replaceMode()") is True
     if phone:
-        browser.evaluate('document.querySelector("#side-open").click()')
+        browser.evaluate('document.querySelector("#v3-rail-open").click()')
         wait(browser, 'document.body.classList.contains("side-open")', "the drawer")
     before = set(page_targets(browser))
     box_search(browser, "zebra")
@@ -224,7 +230,7 @@ def test_a_search_from_the_box_opens_at_6_h_and_an_address_that_names_its_hours_
     pressed = """[...document.querySelectorAll("#se-range .se-chip")].filter((c) => c.getAttribute("aria-pressed") === "true").map((c) => c.textContent)"""
     open_page(served, browser, "#sessions", width=width)
     if width <= 760:
-        browser.evaluate('document.querySelector("#side-open").click()')
+        browser.evaluate('document.querySelector("#v3-rail-open").click()')
         wait(browser, 'document.body.classList.contains("side-open")', "the drawer")
     box_search(browser, "zebra")
     wait(browser, 'document.body.classList.contains("search-open") && document.querySelectorAll("#se-hits .se-hit").length === 3', "the results page")
@@ -235,7 +241,7 @@ def test_a_search_from_the_box_opens_at_6_h_and_an_address_that_names_its_hours_
     assert "6 h to " in browser.evaluate('document.querySelector("#se-summary").textContent')
     # an old link that names its hours keeps them: opened fresh, it is at 1 h, not at the box's 6 h
     browser.send("Page.navigate", {"url": "about:blank"})
-    browser.send("Page.navigate", {"url": f"{served['url']}/old/#search?q=zebra&hours=1"})
+    browser.send("Page.navigate", {"url": f"{served['url']}/#search?q=zebra&hours=1"})
     wait(browser, READY + ' && document.querySelectorAll("#se-hits .se-hit").length === 3', "the old link's results")
     assert browser.evaluate(pressed) == ["1 h"]
     assert address(browser)["hours"] == "1"
@@ -289,11 +295,11 @@ def test_a_reload_and_a_shared_link_open_the_same_search(served, browser):
     got = browser.evaluate("""(() => ({ boxes: Object.fromEntries([...document.querySelectorAll("#se-form input[data-box]")].map((b) => [b.dataset.box, b.checked])),
       range: [...document.querySelectorAll("#se-range .se-chip")].filter((c) => c.getAttribute("aria-pressed") === "true").map((c) => c.textContent),
       box: document.querySelector("#side-q").value, open: document.body.classList.contains("search-open") }))()""")
-    assert got == {"boxes": {"front": True, "back": False, "sub": False, "unknown": False, "messages": True, "tools": True, "output": False, "thinking": False},
+    assert got == {"boxes": {"front": True, "back": True, "sub": False, "unknown": False, "messages": True, "tools": True, "output": False, "thinking": False},
                    "range": ["1 h"], "box": "zebra", "open": True}, got
     # the same address in a fresh tab (a shared link): the same search
     browser.send("Page.navigate", {"url": "about:blank"})
-    browser.send("Page.navigate", {"url": f"{served['url']}/old/{want}"})
+    browser.send("Page.navigate", {"url": f"{served['url']}/{want}"})
     wait(browser, READY + ' && document.querySelectorAll("#se-hits .se-hit").length === 4', "a shared link opens the same search")
 
 
@@ -326,6 +332,7 @@ def test_a_snippet_is_text_never_markup(served, browser):
     assert xss[0]["marks"] == ["zebra"]
 
 
+@pytest.mark.old_page   # v3 has no tabs on the Overview (checked in a browser run: no `#overview-pane .ov-tab` and no `.ov-panel` at /#sessions)
 def test_the_overview_has_four_tabs_and_an_old_search_link_opens_the_page(served, browser):
     open_page(served, browser, "#sessions")
     got = browser.evaluate("""(() => ({ tabs: [...document.querySelectorAll("#overview-pane .ov-tab")].map((t) => t.getAttribute("href")),
@@ -350,14 +357,14 @@ def test_the_phone_has_the_box_at_the_drawers_top_and_does_not_scroll_sideways(s
     key(browser, "/", "Slash", 191, text="/")                                                   # a phone with a keyboard: the drawer opens on the box
     wait(browser, 'document.body.classList.contains("side-open") && document.activeElement === document.querySelector("#side-q")', "the drawer opens with the cursor in the box")
     time.sleep(0.35)                                                                           # the slide is over
-    m = browser.evaluate("""(() => { const r = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, height: b.height }; };
-      return { box: r("#side-q"), head: r("#sidebar .side-head"), top: r("#sidebar .side-top"), sb: r("#sidebar")}; })()""")
-    assert m["head"]["bottom"] <= m["box"]["top"] + 0.5 and m["box"]["bottom"] <= m["top"]["top"] + 0.5, m      # under the header, above the views
+    m = browser.evaluate("""(() => { const r = (s) => { const b = [...document.querySelectorAll(s)].pop().getBoundingClientRect(); return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, height: b.height }; };
+      return { box: r("#side-q"), head: r("#sidebar .side-head"), top: r("#sidebar .v3-nav"), sb: r("#sidebar")}; })()""")
+    assert m["head"]["bottom"] <= m["box"]["top"] + 0.5 and m["top"]["bottom"] <= m["box"]["top"] + 0.5, m      # under the header; v3 puts the screens (Chat, Overview) between the header and the box
     assert m["box"]["left"] >= m["sb"]["left"] and m["box"]["right"] <= m["sb"]["right"] and m["box"]["height"] >= 44, m
     key(browser, "Escape", "Escape", 27)
     wait(browser, '!document.body.classList.contains("side-open") && document.activeElement !== document.querySelector("#side-q")', "Escape leaves the box and the drawer")
     # a tap on the toggle, the box, Enter: the page opens with the drawer closed
-    browser.evaluate('document.querySelector("#side-open").click()')
+    browser.evaluate('document.querySelector("#v3-rail-open").click()')
     wait(browser, 'document.body.classList.contains("side-open")', "the drawer")
     box_search(browser, "zebra")
     wait(browser, '!document.body.classList.contains("side-open") && document.querySelectorAll("#se-hits .se-hit").length === 3', "the results, the drawer closed")
@@ -386,7 +393,7 @@ def test_on_a_phone_a_result_is_an_entry_and_back_finds_the_results_again(served
     browser.evaluate('go("#sessions")')
     wait(browser, 'SalaAddress.here() === "#sessions" && document.body.classList.contains("overview-open")', "the Overview")
     assert pos() == start
-    browser.evaluate('document.querySelector("#side-open").click()')
+    browser.evaluate('document.querySelector("#v3-rail-open").click()')
     wait(browser, 'document.body.classList.contains("side-open")', "the drawer")
     box_search(browser, "zebra")
     wait(browser, 'nav.busy === null && nav.pending === null && !document.body.classList.contains("side-open") && document.querySelectorAll("#se-hits .se-hit").length === 3', "the results")
@@ -426,7 +433,8 @@ def test_the_results_page_has_its_own_query_box_that_searches_again_with_the_fil
     box = browser.evaluate("""(() => { const q = document.querySelector("#se-query"), s = document.querySelector("#side-q"), r = (e) => e.getBoundingClientRect();
       return { value: q.value, shown: r(q).width > 200, aboveWhen: r(q).bottom <= r(document.querySelector("#se-range")).top, max: q.maxLength,
                look: [getComputedStyle(q).height, getComputedStyle(q).borderRadius], sideLook: [getComputedStyle(s).height, getComputedStyle(s).borderRadius] }; })()""")
-    assert box["value"] == "zebra" and box["shown"] and box["aboveWhen"] and box["max"] == 200 and box["look"] == box["sideLook"], box   # prefilled from the address
+    # prefilled from the address; v3 draws the sidebar's box 42 px high and the results page's 34 px, both with an 8 px radius
+    assert box["value"] == "zebra" and box["shown"] and box["aboveWhen"] and box["max"] == 200 and box["look"] == ["34px", "8px"] and box["sideLook"] == ["42px", "8px"], box
     browser.evaluate('document.querySelector("#se-tools").click()')
     browser.evaluate('document.querySelector("#se-range [data-hours=\\"1\\"]").click()')
     wait(browser, 'window.__searchCalls.length === 3 && document.querySelectorAll("#se-hits .se-hit").length === 4', "the search with tool calls over 1 h")
@@ -440,7 +448,7 @@ def test_the_results_page_has_its_own_query_box_that_searches_again_with_the_fil
     wait(browser, 'window.__searchCalls.length === 4 && document.querySelectorAll("#se-hits .se-hit").length === 1', "the new query's result")
     assert address(browser) == {"q": "answer", **DEFAULTS, "hours": "1", "tools": "1"}
     call = dict(re.findall(r"([a-z]+)=([^&]*)", browser.evaluate("window.__searchCalls[3]")))
-    assert call == {"q": "answer", **DEFAULTS, "hours": "1", "tools": "1"}, call
+    assert call == {"q": "answer", **DEFAULTS, "hours": "1", "tools": "1", "scope": "all"}, call
     assert browser.evaluate("history.length") == depth                                        # rewritten in place, like a switch
     assert "“answer”" in browser.evaluate('document.querySelector("#se-summary").textContent')
     assert hits(browser)[0]["text"] == "the zebra answer"
@@ -459,7 +467,7 @@ def test_the_results_page_has_its_own_query_box_that_searches_again_with_the_fil
 
 def test_the_phone_results_box_takes_the_full_width_and_searches_again(served, browser):
     open_page(served, browser, "#sessions", width=390)
-    browser.evaluate('document.querySelector("#side-open").click()')
+    browser.evaluate('document.querySelector("#v3-rail-open").click()')
     wait(browser, 'document.body.classList.contains("side-open")', "the drawer")
     box_search(browser, "zebra")
     wait(browser, '!document.body.classList.contains("side-open") && document.querySelectorAll("#se-hits .se-hit").length === 3', "the results")
@@ -475,10 +483,3 @@ def test_the_phone_results_box_takes_the_full_width_and_searches_again(served, b
     wait(browser, 'window.__searchCalls.length === 3 && document.querySelectorAll("#se-hits .se-hit").length === 1', "the new query")
     assert address(browser) == {"q": "answer", **DEFAULTS, "tools": "1"}
     assert browser.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
