@@ -1758,12 +1758,12 @@ function nsPickNew() {
   nsRenderProjects(); nsSuggest(); nsValidate();
   if (fromEnter) nsEl.summary.focus({ preventScroll: true });
 }
-/* The agent's name (a random name such as -pink, never a lead's -engineer; before that, a project's name in a scope proposed a name made of the scope and the project, which could already exist):
-   the prefix is the project's REAL one: its lead's name without -engineer, else what all its agents' names share (projects/lamp,
+/* The agent's name (a random name such as -pink, never -main; before that, a project's name in a scope proposed a name made of the scope and the project, which could already exist):
+   the prefix is the project's REAL one: its main agent's name without -main, else what all its agents' names share (projects/lamp,
    listed under example, is example-lamp), else stackshot's page-name rule for a project with no agent (<scope>-<slug>: a new project,
-   or one listed with none). The name is `<prefix>-<word>`, a word picked at random; the form makes no -engineer. sala picks it (`sala spawn --suggest-name … --prefix`, which skips a tmux session, a
+   or one listed with none). The name is `<prefix>-<word>`, a word picked at random; the form makes no -main. sala picks it (`sala spawn --suggest-name … --prefix`, which skips a tmux session, a
    running claude and any agent on a project's map in stackshot's record), and this page asks again when the answer is a name it
-   knows to be taken (a running session, an agent of any project in the lists it has loaded) or an -engineer for a project that has
+   knows to be taken (a running session, an agent of any project in the lists it has loaded) or a -main for a project that has
    agents; if sala cannot be asked, the page picks the word itself from the same rule. */
 const NS_WORDS = ["fox", "lark", "wren", "moss", "ember", "flint", "slate", "quill", "cairn", "drift", "glade", "tide", "vane", "reed", "birch",
   "heron", "otter", "sable", "thorn", "vale", "amber", "crest", "fern", "gorse", "haven", "ivy", "juniper", "kelp", "larch",

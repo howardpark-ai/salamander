@@ -54,7 +54,7 @@ priority and the icons fold into the menu as on a phone; `tests/test_header_fold
 opened a sheet listing the items; the Overview's Agents table had the same count in red, opening the same sheet. All three
 were removed because open items are read on the board, not on this page (the sheet, its lists and tags, and the pieces only they used:
 `placePopover`, the lists in `static/shared.js`, the history layer of the sheet). The 43 px the button took went to the name and
-the fold: on a 360 px phone a short name keeps Shell in the bar and "demo-docs-engineer" keeps its status badge (`tests/test_header_fold.py`,
+the fold: on a 360 px phone a short name keeps Shell in the bar and "demo-docs-main" keeps its status badge (`tests/test_header_fold.py`,
 `tests/test_header_layout.py`). Reload, the badge and the ⋯ button are hidden in the Overview, where no session is open (the
 Overview has its own Reload).
 
