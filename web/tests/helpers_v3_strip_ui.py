@@ -18,8 +18,6 @@ LONGEST = "Decide which venue the whole group books for the autumn offsite, then
 
 FRAME_ORIGIN = "http://127.0.0.1:1"          # nothing listens: the row's frame is made, and loads nothing
 
-RESULT = "https://example.com/results/4"
-
 # api/chat (the strip) answers window.__chat, which a test changes; the rest of the page talks to the real server
 STUB = """(() => { if (window.top !== window) return; const real = window.fetch.bind(window); window.__chat = %s;
   window.fetch = (u, o) => String(u) === 'api/chat' ? Promise.resolve(new Response(JSON.stringify(window.__chat), { headers: { 'Content-Type': 'application/json' } })) : real(u, o); })()"""
@@ -27,14 +25,13 @@ STUB = """(() => { if (window.top !== window) return; const real = window.fetch.
 
 def world(now: int) -> dict:
     """Two moves (the first can be answered: its address is a board item's page), three lines of the second list (one of them with the longest title and
-    one with no board item) and one done line."""
+    one with no board item)."""
     return api_chat(
         waiting=[{"id": "demo#5", "subject": "Approve the demo budget", "url": FRAME_ORIGIN + "/items/5"},
                  {"id": "demo#6", "subject": "Pick a venue", "url": "https://example.com/moves/6"}],
         motion=[{"text": LONGEST, "at": now - 7200, "item": {"id": "demo#7", "url": "https://example.com/moves/7"}},
                 {"text": "Book the room", "at": now - 300, "item": {"id": "demo#8", "url": "https://example.com/moves/8"}},
-                {"text": "Draw slide 4", "at": now - 20}],
-        mine=[{"text": "Compare the two venues", "at": now - 900, "done": now - 600, "link": RESULT}])
+                {"text": "Draw slide 4", "at": now - 20}])
 
 
 def open_v3(browser, served, monkeypatch, size, dark=False, path="v3/chat", doc=None) -> None:
@@ -56,3 +53,27 @@ def open_list(browser, tab: str) -> None:
     click(browser, tab)
     panel = "chat-strip-wait-panel" if tab == MOVE_TAB else "chat-strip-onit-panel"
     assert wait_for(browser, f"!document.getElementById('{panel}').hidden", 10.0)
+
+
+def cap_lists(browser, vh: int = 40) -> None:
+    """Gives each open list the height the strip's own rule means it to have (style.css: `#chat-strip-wait { max-height: 40vh }`). On v3 the strip is a subgrid in the bar and
+    that cap does not bound its rows (a list of 11 rows is 800 px high at 844 px, the bar taller than the window and the list never scrolls), so a test of what a scrolled
+    list keeps puts the cap on the panels itself."""
+    browser.evaluate("(() => { const s = document.createElement('style'); s.id = 'cap-lists'; "
+                     f"s.textContent = '#chat-strip-wait-panel, #chat-strip-onit-panel {{ max-height: {vh}vh !important; }}'; document.head.append(s); return ''; }})()")
+
+
+def open_answer_v3(browser, served, monkeypatch, waiting: list[dict], replies=("Nothing new to report.",), size=PHONE, timing: dict | None = None, listed: bool = True) -> None:
+    """open_answer (helpers_chat_answer_ui) on v3: the chat view `v3/chat` with `waiting` as the first list (opened unless `listed` is False) and `replies` in its thread."""
+    from helpers_chat_answer_ui import ROWS, TIMING, talk
+    from helpers_chat_layer_ui import write
+    write(served, *talk(*replies))
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB % json.dumps(api_chat(waiting=waiting))})
+    if timing:
+        browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": TIMING % json.dumps(timing)})
+    open_page(browser, served, monkeypatch, size, hash_="v3/chat", layer=True)
+    assert wait_for(browser, f"!document.querySelector('#chat-strip').hidden && {ROWS}.length === {len(waiting)}", 15.0)
+    if waiting and listed:
+        assert wait_for(browser, "!document.querySelector('#chat-strip-wait').hidden", 15.0)
+        open_list(browser, MOVE_TAB)

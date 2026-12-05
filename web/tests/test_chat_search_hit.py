@@ -89,7 +89,7 @@ def test_a_message_before_a_compaction_boundary_is_found_and_opens_in_place(serv
     assert ls[0]["uuid"] in walk_back(served, 2)
 
 
-def test_a_reply_of_a_peer_turn_is_found_in_the_thread_and_answered_on_its_own(served, monkeypatch):
+def test_a_message_the_thread_keeps_back_is_found_and_answered_on_its_own(served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
     ls = lines()
@@ -97,8 +97,8 @@ def test_a_reply_of_a_peer_turn_is_found_in_the_thread_and_answered_on_its_own(s
     after, before = only(served, "charging records"), only(served, "wallet ping")     # after and before the boundary
     for hit, want in ((after, ls[9]), (before, ls[3])):
         assert hit["uuid"] == want["uuid"] and isinstance(hit["pos"], int)
-        assert hit["uuid"] in walk_back(served, 3), "every reply shows in the thread, a peer turn's too"
-        assert hit["uuid"] in [m["uuid"] for m in get(f"{base(served)}?around={hit['pos']}&replies=1")[2]["messages"]]
+        assert hit["uuid"] not in walk_back(served, 3), "kept back: no page of the thread holds it"
+        assert hit["uuid"] not in [m["uuid"] for m in get(f"{base(served)}?around={hit['pos']}&replies=1")[2]["messages"]]
         status, headers, d = get(f"{base(served)}?entry={hit['pos']}&replies=1")
         assert status == 200 and d["entry"] is True and d["session"] == NAME and "no-store" in headers["cache-control"]
         assert [m["uuid"] for m in d["messages"]] == [hit["uuid"]]

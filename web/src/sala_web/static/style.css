@@ -465,17 +465,17 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
    through. The 2 px of its own padding keep the top of the first row's tap area inside the list. */
 #chat-strip-wait .wait[role="tabpanel"] { margin-top: 4px; padding-top: 2px; }
 #chat-strip-wait .wait-list { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-/* ONE KIND OF ROW for both lists (a move, a done line, a line of the second list): a card of TWO LINES (see .wait-line) at the size of a done line (13px / 20px, the title 600, the label 12px), with
-   8px of room above and below. A bar at its left edge says which kind: the owner's move, a done line, and for the second list the grey of a line that is on its way (amber
+/* ONE KIND OF ROW for both lists (a move, a line of the second list): a card of TWO LINES (see .wait-line: 13px / 20px, the title 600, the label 12px), with
+   8px of room above and below. A bar at its left edge says which kind: the owner's move, and for the second list the grey of a line that is on its way (amber
    when it is late, red past that). The line is a grid of two rows that never wraps: the label (the item's number, when the row has an item) and the title (cut with an ellipsis
-   when it is too long) first, then what the row says or does (the done mark and result, the buttons, the since text, the state word and the arrow of a row that can
+   when it is too long) first, then what the row says or does (the buttons, the since text, the state word and the arrow of a row that can
    open), each at its own size, none cut off. The body of a row that opens (chatanswer.js) is under the line. */
 /* a row is a card on the panel: its fill is the text colour mixed 10% into the panel's, so it is darker than the panel in light (about 1.22:1) and lighter in dark (about 1.3:1) */
 #chat-strip-wait { --strip-row: color-mix(in srgb, var(--text) 10%, var(--panel)); --strip-row-hover: color-mix(in srgb, var(--text) 16%, var(--panel)); }
 /* the words inside a card: the page's muted, faint, link, warn and waiting pulled --strip-pull of the way to --text, for the card's scope only (the page-wide tokens stay) */
 #chat-strip-wait { --strip-muted: color-mix(in srgb, var(--text) var(--strip-pull), var(--muted)); --strip-faint: color-mix(in srgb, var(--text) var(--strip-pull), var(--faint)); --strip-link: color-mix(in srgb, var(--text) var(--strip-pull), var(--link)); --strip-warn: color-mix(in srgb, var(--text) var(--strip-pull), var(--warn)); --strip-waiting: color-mix(in srgb, var(--text) var(--strip-pull), var(--waiting)); }
 #chat-strip-wait .wait-row { --muted: var(--strip-muted); --faint: var(--strip-faint); --link: var(--strip-link); --warn: var(--strip-warn); --waiting: var(--strip-waiting); --bar: var(--accent); position: relative; flex: none; box-sizing: border-box; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-left: 3px solid var(--bar); border-radius: 8px; background: var(--strip-row); color: var(--text); }
-#chat-strip-wait .wait-row:is(.mine-row, .ans-done) { --bar: var(--idle); }
+#chat-strip-wait .wait-row.ans-done { --bar: var(--idle); }
 #chat-strip-wait .back-row { --bar: var(--muted); }
 #chat-strip-wait .back-row.ready { --bar: var(--accent); cursor: pointer; }
 #chat-strip-wait .back-row.ready:hover { background: var(--strip-row-hover); }
@@ -489,8 +489,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .back-state.tapped { font-weight: 400; color: var(--muted); }
 #chat-strip-wait .back-row.late { --bar: var(--warn); }
 #chat-strip-wait .back-row.red { --bar: var(--waiting); }
-/* TWO ROWS (a grid): row 1 is the item's number (never cut, never wrapped), the "new" tag and what the row says (the since text, a done line's mark, result and
-   buttons, the state word), all on one baseline and packed to the left; row 2 is the title alone, cut with an ellipsis when it is too long. The arrow of a row that
+/* TWO ROWS (a grid): row 1 is the item's number (never cut, never wrapped), the "new" tag and what the row says (the since text, the buttons, the state word), all on one baseline and packed to the left; row 2 is the title alone, cut with an ellipsis when it is too long. The arrow of a row that
    can open is at the right end, centred between the two rows. The .wait-subj wrapper spans both rows and is a subgrid, so its number, title and tag sit in the line's own tracks, and what follows them in row 1 (the since text) packs after the tag. */
 #chat-strip-wait .wait-line { display: grid; grid-template-columns: auto auto auto auto minmax(0, 1fr) auto; grid-template-rows: 20px 20px; align-items: baseline; min-width: 0; }
 #chat-strip-wait .wait-subj { grid-column: 1 / 6; grid-row: 1 / 3; display: grid; grid-template-columns: subgrid; grid-template-rows: subgrid; align-items: baseline; min-width: 0; font-size: 13px; font-weight: 600; line-height: 20px; }
@@ -501,24 +500,13 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .wait-subj .wait-link, #chat-strip-wait .wait-subj .wait-link:hover { text-decoration: none; }   /* a row's title is a link by its place and its cursor, with no line under it; the result link keeps its line */
 #chat-strip-wait .new { grid-column: 2; grid-row: 1; margin-inline-end: 8px; display: inline-block; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 20px; padding: 0 8px; border-radius: 999px; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
 #chat-strip-wait .wait-err { font-size: 12px; color: var(--warn); overflow-wrap: anywhere; }
-/* what a row says or does at the end of its line: a done line's mark, its result (a link or a jump), and its reply and confirm buttons; the second list's since text */
+/* what a row says or does at the end of its line: the second list's since text and a ready row's buttons */
 #chat-strip-wait .wait-meta { grid-column: 3; grid-row: 1; margin-inline-end: 8px; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; font-weight: 400; line-height: 20px; white-space: nowrap; color: var(--muted); }
 #chat-strip-wait .back-row .wait-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#chat-strip-wait .mine-state { flex: none; }
-#chat-strip-wait .mine-result { flex: none; font-size: 12px; line-height: 20px; background: none; border: 0; padding: 0; cursor: pointer; font-family: inherit; }
-#chat-strip-wait .mine-acts { flex: none; display: flex; gap: 8px; }
-#chat-strip-wait :is(.mine-reply, .mine-confirm, .tap-cancel) { padding: 2px 8px; font-size: 12px; line-height: 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text); cursor: pointer; }
-#chat-strip-wait :is(.mine-reply, .mine-confirm, .tap-cancel):hover { background: var(--hover); }
-#chat-strip-wait :is(.mine-reply, .mine-confirm, .tap-cancel):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* a strip too narrow for the whole line (a phone's): the title is cut first; then the done mark and the result become a sign each (the words stay in the page for a
-   screen reader: a font size of 0 hides nothing from it), so the buttons are never cut off and nothing wraps */
+#chat-strip-wait .tap-cancel { padding: 2px 8px; font-size: 12px; line-height: 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text); cursor: pointer; }
+#chat-strip-wait .tap-cancel:hover { background: var(--hover); }
+#chat-strip-wait .tap-cancel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #chat-strip-wait .wait { container-type: inline-size; }
-@container (max-width: 560px) {
-  #chat-strip-wait .mine-state { font-size: 0; height: 20px; overflow: hidden; }
-  #chat-strip-wait .mine-state::before { content: "\2713"; font-size: 12px; line-height: 20px; color: var(--idle); }
-  #chat-strip-wait .mine-result { font-size: 0; height: 20px; line-height: 20px; }
-  #chat-strip-wait .mine-result::before { content: "\2197"; font-size: 12px; line-height: 20px; color: var(--link); }
-}
 #chat-strip-wait .wait-err:empty { display: none; }
 #chat-strip-wait .wait-meta .late { font-weight: 600; color: var(--warn); }
 #chat-strip-wait .wait-meta .red { font-weight: 600; color: var(--waiting); }
@@ -527,6 +515,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* an empty list says so in one line, in the card's own style (the row's fill, border and corner); the words are --muted, pulled 40% to --text so they hold 4.5:1 on the light card too */
 #chat-strip-wait .wait-empty { flex: none; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--strip-row); font-size: 13px; line-height: 20px; color: color-mix(in srgb, var(--text) 40%, var(--muted)); overflow-wrap: anywhere; }
 #chat-strip-wait .wait-empty[hidden] { display: none; }
+#chat-strip-wait .wait-board-note { padding: 4px 16px; font-size: 12px; color: var(--muted, #888); }
 #chat-strip .kept-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; border-bottom: 1px solid var(--border); min-width: 0; }
 #chat-strip .kept-toggle { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 13px; color: var(--muted); cursor: pointer; min-height: 28px; max-width: 100%; }
 #chat-strip .kept-toggle > span { min-width: 0; overflow-wrap: anywhere; }
@@ -538,10 +527,10 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* Under a finger the title's row is 44 px high and its link, centered in it, is padded to the whole row, so the link's tap area is the row's height. */
 @media (max-width: 640px) { #chat-strip .kept-row { padding-inline: 12px; } #chat-strip-wait :is(.wait, .wait-tab) { padding-inline: 12px; } }
 @media (pointer: coarse) { #chat-strip .kept-toggle { min-height: 44px; } #chat-strip-wait :is(.wait-tab, .wait-help) { min-height: 44px; } #chat-strip-wait .wait-help { width: 44px; } #chat-strip-wait .wait-row { padding-block: 4px 0; } #chat-strip-wait .wait-line { grid-template-rows: 20px 44px; } #chat-strip-wait .wait-subj .wait-link { align-self: center; padding-block: 12px; } }
-/* A done row's targets, the result, the reply and the confirm (which cannot be undone): boxes of at least 44 px each way under a finger, all in the row's own
-   flex line, so none covers another or the title. Under a finger the three keep their drawn size; each one's 44 px box is an invisible one, 12 px above and below it,
-   and the title's link is padded to 44 px, so a row is 44 px of line and no two boxes share a point */
-@media (pointer: coarse) { #chat-strip-wait .mine-row :is(.mine-result, .mine-reply, .mine-confirm) { position: relative; } #chat-strip-wait .mine-row :is(.mine-result, .mine-reply, .mine-confirm)::after { content: ""; position: absolute; left: -3px; right: -3px; top: -13px; bottom: -13px; } }
+/* A row's Cancel target: a box of at least 44 px each way under a finger, in the row's own flex line, so it covers neither another target nor the title. Under a
+   finger it keeps its drawn size; its 44 px box is an invisible one, 12 px above and below it, and the title's link is padded to 44 px, so a row is 44 px of line
+   and no two boxes share a point */
+@media (pointer: coarse) { #chat-strip-wait .tap-cancel { position: relative; } #chat-strip-wait .tap-cancel::after { content: ""; position: absolute; left: -3px; right: -3px; top: -13px; bottom: -13px; } }
 .top-toggle input { margin: 0; }
 #side-open { height: 32px; display: inline-flex; align-items: center; }
 /* the session is working: a small spinner under the last message */
@@ -855,7 +844,7 @@ details.notice { background: transparent; }
 .sent-file .fc-icon { flex: none; color: var(--muted); }
 .sf-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sf-size { flex: none; font-size: 12px; color: var(--muted); }
-/* the done line the next message replies to: a quote's bar, the line cut to one row, and the button that drops the reference */
+/* the row the next message replies to: a quote's bar, the line cut to one row, and the button that drops the reference */
 #reply-ref { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding-inline-start: 8px; border-left: 3px solid var(--border); font-size: 13px; color: var(--muted); }
 #reply-ref[hidden] { display: none; }
 #reply-ref .rr-label { flex: none; font-weight: 600; }

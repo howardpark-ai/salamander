@@ -186,7 +186,11 @@
 #   NAME --project K --role back --mandate M --lane L [--model M] [--effort E], from stackshot-auto, with the marker $SALA_STATE_DIR/auto/<name> (item, project, lead, name, lane, ts, op) sala wrote at queue time; the caps count those markers. A cap in the config that is not a whole number above 0 is the default (1, 4) with one op log line, never unlimited.
 #   The sweep (before the count): a marker whose session is live stays; with none live it goes when its operation ended (done, stuck, cancelled or failed), else after SALA_OP_AUTOSPAWN_TTL_MIN. A refusal's op log line also carries `(caller pid= ppid= parent= uid= user=)`.
 #   A spawn that does not happen (a failed or cancelled operation, a refused plan) removes its marker. One line per queued spawn goes to $SALA_STATE_DIR/autospawn.tsv (ts_iso, verb, item, lead, name, lane, op_id, autopeer; the header once)
-#   and the op log's queued line carries `auto item NAME#N (peer ADDR)` (a refusal line is unchanged). `op --plan spawn --auto …` runs every check and writes nothing. Retire and the idle tick are a later change.
+#   and the op log's queued line carries `auto item NAME#N (peer ADDR)` (a refusal line is unchanged). `op --plan spawn --auto …` runs every check and writes nothing.
+#   THE AUTO RETIRE (the same switch; it ships off with the spawn): `retire NAME --auto --item NAME#N --from stackshot-auto`, no words, no other flag. The door's checks above (switch, --from, ssh source, never a pane) hold, and NAME must be an auto engineer with a marker whose item is exactly --item (16) and a live session (17). The marker is bound to the tmux session id it was written for (its tmuxid line, added when the spawn is done): a replaced session under the same name, or a marker with no tmuxid line (an engineer spawned before this rule: it cannot be auto-retired until it is respawned), is refused with 16 at the door, skipped by the tick, stuck by the runner, and checked again once the recycle lock is held (stuck, nothing ended);
+#   retire's own guards still run (an idle pane, no open board items it moves, never --busy or --leave-items). The marker carries autoretire=NAME and is judged again by the runner (op_auto_retire_run_ok); a finished retire frees the place (the marker goes). One line per queued retire goes to autospawn.tsv (verb retire).
+#   THE IDLE TICK (op_auto_idle_tick, sala-watch, before the queue): an auto engineer whose session has been idle SALA_OP_AUTOSPAWN_IDLE_MIN minutes (30; the registry row's statusUpdatedAt, status idle) and whose item the board says is completed is retired by the tick itself, as --from sala-watch
+#   (the tick's call is a shell variable set inside its own subshell, never one in the environment: op_auto_door refuses sala-watch from anywhere else). An item that is open, unknown or cannot be read retires nothing. A look at the board is repeated after 5 min, a retire after 30 min.
 # THE REASON DOOR (a session revives sessions with no words): `revive --only NAME [--only NAME]… [--force] (--item NAME#N (or board#N) | --why "<reason>") --from YOU`, queued when ALL hold:
 #   1. the arguments are one or more `--only NAME` and at most `--force`, nothing else: no sweep (no --only), no --rescue, no --lane-default, no other flag (--force is allowed:
 #      without it revive skips a pane already on the current CLI, and a session alive but not working needs it);
@@ -717,6 +721,7 @@ op_words_policy() {  # <verb> <args…> → OP_POLICY: what a marker with NO wor
 }
 # ── THE AUTO SPAWN DOOR (the header): the one spawn that takes no words ───────
 OP_AUTO_SHAPE='sala op spawn --auto --item BOARD#N --project projects/KEY --lead NAME --from stackshot-auto   (no --words, --name, --mandate or --lane: sala fills them)'
+OP_AUTO_SHAPE_RETIRE='sala op retire NAME --auto --item BOARD#N --from stackshot-auto   (no --words and no other flag; NAME is an auto engineer of that item, and its live session is the one its marker was written for)'
 op_auto_logind() {  # → key=value lines (Remote, RemoteHost, Service, Leader) of the login session this process belongs to, as systemd-logind recorded it; nothing when it cannot say
     # logind is the authority: pam_systemd (run by root's sshd) registered the session with the peer address of its socket and the session leader's pid;
     # the session is found from this process's own cgroup (session-N.scope), which systemd put it in and the caller cannot change. The caller's environment
@@ -772,13 +777,16 @@ op_auto_local_why() {  # <addr…> → 0 and the reason on stdout when one of th
 op_auto_door() {  # <from> → 0 when this call may use the door; else 1, the reason in OP_AUTO_WHY (switch, --from, source, never a session's pane); OP_AUTO_PEER is the logind peer on success
     # The switch and the allowed peer are read ONLY from the config file at its fixed path (op_auto_conf), never from the environment: a session of this
     # account that sets SALA_OP_AUTOSPAWN or SALA_OP_AUTOSPAWN_FROM, SALA_CONFIG or XDG_* changes nothing here, and the refusal says those were ignored.
-    local f=$1 src x ok=0 on frm cf note="" v; local -a fa; OP_AUTO_WHY=""; OP_AUTO_PEER=""; cf=$(op_auto_conf_file)
+    local f=$1 src x ok=0 on frm cf note="" v what=spawn shape=$OP_AUTO_SHAPE; local -a fa; OP_AUTO_WHY=""; OP_AUTO_PEER=""; cf=$(op_auto_conf_file)
+    [ "${OP_AUTO_KIND:-}" != retire ] || { what=retire; shape=$OP_AUTO_SHAPE_RETIRE; }
     for v in SALA_OP_AUTOSPAWN SALA_OP_AUTOSPAWN_FROM SALA_CONFIG XDG_CONFIG_HOME XDG_STATE_HOME; do   # exported ones only: the config file's own assignments are plain shell variables
         [[ $(declare -p "$v" 2>/dev/null) == "declare -"*x* ]] && note=" (SALA_OP_AUTOSPAWN, SALA_OP_AUTOSPAWN_FROM, SALA_CONFIG and XDG_* in the environment are ignored for the auto spawn door: only ${cf:-the account config file} counts)"
     done
     on=$(op_auto_conf SALA_OP_AUTOSPAWN off); frm=$(op_auto_conf SALA_OP_AUTOSPAWN_FROM ""); read -ra fa <<< "$frm"
-    if [ "$on" != on ]; then OP_AUTO_WHY="the auto spawn door is off here (SALA_OP_AUTOSPAWN=$on in ${cf:-the config file}): a spawn takes ${SALA_OWNER_NAME}'s words (--words \"…\")$note"; return 1; fi
-    if [ "$f" != stackshot-auto ]; then OP_AUTO_WHY="the auto spawn door takes --from stackshot-auto, not '${f:-nothing}': $OP_AUTO_SHAPE"; return 1; fi
+    if [ "$on" != on ]; then OP_AUTO_WHY="the auto spawn door is off here (SALA_OP_AUTOSPAWN=$on in ${cf:-the config file}): a $what takes ${SALA_OWNER_NAME}'s words (--words \"…\")$note"; return 1; fi
+    # THE IDLE TICK's own call (op_auto_idle_tick): a retire from sala-watch, only while the tick's subshell holds OP_AUTO_TICK as a plain shell variable; one that came in through the environment (exported) is refused
+    if [ "$f" = sala-watch ] && [ "$what" = retire ] && [ "${OP_AUTO_TICK:-}" = 1 ] && [[ $(declare -p OP_AUTO_TICK 2>/dev/null) != "declare -"*x* ]] && [ -z "${TMUX_PANE:-}" ] && ! op_from_claude; then OP_AUTO_PEER=sala-watch; return 0; fi
+    if [ "$f" != stackshot-auto ]; then OP_AUTO_WHY="the auto $what door takes --from stackshot-auto, not '${f:-nothing}': $shape"; return 1; fi
     if [ -z "$frm" ]; then OP_AUTO_WHY="the auto spawn door has no allowed source (SALA_OP_AUTOSPAWN_FROM is empty in ${cf:-the config file}: nobody may use it)$note"; return 1; fi
     if x=$(op_auto_local_why "${fa[@]}"); then OP_AUTO_WHY="the auto spawn door is shut: SALA_OP_AUTOSPAWN_FROM in ${cf:-the config file} names a local source ($x), and a session of this box that ssh'd to itself must never pass; name the stackshot server's own address$note"; return 1; fi
     src=$(op_auto_source)
@@ -796,6 +804,20 @@ op_auto_valid() {  # <marker file> → 0 for a well-formed marker: a plain file 
     [ -f "$f" ] && [ -n "$(op_auto_val "$f" item)" ] && [ -n "$(op_auto_val "$f" project)" ] && [ -n "$(op_auto_val "$f" op)" ] && [ "$(op_auto_val "$f" name)" = "$b" ]
 }
 op_auto_live() { tmux has-session -t "=$1" 2>/dev/null; }   # <name> → 0 while a tmux session of that name exists (the engineer, or what a failed spawn left)
+op_auto_tmuxid() {  # <name> → on stdout the identity of the tmux session of that exact name ("<session id>:<created epoch>", fixed for the session's life, never reused by a later session); 1 and nothing when none is live
+    local id; id=$(tmux list-sessions -F '#{session_name} #{session_id}:#{session_created}' 2>/dev/null | awk -v n="$1" '$1==n {print $2; exit}'); [ -n "$id" ] || return 1; printf '%s\n' "$id"
+}
+op_auto_bound() {  # <name> → 0 when the marker of <name> carries the identity of the session that is live under that name now; 1 when it carries none (an older marker), none is live, or another session holds the name
+    local want have; want=$(op_auto_val "$SALA_AUTO_DIR/$1" tmuxid); [ -n "$want" ] || return 1
+    have=$(op_auto_tmuxid "$1") || return 1; [ "$have" = "$want" ]
+}
+op_auto_bind() {  # <op id> → once an auto spawn is done, the marker it holds gets one more line, tmuxid=, the identity of the session the spawn made; a retire acts only on that session
+    local n f afd t; n=$(op_val "$1" autospawn); [ -n "$n" ] || return 0; f="$SALA_AUTO_DIR/$n"
+    [ "$(op_auto_val "$f" op)" = "$1" ] || return 0
+    if ! { exec {afd}> "$SALA_AUTO_DIR/.lock"; } 2>/dev/null || ! command -v flock >/dev/null 2>&1 || ! flock -w 10 "$afd" 2>/dev/null; then [ -z "${afd:-}" ] || exec {afd}>&-; op_log "auto marker $n not bound to its session: the auto lock could not be taken (a retire of $n is refused)"; return 0; fi
+    t=$(op_auto_tmuxid "$n") && [ -f "$f" ] && { grep -v '^tmuxid=' "$f"; printf 'tmuxid=%s\n' "$t"; } > "$f.tmp" && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; op_log "auto marker $n not bound to its session: no live session of that name (a retire of $n is refused)"; }
+    exec {afd}>&-; return 0
+}
 op_auto_sweep() {  # → removes what no longer holds a place, logged to the op log; the caller holds the door's lock
     # A marker of a session that is live is never removed. With no live session: a marker whose operation has ended (done, stuck, cancelled or failed: anything but queued, running or waiting) goes at once,
     # a marker is kept whenever no tmux server answers (the check cannot tell a missing session from an unreachable server).
@@ -888,6 +910,22 @@ op_auto_prepare() {  # <mode add|plan> <the call's args…> → 0 and args[] reb
     OP_AUTO_ITEM=$aitem; OP_AUTO_LEAD=$lead; OP_AUTO_LANE=$lane; OP_AUTO_PROJECT=$project; OP_AUTO_PLAN_NAME=$name
     return 0
 }
+op_auto_retire_prepare() {  # <item> <the call's args…> → 0 and args[] = (NAME) with OP_AUTO_RETIRE and the marker's facts set; else the exit code (2 shape, 10 door, 16 not an auto engineer of that item, 17 no live session), the reason said
+    local aitem=$1 name f; shift
+    OP_AUTO_RETIRE=""; OP_AUTO_KIND=retire
+    op_auto_door "$from" || { op_bad "$OP_AUTO_WHY"; return 10; }
+    [ -z "$words" ] && [ "$stdin" = 0 ] || { op_bad "the auto retire door takes no words: $OP_AUTO_SHAPE_RETIRE"; return 2; }
+    [ $# -eq 1 ] && [ -n "$aitem" ] || { op_bad "the auto retire door takes one NAME and --item: $OP_AUTO_SHAPE_RETIRE"; return 2; }
+    case "$1" in -*) op_bad "the auto retire door takes no flag but --item and --from, not '$1': $OP_AUTO_SHAPE_RETIRE"; return 2 ;; esac
+    name=$1; f="$SALA_AUTO_DIR/$name"
+    agent_name_ok "$name" || { op_bad "'$name' is not an agent name: $OP_AUTO_SHAPE_RETIRE"; return 2; }
+    op_item_ok "$aitem" || { op_bad "'$aitem' is not a board item id (<board name>#N, digits only after the #): $OP_AUTO_SHAPE_RETIRE"; return 2; }
+    if ! op_auto_valid "$f" || [ "$(op_auto_val "$f" item)" != "$aitem" ]; then op_bad "'$name' is not an auto engineer sala registered for $aitem: nothing retired"; return 16; fi
+    op_auto_live "$name" || { op_bad "no session '$name' is live: nothing to retire"; return 17; }
+    op_auto_bound "$name" || { op_bad "the auto marker of '$name' does not belong to the live session '$name' (it carries no session identity, or another session holds the name now): nothing retired"; return 16; }
+    args=("$name"); OP_AUTO_RETIRE=$name; OP_AUTO_ITEM=$aitem; OP_AUTO_LEAD=$(op_auto_val "$f" lead); OP_AUTO_LANE=$(op_auto_val "$f" lane)
+    return 0
+}
 op_auto_release() {  # <op id> → drops the auto marker that op holds (a spawn that did not happen frees its place)
     # Called on every end that is not a finished spawn: a cancel, a refusal at the runner, op_finish with a stuck result (so op_stuck too), a nonzero spawn.
     # A session of that name is live (the spawn made it before it failed): the marker stays, one op log line says so, and the sweep (op_auto_sweep)
@@ -900,21 +938,85 @@ op_auto_release() {  # <op id> → drops the auto marker that op holds (a spawn 
 op_auto_record() {  # <id> → the autospawn.tsv line (the header once), for the weekly report's count of quota use
     local t; _iso_now_r t; mkdir -p "$(dirname "$SALA_AUTO_TSV")"
     [ -s "$SALA_AUTO_TSV" ] || printf 'ts_iso\tverb\titem\tlead\tname\tlane\top_id\tautopeer\n' >> "$SALA_AUTO_TSV"
-    printf '%s\tspawn\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$OP_AUTO_ITEM" "$OP_AUTO_LEAD" "$OP_AUTO_NAME" "$OP_AUTO_LANE" "$1" "$OP_AUTO_PEER" >> "$SALA_AUTO_TSV"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$t" "$([ -n "${OP_AUTO_RETIRE:-}" ] && echo retire || echo spawn)" "$OP_AUTO_ITEM" "$OP_AUTO_LEAD" "${OP_AUTO_RETIRE:-$OP_AUTO_NAME}" "$OP_AUTO_LANE" "$1" "$OP_AUTO_PEER" >> "$SALA_AUTO_TSV"
 }
-op_auto_run_ok() {  # <id> → 0 when a queued no-words spawn still passes the door's own checks (the switch, the marker, the exact shape, the name's auto marker); else 1, the reason in OP_REASON_WHY
+op_auto_run_cfg() {  # <id> <what: spawn|retire> → 0 when the config file still allows the call: the switch on and, for an ssh call, an allowed non-local peer that is the one recorded at queue time; else 1, the reason in OP_REASON_WHY
     # The runner is no ssh login, so it cannot ask logind again: it asks the config file again (the switch, the allowed peers, none of them local) and checks that
-    # the peer logind gave at queue time (the marker's autopeer) is still one of them. The environment is never read here either.
-    local id=$1 n f on frm peer x ok=0 w; local -a fa; OP_REASON_WHY=""; n=$(op_val "$id" autospawn); f="$SALA_AUTO_DIR/$n"
+    # the peer logind gave at queue time (the marker's autopeer) is still one of them. The environment is never read here either. The idle tick's retire (from sala-watch, autopeer sala-watch) has no ssh peer: the switch is all it needs.
+    local id=$1 what=$2 on frm peer x ok=0 w; local -a fa; OP_REASON_WHY=""
     on=$(op_auto_conf SALA_OP_AUTOSPAWN off); frm=$(op_auto_conf SALA_OP_AUTOSPAWN_FROM ""); read -ra fa <<< "$frm"; peer=$(op_val "$id" autopeer)
-    if [ "$on" != on ]; then OP_REASON_WHY="the auto spawn door is off now (SALA_OP_AUTOSPAWN=$on in the config file)"; return 1; fi
-    if [ -z "$frm" ]; then OP_REASON_WHY="the auto spawn door has no allowed source now (SALA_OP_AUTOSPAWN_FROM is empty in the config file)"; return 1; fi
+    if [ "$on" != on ]; then OP_REASON_WHY="the auto $what door is off now (SALA_OP_AUTOSPAWN=$on in the config file)"; return 1; fi
+    [ "$what" = retire ] && [ "$(op_val "$id" from)" = sala-watch ] && [ "$peer" = sala-watch ] && return 0
+    if [ -z "$frm" ]; then OP_REASON_WHY="the auto $what door has no allowed source now (SALA_OP_AUTOSPAWN_FROM is empty in the config file)"; return 1; fi
     if w=$(op_auto_local_why "${fa[@]}"); then OP_REASON_WHY="the config file's SALA_OP_AUTOSPAWN_FROM names a local source now ($w)"; return 1; fi
     for x in "${fa[@]}"; do [ "$x" = "$peer" ] && ok=1; done
-    if [ -z "$peer" ] || [ "$ok" != 1 ]; then OP_REASON_WHY="the peer this spawn was queued from (${peer:-none recorded}) is not an allowed source now"; return 1; fi
+    if [ -z "$peer" ] || [ "$ok" != 1 ]; then OP_REASON_WHY="the peer this $what was queued from (${peer:-none recorded}) is not an allowed source now"; return 1; fi
+    return 0
+}
+op_auto_retire_run_ok() {  # <id> → 0 when a queued no-words retire still passes the door's own checks (the switch, the peer, the marker, the one name and its item); else 1, the reason in OP_REASON_WHY
+    local id=$1 n f from; n=$(op_val "$id" autoretire); f="$SALA_AUTO_DIR/$n"; from=$(op_val "$id" from)
+    op_auto_run_cfg "$id" retire || return 1
+    if { [ "$from" != stackshot-auto ] && [ "$from" != sala-watch ]; } || [ "$(op_val "$id" auto)" != 1 ]; then OP_REASON_WHY="the marker is not an auto retire of stackshot-auto or sala-watch"; return 1; fi
+    if [ -z "$n" ] || [ "${#OP_ARGS[@]}" != 1 ] || [ "${OP_ARGS[0]:-}" != "$n" ] || ! op_auto_valid "$f" || [ "$(op_val "$id" item)" != "$(op_auto_val "$f" item)" ]; then OP_REASON_WHY="the marker names no auto engineer sala registered for this item, or carries more than the one name"; return 1; fi
+    op_auto_bound "$n" || { OP_REASON_WHY="the auto marker of '$n' does not belong to the live session of that name"; return 1; }
+    return 0
+}
+op_auto_run_ok() {  # <id> → 0 when a queued no-words spawn still passes the door's own checks (the switch, the marker, the exact shape, the name's auto marker); else 1, the reason in OP_REASON_WHY
+    local id=$1 n f; n=$(op_val "$id" autospawn); f="$SALA_AUTO_DIR/$n"
+    op_auto_run_cfg "$id" spawn || return 1
     if [ "$(op_val "$id" from)" != stackshot-auto ] || [ "$(op_val "$id" auto)" != 1 ]; then OP_REASON_WHY="the marker is not an auto spawn of stackshot-auto"; return 1; fi
     if [ -z "$n" ] || [ "${OP_ARGS[0]:-}" != "$n" ] || [ ! -f "$f" ] || [ "$(op_auto_val "$f" op)" != "$id" ]; then OP_REASON_WHY="the marker names no auto engineer sala registered for this operation"; return 1; fi
     if [ "${OP_ARGS[2]:-}" != "$(op_auto_val "$f" project)" ] || [ "${OP_ARGS[8]:-}" != "$(op_auto_val "$f" lane)" ]; then OP_REASON_WHY="the spawn's project or lane is not the one sala registered"; return 1; fi
+    return 0
+}
+op_auto_retired() {  # <op id> → a finished auto retire gives its place back at once: the marker (and the tick's try file) of the name goes once no session of it is live
+    local n; n=$(op_val "$1" autoretire); [ -n "$n" ] || return 0
+    op_auto_live "$n" && return 0
+    rm -f "$SALA_AUTO_DIR/$n" "$SALA_AUTO_DIR/.try-$n"; op_log "auto marker $n removed: retired by op $1"
+}
+op_auto_idle_age() {  # <name> → on stdout the seconds the session has been idle (its registry row's status is idle since statusUpdatedAt); 1 and nothing when it is not idle or the row cannot say
+    local ppid pid st stamp age
+    ppid=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -1); [ -n "$ppid" ] || return 1
+    pid=$(claude_pid_under "$ppid" 2>/dev/null); [ -n "$pid" ] || return 1
+    registry_field_r st "$pid" status; [ "$st" = idle ] || return 1
+    registry_field_r stamp "$pid" statusUpdatedAt; [[ ${stamp:0:10} =~ ^[0-9]{10}$ ]] || return 1
+    _stamp_age_r age "$stamp"; echo "$age"
+}
+op_auto_item_status() {  # <item> → "completed" or "open" on stdout; 1 and nothing when the board cannot say (no client, an item it does not know, no answer): never a guess
+    # The board's own record (stackshot's `client.py get item-record`, as lib/motion.py reads it); SALA_AUTO_ITEM_CMD is the tests' stand-in (a command, the item id appended).
+    local cmd=${SALA_AUTO_ITEM_CMD-} c out st
+    if [ -z "$cmd" ]; then c=$(stackshot_client 2>/dev/null) || return 1; cmd="python3 $c get item-record"; fi
+    out=$(timeout --kill-after=5 30 sh -c "$cmd \"\$1\"" op-auto-item "$1" </dev/null 2>/dev/null) || return 1
+    st=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["record"]["status"])' <<< "$out" 2>/dev/null) || return 1
+    [ -n "$st" ] || return 1
+    if [ "$st" = completed ]; then echo completed; else echo open; fi
+}
+op_auto_idle_tick() {  # THE IDLE TICK (the header), sala-watch's step before the queue: retires an auto engineer that has been idle SALA_OP_AUTOSPAWN_IDLE_MIN minutes and whose item the board says is completed
+    local f n it idle now age ts kind gap try st out rc
+    [ "$(op_auto_conf SALA_OP_AUTOSPAWN off)" = on ] || return 0   # off by default: nothing is read, no tmux is asked
+    [ -d "$SALA_AUTO_DIR" ] || return 0
+    idle=$(op_auto_conf SALA_OP_AUTOSPAWN_IDLE_MIN 30); case $idle in ''|*[!0-9]*|0*) idle=30 ;; esac; [ "${#idle}" -le 6 ] || idle=30
+    now=$(date +%s)
+    for f in "$SALA_AUTO_DIR"/.try-*; do [ -f "$f" ] || continue; n=${f##*/.try-}; [ -f "$SALA_AUTO_DIR/$n" ] || rm -f "$f"; done
+    for f in "$SALA_AUTO_DIR"/*; do
+        op_auto_valid "$f" || continue; n=${f##*/}; it=$(op_auto_val "$f" item); try="$SALA_AUTO_DIR/.try-$n"
+        [ "$(op_val "$(op_auto_val "$f" op)" state)" = done ] || continue   # its spawn finished
+        op_auto_live "$n" || continue
+        op_auto_bound "$n" || continue   # the live session is not the one the marker was written for (or the marker carries no identity): not ours to retire; the marker is left to the sweep
+        ts=0; kind=check; { read -r ts kind < "$try"; } 2>/dev/null || :; case $ts in ''|*[!0-9]*) ts=0 ;; esac
+        gap=300; [ "$kind" != try ] || gap=1800   # the board is looked at again after 5 min, a retire is tried again after 30
+        [ $((now - ts)) -ge "$gap" ] || continue
+        age=$(op_auto_idle_age "$n") || continue
+        [ "$age" -ge $((idle * 60)) ] || continue
+        if op_conflict_with retire "$n" >/dev/null; then continue; fi   # an operation of any kind names it already
+        printf '%s check\n' "$now" > "$try"
+        st=$(op_auto_item_status "$it") || continue
+        [ "$st" = completed ] || continue
+        printf '%s try\n' "$now" > "$try"
+        # the retire is queued through the same door, as a call of this watch: OP_AUTO_TICK is a plain variable of this subshell (never exported), and the queue is not kicked (op_tick follows)
+        out=$( (OP_AUTO_TICK=1; SALA_OP_QUEUE=off; op_main retire "$n" --auto --item "$it" --from sala-watch) 2>&1 ); rc=$?
+        op_log "auto idle retire of $n (item $it, idle $((age / 60)) min): $([ "$rc" = 0 ] && echo queued || echo "not queued (exit $rc): $(op_one_line "$(tail -n 1 <<< "$out")")")"
+    done
     return 0
 }
 op_words_of() {  # <id> → the owner's words quoted, else the note a no-words retire carries, else nothing
@@ -970,6 +1072,8 @@ op_shapes() {
                                             --role none: a session to work with, on no agents map (nothing registered, home folder, no mandate needed). Otherwise a project agent's session; the name must be registered with stackshot, on the project's agents map (the plan checks; exit 3 + REGISTER: with stackshot's register command when not); a back agent starts in the background brief's directory unless --cwd
   spawn --auto --item NAME#N --project <page key> --lead NAME --from stackshot-auto
                                             the stackshot server's scoped engineer for a stalled item, NO words and no NAME, --mandate or --lane: sala picks the name (<lead>-N, the lowest free N from 2), makes the role back, the lead's own lane, model and effort and a mandate naming the one item. Refused unless SALA_OP_AUTOSPAWN=on and the call comes over ssh from SALA_OP_AUTOSPAWN_FROM; never from a session's pane. Exit 10 door closed, 2 wrong shape, 11 over a cap (one per project, four in all; a cap that is not a number above 0 falls back to these), 12 the item has one, 13 the lead is not on the project's agents map, 14 the lead has no lane, 15 no free name; see THE AUTO SPAWN DOOR in lib/op.sh
+  retire NAME --auto --item NAME#N --from stackshot-auto
+                                            ends an auto-spawned engineer, NO words: NAME must be an auto engineer whose marker item is exactly --item and whose session is live (the marker is bound to the tmux session it was written for); the same switch and ssh-source rule as spawn --auto; never from a session's pane; no other flag. The idle tick (sala-watch) retires one idle SALA_OP_AUTOSPAWN_IDLE_MIN minutes (default 30) whose item the board says is completed; see THE AUTO RETIRE in lib/op.sh
   spawn NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
                                             a side conversation (NAME contains -side-; sala spawn --suggest-name --side … suggests one): a fork of AGENT, or a fresh session about the item; on no agents map
   reboot                                    the clean reboot protocol (reboot --go): needs the owner's words; --plan shows reboot --status
@@ -1435,15 +1539,21 @@ op_main() {
         args=(${_na[@]+"${_na[@]}"})
     fi
     if [ -n "$item" ] || [ -n "$why" ]; then
-        case "$verb" in revive|restore|sleep|wake) ;; *) op_bad "--item and --why are accepted only with revive, restore, sleep and wake (\`op revive --only NAME --item NAME#N (or board#N)\`, \`op restore --only NAME --why \"<reason>\"\`), not with $verb: every other verb needs ${SALA_OWNER_NAME}'s words (--words \"…\")"; return 2 ;; esac
+        case "$verb" in revive|restore|sleep|wake) ;; *)
+            [ "$verb" = retire ] && [ "$auto" = 1 ] && [ -z "$why" ] ||   # the one other: THE AUTO RETIRE, `op retire NAME --auto --item NAME#N`
+                { op_bad "--item and --why are accepted only with revive, restore, sleep and wake (\`op revive --only NAME --item NAME#N (or board#N)\`, \`op restore --only NAME --why \"<reason>\"\`; and \`op retire NAME --auto --item NAME#N\` for an auto engineer), not with $verb: every other verb needs 's words (--words \"…\")"; return 2; } ;; esac
         { [ -z "$item" ] || [ -z "$why" ]; } || { op_bad "give the reason as --item NAME#N (or board#N) or --why \"…\", not both"; return 2; }
         if [ -n "$item" ]; then op_item_ok "$item" || { op_bad "'$item' is not a board item id (<board name>#N such as ops#9023 or board#N, digits only after the #)"; return 2; }
         else op_why_ok "$why" || { op_bad "$OP_REASON_WHY"; return 2; }; why=$(op_one_line "$why"); fi
     fi
-    ep=$(date +%s); id="$ep-$$"; OP_MANDATE_FILE=""; OP_AUTO_NAME=""; _ad=0
+    ep=$(date +%s); id="$ep-$$"; OP_MANDATE_FILE=""; OP_AUTO_NAME=""; OP_AUTO_RETIRE=""; OP_AUTO_KIND=""; _ad=0
     if [ "$verb" = spawn ] && [ "$auto" = 1 ]; then   # THE AUTO SPAWN DOOR: --auto on a spawn is this door and nothing older; the call's args become the whole spawn
-        op_auto_prepare "$mode" ${args[@]+"${args[@]}"}; _r=$?; [ "$_r" = 0 ] || return "$_r"
+        OP_AUTO_KIND=spawn; op_auto_prepare "$mode" ${args[@]+"${args[@]}"}; _r=$?; [ "$_r" = 0 ] || return "$_r"
         _ad=1; item=$OP_AUTO_ITEM
+    fi
+    if [ "$verb" = retire ] && [ "$auto" = 1 ] && [ -n "$item" ]; then   # THE AUTO RETIRE: --auto with --item on a retire is this door (a retire with --auto and no --item is the older call, refused below); the call's args become the one name
+        op_auto_retire_prepare "$item" ${args[@]+"${args[@]}"}; _r=$?; [ "$_r" = 0 ] || return "$_r"
+        _ad=2
     fi
     if [ "$verb" = spawn ] && [ "$mode" = add ] && [ ${#args[@]} -gt 0 ]; then   # the TEXT mandate into its file before the shape check, so the marker carries the path
         case "${args[0]}" in -*) ;; *) op_mandate_to_file "$id" "${args[0]}" || return 2 ;; esac
@@ -1493,7 +1603,7 @@ op_main() {
             die "--cwd moves a session to another folder: the queue takes it only with ${SALA_OWNER_NAME}'s words on the operation (--words \"…\", or --stdin), never on a reason (--item or --why) in their place; nothing queued"
         fi
         if [ -z "$words" ]; then
-            if [ "$_ad" = 1 ]; then nowords="auto item $item"   # the door's own checks ran in op_auto_prepare; the runner asks them again (op_auto_run_ok)
+            if [ "$_ad" != 0 ]; then nowords="auto $([ "$_ad" = 2 ] && echo 'retire ')item $item"   # the door's own checks ran in op_auto_prepare (op_auto_retire_prepare); the runner asks them again (op_auto_run_ok, op_auto_retire_run_ok)
             elif [ "$auto" = 1 ]; then
                 op_from_claude && die "--auto is for markers sala writes itself; a Claude session passes ${SALA_OWNER_NAME}'s words: --words \"…\""
                 [ -z "$item$why" ] || die "--auto is for markers sala writes itself and carries no --item or --why: a session's no-words revive is \`op revive --only NAME --item NAME#N (or board#N) --from YOU\`, without --auto"
@@ -1553,12 +1663,12 @@ op_main() {
     f="$SALA_OP_DIR/$id.op"
     { printf 'id=%s\ntime=%s\nfrom=%s\nwords=%s\nverb=%s\n' "$id" "$ep" "$from" "$words" "$verb"
       for c in ${args[@]+"${args[@]}"}; do printf 'arg=%s\n' "$c"; done
-      [ "$auto" = 1 ] && printf 'auto=1\n'; [ -n "$OP_AUTO_NAME" ] && { printf 'autospawn=%s\n' "$OP_AUTO_NAME"; printf 'autopeer=%s\n' "$OP_AUTO_PEER"; }; [ -n "$nowords" ] && printf 'nowords=%s\n' "$nowords"; [ -n "$ownrow" ] && while IFS= read -r _r; do printf 'ownrow=%s\n' "$_r"; done <<< "$ownrow"   # one per row id (a no-words revive of several sessions: in the order of its --only)
+      [ "$auto" = 1 ] && printf 'auto=1\n'; [ -n "$OP_AUTO_NAME" ] && { printf 'autospawn=%s\n' "$OP_AUTO_NAME"; printf 'autopeer=%s\n' "$OP_AUTO_PEER"; }; [ -n "$OP_AUTO_RETIRE" ] && { printf 'autoretire=%s\n' "$OP_AUTO_RETIRE"; printf 'autopeer=%s\n' "$OP_AUTO_PEER"; }; [ -n "$nowords" ] && printf 'nowords=%s\n' "$nowords"; [ -n "$ownrow" ] && while IFS= read -r _r; do printf 'ownrow=%s\n' "$_r"; done <<< "$ownrow"   # one per row id (a no-words revive of several sessions: in the order of its --only)
       [ -n "$item" ] && printf 'item=%s\n' "$item"; [ -n "$why" ] && printf 'reason=%s\n' "$why"   # (reason=, not why=: the runner's own why= is the stuck handler's)
       printf 'state=queued\n'; } > "$f.tmp" && mv -f "$f.tmp" "$f" || die "could not write $f"
-    op_log "op $id queued by $from: $(op_line "$id")${words:+ — \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+ — $nowords}$([ "$_ad" = 1 ] && printf ' (peer %s)' "$OP_AUTO_PEER")"
+    op_log "op $id queued by $from: $(op_line "$id")${words:+ — \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+ — $nowords}$([ "$_ad" != 0 ] && printf ' (peer %s)' "$OP_AUTO_PEER")"
     OP_QUEUED=1
-    [ "$_ad" = 1 ] && op_auto_record "$id"
+    [ "$_ad" != 0 ] && op_auto_record "$id"
     echo "queued op $id: salamander ${OP_RUN[*]} — from $from${words:+, \"$words\"${item:+ [$item]}${why:+ [reason: $why]}}${nowords:+, $nowords}"
     if [ "$SALA_OP_QUEUE" = on ]; then op_kick "$id"; else echo "   ⚠ SALA_OP_QUEUE is off in $SALA_CONFIG: nothing starts it until it is on"; fi
     echo "   the result comes as one post ($(sala_post_destination)) and one line into $from's inbox; salamander op --status $id shows its record"
@@ -1791,7 +1901,10 @@ op_run() {  # <id> — the unit's main process
         # (op_words_policy): the marker's reason (item= or reason=), only --only NAMEs and --force, one registry row id per name, the sender still allowed, and every row
         # still the live one it was queued for, not the asker. A mismatch is stuck with nothing run, at once and with no claude -p helper (op_finish, not op_stuck).
         op_words_policy "$verb" ${OP_ARGS[@]+"${OP_ARGS[@]}"}
-        if [ "$OP_POLICY" = auto ]; then   # THE AUTO SPAWN DOOR: asked again before anything is spawned (the switch may be off now, the marker hand-edited)
+        [ "$verb" = retire ] && [ -n "$(op_val "$id" autoretire)" ] && OP_POLICY=autoretire   # THE AUTO RETIRE: judged by its own marker, not as a throwaway's
+        if [ "$OP_POLICY" = autoretire ]; then
+            op_auto_retire_run_ok "$id" || { op_say "$id" "stuck — $OP_REASON_WHY"; op_finish "$id" stuck "$OP_REASON_WHY; nothing was ended"; return 0; }
+        elif [ "$OP_POLICY" = auto ]; then   # THE AUTO SPAWN DOOR: asked again before anything is spawned (the switch may be off now, the marker hand-edited)
             op_auto_run_ok "$id" || { op_say "$id" "stuck — $OP_REASON_WHY"; op_finish "$id" stuck "$OP_REASON_WHY; nothing was spawned"; op_auto_release "$id"; return 0; }
         elif [ "$OP_POLICY" = reason ]; then
             op_reason_run_ok "$id" || { op_say "$id" "stuck — $OP_REASON_WHY"; op_finish "$id" stuck "$OP_REASON_WHY; nothing was $(case "$verb" in restore) echo restored;; sleep) echo put to sleep;; wake) echo woken;; *) echo revived;; esac)"; return 0; }
@@ -1813,6 +1926,11 @@ op_run() {  # <id> — the unit's main process
     if [ "$OP_LOCK" = share ]; then lk=recycle_lock_shared; else lk=recycle_lock; fi
     if ! $lk "op-$id" "$SALA_OP_LOCK_WAIT"; then op_stuck "$id" "$(recycle_holder_line) — still held after $(op_dur "$SALA_OP_LOCK_WAIT"), so the operation did not start"; return 0; fi
     [ "$OP_LOCK" = own ] && exec 9>&-
+    if [ "${OP_POLICY:-}" = autoretire ] && ! op_auto_bound "${OP_ARGS[0]:-}"; then   # the wait for the lock can last minutes: the session under the name may be another one now, so the identity is asked once more before anything is ended
+        flock -u 9 2>/dev/null; exec 9>&-   # the lock given back; op_finish, never op_stuck (its claude -p helper can run salamander retire with none of these checks)
+        op_say "$id" "stuck — the auto marker of '${OP_ARGS[0]:-}' does not belong to the live session of that name any more (checked again once the recycle lock was held)"
+        op_finish "$id" stuck "the auto marker of '${OP_ARGS[0]:-}' does not belong to the live session of that name any more (its identity changed while the operation waited for the recycle lock); nothing was ended"; return 0
+    fi
     t0=$(date +%s)
     op_say "$id" "running: salamander ${OP_RUN[*]}"
     export SALA_OP_ID="$id" SALA_OP_FROM="$(op_val "$id" from)" SALA_OP_WORDS="$w" SALA_OP_REASON="$(op_val "$id" reason)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$(op_val "$id" item)"; [ -n "$SALA_OP_REASON" ] || SALA_OP_REASON="$w"   # who asked and the owner's words, for a verb that says so (spawn's message to a page's keeper)
@@ -1820,6 +1938,8 @@ op_run() {  # <id> — the unit's main process
     "$SALA_BIN" "${OP_RUN[@]}" 9>&- </dev/null 2>&1 | tee -a "$(op_out "$id")"; rc=${PIPESTATUS[0]}
     op_say "$id" "salamander $verb exited $rc after $(( $(date +%s) - t0 )) s"
     [ "$rc" = 0 ] || op_auto_release "$id"   # an auto spawn that did not happen gives its place back
+    [ "$rc" != 0 ] || op_auto_bind "$id"   # an auto spawn that is done binds its marker to the session it made
+    [ "$rc" != 0 ] || [ "$verb" != retire ] || op_auto_retired "$id"   # an auto retire that ended the session gives its place back
     local lfb=0; [ "$verb" = lane ] && [ "${OP_ARGS[0]:-}" = fallback ] && lfb=1   # the lane fallback (lib/lane.sh): RESULT lines per session, like the model batch
     if [ "$lfb" = 1 ] && [ "$rc" = 4 ]; then   # no usable fallback (the lane is not dormant, or the fallback is dormant or not ready): a person's call, no claude -p
         op_finish "$id" stuck "$(op_run_words) exited 4: $(op_out_tail "$id" 3) (no claude -p: moving the sessions by hand is salamander lane <lane> <session>)"; return 0

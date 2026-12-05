@@ -261,12 +261,27 @@ def test_links_a_canvas_on_this_site_is_the_link_card_another_is_a_plain_link_an
     wait_open(browser)
     wait_content(browser)
     got = browser.evaluate("""(() => { const s = document.getElementById('v3-item'), origin = location.origin, a = (n) => ({ href: n.getAttribute('href'), target: n.getAttribute('target'), rel: n.getAttribute('rel'), cls: n.className, text: n.textContent });
-      return { cards: [...s.querySelectorAll('.v3-item-cards > a')].map(a), text: [...s.querySelectorAll('.v3-item-text a')].map(a), board: a(s.querySelector('.v3-item-board')), origin }; })()""")
+      return { cards: [...s.querySelectorAll('.v3-item-cards a')].map(a), text: [...s.querySelectorAll('.v3-item-text a')].map(a), board: a(s.querySelector('.v3-item-board')), origin }; })()""")
     site, foreign = got["cards"]
     assert site["cls"] == "link-card" and site["href"] == "mockup/12" and "Pier lighting sketch" in site["text"] and "noopener" in (site["rel"] or ""), got
     assert foreign["cls"] == "v3-item-link" and foreign["href"] == "https://other.example.test/mockup/13" and foreign["target"] == "_blank" and "noopener" in foreign["rel"], got
     assert got["text"] == [{"href": "https://items.example.test/4390", "target": "_blank", "rel": "noopener noreferrer", "cls": "v3-item-link", "text": "the supplier sheet"}], got
     assert got["board"]["target"] == "_blank" and "noopener" in got["board"]["rel"] and got["board"]["href"].endswith("/items/5"), got
+
+
+@pytest.mark.parametrize("board,href", [("demo-dev", "mockup/demo-dev/12"), (None, "mockup/12")])
+def test_the_canvas_card_of_another_boards_item_keeps_the_board_and_the_home_boards_does_not(served, browser, monkeypatch, board, href):
+    open_item_page(browser, served, monkeypatch, DESKTOP)
+    # the sheet reads an item of another board by its reference (api/v3/item/5?ref=...); the route names that board in `board`, a home item has no such key
+    answer = {**ITEM, **({"board": board} if board else {})}
+    browser.evaluate("""(() => { const real = window.fetch; const body = JSON.parse(%s.replace(/@ORIGIN@/g, location.origin));
+      window.fetch = (u, o) => /^api\\/v3\\/item\\/5\\?ref=/.test(String(u)) ? Promise.resolve(new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })) : real(u, o);
+      document.dispatchEvent(new CustomEvent('v3:open-item', { detail: { key: '5', id: 'demo-dev#5', ref: 'demo-dev#5', url: '', title: 'Approve the demo budget' } })); return ''; })()""" % json.dumps(json.dumps(answer)))
+    wait_open(browser)
+    wait_content(browser)
+    got = browser.evaluate("[...document.querySelectorAll('#v3-item .v3-item-cards a')].map((n) => ({ cls: n.className, href: n.getAttribute('href') }))")
+    assert got[0] == {"cls": "link-card", "href": href}, got
+    assert got[1] == {"cls": "v3-item-link", "href": "https://other.example.test/mockup/13"}, got      # a link off this site is left as the board wrote it
 
 
 def test_one_read_opens_the_sheet_a_second_open_within_15_s_asks_for_nothing_and_an_open_sheet_makes_no_request(served, browser, monkeypatch):

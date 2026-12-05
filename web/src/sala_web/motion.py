@@ -1,11 +1,9 @@
-"""The second list of the chat session's strip ("On it") and its "my turn" list: the lines a session set for itself with `sala motion` (lib/motion.py, docs/subcommands.md).
+"""The second list of the chat session's strip ("On it"): the lines a session set for itself with `sala motion` (lib/motion.py, docs/subcommands.md).
 
-One small JSON file per session, <sala state>/motion/<session>.json: {"v": 1, "lines": [{"text": str, "at": epoch seconds, "done": epoch seconds
-(absent while open), "link": str (absent unless `motion done --link` gave one), "item": str (absent unless `motion add --item` named the board item), "ready": epoch seconds (absent unless `motion ready` marked an open line: the line stays open and carries it), and the marks `motion notify` leaves, "told": str and "nudged": epoch seconds (the page ignores them; a rewrite keeps them)}]}. The CLI is the writer (an exclusive lock, a temporary file renamed
-into place). This module reads, and it writes in two cases, each under the same lock and the same way, removing the line: the owner's acknowledgement of a done line or a ready one (`confirm`, for the Confirm tap, for a reply to
-the line and for the turn a tap on a ready row sends), and an open line the chat has answered (`drop_answered`, chatanswer.py). An open line stays until the session marks it done or clears it, a
-done one (the CLI keeps one only for the chat session) until the owner acknowledges it: nothing here ages one out.
-`at` is when the line was first set; `done` is when the session marked it done. Every open line and every done one waiting is shown (at most 8 are open, so no open line sits behind done ones; MAX_STORED is a safety bound), each at most 120 characters (a longer one
+One small JSON file per session, <sala state>/motion/<session>.json: {"v": 1, "lines": [{"text": str, "at": epoch seconds, "item": str (absent unless `motion add --item` named the board item), "ready": epoch seconds (absent unless `motion ready` marked the line: it stays open and carries it), and the marks `motion notify` leaves, "told": str and "nudged": epoch seconds (the page ignores them; a rewrite keeps them)}]}. The CLI is the writer (an exclusive lock, a temporary file renamed
+into place). This module reads, and it writes in two cases, each under the same lock and the same way, removing the line: a ready line whose tap the session has read (`confirm`, for the turn a tap on a ready row sends), and a line the chat has answered (`drop_answered`, chatanswer.py). A line stays until the session marks it done
+(the CLI then takes it off, in every session: a done line is never kept, so none waits for the owner) or clears it: nothing here ages one out. A row that a file from before holds as done is not read.
+`at` is when the line was first set. Every line is shown (at most 8; MAX_STORED is a safety bound), each at most 120 characters (a longer one
 in a hand-made file is cut, with an ellipsis; a non-string, a time no clock says or a malformed row is skipped). No model writes or filters these
 lines: what the session set is what the page shows.
 """
@@ -21,57 +19,15 @@ import stat
 import tempfile
 from pathlib import Path
 
-from . import itemref as IR
-
-MAX_STORED = 64   # the same safety bound as lib/motion.py: the open lines (at most 8) and the done ones waiting for the owner
+MAX_STORED = 64   # the same safety bound as lib/motion.py
 MAX_CHARS = 120
 MAX_FILE = 64 * 1024
-LINK_MAX = 500
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 ITEM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9#._-]{0,79}")   # the same rule as lib/motion.py: a board item's shown id
-# the board's own host (the host of the web address, settings.stackshot_web): only an item or a canvas (the same rule as lib/motion.py; a made-up path there is a "not found" on the board)
-AUTH_RE = re.compile(r"https://([^/?#@\s]+)", re.I)
-STACK_PATH_RE = re.compile(r"(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?/(?:items|canvas)/[0-9]+/?")
-# an https address; a path on this site ("//host", and "/\host" which a browser reads the same way, are another site); or one of the page's own "#..." views,
-# the forms static/address.js reads (any other anchor would open the app's root)
-LINK_RE = re.compile(r"https://\S+|/(?![/\\])\S*|#(?:sessions|schedules|machines|usage|new|search(?:\?\S*)?|side=\S*|(?:s|lane)=[^&\s]+)")
 
 
-def _link_ok(raw: object, web_base: str = "") -> bool:
-    """The same rule as lib/motion.py: an https address, an in-app path or one of the page's own anchors, no white space, at most LINK_MAX characters;
-    on the board's host (the one of web_base, none when empty) only an item or a canvas."""
-    if not isinstance(raw, str) or len(raw) > LINK_MAX or LINK_RE.fullmatch(raw) is None:
-        return False
-    b = AUTH_RE.match(web_base.strip())
-    m = AUTH_RE.match(raw)
-    if b is None or m is None or m.group(1).lower() != b.group(1).lower():
-        return True
-    return STACK_PATH_RE.fullmatch(raw[m.end():]) is not None
-
-
-ITEM_PATH_RE = re.compile(r"(?:/[A-Za-z0-9][A-Za-z0-9._-]*)?/items/([0-9]+)/?")
-
-
-def board_item(raw: object, web_base: str) -> str | None:
-    """The item's number when `raw` is an item address of this machine's board (the host of web_base), else None: the page opens such a link in
-    its item sheet, which reads the number on this board. An address under another listed board's web address (itemref.py; on the same host
-    it differs by its path) is that board's item, not this board's item of the same number: None, so it opens on its own board."""
-    b = AUTH_RE.match(web_base.strip())
-    m = AUTH_RE.match(raw) if isinstance(raw, str) else None
-    if b is None or m is None or m.group(1).lower() != b.group(1).lower():
-        return None
-    home = web_base.strip().rstrip("/").lower()
-    low = raw.lower()
-    for o in IR.other_boards().values():
-        w = o.web.lower()
-        if w and low.startswith(w + "/") and not (low.startswith(home + "/") and len(home) >= len(w)):   # the longest web address that holds the link wins
-            return None
-    p = ITEM_PATH_RE.fullmatch(raw[m.end():])
-    return p.group(1) if p else None
-
-
-def _rows(doc: object, web_base: str = "") -> list[dict]:
-    """The rows of a parsed file, each a dict with its text and at (and done, link when marked); a malformed row is skipped."""
+def _rows(doc: object) -> list[dict]:
+    """The rows of a parsed file, each a dict with its text and at (and item, ready when set); a malformed row, and a row a file from before marked done, are skipped."""
     rows = doc.get("lines") if isinstance(doc, dict) else None
     out: list[dict] = []
     for r in rows if isinstance(rows, list) else []:
@@ -89,16 +45,11 @@ def _rows(doc: object, web_base: str = "") -> list[dict]:
         row: dict = {"text": text, "at": at}
         if isinstance(r.get("item"), str) and ITEM_RE.fullmatch(r["item"]):
             row["item"] = r["item"]
+        if r.get("done") is not None:
+            continue   # the CLI no longer keeps a done line (the chat session's `done` takes it off): one from a file of before is not shown
         ready = r.get("ready")
-        done = r.get("done")
-        if done is None and ready is not None and not isinstance(ready, bool) and isinstance(ready, int) and 0 < ready < 10**11:
-            row["ready"] = ready   # an open line marked ready (`sala motion ready`): still open, the answer is there
-        if done is not None:
-            if isinstance(done, bool) or not isinstance(done, int) or not 0 < done < 10**11:
-                continue
-            row["done"] = done
-            if _link_ok(r.get("link"), web_base):
-                row["link"] = r["link"]
+        if ready is not None and not isinstance(ready, bool) and isinstance(ready, int) and 0 < ready < 10**11:
+            row["ready"] = ready   # a line marked ready (`sala motion ready`): still open, the answer is there
         out.append(row)
     return out[:MAX_STORED]
 
@@ -134,17 +85,17 @@ def _load(root: Path, session: str) -> object:
         return None
 
 
-def read_lines(root: Path, session: str, web_base: str = "") -> list[dict]:
-    """`session`'s lines, oldest first: [{"text", "at"}] for an open line (plus "ready" when marked ready), plus "done" (and "link") for a done one; [] for no file, a file that is
+def read_lines(root: Path, session: str) -> list[dict]:
+    """`session`'s lines, oldest first: [{"text", "at"}] (plus "item", and "ready" when marked ready); [] for no file, a file that is
     not the format, or a name that is no session name. The file is opened without following a link and read only when it is a regular file of
     a sane size."""
-    return _rows(_load(root, session), web_base)
+    return _rows(_load(root, session))
 
 
 def confirm(root: Path, session: str, text: str, at: int) -> str:
-    """The owner's acknowledgement of a done line (a confirm, or a reply to it) or of a ready one (the session has read the turn a tap on its row sent):
-    the line whose text and `at` match and that is done or marked ready is removed from the file, under the CLI's lock, the file replaced whole. Returns
-    "ok", or "unknown" for no such line (an open line not marked ready, one already acknowledged, or no file)."""
+    """The removal of a ready line whose tap the session has read (the turn a tap on its row sends): the line whose text and `at` match and that is marked
+    ready is removed from the file, under the CLI's lock, the file replaced whole. Returns "ok", or "unknown" for no such line (a line not marked ready,
+    one already removed, or no file)."""
     if not NAME_RE.fullmatch(session or ""):
         return "unknown"
     try:
@@ -159,7 +110,7 @@ def confirm(root: Path, session: str, text: str, at: int) -> str:
             return "unknown"
         hit = None
         for k, r in enumerate(rows):
-            if isinstance(r, dict) and r.get("text") == text and r.get("at") == at and (r.get("done") is not None or r.get("ready") is not None):
+            if isinstance(r, dict) and r.get("text") == text and r.get("at") == at and r.get("done") is None and r.get("ready") is not None:
                 hit = k
                 break
         if hit is None:
@@ -173,8 +124,8 @@ def confirm(root: Path, session: str, text: str, at: int) -> str:
 
 
 def drop_answered(root: Path, session: str, text: str, at: int) -> str:
-    """The chat page's own removal of an OPEN line whose answer is in the chat (chatanswer.py): the line whose text and `at` match, that is not done, not
-    marked ready and names no board item, is removed, under the CLI's lock, the file replaced whole, and one `answered` line goes to motion.log.
+    """The chat page's own removal of an OPEN line whose answer is in the chat (chatanswer.py): the line whose text and `at` match, that is not done and
+    not marked ready (a line with a board item too), is removed, under the CLI's lock, the file replaced whole, and one `answered` line goes to motion.log.
     Returns "ok", or "unknown" for no such line (already gone, done, ready, or no file)."""
     if not NAME_RE.fullmatch(session or ""):
         return "unknown"
@@ -191,14 +142,14 @@ def drop_answered(root: Path, session: str, text: str, at: int) -> str:
         hit = None
         for k, r in enumerate(rows):
             if (isinstance(r, dict) and isinstance(r.get("text"), str) and " ".join(r["text"].split()) == text and r.get("at") == at
-                    and r.get("done") is None and r.get("ready") is None and not r.get("item")):
+                    and r.get("done") is None and r.get("ready") is None):
                 hit = k
                 break
         if hit is None:
             return "unknown"
         gone = rows.pop(hit)
         _write(root, session, {"v": 1, "lines": rows})
-        _event(root, "answered", session, gone.get("text"), None)
+        _event(root, "answered", session, gone.get("text"), gone.get("item"))
         return "ok"
     finally:
         os.close(lock)

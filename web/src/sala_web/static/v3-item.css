@@ -110,3 +110,43 @@ html[data-ui="v3"] .v3-item-slot { min-width: 0; }
 html[data-ui="v3"] .v3-item-slot .ans-frame { display: block; width: 100%; max-width: 100%; border: 0; }
 html[data-ui="v3"] .v3-item-more { margin: 0; font-size: 15px; line-height: 24px; }
 html[data-ui="v3"] .v3-item-board { display: inline-block; padding: 12px 0; }
+
+/* The inline canvas (v3-item.js inlineCanvas): the item's first canvas in a sandboxed frame above its link. The frame's own page sets its own colours; the
+   box around it sits on the page's tokens, so it is right in light and dark. A desktop shows it at one set height; a phone (up to 640 px) collapses it to
+   a shorter one with an Expand button, and while collapsed the frame takes no touch, so a swipe over it scrolls the sheet. */
+html[data-ui="v3"] .v3-item-canvas { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; }
+html[data-ui="v3"] .v3-item-canvas-view {
+  box-sizing: border-box;
+  width: 100%;
+  height: 480px;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+html[data-ui="v3"] .v3-item-canvas-frame { display: block; width: 100%; height: 100%; max-width: 100%; border: 0; background: var(--panel); }
+html[data-ui="v3"] .v3-item-canvas-note { margin: 0; font-size: 13px; line-height: 20px; color: var(--muted); }
+html[data-ui="v3"] .v3-item-canvas-bar { display: flex; }
+html[data-ui="v3"] .v3-item-canvas-bar:has(> [hidden]) { display: none; }
+html[data-ui="v3"] .v3-item-canvas-toggle {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+html[data-ui="v3"] .v3-item-canvas-toggle:hover { background: var(--hover); }
+html[data-ui="v3"] .v3-item-canvas-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-ui="v3"] .v3-item-canvas-link { min-width: 0; }
+@media (min-width: 641px) { html[data-ui="v3"] .v3-item-canvas-bar { display: none; } }
+@media (max-width: 640px) {
+  html[data-ui="v3"] .v3-item-canvas-view { height: 220px; }
+  html[data-ui="v3"] .v3-item-canvas[data-open="1"] .v3-item-canvas-view { height: min(70vh, 560px); }
+  html[data-ui="v3"] .v3-item-canvas[data-open="0"] .v3-item-canvas-frame { pointer-events: none; }
+}
+html[data-ui="v3"] .v3-item-cards .link-card { display: block; padding: 12px 0; color: var(--link); text-underline-offset: 4px; }
+html[data-ui="v3"] .v3-item-cards .link-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

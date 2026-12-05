@@ -34,7 +34,7 @@ def serve_card(browser, card) -> None:
 })()""" % json.dumps(card)})
 
 MEASURE = r"""(() => {
-  const vw = document.documentElement.clientWidth, root = document.scrollingElement, card = document.querySelector('#chat > .q-card'), out = [], scrollers = [], small = [];
+  const vw = document.documentElement.clientWidth, root = document.scrollingElement, card = document.querySelector('#v3-choice > .q-card, #chat > .q-card'), out = [], scrollers = [], small = [];
   for (const n of [card, ...card.querySelectorAll('*')]) {
     const r = n.getBoundingClientRect(), cs = getComputedStyle(n);
     if (r.width && (r.right > vw + 0.5 || r.left < -0.5)) out.push((n.className || n.tagName) + ' ' + Math.round(r.left) + '-' + Math.round(r.right));
@@ -44,7 +44,7 @@ MEASURE = r"""(() => {
   const pane = document.getElementById('chat-pane'), chat = document.getElementById('chat');
   return { vw, page: [root.scrollWidth, root.clientWidth], body: [document.body.scrollWidth, document.body.clientWidth], pane: [pane.scrollWidth, pane.clientWidth],
            chat: [chat.scrollWidth, chat.clientWidth], card: [card.scrollWidth, card.clientWidth], out: out.slice(0, 8), scrollers, small,
-           last: chat.lastElementChild === card, buttons: card.querySelectorAll('button.q-opt').length, boxes: card.querySelectorAll('input[type=checkbox]').length,
+           last: card.parentElement.id === 'v3-choice' ? pane.firstElementChild === card.parentElement && !chat.querySelector('.q-card') : chat.lastElementChild === card, buttons: card.querySelectorAll('button.q-opt').length, boxes: card.querySelectorAll('input[type=checkbox]').length,
            numbered: card.querySelectorAll('ol, li').length }; })()"""
 
 

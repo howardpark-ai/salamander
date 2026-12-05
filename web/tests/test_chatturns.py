@@ -388,6 +388,53 @@ def test_kept_today_counts_the_hidden_turns_since_midnight_in_the_zone():
     assert CT.kept_today(turns, OWNER, midnight) == 2   # "new one" and "new three"; the marked one is shown, the old one is yesterday
 
 
+# ---------- the scheduled-turn mark: a timed turn shows every reply, any other turn the owner did not start shows none ----------
+SCHED_SHAPES = {
+    "a stackshot message": "Another Claude session sent a message:\n[stackshot message] from chat-timer · Sat 10:00 · to chat-test\n\n[scheduled-turn] Summarize the night.",
+    "a message with a from line": "Another Claude session sent a message:\nfrom: chat-timer\n\n[scheduled-turn] Summarize the night.",
+    "a cross-session tag": 'Another Claude session sent a message:\n<cross-session-message from-name="chat-timer">[scheduled-turn] Summarize the night.',
+    "a sala notice": "Another Claude session sent a message:\n[sala notice 7 from chat-timer] [scheduled-turn] Summarize the night.",
+    "a bare mark": "[scheduled-turn] Summarize the night.",
+}
+
+
+@pytest.mark.parametrize("shape", list(SCHED_SHAPES))
+def test_the_mark_at_the_start_of_a_delivered_message_past_its_header_is_recognized(shape):
+    assert CT.is_scheduled(SCHED_SHAPES[shape]) is True
+    e = CT.classify_user(peer(SCHED_SHAPES[shape], 1))
+    assert e["by"] == "other" and e["scheduled"] is True
+
+
+@pytest.mark.parametrize("text", [
+    "Another Claude session sent a message:\nfrom: chat-timer\n\nPlease note [scheduled-turn] is a mark.",
+    "Another Claude session sent a message:\n[stackshot message] from chat-timer · Sat 10:00\n\nFirst line.\n[scheduled-turn] second line",
+    "Another Claude session sent a message:\n[stackshot message] from chat-timer · Sat 10:00 · [scheduled-turn]\n\nhello",
+    "Another Claude session sent a message:\nfrom: chat-timer\n\nscheduled-turn without the brackets",
+    "Another Claude session sent a message:\nfrom: chat-timer\n\n",
+    ""])
+def test_the_mark_anywhere_but_the_start_is_no_mark(text):
+    assert CT.is_scheduled(text) is False
+
+
+def test_a_line_sala_typed_carries_the_mark_after_its_own_and_one_without_it_does_not():
+    e = CT.classify_user(human("<!-- sala --> [scheduled-turn] morning round", 1))
+    assert e["by"] == "other" and e["src"]["kind"] == "sala" and e["scheduled"] is True
+    assert CT.classify_user(human("<!-- sala --> morning round [scheduled-turn]", 1))["scheduled"] is False
+
+
+def test_a_line_the_owner_typed_with_the_mark_stays_the_owners():
+    e = CT.classify_user(human("[scheduled-turn] my own test", 1))
+    assert e["by"] == "human" and "scheduled" not in e
+
+
+def test_a_scheduled_turn_is_no_kept_line():
+    lines = [peer(SCHED_SHAPES["a stackshot message"], 1), assistant("Done.", 2),
+             peer("Another Claude session sent a message:\nfrom: chat-other\n\nFYI", 3), assistant("ok", 4)]
+    turns = CT.build_turns(lines)
+    assert [t.scheduled for t in turns] == [True, False]
+    assert CT.kept_today(turns, OWNER, 0) == 1
+
+
 def test_read_turns_reads_a_transcript_from_the_end_and_says_when_it_reached_today(tmp_path):
     p = tmp_path / "t.jsonl"
     p.write_text("\n".join(json.dumps(d) for d in [human("hello", 1), assistant("hi", 2)]) + "\n")
@@ -404,60 +451,3 @@ def test_a_half_written_last_line_and_foreign_lines_are_skipped(tmp_path):
     assert [e["k"] for e in view(turns)] == ["me", "reply"]
 
 
-# ---------- the strip's derived row: the owner's last message with no reply (chatpending.py) ----------
-
-from sala_web import chatpending as PD
-
-
-def test_the_owners_last_message_with_no_reply_is_asked_and_a_reply_of_text_answers_it():
-    asked = PD.asked(CT.build_turns([human("Old question", 1), assistant("Old answer", 2), human("Is the deck done?", 3)]))
-    assert asked is not None and asked["text"] == "Is the deck done?" and asked["ts"] == CT._ms(ts(3))
-    assert PD.asked(CT.build_turns([human("Is the deck done?", 3), assistant("Working", 4, stop="tool_use", tool=True), tool_result(4)])) is not None
-    assert PD.asked(CT.build_turns([human("Is the deck done?", 3), assistant("Yes.", 4)])) is None
-    assert PD.asked([]) is None
-
-
-def test_a_second_message_in_the_open_turn_is_not_a_reply_and_the_first_one_names_the_row():
-    turns = CT.build_turns([human("First", 1), human("Second", 2)])
-    got = PD.asked(turns)
-    assert got is not None and got["text"] == "First" and got["uuid"] == turns[0].user["uuid"]
-
-
-def test_a_task_notice_is_not_the_owners_message_and_does_not_hide_it():
-    note = {"type": "user", "uuid": _id(), "timestamp": ts(5), "origin": {"kind": "task-notification"},
-            "message": {"role": "user", "content": "<task-notification>done</task-notification>"}}
-    assert PD.asked(CT.build_turns([note])) is None
-    assert PD.asked(CT.build_turns([human("Ask", 1), assistant("Reply", 2), note])) is None   # the notice starts a turn of its own: no one's message
-    got = PD.asked(CT.build_turns([human("Ask", 1), note]))
-    assert got is not None and got["text"] == "Ask"   # the notice joined the open turn
-
-
-def test_a_turn_the_owner_joined_late_is_named_by_their_own_message_not_the_first_line():
-    turns = CT.build_turns([peer("Another Claude session sent a message:\nfrom: chat-other\n\nnews", 1), human("Hold on", 2)])
-    got = PD.asked(turns)
-    assert turns[0].taken and got is not None and got["text"] == "Hold on"
-    assert got["uuid"] == turns[0].user["uuid"] and got["uuid"] != turns[0].uuid
-
-
-def test_an_interrupted_or_bang_turn_with_no_reply_is_still_asked_so_the_guard_is_the_rows():
-    turns = CT.build_turns([human("Earlier", 1), assistant("ok", 2), bang("ls", 3), bang_result("a", 3)])
-    got = PD.asked(turns)
-    assert got is not None and got["text"].startswith("! ")      # no reply, ever: only PD.row's guard (busy, age, a real line) drops it
-
-
-def test_the_text_is_one_line_cut_at_the_motion_limit():
-    got = PD.asked(CT.build_turns([human("a\n  b " + "x" * 300, 1)]))
-    assert "\n" not in got["text"] and len(got["text"]) == PD.MO.MAX_CHARS and got["text"].endswith(chr(0x2026))
-
-
-def test_row_guard_busy_age_and_a_real_line():
-    ask = {"uuid": "u-1", "ts": 1_800_000_000_000, "text": "Ask"}
-    now = ask["ts"] + 60_000
-    want = {"text": "Ask", "at": 1_800_000_000, "derived": "asked", "id": "u-1"}
-    assert PD.row(ask, True, [], now) == want
-    assert PD.row(ask, False, [], now) is None
-    assert PD.row(None, True, [], now) is None
-    assert PD.row(ask, True, [], ask["ts"] + PD.ASKED_MAX_MS) == want
-    assert PD.row(ask, True, [], ask["ts"] + PD.ASKED_MAX_MS + 1) is None
-    assert PD.row(ask, True, [{"text": "Before", "at": 1_799_999_999}], now) == want
-    assert PD.row(ask, True, [{"text": "After", "at": 1_800_000_005, "done": 1_800_000_009}], now) is None

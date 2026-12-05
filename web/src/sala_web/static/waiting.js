@@ -23,7 +23,7 @@
   const isSlash = (text) => /^\s*\//.test(String(text || ""));
   const inPane = (p) => p.state === "queued" || p.state === "typing";
   const newCid = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
-  // the message the session receives for a reply to a done line, the same text as outbox.py reply_text: the page knows it before the server answers,
+  // the message the session receives for a reply to a line, the same text as outbox.py reply_text: the page knows it before the server answers,
   // for the bubble and for matching the transcript's copy
   const replyText = (line, own) => '> In reply to the done "On it" line: ' + line +
     (own.trim() ? (/^ {0,3}>/.test(own) ? "\n\n" : "\n") + own : "");

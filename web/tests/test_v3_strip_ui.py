@@ -4,22 +4,18 @@ What is held:
   - the page at /v3 loads the stage's script and sheet, after v3.js and before app.js; the page at `/` loads neither; every rule of the sheet is under
     html[data-ui="v3"]; the title's label is in both tables and named by the script (no browser);
   - in a headless Chromium (skipped where none is installed; GitHub CI runs it), against the real server with api/chat answered by a stand-in: two rows of
-    the first list (one that can be answered, one that cannot), three of the second and, in the first list, one done line, all with the same
+    the first list (one that can be answered, one that cannot) and three of the second, all with the same
     child structure (the number, a title button, how long ago; no owner's name); a title has no `href` and no `target`; a press on it raises `v3:open-item` once with
     the item's number, opens no window and leaves the page where it is; Enter and Space on a focused title press it; the answer frame of a row is the same
-    node after the strip is drawn again, and the row's own arrow still opens it; the done line's confirm still posts; the tabs show both counts; at 390 and
+    node after the strip is drawn again, and the row's own arrow still opens it; the tabs show both counts; at 390 and
     1280 px, light and dark, a title is in the text colour at 4.5:1 or more over its row, at least 44 px high at 390, the longest title (80 characters) is
     cut with an ellipsis, and no row or page is wider than the window; the page at `/` keeps its links and has no button, no facts;
-  - a done line with no board item whose result link is an item address on the board's host (the server marks it, boardItem) (`/<board>/items/N`, `/items/N`) has a title button that raises `v3:open-item`
-    with key N and opens no window, and keeps its arrow as a link to the address in a new tab; a done line with a canvas link, another host, or a board item keeps
-    its plain title or its link as before.
 
 Not held here: that Your move rows carry a time (the server sends them none; their time is empty), the phone's own long press (the page's), and the request
 count and the strip's paint time against `/` (counted over 60 s by tests/v3_probe.py, which the stage's PR comment records). Names and texts are invented."""
 
 from __future__ import annotations
 
-import json
 import re
 import time
 
@@ -28,13 +24,12 @@ import pytest
 from conftest import NAME
 from helpers_board_items_ui import wait_for
 from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, click, key, press_at
-from helpers_chat_session_view_ui import api_chat, open_page
+from helpers_chat_session_view_ui import open_page
 from test_i18n import EN, KO
 from helpers_v3_shell import INDEX, app_client, visits  # noqa: F401  (visits is an autouse fixture)
 from helpers_v3_work_ui import _blocks
 from helpers_v3_strip_ui import (
     DESKTOP,
-    FRAME_ORIGIN,
     LONGEST,
     open_list,
     open_v3,
@@ -105,13 +100,13 @@ SHAPE = """(() => [...document.querySelectorAll('#chat-strip-wait .wait-row')].m
 def test_every_row_has_the_same_shape_and_the_tabs_show_both_counts(served, browser, monkeypatch):
     open_v3(browser, served, monkeypatch, DESKTOP)
     rows = browser.evaluate(SHAPE)
-    assert len(rows) == 6, rows                       # 2 moves, 1 done line, 3 lines of the second list (the one with no item has no number)
+    assert len(rows) == 5, rows                       # 2 moves, 3 lines of the second list (the one with no item has no number)
     assert {r["facts"] for r in rows} == {"v3-ago"}, rows   # no owner's name on a row: it would say the same on each
     assert all(r["last"] for r in rows), rows
-    # a line with a board item has its number and a title button; the done line and the line with no item have no number and a plain title
-    assert sorted(r["shape"] for r in rows) == ["span.id,button.title"] * 4 + ["span.wait-title"] * 2, rows
+    # a line with a board item has its number and a title button; the line with no item has no number and a plain title
+    assert sorted(r["shape"] for r in rows) == ["span.id,button.title"] * 4 + ["span.wait-title"], rows
     tabs = browser.evaluate("[...document.querySelectorAll('#chat-strip-wait [role=tab]')].map((t) => t.textContent.trim())")
-    assert tabs == ["Your move · 3", "On it · 3"], tabs
+    assert tabs == ["Your move · 2", "On it · 3"], tabs
     got = browser.evaluate("""(() => [...document.querySelectorAll('#chat-strip-wait .v3-title')].map((b) => ({ type: b.type, href: b.getAttribute('href'),
       target: b.getAttribute('target'), label: b.getAttribute('aria-label'), tag: b.tagName })))()""")
     assert got and all(b["tag"] == "BUTTON" and b["type"] == "button" and b["href"] is None and b["target"] is None for b in got), got
@@ -124,10 +119,9 @@ def test_the_facts_say_how_long_ago_and_the_first_lists_rows_have_no_time(served
       who: r.querySelectorAll('.v3-who').length, ago: r.querySelector('.v3-ago').textContent,
       own: r.classList.contains('back-row') ? [...r.querySelectorAll('.wait-meta > span:not(.wait-exact)')].map((s) => getComputedStyle(s).display) : [] })))()""")
     assert {r["who"] for r in got} == {0}, got   # the owner's name ("Ada" in this world) is on no row
-    moves = [r for r in got if "back-row" not in r["cls"] and "mine-row" not in r["cls"]]
+    moves = [r for r in got if "back-row" not in r["cls"]]
     assert [r["ago"] for r in moves] == ["", ""], got
     assert [r["ago"] for r in got if "back-row" in r["cls"]] == ["2 hours ago", "5 min ago", "just now"], got
-    assert [r["ago"] for r in got if "mine-row" in r["cls"]] == ["10 min ago"], got   # a done line shows when it was done
     assert all(r["own"] and set(r["own"]) == {"none"} for r in got if "back-row" in r["cls"]), got   # the page's own since text is not drawn beside it
 
 
@@ -173,16 +167,6 @@ def test_the_answer_frame_is_the_same_node_after_the_strip_is_drawn_again_and_th
     same = browser.evaluate("""({ frame: document.querySelector('#chat-strip-wait-panel .ans-slot iframe') === window.__frame, row: document.querySelector('#chat-strip-wait-panel .ans') === window.__row,
       title: document.querySelector('#chat-strip-wait-panel .ans .v3-title').tagName, facts: document.querySelectorAll('#chat-strip-wait-panel .ans .v3-facts').length })""")
     assert same == {"frame": True, "row": True, "title": "BUTTON", "facts": 1}, same
-
-
-def test_the_done_lines_confirm_still_posts(served, browser, monkeypatch):
-    open_v3(browser, served, monkeypatch, DESKTOP)
-    browser.evaluate("""(() => { const real = window.fetch.bind(window); window.__posts = [];
-      window.fetch = (url, opts) => { if (String(url).startsWith('api/chat/motion/confirm')) { window.__posts.push(JSON.parse(opts.body)); return Promise.resolve(new Response('{}', { status: 200 })); } return real(url, opts); }; return ''; })()""")
-    open_list(browser, MOVE_TAB)
-    click(browser, "document.querySelector('#chat-strip-wait-panel .mine-row .mine-confirm')")
-    assert wait_for(browser, "window.__posts.length === 1", 10.0)
-    assert browser.evaluate("window.__posts[0].text") == "Compare the two venues"
 
 
 # the title's colour against the row behind it (both read from the computed style), the box of each title, and what is wider than the window
@@ -269,33 +253,3 @@ def test_a_press_anywhere_in_the_open_panels_box_keeps_it_and_a_press_in_the_cha
     # a press in the chat area, below the open list, closes it
     press_at(browser, (bar["left"] + bar["right"]) / 2, pin["bottom"] + 12)
     assert browser.evaluate("document.getElementById('chat-strip-wait-panel').hidden"), b
-
-
-SK = "https://board.example.invalid"   # a made-up board host, joined to a path below
-DONE_LINES = [("Item one", "https://board.example.invalid/board/items/42"), ("Item two", SK + "/items/43/"),
-              ("Canvas", "https://board.example.invalid/board/canvas/17"), ("Elsewhere", "https://example.com" + "/items/9"),
-              ("Has an item", "https://board.example.invalid/board/items/55")]
-DONE_ROWS = """(() => [...document.querySelectorAll('#chat-strip-wait-panel .mine-row')].map((r) => { const b = r.querySelector('.wait-subj .v3-title'), a = r.querySelector('.wait-meta a.mine-result');
-  return { button: b ? { key: b.dataset.key, text: b.textContent } : null, plain: !!r.querySelector('.wait-subj > span.wait-title'),
-    arrow: a ? { href: a.getAttribute('href'), target: a.getAttribute('target') } : null }; }))()"""
-
-
-def test_a_done_line_with_a_board_item_link_opens_the_item_sheet_and_keeps_its_arrow(served, browser, monkeypatch):
-    now = int(time.time())
-    mine = [{"text": t, "at": now - 900, "done": now - 600 - i, "link": u} for i, (t, u) in enumerate(DONE_LINES)]
-    for i, n in ((0, "42"), (1, "43"), (4, "55")):
-        mine[i]["boardItem"] = n   # the server's mark (chatpage.py): the page reads the number, not the address
-    mine[4]["item"] = {"id": "demo#55", "url": "https://board.example.invalid/board/items/55"}
-    open_v3(browser, served, monkeypatch, DESKTOP, doc=api_chat(waiting=[{"id": "demo#5", "subject": "Approve", "url": FRAME_ORIGIN + "/items/5"}], motion=[], mine=mine))
-    browser.evaluate(OPENED)
-    open_list(browser, MOVE_TAB)
-    assert wait_for(browser, "document.querySelectorAll('#chat-strip-wait-panel .mine-row').length === 5 && !!document.querySelector('#chat-strip-wait-panel .mine-row .v3-title')", 10.0)
-    rows = {r["arrow"]["href"]: r for r in browser.evaluate(DONE_ROWS)}   # by the result link, whatever order the rows are in
-    assert sorted(rows) == sorted(u for _, u in DONE_LINES), rows
-    keys = [rows[u]["button"] and rows[u]["button"]["key"] for _, u in DONE_LINES]
-    assert keys == ["42", "43", None, None, "55"], rows
-    assert [rows[u]["plain"] for _, u in DONE_LINES] == [False, False, True, True, False], rows
-    assert all(r["arrow"]["target"] == "_blank" for r in rows.values()), rows
-    click(browser, "[...document.querySelectorAll('#chat-strip-wait-panel .mine-row')].find((r) => r.textContent.includes('Item one')).querySelector('.v3-title')")
-    got = browser.evaluate("({ opened: window.__opened, windows: window.__windows })")
-    assert got["windows"] == 0 and [(o["key"], o["title"], o["on"]) for o in got["opened"]] == [("42", "Item one", "BUTTON")], got

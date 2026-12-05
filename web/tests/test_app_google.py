@@ -454,7 +454,7 @@ def test_a_body_past_8_kb_is_refused(client, clock):
 
 
 def test_only_the_documented_methods_answer(client):
-    for path, method in (("/app-signin/nonce", "POST"), ("/app-signin/google", "POST"), ("/app-signin/verify", "GET")):
+    for path, method in (("/app-signin/nonce", "POST"), ("/app-signin/google", "POST"), ("/app-signin/verify", "GET"), ("/app-signin/signout", "GET")):
         for m in ("get", "head", "post", "put", "delete", "patch", "options"):
             if m.upper() == method:
                 continue
@@ -653,3 +653,36 @@ def test_with_no_account_source_the_row_stays_off_even_for_an_app_cookie(client,
     monkeypatch.delenv("SALA_ACCOUNT_SOURCE", raising=False)
     c = cookie_of(sign_in(client, clock))
     assert account_of(client, f"{AG.COOKIE}={c}") == {"email": None, "source": False}
+
+
+# --- Sign out and Switch account in the app's WebView -----------------------------------------------------------------------------------------------
+# The gate's sign-out leaves the app's cookie in place and its sign-in page cannot run in a WebView, so the app's rows end the app's own session instead.
+
+def test_the_app_session_gets_the_app_paths_for_both_rows(client, clock, account_on):
+    c = cookie_of(sign_in(client, clock))
+    got = account_of(client, f"{AG.COOKIE}={c}")
+    assert got["signOut"] == "/app-signin/signout" and got["switch"] == "/app-signin/signout"
+
+
+def test_a_request_with_no_app_session_keeps_the_gate_paths(client, clock, account_on):
+    got = account_of(client)
+    assert got["signOut"] == "/oauth2/sign_out" and got["switch"].startswith("/oauth2/sign_out?rd=")
+
+
+def test_signout_clears_the_app_cookie_and_lands_on_the_root(client, clock):
+    c = cookie_of(sign_in(client, clock))
+    r = client.get("/app-signin/signout", headers={"cookie": f"{AG.COOKIE}={c}"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    cookie = r.headers["set-cookie"]
+    assert cookie.startswith(f"{AG.COOKIE}=;") and "Max-Age=0" in cookie and "Secure" in cookie and "HttpOnly" in cookie
+    assert "no-store" in r.headers["cache-control"]
+
+
+def test_signout_with_no_cookie_clears_the_same_way(client):
+    r = client.get("/app-signin/signout", follow_redirects=False)
+    assert r.status_code == 303 and "Max-Age=0" in r.headers["set-cookie"]
+
+
+def test_signout_is_not_found_with_the_feature_off(tmp_path, monkeypatch, clock):
+    with TestClient(build(tmp_path, monkeypatch, clock)) as c:
+        assert c.get("/app-signin/signout", follow_redirects=False).status_code == 404

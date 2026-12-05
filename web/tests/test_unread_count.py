@@ -546,6 +546,7 @@ def chips(browser) -> dict:
     return {r["name"]: r["chip"] for r in browser.evaluate(CHIPS)}
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_the_count_is_on_a_front_row_only_at_its_far_right_and_reads_9_plus(sala, served, browser):
     put_prefs(served, showAll=True)                                    # the background row is listed too
     open_page(browser, served, rows=4)
@@ -571,6 +572,7 @@ def test_the_count_is_on_a_front_row_only_at_its_far_right_and_reads_9_plus(sala
     assert browser.evaluate("document.querySelectorAll('#session-list .bmark, #session-list .newchip').length") == 0
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_the_count_is_filled_in_both_themes(sala, served, browser):
     """The light theme's count is the page's accent filled, --accent-text (white) on it. The dark theme's is the shipped small label: the orange
     (#f0a06a) text on a deep brown fill (#3a2619). Either differs from the sidebar's background."""
@@ -584,6 +586,7 @@ def test_the_count_is_filled_in_both_themes(sala, served, browser):
         assert bg != side and (color, bg) == want, (color, bg, side)
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_the_count_holds_the_ui_component_contrast_in_both_themes(sala, served, browser):
     """The count's text on its fill, measured as the browser computed both, in the dark and the light theme. The count is an 11 px/600
     figure, so it holds AA text contrast (4.5:1): the light theme's accent measures 5.9:1 with white, the dark theme's shipped label (#f0a06a on #3a2619)
@@ -598,6 +601,7 @@ def test_the_count_holds_the_ui_component_contrast_in_both_themes(sala, served, 
             assert t["fgAlpha"] == 1 and t["bgAlpha"] == 1 and t["ratio"] >= 4.5, (theme, t)
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_opening_the_row_clears_the_count_and_tells_the_server(sala, served, browser):
     open_page(browser, served)
     assert chips(browser)["example-alpha-main"] == "3"
@@ -614,6 +618,7 @@ def test_opening_the_row_clears_the_count_and_tells_the_server(sala, served, bro
     assert chips(browser)["example-alpha-main"] is None
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_a_reply_that_lands_in_the_open_session_never_marks_it(sala, served, browser):
     open_page(browser, served, unread={}, hash_="#s=example-alpha-quiet")
     assert wait_for(browser, "document.querySelector('#session-list .sess.selected') !== null", 8.0)
@@ -626,6 +631,7 @@ def test_a_reply_that_lands_in_the_open_session_never_marks_it(sala, served, bro
     assert chips(browser)["example-alpha-quiet"] is None
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_leaving_a_session_reads_what_landed_since_the_last_poll(sala, served, browser):
     """The local count only knows the last poll: a reply that landed after it (server count 2, local count still 0) is
     read on leaving all the same, or the next poll would count a reply the owner has seen."""
@@ -642,6 +648,7 @@ def test_leaving_a_session_reads_what_landed_since_the_last_poll(sala, served, b
     assert chips(browser)["example-alpha-quiet"] is None
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_opening_a_session_reads_what_landed_since_the_last_poll(sala, served, browser):
     open_page(browser, served, unread={})
     assert chips(browser)["example-alpha-quiet"] is None
@@ -655,6 +662,7 @@ def test_opening_a_session_reads_what_landed_since_the_last_poll(sala, served, b
     assert chips(browser)["example-alpha-quiet"] is None
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_a_hidden_page_marks_nothing(sala, served, browser):
     """the owner is not looking: a reply that lands then stays counted until the page is in view."""
     open_page(browser, served, unread={}, hash_="#s=example-alpha-quiet")
@@ -668,6 +676,7 @@ def test_a_hidden_page_marks_nothing(sala, served, browser):
     assert wait_for(browser, "window.__reads.includes('example-alpha-quiet')", 5.0)
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_a_folded_project_and_its_scope_show_the_total_of_the_sessions_inside(sala, served, browser):
     inside = {"example-alpha-main": 2, "example-alpha-quiet": 3, "example-alpha-back": 4}   # the background agent's 4 is not in the total
     put_prefs(served, collapsed=["projects/alpha"])
@@ -686,6 +695,7 @@ def test_a_folded_project_and_its_scope_show_the_total_of_the_sessions_inside(sa
     assert heads["scope:example"]["text"] == "5" and heads["scope:example"]["label"] == "5 unread replies in example", heads
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_a_header_total_reads_9_plus_above_9(sala, served, browser):
     put_prefs(served, collapsed=["projects/alpha"])
     open_page(browser, served, unread={"example-alpha-main": 6, "example-alpha-quiet": 4}, rows=0)    # 10: past 9
@@ -696,6 +706,7 @@ def test_a_header_total_reads_9_plus_above_9(sala, served, browser):
     assert wait_for(browser, "document.querySelector('#session-list .group-title .ucount').textContent === '9'", 5.0)
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_a_header_with_nothing_unread_has_no_count(sala, served, browser):
     put_prefs(served, collapsed=["projects/alpha"])
     open_page(browser, served, unread={}, rows=0)
@@ -705,6 +716,7 @@ def test_a_header_with_nothing_unread_has_no_count(sala, served, browser):
     browser.reload(STUB_READY)
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_the_folded_header_of_the_open_session_has_no_count_for_it(sala, served, browser):
     """The open session never counts, also when its project is folded around it."""
     put_prefs(served, collapsed=["projects/alpha"])
@@ -713,6 +725,7 @@ def test_the_folded_header_of_the_open_session_has_no_count_for_it(sala, served,
     assert wait_for(browser, "!document.querySelector('#session-list .group-title .ucount')", 5.0), browser.evaluate(HEADCHIPS)
 
 
+@pytest.mark.old_page  # fails on v3: reads the old sidebar's own list (#session-list .sess), which v3 draws as other markup
 def test_a_count_changes_no_row_or_header_height(sala, served, browser):
     """The same rule as test_sidebar_no_twitch.py: nothing a row or a header can show moves the rows under it."""
     put_prefs(served, showAll=True)
@@ -738,9 +751,3 @@ def test_the_sidebar_text_describes_the_count():
     assert "The unread reply count" in readme and "unread_count" in readme and "read-state.json" in readme and "POST /api/read" in readme
     assert "The New chip" not in readme
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
