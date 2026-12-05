@@ -387,8 +387,8 @@ async function saveList(key, compute) {
      count that matters). The Overview still lists it. The marks are read every CHAT_MARKS_MS while the page is visible, whether or not the session is open;
      while it is open they are also read when the stream says something changed (chatStripSoon) and on open;
    - its strip (#chat-strip-wait and #chat-strip, in #chat-pane before #chat and outside it: showTail replaces #chat's children): what waits on the owner,
-     what the session has promised to report back, and the kept-back switch with its count (a done line's Reply also puts that line over the composer,
-     #reply-ref, until the message is sent or the reference removed). It is on screen while the open session has the `chat` flag (the
+     what the session has promised to report back, and the kept-back switch with its count (Edit of a ready row's tap puts that row over the composer,
+     #reply-ref, until the message is sent, the reference removed or the next read of api/chat). It is on screen while the open session has the `chat` flag (the
      server marks the session in api/sessions, sessions.py). The two lists are PINNED: #chat-strip-wait is sticky at the top of the pane, a bar of two tabs,
      the owner's moves ("<group> · 3"; the group's name is the one stackshot serves) and "On it" (api/chat `motion`: the lines the session set itself with
      `sala motion`, each on the list until the session marks it done), each tab with its own chevron inside it: one list open at a time, height-capped, and the bar drawn while either
@@ -402,7 +402,7 @@ async function saveList(key, compute) {
    "#s=<name>" there is a PLAIN session view: no strip, no label, every turn (the page asks the transcript and the stream for `all=1`). On the old page "#chat" names no view and the
    session's own address is the chat view, as it was (inChatView). */
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
-const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, waitTab: "move", waitRove: "move", confirming: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: a pinned list is opened (closed at every page load); waitTab: which one, or the one last opened; waitRove: the tab the Tab key reaches; confirming: the done lines whose confirm is on its way or taken
+const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, waitTab: "move", waitRove: "move", confirming: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: a pinned list is opened (closed at every page load); waitTab: which one, or the one last opened; waitRove: the tab the Tab key reaches; confirming: the ready rows whose tap is on its way
 const V3 = document.documentElement.getAttribute("data-ui") === "v3";
 // the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On /v3 only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
 const inChatView = (s) => chatViewShown(s, V3, !!s && s.name === state.selected && state.chatOpen);
@@ -415,7 +415,7 @@ function chatSessionName() {
   return (chatView.data && chatView.data.session) || (tag && tag.getAttribute("data-chat-session")) || (flagged && flagged.name) || null;
 }
 const chatEntryOn = () => !!(chatView.data && chatView.data.configured);
-// the owner's count in the first list: his moves (stackshot's list) and the session's done lines waiting for his confirm (api/chat `mine`)
+// the owner's count in the first list: his moves (stackshot's list)
 const chatMoveCount = (d) => (d.waiting || []).length;
 // the session row the entry stands for: hidden from the list while the entry exists
 const isChatRow = (s) => !!s && s.chat === true && chatEntryOn();
@@ -788,7 +788,7 @@ function chatWaitRow(w, tagNew = true) {
   subj.append(w.url ? el("a", { class: "wait-link", href: w.url, target: "_blank", rel: "noopener noreferrer", text: title }) : el("span", { class: "wait-title", text: title }));
   if (tagNew && chatView.fresh.has(w.id)) subj.append(el("span", { class: "new", ...tx("chat.wait.new") }));
   // ONE row for every list: a line (the label and title, then what the row has to say or do, all on one line, `wline`) and, for a row that can be answered, its
-  // body under the line (chatanswer.js). The second list's rows and the done rows put their own words at the end of the line.
+  // body under the line (chatanswer.js). The second list's rows put their own words at the end of the line.
   const wline = el("div", { class: "wait-line" }, subj), row = el("li", { class: "wait-row" }, wline);
   row.wline = wline;
   // the first list is this board's own: a letter id there (`s9`) is read on this board by that exact id, as the server marks it for a line of the lists
@@ -807,7 +807,7 @@ function paintChatStrip() {
   let scrolls = [];
   if (key !== chatView.drawn) {
     chatView.drawn = key;
-    // strip() takes the done rows out of the first list for a moment and reads the layout in between (keepPlace), which clamps that list's scroll to the shorter list;
+    // strip() takes the rows out of the first list for a moment and reads the layout in between (keepPlace), which clamps that list's scroll to the shorter list;
     // the scroll of both lists is put back after the draw
     scrolls = [u.wait, u.onit].map((box) => [box, box.scrollTop]);
     const waiting = d.waiting || [];
@@ -3325,7 +3325,7 @@ function scheduleReopen(name) {
    messages) says "not shown in this chat; it opens where it was". The chat session's own layer (chatlayer.js) does neither: an entry its thread does
    not hold (kept back, or of an earlier transcript) is read on its own (GET api/chat/thread?entry=) and drawn in place, marked, then lit. A tool call the chat hides (Show tools off) leaves the view at the message before it. The
    entry is scrolled to the middle, unpinned, and lit for a few seconds (.search-hit).
-   place.chat: the chat view's own press (a done line's result): on /v3 the chat session opens at "#chat",
+   place.chat: the chat view's own press: on /v3 the chat session opens at "#chat",
    not at its plain view, which Search keeps. */
 function openAt(name, uuid, place = null) {
   const at = V3 && place && place.chat === true && name === chatSessionName() ? "#chat" : "#s=" + encodeURIComponent(name);
@@ -4250,7 +4250,7 @@ function toComposer(p) {
   }
   const cur = getText();
   if (state.selected === p.session) setText(p.text + (cur ? "\n" + cur : ""));
-  // it comes back as the reply it was. One the server had is marked `back`: its reference stays though its own reply took the line (dropGoneReplyRef)
+  // it comes back as the reply it was; the reference lasts until that message is sent, it is removed or the next read of api/chat (dropGoneReplyRef drops it)
   if (p.reply) setReplyRef(p.session, p.mid ? { ...p.reply, back: true } : p.reply);
   attach.restore(p.images.map((im) => (im.file ? { kind: "file", name: im.name, fileName: im.file.name, size: im.file.size }
                                               : { name: im.name, url: im.url })));
@@ -4396,7 +4396,7 @@ function send() {
   // the server's outbox takes the message, so it can be edited or cancelled while it waits. Not a "!" command; nor, to a live session with
   // nothing waiting ahead of it, a slash command; nor what follows a message this page holds itself (the order is kept)
   const behind = state.pending.some((x) => x.session === s.name && x.status === "held");
-  // a reply to a done line goes through the outbox alone, which names the line: no command, and nothing ahead of it that only this page holds
+  // a reply to a row goes through the outbox alone, which names the row: no command, and nothing ahead of it that only this page holds
   const reply = replyRef(s.name);
   if (reply && (isBang(text) || SalaWaiting.isSlash(text))) { setStatus(() => tl("chat.reply.command"), "error"); return; }
   if (reply && behind) { setStatus(() => tl("chat.reply.behind"), "error"); return; }
@@ -4609,9 +4609,9 @@ function restoreDraft(name) {
     if (t && !getText()) { setText(t); refreshSendButton(); }
   } catch { /* storage unavailable */ }
 }
-// The done line the composer is replying to ({text, at}), set by that row's Reply and kept per session beside its draft: the next message sent
-// there answers the line (send), and its × takes the reference away. Only a row's Reply sets one (and Edit of a reply gives it back); nothing is
-// read out of what is typed or quoted. It goes when its line does (dropGoneReplyRef).
+// The row the composer is replying to ({text, at}), kept per session beside its draft: the next message sent there answers the row (send), and its
+// x takes the reference away. Only Edit of a reply that did not go out sets one; nothing is read out of what is typed or quoted. It goes with
+// the next read of api/chat (dropGoneReplyRef), so it does not outlive the page's view of the lists.
 const replyKey = (name) => "salaweb.reply." + name;
 const replyRefs = new Map();
 function replyRef(name) {
@@ -4631,7 +4631,7 @@ function setReplyRef(name, ref) {
   } catch { /* storage unavailable */ }
   paintReplyRef();
 }
-// With each read of api/chat: a reference is dropped (no list holds a line a reply could answer now).
+// With each read of api/chat: every reference is dropped, Edit's `back` one included (no list holds a line a reply could answer now).
 function dropGoneReplyRef(d) {
   for (const name of new Set([d.session, state.selected])) if (replyRef(name)) setReplyRef(name, null);
 }
