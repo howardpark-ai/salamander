@@ -1,4 +1,4 @@
-"""The header's ⋯ menu opens on hover and sticks on a click (`hoverPin` in app.js). It shared that code with the board items' list under the item count button until Thu Nov 5th 2026, when the button and the list were removed; the menu's checks stay.
+"""The ⋯ menu (on the v3 page, in the bar, with Advanced on) opens on hover and sticks on a click (`hoverPin` in app.js). It shared that code with the board items' list under the item count button until Thu Nov 5th 2026, when the button and the list were removed; the menu's checks stay.
 
 Held here, in a headless Chromium at 1280 px with real DevTools mouse events (so pointerType is "mouse"):
 - the pointer on the trigger opens it after a moment, and leaving both the trigger and the popover closes it after a moment;
@@ -21,6 +21,7 @@ from helpers_board_items_ui import wait_for
 from conftest import CHAT_READY
 from helpers_header_fold import set_width
 from helpers_header_menu import FRONT, key
+from helpers_v3_rail_ui import save_advanced
 
 WAIT_S = 3.0      # an open or a close is polled for this long
 HOLD_S = 0.6      # "still open" is read after this long, past both timers
@@ -32,6 +33,7 @@ ELSEWHERE = (640, 600)   # the chat area: nothing of the header or the menu
 
 
 def open_page(browser, served) -> None:
+    save_advanced(served, True)   # the v3 page draws the ⋯ button with Advanced on only
     browser.open(f"{served['url']}/#s=demo")
     browser.wait_ready(CHAT_READY)
     set_width(browser, 1280)
@@ -73,7 +75,6 @@ POPOVERS = {
 BOTH = pytest.mark.parametrize("which", list(POPOVERS))
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @BOTH
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
 def test_hover_opens_it_and_leaving_closes_it(served, browser, which):
@@ -88,7 +89,6 @@ def test_hover_opens_it_and_leaving_closes_it(served, browser, which):
     state(browser, False)
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @BOTH
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
 def test_it_stays_open_while_the_pointer_is_on_the_popover(served, browser, which):
@@ -105,7 +105,6 @@ def test_it_stays_open_while_the_pointer_is_on_the_popover(served, browser, whic
     assert wait_for(browser, f"!({opened})", WAIT_S)
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @BOTH
 @pytest.mark.parametrize("closer", ["second-click", "escape", "outside-click"])
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
@@ -132,7 +131,6 @@ def test_a_click_pins_it_until_a_second_click_escape_or_a_click_outside(served, 
         assert holds(browser, opened, False)
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @BOTH
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
 def test_a_click_before_the_hover_timer_opens_and_pins_it(served, browser, which):
@@ -147,7 +145,6 @@ def test_a_click_before_the_hover_timer_opens_and_pins_it(served, browser, which
     state(browser, True)
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("served", [FRONT], indirect=True)
 def test_a_tap_toggles_the_menu_as_ever_and_hover_does_nothing(served, browser):
     browser.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5})
