@@ -11,7 +11,7 @@ second list is what the chat session has promised to report back and has not yet
   - a row: the topic as plain text (no id, no link, no name) and, on the first line above it, its time since in the page's own relative words ("3 min ago",
     a small muted label; amber past 3 hours, red past 24), no "new" tag; the title shrinks with an ellipsis (1280, 390, 360 px; 44 px on a
     touch screen); the exact time is on the row's tooltip; the late count over the list; with nothing in progress the tab is a quiet 0 and the list says so; with both lists empty the bar stays, both tabs reading 0;
-  - a line the session marks done leaves this list (it moves to the "my turn" list, with its confirm button; test_chat_motion_done.py), and the count and the dot
+  - a line the session marks done leaves this list like any other session's line (test_chat_motion_done.py), and the count and the dot
     follow; nothing of the lines is drawn anywhere else in the strip;
   - the list's help line is behind a (?) in the bar, there only while that list is open: a button with an accessible name and aria-expanded, a press shows the line in a
     small box under the bar and a second press, a press anywhere else, Escape, and the list closing or the other tab opening shut it; a read leaves it as it is; it is
