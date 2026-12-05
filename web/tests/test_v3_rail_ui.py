@@ -119,6 +119,47 @@ def test_the_front_agents_row_shows_the_count_of_unread_replies_while_another_se
     assert browser.evaluate("document.querySelector('#v3-rail a[aria-current=page]').dataset.key") == "peer-1"
 
 
+LONG = """(() => { const a = document.querySelector('#v3-rail > .v3-rail-row'), n = a.querySelector('.v3-rail-name'), c = a.querySelector('.v3-rail-count'), r = a.getBoundingClientRect();
+  return { text: n.textContent, cut: n.scrollWidth > n.clientWidth, nameW: n.clientWidth, row: { left: r.left, right: r.right }, nameRight: n.getBoundingClientRect().right,
+           count: c && { text: c.textContent, left: c.getBoundingClientRect().left, right: c.getBoundingClientRect().right, whole: c.scrollWidth <= c.clientWidth }, vw: document.documentElement.clientWidth,
+           overflow: document.documentElement.scrollWidth - innerWidth }; })()"""
+
+
+@pytest.mark.parametrize("width", [390, 360, 320])
+def test_a_long_front_agent_name_is_cut_by_the_ellipsis_and_the_count_stays_whole_inside_the_row(served, browser, monkeypatch, width):
+    rail_at(browser, served, monkeypatch, PHONE, path="/v3/s/peer-1", doc=api_chat(name="A" * 40))
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": PHONE[1], "deviceScaleFactor": 1, "mobile": True})
+    assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
+    open_drawer(browser)
+    e = browser.evaluate(LONG)
+    assert e["text"] == "A" * 40 and e["cut"] and e["nameW"] >= 48, (width, e)      # cut by its ellipsis, never squeezed to nothing
+    assert e["count"] and e["count"]["text"] == str(UNREAD) and e["count"]["whole"], (width, e)
+    assert e["count"]["right"] <= e["row"]["right"] + 0.5 and e["count"]["left"] >= e["nameRight"] - 0.5, (width, e)   # the mark is inside the row, right of the name
+    assert e["row"]["right"] <= e["vw"] + 0.5 and e["overflow"] <= 0, (width, e)
+
+
+def set_unread(browser, n: int):
+    """The front agent's unread count set in the page's own list and the rail painted again; what its row's count shows."""
+    browser.evaluate("(() => { const s = state.byName.get(%s); s.unread_count = %d; s.unread = %s; renderSidebar(); })(); ''" % (json.dumps(NAME), n, "true" if n else "false"))
+    return browser.evaluate("(() => { const c = document.querySelector('#v3-rail > .v3-rail-row .v3-rail-count'); return c && { text: c.textContent, label: c.getAttribute('aria-label') }; })()")
+
+
+def test_the_count_reads_9_plus_above_nine_and_the_number_at_nine_or_fewer_and_the_label_says_the_real_number(served, browser, monkeypatch):
+    rail_at(browser, served, monkeypatch, path="/v3/s/peer-1")
+    for n, text in [(1, "1"), (9, "9"), (10, "9+"), (12, "9+")]:
+        assert set_unread(browser, n) == {"text": text, "label": f"{n} unread replies"}, n
+    assert set_unread(browser, 0) is None, "no unread, no count"
+
+
+def test_the_overview_lists_the_front_agents_session_and_links_to_it_in_this_page(served, browser, monkeypatch):
+    """The rail draws the front agent as its own row (not among the others); the Overview (Advanced on) still lists its session in the Agents table."""
+    rail_at(browser, served, monkeypatch, path="/v3/overview", ready="")
+    link = f"document.querySelector('#overview-pane #sp-table a[href$=\"s/{NAME}\"]')"
+    assert wait_for(browser, f"!!{link}", 20.0), browser.evaluate("[location.href, document.body.className]")
+    assert browser.evaluate(f"new URL({link}.href).pathname") == f"/v3/s/{NAME}"
+    assert browser.evaluate(f"{ROWS}.filter((r) => r.dataset.key === {json.dumps(NAME)}).length") == 1, "the rail still has its one row"
+
+
 # ── selecting a row ──────────────────────────────────────────────────────────
 def test_a_row_opens_its_session_in_the_same_page_and_the_front_agents_row_brings_the_daily_look_back(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch)

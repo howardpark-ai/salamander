@@ -95,6 +95,7 @@ def test_no_strip_and_no_class_for_any_other_session(served, browser, monkeypatc
     s = browser.evaluate(STRIP)
     assert s["hidden"] and not s["cls"] and s["msgs"] >= 1, s
     assert wait_for(browser, "!!state.byName.get(%s) && !!document.querySelector('#v3-rail a[data-key=\"%s\"]')" % (json.dumps(NAME), NAME), 8.0), "its ordinary row stays"
+    assert browser.evaluate("document.querySelectorAll('#v3-rail a[data-key]').length") == 1, "the one session is the rail's only row (no front-agent row for another session's name)"
 
 
 # ── everything else is sala's own ────────────────────────────────────────────
