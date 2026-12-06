@@ -1541,7 +1541,7 @@ op_main() {
     if [ -n "$item" ] || [ -n "$why" ]; then
         case "$verb" in revive|restore|sleep|wake) ;; *)
             [ "$verb" = retire ] && [ "$auto" = 1 ] && [ -z "$why" ] ||   # the one other: THE AUTO RETIRE, `op retire NAME --auto --item NAME#N`
-                { op_bad "--item and --why are accepted only with revive, restore, sleep and wake (\`op revive --only NAME --item NAME#N (or board#N)\`, \`op restore --only NAME --why \"<reason>\"\`; and \`op retire NAME --auto --item NAME#N\` for an auto engineer), not with $verb: every other verb needs 's words (--words \"…\")"; return 2; } ;; esac
+                { op_bad "--item and --why are accepted only with revive, restore, sleep and wake (\`op revive --only NAME --item NAME#N (or board#N)\`, \`op restore --only NAME --why \"<reason>\"\`; and \`op retire NAME --auto --item NAME#N\` for an auto engineer), not with $verb: every other verb needs ${SALA_OWNER_NAME}'s words (--words \"…\")"; return 2; } ;; esac
         { [ -z "$item" ] || [ -z "$why" ]; } || { op_bad "give the reason as --item NAME#N (or board#N) or --why \"…\", not both"; return 2; }
         if [ -n "$item" ]; then op_item_ok "$item" || { op_bad "'$item' is not a board item id (<board name>#N such as ops#9023 or board#N, digits only after the #)"; return 2; }
         else op_why_ok "$why" || { op_bad "$OP_REASON_WHY"; return 2; }; why=$(op_one_line "$why"); fi
