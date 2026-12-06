@@ -45,13 +45,13 @@ from . import colors as CLR
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
+from . import routes_debug
 from . import routes_prefs
 from . import routes_shell
 from .appstate import AppState
 from . import account as ACC
 from . import owner as OW
 from . import credit as CR
-from . import debuglog as DL
 from . import lanedays as LD
 from . import lanenames as LNM
 from . import lanes as LN
@@ -75,7 +75,6 @@ from . import spend as SPD
 from . import sentimages as SI
 from . import sessions as S
 from . import spawn as SP
-from . import timingdebug as TD
 from . import tz as TZ
 from . import tmuxio as T
 from . import transcript as TR
@@ -2684,47 +2683,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return JSONResponse(rec, headers={"Cache-Control": "no-store"})
 
 
-    async def post_debug(request: Request) -> Response:
-        log = st.debug_logs.get(request.path_params["kind"])
-        if not log:
-            return _err(404, "no such debug log")
-        if _cross_origin(request):
-            return _err(403, "cross-origin request refused")
-        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
-            return _err(415, "a debug log takes application/json")
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw += chunk
-            if len(raw) > DL.MAX_BODY:
-                return _err(413, "debug body too large")
-        try:
-            body = json.loads(raw)
-        except ValueError:
-            return _err(400, "body must be JSON")
-        events = DL.events_of(body)
-        if isinstance(events, str):
-            return _err(400, events)
-        async with st.debug_lock:
-            try:
-                await run_in_threadpool(log.append, events)
-            except OSError as e:
-                return _err(500, f"could not write the debug log: {e.strerror or e}")
-        return Response(status_code=204)
-
-    async def get_debug(request: Request) -> Response:
-        kind = request.path_params["kind"]
-        log = st.debug_logs.get(kind)
-        if not log:
-            return _err(404, "no such debug log")
-        try:
-            n = max(1, min(int(request.query_params.get("n", DL.TAIL_LINES)), DL.TAIL_MAX))
-        except ValueError:
-            return _err(400, "n must be a number")
-        text = await run_in_threadpool(log.tail, n)
-        if kind == "timing" and request.query_params.get("raw") != "1":
-            text = TD.summary(text)
-        return Response(text, media_type="text/plain", headers={"Cache-Control": "no-store"})
-
     def prune_uploads() -> None:
         cutoff = time.time() - UPLOAD_MAX_AGE_DAYS * 86400
         if settings.uploads_dir.is_dir():
@@ -2927,9 +2885,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/spawn/project-agent", owned(spawn_project_agent), methods=["POST"]),
         Route("/api/spawn", owned(spawn_post), methods=["POST"]),
         Route("/api/wake", wake_post, methods=["POST"]),
-        # the debug logs (temporary): the timing log by kind
-        Route("/api/debug/{kind}", owned(get_debug), methods=["GET"]),
-        Route("/api/debug/{kind}", owned(post_debug), methods=["POST"]),
+        *routes_debug.routes(st, owned),   # the temporary debug logs (routes_debug.py)
         Mount("/static", static_app, name="static"),
     ]
 
