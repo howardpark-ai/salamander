@@ -577,6 +577,29 @@ codex_review_start() {
     return 0
 }
 
+# regen_start <pr>: after a release ended "done", start .github/scripts/regen-pr.sh (CONTRIBUTING.md, *Generated files*) detached and leave it: it opens one pull request that
+# regenerates the generated files when main's differ, or logs why not. Best effort: a missing script, a refused start or a failing script changes nothing about this release,
+# and this function always returns 0. Like codex_review_start it gets its own transient user unit (this script runs in one, and systemd ends a unit's whole cgroup when its main
+# process exits), with `setsid nohup` as the fallback; its one line ("regen: opened PR #N" / "regen: nothing to regenerate" / "regen: skipped: <why>") is appended to this
+# release's log. It does not release the pull request it opens, and the release of that one finds no difference to regenerate.
+regen_start() {
+    local pr="$1" rlog="$LOGDIR/pr-$1.log" unit v; local -a senv=()
+    unit="salamander-regen-$pr-$(date +%s)"
+    if [ ! -f "$HERE/.github/scripts/regen-pr.sh" ]; then say "regen: skipped: no .github/scripts/regen-pr.sh in $HERE"; return 0; fi
+    for v in PATH XDG_STATE_HOME REGEN_CMD REGEN_REPO REGEN_STALE_HOURS GH_TOKEN GH_HOST; do
+        [ -n "${!v+x}" ] && senv+=("--setenv=$v=${!v}")
+    done
+    if systemd-run --user --quiet --collect --unit "$unit" -p "WorkingDirectory=$HERE" -p "StandardOutput=append:$rlog" -p "StandardError=append:$rlog" "${senv[@]}" \
+           bash "$HERE/.github/scripts/regen-pr.sh" "$MEND_REMOTE" </dev/null >/dev/null 2>&1; then
+        say "regen: started (unit $unit)"
+    elif (cd "$HERE" || exit 1; setsid nohup bash "$HERE/.github/scripts/regen-pr.sh" "$MEND_REMOTE" >> "$rlog" 2>&1 </dev/null &) 2>/dev/null; then   # `;` and not `&&`: the `&` must hold the one command, or its shell keeps the release's output open until the script ends
+        say "regen: started (detached, no user unit)"
+    else
+        say "regen: skipped: neither systemd-run nor setsid could start it"
+    fi
+    return 0
+}
+
 run() {
     local pr="$1" want_merged="${2:-}" log="$LOGDIR/pr-$1.log" title sha changed live_sha
     local retry_note=""   # set once the PR is queued a second time: every later failure's line carries it
@@ -772,6 +795,7 @@ except Exception: print("?")')"
     # only a deploy that moved the checkout to the pinned commit lifts the pause: one that changed nothing (the checkout was already at or past it) proves nothing about the failure that wrote it
     if [ -f "$PAUSE" ] && [ "$changed" != nothing ]; then rm -f "$PAUSE"; say "this deploy succeeded: the deploy pause is lifted"; fi
     say "done: $sha — $changed"
+    regen_start "$pr" || true   # best effort, detached: the release is done whatever it does
     report_live "$pr" "$live_sha"
     # a deploy that changed nothing (the production checkout was already at origin/main: deploy.sh printed "changed: nothing") tells the
     # project nothing that its sessions do not already have: the line goes to the log only

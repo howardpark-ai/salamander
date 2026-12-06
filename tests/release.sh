@@ -780,6 +780,52 @@ release --run 12
 [ "$rc" = 0 ] && ! called "salamander-codex-review" && [[ "$out" == *"codex-review not started: no bin/salamander in $CO"* ]] && called "^deploy.sh $" && ok "no bin/salamander next to release.sh: not started, the line says why, the release goes on" || bad "codex nobin: rc=$rc calls=$(calls) $out"
 rmdir "$CO/bin"
 
+echo "== the regeneration after a release (CONTRIBUTING.md, Generated files): started detached once a release is done, best effort, never able to change the result"
+mkdir -p "$CO/.github/scripts"
+cat > "$CO/.github/scripts/regen-pr.sh" <<'FAKE'
+#!/bin/bash
+echo "regen-pr $*" >> "$FAKE_DIR/regencalls"
+case "${FAKE_REGEN:-ok}" in
+    fail) echo "regen: skipped: the generator failed"; exit 1 ;;
+    slow) sleep 8; echo slow-done >> "$FAKE_DIR/regendone" ;;
+esac
+echo "regen: nothing to regenerate"
+FAKE
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"
+release --run 12
+[ "$rc" = 0 ] && [[ "$out" == *"regen: started (unit salamander-regen-12-"* ]] && called "systemd-run .*--unit salamander-regen-12-[0-9]* .*bash $CO/.github/scripts/regen-pr.sh origin\$" \
+    && called "systemd-run .*StandardOutput=append:$HOME/state/salamander/releases/pr-12.log" && ok "a done release: one transient unit runs regen-pr.sh with the remote, its output appended to the release's own log" || bad "regen open: rc=$rc calls=$(calls) $out"
+[ "$(grep -n '^deploy.sh $' "$FAKE_DIR/calls" | head -1 | cut -d: -f1)" -lt "$(grep -n 'salamander-regen' "$FAKE_DIR/calls" | head -1 | cut -d: -f1)" ] && ok "it is started after the deploy, not before" || bad "regen order: $(calls)"
+reset; view MERGED "" "$MERGED_C"; cruns 1 "${PASS3[@]}"
+release --run 13
+[ "$rc" = 0 ] && called "salamander-regen-13-" && ok "an already merged PR that was deployed starts it too" || bad "regen merged: rc=$rc calls=$(calls) $out"
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; export FAKE_DEPLOY_FAIL=1
+release --run 12
+[ "$rc" = 1 ] && ! called "salamander-regen" && ok "a deploy that failed starts nothing" || bad "regen deploy-fail: rc=$rc calls=$(calls) $out"
+unset FAKE_DEPLOY_FAIL
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; export FAKE_DEPLOY_REFUSE=1
+release --run 12
+[ "$rc" = 1 ] && ! called "salamander-regen" && ok "a deploy that was refused starts nothing" || bad "regen deploy-refuse: rc=$rc calls=$(calls) $out"
+unset FAKE_DEPLOY_REFUSE
+# no user unit: setsid nohup runs the script; one that exits 1 changes nothing about the release, and one that runs 8 s is not waited for
+printf '#!/bin/bash\necho "systemd-run $*" >> "$FAKE_DIR/calls"\nexit 1\n' > "$HOME/bin/systemd-run"
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; export FAKE_REGEN=fail
+release --run 12
+waitfor '[ -e "$FAKE_DIR/regencalls" ]' 50
+[ "$rc" = 0 ] && [[ "$out" == *"regen: started (detached, no user unit)"* ]] && called "gh pr merge 12" && called "^deploy.sh $" && [[ "$(msgs)" == *"[release] PR #12 merged and deployed — Fix the thing"* ]] && grep -q "^regen-pr origin\$" "$FAKE_DIR/regencalls" \
+    && ok "a script that exits 1 never changes the release: merged, deployed, rc 0, the same message" || bad "regen fail: rc=$rc calls=$(calls) msgs=$(msgs) $out"
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; export FAKE_REGEN=slow
+t0=$(date +%s); release --run 12; t1=$(date +%s)
+[ "$rc" = 0 ] && [ $((t1 - t0)) -lt 8 ] && [ ! -e "$FAKE_DIR/regendone" ] && ok "a script that runs 8 s is not waited for: the release was over before it was" || bad "regen slow: rc=$rc secs=$((t1 - t0)) done=$(cat "$FAKE_DIR/regendone" 2>/dev/null)"
+waitfor '[ -e "$FAKE_DIR/regendone" ]' 100 && ok "(and the detached run finished on its own)" || bad "regen slow: never finished"
+unset FAKE_REGEN
+printf '#!/bin/bash\necho "systemd-run $*" >> "$FAKE_DIR/calls"\n' > "$HOME/bin/systemd-run"
+rm -f "$CO/.github/scripts/regen-pr.sh"
+reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"
+release --run 12
+[ "$rc" = 0 ] && ! called "salamander-regen" && [[ "$out" == *"regen: skipped: no .github/scripts/regen-pr.sh in $CO"* ]] && called "^deploy.sh $" && ok "no regen-pr.sh in the checkout: one line saying so, the release as before" || bad "regen none: rc=$rc calls=$(calls) $out"
+rm -rf "$CO/.github"
+
 echo "== the merge never waits on the deploy side: the deploy is pinned to the merge commit and runs only when that commit's run on main passed"
 PINSHA=1111111111111111111111111111111111111111; LATER=2222222222222222222222222222222222222222
 PF="$HOME/state/salamander/releases/deploy.paused"
