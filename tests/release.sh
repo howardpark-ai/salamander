@@ -36,6 +36,10 @@
 # The conflict mend (docs/merge-queues.md, docs/test-coverage/2026-12-06-release-conflict-mend.md), against a local bare repository as origin: a conflict only in generated files (main's
 # .github/single-writer-files) is mended once per release and pushed plainly, at the first look or after a queue removal for merge_conflict; a hand-written file in the conflict, a fork,
 # a rejected push, the switch off, and a second conflict are refused with nothing pushed.
+# The live guard (Sun Dec 6th 2026, release.sh header): after a deploy of a FAST-LANE change, the touched .css / i18n-*.js files are compared with what the live page serves (a fake curl) and GET / must answer 200;
+# on a mismatch one revert PR is opened through a fake gh against a local bare origin and never merged. Cases: bytes match (no PR); bytes differ (branch pushed, one gh pr create, one message, body shape); the same failure
+# twice and an open PR already there (nothing opened); a .py change and a docs-only change (skipped); SALA_LIVE_GUARD=off; curl failing and GET / answering 500 (failed checks); a deploy that changed nothing; a revert that
+# conflicts (aborted, no PR); gh pr create failing; --live-guard --dry-run. Every case: exit 0, the temporary worktree and folder gone.
 # Not checked: the systemd-run start (a real user unit), the real gh and deploy.sh.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -46,6 +50,7 @@ export SALA_STACKSHOT_DIR= XDG_STATE_HOME="$HOME/state"   # empty: nothing is se
 trap 'rm -rf "$HOME"' EXIT
 export FAKE_DIR="$HOME/fake"; mkdir -p "$FAKE_DIR"
 export STACKSHOT_CLIENT="$HOME/client.py"
+export SALA_LIVE_GUARD=off SALA_WEB_SOCKET="$HOME/sala-web.sock"   # the live guard asks the live page (a fake curl here): only its own cases below turn it on
 export SALA_RELEASE_MEND=off   # the conflict mend talks to git's origin (a made-up url here): only its own cases below turn it on, against a local bare repository
 export SALA_RELEASE_POLL=1 SALA_RELEASE_WAIT=3 SALA_RELEASE_GRACE=1 SALA_RELEASE_GH_TTL=0  # TTL 0: every look asks GitHub (the fake); the cache cases below set their own
 
@@ -67,6 +72,10 @@ case "$1 $2" in
               [ -e "$FAKE_DIR/hangcancel" ] && exec sleep 30   # a cancel that never answers (the sweep's timeout must cut it)
               [ -e "$FAKE_DIR/cancelfail" ] && exit 1; exit 0 ;;
     "pr merge") exit 0 ;;
+    "pr list") cat "$FAKE_DIR/prlist" 2>/dev/null; exit 0 ;;   # the live guard's look for an open revert PR: the urls in prlist (default none)
+    "pr create") [ -e "$FAKE_DIR/createfail" ] && { echo "gh: boom" >&2; exit 1; }
+                 while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$FAKE_DIR/prbody"; shift; done
+                 echo "https://github.com/o/r/pull/900"; exit 0 ;;
 esac
 if [ "$1" = api ]; then   # gh api <path> -i [-H "If-None-Match: <etag>"]: headers, a blank line, the body; a matching ETag answers 304 and exit 1, as gh does
     path="$2"; inm=; allargs="$*"
@@ -142,7 +151,19 @@ cat > "$HOME/bin/systemd-run" <<'FAKE'
 echo "systemd-run $*" >> "$FAKE_DIR/calls"
 FAKE
 printf '#!/bin/bash\nexit 3\n' > "$HOME/bin/systemctl"   # no unit is active
-chmod +x "$HOME/bin/gh" "$HOME/bin/systemd-run" "$HOME/bin/systemctl"
+cat > "$HOME/bin/curl" <<'FAKE'
+#!/bin/bash
+# the live page over its socket: GET / and /static/<name> answer with $FAKE_DIR/served.ROOT and served.<name> (404 when absent; status.<name> overrides it); curlfail makes curl itself fail
+echo "curl $*" >> "$FAKE_DIR/curlcalls"
+[ -e "$FAKE_DIR/curlfail" ] && exit 7
+out=/dev/null; url=
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; --max-time|--unix-socket|-w) shift ;; http*) url="$1" ;; esac; shift; done
+p="${url#http://localhost}"; if [ "$p" = / ]; then n=ROOT; else n="${p#/static/}"; fi
+code=200; [ -f "$FAKE_DIR/served.$n" ] && cat "$FAKE_DIR/served.$n" > "$out" || { : > "$out"; code=404; }
+[ -f "$FAKE_DIR/status.$n" ] && code="$(cat "$FAKE_DIR/status.$n")"
+printf '%s' "$code"
+FAKE
+chmod +x "$HOME/bin/gh" "$HOME/bin/systemd-run" "$HOME/bin/systemctl" "$HOME/bin/curl"
 
 # the production checkout stand-in: a copy of release.sh next to a deploy.sh that only logs
 CO="$HOME/co"; mkdir -p "$CO/lib"; cp "$ROOT/release.sh" "$CO/release.sh"; cp "$ROOT/lib/cipoll.py" "$CO/lib/cipoll.py"; cp "$ROOT/lib/stackshot-path.sh" "$CO/lib/stackshot-path.sh"
@@ -1092,8 +1113,103 @@ release --run 127
     && ok "a rejected push (never forced): refused with one line, the usual failure, cleaned up" || bad "rejected: rc=$rc $out"
 export SALA_RELEASE_MEND=off; unset FAKE_BARE SALA_RELEASE_REMOTE TMPDIR GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 
+echo "== the live guard: a fast-lane change must show on the live page, else a revert PR is opened (never merged)"
+# The checkout copy gets a third remote, lgorigin, a local bare repository (SALA_RELEASE_REMOTE for these cases). Each case merges a PR into the checkout's main with a merge commit and pushes main
+# there; the fake curl serves what the case puts in $FAKE_DIR/served.<name>. The PRs are already merged (release --run <pr> finds MERGED), so any `gh pr merge` call is the guard's, and must not happen.
+LGB="$HOME/lg.git"; LGSM=web/src/sala_web/static/style.css; LGI=web/src/sala_web/static/i18n-en.js
+git -C "$CO" remote add lgorigin "$LGB"
+mkdir -p "$CO/.github/scripts" "$CO/tests"; cp "$ROOT/.github/scripts/fastlane.py" "$CO/.github/scripts/fastlane.py"   # fastlane.py reads tests/suites.map at the merge base
+printf 'suite destination docs/note.md\nnone web/src/sala_web/static/*.css web/src/sala_web/static/i18n-*.js\n' > "$CO/tests/suites.map"
+mkdir -p "$CO/web/src/sala_web/static" "$CO/docs"; printf 'a{color:#000}\n' > "$CO/$LGSM"; printf 'window.X = {\n  "a.b": "one"\n};\n' > "$CO/$LGI"; printf 'note\n' > "$CO/docs/note.md"; printf 'x = 1\n' > "$CO/web/src/sala_web/app.py"
+git -C "$CO" add -A; git -C "$CO" commit -q -m "static files"
+mkchange() {  # <css|i18n|py|docs> <pr>: merge a change of that kind into main with a merge commit "Merge pull request #<pr>", push main to lgorigin (fresh); sets LGF (the file) and LIVE (the merge commit)
+    local kind="$1" n="$2"
+    case "$kind" in css) LGF=$LGSM; LGBODY="a{color:#$n}" ;; i18n) LGF=$LGI; LGBODY=$'window.X = {\n  "a.b": "one",\n  "n.'"$n"'": "two"\n};' ;; py) LGF=web/src/sala_web/app.py; LGBODY="x = $n" ;; docs) LGF=docs/note.md; LGBODY="note $n" ;; esac
+    git -C "$CO" checkout -q -b "b$n" main; printf '%s\n' "$LGBODY" > "$CO/$LGF"; git -C "$CO" commit -q -am "change $n"
+    git -C "$CO" checkout -q main; git -C "$CO" merge -q --no-ff -m "Merge pull request #$n from o/b$n" "b$n"
+    LIVE="$(git -C "$CO" rev-parse HEAD)"; rm -rf "$LGB"; git init -q --bare -b main "$LGB"; git -C "$CO" push -q lgorigin main
+}
+lgsetup() {  # <pr>: reset, and the release of the already merged PR at $LIVE finds its checks green; the live page serves the merged copy of $LGF unless a case changes that
+    reset; view MERGED "" "{\"oid\":\"$LIVE\"}"; cruns 1 "${PASS3[@]}"; echo "$LIVE" > "$FAKE_DIR/mergeoid"
+    printf '<html>\n' > "$FAKE_DIR/served.ROOT"; git -C "$CO" show "$LIVE:$LGF" > "$FAKE_DIR/served.${LGF##*/}"
+}
+lgrun() { SALA_LIVE_GUARD="${LGG:-on}" SALA_LIVE_GUARD_TRIES=2 SALA_LIVE_GUARD_SLEEP=0 SALA_RELEASE_REMOTE=lgorigin release "$@"; }
+lg_left() { echo "$(git -C "$CO" worktree list | wc -l) $(ls "$HOME/state/salamander/releases" 2>/dev/null | grep -c '^live-guard-')"; }   # "1 0" once the guard cleaned up
+lgb() { git -C "$LGB" "$@"; }
+nlines() { printf '%s' "$1" | grep -c . || true; }
+
+mkchange css 201; lgsetup; lgrun --run 201
+[ "$rc" = 0 ] && called "^deploy.sh $" && [ "$(printf '%s\n' "$out" | grep -c 'live guard: ok')" = 1 ] && ! called "pr create" && ! called "pr merge" && [ -z "$(lgb for-each-ref refs/heads/revert)" ] \
+    && [ "$(nlines "$(msgs)")" = 1 ] && grep -q -- '--unix-socket '"$HOME/sala-web.sock" "$FAKE_DIR/curlcalls" && grep -q -- '--max-time 10' "$FAKE_DIR/curlcalls" && [ "$(lg_left)" = "1 0" ] \
+    && ok "a fast css change whose served bytes match: one 'live guard: ok' line, no PR, only the usual message, exit 0, nothing left behind" || bad "match: rc=$rc left=$(lg_left) calls=$(calls) $out"
+[[ "$out" == *"style.css adds: #201"* ]] && ok "the log lists the hex color the change added" || bad "added: $out"
+
+mkchange i18n 202; lgsetup; lgrun --run 202
+[ "$rc" = 0 ] && [ "$(printf '%s\n' "$out" | grep -c 'live guard: ok')" = 1 ] && [[ "$out" == *"i18n-en.js adds: "*"n.202"* ]] && ! called "pr create" \
+    && ok "an i18n change whose served file matches: ok, and the log lists the added key" || bad "i18n: rc=$rc $out"
+
+mkchange css 203; lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun --run 203; B="$(lgb rev-parse refs/heads/revert/pr-203 2>/dev/null)"
+[ "$rc" = 0 ] && [ -n "$B" ] && [ "$(grep -c 'gh pr create' "$FAKE_DIR/calls")" = 1 ] && called "gh pr create --repo o/r --base main --head revert/pr-203 --title revert: PR #203 failed the live check" && ! called "pr merge" \
+    && [ "$(nlines "$(msgs)")" = 2 ] && [[ "$(msgs)" == *"[release] PR #203 failed the live check after its fast-lane deploy: the page does not serve it. Revert PR https://github.com/o/r/pull/900 opened; nothing was merged or released"* ]] \
+    && ! called "rollback" && [ "$(lg_left)" = "1 0" ] \
+    && ok "served bytes differ: revert branch pushed, one gh pr create with the title, one message with the PR url, no merge, exit 0, worktree gone" || bad "differ: rc=$rc left=$(lg_left) calls=$(calls) msgs=$(msgs) $out"
+[ "$(lgb show "$B:$LGF")" = "$(git -C "$CO" show "$LIVE^1:$LGF")" ] && [ "$(lgb rev-parse refs/heads/main)" = "$LIVE" ] && [ "$(lgb rev-list --count "$LIVE..$B")" = 1 ] \
+    && ok "the pushed branch is main plus one revert of the merge commit (main itself untouched)" || bad "revert content: $(lgb log --oneline -3 "$B")"
+BODY="$(cat "$FAKE_DIR/prbody")"; HW="$(git -C "$CO" show "$LIVE:$LGF" | sha256sum | cut -c1-12)"
+[ "$(nlines "$BODY")" -le 40 ] && [ "$(printf '%s\n' "$BODY" | tail -n 1)" = "Release: auto" ] && [ "$(printf '%s\n' "$BODY" | grep '^## ' | paste -sd,)" = "## Why,## What changed,## Verification" ] \
+    && [[ "$BODY" == *"$LGF: expected sha256 $HW, served "* ]] && [[ "$BODY" != *"Co-Authored-By"* ]] && [[ "$BODY" != *"Generated with"* ]] \
+    && ok "the PR body: at most 40 lines, Why / What changed / Verification, names the file and the sha256 prefixes, ends with 'Release: auto', no attribution" || bad "body: $BODY"
+[ "$(git -C "$CO" config --get user.name)" = t ] && ok "the repo's identity was not touched" || bad "identity"
+
+lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun --run 203
+[ "$rc" = 0 ] && ! called "pr create" && [ "$(lgb for-each-ref refs/heads/revert | wc -l)" = 1 ] && [[ "$out" == *"live guard: revert/pr-203 already exists on lgorigin, no second revert PR opened"* ]] && [ "$(nlines "$(msgs)")" = 1 ] && [ "$(lg_left)" = "1 0" ] \
+    && ok "the same failure again: the branch exists, nothing opened, one log line, only the usual message" || bad "twice: rc=$rc msgs=$(msgs) $out"
+lgb branch -q -D revert/pr-203; lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; echo "https://github.com/o/r/pull/77" > "$FAKE_DIR/prlist"; lgrun --run 203
+[ "$rc" = 0 ] && ! called "pr create" && [[ "$out" == *"an open PR from revert/pr-203 exists already (https://github.com/o/r/pull/77)"* ]] && [ -z "$(lgb for-each-ref refs/heads/revert)" ] \
+    && ok "an open PR from the revert branch already exists: nothing pushed or opened" || bad "open pr: rc=$rc $out"
+
+mkchange py 204; lgsetup; printf 'stale\n' > "$FAKE_DIR/served.app.py"; lgrun --run 204
+[ "$rc" = 0 ] && [[ "$out" == *"live guard: not a fast-lane change, skipped"* ]] && [ ! -e "$FAKE_DIR/curlcalls" ] && ! called "pr create" && [ "$(nlines "$(msgs)")" = 1 ] && [ "$(lg_left)" = "1 0" ] \
+    && ok "a .py change is not fast-lane: skipped with one line, the page never asked" || bad "py: rc=$rc $out"
+mkchange docs 205; lgsetup; lgrun --run 205
+[ "$rc" = 0 ] && [[ "$out" == *"touches no stylesheet or i18n file, so nothing live to check"* ]] && [ ! -e "$FAKE_DIR/curlcalls" ] && ! called "pr create" \
+    && ok "a docs-only fast-lane change: nothing live to check, logged, the page never asked" || bad "docs: rc=$rc $out"
+
+mkchange css 206; lgsetup; printf 'stale\n' > "$FAKE_DIR/served.style.css"; LGG=off lgrun --run 206
+[ "$rc" = 0 ] && [[ "$out" == *"live guard: skipped (SALA_LIVE_GUARD=off)"* ]] && [ "$(printf '%s\n' "$out" | grep -c 'live guard')" = 1 ] && [ ! -e "$FAKE_DIR/curlcalls" ] && ! called "pr create" \
+    && ok "SALA_LIVE_GUARD=off: one log line, nothing asked or opened, exit 0" || bad "off: rc=$rc $out"
+
+mkchange css 207; lgsetup; : > "$FAKE_DIR/curlfail"; lgrun --run 207
+[ "$rc" = 0 ] && [ "$(grep -c '^curl' "$FAKE_DIR/curlcalls")" = 4 ] && [ "$(lgb for-each-ref refs/heads/revert | wc -l)" = 1 ] && [ "$(grep -c 'gh pr create' "$FAKE_DIR/calls")" = 1 ] && [[ "$out" == *"after 2 look(s)"* ]] && [[ "$out" == *"GET / answered nothing"* ]] \
+    && ok "curl failing every time: two looks, then it counts as a failed check and the revert PR is opened" || bad "curlfail: rc=$rc curls=$(grep -c '^curl' "$FAKE_DIR/curlcalls") $out"
+mkchange css 208; lgsetup; echo 500 > "$FAKE_DIR/status.ROOT"; lgrun --run 208
+[ "$rc" = 0 ] && [[ "$out" == *"GET / answered 500 (expected 200)"* ]] && [ "$(grep -c 'gh pr create' "$FAKE_DIR/calls")" = 1 ] \
+    && ok "GET / answering 500 is a failed check even when the file matches" || bad "root 500: rc=$rc $out"
+
+mkchange css 209; lgsetup; FAKE_DEPLOY_NOCHANGE=1 lgrun --run 209
+[ "$rc" = 0 ] && [[ "$out" != *"live guard"* ]] && [ ! -e "$FAKE_DIR/curlcalls" ] && ok "a deploy that changed nothing: the guard does not run" || bad "nochange: rc=$rc $out"
+
+mkchange css 210; git -C "$CO" checkout -q -b later main; printf 'a{color:#later}\n' > "$CO/$LGSM"; git -C "$CO" commit -q -am "later change to the same line"; git -C "$CO" checkout -q main; git -C "$CO" merge -q --ff-only later; git -C "$CO" push -q lgorigin main
+lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun --run 210
+[ "$rc" = 0 ] && [ -z "$(lgb for-each-ref refs/heads/revert)" ] && ! called "pr create" && [[ "$out" == *"does not apply cleanly on main"* ]] && [ "$(nlines "$(msgs)")" = 2 ] && [[ "$(msgs)" == *"PR #210 failed the live check"*"does not apply cleanly"* ]] \
+    && [ "$(lg_left)" = "1 0" ] && [ -z "$(git -C "$CO" status --porcelain | grep -v '^??')" ] \
+    && ok "a revert that conflicts: aborted, no branch, no PR, one message, worktree gone, exit 0" || bad "conflict: rc=$rc left=$(lg_left) msgs=$(msgs) $out"
+
+mkchange css 211; lgsetup; : > "$FAKE_DIR/createfail"; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun --run 211
+[ "$rc" = 0 ] && [[ "$out" == *"revert/pr-211 is pushed but the PR was not created"* ]] && [ "$(nlines "$(msgs)")" = 2 ] && [ "$(lg_left)" = "1 0" ] \
+    && ok "gh pr create failing: logged, one message names the pushed branch, exit 0" || bad "createfail: rc=$rc $out"
+
+# the manual rehearsal
+mkchange css 212; lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun --live-guard --dry-run "$LIVE"
+[ "$rc" = 0 ] && [[ "$out" == *"dry run: would push revert/pr-212 "*"titled \"revert: PR #212 failed the live check\" (last body line: Release: auto); nothing pushed or created"* ]] && [ -z "$(lgb for-each-ref refs/heads/revert)" ] \
+    && ! called "pr create" && [ -z "$(msgs)" ] && [ "$(lg_left)" = "1 0" ] && ok "--live-guard --dry-run: prints what it would push and open, pushes and creates nothing, sends nothing" || bad "dry: rc=$rc $out"
+lgsetup; lgrun --live-guard --dry-run "$LIVE" 212
+[ "$rc" = 0 ] && [[ "$out" == *"live guard: ok"* ]] && ! called "pr create" && ok "--live-guard on a change that is live: ok" || bad "manual ok: rc=$rc $out"
+release --live-guard no-such-commit; [ "$rc" = 2 ] && [[ "$out" == *"usage: release.sh --live-guard [--dry-run] <merge commit> [<pr>]"* ]] && ok "--live-guard with an unknown commit: its usage line, exit 2" || bad "live-guard usage: rc=$rc $out"
+release; [[ "$out" == *"--live-guard [--dry-run] <merge commit> [<pr>]"* ]] && [ "$(printf '%s\n' "$out" | tail -n 1)" = "#" ] && ok "the header in --help lists --live-guard and still ends at its closing line" || bad "help: $out"
+
 echo "== usage"
-release; [ "$rc" = 2 ] && [[ "$out" == *"--merged <pr>"* ]] && [[ "$out" == *"ALREADY MERGED"* ]] && ok "no argument: the header with the merged mode, exit 2" || bad "help: rc=$rc $out"
+release;[ "$rc" = 2 ] && [[ "$out" == *"--merged <pr>"* ]] && [[ "$out" == *"ALREADY MERGED"* ]] && ok "no argument: the header with the merged mode, exit 2" || bad "help: rc=$rc $out"
 release --merged; [ "$rc" = 2 ] && [[ "$out" == *"usage: release.sh [--merged] <pr>"* ]] && ok "--merged without a pr: the usage line, exit 2" || bad "usage: rc=$rc $out"
 release --run --merged; [ "$rc" = 2 ] && [[ "$out" == *"usage: release.sh --run [--merged] <pr>"* ]] && ok "--run --merged without a pr: its usage line, exit 2" || bad "run usage: rc=$rc $out"
 
