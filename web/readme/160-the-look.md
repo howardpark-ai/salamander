@@ -61,3 +61,5 @@ side and takes no room (the class's rule, not a copy of it); with a mouse it is 
 `tests/test_update_banner_look.py` holds the colors, the contrast (4.5:1 or better), the strip's height in both themes, and the phone's drawn
 size and tap area.
 
+
+**Shadows, scrims and the terminal's colors are variables.** The black shadows (`--shadow-*`), the two scrims (`--scrim`, `--scrim-strong`) and the Terminal and Shell's own black and grey (`--term-bg`, `--term-fg-dim`) are set once in their own `:root` block of `style.css`, one value for both themes, and the v3 menu's switch thumb is `--v3m-thumb` beside the other `--v3m-*` ones; a rule uses the name, never a literal.

@@ -1,0 +1,5 @@
+### The shadow, scrim and terminal colors are variables, drawn the same: `web/tests/test_theme_contrast.py`, `web/tests/test_look_scale.py`, `web/tests/test_v3_rail.py`, `web/tests/test_update_banner_look.py` (Mon Dec 7th 2026)
+
+The path guarded: the three stylesheets kept a few colors written out in rules (ten box-shadow values, two scrims, the terminal frames' black, the Shell's grey note, the menu switch's white thumb), so a look could not reach them from one place.
+Held: each value is now a custom property (`--shadow-*`, `--scrim`, `--scrim-strong`, `--term-bg`, `--term-fg-dim` in their own `:root` block of `style.css`; `--v3m-thumb` in the three `--v3m-*` blocks of `v3-menu.css`) with the same number as before, so no pixel moves; `v3-menu.css` and `v3-rail.css` keep the literal as the variable's fallback; the tests that read these sheets (contrast of the text tokens in both themes, the type scale, the rail, the update banner's colors) still pass.
+Not covered, and why: the drawn result in a browser (the `_ui` tests run in CI); no test asserts the new names, as they carry no behavior beyond the value they replace.
