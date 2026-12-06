@@ -1117,8 +1117,8 @@ first and the logo after it, with Advanced off too. `tests/test_v3_sidebar_ui.py
 ## The account in the menu
 
 When a sign-in proxy stands in front of sala-web (*A sign-in with an account*, `docs/web-proxy.md`), the **⋯** menu of the page shows who is
-signed in: an **Account** section at the top, above Screens. It holds a circle with the first letter of the address and the address itself (cut with an
-ellipsis when it is long), a **?** button whose click tooltip says "Signed in through this site's gate. Only this machine sees it.", and two rows:
+signed in: an **Account** section at the top, above Screens. It holds a circle with the first letter of the address and the address itself (shown whole: a long one wraps onto a
+second line inside its row, breaking after the @ or a dot when it can and inside a piece only when that piece alone is too long, and its title is the full address), a **?** button whose click tooltip says "Signed in through this site's gate. Only this machine sees it.", and two rows:
 **Sign out** and **Switch account**. There is no picture: a provider's picture would be a request to a third party, and sala makes none. With a source set
 and nobody signed in the section is one grey row, "Not signed in here". With no source (the default) the section is not drawn and the menu is as it was.
 The old page at `/old/` has no Account section. No new button is in the bar: at 390 px it is the existing ⋯ menu.
