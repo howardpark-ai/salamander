@@ -801,6 +801,13 @@ def client(tmp_path):
     return TestClient(create_app(settings))
 
 
+@pytest.fixture(autouse=True)
+def _advanced_for_a_browser(request):
+    """The Schedules tab is one of the views v3 draws only with Advanced on: a test that opens the page saves it on first."""
+    if "browser" in request.fixturenames:
+        request.getfixturevalue("advanced")
+
+
 def wait_reading(client, path="/api/schedules"):
     """The answer once no background read is running (swr.py serves the last reading at once and reads behind it)."""
     for _ in range(250):
@@ -938,12 +945,12 @@ def test_a_box_without_systemd_or_cron_gives_empty_lists():
 
 
 def test_the_page_has_the_tabs_and_no_sidebar_entry(client):
-    html = client.get("/old/").text
+    html = client.get("/").text
     # the sidebar's Schedules entry and the page of its own are gone; the Overview holds the two tabs, as links (an old #schedules link lands on the second)
     assert 'id="side-sched"' not in html and 'id="schedules-pane"' not in html
-    assert not re.search(r'<a [^>]*class="[^"]*side[^"]*"[^>]*href="old/schedules"', html)
-    assert re.search(r'<a id="ov-tab-sessions"[^>]*href="old/overview"[^>]*aria-selected="true"', html)       # Agents is the default tab
-    assert re.search(r'<a id="ov-tab-schedules"[^>]*href="old/schedules"[^>]*aria-selected="false"', html)
+    assert not re.search(r'<a [^>]*class="[^"]*side[^"]*"[^>]*href="schedules"', html)
+    assert re.search(r'<a id="ov-tab-sessions"[^>]*href="overview"[^>]*aria-selected="true"', html)       # Agents is the default tab
+    assert re.search(r'<a id="ov-tab-schedules"[^>]*href="schedules"[^>]*aria-selected="false"', html)
     assert 'id="ov-agents"' in html and 'id="ov-schedules"' in html and "static/schedules.js" in html and "static/schedules.css" in html
     for f in ("schedules.js", "schedules.css"):
         assert client.get(f"/static/{f}").status_code == 200
@@ -1385,6 +1392,8 @@ def test_a_new_reading_keeps_the_sort_and_the_filter(served, browser):
 def test_a_new_reading_leaves_the_scroll_position_where_it_was(served, browser):
     open_with_answers(served, browser, [reading_a(refreshing=True), reading_b()])
     assert wait_for(browser, SEVEN)
+    # v3 draws its fleet line over the tab once the Overview's rows are in, which moves the content under it; scroll after that
+    assert wait_for(browser, "document.getElementById('v3-fleet') && !document.getElementById('v3-fleet').hidden")
     top = browser.evaluate("""(() => { let e = document.querySelector("#sc-body");
       while (e && e !== document.documentElement) { const o = getComputedStyle(e).overflowY; if ((o === "auto" || o === "scroll") && e.scrollHeight > e.clientHeight + 5) break; e = e.parentElement; }
       window.__scScroller = e && e !== document.documentElement ? e : document.scrollingElement; window.__scScroller.scrollTop = 90; return window.__scScroller.scrollTop; })()""")
@@ -1425,10 +1434,3 @@ def test_leaving_the_tab_stops_the_follow_up(served, browser):
     n = browser.evaluate(ASKED_JS)
     time.sleep(2.2)
     assert browser.evaluate(ASKED_JS) == n
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
