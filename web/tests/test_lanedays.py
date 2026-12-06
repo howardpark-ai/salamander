@@ -280,6 +280,18 @@ def test_a_lane_that_spent_after_the_daily_count_shows_this_week_from_the_live_m
     assert LD.card_periods(short, "aws-platform", NOW, RESET, answers, live_month, "2026-10")["weekUsd"] == 1.0
 
 
+def test_a_usage_count_newer_than_the_record_is_not_topped_up_with_the_gap_a_second_time():
+    # a Reload counted after the daily job: the count already holds the spend since the record ended
+    record = {**DOC, "generated": int(NOW) - 3600, "hours": {"2026-10-21T06": {"aws-platform": 1.0}}}
+    rows = [["2026-10-22", "aws-platform", "m", "p", "a", "f", 5.0, 1, []]]
+    live_month = 1.0 + 4.0                                                   # the record's 1.00 and the 4.00 spent since
+    reload = [{"weeks": [{"start": 100}], "rows": rows, "resetKnown": True, "generated": int(NOW) - 60}, {"weeks": [{"start": 50}], "rows": [], "resetKnown": True}]
+    assert LD.card_periods(record, "aws-platform", NOW, RESET, reload, live_month, "2026-10")["weekUsd"] == 5.0
+    # a count as old as the record (the daily job's own) is still topped up
+    daily = [{**reload[0], "generated": int(NOW) - 7200}, reload[1]]
+    assert LD.card_periods(record, "aws-platform", NOW, RESET, daily, live_month, "2026-10")["weekUsd"] == 9.0
+
+
 def test_a_month_figure_of_the_month_before_is_not_added_to_the_week():
     # Nov 30th 05:00 KST record with $500 of November; the cached spend answer still holds November's $540 at Dec 1st 00:02 KST
     now = ts(11, 30, 15, 2)
