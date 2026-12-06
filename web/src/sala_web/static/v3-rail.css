@@ -259,7 +259,7 @@ html[data-ui="v3"] .v3-rail-tip {
   background: var(--v3r-tip-bg);
   border: 1px solid var(--v3r-tip-bd);
   border-radius: 8px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, .16);
+  box-shadow: var(--shadow-pop, 0 4px 16px rgba(0, 0, 0, .16));
   overflow-wrap: anywhere;
 }
 html[data-ui="v3"] .v3-rail-tip[hidden] { display: none; }

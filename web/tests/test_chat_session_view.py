@@ -356,7 +356,7 @@ def test_a_row_is_two_rows_and_the_box_is_a_clean_cover():
     assert "grid-row: 1" in chip and "line-height: 20px" in chip, "the tag is on the first row, as high as the number beside it"
     assert not [sel for sel, _ in rules(STYLE) if sel in ("#chat-strip-wait .wait-row::before", "#chat-strip-wait .wait-subj::before")], "no dot"
     box = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait")
-    assert "background: var(--panel)" in box and "border-bottom: 1px solid var(--border)" in box and "box-shadow: 0 4px 16px" in box and "max-height: 40vh" in box
+    assert "background: var(--panel)" in box and "border-bottom: 1px solid var(--border)" in box and "box-shadow: var(--shadow-pop)" in box and "max-height: 40vh" in box
     wait = next(b for sel, b in rules(STYLE) if sel == "#chat-strip-wait .wait")
     assert re.search(r"padding: \d+px 16px 12px", wait) and "overflow-y: auto" in wait, "the list's own scroll ends with 12px of room under the last row"
 

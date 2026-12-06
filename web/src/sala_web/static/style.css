@@ -113,6 +113,25 @@
 }
 :root[data-theme="dark"] { --label-bg: #3a2619; --label-fg: #f0a06a; --label-bd: #3a2619; --dis-bg: #2a2a2c; --dis-fg: #a3a29d; --dis-op: 1; }
 
+/* Shadows and scrims are black at a low alpha on purpose: neutral on both palettes, so one value serves the light and the dark theme. The terminal frames are
+   black and their empty note grey on purpose too (the Terminal and the Shell are not drawn in the look). Kept out of the token blocks above, which hold only plain hex colours (test_theme_contrast.py). */
+:root {
+  --shadow-pop: 0 4px 16px rgba(0, 0, 0, .16);
+  --shadow-lift: 0 6px 18px rgba(0, 0, 0, .16);
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, .2);
+  --shadow-float-strong: 0 8px 24px rgba(0, 0, 0, .25);
+  --shadow-menu: 0 8px 24px rgba(0, 0, 0, .3);
+  --shadow-hairline: 0 1px 2px rgba(0, 0, 0, .08);
+  --shadow-chip: 0 2px 8px rgba(0, 0, 0, .28);
+  --shadow-tag: 0 2px 10px rgba(0, 0, 0, .14);
+  --shadow-side: 4px 0 24px rgba(0, 0, 0, .16);
+  --shadow-sheet: 0 -8px 28px rgba(0, 0, 0, .28);
+  --scrim: rgba(0, 0, 0, .35);
+  --scrim-strong: rgba(0, 0, 0, .45);
+  --term-bg: #000;
+  --term-fg-dim: #aaa;
+}
+
 /* The v3 bar's own colours (v3-bar.css), mixed from the theme's tokens so they follow light and dark: they resolve on :root, where the dark blocks redefine --text and --panel.
    The fill is the text colour 8% into the panel's (#ededed light, #2f2f31 dark) and the line under it 40% (#a3a3a3, #717171), so the bar stands apart from the thread.
    The hover is 12%. The tabs' words and the buttons' icons are --text itself (4.5:1 or better on the fill and on the hover). */
@@ -177,7 +196,7 @@ textarea, select, [contenteditable]:not([contenteditable="false"]) { font-size: 
 .wchip[hidden], .side-chat .ucount[hidden], .side-chat .dot[hidden] { display: none; }
 /* the tap's tooltip for the entry's two counts (app.js chipTipShow): fixed under the count, over the open drawer (z-index 30) */
 .chip-tip { position: fixed; z-index: 61; box-sizing: border-box; width: max-content; max-width: min(260px, calc(100vw - 16px)); padding: 8px 12px; font-size: 12px; line-height: 1.5;
-  color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .16); overflow-wrap: anywhere; }
+  color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-pop); overflow-wrap: anywhere; }
 .scope { margin-top: 12px; }
 .scope:first-child { margin-top: 4px; }
 .scope-body { padding-left: 0; }
@@ -206,7 +225,7 @@ textarea, select, [contenteditable]:not([contenteditable="false"]) { font-size: 
   .has-selected:hover { background: var(--selected); }
 }
 .group.dragging, .scope.dragging, .sess.dragging { background: var(--panel); border-radius: 8px; outline: 1px dashed var(--accent);
-  box-shadow: 0 6px 18px rgba(0,0,0,.16); position: relative; z-index: 2; }
+  box-shadow: var(--shadow-lift); position: relative; z-index: 2; }
 .drop-line { position: absolute; left: 8px; right: 8px; height: 2px; border-radius: 1px; background: var(--accent);
   pointer-events: none; z-index: 3; }
 .drop-line[hidden] { display: none; }
@@ -246,7 +265,7 @@ body.reordering .sess:not(.dragging) { pointer-events: none; }
 .sess-more:hover, .sess-more[aria-expanded="true"] { background: var(--hover); color: var(--text); }
 .sess-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .row-menu { position: fixed; z-index: 60; min-width: 220px; max-width: calc(100vw - 16px); padding: 4px; background: var(--bg);
-  border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.2); }
+  border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-float); }
 .row-menu-item { display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 8px; color: var(--text); text-decoration: none; min-height: 40px; box-sizing: border-box; justify-content: center; }
 .row-menu-item:hover, .row-menu-item:focus-visible { background: var(--hover); outline: none; }
 .row-menu-item .hint { font-size: 12px; color: var(--muted); }
@@ -319,7 +338,7 @@ body.reordering .sess:not(.dragging) { pointer-events: none; }
 #top-menu-btn[hidden] { display: none; }
 .top-tools { display: none; position: absolute; z-index: 25; top: calc(100% + 4px); right: 16px; flex-direction: column;
   align-items: stretch; gap: 12px; padding: 12px; min-width: 220px; background: var(--panel); border: 1px solid var(--border);
-  border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+  border-radius: 8px; box-shadow: var(--shadow-float-strong); }
 body.top-menu-open .top-tools { display: flex; }
 .menu-sec { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
 .menu-sec + .menu-sec { padding-top: 12px; border-top: 1px solid var(--border); }
@@ -374,7 +393,7 @@ body.hide-tools .msg.tools-only { display: none; }
 #top-end > #menu-reload { width: 32px; padding: 0; justify-content: center; }   /* icon only in the bar */
 .tabs { display: flex; gap: 2px; background: var(--side-bg); border: 1px solid var(--border); border-radius: 8px; padding: 2px; flex: none; }
 .tab { background: none; border: 0; height: 26px; line-height: 1; padding: 0 12px; border-radius: 8px; cursor: pointer; font-size: 13px; color: var(--muted); }
-.tab.active { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.08); }   /* shadows and scrims are black at a low alpha on purpose: neutral on both palettes */
+.tab.active { background: var(--panel); color: var(--text); box-shadow: var(--shadow-hairline); }   /* shadows and scrims are black at a low alpha on purpose: neutral on both palettes */
 .icon-btn { background: none; border: 0; font-size: 22px; line-height: 1; padding: 4px 8px; cursor: pointer; color: var(--muted); border-radius: 8px; }
 .icon-btn:hover { background: var(--hover); }
 
@@ -418,7 +437,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* The two lists are PINNED: #chat-strip-wait is the pane's first child and sticks to the top of its scroll (right under the header), so a long thread never
    carries them away. Closed it is one line (the bar of two tabs); opened it adds one list, and the whole box stays within 40vh, the list
    scrolling inside it (up and down only: the sideways scroll is off). With nothing in either list it is hidden. */
-#chat-strip-wait { position: sticky; top: 0; z-index: 3; display: flex; flex-direction: column; width: 100%; max-height: 40vh; min-width: 0; box-sizing: border-box; background: var(--panel); border-bottom: 1px solid var(--border); box-shadow: 0 4px 16px rgba(0, 0, 0, .16); }
+#chat-strip-wait { position: sticky; top: 0; z-index: 3; display: flex; flex-direction: column; width: 100%; max-height: 40vh; min-width: 0; box-sizing: border-box; background: var(--panel); border-bottom: 1px solid var(--border); box-shadow: var(--shadow-pop); }
 #chat-strip-wait[hidden], #chat-strip-wait .wait[hidden] { display: none; }
 #chat-strip-wait :is(h3, p, ul) { margin: 0; padding: 0; }
 #chat-strip-wait ul { list-style: none; }
@@ -448,7 +467,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .wait-help .q { box-sizing: border-box; width: 18px; height: 18px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 12px; font-weight: 600; line-height: 15px; text-align: center; }
 #chat-strip-wait .wait-help[aria-expanded="true"] { color: var(--text); }
 #chat-strip-wait .wait-pop { position: absolute; z-index: 1; top: 100%; right: 12px; box-sizing: border-box; width: max-content; max-width: min(320px, calc(100% - 24px)); margin-top: 4px; padding: 8px 12px; font-size: 12px; line-height: 1.5;
-  color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .16); overflow-wrap: anywhere; }
+  color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-pop); overflow-wrap: anywhere; }
 #chat-strip-wait .wait-pop[hidden] { display: none; }
 #chat-strip-wait .wait-pop > span { display: block; }
 #chat-strip-wait .wait-pop > span + span { margin-top: 8px; }
@@ -515,7 +534,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* an empty list says so in one line, in the card's own style (the row's fill, border and corner); the words are --muted, pulled 40% to --text so they hold 4.5:1 on the light card too */
 #chat-strip-wait .wait-empty { flex: none; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--strip-row); font-size: 13px; line-height: 20px; color: color-mix(in srgb, var(--text) 40%, var(--muted)); overflow-wrap: anywhere; }
 #chat-strip-wait .wait-empty[hidden] { display: none; }
-#chat-strip-wait .wait-board-note { padding: 4px 16px; font-size: 12px; color: var(--muted, #888); }
+#chat-strip-wait .wait-board-note { padding: 4px 16px; font-size: 12px; color: var(--muted); }
 #chat-strip .kept-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; border-bottom: 1px solid var(--border); min-width: 0; }
 #chat-strip .kept-toggle { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: 13px; color: var(--muted); cursor: pointer; min-height: 28px; max-width: 100%; }
 #chat-strip .kept-toggle > span { min-width: 0; overflow-wrap: anywhere; }
@@ -556,7 +575,7 @@ body.side-mode #sd-form { display: block; }
 .sd-block[hidden] { display: none; }
 .sd-lead { margin: 0; }
 #new-pane { overflow: hidden; outline: none; }
-#terminal-pane iframe { flex: 1; border: 0; width: 100%; height: 100%; background: #000; }   /* the Terminal and Shell stay black, as a terminal is */
+#terminal-pane iframe { flex: 1; border: 0; width: 100%; height: 100%; background: var(--term-bg); }   /* the Terminal and Shell stay black, as a terminal is */
 .empty { color: var(--faint); text-align: center; padding: 48px 0; }
 /* the line at the top of the chat that loads older messages (app.js: olderReset); empty while idle, a small note while a page
    loads, a marker at the transcript's start; one height in all three, so its text never moves the messages */
@@ -592,7 +611,7 @@ body.side-mode #sd-form { display: block; }
 .quote-btn[hidden], .quote-chip[hidden] { display: none; }
 .quote-btn > span, .quote-chip > span { display: inline-flex; align-items: center; justify-content: center; gap: 4px;
   background: var(--accent); color: var(--accent-text); font-weight: 600; white-space: nowrap;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, .28); }
+  box-shadow: var(--shadow-chip); }
 .quote-btn svg, .quote-chip svg { width: 14px; height: 14px; flex: none; fill: currentColor; }
 .quote-btn > span { padding: 8px 16px; border-radius: 8px; }
 .quote-chip { width: 88px; height: 44px; }
@@ -772,7 +791,7 @@ details.notice { background: transparent; }
 .waiting-line .send-now-help { display: none; min-width: 32px; }
 @media (pointer: coarse) and (hover: none) { .waiting-line .send-now-help { display: block; } }
 .send-now-pop { position: absolute; z-index: 1; right: 0; bottom: 100%; box-sizing: border-box; width: max-content; max-width: min(280px, 80vw); margin-bottom: 4px; padding: 8px 12px; line-height: 1.5; text-align: left;
-  color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .16); overflow-wrap: anywhere; }
+  color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-pop); overflow-wrap: anywhere; }
 .send-now-pop[hidden] { display: none; }
 .msg.local.failed .bubble { outline: 1px solid var(--error); }
 .msg.local .note { font-size: 12px; color: var(--faint); margin-top: 4px; }
@@ -792,7 +811,7 @@ details.notice { background: transparent; }
 #composer > .jump { position: absolute; bottom: calc(100% + 12px); left: 50%; transform: translateX(-50%); margin: 0;
   max-width: none; z-index: 5; min-width: 36px; height: 36px; padding: 0 12px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 15px; cursor: pointer;
-  box-shadow: 0 2px 10px rgba(0,0,0,.14); white-space: nowrap; }
+  box-shadow: var(--shadow-tag); white-space: nowrap; }
 #composer > .jump.wide { font-size: 13px; }
 #composer > .jump:hover { background: var(--hover); }
 #composer > .jump[hidden] { display: none; }
@@ -881,7 +900,7 @@ details.notice { background: transparent; }
 .exp-help .q { box-sizing: border-box; width: 18px; height: 18px; border: 1.5px solid currentColor; border-radius: 50%; font-size: 12px; font-style: normal; font-weight: 600; line-height: 15px; text-align: center; }
 .exp-help[aria-expanded="true"] { color: var(--text); }
 .exp-help:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.exp-pop { position: absolute; z-index: 5; left: 0; top: 100%; box-sizing: border-box; width: max-content; max-width: min(320px, 80vw); margin-top: 4px; padding: 8px 12px; font-size: 12px; font-style: normal; font-weight: 400; line-height: 1.5; text-align: left; white-space: normal; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, .16); overflow-wrap: anywhere; cursor: auto; }
+.exp-pop { position: absolute; z-index: 5; left: 0; top: 100%; box-sizing: border-box; width: max-content; max-width: min(320px, 80vw); margin-top: 4px; padding: 8px 12px; font-size: 12px; font-style: normal; font-weight: 400; line-height: 1.5; text-align: left; white-space: normal; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow-pop); overflow-wrap: anywhere; cursor: auto; }
 .exp-pop[hidden] { display: none; }
 .exp-pop > span { display: block; }
 .exp-pop > span + span { margin-top: 8px; }
@@ -1076,7 +1095,7 @@ body.dragging #drop-hint { display: flex; }
   #side-edge { position: fixed; z-index: 29; left: 0; top: var(--app-top, 0px); height: var(--app-h, 100dvh); width: 8px; }   /* the visible strip */
   #sidebar { position: fixed; z-index: 30; inset: var(--app-top, 0px) auto auto -280px; height: var(--app-h, 100dvh);
     padding-top: calc(var(--inset-top) + var(--top-h)); transition: left .18s ease; }
-  body.side-peek #sidebar, #sidebar:has(:focus-visible) { left: 0; box-shadow: 4px 0 24px rgba(0, 0, 0, .16); }
+  body.side-peek #sidebar, #sidebar:has(:focus-visible) { left: 0; box-shadow: var(--shadow-side); }
   body.side-pin #sidebar, body.side-pin #sidebar:has(:focus-visible) { position: static; z-index: auto; height: auto; box-shadow: none; transition: none; }
   body.side-pin #side-edge { display: none; }   /* nothing to peek: it is open */
   /* the one fixed block: the toggle, then the icon and the name. The header is transparent (it takes the sidebar's colour, or the
@@ -1096,7 +1115,7 @@ body.dragging #drop-hint { display: flex; }
   /* closed, the drawer is hidden, not only slid away: a fixed, full-height, top-anchored box that is still rendered is what
      iOS 26 WebKit reads as a top bar and softens the strip under the status bar for (the update strip came out blurred) */
   body.side-open #sidebar { transform: none; visibility: visible; transition: transform .18s ease; }
-  #scrim { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 20; }
+  #scrim { display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 20; }
   body.side-open #scrim { display: block; }
   /* the title bar spans the whole header on a phone too (the name is centred on the bar): the sidebar toggle is out of the
      row, drawn over the bar's left end, and --lead is the room it keeps (12 px, its 34 px, 8 px); the cluster keeps 12 px at the right */
@@ -1159,9 +1178,9 @@ body.dragging #drop-hint { display: flex; }
 .shell-close:focus-visible, .shell-full:focus-visible, .shell-keys button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .shell-close svg { display: block; }
 .shell-close-word { display: none; }
-.shell-term { flex: 1; min-height: 0; display: flex; background: #000; }   /* black on purpose, as the Terminal */
-.shell-term iframe { flex: 1; border: 0; width: 100%; height: 100%; background: #000; }
-.shell-term .empty { margin: auto; color: #aaa; font-size: 13px; padding: 0 16px; text-align: center; }   /* grey on the Shell's black, in either theme */
+.shell-term { flex: 1; min-height: 0; display: flex; background: var(--term-bg); }   /* black on purpose, as the Terminal */
+.shell-term iframe { flex: 1; border: 0; width: 100%; height: 100%; background: var(--term-bg); }
+.shell-term .empty { margin: auto; color: var(--term-fg-dim); font-size: 13px; padding: 0 16px; text-align: center; }   /* grey on the Shell's black, in either theme */
 body.shell-dragging { user-select: none; cursor: ns-resize; }
 body.shell-dragging .shell-term iframe { pointer-events: none; }
 .shell-keys, .shell-scrim { display: none; }
@@ -1175,11 +1194,11 @@ body.shell-dragging .shell-term iframe { pointer-events: none; }
   .shell-btn[aria-expanded="true"] { background: none; }
   .shell-btn[aria-expanded="true"]::before { border-color: var(--accent-solid, var(--accent)); background: color-mix(in srgb, var(--accent-solid, var(--accent)) 16%, var(--bg)); }
   .shell-label { display: none; }
-  .shell-scrim { position: fixed; inset: 0; z-index: 34; background: rgba(0,0,0,.45); }
+  .shell-scrim { position: fixed; inset: 0; z-index: 34; background: var(--scrim-strong); }
   body.shell-open .shell-scrim { display: block; }
   /* a bottom sheet at the visible bottom of the screen (--app-h and --app-top are the visual viewport's height and offset, see fitShell in app.js) */
   .shell-drawer { position: fixed; left: 0; right: 0; bottom: calc(100dvh - var(--app-h, 100dvh) - var(--app-top, 0px)); z-index: 35; height: calc(var(--app-h, 100dvh) * .6);
-    border-radius: 8px 8px 0 0; box-shadow: 0 -8px 28px rgba(0,0,0,.28); padding-bottom: env(safe-area-inset-bottom); overflow: hidden; }
+    border-radius: 8px 8px 0 0; box-shadow: var(--shadow-sheet); padding-bottom: env(safe-area-inset-bottom); overflow: hidden; }
   .kbd-up .shell-drawer { padding-bottom: 0; }   /* the keyboard covers the gesture bar: no inset */
   .shell-handle { height: 20px; cursor: default; }
   .shell-head { padding: 0 8px 4px 16px; }
