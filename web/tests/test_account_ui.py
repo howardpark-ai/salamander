@@ -15,6 +15,7 @@ Not held here: a real sign-in proxy's sign-out page (a link is followed by the b
 from __future__ import annotations
 
 import json
+import re
 import time
 
 import pytest
@@ -103,6 +104,22 @@ def test_a_long_address_is_shown_whole_wrapping_and_the_menu_stays_in_the_window
     assert browser.evaluate("document.querySelector('.v3-acc-mail').title") == LONG
     assert m["menu"]["r"] <= m["w"] and m["scrollW"] <= m["w"] and m["menuScrollW"] <= m["menuClientW"] + 1, m
     assert all(r["box"]["r"] <= m["menu"]["r"] + 0.5 for r in m["rows"]), m["rows"]
+
+
+PIECES = """(() => { const el = document.querySelector('.v3-acc-mail'), out = [];
+  for (const n of el.childNodes) { if (n.nodeType !== 3) continue; const r = document.createRange(); r.selectNodeContents(n);
+    const rects = Array.from(r.getClientRects()), w = Math.max(...rects.map(q => q.width));
+    out.push({ text: n.data, lines: new Set(rects.map(q => Math.round(q.top))).size, fits: w < el.clientWidth }); }
+  return { text: el.textContent, pieces: out, wbr: el.querySelectorAll('wbr').length }; })()"""
+
+
+@pytest.mark.parametrize("mail", ["someone@example.invalid", "someone.with.a.long.name@example.invalid"])
+def test_an_address_breaks_after_the_at_sign_or_a_dot_never_inside_a_piece(served, browser, monkeypatch, mail):
+    account_menu(browser, served, monkeypatch, PHONE, signed(mail))
+    got = browser.evaluate(PIECES)
+    assert got["text"] == mail and got["wbr"] == len(got["pieces"]) - 1, got
+    assert all(p["lines"] == 1 for p in got["pieces"] if p["fits"]), got["pieces"]
+    assert [p["text"] for p in got["pieces"]] == re.split(r"(?<=[@.])", mail)
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)

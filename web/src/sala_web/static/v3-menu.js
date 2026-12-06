@@ -206,7 +206,8 @@
     if (!email) { if (tipBtn === accTip) closeTip(); accTip.remove(); nameMode(false); showName(""); return; }
     accId.append(accTip);
     if (typeof doc.name === "string" && doc.name && !nameEdit.contains(document.activeElement)) showName(doc.name);
-    accMail.textContent = email;
+    /* break points after @ and each dot (a <wbr> between the pieces, no zero-width character, so the text is still the address); overflow-wrap:anywhere in the css is the fallback for one piece too long */
+    accMail.replaceChildren(...email.split(/(?<=[@.])/).flatMap((piece, i) => (i ? [document.createElement("wbr"), piece] : [piece])));
     accMail.title = email;
     accDot.textContent = (Array.from(email)[0] || "").toUpperCase();
     if (typeof doc.signOut === "string") accOut.setAttribute("href", doc.signOut);
