@@ -1,10 +1,10 @@
-"""The side panel's "Show sleeping sessions" box: sleeping sessions are left out of the list unless it is checked.
+"""The Session list's "Show sleeping sessions" box: sleeping sessions are left out of the list unless it is checked.
 
 A session sala put to sleep stays in the registry of the page, so the list that shows every agent of a project grew a row for each one
-that nobody is working with. The box under the list (`#show-sleeping`, beside "Show all sessions", the same markup and a pref kept by the
-server like it: `showSleeping`, off by default) leaves them out; checked, they come back in their usual places, marked sleeping. The open
-session never leaves the list, and neither does the project it sits in while it is open; a project whose sessions all sleep leaves the list
-with them. The Overview is not the side panel: it lists every session whatever the box says.
+that nobody is working with. The box above the list (`#list-show-sleeping` on the v3 page's Session list, Advanced; beside "Show all sessions", a pref
+kept by the server like it: `showSleeping`, off by default) leaves them out; checked, they come back in their usual places, marked sleeping. The
+open session never leaves the rail, which lists the default set; a project whose sessions all sleep leaves the list with them. The Overview is not
+the list: it lists every session whatever the box says.
 
 What a wrong answer costs: a sleeper the owner cannot find to wake (the box ignored, or the Overview dropping it too), the session he is
 looking at vanishing from under him when it is a sleeper, an empty project heading left in the list, a choice that is forgotten on

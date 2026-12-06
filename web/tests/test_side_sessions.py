@@ -176,7 +176,7 @@ def rows(browser, which: str) -> list[dict]:
     ("s9", "projects/gamma-harbor", ""),
     ("board-tmp-box#3", "projects/beta-web", ""),
 ])
-def test_the_discuss_link_opens_the_form_with_the_item_whatever_its_form(sala, served, browser, item, project, owner):
+def test_the_discuss_link_opens_the_form_with_the_item_whatever_its_form(sala, served, advanced, browser, item, project, owner):
     open_hash(browser, served, "#side=" + item)
     g = settle(browser, "document.querySelector('#sd-project').value !== '' && document.querySelector('#sd-name').value !== ''")
     assert g["sideMode"] and g["newOpen"] and g["sdVisible"] and not g["nsVisible"] and g["title"] == "Quick session", g
@@ -187,7 +187,7 @@ def test_the_discuss_link_opens_the_form_with_the_item_whatever_its_form(sala, s
     assert g["docScroll"] <= g["vw"], g
 
 
-def test_a_submit_queues_the_quick_session_and_the_link_appears(sala, served, browser):
+def test_a_submit_queues_the_quick_session_and_the_link_appears(sala, served, advanced, browser):
     open_hash(browser, served, "#side=board#38")
     settle(browser, "document.querySelector('#sd-project').value !== '' && !document.querySelector('#sd-submit').disabled")
     set_value(browser, "#sd-mandate", "Only the deploy question.")
@@ -201,10 +201,10 @@ def test_a_submit_queues_the_quick_session_and_the_link_appears(sala, served, br
     # the session appears in the list: the link to it
     browser.evaluate("window.__names.push('demo-side-wren42'); loadSessions(); ''")
     g = settle(browser, "(document.querySelector('#sd-status .ns-state') || {}).textContent?.endsWith('Ready')", 15.0)
-    assert g["link"] == "old/s/demo-side-wren42", g
+    assert g["link"] == "s/demo-side-wren42", g
 
 
-def test_the_fork_link_opens_the_form_for_a_fork_of_that_session(sala, served, browser):
+def test_the_fork_link_opens_the_form_for_a_fork_of_that_session(sala, served, advanced, browser):
     # no Fork button in the session header: the header's fold is measured to the pixel (test_header_fold.py) and has no room for one
     open_hash(browser, served, f"#side=from:{FAKE}")
     g = settle(browser, "document.body.classList.contains('side-mode') && document.querySelector('#sd-name').value !== ''")
@@ -216,7 +216,7 @@ def test_the_fork_link_opens_the_form_for_a_fork_of_that_session(sala, served, b
     assert argv[:5] == ["op", "spawn", f"{FAKE}-side-wren42", "--side", "--fork-of"] and argv[5] == FAKE and "--project" not in argv and "--item" not in argv, argv
 
 
-def test_the_switch_is_at_the_top_of_both_forms_and_there_are_no_loose_links(sala, served, browser):
+def test_the_switch_is_at_the_top_of_both_forms_and_there_are_no_loose_links(sala, served, advanced, browser):
     open_page(browser, served, 1280, 800)
     click(browser, "#side-new")
     assert wait_for(browser, "document.body.classList.contains('new-open')", 5.0)
@@ -244,7 +244,7 @@ def test_the_switch_is_at_the_top_of_both_forms_and_there_are_no_loose_links(sal
     assert min(got["h"]) >= 32 and max(got["h"]) - min(got["h"]) <= 4, got   # the look's control height under a mouse (32 px; 44 px under a thumb); these 36 on a desktop to keep the form on one screen
 
 
-def test_the_item_and_the_fork_are_both_optional_and_independent(sala, served, browser):
+def test_the_item_and_the_fork_are_both_optional_and_independent(sala, served, advanced, browser):
     open_hash(browser, served, "#side=")
     g = settle(browser, "document.body.classList.contains('side-mode')")
     # neither: the form says what it needs and the button waits
@@ -292,7 +292,7 @@ def test_the_item_and_the_fork_are_both_optional_and_independent(sala, served, b
     assert g["fork"] == "" and g["submitDisabled"] and "Pick a board item" in g["need"], g
 
 
-def test_an_item_alone_needs_its_project_said_in_words(sala, served, browser):
+def test_an_item_alone_needs_its_project_said_in_words(sala, served, advanced, browser):
     open_hash(browser, served, "#side=")
     settle(browser, "document.body.classList.contains('side-mode')")
     open_picker(browser, "item")
@@ -305,7 +305,7 @@ def test_an_item_alone_needs_its_project_said_in_words(sala, served, browser):
     assert not g["submitDisabled"] and g["need"] == "", g
 
 
-def test_a_name_without_side_is_refused_in_the_form(sala, served, browser):
+def test_a_name_without_side_is_refused_in_the_form(sala, served, advanced, browser):
     open_hash(browser, served, "#side=board#38")
     # the page puts the suggested name into the field once sala has answered (after the item lookup enabled the button): typing
     # before that lands the suggestion between the field's select and the typed text, which then follows it instead of replacing it
@@ -319,7 +319,7 @@ def test_a_name_without_side_is_refused_in_the_form(sala, served, browser):
     assert sala.spawns() == []
 
 
-def test_a_refusal_shows_the_reason_in_the_form(sala, served, browser):
+def test_a_refusal_shows_the_reason_in_the_form(sala, served, advanced, browser):
     sala.mode("refuse")
     open_hash(browser, served, f"#side=from:{FAKE}")
     settle(browser, "!document.querySelector('#sd-submit').disabled")
@@ -330,7 +330,7 @@ def test_a_refusal_shows_the_reason_in_the_form(sala, served, browser):
     assert not g["submitDisabled"]                       # usable again for the retry
 
 
-def test_a_phone_has_no_sideways_scroll(sala, served, browser):
+def test_a_phone_has_no_sideways_scroll(sala, served, advanced, browser):
     open_hash(browser, served, "#side=board-tmp-box#3", 320, 700)
     g = settle(browser, "document.querySelector('#sd-project').value !== ''")
     assert g["sdVisible"] and g["docScroll"] <= g["vw"] == 320, g
