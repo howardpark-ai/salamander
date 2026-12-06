@@ -34,6 +34,18 @@
   if (!menu || !menuBtn || !side || !form || !input || !lang || typeof SalaI18n === "undefined") return;   // a page without them is left as it is
   const I = SalaI18n;
 
+  // <name-cache> (the tests run what is between these two markers in node; v3-rail.js reads what it writes: `sala-v3-who`, then `sala-v3-name:<address>`)
+  // The header's name is kept in this browser under the address it belongs to, so it is never one account's name under another's key. Only the signed-in
+  // account's entry is held (the one before it, and the older single `sala-v3-name` key, are dropped); with no address or no name nothing is held.
+  function keepName(store, email, name) {
+    const prev = store.getItem("sala-v3-who");
+    store.removeItem("sala-v3-name");
+    if (prev) store.removeItem("sala-v3-name:" + prev);
+    if (email && name) { store.setItem("sala-v3-who", email); store.setItem("sala-v3-name:" + email, name); }
+    else store.removeItem("sala-v3-who");
+  }
+  // </name-cache>
+
   // an element whose words follow the language in place (data-i18n*, which SalaI18n.apply words again)
   function el(tag, props, ...kids) {
     const n = document.createElement(tag);
@@ -141,7 +153,7 @@
   const nameEdit = el("div", { class: "v3-row v3-acc-name-edit", hidden: "" }, nameIn, nameSave);
   const nameFail = el("div", { class: "v3-row v3-acc-name-fail", role: "alert", text: "v3.menu.nameFail", hidden: "" });
   const accName = el("div", { class: "v3-acc-name", hidden: "" }, nameBtn, nameEdit, nameFail);
-  let accNameNow = "";
+  let accNameNow = "", accEmail = "";
   function nameMode(editing) {
     nameBtn.hidden = editing;
     nameEdit.hidden = !editing;
@@ -151,7 +163,7 @@
   function showName(name) {
     accNameNow = name;
     nameShown.textContent = name;
-    try { if (name) localStorage.setItem("sala-v3-name", name); else localStorage.removeItem("sala-v3-name"); } catch { /* not kept; it still shows */ }   // the header's name (v3-rail.js) reads it at start
+    try { keepName(localStorage, accEmail, name); } catch { /* not kept; it still shows */ }   // the header's name (v3-rail.js) reads it at start
     document.dispatchEvent(new CustomEvent("sala-v3-name", { detail: name }));
   }
   async function saveName() {
@@ -172,6 +184,8 @@
   });
   const sAccount = section("account", "v3.menu.account", accId, accName, accNone, accOut, accSwitch);
   sAccount.hidden = true;
+  // leaving the account (both links are full navigations) drops the kept name, so the next person to open this page does not see it before the answer comes
+  for (const a of [accOut, accSwitch]) a.addEventListener("click", () => { try { keepName(localStorage, "", ""); } catch { /* not kept anyway */ } });
   let accSeq = 0, accAt = 0;
   async function paintAccount() {
     const seq = ++accSeq;
@@ -183,6 +197,7 @@
     } catch { /* the section stays as it was */ }
     if (seq !== accSeq || !doc) return;
     const email = typeof doc.email === "string" && doc.email ? doc.email : "";
+    accEmail = email;
     sAccount.hidden = !doc.source;
     accId.hidden = !email;
     accName.hidden = !(email && typeof doc.name === "string" && doc.name);   // the server names every signed-in address (the saved name, else the part before the @)
