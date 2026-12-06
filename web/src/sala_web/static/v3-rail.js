@@ -92,8 +92,10 @@
   /* ---- the head: the wordmark (a link to the chat) and, on a wide screen, the fold button ---- */
   // the name beside the logo is the signed-in account's display name (api/account, v3-menu.js hands it over through setName); the last one is kept in this browser
   // so a reload draws it at once; with none (no account source, nobody signed in) it is the bare "salamander"
-  const NAME_KEY = "sala-v3-name";
-  const keptName = () => { try { return localStorage.getItem(NAME_KEY) || ""; } catch { return ""; } };
+  // <kept-name> (the tests run what is between these two markers in node; v3-menu.js keepName writes it: the address in `sala-v3-who`, the name under `sala-v3-name:<address>`)
+  const keptNameOf = (store) => { const who = store.getItem("sala-v3-who"); return who ? store.getItem("sala-v3-name:" + who) || "" : ""; };
+  // </kept-name>
+  const keptName = () => { try { return keptNameOf(localStorage); } catch { return ""; } };
   const brandImg = $(".brand-icon", side);
   const mark = el("a", { id: "v3-wordmark", class: "v3-wordmark", href: "./", label: "v3.side.home" });
   const markImg = document.createElement("img");
