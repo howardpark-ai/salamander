@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # tests/singlewriter.sh: the single-writer check (.github/scripts/single-writer.sh, the list .github/single-writer-files, the generator
 # .github/scripts/regen-generated.sh with combine_parts.py and tests/help-snapshot.sh --update; CONTRIBUTING.md, *Generated files*).
-# Everything runs on a throwaway copy of the files involved, in a locked temporary folder; nothing of this checkout is written.
-#   1. this checkout: each combined file is the bytes of its parts one after the other, the list names only real paths, and the
-#      check passes on the copy
-#   2. a hand edit of each generated file (the three combined files, one per-screen help file) fails the check, names the file and
-#      the command, and the command makes it pass again
-#   3. a part edited, or a part added, without regenerating fails (the combined file is stale); with the command run it passes,
-#      and the combined file holds the new text at the new part's place
-#   4. a part with no final newline, or a file in a parts folder not named NNN-<words>.md, stops the generator; a list that names a path that is not there exits 2
+# A pull request does not commit the generated files: the check refuses a diff that edits one, and lets through the regen pull request
+# (a bot/regen-* branch of this repository) and a pull request that deletes or renames a listed file. Everything runs in a locked temporary
+# folder, on a throwaway git repository for the check and a throwaway copy of the files involved for the generator; nothing of this checkout is written.
+#   1. this checkout: the list names only real paths, and the generator makes the combined files from the parts (on the copy)
+#   2. the check on fixture pull requests: a part alone passes; an edit, an add (a file, or one under a listed folder) or a mode change of a listed file is
+#      refused, names the file, the generator and "drop"; a delete and a rename away pass; a rename onto a listed path is refused; main changing a listed file
+#      on its own is not the pull request's edit; unlisting a file in the same change is refused (the list is read from both sides)
+#   3. the regen pull request: a bot/regen-* branch of this repository may edit listed files and nothing else; the same branch from a fork, or any other
+#      branch name, is refused
+#   4. a bad call: no list, an unknown commit, no arguments exit 2
+#   5. the generator on the copy: a part added or edited and the command run puts the text in the combined file at the part's place; a hand edit is undone
+#   6. wrong inputs of the generator: a part with no final newline, a file in a parts folder not named NNN-<words>.md
 # Usage: bash tests/singlewriter.sh
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,64 +21,129 @@ T=$(mktemp -d) || exit 1
 exec 9>"$T/.lock"; flock 9   # the folder is in use while this runs (systemd-tmpfiles ageing honors the lock)
 trap 'rm -rf "$T"' EXIT
 export HOME=$T/home; mkdir -p "$HOME"
-
-C=$T/copy; mkdir -p "$C/.github" "$C/tests" "$C/docs" "$C/web"
-cp -r "$ROOT/.github/scripts" "$C/.github/"; cp "$ROOT/.github/single-writer-files" "$C/.github/"
-cp -r "$ROOT/bin" "$ROOT/lib" "$C/"
-cp -r "$ROOT/tests/help-snapshot.sh" "$ROOT/tests/help-snapshot.txt" "$ROOT/tests/help-snapshots" "$C/tests/"
-cp -r "$ROOT/docs/subcommands" "$ROOT/docs/subcommands.md" "$C/docs/"
-cp -r "$ROOT/web/readme" "$ROOT/web/README.md" "$C/web/"
-CHECK="$C/.github/scripts/single-writer.sh"
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 REGEN="bash .github/scripts/regen-generated.sh"
 
-check() { out=$(bash "$CHECK" 2>&1); rc=$?; }
-expect_fail() {  # <label> <file the message must name>
-    check
-    if [ "$rc" = 1 ] && has "$out" "$2" && has "$out" "$REGEN"; then ok "$1: fails, names $2 and the command"
-    else bad "$1: rc=$rc, $out"; fi
-}
-regen() { bash "$C/.github/scripts/regen-generated.sh" >/dev/null 2>&1; }
-reset() { cp "$ROOT/docs/subcommands.md" "$C/docs/"; cp "$ROOT/web/README.md" "$C/web/"; cp "$ROOT/tests/help-snapshot.txt" "$C/tests/"
-          rm -rf "$C/docs/subcommands" "$C/web/readme" "$C/tests/help-snapshots"
-          cp -r "$ROOT/docs/subcommands" "$C/docs/"; cp -r "$ROOT/web/readme" "$C/web/"; cp -r "$ROOT/tests/help-snapshots" "$C/tests/"; }
-
 echo "== 1. this checkout"
-for pair in "docs/subcommands.md:docs/subcommands" "web/README.md:web/readme"; do
-    f=${pair%%:*}; d=${pair#*:}
-    if python3 -I "$ROOT/.github/scripts/combine_parts.py" --check >/dev/null 2>&1 && cmp -s "$ROOT/$f" <(cd "$ROOT/$d" && LC_ALL=C cat $(LC_ALL=C ls *.md)); then
-        ok "$f is its parts one after the other"
-    else bad "$f is not what $d/ makes"; fi
-done
 paths_ok=1
 while IFS= read -r line; do line=${line%%#*}; line=${line//[[:space:]]/}; [ -z "$line" ] || [ -e "$ROOT/$line" ] || paths_ok=0; done < "$ROOT/.github/single-writer-files"
 [ "$paths_ok" = 1 ] && ok "the list names only paths that exist" || bad "the list names a path that is not there"
-check; [ "$rc" = 0 ] && ok "the check passes on the copy" || bad "the check fails on a clean copy: $out"
+[ -f "$ROOT/.github/scripts/regen-generated.sh" ] && ok "the generator the failure text names exists" || bad "no .github/scripts/regen-generated.sh"
 
-echo "== 2. a hand edit of a generated file"
-for f in docs/subcommands.md web/README.md tests/help-snapshot.txt tests/help-snapshots/top.txt; do
-    printf 'a line written by hand\n' >> "$C/$f"
-    expect_fail "hand edit of $f" "$f"
-    regen; check; [ "$rc" = 0 ] && ok "  the command puts $f back and the check passes" || bad "  after the command: rc=$rc $out"
+# ---- the fixture repository: a main with the list, the four listed paths and parts; each pull request is a branch off it
+R=$T/repo; git init -q -b main "$R"; mkdir -p "$R/.github/scripts"
+cp "$ROOT/.github/scripts/single-writer.sh" "$R/.github/scripts/"
+g() { git -C "$R" "$@"; }
+w() { mkdir -p "$(dirname "$R/$1")"; printf '%s\n' "$2" > "$R/$1"; }   # <path> <one line>
+w .github/single-writer-files $'# generated\ndocs/subcommands.md\nweb/README.md\ntests/help-snapshot.txt\ntests/help-snapshots'
+w docs/subcommands.md "page"; w web/README.md "readme"; w tests/help-snapshot.txt "snapshot"; w tests/help-snapshots/top.txt "top"; w tests/help-snapshots/lane.txt "lane"
+w docs/subcommands/010-a.md "part a"; w web/readme/010-a.md "part a"; w lib/code.sh "code"; w CONTRIBUTING.md "contributing"
+g add -A; g commit -q -m base
+BASE=$(g rev-parse HEAD)
+pr() {  # <branch> <command...>: a branch off the base; the command edits the work tree; one commit; back on main
+    local b=$1; shift
+    g checkout -q -b "$b" "$BASE"; "$@"; g add -A; g commit -q -m "$b"; g checkout -q main
+}
+chk() {  # <head branch name of the PR> <fork> <PR branch>: runs the check on main..<branch>; sets rc and out
+    out=$(cd "$R" && SW_HEAD_REF="$1" SW_FORK="$2" bash .github/scripts/single-writer.sh main "$3" 2>&1); rc=$?
+}
+refused() {  # <label> <pr branch> <file the message must name>
+    chk "$2" false "$2"
+    if [ "$rc" = 1 ] && has "$out" "$3" && has "$out" "regen-generated.sh" && has "$out" "Drop"; then ok "$1: refused, names $3, the generator and what to do"
+    else bad "$1: rc=$rc $out"; fi
+}
+passes() {  # <label> <head branch name> <fork> <pr branch>
+    chk "$2" "$3" "$4"
+    if [ "$rc" = 0 ] && has "$out" "single-writer: ok"; then ok "$1: passes"; else bad "$1: rc=$rc $out"; fi
+}
+
+echo "== 2. a pull request and the generated files"
+pr part-only sh -c 'cd "$0" && echo "part b" > docs/subcommands/020-b.md && echo "new" > web/readme/020-b.md && echo "x" >> lib/code.sh' "$R"
+passes "parts and code only (the combined files left alone)" feature false part-only
+pr edit-page sh -c 'cd "$0" && echo "hand" >> docs/subcommands.md && echo "part b" > docs/subcommands/020-b.md' "$R"
+refused "an edit of docs/subcommands.md with its part" edit-page docs/subcommands.md
+pr edit-readme sh -c 'cd "$0" && echo "hand" >> web/README.md' "$R"
+refused "an edit of web/README.md" edit-readme web/README.md
+pr edit-snap sh -c 'cd "$0" && echo "hand" >> tests/help-snapshot.txt' "$R"
+refused "an edit of tests/help-snapshot.txt" edit-snap tests/help-snapshot.txt
+pr edit-screen sh -c 'cd "$0" && echo "hand" >> tests/help-snapshots/top.txt' "$R"
+refused "an edit of a file under the listed folder tests/help-snapshots" edit-screen tests/help-snapshots/top.txt
+pr add-screen sh -c 'cd "$0" && echo "new" > tests/help-snapshots/newverb.txt' "$R"
+refused "a file added under the listed folder" add-screen tests/help-snapshots/newverb.txt
+pr mode sh -c 'cd "$0" && chmod +x web/README.md' "$R"
+refused "a mode change of a listed file" mode web/README.md
+pr two sh -c 'cd "$0" && echo "h" >> web/README.md && echo "h" >> docs/subcommands.md' "$R"
+chk feature false two
+{ [ "$rc" = 1 ] && has "$out" "web/README.md" && has "$out" "docs/subcommands.md"; } && ok "two edited files: both are named" || bad "two: rc=$rc $out"
+
+pr del sh -c 'cd "$0" && git rm -q web/README.md tests/help-snapshots/lane.txt' "$R"
+passes "a delete of listed files" feature false del
+pr ren sh -c 'cd "$0" && git mv docs/subcommands.md docs/old-subcommands.md' "$R"
+passes "a listed file renamed away" feature false ren
+pr ren-onto sh -c 'cd "$0" && git mv CONTRIBUTING.md tests/help-snapshots/moved.txt' "$R"
+refused "a file renamed onto a listed path" ren-onto tests/help-snapshots/moved.txt
+
+# main changes a listed file on its own after the pull request branched: the merge base keeps it out of the pull request's diff
+g checkout -q -b main-moved "$BASE"; echo "bot copy" >> "$R/docs/subcommands.md"; g commit -q -am "regen on main"; g checkout -q main; g reset -q --hard main-moved
+pr late sh -c 'cd "$0" && echo "p" > docs/subcommands/030-c.md' "$R"
+g checkout -q -b late-merged late; g merge -q --no-edit main-moved >/dev/null 2>&1; g checkout -q main
+passes "main changed a listed file since the branch point (the pull request did not)" feature false late
+passes "  and after main is merged into the pull request" feature false late-merged
+g reset -q --hard "$BASE"
+
+pr unlist sh -c 'cd "$0" && printf "# generated\ndocs/subcommands.md\n" > .github/single-writer-files && echo "h" >> web/README.md' "$R"
+refused "the entry dropped from the list in the same change (the list is read from main too)" unlist web/README.md
+
+echo "== 3. the regen pull request"
+pr regen sh -c 'cd "$0" && echo "regenerated" > docs/subcommands.md && echo "regenerated" > web/README.md && echo "n" > tests/help-snapshots/newverb.txt' "$R"
+passes "bot/regen-<sha> of this repository, listed files only" bot/regen-1a2b3c4 false regen
+chk bot/regen-1a2b3c4 true regen
+{ [ "$rc" = 1 ] && has "$out" "docs/subcommands.md"; } && ok "the same branch name from a fork: refused" || bad "fork: rc=$rc $out"
+chk regen-1a2b3c4 false regen
+[ "$rc" = 1 ] && ok "a branch not named bot/regen-*: refused" || bad "other name: rc=$rc $out"
+chk feature false regen
+[ "$rc" = 1 ] && ok "an ordinary branch with the same edits: refused" || bad "ordinary: rc=$rc $out"
+pr regen-stray sh -c 'cd "$0" && echo "regenerated" > docs/subcommands.md && echo "oops" >> lib/code.sh' "$R"
+chk bot/regen-9f9f9f9 false regen-stray
+{ [ "$rc" = 1 ] && has "$out" "lib/code.sh" && has "$out" "not generated"; } && ok "a regen branch that also touches a hand-written file: refused, the file named" || bad "regen stray: rc=$rc $out"
+pr regen-del sh -c 'cd "$0" && git rm -q web/README.md' "$R"
+passes "a regen branch that deletes a listed file" bot/regen-1a2b3c4 false regen-del
+
+echo "== 4. a bad call"
+out=$(cd "$R" && bash .github/scripts/single-writer.sh 2>&1); rc=$?
+[ "$rc" = 2 ] && has "$out" "usage" && ok "no arguments: usage, exit 2" || bad "no args: rc=$rc $out"
+out=$(cd "$R" && bash .github/scripts/single-writer.sh main no-such-branch 2>&1); rc=$?
+[ "$rc" = 2 ] && has "$out" "no-such-branch" && ok "an unknown commit: named, exit 2" || bad "unknown: rc=$rc $out"
+g checkout -q -b nolist "$BASE"; git -C "$R" rm -q .github/single-writer-files; g commit -q -m "no list"
+out=$(cd "$R" && bash .github/scripts/single-writer.sh nolist nolist 2>&1); rc=$?
+[ "$rc" = 2 ] && has "$out" "single-writer-files" && ok "no list on either side: exit 2" || bad "no list: rc=$rc $out"
+g checkout -q main
+
+echo "== 5. the generator, on a throwaway copy"
+C=$T/copy; mkdir -p "$C/.github" "$C/tests" "$C/docs" "$C/web"
+cp -r "$ROOT/.github/scripts" "$C/.github/"; cp "$ROOT/.github/single-writer-files" "$C/.github/"
+cp -r "$ROOT/bin" "$ROOT/lib" "$C/"
+cp "$ROOT/tests/help-snapshot.sh" "$C/tests/"
+# the parts and the generated files come from git, not from this checkout's files: the suite map keeps part files off a suite line (they are `none` files)
+git -C "$ROOT" archive HEAD tests/help-snapshot.txt tests/help-snapshots docs/subcommands docs/subcommands.md web/readme web/README.md | tar -x -C "$C"
+regen() { (cd "$C" && bash .github/scripts/regen-generated.sh) >/dev/null 2>&1; }
+regen && ok "the generator runs on the copy" || bad "the generator failed on the copy"
+for pair in "docs/subcommands.md:docs/subcommands" "web/README.md:web/readme"; do
+    f=${pair%%:*}; d=${pair#*:}
+    if cmp -s "$C/$f" <(cd "$C/$d" && LC_ALL=C cat $(LC_ALL=C ls *.md)); then ok "$f is its parts one after the other"; else bad "$f is not what $d/ makes"; fi
 done
-rm -f "$C/web/README.md"; expect_fail "web/README.md deleted" "web/README.md"; regen
-printf 'x\n' > "$C/tests/help-snapshots/not-a-screen.txt"; expect_fail "a help file added by hand" "not-a-screen.txt"; regen
-
-echo "== 3. a part changed"
-reset
+printf 'a line written by hand\n' >> "$C/docs/subcommands.md"; printf 'x\n' > "$C/tests/help-snapshots/not-a-screen.txt"
+regen
+{ ! grep -q 'a line written by hand' "$C/docs/subcommands.md" && [ ! -e "$C/tests/help-snapshots/not-a-screen.txt" ]; } && ok "the generator undoes a hand edit and removes a stray help file" || bad "hand edit survived the generator"
 p=$(ls "$C/docs/subcommands"/*.md | sed -n 3p)
-printf 'one more line in the part\n' >> "$p"
-expect_fail "a subcommand part edited, the page not regenerated" "docs/subcommands.md"
-regen; check
-if [ "$rc" = 0 ] && has "$(cat "$C/docs/subcommands.md")" "one more line in the part"; then ok "regenerated: passes and the page holds the text"; else bad "regenerated: rc=$rc"; fi
-reset
-printf '## A new section\n\nAdded as its own file.\n' > "$C/web/readme/015-new-section.md"
-expect_fail "a new web part, the page not regenerated" "web/README.md"
-regen; check
+printf 'one more line in the part\n' >> "$p"; regen
+has "$(cat "$C/docs/subcommands.md")" "one more line in the part" && ok "an edited part: the page holds the text" || bad "edited part missing from the page"
+printf '## A new section\n\nAdded as its own file.\n' > "$C/web/readme/015-new-section.md"; regen
 n=$(grep -n '^## A new section$' "$C/web/README.md" | cut -d: -f1); pre=$(grep -n '^## The composer$' "$C/web/README.md" | cut -d: -f1)
-if [ "$rc" = 0 ] && [ -n "$n" ] && [ -n "$pre" ] && [ "$n" -lt "$pre" ]; then ok "regenerated: passes and the section sits at its number (before 020)"; else bad "regenerated: rc=$rc n=$n pre=$pre"; fi
+{ [ -n "$n" ] && [ -n "$pre" ] && [ "$n" -lt "$pre" ]; } && ok "a new part: its section sits at its number (before 020)" || bad "new part: n=$n pre=$pre"
+rm -f "$C/web/readme/015-new-section.md"
 
-echo "== 4. wrong inputs"
-reset
+echo "== 6. wrong inputs of the generator"
 printf 'no newline at the end' > "$C/docs/subcommands/999-bad.md"
 out=$(python3 -I "$C/.github/scripts/combine_parts.py" 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$out" "newline" && ok "a part with no final newline stops the generator" || bad "bad part: rc=$rc $out"
@@ -85,8 +154,6 @@ for d in docs/subcommands web/readme; do
     [ "$rc" != 0 ] && has "$out" "$d/README.md" && ok "a stray README.md in $d/ stops the generator and is named" || bad "stray $d/README.md: rc=$rc $out"
     rm -f "$C/$d/README.md"
 done
-printf 'no/such/file\n' >> "$C/.github/single-writer-files"
-check; [ "$rc" = 2 ] && has "$out" "no/such/file" && ok "a listed path that is not there exits 2" || bad "bad list: rc=$rc $out"
 
 [ "$fail" = 0 ] && echo "singlewriter: pass" || echo "singlewriter: FAIL"
 exit "$fail"

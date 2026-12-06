@@ -12,7 +12,7 @@
 #   6. never a loop: once the regen commit is on main a second run finds no difference
 #   7. a branch of this name with no pull request is reused when it holds the same tree, refused when it does not
 #   8. the pull request call fails: exit 1, the pushed branch stays for the next run
-#   9. the real generator: the pushed branch passes the single-writer check
+#   9. the real generator: the pushed branch passes the single-writer check as the regen pull request, and not under another branch name
 # Usage: bash tests/regenpr.sh
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -187,7 +187,7 @@ out=$(job); rc=$?
 [ "$rc" != 0 ] && has "$out" "gh pr create failed" && [ "$(branches)" = "bot/regen-$(git -C "$F/remote.git" rev-parse --short main) " ] && ok "non-zero, the line says so, the pushed branch stays for the next run" || bad "rc=$rc branches=$(branches) $out"
 rm -f "$T/createfail"
 
-echo "== 9. the real generator: the pushed branch passes the single-writer check"
+echo "== 9. the real generator: the pushed branch passes the single-writer check as the regen pull request"
 mkfx c9
 W=$F/w
 ( cd "$W" || exit 1
@@ -207,8 +207,10 @@ short=$(git -C "$F/remote.git" rev-parse --short main)
 [ "$rc" = 0 ] && has "$out" "regen: opened PR #77" && ok "exit 0, opened" || bad "rc=$rc $out"
 [ "$(git -C "$F/remote.git" diff-tree --no-commit-id --name-only -r "bot/regen-$short")" = "web/README.md" ] && ok "the commit holds web/README.md only (the one file that part makes)" || bad "files: $(git -C "$F/remote.git" diff-tree --no-commit-id --name-only -r "bot/regen-$short" | tr '\n' ' ')"
 git clone -q -b "bot/regen-$short" "$F/remote.git" "$F/v" 2>/dev/null
-out=$(cd "$F/v" && bash .github/scripts/single-writer.sh 2>&1); rc=$?
-[ "$rc" = 0 ] && has "$out" "single-writer: ok" && ok "single-writer.sh passes on the regen branch's tree" || bad "single-writer: rc=$rc $out"
+out=$(cd "$F/v" && SW_HEAD_REF="bot/regen-$short" SW_FORK=false bash .github/scripts/single-writer.sh origin/main HEAD 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "single-writer: ok" && ok "single-writer.sh lets the regen branch through as the regen pull request" || bad "single-writer: rc=$rc $out"
+out=$(cd "$F/v" && SW_HEAD_REF="feature" SW_FORK=false bash .github/scripts/single-writer.sh origin/main HEAD 2>&1); rc=$?
+[ "$rc" = 1 ] && has "$out" "web/README.md" && ok "the same commit on any other branch name is refused" || bad "single-writer other branch: rc=$rc $out"
 # and the same tree as a pull request merged: main with the commit, a second run finds nothing
 git -C "$F/remote.git" update-ref refs/heads/main "$(git -C "$F/remote.git" rev-parse "bot/regen-$short")"
 : > "$T/ghcalls"; prs 77 MERGED 1 "bot/regen-$short"

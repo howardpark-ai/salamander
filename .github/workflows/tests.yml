@@ -86,8 +86,14 @@ jobs:
           fetch-depth: 0   # the diff needs its other end: the merge commit's first parent on a PR
       - name: tests/suites.map is honest (git and bash only, a second; every suite has its line, every file is covered or named)
         run: bash tests/suitemap.sh --check
-      - name: generated files are what the generator makes (.github/single-writer-files; a few seconds, no browser; CONTRIBUTING.md, *Generated files*)
-        run: bash .github/scripts/single-writer.sh
+      - name: a pull request does not edit the generated files (.github/single-writer-files; the bot's regen pull request may; a few seconds; CONTRIBUTING.md, *Generated files*)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          SW_HEAD_REF: ${{ github.head_ref }}
+          SW_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        run: bash .github/scripts/single-writer.sh "origin/$BASE_REF" "$PR_HEAD"
       - id: fast
         name: is it a fast-lane change (small copy, css or docs; .github/scripts/fastlane.py fails closed, so any error is fast=false)
         env:
@@ -169,7 +175,7 @@ jobs:
           tools: tmux lsof
           python: "3.14"
           uv: "true"
-      - name: on every runner, web/.venv for tests/neutral-install.sh (its web check runs offline from a warm uv cache; a self-hosted runner's cache is not guaranteed warm, so this online sync warms it and web/.venv)
+      - name: on every runner, web/.venv for tests/neutral-install.sh (its web check runs offline from a warm uv cache; the cache of a runner of ours is not guaranteed warm, so this online sync warms it and web/.venv)
         if: steps.plan.outputs.run == 'true'
         run: |
           command -v uv >/dev/null || { echo "missing on the runner: uv (a self-hosted runner has it on PATH, ~/.local/bin)"; exit 1; }
@@ -179,6 +185,9 @@ jobs:
         run: |
           for t in tmux cc python3 flock lsof setsid; do command -v "$t" >/dev/null || { echo "missing on the runner: $t"; exit 1; }; done
           tmux -V; cc --version | head -1; python3 --version; command -v flock lsof
+      - name: the generated files, made fresh here (the committed copy may lag main until the bot's regen pull request lands; CONTRIBUTING.md, *Generated files*)
+        if: steps.plan.outputs.run == 'true'
+        run: bash .github/scripts/regen-generated.sh
       - name: this shard's suites, side by side (a PR, the suites its change reaches; a merge-queue entry, every tests/*.sh, a new suite by its file alone)
         if: steps.plan.outputs.run == 'true'
         env:
@@ -219,7 +228,7 @@ jobs:
     name: web-shard (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest   # stays hosted on purpose: the browser tests need ttyd and Chrome, which the self-hosted runners do not carry
+    runs-on: ubuntu-latest   # stays hosted on purpose: the browser tests need ttyd and Chrome, which our own runners do not carry
     timeout-minutes: 80
     strategy:
       fail-fast: false   # every shard reports, so one red shard does not hide another's failures
@@ -252,6 +261,9 @@ jobs:
         run: |
           for t in uv node; do command -v "$t" >/dev/null || { echo "missing on the runner: $t"; exit 1; }; done
           uv --version; node --version
+      - name: web/README.md, made fresh here from web/readme/ (web/pyproject.toml's readme; the committed copy may lag main; CONTRIBUTING.md, *Generated files*)
+        if: steps.plan.outputs.run == 'true'
+        run: python3 -I .github/scripts/combine_parts.py
       - name: uv sync --frozen (the lockfile as committed)
         if: steps.plan.outputs.run == 'true'
         working-directory: web
@@ -304,6 +316,8 @@ jobs:
           tools: tmux lsof
           python: "3.14"
           uv: "true"
+      - name: the combined pages, made fresh here from their parts (docs/subcommands.md, web/README.md; the committed copy may lag main; CONTRIBUTING.md, *Generated files*)
+        run: python3 -I .github/scripts/combine_parts.py
       - name: css braces balance (each touched stylesheet)
         if: needs.changes.outputs.css != ''
         env:

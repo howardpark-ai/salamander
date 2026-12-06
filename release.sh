@@ -56,12 +56,12 @@
 #   THE CONFLICT MEND, once per release run (SALA_RELEASE_MEND_MAX, 1; SALA_RELEASE_MEND=off turns it off, on by default): a PR that GitHub says is CONFLICTING at step 1, or that the queue
 #   removed for a merge conflict (removal reason `merge_conflict`), is mended when every conflicted file is a generated one. It fetches main and refs/pull/<n>/head (git only,
 #   SALA_RELEASE_REMOTE, origin), merges main into the PR head in a temporary worktree (removed on every way out), and reads the conflicted paths. Generated = listed in main's
-#   .github/single-writer-files (a folder entry stands for the files under it; never a list in this script). When every conflicted path is generated: main's copy is taken, `bash
-#   .github/scripts/regen-generated.sh` and `tests/suitemap.sh --check` run, any file the generator changed that is not generated refuses the mend, the merge is committed and pushed to the PR
+#   .github/single-writer-files (a folder entry stands for the files under it; never a list in this script). When every conflicted path is generated: main's copy is taken (a pull request
+#   does not commit the generated files any more, CONTRIBUTING.md *Generated files*: this drops the pull request's own edit of them, which the single-writer check would refuse, and nothing is regenerated), the merge is committed and pushed to the PR
 #   branch (a plain push, never forced, through the named remote), and GitHub must show that commit as the PR head (SALA_RELEASE_MEND_WAIT s, 180). The release then goes on as for any new head: the
 #   checks of that head are waited for (step 3), and a PR the queue removed is queued again. One log line says it was mended ("mend: PR #n conflicted with main only in generated files (...)"), and
 #   the final report says so. A conflict in ANY hand-written file is never resolved: the merge is aborted, nothing is pushed, and the release fails naming the files ("FAILED at mergeable: merge
-#   conflict in hand-written files: a, b; the PR author merges main and resolves them"). A PR from a fork, a clean merge, a generator that fails or changes a hand-written file, a rejected push, a
+#   conflict in hand-written files: a, b; the PR author merges main and resolves them"). A PR from a fork, a clean merge, a rejected push, a
 #   second conflict in the same release, or the switch off: no mend, one "mend refused: <why>" line (none with the switch off), and the release fails as before. lib/mq's on_conflict is for the `sala mq` driver only.
 #   An already merged PR (state MERGED at step 1) skips the mergeable test and step 4, and step 3 waits instead for the check
 #   runs on the PR's merge commit on main (`gh api repos/<repo>/commits/<sha>/check-runs`, the same 45 min; all must
@@ -467,7 +467,7 @@ mend_clean() {  # the temporary worktree and its folder, on every way out
 # entry, with or without a closing /, stands for every file under it); the list is main's, so a PR cannot widen it. Never forces a push.
 mend_work() {
     local branch="$1" wt="$MEND_TMP/wt" main head p e rc remote_head
-    local -a conflicted=() hand=() gen=() changed=() bad=()
+    local -a conflicted=() hand=() gen=()
     mend_why=""; mend_files=""; mend_sha=""
     mgit -C "$HERE" fetch -q "$MEND_REMOTE" main >/dev/null 2>&1 && main="$(git -C "$HERE" rev-parse --verify -q 'FETCH_HEAD^{commit}')" \
         && mgit -C "$HERE" fetch -q "$MEND_REMOTE" "refs/pull/$pr/head" >/dev/null 2>&1 && head="$(git -C "$HERE" rev-parse --verify -q 'FETCH_HEAD^{commit}')" \
@@ -493,21 +493,7 @@ mend_work() {
     for p in "${conflicted[@]}"; do   # in a merge of main into the PR head, "theirs" is main
         git -C "$wt" checkout -q --theirs -- "$p" >/dev/null 2>&1 && git -C "$wt" add -- "$p" >/dev/null 2>&1 || { mend_why="cannot take main's copy of $p"; return 1; }
     done
-    [ -f "$wt/.github/scripts/regen-generated.sh" ] || { mend_why="the merged tree has no .github/scripts/regen-generated.sh"; return 1; }
-    ( cd "$wt" && timeout "${SALA_RELEASE_MEND_GEN_TIMEOUT:-600}" bash .github/scripts/regen-generated.sh ) > "$MEND_TMP/regen.log" 2>&1 </dev/null \
-        || { mend_why=".github/scripts/regen-generated.sh failed: $(tail -n 1 "$MEND_TMP/regen.log" | cut -c1-200)"; return 1; }
-    if [ -f "$wt/tests/suitemap.sh" ]; then   # the check the generated files' own change is judged by in CI
-        ( cd "$wt" && timeout 120 bash tests/suitemap.sh --check ) > "$MEND_TMP/check.log" 2>&1 </dev/null \
-            || { mend_why="tests/suitemap.sh --check failed on the merged tree: $(tail -n 1 "$MEND_TMP/check.log" | cut -c1-200)"; return 1; }
-    fi
-    mapfile -d '' -t changed < <(git -C "$wt" diff --name-only -z 2>/dev/null; git -C "$wt" ls-files --others --exclude-standard -z 2>/dev/null)
-    for p in "${changed[@]}"; do
-        for e in "${gen[@]}"; do e="${e%/}"; if [ "$p" = "$e" ] || [[ "$p" == "$e"/* ]]; then continue 2; fi; done
-        bad+=("$p")
-    done
-    if [ "${#bad[@]}" -gt 0 ]; then mend_why="the generator changed files that are not generated: $(printf '%s, ' "${bad[@]}" | sed 's/, $//')"; return 1; fi
-    if [ "${#changed[@]}" -gt 0 ]; then git -C "$wt" add -A -- "${changed[@]}" >/dev/null 2>&1 || { mend_why="cannot stage the regenerated files"; return 1; }; fi
-    git -C "$wt" commit -q -m "Merge main into $branch: take main's generated files and regenerate them" >/dev/null 2>"$MEND_TMP/commit.log" \
+    git -C "$wt" commit -q -m "Merge main into $branch: take main's generated files" >/dev/null 2>"$MEND_TMP/commit.log" \
         || { mend_why="cannot commit the merge: $(tail -n 1 "$MEND_TMP/commit.log" | cut -c1-200)"; return 1; }
     mend_sha="$(git -C "$wt" rev-parse HEAD)"
     mgit -C "$wt" push -q "$MEND_REMOTE" "HEAD:refs/heads/$branch" >/dev/null 2>"$MEND_TMP/push.log" \
@@ -550,7 +536,7 @@ mend_run() {
         2) fail "$step" "merge conflict in hand-written files: $mend_files; the PR author merges main and resolves them" ;;
         *) say "mend refused: $mend_why"; return 1 ;;
     esac
-    say "mend: PR #$pr conflicted with main only in generated files ($mend_files): took main's, ran regen-generated.sh, pushed the merge ${mend_sha:0:7} to $branch"
+    say "mend: PR #$pr conflicted with main only in generated files ($mend_files): took main's, pushed the merge ${mend_sha:0:7} to $branch"
     mend_wait_head "$mend_sha" || fail "$step" "the conflict was mended and ${mend_sha:0:7} pushed to $branch, but GitHub still shows ${mend_seen:0:7} as the PR's head after $MEND_WAIT s; release.sh $pr again"
     mend_head="$mend_sha"; mend_note=" · a merge conflict in generated files was mended: the merge ${mend_sha:0:7} was pushed to $branch"
     return 0
