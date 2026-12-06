@@ -369,7 +369,7 @@ def test_the_unit_functions_agree_with_the_endpoint():
 
 
 def test_the_endpoint_is_in_the_apps_docstring_and_the_readme():
-    app_py = (STATIC.parent / "app.py").read_text()
+    app_py = (STATIC.parents[3] / "docs" / "web-endpoints.md").read_text()
     assert "POST /api/shell/keylog" in app_py and "state_dir/shell-keylog.jsonl" in app_py
     readme = (STATIC.parents[2] / "README.md").read_text()
     assert readme.count("`POST /api/shell/keylog`") >= 2 and "shell-keylog.jsonl" in readme

@@ -313,4 +313,4 @@ def test_a_failed_count_keeps_the_last_sentences_and_carries_the_error_in_words(
 def test_the_route_is_in_the_apps_route_table_and_the_header_comment(world):
     app = create_app(world.settings)
     assert "/api/usage/digest" in [getattr(r, "path", "") for r in app.routes]
-    assert "/api/usage/digest?week=<0|1|2>" in (STATIC.parent / "app.py").read_text()
+    assert "/api/usage/digest?week=<0|1|2>" in (STATIC.parents[3] / "docs" / "web-endpoints.md").read_text()

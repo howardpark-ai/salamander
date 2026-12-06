@@ -1,0 +1,42 @@
+"""Constants of sala-web's app.py that no test patches (the ones tests patch stay in app.py, where the handlers read them)."""
+
+from __future__ import annotations
+
+import re
+
+IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
+# on every answer that carries a session's image: whatever the bytes are, a browser opening the URL shows an image or nothing
+IMAGE_HEADERS = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"}
+UPLOAD_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|gif|webp)$")
+UPLOAD_MAX_AGE_DAYS = 30
+# Any other file: stored as uploads/<32 hex>/<safe name>, the folder random per upload, the name the file's own
+# made safe by safe_upload_name(); the reference the page sends back is "<hex>/<name>" (valid_file_ref()).
+UPLOAD_DIR_RE = re.compile(r"^[0-9a-f]{32}$")
+UPLOAD_NAME_MAX_CHARS = 120
+UPLOAD_NAME_MAX_BYTES = 240   # a file name is 255 bytes at most on ext4; 120 non-ASCII letters would not fit
+UPLOAD_PARTIAL = ".partial"   # what a file is called while it streams in; a safe name never starts with a dot
+UPLOAD_PARTIAL_MAX_AGE_S = 86400
+UPLOAD_CHUNK = 1024 * 1024    # written to disk in pieces of this size
+UPLOAD_DISK_CHECK_EVERY = 64 * 1024 * 1024
+TAIL_N = 200
+SEARCH_DEFAULT_HOURS = 24
+DUP_WINDOW = 20.0  # seconds: an identical send to the same pane inside this is a double submit
+MOD_SEND_MAX = 16_000      # characters a message may have to go in through the pane's mod (measured to 5 KB; a longer one is pasted as before)
+MOD_ENTER_WAIT = 1.5       # seconds the box is watched after the Enter for it to stop holding the message
+MOD_ENTER_POLL = 0.15
+PREFS_MAX_BYTES = 64 * 1024
+PREFS_MAX_GROUPS = 500
+PREFS_DEFAULTS = {"scopeOrder": [], "groupOrder": [], "sessionOrder": [], "collapsed": [],
+                  "laneOrder": [], "agentsGroup": "", "agentsFolded": [], "showAll": False, "showSleeping": False, "unreadOnly": False, "showTools": False, "v3Advanced": False, "shellHeight": 300, "lang": "en",
+                  "displayNames": {}}   # displayNames: signed-in address (lower case) -> the name its header shows; set only by PUT /api/account/name, never by PUT /api/prefs
+NAME_MAX = 40       # characters of a display name
+PREFS_LISTS = ("scopeOrder", "groupOrder", "sessionOrder", "collapsed", "laneOrder", "agentsFolded")
+PREFS_BOOLS = ("showAll", "showSleeping", "unreadOnly", "showTools", "v3Advanced")
+PREFS_AGENT_GROUPS = ("", "status", "lane", "role")   # how the Agents list is grouped ("" is the plain list); the page's AGENT_GROUPS (static/shared.js)
+PREFS_LANGS = ("en", "ko")        # the interface languages (static/i18n.js); English is the default
+SHELL_HEIGHT_RANGE = (120, 4000)   # px, the Shell drawer's height on a wide screen; the page keeps it inside the window
+SSE_RETRY_MS = 1000           # EventSource reconnect delay after the stream drops (a restart)
+LIVE_EVERY = 0.7              # seconds between two captures of a pane that runs a `!` command (the stream's "live" event: one tick of its 0.75 s loop)
+LIVE_LOOK_EVERY = 2.0         # ... when none was seen running: a look at the pane for one (Claude Code 2.1.312 does not record it in the transcript)
+GRACEFUL_SHUTDOWN_S = 8       # longest send (paste, wait for the image chips, Enter) finishes; streams end at once
+SD_LISTEN_FDS_START = 3       # systemd socket activation passes the listening socket as fd 3
