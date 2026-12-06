@@ -122,6 +122,18 @@ def test_an_address_breaks_after_the_at_sign_or_a_dot_never_inside_a_piece(serve
     assert [p["text"] for p in got["pieces"]] == re.split(r"(?<=[@.])", mail)
 
 
+def test_when_the_account_turns_signed_out_the_hidden_row_keeps_no_address(served, browser, monkeypatch):
+    account_menu(browser, served, monkeypatch, PHONE, signed("someone@example.invalid"))
+    assert browser.evaluate("document.querySelector('.v3-acc-mail').textContent") == "someone@example.invalid"
+    browser.evaluate(stub({"email": None, "source": True, "signOut": OUT, "switch": SWITCH}) + "; ''")
+    # refresh() asks again only when the last answer is 30 s old: the page's clock is moved on 40 s
+    browser.evaluate("(() => { const now = Date.now; Date.now = () => now() + 40000; window.SalaV3Menu.refresh(); })(); ''")
+    assert wait_for(browser, "(() => { const n = document.querySelector('.v3-acc-none'); return !!n && n.getClientRects().length > 0; })()", 5.0)
+    got = browser.evaluate("""(() => { const m = document.querySelector('.v3-acc-mail'), d = document.querySelector('.v3-acc-dot');
+      return { text: m.textContent, title: m.hasAttribute('title'), dot: d.textContent }; })()""")
+    assert got == {"text": "", "title": False, "dot": ""}, got
+
+
 @pytest.mark.parametrize("scheme", SCHEMES)
 def test_a_source_with_no_one_signed_in_is_one_grey_row_and_neither_link(served, browser, monkeypatch, scheme):
     account_menu(browser, served, monkeypatch, PHONE, {"email": None, "source": True, "signOut": OUT, "switch": SWITCH}, scheme)

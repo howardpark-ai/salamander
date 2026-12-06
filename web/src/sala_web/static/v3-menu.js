@@ -203,7 +203,7 @@
     accName.hidden = !(email && typeof doc.name === "string" && doc.name);   // the server names every signed-in address (the saved name, else the part before the @)
     accNone.hidden = !!email;
     accOut.hidden = accSwitch.hidden = !email;
-    if (!email) { if (tipBtn === accTip) closeTip(); accTip.remove(); nameMode(false); showName(""); return; }
+    if (!email) { if (tipBtn === accTip) closeTip(); accTip.remove(); nameMode(false); showName(""); accMail.replaceChildren(); accMail.removeAttribute("title"); accDot.textContent = ""; return; }
     accId.append(accTip);
     if (typeof doc.name === "string" && doc.name && !nameEdit.contains(document.activeElement)) showName(doc.name);
     /* break points after @ and each dot (a <wbr> between the pieces, no zero-width character, so the text is still the address); overflow-wrap:anywhere in the css is the fallback for one piece too long */
