@@ -219,11 +219,13 @@ class Outbox:
         return next((e for e in box if e["state"] == HELD), None)
 
     # ── writing ───────────────────────────────────────────────────────────────────────────────────────────
-    def add(self, name: str, text: str, uploads: list[str], cid: str | None = None, reply: dict | None = None) -> tuple[dict, bool]:
+    def add(self, name: str, text: str, uploads: list[str], cid: str | None = None, reply: dict | None = None,
+            origin: str | None = None) -> tuple[dict, bool]:
         """A new held entry at the end of the list. A `cid` the list already has (the page asked twice) returns that entry, created False.
         With `reply` ({"text", "at"}, the line this message answers) the entry's text, which is what is typed and what the transcript is
         matched against, names that line (reply_text); the sender's own words are kept as `own`. A `reply` with "ready" (a tap on a ready row) is typed as
-        it came: its text already names the line (ready_tap_line)."""
+        it came: its text already names the line (ready_tap_line). `origin` ("auto": sala sent a ready row itself, "tap": the owner tapped it) is kept as
+        `origin` next to the cid; an entry without the field reads as before."""
         box = self._load(name)
         if cid:
             for e in box:
@@ -233,6 +235,8 @@ class Outbox:
         e = {"id": secrets.token_hex(5), "cid": cid or "", "text": text[:MAX_TEXT], "uploads": list(uploads), "state": HELD, "reason": None,
              "detail": "", "error": "", "created": now, "updated": now, "sentAt": None, "attempts": 0, "resent": False,
              "pasted": False, "pid": None, "procStart": None, "sessionId": ""}
+        if origin:
+            e["origin"] = origin
         if reply and reply.get("ready"):
             e.update(own=text[:MAX_TEXT], reply={"text": reply["text"], "at": reply["at"], "ready": reply["ready"]})
         elif reply:
@@ -292,6 +296,8 @@ READY_TAP = "[ready-tap]"
 READY_WORD = "ready"
 READY_HINT = ("The owner tapped this ready row. Answer now about this line from live reads, not from memory of what was written earlier: "
               "start by naming the line in a few words, and give every time relative to now.")   # static/waiting.js READY_HINT, word for word
+# The turn sala itself sends for a ready row (readyauto.py), when nobody tapped: the same first line, and the same rest, but the first sentence says so.
+READY_HINT_AUTO = READY_HINT.replace("The owner tapped this ready row.", "Sala sent this ready row itself; the owner did not tap it.")
 READY_WORD_OLD = "\uc900\ube44\ub428"
 READY_ASK_OLD = "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?"   # Korean, as escapes: static/i18n-ko.js is the only file that holds Hangul
 READY_HINT_OLD = "Answer now from live state, with every time relative to now."
@@ -299,7 +305,7 @@ READY_HINT_OLD = "Answer now from live state, with every time relative to now."
 _WHEN = r" ([^\n\u00b7]{0,30}[0-2]\d:[0-5]\d [^\s\u00b7]{1,12}) "
 # the item's reference as the page writes it (itemref.py REF_RE, but never a bare number: a board name and a number, or a letter id): `demo#2386`, `demo-dev#s441`, `s9`
 _REF = r"((?:[A-Za-z][A-Za-z0-9_-]{0,39}#[a-z]?|[a-z])[1-9][0-9]{0,8})"
-_READY_TURN = re.compile(re.escape(READY_TAP) + _WHEN + READY_WORD + " \u00b7 (?:" + _REF + " \u00b7 )?([^\n]+)\n" + re.escape(READY_HINT))
+_READY_TURN = re.compile(re.escape(READY_TAP) + _WHEN + READY_WORD + " \u00b7 (?:" + _REF + " \u00b7 )?([^\n]+)\n" + "(?:" + re.escape(READY_HINT) + "|" + re.escape(READY_HINT_AUTO) + ")")
 _READY_TURN_OLD = re.compile(re.escape(READY_TAP) + _WHEN + READY_WORD_OLD + " \u00b7 ([^\n]+)\n" + re.escape(READY_ASK_OLD) + "\n" + re.escape(READY_HINT_OLD))
 
 
@@ -330,11 +336,12 @@ def normalize_tap(text: str) -> str:
     return ready_tap_text(m.group(2), m.group(1), None)
 
 
-def ready_tap_text(line: str, when: str, ref: str | None) -> str:
+def ready_tap_text(line: str, when: str, ref: str | None, auto: bool = False) -> str:
     """The turn a tap on a ready row sends, in the current shape (the same text as static/waiting.js readyTapText: a test holds the two equal): the
     tag, `when` (ready_when), the English ready word, the item's board-qualified reference when the line names one, the line, then READY_HINT.
-    The server's own delivery of a ready row (readyauto.py) sends exactly this, so the session cannot tell it from the owner's tap."""
-    return f"{READY_TAP} {when} {READY_WORD} \u00b7 " + (f"{ref} \u00b7 " if ref else "") + f"{line}\n{READY_HINT}"
+    With `auto` (the server's own delivery of a ready row, readyauto.py) the first line is the same and the hint says that sala sent it and the owner
+    did not tap it (READY_HINT_AUTO); every parser here reads both."""
+    return f"{READY_TAP} {when} {READY_WORD} \u00b7 " + (f"{ref} \u00b7 " if ref else "") + f"{line}\n{READY_HINT_AUTO if auto else READY_HINT}"
 
 
 def ready_when(seconds: int, now: float, zone) -> str:
@@ -403,6 +410,8 @@ def public(entries: list[dict]) -> list[dict]:
         v = {k: e.get(k) for k in PUBLIC}
         if e.get("reply"):
             v.update(reply=e["reply"], own=e.get("own", ""))   # a tap on a ready row: reply.ready is when the line became ready
+        if e.get("origin"):
+            v["origin"] = e["origin"]   # "auto" (sala sent a ready row itself) or "tap"; a message without it reads as before
         if e["state"] in ACTIVE:
             if seen_active and e["state"] == HELD:
                 v["reason"] = "ahead"

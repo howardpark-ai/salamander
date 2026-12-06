@@ -2480,8 +2480,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 except OSError as ex:   # the row is left out by the outbox's own entry (chatpage.assemble) until the line can be removed
                     log.warning("outbox: %s: the ready line tapped was not removed: %s", name, type(ex).__name__)
 
-    async def _enqueue(name: str, s: S.Session, text: str, names: list[str], cid: str | None, reply: dict | None = None) -> dict | None:
-        e, created = outbox.add(name, text, names, cid, reply)
+    async def _enqueue(name: str, s: S.Session, text: str, names: list[str], cid: str | None, reply: dict | None = None,
+                       origin: str | None = None) -> dict | None:
+        e, created = outbox.add(name, text, names, cid, reply, origin)
+        if created and origin:
+            log.info("ready row sent: origin=%s session=%s ready=%s cid=%s", origin, name, (reply or {}).get("ready"), e.get("cid") or "")
         if created:
             outbox_kick.set()
             await _pump_name(name, s)   # try it now: the answer says where the message is
@@ -2536,7 +2539,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 if not await _is_open_ready_row(name, reply["text"], reply["at"], reply["ready"]):
                     return _err(409, "that line is not a ready row now (it is gone, done, or ready at another time); nothing was sent")
                 again = repeat_tap()   # the check above awaited: another tap may have got in; no await from here to outbox.add, so one row gives one turn
-            view = _view(name, again["id"]) if again else await _enqueue(name, s, text, names, cid, reply)
+            view = _view(name, again["id"]) if again else await _enqueue(name, s, text, names, cid, reply, "tap" if reply and reply.get("ready") else None)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         return JSONResponse({"ok": True, "message": view, "messages": OB.public(outbox.entries(name))}, headers={"Cache-Control": "no-store"})
@@ -3731,13 +3734,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return
         ready_marker.mark(RA.row_key(row))   # before the send: whatever becomes of the turn, the row is never sent twice
         item = row.get("item") if isinstance(row.get("item"), dict) else None
-        text = OB.ready_tap_text(row["text"], OB.ready_when(row["ready"], time.time(), TZ.zone()), (item.get("ref") or item.get("id")) if item else None)
+        text = OB.ready_tap_text(row["text"], OB.ready_when(row["ready"], time.time(), TZ.zone()), (item.get("ref") or item.get("id")) if item else None, auto=True)
         reply = _reply_ref(name, {"text": row["text"], "at": row["at"], "ready": row["ready"]}, text)
         if isinstance(reply, Response):
             return   # a line the tap's own checks refuse is not sent by this either
         cid = "ra-" + RA.row_key(row).rsplit(":", 1)[-1] + f"-{row['ready']}"
         try:
-            await _enqueue(name, s, text, [], cid, reply)
+            await _enqueue(name, s, text, [], cid, reply, "auto")
         except T.TmuxError as ex:
             log.warning("ready-auto: %s: tmux failed: %s", name, str(ex)[:120])
 
