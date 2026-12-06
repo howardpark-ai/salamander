@@ -683,18 +683,12 @@ function chatExactText(seconds, now) {
   const d = new Date(seconds * 1000);
   return CHAT_YMD.format(d) === CHAT_YMD.format(new Date(now)) ? CHAT_HM.format(d) + " " + zoneLabel(d) : sleptAt(d.toISOString());
 }
-// the line's text as drawn beside its item's id label: the item's own id is taken out of the text (the whole id only, so demo#12 never cuts demo#123; wrapped in
-// parentheses or brackets, the wrapper goes with it) with one adjoining space, so the number shows once. Another item's id stays. Display only; the stored text is not changed.
-function chatOnItText(text, id) {
-  const bare = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), one = "(?:\\(" + bare + "\\)|\\[" + bare + "\\]|(?<![\\w-])" + bare + ")(?!\\w)";
-  return text.replace(new RegExp("\\s" + one + "|^" + one + "[:,;]?\\s?", "g"), "").trim();
-}
 // a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text, or with the board
 // item the line names (`item`, as the server resolved it: id and address) the same id label and link as a row of the first list; then, at the end of the same line, since when
 // (relTime of `at`), in the tone of its age. The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
 const BACK_STATE_WORD = { working: "chat.onit.working", ready: "chat.onit.ready" };
 function chatBackRow(m, now) {
-  const row = chatWaitRow({ subject: m.item ? chatOnItText(m.text, m.item.id) : m.text, id: m.item && m.item.id, url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
+  const row = chatWaitRow({ subject: m.text, id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
   row.classList.add("back-row");
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
@@ -781,10 +775,10 @@ setInterval(refreshChatOnit, 60000);
 const tapRefUrls = new Map();
 function chatWaitRow(w, tagNew = true) {
   // the board id (as stackshot wrote it) is a plain label before the title; the whole title is the one link to the item (no url: plain text). A row with no subject
-  // shows the id as its title, once.
+  // shows the id as its title, once. `named`: the row's text already holds its item's id (the server checks), so the label is left off.
   const subj = el("span", { class: "wait-subj" }), title = w.subject || w.id;
   // a row of another board names its board in that label: stackshot writes `pier#7` already; an id with no board in it takes the row's `board` in front
-  if (w.id && w.subject) subj.append(el("span", { class: "wait-id", text: w.board && !w.id.includes("#") ? w.board + "#" + w.id : w.id }));
+  if (w.id && w.subject && !w.named) subj.append(el("span", { class: "wait-id", text: w.board && !w.id.includes("#") ? w.board + "#" + w.id : w.id }));
   subj.append(w.url ? el("a", { class: "wait-link", href: w.url, target: "_blank", rel: "noopener noreferrer", text: title }) : el("span", { class: "wait-title", text: title }));
   if (tagNew && chatView.fresh.has(w.id)) subj.append(el("span", { class: "new", ...tx("chat.wait.new") }));
   // ONE row for every list: a line (the label and title, then what the row has to say or do, all on one line, `wline`) and, for a row that can be answered, its
@@ -794,6 +788,7 @@ function chatWaitRow(w, tagNew = true) {
   // the first list is this board's own: a letter id there (`s9`) is read on this board by that exact id, as the server marks it for a line of the lists
   if (!w.ref && /^[a-z][1-9][0-9]{0,8}$/.test(w.id || "")) { w.ref = w.id; w.home = true; }
   if (w.url && (w.ref || w.id)) tapRefUrls.set(w.ref || w.id, w.url);   // a tap's bubble links its board id to this address
+  if (w.id && w.named) row.dataset.itemId = w.id;   // no label draws the id, so the strip's button reads it here
   if (w.ref) { row.dataset.ref = w.ref; if (w.home) row.dataset.home = "1"; }   // an item of another board: the strip opens it by this reference, never by its number alone
   return row;
 }

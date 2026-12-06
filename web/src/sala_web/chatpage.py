@@ -20,6 +20,7 @@ from pathlib import Path
 from . import board as B
 from . import chatanswer as CA
 from . import chatturns as CT
+from . import config as CFG
 from . import itemref as IR
 from . import motion as MO
 from . import transcript as TR
@@ -109,6 +110,21 @@ def known_items(board_doc: dict, your_move: list[dict] | None = None) -> dict[st
     return known
 
 
+_ID_IN_TEXT = re.compile(r"(?<![\w.#-])([A-Za-z][A-Za-z0-9_-]*)#([a-z]?)([1-9][0-9]{0,8})(?![\w])")
+
+
+def names_item(text: str, item: str) -> bool:
+    """True when `text` already holds the id of `item`: the same board and number (`ops#N` twice), the older `board#N` and a bare number being the
+    home board's, so `board#N` in the text and `ops#N` as the item (or the reverse) are one item. Another number or another board is not."""
+    mine = IR.parse(item)
+    if mine is None or not isinstance(text, str):
+        return False
+    home = CFG.home_board_name() or "board"
+    own = lambda board: home if board in ("", "board") else board
+    return any(own(m.group(1).lower()) == own(mine.board) and m.group(2) == mine.letter and int(m.group(3)) == mine.number
+               for m in _ID_IN_TEXT.finditer(text))
+
+
 def with_item(x: dict, known: dict[str, str], web_base: str = "") -> dict:
     """A line of the session's own as the page gets it: a line that names a board item (`item`, set by `sala motion add --item`) carries it as
     {"id", "url"}. The address is the one the lists know; an item they do not know (a completed one has left both) gets its page under the board's
@@ -133,6 +149,8 @@ def with_item(x: dict, known: dict[str, str], web_base: str = "") -> dict:
         row["item"] = {"id": item, "url": url, **({"ref": item} if url else {})}
     elif item and B.item_url(web_base, item):
         row["item"] = {"id": item, "url": B.item_url(web_base, item)}
+    if isinstance(row.get("item"), dict) and names_item(x.get("text"), item):
+        row["item"]["named"] = True   # the text already says which item: the page draws no id label (render only; the stored text is kept)
     return row
 
 
