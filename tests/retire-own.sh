@@ -689,6 +689,7 @@ rrefuse "--item on lane" "accepted only with revive" 2 "$PO" lane subscription-1
 rrefuse "--item on model" "accepted only with revive" 2 "$PO" model "$RB" opus --item board#9007 --from sala-test-owner --words "model"
 rrefuse "--why on retire (no words)" "accepted only with revive" 2 "$PO" retire "$RB" --why "it is not working at all" --from sala-test-owner
 rrefuse "--why on close-shell" "accepted only with revive" 2 "$PO" close-shell "$RB" --why "it is not working at all" --from sala-test-owner --words "x"
+rrefuse "the --item/--why refusal names the owner (not a bare 's words)" "every other verb needs ${SALA_OWNER_NAME}'s words" 2 "$PO" recycle --item board#9007 --from sala-test-owner --words "recycle"
 rrefuse "a name with no row" "has no live registry row under that exact name" "" "$PO" revive --only sala-test-ghost --item board#9007 --from sala-test-owner
 rrefuse "the row's id in place of its name" "is not the registry row's own name" "" "$PO" revive --only "$(rowq $RB id)" --item board#9007 --from sala-test-owner
 rrefuse "the asking session itself" "is the asking session itself" "" "$PO" revive --only sala-test-owner --item board#9007 --from sala-test-owner
