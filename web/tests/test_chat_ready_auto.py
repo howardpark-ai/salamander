@@ -101,7 +101,7 @@ def test_an_idle_session_gets_the_taps_own_turn_for_a_ready_row(env, rows_on_dis
     rows_on_disk.put([row(A, 200)])
     assert until(lambda: len(env.pane.submitted) == 1), env.pane.submitted
     text = env.pane.submitted[0]
-    assert text.startswith("[ready-tap] ") and text.endswith(OB.READY_HINT) and OB.ready_tap_line(text) == A and OB.ready_tap_ref(text) is None
+    assert text.startswith("[ready-tap] ") and text.endswith(OB.READY_HINT_AUTO) and OB.ready_tap_line(text) == A and OB.ready_tap_ref(text) is None
     assert OB.ready_tap_names(text, A), "it names the line as a tap's turn does (the server's own check of a tap)"
     m = env.msgs()[0]
     assert m["reply"]["ready"] and m["reply"]["text"] == A, "kept as a tap's turn: the row says Waiting until the session reads it"
@@ -373,3 +373,50 @@ def test_the_server_words_the_turn_as_the_page_does():
       console.log(JSON.stringify([W.readyTapText("research on the cache", "09:05 KST", ""), W.readyTapText("research on the cache", "Thu, Dec 3, 09:05 KST", "demo#2386")]));"""
     out = json.loads(subprocess.run([NODE, "-e", prog], capture_output=True, text=True, timeout=60, check=True).stdout)
     assert out == [OB.ready_tap_text("research on the cache", "09:05 KST", None), OB.ready_tap_text("research on the cache", "Thu, Dec 3, 09:05 KST", "demo#2386")]
+
+
+# ---------- who sent the turn: sala, or the owner's tap ----------
+
+def test_the_automatic_turn_says_sala_sent_it_and_a_tap_still_says_the_owner_did():
+    auto = OB.ready_tap_text(A, "09:05 KST", REF, auto=True)
+    tap = OB.ready_tap_text(A, "09:05 KST", REF)
+    assert "The owner tapped" not in auto and "did not tap it" in auto and "Sala sent this ready row itself" in auto
+    assert "The owner tapped this ready row." in tap and tap == OB.ready_tap_text(A, "09:05 KST", REF, auto=False)
+    assert auto.split("\n")[0] == tap.split("\n")[0], "the first line is the same, so every parser reads both"
+    assert auto.split("\n")[1].split(". ", 1)[1] == tap.split("\n")[1].split(". ", 1)[1], "the rest of the hint is kept"
+
+
+def test_the_automatic_turn_round_trips_through_the_parsers():
+    for ref in (None, REF):
+        auto = OB.ready_tap_text(A, "09:05 KST", ref, auto=True)
+        assert OB.ready_tap_line(auto) == A and OB.ready_tap_ref(auto) == ref and OB.ready_tap_names(auto, A)
+        assert OB.ready_tap_short(auto) == OB.ready_tap_short(OB.ready_tap_text(A, "09:05 KST", ref)) == OB.TAP_MARK + " " + (ref + " " if ref else "") + A
+        assert OB.normalize_tap(auto) == auto
+
+
+def test_the_outbox_keeps_the_origin_of_each_ready_send_and_logs_it(env, rows_on_disk, caplog):
+    caplog.set_level(logging.INFO, logger="sala_web")
+    rows_on_disk.put([row(A, 200)])
+    assert until(lambda: len(env.pane.submitted) == 1), env.pane.submitted
+    assert "The owner tapped" not in env.pane.submitted[0]
+    auto = env.msgs()[0]
+    assert auto["origin"] == "auto" and auto["cid"].startswith("ra-")
+    r = row_of(rows_on_disk, A)
+    lines = [m.getMessage() for m in caplog.records if m.getMessage().startswith("ready row sent:")]
+    assert lines == [f"ready row sent: origin=auto session={NAME} ready={r['ready']} cid={auto['cid']}"], lines
+    read_by_session(env, env.pane.submitted[0])
+    env.pane.busy = True   # a busy session: sala sends nothing by itself, the owner's tap is kept
+    env.register("busy")
+    rows_on_disk.put([row(A, 200), row(B, 100)])
+    other = row_of(rows_on_disk, B)
+    tap = OB.ready_tap_text(B, "09:05 KST", None)
+    assert "The owner tapped" in tap
+    env.post(tap, reply={"text": B, "at": other["at"], "ready": other["ready"]}, cid="tap-1")
+    m = next(x for x in env.msgs() if x["cid"] == "tap-1")
+    assert m["origin"] == "tap" and m["text"] == tap
+    assert f"ready row sent: origin=tap session={NAME} ready={other['ready']} cid=tap-1" in [x.getMessage() for x in caplog.records]
+
+
+def test_a_message_without_origin_reads_as_before(env):
+    env.post("hello")
+    assert "origin" not in env.msgs()[0]

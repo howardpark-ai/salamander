@@ -35,7 +35,7 @@
 # group not built from the head or showing no failed job; no line before the last holds 'done:' or 'FAILED', which log waiters stop at.
 # The conflict mend (docs/merge-queues.md, docs/test-coverage/2026-12-06-release-conflict-mend.md), against a local bare repository as origin: a conflict only in generated files (main's
 # .github/single-writer-files) is mended once per release and pushed plainly, at the first look or after a queue removal for merge_conflict; a hand-written file in the conflict, a fork,
-# a rejected push, a generator that fails or touches a hand-written file, the switch off, and a second conflict are refused with nothing pushed.
+# a rejected push, the switch off, and a second conflict are refused with nothing pushed.
 # Not checked: the systemd-run start (a real user unit), the real gh and deploy.sh.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -1040,10 +1040,10 @@ NEWB="$(git -C "$BARE" rev-parse refs/heads/b)"
 [ "$rc" = 0 ] && [ "$NEWB" != "$OLDB" ] && git -C "$BARE" merge-base --is-ancestor "$OLDB" "$NEWB" && git -C "$BARE" merge-base --is-ancestor "$OLDMAIN" "$NEWB" \
     && [ "$(git -C "$BARE" rev-list --parents -n1 "$NEWB" | wc -w)" = 3 ] && [ "$(pushes)" = 1 ] && [ "$(git -C "$BARE" rev-parse refs/heads/main)" = "$OLDMAIN" ] \
     && ok "generated-only conflict (GitHub says CONFLICTING): one plain push of a merge of main into b, main untouched" || bad "mend gen: rc=$rc old=$OLDB new=$NEWB pushes=$(pushes) $out"
-[ "$(git -C "$BARE" show "$NEWB:docs/subcommands.md" | paste -sd,)" = "a1,b1,c1,d1" ] && [ "$(git -C "$BARE" show "$NEWB:tests/help-snapshots/count.txt")" = 4 ] \
+[ "$(git -C "$BARE" show "$NEWB:docs/subcommands.md" | paste -sd,)" = "a1,c1,d1" ] && [ "$(git -C "$BARE" show "$NEWB:tests/help-snapshots/count.txt")" = 3 ] \
     && git -C "$BARE" cat-file -e "$NEWB:docs/subcommands/b.md" && git -C "$BARE" cat-file -e "$NEWB:docs/subcommands/c.md" \
-    && ok "the generated files in the pushed merge are regenerated from both sides' part files" || bad "mend gen content: $(git -C "$BARE" show "$NEWB:docs/subcommands.md")"
-[[ "$out" == *"mend: PR #120 conflicted with main only in generated files (docs/subcommands.md, tests/help-snapshots/count.txt): took main's, ran regen-generated.sh, pushed the merge ${NEWB:0:7} to b"* ]] \
+    && ok "the generated files in the pushed merge are main's copy (not regenerated: a PR does not commit them), both sides' part files are kept" || bad "mend gen content: $(git -C "$BARE" show "$NEWB:docs/subcommands.md")"
+[[ "$out" == *"mend: PR #120 conflicted with main only in generated files (docs/subcommands.md, tests/help-snapshots/count.txt): took main's, pushed the merge ${NEWB:0:7} to b"* ]] \
     && [ "$(printf '%s\n' "$out" | grep -c 'mend: PR #120')" = 1 ] && ok "the mend writes one plain line to the release log" || bad "mend line: $out"
 [ "$(grep 'enqueuePullRequest' "$FAKE_DIR/calls" | grep -c -- "-f h=$NEWB")" = 1 ] && [ "$(nq)" = 1 ] && called "^deploy.sh $" && ! called "pr merge" \
     && ok "the new head is waited for and the PR is queued pinned to it, then deployed" || bad "mend new head: nq=$(nq) calls=$(calls) $out"
@@ -1090,14 +1090,6 @@ mkmend gen 127; reset; mqon; cview CONFLICTING false; prhead 1 "$OLDB"; cruns 1 
 release --run 127
 [ "$rc" = 1 ] && [ "$(pushes)" = 0 ] && [ "$(git -C "$BARE" rev-parse refs/heads/b)" = "$OLDB" ] && [[ "$out" == *"mend refused: the push to b was rejected"* ]] && [[ "$(msgs)" == *"FAILED at mergeable: GitHub says CONFLICTING"* ]] && [ "$(mend_left)" = "1 0" ] \
     && ok "a rejected push (never forced): refused with one line, the usual failure, cleaned up" || bad "rejected: rc=$rc $out"
-mkmend gen 128; reset; mqon; cview CONFLICTING false; prhead 1 "$OLDB"; cruns 1 "${PASS3[@]}"
-FAKE_REGEN_TOUCH=1 release --run 128
-[ "$rc" = 1 ] && [ "$(pushes)" = 0 ] && [[ "$out" == *"mend refused: the generator changed files that are not generated: web/src/app.py"* ]] && [ "$(mend_left)" = "1 0" ] \
-    && ok "a regeneration that leaves a hand-written file changed: refused, nothing pushed" || bad "regen touches: rc=$rc pushes=$(pushes) $out"
-mkmend gen 129; reset; mqon; cview CONFLICTING false; prhead 1 "$OLDB"; cruns 1 "${PASS3[@]}"
-FAKE_REGEN_FAIL=1 release --run 129
-[ "$rc" = 1 ] && [ "$(pushes)" = 0 ] && [[ "$out" == *"mend refused: .github/scripts/regen-generated.sh failed"* ]] && [ "$(mend_left)" = "1 0" ] \
-    && ok "a generator that fails: refused, nothing pushed" || bad "regen fails: rc=$rc pushes=$(pushes) $out"
 export SALA_RELEASE_MEND=off; unset FAKE_BARE SALA_RELEASE_REMOTE TMPDIR GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 
 echo "== usage"

@@ -163,7 +163,7 @@ def test_the_header_shows_only_the_display_name_and_the_account_row_edits_it_in_
     press(browser, "#v3-acc-name-save")
     assert wait_for(browser, "document.getElementById('v3-wordmark').innerText.trim() === 'HP'", 5.0)
     assert browser.evaluate("window.__puts") == [{"name": "HP"}]
-    assert browser.evaluate("localStorage.getItem('sala-v3-name')") == "HP"
+    assert browser.evaluate("localStorage.getItem('sala-v3-name:a@example.com')") == "HP" and browser.evaluate("localStorage.getItem('sala-v3-name')") is None
     assert browser.evaluate(f"{SHOWN}(document.getElementById('v3-acc-name-in'))") is False and browser.evaluate("document.getElementById('v3-acc-name').innerText.replace(/\\s+/g, ' ').trim()") == "Display name HP"
     # Escape leaves the edit without saving; an empty name goes back to the default
     press(browser, "#v3-acc-name")
