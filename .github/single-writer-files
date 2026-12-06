@@ -1,7 +1,7 @@
 # Files only the generator writes (CONTRIBUTING.md, *Generated files*). One path a line; a folder stands for every file under it.
-# .github/scripts/single-writer.sh (the `changes` job of tests.yml, and tests/singlewriter.sh) runs the generator and fails when
-# any of these differs from what it made. To change one: edit or add its part files, run `bash .github/scripts/regen-generated.sh`,
-# commit the parts and the generated files together.
+# A pull request does not commit them: .github/scripts/single-writer.sh (the `changes` job of tests.yml, and tests/singlewriter.sh) refuses a pull
+# request that edits one (deleting or renaming one is fine), except the bot pull request that .github/scripts/regen-pr.sh opens after a release.
+# CI runs .github/scripts/regen-generated.sh in its own checkout before the tests that read them. To change what one says: edit or add its part files.
 docs/subcommands.md
 web/README.md
 tests/help-snapshot.txt

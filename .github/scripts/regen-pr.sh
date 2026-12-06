@@ -113,7 +113,7 @@ n=${#changed[@]}
 {
     echo "## Why"
     echo
-    echo "Main's generated files differ from what the generator makes from its parts, so the next pull request that touches a part would fail the single-writer check on them."
+    echo "Main's generated files differ from what the generator makes from its parts, and pull requests do not commit them (the single-writer check refuses a pull request that does), so this is the one pull request that brings them up to date."
     echo
     echo "## What changed"
     echo
@@ -127,7 +127,7 @@ n=${#changed[@]}
     echo
     echo "## Verification"
     echo
-    echo "The single-writer check runs the generator on this tree and compares: it passes while main has not gained a part change since \`$SHORT\`."
+    echo "The single-writer check lets this pull request through by its branch name (bot/regen-*) because it holds paths listed in \`.github/single-writer-files\` only; the files are what the generator makes from main at \`$SHORT\`."
     echo
     echo "Release: auto"
 } > "$W/body.md"
