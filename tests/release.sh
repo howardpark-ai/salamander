@@ -39,7 +39,7 @@
 # The live guard (Sun Dec 6th 2026, release.sh header): after a deploy of a FAST-LANE change, the touched .css / i18n-*.js files are compared with what the live page serves (a fake curl) and GET / must answer 200;
 # on a mismatch one revert PR is opened through a fake gh against a local bare origin and never merged. Cases: bytes match (no PR); bytes differ (branch pushed, one gh pr create, one message, body shape); the same failure
 # twice and an open PR already there (nothing opened); a .py change and a docs-only change (skipped); SALA_LIVE_GUARD=off; curl failing and GET / answering 500 (failed checks); a deploy that changed nothing; a revert that
-# conflicts (aborted, no PR); gh pr create failing; --live-guard --dry-run. Every case: exit 0, the temporary worktree and folder gone.
+# conflicts (aborted, no PR); gh pr create failing; --live-guard --dry-run. HEAD of the checkout is the reference (a later commit moved the file; the file gone; the merge commit no longer in the checkout), the deploy-lock look (second look passes; lock held for the whole wait; the lock free again). Every case: exit 0, the temporary worktree and folder gone.
 # Not checked: the systemd-run start (a real user unit), the real gh and deploy.sh.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -159,7 +159,9 @@ echo "curl $*" >> "$FAKE_DIR/curlcalls"
 out=/dev/null; url=
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; --max-time|--unix-socket|-w) shift ;; http*) url="$1" ;; esac; shift; done
 p="${url#http://localhost}"; if [ "$p" = / ]; then n=ROOT; else n="${p#/static/}"; fi
-code=200; [ -f "$FAKE_DIR/served.$n" ] && cat "$FAKE_DIR/served.$n" > "$out" || { : > "$out"; code=404; }
+src="$FAKE_DIR/served.$n"   # first.<name> is served instead for the first firstn.<name> asks (a page that is wrong for a while, then right)
+if [ -f "$FAKE_DIR/firstn.$n" ] && [ "$(cat "$FAKE_DIR/firstn.$n")" -gt 0 ]; then echo $(( $(cat "$FAKE_DIR/firstn.$n") - 1 )) > "$FAKE_DIR/firstn.$n"; src="$FAKE_DIR/first.$n"; fi
+code=200; [ -f "$src" ] && cat "$src" > "$out" || { : > "$out"; code=404; }
 [ -f "$FAKE_DIR/status.$n" ] && code="$(cat "$FAKE_DIR/status.$n")"
 printf '%s' "$code"
 FAKE
@@ -1180,8 +1182,8 @@ mkchange css 206; lgsetup; printf 'stale\n' > "$FAKE_DIR/served.style.css"; LGG=
     && ok "SALA_LIVE_GUARD=off: one log line, nothing asked or opened, exit 0" || bad "off: rc=$rc $out"
 
 mkchange css 207; lgsetup; : > "$FAKE_DIR/curlfail"; lgrun --run 207
-[ "$rc" = 0 ] && [ "$(grep -c '^curl' "$FAKE_DIR/curlcalls")" = 4 ] && [ "$(lgb for-each-ref refs/heads/revert | wc -l)" = 1 ] && [ "$(grep -c 'gh pr create' "$FAKE_DIR/calls")" = 1 ] && [[ "$out" == *"after 2 look(s)"* ]] && [[ "$out" == *"GET / answered nothing"* ]] \
-    && ok "curl failing every time: two looks, then it counts as a failed check and the revert PR is opened" || bad "curlfail: rc=$rc curls=$(grep -c '^curl' "$FAKE_DIR/curlcalls") $out"
+[ "$rc" = 0 ] && [ "$(grep -c '^curl' "$FAKE_DIR/curlcalls")" = 6 ] && [ "$(lgb for-each-ref refs/heads/revert | wc -l)" = 1 ] && [ "$(grep -c 'gh pr create' "$FAKE_DIR/calls")" = 1 ] && [[ "$out" == *"after 2 look(s)"* ]] && [[ "$out" == *"GET / answered nothing"* ]] \
+    && ok "curl failing every time: two looks and one more under the deploy lock, then it counts as a failed check and the revert PR is opened" || bad "curlfail: rc=$rc curls=$(grep -c '^curl' "$FAKE_DIR/curlcalls") $out"
 mkchange css 208; lgsetup; echo 500 > "$FAKE_DIR/status.ROOT"; lgrun --run 208
 [ "$rc" = 0 ] && [[ "$out" == *"GET / answered 500 (expected 200)"* ]] && [ "$(grep -c 'gh pr create' "$FAKE_DIR/calls")" = 1 ] \
     && ok "GET / answering 500 is a failed check even when the file matches" || bad "root 500: rc=$rc $out"
@@ -1198,6 +1200,35 @@ lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun 
 mkchange css 211; lgsetup; : > "$FAKE_DIR/createfail"; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun --run 211
 [ "$rc" = 0 ] && [[ "$out" == *"revert/pr-211 is pushed but the PR was not created"* ]] && [ "$(nlines "$(msgs)")" = 2 ] && [ "$(lg_left)" = "1 0" ] \
     && ok "gh pr create failing: logged, one message names the pushed branch, exit 0" || bad "createfail: rc=$rc $out"
+
+# the reference is the checkout's HEAD, and a revert PR waits for the deploy lock and looks once more under it (the lock is deploy.sh's: <state>/deploy.lock, state = the log dir, $HOME/.claude here)
+LK="$HOME/.claude/deploy.lock"; mkdir -p "$HOME/.claude"
+lock_free() { flock -n "$LK" true; }   # true when nobody holds the lock any more
+mkchange css 214; printf 'a{color:#moved214}\n' > "$CO/$LGSM"; git -C "$CO" commit -q -am "a later release moved the same stylesheet"; git -C "$CO" push -q lgorigin main
+lgsetup; git -C "$CO" show "HEAD:$LGF" > "$FAKE_DIR/served.style.css"; lgrun --run 214
+[ "$rc" = 0 ] && [ "$(printf '%s\n' "$out" | grep -c 'live guard: ok')" = 1 ] && [ -z "$(lgb for-each-ref refs/heads/revert)" ] && ! called "pr create" && [ "$(nlines "$(msgs)")" = 1 ] && [ "$(lg_left)" = "1 0" ] \
+    && ok "a later commit moved the file and the page serves the later version: ok, no PR (HEAD is the reference, not the merge commit)" || bad "moved: rc=$rc msgs=$(msgs) $out"
+lgsetup; git -C "$CO" show "HEAD:$LGF" > "$FAKE_DIR/served.style.css"; git -C "$CO" show "$LIVE:$LGF" > "$FAKE_DIR/first.style.css"; echo 2 > "$FAKE_DIR/firstn.style.css"; lgrun --run 214
+[ "$rc" = 0 ] && [[ "$out" == *"live guard: ok after a second look under the deploy lock"* ]] && [ "$(grep -c '^curl' "$FAKE_DIR/curlcalls")" = 6 ] && [ -z "$(lgb for-each-ref refs/heads/revert)" ] && ! called "pr create" && [ "$(nlines "$(msgs)")" = 1 ] && lock_free \
+    && ok "the two looks fail, the look under the deploy lock passes: no PR, one log line, the lock is free again" || bad "second look: rc=$rc curls=$(grep -c '^curl' "$FAKE_DIR/curlcalls") $out"
+
+mkchange css 215; lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; HOLD="$(git -C "$CO" rev-parse HEAD)"
+flock -x "$LK" sleep 5 & HP=$!; sleep 0.5
+SALA_LIVE_GUARD_LOCK_WAIT=1 lgrun --run 215; wait "$HP"
+[ "$rc" = 0 ] && [[ "$out" == *"was not free within 1 s, so a deploy is running: no revert PR opened"* ]] && [ -z "$(lgb for-each-ref refs/heads/revert)" ] && ! called "pr create" && [ "$(nlines "$(msgs)")" = 2 ] \
+    && [[ "$(msgs)" == *"PR #215 failed the live check after its fast-lane deploy, but a deploy was running"*"no revert PR was opened"* ]] && [ "$(lg_left)" = "1 0" ] && lock_free \
+    && ok "the deploy lock held for the whole wait: no PR, one message, and the holder's lock is untouched until it ends" || bad "lock held: rc=$rc msgs=$(msgs) $out"
+mkchange css 216; lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun --run 216
+[ "$rc" = 0 ] && [ "$(grep -c 'gh pr create' "$FAKE_DIR/calls")" = 1 ] && [[ "$out" == *"still failing under the deploy lock"* ]] && lock_free \
+    && ok "a failure that stays under the lock opens the revert PR, and the lock is free by then and afterwards" || bad "still failing: rc=$rc $out"
+
+mkchange css 217; git -C "$CO" rm -q "$LGSM"; git -C "$CO" commit -q -m "a later commit removes the stylesheet"; lgsetup; lgrun --run 217
+[ "$rc" = 0 ] && [[ "$out" == *"style.css no longer exists at the checkout's HEAD, left out of the check"* ]] && [[ "$out" == *"none of the touched files is left at the checkout's HEAD, skipped"* ]] && [ ! -e "$FAKE_DIR/curlcalls" ] && ! called "pr create" \
+    && ok "a file gone at HEAD is dropped with a log line; none left: skipped, the page never asked" || bad "gone: rc=$rc $out"
+
+mkchange css 218; lgsetup; git -C "$CO" reset -q --hard "$LIVE^1"; lgrun --run 218
+[ "$rc" = 0 ] && [[ "$out" == *"live guard: the checkout no longer contains ${LIVE:0:7}, skipped"* ]] && [ ! -e "$FAKE_DIR/curlcalls" ] && ! called "pr create" && [ "$(lg_left)" = "1 0" ] \
+    && ok "the checkout was moved off the merge commit (a rollback): skipped with one line, the page never asked" || bad "not ancestor: rc=$rc $out"
 
 # the manual rehearsal
 mkchange css 212; lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun --live-guard --dry-run "$LIVE"

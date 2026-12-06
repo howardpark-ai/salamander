@@ -85,10 +85,13 @@
 #   six releases waiting on one commit read it once a minute between them, never more than once per interval per url.
 #   The live guard: after a deploy that moved the checkout, right after the stackshot report, a FAST-LANE change (`.github/scripts/fastlane.py <merge commit>^1 <merge commit>` says fast=true,
 #   CONTRIBUTING.md *The fast lane*) is checked on the live page: each .css and i18n-*.js file it touched under web/src/sala_web/static/ is fetched from the running sala-web over its unix socket
-#   (SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) and must equal the merge commit's copy byte for byte, and GET / must answer 200; SALA_LIVE_GUARD_TRIES looks (10), SALA_LIVE_GUARD_SLEEP s apart (3),
-#   each curl cut at 10 s. When it does not match, ONE revert PR is opened (branch revert/pr-<pr> pushed through SALA_RELEASE_REMOTE, `git revert -m 1` on a temporary worktree of main, removed on every way out; titled
-#   "revert: PR #<pr> failed the live check", last body line `Release: auto`) and one message names it; a revert that conflicts is aborted and only said. It never merges, queues or releases, never runs deploy.sh --rollback,
-#   never fails the release (every error is one "live guard:" log line), and opens nothing when the branch or an open PR from it exists. SALA_LIVE_GUARD=off skips it.
+#   (SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) and must equal the production checkout's CURRENT HEAD copy byte for byte (read again at every look: a later release may have moved
+#   the file, and then the page rightly serves that one; the merge commit must still be an ancestor of HEAD, else the guard is skipped; a file gone at HEAD is dropped), and GET / must answer 200;
+#   SALA_LIVE_GUARD_TRIES looks (10), SALA_LIVE_GUARD_SLEEP s apart (3), each curl cut at 10 s. When it does not match, the deploy lock (<state>/deploy.lock, deploy.sh's) is taken, waiting at most
+#   SALA_LIVE_GUARD_LOCK_WAIT s (300), so no deploy is half way, and the page is looked at once more under it; a pass there opens nothing; a lock not had in time opens nothing and sends one message.
+#   Only then ONE revert PR is opened (the lock is let go first; branch revert/pr-<pr> pushed through SALA_RELEASE_REMOTE, `git revert -m 1` on a temporary worktree of main, removed on every way out; titled
+#   "revert: PR #<pr> failed the live check", last body line `Release: auto`) and one message names it; a revert that conflicts is aborted and only said. It never merges, queues or releases, never runs
+#   deploy.sh --rollback, never fails the release (every error is one "live guard:" log line), and opens nothing when the branch or an open PR from it exists. SALA_LIVE_GUARD=off skips it.
 #   ./release.sh --live-guard [--dry-run] <merge commit> [<pr>]
 #                                 only the guard, once, against the production socket (a rehearsal); --dry-run prints what it would push and open and pushes and creates nothing. <pr> is read from "Merge pull request #<n>" when omitted
 #
@@ -595,10 +598,15 @@ regen_start() {
 }
 
 # ---- the live guard (CONTRIBUTING.md, *The fast lane*). A fast-lane change skips the heavy test shards, so after its deploy the live page is asked whether it really serves the
-# change: each touched .css / i18n-*.js file is fetched from the running sala-web over its unix socket and compared byte for byte with the merge commit's copy, and GET / must answer 200. When it
-# does not match (after SALA_LIVE_GUARD_TRIES looks, SALA_LIVE_GUARD_SLEEP s apart: sala-web restarts after a deploy) a revert PR is opened, never merged: `Release: auto` on it is the only hand-off.
+# change: each touched .css / i18n-*.js file is fetched from the running sala-web over its unix socket and compared byte for byte with the production checkout's HEAD copy (read at every look: releases
+# are not serialized with the guard, so a later fast-lane release may have moved the file), and GET / must answer 200. When it does not match (after SALA_LIVE_GUARD_TRIES looks, SALA_LIVE_GUARD_SLEEP s
+# apart: sala-web restarts after a deploy) the deploy lock is taken (SALA_LIVE_GUARD_LOCK_WAIT s at most), the page is looked at once more under it, and only a second failure opens a revert PR, never merged: `Release: auto` on it is the only hand-off.
 # NEVER fails the release: every error is one `live guard:` log line and run() goes on. SALA_LIVE_GUARD=off skips it.
 LG="${SALA_LIVE_GUARD:-on}"; LG_TRIES="${SALA_LIVE_GUARD_TRIES:-10}"; LG_SLEEP="${SALA_LIVE_GUARD_SLEEP:-3}"; LG_DRY=0; LG_TMP=""
+LG_LOCK_WAIT="${SALA_LIVE_GUARD_LOCK_WAIT:-300}"; [[ "$LG_LOCK_WAIT" =~ ^[0-9]+$ ]] || LG_LOCK_WAIT=300
+# the deploy lock is deploy.sh's own: <state>/deploy.lock, state = SALA_DEPLOY_STATE, else the log dir (SALA_LOG_DIR, the config file's SALA_LOG_DIR, else ~/.claude); same derivation as deploy.sh
+LG_STATE="$( (grep -E '^SALA_LOG_DIR=' "${SALA_CONFIG:-$HOME/.config/salamander/config}" 2>/dev/null || true) | tail -1 | cut -d= -f2- | tr -d '"' )"
+LG_STATE="${SALA_LOG_DIR:-${LG_STATE:-$HOME/.claude}}"; LG_STATE="${LG_STATE/#\~/$HOME}"; LG_STATE="${SALA_DEPLOY_STATE:-$LG_STATE}"
 LG_SOCK="${SALA_WEB_SOCKET:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sala-web/sala-web.sock}"
 [[ "$LG_TRIES" =~ ^[0-9]+$ ]] && [ "$LG_TRIES" -ge 1 ] || LG_TRIES=10
 [[ "$LG_SLEEP" =~ ^[0-9]+$ ]] || LG_SLEEP=3
@@ -608,18 +616,31 @@ lg_clean() {  # the temporary worktree and its folder, on every way out
     rm -rf "$LG_TMP"; LG_TMP=""
 }
 lg_get() { curl -s --max-time 10 --unix-socket "$LG_SOCK" -o "$2" -w '%{http_code}' "http://localhost$1" 2>/dev/null; }   # <path> <outfile>: the HTTP status ("000" or nothing when curl failed)
-# lg_look <path>… (the wanted sha256 of each path is in lg_want[]): one look at the live page; $lg_bad = one line per mismatch, empty when all matches. Returns 0 when it all matches.
+# lg_look <path>…: one look at the live page against the checkout's HEAD copy of each path, read now (HEAD can move between looks; a path gone at HEAD is not asked); $lg_bad = one line per mismatch, empty when all matches. Returns 0 when it all matches.
 lg_look() {
-    local f="$LG_TMP/served" code got i=0 p
+    local f="$LG_TMP/served" code got want p
     lg_bad=""
     code="$(lg_get / "$f")"; [ "$code" = 200 ] || lg_bad+="GET / answered ${code:-nothing} (expected 200)"$'\n'
     for p in "$@"; do
+        git -C "$HERE" cat-file -e "HEAD:$p" 2>/dev/null || continue
+        want="$(git -C "$HERE" show "HEAD:$p" | sha256sum | cut -c1-64)"
         code="$(lg_get "/static/${p##*/}" "$f")"
-        if [ "$code" != 200 ]; then lg_bad+="$p: GET answered ${code:-nothing} (expected 200); expected sha256 ${lg_want[$i]:0:12}"$'\n'
-        else got="$(sha256sum < "$f" | cut -c1-64)"; [ "$got" = "${lg_want[$i]}" ] || lg_bad+="$p: expected sha256 ${lg_want[$i]:0:12}, served ${got:0:12}"$'\n'; fi
-        i=$((i + 1))
+        if [ "$code" != 200 ]; then lg_bad+="$p: GET answered ${code:-nothing} (expected 200); expected sha256 ${want:0:12}"$'\n'
+        else got="$(sha256sum < "$f" | cut -c1-64)"; [ "$got" = "$want" ] || lg_bad+="$p: expected sha256 ${want:0:12}, served ${got:0:12}"$'\n'; fi
     done
     [ -z "$lg_bad" ]
+}
+# lg_lock_look <path>…: the deploy lock (deploy.sh's, same file, same flock), waiting at most $LG_LOCK_WAIT s, one more look under it, then the lock is let go (the fd closed) before the caller goes on.
+# Returns 0 when that look matches, 1 when it does not ($lg_bad), 2 when the lock could not be had in time.
+lg_lock_look() {
+    local fd rc
+    if command -v flock >/dev/null 2>&1; then
+        mkdir -p "$LG_STATE" 2>/dev/null; exec {fd}>"$LG_STATE/deploy.lock" || return 2
+        flock -w "$LG_LOCK_WAIT" "$fd" || { exec {fd}>&-; return 2; }
+    else fd=""; fi
+    lg_look "$@"; rc=$?
+    [ -z "$fd" ] || exec {fd}>&-
+    return $rc
 }
 # lg_added <sha> <path>: up to 5 i18n keys or hex colors the change added to <path>, for a human reader of the log
 lg_added() {
@@ -671,24 +692,34 @@ lg_revert() {
 # lg_work <pr> <sha> <title>: the guard's steps; always returns 0
 lg_work() {
     local pr="$1" sha="$2" title="$3" fl p n=0 out ok=0 added
-    local -a files=(); lg_want=()
+    local -a files=() kept=()
+    git -C "$HERE" merge-base --is-ancestor "$sha" HEAD 2>/dev/null || { say "live guard: the checkout no longer contains ${sha:0:7}, skipped"; return 0; }
     fl="$(python3 "$HERE/.github/scripts/fastlane.py" "$sha^1" "$sha" 2>&1)" || { say "live guard: fastlane.py could not run, skipped: $(printf '%s' "$fl" | tail -n 1 | cut -c1-200)"; return 0; }
     printf '%s\n' "$fl" | grep -qx 'fast=true' || { say "live guard: not a fast-lane change, skipped"; return 0; }
     mapfile -t files < <(git -C "$HERE" diff --name-only "$sha^1" "$sha" 2>/dev/null | grep -E '^web/src/sala_web/static/([^/]+\.css|i18n-[A-Za-z0-9_-]+\.js)$')
     [ "${#files[@]}" -gt 0 ] || { say "live guard: the fast-lane change touches no stylesheet or i18n file, so nothing live to check"; return 0; }
     for p in "${files[@]}"; do
-        git -C "$HERE" cat-file -e "$sha:$p" 2>/dev/null && out="$(git -C "$HERE" show "$sha:$p" | sha256sum)" || { say "live guard: cannot read $p at ${sha:0:7}, skipped"; return 0; }
-        lg_want+=("${out%% *}")
         added="$(lg_added "$sha" "$p")"; [ -z "$added" ] || say "live guard: ${p##*/} adds: $added"
+        if git -C "$HERE" cat-file -e "HEAD:$p" 2>/dev/null; then kept+=("$p"); else say "live guard: ${p##*/} no longer exists at the checkout's HEAD, left out of the check"; fi
     done
+    files=("${kept[@]}")
+    [ "${#files[@]}" -gt 0 ] || { say "live guard: none of the touched files is left at the checkout's HEAD, skipped"; return 0; }
     LG_TMP="$(mktemp -d "$LOGDIR/live-guard-$pr.XXXXXX")" || { LG_TMP=""; say "live guard: cannot make a temporary folder, skipped"; return 0; }
     while [ "$n" -lt "$LG_TRIES" ]; do
         n=$((n + 1))
         if lg_look "${files[@]}"; then ok=1; break; fi
         [ "$n" -ge "$LG_TRIES" ] || sleep "$LG_SLEEP"
     done
-    if [ "$ok" = 1 ]; then say "live guard: ok: ${#files[@]} file(s) served as merged (${files[*]##*/}) and GET / answered 200 (look $n of $LG_TRIES)"; return 0; fi
+    if [ "$ok" = 1 ]; then say "live guard: ok: ${#files[@]} file(s) served as the checkout's HEAD has them (${files[*]##*/}) and GET / answered 200 (look $n of $LG_TRIES)"; return 0; fi
     say "live guard: the live page does not serve PR #$pr after $n look(s): $(printf '%s' "$lg_bad" | tr '\n' ';' | sed 's/;$//')"
+    lg_lock_look "${files[@]}"; ok=$?
+    if [ "$ok" = 0 ]; then say "live guard: ok after a second look under the deploy lock"; return 0; fi
+    if [ "$ok" = 2 ]; then
+        say "live guard: the deploy lock ($LG_STATE/deploy.lock) was not free within $LG_LOCK_WAIT s, so a deploy is running: no revert PR opened"
+        [ "$LG_DRY" = 1 ] || tell "[release] PR #$pr failed the live check after its fast-lane deploy, but a deploy was running (the deploy lock was held for $LG_LOCK_WAIT s), so no revert PR was opened; nothing was merged: $(printf '%s' "$lg_bad" | tr '\n' ';' | sed 's/;$//')"
+        return 0
+    fi
+    say "live guard: still failing under the deploy lock: $(printf '%s' "$lg_bad" | tr '\n' ';' | sed 's/;$//')"
     lg_revert "$pr" "$sha" "$title" "$lg_bad"
     return 0
 }
@@ -933,7 +964,7 @@ case "${1:-}" in
                 else echo "deploys were not paused ($PAUSE does not exist)"; fi ;;
             *) echo "usage: release.sh deploy --resume" >&2; exit 2 ;;
         esac ;;
-    ''|-h|--help) sed -n '2,94p' "$0"; exit 2 ;;
+    ''|-h|--help) sed -n '2,97p' "$0"; exit 2 ;;
     *)
         flag=; [ "$1" = --merged ] && { flag=--merged; shift; }
         pr="${1:-}"; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: release.sh [--merged] <pr> | --status [pr] | --run [--merged] <pr> | deploy --resume" >&2; exit 2; }
