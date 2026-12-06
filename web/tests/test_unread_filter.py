@@ -160,7 +160,7 @@ def wait_rows(browser, want: list, secs: float = 6.0) -> list:
 
 
 @pytest.mark.parametrize("width", WIDTHS)
-@pytest.mark.old_page  # fails on v3: drives the old sidebar's entry and list (#session-list, the drawer), which v3 draws as other markup
+@pytest.mark.old_page  # fails on v3: v3 has no Unread entry, total, project folds or #session-list; its Fleet tools list has only a plain Unread only box
 def test_the_entry_sits_under_overview_with_the_total_and_a_tap_filters_the_list(served, browser, width):
     put_prefs(served, {"collapsed": ["projects/gamma"], "showAll": True})                    # the gamma project is folded; background agents are shown
     open_panel(browser, served, width)
@@ -192,7 +192,7 @@ def test_the_entry_sits_under_overview_with_the_total_and_a_tap_filters_the_list
     assert get_prefs(served)["collapsed"] == ["projects/gamma"]
 
 
-@pytest.mark.old_page  # fails on v3: drives the old sidebar's entry and list (#session-list, the drawer), which v3 draws as other markup
+@pytest.mark.old_page  # fails on v3: v3 has no Unread entry, total, project folds or #session-list; its Fleet tools list has only a plain Unread only box
 def test_the_choice_is_kept_by_the_server_and_survives_a_reload(served, browser):
     assert get_prefs(served)["unreadOnly"] is False
     open_panel(browser, served, 390)
@@ -213,7 +213,7 @@ def test_the_choice_is_kept_by_the_server_and_survives_a_reload(served, browser)
     assert browser.evaluate(ENTRY)["pressed"] == "false" and "example-alpha-ui" in browser.evaluate(ROWS)
 
 
-@pytest.mark.old_page  # fails on v3: drives the old sidebar's entry and list (#session-list, the drawer), which v3 draws as other markup
+@pytest.mark.old_page  # fails on v3: v3 has no Unread entry, total, project folds or #session-list; its Fleet tools list has only a plain Unread only box
 def test_the_open_agent_stays_until_the_owner_leaves_it_and_is_not_counted(served, browser):
     put_prefs(served, {"unreadOnly": True})
     open_panel(browser, served, 1280, hash_="#s=example-alpha-main")
@@ -235,7 +235,7 @@ def test_the_open_agent_stays_until_the_owner_leaves_it_and_is_not_counted(serve
     assert browser.evaluate(ENTRY)["count"] == "4"
 
 
-@pytest.mark.old_page  # fails on v3: drives the old sidebar's entry and list (#session-list, the drawer), which v3 draws as other markup
+@pytest.mark.old_page  # fails on v3: v3 has no Unread entry, total, project folds or #session-list; its Fleet tools list has only a plain Unread only box
 def test_nothing_unread_says_so_and_a_background_agent_never_shows(served, browser):
     put_prefs(served, {"unreadOnly": True, "showAll": True})
     open_panel(browser, served, 390, unread={})
@@ -263,7 +263,7 @@ def test_nothing_unread_says_so_and_a_background_agent_never_shows(served, brows
     assert browser.evaluate(ENTRY)["empty"] == []
 
 
-@pytest.mark.old_page  # fails on v3: drives the old sidebar's entry and list (#session-list, the drawer), which v3 draws as other markup
+@pytest.mark.old_page  # fails on v3: v3 has no Unread entry, total, project folds or #session-list; its Fleet tools list has only a plain Unread only box
 def test_the_total_follows_the_rows_and_reads_9_plus_above_nine(served, browser):
     open_panel(browser, served, 390, unread={"example-alpha-main": 7, "example-beta-main": 4})
     assert browser.evaluate(ENTRY)["count"] == "9+"
@@ -273,7 +273,7 @@ def test_the_total_follows_the_rows_and_reads_9_plus_above_nine(served, browser)
     assert browser.evaluate(ENTRY)["count"] == "1" and browser.evaluate(ENTRY)["countLabel"] == "1 unread reply in all agents"
 
 
-@pytest.mark.old_page  # fails on v3: drives the old sidebar's entry and list (#session-list, the drawer), which v3 draws as other markup
+@pytest.mark.old_page  # fails on v3: v3 has no Unread entry, total, project folds or #session-list; its Fleet tools list has only a plain Unread only box
 def test_a_slack_agent_is_hidden_like_a_background_agent_and_has_no_count(served, browser):
     """The stub sends a count for the slack agent too (a real server sends 0): the page shows none and leaves it out of the total."""
     plain = ["example-alpha-main", "example-alpha-ui", "example-beta-main", "example-gamma-main"]
