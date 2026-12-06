@@ -114,7 +114,7 @@ LANE_READY = "document.body.classList.contains('lane-open') && document.querySel
     ("#lane=subscription-1", "#ld-table", LANE_READY, len(HARD) - 1),     # the row on the long lane is on that lane's own page
     ("#lane=" + LONG_LANE, "#ld-table", LANE_READY, 1),
 ], ids=["agents", "lane-details", "lane-details-long-lane"])
-def test_a_table_never_scrolls_sideways_at_any_width(served, browser, hash_, sel, ready, count):
+def test_a_table_never_scrolls_sideways_at_any_width(served, advanced, browser, hash_, sel, ready, count):
     open_at(browser, served, HARD, hash_, WIDTHS[0], ready % count)
     for width in WIDTHS:
         resize(browser, width)
@@ -130,7 +130,7 @@ def test_a_table_never_scrolls_sideways_at_any_width(served, browser, hash_, sel
             assert m["folded"] and not m["header"], f"{sel} at {width} px: a phone's rows are cards: {m}"
 
 
-def test_a_sleepers_row_is_short_and_a_table_that_fits_stays_a_table(served, browser):
+def test_a_sleepers_row_is_short_and_a_table_that_fits_stays_a_table(served, advanced, browser):
     """A sleeper's status cell is the one word and its model never says "version unknown" (the long words widened the table once); a table whose
     columns fit stays a table on a wide window and is cards on a phone."""
     ident = open_at(browser, served, HARD, "#sessions", 1920, AGENTS_READY % len(HARD))
@@ -151,9 +151,3 @@ def test_a_sleepers_row_is_short_and_a_table_that_fits_stays_a_table(served, bro
     assert phone["folded"] and not phone["header"], f"short rows at 390 px are cards: {phone}"
     assert phone["table"]["sw"] <= phone["table"]["cw"] and phone["wrap"]["sw"] <= phone["wrap"]["cw"]
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

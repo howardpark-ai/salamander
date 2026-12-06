@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 
 from helpers_board_items_ui import wait_for
-from helpers_agents_groups_ui import open_agents, puts, row, ROWS  # noqa: F401 (row used only as fixtures)
+from helpers_agents_groups_ui import open_agents as _open_agents, puts, row, ROWS  # noqa: F401 (row used only as fixtures)
 
 
 # what the table shows now: for each tbody a heading (its words, its aria-expanded) and the names of the rows under it
@@ -28,11 +28,16 @@ SHOWN = """[...document.querySelectorAll('#sp-table tbody')].map((tb) => {
 PRESSED = "[...document.querySelectorAll('#ag-bar [data-by]')].map((b) => b.dataset.by + ':' + b.getAttribute('aria-pressed'))"
 
 
+def open_agents(browser, served, *a, **kw) -> None:
+    """The v3 page's Agents table (Advanced saved on by the `advanced` fixture, which every test here takes)."""
+    _open_agents(browser, served, *a, path="/", **kw)
+
+
 def click(browser, sel: str) -> None:
     assert browser.evaluate(f"(() => {{ const n = document.querySelector({json.dumps(sel)}); if (!n) return false; n.click(); return true; }})()"), sel
 
 
-def test_the_list_is_plain_by_default_with_a_surface_column_and_the_project_in_the_names_tooltip(served, browser):
+def test_the_list_is_plain_by_default_with_a_surface_column_and_the_project_in_the_names_tooltip(served, advanced, browser):
     open_agents(browser, served)
     assert browser.evaluate("[...document.querySelectorAll('#sp-table th')].map((th) => th.dataset.key)") == ["name", "role", "surface", "status", "model", "effort", "lane", "board"]
     assert browser.evaluate("document.querySelectorAll('#sp-table .ag-g').length") == 0 and len(browser.evaluate(SHOWN)) == 1
@@ -55,7 +60,7 @@ def test_the_list_is_plain_by_default_with_a_surface_column_and_the_project_in_t
     assert cells["scratch-20261125-amber"]["tip"] == "unregistered"
 
 
-def test_each_button_groups_in_its_order_with_counts_and_a_lit_one_clicked_again_is_the_plain_list(served, browser):
+def test_each_button_groups_in_its_order_with_counts_and_a_lit_one_clicked_again_is_the_plain_list(served, advanced, browser):
     open_agents(browser, served)
     click(browser, "#ag-bar [data-by=status]")
     assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length === 5")
@@ -80,7 +85,7 @@ def test_each_button_groups_in_its_order_with_counts_and_a_lit_one_clicked_again
     assert len(browser.evaluate(SHOWN)) == 1 and len(browser.evaluate(SHOWN)[0]["names"]) == len(ROWS)
 
 
-def test_the_lane_groups_follow_the_lane_cards_order_and_use_the_lane_columns_names(served, browser):
+def test_the_lane_groups_follow_the_lane_cards_order_and_use_the_lane_columns_names(served, advanced, browser):
     open_agents(browser, served, held={"agentsGroup": "lane"})
     assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length === 3")
     # the groups follow the cards as they stand, and the cards may still be redrawn by an answer that lands late: wait for the two to agree
@@ -98,7 +103,7 @@ def test_the_lane_groups_follow_the_lane_cards_order_and_use_the_lane_columns_na
     assert got["heads"] == got["order"], got
 
 
-def test_a_heading_folds_its_rows_is_saved_and_keeps_the_sort_inside_each_group(served, browser):
+def test_a_heading_folds_its_rows_is_saved_and_keeps_the_sort_inside_each_group(served, advanced, browser):
     open_agents(browser, served, held={"agentsGroup": "role"})
     assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length === 3")
     head = browser.evaluate("(() => { const b = document.querySelector('#sp-table .ag-gh'); return { tag: b.tagName, type: b.type, expanded: b.getAttribute('aria-expanded') }; })()")
@@ -122,7 +127,7 @@ def test_a_heading_folds_its_rows_is_saved_and_keeps_the_sort_inside_each_group(
     assert wait_for(browser, "window.__puts.filter((p) => Array.isArray(p.agentsFolded)).pop().agentsFolded.length === 0"), puts(browser)
 
 
-def test_a_saved_grouping_and_its_folds_are_drawn_on_load(served, browser):
+def test_a_saved_grouping_and_its_folds_are_drawn_on_load(served, advanced, browser):
     open_agents(browser, served, held={"agentsGroup": "status", "agentsFolded": ["status:idle", "role:front"]}, links=len(ROWS) - 3)   # the three idle rows are folded away
     assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length === 5")
     shown = browser.evaluate(SHOWN)
@@ -131,12 +136,12 @@ def test_a_saved_grouping_and_its_folds_are_drawn_on_load(served, browser):
     assert browser.evaluate(PRESSED) == ["status:true", "lane:false", "role:false"]
 
 
-def test_a_saved_value_the_page_does_not_know_is_the_plain_list(served, browser):
+def test_a_saved_value_the_page_does_not_know_is_the_plain_list(served, advanced, browser):
     open_agents(browser, served, held={"agentsGroup": "project"})
     assert browser.evaluate("document.querySelectorAll('#sp-table .ag-g').length") == 0 and browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:false"]
 
 
-def test_on_a_phone_the_rows_are_cards_and_the_buttons_and_headings_are_touch_sized(served, browser):
+def test_on_a_phone_the_rows_are_cards_and_the_buttons_and_headings_are_touch_sized(served, advanced, browser):
     open_agents(browser, served, held={"agentsGroup": "role"}, width=390)
     assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length === 3")
     m = browser.evaluate("""(() => {
@@ -151,9 +156,3 @@ def test_on_a_phone_the_rows_are_cards_and_the_buttons_and_headings_are_touch_si
     assert all(h["w"] >= m["wrap"] - 2 for h in m["heads"]), m   # a heading is the card's full width
     assert set(m["dash"]) == {"none"}, m                         # a card leaves the dash out
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
