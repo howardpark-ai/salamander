@@ -648,6 +648,8 @@ window.SALA_I18N_EN = {
   "ui.ns.projectsLabel": "Projects",
   "ui.ns.quick": "Quick session",
   "ui.ns.quickTip": "A quick talk about a board item, or a fork of a running session",
+  "ui.ns.roleBack": "back",
+  "ui.ns.roleSession": "session",
   "ui.ns.scope": "Scope",
   "ui.ns.showProjects": "Show the project list",
   "ui.ns.useDefault": "use default",
