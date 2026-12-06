@@ -125,7 +125,7 @@ page_ts_proof() {  # <page key> <the mirror's state, for a failure> <the same, f
         && ts=$(python3 -c 'import json,sys; print(int(json.loads(sys.stdin.read()).get("ts") or 0))' <<< "$out" 2>/dev/null) \
         || { echo "$2 and stackshot's client could not give the page's last change"; return 1; }
     if [ "${ts:-0}" -gt "$STARTED" ]; then echo "$1 changed at $(local_human "$ts") ($3: the page's last change from stackshot is the weaker proof of a timeline line)"; return 0; fi
-    echo "$1 has not changed since the session started ($(local_human "$STARTED")): add a timeline line with source $NAME"; return 1
+    echo "$1 has not changed since the session started ($(local_human "$STARTED")): add a timeline line with source $NAME; if you just wrote one, stackshot's time can trail a write by up to 5 minutes, so check again in a few minutes"; return 1
 }
 page_line() {  # <page key> → 0 when a timeline line from this session is on the page (stdout: the proof); 1 with the why
     local f="" since out mirror rc
