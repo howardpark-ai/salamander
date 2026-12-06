@@ -40,4 +40,3 @@ html[data-ui="v3"] #v3-work .v3-work-spin {
 @media (prefers-reduced-motion: reduce) {
   html[data-ui="v3"] #v3-work .v3-work-spin { animation: none; background: var(--accent); border-color: var(--accent); width: 8px; height: 8px; margin: 4px; }
 }
-/* live guard rehearsal: a harmless comment, removed again by the guard's revert PR */
