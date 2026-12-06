@@ -207,6 +207,7 @@
     accId.append(accTip);
     if (typeof doc.name === "string" && doc.name && !nameEdit.contains(document.activeElement)) showName(doc.name);
     accMail.textContent = email;
+    accMail.title = email;
     accDot.textContent = (Array.from(email)[0] || "").toUpperCase();
     if (typeof doc.signOut === "string") accOut.setAttribute("href", doc.signOut);
     if (typeof doc.switch === "string") accSwitch.setAttribute("href", doc.switch);

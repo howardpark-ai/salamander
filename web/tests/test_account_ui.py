@@ -5,7 +5,7 @@ put in the page before it loads (the route itself is test_account.py), so every 
 
 Held:
   - no account source on the server (`"source": false`, the default): the menu has no Account section at all, and nothing else of it moves;
-  - signed in: the section is the first of the menu, titled Account, with a letter in a circle and the address (cut with an ellipsis when long, never wider
+  - signed in: the section is the first of the menu, titled Account, with a letter in a circle and the address (shown whole when long, wrapping inside its row, never wider
     than the menu, no sideways scroll), then Sign out and Switch account as links to the two paths the server named; no image is in the section;
   - a source with no one signed in: one grey row "Not signed in here" and neither link;
   - the address row's explanation is a click tooltip: it opens on a click, closes on a second click, a click outside and Escape, and never on a hover alone;
@@ -95,10 +95,12 @@ def test_signed_in_the_account_is_the_first_section_with_a_letter_the_address_an
     assert m["menu"]["r"] <= m["w"] and m["scrollW"] <= m["w"] and m["menuScrollW"] <= m["menuClientW"] + 1, m
 
 
-def test_a_long_address_is_cut_with_an_ellipsis_and_the_menu_stays_in_the_window(served, browser, monkeypatch):
+def test_a_long_address_is_shown_whole_wrapping_and_the_menu_stays_in_the_window(served, browser, monkeypatch):
     account_menu(browser, served, monkeypatch, PHONE, signed(LONG))
     m = browser.evaluate(SECTION)
-    assert m["mail"]["text"] == LONG and m["mail"]["over"] is True and m["mail"]["overflow"] == "ellipsis", m["mail"]
+    assert m["mail"]["text"] == LONG and m["mail"]["over"] is False and m["mail"]["overflow"] != "ellipsis", m["mail"]
+    assert m["mail"]["box"]["h"] > 1.5 * 15 * 1.2, "more than one line: the address wrapped"
+    assert browser.evaluate("document.querySelector('.v3-acc-mail').title") == LONG
     assert m["menu"]["r"] <= m["w"] and m["scrollW"] <= m["w"] and m["menuScrollW"] <= m["menuClientW"] + 1, m
     assert all(r["box"]["r"] <= m["menu"]["r"] + 0.5 for r in m["rows"]), m["rows"]
 
