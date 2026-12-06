@@ -1,344 +1,6 @@
 """sala-web: a web UI for the Claude Code sessions in tmux on this machine.
 
-Endpoints (all read-only except /api/upload, PUT /api/prefs and POST /api/read, which write to the state dir, /api/s/<pid>/send, whose
-only write to tmux is a paste plus Enter into that session's own pane, or one digit or Escape answering a numbered dialog
-open there, or, when the request carries the text it saw in the pane's input box, Ctrl+U (End, Delete) emptying that box first (the outbox does the
-same for text it finds in the box, and keeps that text in <state dir>/outbox-cleared.jsonl), POST /api/s/<pid>/stop, whose only write to tmux is Escape (and Ctrl-C) into that session's pane while a `!`
-command runs there, POST /api/s/<pid>/send-now, whose only write to tmux is Ctrl+X Ctrl+S into that session's pane while a message waits
-behind one running step, and POST /api/spawn, which queues a new session through sala's operation queue, `sala op spawn`, and makes
-none itself):
-
-  GET  /                          the page (v3; /?arg=<tmux session> redirects to /terminal first)
-  GET  /s/<name>, /overview,      the same page: each view of it has an address of its own (static/address.js): a session, the sessions overview (every live
-       /schedules, /machines,     session's role, status, model and lane, with account usage and API spend above them) and its other tabs, a lane's details,
-       /usage, /lane/<id>,        the New session page and its quick form, the search results, the Harness page (/harness) and the Session list (/list, the v3 page only). /s/ with no name is a 404. An
-       /new, /side, /search,      address of before (/#s=<name>, /#sessions) reaches the server as "/" and the page rewrites it to the view's path. The page's
-       /harness, /list, /chat     <base> climbs back to the app's root from a deeper path. /chat is its chat view (the strip and panel, the kept-back replies)
-                                  with a chat session set (SALA_CHAT_SESSION), and a relative 302 to `./` with none; /s/<chat session> is the same session as a
-                                  plain session view (every turn, no strip)
-  GET  /v3, /v3/<path>            the addresses the page had before it was served at the root: a relative 302 to the same path without the prefix, the query kept
-  GET  /old/, /old/<view>         the old page, still served and linked from nowhere (the next stage deletes it with its tests): the same views at the same
-                                  paths under /old/ (<html data-ui="old">; static/address.js puts "old/" in front of every view's path); a bare /old is a 302 to `old/`
-  GET  /terminal                  the full-size terminal: ttyd's page in a frame filling the window, ?arg=<tmux session> (static/terminal.html)
-  GET  /api/chat                  the data of the session's entry and strip, and of nothing else:
-                                  {configured, session, name, present: live|sleeping|absent, busy, keptToday, keptTodayFloor, keptLines (how many
-                                  kept-back lines the session's own view draws today, which also counts a turn he then spoke into), waiting (his moves:
-                                  stackshot's Your move list, else the board feed), motion (the session's own `sala motion` lines, what it has promised to
-                                  report back: [{text, at: when first set}], motion.py); with no
-                                  session set just {configured: false} (read-only; it sends nothing, the composer uses /api/s/<pid>/send)
-  POST /api/chat/rendered         the page's report of what the chat view put on a visible screen (chatrendered.py): {"items": [{"id", "kind", "text"}, ...]}
-                                  (a row: {"kind": "row", "at", "text"}), at most 100 and 64 KB -> {"ok": true, "written": n}; each message once for the
-                                  configured chat session (never named by the body) in <sala state>/chat-rendered.log. 404 with no chat session, 400 for a bad
-                                  body, 413 too large, 429 over 60 reports a minute, 403 cross-origin, 415 without application/json
-  GET  /api/chat/thread           the chat session's own thread (chatthread.py, whose docstring is the rule): the owner's messages and the replies to them and
-                                  nothing else, ?n=200 with at most one of ?before=, ?after= and ?around= as the transcript route takes them (400 on a bad one)
-                                  -> {session, messages, offset, before, start, busy, cards} (an older, newer or around page carries that read's own paging
-                                  keys in place of offset); {configured: false} with no session set. The session is the configured one alone: nothing of the
-                                  request names a session. ?replies=1 adds the rest of a reply (the page's layer sends it): sent images, asked questions,
-                                  an API error's line and an interrupt. ?entry=<pos>[&session=<claude session id>] (alone) gives the one message at a Search
-                                  result's line, kept back or not, from the session's transcript or another of its folder -> {session, messages: [it] or [], entry: true}.
-                                  Read-only
-  GET  /manifest.webmanifest      the web app manifest (the page is installable as an app; static/manifest.webmanifest)
-  GET  /sw.js                     the service worker, at the root so its scope is the whole site (static/sw.js)
-  GET  /mockup/<n>                the old address of a design page (mockup.py): a 302 to the canvas on the board when SALA_CANVAS_FORWARD is on and
-                                  <n> is a plain number, else 404 (405 for any method but GET and HEAD); every answer under /mockup carries the
-                                  headers of mockup.py (a sandbox Content-Security-Policy, nosniff, Referrer-Policy no-referrer); nothing is stored
-                                  or read here; behind the same sign-in as the rest of the site (the proxy's)
-  GET  /op/<id>                   the log of one `sala op` operation (oplog.py; <log dir>/salamander-op-<id>.log, the last 256 KB, text/plain;
-                                  charset=utf-8; 404 for any other address under /op, a missing log, a link or a file that is not a regular
-                                  one; 405 for any method but GET and HEAD): shown as the file is, not parsed or redacted, behind the same
-                                  sign-in as the rest of the site (the proxy's); every answer under /op carries Cache-Control private,
-                                  no-store, nosniff, Referrer-Policy no-referrer and a Content-Security-Policy of default-src 'none'; sandbox
-  GET  /api/config                settings the page needs (terminal URL prefix, the title-bar suffix, the scopes, the zone) and the page's
-                                  version and its style sheets' (pageversion.py: hashes of the files' content, not of their times)
-  GET  /sessions                  redirects to ./overview (the overview was its own page before it moved into /)
-  GET  /api/sessions              live sessions grouped by project; each carries "unread_count" (the replies a front
-                                  agent has written since the owner opened it, at most 10; the sidebar's orange count) and
-                                  "unread" (count > 0); unread.py; and "agentId" (sala's permanent id for the agent,
-                                  from the registry's sessions.json: the key of the saved agent order) with its
-                                  "aliases", when the registry has a row for it
-  POST /api/read                  {"name"}: the owner opened that session, so its read marker moves up to its latest reply (a Slack agent has none: moved false)
-                                  (state_dir/read-state.json, so the phone and the desktop agree; unread.py)
-  GET  /api/overview              the same sessions as flat rows in sidebar order, each with the model and effort its
-                                  pane runs now (its command line, else sala's record, else its latest reply; a bare
-                                  alias resolved to the exact version as the claude binary it runs resolves it) and its
-                                  "board": the board whose project record lists the agent (the home board's name, read live
-                                  from stackshot's roles; two joined with " + " if two records list it; "none" if none does)
-  GET  /api/lane-names            the lanes' display names as sala says them (lanenames.py): {"lanes": [{"code", "display", "aliases"}]},
-                                  from `sala lane names --json`, else the lane-names.json sala writes in its state dir, else the
-                                  codes alone (display = code); this app holds no display name of its own, and the page reads each
-                                  lane's name here (static/shared.js laneLabel)
-  GET  /api/quota                 each account lane's (subscription-1, subscription-2) usage limits (a lane sala's dormant record lists, lane-state.tsv
-                                  in sala's state dir, comes back as {"lane", "dormant": {reason, since}[, "plan"][, "fetchedAt"]}
-                                  and is asked nothing; its fetchedAt, epoch ms, is the last good reading kept in
-                                  state_dir/quota-<lane>.json, absent when it has none; every card's last line,
-                                  "updated 7 min ago", is this answer's fetchedAt and says "updated unknown" without one;
-                                  the per-use lanes below keep their spend when dormant), from Anthropic's usage endpoint: the last
-                                  answer at once, refreshed in the background every 5 minutes and kept in
-                                  state_dir/quota-<lane>.json (swr.py; reads the lane's sign-in token, never refreshes,
-                                  writes or keeps it); a failed refresh keeps the answer with "error", "errorKind"
-                                  (rate_limited | failed | sign_in) and "nextTry", backing off per lane (a 429 as its
-                                  Retry-After says), the wait saved so a restart keeps it
-  GET  /api/credit                what the API key (metered and sdk lanes) spent today and this month in the SALA_TZ zone (local time when unset), from the
-                                  Admin API's cost and usage reports (GET only): the last answer at once, refreshed in
-                                  the background every 15 minutes and kept in state_dir/api-spend.json (swr.py). Asked the
-                                  same when the lane is dormant: the answer then also carries "lane": "api" and
-                                  "dormant": {reason, since}, and the card shows the figures beside the reason. With no
-                                  api row in lane-state, a refusal in the shared API-credit record (apicredit.py) gives the
-                                  same lane and dormant (reason "credit used up")
-  GET  /api/spend                month-to-date spend of the aws-platform and bedrock lanes as an ESTIMATE AT LIST PRICES,
-                                  counted from this machine's own Claude Code transcripts (spend.py; no AWS or Anthropic call):
-                                  {"month", "since", "lanes": [{"lane", "configured", "monthUsd", "calls", "models": [{model,
-                                  usd, calls}], "sessions": [{name, sessionId, usd, share, live}], "unpriced", "unmatched"}]};
-                                  a lane the dormant record lists keeps its figures (nothing is asked for them) and its entry gains
-                                  "dormant": {reason, since}; before the first count it is just {"lane", "dormant"}. The last answer at once,
-                                  refreshed in a thread every 5 minutes and kept in state_dir/spend-aws.json (swr.py; the
-                                  per-file read cache is spend-scan.sqlite3, the live lane sightings spend-lanes.json); "pending"
-                                  until the first count lands, "error" in plain words when it cannot be counted.
-                                  The aws-platform entry also carries "api_limit": {limit, tier, pausedUntil, emailDate, fetchedAt,
-                                  org, stale, staleDays, pauseEnded} or null: the limit Anthropic's threshold emails announce, from
-                                  the file the briefing job keeps in sala's state dir (spend.py read_api_limit; null when it is
-                                  missing or unreadable)
-  GET  /api/account               the signed-in account of this request (account.py), asked of the sign-in proxy with the request's gate cookie:
-                                  {"email": addr | null, "source": bool} (+ "signOut", "switch": the menu rows' paths, when source; both /app-signin/signout for the app's own session); source is false (SALA_ACCOUNT_SOURCE
-                                  unset, the default) -> no call, email null. Read-only, no-store; a source that fails is a null email
-                                  With an address, "name" too: the display name saved for it, else the part of the address before the @
-  PUT  /api/account/name          {"name": text}: save the display name of the signed-in account of this request (the sidebar header shows it); one line, at most
-                                  40 characters; "" takes the saved name away. Kept in state_dir/prefs.json under the address (displayNames); 403 when not signed in (never 401: signin.js takes that for the proxy's).
-                                  PUT /api/prefs does not take displayNames, and GET /api/prefs does not give them
-  GET  /api/usage?week=<0|1|2>    the Overview's Usage analysis tab (usage.py): what the Claude Code replies on THIS machine cost, at list prices, over one weekly
-                                  range (0 = the running week, 1 and 2 = seven days back each; a week runs from one weekly reset of the subscription lane to the
-                                  next), counted from the transcripts under ~/.claude/projects and each second login's folder, subagents included (no AWS or Anthropic
-                                  call): {"week", "tz", "tzLabel" (KST), "resetKnown", "generated", "anchor", "weeks": [{id, start, end, startKst, endKst, days, current,
-                                  total, billed, replies}], "lanes": [{code, label, billing, flat, known, quota: {percent, resetsAt} | null}], "fields": ["day", "lane",
-                                  "model", "project", "agent", "folder", "usd", "replies", "tokens"], "rows": [[...one value per field...]] (tokens = [input, cache
-                                  write 5m, cache write 1h, cache read, output], kept on record, never shown), "sameHours", "unpriced", "prices": {asOf, unit, models}}.
-                                  No message text, prompt or secret. The last saved count at once: a visit never counts. The count is a job of its own, once a day
-                                  (contrib/sala-web-usage-count, usage_job.py), saved in state_dir/usage-answer.json (the drill-down's records in usage-replies.json,
-                                  the per-file read cache in usage-scan.json) and read in again here when the job has written a newer one; ?fresh=1 (the Reload
-                                  button) starts one more, in a thread. "noCount" when none was made yet, "pending" and "refreshing" while a Reload's count runs,
-                                  "error" in plain words when a count failed (the last count stays)
-  GET  /api/usage/digest?week=<0|1|2>   the Usage analysis tab's Digest view (usage_digest.py): the same week in 1 to 7 plain sentences written by code (no model call)
-                                  from the cached count above (no second scan): {"week", "now", "generated", "tz", "tzLabel", "resetKnown", "scope" (only this
-                                  machine's sessions are counted), "range" {startKst, endKst, end, current} | null, "sentences": [...]}; "pending" (no sentences) before the
-                                  first count, "noCount", "refreshing" and "error" as /api/usage; ?fresh=1 as above; a bad week is a 400
-  GET  /api/usage/replies?week=<0|1|2>&<dimension>=<value>…   Explorer's drill-down (usage.py): the single replies behind a filter of that week, newest first, at most
-                                  `cap` (200; ?limit=<n> asks for fewer): {"week", "generated", "tz", "tzLabel", "fields": ["time" (KST), "day", "lane", "model",
-                                  "project", "agent", "folder", "usd"], "rows": [[…]], "total" (every reply that matches), "usd" (their dollars), "shown", "capped", "cap"}.
-                                  A dimension (day, lane, model, project, agent, folder) may be given once or several times (alternatives); one not given matches anything.
-                                  Read from the records the last count left in memory, no transcript is opened; "pending" until the first count has landed (also right after a
-                                  restart, which makes a count due), "error" in plain words when there is none and the count failed; a week other than 0 to 2 is a 400
-  GET  /api/schedules             every scheduled job on this machine, from the last reading of systemd and cron (schedules.py; served at once and read
-                                  again in the background once it is 30 s old, swr.py: "fetchedAt" (epoch ms), "refreshing", "pending" before the first
-                                  reading, "error" when a read failed and the last stays; ?fresh=1 makes it due now; memory only, no database): {"generated", "timezone" (SALA_TZ, "" = local), "tzLabel", "timers":
-                                  [{scope (user | system), name, service, description, summary (it without a leading "<name> — "), project (X-Project= of the service unit: the job's category, null when absent), runs {command, script, line}, schedule
-                                  (the timer's On… lines as written), plain (the schedule in plain words, times in the SALA_TZ zone), next and last {epoch, iso (with the zone's offset), text} (null for none),
-                                  result {state: ok | failed | running | never | unknown, text}, lane (X-Model-Lane= of the
-                                  service unit, null when absent), lane_note (its optional X-Model-Note=, null when absent), links {script, service, timer} (GitHub, null when
-                                  not in a GitHub-backed repo), unit_files, flags [{code, text}]}], "cron": [{schedule, command,
-                                  flags}], "counts": {timers, cron, flagged, byReason, packaged (the package-shipped timers left out of the list)}, "scopes": {user, system} (whether each
-                                  scope's timers could be listed without sudo)}. Only jobs that are ours are listed. The flag codes: failed,
-                                  no-service, not-git, git-differs, no-lane, bad-lane, no-project, cron
-  GET  /api/machines              the Overview's Machines tab (machines.py), stackshot's last readings, read from its state folder at each
-                                  request (nothing written, nothing asked of GitHub or a machine): {"generated" (epoch s), "tzLabel", "updated"
-                                  (epoch s of the versions file, null when there is none), "machines": {"ok", "reason",
-                                  "cards": [{name, alert, rows: [{package, version, state: latest | update | offline | unknown, text}],
-                                  alerts: [{kind: setup | update, detail, tip}], follow: {kind: publisher | follows | self | unknown, text, tip}}]}}.
-                                  A source that is missing or unreadable gives "ok": false and a "reason" in plain words, still 200
-  GET  /api/harness               the Harness page (harness.py): the rules sessions follow and the harness that enforces each, from the JSON file
-                                  $SALA_HARNESS_CATALOG names (default: .local/share/sala/harness-catalog.json under the home
-                                  folder), parsed at each request, never written: {"ok", "path", "generated_at", "rows": [{harness, rule, kind,
-                                  lead (null when none), where, strength}], "skipped" (rows left out for a missing harness or rule), "reason" (when
-                                  ok is false: no catalog file yet, not valid JSON, ...)}. Still 200 when the file is missing or bad
-  GET  /api/search                the Overview's Search tab (search.py): ?q=<words, every one must be in the same entry; "quoted" = a phrase>
-                                  &hours=<N, default 24> | &from=&to= (epoch s, or 2026-11-01T09:00 in the page's zone; at most a year), switches 1/0: front, back, sub
-                                  (subagents), unknown (a role nobody knows) default on; messages, tools default on; output, thinking default off.
-                                  Plain case-insensitive substrings over ~/.claude/projects/**/*.jsonl, subagents included, read-only; no
-                                  parameter is a path. -> {"words", "from", "to", "fromText", "toText", "matches" (all that pass the switches),
-                                  "shown", "cap" (200), "capped", "timedOut" (stopped at deadlineS and sent what it had), "files" {scanned,
-                                  inRange, all}, "counts" {agents: {front, back, sub, unknown}, content: {messages, tools, output, thinking}}
-                                  (what each box would add, given the other group's switches), "elapsedMs", "results": [{agent (the
-                                  registry's permanent id, else session:<Claude session id>), name (its current name), role (front | back |
-                                  unknown), sub, kind, tool, session, uuid, ts, when, at, snippet: [[text, 1 if it matched]], pos, target}],
-                                  newest first}. pos: the byte offset (a line's start) to open the agent's chat at (GET transcript?around=)
-                                  and target: the uuid to light there: the entry's own, or for a subagent's entry the Agent/Task call in
-                                  the session's transcript that started it (pos null when that call was not found).
-                                  400 with a sentence for a bad query or range, 429 when two searches already run
-  GET  /api/lanes/<id>            a lane's details page: {"lane", "record", "state", "error"}. record = the lane's
-                                  row of sala's lane table (`sala lane --json`, read each time; provider, client, org,
-                                  project, billing, payment, plan, account, credential = how it signs in, region), every
-                                  value plain text with any file path taken out (lanes.py); state = {"state": "active" |
-                                  "dormant" (with reason and since, from lane-state.tsv; for the api lane with no row there,
-                                  from a refusal in the shared API-credit record, with "source": "refusal") |
-                                  "not set up" | "unknown"};
-                                  a table sala cannot print gives record null and error (a plain sentence), still 200;
-                                  404 when the table has no such lane (sdk reads as api), 400 for a malformed id
-  GET  /api/board-items           each live session's open stackshot items, from stackshot's client API (the page's reader
-                                  is the New session page's board item picker)
-                                  read with this machine's token (board.py): {"sessions": {<name>: {"items": [{id,
-                                  subject, needs, waiting, held, url[, mover, wait, expected_by, overdue, step]}],
-                                  "waiting": n}}}, waiting = the mover is the owner (without a mover: needs
-                                  lists "decision" and the item is not held), the fields in brackets passed through
-                                  from stackshot's one rule for an item that waits;
-                                  the last answer at once, one round of reads per
-                                  minute in the background (4 at a time, the live sessions only), kept in
-                                  state_dir/board-items.json (text only, never the token); "error" a plain string when
-                                  the board cannot be read
-  GET  /api/v3/item/<key>         one board item for the v3 item panel (itempanel.py), <key> the item's number, ?ref=<the reference as written, for an item of another board>: {key, title, state,
-                                  mover, needs, ask, step, brief, description, canvases: [{number, title, url}], updated} (a missing
-                                  field is empty), plus "stale": true when the board could not be read and the last copy is
-                                  answered; 404 no such item, 400 a key that is no number, 502 {"ok": false, "error": a sentence}
-                                  for the board unreachable, slow or refusing; read only, no-store
-  GET  /api/v3/canvas/<n>         one canvas for the item sheet's inline view (previewpanel.py): {number, title, html, csp}, read from the board of the item named by ?ref=
-                                  (a listed other board with its own token, else the home board); 404 unknown canvas, 400 a bad number or reference, 502
-                                  {"ok": false, "error"} for anything else; 3 s, kept 5 s; read only, no-store
-  GET  /api/colors/combos         the color tool's saved combinations (colors.py): stackshot's one list on the
-                                  account, not cached: {"combos": [{id, name, values: {the 14 colors}, saved, via}], "max"};
-                                  a failure is {"error": a sentence, "field": the field at fault | null} (400 bad body, 403,
-                                  409 list full, 413; 502 stackshot unreachable or refusing the token; 503 no setup on this
-                                  machine or the list unreadable)
-  POST /api/colors/combos         {"name", "values": {the 14 colors, #rrggbb}} -> the list; a name already there (case ignored)
-                                  is replaced in place; this server adds the sender label, the browser sends and sees no token
-  POST /api/colors/combos/delete  {"id"} -> the list (an unknown id is not an error)
-  GET  /api/s/<pid>/transcript    the last n parsed messages (?n=200), with `before` (a byte offset into the transcript:
-                                  the cursor for the page before them) and `start` (true: the file's start was reached);
-                                  ?before=<cursor> gives the n messages that end before it instead (400 on a bad cursor);
-                                  ?around=<cursor> (a line's start: a Search result's pos) gives about n/2 messages before that line
-                                  and the rest from it on, with `before`/`start` and `after` (the cursor for the next newer page)/`end`
-                                  (true: the end of the file is in); ?after=<cursor> gives the n messages from it on, `after` and
-                                  `end`. One of before, around and after; each cursor is checked the same way (400 when bad).
-                                  For the chat session (SALA_CHAT_SESSION) alone, and not with ?all=1 (the plain session view at
-                                  /v3/s/<name> asks every turn, as for any session), the turns its owner did not start are kept back
-                                  (chatkeep.py; web/README.md, *The chat session in sala's own view*): each is ONE message {uuid,
-                                  role "kept", ts, blocks [], kept: {src: {kind, name}, what, did, open}} in place of its lines, a page holds
-                                  whole turns (every cursor is the start of a turn), and a turn he started is whole. A page may also
-                                  hold {uuid, role "kept", gone: true}: the line of that uuid is withdrawn (its reply was for him).
-                                  A reply of that session that links a /mockup/<n> page of this site or a claude.ai artifact also
-                                  carries `cards` (chatkeep.with_cards, chatpage.cards's rule): [{kind: "mockup" | "artifact",
-                                  url, title, n (mockup only)}], at most 6, each address once; nothing is fetched
-  GET  /api/s/<pid>/stream        SSE: "version", "reset" with the last 200 messages, then "append", "status" and "live" events
-                                  (also ?all=1: every turn, none kept back; the chat session's carry the same kept lines as its transcript: a kept message sent again with its
-                                  uuid replaces the first, one with "gone" withdraws it; a reply that links a mockup or an artifact
-                                  carries its `cards`, as in the transcript).
-                                  "live" is the pane of a running `!` command: Claude Code writes a `!` command's
-                                  output to the transcript only when the command ends (2.1.312: no record before) and its pane
-                                  keeps the input box, so the stream looks at the pane (a capture every 2 s, every 0.75 s while
-                                  one runs). A `!` command runs when the line `! <command>` is the nearest turn above the input
-                                  box, a "ctrl+b ... run in background" line or an elapsed-time line ("+N lines (Ns)", "(Ns)", "Running… (Ns)") is under it, and "esc to
-                                  interrupt" is on the screen. It sends {"running": true, "command", "uuid", "text"} (plain text
-                                  below the command's echo, the last 40 lines, the hint, the counter, rules and footer cut; uuid
-                                  only when the transcript has the command's <bash-input> record) whenever the text changes, and
-                                  {"running": false} when the pane no longer shows it. A reply or a model's own Bash call that
-                                  shows "esc to interrupt" is not one. A stream that opens or reconnects during a command sends
-                                  it right after its "reset"; a client that does not know the event ignores it
-  POST /api/s/<pid>/stop          {} -> Stop for a running `!` command (the same pane check): Escape into that session's own pane
-                                  and, if the command still runs a second later, Ctrl-C -> {"ok", "sent": ["Escape"[, "C-c"]]}.
-                                  409 and nothing sent when no `!` command is running (or the pane is not the session's), 403
-                                  cross-origin, 415 without application/json
-  POST /api/s/<pid>/send-now      {} -> Claude reads the messages waiting in the terminal's queue now (all of them): Ctrl+X Ctrl+S
-                                  into that session's own pane, which moves the one running step to the background -> {"ok": true}.
-                                  409 with the reason as "error" and nothing pressed unless the screen and the transcript both show
-                                  that state (sendnow.py: refused with text in the input line, a dialog, no step that can go to the
-                                  background, a reply still being written, a `!` command, a subagent's screen) or when the chord was
-                                  pressed in that pane less than SEND_NOW_WINDOW ago, 403 cross-origin, 415 without
-                                  application/json; every refusal also has a "code", by which the page words it in its language
-  GET  /api/image/<sid>/<uuid>/<i>/<j>   an image block from a transcript: png, jpeg, gif or webp by the line's media type
-                                  (any other type is the 404 of no image), with nosniff and a Content-Security-Policy of
-                                  default-src 'none'; sandbox, as on the two image routes below
-  GET  /api/file-image/<sid>/<uuid>/<i>/<k>   the k-th file of the SendUserFile call at block i of a transcript line,
-                                  when it is an image under the home directory or /tmp/claude-<uid> (sentimages.py:
-                                  png, jpeg, gif or webp by its first bytes, 15 MB at most, no hidden or secret-named
-                                  path); the URL names a place in the transcript, never a path
-  GET  /api/md-image/<sid>/<uuid>/<i>/<n>   the n-th local image (![caption](/abs/path.png) or ![caption](~/path.png)) in
-                                  the markdown of the assistant text block i of a transcript line, with the rules of
-                                  file-image; a refusal is a 404 whose "error" says why (the page shows it where the image
-                                  would be); the URL names a place in the transcript, never a path
-  POST /api/upload                raw body -> stored under uploads/: an image (Content-Type image/png|jpeg|gif|webp) under a
-                                  random name; any other file (?name=<its name>) streamed to disk, 500 MB at most, as
-                                  uploads/<random folder>/<its name made safe> -> {"ok", "name", "path", ...}
-  POST /api/s/<pid>/send          {"text", "uploads": [names, as /api/upload returned them]} -> paste the stored paths and
-                                  the text into the pane, then Enter (with a dialog
-                                  open: an option number or "esc" is sent as that one key)
-  GET  /api/outbox/<name>         the messages the server holds for a session (outbox.py): {"messages": [{id, state, reason, ...}]}
-  POST /api/outbox/<name>         {"text", "uploads", "cid"?, "reply"?} -> typed at once when the pane can take it, else HELD and typed when it can,
-                                  in order (a dialog is open, the terminal's box holds text, no input box, asleep, no pane); a lone option
-                                  number or "esc" over a dialog is pressed at once; a `!` command is refused (400: it goes through /send).
-                                  "reply" ({"text", "at"}, a line of the chat session) makes the message a reply to that line: it is typed with the
-                                  line quoted in front of it, is never pressed as a key, and removes no line (400: another session, a slash command, a bad shape).
-                                  With "ready" in it ({"text", "at", "ready": <seconds the row became ready>}: a tap on a ready row, the text the
-                                  header and the English sentences static/waiting.js readyTapText makes; outbox.READY_TAP; a turn of the older shape, with
-                                  the Korean word and question, still names its line) the message is the turn that asks the
-                                  session to answer about that line from live reads; the page draws no bubble for it: kept like any message
-                                  (queued while the session works, withdrawn by a cancel) and the line
-                                  is removed only when the session has read the turn. A second tap on a line whose turn waits or was read gives that
-                                  turn's own answer
-  POST /api/outbox/<name>/<id>/cancel   take a held or failed message back (409 tooLate once it is typed). A queued one (sent to a
-                                  busy pane, not yet read) is taken back too: Up pulls the pane's whole queue into the input box, the
-                                  others are cleared out and sent again in order. Text already in the input line is cleared first (and
-                                  kept, as before a send; the Up is pressed only into a line read empty). Text the Up brought that is
-                                  none of those messages is kept as a failed message. A box with a long paste drawn folded ("[Pasted
-                                  text #1 +5 lines]", or "[Pasted text #1]" for one long line), or with rows out of view above, counts as
-                                  read only when it holds the messages the popAll lines name, in their order, up to its end (a fold fits a
-                                  message that is folded that way), and nothing else; with rows out of view, every message typed lately
-                                  must have its line too, and what was in view is logged. A box that can not be read whole is left as it
-                                  is, its messages failed with their text (a notice says the taken-back one may be in it too), and the
-                                  sender waits until the line is empty. 409 busy when the pane can not do that now (a message typed moments ago
-                                  that the transcript does not show yet, a dialog, a line that can not be cleared, a queue that does not
-                                  read back as sala's, an upload in it, an Up that took nothing back, or an Up that can not be confirmed:
-                                  then those messages are failed with their text kept); 409 tooLate when the session already took it
-  POST /api/outbox/<name>/<id>/edit     {"text", "uploads"}: withdraw it (a queued one as in cancel), then the new text joins at the end (409 as
-                                  above); a reply stays a reply to its line
-  GET  /api/prefs                 the page's saved preferences (scopeOrder, groupOrder, sessionOrder, collapsed,
-                                  laneOrder, agentsGroup, agentsFolded, showAll, showSleeping, unreadOnly, showTools, v3Advanced, shellHeight, lang)
-  PUT  /api/prefs                 merge the given keys into them (state_dir/prefs.json, written atomically)
-  POST /api/shell/open            make sure the Shell drawer's tmux session (SALA_SHELL_SESSION, default sala-shell) exists (a plain login bash in ~)
-  POST /api/shell/keys            {"key"}: one key of the drawer's key row into the shell session, from a fixed list of key names
-  POST /api/shell/keylog          a JSON list of at most 50 key and composition events from the Shell's terminal frame (32 KB at most) ->
-                                  {"ok", "n"}: n kept, one JSON line each in state_dir/shell-keylog.jsonl (0600, 256 KB at most, the
-                                  newest half kept past it; keylog.py). It records which non-character keys were pressed and when,
-                                  and that IME activity happened and when, never which letter keys: a key is kept only from a list of
-                                  names (Alt, HangulMode, Process, Enter, F5 ...) and codes (AltRight, Lang1 ...), never a typed character
-                                  or a letter, digit or punctuation key's code; an IME event (key Process, Unidentified, Dead or
-                                  Compose, isComposing, keyCode 229) is stored with keyCode 0 and shift false, and its code only if it
-                                  names a non-character key (Lang1 ...), else "", whatever the client sent; a composition event is only {t, type}, never the composed text; every field is
-                                  checked and an event with any other shape or field is dropped; 400 for a
-                                  body that is not such a list, 403 cross-origin, 415 not JSON, like the other POSTs
-  GET  /api/spawn/options         what the New session form offers (spawn.py): the project pages (key, title)
-                                  read from stackshot's pages checkout, the page dirs, the lanes a session can be spawned
-                                  on, the effort levels, the name and mandate limits
-  GET  /api/spawn/suggest         ?project=<key>&role=back|none[&prefix=<agent-name prefix>][&new=1] (or ?side=1&fork_of=<agent> | &project=<key>) -> {"name"}, from `sala spawn --suggest-name`
-  GET  /api/spawn/item            ?id=<name#N, as ops#9023 or board#N | board-tmp-box#N | sN> -> {"ok", "item", "project", "owner", "status"} from stackshot's item-facts:
-                                  what the Discuss link (side?<id>) prefills a side conversation's form with
-  GET  /api/spawn/projects        ?scope=<one of the scopes>|all[&q=<text>] -> the scope's listed projects (all: every
-                                  scope's, each row with its own scope), and with q its hidden matches too, from
-                                  stackshot's `GET /client/projects` (projpick.py)
-  POST /api/spawn/project         {"key", "scope", "title"?} -> starts stackshot's `post project` (a new project and its gbrain
-                                  page; minutes) as a job: 202 {"job"}
-  GET  /api/spawn/project/job     ?id=<job> -> {"state": running|done, "elapsed", "status", "result"}
-  POST /api/spawn/project-list    {"key", "scope"?} -> stackshot's `post project-list` (a hidden project listed again)
-  POST /api/spawn/project-agent   {"project", "name", "role", "front", "mandate"} -> stackshot's `post project-agent` (the
-                                  agent added to the project before its session starts); the label is always `sala-web`
-  POST /api/spawn                 {"project", "role" (back: a project's lead, or none: a session with no agent role, nothing registered), "name", "mandate"?, "lane"?, "model"?, "effort"?} (a side conversation:
-                                  {"side": true, "fork_of" | "project" + "item" + "agents"?, "name"?: blank = suggested, ...}) -> `sala op spawn …
-                                  --from sala-web --words "<name>, via the sala web form: …"`, an argv list, the mandate as
-                                  a file under state_dir/mandates/; 202 {"op"} when queued, 409 with "code" not-listed (the
-                                  REGISTER line and register command), no-page or refused (the queue's reason), 400 for a shape the backend
-                                  would refuse too. The one write to sala: the form is the only way this app makes a session
-  GET  /api/sleeping/<name>/transcript
-                                  a sleeping session's conversation from its file on disk, as /api/s/<pid>/transcript gives a live one's
-                                  (?n, ?before, ?around, ?after); 404 for a name that is not asleep, no messages and "path": null when its file is not found
-  POST /api/wake                  {"name", "how"?: "send"|"button"} -> `sala op wake --only NAME --from sala-web --words "<owner>, via the sala web page: …"`
-                                  for a sleeping session (a message sent to one wakes it, and so does its Wake button; opening one does not); 202 {"op"} when
-                                  queued, 200 "awake" when the name is not asleep (nothing queued), 409 with the queue's reason, 502 when sala cannot be run, 400 for no name
-  GET  /api/spawn/status          ?op=<id> -> the queued operation's state from sala's own marker (queued, running, waiting,
-                                  done, stuck, …) and its result line; while it is queued, also what it waits behind
-                                  ("behind": [{op, verb, arg, state}], "behind_line": "Waiting behind 2 retires …");
-                                  owner only, except that any account gets {op, state, result} for a wake operation
-  POST /api/debug/<kind>          a record, or a list of them, from a page -> one JSON line each in
-                                  state_dir/<kind>-debug.log (temporary; debuglog.py): "timing", where a page
-                                  load's milliseconds went (timingdebug.py); 204
-  GET  /api/debug/<kind>          the log's last 200 lines (?n=) as text/plain, for a curl on the unix socket; the
-                                  timing log as one readable line a record (?raw=1 for the JSON lines)
+Every endpoint and what it answers is listed in docs/web-endpoints.md.
 """
 
 from __future__ import annotations
@@ -356,15 +18,11 @@ import secrets
 import shutil
 import signal
 import socket
-import stat
 import subprocess
 import sys
-import tempfile
 import threading
 import time
-import unicodedata
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
@@ -424,30 +82,52 @@ from . import vouch as VCH
 from . import usage as USG
 from . import usage_digest as USGD
 from .config import SESSION_NAME_RE, SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, ready_auto, said_vouch, sala_setting
+from .appconst import (
+    DUP_WINDOW,
+    GRACEFUL_SHUTDOWN_S,
+    IMAGE_HEADERS,
+    IMAGE_TYPES,
+    LIVE_EVERY,
+    LIVE_LOOK_EVERY,
+    MOD_ENTER_POLL,
+    MOD_ENTER_WAIT,
+    MOD_SEND_MAX,
+    NAME_MAX,
+    PREFS_BOOLS,
+    PREFS_DEFAULTS,
+    PREFS_MAX_BYTES,
+    PREFS_MAX_GROUPS,
+    SEARCH_DEFAULT_HOURS,
+    SSE_RETRY_MS,
+    TAIL_N,
+    UPLOAD_CHUNK,
+    UPLOAD_DIR_RE,
+    UPLOAD_DISK_CHECK_EVERY,
+    UPLOAD_MAX_AGE_DAYS,
+    UPLOAD_PARTIAL,
+    UPLOAD_PARTIAL_MAX_AGE_S,
+    UPLOAD_RE,
+)
+from .apphelpers import (
+    _bound_path,
+    _cross_origin,
+    _err,
+    _read_prefs,
+    _systemd_listen_fd,
+    _validate_prefs,
+    _write_prefs,
+    clean_name,
+    display_name,
+    link_compat_sockets,
+    log,
+    logged,
+    safe_upload_name,
+    valid_file_ref,
+)
 
 STATIC = Path(__file__).parent / "static"
-IMAGE_TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
-# on every answer that carries a session's image: whatever the bytes are, a browser opening the URL shows an image or nothing
-IMAGE_HEADERS = {"X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox"}
-UPLOAD_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|gif|webp)$")
-UPLOAD_MAX_AGE_DAYS = 30
-# Any other file: stored as uploads/<32 hex>/<safe name>, the folder random per upload, the name the file's own
-# made safe by safe_upload_name(); the reference the page sends back is "<hex>/<name>" (valid_file_ref()).
-UPLOAD_DIR_RE = re.compile(r"^[0-9a-f]{32}$")
-UPLOAD_NAME_MAX_CHARS = 120
-UPLOAD_NAME_MAX_BYTES = 240   # a file name is 255 bytes at most on ext4; 120 non-ASCII letters would not fit
-UPLOAD_PARTIAL = ".partial"   # what a file is called while it streams in; a safe name never starts with a dot
-UPLOAD_PARTIAL_MAX_AGE_S = 86400
-UPLOAD_CHUNK = 1024 * 1024    # written to disk in pieces of this size
-UPLOAD_DISK_CHECK_EVERY = 64 * 1024 * 1024
-TAIL_N = 200
 SEARCH_PARALLEL = 2           # transcript searches that may run at once (each reads a lot; a third is refused with a sentence)
-SEARCH_DEFAULT_HOURS = 24
-DUP_WINDOW = 20.0  # seconds: an identical send to the same pane inside this is a double submit
 SEND_NOW_WINDOW = 5.0  # seconds: a send-now for a pane inside this of the last press there (another page's) is refused
-MOD_SEND_MAX = 16_000      # characters a message may have to go in through the pane's mod (measured to 5 KB; a longer one is pasted as before)
-MOD_ENTER_WAIT = 1.5       # seconds the box is watched after the Enter for it to stop holding the message
-MOD_ENTER_POLL = 0.15
 READY_AUTO_TICK = 3.0         # seconds between two looks at the chat session's ready rows (readyauto.py)
 OUTBOX_TICK = 1.5             # seconds between two looks of the outbox's sender at the messages it holds (a new message wakes it at once)
 OUTBOX_GAP = 0.4              # seconds after a message went in before the next is tried (the pane clears its box)
@@ -464,23 +144,7 @@ TAKE_BACK_STILL_THERE = ("this was taken back, but it may still be in the termin
 TAKE_BACK_STRAY = ("this was in the terminal's input line after the take-back and is none of the messages taken back; it was not sent; "
                    "check it, then Edit to send it")
 OUTBOX_GIVE_UP = 30 * 60      # a held message whose session is not listed, or whose pane is not found, is failed (its text kept) after this long
-PREFS_MAX_BYTES = 64 * 1024
-PREFS_MAX_GROUPS = 500
-PREFS_DEFAULTS = {"scopeOrder": [], "groupOrder": [], "sessionOrder": [], "collapsed": [],
-                  "laneOrder": [], "agentsGroup": "", "agentsFolded": [], "showAll": False, "showSleeping": False, "unreadOnly": False, "showTools": False, "v3Advanced": False, "shellHeight": 300, "lang": "en",
-                  "displayNames": {}}   # displayNames: signed-in address (lower case) -> the name its header shows; set only by PUT /api/account/name, never by PUT /api/prefs
-NAME_MAX = 40       # characters of a display name
-PREFS_LISTS = ("scopeOrder", "groupOrder", "sessionOrder", "collapsed", "laneOrder", "agentsFolded")
-PREFS_BOOLS = ("showAll", "showSleeping", "unreadOnly", "showTools", "v3Advanced")
-PREFS_AGENT_GROUPS = ("", "status", "lane", "role")   # how the Agents list is grouped ("" is the plain list); the page's AGENT_GROUPS (static/shared.js)
-PREFS_LANGS = ("en", "ko")        # the interface languages (static/i18n.js); English is the default
-SHELL_HEIGHT_RANGE = (120, 4000)   # px, the Shell drawer's height on a wide screen; the page keeps it inside the window
-SSE_RETRY_MS = 1000           # EventSource reconnect delay after the stream drops (a restart)
-LIVE_EVERY = 0.7              # seconds between two captures of a pane that runs a `!` command (the stream's "live" event: one tick of its 0.75 s loop)
-LIVE_LOOK_EVERY = 2.0         # ... when none was seen running: a look at the pane for one (Claude Code 2.1.312 does not record it in the transcript)
 STOP_WAIT = 1.0               # seconds between Stop's Escape and its Ctrl-C (sent only if the command still runs)
-GRACEFUL_SHUTDOWN_S = 8       # longest send (paste, wait for the image chips, Enter) finishes; streams end at once
-SD_LISTEN_FDS_START = 3       # systemd socket activation passes the listening socket as fd 3
 
 
 def _git_commit(start: Path | None = None) -> str:
@@ -559,245 +223,6 @@ class SalaVersion:
             self._spawn(self._refresh)
         return self._text
 
-
-def _systemd_listen_fd() -> int | None:
-    """fd 3 when systemd passed exactly one listening socket to this process (socket activation), else None."""
-    pid, fds = os.environ.get("LISTEN_PID"), os.environ.get("LISTEN_FDS", "0")
-    for k in ("LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"):  # not for the children (tmux, the roles command)
-        os.environ.pop(k, None)
-    if pid != str(os.getpid()):
-        return None
-    try:
-        n = int(fds)
-    except ValueError:
-        return None
-    if n != 1:
-        if n > 1:
-            print(f"sala-web: systemd passed {n} sockets; expected 1", file=sys.stderr)
-        return None
-    return SD_LISTEN_FDS_START
-
-
-def _bound_path(fd: int) -> Path | None:
-    """The unix path the listening socket on `fd` is bound to (socket activation), or None."""
-    try:
-        s = socket.socket(fileno=os.dup(fd))
-    except OSError:
-        return None
-    try:
-        name = s.getsockname()
-    except OSError:
-        return None
-    finally:
-        s.close()
-    return Path(name) if isinstance(name, str) and name.startswith("/") else None
-
-
-def link_compat_sockets(settings: Settings, own: Path) -> list[tuple[Path, Path]]:
-    """Keep the old socket paths working (Settings.compat_socket, compat_ttyd_socket): each old path whose parent
-    directory exists becomes a symlink to the socket it stands for (this app's own, `own`; ttyd's), so a proxy that
-    still points at the old path reaches the new one. A stale socket or an older link at the old path is replaced;
-    anything else there (a file, a directory) is left alone and reported. Returns the links made."""
-    made = []
-    for old, target in ((settings.compat_socket, own), (settings.compat_ttyd_socket, settings.ttyd_socket)):
-        if old is None or old == target:
-            continue
-        if not old.parent.is_dir():
-            print(f"sala-web: {old.parent} does not exist; the old socket path {old} is not linked", file=sys.stderr)
-            continue
-        try:
-            st = old.lstat()
-        except FileNotFoundError:
-            st = None
-        except OSError as e:
-            print(f"sala-web: cannot look at {old}: {e}", file=sys.stderr)
-            continue
-        if st is not None:
-            if not (stat.S_ISLNK(st.st_mode) or stat.S_ISSOCK(st.st_mode)):
-                print(f"sala-web: {old} is neither a socket nor a link; left alone", file=sys.stderr)
-                continue
-            if stat.S_ISLNK(st.st_mode) and os.readlink(old) == str(target):
-                made.append((old, target))
-                continue
-        try:
-            tmp = old.with_name(f".{old.name}.{os.getpid()}")
-            with contextlib.suppress(FileNotFoundError):
-                tmp.unlink()
-            os.symlink(target, tmp)
-            os.replace(tmp, old)   # atomic: a proxy connecting meanwhile finds either the old socket or the link
-        except OSError as e:
-            print(f"sala-web: cannot link {old} to {target}: {e}", file=sys.stderr)
-            continue
-        print(f"sala-web: the old socket path {old} now points at {target}", file=sys.stderr)
-        made.append((old, target))
-    return made
-
-
-def _safe_char(ch: str) -> bool:
-    return ch in "._-" or (ch.isascii() and ch.isalnum()) or (not ch.isascii() and (ch.isalpha() or ch.isdecimal()))
-
-
-def safe_upload_name(raw: str) -> str:
-    """A file name made safe to store and to paste into a pane unquoted: no path part, no control character, only
-    letters (non-ASCII ones too), digits, dot, dash and underscore; whitespace and every other character become an
-    underscore (runs of them one), runs of dots one dot, no leading dot, 120 characters and 240 bytes at most with the
-    extension kept, never empty ("file")."""
-    name = unicodedata.normalize("NFC", raw or "")
-    name = re.split(r"[/\\]", name)[-1]
-    name = "".join(ch for ch in name if unicodedata.category(ch)[0] != "C")
-    name = "".join(ch if _safe_char(ch) else "_" for ch in name)
-    name = re.sub(r"_{2,}", "_", re.sub(r"\.{2,}", ".", name)).lstrip(".")
-    stem, dot, ext = name.rpartition(".")
-    if not dot or len(ext) > 20:  # no extension, or a tail too long to be one: cut the whole name
-        stem, ext = name, ""
-    else:
-        ext = "." + ext
-    while stem and (len(stem) + len(ext) > UPLOAD_NAME_MAX_CHARS or len((stem + ext).encode()) > UPLOAD_NAME_MAX_BYTES):
-        stem = stem[:-1]
-    return (stem + ext).lstrip(".") or "file"
-
-
-def valid_file_ref(ref: str) -> bool:
-    """"<32 hex>/<name>" with a name that safe_upload_name() could have made: nothing else is a stored file."""
-    folder, sep, name = ref.partition("/")
-    return bool(sep and UPLOAD_DIR_RE.match(folder) and name and safe_upload_name(name) == name
-                and ".." not in name and "/" not in name)
-
-
-def _err(status: int, msg: str, **more: object) -> JSONResponse:
-    return JSONResponse({"ok": False, "error": msg, **more}, status_code=status)
-
-
-log = logging.getLogger("sala_web")
-
-
-def refusal_reason(resp: Response) -> str:
-    """The reason a refused response gives, for the log: its JSON `error` on one line, cut at 300 characters. Only that field:
-    the rest of a body (the text a pane's input box held, which is what the owner typed) never reaches the log."""
-    try:
-        err = json.loads(bytes(resp.body)).get("error")
-    except (ValueError, AttributeError, TypeError):
-        err = None
-    return " ".join(str(err).split())[:300] if err else "no reason in the response"
-
-
-def logged(what: str, handler):
-    """Wraps an endpoint so that every refusal (status 400 and up) and every unhandled error is logged with the request path,
-    the status and the reason, and never the request body (the typed text, the file's bytes): uvicorn's access line says
-    "409 Conflict" and nothing more, which left a refused send without a reason anywhere but the page that showed it."""
-    async def run(request: Request) -> Response:
-        try:
-            resp = await handler(request)
-        except Exception as e:
-            log.warning("%s refused: %s 500 %s: %s", what, request.url.path, type(e).__name__, " ".join(str(e).split())[:300])
-            raise
-        if resp.status_code >= 400:
-            log.warning("%s refused: %s %d %s", what, request.url.path, resp.status_code, refusal_reason(resp))
-        return resp
-    return run
-
-
-def _cross_origin(request: Request) -> bool:
-    """A POST from another site. With the JSON / image content types required below, a browser must preflight a
-    cross-site request (which fails: no CORS headers), and a request that carries an Origin must match the Host.
-    The Host it came in on, not a fixed hostname: whatever host the page was served from posts to its own."""
-    origin = request.headers.get("origin")
-    if not origin or origin == "null":
-        return origin == "null"
-    return urlsplit(origin).netloc.lower() != (request.headers.get("host") or "").lower()
-
-
-def _validate_prefs(body: object) -> dict | str:
-    """The known keys of a prefs object, checked; an error message for anything else (unknown keys included)."""
-    if not isinstance(body, dict):
-        return "prefs must be a JSON object"
-    if "displayNames" in body:
-        return "displayNames is set with PUT /api/account/name"
-    unknown = sorted(set(body) - set(PREFS_DEFAULTS))
-    if unknown:
-        return f"unknown prefs keys: {', '.join(unknown)}"
-    out: dict = {}
-    for name in PREFS_LISTS:
-        if name not in body:
-            continue
-        keys = body[name]
-        if not isinstance(keys, list) or not all(isinstance(k, str) and 0 < len(k) <= 512 for k in keys):
-            return f"{name} must be a list of non-empty strings"
-        if len(keys) > PREFS_MAX_GROUPS:
-            return f"{name} has more than {PREFS_MAX_GROUPS} entries"
-        out[name] = list(dict.fromkeys(keys))  # drop repeats, keep the first place
-    for name in PREFS_BOOLS:
-        if name not in body:
-            continue
-        if not isinstance(body[name], bool):
-            return f"{name} must be true or false"
-        out[name] = body[name]
-    if "shellHeight" in body:
-        h = body["shellHeight"]
-        if isinstance(h, bool) or not isinstance(h, int) or not SHELL_HEIGHT_RANGE[0] <= h <= SHELL_HEIGHT_RANGE[1]:
-            return f"shellHeight must be a whole number from {SHELL_HEIGHT_RANGE[0]} to {SHELL_HEIGHT_RANGE[1]}"
-        out["shellHeight"] = h
-    if "agentsGroup" in body:
-        g = body["agentsGroup"]
-        if not isinstance(g, str) or g not in PREFS_AGENT_GROUPS:
-            return "agentsGroup must be one of: " + ", ".join(repr(x) for x in PREFS_AGENT_GROUPS)
-        out["agentsGroup"] = g
-    if "lang" in body:
-        if body["lang"] not in PREFS_LANGS:
-            return f"lang must be one of {', '.join(PREFS_LANGS)}"
-        out["lang"] = body["lang"]
-    return out
-
-
-def clean_name(value: object) -> str | None:
-    """A display name as saved: one line, trimmed, at most NAME_MAX characters, no control character; "" (no name, the default shows) is allowed.
-    None for anything else."""
-    if not isinstance(value, str):
-        return None
-    name = value.strip()
-    if len(name) > NAME_MAX or not name.isprintable():
-        return None
-    return name
-
-
-def display_name(prefs: dict, email: str) -> str:
-    """The name the header shows for a signed-in address: the one saved for it, else the part of the address before the @."""
-    saved = (prefs.get("displayNames") or {}).get(email.lower())
-    return saved if isinstance(saved, str) and saved else email.split("@", 1)[0]
-
-
-def _read_prefs(path: Path) -> dict:
-    """Saved prefs over the defaults; a missing or unreadable file gives the defaults."""
-    prefs = json.loads(json.dumps(PREFS_DEFAULTS))
-    try:
-        saved = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return prefs
-    if isinstance(saved, dict):
-        for k in PREFS_DEFAULTS:  # key by key: one bad or unknown key does not lose the others
-            if k == "displayNames":
-                if isinstance(saved.get(k), dict):
-                    prefs[k] = {a.lower(): n for a, v in saved[k].items() if isinstance(a, str) and a and (n := clean_name(v))}
-            elif k in saved and isinstance(ok := _validate_prefs({k: saved[k]}), dict):
-                prefs.update(ok)
-    return prefs
-
-
-def _write_prefs(path: Path, prefs: dict) -> None:
-    """Write to a temp file in the same directory, fsync, then rename over the old file: a reader sees the old
-    prefs or the new ones, never half a file."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".prefs-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(prefs, f, ensure_ascii=False)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        raise
 
 
 class RevalidatedStatic(StaticFiles):
