@@ -6,7 +6,7 @@ from sala_web import transcript as TR
 
 from conftest import transcript_line
 from helpers_board_items_ui import wait_for
-from helpers_sleeping_sessions import LIST_READY, NAME, SLEEP_UUID, open_page, slept
+from helpers_sleeping_sessions import V3_READY, NAME, SLEEP_UUID, open_page, slept
 
 CWD = "/w/work-a"
 
@@ -37,7 +37,7 @@ SPY_WAKE = """(() => { window.__wakePosts = 0; const real = window.fetch;
   window.fetch = (u, o) => { if (String(u).includes("api/wake")) window.__wakePosts++; return real(u, o); }; return true; })()"""
 
 
-def open_sleeper(browser, served, spy: str = SPY, ready: str = LIST_READY) -> None:
+def open_sleeper(browser, served, spy: str = SPY, ready: str = V3_READY) -> None:
     """The page on the sleeper's chat, its list loaded (`ready`: how the page shows that), and the send captured."""
     open_page(browser, served, "#s=" + NAME, ready)
     assert wait_for(browser, "state.sleepView === %s" % json.dumps(NAME), 20.0)
