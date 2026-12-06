@@ -198,6 +198,8 @@ W=$F/w
   cp -r "$ROOT/bin" "$ROOT/lib" .
   # the parts and generated files come from git, not from this checkout's files: the suite map keeps part files off a suite line (they are `none` files)
   git -C "$ROOT" archive HEAD tests/help-snapshot.sh tests/help-snapshot.txt tests/help-snapshots docs/subcommands docs/subcommands.md web/readme web/README.md | tar -x
+  # a tree under test may carry stale generated files (a pull request no longer commits them): make the baseline current for its parts
+  bash .github/scripts/regen-generated.sh >"$F/regen-baseline.log" 2>&1 || { echo "baseline regen failed:"; cat "$F/regen-baseline.log"; }
   git add -A; git commit -q -m "copy of the files involved"; git push -q origin main 2>/dev/null
   printf '\nA line added to the first readme part for this test.\n' >> "web/readme/$(cd web/readme && LC_ALL=C ls *.md | head -1)"
   git add -A; git commit -q -m "a part edited, the generated file left for the job"; git push -q origin main 2>/dev/null )

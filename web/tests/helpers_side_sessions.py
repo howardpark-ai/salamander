@@ -30,7 +30,7 @@ def form(browser) -> dict:
 
 
 def open_hash(browser, served, hash_: str, width=1280, height=800) -> None:
-    open_page(browser, served, width, height)
+    open_page(browser, served, width, height, drawer=False)   # v3 has no old sidebar to open first: the form is its own view
     browser.evaluate(f"location.hash = {json.dumps(hash_)}; ''")
 
 

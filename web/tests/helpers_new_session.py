@@ -282,13 +282,13 @@ ROWS_LOADED = "document.querySelector('#ns-projects').getAttribute('aria-busy') 
 OPTIONS_LOADED = "document.querySelector('#ns-lane').options.length > 1"
 
 
-def open_page(browser, served, width=390, height=844, dark=True) -> None:
+def open_page(browser, served, width=390, height=844, dark=True, drawer=True) -> None:
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub(os.getpid())})
     browser.width, browser.height = width, height
     browser.open(f"{served['url']}/#s={FAKE}", dark=dark)
     browser.wait_ready(CHAT_READY)
-    if width <= 760:
+    if width <= 760 and drawer:
         click(browser, "#side-open")
         wait_side(browser)
 
