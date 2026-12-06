@@ -45,6 +45,7 @@ from . import colors as CLR
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
+from .appstate import AppState
 from . import account as ACC
 from . import owner as OW
 from . import credit as CR
@@ -237,15 +238,6 @@ class RevalidatedStatic(StaticFiles):
 
 def create_app(settings: Settings | None = None) -> Starlette:
     settings = settings or Settings()
-    roles = S.RolesCache(settings)
-    models = TR.ModelCache()
-    # which front agents have a reply the owner has not opened yet (unread.py): the sidebar's orange count
-    read_state = UR.ReadState(settings.state_dir / UR.FILE_NAME, settings.projects_dir)
-    catalogs = S.CatalogCache()  # each claude binary's model catalog, scanned once: resolves a bare --model alias
-    wake_plans = S.WakePlans(SP.resolve_cmd(settings.sala_cmd))  # what a wake would launch each sleeper on (sala sleep --list --json), asked only while one sleeps
-    # the account lanes that have a quota: subscription-1 is the login in claude_dir (~/.claude), subscription-2 is sala's second login
-    quota = Q.QuotaCache({"subscription-1": settings.claude_dir, **S.LANE_DIRS}, state_dir=settings.state_dir)
-    credit = CR.CreditCache(settings.admin_key, settings.state_dir / "api-spend.json", reset=lambda: weekly_reset())
 
     async def lane_configured() -> dict[str, bool | None]:
         """Whether sala's lane table says each AWS lane is set up (status other than "not set up"); {} when it cannot be read."""
@@ -268,59 +260,25 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return None
         return out if rc == 0 else None
 
-    lane_names = LNM.LaneNames(run_lane_names, settings.sala_state_dir)
-
-    # the aws-platform and bedrock lanes' month-to-date spend, counted from the transcripts (spend.py)
-    spend = SPD.SpendCache(settings, lambda: S.read_live_sessions(settings), lane_configured)
-    # the Usage analysis tab (usage.py): every reply on this machine at list prices, by week, day, lane, model, project, agent and folder
-    usage = USG.UsageCache(settings, lambda: S.read_live_sessions(settings), lane_table, lane_names.rows,
-                           lambda: quota.get(dormant_lanes()))
-
     def weekly_reset() -> float | None:
         """The week the lane cards count by: the subscription lane's weekly reset (the ultra card's), else the last one the Usage count used."""
-        sub1 = next((a for a in quota.saved(dormant_lanes()) if LS.norm(a.get("lane")) == "subscription-1"), None)
+        sub1 = next((a for a in st.quota.saved(dormant_lanes()) if LS.norm(a.get("lane")) == "subscription-1"), None)
         r = USG.reset_epoch(USG.weekly_limit(sub1))
-        return r if r is not None else usage.anchor()
-    lane_hours = LD.Record(settings.state_dir / LD.HOURS_FILE)   # the aws lanes' dollars per hour, written by the daily job (lanedays.py)
-    # the board items of every live session: one round of client-API reads a minute, served from the cache
+        return r if r is not None else st.usage.anchor()
+
     def feed_sources() -> list:
         """The boards the feeds read: this machine's own, then every one of the boards file (itemref.py), asked again at each refresh so a board added to the file is read."""
         return B.sources(settings.home_board or "board", settings.stackshot_token, settings.stackshot_url, settings.stackshot_web, IR.other_boards())
-    board = B.BoardCache(settings.stackshot_token, settings.stackshot_url, settings.stackshot_web,
-                         settings.state_dir / "board-items.json", sources=feed_sources)
-    # the owner's whole Your move list for the chat session's strip (yourmove.py): one background read per 30 s, of each board
-    your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json", home_name=settings.home_board or "board")
-    # one board item for the v3 item panel (itempanel.py): read on request with the same token, a copy kept per key
-    item_reader = IP.ItemReader(settings.stackshot_token, settings.stackshot_url)
-    canvas_reader = CVP.CanvasReader(item_reader)       # the item sheet's inline canvas (previewpanel.py): 3 s, kept 5 s
-    # the color tool's saved combinations (colors.py): stackshot's one list on the account, not cached, sala's pass or else the same token
-    color_calls = CLR.Calls(settings.stackshot_token, settings.stackshot_url)
-    send_locks: dict[str, asyncio.Lock] = {}
-    last_sent: dict[str, tuple] = {}
-    sent_now: dict[str, float] = {}               # when send-now last pressed its chord in each pane (SEND_NOW_WINDOW)
-    outbox = OB.Outbox(settings.outbox_dir)       # the messages the pages send, per session, on disk (outbox.py)
-    cleared_log = OB.ClearedLog(settings.state_dir / OB.CLEARED_FILE)   # what was emptied out of a pane's input line before a message was typed
-    pump_locks: dict[str, asyncio.Lock] = {}      # one sender per session at a time
-    outbox_kick = asyncio.Event()                 # set when a message is added: the sender looks now, not at its next tick
-    track_seen: dict[str, tuple] = {}             # what the transcript check last looked at, per session: nothing new, nothing read
-    typed_direct: dict[str, list[dict]] = {}      # per pane: what api/s/<pid>/send typed in the last LINE_PATIENCE s (a take-back waits for its line too)
-    prefs_lock = asyncio.Lock()
-    # the New session form (spawn.py): the project pages, cached; one spawn through the queue at a time
-    pages = SP.PagesCache(settings.brain_dir, settings.page_dirs, settings.projects_cmd)
-    spawn_lock = asyncio.Lock()
-    # the form's project step (projpick.py): stackshot's project calls with this machine's board token; a new project's
-    # page is made by a job the page asks about, since it can take minutes
-    stackshot = PP.Stackshot(settings.stackshot_token, settings.stackshot_url)
-    project_jobs = PP.Jobs()
+
+    # every cache, lock, event and per-session dict the handlers share (appstate.py); the patched module constants come in from here
+    st = AppState(settings, commit=_git_commit(), sala_version=SalaVersion(SP.resolve_cmd(settings.sala_cmd)), search_parallel=SEARCH_PARALLEL,
+                  lane_configured=lane_configured, lane_table=lane_table, run_lane_names=run_lane_names, feed_sources=feed_sources,
+                  dormant_lanes=lambda: dormant_lanes(), weekly_reset=lambda: weekly_reset())
+
     def spawn_lanes() -> list[str]:
         """The lanes the form offers: the spawn lanes without the dormant ones (a dormant lane is refused by sala too)."""
         d = dormant_lanes()
         return [lane for lane in S.SPAWN_LANES if lane not in d]
-    prefs_path = settings.state_dir / "prefs.json"
-    commit = _git_commit()
-    sala_version = SalaVersion(SP.resolve_cmd(settings.sala_cmd))
-    # set when the server starts shutting down (a restart): open SSE streams end at once instead of holding the stop
-    shutting_down = threading.Event()
 
     def page_versions() -> tuple[str, str]:
         # (page, styles): hashes of the content of static/'s files, the style sheets apart (pageversion.py). Neither the files'
@@ -394,7 +352,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         WS.note(request, settings)
         return _page("terminal.html")
 
-    chat_cache: dict = {}
 
     async def api_chat(request: Request) -> Response:
         # what the chat session's entry and strip show, in one answer (chatpage.assemble): read-only. The session is the one SALA_CHAT_SESSION names, found by name
@@ -407,22 +364,21 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def _chat_doc(name: str, taps, answers: bool = False, answered_out: list | None = None) -> dict:
         rows = await run_in_threadpool(_live_and_sleeping)
         sess = next((x for x in rows if x.name == name), None)
-        board_doc = await board.get([x.name for x in rows])
-        your_move = your_move_cache.items()   # the strip's list: stackshot's whole Your move read, None -> the board feed
-        group = your_move_cache.group()       # stackshot's own name for the group ({"en", "ko"}), None -> the page's own words
+        board_doc = await st.board.get([x.name for x in rows])
+        your_move = st.your_move_cache.items()   # the strip's list: stackshot's whole Your move read, None -> the board feed
+        group = st.your_move_cache.group()       # stackshot's own name for the group ({"en", "ko"}), None -> the page's own words
         return await run_in_threadpool(lambda: CP.assemble(
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
-            motion_dir=settings.motion_dir, board_doc=board_doc, cache=chat_cache, your_move=your_move, group=group, web_base=settings.stackshot_web,
+            motion_dir=settings.motion_dir, board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, web_base=settings.stackshot_web,
             taps=taps, answers=answers, answered_out=answered_out, rendered_dir=settings.sala_state_dir,
-            not_reached=B.not_reached(board_doc, {"boards": your_move_cache.statuses()})))
+            not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses()})))
 
     async def _is_open_ready_row(name: str, line: str, at: int, ready: int) -> bool:
         """Whether (line, at) is a ready row the strip shows now with this ready time: a stored open ready line, or the current derived ready row."""
         doc = await _chat_doc(name, None)
         return any(m.get("text") == line and m.get("at") == at and m.get("ready") == ready for m in doc.get("motion", []))
 
-    rendered_rate = RN.Rate()
 
     async def api_chat_rendered(request: Request) -> Response:
         # the page's report of messages it put on a visible screen (chatrendered.py): same guards as the other POSTs (the origin check, JSON), then the
@@ -445,7 +401,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         name = chat_session()
         if not name:
             return _err(404, "no chat session is set")
-        if not rendered_rate.take():
+        if not st.rendered_rate.take():
             return _err(429, "too many reports; try again in a minute")
         try:
             n = await run_in_threadpool(lambda: RN.record(settings.sala_state_dir, name, items, TZ.zone()))
@@ -460,7 +416,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         page, styles = page_versions()
         html = ((STATIC / name).read_text().replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
-                .replace("{{lang}}", _read_prefs(prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
+                .replace("{{lang}}", _read_prefs(st.prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
                 .replace("{{base}}", base).replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"'))
                 .replace("{{pre}}", {"old": "old/"}.get(ui, "")))   # the markup's own links to the page's views carry the page's address prefix
         # the v3 script and style sheet are in the /v3 page only: the old page is the markup without them, byte for byte. The old menu's row
@@ -550,8 +506,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # salaVersion: `sala --version` (one line, at most 40 characters), run once and again every 10 minutes, never per request; no key when there is none
         # chatName: the name the chat session's entry shows (config.chat_name; one line of at most 40 characters); /v3 names the sender with it. No key when none is set
         page, styles = page_versions()
-        version = await run_in_threadpool(sala_version.get)   # the very first read runs the command
-        return JSONResponse({"terminalUrl": settings.terminal_url, "version": page, "styles": styles, "commit": commit,
+        version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
+        return JSONResponse({"terminalUrl": settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
                              "shellSession": SHELL_SESSION, "host": socket.gethostname().split(".")[0], "brand": brand_suffix(),
                              "scopes": SC.names(), "defaultScope": SC.default(), **TZ.info(), **({"salaVersion": version} if version else {}),
                              **({"chatName": shown} if (shown := chat_name()) else {})},
@@ -566,12 +522,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def list_sessions(request: Request) -> Response:
         live = await run_in_threadpool(_live_and_sleeping)
         await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
-        r = await roles.get()
-        scopes = S.group_sessions(live, r, await run_in_threadpool(S.side_records, settings.sala_state_dir / "side"), await pages.types())
-        await run_in_threadpool(read_state.annotate, scopes)   # sets each session's "unread_count" and "unread"
+        r = await st.roles.get()
+        scopes = S.group_sessions(live, r, await run_in_threadpool(S.side_records, settings.sala_state_dir / "side"), await st.pages.types())
+        await run_in_threadpool(st.read_state.annotate, scopes)   # sets each session's "unread_count" and "unread"
         # "groups" is the same projects as a flat list, for clients that predate scopes
         return JSONResponse({"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]],
-                             "rolesError": roles.last_error})
+                             "rolesError": st.roles.last_error})
 
     def _overview_rows(r: dict[str, dict], types: dict[str, str] | None) -> list[dict]:
         # the project record is the home board's: an agent the roles map gives a project is on that board
@@ -582,11 +538,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # form reads it; one small file, read once per poll like the record ("" for what it cannot read: no default)
         default = SP.claude_defaults(settings.claude_dir)
         # a sleeper's lane and model are what its wake will start (sala's own answer: sleep --list --json), never "unknown" and never an alias with no version
-        plans = wake_plans.get() if any(row.get("sleeping") is not None for row in rows) else {}
-        wake_cat = S.wake_catalog(catalogs, [row["pid"] for row in rows if row["pid"]]) if plans else {}
+        plans = st.wake_plans.get() if any(row.get("sleeping") is not None for row in rows) else {}
+        wake_cat = S.wake_catalog(st.catalogs, [row["pid"] for row in rows if row["pid"]]) if plans else {}
         for row in rows:
             path = TR.transcript_path(settings.projects_dir, row.pop("cwd"), row["sessionId"])
-            reply = models.get(path) if path else {}
+            reply = st.models.get(path) if path else {}
             pid = row["pid"]
             plan = plans.get(row["name"]) if row.get("sleeping") is not None else None
             if plan and plan["lane"]:
@@ -603,14 +559,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
             # a sleeping session has no pane process: its model is sala's record under its name (a record is keyed by the tmux session, which a sleeper keeps under its name)
             rec_key = row.pop("tmuxSession") or (row["name"] if row.get("sleeping") is not None else "")
             row.update(S.running_model(S.launch_flags(pid), records.get(rec_key), reply,
-                                       row.pop("startedAt"), S.model_env(pid), catalogs.for_pid(pid),
+                                       row.pop("startedAt"), S.model_env(pid), st.catalogs.for_pid(pid),
                                        None if own else default))
         return rows
 
     async def overview(request: Request) -> Response:
-        r = await roles.get()
-        rows = await run_in_threadpool(_overview_rows, r, await pages.types())
-        return JSONResponse({"sessions": rows, "rolesError": roles.last_error}, headers={"Cache-Control": "no-store"})
+        r = await st.roles.get()
+        rows = await run_in_threadpool(_overview_rows, r, await st.pages.types())
+        return JSONResponse({"sessions": rows, "rolesError": st.roles.last_error}, headers={"Cache-Control": "no-store"})
 
     def dormant_lanes() -> dict[str, dict]:
         """The lanes sala's record says are dormant (lanestate.py; read at each request, a small file): their card is one
@@ -618,16 +574,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return LS.dormant(settings.sala_state_dir / "lane-state.tsv")
 
     async def get_lane_names(request: Request) -> Response:
-        return JSONResponse(await lane_names.get(), headers={"Cache-Control": "no-store"})
+        return JSONResponse(await st.lane_names.get(), headers={"Cache-Control": "no-store"})
 
     async def get_quota(request: Request) -> Response:
-        return JSONResponse({"lanes": await quota.get(dormant_lanes())}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"lanes": await st.quota.get(dormant_lanes())}, headers={"Cache-Control": "no-store"})
 
     async def get_credit(request: Request) -> Response:
         # the API key's spend is the card's figure whether the lane is active or dormant (a dormant lane still shows its
         # period's spend): the same cache and the same Admin API read, at most every 15 minutes (a read of the org's cost report
         # with the admin key, which is not the inference key whose credit ran out); the dormant record is added beside it
-        out = dict(await credit.get())
+        out = dict(await st.credit.get())
         # sala's record first; else the shared API-credit record (apicredit.py) that a job's refused key call wrote: the lane's
         # sign that the key has no credit, which the watch's record does not get when no pane stopped on it
         d = dormant_lanes().get("api") or AC.refusal()
@@ -638,7 +594,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def get_spend(request: Request) -> Response:
         # the count is from this machine's own transcripts and asks nobody anything, so a dormant lane keeps its figures;
         # its entry only gains "dormant" (a dormant lane the count has not reached yet is just {lane, dormant}: the card says pending)
-        out = spend.get()
+        out = st.spend.get()
         dormant = dormant_lanes()
         lanes = [{**x, "dormant": dormant[x["lane"]]} if x.get("lane") in dormant else x for x in out.get("lanes") or []]
         have = {x.get("lane") for x in lanes}
@@ -652,8 +608,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # (the subscription lane's weekly reset, else the last one the Usage count used); nothing is read from a transcript or asked of anyone
         now_s = time.time()
         reset = weekly_reset()
-        record = lane_hours.get()
-        weeks = [usage.get(0), usage.get(1)]   # the Usage tab's saved count (nothing is counted here): the cards' weeks are the tab's weeks
+        record = st.lane_hours.get()
+        weeks = [st.usage.get(0), st.usage.get(1)]   # the Usage tab's saved count (nothing is counted here): the cards' weeks are the tab's weeks
         out["lanes"] = [{**x, **LD.card_periods(record, x["lane"], now_s, reset, weeks, x.get("monthUsd"), out.get("month"))} if x.get("lane") in SPD.LANES else x for x in lanes]
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
@@ -666,7 +622,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             week = -1
         if week not in range(USG.WEEKS):
             return JSONResponse({"error": "week must be 0, 1 or 2"}, status_code=400, headers={"Cache-Control": "no-store"})
-        return JSONResponse(usage.get(week, fresh=request.query_params.get("fresh") == "1"), headers={"Cache-Control": "no-store"})
+        return JSONResponse(st.usage.get(week, fresh=request.query_params.get("fresh") == "1"), headers={"Cache-Control": "no-store"})
 
     async def get_usage_digest(request: Request) -> Response:
         # the Usage analysis tab's Digest view (usage_digest.py): the week in a few plain sentences written by code from the same saved count as
@@ -677,7 +633,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             week = -1
         if week not in range(USG.WEEKS):
             return JSONResponse({"error": "week must be 0, 1 or 2"}, status_code=400, headers={"Cache-Control": "no-store"})
-        return JSONResponse(USGD.answer(usage.get(week, fresh=request.query_params.get("fresh") == "1")), headers={"Cache-Control": "no-store"})
+        return JSONResponse(USGD.answer(st.usage.get(week, fresh=request.query_params.get("fresh") == "1")), headers={"Cache-Control": "no-store"})
 
     async def get_usage_replies(request: Request) -> Response:
         # Explorer's drill-down (usage.py, reply_list): the single replies behind a filter, newest first, capped, from the records the last count left in memory
@@ -691,14 +647,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if week not in range(USG.WEEKS) or limit < 1:
             return JSONResponse({"error": "week must be 0, 1 or 2 and limit a positive number"}, status_code=400, headers={"Cache-Control": "no-store"})
         where = {d: q.getlist(d) for d in USG.REPLY_DIMS if q.getlist(d)}
-        return JSONResponse(await usage.replies(week, where, limit), headers={"Cache-Control": "no-store"})
+        return JSONResponse(await st.usage.replies(week, where, limit), headers={"Cache-Control": "no-store"})
 
-    schedules = SCH.SchedulesCache()
 
     async def get_schedules(request: Request) -> Response:
         # every scheduled job: the last reading at once, a fresh one read in the background once it is 30 s old (swr.py, the lane cards'
         # way: the read is ~1 s of systemctl calls in a thread, which no page waits on); ?fresh=1 (the Reload button) makes it due now
-        out = schedules.get(fresh=request.query_params.get("fresh") == "1")
+        out = st.schedules.get(fresh=request.query_params.get("fresh") == "1")
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     async def get_machines(request: Request) -> Response:
@@ -713,7 +668,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         out = await run_in_threadpool(lambda: HX.collect(settings.harness_catalog))
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
-    search_gate = asyncio.Semaphore(SEARCH_PARALLEL)
 
     async def get_search(request: Request) -> Response:
         # a search of this machine's transcripts (search.py): text, a range and on/off switches in, matches (snippets) out. No
@@ -742,10 +696,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
             words=words, since=since, until=until,
             agents={c for c in SRC.AGENT_CATS if on(c, SRC.agent_default(qp.get("scope"), c))},
             content={k for k, d in (("messages", True), ("tools", True), ("output", False), ("thinking", False)) if on(k, d)})
-        if search_gate.locked():
+        if st.search_gate.locked():
             return _err(429, "Two searches are already running; try again in a moment.")
-        async with search_gate:
-            r = await roles.get()
+        async with st.search_gate:
+            r = await st.roles.get()
             out = await run_in_threadpool(SRC.run, params, settings.projects_dir, settings.sala_state_dir / "sessions.json", r)
         out["timezone"], out["tzLabel"] = TZ.setting(), TZ.label()
         return JSONResponse(out, headers={"Cache-Control": "no-store"})
@@ -782,7 +736,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def get_board_items(request: Request) -> Response:
         # the live sessions' names are the keys the board knows them by (the pane name, as the sidebar lists them)
         live = await run_in_threadpool(_live_and_sleeping)   # a sleeping session still has its items
-        return JSONResponse(await board.get([s.name for s in live]), headers={"Cache-Control": "no-store"})
+        return JSONResponse(await st.board.get([s.name for s in live]), headers={"Cache-Control": "no-store"})
 
     def _session(request: Request) -> S.Session | None:
         try:
@@ -948,7 +902,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             idle_looks = 0
             ob_seen = None   # the outbox version the page was last given
             while True:
-                if shutting_down.is_set() or await request.is_disconnected():
+                if st.shutting_down.is_set() or await request.is_disconnected():
                     return
                 now = time.monotonic()
                 if now - last_check >= 2 or path is None:
@@ -1022,10 +976,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
                             live_sent = payload
                             yield ev("live", payload)
                 # the outbox: the page's own messages for this session and where each is (outbox.py); sent when the list changes, and once at the open
-                ob_ver = outbox.version(s.name)
+                ob_ver = st.outbox.version(s.name)
                 if ob_ver != ob_seen:
                     ob_seen = ob_ver
-                    yield ev("outbox", {"messages": OB.public(outbox.entries(s.name))})
+                    yield ev("outbox", {"messages": OB.public(st.outbox.entries(s.name))})
                 if now - last_ping >= 15:
                     last_ping = now
                     yield ": ping\n\n"
@@ -1209,13 +1163,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         pane = s.pane_id
         if not pane:
             return _err(409, "session has no tmux pane on record")
-        lock = send_locks.setdefault(pane, asyncio.Lock())
+        lock = st.send_locks.setdefault(pane, asyncio.Lock())
         async with lock:
             # the same message to the same pane within DUP_WINDOW seconds is a double submit: refuse the copy. A
             # dialog answer is a copy only while the same dialog is still open or the input box is back ("1" twice
             # to two dialogs in a row is two answers), so that check waits for the capture in _send_locked.
             sig = (text.strip(), tuple(names))
-            prev = last_sent.get(pane)
+            prev = st.last_sent.get(pane)
             repeat = bool(prev and prev[0] == sig and time.monotonic() - prev[1] < DUP_WINDOW and not body.get("force"))
             if repeat and prev[2] is None:
                 return _duplicate()
@@ -1223,11 +1177,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 resp, answered = await _send_locked(s, pane, text, paths, prev[2] if repeat else None,
                                                     body.get("retry") is True, replace)
                 if resp.status_code == 200:
-                    last_sent[pane] = (sig, time.monotonic(), answered)
+                    st.last_sent[pane] = (sig, time.monotonic(), answered)
                     if answered is None:      # typed, not a dialog's key
                         now = int(time.time() * 1000)
-                        typed_direct[pane] = [d for d in typed_direct.get(pane, []) if now - d["sentAt"] < LINE_PATIENCE * 1000]
-                        typed_direct[pane].append({"text": text, "uploads": names, "sentAt": now, "sessionId": s.session_id})
+                        st.typed_direct[pane] = [d for d in st.typed_direct.get(pane, []) if now - d["sentAt"] < LINE_PATIENCE * 1000]
+                        st.typed_direct[pane].append({"text": text, "uploads": names, "sentAt": now, "sessionId": s.session_id})
                 return resp
             except T.TmuxError as e:
                 return _err(502, f"tmux failed: {e}")
@@ -1249,7 +1203,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         never the owner's own, but it can be found. A log that cannot be written never stops the send. `doing` is the log line's word
         (a take-back also keeps text it leaves where it is)."""
         try:
-            cleared_log.append(s.name, text)
+            st.cleared_log.append(s.name, text)
         except OSError as e:
             log.warning("send: could not keep the text cleared from %s's input line: %s", s.name, e)
         log.info("send: %s %d characters from %s's input line (kept in %s)", doing, len(text), s.name, OB.CLEARED_FILE)
@@ -1545,7 +1499,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         pane = s.pane_id
         if not pane:
             return _err(409, "session has no tmux pane on record")
-        async with send_locks.setdefault(pane, asyncio.Lock()):
+        async with st.send_locks.setdefault(pane, asyncio.Lock()):
             try:
                 if await _own_pane(s) != pane:
                     return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent")
@@ -1612,7 +1566,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return next((x for x in rows if x.name == name), None)
 
     def _view(name: str, mid: str) -> dict | None:
-        return next((m for m in OB.public(outbox.entries(name)) if m["id"] == mid), None)
+        return next((m for m in OB.public(st.outbox.entries(name)) if m["id"] == mid), None)
 
     async def _readiness(s: S.Session, pane: str) -> tuple[str | None, str]:
         """Whether a message can be typed into the pane now, without typing: (None, "") when it can, else (reason, detail) with a reason of
@@ -1665,32 +1619,32 @@ def create_app(settings: Settings | None = None) -> Starlette:
     def _hold(name: str, mid: str, reason: str, detail: str = "") -> None:
         """The message waits for `reason`. A reason that means the session or its pane is not there is given up on after OUTBOX_GIVE_UP s: the
         message is failed with its text kept (Edit takes it back), never dropped."""
-        e = outbox.get(name, mid)
+        e = st.outbox.get(name, mid)
         if e is None or e["state"] != OB.HELD:
             return
         now = int(time.time() * 1000)
         lost = (e.get("lostAt") or now) if reason in ("gone", "pane", "tmux") else None
         if lost is not None and now - lost > OUTBOX_GIVE_UP * 1000:
-            outbox.update(name, mid, state=OB.FAILED, reason=None, detail="",
+            st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="",
                           error="the session did not come back, or its pane was not found, for a long while; the message was not sent")
             return
-        outbox.update(name, mid, reason=reason, detail=detail, lostAt=lost)
+        st.outbox.update(name, mid, reason=reason, detail=detail, lostAt=lost)
 
     def _box_kept(name: str, pane: str) -> list[str]:
         """The entries that say a take-back left this pane's input line as it was (`keptBox`, on disk with them): while any does, the
         line's text is not cleared by the sender."""
-        return [x["id"] for x in outbox.entries(name) if x.get("keptBox") == pane]
+        return [x["id"] for x in st.outbox.entries(name) if x.get("keptBox") == pane]
 
     def _box_emptied(name: str, pane: str) -> None:
         for i in _box_kept(name, pane):
-            outbox.update(name, i, keptBox=None)
+            st.outbox.update(name, i, keptBox=None)
 
     async def _release(name: str, s: S.Session | None, locked: bool = False) -> None:
         """Send the held messages of one session, oldest first, for as long as the pane can take the next. The first one it can not send stops the
         others behind it; a message that fails does not (its text is kept and the owner is told). `locked`: the caller (a take-back) already
         holds the pane's send lock."""
         while True:
-            e = outbox.head(name)
+            e = st.outbox.head(name)
             if e is None:
                 return
             mid = e["id"]
@@ -1707,7 +1661,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             reason, detail = await _readiness(s, pane)
             if reason is None:
                 _box_emptied(name, pane)
-            cur = outbox.get(name, mid)
+            cur = st.outbox.get(name, mid)
             if cur is None or cur["state"] != OB.HELD:
                 continue                      # cancelled or edited while the pane was looked at
             if cur["pasted"]:
@@ -1716,7 +1670,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 if reason == "draft" and T.retry_matches(detail, cur["text"]):
                     reason = None
                 elif reason in (None, "draft"):
-                    outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", pasted=False,
+                    st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", pasted=False,
                                   error="the message left the pane's input box and sala can not tell whether it was sent; check the terminal")
                     continue
             elif reason == "draft" and not _box_kept(name, pane):
@@ -1726,53 +1680,53 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 return
             paths = [upload_path(n) for n in cur["uploads"]]
             if any(p is None or not p.is_file() for p in paths):
-                outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", error="an uploaded file is missing")
+                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", error="an uploaded file is missing")
                 continue
             retry = bool(cur["pasted"])
-            outbox.update(name, mid, state=OB.TYPING, reason=None, detail="", attempts=cur["attempts"] + 1)
+            st.outbox.update(name, mid, state=OB.TYPING, reason=None, detail="", attempts=cur["attempts"] + 1)
             try:
-                async with contextlib.nullcontext() if locked else send_locks.setdefault(pane, asyncio.Lock()):
+                async with contextlib.nullcontext() if locked else st.send_locks.setdefault(pane, asyncio.Lock()):
                     resp, _answered = await _send_locked(s, pane, cur["text"], paths, None, retry, None, clear_stray=True)
             except T.TmuxError as ex:
-                outbox.update(name, mid, state=OB.HELD, reason="tmux", detail="", error=str(ex)[:200])
+                st.outbox.update(name, mid, state=OB.HELD, reason="tmux", detail="", error=str(ex)[:200])
                 return
             kind, why, box, err = _outcome(resp)
             if kind == "ok":
-                outbox.update(name, mid, state=OB.QUEUED, reason=None, detail="", error="", sentAt=int(time.time() * 1000), pasted=False,
+                st.outbox.update(name, mid, state=OB.QUEUED, reason=None, detail="", error="", sentAt=int(time.time() * 1000), pasted=False,
                               pid=s.pid, procStart=S.proc_start(s.pid), sessionId=s.session_id)
-                last_sent[pane] = ((cur["text"].strip(), tuple(cur["uploads"])), time.monotonic(), None)
+                st.last_sent[pane] = ((cur["text"].strip(), tuple(cur["uploads"])), time.monotonic(), None)
                 await asyncio.sleep(OUTBOX_GAP)
             elif kind == "key":
-                outbox.update(name, mid, state=OB.DELIVERED, reason=None, detail="", sentAt=int(time.time() * 1000))
+                st.outbox.update(name, mid, state=OB.DELIVERED, reason=None, detail="", sentAt=int(time.time() * 1000))
             elif kind == "pasted":
-                outbox.update(name, mid, state=OB.HELD, reason="draft", detail="", pasted=True, error=err)
+                st.outbox.update(name, mid, state=OB.HELD, reason="draft", detail="", pasted=True, error=err)
                 return
             elif kind == "hold":
-                outbox.update(name, mid, state=OB.HELD, error="")
+                st.outbox.update(name, mid, state=OB.HELD, error="")
                 _hold(name, mid, why or "noInput", box)
                 return
             else:
-                outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", error=err)
+                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", error=err)
 
     async def _track(name: str, s: S.Session | None) -> None:
         """Messages sent and not yet shown by the transcript: a user line (or a queued_command attachment) that has them makes them delivered. A
         message the session's process never read (the process ended, and the transcript has the CLI's enqueue line for it and no line that took
         it) is lost with that process: it is held again and sent again. No other evidence moves it; with none it stays queued."""
-        queued = sorted((e for e in outbox.entries(name) if e["state"] == OB.QUEUED), key=lambda e: e.get("sentAt") or 0)
+        queued = sorted((e for e in st.outbox.entries(name) if e["state"] == OB.QUEUED), key=lambda e: e.get("sentAt") or 0)
         if not queued or s is None:
             return
         path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
         if path is None:
             return
         try:
-            st = path.stat()
+            fstat = path.stat()
         except OSError:
             return
         dead = [e["id"] for e in queued if e.get("pid") and not S.pid_alive(e["pid"], e.get("procStart"))]
-        key = ((st.st_size, st.st_mtime_ns), tuple(e["id"] for e in queued), tuple(dead))
-        if track_seen.get(name) == key:
+        key = ((fstat.st_size, fstat.st_mtime_ns), tuple(e["id"] for e in queued), tuple(dead))
+        if st.track_seen.get(name) == key:
             return
-        track_seen[name] = key
+        st.track_seen[name] = key
         msgs, _cur, _end = await run_in_threadpool(TR.read_tail_page, path, s.session_id, 120)
         rows = OB.rows_from_messages(msgs)
         # a message typed before a /clear (another conversation, the same live process) is matched apart, so that it never stands in the way
@@ -1780,27 +1734,27 @@ def create_app(settings: Settings | None = None) -> Starlette:
         old = [e for e in queued if e.get("sessionId") not in ("", None, s.session_id) and e["id"] not in dead]
         took = set(OB.delivered_ids([e for e in queued if e not in old], rows)) | set(OB.delivered_ids(old, rows))
         for mid in took:
-            outbox.update(name, mid, state=OB.DELIVERED)
+            st.outbox.update(name, mid, state=OB.DELIVERED)
         await _settle_taps(name, took)
         waiting = [e for e in queued if e["id"] not in took and e["id"] not in dead and e.get("sentAt")]
         if waiting:     # one that was pulled back into the input line (an Up nothing here accounted for) is in no queue: told, with its text
             ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in waiting))
             for mid in OB.popped_ids(waiting, ops):
-                outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None, procStart=None, error=PULLED_BACK)
+                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None, procStart=None, error=PULLED_BACK)
         gone = [e for e in queued if e["id"] in dead and e["id"] not in took]
         if gone:
             ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in gone if e.get("sentAt")) - OB.SLACK_MS)
             for mid in OB.lost_ids(gone, ops):
-                outbox.update(name, mid, state=OB.HELD, reason=None, detail="", error="", sentAt=None, pid=None, procStart=None, resent=True, pasted=False)
+                st.outbox.update(name, mid, state=OB.HELD, reason=None, detail="", error="", sentAt=None, pid=None, procStart=None, resent=True, pasted=False)
                 log.info("outbox: a message was lost with the session's process; held to be sent again")
 
     async def _pump_name(name: str, s: S.Session | None) -> None:
-        async with pump_locks.setdefault(name, asyncio.Lock()):
+        async with st.pump_locks.setdefault(name, asyncio.Lock()):
             await _track(name, s)
             await _release(name, s)
 
     async def _pump_all() -> None:
-        names = outbox.names_with_work()
+        names = st.outbox.names_with_work()
         if not names:
             return
         rows = await run_in_threadpool(_live_and_sleeping)
@@ -1812,16 +1766,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 log.warning("outbox: %s: %s: %s", name, type(e).__name__, " ".join(str(e).split())[:200])
 
     async def outbox_loop() -> None:
-        while not shutting_down.is_set():
+        while not st.shutting_down.is_set():
             try:
                 await _pump_all()
             except Exception as e:
                 log.warning("outbox: %s: %s", type(e).__name__, " ".join(str(e).split())[:200])
             try:
-                await asyncio.wait_for(outbox_kick.wait(), OUTBOX_TICK)
+                await asyncio.wait_for(st.outbox_kick.wait(), OUTBOX_TICK)
             except asyncio.TimeoutError:
                 pass
-            outbox_kick.clear()
+            st.outbox_kick.clear()
 
     def _outbox_name(request: Request) -> str | None:
         name = request.path_params.get("name", "")
@@ -1851,7 +1805,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if paths or not s.pid or not s.pane_id or not ((len(answer) == 1 and answer.isdigit()) or answer.lower() == "esc"):
             return None
         pane = s.pane_id
-        async with send_locks.setdefault(pane, asyncio.Lock()):
+        async with st.send_locks.setdefault(pane, asyncio.Lock()):
             try:
                 if await _own_pane(s) != pane:
                     return None
@@ -1887,7 +1841,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         """The turns the owner's taps on ready rows sent, by their line (text, at): True while the turn waits (held, being typed, queued), False once the
         session has read it (chatpage.assemble). A turn that failed or was withdrawn is none: its row is a plain ready row again."""
         out: dict[tuple[str, int], bool] = {}
-        for e in outbox.entries(name):
+        for e in st.outbox.entries(name):
             r = e.get("reply")
             if r and r.get("ready") and e["state"] in (OB.HELD, OB.TYPING, OB.QUEUED, OB.DELIVERED):
                 key = (r["text"], r["at"])
@@ -1897,7 +1851,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def _settle_taps(name: str, mids) -> None:
         """A ready row's line leaves the list once the session has read the turn its tap sent (a cancel before that leaves the row where it was)."""
         for mid in mids:
-            e = outbox.get(name, mid)
+            e = st.outbox.get(name, mid)
             r = e.get("reply") if e else None
             if r and r.get("ready"):
                 try:
@@ -1907,11 +1861,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def _enqueue(name: str, s: S.Session, text: str, names: list[str], cid: str | None, reply: dict | None = None,
                        origin: str | None = None) -> dict | None:
-        e, created = outbox.add(name, text, names, cid, reply, origin)
+        e, created = st.outbox.add(name, text, names, cid, reply, origin)
         if created and origin:
             log.info("ready row sent: origin=%s session=%s ready=%s cid=%s", origin, name, (reply or {}).get("ready"), e.get("cid") or "")
         if created:
-            outbox_kick.set()
+            st.outbox_kick.set()
             await _pump_name(name, s)   # try it now: the answer says where the message is
         # a reply that is not a tap on a ready row removes no line: no line waits for the owner's reply (a done line is taken off by the session itself)
         return _view(name, e["id"])
@@ -1920,7 +1874,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         name = _outbox_name(request)
         if not name:
             return _err(404, "no such session")
-        return JSONResponse({"ok": True, "messages": OB.public(outbox.entries(name)), "version": outbox.version(name)}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"ok": True, "messages": OB.public(st.outbox.entries(name)), "version": st.outbox.version(name)}, headers={"Cache-Control": "no-store"})
 
     async def outbox_post(request: Request) -> Response:
         """A message from a page. 200 {ok, message, messages}: `message.state` says where it is (held with its reason, queued, delivered or failed);
@@ -1956,7 +1910,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             if passed is not None:
                 return passed
             def repeat_tap():
-                return next((e for e in outbox.entries(name) if (e.get("reply") or {}).get("ready") and e["reply"]["text"] == reply["text"]
+                return next((e for e in st.outbox.entries(name) if (e.get("reply") or {}).get("ready") and e["reply"]["text"] == reply["text"]
                              and e["reply"]["at"] == reply["at"] and e["state"] in (OB.HELD, OB.TYPING, OB.QUEUED, OB.DELIVERED)), None)
 
             again = repeat_tap() if reply and reply.get("ready") else None   # a second tap on a line whose turn waits or was read sends nothing more: it gets that turn's own answer
@@ -1967,12 +1921,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
             view = _view(name, again["id"]) if again else await _enqueue(name, s, text, names, cid, reply, "tap" if reply and reply.get("ready") else None)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
-        return JSONResponse({"ok": True, "message": view, "messages": OB.public(outbox.entries(name))}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"ok": True, "message": view, "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})
 
     def _forget_sent(pane: str | None, sig: tuple) -> None:
         """A message taken back may be sent again at once: the pane's double-submit window forgets it."""
-        if pane and (prev := last_sent.get(pane)) and prev[0] == sig:
-            del last_sent[pane]
+        if pane and (prev := st.last_sent.get(pane)) and prev[0] == sig:
+            del st.last_sent[pane]
 
     def _too_late(name: str, e: dict) -> Response:
         said = {OB.DELIVERED: "the session already has that message",
@@ -1983,7 +1937,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     def _busy(name: str, mid: str, why: str, changed: bool = False) -> Response:
         """A queued message that can not be taken back now: 409 busy, with why. nothing was changed unless `changed` says the Up went in."""
-        e = outbox.get(name, mid)
+        e = st.outbox.get(name, mid)
         tail = "the message is kept as failed; check the terminal" if changed else "nothing was changed"
         return JSONResponse({"ok": False, "busy": True, "state": e["state"] if e else None, "error": f"busy: {why}; {tail}",
                              "message": _view(name, mid)}, status_code=409)
@@ -2019,8 +1973,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         """What sala typed into this session's pane in the last LINE_PATIENCE s: outbox messages (a delivered one too, so that its line
         is not taken for a later one with the same words) and what api/s/<pid>/send typed."""
         since = int(time.time() * 1000) - int(LINE_PATIENCE * 1000)
-        typed = [e for e in outbox.entries(name) if e["state"] in (OB.QUEUED, OB.DELIVERED) and _same_run(s, e)]
-        typed += [{**d, "id": f"direct-{i}", "state": None} for i, d in enumerate(typed_direct.get(s.pane_id, []))
+        typed = [e for e in st.outbox.entries(name) if e["state"] in (OB.QUEUED, OB.DELIVERED) and _same_run(s, e)]
+        typed += [{**d, "id": f"direct-{i}", "state": None} for i, d in enumerate(st.typed_direct.get(s.pane_id, []))
                   if d["sessionId"] == s.session_id]
         return [e for e in typed if (e.get("sentAt") or 0) > since]
 
@@ -2062,18 +2016,18 @@ def create_app(settings: Settings | None = None) -> Starlette:
         pane = s.pane_id
         if not pane or s.sleeping or not s.pid:
             return _busy(name, mid, _pane_busy_why("pane"))
-        async with pump_locks.setdefault(name, asyncio.Lock()), send_locks.setdefault(pane, asyncio.Lock()):
+        async with st.pump_locks.setdefault(name, asyncio.Lock()), st.send_locks.setdefault(pane, asyncio.Lock()):
             deadline = time.monotonic() + TAKE_BACK_LINE_WAIT
             while True:
                 await _track(name, s)    # a message the transcript already shows is the session's
-                e = outbox.get(name, mid)
+                e = st.outbox.get(name, mid)
                 if e is None:
                     return _err(404, "no such message")
                 if e["state"] in (OB.HELD, OB.FAILED, OB.WITHDRAWN):
                     return None      # not in the pane (any more): the caller withdraws it
                 if e["state"] != OB.QUEUED:
                     return _too_late(name, e)
-                queued = sorted((x for x in outbox.entries(name) if x["state"] == OB.QUEUED and _same_run(s, x)), key=lambda x: x.get("sentAt") or 0)
+                queued = sorted((x for x in st.outbox.entries(name) if x["state"] == OB.QUEUED and _same_run(s, x)), key=lambda x: x.get("sentAt") or 0)
                 if mid not in {x["id"] for x in queued}:
                     return _busy(name, mid, "the message went to an earlier run of this session")
                 path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
@@ -2119,7 +2073,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
             def settle(ids, state: str, **fields) -> None:
                 for i in ids:
-                    outbox.update(name, i, state=state, **fields)
+                    st.outbox.update(name, i, state=state, **fields)
 
             unsent = {"reason": None, "detail": "", "pasted": False, "sentAt": None, "pid": None, "procStart": None}
             try:
@@ -2138,20 +2092,20 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 if not popped and not taken and not extra and state != "text":
                     settle(pulled, OB.QUEUED)
                     if state != "empty":      # a box that can not be seen may hold them: the sender does not clear what it finds there
-                        outbox.update(name, mid, keptBox=pane)
+                        st.outbox.update(name, mid, keptBox=pane)
                     return _busy(name, mid, "the Up took nothing back")
                 settle(taken, OB.QUEUED)       # the session's now: the transcript check marks them delivered
                 if mid in popped:
                     settle([mid], OB.WITHDRAWN, reason=None, detail="")
                 extras: list[str] = []
                 for text in extra:      # queued but not in the look's queue: it came back too, so it is typed again
-                    known = next((x["id"] for x in outbox.entries(name) if x["state"] == OB.QUEUED and x["id"] not in pulled + extras
+                    known = next((x["id"] for x in st.outbox.entries(name) if x["state"] == OB.QUEUED and x["id"] not in pulled + extras
                                   and OB.norm_text(x["text"]) == OB.norm_text(text)), None)
                     # a listed message whose enqueue line was written late is held in its own place; another joins at the end, as it was typed
-                    extras.append(known or outbox.add(name, text, [])[0]["id"])
+                    extras.append(known or st.outbox.add(name, text, [])[0]["id"])
                 # sala's other messages that no line speaks of: the Up may have pulled them too
                 others = [x for x in await _unshown(path, s, queued) if x["id"] not in pulled + extras
-                          and outbox.get(name, x["id"])["state"] == OB.QUEUED]
+                          and st.outbox.get(name, x["id"])["state"] == OB.QUEUED]
                 back = [i for i in popped if i != mid] + extras      # list order is the order they were typed
                 shown = T.shown_text(box) if state == "text" else ""
                 above, below = T.box_hidden(captured) if state == "text" else (False, False)
@@ -2163,7 +2117,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 if state == "text" and (folded or above) and not below:
                     named = dict(wanted)
                     order = OB.pop_order(ops, [(i, named[i]) for i in popped] + [(i, OB.norm_text(t)) for i, t in zip(extras, extra)])
-                    matched = order is not None and OB.box_matches(shown, [outbox.get(name, i)["text"] for i in order], above)
+                    matched = order is not None and OB.box_matches(shown, [st.outbox.get(name, i)["text"] for i in order], above)
                     if matched and above:      # rows out of view: only when no message typed lately may be among them unnamed
                         unshown = await _unshown(path, s, _typed_lately(name, s))
                         matched = not left and not others and not [x for x in unshown if x["id"] not in extras]
@@ -2173,16 +2127,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
                         _log_cleared(s, shown, "leaving")
                     lost = back + left + [x["id"] for x in others]
                     if not lost and mid not in popped and shown:      # nothing of sala's to hang it on: what can be seen is kept
-                        lost = [outbox.add(name, shown, [])[0]["id"]]
+                        lost = [st.outbox.add(name, shown, [])[0]["id"]]
                     settle(lost, OB.FAILED, error=TAKE_BACK_UNREAD, keptBox=pane, **unsent)
-                    outbox.update(name, mid, keptBox=pane)      # on disk, so that no sender clears this line, even after a restart
+                    st.outbox.update(name, mid, keptBox=pane)      # on disk, so that no sender clears this line, even after a restart
                     if mid in popped:      # the answer says withdrawn, and the message is in that line too: told on the page, with its text
-                        x, _new = outbox.add(name, outbox.get(name, mid)["text"], [])
-                        outbox.update(name, x["id"], state=OB.FAILED, error=TAKE_BACK_STILL_THERE, keptBox=pane)
+                        x, _new = st.outbox.add(name, st.outbox.get(name, mid)["text"], [])
+                        st.outbox.update(name, x["id"], state=OB.FAILED, error=TAKE_BACK_STILL_THERE, keptBox=pane)
                     log.warning("outbox: %s: the input box could not be read whole after a take-back; left as it is, %d messages failed, text kept",
                                 name, len(lost))
                 else:
-                    cands = ([outbox.get(name, i)["text"] for i in popped] + extra + [outbox.get(name, i)["text"] for i in left]
+                    cands = ([st.outbox.get(name, i)["text"] for i in popped] + extra + [st.outbox.get(name, i)["text"] for i in left]
                              + [x["text"] for x in others])
                     # a box that matched leaves nothing over, and nothing else of sala's can be in it
                     found, rest = ([False] * len(cands), []) if matched else OB.box_parts(shown, cands)
@@ -2192,7 +2146,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                     keep = bool(left)      # whether the box's text goes into the cleared-text log before it is cleared
                     # nothing was queued any more: the Up recalls an old prompt, which is no lost text when the session has it
                     if rest and not (popped or extra or left or any(found)):
-                        had = {OB.norm_text(outbox.get(name, i)["text"]) for i in taken}
+                        had = {OB.norm_text(st.outbox.get(name, i)["text"]) for i in taken}
                         rest = [x for x in rest if OB.norm_text(x) not in had]
                         if rest:
                             keep = True
@@ -2202,8 +2156,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
                     if shown and (keep or rest or above):      # rows out of view were never read: what could be seen is logged
                         _log_cleared(s, shown)
                     for text in rest:
-                        x, _new = outbox.add(name, text, [])
-                        outbox.update(name, x["id"], state=OB.FAILED, error=TAKE_BACK_STRAY)
+                        x, _new = st.outbox.add(name, text, [])
+                        st.outbox.update(name, x["id"], state=OB.FAILED, error=TAKE_BACK_STRAY)
                     if rest:
                         log.warning("outbox: %s: %d pieces of text in the input box after a take-back are no message taken back; kept as failed",
                                     name, len(rest))
@@ -2220,14 +2174,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 await _release(name, s, locked=True)
             finally:
                 for i in pulled:      # nothing stays `typing`: that would stop the session's sender
-                    x = outbox.get(name, i)
+                    x = st.outbox.get(name, i)
                     if x is not None and x["state"] == OB.TYPING:
-                        outbox.update(name, i, state=OB.FAILED, error="the take-back stopped half way; check the terminal before sending this again", **unsent)
-                outbox_kick.set()
+                        st.outbox.update(name, i, state=OB.FAILED, error="the take-back stopped half way; check the terminal before sending this again", **unsent)
+                st.outbox_kick.set()
             if mid in popped:
                 return None
             if mid in taken:
-                return _too_late(name, outbox.get(name, mid))
+                return _too_late(name, st.outbox.get(name, mid))
             return _busy(name, mid, "the result could not be confirmed", changed=True)
 
     async def outbox_cancel(request: Request) -> Response:
@@ -2241,7 +2195,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if not name:
             return _err(404, "no such message")
         mid = request.path_params["mid"]
-        e = outbox.get(name, mid)
+        e = st.outbox.get(name, mid)
         if e is None:
             return _err(404, "no such message")
         pane = None
@@ -2258,13 +2212,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
             if refusal is not None:
                 return refusal
         try:
-            e = outbox.withdraw(name, mid)
+            e = st.outbox.withdraw(name, mid)
         except OB.NotFound:
             return _err(404, "no such message")
         except OB.TooLate as late:
             return _too_late(name, late.entry)
         _forget_sent(pane, sig)
-        return JSONResponse({"ok": True, "message": _view(name, e["id"]), "messages": OB.public(outbox.entries(name))}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"ok": True, "message": _view(name, e["id"]), "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})
 
     async def outbox_edit(request: Request) -> Response:
         """Edit a held, failed or queued message: the old one is withdrawn first (a queued one is taken back out of the pane's queue, _take_back),
@@ -2286,7 +2240,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if isinstance(got, Response):
             return got
         text, names, _paths = got
-        old = outbox.get(name, request.path_params["mid"])
+        old = st.outbox.get(name, request.path_params["mid"])
         if old is None:
             return _err(404, "no such message")
         reply = old.get("reply")   # an edited reply still answers its line
@@ -2304,14 +2258,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
             if refusal is not None:
                 return refusal
         try:
-            outbox.withdraw(name, old["id"])
+            st.outbox.withdraw(name, old["id"])
         except OB.TooLate as late:
             return _too_late(name, late.entry)
         try:
             view = await _enqueue(name, s, text, names, None, reply)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
-        return JSONResponse({"ok": True, "message": view, "withdrawn": old["id"], "messages": OB.public(outbox.entries(name))}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"ok": True, "message": view, "withdrawn": old["id"], "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})
 
     async def stop_bang(request: Request) -> Response:
         """Stop the `!` command running in the session's pane: Escape, and, if the command still runs STOP_WAIT
@@ -2336,7 +2290,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             bang = await run_in_threadpool(TR.bang_running, path) if path else None
             return bool(bang) and await _bang_screen(pane, bang) is not None
 
-        async with send_locks.setdefault(pane, asyncio.Lock()):
+        async with st.send_locks.setdefault(pane, asyncio.Lock()):
             try:
                 if await _own_pane(s) != pane:
                     return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent")
@@ -2370,8 +2324,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         pane = s.pane_id
         if not pane:
             return no(409, SN.NO_PANE)
-        async with send_locks.setdefault(pane, asyncio.Lock()):
-            if time.monotonic() - sent_now.get(pane, float("-inf")) < SEND_NOW_WINDOW:
+        async with st.send_locks.setdefault(pane, asyncio.Lock()):
+            if time.monotonic() - st.sent_now.get(pane, float("-inf")) < SEND_NOW_WINDOW:
                 return no(409, SN.JUST_PRESSED)
             try:
                 reason, _detail = await _readiness(s, pane)
@@ -2383,7 +2337,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                     why = await run_in_threadpool(SN.transcript_refusal, path)
                 if why:
                     return no(409, why)
-                sent_now[pane] = time.monotonic()   # before the keys: a press that failed or was cut off may still have reached the pane
+                st.sent_now[pane] = time.monotonic()   # before the keys: a press that failed or was cut off may still have reached the pane
                 await T.send_now_chord(settings, pane)
             except T.TmuxError as e:
                 return _err(502, SN.TMUX_FAILED.format(detail=e), code=SN.CODES[SN.TMUX_FAILED], detail=str(e))
@@ -2425,7 +2379,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(502, f"tmux failed: {e}")
         return JSONResponse({"ok": True, "sent": key})
 
-    keylog = KL.KeyLog(settings.state_dir / KL.FILE_NAME)
 
     async def shell_keylog(request: Request) -> Response:
         """The Shell terminal's key log (keylog.py): what the keyboard sends to the frame, to find why the Hangul/English key does nothing.
@@ -2447,13 +2400,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if not isinstance(body, list) or len(body) > KL.MAX_EVENTS:
             return _err(400, f"body must be a JSON list of at most {KL.MAX_EVENTS} events")
         try:
-            n = await run_in_threadpool(keylog.append, KL.clean_all(body))
+            n = await run_in_threadpool(st.keylog.append, KL.clean_all(body))
         except OSError as e:
             return _err(500, f"could not write the key log: {e.strerror or e}")
         return JSONResponse({"ok": True, "n": n})
 
     async def get_prefs(request: Request) -> Response:
-        prefs = {k: v for k, v in (await run_in_threadpool(_read_prefs, prefs_path)).items() if k != "displayNames"}   # the names are in /api/account, each for its own address
+        prefs = {k: v for k, v in (await run_in_threadpool(_read_prefs, st.prefs_path)).items() if k != "displayNames"}   # the names are in /api/account, each for its own address
         if not await run_in_threadpool(owners.is_owner, request):
             prefs = {**prefs, "v3Advanced": False}   # Advanced is the owner's (owner.py): another account never reads it as on, whatever the file holds
         return JSONResponse(prefs, headers={"Cache-Control": "no-store"})
@@ -2479,13 +2432,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # card order) keep the order they came in; the answer's own check comes after the write
         if "v3Advanced" in patch and not await run_in_threadpool(owners.is_owner, request):
             return OW.refusal()   # the saved Advanced setting is the owner's to change (owner.py)
-        async with prefs_lock:
-            prefs = await run_in_threadpool(_read_prefs, prefs_path)
+        async with st.prefs_lock:
+            prefs = await run_in_threadpool(_read_prefs, st.prefs_path)
             prefs.update(patch)
             if len(json.dumps(prefs, ensure_ascii=False).encode()) > PREFS_MAX_BYTES:
                 return _err(413, "prefs too large")
             try:
-                await run_in_threadpool(_write_prefs, prefs_path, prefs)
+                await run_in_threadpool(_write_prefs, st.prefs_path, prefs)
             except OSError as e:
                 return _err(500, f"could not save prefs: {e.strerror or e}")
         is_owner = await run_in_threadpool(owners.is_owner, request)
@@ -2517,10 +2470,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # a Slack agent is read in Slack and has no read-marker row (unread.py): opening it moves nothing and writes nothing.
         # Its surface comes from the registry row or the roles entry, the two places the session list reads it from
         await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
-        role = (await roles.get()).get(found.name) or {}
+        role = (await st.roles.get()).get(found.name) or {}
         if found.surface == "slack" or role.get("surface") == "slack":
             return JSONResponse({"ok": True, "name": found.name, "moved": False}, headers={"Cache-Control": "no-store"})
-        moved = await run_in_threadpool(read_state.mark_read, found.name, found.cwd, found.session_id)
+        moved = await run_in_threadpool(st.read_state.mark_read, found.name, found.cwd, found.session_id)
         return JSONResponse({"ok": True, "name": found.name, "moved": moved}, headers={"Cache-Control": "no-store"})
 
     # THE NEW SESSION FORM (spawn.py has the shapes, the argv and the
@@ -2541,11 +2494,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
     async def spawn_options(request: Request) -> Response:
         # what an empty lane, model or effort follows (the form says "use default (<value>)"); "" = could not be read.
         # The project list and the three readings are asked together, so the slowest of them is the wait, not their sum
-        projects, lane, claude = await asyncio.gather(pages.get(), lane_default(), run_in_threadpool(SP.claude_defaults, settings.claude_dir))
+        projects, lane, claude = await asyncio.gather(st.pages.get(), lane_default(), run_in_threadpool(SP.claude_defaults, settings.claude_dir))
         defaults = {"lane": lane, **claude}
         return JSONResponse({"projects": projects, "dirs": settings.page_dirs, "lanes": spawn_lanes(), "efforts": list(SP.EFFORTS),
                              "models": list(SP.MODELS), "defaults": defaults,
-                             "nameMax": SP.NAME_MAX, "mandateMax": SP.MANDATE_MAX, "error": pages.error},
+                             "nameMax": SP.NAME_MAX, "mandateMax": SP.MANDATE_MAX, "error": st.pages.error},
                             headers={"Cache-Control": "no-store"})
 
     async def suggest_name(args: list[str]) -> tuple[str | None, tuple[int, str] | None]:
@@ -2603,7 +2556,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         if ref.board and route is None:
             return JSONResponse({"ok": False, "code": "not-found", "error": f"{raw} is on no board this machine reads"}, status_code=404, headers={"Cache-Control": "no-store"})
         other = route.board if route else None
-        rep = await run_in_threadpool(stackshot.item_facts, sid, other)
+        rep = await run_in_threadpool(st.stackshot.item_facts, sid, other)
         rows = rep.data.get("items") if rep.status == 200 and isinstance(rep.data, dict) else None
         if not isinstance(rows, dict):
             status, body = PP.failure(rep, "item")
@@ -2633,9 +2586,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         req = SP.validate(body, settings.page_dirs, spawn_lanes())
         if isinstance(req, tuple):
             return _err(*req)
-        if spawn_lock.locked():
+        if st.spawn_lock.locked():
             return JSONResponse({"ok": False, "code": "busy", "error": "a spawn is already in flight; wait for its answer"}, status_code=409)
-        async with spawn_lock:
+        async with st.spawn_lock:
             cmd = SP.resolve_cmd(settings.sala_cmd)
             if req.side and not req.name:   # a blank name on a side conversation: sala suggests one (<prefix>-side-<word><nn>)
                 name, bad = await suggest_name(["--side", "--fork-of", req.fork_of] if req.fork_of else ["--side", "--project", req.project])
@@ -2707,7 +2660,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         v = PP.validate_query(dict(request.query_params))
         if isinstance(v[0], int):
             return _err(*v)
-        rep = await run_in_threadpool(stackshot.projects, *v)
+        rep = await run_in_threadpool(st.stackshot.projects, *v)
         data = PP.clean_projects(rep.data) if rep.status == 200 else None
         if data is None:
             if rep.status == 200:
@@ -2723,19 +2676,19 @@ def create_app(settings: Settings | None = None) -> Starlette:
         req = PP.validate_new(body, settings.page_dirs)
         if isinstance(req, tuple):
             return _err(*req)
-        if project_jobs.running():
+        if st.project_jobs.running():
             return JSONResponse({"ok": False, "code": "busy", "error": "a project is being made already; wait for its answer"}, status_code=409)
 
         def work() -> tuple[int, dict]:
-            rep = stackshot.new_project(req)
+            rep = st.stackshot.new_project(req)
             if rep.status == 200 and isinstance(rep.data, dict):
                 return 200, PP.project_success(rep)
             return PP.failure(rep, "project")
 
-        return JSONResponse({"ok": True, "job": project_jobs.start(work)}, status_code=202)
+        return JSONResponse({"ok": True, "job": st.project_jobs.start(work)}, status_code=202)
 
     async def spawn_project_job(request: Request) -> Response:
-        job = project_jobs.get((request.query_params.get("id") or "").strip())
+        job = st.project_jobs.get((request.query_params.get("id") or "").strip())
         if job is None:
             return _err(404, "no such job (the app restarted, or it is over an hour old); look for the project in the list")
         return JSONResponse(job, headers={"Cache-Control": "no-store"})
@@ -2747,7 +2700,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         req = PP.validate_list(body, settings.page_dirs)
         if isinstance(req, tuple):
             return _err(*req)
-        rep = await run_in_threadpool(stackshot.list_project, req)
+        rep = await run_in_threadpool(st.stackshot.list_project, req)
         if rep.status == 200 and isinstance(rep.data, dict):
             return JSONResponse(PP.project_success(rep))
         status, out = PP.failure(rep, "list")
@@ -2760,7 +2713,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         req = PP.validate_agent(body, settings.page_dirs)
         if isinstance(req, tuple):
             return _err(*req)
-        rep = await run_in_threadpool(stackshot.add_agent, req)
+        rep = await run_in_threadpool(st.stackshot.add_agent, req)
         if rep.status == 200 and isinstance(rep.data, dict):
             return JSONResponse(PP.project_success(rep))
         status, out = PP.failure(rep, "agent")
@@ -2769,11 +2722,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
     # One board item for the v3 item panel (itempanel.py); nothing in either page calls it yet. GET only (the router answers 405 to
     # the rest); the key is checked before it reaches a URL, so a bad one costs no request to the board.
     async def get_v3_item(request: Request) -> Response:
-        status, body = await run_in_threadpool(item_reader.read, request.path_params["key"], request.query_params.get("ref"), request.query_params.get("home") == "1")
+        status, body = await run_in_threadpool(st.item_reader.read, request.path_params["key"], request.query_params.get("ref"), request.query_params.get("home") == "1")
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
     # One canvas for the item sheet's inline view (previewpanel.py), read from the board of the item named by ?ref= (the home board with none).
     async def get_v3_canvas(request: Request) -> Response:
-        status, body = await run_in_threadpool(canvas_reader.read, request.path_params["n"], request.query_params.get("ref"), request.query_params.get("home") == "1")
+        status, body = await run_in_threadpool(st.canvas_reader.read, request.path_params["n"], request.query_params.get("ref"), request.query_params.get("home") == "1")
         return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
     # The color tool's saved combinations (colors.py; the panel is the pinned static/colortool.js): proxied to stackshot's one list with sala's
     # pass (or this machine's token) and the label sala-web, which this server sets (the browser sends a name and the 14 colors, or an id); not
@@ -2792,7 +2745,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return body
 
     async def get_colors_combos(request: Request) -> Response:
-        return colors_reply(*CLR.answer(await run_in_threadpool(color_calls.list)))
+        return colors_reply(*CLR.answer(await run_in_threadpool(st.color_calls.list)))
 
     async def post_colors_combos(request: Request) -> Response:
         body = await colors_body(request)
@@ -2801,7 +2754,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         req = CLR.validate_save(body)
         if isinstance(req, tuple):
             return colors_reply(*req)
-        return colors_reply(*CLR.answer(await run_in_threadpool(color_calls.save, req)))
+        return colors_reply(*CLR.answer(await run_in_threadpool(st.color_calls.save, req)))
 
     async def post_colors_combos_delete(request: Request) -> Response:
         body = await colors_body(request)
@@ -2810,7 +2763,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         req = CLR.validate_delete(body)
         if isinstance(req, tuple):
             return colors_reply(*req)
-        return colors_reply(*CLR.answer(await run_in_threadpool(color_calls.delete, req)))
+        return colors_reply(*CLR.answer(await run_in_threadpool(st.color_calls.delete, req)))
 
     async def spawn_status(request: Request) -> Response:
         # Not behind owned(): POST /api/wake is open to every account, so its page follows the wake here. An account that is not the owner
@@ -2831,17 +2784,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(404, "no such operation")
         return JSONResponse(rec, headers={"Cache-Control": "no-store"})
 
-    # The debug logs (temporary, Wed Oct 14th 2026; debuglog.py): "timing" (timingdebug.py, README "Timing": where a
-    # page load's milliseconds went); the input debug and the paste probe (Fri Oct 30th 2026, retired the same day) also used them. A page
-    # posts records, batched, with the same origin and content-type guards as send and prefs; the maintainer reads the
-    # tail over the unix socket (the timing log's as one readable line a record, ?raw=1 for the JSON lines). Remove a
-    # log's entry here and its module with the rest of that debug; the two handlers and their routes go with the last
-    # one.
-    debug_logs = {"timing": DL.DebugLog(settings.state_dir / TD.LOG_NAME)}
-    debug_lock = asyncio.Lock()
 
     async def post_debug(request: Request) -> Response:
-        log = debug_logs.get(request.path_params["kind"])
+        log = st.debug_logs.get(request.path_params["kind"])
         if not log:
             return _err(404, "no such debug log")
         if _cross_origin(request):
@@ -2860,7 +2805,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         events = DL.events_of(body)
         if isinstance(events, str):
             return _err(400, events)
-        async with debug_lock:
+        async with st.debug_lock:
             try:
                 await run_in_threadpool(log.append, events)
             except OSError as e:
@@ -2869,7 +2814,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def get_debug(request: Request) -> Response:
         kind = request.path_params["kind"]
-        log = debug_logs.get(kind)
+        log = st.debug_logs.get(kind)
         if not log:
             return _err(404, "no such debug log")
         try:
@@ -2898,7 +2843,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
                     pass
         SP.prune_mandates(settings.mandates_dir, UPLOAD_MAX_AGE_DAYS)  # a spawned session read its mandate long ago
 
-    thread_cache: dict = {}
 
     async def api_chat_thread(request: Request) -> Response:
         # the chat session's own thread (chatthread.py): read-only. The session is the one SALA_CHAT_SESSION names and no other (nothing of the request names a
@@ -2921,7 +2865,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             # the replies an open ready line keeps out (chatpage.held_by_ready), read on every request: a reload before the press hides them too
             path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
             return CP.held_by_ready(MO.read_lines(settings.motion_dir, name), path, sess is not None and sess.status in ("busy", "waiting"),
-                                    chat_cache.setdefault("replies", {}), owner_name())
+                                    st.chat_cache.setdefault("replies", {}), owner_name())
         if entry is not None:   # one message a Search result names, kept back or not (chatthread.entry_answer)
             try:
                 doc = await run_in_threadpool(lambda: CTH.entry_answer(
@@ -2932,7 +2876,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         try:
             doc = await run_in_threadpool(lambda: CTH.answer(
                 name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
-                host=host, cache=thread_cache, rest=rest, hold=hold()))
+                host=host, cache=st.thread_cache, rest=rest, hold=hold()))
         except TR.BadCursor as e:
             return _err(400, str(e))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
@@ -2947,7 +2891,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # paths the menu's rows go to when a source is set. Read-only, no-store; a source that fails is a null email, never an error.
         doc = await run_in_threadpool(account.answer, request.headers.get("cookie"))
         if doc.get("email"):
-            doc["name"] = display_name(await run_in_threadpool(_read_prefs, prefs_path), doc["email"])   # the header's name: the saved one, else the address before the @
+            doc["name"] = display_name(await run_in_threadpool(_read_prefs, st.prefs_path), doc["email"])   # the header's name: the saved one, else the address before the @
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def put_account_name(request: Request) -> Response:
@@ -2972,8 +2916,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         email = (await run_in_threadpool(account.answer, request.headers.get("cookie"))).get("email")
         if not email:
             return _err(403, "not signed in")
-        async with prefs_lock:
-            prefs = await run_in_threadpool(_read_prefs, prefs_path)
+        async with st.prefs_lock:
+            prefs = await run_in_threadpool(_read_prefs, st.prefs_path)
             names = dict(prefs.get("displayNames") or {})
             if name:
                 names[email.lower()] = name
@@ -2983,7 +2927,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             if len(json.dumps(prefs, ensure_ascii=False).encode()) > PREFS_MAX_BYTES:
                 return _err(413, "prefs too large")
             try:
-                await run_in_threadpool(_write_prefs, prefs_path, prefs)
+                await run_in_threadpool(_write_prefs, st.prefs_path, prefs)
             except OSError as e:
                 return _err(500, f"could not save the name: {e.strerror or e}")
         return JSONResponse({"ok": True, "name": display_name(prefs, email)}, headers={"Cache-Control": "no-store"})
@@ -3092,19 +3036,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/debug/{kind}", owned(post_debug), methods=["POST"]),
         Mount("/static", static_app, name="static"),
     ]
-    vouching = VCH.Vouching(settings.sala_state_dir / VCH.FILE_NAME, VCH.make_poster(settings.stackshot_url))
-    vouch_paths: dict[tuple[str, str], Path] = {}
-    vouch_stop = asyncio.Event()
 
     def _vouch_path(s: S.Session) -> Path | None:
         key = (s.cwd, s.session_id)
-        path = vouch_paths.get(key)
+        path = st.vouch_paths.get(key)
         if path is None or not path.is_file():
             path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)   # a miss globs every project folder
-            if len(vouch_paths) > 500:
-                vouch_paths.clear()
+            if len(st.vouch_paths) > 500:
+                st.vouch_paths.clear()
             if path:
-                vouch_paths[key] = path
+                st.vouch_paths[key] = path
         return path
 
     def _vouch_targets(r: dict) -> list[VCH.Target]:
@@ -3114,20 +3055,18 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def vouch_loop() -> None:
         """Said-vouch (vouch.py): the owner's typed messages in the front agents' transcripts, told to the board. Never raises, never blocks the loop."""
-        while not shutting_down.is_set():
+        while not st.shutting_down.is_set():
             try:
-                if said_vouch() and time.monotonic() >= vouching.wait_until:
-                    r = await roles.get()
-                    await run_in_threadpool(lambda: vouching.cycle(_vouch_targets(r)))
+                if said_vouch() and time.monotonic() >= st.vouching.wait_until:
+                    r = await st.roles.get()
+                    await run_in_threadpool(lambda: st.vouching.cycle(_vouch_targets(r)))
             except Exception as e:
                 log.warning("said-vouch: %s", type(e).__name__)
             try:
-                await asyncio.wait_for(vouch_stop.wait(), VCH.CYCLE_S)
+                await asyncio.wait_for(st.vouch_stop.wait(), VCH.CYCLE_S)
             except asyncio.TimeoutError:
                 pass
 
-    ready_marker = RA.Marker(settings.state_dir / "ready-auto.json")
-    ready_stop = asyncio.Event()
 
     async def _ready_auto_tick() -> None:
         """One look at the chat session's ready rows (readyauto.py), with the switch on (config.ready_auto): a row the chat has answered leaves the list for
@@ -3151,13 +3090,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return
         # from here to the outbox's add there is no await that lets another tap in
         taps = _ready_taps(name)
-        tapped = {(e["reply"]["text"], e["reply"]["at"]) for e in outbox.entries(name) if (e.get("reply") or {}).get("ready")}
-        row, done = RA.pick([m for m in doc.get("motion", []) if "ready" in m], ready_marker, tapped, any(taps.values()))
+        tapped = {(e["reply"]["text"], e["reply"]["at"]) for e in st.outbox.entries(name) if (e.get("reply") or {}).get("ready")}
+        row, done = RA.pick([m for m in doc.get("motion", []) if "ready" in m], st.ready_marker, tapped, any(taps.values()))
         for key in done:
-            ready_marker.mark(key)
+            st.ready_marker.mark(key)
         if row is None:
             return
-        ready_marker.mark(RA.row_key(row))   # before the send: whatever becomes of the turn, the row is never sent twice
+        st.ready_marker.mark(RA.row_key(row))   # before the send: whatever becomes of the turn, the row is never sent twice
         item = row.get("item") if isinstance(row.get("item"), dict) else None
         text = OB.ready_tap_text(row["text"], OB.ready_when(row["ready"], time.time(), TZ.zone()), (item.get("ref") or item.get("id")) if item else None, auto=True)
         reply = _reply_ref(name, {"text": row["text"], "at": row["at"], "ready": row["ready"]}, text)
@@ -3171,13 +3110,13 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def ready_auto_loop() -> None:
         """Sends the chat session's ready rows by itself and removes the answered ones (`_ready_auto_tick`). Never raises."""
-        while not shutting_down.is_set():
+        while not st.shutting_down.is_set():
             try:
                 await _ready_auto_tick()
             except Exception as e:
                 log.warning("ready-auto: %s: %s", type(e).__name__, " ".join(str(e).split())[:200])
             try:
-                await asyncio.wait_for(ready_stop.wait(), READY_AUTO_TICK)
+                await asyncio.wait_for(st.ready_stop.wait(), READY_AUTO_TICK)
             except asyncio.TimeoutError:
                 pass
 
@@ -3189,10 +3128,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         vouch_task = asyncio.create_task(vouch_loop())
         ready_task = asyncio.create_task(ready_auto_loop())
         yield
-        shutting_down.set()
-        outbox_kick.set()
-        vouch_stop.set()
-        ready_stop.set()
+        st.shutting_down.set()
+        st.outbox_kick.set()
+        st.vouch_stop.set()
+        st.ready_stop.set()
         ready_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await ready_task
@@ -3204,21 +3143,21 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     app = Starlette(routes=routes, lifespan=lifespan)
     app.state.settings = settings
-    app.state.shutting_down = shutting_down
+    app.state.shutting_down = st.shutting_down
     app.state.build_version = build_version
     app.state.styles_version = styles_version
-    app.state.quota = quota
-    app.state.credit = credit
-    app.state.spend = spend
-    app.state.usage = usage
-    app.state.board = board
-    app.state.your_move = your_move_cache
-    app.state.item_reader = item_reader
-    app.state.canvas_reader = canvas_reader
-    app.state.schedules = schedules
-    app.state.outbox = outbox
+    app.state.quota = st.quota
+    app.state.credit = st.credit
+    app.state.spend = st.spend
+    app.state.usage = st.usage
+    app.state.board = st.board
+    app.state.your_move = st.your_move_cache
+    app.state.item_reader = st.item_reader
+    app.state.canvas_reader = st.canvas_reader
+    app.state.schedules = st.schedules
+    app.state.outbox = st.outbox
     app.state.ready_auto_tick = _ready_auto_tick
-    app.state.ready_marker = ready_marker
+    app.state.ready_marker = st.ready_marker
     app.state.app_signin = app_signin
     app.state.app_google = app_google
     app.state.account = account
