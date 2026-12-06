@@ -1,0 +1,220 @@
+#!/usr/bin/env bash
+# tests/regenpr.sh: the regeneration pull request (.github/scripts/regen-pr.sh, started by release.sh after a release; CONTRIBUTING.md, *Generated files*).
+# Everything runs in a locked temporary folder against a local bare repository standing for the remote, a stub `gh` on PATH that answers from files and logs
+# every call, and the generator stubbed (REGEN_CMD) except in case 9; no network, nothing of this checkout is written. The release.sh side (the hook is best
+# effort, detached, never changes the result) is in tests/release.sh.
+#   1. a listed file differs: ONE branch bot/regen-<short sha>, ONE `gh pr create` (title, body headings, ends `Release: auto`), one commit holding only the changed
+#      listed paths by the neutral identity, pushed plainly (a git shim records the push: no --force, no +refspec), the main branch untouched, no worktree or temp folder left
+#   2. no difference: no branch, no pull request, exit 0
+#   3. the generator also touches a path outside the list (or fails): exit 1, nothing committed or pushed, no pull request
+#   4. an open regen pull request is not duplicated (younger than the stale age: skipped, nothing pushed); an older one is closed and replaced by a new one
+#   5. a regen branch whose pull request is closed or merged is deleted; an open one's branch and a branch with no pull request at all stay
+#   6. never a loop: once the regen commit is on main a second run finds no difference
+#   7. a branch of this name with no pull request is reused when it holds the same tree, refused when it does not
+#   8. the pull request call fails: exit 1, the pushed branch stays for the next run
+#   9. the real generator: the pushed branch passes the single-writer check
+# Usage: bash tests/regenpr.sh
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+. "$ROOT/tests/lib.sh"
+T=$(mktemp -d) || exit 1
+exec 9>"$T/.lock"; flock 9   # the folder is in use while this runs (systemd-tmpfiles ageing honors the lock)
+trap 'rm -rf "$T"' EXIT
+export HOME=$T/home; mkdir -p "$HOME" "$T/tmp"
+export TMPDIR=$T/tmp
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0
+export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.invalid GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+SUBJECT="chore: regenerate the generated files"
+NEUTRAL_EMAIL="noreply@example.invalid"
+SCRIPT=${REGEN_PR_SCRIPT:-$ROOT/.github/scripts/regen-pr.sh}   # a no-op script stands in to show the cases fail without the real one
+
+# a git shim ahead of the real git: it appends the arguments of every push to $T/pushes and runs the real one
+REALGIT=$(command -v git)
+mkdir -p "$T/bin"
+cat > "$T/bin/git" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *" push "*|"push "*) echo "\$*" >> "$T/pushes" ;; esac
+exec "$REALGIT" "\$@"
+EOF
+# the stub gh: `pr list` answers $T/prs.json (what the test put there), `pr create` and `pr close` are logged ($T/ghcalls) and answered
+cat > "$T/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "gh $*" >> "$T/ghcalls"
+case "$1 $2" in
+    "pr list")   cat "$T/prs.json" ;;
+    "pr create") [ -e "$T/createfail" ] && exit 1
+                 while [ $# -gt 0 ]; do [ "$1" = --body-file ] && cp "$2" "$T/lastbody"; shift; done
+                 echo "https://github.com/o/r/pull/77" ;;
+    "pr close")  : ;;
+    *)           echo "unexpected gh $*" >> "$T/ghbad"; exit 1 ;;
+esac
+EOF
+chmod +x "$T/bin/git" "$T/bin/gh"
+export PATH="$T/bin:$PATH" T
+export REGEN_REPO=o/r
+
+# the stub generator: docs/subcommands.md = the parts one after the other; web/README.md likewise; tests/help-snapshots/ holds one file per part
+cat > "$T/stub.sh" <<'EOF'
+#!/usr/bin/env bash
+echo run >> "$STUB_RUNS"
+cat docs/subcommands/*.md > docs/subcommands.md
+cat web/readme/*.md > web/README.md
+mkdir -p tests/help-snapshots
+for f in docs/subcommands/*.md; do cp "$f" "tests/help-snapshots/$(basename "$f" .md).txt"; done
+[ -n "${STUB_STRAY:-}" ] && echo stray > "$STUB_STRAY"
+[ -n "${STUB_FAIL:-}" ] && exit 3
+true
+EOF
+export REGEN_CMD="bash $T/stub.sh" STUB_RUNS=$T/runs
+LISTTEXT=$'# the list\ndocs/subcommands.md\nweb/README.md\ntests/help-snapshot.txt\ntests/help-snapshots\n'
+
+# a fixture: a bare repo "remote.git" with main, and a work clone "w" where the script lives and runs
+mkfx() {  # <name>: $F = the fixture dir; main holds a part whose generated files are stale ($1 = stale) or current
+    F=$T/$1; rm -rf "$F"; mkdir -p "$F"
+    git init -q --bare -b main "$F/remote.git"
+    git clone -q "$F/remote.git" "$F/w" 2>/dev/null
+    ( cd "$F/w" || exit 1
+      git checkout -q -b main
+      mkdir -p .github/scripts docs/subcommands web/readme tests/help-snapshots
+      printf '%s' "$LISTTEXT" > .github/single-writer-files
+      cp "$SCRIPT" .github/scripts/regen-pr.sh 2>/dev/null
+      printf 'row one\n' > docs/subcommands/010-one.md; printf 'readme one\n' > web/readme/010-one.md
+      bash "$T/stub.sh"; : > "$T/runs"
+      git add -A; git commit -q -m "fixture: parts and their generated files"; git push -q origin main 2>/dev/null )
+    stale() { ( cd "$F/w" && printf 'row two\n' > docs/subcommands/020-two.md && git add -A && git commit -q -m "a part without its generated files" && git push -q origin main 2>/dev/null ); : > "$T/pushes"; }   # the fixture's own push is not the job's
+    : > "$T/runs"; : > "$T/pushes"; : > "$T/ghcalls"; rm -f "$T/ghbad" "$T/createfail" "$T/lastbody"; echo '[]' > "$T/prs.json"
+}
+main_tip() { git -C "$F/remote.git" rev-parse main; }
+branches() { git -C "$F/remote.git" for-each-ref --format='%(refname:short)' 'refs/heads/bot/regen-*' | tr '\n' ' '; }
+creates() { grep -c '^gh pr create' "$T/ghcalls" || true; }
+job() { ( cd "$F/w" && bash .github/scripts/regen-pr.sh origin 2>&1 ); }   # sets $?: use `out=$(job); rc=$?`
+prs() {  # <number> <state> <hours old> <branch>… → prs.json, one regen pull request per quadruple
+    local json="" n s h b now; now=$(date +%s)
+    while [ $# -ge 4 ]; do n=$1 s=$2 h=$3 b=$4; shift 4
+        json="$json${json:+,}{\"number\":$n,\"state\":\"$s\",\"headRefName\":\"$b\",\"createdAt\":\"$(date -u -d "@$((now - h * 3600))" +%FT%TZ)\"}"
+    done; echo "[$json]" > "$T/prs.json"
+}
+leftovers() { { git -C "$F/w" worktree list | tail -n +2; ls -A "$T/tmp"; } | tr '\n' ' '; }
+
+echo "== 1. a listed file differs: one branch, one pull request"
+mkfx c1; stale
+main_before=$(main_tip); short=$(git -C "$F/remote.git" rev-parse --short "$main_before")
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "regen: opened PR #77" && ok "exit 0 and the one line 'regen: opened PR #77'" || bad "rc=$rc $out"
+[ "$(branches)" = "bot/regen-$short " ] && ok "one branch, bot/regen-<short sha of main> (bot/regen-$short)" || bad "branches: $(branches)"
+[ "$(creates)" = 1 ] && grep -q -- "--head bot/regen-$short" "$T/ghcalls" && grep -q -- "--base main" "$T/ghcalls" && grep -qF -- "--title $SUBJECT" "$T/ghcalls" && ok "one gh pr create: head, base main, the title '$SUBJECT'" || bad "gh calls: $(cat "$T/ghcalls")"
+[ "$(main_tip)" = "$main_before" ] && ok "main is untouched (the change goes by the pull request)" || bad "main moved"
+body=$(cat "$T/lastbody" 2>/dev/null)
+[ "$(printf '%s\n' "$body" | grep '^## ' | tr '\n' '|')" = "## Why|## What changed|## Scope|## Verification|" ] && [ "$(printf '%s\n' "$body" | tail -1)" = "Release: auto" ] && [ "$(printf '%s\n' "$body" | wc -l)" -le 40 ] \
+    && ok "the body has Why, What changed, Scope, Verification, at most 40 lines, and ends 'Release: auto'" || bad "body: $body"
+has "$body" '`docs/subcommands.md`' && has "$body" 'tests/help-snapshots/020-two.txt' && ok "the body lists the changed files" || bad "body lists: $body"
+tip=$(git -C "$F/remote.git" rev-parse "bot/regen-$short")
+[ "$(git -C "$F/remote.git" log -1 --format=%s "$tip")" = "$SUBJECT" ] && [ "$(git -C "$F/remote.git" rev-parse "$tip^")" = "$main_before" ] && ok "one commit '$SUBJECT' directly on main's tip" || bad "commit: $(git -C "$F/remote.git" log -2 --format=%s "$tip" | tr '\n' '|')"
+[ "$(git -C "$F/remote.git" log -1 --format='%an <%ae>|%cn <%ce>' "$tip")" = "salamander contributors <$NEUTRAL_EMAIL>|salamander contributors <$NEUTRAL_EMAIL>" ] && ok "author and committer are the neutral identity" || bad "identity: $(git -C "$F/remote.git" log -1 --format='%an <%ae>|%cn <%ce>' "$tip")"
+files=$(git -C "$F/remote.git" diff-tree --no-commit-id --name-only -r "$tip" | sort | tr '\n' ' ')
+[ "$files" = "docs/subcommands.md tests/help-snapshots/020-two.txt " ] && ok "it holds the two changed generated paths only ($files)" || bad "files: $files"
+pushes=$(cat "$T/pushes")
+[ "$(wc -l < "$T/pushes" | tr -d ' ')" = 1 ] && ! has "$pushes" force && ! has "$pushes" " -f" && ! has "$pushes" "+" && has "$pushes" "HEAD:refs/heads/bot/regen-$short" && ok "one plain push ($pushes)" || bad "pushes: $pushes"
+[ -z "$(git -C "$F/w" status --porcelain)" ] && [ -z "$(leftovers)" ] && ok "the checkout is clean and no worktree or temporary folder is left" || bad "left: $(git -C "$F/w" status --porcelain) / $(leftovers)"
+
+echo "== 2. no difference: nothing"
+mkfx c2
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "regen: nothing to regenerate" && [ -z "$(branches)" ] && [ "$(creates)" = 0 ] && [ ! -s "$T/pushes" ] && ok "exit 0, 'nothing to regenerate', no branch, no pull request, no push" || bad "rc=$rc branches=$(branches) calls=$(cat "$T/ghcalls") $out"
+[ -z "$(leftovers)" ] && ok "no worktree or temporary folder is left" || bad "left: $(leftovers)"
+
+echo "== 3. a path outside the list, a failing generator: refused"
+mkfx c3; stale
+out=$(STUB_STRAY=docs/not-listed.md job); rc=$?
+[ "$rc" != 0 ] && has "$out" "docs/not-listed.md" && has "$out" "nothing was committed" && [ -z "$(branches)" ] && [ "$(creates)" = 0 ] && [ ! -s "$T/pushes" ] && ok "exit $rc, the stray path named, nothing pushed, no pull request, though listed files differed too" || bad "rc=$rc branches=$(branches) $out"
+out=$(STUB_STRAY=tests/help-snapshots-x job); rc=$?
+[ "$rc" != 0 ] && has "$out" "tests/help-snapshots-x" && ok "a sibling of a listed folder is outside the list" || bad "rc=$rc $out"
+out=$(STUB_FAIL=1 job); rc=$?
+[ "$rc" != 0 ] && has "$out" "generator failed" && [ -z "$(branches)" ] && [ "$(creates)" = 0 ] && ok "a failing generator: non-zero, nothing pushed" || bad "rc=$rc $out"
+[ -z "$(leftovers)" ] && ok "no worktree or temporary folder is left" || bad "left: $(leftovers)"
+
+echo "== 4. an open regen pull request is not duplicated"
+mkfx c4; stale
+prs 61 OPEN 1 bot/regen-abc1234
+git -C "$F/remote.git" branch bot/regen-abc1234 main
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "regen: skipped: PR #61" && [ "$(creates)" = 0 ] && [ ! -s "$T/pushes" ] && [ "$(branches)" = "bot/regen-abc1234 " ] && [ "$(wc -l < "$T/runs" | tr -d ' ')" = 0 ] \
+    && ok "an open one 1 hour old: exit 0, 'skipped: PR #61', no pull request, no push, the generator not even run" || bad "rc=$rc branches=$(branches) calls=$(cat "$T/ghcalls") $out"
+prs 61 OPEN 9 bot/regen-abc1234
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "regen: opened PR #77" && grep -q '^gh pr close 61 .*--delete-branch' "$T/ghcalls" && [ "$(creates)" = 1 ] \
+    && ok "one open 9 hours old (past the stale age of 6) is closed with its branch and replaced by one new pull request" || bad "rc=$rc calls=$(cat "$T/ghcalls") $out"
+
+echo "== 5. a regen branch whose pull request is closed or merged is deleted"
+mkfx c5; stale
+for b in bot/regen-aaa1111 bot/regen-bbb2222 bot/regen-ccc3333 bot/regen-ddd4444; do git -C "$F/remote.git" branch "$b" main; done
+prs 51 CLOSED 80 bot/regen-aaa1111  52 MERGED 70 bot/regen-bbb2222  53 OPEN 1 bot/regen-ccc3333
+out=$(job); rc=$?
+[ "$(branches)" = "bot/regen-ccc3333 bot/regen-ddd4444 " ] && ok "the closed and the merged one's branches are gone; the open one's and the one with no pull request stay ($(branches))" || bad "branches: $(branches) rc=$rc $out"
+mkfx c5b
+for b in bot/regen-aaa1111; do git -C "$F/remote.git" branch "$b" main; done
+prs 51 CLOSED 80 bot/regen-aaa1111
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "nothing to regenerate" && [ -z "$(branches)" ] && ok "the clean-up also runs when there is nothing to regenerate" || bad "rc=$rc branches=$(branches) $out"
+
+echo "== 6. never a loop: the regen commit on main finds no difference"
+mkfx c6; stale
+out=$(job); rc=$?
+short=$(git -C "$F/remote.git" rev-parse --short main)
+git -C "$F/remote.git" update-ref refs/heads/main "$(git -C "$F/remote.git" rev-parse bot/regen-$short)"   # the queue merged it
+prs 77 MERGED 1 "bot/regen-$short"
+: > "$T/ghcalls"; : > "$T/runs"
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "nothing to regenerate" && [ "$(creates)" = 0 ] && ok "the second run, on main with the regen commit: nothing to regenerate, no pull request" || bad "rc=$rc $out"
+[ -z "$(branches)" ] && ok "(and the merged regen branch is deleted)" || bad "branches: $(branches)"
+
+echo "== 7. a branch of this name with no pull request"
+mkfx c7; stale
+short=$(git -C "$F/remote.git" rev-parse --short main)
+out=$(job); rc=$?; : > "$T/ghcalls"; : > "$T/pushes"
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "regen: opened PR #77" && [ "$(creates)" = 1 ] && [ ! -s "$T/pushes" ] && ok "the same tree: the pull request is opened for the branch that is there, nothing pushed" || bad "rc=$rc pushes=$(cat "$T/pushes") $out"
+mkfx c7b; stale
+short=$(git -C "$F/remote.git" rev-parse --short main)
+git -C "$F/remote.git" branch "bot/regen-$short" main   # holds main's tree, not the regenerated one
+out=$(job); rc=$?
+[ "$rc" != 0 ] && has "$out" "other content" && [ "$(creates)" = 0 ] && ok "other content: refused, no pull request" || bad "rc=$rc $out"
+
+echo "== 8. the pull request call fails"
+mkfx c8; stale
+: > "$T/createfail"
+out=$(job); rc=$?
+[ "$rc" != 0 ] && has "$out" "gh pr create failed" && [ "$(branches)" = "bot/regen-$(git -C "$F/remote.git" rev-parse --short main) " ] && ok "non-zero, the line says so, the pushed branch stays for the next run" || bad "rc=$rc branches=$(branches) $out"
+rm -f "$T/createfail"
+
+echo "== 9. the real generator: the pushed branch passes the single-writer check"
+mkfx c9
+W=$F/w
+( cd "$W" || exit 1
+  git rm -q -r -f docs web tests .github/single-writer-files >/dev/null
+  mkdir -p .github tests docs web
+  cp "$ROOT/.github/single-writer-files" .github/; cp -r "$ROOT/.github/scripts" .github/
+  cp "$SCRIPT" .github/scripts/regen-pr.sh 2>/dev/null
+  cp -r "$ROOT/bin" "$ROOT/lib" .
+  # the parts and generated files come from git, not from this checkout's files: the suite map keeps part files off a suite line (they are `none` files)
+  git -C "$ROOT" archive HEAD tests/help-snapshot.sh tests/help-snapshot.txt tests/help-snapshots docs/subcommands docs/subcommands.md web/readme web/README.md | tar -x
+  git add -A; git commit -q -m "copy of the files involved"; git push -q origin main 2>/dev/null
+  printf '\nA line added to the first readme part for this test.\n' >> "web/readme/$(cd web/readme && LC_ALL=C ls *.md | head -1)"
+  git add -A; git commit -q -m "a part edited, the generated file left for the job"; git push -q origin main 2>/dev/null )
+unset REGEN_CMD
+out=$(job); rc=$?
+short=$(git -C "$F/remote.git" rev-parse --short main)
+[ "$rc" = 0 ] && has "$out" "regen: opened PR #77" && ok "exit 0, opened" || bad "rc=$rc $out"
+[ "$(git -C "$F/remote.git" diff-tree --no-commit-id --name-only -r "bot/regen-$short")" = "web/README.md" ] && ok "the commit holds web/README.md only (the one file that part makes)" || bad "files: $(git -C "$F/remote.git" diff-tree --no-commit-id --name-only -r "bot/regen-$short" | tr '\n' ' ')"
+git clone -q -b "bot/regen-$short" "$F/remote.git" "$F/v" 2>/dev/null
+out=$(cd "$F/v" && bash .github/scripts/single-writer.sh 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "single-writer: ok" && ok "single-writer.sh passes on the regen branch's tree" || bad "single-writer: rc=$rc $out"
+# and the same tree as a pull request merged: main with the commit, a second run finds nothing
+git -C "$F/remote.git" update-ref refs/heads/main "$(git -C "$F/remote.git" rev-parse "bot/regen-$short")"
+: > "$T/ghcalls"; prs 77 MERGED 1 "bot/regen-$short"
+out=$(job); rc=$?
+[ "$rc" = 0 ] && has "$out" "nothing to regenerate" && [ "$(creates)" = 0 ] && ok "with it merged, a second run (the release of the regen PR itself) opens nothing" || bad "second run: rc=$rc $out"
+
+[ -e "$T/ghbad" ] && bad "an unexpected gh call: $(cat "$T/ghbad")"
+[ "$fail" = 0 ] && echo "regenpr: pass" || echo "regenpr: FAIL"
+exit "$fail"
