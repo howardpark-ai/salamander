@@ -388,9 +388,3 @@ def test_a_send_to_a_sleeper_is_held_and_not_delivered_in_the_script():
     assert "deliver(" not in function_text("holdForWake")
     assert 'x.status === "held"' in function_text("releaseHeld") and "state.sending" in function_text("releaseHeld")
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

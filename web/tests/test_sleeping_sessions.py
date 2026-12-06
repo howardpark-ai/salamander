@@ -48,6 +48,8 @@ from helpers_sleeping_sessions import (
     OP,
     open_page,
     settings_for,
+    LIST_ROW,
+    LIST_READY,
     SIDEBAR_ROW,
     SINCE,
     SLEEP_UUID,
@@ -218,19 +220,31 @@ def slept_shown(slept):
     return slept
 
 
-def test_the_sidebar_marks_a_sleeper_sleeping_and_a_live_session_not(slept_shown, browser):
+def test_the_session_list_marks_a_sleeper_sleeping_and_a_live_session_not(slept_shown, advanced, browser):
+    """v3's list of every session is the Session list (#list, Advanced): a sleeper's row has the hollow dot and its muted class, a live one neither."""
     slept = slept_shown
-    open_page(browser, slept)
+    open_page(browser, slept, "#list")
+    assert wait_for(browser, LIST_ROW % json.dumps(NAME) + " !== null")
+    row = browser.evaluate(LIST_ROW % json.dumps(NAME))
+    assert "sleeping" in row["dot"].split() and row["asleep"] is True, row
+    live = browser.evaluate(LIST_ROW % json.dumps(slept["name"]))
+    assert "sleeping" not in live["dot"].split() and live["asleep"] is False, live
+
+
+@pytest.mark.old_page  # fails on v3: its Session list rows carry no "sleeping" word and no "asleep since" tip (the time is in the sleeper's own band)
+def test_the_sidebar_says_sleeping_and_since_when_on_a_sleeper_row(slept_shown, browser):
+    slept = slept_shown
+    open_page(browser, slept, ready=LIST_READY)
     assert wait_for(browser, SIDEBAR_ROW % json.dumps(NAME) + " !== null")
     row = browser.evaluate(SIDEBAR_ROW % json.dumps(NAME))
-    assert "sleeping" in row["dot"].split() and row["tag"] == "sleeping"
+    assert row["tag"] == "sleeping"
     assert re.search(r"asleep since .*\+04", row["title"]), row["title"]             # the page's zone (Dubai in the tests), never UTC or the box's
     assert "10:10" in row["title"]                                                   # 06:10Z is 10:10 at +04
     live = browser.evaluate(SIDEBAR_ROW % json.dumps(slept["name"]))
     assert "sleeping" not in live["dot"].split() and live["tag"] == ""
 
 
-def test_the_overview_row_says_sleeping_and_no_time(slept, browser):
+def test_the_overview_row_says_sleeping_and_no_time(slept, advanced, browser):
     """The Agents row says only "sleeping" (the time it went to sleep is in the sleeper's own band, and a longer status would widen the table: web/tests/test_table_width.py)."""
     open_page(browser, slept, "#sessions")
     assert wait_for(browser, "[...document.querySelectorAll('#sp-table tr')].some(r => /sleeping/.test(r.textContent))", 15.0)
@@ -246,7 +260,7 @@ def test_opening_a_sleeper_asks_nothing_and_its_wake_button_asks_once_and_follow
     wake.mode("queued")
     wake.op("queued")
     open_page(browser, slept)
-    assert wait_for(browser, SIDEBAR_ROW % json.dumps(NAME) + " !== null")
+    assert wait_for(browser, "state.byName.has(%s)" % json.dumps(NAME))
     browser.evaluate("selectSession(%s, { force: true })" % json.dumps(NAME))
     assert wait_for(browser, "document.querySelector('#sleep-band .wake-btn') !== null", 15.0)
     time.sleep(2.5)                                                                   # more than one poll of the list
@@ -273,7 +287,7 @@ def test_a_queued_wake_draws_no_stray_text_in_the_sleep_band(slept_shown, browse
     """While a wake is queued or waking, the band has no Wake button, and the button's empty slot must not print the text "null"."""
     slept = slept_shown
     open_page(browser, slept)
-    assert wait_for(browser, SIDEBAR_ROW % json.dumps(NAME) + " !== null")
+    assert wait_for(browser, "state.byName.has(%s)" % json.dumps(NAME))
     browser.evaluate("selectSession(%s, { force: true })" % json.dumps(NAME))
     assert wait_for(browser, "document.querySelector('#sleep-band .wake-btn') !== null", 15.0)
     out = browser.evaluate(
@@ -288,9 +302,3 @@ def test_a_queued_wake_draws_no_stray_text_in_the_sleep_band(slept_shown, browse
     assert out["button"] == 0, out
     assert out["line"], out
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

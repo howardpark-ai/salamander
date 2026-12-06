@@ -335,9 +335,3 @@ def test_a_phone_has_no_sideways_scroll(sala, served, browser):
     g = settle(browser, "document.querySelector('#sd-project').value !== ''")
     assert g["sdVisible"] and g["docScroll"] <= g["vw"] == 320, g
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
