@@ -600,6 +600,14 @@ Several things keep CI small:
   **The base of the diff** is per event: a pull request, its head against its merge base with the base branch; a merge-queue entry (or a push to `queue/**`),
   its commit against the current tip of `main`, so the entries ahead of it count and one large or off-list entry ahead makes it a full run. A change that wants a full
   run anyway touches a file off the list. `tests/ci.sh` covers the qualifier (the allow list, 40 and 41 lines, a rename, an empty diff, a missing base, garbage).
+  **The live guard.** A fast-lane change skips the heavy shards, so `release.sh` checks the result after its deploy: when the deploy moved the checkout and `fastlane.py <merge commit>^1 <merge commit>`
+  says `fast=true`, each `.css` and `i18n-*.js` file the change touched under `web/src/sala_web/static/` is fetched from the running sala-web over its unix socket
+  (`SALA_WEB_SOCKET`, else `$XDG_RUNTIME_DIR/sala-web/sala-web.sock`) and must equal the production checkout's current `HEAD` copy byte for byte (read again at every look, because a later fast-lane release may have moved the file and the page then rightly serves that one; the merge commit must still be an ancestor of `HEAD`, else the guard is skipped, and a file gone at `HEAD` is left out), and `GET /` must answer 200. It looks up to
+  `SALA_LIVE_GUARD_TRIES` times (10), `SALA_LIVE_GUARD_SLEEP` seconds apart (3), because sala-web restarts after a deploy. When it still does not match, `release.sh` takes the deploy lock (`<state>/deploy.lock`, the one `deploy.sh` holds; at most `SALA_LIVE_GUARD_LOCK_WAIT` seconds, 300) so no deploy is half way, and looks once more under it: a pass there opens nothing, and a lock that stays held sends one message and opens nothing. Only a second failure makes `release.sh` open one revert PR
+  (branch `revert/pr-<pr>`, `git revert -m 1` of the merge commit on a temporary worktree of `main`, last body line `Release: auto`) and sends one message naming it. It never merges, queues or
+  releases anything, never runs `deploy.sh --rollback`, never fails the release (every error is one `live guard:` line in the release log), opens nothing when the branch or an open PR from
+  it exists, and only says so when the revert conflicts. `SALA_LIVE_GUARD=off` skips it. To rehearse it on the production machine: `release.sh --live-guard [--dry-run] <merge commit> [<pr>]`; with `--dry-run`
+  it prints what it would push and open and creates nothing. `tests/release.sh` covers it with a fake `curl` and `gh`.
 - **Timings: the shards are balanced by recorded times, `tests/timings.json` and `web/tests/timings.json`.** CI splits both families
   the way pytest-split (`least_duration`) and CircleCI's split-by-timings do: a committed file records how long each test took, and
   `.github/scripts/deal.py` deals the tests to the shards by greedy longest-first bin packing (each test, the slowest first, to the shard

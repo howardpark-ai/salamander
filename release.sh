@@ -83,6 +83,17 @@
 #   commit (`pulls/<pr>` for the head, then `commits/<head>/check-runs`), not `gh pr checks`. Every read is kept per url in
 #   <state>/gh-cache and reused for SALA_RELEASE_GH_TTL s (the poll interval) by every release on the box, under a flock, so
 #   six releases waiting on one commit read it once a minute between them, never more than once per interval per url.
+#   The live guard: after a deploy that moved the checkout, right after the stackshot report, a FAST-LANE change (`.github/scripts/fastlane.py <merge commit>^1 <merge commit>` says fast=true,
+#   CONTRIBUTING.md *The fast lane*) is checked on the live page: each .css and i18n-*.js file it touched under web/src/sala_web/static/ is fetched from the running sala-web over its unix socket
+#   (SALA_WEB_SOCKET, else $XDG_RUNTIME_DIR/sala-web/sala-web.sock) and must equal the production checkout's CURRENT HEAD copy byte for byte (read again at every look: a later release may have moved
+#   the file, and then the page rightly serves that one; the merge commit must still be an ancestor of HEAD, else the guard is skipped; a file gone at HEAD is dropped), and GET / must answer 200;
+#   SALA_LIVE_GUARD_TRIES looks (10), SALA_LIVE_GUARD_SLEEP s apart (3), each curl cut at 10 s. When it does not match, the deploy lock (<state>/deploy.lock, deploy.sh's) is taken, waiting at most
+#   SALA_LIVE_GUARD_LOCK_WAIT s (300), so no deploy is half way, and the page is looked at once more under it; a pass there opens nothing; a lock not had in time opens nothing and sends one message.
+#   Only then ONE revert PR is opened (the lock is let go first; branch revert/pr-<pr> pushed through SALA_RELEASE_REMOTE, `git revert -m 1` on a temporary worktree of main, removed on every way out; titled
+#   "revert: PR #<pr> failed the live check", last body line `Release: auto`) and one message names it; a revert that conflicts is aborted and only said. It never merges, queues or releases, never runs
+#   deploy.sh --rollback, never fails the release (every error is one "live guard:" log line), and opens nothing when the branch or an open PR from it exists. SALA_LIVE_GUARD=off skips it.
+#   ./release.sh --live-guard [--dry-run] <merge commit> [<pr>]
+#                                 only the guard, once, against the production socket (a rehearsal); --dry-run prints what it would push and open and pushes and creates nothing. <pr> is read from "Merge pull request #<n>" when omitted
 #
 # Never restarts the tmux server, a session or a unit of sala's (deploy.sh does not either; the web app's sala-web.service
 # is the one unit deploy.sh restarts, for a file under web/). Log: ~/.local/state/salamander/releases/pr-<n>.log
@@ -586,6 +597,143 @@ regen_start() {
     return 0
 }
 
+# ---- the live guard (CONTRIBUTING.md, *The fast lane*). A fast-lane change skips the heavy test shards, so after its deploy the live page is asked whether it really serves the
+# change: each touched .css / i18n-*.js file is fetched from the running sala-web over its unix socket and compared byte for byte with the production checkout's HEAD copy (read at every look: releases
+# are not serialized with the guard, so a later fast-lane release may have moved the file), and GET / must answer 200. When it does not match (after SALA_LIVE_GUARD_TRIES looks, SALA_LIVE_GUARD_SLEEP s
+# apart: sala-web restarts after a deploy) the deploy lock is taken (SALA_LIVE_GUARD_LOCK_WAIT s at most), the page is looked at once more under it, and only a second failure opens a revert PR, never merged: `Release: auto` on it is the only hand-off.
+# NEVER fails the release: every error is one `live guard:` log line and run() goes on. SALA_LIVE_GUARD=off skips it.
+LG="${SALA_LIVE_GUARD:-on}"; LG_TRIES="${SALA_LIVE_GUARD_TRIES:-10}"; LG_SLEEP="${SALA_LIVE_GUARD_SLEEP:-3}"; LG_DRY=0; LG_TMP=""
+LG_LOCK_WAIT="${SALA_LIVE_GUARD_LOCK_WAIT:-300}"; [[ "$LG_LOCK_WAIT" =~ ^[0-9]+$ ]] || LG_LOCK_WAIT=300
+# the deploy lock is deploy.sh's own: <state>/deploy.lock, state = SALA_DEPLOY_STATE, else the log dir (SALA_LOG_DIR, the config file's SALA_LOG_DIR, else ~/.claude); same derivation as deploy.sh
+LG_STATE="$( (grep -E '^SALA_LOG_DIR=' "${SALA_CONFIG:-$HOME/.config/salamander/config}" 2>/dev/null || true) | tail -1 | cut -d= -f2- | tr -d '"' )"
+LG_STATE="${SALA_LOG_DIR:-${LG_STATE:-$HOME/.claude}}"; LG_STATE="${LG_STATE/#\~/$HOME}"; LG_STATE="${SALA_DEPLOY_STATE:-$LG_STATE}"
+LG_SOCK="${SALA_WEB_SOCKET:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/sala-web/sala-web.sock}"
+[[ "$LG_TRIES" =~ ^[0-9]+$ ]] && [ "$LG_TRIES" -ge 1 ] || LG_TRIES=10
+[[ "$LG_SLEEP" =~ ^[0-9]+$ ]] || LG_SLEEP=3
+lg_clean() {  # the temporary worktree and its folder, on every way out
+    [ -n "$LG_TMP" ] || return 0
+    git -C "$HERE" worktree remove --force "$LG_TMP/wt" >/dev/null 2>&1; git -C "$HERE" worktree prune >/dev/null 2>&1
+    rm -rf "$LG_TMP"; LG_TMP=""
+}
+lg_get() { curl -s --max-time 10 --unix-socket "$LG_SOCK" -o "$2" -w '%{http_code}' "http://localhost$1" 2>/dev/null; }   # <path> <outfile>: the HTTP status ("000" or nothing when curl failed)
+# lg_look <path>…: one look at the live page against the checkout's HEAD copy of each path, read now (HEAD can move between looks; a path gone at HEAD is not asked); $lg_bad = one line per mismatch, empty when all matches. Returns 0 when it all matches.
+lg_look() {
+    local f="$LG_TMP/served" code got want p
+    lg_bad=""
+    code="$(lg_get / "$f")"; [ "$code" = 200 ] || lg_bad+="GET / answered ${code:-nothing} (expected 200)"$'\n'
+    for p in "$@"; do
+        git -C "$HERE" cat-file -e "HEAD:$p" 2>/dev/null || continue
+        want="$(git -C "$HERE" show "HEAD:$p" | sha256sum | cut -c1-64)"
+        code="$(lg_get "/static/${p##*/}" "$f")"
+        if [ "$code" != 200 ]; then lg_bad+="$p: GET answered ${code:-nothing} (expected 200); expected sha256 ${want:0:12}"$'\n'
+        else got="$(sha256sum < "$f" | cut -c1-64)"; [ "$got" = "$want" ] || lg_bad+="$p: expected sha256 ${want:0:12}, served ${got:0:12}"$'\n'; fi
+    done
+    [ -z "$lg_bad" ]
+}
+# lg_lock_look <path>…: the deploy lock (deploy.sh's, same file, same flock), waiting at most $LG_LOCK_WAIT s, one more look under it, then the lock is let go (the fd closed) before the caller goes on.
+# Returns 0 when that look matches, 1 when it does not ($lg_bad), 2 when the lock could not be had in time.
+lg_lock_look() {
+    local fd rc
+    if command -v flock >/dev/null 2>&1; then
+        mkdir -p "$LG_STATE" 2>/dev/null; exec {fd}>"$LG_STATE/deploy.lock" || return 2
+        flock -w "$LG_LOCK_WAIT" "$fd" || { exec {fd}>&-; return 2; }
+    else fd=""; fi
+    lg_look "$@"; rc=$?
+    [ -z "$fd" ] || exec {fd}>&-
+    return $rc
+}
+# lg_added <sha> <path>: up to 5 i18n keys or hex colors the change added to <path>, for a human reader of the log
+lg_added() {
+    local d; d="$(git -C "$HERE" diff -U0 "$1^1" "$1" -- "$2" 2>/dev/null | grep '^+' | grep -v '^+++')"
+    case "$2" in
+        *.css) printf '%s\n' "$d" | grep -oE '#[0-9A-Fa-f]{3,8}\b' | awk '!s[$0]++' | head -5 | paste -sd, - | sed 's/,/, /g' ;;
+        *) printf '%s\n' "$d" | sed -n 's/^+ *"\([^"]*\)":.*/\1/p' | awk '!s[$0]++' | head -5 | paste -sd, - | sed 's/,/, /g' ;;
+    esac
+}
+# lg_revert <pr> <sha> <title> <what did not match>: the revert PR, once ($LG_TMP exists). Returns 0 whatever happens; every outcome is a log line and at most one message.
+lg_revert() {
+    local pr="$1" sha="$2" title="$3" why="$(printf '%s' "$4" | tr '\n' ';' | sed 's/;$//')" detail="$4" branch="revert/pr-$1" wt="$LG_TMP/wt" body="$LG_TMP/body.md" ptitle="revert: PR #$1 failed the live check" out url base np rc
+    local -a mflag=()
+    out="$(mgit -C "$HERE" ls-remote --heads "$MEND_REMOTE" "refs/heads/$branch" 2>&1)" || { say "live guard: cannot look for $branch on $MEND_REMOTE, no revert PR opened: ${out:0:200}"; return 0; }
+    [ -z "$out" ] || { say "live guard: $branch already exists on $MEND_REMOTE, no second revert PR opened"; return 0; }
+    url="$(timeout 60 gh pr list --repo "$REPO" --head "$branch" --state open --json url --jq '.[].url' 2>&1)" || { say "live guard: cannot list the open PRs of $branch, no revert PR opened: ${url:0:200}"; return 0; }
+    [ -z "$url" ] || { say "live guard: an open PR from $branch exists already ($(echo "$url" | head -1)), no second revert PR opened"; return 0; }
+    mgit -C "$HERE" fetch -q "$MEND_REMOTE" main >/dev/null 2>&1 && base="$(git -C "$HERE" rev-parse --verify -q 'FETCH_HEAD^{commit}')" \
+        || { say "live guard: cannot fetch main from $MEND_REMOTE, no revert PR opened"; [ "$LG_DRY" = 1 ] || tell "[release] PR #$pr failed the live check after its fast-lane deploy; no revert PR could be opened (cannot fetch main); nothing was merged: $why"; return 0; }
+    git -C "$HERE" worktree add -q --detach "$wt" "$base" >/dev/null 2>&1 || { say "live guard: cannot make a temporary worktree, no revert PR opened"; return 0; }
+    np="$(git -C "$HERE" rev-list --parents -n1 "$sha" 2>/dev/null | wc -w)"; [ "$np" -gt 2 ] && mflag=(-m 1)
+    if ! out="$(git -C "$wt" revert --no-edit "${mflag[@]}" "$sha" 2>&1)"; then
+        git -C "$wt" revert --abort >/dev/null 2>&1
+        say "live guard: the revert of ${sha:0:7} does not apply cleanly on main ${base:0:7}, aborted, no revert PR opened: $(echo "$out" | tail -n 1 | cut -c1-200)"
+        [ "$LG_DRY" = 1 ] || tell "[release] PR #$pr failed the live check after its fast-lane deploy, and its revert does not apply cleanly on main (${base:0:7}); no revert PR opened, nothing was merged: $why"
+        return 0
+    fi
+    {   printf '## Why\n\nPR #%s was deployed through the fast lane (the heavy test shards were skipped) and the live page does not serve it: %s\n\n' "$pr" "$(echo "$title" | cut -c1-120)"
+        printf '## What changed\n\nReverts merge commit %s of PR #%s on top of main %s (`git revert -m 1`).\n\n' "${sha:0:7}" "$pr" "${base:0:7}"
+        printf '## Verification\n\nrelease.sh looked at the live page %s time(s), %s s apart, over the sala-web socket. What did not match:\n\n' "$LG_TRIES" "$LG_SLEEP"
+        printf '%s' "$detail" | head -n 20 | sed 's/^/- /'
+        printf '\nOpened by release.sh; it merged, queued and released nothing.\n\nRelease: auto\n'
+    } > "$body"
+    if [ "$LG_DRY" = 1 ]; then
+        say "live guard: dry run: would push $branch (the revert of ${sha:0:7} on main ${base:0:7}) to $MEND_REMOTE and open a PR in $REPO titled \"$ptitle\" (last body line: Release: auto); nothing pushed or created"
+        return 0
+    fi
+    mgit -C "$wt" push -q "$MEND_REMOTE" "HEAD:refs/heads/$branch" >/dev/null 2>"$LG_TMP/push.log" \
+        || { say "live guard: the push of $branch was rejected, no revert PR opened ($(tail -n 1 "$LG_TMP/push.log" | cut -c1-200))"; return 0; }
+    url="$(timeout 120 gh pr create --repo "$REPO" --base main --head "$branch" --title "$ptitle" --body-file "$body" 2>&1)"; rc=$?
+    if [ $rc -ne 0 ] || [ -z "$url" ]; then
+        say "live guard: $branch is pushed but the PR was not created (exit $rc): ${url:0:200}"
+        tell "[release] PR #$pr failed the live check after its fast-lane deploy; branch $branch is pushed on $REPO but opening its revert PR failed; nothing was merged: $why"; return 0
+    fi
+    url="$(echo "$url" | tail -n 1)"; say "live guard: opened the revert PR $url (nothing merged)"
+    tell "[release] PR #$pr failed the live check after its fast-lane deploy: the page does not serve it. Revert PR $url opened; nothing was merged or released"
+    return 0
+}
+# lg_work <pr> <sha> <title>: the guard's steps; always returns 0
+lg_work() {
+    local pr="$1" sha="$2" title="$3" fl p n=0 out ok=0 added
+    local -a files=() kept=()
+    git -C "$HERE" merge-base --is-ancestor "$sha" HEAD 2>/dev/null || { say "live guard: the checkout no longer contains ${sha:0:7}, skipped"; return 0; }
+    fl="$(python3 "$HERE/.github/scripts/fastlane.py" "$sha^1" "$sha" 2>&1)" || { say "live guard: fastlane.py could not run, skipped: $(printf '%s' "$fl" | tail -n 1 | cut -c1-200)"; return 0; }
+    printf '%s\n' "$fl" | grep -qx 'fast=true' || { say "live guard: not a fast-lane change, skipped"; return 0; }
+    mapfile -t files < <(git -C "$HERE" diff --name-only "$sha^1" "$sha" 2>/dev/null | grep -E '^web/src/sala_web/static/([^/]+\.css|i18n-[A-Za-z0-9_-]+\.js)$')
+    [ "${#files[@]}" -gt 0 ] || { say "live guard: the fast-lane change touches no stylesheet or i18n file, so nothing live to check"; return 0; }
+    for p in "${files[@]}"; do
+        added="$(lg_added "$sha" "$p")"; [ -z "$added" ] || say "live guard: ${p##*/} adds: $added"
+        if git -C "$HERE" cat-file -e "HEAD:$p" 2>/dev/null; then kept+=("$p"); else say "live guard: ${p##*/} no longer exists at the checkout's HEAD, left out of the check"; fi
+    done
+    files=("${kept[@]}")
+    [ "${#files[@]}" -gt 0 ] || { say "live guard: none of the touched files is left at the checkout's HEAD, skipped"; return 0; }
+    LG_TMP="$(mktemp -d "$LOGDIR/live-guard-$pr.XXXXXX")" || { LG_TMP=""; say "live guard: cannot make a temporary folder, skipped"; return 0; }
+    while [ "$n" -lt "$LG_TRIES" ]; do
+        n=$((n + 1))
+        if lg_look "${files[@]}"; then ok=1; break; fi
+        [ "$n" -ge "$LG_TRIES" ] || sleep "$LG_SLEEP"
+    done
+    if [ "$ok" = 1 ]; then say "live guard: ok: ${#files[@]} file(s) served as the checkout's HEAD has them (${files[*]##*/}) and GET / answered 200 (look $n of $LG_TRIES)"; return 0; fi
+    say "live guard: the live page does not serve PR #$pr after $n look(s): $(printf '%s' "$lg_bad" | tr '\n' ';' | sed 's/;$//')"
+    lg_lock_look "${files[@]}"; ok=$?
+    if [ "$ok" = 0 ]; then say "live guard: ok after a second look under the deploy lock"; return 0; fi
+    if [ "$ok" = 2 ]; then
+        say "live guard: the deploy lock ($LG_STATE/deploy.lock) was not free within $LG_LOCK_WAIT s, so a deploy is running: no revert PR opened"
+        [ "$LG_DRY" = 1 ] || tell "[release] PR #$pr failed the live check after its fast-lane deploy, but a deploy was running (the deploy lock was held for $LG_LOCK_WAIT s), so no revert PR was opened; nothing was merged: $(printf '%s' "$lg_bad" | tr '\n' ';' | sed 's/;$//')"
+        return 0
+    fi
+    say "live guard: still failing under the deploy lock: $(printf '%s' "$lg_bad" | tr '\n' ';' | sed 's/;$//')"
+    lg_revert "$pr" "$sha" "$title" "$lg_bad"
+    return 0
+}
+# live_guard <pr> <merge commit> <title>: always returns 0, and removes its temporary folder on every way out
+live_guard() {
+    local old_traps
+    [ "$LG" = off ] && { say "live guard: skipped (SALA_LIVE_GUARD=off)"; return 0; }
+    old_traps="$(trap -p EXIT TERM INT)"
+    trap 'lg_clean; q_end' EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
+    lg_work "$1" "$2" "$3" || say "live guard: stopped by an error"
+    lg_clean; trap - EXIT TERM INT; [ -z "$old_traps" ] || eval "$old_traps"
+    return 0
+}
+
 run() {
     local pr="$1" want_merged="${2:-}" log="$LOGDIR/pr-$1.log" title sha changed live_sha
     local retry_note=""   # set once the PR is queued a second time: every later failure's line carries it
@@ -783,6 +931,7 @@ except Exception: print("?")')"
     say "done: $sha — $changed"
     regen_start "$pr" || true   # best effort, detached: the release is done whatever it does
     report_live "$pr" "$live_sha"
+    [ "$changed" = nothing ] || live_guard "$pr" "$live_sha" "$title"   # the live guard (header): only after a deploy that moved the checkout, and it never fails the release
     # a deploy that changed nothing (the production checkout was already at origin/main: deploy.sh printed "changed: nothing") tells the
     # project nothing that its sessions do not already have: the line goes to the log only
     if [ "$changed" = nothing ]; then say "no message: the deploy changed nothing (the production checkout was already at main)"; return 0; fi
@@ -802,6 +951,12 @@ case "${1:-}" in
         tail -n 15 "$LOGDIR/pr-$pr.log" 2>/dev/null ;;
     --sweep-queue)
         case "${2:-}" in ''|--dry-run) sweep_dropped_queue_runs "${2:-}"; exit 0 ;; *) echo "usage: release.sh --sweep-queue [--dry-run]" >&2; exit 2 ;; esac ;;
+    --live-guard)
+        shift; [ "${1:-}" = --dry-run ] && { LG_DRY=1; shift; }
+        lgsha="$(git -C "$HERE" rev-parse --verify -q "${1:-}^{commit}" 2>/dev/null)" || { echo "usage: release.sh --live-guard [--dry-run] <merge commit> [<pr>]" >&2; exit 2; }
+        lgpr="${2:-$(git -C "$HERE" log -1 --format=%s "$lgsha" | sed -nE 's/^Merge pull request #([0-9]+) .*/\1/p')}"
+        [[ "$lgpr" =~ ^[0-9]+$ ]] || { echo "release.sh --live-guard: no PR number in the subject of ${lgsha:0:7}; give it: release.sh --live-guard [--dry-run] <merge commit> <pr>" >&2; exit 2; }
+        live_guard "$lgpr" "$lgsha" "$(git -C "$HERE" log -1 --format=%b "$lgsha" | sed -n 1p)"; exit 0 ;;
     deploy)
         case "${2:-}" in
             --resume)
@@ -809,7 +964,7 @@ case "${1:-}" in
                 else echo "deploys were not paused ($PAUSE does not exist)"; fi ;;
             *) echo "usage: release.sh deploy --resume" >&2; exit 2 ;;
         esac ;;
-    ''|-h|--help) sed -n '2,86p' "$0"; exit 2 ;;
+    ''|-h|--help) sed -n '2,97p' "$0"; exit 2 ;;
     *)
         flag=; [ "$1" = --merged ] && { flag=--merged; shift; }
         pr="${1:-}"; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: release.sh [--merged] <pr> | --status [pr] | --run [--merged] <pr> | deploy --resume" >&2; exit 2; }
