@@ -270,6 +270,20 @@ def test_the_marks_the_render_and_the_recorder(served, browser):
     assert browser.evaluate("performance.getEntriesByType('mark').length") > 10  # the marks are still made, for nobody
 
 
+def test_a_mark_another_script_clears_does_not_hide_the_marks_after_it(served, browser):
+    """The default page clears its own v3-names:pass marks, which shrinks the buffer the recorder reads: a mark made after a clear still reaches the log, and none twice."""
+    browser.open(f"{served['url']}/?debug=timing")
+    assert browser.evaluate("new Promise((res) => { const t0 = Date.now(); (function poll() { if (typeof salaTiming !== 'undefined' && document.readyState === 'complete') res(true); else if (Date.now() - t0 > 15000) res(false); else setTimeout(poll, 50); })(); })")
+    names = lambda recs: [x["name"] for x in recs if x["name"].startswith("clr:")]
+    browser.evaluate("performance.mark('clr:a'); performance.mark('clr:b'); ''")
+    wait_log(served, lambda rs: names(rs) == ["clr:a", "clr:b"])
+    browser.evaluate("performance.clearMarks('clr:a'); performance.mark('clr:c'); ''")
+    recs = wait_log(served, lambda rs: "clr:c" in names(rs))
+    assert names(recs) == ["clr:a", "clr:b", "clr:c"], names(recs)
+    browser.evaluate("performance.mark('clr:d'); ''")
+    assert names(wait_log(served, lambda rs: "clr:d" in names(rs))) == ["clr:a", "clr:b", "clr:c", "clr:d"]
+
+
 def test_the_header_names_the_zone_of_the_setting_never_a_literal(monkeypatch):
     """The first line says which zone the clock column is in: the SALA_TZ zone's own label (conftest sets Asia/Dubai: +04), another
     zone's label for another zone, and with none set this machine's local zone (TZ), not Asia/Dubai."""
