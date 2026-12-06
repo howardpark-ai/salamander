@@ -170,7 +170,6 @@ STATE = """({ loaded: typeof salaTiming !== "undefined", flag: localStorage.getI
    script: !!document.querySelector('script[src^="static/timing-debug.js"]'), load: typeof salaTiming !== "undefined" ? salaTiming.load : null })"""
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_marks_the_render_and_the_recorder(served, browser):
     # a long transcript, a result whose call is not in it first
     orphan = transcript_line("user", [{"type": "tool_result", "tool_use_id": "toolu_none", "content": "from before the tail"}], "m-0")

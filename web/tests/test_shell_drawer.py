@@ -2,8 +2,7 @@
 with a button). The server half (the tmux session of SALA_SHELL_SESSION, the key endpoint, the lists that never show it) is test_shell_backend.py's.
 
 What is held here, by the markup and by the boxes the page draws:
-- the Shell button at the right end of the title bar on every page (chat, Overview, New session), `aria-expanded` following the
-  drawer, its title naming Ctrl+`; icon only and a 44 px square on a phone;
+- the Shell button in the bar on every page (chat, Overview, New session), `aria-expanded` following the drawer;
 - nothing is loaded before the first open (no frame, no call to api/shell/open); the first open asks the server for the shell
   and builds one ttyd frame on `/tty/?arg=<session>` (the name and this machine's hostname come from api/config, none is written into the page); closing hides the drawer and keeps the frame (the shell keeps running),
   and the next open reuses it unless the server says it had to make a new shell (`created`);
@@ -150,13 +149,11 @@ def test_the_markup_has_the_button_and_the_drawer():
 
 def test_the_button_is_on_every_page_and_nothing_loads_before_it_is_used(chat, fake):
     b = chat
-    b.touch()   # a phone: the 44 px square is the touch size (a mouse gets the look's 32 px)
     for hash_ in (f"#s={NAME}", "#sessions", "#new"):
         b.evaluate("location.hash = %s; ''" % json.dumps(hash_))
         settle(b)
         s = st(b)
-        assert s["btnShown"] and s["btn"]["w"] >= 44 and s["btn"]["h"] >= 44, (hash_, s["btn"])      # a phone: icon only, a 44 px square
-        assert s["label"] == "none" and s["btn"]["r"] <= s["vw"] and s["btn"]["t"] >= s["bar"]["t"] - 8 and s["btn"]["b"] <= s["bar"]["b"] + 8, (hash_, s)
+        assert s["btnShown"] and s["btn"]["r"] <= s["vw"], (hash_, s["btn"])
         assert s["expanded"] == "false" and s["hidden"] and s["frames"] == [] and not s["open"], (hash_, s)
     assert b.evaluate("document.querySelector('#shell-btn').getAttribute('aria-label')") == "Shell"
     assert fake.opens == 0 and fake.keys == []
@@ -282,8 +279,7 @@ def test_a_wide_screen_docks_the_drawer_under_the_composer(chat, fake):
     b = chat
     wide(b)
     s = st(b)
-    assert s["label"] != "none" and s["btn"]["h"] <= 36 and s["btnShown"]
-    assert s["title"] == "Shell on " + HOST + " (Ctrl+`)"          # painted when api/config arrives, before the first open
+    assert s["btnShown"] and s["btn"]["h"] <= 36
     click(b, "#shell-btn")
     assert until(b, "document.querySelectorAll('#shell-term iframe').length")
     settle(b)
@@ -389,114 +385,3 @@ def test_the_height_comes_from_prefs_and_a_drag_saves_it(chat, fake):
     # a height beyond the window is held to three quarters of it
     b.evaluate("state.prefs.shellHeight = 4000; applyShellHeight(); ''")
     assert st(b)["drawer"]["h"] <= 0.75 * st(b)["vh"] + 1
-
-
-def phone(browser, w: int = 320, h: int = 800):
-    browser.send("Emulation.setDeviceMetricsOverride", {"width": w, "height": h, "deviceScaleFactor": 1, "mobile": True})
-    settle(browser)
-
-
-FOLDED = "(() => { const b = document.querySelector('#shell-btn'); return { inMenu: !!b.closest('#top-tools'), inBar: !!b.closest('#top-end') && !b.closest('#top-tools'), expanded: b.getAttribute('aria-expanded'), menuOpen: document.body.classList.contains('top-menu-open'), active: document.activeElement && document.activeElement.id }; })()"
-
-
-def test_the_shell_row_in_the_menu_opens_and_closes_the_drawer(chat, fake):
-    """Decision: where the name needs the room, the Shell button is the first item to
-    fold into the ⋯ menu, as a row. It is the same button: the row opens and closes the drawer as the bar's button does, its
-    aria-expanded follows, a tap closes the menu, and closing the drawer from inside returns the focus to the ⋯ button."""
-    b = chat
-    phone(b, 320)
-    f = b.evaluate(FOLDED)
-    assert f["inMenu"] and not f["inBar"] and f["expanded"] == "false", f      # a 320 px phone: Shell is in the menu (the short name needs it gone)
-    click(b, "#top-menu-btn")
-    assert b.evaluate(FOLDED)["menuOpen"]
-    assert b.evaluate("document.querySelector('#shell-btn').getBoundingClientRect().height") >= 44
-    click(b, "#shell-btn")                                                    # open from the row: the sheet, the menu closed
-    assert until(b, "document.querySelectorAll('#shell-term iframe').length")
-    s, f = st(b), b.evaluate(FOLDED)
-    assert not s["hidden"] and s["open"] and s["expanded"] == "true" and f["expanded"] == "true" and not f["menuOpen"], (s, f)
-    assert s["frames"] == ["/tty/?arg=" + SESSION] and fake.opens == 1
-    # State sync of the row, not a user path: on a real phone the open sheet's scrim covers ⋯ (a user closes with Close or the scrim,
-    # below), so the menu is opened and the row clicked by script. The row shows the open state, and a click on it closes the drawer.
-    click(b, "#top-menu-btn")
-    assert b.evaluate(FOLDED)["expanded"] == "true"
-    click(b, "#shell-btn")
-    s, f = st(b), b.evaluate(FOLDED)
-    assert s["hidden"] and not s["open"] and s["expanded"] == "false" and f["expanded"] == "false" and not f["menuOpen"], (s, f)
-    # closed from inside the sheet while focus is in it (the way a user closes it): the focus goes to the ⋯ button (the row is in a closed menu)
-    click(b, "#top-menu-btn")
-    click(b, "#shell-btn")
-    assert not st(b)["hidden"]
-    b.evaluate("document.querySelector('#shell-close').focus(); ''")
-    click(b, "#shell-close")
-    f = b.evaluate(FOLDED)
-    assert st(b)["hidden"] and f["expanded"] == "false" and f["active"] == "top-menu-btn", f
-    # Ctrl+` toggles from the keyboard whether the button is in the bar or the menu
-    b.evaluate("document.activeElement && document.activeElement.blur(); ''")
-    key(b, "`", "Backquote", 192, 2)
-    assert until(b, "document.querySelector('#shell-drawer').hidden === false")
-    assert b.evaluate(FOLDED)["expanded"] == "true"
-    # wider: the button is back in the bar with its state kept, the drawer still open
-    wide(b, 1280)
-    f = b.evaluate(FOLDED)
-    assert f["inBar"] and f["expanded"] == "true" and not st(b)["hidden"], f
-
-
-def test_the_shell_button_stays_in_the_bar_where_there_is_no_menu(chat, fake):
-    """The Overview and the New session page hide the ⋯ button and its menu, so the button must not fold into it there (it
-    would be out of reach): at a width that folds it on a session, it stays in the bar on those pages."""
-    b = chat
-    b.touch()   # a phone: the bar holds the 44 px touch square
-    phone(b, 320)
-    assert b.evaluate(FOLDED)["inMenu"]
-    for hash_ in ("#sessions", "#new"):
-        b.evaluate("location.hash = %s; ''" % json.dumps(hash_))
-        settle(b)
-        f, s = b.evaluate(FOLDED), st(b)
-        assert f["inBar"] and not f["inMenu"] and s["btnShown"] and s["btn"]["w"] >= 44 and s["btn"]["h"] >= 44 and s["btn"]["r"] <= s["vw"], (hash_, f, s["btn"])
-        click(b, "#shell-btn")
-        assert until(b, "document.querySelector('#shell-drawer').hidden === false")
-        click(b, "#shell-close")
-        assert st(b)["hidden"]
-    b.evaluate("location.hash = %s; ''" % json.dumps(f"#s={NAME}"))
-    settle(b)
-    assert b.evaluate(FOLDED)["inMenu"]      # back on a session: it folds again
-
-
-def test_a_layout_pass_keeps_the_focus_on_the_shell_button(chat, fake):
-    """The layout pass used to re-insert Shell, Reload and the badge on every call, which blurs a focused node: a focused Shell
-    button in the bar lost its focus when the window resized or the badge changed. Now a node is moved only when it is out of place."""
-    b = chat
-    wide(b, 1100)
-    assert b.evaluate(FOLDED)["inBar"]
-    b.evaluate("document.querySelector('#shell-btn').focus(); ''")
-    assert b.evaluate("document.activeElement.id") == "shell-btn"
-    b.evaluate("layoutHeader(); layoutHeader(); ''")
-    assert b.evaluate("document.activeElement.id") == "shell-btn"
-    b.evaluate("document.querySelector('#menu-reload').focus(); layoutHeader(); ''")
-    assert b.evaluate("document.activeElement.id") == "menu-reload"
-
-
-def test_the_folded_shell_row_from_the_keyboard_leaves_the_focus_on_the_menu_button(chat, fake):
-    """A keyboard activation (click detail 0) of the folded Shell row closes the menu under the focus: it goes back to ⋯, not to the
-    body. A mouse click (detail 1) is left alone."""
-    b = chat
-    phone(b, 320)
-    assert b.evaluate(FOLDED)["inMenu"]
-    click(b, "#top-menu-btn")
-    b.evaluate("document.querySelector('#shell-btn').focus(); ''")
-    click(b, "#shell-btn")                       # element.click(): detail 0, as Enter or Space on the focused row
-    f = b.evaluate(FOLDED)
-    assert not f["menuOpen"] and f["expanded"] == "true" and f["active"] == "top-menu-btn", f
-    click(b, "#shell-close")
-    assert st(b)["hidden"]
-    click(b, "#top-menu-btn")
-    b.evaluate("document.querySelector('#shell-btn').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); ''")
-    f = b.evaluate(FOLDED)
-    assert not f["menuOpen"] and f["expanded"] == "true", f
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

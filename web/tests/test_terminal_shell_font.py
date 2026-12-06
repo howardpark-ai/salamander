@@ -124,7 +124,7 @@ TERM_STATE = """new Promise((res) => { const t0 = Date.now(); (function poll() {
 
 
 @pytest.fixture
-def fake(served, browser, monkeypatch):
+def fake(served, advanced, browser, monkeypatch):
     async def ensure(settings):
         return False
     monkeypatch.setattr(T, "ensure_shell_session", ensure)
@@ -152,14 +152,14 @@ def test_a_term_that_appears_late_gets_the_face_once_and_is_fitted(fake):
     assert fake.evaluate(TERM_STATE % 8000)["sets"] == [["fontFamily", '"D2Coding", Consolas, monospace'], ["fontSize", 14]]
 
 
-@pytest.mark.old_page  # IndexError on v3: the terminal frame is not drawn as this test reads it
 def test_the_font_is_the_real_file_and_a_fit_falls_back_to_a_resize_event(fake):
     # the frame's own first layout (or a font that arrives in the page) queues a resize event that is delivered at the next frame: count only
     # the one this test provokes, so the frame is let settle (fonts loaded, size unchanged, its frames run) before the listener goes on
     fake.settle("document.querySelector('#shell-term iframe')", frame="document.querySelector('#shell-term iframe')")
     fake.evaluate("""(() => { const f = document.querySelector("#shell-term iframe"); window.__resized = 0;
       f.contentWindow.addEventListener("resize", () => window.__resized++);
-      const t = window.__fakeTerm(); delete t.fit; f.contentWindow.term = t; return 1; })()""")
+      const t = window.__fakeTerm(); delete t.fit; f.contentWindow.term = t;
+      f.dispatchEvent(new Event("load")); return 1; })()""")   # the load event starts the hook's look again: its 10 s poll may be over after the settle
     assert fake.evaluate(TERM_STATE % 8000)["sets"][-1] == ["fontSize", 14]
     assert fake.evaluate("new Promise((r) => setTimeout(() => r(window.__resized), 200))") == 1     # no term.fit: ttyd's own resize handler is asked
     assert fake.evaluate("""document.querySelector("#shell-term iframe").contentDocument.fonts.check("14px D2Coding")""") is True
@@ -176,9 +176,8 @@ def test_a_term_without_options_is_left_alone_and_a_failing_font_leaves_ttyds_fa
     assert fake.evaluate("document.querySelector('#shell-term iframe').contentWindow.term.sets.length") == 0
 
 
-@pytest.mark.old_page  # v3 has no #top .tab[data-tab=terminal]
 def test_the_terminal_tab_gets_the_font_and_not_the_key_log(fake):
-    fake.evaluate("""document.querySelector("#top .tab[data-tab=terminal]").click(); 1""")
+    fake.evaluate("""document.querySelector("#menu-view .tab[data-tab=terminal]").click(); 1""")
     assert fake.evaluate("new Promise((res) => { const t0 = Date.now(); (function poll() { const f = document.querySelector('#terminal-pane iframe');"
                          " if (f || Date.now() - t0 > 8000) res(!!f); else setTimeout(poll, 50); })(); })") is True
     fake.evaluate("""(() => { const f = document.querySelector("#terminal-pane iframe"); f.contentWindow.term = window.__fakeTerm();
@@ -348,7 +347,7 @@ def test_events_go_in_batches_of_50_and_the_page_hide_flushes_what_waits(fake):
 
 
 @pytest.fixture
-def real_shell(served, browser, monkeypatch):
+def real_shell(served, advanced, browser, monkeypatch):
     async def ensure(settings):
         return False
     monkeypatch.setattr(T, "ensure_shell_session", ensure)
@@ -467,10 +466,9 @@ def assert_d2coding_fitted(r, frame: str):
     assert pw == m["cols"], (pw, m)
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_terminal_tab_in_ttyd_draws_in_d2coding_14px_and_logs_no_key(real_shell):
     b = real_shell["browser"]
-    b.evaluate("""document.querySelector("#top .tab[data-tab=terminal]").click(); 1""")
+    b.evaluate("""document.querySelector("#menu-view .tab[data-tab=terminal]").click(); 1""")
     assert wait_for(b, SCREEN_READY % TAB_FRAME) is True
     assert_d2coding_fitted(real_shell, TAB_FRAME)
     b.evaluate(TAB_FRAME + ".contentWindow.term.focus(); 1")
@@ -495,7 +493,6 @@ def test_the_full_size_page_draws_in_d2coding_14px_for_any_session_and_logs_keys
         assert rows == []
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("where", ["shell", "tab"])
 def test_the_font_survives_ttyd_reconnecting_on_the_same_term(real_shell, where):
     """ttyd's page applies its preferences (13px, Consolas ...) on every websocket connect, through `terminal.options[key] = value` on the
@@ -507,7 +504,7 @@ def test_the_font_survives_ttyd_reconnecting_on_the_same_term(real_shell, where)
         open_real_shell(r)
         frame = FRAME
     else:
-        b.evaluate("""document.querySelector("#top .tab[data-tab=terminal]").click(); 1""")
+        b.evaluate("""document.querySelector("#menu-view .tab[data-tab=terminal]").click(); 1""")
         assert wait_for(b, SCREEN_READY % TAB_FRAME) is True
         frame = TAB_FRAME
     assert_d2coding_fitted(r, frame)

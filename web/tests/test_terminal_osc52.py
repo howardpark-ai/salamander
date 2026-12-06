@@ -21,7 +21,7 @@ OPEN_TERMINAL = """
 new Promise((res) => { const t0 = Date.now(); (function poll() {
   if (typeof state !== "undefined" && state.current) {
     state.terminalUrl = "about:blank#";   // a same-origin frame stands in for ttyd
-    document.querySelector("#top .tab[data-tab=terminal]").click();
+    document.querySelector("#menu-view .tab[data-tab=terminal]").click();
     res(!!document.querySelector("#terminal-pane iframe"));
   } else if (Date.now() - t0 > 15000) res(false); else setTimeout(poll, 50);
 })(); })
@@ -67,7 +67,7 @@ def put_marker(browser, text="marker"):
 
 
 @pytest.fixture
-def term(served, browser):
+def term(served, advanced, browser):
     browser.call("Browser.grantPermissions", {"origin": served["url"], "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]})
     browser.send("Emulation.setFocusEmulationEnabled", {"enabled": True})  # navigator.clipboard wants a focused document
     browser.open(f"{served['url']}/#s={NAME}")
@@ -131,9 +131,3 @@ def test_a_failing_registration_does_not_break_the_frame(term):
     term.evaluate("new Promise((r) => setTimeout(r, 300))")
     assert term.evaluate("document.querySelectorAll('#terminal-pane iframe').length") == 1
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
