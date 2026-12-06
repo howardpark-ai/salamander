@@ -160,7 +160,7 @@ html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-sec[hidden],
 html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-id[hidden],
 html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-none[hidden],
 html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-link[hidden] { display: none; }
-html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-id { gap: 12px; padding-top: 6px; padding-bottom: 6px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-id { gap: 12px; padding-top: 4px; padding-bottom: 4px; }
 html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-acc-dot {
   flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 28px; height: 28px; border-radius: 50%;
   background: color-mix(in srgb, var(--accent) 22%, var(--bg)); color: var(--text); border: 1px solid var(--border); font-size: 13px; font-weight: 600; line-height: 1;
