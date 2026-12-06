@@ -17,7 +17,8 @@ use, `usage.week_bounds`); with no reset known, from Monday 00:00 in KST. An hou
 nearest hour.
 
 THE LAG. The record is as old as the daily job. `card_periods` adds to the week what the live month figure (spend.py) holds beyond the record's own
-month sum (`since_the_count`), so a lane that began spending after the job is not $0.00 for a week whose month already has dollars.
+month sum (`since_the_count`), so a lane that began spending after the job is not $0.00 for a week whose month already has dollars. When the
+Usage tab's count is newer than the record (a Reload), the count already holds that spend and nothing is added.
 """
 
 from __future__ import annotations
@@ -125,8 +126,12 @@ def card_periods(doc: dict | None, lane: str, now: float, reset: float | None, a
     The count and the record are as old as the daily job, so a lane that spent since then (a session moved onto it after 05:00 KST) would show
     $0.00 for a week its live month figure (`month_usd`) already has dollars in: this week adds what the month holds beyond the record's own month."""
     out = periods(doc, lane, now, reset)
-    out.update({k: v for k, v in usage_weeks(answers, lane).items() if v is not None})
-    if out["weekUsd"] is not None:
+    counted = usage_weeks(answers, lane)
+    out.update({k: v for k, v in counted.items() if v is not None})
+    # A Reload's count is newer than the record, so it already holds the spend since the record ended: adding the gap again would count it twice.
+    cur, rec_at = answers[0] if answers and isinstance(answers[0], dict) else {}, (doc or {}).get("generated")
+    newer = counted["weekUsd"] is not None and isinstance(cur.get("generated"), (int, float)) and isinstance(rec_at, (int, float)) and cur["generated"] > rec_at
+    if out["weekUsd"] is not None and not newer:
         out["weekUsd"] = round(out["weekUsd"] + since_the_count(doc, lane, now, month_usd, month), 2)
     if out["weekUsd"] is None or out["lastWeekUsd"] is None:
         out["weekNote"] = "noCount" if out["weekStartKnown"] else "noReset"
