@@ -1125,10 +1125,10 @@ printf 'suite destination docs/note.md\nnone web/src/sala_web/static/*.css web/s
 mkdir -p "$CO/web/src/sala_web/static" "$CO/docs"; printf 'a{color:#000}\n' > "$CO/$LGSM"; printf 'window.X = {\n  "a.b": "one"\n};\n' > "$CO/$LGI"; printf 'note\n' > "$CO/docs/note.md"; printf 'x = 1\n' > "$CO/web/src/sala_web/app.py"
 git -C "$CO" add -A; git -C "$CO" commit -q -m "static files"
 mkchange() {  # <css|i18n|py|docs> <pr>: merge a change of that kind into main with a merge commit "Merge pull request #<pr>", push main to lgorigin (fresh); sets LGF (the file) and LIVE (the merge commit)
-    local kind="$1" n="$2"
+    local kind="$1" n="$2" from="${3:-o/b$n}"
     case "$kind" in css) LGF=$LGSM; LGBODY="a{color:#$n}" ;; i18n) LGF=$LGI; LGBODY=$'window.X = {\n  "a.b": "one",\n  "n.'"$n"'": "two"\n};' ;; py) LGF=web/src/sala_web/app.py; LGBODY="x = $n" ;; docs) LGF=docs/note.md; LGBODY="note $n" ;; esac
     git -C "$CO" checkout -q -b "b$n" main; printf '%s\n' "$LGBODY" > "$CO/$LGF"; git -C "$CO" commit -q -am "change $n"
-    git -C "$CO" checkout -q main; git -C "$CO" merge -q --no-ff -m "Merge pull request #$n from o/b$n" "b$n"
+    git -C "$CO" checkout -q main; git -C "$CO" merge -q --no-ff -m "Merge pull request #$n from $from" "b$n"
     LIVE="$(git -C "$CO" rev-parse HEAD)"; rm -rf "$LGB"; git init -q --bare -b main "$LGB"; git -C "$CO" push -q lgorigin main
 }
 lgsetup() {  # <pr>: reset, and the release of the already merged PR at $LIVE finds its checks green; the live page serves the merged copy of $LGF unless a case changes that
@@ -1196,6 +1196,12 @@ lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun 
 [ "$rc" = 0 ] && [ -z "$(lgb for-each-ref refs/heads/revert)" ] && ! called "pr create" && [[ "$out" == *"does not apply cleanly on main"* ]] && [ "$(nlines "$(msgs)")" = 2 ] && [[ "$(msgs)" == *"PR #210 failed the live check"*"does not apply cleanly"* ]] \
     && [ "$(lg_left)" = "1 0" ] && [ -z "$(git -C "$CO" status --porcelain | grep -v '^??')" ] \
     && ok "a revert that conflicts: aborted, no branch, no PR, one message, worktree gone, exit 0" || bad "conflict: rc=$rc left=$(lg_left) msgs=$(msgs) $out"
+
+mkchange css 216 some-owner/some-branch; lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun --run 216; B="$(lgb rev-parse refs/heads/revert/pr-216 2>/dev/null)"
+RMSG="$(lgb log -1 --format=%B "$B" 2>/dev/null)"
+[ "$rc" = 0 ] && [ -n "$B" ] && [ "$(lgb log -1 --format=%s "$B")" = "revert: PR #216 failed the live check" ] && [[ "$RMSG" != *some-owner* ]] && [[ "$RMSG" != *some-branch* ]] && [[ "$RMSG" != *"$LIVE"* ]] \
+    && [[ "$RMSG" == *"Reverts the merge of PR #216."* ]] && [ "$(lgb rev-list --count "$LIVE..$B")" = 1 ] \
+    && ok "the pushed revert commit has a neutral message: the PR number only, no owner, branch name or merge sha" || bad "revert message: rc=$rc [$RMSG] $out"
 
 mkchange css 211; lgsetup; : > "$FAKE_DIR/createfail"; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun --run 211
 [ "$rc" = 0 ] && [[ "$out" == *"revert/pr-211 is pushed but the PR was not created"* ]] && [ "$(nlines "$(msgs)")" = 2 ] && [ "$(lg_left)" = "1 0" ] \

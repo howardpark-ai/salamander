@@ -662,7 +662,8 @@ lg_revert() {
         || { say "live guard: cannot fetch main from $MEND_REMOTE, no revert PR opened"; [ "$LG_DRY" = 1 ] || tell "[release] PR #$pr failed the live check after its fast-lane deploy; no revert PR could be opened (cannot fetch main); nothing was merged: $why"; return 0; }
     git -C "$HERE" worktree add -q --detach "$wt" "$base" >/dev/null 2>&1 || { say "live guard: cannot make a temporary worktree, no revert PR opened"; return 0; }
     np="$(git -C "$HERE" rev-list --parents -n1 "$sha" 2>/dev/null | wc -w)"; [ "$np" -gt 2 ] && mflag=(-m 1)
-    if ! out="$(git -C "$wt" revert --no-edit "${mflag[@]}" "$sha" 2>&1)"; then
+    # no default message: it names the merged branch and its owner, which a push check on a public repo refuses; the commit carries the PR number only
+    if ! out="$(git -C "$wt" revert --no-commit "${mflag[@]}" "$sha" 2>&1 && git -C "$wt" commit -q -m "$ptitle" -m "Reverts the merge of PR #$pr." 2>&1)"; then
         git -C "$wt" revert --abort >/dev/null 2>&1
         say "live guard: the revert of ${sha:0:7} does not apply cleanly on main ${base:0:7}, aborted, no revert PR opened: $(echo "$out" | tail -n 1 | cut -c1-200)"
         [ "$LG_DRY" = 1 ] || tell "[release] PR #$pr failed the live check after its fast-lane deploy, and its revert does not apply cleanly on main (${base:0:7}); no revert PR opened, nothing was merged: $why"
