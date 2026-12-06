@@ -324,13 +324,16 @@ def test_a_line_that_belongs_to_a_board_item_links_to_it_like_a_row_of_the_first
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_a_linked_line_shows_its_items_number_once_and_a_line_naming_another_item_keeps_that_number(served, browser, monkeypatch, size):
+def test_a_line_naming_its_own_item_draws_no_number_and_a_line_naming_another_item_keeps_the_number(served, browser, monkeypatch, size):
     item = {"id": "demo#1", "url": "https://example.com/moves/1"}
-    motion = [dict(line("Report on the first move (demo#1)", 3600), item=item), dict(line("Report on demo#2 for the first move", 60), item=item)]
+    # the page's server marks a line `named` when its text already holds its item's id (chatpage.names_item, covered in test_chat_onit.py); this
+    # stub hands the strip the rows as that server would
+    motion = [dict(line("Report on the first move (demo#1)", 3600), item={**item, "named": True}), dict(line("Report on demo#2 for the first move", 60), item=item)]
     open_strip(browser, served, monkeypatch, size, motion=motion)
     click(browser, ONIT_TAB)
     text = browser.evaluate("[...document.querySelectorAll('#chat-strip-onit-panel .wait-row .wait-subj')].map((n) => n.textContent)")
-    assert text == ["demo#1Report on the first move", "demo#1Report on demo#2 for the first move"], text
+    # a named line draws no number label and its whole text is the link; a line naming another item keeps its item's number
+    assert text == ["Report on the first move (demo#1)", "demo#1Report on demo#2 for the first move"], text
 
 
 @pytest.mark.parametrize("size", SIZES)

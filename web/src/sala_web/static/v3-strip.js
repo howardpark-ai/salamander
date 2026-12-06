@@ -35,7 +35,7 @@
   // the link of a title becomes a button of the same words
   function button(link, subj) {
     const idNode = subj.querySelector(":scope > .wait-id");
-    const id = idNode ? idNode.textContent : link.textContent;   // a row with no subject shows the id as its title
+    const id = idNode ? idNode.textContent : (subj.closest(".wait-row") || {dataset: {}}).dataset.itemId || link.textContent;   // a row with no subject shows the id as its title; one whose text names the id draws no label
     const b = document.createElement("button");
     b.type = "button";
     b.className = "wait-link v3-title";

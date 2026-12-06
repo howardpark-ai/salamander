@@ -8,7 +8,7 @@ answer names the item. Nobody else writes the lines and no model filters them.
 
   add "<line>" [--item ID [--asked]]
                         put a line on the list (one line of text, at most 120 characters; adding a line already open there changes nothing, except
-                        that --item sets or replaces the board item the line belongs to). --item: the item's shown id (a name, a hash and a number; a bare number counts as board#N); the chat
+                        that --item sets or replaces the board item the line belongs to). --item: the board-qualified id, <board name>#N, such as ops#12 or pier#7 (a board name, a hash and a number; a bare number is refused); the chat
                         page links the line to that item, a completed item included. When the board
                         says the item is already completed, add also prints "that item is already completed" (the line is added, exit 0); an item the
                         board does not know, or a board that cannot be read, adds nothing to the output. When the item is open and its mover is a lead session (a name ending in
@@ -337,6 +337,15 @@ class Where:
 
     def __init__(self, key, label, shown, item, env=None, down=None, unlisted=False):
         self.key, self.label, self.shown, self.item, self.env, self.down, self.unlisted = key, label, shown, item, env, down, unlisted
+
+
+def qualified(item):
+    """True when `item` names its board (`ops#7`, `pier#s7`): a bare number or letter id (`7`, `s7`) is no board's. Read by itemref.parse, the one reader of the text."""
+    kit = board_kit()
+    if kit is None:
+        return re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*#[a-z]?[1-9][0-9]*", item) is not None
+    ref = kit[1].parse(item)
+    return ref is not None and ref.board != ""
 
 
 def locate(item, kit=None):
@@ -711,9 +720,9 @@ def main(argv):
     if item is not None and verb != "add":
         die("--item is for add", 2)
     if item is not None and not ITEM_RE.fullmatch(item):
-        die("--item takes a board item's id (letters, digits, # . _ -, at most 80 characters), like demo#12", 2)
-    if item is not None and re.fullmatch(r"[0-9]{1,6}", item):
-        item = "board#" + item   # a bare number is the board's item of that number: the read, the refusal and the stored id all see board#N
+        die("--item takes a board item's id (letters, digits, # . _ -, at most 80 characters), like ops#12", 2)
+    if item is not None and not qualified(item):
+        die("--item takes the board-qualified id: --item <board name>#N, such as ops#12 or pier#7 (a bare number names no board)", 2)
     if not name:
         die("this is not run inside a session, so say whose lines these are: sala motion %s … --for NAME" % verb, 1)
     if not NAME_RE.fullmatch(name):

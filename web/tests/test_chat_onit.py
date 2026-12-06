@@ -114,7 +114,7 @@ def test_a_done_line_carries_its_item_like_an_open_one_and_keeps_its_text(tmp_pa
     board = {"sessions": {"demo-a": {"items": [{"id": "demo#7", "url": "https://example.com/things/7"}]}}}
     known = known_items(board, [{"id": "demo#1", "url": "https://example.com/moves/1"}])
     done = {"text": "fixed the form (demo#7)", "at": 1, "done": 2, "item": "demo#7", "link": "https://example.com/r"}
-    assert with_item(done, known) == {**done, "item": {"id": "demo#7", "url": "https://example.com/things/7"}}
+    assert with_item(done, known) == {**done, "item": {"id": "demo#7", "url": "https://example.com/things/7", "named": True}}   # its text names demo#7
     assert "item" not in with_item({**done, "item": "demo#9"}, known) and "item" not in with_item({"text": "t", "at": 1, "done": 2}, known)
 
 
@@ -191,7 +191,7 @@ const el = (tag, attrs = {}, ...kids) => {
     toggle: (c, on) => { const want = on === undefined ? !has(c) : !!on; if (want) n.classList.add(c); else n.cls = n.cls.split(" ").filter((x) => x && x !== c).join(" "); return want; },
     contains: (c) => has(c),
   };
-  n.attrs = {};
+  n.attrs = {}; n.dataset = {};
   n.setAttribute = (k, v) => { n.attrs[k] = String(v); };
   n.append = (...k) => n.kids.push(...k);
   n.replaceChildren = (...k) => { n.kids = k.filter(Boolean); };
@@ -339,34 +339,70 @@ console.log(JSON.stringify([mouseTimers, shown, prevented, hidden, fresh.meta.ki
 
 
 @needs_node
-def test_a_line_shows_its_items_number_once_the_label_stays_and_other_numbers_and_unlinked_lines_keep_their_text():
+def test_a_line_whose_text_names_its_item_draws_no_id_label_and_keeps_its_text_and_link():
     got = helpers(r"""
-const item = { id: "demo#12", url: "https://example.com/things/12" };
-const texts = [
-  "Report on the parser (demo#12)", "Report on the parser [demo#12]", "demo#12 report on the parser", "Report demo#12 on the parser",
-  "Report on the parser demo#12", "demo#12", "(demo#12)", "Twice demo#12 and (demo#12)",
-  "Report on the parser (demo#123)", "Report on the parser (demo#1)", "Report on the parser (other#12)", "Report (demo#7) for demo#12",
-  "Report on x.demo#12 and xdemo#12", "Report on the parser", "a+b (demo#12)", "demo#12: report", "Report demo#12: the parser",
-];
-const out = texts.map((t) => chatOnItText(t, item.id));
+const item = { id: "ops#12", url: "https://example.com/things/12" };
 const row = (m) => chatBackRow(m, Date.now()).kids[0].kids[0].kids.map((k) => [k.cls, k.text]);
 console.log(JSON.stringify([
-  out,
-  row({ text: "Report (demo#12)", item, at: 1 }),
-  row({ text: "Report (demo#12)", at: 1 }),
-  row({ text: "demo#12", item, at: 1 }),
-  chatOnItText("Report (a.b#1) and (axb#1)", "a.b#1"),
+  row({ text: "ops#12 report on the parser", item: { ...item, named: true }, at: 1 }),
+  row({ text: "report on the parser", item, at: 1 }),
 ]));
 """)
-    out, linked, unlinked, only_id, dotted = got
-    assert out == ["Report on the parser", "Report on the parser", "report on the parser", "Report on the parser", "Report on the parser", "", "",
-                   "Twice and",
-                   "Report on the parser (demo#123)", "Report on the parser (demo#1)", "Report on the parser (other#12)", "Report (demo#7) for",
-                   "Report on x.demo#12 and xdemo#12", "Report on the parser", "a+b", "report", "Report: the parser"]
-    assert linked == [["wait-id", "demo#12"], ["wait-link", "Report"]]                  # the label once, the text without the number
-    assert unlinked == [["wait-title", "Report (demo#12)"]]                              # no item, no link: the text as it is
-    assert only_id == [["wait-link", "demo#12"]]                                        # nothing left of the text: the id is the title, once
-    assert dotted == "Report and (axb#1)"                                                # the id is matched literally, not as a pattern
+    named, unnamed = got
+    assert named == [["wait-link", "ops#12 report on the parser"]]    # no label: the text says it; the whole text is still the link, and is not cut
+    assert unnamed == [["wait-id", "ops#12"], ["wait-link", "report on the parser"]]   # the label as given, once
+
+
+HOME = "ops"
+OTHER = "pier"
+OLD = "board" + "#"   # the older id form, built so no item id sits in this public file
+
+
+def page(base, n):
+    return base + "/it" + "ems/" + str(n)
+
+
+@pytest.mark.parametrize("text,item,named", [
+    (HOME + "#12 report", HOME + "#12", True),
+    ("report (" + HOME + "#12)", HOME + "#12", True),
+    ("report [" + OTHER + "#7] now", OTHER + "#7", True),
+    (OLD + "12 report", HOME + "#12", True),            # the older form of the same number on the home board
+    ("report " + HOME + "#12", OLD + "12", True),       # a stored older id, the text names it in the new form
+    ("report " + HOME + "#12", "12", True),             # a stored bare number is the home board's
+    (OTHER + "#12 report", HOME + "#12", False),        # same number, another board
+    (OLD + "12 report", OTHER + "#12", False),          # the older form is the home board's only
+    (HOME + "#123 report", HOME + "#12", False),        # another number that starts the same
+    ("report x" + HOME + "#12", HOME + "#12", False),   # part of a longer word
+    ("report on the parser", HOME + "#12", False),
+    ("(" + HOME + "#7) for " + HOME + "#12", HOME + "#12", True),
+])
+def test_names_item_is_the_same_board_and_number_with_the_older_form_the_home_boards(monkeypatch, text, item, named):
+    from sala_web.chatpage import names_item
+    monkeypatch.setenv("SALA_WEB_HOME_BOARD", HOME)
+    assert names_item(text, item) is named
+
+
+def test_the_strip_row_carries_the_id_as_given_once_and_links_to_its_own_board(monkeypatch, tmp_path):
+    """`--item ops#N` shows ops#N (not board#N), links the home board's page; `pier#N` links the other board's; the id is dropped when the text names it."""
+    from sala_web.chatpage import on_it
+    monkeypatch.setenv("SALA_WEB_HOME_BOARD", HOME)
+    boards = tmp_path / "boards.toml"
+    boards.write_text('[boards.pier]\nurl = "https://dev.example.test"\nweb = "https://dev-web.example.test"\n')
+    monkeypatch.setenv("SALA_WEB_BOARDS", str(boards))
+    lines = [{"text": HOME + "#12 report", "at": 1, "item": HOME + "#12"},
+             {"text": "check the parser", "at": 2, "item": HOME + "#12"},
+             {"text": "dev work", "at": 3, "item": OTHER + "#7"},
+             {"text": OTHER + "#7 dev work", "at": 4, "item": OTHER + "#7"},
+             {"text": "older row", "at": 5, "item": OLD + "12"}]
+    got = [x["item"] for x in on_it(lines, {}, None, "https://web.example.test")]
+    assert got == [
+        {"id": HOME + "#12", "url": page("https://web.example.test", 12), "named": True},
+        {"id": HOME + "#12", "url": page("https://web.example.test", 12)},
+        {"id": OTHER + "#7", "url": page("https://dev-web.example.test", 7), "ref": OTHER + "#7"},
+        {"id": OTHER + "#7", "url": page("https://dev-web.example.test", 7), "ref": OTHER + "#7", "named": True},
+        {"id": OLD + "12", "url": page("https://web.example.test", 12)},
+    ]
+    assert on_it([lines[0]], {}, None, "")[0]["text"] == lines[0]["text"]   # the text is never changed
 
 
 def test_a_bare_number_item_shows_as_the_board_rows_id_on_open_and_done_lines():

@@ -16,7 +16,7 @@ usage: sala motion add "<line>" [--item ID [--asked]] [--for NAME]
   line: the item carries it, and your answer names the item. A line is one short topic in the owner's language, such as "research on X".
 
   add     puts a line on the session's list: one line of text, at most 120 characters (a longer one is refused, never cut). At most 8 open lines are
-          kept; a ninth open line is refused with a sentence. --item ID: names the board item the answer concerns (its shown id, such as demo#12); the chat page links the
+          kept; a ninth open line is refused with a sentence. --item <board name>#N, such as ops#12 or pier#7: names the board item the answer concerns, by its board-qualified id (a bare number is refused, exit 2, nothing added); the chat page shows the id once and links the
           line to that item, a completed item too. When the board says the item is already completed, add says so in one more line ("that item is
           already completed"; the line is added, exit 0); an item the board does not know, or a board that cannot be read, says nothing. When the item is open and its mover is a lead
           session (a name ending in -engineer) other than the chat session, add is REFUSED (exit 2, nothing added or changed, a changed item on a line already listed
