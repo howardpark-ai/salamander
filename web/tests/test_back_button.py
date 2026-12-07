@@ -47,7 +47,7 @@ from helpers_back_button import (
     in_session,
     LAST,
     on_overview,
-    open_app as _open_app,
+    open_app,
     reload,
     row,
     SENTINEL,
@@ -55,12 +55,6 @@ from helpers_back_button import (
     tap,
     tap_at,
 )
-
-
-
-def open_app(*args, **kw) -> None:
-    """The page under test is the v3 page, served at the root (the helper's default is the old page under /old/)."""
-    _open_app(*args, ui="", **kw)
 
 
 APP_JS = Path(__file__).resolve().parents[1] / "src" / "sala_web" / "static" / "app.js"

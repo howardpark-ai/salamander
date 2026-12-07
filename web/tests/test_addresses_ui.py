@@ -11,12 +11,7 @@ import pytest
 
 import conftest
 from conftest import CHAT_READY, NAME, PAGE_READY
-from helpers_back_button import B, C, back, forward, hist, in_session, on_overview, open_app as _open_app, reload, row, tap
-
-
-def open_app(*args, **kw) -> None:
-    """The page under test is the v3 page, served at the root (the helper's default is the old page under /old/)."""
-    _open_app(*args, ui="", **kw)
+from helpers_back_button import B, C, back, forward, hist, in_session, on_overview, open_app, reload, row, tap
 
 
 AT = "location.pathname + location.search + location.hash"
