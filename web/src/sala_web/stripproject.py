@@ -47,7 +47,8 @@ from dataclasses import dataclass
 TEXT_CHARS = 80                 # row text: the first 80 characters of his message
 ANSWERED_KEEP = 600.0           # a closed row stays visible for 10 minutes
 KEEP_OPEN = 24 * 3600.0         # a row not closed after a day closes (the canvas gives none; the simplest round value)
-ITEM_RE = re.compile(r"\b[a-z][a-z-]{2,}#\d+\b")   # a board item: a lowercase board name of 3 letters or more, then #N (not a PR such as PR#12, nor C#5)
+ITEM_RE = re.compile(r"\b[A-Za-z][a-z-]{2,}#\d+\b")   # a board item: a board name of 3 letters or more (lowercase, its first letter may be a capital at a sentence start), then #N (not a PR such as PR#12, nor C#5, nor SomeThing#7)
+NOT_ITEMS = frozenset({"issue", "issues", "pull", "pulls", "bug", "bugs", "ticket", "tickets"})   # words for a thing that take a number: `issue#4` is no board item
 
 OPEN, WORKING, ARRIVED, CLOSED, STUCK = "open", "working", "arrived", "closed", "stuck"
 BAD_ENDS = ("failed", "stopped")
@@ -66,7 +67,7 @@ class Row:
 
 def names_item(text: str) -> bool:
     """Does a stackshot message's text name a board item such as `demo#12`."""
-    return bool(ITEM_RE.search(text or ""))
+    return any(m.group().partition("#")[0].lower() not in NOT_ITEMS for m in ITEM_RE.finditer(text or ""))
 
 
 def _joins(ch: str, prev: str) -> bool:

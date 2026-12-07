@@ -27,11 +27,17 @@ open; a final reply closes it. The turn id is the uuid of the line that opened i
 
 Reading bound: the transcript is read from its end in growing windows (chatturns.WINDOW_FIRST, 4x, up to WINDOW_CAP), until the window reaches back past `since`
 (the time of the oldest open row, or a day), so a launch before the window whose notice lies inside is not lost to a window that starts too late. The read is
-cached per transcript by (device, inode, size, mtime): an unchanged transcript costs one stat, and a cached read is used again when it reached back far enough.
+cached per transcript by (device, inode, size, mtime): an unchanged transcript costs one stat, and a cached read is used again when it reached back far enough
+or stopped at the cap (no later read of the same file would reach further).
+
+Two keys beyond the facts say what the read covered (stage G4a-3b-i): `window_capped` is True when the read stopped at the cap before `since`, so a launch older
+than `oldest_covered` (epoch seconds of the window's first line; None when the whole file was read) is not among the facts and its notice would be an end of no launch.
+The shadow tick logs it. It follows the `since` asked, also on a cached read.
 """
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -142,15 +148,16 @@ def _first_ts(lines: list[dict]) -> float | None:
     return None
 
 
-def _read_transcript(path: Path, size: int, since: float) -> tuple[dict, float]:
-    """(facts, how far back the read reached as an epoch second; -inf when it read the whole file)."""
+def _read_transcript(path: Path, size: int, since: float) -> tuple[dict, float, bool]:
+    """(facts, how far back the read reached as an epoch second (-inf when it read the whole file, +inf when the window holds no time), whether it stopped
+    at the cap: then no read of this file would reach further, so the read serves any `since`)."""
     window = CT.WINDOW_FIRST
     while True:
         lines = CT._read_window(path, size, window)
         first = _first_ts(lines)
         whole = window >= size
         if whole or window >= CT.WINDOW_CAP or (first is not None and first <= since):
-            return _walk(lines), float("-inf") if whole else (first if first is not None else float("inf"))
+            return _walk(lines), float("-inf") if whole else (first if first is not None else float("inf")), not whole and window >= CT.WINDOW_CAP
         window = min(window * 4, CT.WINDOW_CAP)
 
 
@@ -172,15 +179,15 @@ def read_facts(transcript: Path, chat_rendered_paths, now: float, since: float |
     stamp = _stamp(transcript)
     hit = cache.get(("t", str(transcript)))
     if stamp is None:
-        base = {"messages": [], "launched": [], "ends": [], "replies": []}
-    elif hit is not None and hit[0] == stamp and hit[1] <= since:
-        base = hit[2]
+        base, reach = {"messages": [], "launched": [], "ends": [], "replies": []}, float("-inf")
+    elif hit is not None and hit[0] == stamp and (hit[1] <= since or hit[3]):
+        base, reach = hit[2], hit[1]
     else:
-        base, reach = _read_transcript(transcript, stamp[2], since)
+        base, reach, maxed = _read_transcript(transcript, stamp[2], since)
         if ("t", str(transcript)) not in cache and sum(1 for k in cache if k[0] == "t") >= CACHE_ENTRIES:
             for k in [k for k in cache if k[0] == "t"]:
                 del cache[k]
-        cache[("t", str(transcript))] = (stamp, reach, base)
+        cache[("t", str(transcript))] = (stamp, reach, base, maxed)
     paths = [Path(p) for p in chat_rendered_paths]
     dstamp = tuple(_stamp(p) for p in paths)
     dhit = cache.get("drawn")
@@ -191,4 +198,6 @@ def read_facts(transcript: Path, chat_rendered_paths, now: float, since: float |
         cache["drawn"] = ((tuple(map(str, paths)), dstamp), drawn)
     out = {k: list(v) for k, v in base.items()}
     out["drawn"] = list(drawn)
+    out["window_capped"] = reach > since            # the read stopped at the cap before `since`: a launch older than `oldest_covered` is not in the facts
+    out["oldest_covered"] = reach if math.isfinite(reach) else None      # (None: the whole file was read, or no line in the window has a time)
     return out
