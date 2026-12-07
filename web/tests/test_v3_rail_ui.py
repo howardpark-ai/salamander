@@ -346,21 +346,16 @@ FLEET60 = """(() => {
 
 
 def fleet_hidden(i: int, open_: str = "fleet-3") -> bool:
-    """What the old list hides with its toggles at their defaults: a background session (every third), a Slack one, a sleeper; the open one stays."""
+    """What the rail leaves out with its toggles at their defaults: a background session (every third), a Slack one, a sleeper; the open one stays."""
     return f"fleet-{i}" != open_ and (i % 3 == 0 or i % 13 == 2 or i % 10 == 4)
 
 
-def test_the_rail_paints_sixty_sessions_without_the_hidden_ones_no_slower_than_the_old_sidebar_and_asks_for_nothing(served, browser, monkeypatch):
+def test_the_rail_paints_sixty_sessions_without_the_hidden_ones_and_asks_for_nothing(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch)
     new = browser.evaluate(FLEET60 % ("false", "() => SalaV3Rail.paint()", json.dumps("#v3-rail .v3-rail-row"), json.dumps("#v3-rail .v3-rail-row")))
     want = sorted(f"fleet-{i}" for i in range(60) if not fleet_hidden(i))
     assert "fleet-3" in want and "fleet-6" not in want and "fleet-4" not in want and "fleet-2" not in want
     assert sorted(new["keys"]) == want and new["asked"] == 0, (new["rows"], new["asked"], sorted(set(new["keys"]) ^ set(want)))
-    rail_at(browser, served, monkeypatch, v3=False)
-    old = browser.evaluate(FLEET60 % ("true", "renderSidebar", json.dumps("#session-list .sess"), json.dumps("#session-list .sess")))
-    assert old["rows"] >= 50 and old["asked"] == 0, old
-    print(f"rail paint of 60 sessions: median {new['median']:.2f} ms; the old sidebar's: {old['median']:.2f} ms")
-    assert new["median"] <= old["median"] * 1.10 + 1.0, (new["median"], old["median"])
 
 
 def rail_others(browser) -> list:

@@ -21,7 +21,6 @@ import time
 
 import pytest
 
-from conftest import NAME
 from helpers_board_items_ui import wait_for
 from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, click, key, press_at
 from helpers_chat_session_view_ui import open_page

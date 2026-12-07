@@ -46,14 +46,14 @@ def stub(rows, held) -> str:
 })();""" % (json.dumps(rows), json.dumps(held))
 
 
-def open_agents(browser, served, rows=ROWS, held=None, width=1280, links=None, path="/old/") -> None:
+def open_agents(browser, served, rows=ROWS, held=None, width=1280, links=None) -> None:
     """Open the Agents tab with `rows` and the saved prefs `held`. `links`: how many agent names the list draws once it is up (the rows, unless a saved fold
-    hides some: a folded group draws its heading and none of its rows, so a test that opens with folds says how many are left). `path`: the page's path, "/old/"
-    (the default) or "/" (the v3 page, which draws the table with Advanced saved on: the `advanced` fixture)."""
+    hides some: a folded group draws its heading and none of its rows, so a test that opens with folds says how many are left). It opens `/`, the v3 page,
+    which draws the table with Advanced saved on (the `advanced` fixture)."""
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub(rows, held or {})})
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": False})
-    browser.send("Page.navigate", {"url": served["url"] + path + "#sessions"})
+    browser.send("Page.navigate", {"url": served["url"] + "/#sessions"})
     want = f"document.querySelectorAll('#sp-table tbody tr td a').length === {len(rows) if links is None else links}"
     assert wait_for(browser, f"document.readyState === 'complete' && !!({want})", 30.0)
     browser.settle("document.getElementById('overview-pane')")

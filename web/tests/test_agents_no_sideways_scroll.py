@@ -76,7 +76,7 @@ def resize(browser, width: int) -> None:
 
 
 @pytest.mark.parametrize("by", BY, ids=["plain", "by-status", "by-lane", "by-role"])
-def test_agents_no_sideways_scroll(served, browser, by):
+def test_agents_no_sideways_scroll(served, advanced, browser, by):
     """The plain list and each grouping, at a desktop width and at phone widths: nothing scrolls sideways."""
     open_agents(browser, served, ROWS, held={"agentsGroup": by}, width=WIDTHS[0])
     if by:
@@ -94,7 +94,7 @@ def test_agents_no_sideways_scroll(served, browser, by):
 
 
 @pytest.mark.parametrize("by", BY[1:], ids=["by-status", "by-lane", "by-role"])
-def test_agents_no_sideways_scroll_with_a_group_folded_and_after_sorting(served, browser, by):
+def test_agents_no_sideways_scroll_with_a_group_folded_and_after_sorting(served, advanced, browser, by):
     """Folding a group and sorting a column (the headings stay one row each) change no width."""
     open_agents(browser, served, ROWS, held={"agentsGroup": by}, width=1280)
     assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length > 1")
