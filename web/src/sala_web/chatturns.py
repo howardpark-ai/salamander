@@ -445,6 +445,11 @@ def _read_window(path: Path, size: int, window: int) -> list[dict]:
         parts = parts[1:]          # cut mid-line
     if parts and parts[-1] and not parts[-1].endswith(b"}"):
         parts = parts[:-1]         # a line still being written
+    return _parse_lines(path, parts, pos)
+
+
+def _parse_lines(path: Path, parts: list[bytes], pos: int) -> list[dict]:
+    """The transcript lines among `parts` (raw lines, the first at byte offset `pos` of `path`): the user, assistant and attachment ones, as delivered."""
     out = []
     for p in parts:
         at, pos = pos, pos + len(p) + 1

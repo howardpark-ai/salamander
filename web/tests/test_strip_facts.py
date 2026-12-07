@@ -299,7 +299,7 @@ def test_the_cache(tmp_path, monkeypatch):
     assert ids(read(p, since=T0, cache=cache)["ends"]) == ["toolu_1"] and len(calls) == n
     with p.open("a", encoding="utf-8") as f:
         f.write(json.dumps(assistant("a3", 42, say("more"))) + "\n")
-    assert "a3" in ids(read(p, since=T0, cache=cache)["replies"], "uuid") and len(calls) > n
+    assert "a3" in ids(read(p, since=T0, cache=cache)["replies"], "uuid")      # a grown file is read again (what it grew by: the incremental tests)
 
 
 # --- stage G4a-3b-i fixes ------------------------------------------------------------------------------------------------------------------------------------
@@ -318,7 +318,7 @@ def test_a_read_that_hit_the_cap_is_cached_like_a_whole_one(tmp_path, monkeypatc
     assert read(p, since=T0 - 500, cache=cache) == first and len(calls) == n    # nor for an earlier `since`: the cap is the most it reads
     with p.open("a", encoding="utf-8") as f:
         f.write(json.dumps(assistant("a3", 42, say("more"))) + "\n")
-    assert "a3" in ids(read(p, since=T0, cache=cache)["replies"], "uuid") and len(calls) > n      # a grown file is read again
+    assert "a3" in ids(read(p, since=T0, cache=cache)["replies"], "uuid")      # a grown file is read again (what it grew by, see the incremental tests)
     n = len(calls)
     other = tmp_path / "other.jsonl"
     other.write_bytes(p.read_bytes())
@@ -357,3 +357,91 @@ def test_an_end_notice_of_an_unlaunched_id_makes_no_row_from_the_files(tmp_path)
     f = read(p)
     assert ids(f["ends"]) == ["toolu_never"] and f["launched"] == []
     assert SP.project(f, T0 + 60) == []
+
+
+# --- stage G4b-1b: a transcript that grew is fed on, not read again ----------------------------------------------------------------------------------------
+def _rest():
+    """The lines of a message turn, a notice and a peer's reply, one append each."""
+    return [
+        [user("h2", 10, "and the second ask"), assistant("a4", 11, use("toolu_B", "Bash", run_in_background=True), "tool_use")],
+        [assistant("a5", 12, use("toolu_N", "mcp__portal__portal_codemode_execute", code=CODE), "tool_use")],
+        [sent("toolu_N", 13, "m-0a1b2c3d"), assistant("a6", 14, say("asked"))],
+        [user("n2", 15, notice("toolu_B"), origin="task-notification")],
+        [peer("p", 16, " · id m-99887766 · re m-0a1b2c3d"), assistant("a7", 17, say("they looked"))],
+    ]
+
+
+def _append(p, lines):
+    with p.open("a", encoding="utf-8") as f:
+        f.write("".join(json.dumps(d) + "\n" for d in lines))
+
+
+def _count_window_reads(monkeypatch):
+    calls = []
+    real = CT._read_window
+    monkeypatch.setattr(CT, "_read_window", lambda *a: calls.append(a[2]) or real(*a))
+    return calls
+
+
+def test_appended_lines_give_the_facts_of_a_whole_read_without_a_window_read(tmp_path, monkeypatch):
+    p = write(tmp_path / "t.jsonl", [user("h", 0, "go"), assistant("a1", 1, use("toolu_A", "Bash", run_in_background=True), "tool_use")])
+    cache: dict = {}
+    read(p, cache=cache)
+    calls = _count_window_reads(monkeypatch)
+    for chunk in _rest():
+        _append(p, chunk)
+        got = read(p, cache=cache)
+        assert len(calls) == 0                                   # fed on from where the last read stopped
+        monkeypatch.undo()
+        assert got == read(p, cache={}), chunk                    # and the same facts as a whole read of the file now
+        calls = _count_window_reads(monkeypatch)
+    assert [e["id"] for e in got["ends"]] == ["toolu_B", "toolu_N"] and [w.get("ids") for w in got["launched"] if w["kind"] == "message"] == [["m-0a1b2c3d"]]
+
+
+def test_an_unchanged_or_touched_file_costs_no_walk_and_a_partial_last_line_is_read_whole_again(tmp_path, monkeypatch):
+    p = write(tmp_path / "t.jsonl", [user("h", 0, "go"), assistant("a1", 1, use("toolu_A", "Bash", run_in_background=True), "tool_use")])
+    cache: dict = {}
+    first = read(p, cache=cache)
+    calls = _count_window_reads(monkeypatch)
+    with p.open("a", encoding="utf-8") as f:
+        f.write('{"type": "assistant", "uuid": "half"')           # a line still being written
+    assert read(p, cache=cache) == first and len(calls) == 1      # not a plain append of whole lines: the window is read again, and the half line is not a fact
+    n = len(calls)
+    with p.open("a", encoding="utf-8") as f:
+        f.write(', "timestamp": "%s", "message": {"role": "assistant", "model": "m", "stop_reason": "end_turn", "content": []}}\n' % iso(5))
+    got = read(p, cache=cache)
+    assert len(calls) == n + 1                                    # the earlier read ended mid-line: no incremental state, so the window again
+    monkeypatch.undo()
+    assert got == read(p, cache={})
+
+
+def test_a_file_written_over_in_place_is_read_again(tmp_path, monkeypatch):
+    p = write(tmp_path / "t.jsonl", [user("h", 0, "go"), assistant("a1", 1, use("toolu_A", "Bash", run_in_background=True), "tool_use"), assistant("a2", 2, say("tail"))])
+    cache: dict = {}
+    read(p, cache=cache)
+    calls = _count_window_reads(monkeypatch)
+    inode = p.stat().st_ino
+    at = p.read_bytes().rfind(b"tail")
+    with p.open("r+b") as f:                                      # the same file and size, other bytes in the last line read, then a longer file
+        f.seek(at)
+        f.write(b"TAIL")
+    _append(p, [assistant("a3", 3, say("more"))])
+    assert p.stat().st_ino == inode
+    got = read(p, cache=cache)
+    assert len(calls) == 1                                        # the bytes before the old end differ from the last ones read: the window again
+    monkeypatch.undo()
+    assert got == read(p, cache={})
+
+
+def test_a_transcript_that_grew_a_lot_is_read_again_from_its_window(tmp_path, monkeypatch):
+    p = write(tmp_path / "t.jsonl", [user("h", 0, "go")])
+    cache: dict = {}
+    read(p, cache=cache)
+    monkeypatch.setattr(SF, "INC_MAX", 600)
+    calls = _count_window_reads(monkeypatch)
+    for i in range(6):
+        _append(p, [assistant(f"a{i}", 1 + i, say("x" * 100))])
+        read(p, cache=cache)
+    assert 1 <= len(calls) < 6                                    # some reads were incremental, and a read of the window came after the bound
+    monkeypatch.undo()
+    assert read(p, cache=cache) == read(p, cache={})

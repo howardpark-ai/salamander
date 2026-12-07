@@ -8,7 +8,9 @@ Held here:
   - the stackshot-message guard: a row whose only evidence is a stackshot message with no message id is not drawn (not drawn and closed, not drawn for a day);
     a message with ids is work and closes with its reply; an Agent in the same turn keeps its row;
   - a held answer (written, not drawn) is an "arrived" row with no `ready`, no `tapped` and no item: nothing to tap;
-  - a stored line is never touched or swept in facts mode, and the same facts give the same rows.
+  - a stored line is never touched or swept in facts mode, and the same facts give the same rows;
+  - the memo (stage G4b-1b): a second call with the same stamps, session state and 5-second bucket of `now` does not project again, a changed stamp, a changed
+    session state or a new bucket does, the memo is bounded, and a caller that edits a returned row does not change the next answer.
 
 Helpers come from test_strip_facts.py. All names are invented."""
 
@@ -271,3 +273,93 @@ def test_the_page_draws_arrived_and_working_rows_from_the_computed_shape():
     row = SSRC.shape(SP.Row("m1", "text", "arrived", "", T0 + 5.0, "a3"))
     assert row == {"text": "text", "state": "arrived", "why": "", "at": int(T0 + 5)}
     assert SSRC.shape(SP.Row("m1", "text", "open")) == {"text": "text", "state": "open", "why": ""}
+
+
+# ---------- the memo (stage G4b-1b) ----------
+
+@pytest.fixture
+def projections(monkeypatch):
+    """The number of times stripproject.project runs."""
+    calls = []
+    real = SP.project
+    monkeypatch.setattr(SP, "project", lambda *a, **k: calls.append(a[1]) or real(*a, **k))
+    return calls
+
+
+def call(w, now_s):
+    return SSRC.rows(w.sess, w.projects, w.state, T0 + now_s, w.cache)
+
+
+def test_the_same_stamps_and_bucket_do_not_project_again(w, projections):
+    w.lines(*background_agent_turn())
+    first = call(w, 30)
+    assert first == [{"text": ASK, "state": "open", "why": "", "at": int(T0 + 1)}] and len(projections) == 1
+    for now_s in (30, 31, 34.9):                                  # the same 5-second bucket as 30
+        assert call(w, now_s) == first
+    assert len(projections) == 1
+
+
+def test_a_new_bucket_projects_again_and_a_time_driven_change_shows_at_the_bucket(w, projections):
+    w.lines(user("h1", 0, ASK), assistant("a1", 1, use("toolu_A", "Agent", description="look", run_in_background=True), "tool_use"),
+            user("n1", 2, notice("toolu_A"), origin="task-notification"), assistant("a2", 3, say("done")))
+    w.draw("a2", 10)
+    assert [r["state"] for r in call(w, 20)] == ["closed"]
+    assert [r["state"] for r in call(w, 609)] == ["closed"]       # drawn at +10 s: the answered line goes at +610 s
+    assert len(projections) == 2
+    assert call(w, 610) == [] and len(projections) == 3           # the bucket of 610 is a new one: the line is gone on that call
+    assert call(w, 612) == [] and len(projections) == 3
+
+
+def test_a_changed_stamp_or_session_state_projects_again(w, projections):
+    w.lines(*background_agent_turn())
+    call(w, 30)
+    assert len(projections) == 1
+    w.lines(*background_agent_turn(), assistant("a3", 4, say("more")))      # the transcript changed
+    call(w, 30)
+    assert len(projections) == 2
+    w.draw("a2", 20)                                                         # the drawn log changed
+    call(w, 31)
+    assert len(projections) == 3
+    w.sess.sleeping = True                                                   # the session state changed
+    assert [r["state"] for r in call(w, 31)] == ["stuck"] and len(projections) == 4
+    w.sess.sleeping = None                                                   # back to the state of the earlier key: still in the memo
+    assert [r["state"] for r in call(w, 31)] == ["open"] and len(projections) == 4
+
+
+def test_a_session_asleep_shows_its_stuck_row_at_once_inside_a_bucket(w, projections):
+    w.lines(*background_agent_turn())
+    assert [r["state"] for r in call(w, 30)] == ["open"]
+    w.sess.sleeping = True
+    assert [(r["state"], r["why"]) for r in call(w, 31)] == [("stuck", "asleep")]
+
+
+def test_the_memo_is_bounded(w, projections):
+    w.lines(*background_agent_turn())
+    for b in range(40):
+        call(w, 30 + 5 * b)
+    assert len(projections) == 40 and len(w.cache["memo"]) == SSRC.MEMO_ENTRIES
+    call(w, 30 + 5 * 39)                                          # the newest is still there
+    assert len(projections) == 40
+    call(w, 30)                                                   # the oldest was dropped
+    assert len(projections) == 41 and len(w.cache["memo"]) == SSRC.MEMO_ENTRIES
+
+
+def test_a_caller_that_edits_a_row_does_not_change_the_next_answer(w):
+    w.lines(*background_agent_turn())
+    first = call(w, 30)
+    first[0]["state"] = "closed"
+    first.clear()
+    assert [r["state"] for r in call(w, 31)] == ["open"]
+
+
+def test_a_failure_is_not_remembered(w, monkeypatch, projections):
+    w.lines(*background_agent_turn())
+    real = SP.project
+
+    def boom(*a, **k):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr(SP, "project", boom)
+    assert call(w, 30) is None
+    monkeypatch.setattr(SP, "project", real)
+    assert [r["state"] for r in call(w, 31)] == ["open"]

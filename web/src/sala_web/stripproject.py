@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 TEXT_CHARS = 80                 # row text: the first 80 characters of his message
 ANSWERED_KEEP = 600.0           # a closed row stays visible for 10 minutes
@@ -132,15 +132,17 @@ def project(facts: dict, now: float) -> list[Row]:
         if not work:
             continue
         row = _row(m, work, ends, replies, drawn, state, background, now)
-        if row is not None:
-            rows.append(row)
+        if row is None:
+            continue
+        text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
+        if text:
+            rows.append(replace(row, text=text))
     return rows
 
 
 def _row(m, work, ends, replies, drawn, state, background, now):
-    text = _cut(m.get("text") or "")
-    if not text:
-        return None
+    """The row of message `m` without its text (`project` sets it), or None for none."""
+    text = ""
     mid = m.get("id", "")
     mine = [ends[w["id"]] for w in work if w["id"] in ends]
     pending = len(mine) < len(work)

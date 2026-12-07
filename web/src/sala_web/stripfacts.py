@@ -51,6 +51,8 @@ DAY = 24 * 3600.0
 WAITING = "is waiting on its own background work"
 MAX_TEXT = 4000                 # a message launch's text, as far as it is kept
 CACHE_ENTRIES = 8
+INC_SIG = 64                    # how many bytes before the end of a read are kept to check that the file only grew
+INC_MAX = 1 << 20               # a transcript that grew by more than this since its last whole read is read again (the window then starts where it would)
 _STATUS = {"completed": "done", "killed": "stopped"}
 _MSG_ID_OF_RESULT = re.compile(r"\bmessage id (m-[0-9a-f]{8})\b")
 _REPLY_HEADER = re.compile(r"\s·\sre\s(m-[0-9a-f]{8})\s*$")
@@ -140,55 +142,69 @@ def _notice(text: str, ts: float, turn: str | None) -> dict | None:
     return {"id": ident, "ts": ts, "turn": turn, "status": _STATUS.get(_tag(text, "status"), "failed")}
 
 
+class _Walk:
+    """The walk over transcript lines in file order (messages, launched, ends, replies; no `drawn`), kept between calls so that lines appended to the file
+    are fed on without a walk of the lines before them. `facts` is a snapshot: feeding on does not change what it returned."""
+
+    def __init__(self) -> None:
+        self.f: dict = {"messages": [], "launched": [], "ends": [], "replies": []}
+        self.cur: str | None = None          # the turn the next line belongs to
+        self.is_open = False
+        self.sent: dict[str, list[str]] = {}                       # launch id -> the ids of the messages its call sent
+        self.replied: dict[str, tuple[float, str | None]] = {}     # message id -> (when a peer's reply to it landed, its turn); the first reply counts
+
+    def feed(self, lines: list[dict]) -> None:
+        f, sent, replied = self.f, self.sent, self.replied
+        for d in lines:
+            if not isinstance(d, dict) or d.get("isSidechain"):
+                continue
+            if d.get("type") == "assistant":
+                ms = CT._ms(d.get("timestamp"))
+                if ms is None or not CT.from_model(d):
+                    continue
+                f["launched"] += _launches(d, self.cur, ms / 1000)
+                r = CT.reply_of(d, True)
+                if r is not None and r["uuid"] and r["ts"] is not None:
+                    f["replies"].append({"uuid": r["uuid"], "ts": r["ts"] / 1000, "turn": self.cur})
+                    self.is_open = False
+                continue
+            if d.get("type") == "user":
+                for k, v in _result_ids(d).items():
+                    sent.setdefault(k, []).extend(i for i in v if i not in sent[k])
+            e = CT.classify_user(d)
+            if e is None or not e["uuid"] or e["ts"] is None:
+                continue
+            ts = e["ts"] / 1000
+            if e["by"] == "human":
+                if not (self.is_open and self.cur):
+                    self.cur, self.is_open = e["uuid"], True
+                f["messages"].append({"id": e["uuid"], "ts": ts, "text": e["text"], "turn": self.cur})
+                continue
+            if e.get("cont") and self.cur and not self.is_open:
+                self.is_open = True          # a hook's follow-up: the same turn goes on
+            elif not self.is_open:
+                self.cur, self.is_open = e["uuid"], True
+            if e["src"]["kind"] == "task":
+                end = _notice(e["text"], ts, self.cur)
+                if end is not None:
+                    f["ends"].append(end)
+            elif e["src"]["kind"] != "sala":   # G4a-1: a peer's reply names the message it answers in its header (` · re m-...`); `_message_ends` pairs it by id
+                rid = _reply_to(e["text"])
+                if rid:
+                    replied.setdefault(rid, (ts, self.cur))
+
+    def facts(self) -> dict:
+        # a message launch carries the message ids its result named: the panel draws a row for a message only when it has them (stripsource.visible)
+        launched = [({**w, "ids": list(self.sent[w["id"]])} if w["kind"] == "message" and self.sent.get(w["id"]) else w) for w in self.f["launched"]]
+        return {"messages": list(self.f["messages"]), "launched": launched, "ends": self.f["ends"] + _message_ends(launched, self.sent, self.replied),
+                "replies": list(self.f["replies"])}
+
+
 def _walk(lines: list[dict]) -> dict:
     """Facts from parsed transcript lines in file order (messages, launched, ends, replies; no `drawn`)."""
-    facts: dict = {"messages": [], "launched": [], "ends": [], "replies": []}
-    cur: str | None = None          # the turn the next line belongs to
-    is_open = False
-    sent: dict[str, list[str]] = {}                       # launch id -> the ids of the messages its call sent
-    replied: dict[str, tuple[float, str | None]] = {}     # message id -> (when a peer's reply to it landed, its turn); the first reply counts
-    for d in lines:
-        if not isinstance(d, dict) or d.get("isSidechain"):
-            continue
-        if d.get("type") == "assistant":
-            ms = CT._ms(d.get("timestamp"))
-            if ms is None or not CT.from_model(d):
-                continue
-            facts["launched"] += _launches(d, cur, ms / 1000)
-            r = CT.reply_of(d, True)
-            if r is not None and r["uuid"] and r["ts"] is not None:
-                facts["replies"].append({"uuid": r["uuid"], "ts": r["ts"] / 1000, "turn": cur})
-                is_open = False
-            continue
-        if d.get("type") == "user":
-            for k, v in _result_ids(d).items():
-                sent.setdefault(k, []).extend(i for i in v if i not in sent[k])
-        e = CT.classify_user(d)
-        if e is None or not e["uuid"] or e["ts"] is None:
-            continue
-        ts = e["ts"] / 1000
-        if e["by"] == "human":
-            if not (is_open and cur):
-                cur, is_open = e["uuid"], True
-            facts["messages"].append({"id": e["uuid"], "ts": ts, "text": e["text"], "turn": cur})
-            continue
-        if e.get("cont") and cur and not is_open:
-            is_open = True          # a hook's follow-up: the same turn goes on
-        elif not is_open:
-            cur, is_open = e["uuid"], True
-        if e["src"]["kind"] == "task":
-            end = _notice(e["text"], ts, cur)
-            if end is not None:
-                facts["ends"].append(end)
-        elif e["src"]["kind"] != "sala":   # G4a-1: a peer's reply names the message it answers in its header (` · re m-...`); `_message_ends` pairs it by id
-            rid = _reply_to(e["text"])
-            if rid:
-                replied.setdefault(rid, (ts, cur))
-    for w in facts["launched"]:
-        if w["kind"] == "message" and sent.get(w["id"]):
-            w["ids"] = list(sent[w["id"]])      # the message ids its result named: the panel draws a row for a message only when it has them (stripsource.visible)
-    facts["ends"] += _message_ends(facts["launched"], sent, replied)
-    return facts
+    w = _Walk()
+    w.feed(lines)
+    return w.facts()
 
 
 def _first_ts(lines: list[dict]) -> float | None:
@@ -199,17 +215,48 @@ def _first_ts(lines: list[dict]) -> float | None:
     return None
 
 
-def _read_transcript(path: Path, size: int, since: float) -> tuple[dict, float, bool]:
-    """(facts, how far back the read reached as an epoch second (-inf when it read the whole file, +inf when the window holds no time), whether it stopped
-    at the cap: then no read of this file would reach further, so the read serves any `since`)."""
+def _read_transcript(path: Path, size: int, since: float) -> tuple[_Walk, float, bool]:
+    """(the walk over the lines read, how far back the read reached as an epoch second (-inf when it read the whole file, +inf when the window holds no time),
+    whether it stopped at the cap: then no read of this file would reach further, so the read serves any `since`)."""
     window = CT.WINDOW_FIRST
     while True:
         lines = CT._read_window(path, size, window)
         first = _first_ts(lines)
         whole = window >= size
         if whole or window >= CT.WINDOW_CAP or (first is not None and first <= since):
-            return _walk(lines), float("-inf") if whole else (first if first is not None else float("inf")), not whole and window >= CT.WINDOW_CAP
+            walk = _Walk()
+            walk.feed(lines)
+            return walk, float("-inf") if whole else (first if first is not None else float("inf")), not whole and window >= CT.WINDOW_CAP
         window = min(window * 4, CT.WINDOW_CAP)
+
+
+def _tail_sig(path: Path, size: int) -> bytes | None:
+    """The last INC_SIG bytes of the first `size` bytes of `path`, when they end a line (the read stopped on a line boundary), else None."""
+    try:
+        with path.open("rb") as f:
+            n = min(INC_SIG, size)
+            f.seek(size - n)
+            sig = f.read(n)
+    except OSError:
+        return None
+    return sig if sig.endswith(b"\n") and len(sig) == n else None
+
+
+def _read_more(path: Path, inc: tuple, size: int):
+    """The incremental read: the bytes of `path` from where the last read stopped to `size` are fed to the kept walk. Returns the new `inc`, or None when the
+    file is not a plain append of whole lines to what was read (the caller reads the window again). The bytes before the old end are compared with the last
+    ones read, so a file written over in place is read again."""
+    walk, end, sig, appended = inc
+    try:
+        with path.open("rb") as f:
+            f.seek(end - len(sig))
+            raw = f.read(size - end + len(sig))
+    except OSError:
+        return None
+    if len(raw) != size - end + len(sig) or raw[:len(sig)] != sig or not raw.endswith(b"\n"):
+        return None
+    walk.feed(CT._parse_lines(path, raw[len(sig):].split(b"\n")[:-1], end))
+    return walk, size, raw[-INC_SIG:], appended + size - end
 
 
 def _stamp(p: Path):
@@ -228,17 +275,29 @@ def read_facts(transcript: Path, chat_rendered_paths, now: float, since: float |
     transcript = Path(transcript)
     cache = {} if cache is None else cache
     stamp = _stamp(transcript)
-    hit = cache.get(("t", str(transcript)))
+    key = ("t", str(transcript))
+    hit = cache.get(key)
     if stamp is None:
         base, reach = {"messages": [], "launched": [], "ends": [], "replies": []}, float("-inf")
     elif hit is not None and hit[0] == stamp and (hit[1] <= since or hit[3]):
         base, reach = hit[2], hit[1]
     else:
-        base, reach, maxed = _read_transcript(transcript, stamp[2], since)
-        if ("t", str(transcript)) not in cache and sum(1 for k in cache if k[0] == "t") >= CACHE_ENTRIES:
+        inc = None
+        if (hit is not None and hit[4] is not None and hit[0][:2] == stamp[:2] and stamp[2] > hit[0][2] and (hit[1] <= since or hit[3])
+                and hit[4][3] + stamp[2] - hit[4][1] <= INC_MAX):
+            del cache[key]          # the kept walk is fed on in place: if that fails it is gone, never half fed
+            inc = _read_more(transcript, hit[4], stamp[2])
+        if inc is not None:
+            reach, maxed = hit[1], hit[3]
+        else:
+            walk, reach, maxed = _read_transcript(transcript, stamp[2], since)
+            sig = _tail_sig(transcript, stamp[2])
+            inc = (walk, stamp[2], sig, 0) if sig is not None else None
+        base = (inc[0] if inc is not None else walk).facts()
+        if key not in cache and sum(1 for k in cache if k[0] == "t") >= CACHE_ENTRIES:
             for k in [k for k in cache if k[0] == "t"]:
                 del cache[k]
-        cache[("t", str(transcript))] = (stamp, reach, base, maxed)
+        cache[key] = (stamp, reach, base, maxed, inc)
     paths = [Path(p) for p in chat_rendered_paths]
     dstamp = tuple(_stamp(p) for p in paths)
     dhit = cache.get("drawn")
