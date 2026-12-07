@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 
 from helpers_board_items_ui import wait_for
-from helpers_agents_groups_ui import open_agents as _open_agents, puts, row, ROWS  # noqa: F401 (row used only as fixtures)
+from helpers_agents_groups_ui import open_agents, puts, row, ROWS  # noqa: F401 (row used only as fixtures)
 
 
 # what the table shows now: for each tbody a heading (its words, its aria-expanded) and the names of the rows under it
@@ -26,11 +26,6 @@ SHOWN = """[...document.querySelectorAll('#sp-table tbody')].map((tb) => {
            names: [...tb.querySelectorAll('tr:not(.ag-g) td:first-child a')].map((a) => a.textContent) };
 })"""
 PRESSED = "[...document.querySelectorAll('#ag-bar [data-by]')].map((b) => b.dataset.by + ':' + b.getAttribute('aria-pressed'))"
-
-
-def open_agents(browser, served, *a, **kw) -> None:
-    """The v3 page's Agents table (Advanced saved on by the `advanced` fixture, which every test here takes)."""
-    _open_agents(browser, served, *a, path="/", **kw)
 
 
 def click(browser, sel: str) -> None:

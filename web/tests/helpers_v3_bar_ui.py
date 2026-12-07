@@ -69,9 +69,9 @@ def open_at(browser, served, monkeypatch, path, size, scheme="dark", doc=None, r
     browser.wait_ready(ready)
 
 
-def chat_at(browser, served, monkeypatch, v3: bool, size, scheme="dark", **kw) -> dict:
-    """The chat session's page (v3 or the old one) with the strip drawn, measured."""
-    open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/old/s/{NAME}"), size, scheme, doc=kw.pop("doc", api_chat()), **kw)
+def chat_at(browser, served, monkeypatch, size, scheme="dark", **kw) -> dict:
+    """The chat session's page with the strip drawn, measured."""
+    open_at(browser, served, monkeypatch, "/v3/chat", size, scheme, doc=kw.pop("doc", api_chat()), **kw)
     assert wait_for(browser, STRIP_UP, 15.0), browser.evaluate(MEASURE)
     steady(browser, "#chat-pane")
     return browser.evaluate(MEASURE)

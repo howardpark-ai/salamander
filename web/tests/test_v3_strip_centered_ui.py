@@ -43,7 +43,7 @@ CASES = [pytest.param(dict(), False, id="one-digit"), pytest.param(dict(waiting=
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("over,squeeze", CASES)
 def test_the_chips_are_centred_on_the_bar(served, browser, monkeypatch, size, scheme, over, squeeze):
-    chat_at(browser, served, monkeypatch, True, size, scheme, doc=api_chat(**over))
+    chat_at(browser, served, monkeypatch, size, scheme, doc=api_chat(**over))
     if squeeze:
         browser.evaluate(SQUEEZE)
         steady(browser, "#chat-strip-wait")

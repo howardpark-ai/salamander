@@ -22,7 +22,7 @@ def offsets(m: dict, ref: str) -> dict:
 @pytest.mark.parametrize("scheme", SCHEMES)
 @pytest.mark.parametrize("size", SIZES)
 def test_the_icons_are_centred_on_the_tabs_and_the_question_mark(served, browser, monkeypatch, size, scheme):
-    chat_at(browser, served, monkeypatch, True, size, scheme)
+    chat_at(browser, served, monkeypatch, size, scheme)
     browser.evaluate("document.querySelector('#chat-strip-wait .wait-tab[data-list=\"move\"]').click(); ''")
     assert wait_for(browser, "!!document.querySelector('#chat-strip-wait .wait-help') && document.querySelector('#chat-strip-wait .wait-help').getClientRects().length > 0", 5.0)
     steady(browser, "#chat-pane")
@@ -58,7 +58,7 @@ WIDTHS = [360, 390, 430, 768, 1280]
 @pytest.mark.parametrize("width", WIDTHS)
 @pytest.mark.parametrize("touch", [False, True], ids=["pointer", "touch"])
 def test_the_menu_opens_where_it_always_did_under_the_centred_icons(served, browser, monkeypatch, touch, width, scheme):
-    chat_at(browser, served, monkeypatch, True, (width, 800), scheme, advanced=True)   # the ⋯ button is drawn with Advanced on
+    chat_at(browser, served, monkeypatch, (width, 800), scheme, advanced=True)   # the ⋯ button is drawn with Advanced on
     browser.touch(touch)
     steady(browser, "#chat-pane")
     browser.evaluate("document.querySelector('#top-menu-btn').click(); ''")

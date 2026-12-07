@@ -44,18 +44,11 @@ KEEP = """(() => {
   return { before, after: where(), same: same(els), menu: [...document.getElementById('top-tools').children].map((c) => c.id), tabs: document.querySelectorAll('#chat-strip-wait .wait-tab').length }; })()"""
 
 
-def visible_thread(m: dict) -> float:
-    return m["paneH"] - m["stripInPane"]
-
-
 # ── the row ──────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("scheme", SCHEMES)
 @pytest.mark.parametrize("size", SIZES)
 def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu_button(served, browser, monkeypatch, size, scheme):
-    old = chat_at(browser, served, monkeypatch, False, size, scheme)
-    assert old["ui"] == "old" and old["bar"] is None and old["top"]["display"] != "none" and old["top"]["h"] >= 40, old   # `/old/` is as it was
-    assert old["drawn"]["name"] and old["reloadShown"] and old["moreShown"], old
-    m = chat_at(browser, served, monkeypatch, True, size, scheme)
+    m = chat_at(browser, served, monkeypatch, size, scheme)
     assert m["ui"] == "v3" and m["top"]["display"] == "none" and not any(m["drawn"].values()), m
     assert m["inBar"] == {"shell": True, "reload": True, "more": True, "menu": True, "strip": True}, m
     assert m["shellShown"] and not m["shellWord"], "the Shell button is drawn on the bar, as an icon only"
@@ -72,9 +65,8 @@ def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu
     for k in ("shell", "reload"):
         assert m[k]["w"] >= 32 and m[k]["h"] >= 32, (k, m[k])
     assert all(t["h"] >= 32 and t["w"] >= 32 for t in m["tabs"]) and all(v for k, v in m["hit"].items() if k != "more"), m
-    # (3) the thread starts at the bar's bottom and has the header's height more than at `/`
+    # (3) the thread starts at the bar's bottom
     assert abs(m["pane"]["t"] - m["bar"]["b"]) <= 1, m
-    assert visible_thread(m) >= visible_thread(old) + old["top"]["h"] - 9, (visible_thread(m), visible_thread(old), old["top"]["h"])   # the bar is 45 px high now (it was 37), so the thread has 8 px less than the old header left it
     assert m["scrollW"] <= m["innerW"] and m["barScroll"][0] <= m["barScroll"][1], m
 
 
@@ -82,7 +74,7 @@ def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu
 @pytest.mark.parametrize("size", SIZES)
 def test_with_advanced_on_the_menu_button_is_back_after_reload_and_holds_what_cannot_move(served, browser, monkeypatch, size, scheme):
     """Advanced gates the Chat / Terminal switch and the session's facts, which live in the ⋯ menu: with it on the button is drawn, last on the row."""
-    m = chat_at(browser, served, monkeypatch, True, size, scheme, advanced=True)
+    m = chat_at(browser, served, monkeypatch, size, scheme, advanced=True)
     assert m["inBar"]["more"] and m["moreShown"] is True and m["shell"]["r"] <= m["reload"]["l"] + 0.5 and m["reload"]["r"] <= m["more"]["l"] + 0.5 and m["more"]["r"] <= m["innerW"] + 0.5, m
     tops = [m["shell"]["t"], m["reload"]["t"], m["more"]["t"]]
     assert max(tops) - min(tops) <= 2 and min(m["more"]["w"], m["more"]["h"]) >= 32 and m["hit"]["more"], m
@@ -92,12 +84,12 @@ def test_with_advanced_on_the_menu_button_is_back_after_reload_and_holds_what_ca
 
 
 def test_with_a_safe_area_inset_the_bar_is_at_most_8_px_under_it(served, browser, monkeypatch):
-    m = chat_at(browser, served, monkeypatch, True, PHONE, inset_top=47)
+    m = chat_at(browser, served, monkeypatch, PHONE, inset_top=47)
     assert m["inset"] == 47 and 47 <= m["bar"]["t"] <= 47 + 8 and m["pane"]["t"] >= m["bar"]["b"] - 1, m
 
 
 def test_the_stale_page_banner_when_shown_is_above_the_bar(served, browser, monkeypatch):
-    chat_at(browser, served, monkeypatch, True, PHONE)
+    chat_at(browser, served, monkeypatch, PHONE)
     got = browser.evaluate("""(() => { const b = document.getElementById('update-banner'); b.hidden = false;
       const x = b.getBoundingClientRect(), y = document.getElementById('v3-bar').getBoundingClientRect(); return [x.top, x.bottom, y.top]; })()""")
     assert got[0] >= 0 and got[2] >= got[1] - 0.5 and got[1] > got[0], got
@@ -106,7 +98,7 @@ def test_the_stale_page_banner_when_shown_is_above_the_bar(served, browser, monk
 @pytest.mark.parametrize("size", SIZES)
 def test_a_count_of_99_in_the_first_tab_does_not_overflow_the_bar_or_the_page(served, browser, monkeypatch, size):
     waiting = [{"id": f"item#{i}", "subject": f"Approve the demo budget number {i}", "url": f"https://example.com/moves/{i}"} for i in range(1, 100)]
-    m = chat_at(browser, served, monkeypatch, True, size, doc=api_chat(waiting=waiting))
+    m = chat_at(browser, served, monkeypatch, size, doc=api_chat(waiting=waiting))
     assert "99" in m["tabText"][0], m["tabText"]
     assert m["barScroll"][0] <= m["barScroll"][1] and m["scrollW"] <= m["innerW"], m
     assert max(t["r"] for t in m["tabs"]) <= m["reload"]["l"] + 0.5 and m["reload"]["r"] <= m["innerW"] + 0.5, m
@@ -114,7 +106,7 @@ def test_a_count_of_99_in_the_first_tab_does_not_overflow_the_bar_or_the_page(se
 
 def test_the_shell_button_has_no_native_title_after_the_load_and_after_the_page_paints_one_again(served, browser, monkeypatch):
     """Explanatory text opens on a click, never as a hover title: app.js paintShellTip sets `title` when the config arrives and when the host changes."""
-    chat_at(browser, served, monkeypatch, True, DESKTOP)
+    chat_at(browser, served, monkeypatch, DESKTOP)
     has_title = "document.getElementById('shell-btn').hasAttribute('title')"
     assert not browser.evaluate(has_title), "no title after the load"
     assert browser.evaluate("document.getElementById('shell-btn').getAttribute('aria-label')") == "Shell"
@@ -128,7 +120,7 @@ def test_the_shell_button_has_no_native_title_after_the_load_and_after_the_page_
 # ── the page's own handlers ──────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
 def test_a_draft_in_the_composer_is_there_after_a_tap_on_reload(served, browser, monkeypatch, size):
-    chat_at(browser, served, monkeypatch, True, size)
+    chat_at(browser, served, monkeypatch, size)
     browser.evaluate("setText('draft'); ''")
     browser.evaluate("window.__stale = true; document.getElementById('menu-reload').click(); ''")
     browser.wait_ready(f"{CHAT_READY} && !window.__stale")   # the new document: the old one carries the mark
@@ -138,7 +130,7 @@ def test_a_draft_in_the_composer_is_there_after_a_tap_on_reload(served, browser,
 
 @pytest.mark.parametrize("size", SIZES)
 def test_the_menu_button_opens_the_menu_inside_the_window_under_the_row_and_escape_and_a_second_tap_close_it(served, browser, monkeypatch, size):
-    chat_at(browser, served, monkeypatch, True, size, advanced=True)
+    chat_at(browser, served, monkeypatch, size, advanced=True)
     is_open = "document.body.classList.contains('top-menu-open')"
     tap = "document.getElementById('top-menu-btn').click(); ''"
     browser.evaluate(tap)
@@ -157,7 +149,7 @@ def test_the_menu_button_opens_the_menu_inside_the_window_under_the_row_and_esca
 
 @pytest.mark.parametrize("size", SIZES)
 def test_a_rebuilt_strip_and_the_header_layout_move_nothing(served, browser, monkeypatch, size):
-    chat_at(browser, served, monkeypatch, True, size)
+    chat_at(browser, served, monkeypatch, size)
     got = browser.evaluate(KEEP)
     assert got["before"] == ("menu-reload>v3-bar-end top-menu-btn>v3-bar-end top-tools>v3-bar-end top-status>top-end chat-strip-wait>v3-bar-strip"), got
     assert got["after"] == got["before"] and got["same"] and got["tabs"] == 2, got
@@ -228,7 +220,7 @@ def test_a_phone_that_saved_the_plain_chat_session_under_the_old_key_opens_the_c
 
 def test_on_a_touch_phone_the_shell_reload_and_menu_buttons_share_one_vertical_center(served, browser, monkeypatch):
     browser.touch(True)
-    chat_at(browser, served, monkeypatch, True, PHONE, advanced=True)
+    chat_at(browser, served, monkeypatch, PHONE, advanced=True)
     assert browser.evaluate("matchMedia('(pointer: coarse)').matches"), "touch is emulated"
     got = browser.evaluate("""(() => ['shell-btn', 'menu-reload', 'top-menu-btn'].map((i) => { const b = document.getElementById(i).getBoundingClientRect(); return [b.top + b.height / 2, b.height]; }))()""")
     centers = [c for c, _ in got]
