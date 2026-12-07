@@ -21,12 +21,10 @@ import json
 import re
 import time
 from urllib.parse import parse_qs
-from datetime import datetime, timezone
 
 import pytest
 
-from conftest import CWD, NAME, SID, transcript_file
-from sala_web import transcript as TR
+from conftest import NAME
 from helpers_search_ui import entry, open_page as _open_page, page_targets, READY, wait, XSS  # noqa: F401 (entry used only as fixtures)
 
 
@@ -142,60 +140,6 @@ def test_enter_opens_the_results_page_with_the_defaults_in_the_address(served, b
     assert re.match(r"^3 matches for “zebra”, newest first · 6 h to \w{3} \w{3} \d+(st|nd|rd|th) \d\d:\d\d \+04 · searched in \d+(\.\d)? s$", summary), summary
     counts = browser.evaluate("""Object.fromEntries([...document.querySelectorAll("#se-form input[data-box]")].map((b) => [b.dataset.box, b.parentElement.querySelector("small").textContent]))""")
     assert counts["tools"] == "(1)" and counts["unknown"] == "(1)" and counts["front"] == "(3)", counts
-
-
-def other_tab(browser, before: set, what: str, ms: int = 10000) -> str:
-    """The session of the page tab that opened after `before` (attached; closed with the browser)."""
-    t0 = time.time()
-    while time.time() - t0 < ms / 1000:
-        new = [i for i in page_targets(browser) if i not in before]
-        if new:
-            return browser.call("Target.attachToTarget", {"targetId": new[0], "flatten": True})["sessionId"]
-        time.sleep(0.1)
-    raise AssertionError(what)
-
-
-def tab_eval(browser, session: str, expr: str):
-    r = browser.call("Runtime.evaluate", {"expression": expr, "awaitPromise": True, "returnByValue": True}, session)
-    return r.get("result", {}).get("value")
-
-
-def tab_wait(browser, session: str, expr: str, what: str, ms: int = 15000):
-    t0 = time.time()
-    while time.time() - t0 < ms / 1000:
-        v = tab_eval(browser, session, "(() => { try { return (%s); } catch (e) { return null; } })()" % expr)
-        if v:
-            return v
-        time.sleep(0.1)
-    raise AssertionError(what)
-
-
-@pytest.mark.old_page   # v3's Enter opens the results in place and never calls window.open (checked in a browser run: window.__opens stays empty, the page itself shows the results; v3-menu.js)
-def test_enter_in_the_box_opens_the_results_in_a_new_tab_and_the_page_stays_as_it_was(served, browser):
-    open_page(served, browser, f"#s={NAME}", popups=True)
-    browser.evaluate('document.querySelector("#chat").scrollTop = 7; document.querySelector("#composer [contenteditable=true]").textContent = "half a thought"')
-    start = browser.evaluate("""({ hash: SalaAddress.here(), href: location.href, depth: history.length, chat: document.querySelector("#chat").innerHTML.length,
-      scroll: document.querySelector("#chat").scrollTop, composer: document.querySelector("#composer [contenteditable=true]").textContent })""")
-    before = set(page_targets(browser))
-    box_search(browser, "zebra")
-    tab = other_tab(browser, before, "a new tab opens")
-    tab_wait(browser, tab, 'document.body.classList.contains("search-open") && document.querySelectorAll("#se-hits .se-hit").length === 3', "the new tab shows the results")
-    got = tab_eval(browser, tab, """({ hash: SalaAddress.here(), href: location.href, opener: window.opener, summary: document.querySelector("#se-summary").textContent,
-      query: document.querySelector("#se-query").value })""")
-    want = "#search?" + "&".join(f"{k}={v}" for k, v in {"q": "zebra", **DEFAULTS, "back": "0"}.items())   # the old page's box leaves the background agents out
-    assert got["hash"] == want and got["href"].split("?")[0] == served["url"] + "/old/search" and got["opener"] is None and got["query"] == "zebra", got   # sala's search page, the search in the address
-    assert "3 matches for “zebra”" in got["summary"]
-    # the tab he was on: the same page, chat, scroll and half-typed message, no search made, one call to window.open
-    time.sleep(0.3)
-    now = browser.evaluate("""({ hash: SalaAddress.here(), href: location.href, depth: history.length, chat: document.querySelector("#chat").innerHTML.length,
-      scroll: document.querySelector("#chat").scrollTop, composer: document.querySelector("#composer [contenteditable=true]").textContent })""")
-    assert now == start, (now, start)
-    assert browser.evaluate("[window.__searchCalls.length, document.body.classList.contains('search-open'), window.__opens.length]") == [0, False, 1]
-    assert browser.evaluate("window.__opens[0][1]") == "_blank"
-    assert browser.evaluate('document.activeElement === document.querySelector("#side-q")') is False
-    box_search(browser, "   ")                                                                  # nothing typed: no tab either
-    time.sleep(0.3)
-    assert len(page_targets(browser)) == len(before) + 1 and browser.evaluate("window.__opens.length") == 1
 
 
 @pytest.mark.parametrize("how", ["phone", "installed app"])
@@ -332,12 +276,11 @@ def test_a_snippet_is_text_never_markup(served, browser):
     assert xss[0]["marks"] == ["zebra"]
 
 
-@pytest.mark.old_page   # the Overview's tab bar is hidden unless Advanced is on (v3-advanced.js:38), and this test opens the page with Advanced off
-def test_the_overview_has_four_tabs_and_an_old_search_link_opens_the_page(served, browser):
+def test_the_overview_has_four_tabs_and_an_old_search_link_opens_the_page(served, advanced, browser):   # the Overview's tab bar is drawn only with Advanced on (v3-advanced.js)
     open_page(served, browser, "#sessions")
     got = browser.evaluate("""(() => ({ tabs: [...document.querySelectorAll("#overview-pane .ov-tab")].map((t) => t.getAttribute("href")),
       panels: [...document.querySelectorAll("#overview-pane .ov-panel")].map((p) => p.id) }))()""")
-    assert got == {"tabs": ["old/overview", "old/schedules", "old/machines", "old/usage"], "panels": ["ov-agents", "ov-schedules", "ov-machines", "ov-usage"]}, got
+    assert got == {"tabs": ["overview", "schedules", "machines", "usage"], "panels": ["ov-agents", "ov-schedules", "ov-machines", "ov-usage"]}, got
     seen = []
     for _ in range(4):
         browser.evaluate("""document.querySelector('#overview-pane .ov-tab[aria-selected="true"]').dispatchEvent(
