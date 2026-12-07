@@ -59,10 +59,13 @@ def test_a_reload_on_a_session_s_address_shows_that_session(served, browser, wid
     (f"#s={B}", f"/s/{B}", f"state.selected === '{B}'"),
     ("#sessions", "/overview", "document.body.classList.contains('overview-open')"),
     ("#usage", "/usage", "document.querySelector('#overview-pane').dataset.tab === 'usage'"),
+    ("#new", "/new", "document.body.classList.contains('new-open')"),   # v3-advanced.js gates the New session view on Advanced: the test turns it on for this case
     ("#lane=api", "/lane/api", "document.body.classList.contains('lane-open')"),
     ("#search?q=zebra&hours=24", "/search?q=zebra&hours=24", "SalaAddress.here().startsWith('#search?')"),
 ])
-def test_a_link_of_before_opens_its_view_at_the_view_s_address(served, browser, old, new, shown):
+def test_a_link_of_before_opens_its_view_at_the_view_s_address(served, browser, request, old, new, shown):
+    if old == "#new":
+        request.getfixturevalue("advanced")
     open_app(browser, served, old, width=1280)
     until(browser, shown)
     assert browser.evaluate(AT) == new

@@ -8,11 +8,12 @@ All paths are under `web/tests/`. Nothing in `conftest.py` was touched.
 
 No test in the file is marked old page (no marker, no `pytestmark`), so nothing was changed.
 
-#### test_addresses_ui.py: 1 case deleted
+#### test_addresses_ui.py: 1 case ported
 
-- `test_a_link_of_before_opens_its_view_at_the_view_s_address`, case `#new` (to `/old/new`, `ns.open`): deleted, old only. v3 has no New
-  session view; `#new` is gated off in v3-advanced.js and the Overview replaces it, so there is no view whose address could be checked. The
-  other five cases (`#s=`, `#sessions`, `#usage`, `#lane=api`, `#search?...`) already ran on `/` and stay.
+- `test_a_link_of_before_opens_its_view_at_the_view_s_address`, case `#new` (was `/old/new`, `ns.open`): ported to `/`. v3 has the New session
+  view (`new-view` in v3-advanced.js, shown with Advanced on; `/new` is routed to the v3 page). The case now expects the address `/new` and
+  `document.body.classList.contains('new-open')`, and takes the `advanced` fixture for this case only. The other cases (`#s=`, `#sessions`,
+  `#usage`, `#lane=api`, `#search?...`) already ran on `/` and stay.
 
 #### test_search_ui.py (was 16 tests, now 15): 1 ported, 1 deleted
 
@@ -24,4 +25,4 @@ No test in the file is marked old page (no marker, no `pytestmark`), so nothing 
 - `test_the_overview_has_four_tabs_and_an_old_search_link_opens_the_page`: ported. It takes the `advanced` fixture, because the Overview's
   tab bar is drawn only with Advanced on, and the tab links are `overview`, `schedules`, `machines`, `usage` (no `old/` prefix). The
   assertions are unchanged.
-- Five imports (`datetime`, `timezone`, `CWD`, `SID`, `transcript_file`, `TR`) that nothing in the file used any more are removed.
+- Six imports (`datetime`, `timezone`, `CWD`, `SID`, `transcript_file`, `TR`) that nothing in the file used any more are removed.
