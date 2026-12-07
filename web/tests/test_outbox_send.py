@@ -42,6 +42,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -1162,9 +1163,15 @@ def dead_pid() -> int:
 
 def queued_before(env, text: str, pid: int, proc_start: str | None) -> dict:
     """An entry the outbox typed earlier, by a process that is gone (or is this one)."""
+    # The entry is made apart and put into the running outbox already queued, in one step. `box.add` then `box.update` leaves a held entry in
+    # the outbox between the two, and a tick of the running loop landing there (a slow runner) types it into the pane.
     box = env.app.state.outbox
-    e, _ = box.add(NAME, text, [])
-    return box.update(NAME, e["id"], state=OB.QUEUED, sentAt=int(time.time() * 1000), pid=pid, procStart=proc_start, sessionId=SID)
+    with tempfile.TemporaryDirectory() as scratch:
+        e, _ = OB.Outbox(Path(scratch)).add(NAME, text, [])
+    e.update(state=OB.QUEUED, sentAt=int(time.time() * 1000), pid=pid, procStart=proc_start, sessionId=SID)
+    box._load(NAME).append(e)
+    box._save(NAME)
+    return e
 
 
 def test_a_transcript_line_that_has_the_message_makes_it_delivered(env):
