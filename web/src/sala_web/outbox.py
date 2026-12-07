@@ -20,7 +20,7 @@ folder, 600 for a file). A message is an entry with a state:
   failed     it could not be sent (`error` says why); the text stays, so Edit takes it back
 
 A held or failed message is taken back by withdrawing it. A queued one that the session has not read yet is first taken out of the
-CLI's own queue (app.py, _take_back): one Up pulls the whole queue into the input box, the transcript's popAll lines and the box itself
+CLI's own queue (routes_outbox.py, _take_back): one Up pulls the whole queue into the input box, the transcript's popAll lines and the box itself
 say what came back, and the others are typed again in order. The Up is not pressed while a message just typed has no transcript line
 yet (the CLI writes it seconds after the Enter, and an Up pulls such a message too), nor while the box reads anything but empty. Text
 in the box that is none of the messages is kept as a failed entry; a box that can not be read whole is left as it is. A box that draws a

@@ -20,6 +20,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
+from sala_web import wheresight as WS
 from sala_web.config import Settings
 from test_i18n import EN, KO
 
@@ -29,7 +30,7 @@ KOREAN = "".join(map(chr, (0xD55C, 0xB098)))   # two Hangul syllables, built so 
 @pytest.fixture(autouse=True)
 def own_setup(tmp_path, monkeypatch):
     """No visit is recorded, no setting of the machine's own, and no chat session until a test sets one."""
-    monkeypatch.setattr(A.WS, "note", lambda request, settings: None)
+    monkeypatch.setattr(WS, "note", lambda request, settings: None)
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "sala-config"))
     for k in ("SALA_CHAT_SESSION", "SALA_CHAT_NAME"):
         monkeypatch.delenv(k, raising=False)

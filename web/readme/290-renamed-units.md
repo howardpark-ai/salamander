@@ -38,6 +38,6 @@ The proxy (`../docs/web-proxy.md`) is not touched: point it at the new socket pa
 old command's link in `web/.venv/bin` and the alias symlinks `X.socket`,
 `X.service`, `X-ttyd.service` (and the `.migrated` copies) from `~/.config/systemd/user/`, `daemon-reload`, restart
 `sala-web.service`, and remove the stale links at the old socket paths; in the code, `compat_socket`, `compat_ttyd_socket`
-and `ttyd_socket` in `config.py`, `link_compat_sockets` and `_bound_path` in `app.py`, and `web_legacy_name`, `web_legacy_alias_name`, `web_legacy_cmd_link`, `web_migrate`
+and `ttyd_socket` in `config.py`, `link_compat_sockets` and `_bound_path` in `apphelpers.py`, and `web_legacy_name`, `web_legacy_alias_name`, `web_legacy_cmd_link`, `web_migrate`
 and their calls in `lib/webunits.sh`, `install.sh` and `deploy.sh` go, with their tests.
 

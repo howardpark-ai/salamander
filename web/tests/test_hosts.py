@@ -8,7 +8,7 @@ import os
 import pytest
 from starlette.testclient import TestClient
 
-from sala_web import app as A
+from sala_web import appconst
 from sala_web import sessions as S
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -90,7 +90,7 @@ def test_the_sala_host_serves_the_page_the_api_and_the_stream(env):
     with c.stream("GET", f"/api/s/{pid}/stream", headers={"Host": NEW, "Accept": "text/event-stream"}) as r:
         assert r.status_code == 200
         body = r.read().decode()
-    assert body.startswith(f"retry: {A.SSE_RETRY_MS}\n\n") and "event: version" in body
+    assert body.startswith(f"retry: {appconst.SSE_RETRY_MS}\n\n") and "event: version" in body
 
 
 def test_any_other_host_is_untouched(env):

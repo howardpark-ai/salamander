@@ -197,7 +197,7 @@
   75% a step), and an image that cannot be made to fit under the limit is refused in words ("could not be made small enough to
   attach"). A small image, a file the browser cannot decode but the server takes, and an image whose re-encode would not be
   smaller than a file within the limit go up untouched. A GIF that is shrunk loses its animation (the canvas draws one frame).
-  **A refused send or upload is logged.** `send` and `upload` run inside `logged()` (`app.py`): every answer of 400 or more, and every
+  **A refused send or upload is logged.** `send` and `upload` run inside `logged()` (`apphelpers.py`): every answer of 400 or more, and every
   error raised inside, writes one line to stderr (the journal, under systemd) with the request path, the status and the reason,
   e.g. `WARNING:     sala-web: send refused: /api/s/<pid>/send 409 pane input box is not empty; nothing sent`. The reason is the
   response's own `error` text on one line, cut at 300 characters; the text that was typed, the text the pane's box held

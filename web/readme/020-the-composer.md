@@ -262,7 +262,7 @@ stays in the page, and nothing reads it unless the flag is on.
   result with its call through the fragment's own map, clones the copy icon and appends the sanitized markdown as
   nodes (the same tree as a one-shot parse: `tests/test_timing_debug.py` checks it on the long transcript).
 - **Remove** when the slow load is understood: the block at the top of `app.js` and its `perfMark(` calls
-  (`reloadPage(cause)` can keep its argument), `static/timing-debug.js`, `timingdebug.py` with its entry in `app.py`'s
+  (`reloadPage(cause)` can keep its argument), `static/timing-debug.js`, `timingdebug.py` with its entry in `appstate.py`'s
   `debug_logs`, `tests/test_timing_debug.py` (the render checks in it are worth keeping), this section and the row
   under *API*; `tests/bigfixture.py` and `tools/measure_load.py` stay as the render's fixture and tool;
   `debuglog.py`, the `/api/debug/<kind>` routes and `debug_logs` go too when this is the last debug log; the log file goes with `~/.local/state/sala-web/timing-debug.log*`.

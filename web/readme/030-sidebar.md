@@ -253,8 +253,8 @@ A session sala put to sleep (`sala sleep`: its claude ended on purpose, its tmux
 
 A message sent from any sala web page goes to the session even while a turn runs (Claude Code queues what is typed mid-turn). What the pane cannot
 take yet is **held on the server**, not in the browser, and typed when the pane can take it, in the order it was sent. A reload, a second tab and a
-phone read the same list. The code is `outbox.py` (the store and the reading of the transcript, no tmux) and the outbox block of `app.py` (the routes,
-the sender and the transcript check); the page's side is `static/waiting.js` (*The page* below).
+phone read the same list. The code is `outbox.py` (the store and the reading of the transcript, no tmux) and `routes_outbox.py` (the routes,
+the take-back's transcript check), with the sender in `app.py`; the page's side is `static/waiting.js` (*The page* below).
 
 - **States of a message.** `held` (waiting: `reason` says for what), `typing` (being pasted into the pane now), `queued` (typed and submitted; the
   session has it, in its input queue or taken, and no transcript line shows it yet), `delivered` (a transcript line shows the session took it),
@@ -280,7 +280,7 @@ the sender and the transcript check); the page's side is `static/waiting.js` (*T
   never kept. A `!` command is never held: `POST /api/outbox/<name>` refuses it (400, `bang: true`) and it goes through `POST /api/s/<pid>/send`.
 - **Edit and Cancel.** A `held` or `failed` message is not in the pane: it is withdrawn at once. Edit = withdraw it first, then the new text
   joins at the end of the list (it does not keep its place). A `queued` message (typed, not yet read by Claude) is **taken back** first
-  (`_take_back` in `app.py`). Once Claude took it the answer is **409 `tooLate`** ("too late: ...; nothing was changed").
+  (`_take_back` in `routes_outbox.py`). Once Claude took it the answer is **409 `tooLate`** ("too late: ...; nothing was changed").
 - **Taking a queued message back.** Claude Code cannot drop one queued message: one **Up** pulls its whole queue into the input box. So,
   with the pane's locks held from the first look to the last resend: every message sala-web typed into the pane in the last 120 s
   (`LINE_PATIENCE`; through the outbox or `api/s/<pid>/send`) must show in the transcript, as its `enqueue` line, a user line or a command

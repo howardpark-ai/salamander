@@ -29,7 +29,7 @@ and never edits: its sha256 is in `static/colortool.js.sha256`, and `tests/test_
 the tool is given (which variables each field sets, how the shipped look is read, the preview of sala's buttons and labels, the panel's note and example hex) and the one call that applies the stored look in the head. A field that follows others (the three label fields and the disabled pair) shows sala's own shipped value while none of the fields it follows is set, and is worked out from the live ones once one is; the panel says "shipped" or "follows the others" beside it. The tool runs the wiring's `onApply` hook in the light theme too, with nothing to apply; the hook then only puts the dark `theme-color` meta back and returns.
 Load order: `index.html` and `terminal.html` load `colortool.js` and then `colortool-sala.js` in the head (the stored look is applied before the first paint); only the end of
 `index.html`'s body starts the button (`SalaColors.init()`); the terminal page applies the look and has no button. The owners are `colors.py`
-and `app.py` (the saved list's three routes), `colortool-sala.js` and the pinned `colortool.js`.
+and `routes_item.py` (the saved list's three routes), `colortool-sala.js` and the pinned `colortool.js`.
 
 | Field (panel label) | Variables it sets |
 |---|---|

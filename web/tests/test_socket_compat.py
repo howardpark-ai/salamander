@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from sala_web import app as A
+from sala_web import apphelpers
 from sala_web.config import Settings
 
 
@@ -74,7 +74,7 @@ def test_old_paths_become_links_to_the_new_sockets(short, monkeypatch):
     own = s.socket
     listener = serve(own)
     try:
-        made = A.link_compat_sockets(s, own)
+        made = apphelpers.link_compat_sockets(s, own)
         assert made == [(old, own), (old_ttyd, s.ttyd_socket)]
         assert old.is_symlink() and os.readlink(old) == str(own)
         assert old_ttyd.is_symlink() and os.readlink(old_ttyd) == str(s.ttyd_socket)   # dangling until ttyd starts
@@ -89,7 +89,7 @@ def test_old_paths_become_links_to_the_new_sockets(short, monkeypatch):
         c.close()
         got[0].close()
         # a second start changes nothing
-        assert A.link_compat_sockets(s, own) == made and os.readlink(old) == str(own)
+        assert apphelpers.link_compat_sockets(s, own) == made and os.readlink(old) == str(own)
     finally:
         listener.close()
     assert not list(run.glob("old/.*")), "no temporary link left beside the old path"
@@ -104,7 +104,7 @@ def test_nothing_is_made_without_the_parent_or_over_something_else(short, monkey
     (keep / "ttyd.sock").write_text("a regular file")   # not a socket and not a link: left alone
     monkeypatch.setenv("SALA_WEB_COMPAT_TTYD_SOCKET", str(keep / "ttyd.sock"))
     s = Settings()
-    assert A.link_compat_sockets(s, s.socket) == []
+    assert apphelpers.link_compat_sockets(s, s.socket) == []
     assert not (run / "gone").exists()
     assert (keep / "ttyd.sock").read_text() == "a regular file"
     err = capsys.readouterr().err
@@ -113,14 +113,14 @@ def test_nothing_is_made_without_the_parent_or_over_something_else(short, monkey
 
 def test_unset_means_nothing(tmp_path):
     s = Settings()
-    assert A.link_compat_sockets(s, s.socket) == []
+    assert apphelpers.link_compat_sockets(s, s.socket) == []
 
 
 def test_the_bound_path_of_an_activated_socket(short):
     p = short / "a.sock"
     s = serve(p)
     try:
-        assert A._bound_path(s.fileno()) == p
+        assert apphelpers._bound_path(s.fileno()) == p
         s.getsockname()   # the probe used a duplicate: the listener is still open
     finally:
         s.close()

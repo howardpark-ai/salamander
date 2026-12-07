@@ -1,6 +1,6 @@
 """The page's addresses: each view of the page has a path of its own under the root (/s/<name>, /overview, …), and no address of sala's holds
 a "#" (static/address.js; web/README.md, *Addresses*). The page is served at "/" and at every view's path, with no prefix; /v3 (the
-address it had) is a 302 to the same path without the prefix (test_v3_shell.py). The server's side (app.py): every view's path is served by the
+address it had) is a 302 to the same path without the prefix (test_v3_shell.py). The server's side (routes_pages.py): every view's path is served by the
 same handler, under the same checks, as "/"; and the script's own rules, run under node. In a browser: test_addresses_ui.py.
 
 What is held:
@@ -26,6 +26,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
+from sala_web import wheresight as WS
 from sala_web.config import Settings
 
 NODE = shutil.which("node")
@@ -54,7 +55,7 @@ def client(tmp_path):
 def visits(monkeypatch):
     """The paths whose visit was recorded (`sala where`), nothing run."""
     seen: list[str] = []
-    monkeypatch.setattr(A.WS, "note", lambda request, settings: seen.append(request.url.path))
+    monkeypatch.setattr(WS, "note", lambda request, settings: seen.append(request.url.path))
     return seen
 
 

@@ -200,8 +200,8 @@ def test_cross_origin_and_wrong_content_type_refused(tmux_env):
 
 
 def test_double_submit_is_refused_within_window():
-    from sala_web import app as A
-    assert A.DUP_WINDOW >= 5
+    from sala_web import appconst
+    assert appconst.DUP_WINDOW >= 5
 
 
 def _respawn(env, script_text, name):

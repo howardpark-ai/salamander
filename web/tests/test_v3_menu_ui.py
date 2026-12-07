@@ -41,6 +41,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
+from sala_web import appconst
 from sala_web.app import create_app
 from sala_web.config import Settings
 
@@ -67,7 +68,7 @@ def prefs(tmp_path):
 
 def test_v3_advanced_is_a_boolean_setting_off_until_saved(prefs):
     c, file = prefs
-    assert "v3Advanced" in A.PREFS_BOOLS and A.PREFS_DEFAULTS["v3Advanced"] is False
+    assert "v3Advanced" in appconst.PREFS_BOOLS and appconst.PREFS_DEFAULTS["v3Advanced"] is False
     assert c.get("/api/prefs").json()["v3Advanced"] is False and not file.exists()
     assert c.put("/api/prefs", json={"v3Advanced": True}).json()["v3Advanced"] is True
     assert c.get("/api/prefs").json()["v3Advanced"] is True and json.loads(file.read_text())["v3Advanced"] is True
