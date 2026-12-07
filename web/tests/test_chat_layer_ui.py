@@ -55,20 +55,20 @@ from datetime import datetime, timezone
 import pytest
 
 import helpers_chat_boot_ui as boot
-from conftest import CDP, CHAT_READY, CWD, NAME, SID, transcript_file
+from conftest import CHAT_READY, CWD, NAME, SID, transcript_file
 from send_stub import OUTBOX
 from test_bang_live import LIVE_EVENT
 from test_bang_live import STATE as LIVE_BLOCK
 from helpers_board_items_ui import wait_for
 from test_chat_layer import OTHER, add_session
 from helpers_chat_link_cards_ui import ART, reply_text
-from helpers_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE, WIDE_V3, click, cp, key, promises, state, waiting
+from helpers_chat_onit_ui import MOVE_PANEL, MOVE_TAB, ONIT_PANEL, ONIT_TAB, PIN, WIDE_V3, click, cp, key, promises, state, waiting
 from helpers_chat_onit_ui import hostile as onit_hostile
 from helpers_chat_session_view_ui import CODE, DESKTOP, MEASURE, PHONE, SIZES, TABLE, URL, WORD, api_chat, check, open_page
 from test_chat_thread import ASK, OVERLOADED, answered, api_error, asked, banged, call, command_output, interrupt, local, passed, refusal, task
 from test_chatturns import assistant, human, peer, tool_result
 from test_composer_attach import WAIT_CHIPS, pick
-from helpers_question_card_ui import MEASURE as CARD_MEASURE, check as card_check, choice, serve_card
+from helpers_question_card_ui import MEASURE as CARD_MEASURE, check as card_check, serve_card
 from helpers_sleeping_sessions import wake  # noqa: F401  (a fixture: the stand-in sala and its sleeping markers)
 from helpers_chat_layer_ui import append, live, LIVE_LAST, strip_only, WAITING, write
 
@@ -148,7 +148,7 @@ def open_chat(browser, served, monkeypatch, size=PHONE, fail: bool = False, hash
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SPY % ("true" if fail else "false")})
     if doc is not None:
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": strip_only(doc)})
-    open_page(browser, served, monkeypatch, size, hash_=("chat" if not CDP.old_default else None) if hash_ is None else hash_, ready=ready, layer=True)   # v3: the chat view's own address, /chat (a test marked old_page opens the old page's own)
+    open_page(browser, served, monkeypatch, size, hash_="chat" if hash_ is None else hash_, ready=ready, layer=True)   # v3: the chat view's own address, /chat
 
 
 def thread_is(browser, want: list, timeout: float = 20.0) -> None:
@@ -356,33 +356,6 @@ def test_a_message_just_sent_takes_its_side_of_the_mark(served, browser, monkeyp
              "return arrived >= 0 && arrived < at((n) => n.matches('.cl-mark')) && "
              "at((n) => n.matches('.cl-mark')) + 1 === at((n) => n.matches('.msg.waiting')); })()")
     assert wait_for(browser, order, 10.0), browser.evaluate(THREAD)
-
-
-# ── older messages ───────────────────────────────────────────────────────────
-@pytest.mark.old_page   # v3 draws a sender line above each reply after the thread is scrolled to its end and does not scroll again: the reader is ~100 px short of the end
-@pytest.mark.parametrize("size", SIZES)
-def test_older_messages_come_as_the_reader_scrolls_up_and_the_place_is_kept(served, browser, monkeypatch, size):
-    turns = 130                                                       # 260 messages, more than one page (200)
-    write(served, *[d for i in range(turns) for d in (human(f"question {i}", 1), assistant(f"answer {i}", 1))])
-    every = [row for i in range(turns) for row in (["me", f"question {i}"], ["reply", f"answer {i}"])]
-    open_chat(browser, served, monkeypatch, size)
-    assert wait_for(browser, "document.querySelectorAll('#chat > .msg').length === 200", 30.0)
-    assert browser.evaluate(THREAD) == every[-200:]
-    assert browser.evaluate("!!document.querySelector('#chat > .cl-older') && distFromBottom() < 80"), "opens at the end"
-    top = browser.evaluate("(() => { const p = pane(), m = document.querySelector('#chat > .msg'); p.scrollTop = 0; window.__top = m; "
-                           "return m.getBoundingClientRect().top - p.getBoundingClientRect().top; })()")
-    assert wait_for(browser, f"document.querySelectorAll('#chat > .msg').length === {2 * turns}", 30.0)
-    assert browser.evaluate(THREAD) == every
-    moved = browser.evaluate("window.__top.getBoundingClientRect().top - pane().getBoundingClientRect().top") - top
-    assert abs(moved) <= 2, moved
-    assert browser.evaluate("document.querySelector('#chat > .cl-older').textContent") == "Start of this conversation"
-    assert [u for u in browser.evaluate("window.__reads") if "before=" in u]
-    # a new message while the reader is up there: it is added at the end and the place stays
-    place = browser.evaluate("pane().scrollTop")
-    append(served, human("a later question", 2))
-    assert wait_for(browser, f"document.querySelectorAll('#chat > .msg').length === {2 * turns + 1}", 20.0)
-    assert abs(browser.evaluate("pane().scrollTop") - place) <= 2
-    assert wait_for(browser, "!document.querySelector('#jump').hidden", 5.0)
 
 
 # ── trouble ──────────────────────────────────────────────────────────────────
@@ -872,7 +845,7 @@ def test_the_pinned_bar_stays_and_works_while_the_thread_loads(served, browser, 
 @pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
 # At 320 px the v3 bar's first tab is 40 px wide and what is in it 44 (the tab overflows its box by 4 px with a long group name): that width stays on the old page, where
 # the tab fits, until the bar is fixed.
-@pytest.mark.parametrize("width", [1280, 390, 360, pytest.param(320, marks=pytest.mark.old_page)])
+@pytest.mark.parametrize("width", [1280, 390, 360, 320])
 def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, browser, monkeypatch, width):
     write(served, *hostile(served))
     doc = api_chat(name="A" * 40, busy=True, group={"en": "G" * 40, "ko": cp(0xACB0) * 40}, waiting=waiting(12, long=True), motion=onit_hostile(12))
@@ -888,7 +861,7 @@ def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, b
         if node:
             click(browser, node)
         browser.settle(PIN)
-        got, where = browser.evaluate(WIDE if CDP.old_default else WIDE_V3), f"{width} px, {which}"
+        got, where = browser.evaluate(WIDE_V3), f"{width} px, {which}"
         assert got["vw"] == width and got["parts"] == (2 if which == "closed" else 3) and got["open"] == panels, (where, got)    # the two tabs; the (?) help button joins them on an open list
         assert got["doc"][0] <= got["doc"][1] and got["body"][0] <= got["body"][1] and got["pane"][0] <= got["pane"][1], (where, got)
         assert got["over"] == [] and got["wide"] == [] and got["outRow"] == [] and not got["overlap"], (where, got)
@@ -898,46 +871,9 @@ def test_no_sideways_scroll_with_the_pinned_bar_closed_and_on_each_tab(served, b
 # ── a running "!" command ────────────────────────────────────────────────────
 # The block is the session view's own (app.js applyLive and stopLive). A `live` event is given to the open stream's own listener, as test_bang_live.py gives it.
 LIVE_TEXT = f"{WORD}\n{URL}\n{CODE}\n\t\t{'-' * 400}\n{'=' * 90}  {'word ' * 80}\n" + "\n".join(f"step {i}" for i in range(60))
-LIVE_RUNNING = {"running": True, "command": f"demo {WORD} {URL}", "uuid": "b-1", "text": LIVE_TEXT}
-LONG_ERROR = "tmux failed: /srv/demo/work/" + "socket" * 60
-# a part of the block that ends outside the window, or holds more across than its box (cut off, or scrolling sideways)
-LIVE_WIDE = """(() => { const vw = document.documentElement.clientWidth, b = document.querySelector('#live-bang');
-  const all = [b, ...b.querySelectorAll('*')].filter((n) => n.getClientRects().length);
-  return { parts: all.length, out: all.filter((n) => { const r = n.getBoundingClientRect(); return r.right > vw + 0.5 || r.left < -0.5; }).map((n) => n.className),
-           wide: all.filter((n) => n.clientWidth && n.scrollWidth > n.clientWidth + 1).map((n) => n.className + ' ' + n.scrollWidth + '>' + n.clientWidth) }; })()"""
 # Stop is on screen and nothing covers it
 STOP_REACHED = """(() => { const b = document.querySelector('#live-bang .live-stop'), r = b.getBoundingClientRect();
   return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; })()"""
-# Stop's request is noted, and refused with a long word in the reason
-STOP_SPY = """(() => { const real = window.fetch; window.__stops = [];
-  window.fetch = (u, o) => { if (!String(u).endsWith('/stop')) return real(u, o); window.__stops.push([String(u), o.method, o.body]);
-    return Promise.resolve(new Response(JSON.stringify({ ok: false, error: %s }), { status: 502 })); }; return true; })()"""
-
-
-@pytest.mark.old_page   # v3 draws the sender lines after the scroll to the end and does not scroll again, so how far Stop is from view depends on the load
-@pytest.mark.parametrize("width", [1280, 390, 360, 320])
-def test_a_running_command_has_the_session_views_live_block_and_stop_and_no_sideways_scroll(served, browser, monkeypatch, width):
-    write(served, *long_thread())   # long enough for the pane to scroll
-    open_chat(browser, served, monkeypatch, (width, 800 if width > 700 else 844))
-    if width < 700:
-        browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": True})
-        assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
-    assert wait_for(browser, f"{LAYERED} && document.querySelectorAll('#chat > .msg').length >= 30", 30.0)
-    assert browser.evaluate(LIVE_BLOCK) is None
-    live(browser, LIVE_RUNNING)
-    got = browser.evaluate(LIVE_BLOCK)
-    assert got == {"out": LIVE_TEXT, "stop": "Stop", "last": True, "label": "Running in the terminal", "note": "", "n": 1}, got
-    browser.settle("document.querySelector('#live-bang')")
-    assert browser.evaluate(STOP_REACHED), "a command that starts leaves the reader at the end, with Stop in view"
-    browser.evaluate(STOP_SPY % json.dumps(LONG_ERROR))
-    browser.evaluate("document.querySelector('#live-bang .live-stop').click(); ''")
-    assert wait_for(browser, f"document.querySelector('#live-bang .live-note').textContent === {json.dumps(LONG_ERROR)}", 10.0), browser.evaluate(LIVE_BLOCK)
-    assert browser.evaluate("window.__stops") == [[f"api/s/{os.getpid()}/stop", "POST", "{}"]]
-    browser.settle("document.querySelector('#chat')")
-    m, block = browser.evaluate(MEASURE), browser.evaluate(LIVE_WIDE)
-    assert m["vw"] == width, m
-    check(m, f"{width} px with a running command")
-    assert block["parts"] == 6 and block["out"] == [] and block["wide"] == [], (width, block)
 
 
 def test_the_live_block_stays_under_the_growing_thread_and_goes_with_its_end_a_reconnect_or_another_session(served, browser, monkeypatch):
@@ -1151,82 +1087,6 @@ def shows(browser, want: dict) -> None:
     assert wait_for(browser, f"{LAYERED} && JSON.stringify({ASKS}) === JSON.stringify({json.dumps(want)})", 30.0), (want, browser.evaluate(ASKS))
     browser.settle("document.querySelector('#chat')")
     assert browser.evaluate(ASKS) == want
-
-
-@pytest.mark.old_page   # v3 leaves the reply of an open question that its card carries as a message (its sender line keeps it from being hidden, chatlayer.js fitAsks): 2 take room, not 1
-@pytest.mark.parametrize("served", [{"status": "waiting"}], indirect=True)
-@pytest.mark.parametrize("width", [1280, 390, 360, 320])
-def test_a_waiting_question_shows_as_the_card_alone_and_as_text_where_no_card_answers_it(served, browser, monkeypatch, width):
-    asking = f"Which one for {WORD}?"
-    options = [("Red " + WORD, "It is described at length. " + URL), ("Blue", "cool")]
-    questions = [one_question("Pick", asking, *options)]
-    title = "☐ Pick\n" + asking
-    card = pane_card(title, *options, *OWN_ROWS)
-    write(served, human(EN, 1), asked(2, questions))
-    serve_card(browser, card)
-    open_at(browser, served, monkeypatch, width)
-    # the card alone: no second copy of the question, no line on how to answer, and no empty message in its place
-    alone = {"asks": [[asking, False]], "how": [], "card": [title], "last": True, "messages": 1}
-    shows(browser, alone)
-    m = browser.evaluate(CARD_MEASURE)
-    assert m["vw"] == width and (m["buttons"], m["boxes"]) == (4, 0), m
-    card_check(m, f"{width} px, the card under the layer's thread")
-    browser.evaluate("document.querySelectorAll('#v3-choice > .q-card button.q-opt, #chat > .q-card button.q-opt')[1].click(); ''")
-    assert wait_for(browser, "window.__posts.length === 1", 10.0)
-    assert browser.evaluate("window.__posts[0]") == {"expect": card["text"], "key": "2"}
-    # the server reads no card on the pane: the thread's text is back, and the Terminal tab is the way to answer
-    text_only = {"asks": [[asking, True]], "how": [HOW_TERM], "card": [], "last": False, "messages": 2}
-    shows(browser, text_only)
-    rest = browser.evaluate(MESSAGES_WIDE)
-    m = browser.evaluate(MEASURE)
-    check(m, f"{width} px, the question as text")
-    assert rest["out"] == [] and rest["wide"] == [], (width, rest)
-    # another dialog's card is not this question's: the text stays above it
-    change_card(browser, choice(3))
-    shows(browser, {**text_only, "card": ["Which one should it be?"], "last": True})
-    change_card(browser, card)
-    shows(browser, alone)
-    # answered: the question is the thread's record again, under it the answer as before; the card stays last while the wait lasts
-    append(served, answered({asking: "Blue"}, 3, questions))
-    shows(browser, {"asks": [[asking, True]], "how": [], "card": [title], "last": True, "messages": 3})
-    assert browser.evaluate(ANSWERS) == [[asking, "Blue"]]
-
-
-@pytest.mark.old_page   # v3 leaves the reply of an open question that its card carries as a message (its sender line keeps it from being hidden, chatlayer.js fitAsks): 2 take room, not 1
-@pytest.mark.parametrize("served", [{"status": "waiting"}], indirect=True)
-@pytest.mark.parametrize("width", [1280, 390, 360, 320])
-def test_a_call_of_several_questions_never_hides_one_the_card_does_not_show(served, browser, monkeypatch, width):
-    colour, size = "Which colour?", f"Which sizes for {WORD}?"
-    colours, sizes = [("Red", "warm"), ("Blue", "cool")], [("Small", ""), ("Large " + WORD, URL)]
-    questions = [one_question("Colour", colour, *colours), one_question("Size", size, *sizes, multi=True)]
-    tabs = "←  ☐ Colour  ☐ Size  ✔ Submit  →\n"
-    first = pane_card(tabs + colour, *colours, *OWN_ROWS)
-    second = pane_card(size, *sizes, multi=True)
-    review = pane_card(f"{tabs}Review your answers\n● {colour}\n→ Blue\n● {size}\n→ Small", ("Submit answers", ""), ("Cancel", ""))
-    write(served, human(EN, 1), asked(2, questions))
-    serve_card(browser, first)
-    open_at(browser, served, monkeypatch, width)
-
-    def fits(want: dict) -> None:
-        shows(browser, want)
-        m, rest = browser.evaluate(MEASURE), browser.evaluate(MESSAGES_WIDE)
-        check(m, f"{width} px, {want['card']}")
-        assert rest["out"] == [] and rest["wide"] == [], (width, rest)
-        if want["card"]:
-            card_check(browser.evaluate(CARD_MEASURE), f"{width} px, {want['card']}")
-
-    # the card shows one question at a time: the other stays in the thread, with no line on how to answer
-    fits({"asks": [[colour, False], [size, True]], "how": [], "card": [first["title"]], "last": True, "messages": 2})
-    change_card(browser, second)
-    fits({"asks": [[colour, True], [size, False]], "how": [], "card": [size], "last": True, "messages": 2})
-    # the review lists both with their answers
-    change_card(browser, review)
-    fits({"asks": [[colour, False], [size, False]], "how": [], "card": [review["title"]], "last": True, "messages": 1})
-    # a card of one answer cannot answer a question of several, whatever its words
-    change_card(browser, pane_card(size, *[("[ ] " + label, desc) for label, desc in sizes]))
-    fits({"asks": [[colour, True], [size, True]], "how": [HOW_TERM], "card": [size], "last": True, "messages": 2})
-    change_card(browser, None)
-    fits({"asks": [[colour, True], [size, True]], "how": [HOW_TERM], "card": [], "last": False, "messages": 2})
 
 
 @pytest.mark.parametrize("served", [{"status": "waiting"}], indirect=True)

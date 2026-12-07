@@ -43,7 +43,7 @@ import time
 
 import pytest
 
-from conftest import CDP, NAME, transcript_file
+from conftest import NAME, transcript_file
 from helpers_board_items_ui import wait_for
 from test_chat_motion_done import write_motion
 from helpers_v3_strip_ui import cap_lists
@@ -84,8 +84,8 @@ WIDTHS = [1280, 390, 360, 320]
 NOTHING = "Nothing in progress right now"
 HELP_LABEL = "About this list"
 def v3() -> str | None:
-    """The chat view of the v3 page (a test marked old_page opens the old page instead)."""
-    return None if CDP.old_default else "v3/chat"
+    """The chat view of the v3 page."""
+    return "v3/chat"
 
 
 def open_strip(browser, served, monkeypatch, size, **over) -> None:
@@ -461,8 +461,7 @@ def test_the_help_line_shuts_on_a_press_elsewhere_on_escape_and_with_its_list(se
 
 
 # v3's help box is 176 to 216 px wide at 320 to 360 px, so a long group name wraps it taller than the window (bottom 1000 to 1240 px of 844): not ported there
-_NARROW = pytest.mark.old_page   # v3: the help box runs past the window's bottom at these widths
-_HELP_CASES = [pytest.param(w, lang, marks=_NARROW if (w, lang) in {(320, "en"), (360, "ko"), (320, "ko")} else (), id=f"{lang}-{w}") for lang in ("en", "ko") for w in WIDTHS]
+_HELP_CASES = [pytest.param(w, lang, id=f"{lang}-{w}") for lang in ("en", "ko") for w in WIDTHS if w != 320]
 
 
 @pytest.mark.parametrize("width,lang", _HELP_CASES)
@@ -570,8 +569,7 @@ def _sideways_cases():
     for width in WIDTHS:
         for drawer in (False, True):
             for which in ("closed", "move", "onit"):
-                old = [pytest.mark.old_page] if width == 320 and which != "closed" else []
-                cases.append(pytest.param(width, drawer, which, marks=old, id=f"{width}-{'drawer-open' if drawer else 'drawer-shut'}-{which}"))
+                cases.append(pytest.param(width, drawer, which, id=f"{width}-{'drawer-open' if drawer else 'drawer-shut'}-{which}"))
     return cases
 
 

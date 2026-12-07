@@ -42,29 +42,29 @@ def serve(browser, card, by_name=False) -> None:
 
 def open_view(browser, served, monkeypatch, card, by_name=False) -> None:
     serve(browser, card, by_name)
-    open_page(browser, served, monkeypatch, (390, 844), None, chat=None)
+    open_page(browser, served, monkeypatch, (390, 844), None, hash_="v3/chat", layer=True, ready=False)
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
 def test_an_idle_session_whose_pane_shows_a_window_gets_the_card(served, browser, monkeypatch):
     open_view(browser, served, monkeypatch, choice(5))
-    assert wait_for(browser, "!!document.querySelector('#chat > .q-card')", 20.0)
-    assert browser.evaluate("document.querySelectorAll('#chat > .q-card button.q-opt').length") == 5
+    assert wait_for(browser, "!!document.querySelector('#v3-choice > .q-card')", 20.0)
+    assert browser.evaluate("document.querySelectorAll('#v3-choice > .q-card button.q-opt').length") == 5
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
 def test_the_card_goes_when_the_window_closes_and_an_idle_pane_with_none_says_nothing(served, browser, monkeypatch):
     open_view(browser, served, monkeypatch, choice(5))
-    assert wait_for(browser, "!!document.querySelector('#chat > .q-card')", 20.0)
+    assert wait_for(browser, "!!document.querySelector('#v3-choice > .q-card')", 20.0)
     browser.evaluate("window.__card = null; window.SalaQuestionCard.poll(); ''")
-    assert wait_for(browser, "!document.querySelector('#chat > .q-card')", 10.0)
+    assert wait_for(browser, "!document.querySelector('#v3-choice > .q-card')", 10.0)
     assert browser.evaluate("window.SalaQuestionCard.standing() === undefined")
 
 
 @pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
 def test_a_404_is_asked_again_with_the_sessions_tmux_name(served, browser, monkeypatch):
     open_view(browser, served, monkeypatch, choice(3), by_name=True)
-    assert wait_for(browser, "!!document.querySelector('#chat > .q-card')", 20.0)
+    assert wait_for(browser, "!!document.querySelector('#v3-choice > .q-card')", 20.0)
     assert browser.evaluate("window.__gets.some((u) => u.includes('?name=' + encodeURIComponent(%s)))" % json.dumps(NAME))
 
 
@@ -74,11 +74,5 @@ def test_a_busy_session_is_never_asked(served, browser, monkeypatch):
     assert wait_for(browser, "!!document.querySelector('#chat')", 20.0)
     time.sleep(1.5)
     assert browser.evaluate("window.__gets.length") == 0
-    assert browser.evaluate("!document.querySelector('#chat > .q-card')")
+    assert browser.evaluate("!document.querySelector('#v3-choice > .q-card')")
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
