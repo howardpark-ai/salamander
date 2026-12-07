@@ -16,10 +16,9 @@ colour scheme is held in a phone's width (390 x 844) and a desktop's (1280 x 800
   - 390 px, a count of 99 in the first tab: the bar and the page do not scroll sideways;
   - the overview and the New session page keep a bar with the two buttons alone, in the window, and ⋯ opens the menu there too;
   - the stale-page banner, shown, stays above the bar;
-  - layout shift over the load and the 10 s after it: no shift names a node of the bar, and the sum is at most 0.02 or `/`'s own, measured in the same run.
+  - layout shift over the load and the 10 s after it: no shift names a node of the bar, and the sum of the page's shifts is at most 0.02.
 Not held here: the first paint against `/`'s (a median of five loads under a 4x slowed CPU on a shared runner is not steady to 10 percent; v3_probe.py prints it
-for a person who runs it on both addresses), the plan's flat 0.02 for the page's whole shift (the thread's own paint at `/` is above it in the same window),
-and a real iPhone's inset."""
+for a person who runs it on both addresses), and a real iPhone's inset."""
 
 from __future__ import annotations
 
