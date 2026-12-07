@@ -180,7 +180,7 @@ def test_wake_argv_and_words_shape():
 # ── the page's own text ─────────────────────────────────────────────────────────────────────────────────────
 def test_the_readme_and_the_app_name_the_wake_route():
     assert "POST /api/wake" in README
-    assert 'Route("/api/wake"' in (STATIC.parent / "app.py").read_text()
+    assert 'Route("/api/wake"' in (STATIC.parent / "routes_spawn.py").read_text()
     assert 'nsPost("api/wake"' in APP_JS
     assert "sleeping" in README
 
