@@ -1,24 +1,27 @@
-"""The sidebar's top header is the app's icon and "salamander : <suffix>" on one line, the suffix being the SALA_BRAND_SUFFIX setting
-(unset, the words are "salamander" alone; this file sets a made-up suffix so the longer form is the one measured).
+"""The sidebar's top row: the wordmark (the app's icon and the name) on one line, and the page's markup.
 
-Held here: the page markup (the icon is an <img> of the installed app's icon file with alt="" and a fixed width and height, the
-text exact, the page <title> and the manifest still "sala"); and, in a headless Chromium, the header at 1280 px (the sidebar
-pinned open, and peeking, where the header leaves 52 px for the toggle, fixed over it) and at 390 px (the drawer): the icon loaded and
-20 x 20, the text the exact words on one line, icon and text on one row, nothing cut or beyond the sidebar, no overlap with the
-drawer's close button."""
+The old page drew "salamander : <suffix>" (the SALA_BRAND_SUFFIX setting) in a header that peeked, pinned and fixed itself over the page.
+The default page draws its own wordmark: the icon and the signed-in account's display name, or the bare "salamander" with none, after the fold
+button (v3-rail.js). The brand suffix is not in it; this file sets a made-up one so a wordmark that took it would fail.
+
+Held here:
+- the page markup (no browser): the old page's header (served under /old/) keeps its icon <img> with alt="" and a fixed width and height, the text
+  exact, the page <title> and the manifest still "sala";
+- in a headless Chromium (skipped when none is installed; GitHub CI runs it), the wordmark at 1280 px (docked) and at 390 px (the drawer): the icon
+  loaded, 24 x 24 and decorative, the name on one line, the toggle, icon and name in that order on one row, nothing cut or beyond the sidebar, no suffix."""
 
 from __future__ import annotations
-
-import time
 
 import pytest
 from starlette.testclient import TestClient
 
 from sala_web.app import create_app
 from sala_web.config import Settings
-from helpers_back_button import open_app, tap_at
 from helpers_board_items_ui import wait_for
-from test_sidebar_hover import BODY, BTN, OPEN, click_button, move, open_wide
+from helpers_chat_session_view_ui import DESKTOP, PHONE
+from helpers_v3_rail_ui import open_drawer, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
+from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
+from test_v3_sidebar_ui import settle, side_at
 
 SUFFIX = "example fleet"
 TEXT = "salamander : " + SUFFIX
@@ -29,17 +32,15 @@ def brand_suffix(monkeypatch):
     monkeypatch.setenv("SALA_BRAND_SUFFIX", SUFFIX)
 
 MEASURE = r"""(() => {
-  const head = document.querySelector('#sidebar .side-head'), line = head.querySelector('.brand-line'), img = line.querySelector('img'), text = line.querySelector('.brand');
+  const mark = document.getElementById('v3-wordmark'), head = mark.parentElement, img = mark.querySelector('img'), text = mark.querySelector('.v3-wordmark-t'), fold = document.getElementById('v3-side-fold');
   const r = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, r: b.right, t: b.top, b: b.bottom, w: b.width, h: b.height }; };
-  // the text is on one line when every client rect of its text node has the same top
+  // the name is on one line when every client rect of its text node has the same top
   const range = document.createRange(); range.selectNodeContents(text);
   const tops = [...range.getClientRects()].filter((x) => x.width > 0).map((x) => Math.round(x.top));
-  const close = document.getElementById('side-close'), sb = document.getElementById('sidebar').getBoundingClientRect();
-  const ir = r(img), tr = r(text), cr = close && getComputedStyle(close).display !== 'none' ? r(close) : null;
+  const sb = document.getElementById('sidebar').getBoundingClientRect(), ir = r(img), tr = r(text);
   return { alt: img.getAttribute('alt'), src: img.getAttribute('src'), loaded: img.complete && img.naturalWidth > 0, attrW: img.getAttribute('width'), attrH: img.getAttribute('height'),
-    img: ir, text: tr, textContent: text.textContent, lineText: line.textContent, tops: [...new Set(tops)], close: cr, headH: head.getBoundingClientRect().height,
-    sbLeft: sb.left, sbRight: sb.right, lineScroll: line.scrollWidth - line.clientWidth, headScroll: head.scrollWidth - head.clientWidth,
-    slack: (cr ? cr.l : sb.right - parseFloat(getComputedStyle(head).paddingRight)) - tr.r,
+    img: ir, text: tr, fold: r(fold), textContent: text.textContent, markText: mark.textContent, tops: [...new Set(tops)], headH: head.getBoundingClientRect().height,
+    sbLeft: sb.left, sbRight: sb.right, nameCut: text.scrollWidth - text.clientWidth, headScroll: head.scrollWidth - head.clientWidth,
     sameRow: Math.abs((ir.t + ir.b) / 2 - (tr.t + tr.b) / 2) <= 3, docScroll: document.documentElement.scrollWidth - document.documentElement.clientWidth }; })()"""
 
 
@@ -64,43 +65,26 @@ def test_the_markup_has_the_icon_and_the_words_and_the_name_stays_sala(tmp_path)
 
 
 def check(got, where):
-    assert got["alt"] == "" and got["src"] == "static/icons/icon-192.png" and got["loaded"], (where, got)   # decorative, the app's icon, loaded
-    assert got["attrW"] == "20" and got["attrH"] == "20" and (got["img"]["w"], got["img"]["h"]) == (20, 20), (where, "the icon's size is not fixed", got)
-    assert got["textContent"] == TEXT and got["lineText"] == TEXT, (where, got)                          # the exact words (the icon has no text)
+    assert got["alt"] == "" and got["src"].endswith("static/icons/icon-192.png") and got["loaded"], (where, got)   # decorative, the app's icon, loaded
+    assert got["attrW"] == "24" and got["attrH"] == "24" and (got["img"]["w"], got["img"]["h"]) == (24, 24), (where, "the icon's size is not fixed", got)
+    assert got["textContent"] == "salamander" and got["markText"].strip() == "salamander" and SUFFIX not in got["markText"], (where, "the wordmark is the name, not the brand suffix", got)
     assert len(got["tops"]) == 1 and got["sameRow"] and got["text"]["h"] < 30 and got["headH"] <= 56, (where, "not one line", got)
-    assert got["img"]["r"] <= got["text"]["l"] + 0.5, (where, "the icon is not before the words", got)
-    assert got["lineScroll"] <= 0 and got["headScroll"] <= 0 and got["docScroll"] <= 0, (where, "something is cut or scrolls", got)
+    assert got["fold"]["r"] <= got["img"]["l"] + 0.5 and got["img"]["r"] <= got["text"]["l"] + 0.5, (where, "the toggle, the icon and the name are not in that order", got)
+    assert got["nameCut"] <= 0 and got["headScroll"] <= 0 and got["docScroll"] <= 0, (where, "something is cut or scrolls", got)
     assert got["img"]["l"] >= got["sbLeft"] and got["text"]["r"] <= got["sbRight"], (where, "outside the sidebar", got)
-    assert got["slack"] >= 5, (where, "the words have no room to spare for a wider font", got["slack"])   # 5.8 px at 1280 in the look: the words are 15 px (was 14) and the gap 8 px (was 6)
-    if got["close"]:
-        assert got["text"]["r"] <= got["close"]["l"], (where, "the words run under the close button", got)
 
 
-def test_a_pinned_sidebar_at_1280_shows_the_icon_and_the_words_on_one_line(served, browser):
-    open_wide(browser, served)
-    click_button(browser)
-    assert wait_for(browser, "document.getElementById('sidebar').getBoundingClientRect().left === 0 && document.getElementById('main').getBoundingClientRect().left === 280", 5.0)
-    assert browser.evaluate(BODY) == ["side-pin"]
-    check(browser.evaluate(MEASURE), "pinned 1280")
+def test_a_docked_sidebar_at_1280_shows_the_icon_and_the_wordmark_on_one_line(served, browser, monkeypatch):
+    side_at(browser, served, monkeypatch, "/chat", DESKTOP)
+    settle(browser)
+    assert browser.evaluate("document.documentElement.getAttribute('data-v3-side')") == "open"
+    check(browser.evaluate(MEASURE), "docked 1280")
 
 
-def test_a_peeking_sidebar_at_1280_leaves_room_for_the_button_and_still_fits_the_words(served, browser):
-    open_wide(browser, served)
-    move(browser, 3, 400)
-    assert wait_for(browser, OPEN, 5.0) and browser.evaluate(BODY) == ["side-peek"]
-    time.sleep(0.3)                                                                           # the slide is over
+def test_the_drawer_at_390_shows_the_icon_and_the_wordmark_on_one_line(served, browser, monkeypatch):
+    side_at(browser, served, monkeypatch, "/chat", PHONE)
+    open_drawer(browser)
+    assert wait_for(browser, "document.body.classList.contains('side-open')", 5.0)
     got = browser.evaluate(MEASURE)
-    check(got, "peek 1280")
-    btn = browser.evaluate("(() => { const b = document.getElementById('side-open').getBoundingClientRect(); return { r: b.right }; })()")
-    assert got["img"]["l"] >= btn["r"] - 0.5, ("the icon sits under the toggle", got, btn)
-
-
-def test_the_drawer_at_390_shows_the_icon_and_the_words_on_one_line(served, browser):
-    open_app(browser, served, "#sessions", width=390)
-    b = browser.evaluate(BTN)
-    tap_at(browser, b["x"], b["y"])
-    assert wait_for(browser, OPEN, 5.0) and browser.evaluate(BODY) == ["side-open"]
-    time.sleep(0.3)
-    got = browser.evaluate(MEASURE)
-    assert got["close"] is not None, got                                                       # the drawer's own close button is there
+    assert browser.evaluate("getComputedStyle(document.getElementById('side-close')).display") == "none"   # the old page's close X is not drawn: the fold button closes the drawer
     check(got, "drawer 390")
