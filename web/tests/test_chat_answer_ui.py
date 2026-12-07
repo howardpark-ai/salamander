@@ -58,7 +58,6 @@ from helpers_v3_strip_ui import cap_lists, open_answer_v3 as open_answer
 from helpers_chat_answer_ui import (
     Frames,
     frames,
-    open_answer as open_answer_old,
     own_setup,
     ready,
     row,
@@ -643,62 +642,11 @@ def test_a_newer_reply_that_marks_an_item_off_the_list_makes_no_card(served, bro
 
 
 # ── the keyboard ─────────────────────────────────────────────────────────────
-GEOMETRY = f"""(() => {{ const box = (s) => document.querySelector(s).getBoundingClientRect(), r = {row(1)}, head = r.querySelector('button.ans-toggle'),
-    h = head.getBoundingClientRect(), name = r.querySelector('.wait-link'), pane = box('#chat-pane'), strip = box('#chat-strip-wait');
-  return {{ paneBottom: pane.bottom, stripTop: strip.top, stripBottom: strip.bottom, composerTop: box('#composer').top, headTop: h.top, headBottom: h.bottom,
-    headOnTop: head.contains(document.elementFromPoint(h.left + 20, h.top + h.height / 2)), oneLine: getComputedStyle(name).whiteSpace === 'nowrap',
-    page: [document.scrollingElement.scrollWidth, document.scrollingElement.clientWidth] }}; }})()"""
 
 
 def height(browser, h: int) -> None:
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 390, "height": h, "deviceScaleFactor": 1, "mobile": True})
     wait(browser, f"window.innerHeight === {h}")
-
-
-def kbd_holds(browser, where: str) -> None:
-    browser.settle("document.querySelector('#chat-pane')")
-    g = browser.evaluate(GEOMETRY)
-    assert 60 <= g["paneBottom"] - g["stripBottom"] <= 90, (where, "the thread keeps about three lines", g)
-    assert g["stripBottom"] <= g["composerTop"] + 0.5 and g["paneBottom"] <= g["composerTop"] + 0.5, (where, "nothing over the composer", g)
-    assert g["stripTop"] - 0.5 <= g["headTop"] and g["headBottom"] <= g["stripBottom"] + 0.5 and g["headOnTop"] and g["oneLine"], (where, "the title", g)
-    assert g["page"][0] <= g["page"][1], (where, g)
-
-
-# old page only for now: the keyboard layout (`ans-kbd`, `--ans-max`) is set on v3 too, but v3's open list is not bounded in the pane (the bar grows past the window, see cap_lists), so it cannot be measured there
-@pytest.mark.old_page
-def test_with_the_keyboard_up_the_open_list_takes_the_room_and_the_title_stays(served, browser, monkeypatch, frames):
-    frames.first["1"] = {"state": "open", "height": 900}
-    rows = [frames.row(1, "A subject long enough to wrap onto a second and a third line of a phone's narrow strip, and then some more words"), frames.row(2)]
-    open_answer_old(browser, served, monkeypatch, rows, replies=tuple(f"Reply number {i}, with a few words to fill the thread." for i in range(8)))
-    browser.touch(True)
-    open_row(browser, frames, 1, 900)
-    focus = "document.querySelector('#composer .cm-content').focus(); ''"
-    browser.evaluate(focus)
-    time.sleep(0.3)
-    assert not browser.evaluate(KBD), "a focus with the whole screen visible is no keyboard"
-    height(browser, 460)
-    wait(browser, KBD)
-    kbd_holds(browser, "the keyboard up")
-    browser.evaluate("document.querySelector('#chat-strip-wait-panel').scrollTop = 600; ''")
-    kbd_holds(browser, "the list scrolled")
-    browser.evaluate("document.activeElement.blur(); ''")
-    wait(browser, f"!{KBD}")
-    height(browser, 844)
-    browser.evaluate(focus + "; ''")
-    time.sleep(0.3)
-    assert not browser.evaluate(KBD)
-    browser.evaluate("document.activeElement.blur(); ''")
-    # a frame says a person types in it
-    say(browser, row_frame(1), height=900, typing=True)
-    wait(browser, KBD)
-    kbd_holds(browser, "typing in the frame")
-    say(browser, row_frame(1), height=900, typing=False)
-    wait(browser, f"!{KBD}")
-    # a shut row takes no room, keyboard or not
-    say(browser, row_frame(1), height=900, typing=True)
-    wait(browser, KBD)
-    tap(browser, 1)
-    wait(browser, f"!{KBD}")
 
 
 def test_a_shorter_window_with_a_mouse_is_no_keyboard(served, browser, monkeypatch, frames):
@@ -709,22 +657,6 @@ def test_a_shorter_window_with_a_mouse_is_no_keyboard(served, browser, monkeypat
     height(browser, 460)
     time.sleep(0.5)
     assert not browser.evaluate(KBD)
-
-
-# old page only for now: v3 puts no 40vh bound on the open list (see cap_lists), so "the list stays within 40vh" cannot hold there
-@pytest.mark.old_page
-def test_a_frame_typing_with_a_mouse_leaves_the_list_at_its_bound_and_the_thread_readable(served, browser, monkeypatch, frames):
-    frames.first["1"] = {"state": "open", "height": 900}
-    open_answer_old(browser, served, monkeypatch, [frames.row(1), frames.row(2)], replies=tuple(f"Reply number {i}, with a few words to fill the thread." for i in range(8)))
-    browser.touch(False)
-    open_row(browser, frames, 1, 900)
-    say(browser, row_frame(1), height=900, typing=True)
-    time.sleep(0.5)
-    got = browser.evaluate("(() => { const s = document.querySelector('#chat-strip-wait').getBoundingClientRect(), p = document.querySelector('#chat-pane').getBoundingClientRect();"
-                           " return [document.body.classList.contains('ans-kbd'), s.height <= innerHeight * 0.4 + 1, p.bottom - s.bottom >= innerHeight * 0.3]; })()")
-    assert got == [False, True, True], ("a field focused in the frame on a PC is no soft keyboard: the list stays within 40vh", got)
-    browser.touch(True)
-    wait(browser, KBD)     # the same word on a touch screen is the keyboard, as before
 
 
 def test_a_plain_row_is_drawn_as_the_items_card_is(served, browser, monkeypatch, frames):

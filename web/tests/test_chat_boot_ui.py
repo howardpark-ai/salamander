@@ -148,7 +148,6 @@ def test_a_launch_with_no_address_that_reopens_the_chat_shows_nothing_of_another
     pytest.param(DESKTOP, "#sessions", "#chat", "overview-open", id="wide-browser-overview"),   # v3: a wide browser with no address opens the chat view (held, above), so the Overview is asked for
     pytest.param(PHONE, "", "#sessions", "overview-open", id="phone-last-view-overview"),
     pytest.param(PHONE, "#sessions", "#chat", "overview-open", id="overview"),
-    pytest.param(DESKTOP, "#new", "#s=" + NAME, "new-open", id="new-session", marks=pytest.mark.old_page),   # v3 has no New session page (the gate's "never": #new is replaced by the Overview)
     pytest.param(PHONE, "#search", "#chat", "search-open", id="search"),
 ])
 def test_another_address_is_not_held(served, browser, monkeypatch, size, path, last, drawn):
@@ -215,16 +214,6 @@ def test_a_chat_session_that_is_not_running_shows_the_page_as_it_is(served, brow
     seen = frames(browser)
     assert released_at(seen) < 8000, "let go by what the page drew, not by the time limit"
     assert seen[-1]["head"] == said and EN_T["app.notLive"] in seen[-1]["chat"], seen[-1]
-
-
-@pytest.mark.old_page   # v3 opens the chat view of a configured chat session that is gone, with "not live" in it, not the Overview
-def test_a_launch_whose_last_view_is_a_chat_session_that_is_gone_opens_the_overview(served, browser, monkeypatch):
-    prepare(browser, served, monkeypatch, extra=[LAST_VIEW % json.dumps("#s=demo-absent")])
-    load(browser, served, monkeypatch, PHONE, "", chat="demo-absent")
-    until(browser, f"!!document.body && document.body.classList.contains('overview-open') && {LET_GO}")
-    seen = frames(browser)
-    assert released_at(seen) < 8000
-    assert seen[-1]["head"] == EN_T["common.overview"], seen[-1]
 
 
 def test_a_sleeping_chat_session_shows_the_page_as_it_is(wake, served, browser, monkeypatch):  # noqa: F811
