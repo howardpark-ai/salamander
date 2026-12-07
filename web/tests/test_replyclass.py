@@ -43,6 +43,16 @@ def test_missing_unreadable_and_unsafe_ids_read_as_none(tmp_path):
     assert RC.last_at_or_before("", 10, tmp_path) is None
 
 
+def test_a_bad_byte_spoils_its_line_only_and_a_long_file_is_read_by_its_tail(tmp_path):
+    (tmp_path / "s1.jsonl").write_bytes(json.dumps(rec(1)).encode() + b"\n\xff\xfe bad\n" + json.dumps(rec(2)).encode() + b"\n")
+    assert [r["at"] for r in RC.records("s1", tmp_path)] == [1, 2]
+    lines = [rec(i) for i in range(1, 20000)]   # about 3 MB: more than the tail
+    write(tmp_path, "big", lines)
+    got = RC.records("big", tmp_path)
+    assert 0 < len(got) < len(lines) and got[-1]["at"] == 19999
+    assert [r["at"] for r in got] == list(range(got[0]["at"], 20000))   # no half line, no gap
+
+
 def test_last_at_or_before(tmp_path):
     write(tmp_path, "s1", [rec(100, "answer"), rec(200, "pre-answer", 1), rec(300, "answer")])
     assert RC.last_at_or_before("s1", 99, tmp_path) is None

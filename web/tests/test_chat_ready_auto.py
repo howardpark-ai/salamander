@@ -14,6 +14,8 @@ does not switch. Held here:
 - a row leaves when a turn that started after it was ready names it (its item reference as a whole token, or its text) and ended with a reply, whoever
   started that turn; a mention of a longer id, a turn before the row, a turn with no reply, a reference two rows share, or a reply that only mentions the
   item leave the row;
+- the answer gate (test_answer_gate.py has the table of the rule): while the chat's last message is an answer the row waits, and it goes when he writes, when it is
+  urgent, when the last message is a pre-answer and when the class of the last message is not known;
 - `SALA_WEB_READY_AUTO=off` turns both off.
 
 All names are invented."""
@@ -420,3 +422,110 @@ def test_the_outbox_keeps_the_origin_of_each_ready_send_and_logs_it(env, rows_on
 def test_a_message_without_origin_reads_as_before(env):
     env.post("hello")
     assert "origin" not in env.msgs()[0]
+
+
+# ---------- the answer gate (readyauto.py: gate_open) ----------
+
+def typed(text, ms, uuid):
+    return {**user_line(text, ms, uuid), "origin": {"kind": "human"}, "promptSource": "typed"}
+
+
+def answer_line(text, ms, uuid):
+    return {"type": "assistant", "uuid": uuid, "timestamp": iso(ms), "sessionId": SID,
+            "message": {"role": "assistant", "model": "claude-x", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}
+
+
+def answered_chat(env, tmp_path, monkeypatch, cls="answer"):
+    """The chat's last message is an answer (or a pre-answer) with the Stop hook's record of its turn."""
+    from sala_web import replyclass as RC
+    folder = tmp_path / "replyclass"
+    folder.mkdir()
+    monkeypatch.setattr(RC, "_folder", lambda: folder)
+    ms = int(time.time() * 1000) - 300_000
+    append(transcript(env), [typed("a question", ms, "00000000-0000-4000-8000-000000000a01"), answer_line("the answer", ms + 5000, "00000000-0000-4000-8000-000000000a02")])
+    if cls:
+        (folder / f"{SID}.jsonl").write_text(json.dumps({"v": 1, "session": SID, "at": (ms + 6000) // 1000, "open_lines": 0, "background": 0, "class": cls}) + "\n")
+    return ms
+
+
+def test_a_row_waits_while_the_last_message_is_an_answer_and_goes_when_he_writes(env, rows_on_disk, tmp_path, monkeypatch):
+    ms = answered_chat(env, tmp_path, monkeypatch)
+    rows_on_disk.put([row(A, 200)])
+    settle(env)
+    assert env.pane.submitted == [] and env.msgs() == [], "closed: the row stays a ready row for his own tap"
+    assert A in chat_rows(env) and not chat_rows(env)[A].get("tapped")
+    append(transcript(env), [typed("and one more thing", ms + 200_000, "00000000-0000-4000-8000-000000000a03")])
+    assert until(lambda: sent(env) == [A]), "his message is last: the gate opens and the waiting row goes"
+
+
+def test_an_urgent_row_goes_though_the_last_message_is_an_answer(env, rows_on_disk, tmp_path, monkeypatch):
+    answered_chat(env, tmp_path, monkeypatch)
+    urgent = "[for Rowan] urgent: the payment is due within the hour"
+    rows_on_disk.put([row(A, 200), row(urgent, 100)])
+    assert until(lambda: sent(env) == [urgent]), env.pane.submitted
+    settle(env)
+    assert sent(env) == [urgent], "the other row still waits"
+
+
+def test_a_pre_answer_or_an_unknown_class_leaves_the_gate_open(env, rows_on_disk, tmp_path, monkeypatch):
+    answered_chat(env, tmp_path, monkeypatch, cls="pre-answer")
+    rows_on_disk.put([row(A, 200)])
+    assert until(lambda: sent(env) == [A]), env.pane.submitted
+
+
+def test_no_record_is_unknown_and_the_row_goes(env, rows_on_disk, tmp_path, monkeypatch):
+    answered_chat(env, tmp_path, monkeypatch, cls=None)
+    rows_on_disk.put([row(A, 200)])
+    assert until(lambda: sent(env) == [A]), env.pane.submitted
+
+
+def count_reads(monkeypatch):
+    """A spy on the transcript read of the gate: how many times `chatturns.last_message_of` ran."""
+    from sala_web import chatturns as CT
+    real, calls = CT.last_message_of, []
+
+    def spy(*a, **k):
+        calls.append(a[0])
+        return real(*a, **k)
+    monkeypatch.setattr(CT, "last_message_of", spy)
+    return calls
+
+
+def test_a_stale_unmarked_row_reads_no_transcript_per_look(env, rows_on_disk, tmp_path, monkeypatch):
+    answered_chat(env, tmp_path, monkeypatch)
+    rows_on_disk.marker.write_text(json.dumps({"since": NOW + 3600, "sent": {}}))   # the row became ready before the marker file: left for his tap
+    reads = count_reads(monkeypatch)
+    rows_on_disk.put([row(A, 200)])
+    settle(env, 1.2)   # a dozen looks
+    assert reads == [] and env.pane.submitted == [], "no row can be sent: the gate's reads cost nothing"
+    assert A in chat_rows(env) and not chat_rows(env)[A].get("tapped")
+
+
+def test_an_unchanged_transcript_is_read_once_across_looks(env, rows_on_disk, tmp_path, monkeypatch):
+    ms = answered_chat(env, tmp_path, monkeypatch)
+    reads = count_reads(monkeypatch)
+    rows_on_disk.put([row(A, 200)])
+    settle(env, 1.2)   # a dozen looks, a closed gate all the time
+    assert env.pane.submitted == []
+    assert len(reads) == 1, f"the same transcript and record file: one read, got {len(reads)}"
+    append(transcript(env), [typed("and one more thing", ms + 200_000, "00000000-0000-4000-8000-000000000a03")])
+    assert until(lambda: sent(env) == [A]), "the transcript changed: read again, his message opens the gate"
+    assert len(reads) == 2
+
+
+def test_a_gate_that_cannot_be_read_is_open_and_logged_once(env, rows_on_disk, tmp_path, monkeypatch, caplog):
+    from sala_web import chatturns as CT
+    answered_chat(env, tmp_path, monkeypatch)
+    calls = []
+
+    def boom(*a, **k):
+        calls.append(1)
+        raise ValueError("a bad line")
+    monkeypatch.setattr(CT, "last_message_of", boom)
+    caplog.set_level(logging.WARNING, logger="sala_web")
+    rows_on_disk.put([row(A, 200), row(B, 100)])
+    assert until(lambda: sent(env) == [A]), "the gate failed open: the row goes"
+    read_by_session(env, env.pane.submitted[0])
+    assert until(lambda: sent(env) == [A, B])
+    assert len(calls) >= 2
+    assert len([m for m in caplog.records if "answer gate could not be read" in m.getMessage()]) == 1

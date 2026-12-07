@@ -2,7 +2,7 @@
 
 `sala hook stop` (lib/hook.sh, THE REPLY CLASS) appends one JSON line per turn to <state>/replyclass/<session id>.jsonl:
 {"v": 1, "session": str, "at": epoch seconds, "open_lines": int, "background": int, "class": "pre-answer" | "answer"}. This module only reads it.
-Nothing in the web app calls it yet (stage G1 of the answer gate). A missing or damaged file reads as no record, never as an error.
+readyauto.py asks it for the answer gate. A missing or damaged file reads as no record, never as an error.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 CLASSES = ("pre-answer", "answer")
+TAIL_BYTES = 256 * 1024
 
 
 def _folder() -> Path:
@@ -24,9 +25,15 @@ def records(session_id: str, folder: Path | None = None) -> list[dict]:
     if not isinstance(session_id, str) or not session_id or "/" in session_id or session_id.startswith("."):
         return []
     try:
-        text = ((folder or _folder()) / f"{session_id}.jsonl").read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        with open((folder or _folder()) / f"{session_id}.jsonl", "rb") as f:   # the tail only (the hook keeps a file short; an older, longer one is not read whole); a bad byte spoils its line alone
+            cut = max(0, f.seek(0, 2) - TAIL_BYTES)
+            f.seek(cut)
+            raw = f.read()
+    except OSError:
         return []
+    text = raw.decode("utf-8", "replace")
+    if cut:
+        text = text.split("\n", 1)[-1]   # the first line of a tail may be cut in half
     out = []
     for line in text.splitlines():
         try:
@@ -47,3 +54,12 @@ def last_at_or_before(session_id: str, at: float, folder: Path | None = None) ->
         if r["at"] <= at:
             best = r
     return best
+
+
+def first_at_or_after(session_id: str, at: float, within: float, folder: Path | None = None) -> dict | None:
+    """The oldest record of the session with `at` (epoch seconds) from the given time up to `within` seconds later; None when there is none. The hook writes a
+    turn's record when the turn ends, so the record of a reply is the first one at or after the reply's time, never the one before it."""
+    for r in records(session_id, folder):
+        if at <= r["at"] <= at + within:
+            return r
+    return None

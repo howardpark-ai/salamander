@@ -448,6 +448,51 @@ def read_turns(path: Path, now_ms: int, zone: object, strict: bool = False) -> t
         window = min(window * 4, WINDOW_CAP)
 
 
+LAST_WINDOW = 512 << 10         # `last_message_of` reads this much from the end first, then four times as much, up to LAST_WINDOW_CAP
+LAST_WINDOW_CAP = 8 << 20
+
+
+def last_message(turns: list[Turn], owner: str, ignore=None) -> dict | None:
+    """The newest message the chat shows, from the turns (the module docstring says what shows): {"by": "human" | "reply", "ts" (ms or None), "turn", "until"
+    (the start, in ms, of the turn after it, or None)}, None when no turn shows one. A person's message is the newest of a turn whose last shown item is
+    their text; a reply is the newest reply of a turn they started, or the marked (`[for <owner>]`) final reply of a turn something else started, or any reply of a
+    scheduled one. A background task's turn shows nothing. `ignore(text)`: a person's message that is not theirs (sala's own tap) is passed over."""
+    mark = _mark_re(owner)
+    for i in range(len(turns) - 1, -1, -1):
+        t = turns[i]
+        if t.task:
+            continue
+        until = turns[i + 1].start_ts if i + 1 < len(turns) else None
+        if t.by == "human":
+            for r in reversed(t.replies):
+                if isinstance(r.get("extra_user"), dict):
+                    if not (ignore and ignore(r["extra_user"].get("text") or "")):
+                        return {"by": "human", "ts": r["extra_user"].get("ts"), "turn": t, "until": until}
+                elif r["text"]:
+                    return {"by": "reply", "ts": r["ts"], "turn": t, "until": until}
+            if isinstance(t.user, dict) and not (ignore and ignore(t.user.get("text") or "")):
+                return {"by": "human", "ts": t.user.get("ts"), "turn": t, "until": until}
+            continue
+        last = next((r for r in reversed(t.replies) if r["text"]), None)
+        if last is not None and (t.scheduled or (mark.match(last["text"]) and mark.sub("", last["text"], count=1).strip())):
+            return {"by": "reply", "ts": last["ts"], "turn": t, "until": until}
+    return None
+
+
+def last_message_of(path: Path, owner: str, ignore=None) -> dict | None:
+    """`last_message` of the end of the transcript at `path`: a short read first, longer while it shows no message. None for none, and for a file that cannot be read."""
+    try:
+        size = path.stat().st_size
+        window = LAST_WINDOW
+        while True:
+            got = last_message(build_turns(_read_window(path, size, window), False), owner, ignore)
+            if got is not None or window >= size or window >= LAST_WINDOW_CAP:
+                return got
+            window *= 4
+    except OSError:
+        return None
+
+
 def kept_today(turns: list[Turn], owner: str, midnight_ms: int, with_taken: bool = False) -> int:
     """How many hidden turns started today (since `midnight_ms`) and were not marked for the person. `with_taken`: a turn something else started
     that the person then spoke into counts too (the chat session's view keeps its first line, chatkeep.py). A turn a background task's notice started has
