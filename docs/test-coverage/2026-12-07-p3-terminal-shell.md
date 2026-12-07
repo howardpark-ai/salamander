@@ -18,4 +18,4 @@ The Terminal tab, the Shell drawer and the full-size terminal page are the same 
 
 Not covered, and why: the Shell button folding into a menu on a phone, because v3 does not have it; that is on the list of omissions told to the owner when `/old` is removed.
 
-The recorder test in `test_timing_debug.py` no longer asserts that `manifest.webmanifest` is among the logged resources, because the default page does not load it.
+The recorder test in `test_timing_debug.py` no longer asserts that `manifest.webmanifest` is among the logged resources: the default page declares the manifest link, but its request does not show up in the recorder's resource log, so the assertion cannot hold there. The other four expected resources are still asserted.
