@@ -52,10 +52,13 @@ def test_a_working_chat_session_shows_the_spinner_every_session_shows(served, br
     set_status(served, "busy")
     open_page(browser, served, monkeypatch, size, None, hash_="chat")
     assert wait_for(browser, "document.body.classList.contains('chat-session') && !!document.querySelector('#chat > .inflight .spinner')", 15.0)
-    spin = browser.evaluate("(() => { const n = document.querySelector('#chat > .inflight .spinner'), r = n.getBoundingClientRect(), "
-                            "last = document.querySelector('#chat').lastElementChild; return { w: r.width, h: r.height, last: last.className, "
-                            "role: n.parentElement.getAttribute('role'), strip: document.querySelectorAll('#chat-strip .spinner').length }; })()")
-    assert spin["w"] > 0 and spin["h"] > 0 and spin["role"] == "status" and "inflight" in spin["last"], spin      # drawn, announced, the last thing in the thread
+    # the page draws the spinner once, in its own row between the thread and the composer (v3-work.js); the thread's own `#chat > .inflight` is the one it hides (v3-work.css)
+    assert wait_for(browser, "!!document.querySelector('#v3-work .v3-work-spin')", 15.0)
+    spin = browser.evaluate("(() => { const n = document.querySelector('#v3-work .v3-work-spin'), r = n.getBoundingClientRect(), row = n.parentElement; "
+                            "return { w: r.width, h: r.height, role: row.getAttribute('role'), "
+                            "last: (!!(document.getElementById('chat-pane').compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) && row.nextElementSibling.id === 'composer') ? 'inflight' : 'elsewhere', "
+                            "strip: document.querySelectorAll('#chat-strip .spinner').length }; })()")
+    assert spin["w"] > 0 and spin["h"] > 0 and spin["role"] == "status" and "inflight" in spin["last"], spin      # drawn, announced, the last thing in the thread (its row between the thread and the composer)
     assert spin["strip"] == 0, "the strip draws none of its own: the spinner is the session view's"
 
 

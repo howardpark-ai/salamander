@@ -64,8 +64,8 @@ def hits(browser) -> list[dict]:
 def test_the_markup_has_the_box_in_the_sidebar_the_page_of_its_own_and_no_overview_tab():
     from sala_web.app import STATIC
     index = (STATIC / "index.html").read_text()
-    tabs = re.findall(r'<a id="ov-tab-(\w+)" class="ov-tab" role="tab" href="(\{\{pre\}\}\w+)"', index)
-    assert tabs == [("sessions", "{{pre}}overview"), ("schedules", "{{pre}}schedules"), ("machines", "{{pre}}machines"), ("usage", "{{pre}}usage")]                  # the Overview's Search tab is gone
+    tabs = re.findall(r'<a id="ov-tab-(\w+)" class="ov-tab" role="tab" href="(\w+)"', index)
+    assert tabs == [("sessions", "overview"), ("schedules", "schedules"), ("machines", "machines"), ("usage", "usage")]                  # the Overview's Search tab is gone
     assert "ov-search" not in index and "ov-tab-search" not in index and 'id="se-q"' not in index
     side = index[index.index('<aside id="sidebar">'):index.index("</aside>")]
     # the box is at the top of the sidebar: just under its header, before the views and the session list; it has no filters

@@ -116,7 +116,7 @@ def test_sala_missing_is_the_same_clear_answer(world, monkeypatch, tmp_path):
 def test_the_page_has_the_pieces_once():
     for i in ("ld", "ld-back", "ld-title", "ld-count", "ld-reload", "ld-note", "ld-line", "ld-record", "ld-usage", "ld-table"):
         assert INDEX.count(f'id="{i}"') == 1, i
-    assert '<a id="ld-back" class="sp-btn" href="{{pre}}overview"' in INDEX
+    assert '<a id="ld-back" class="sp-btn" href="overview"' in INDEX
     assert '$("#ld-reload").addEventListener("click", () => reloadPage("overview"));' in APP_JS     # the cause test_timing_debug.py lists
     for secret_word in ("credentials.json", "accessToken", "refreshToken"):
         assert secret_word not in SESSIONS_JS.split("A LANE'S DETAILS PAGE")[1]
