@@ -11,17 +11,14 @@ that is rendered touches the top of the screen; the strip's Reload button is wha
 visible and on screen; closed again, it is hidden once the slide has ended. The real iOS blur cannot be driven from this box, so
 the test pins the cause (a rendered fixed top box), not the pixels.
 
-Runs in a headless Chromium when one is installed, else skipped.
+Runs on `/` (the v3 page) in a headless Chromium when one is installed, else skipped.
 """
 
 from __future__ import annotations
 
 import time
 
-import pytest
-
 from conftest import CHAT_READY, NAME
-from helpers_composer_touch_row import resize
 
 STATE = """(() => {
   const banner = document.getElementById('update-banner'), btn = document.getElementById('reload-btn');
@@ -39,9 +36,23 @@ STATE = """(() => {
 })()"""
 
 
+def resize(browser, width: int, height: int, mobile: bool) -> None:
+    """helpers_composer_touch_row.resize waits on animation frames, which the v3 page's headless tab does not get ("chromium did not answer within 30 s"):
+    this waits on the width and a timer instead (the measure forces its own layout), as test_composer_touch_row.py does."""
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": mobile})
+    deadline = time.monotonic() + 10
+    while browser.evaluate("innerWidth") != width:
+        assert time.monotonic() < deadline, f"the {width}px viewport never took effect"
+        time.sleep(0.05)
+    browser.evaluate("new Promise((ok) => setTimeout(ok, 200))")
+
+
 def settle(browser, want: str) -> dict:
     deadline = time.monotonic() + 5
     while True:
+        # the v3 page's headless tab runs no animation frames, so a transition never advances on its own (the slide stays "running" for ever):
+        # the test finishes it, which is the state the slide ends in (transform and the delayed visibility both arrive)
+        browser.evaluate("document.getAnimations().forEach((a) => a.finish()); ''")
         s = browser.evaluate(STATE)
         arrived = s["visibility"] == want and (want == "hidden" or s["left"] >= 0)  # opening flips visibility first, the slide follows
         if arrived or time.monotonic() > deadline:
@@ -49,7 +60,6 @@ def settle(browser, want: str) -> dict:
         time.sleep(0.05)
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_closed_phone_drawer_is_hidden_and_no_fixed_box_lies_over_the_top(served, browser):
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
