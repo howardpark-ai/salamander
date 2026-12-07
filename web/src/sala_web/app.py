@@ -48,6 +48,7 @@ from . import routes_prefs
 from . import routes_reads
 from . import routes_shell
 from . import routes_spawn
+from . import routes_stop
 from . import routes_transcript
 from . import routes_upload
 from .appstate import AppState
@@ -68,7 +69,6 @@ from . import quota as Q
 from . import schedules as SCH
 from . import search as SRC
 from . import scopes as SC
-from . import sendnow as SN
 from . import spend as SPD
 from . import sentimages as SI
 from . import sessions as S
@@ -1584,82 +1584,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return _err(502, f"tmux failed: {e}")
         return JSONResponse({"ok": True, "message": view, "withdrawn": old["id"], "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})
 
-    async def stop_bang(request: Request) -> Response:
-        """Stop the `!` command running in the session's pane: Escape, and, if the command still runs STOP_WAIT
-        seconds later, Ctrl-C. Only while one runs (the pane shows it: T.bang_pane; a transcript record that says one runs
-        and a pane without an input box count too); otherwise 409 and nothing is sent. The keys go to that session's own
-        pane, under the pane's send lock."""
-        if _cross_origin(request):
-            return _err(403, "cross-origin request refused")
-        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
-            return _err(415, "stop takes application/json")
-        s = _session(request)
-        if not s:
-            return _err(404, "no live session with that pid")
-        pane = s.pane_id
-        if not pane:
-            return _err(409, "session has no tmux pane on record")
-        path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
-
-        async def running() -> bool:
-            if await _bang_screen(pane) is not None:
-                return True
-            bang = await run_in_threadpool(TR.bang_running, path) if path else None
-            return bool(bang) and await _bang_screen(pane, bang) is not None
-
-        async with st.send_locks.setdefault(pane, asyncio.Lock()):
-            try:
-                if await _own_pane(s) != pane:
-                    return _err(409, f"pane {pane} does not belong to session {s.name}; nothing sent")
-                if not await running():
-                    return _err(409, "no ! command is running in this session; nothing sent")
-                await T.send_key(settings, pane, "Escape")
-                sent = ["Escape"]
-                await asyncio.sleep(STOP_WAIT)
-                if await running():
-                    await T.send_key(settings, pane, T.STOP_KEY)
-                    sent.append(T.STOP_KEY)
-            except T.TmuxError as e:
-                return _err(502, f"tmux failed: {e}")
-        return JSONResponse({"ok": True, "sent": sent})
-
-    async def send_now(request: Request) -> Response:
-        """Press "send the waiting messages now" in the session's pane, only where it loses nothing (sendnow.py): the outbox's
-        readiness check (own pane, no dialog, an empty input line), then the screen, then, last and next to the key, the transcript.
-        A pane that had the chord less than SEND_NOW_WINDOW ago is refused first: its screen may not show the first press yet.
-        Every refusal carries its code (SN.CODES), by which the page words it in its own language."""
-        def no(status: int, why: str) -> Response:
-            return _err(status, why, code=SN.CODES[why])
-
-        if _cross_origin(request):
-            return no(403, SN.CROSS_ORIGIN)
-        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
-            return no(415, SN.NOT_JSON)
-        s = _session(request)
-        if not s:
-            return no(404, SN.NOT_LIVE)
-        pane = s.pane_id
-        if not pane:
-            return no(409, SN.NO_PANE)
-        async with st.send_locks.setdefault(pane, asyncio.Lock()):
-            if time.monotonic() - st.sent_now.get(pane, float("-inf")) < SEND_NOW_WINDOW:
-                return no(409, SN.JUST_PRESSED)
-            try:
-                reason, _detail = await _readiness(s, pane)
-                if reason:
-                    return no(409, SN.NOT_READY.get(reason, SN.UNREADABLE))
-                why = SN.screen_refusal(await T.capture(settings, pane))
-                if why is None:
-                    path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
-                    why = await run_in_threadpool(SN.transcript_refusal, path)
-                if why:
-                    return no(409, why)
-                st.sent_now[pane] = time.monotonic()   # before the keys: a press that failed or was cut off may still have reached the pane
-                await T.send_now_chord(settings, pane)
-            except T.TmuxError as e:
-                return _err(502, SN.TMUX_FAILED.format(detail=e), code=SN.CODES[SN.TMUX_FAILED], detail=str(e))
-        return JSONResponse({"ok": True})
-
     async def post_read(request: Request) -> Response:
         """The owner opened a session: its read marker moves up to its latest reply (unread.py). The server takes the time from
         the transcript, so a page cannot mark a reply it was not shown."""
@@ -1816,8 +1740,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_item.routes(st, _live_and_sleeping, read_json_post),   # the board items, v3 item and canvas, color combos (routes_item.py)
         *routes_transcript.routes(st, settings, _session, _own_pane, _bang_screen, page_versions),   # the transcript and stream routes (routes_transcript.py)
         Route("/api/s/{pid:int}/send", logged("send", send), methods=["POST"]),
-        Route("/api/s/{pid:int}/stop", stop_bang, methods=["POST"]),
-        Route("/api/s/{pid:int}/send-now", logged("send-now", send_now), methods=["POST"]),
+        *routes_stop.routes(st, settings, _session, _own_pane, _bang_screen, _readiness, lambda: STOP_WAIT, lambda: SEND_NOW_WINDOW),   # stop a ! command, send the waiting messages now (routes_stop.py)
         *routes_dialog.routes(st, settings, _session, _own_pane),   # the question or dialog card and its answer (routes_dialog.py)
         Route("/api/outbox/{name}", outbox_get),
         Route("/api/outbox/{name}", logged("outbox", outbox_post), methods=["POST"]),
