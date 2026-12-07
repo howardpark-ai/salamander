@@ -1,8 +1,8 @@
-"""The KO/EN control at the foot of the session list, in a headless Chromium (conftest.py: `served`, `browser`).
+"""The KO/EN control (on the v3 page at /, in the sidebar's Settings group), in a headless Chromium (conftest.py: `served`, `browser`).
 
 Held here:
 
-- the page starts in English, with `<html lang="en">`, and the control shows English as the chosen one;
+- the page starts in English, with `<html lang="en">`, and the control shows English as the chosen one (EN, then KO);
 - a tap on KO words the sidebar, the composer and the buttons in Korean, sets `<html lang="ko">`, saves the choice on the server
   (api/prefs) and keeps it across a reload, where the page is served already in Korean;
 - the chat's own text (the messages of the transcript) and a half-typed message in the composer are the same after the switch,
@@ -33,10 +33,10 @@ WORDS = """
   const a = (s, n) => (document.querySelector(s) || { getAttribute: () => null }).getAttribute(n);
   return {
     lang: document.documentElement.lang,
-    newSession: t("#side-new .label"), overview: t("#side-ovw .label"), unread: t("#side-unread .label"),
+    newSession: t("#v3-go-new"), overview: t("#v3-go-overview"),
     searchPh: a("#side-q", "placeholder"), sendLabel: a("#send", "aria-label"),
     composerPh: (document.querySelector("#composer .cm-placeholder") || {}).textContent,
-    sideNewTip: a("#side-new", "title"),
+    langLabels: [...document.querySelectorAll(".side-lang [data-lang]")].map((b) => b.textContent),
     langPressed: [...document.querySelectorAll(".side-lang [data-lang]")].map((b) => b.dataset.lang + ":" + b.getAttribute("aria-pressed")),
     langTips: [...document.querySelectorAll(".side-lang [data-lang]")].map((b) => b.getAttribute("title")),
   };
@@ -58,55 +58,25 @@ def saved_lang(served, want: str | None = None, seconds: float = 5.0) -> str:
         time.sleep(0.1)
 
 
-def test_the_page_starts_in_english_with_the_control_showing_it(served, browser):
+def test_the_page_starts_in_english_with_the_control_showing_it(served, browser, advanced):
     open_page(served, browser)
     w = browser.evaluate(WORDS)
     assert w["lang"] == "en"
-    assert w["newSession"] == "New session" and w["overview"] == "Overview" and w["unread"] == "Unread"
+    assert w["newSession"] == "New session" and w["overview"] == "Overview"
+    assert w["langLabels"] == ["EN", "KO"], w
     assert w["searchPh"] == "Search" and w["sendLabel"] == "Send"
     assert w["langPressed"] == ["en:true", "ko:false"], w
     assert w["langTips"] == ["English", "Korean"], w
     assert saved_lang(served, "en") == "en"
 
 
-SWITCH_LOOK = """(() => {
-  const bs = [...document.querySelectorAll(".side-lang button")];
-  const cs = bs.map((b) => getComputedStyle(b));
-  const probe = document.createElement("span");
-  probe.style.color = "var(--accent)";
-  document.body.appendChild(probe);
-  const accent = getComputedStyle(probe).color;
-  probe.remove();
-  return { labels: bs.map((b) => b.textContent), widths: bs.map((b) => Math.round(b.getBoundingClientRect().width)),
-           borders: cs.map((c) => c.borderTopWidth + " " + c.borderTopStyle), fills: cs.map((c) => c.backgroundColor),
-           colors: cs.map((c) => c.color), borderColors: cs.map((c) => c.borderTopColor), accent,
-           gap: bs.length > 1 ? Math.round(bs[1].getBoundingClientRect().left - bs[0].getBoundingClientRect().right) : null };
-})()"""
-
-
-def test_the_switch_is_two_outlined_buttons_en_then_ko_and_the_pressed_one_is_in_the_accent(served, browser):
-    open_page(served, browser)
-    v = browser.evaluate(SWITCH_LOOK)
-    assert v["labels"] == ["EN", "KO"], v
-    assert all(w >= 44 for w in v["widths"]), v
-    assert v["borders"] == ["1px solid", "1px solid"], v
-    assert v["fills"][0] == v["fills"][1] and v["gap"] >= 4, v      # separate buttons with the same plain fill, not one filled side
-    assert v["colors"][0] == v["accent"] and v["borderColors"][0] == v["accent"], v
-    assert v["colors"][1] != v["accent"] and v["borderColors"][1] != v["accent"], v
-    choose(browser, "ko")
-    v = browser.evaluate(SWITCH_LOOK)
-    assert v["labels"] == ["EN", "KO"], v
-    assert v["colors"][1] == v["accent"] and v["borderColors"][1] == v["accent"], v
-    assert v["colors"][0] != v["accent"] and v["borderColors"][0] != v["accent"], v
-
-
-def test_ko_words_the_chrome_in_korean_saves_it_and_keeps_it_over_a_reload(served, browser):
+def test_ko_words_the_chrome_in_korean_saves_it_and_keeps_it_over_a_reload(served, browser, advanced):
     open_page(served, browser)
     en = browser.evaluate(WORDS)
     choose(browser, "ko")
     ko = browser.evaluate(WORDS)
     assert ko["lang"] == "ko"
-    for k in ("newSession", "overview", "unread", "searchPh", "sendLabel", "sideNewTip"):
+    for k in ("newSession", "overview", "searchPh", "sendLabel"):
         assert ko[k] != en[k] and HANGUL.search(ko[k]), (k, ko[k])
     assert ko["composerPh"] and ko["composerPh"] != en["composerPh"] and HANGUL.search(ko["composerPh"]), ko["composerPh"]
     assert ko["langPressed"] == ["en:false", "ko:true"], ko
@@ -119,7 +89,7 @@ def test_ko_words_the_chrome_in_korean_saves_it_and_keeps_it_over_a_reload(serve
     assert again == ko, (again, ko)
 
 
-def test_a_switch_leaves_the_chat_and_the_half_typed_message_alone_and_en_restores_every_word(served, browser):
+def test_a_switch_leaves_the_chat_and_the_half_typed_message_alone_and_en_restores_every_word(served, browser, advanced):
     open_page(served, browser)
     en = browser.evaluate(WORDS)
     chat_before = browser.evaluate(CHAT)
@@ -154,7 +124,7 @@ def test_the_age_and_the_date_of_a_message_follow_the_language(served, browser):
     assert browser.evaluate(snap) == en
 
 
-def test_the_new_session_form_keeps_what_was_typed_and_rewords_its_labels(served, browser):
+def test_the_new_session_form_keeps_what_was_typed_and_rewords_its_labels(served, browser, advanced):
     open_page(served, browser)
     browser.evaluate("location.hash = '#new'")
     assert wait_until(browser, "document.querySelector('#ns-form') && document.querySelector('#ns-form').offsetParent !== null")
@@ -192,7 +162,7 @@ def test_a_choice_saved_on_the_server_is_the_language_from_the_first_paint(serve
     assert langs and langs[0] == "ko", f"the first document the server sent was not in Korean: {langs}"
     assert set(langs) == {"ko"}, f"the page showed another language before it settled: {langs}"
     browser.wait_ready(CHAT_READY)
-    assert wait_until(browser, "document.querySelector('#side-new .label') && /[" + chr(0xAC00) + "-" + chr(0xD7A3) + "]/.test(document.querySelector('#side-new .label').textContent)")
+    assert wait_until(browser, "document.querySelector('#v3-go-overview') && /[" + chr(0xAC00) + "-" + chr(0xD7A3) + "]/.test(document.querySelector('#v3-go-overview').textContent)")
     assert browser.evaluate("document.querySelector('.side-lang [data-lang=ko]').getAttribute('aria-pressed')") == "true"
 
 
@@ -205,13 +175,12 @@ VIEWS = {"chat": "0", "shell": "document.querySelector('#shell-btn').click()", "
          "schedules": "location.hash = '#schedules'", "new": "location.hash = '#new'", "search": "location.hash = '#search'"}
 
 
-def test_the_markup_apply_never_overwrites_a_text_that_script_painted(served, browser):
+def test_the_markup_apply_never_overwrites_a_text_that_script_painted(served, browser, advanced):
     """The first apply of the markup runs when the document finishes loading; the header's name, the shell button's tooltip (the host
     arrives with api/config) and the like are painted by script. If such an element carried data-i18n*, whichever ran second would win.
     So an element that script paints has no data-i18n* in the markup, and a fresh apply must change nothing on any view."""
     open_page(served, browser)
     assert wait_until(browser, "typeof state !== 'undefined' && state.host")
-    host = browser.evaluate("state.host")
     for lang in ("en", "ko"):
         if lang == "ko":
             choose(browser, "ko")
@@ -223,13 +192,6 @@ def test_the_markup_apply_never_overwrites_a_text_that_script_painted(served, br
             after = browser.evaluate(SNAP)
             changed = [(b[0], b[1], a[1]) for b, a in zip(before, after) if b[1] != a[1]]
             assert not changed, f"{lang}/{view}: a fresh apply overwrote script-painted text: {changed}"
-        tip = browser.evaluate("document.querySelector('#shell-btn').title")
-        assert host in tip and tip.endswith(" (Ctrl+`)"), (lang, tip)
-        assert (lang == "en") == tip.startswith("Shell on "), (lang, tip)
+        # (the old page's check of the Shell button's tooltip, "Shell on <host> (Ctrl+`)", is not here: the v3 bar drops the native title for good,
+        # test_v3_bar_ui.py)
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

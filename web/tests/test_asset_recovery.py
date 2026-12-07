@@ -7,9 +7,9 @@ failed, a copy placed where the failed one stood, with a cache-busting `&r=`, up
 What a wrong answer costs: a half-made page that stays half-made; a retry that loops for ever against a file that is really gone; a copy added at the
 end of the head, which would win the cascade over the page's own `<style id="look">`; a second color button; a page that asks again for files that loaded.
 
-For each of the three files (search.css, termclip.css, colortool.js) and the wiring script beside the last, on `/` at a phone's width, the
+For each of the three files (search.css, termclip.css, colortool.js) and the wiring script beside the last, on `/` (the v3 page) at a phone's width, the
 first request fails (the request aborted, or a 404) and the second goes through: the file comes back, the search box is styled, the Colors button is
-drawn and a marker set on the window survives (nothing reloaded). A file that always fails is asked for 5 times in all and then left alone, and the
+made (on the v3 page it is in the document, its container hidden: v3-menu.css) and a marker set on the window survives (nothing reloaded). A file that always fails is asked for 5 times in all and then left alone, and the
 page still works; a page whose files all load makes no retry. Requests are held and answered by the test through DevTools' Fetch domain.
 
 Chrome answers "Invalid InterceptionId" to an answer for a request it does not hold. This file once brought that on itself, now and then: reading
@@ -32,8 +32,10 @@ import pytest
 from conftest import NAME
 
 CHAT = f"#s={NAME}"
+# search.css is what gives the box its 32 px left padding (room for the icon) and its form the relative position; the v3 sidebar restyles the
+# box's height and border itself (v3-menu.css), so those two are no proof of search.css there
 STYLED = ("(() => { const q = document.getElementById('side-q'), s = getComputedStyle(q);"
-          " return s.height === '44px' && s.paddingLeft === '32px' && s.borderTopWidth === '1px'; })()")
+          " return s.paddingLeft === '32px' && getComputedStyle(document.getElementById('side-search')).position === 'relative'; })()")
 TERMCLIP = "getComputedStyle(document.getElementById('terminal-pane')).position === 'relative'"
 BUTTON = "document.querySelectorAll('#side-colors .ct-btn').length === 1"
 READY = "document.readyState === 'complete' && typeof state !== 'undefined'"
@@ -245,10 +247,3 @@ def test_a_held_request_the_page_cancels_fails_with_the_pages_own_account_of_it(
     assert any("Fetch.requestPaused" in x and asked in x and x.endswith("Fetch.continueRequest REFUSED") for x in lines), got.value
     assert any("Network.loadingFailed" in x and asked in x and '"canceled": true' in x for x in lines), got.value
     assert any(x.startswith("page now: ") and '"readyState": "complete"' in x for x in lines), got.value
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

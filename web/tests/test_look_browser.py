@@ -1,4 +1,4 @@
-"""The page at / in a headless Chromium at 390, 768, 1024 and 1440 px: every page the stubs can reach, in the page's look.
+"""The page at / (the v3 page, Advanced on) in a headless Chromium at 390, 768, 1024 and 1440 px: every page the stubs can reach, in the page's look.
 
 Nothing in the text tests (test_look_scale.py, test_look_redirect.py) proves that the look still draws a page that fits and loads. For each
 width and each page this opens / and checks: the document is no wider than the window (no sideways scroll), on a wide screen the content
@@ -92,7 +92,7 @@ def errors_of(browser) -> list[str]:
 
 
 @pytest.mark.parametrize("width", WIDTHS)
-def test_each_page_fits_the_window_draws_its_column_loads_the_code_face_and_logs_no_error(served, browser, width):
+def test_each_page_fits_the_window_draws_its_column_loads_the_code_face_and_logs_no_error(served, browser, advanced, width):
     prepare(served)
     browser.send("Page.enable")
     browser.send("Runtime.enable")
@@ -124,7 +124,7 @@ def test_each_page_fits_the_window_draws_its_column_loads_the_code_face_and_logs
           };
         })()""" % json.dumps(col))
         seen.append((name, facts))
-        assert facts["path"] == "/old/" + address.split("?")[0], (name, facts)
+        assert facts["path"] == "/" + address.split("?")[0], (name, facts)
         assert facts["title"] and "v2" not in facts["title"].lower(), (name, facts)   # the app sets the title per view; the page's own is "sala" (test_look_scale.py)
         assert facts["scroll"] <= facts["inner"], f"{name} at {width}px scrolls sideways: {facts}"
         if width >= 1024:
@@ -139,7 +139,8 @@ def test_each_page_fits_the_window_draws_its_column_loads_the_code_face_and_logs
 TOUCH_SIZES = """(() => {
   const q = (s) => document.querySelector(s), box = (s) => { const r = q(s).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
   return { coarse: matchMedia("(pointer: coarse)").matches, ctl: getComputedStyle(document.documentElement).getPropertyValue("--ctl").trim(),
-           send: box(".send-btn"), shell: box("#shell-btn") };
+           send: box(".send-btn"), shell: box("#shell-btn"),
+           shellAfter: [getComputedStyle(q("#shell-btn"), "::after").height, getComputedStyle(q("#shell-btn"), "::after").content] };
 })()"""
 
 
@@ -152,11 +153,7 @@ def test_controls_are_44_px_under_a_finger_and_32_px_under_a_mouse(served, brows
     assert not mouse["coarse"] and mouse["ctl"] == "32px" and mouse["send"] == [32, 32], mouse
     browser.touch()
     finger = browser.evaluate(TOUCH_SIZES)
-    assert finger["coarse"] and finger["ctl"] == "44px" and finger["send"] == [30, 30] and finger["shell"][1] >= 44, finger
+    # the bar's Shell button is a 36 px square with a 44 px tap area drawn by its ::after (v3-bar.css), not a 44 px box
+    assert finger["coarse"] and finger["ctl"] == "44px" and finger["send"] == [30, 30], finger
+    assert finger["shell"] == [36, 36] and finger["shellAfter"] == ["44px", '""'], finger
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
