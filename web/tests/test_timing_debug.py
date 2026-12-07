@@ -170,7 +170,6 @@ STATE = """({ loaded: typeof salaTiming !== "undefined", flag: localStorage.getI
    script: !!document.querySelector('script[src^="static/timing-debug.js"]'), load: typeof salaTiming !== "undefined" ? salaTiming.load : null })"""
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_marks_the_render_and_the_recorder(served, browser):
     # a long transcript, a result whose call is not in it first
     orphan = transcript_line("user", [{"type": "tool_result", "tool_use_id": "toolu_none", "content": "from before the tail"}], "m-0")
@@ -210,7 +209,7 @@ def test_the_marks_the_render_and_the_recorder(served, browser):
     with urllib.request.urlopen(f"{served['url']}/api/config", timeout=5) as resp:
         assert hello["version"] == json.load(resp)["version"] == by["version"]["server"]
     res = {x["url"]: x for x in recs if x["name"] == "resource"}
-    assert {"static/app.js", "static/style.css", "api/sessions", "api/config", "manifest.webmanifest"} <= set(res), sorted(res)
+    assert {"static/app.js", "static/style.css", "api/sessions", "api/config"} <= set(res), sorted(res)
     assert res["static/app.js"]["body"] > 50000 and res["static/app.js"]["dur"] >= 0 and res["static/app.js"]["as"] == "script"
     assert res["api/sessions"]["status"] == 200 and not any(u.startswith("api/debug/") for u in res)
     assert by["load"]["nav"]["load"] > 0

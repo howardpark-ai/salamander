@@ -62,7 +62,7 @@ VIEWS = {"tab": ("#terminal-pane iframe", "#terminal-pane"), "drawer": ("#shell-
 
 
 @pytest.fixture(params=["tab", "drawer", "full"])
-def where(request, served, browser, monkeypatch):
+def where(request, served, advanced, browser, monkeypatch):
     async def ensure(settings):
         return True
     monkeypatch.setattr(T, "ensure_shell_session", ensure)             # the drawer's tmux half is not asked: the frame is ttyd's
@@ -72,7 +72,7 @@ def where(request, served, browser, monkeypatch):
         browser.send("Emulation.setDeviceMetricsOverride", {"width": 1200, "height": 900, "deviceScaleFactor": 1, "mobile": False})
         assert until(browser, "typeof state !== 'undefined' && state.current")
         if request.param == "tab":
-            browser.evaluate("document.querySelector('#top .tab[data-tab=terminal]').click(); 1")
+            browser.evaluate("document.querySelector('#menu-view .tab[data-tab=terminal]').click(); 1")
         else:
             browser.evaluate("document.querySelector('#shell-btn').click(); 1")
         if request.param == "full":
@@ -169,7 +169,7 @@ OPEN_TERMINAL = """
 new Promise((res) => { const t0 = Date.now(); (function poll() {
   if (typeof state !== "undefined" && state.current) {
     state.terminalUrl = "about:blank#";   // a same-origin frame stands in for ttyd
-    document.querySelector("#top .tab[data-tab=terminal]").click();
+    document.querySelector("#menu-view .tab[data-tab=terminal]").click();
     res(!!document.querySelector("#terminal-pane iframe"));
   } else if (Date.now() - t0 > 15000) res(false); else setTimeout(poll, 50);
 })(); })
@@ -191,7 +191,7 @@ SCRIPT_CLIPBOARD = """
 
 
 @pytest.fixture
-def fake(served, browser):
+def fake(served, advanced, browser):
     browser.open(f"{served['url']}/#s={NAME}")
     assert browser.evaluate(OPEN_TERMINAL) is True
     browser.evaluate(SCRIPT_CLIPBOARD)
@@ -272,9 +272,3 @@ def test_a_frame_that_loads_another_page_drops_the_offer(fake):
     fake.evaluate("document.querySelector('#terminal-pane iframe').dispatchEvent(new Event('load')); 1")
     assert until(fake, "!document.querySelector('#terminal-pane .term-copy-offer')", 5) is True
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

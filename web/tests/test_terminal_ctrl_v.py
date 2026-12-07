@@ -34,7 +34,7 @@ SESSION_OPEN = "typeof state !== 'undefined' && !!state.current"
 # click the Terminal tab (the frame is made in the click); a stand-in URL, when one is given, takes the place of ttyd's
 OPEN_TERMINAL = """
 (standIn) => { if (standIn) state.terminalUrl = standIn;
-  document.querySelector("#top .tab[data-tab=terminal]").click();
+  document.querySelector("#menu-view .tab[data-tab=terminal]").click();
   return !!document.querySelector("#terminal-pane iframe"); }
 """
 
@@ -76,7 +76,7 @@ def attached(browser) -> int:
 
 
 @pytest.fixture
-def fake(served, browser):
+def fake(served, advanced, browser):
     open_terminal(browser, served["url"], stand_in="about:blank#")   # a same-origin frame stands in for ttyd
     return browser
 
@@ -146,7 +146,7 @@ def test_a_term_without_a_key_handler_slot_or_one_that_throws_is_left_working(fa
 
 
 @pytest.fixture
-def real(served, browser):
+def real(served, advanced, browser):
     with real_ttyd(served) as (pane, port):
         url = f"http://127.0.0.1:{port}"
         browser.call("Browser.grantPermissions", {"origin": url, "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"]})
@@ -223,9 +223,3 @@ def test_on_a_mac_ctrl_v_stays_xterms_and_sends_0x16(real):
     assert real["pane"].wait_for("^V") is True              # xterm sent 0x16 and cancelled the event: no paste
     assert "must-not-appear" not in real["pane"].text()
 
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
