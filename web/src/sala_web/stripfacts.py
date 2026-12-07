@@ -184,6 +184,9 @@ def _walk(lines: list[dict]) -> dict:
             rid = _reply_to(e["text"])
             if rid:
                 replied.setdefault(rid, (ts, cur))
+    for w in facts["launched"]:
+        if w["kind"] == "message" and sent.get(w["id"]):
+            w["ids"] = list(sent[w["id"]])      # the message ids its result named: the panel draws a row for a message only when it has them (stripsource.visible)
     facts["ends"] += _message_ends(facts["launched"], sent, replied)
     return facts
 

@@ -653,7 +653,8 @@ function paintChatBar(onIt, n, group, open) {
   if (u.help.hidden || u.pop.getAttribute("data-says") !== JSON.stringify(parts)) chatHelp(false);
   if (!u.help.hidden) chatHelpText(parts);
   const now = Date.now(), late = onIt.filter((m) => chatBackTone(m, now)).length, lateTip = late ? tl("chat.onit.late", { n: late }) : "";
-  u.onitLine.textContent = tl("chat.onit.line", { n: onIt.length });
+  const live = onIt.filter((m) => m.state !== "closed").length;   // a computed "answered" line is listed but not counted
+  u.onitLine.textContent = tl("chat.onit.line", { n: live });
   u.onitTab.setAttribute("aria-label", lateTip ? u.onitLine.textContent + ", " + lateTip : u.onitLine.textContent);
   u.lateDot.hidden = !late;
   u.lateDot.title = lateTip;
@@ -661,7 +662,7 @@ function paintChatBar(onIt, n, group, open) {
   u.onitSum.textContent = lateTip;
   u.onitList.hidden = !onIt.length;
   u.onitNone.hidden = onIt.length > 0;
-  for (const [key, tab, count] of [["move", u.moveTab, n], ["onit", u.onitTab, onIt.length]]) {
+  for (const [key, tab, count] of [["move", u.moveTab, n], ["onit", u.onitTab, live]]) {
     tab.setAttribute("aria-selected", String(open && chatView.waitTab === key));
     tab.setAttribute("aria-expanded", String(open && chatView.waitTab === key));
     tab.setAttribute("tabindex", chatView.waitRove === key ? "0" : "-1");
@@ -673,6 +674,7 @@ function paintChatBar(onIt, n, group, open) {
 const CHAT_LATE_HOURS = 3, CHAT_RED_HOURS = 24;
 const chatBackAge = (m, now) => (m.at ? (now / 1000 - m.at) / 3600 : 0);
 function chatBackTone(m, now) {
+  if (m.state === "closed") return "";   // a computed "answered" line is never late
   const hours = chatBackAge(m, now);
   return hours > CHAT_RED_HOURS ? "red" : hours > CHAT_LATE_HOURS ? "late" : "";
 }
@@ -686,7 +688,7 @@ function chatExactText(seconds, now) {
 // a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text, or with the board
 // item the line names (`item`, as the server resolved it: id and address) the same id label and link as a row of the first list; then, at the end of the same line, since when
 // (relTime of `at`), in the tone of its age. The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
-const BACK_STATE_WORD = { working: "chat.onit.working", ready: "chat.onit.ready" };
+const BACK_STATE_WORD = { working: "chat.onit.working", ready: "chat.onit.ready", arrived: "chat.onit.arrived", stuck: "chat.onit.stuck", answered: "chat.onit.answered" };
 function chatBackRow(m, now) {
   const row = chatWaitRow({ subject: m.text, id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
   row.classList.add("back-row");
@@ -714,8 +716,14 @@ function chatBackRow(m, now) {
   }
   return row;
 }
-// an open line is "working", or "ready" once its session marked it (api/chat `ready`, epoch seconds)
-function chatBackState(m) { return Number.isInteger(m.ready) && m.ready > 0 ? "ready" : "working"; }
+// a stored line is "working", or "ready" once its session marked it (api/chat `ready`, epoch seconds). A computed row (SALA_WEB_STRIP_SOURCE=facts) carries its own
+// `state`: open and working are both "working", arrived (the answer is written, not drawn yet) and stuck are their own words, closed is the short "answered" line;
+// a computed row is never "ready" and never tapped
+const BACK_COMPUTED = { open: "working", working: "working", arrived: "arrived", stuck: "stuck", closed: "answered" };
+function chatBackState(m) {
+  if (typeof m.state === "string") return BACK_COMPUTED[m.state] || "working";
+  return Number.isInteger(m.ready) && m.ready > 0 ? "ready" : "working";
+}
 // a tap on a ready row sends the session a NEW turn through the outbox, as the composer does (queued while the session is busy): its title and the time the row became ready,
 // then English words for the model (waiting.js readyTapText). The turn is drawn only as a short muted bubble (tapBubble). Nothing was written ahead: the session answers from live reads, at the bottom of the chat.
 // The server takes the row off the list once the session has read the turn (while it waits the row says "Waiting" and has a Cancel; a cancel brings the row back). One tap a row at a time; a failure says so beside the list.

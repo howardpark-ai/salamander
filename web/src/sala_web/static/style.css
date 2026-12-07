@@ -506,6 +506,10 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .back-row.tapped { --bar: var(--muted); cursor: default; }
 #chat-strip-wait .back-row .tap-cancel { grid-column: 6; grid-row: 1; align-self: center; }   /* the turn has no bubble: its Cancel is on the row, at the end of the first line */
 #chat-strip-wait .back-state.tapped { font-weight: 400; color: var(--muted); }
+/* computed rows (SALA_WEB_STRIP_SOURCE=facts): "Arrived" (written, not drawn yet) is a quiet accent word with no press, "Stuck" is in the warning tone, "Answered" is faint */
+#chat-strip-wait .back-state.arrived { color: var(--link); }
+#chat-strip-wait .back-state.stuck { color: var(--warn); font-weight: 600; }
+#chat-strip-wait .back-state.answered { color: var(--faint); }
 #chat-strip-wait .back-row.late { --bar: var(--warn); }
 #chat-strip-wait .back-row.red { --bar: var(--waiting); }
 /* TWO ROWS (a grid): row 1 is the item's number (never cut, never wrapped), the "new" tag and what the row says (the since text, the buttons, the state word), all on one baseline and packed to the left; row 2 is the title alone, cut with an ellipsis when it is too long. The arrow of a row that

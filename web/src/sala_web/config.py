@@ -95,6 +95,13 @@ def strip_shadow() -> bool:
     return sala_setting("SALA_WEB_STRIP_SHADOW").strip().lower() in ("1", "on", "yes", "true")
 
 
+def strip_source() -> str:
+    """Where the chat strip's "On it" rows come from (chatpage.assemble, stripsource.py): sala's setting SALA_WEB_STRIP_SOURCE. "facts" = computed from sala's own
+    facts on each read; anything else, and the default, = "stored" (the rows the session wrote with `sala motion`). A failure in the facts path shows the stored rows.
+    Read on each call, so a changed config line takes effect without a restart."""
+    return "facts" if sala_setting("SALA_WEB_STRIP_SOURCE").strip().lower() == "facts" else "stored"
+
+
 SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
