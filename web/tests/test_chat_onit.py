@@ -443,6 +443,24 @@ console.log(JSON.stringify([label(plain), plain.attrs, plain.cls, label(marked),
 
 
 @needs_node
+@pytest.mark.parametrize("lang,words", [("en", {"working": "Working", "arrived": "Arrived", "stuck": "Stuck", "answered": "Answered"}),
+                                        ("ko", {"working": cp(0xC791, 0xC5C5, 0x20, 0xC911), "arrived": cp(0xB3C4, 0xCC29, 0xD568), "stuck": cp(0xB9C9, 0xD798), "answered": cp(0xB2F5, 0xBCC0, 0xB428)})])
+def test_a_computed_row_says_working_arrived_stuck_or_answered_and_is_never_a_button(lang, words):
+    got = helpers(r"""
+const label = (r) => r.kids[0].kids.filter((k) => k.cls.startsWith("back-state")).map((k) => [k.cls, k.text]);
+const rows = ["open", "working", "arrived", "stuck", "closed", "unknown"].map((state) => chatBackRow({ text: "t", at: 1, state, why: "" }, 2000));
+const old = chatBackRow({ text: "t", at: 1 }, 1000 * 3600 * 30), closed = chatBackRow({ text: "t", at: 1, state: "closed" }, 1000 * 3600 * 30);
+console.log(JSON.stringify([rows.map(label), rows.map((r) => r.attrs), rows.map((r) => r.cls), old.cls, closed.cls]));
+""", lang)
+    w = words
+    assert got[0] == [[["back-state working", w["working"]]], [["back-state working", w["working"]]], [["back-state arrived", w["arrived"]]],
+                      [["back-state stuck", w["stuck"]]], [["back-state answered", w["answered"]]], [["back-state working", w["working"]]]]
+    assert got[1] == [{}] * 6, "no computed row is pressable"
+    assert got[2] == ["wait-row back-row"] * 6
+    assert "red" in got[3] and "red" not in got[4], "a computed answered line is never late, a stored old line still is"
+
+
+@needs_node
 def test_the_old_reveal_has_no_helpers_left_in_the_page():
     got = helpers(r"""
 console.log(JSON.stringify([typeof chatBackShow, typeof releaseReply, typeof chatReleased, typeof logReadyTap, typeof chatThreadAgain, "boot" in chatView, "rel" in chatView, typeof tapReady]));

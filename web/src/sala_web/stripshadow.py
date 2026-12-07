@@ -40,8 +40,8 @@ from pathlib import Path
 from starlette.concurrency import run_in_threadpool
 
 from . import motion as MO
-from . import stripfacts as SF
 from . import stripproject as SP
+from . import stripsource as SSRC
 from . import transcript as TR
 from . import tz as TZ
 from .apphelpers import log
@@ -74,10 +74,6 @@ def _stamp(now: float) -> dict:
     return {"at": int(now), "time": datetime.datetime.fromtimestamp(now, TZ.zone()).isoformat(timespec="seconds")}
 
 
-def _state_of(s) -> str:
-    return "asleep" if s.sleeping else ("alive" if s.pid else "dead")
-
-
 class Shadow:
     """The memory of the tick: the facts cache and what each session's last line said. One per app."""
 
@@ -97,9 +93,7 @@ class Shadow:
         path = TR.transcript_path(self.settings.projects_dir, s.cwd, s.session_id)
         if path is None:
             return
-        state = self.settings.sala_state_dir
-        facts = SF.read_facts(path, [state / "chat-rendered.log.1", state / "chat-rendered.log"], now, None, self.cache)
-        facts["session"] = {"state": _state_of(s)}
+        facts = SSRC.gather(path, self.settings.sala_state_dir, s, now, self.cache)
         rows = SP.project(facts, now)
         stored = MO.read_lines(self.settings.motion_dir, s.name)
         ms = round((time.perf_counter() - t0) * 1000, 1)

@@ -23,6 +23,7 @@ from . import chatturns as CT
 from . import config as CFG
 from . import itemref as IR
 from . import motion as MO
+from . import stripsource as SS
 from . import transcript as TR
 
 CARDS_MAX = 6
@@ -414,6 +415,14 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                     counts.clear()
                 asks = asks_of(turns)
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines, asks)
+    if CFG.strip_source() == "facts":
+        # the rows are computed from sala's own facts (stripsource.py), never stored: no sweep, no ready row, no tap. None (any error): the stored lines below
+        computed = SS.rows(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}))
+        if computed is not None:
+            return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
+                    "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
+                    "waiting": waiting(board_doc, your_move), "group": group,
+                    "motion": computed, **({"notReached": list(not_reached)} if not_reached else {})}
     lines = MO.read_lines(motion_dir, name)
     lines = CA.sweep(motion_dir, name, lines, path, status in ("busy", "waiting"), owner, zone, now_ms, cache.setdefault("answered", {}), rendered_dir)   # chatanswer.py
     motion = on_it(lines, board_doc, your_move, web_base)

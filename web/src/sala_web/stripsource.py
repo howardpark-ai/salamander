@@ -1,0 +1,80 @@
+"""The strip's rows from sala's own facts, for GET /api/chat (stage G4b-1): `rows(...)` gathers the chat session's facts (stripfacts.py), projects them
+(stripproject.py) and returns the rows of the "in progress" panel as the page draws them. chatpage.assemble calls it only while config.strip_source() is
+"facts" (SALA_WEB_STRIP_SOURCE); the default is "stored" and then nothing here runs.
+
+`gather` is also what the shadow tick uses (stripshadow.py), so the shadow and the panel read the facts the same way.
+
+A row, as the page gets it (a stored line has no `state`; that is how the page tells the two apart):
+
+  text    the first 80 characters of his own message (stripproject builds it)
+  state   open, working, arrived, closed or stuck (stripproject's row life); open and working are both drawn "Working"
+  why     stuck: failed, stopped, dead or asleep; closed: drawn or aged; else ""
+  at      epoch seconds the row entered its state, where a fact says so (absent otherwise)
+
+A computed row never carries `ready`, `tapped` or `item`: an answer written but not yet drawn (a held answer included) is an "arrived" row with no tap.
+
+The stackshot-message guard. A stackshot message to a peer is work only when its reply can be paired with it by the message's id (the sender's result says
+`message id m-...`, stripfacts puts those ids on the launch as `ids`, and the peer's reply names the id in its header). A message whose result carried no id
+(sent before the ids existed, or a result the transcript lacks) can never end, so a row whose only evidence is such a message would stay open until the
+24-hour aging closes it. `visible` takes those launches out of the facts before the projection: the row is not drawn at all (not drawn and then closed wrongly,
+not drawn for a day). A turn that also launched an Agent or a background Bash keeps its row, for that work. A message with ids stays work, and a row of it closes
+as the reply arrives.
+
+Failure. Any error in this path returns None and logs at most once a minute (the time of the last log is kept in the caller's cache dict); the caller then
+answers with the stored lines, so GET /api/chat never fails here.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from . import stripfacts as SF
+from . import stripproject as SP
+from . import transcript as TR
+from .apphelpers import log
+
+LOG_EVERY = 60.0
+
+
+def session_state(s) -> str:
+    """The session fact of stripproject: "asleep", "alive" (it has a process) or "dead"."""
+    return "asleep" if s.sleeping else ("alive" if s.pid else "dead")
+
+
+def gather(path: Path, state_dir: Path, s, now: float, cache: dict) -> dict:
+    """The facts of session `s` from its transcript `path` and sala's chat-rendered logs in `state_dir`, with the session fact set. Blocking; the transcript
+    read is cached in `cache` by size and time, so an unchanged transcript costs a stat."""
+    facts = SF.read_facts(path, [state_dir / "chat-rendered.log.1", state_dir / "chat-rendered.log"], now, None, cache)
+    facts["session"] = {"state": session_state(s)}
+    return facts
+
+
+def visible(facts: dict) -> dict:
+    """`facts` without the stackshot messages that carry no message id (see the guard in the module text)."""
+    out = dict(facts)
+    out["launched"] = [w for w in facts.get("launched", []) if w.get("kind") != "message" or w.get("ids")]
+    return out
+
+
+def shape(r: SP.Row) -> dict:
+    return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {})}
+
+
+def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict) -> list[dict] | None:
+    """The computed rows for chat session `sess` (None: it is absent, so no rows), or None when anything failed (logged at most once a minute; the caller
+    falls back to the stored lines). `cache` is a dict the caller keeps for this module alone."""
+    try:
+        if state_dir is None:
+            return None        # no drawn-state record to read: the stored lines stand
+        if sess is None:
+            return []
+        path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
+        if path is None:
+            return []
+        return [shape(r) for r in SP.project(visible(gather(path, state_dir, sess, now, cache)), now)]
+    except Exception as ex:
+        if now - cache.get("logged", float("-inf")) >= LOG_EVERY or now < cache.get("logged", float("-inf")):
+            cache["logged"] = now
+            log.warning("strip-source: facts failed, stored rows shown: %s", type(ex).__name__)
+        return None
