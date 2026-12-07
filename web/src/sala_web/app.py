@@ -45,6 +45,7 @@ from . import colors as CLR
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
+from . import routes_prefs
 from . import routes_shell
 from .appstate import AppState
 from . import account as ACC
@@ -115,7 +116,6 @@ from .apphelpers import (
     _err,
     _read_prefs,
     _systemd_listen_fd,
-    _validate_prefs,
     _write_prefs,
     clean_name,
     display_name,
@@ -2343,45 +2343,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
                 return _err(502, SN.TMUX_FAILED.format(detail=e), code=SN.CODES[SN.TMUX_FAILED], detail=str(e))
         return JSONResponse({"ok": True})
 
-    async def get_prefs(request: Request) -> Response:
-        prefs = {k: v for k, v in (await run_in_threadpool(_read_prefs, st.prefs_path)).items() if k != "displayNames"}   # the names are in /api/account, each for its own address
-        if not await run_in_threadpool(owners.is_owner, request):
-            prefs = {**prefs, "v3Advanced": False}   # Advanced is the owner's (owner.py): another account never reads it as on, whatever the file holds
-        return JSONResponse(prefs, headers={"Cache-Control": "no-store"})
-
-    async def put_prefs(request: Request) -> Response:
-        if _cross_origin(request):
-            return _err(403, "cross-origin request refused")
-        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
-            return _err(415, "prefs take application/json")
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw += chunk
-            if len(raw) > PREFS_MAX_BYTES:
-                return _err(413, "prefs too large")
-        try:
-            body = json.loads(raw)
-        except ValueError:
-            return _err(400, "body must be JSON")
-        patch = _validate_prefs(body)
-        if isinstance(patch, str):
-            return _err(400, patch)
-        # the owner check is a thread hop: only a patch that sets Advanced waits on it before the write, so the saves of a quick run of moves (the
-        # card order) keep the order they came in; the answer's own check comes after the write
-        if "v3Advanced" in patch and not await run_in_threadpool(owners.is_owner, request):
-            return OW.refusal()   # the saved Advanced setting is the owner's to change (owner.py)
-        async with st.prefs_lock:
-            prefs = await run_in_threadpool(_read_prefs, st.prefs_path)
-            prefs.update(patch)
-            if len(json.dumps(prefs, ensure_ascii=False).encode()) > PREFS_MAX_BYTES:
-                return _err(413, "prefs too large")
-            try:
-                await run_in_threadpool(_write_prefs, st.prefs_path, prefs)
-            except OSError as e:
-                return _err(500, f"could not save prefs: {e.strerror or e}")
-        is_owner = await run_in_threadpool(owners.is_owner, request)
-        return JSONResponse({"ok": True, **{k: v for k, v in prefs.items() if k != "displayNames"}, **({} if is_owner else {"v3Advanced": False})})
-
     async def post_read(request: Request) -> Response:
         """The owner opened a session: its read marker moves up to its latest reply (unread.py). The server takes the time from
         the transcript, so a page cannot mark a reply it was not shown."""
@@ -2952,8 +2913,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/md-image/{sid}/{uuid}/{i:int}/{n:int}", md_image),
         Route("/api/upload", logged("upload", upload), methods=["POST"]),
         *routes_shell.routes(st, settings, owned),   # the Shell drawer (routes_shell.py)
-        Route("/api/prefs", get_prefs, methods=["GET"]),
-        Route("/api/prefs", put_prefs, methods=["PUT"]),
+        *routes_prefs.routes(st, owners),   # the saved page settings (routes_prefs.py)
         Route("/api/read", post_read, methods=["POST"]),
         # the New session form: the options, the suggested name, the spawn through the queue, its state
         Route("/api/spawn/options", owned(spawn_options)),

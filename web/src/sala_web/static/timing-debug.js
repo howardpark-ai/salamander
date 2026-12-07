@@ -23,7 +23,7 @@ window.salaTiming = (() => {
   const FLUSH_MS = 300;
   const RESOURCE_CAP = 80;
   const cfg = { api: "api/debug/timing" };
-  let queue = [], timer = null, count = 0, seq = 0, started = false, capped = false, seenMarks = 0, resources = 0;
+  let queue = [], timer = null, count = 0, seq = 0, started = false, capped = false, seenMarks = new Map(), resources = 0;
 
   const rid = (n) => {
     try { const a = new Uint8Array(n); crypto.getRandomValues(a); return [...a].map((b) => (b % 36).toString(36)).join(""); }
@@ -69,12 +69,18 @@ window.salaTiming = (() => {
     } catch { /* fetch itself threw: dropped */ }
   }
 
-  // the marks app.js made so far, in order, each once; called at start, on every new mark and at pagehide
+  // the marks app.js made so far, in order, each once; called at start, on every new mark and at pagehide. A mark is known
+  // by its name and start time (and how many of those there are), not by its place in the buffer: another script's
+  // performance.clearMarks() shrinks the buffer, and a place would then point past marks not read yet.
   function sweepMarks() {
     let marks = [];
     try { marks = performance.getEntriesByType("mark"); } catch { return; }
-    for (; seenMarks < marks.length; seenMarks++) {
-      const m = marks[seenMarks];
+    const here = new Map();
+    for (const m of marks) {
+      const key = m.name + "@" + m.startTime, n = (here.get(key) || 0) + 1;
+      here.set(key, n);
+      if (n <= (seenMarks.get(key) || 0)) continue;
+      seenMarks.set(key, n);
       rec(m.name, m.startTime, m.detail && typeof m.detail === "object" ? m.detail : (m.detail == null ? null : { detail: String(m.detail).slice(0, 120) }));
     }
   }

@@ -636,6 +636,8 @@ window.SALA_I18N_KO = {
   "ui.ns.projectsLabel": "\ud504\ub85c\uc81d\ud2b8",
   "ui.ns.quick": "\ube60\ub978 \uc138\uc158",
   "ui.ns.quickTip": "\ubcf4\ub4dc \ud56d\ubaa9 \ud558\ub098\ub97c \ub450\uace0 \ub098\ub204\ub294 \uc9e7\uc740 \ub300\ud654, \ub610\ub294 \uc2e4\ud589 \uc911\uc778 \uc138\uc158 \ud3ec\ud06c",
+  "ui.ns.roleBack": "\ubc31\uadf8\ub77c\uc6b4\ub4dc",
+  "ui.ns.roleSession": "\uc138\uc158",
   "ui.ns.scope": "\ubc94\uc704",
   "ui.ns.showProjects": "\ud504\ub85c\uc81d\ud2b8 \ubaa9\ub85d \ubcf4\uae30",
   "ui.ns.useDefault": "\uae30\ubcf8\uac12 \uc0ac\uc6a9",
