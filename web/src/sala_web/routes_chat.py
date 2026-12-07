@@ -1,7 +1,7 @@
 """The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/thread and POST /api/chat/rendered.
 
 `routes(st, settings, live_and_sleeping, ready_taps, chat_doc)` takes the shared state as `st`. `live_and_sleeping`, `ready_taps` and `chat_doc` are
-helpers of create_app that stay there, because the lifespan loop `_ready_auto_tick` and `outbox_post` use `_chat_doc` too. The handlers moved word for
+helpers of create_app that stay there, because the lifespan loop `_ready_auto_tick` (readyloop.py) and `outbox_post` use `_chat_doc` too. The handlers moved word for
 word; the route order in create_app is unchanged (app.py splats this list where the three Route lines were).
 """
 

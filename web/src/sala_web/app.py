@@ -60,8 +60,8 @@ from . import mockup as MK
 from . import modbox as MB
 from . import oplog as OL
 from . import outbox as OB
-from . import chatturns as CT
-from . import readyauto as RA
+from . import readyloop as RL
+from .vouchloop import vouch_loop
 from . import pageversion as PV
 from . import search as SRC
 from . import scopes as SC
@@ -72,9 +72,8 @@ from . import spawn as SP
 from . import tz as TZ
 from . import tmuxio as T
 from . import transcript as TR
-from . import vouch as VCH
 from . import usage as USG
-from .config import SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, ready_auto, said_vouch, sala_setting
+from .config import SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -1248,138 +1247,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Mount("/static", static_app, name="static"),
     ]
 
-    def _vouch_path(s: S.Session) -> Path | None:
-        key = (s.cwd, s.session_id)
-        path = st.vouch_paths.get(key)
-        if path is None or not path.is_file():
-            path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)   # a miss globs every project folder
-            if len(st.vouch_paths) > 500:
-                st.vouch_paths.clear()
-            if path:
-                st.vouch_paths[key] = path
-        return path
-
-    def _vouch_targets(r: dict) -> list[VCH.Target]:
-        live = S.read_live_sessions(settings)
-        S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json"))
-        return VCH.front_targets(live, r, _vouch_path)
-
-    async def vouch_loop() -> None:
-        """Said-vouch (vouch.py): the owner's typed messages in the front agents' transcripts, told to the board. Never raises, never blocks the loop."""
-        while not st.shutting_down.is_set():
-            try:
-                if said_vouch() and time.monotonic() >= st.vouching.wait_until:
-                    r = await st.roles.get()
-                    await run_in_threadpool(lambda: st.vouching.cycle(_vouch_targets(r)))
-            except Exception as e:
-                log.warning("said-vouch: %s", type(e).__name__)
-            try:
-                await asyncio.wait_for(st.vouch_stop.wait(), VCH.CYCLE_S)
-            except asyncio.TimeoutError:
-                pass
-
-
-    gate_memo: dict[str, tuple[tuple, bool]] = {}   # per session: (the transcript's and the reply class file's signature, whether the gate is open)
-    gate_errors: set[str] = set()
-
-    def _ready_tapped(name: str) -> set[tuple[str, int]]:
-        return {(e["reply"]["text"], e["reply"]["at"]) for e in st.outbox.entries(name) if (e.get("reply") or {}).get("ready")}
-
-    def _ready_gate_open(session_id: str, path: Path | None, owner: str) -> bool:
-        """Whether the chat's last message leaves the answer gate open (readyauto.last_is_open). Read again only when the transcript or the reply class
-        file changed. Any error means open (a gate that cannot be read never stops the sends), logged once per kind of error."""
-        try:
-            try:
-                stat = path.stat() if path else None
-            except OSError:
-                stat = None
-            key = (str(path), stat and stat.st_size, stat and stat.st_mtime_ns, RA.record_sig(session_id))
-            hit = gate_memo.get(session_id)
-            if hit is not None and hit[0] == key:
-                return hit[1]
-            auto_tap = lambda text: text.startswith(OB.READY_TAP) and "Sala sent this ready row itself" in text   # sala's own tap is not a message of the owner's
-            last = CT.last_message_of(path, owner, auto_tap) if path else None
-            open_ = RA.last_is_open(last, session_id)
-            if len(gate_memo) > 50:
-                gate_memo.clear()
-            gate_memo[session_id] = (key, open_)
-            return open_
-        except Exception as ex:
-            kind = type(ex).__name__
-            if kind not in gate_errors:
-                gate_errors.add(kind)
-                log.warning("ready-auto: the answer gate could not be read, it stays open: %s", kind)
-            return True
-
-    async def _ready_auto_tick() -> None:
-        """One look at the chat session's ready rows (readyauto.py), with the switch on (config.ready_auto): a row the chat has answered leaves the list for
-        good, and the oldest row not yet sent is sent as the owner's tap would send it (the same text, `outbox.ready_tap_text`, and the same outbox path,
-        `_enqueue`) while the session is idle. No session, no pane, a sleeping session or a busy one sends nothing and is no error."""
-        name = chat_session()
-        if not name or not ready_auto():
-            return
-        gone: list[tuple[str, int]] = []
-        doc = await _chat_doc(name, _ready_taps(name), answers=True, answered_out=gone)
-        if not ready_auto():   # switched off while the read ran: nothing is removed or sent
-            return
-        for text, at in gone:
-            try:
-                await run_in_threadpool(MO.confirm, settings.motion_dir, name, text, at)
-            except OSError as ex:   # the page leaves the row out all the same (chatpage.assemble); the line is tried again at the next look
-                log.warning("ready-auto: %s: an answered line was not removed: %s", name, type(ex).__name__)
-        rows = await run_in_threadpool(_live_and_sleeping)
-        s = next((x for x in rows if x.name == name), None)
-        if s is None or s.sleeping or not s.pid or not s.pane_id or s.status != "idle" or not ready_auto():   # the switch again: the reads above took time
-            return
-        ready_rows = [m for m in doc.get("motion", []) if "ready" in m]
-        gate = lambda r: False   # closed unless the reads below ran: a row that could not go before the reads and can now waits for the next look
-        if ready_rows and not any(_ready_taps(name).values()) and RA.candidates(ready_rows, st.ready_marker, _ready_tapped(name))[0]:   # the answer gate (readyauto.py), read only while a row could be sent: its reads are here, ahead of the lines below, which have no await
-            path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
-            owner = owner_name()
-            open_ = await run_in_threadpool(_ready_gate_open, s.session_id, path, owner)
-            board_doc = None if open_ else await st.board.get([x.name for x in rows])
-            now = time.time()
-            gate = lambda r: open_ or RA.row_urgent(r, board_doc, now, owner)
-            if not ready_auto():
-                return
-        # from here to the outbox's add there is no await that lets another tap in
-        taps = _ready_taps(name)
-        tapped = _ready_tapped(name)
-        row, done = RA.pick(ready_rows, st.ready_marker, tapped, any(taps.values()), gate)
-        for key in done:
-            st.ready_marker.mark(key)
-        if row is None:
-            return
-        st.ready_marker.mark(RA.row_key(row))   # before the send: whatever becomes of the turn, the row is never sent twice
-        item = row.get("item") if isinstance(row.get("item"), dict) else None
-        text = OB.ready_tap_text(row["text"], OB.ready_when(row["ready"], time.time(), TZ.zone()), (item.get("ref") or item.get("id")) if item else None, auto=True)
-        reply = _reply_ref(name, {"text": row["text"], "at": row["at"], "ready": row["ready"]}, text)
-        if isinstance(reply, Response):
-            return   # a line the tap's own checks refuse is not sent by this either
-        cid = "ra-" + RA.row_key(row).rsplit(":", 1)[-1] + f"-{row['ready']}"
-        try:
-            await _enqueue(name, s, text, [], cid, reply, "auto")
-        except T.TmuxError as ex:
-            log.warning("ready-auto: %s: tmux failed: %s", name, str(ex)[:120])
-
-    async def ready_auto_loop() -> None:
-        """Sends the chat session's ready rows by itself and removes the answered ones (`_ready_auto_tick`). Never raises."""
-        while not st.shutting_down.is_set():
-            try:
-                await _ready_auto_tick()
-            except Exception as e:
-                log.warning("ready-auto: %s: %s", type(e).__name__, " ".join(str(e).split())[:200])
-            try:
-                await asyncio.wait_for(st.ready_stop.wait(), READY_AUTO_TICK)
-            except asyncio.TimeoutError:
-                pass
+    _ready_auto_tick, ready_auto_loop = RL.ready_loop(st, settings, _chat_doc, _ready_taps, _reply_ref, _enqueue, _live_and_sleeping, lambda: READY_AUTO_TICK)   # the ready-auto loop (readyloop.py)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
         await run_in_threadpool(prune_uploads)
         await bring_up_shell(settings)
         sender = asyncio.create_task(outbox_loop())   # the outbox's sender: releases what the pages sent, in order, when a pane can take it
-        vouch_task = asyncio.create_task(vouch_loop())
+        vouch_task = asyncio.create_task(vouch_loop(st, settings))   # the said-vouch loop (vouchloop.py)
         ready_task = asyncio.create_task(ready_auto_loop())
         yield
         st.shutting_down.set()
