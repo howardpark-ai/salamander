@@ -93,9 +93,14 @@ def _strip_mark(m: dict, mark) -> dict:
     """The owner's mark taken off the first text block of a shown reply (a reply that is only the mark keeps its text: nothing is dropped)."""
     for b in m.get("blocks", []):
         if b.get("kind") == "text":
-            body = mark.sub("", b.get("text") or "", count=1).strip() if mark.match(b.get("text") or "") else ""
+            raw = CT.unlabeled(b.get("text") or "")      # the reply-class label never shows
+            body = mark.sub("", raw, count=1).strip() if mark.match(raw) else ""
             if body:
                 b["text"] = body
+            elif raw.strip():
+                b["text"] = raw
+            else:
+                m["blocks"] = [x for x in m["blocks"] if x is not b]     # a reply that is only the label shows nothing
             break
     return m
 
@@ -144,6 +149,8 @@ class Keeper:
             return []
         if m["role"] == "assistant":
             _strip_mark(m, self.mark)
+            if not m["blocks"]:
+                return []
         return [m]
 
     def _start(self, by: str) -> None:
@@ -220,7 +227,7 @@ class Keeper:
         self.replies += 1
         if self.by != "other":
             return self._shown(d)
-        text = r["text"]
+        text = CT.unlabeled(r["text"])
         if is_stub(text) and _text_only(d["message"]["content"]):
             # the session's "nothing to say" to a peer or a task: no message, so no row and no unread count; the kept line, if one stands, closes
             if self.kept is None or self.owned:

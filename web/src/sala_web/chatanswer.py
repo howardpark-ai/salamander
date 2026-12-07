@@ -48,7 +48,8 @@ def visible_reply(turn: CT.Turn, mark: re.Pattern) -> dict | None:
     if turn.open:
         return None
     last = next((r for r in reversed(turn.replies) if r["text"]), None)
-    if last is None or last["ts"] is None or not mark.match(last["text"]) or not mark.sub("", last["text"], count=1).strip():
+    said = CT.unlabeled(last["text"]) if last is not None else ""
+    if last is None or last["ts"] is None or not mark.match(said) or not mark.sub("", said, count=1).strip():
         return None
     return last
 

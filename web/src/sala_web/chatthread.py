@@ -339,7 +339,8 @@ class Selector(CK.Keeper):
             return self._rest_of(d)
         unplaced = self.by is None
         out = super().feed(_words_only(d), True)
-        if unplaced and not (self.mark.match(r["text"]) and self.mark.sub("", r["text"], count=1).strip()):
+        said = CT.unlabeled(r["text"])
+        if unplaced and not (self.mark.match(said) and self.mark.sub("", said, count=1).strip()):
             return []
         self.final = [m for m in out if m["role"] == "assistant"]
         return self.final
@@ -359,7 +360,8 @@ class Selector(CK.Keeper):
             blocks = [b for b in m["blocks"] if b["kind"] == "text"] if msg.get("stop_reason") == "tool_use" else []
             if self.rest:
                 blocks += [b for b in m["blocks"] if b["kind"] == "file_image"] + _files(msg.get("content")) + _questions(msg.get("content"))
-        return [CK._strip_mark({**m, "blocks": blocks}, self.mark)] if blocks else []
+        out = CK._strip_mark({**m, "blocks": blocks}, self.mark) if blocks else None
+        return [out] if out and out["blocks"] else []
 
 
 # ── reading ──────────────────────────────────────────────────────────────────
