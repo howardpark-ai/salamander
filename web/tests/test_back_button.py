@@ -35,7 +35,6 @@ from urllib.parse import urlsplit
 
 import pytest
 
-import helpers_back_button as _hb
 from send_stub import spy_send
 from helpers_board_items_ui import BOARD, FAKE, NAMES, PIDS, stub, wait_for, wait_side
 from helpers_back_button import (
@@ -79,7 +78,7 @@ def open_drawer(browser) -> None:
 
 
 def table(name: str) -> str:
-    return f"#sp-table a[href='{'s' if _hb.ON_V3 else 'old/s'}/{name}']"
+    return f"#sp-table a[href='s/{name}']"
 
 
 def one_entry(h: dict, view: str, layers=()) -> None:
@@ -453,13 +452,12 @@ def test_a_desktop_browser_pushes_a_view_per_entry_and_back_walks_the_sessions_v
     assert h["hash"] == "#s=help-session" and h["entries"][-2:] == ["#sessions", "#s=help-session"], h
 
 
-@pytest.mark.old_page   # v3 has no New session view (static/v3-advanced.js lists `#new` as "never"; in a browser run #side-new has no box on /)
 def test_the_new_session_page_is_a_view_with_a_link_of_its_own_in_push_mode(served, browser):
     open_app(browser, served, "#sessions", width=1280)
     tap(browser, table(A))
     in_session(hist(browser), A)
     # the New session page is a view with a link of its own (/new, an entry in either mode), not a layer: Back returns from it
-    tap(browser, "#side-new")
+    tap(browser, "#v3-go-new")   # v3's sidebar foot (Fleet tools, Advanced on: open_app saves it); the old sidebar's #side-new is not drawn on /
     h = hist(browser)
     assert h["newOpen"] and h["hash"] == "#new" and h["state"]["layers"] == [] and h["i"] == 2 and h["entries"][-1] == "#new" and not h["drawer"], h
     h = back(browser)
@@ -583,25 +581,6 @@ def test_a_link_in_a_reply_to_sala_s_own_page_stays_in_sala(served, browser, wid
         in_session(h, B)
         want = [f"#s={B}"] if width <= 760 else [f"#s={A}", f"#s={B}"]
     assert h["past"] == want, h   # the sidebar click's history: a phone's one entry became the view, a browser pushed one
-
-
-@pytest.mark.old_page   # only the old page leaves a link without its "old/" prefix to the browser; on v3 those links are sala's (the test above)
-@pytest.mark.parametrize("width", [390, 1280])
-@pytest.mark.parametrize("link", ["#s=demo", "{origin}/#s=demo", "#sessions", "{origin}/s/demo", "overview"])
-def test_a_link_in_a_reply_written_without_the_old_page_s_prefix_is_the_browser_s_and_opens_the_new_page(served, browser, width, link):
-    """/ and the old views' paths are the /v3 page's now (302), so on the old page a plain click on such a link is not sala's: it is left to the browser, in a new tab."""
-    open_app(browser, served, f"#s={A}", width=width)
-    assert wait_for(browser, "document.querySelectorAll('#chat > .msg').length >= 1", 10.0)
-    browser.evaluate(f"""(() => {{ const d = md("[x](" + {json.dumps(link)}.split("{{origin}}").join(location.origin) + ")");
-      d.id = "probe-md"; document.getElementById("chat").append(d); }})(); ''""")
-    before = hist(browser)
-    left = browser.evaluate("""(() => { const a = document.querySelector("#probe-md a"); let left = null;
-      window.addEventListener("click", (e) => { left = !e.defaultPrevented; e.preventDefault(); }, { once: true });
-      a.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 })); return left; })()""")
-    assert left is True, link
-    h = hist(browser)
-    in_session(h, A)
-    assert h["entries"] == before["entries"] and h["i"] == before["i"], h
 
 
 @pytest.mark.parametrize("width", [390, 1280])
