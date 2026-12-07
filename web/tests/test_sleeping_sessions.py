@@ -49,8 +49,6 @@ from helpers_sleeping_sessions import (
     open_page,
     settings_for,
     LIST_ROW,
-    LIST_READY,
-    SIDEBAR_ROW,
     SINCE,
     SLEEP_UUID,
     slept,
@@ -229,19 +227,6 @@ def test_the_session_list_marks_a_sleeper_sleeping_and_a_live_session_not(slept_
     assert "sleeping" in row["dot"].split() and row["asleep"] is True, row
     live = browser.evaluate(LIST_ROW % json.dumps(slept["name"]))
     assert "sleeping" not in live["dot"].split() and live["asleep"] is False, live
-
-
-@pytest.mark.old_page  # fails on v3: its Session list rows carry no "sleeping" word and no "asleep since" tip (the time is in the sleeper's own band)
-def test_the_sidebar_says_sleeping_and_since_when_on_a_sleeper_row(slept_shown, browser):
-    slept = slept_shown
-    open_page(browser, slept, ready=LIST_READY)
-    assert wait_for(browser, SIDEBAR_ROW % json.dumps(NAME) + " !== null")
-    row = browser.evaluate(SIDEBAR_ROW % json.dumps(NAME))
-    assert row["tag"] == "sleeping"
-    assert re.search(r"asleep since .*\+04", row["title"]), row["title"]             # the page's zone (Dubai in the tests), never UTC or the box's
-    assert "10:10" in row["title"]                                                   # 06:10Z is 10:10 at +04
-    live = browser.evaluate(SIDEBAR_ROW % json.dumps(slept["name"]))
-    assert "sleeping" not in live["dot"].split() and live["tag"] == ""
 
 
 def test_the_overview_row_says_sleeping_and_no_time(slept, advanced, browser):
