@@ -34,7 +34,7 @@ import time
 import pytest
 from conftest import CHAT_READY, NAME
 from sala_web.app import STATIC
-from helpers_new_session import click, open_form
+from helpers_new_session import open_form
 from helpers_new_session import sala  # noqa: F401  (fixture)
 from helpers_schedules import open_schedules
 from helpers_search_ui import open_page as open_search_page
@@ -115,9 +115,8 @@ PAGE_FIELDS = ("#input", "#side-q", "#se-query", "#se-from", "#se-to", "#sc-sort
                "#ns-model-other", "#ns-lane", "#ns-model", "#ns-effort", "#sd-project", "#sd-agents", "#sd-name", "#sd-mandate")
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("width,height,mobile", [(1280, 800, False), (390, 844, True)])
-def test_every_field_in_the_page_is_16px_whether_it_is_on_the_screen_or_not(served, browser, width, height, mobile):
+def test_every_field_in_the_page_is_16px_whether_it_is_on_the_screen_or_not(served, advanced, browser, width, height, mobile):   # Advanced on: v3 takes the Schedules panel (#sc-sortsel) out of the page without it
     browser.open(f"{served['url']}/#s={NAME}")
     browser.wait_ready(CHAT_READY)
     resize(browser, width, height, mobile)
@@ -171,7 +170,7 @@ def open_view(view: str, served, browser, width: int) -> None:
     elif view == "search page":
         from helpers_search_ui import prepare
         prepare(served)
-        open_search_page(served, browser, "#search?q=zebra&hours=6&front=1&messages=1", width=width, prepared=True)
+        open_search_page(served, browser, "#search?q=zebra&hours=6&front=1&messages=1", width=width, prepared=True, ui="")
         until(browser, "document.querySelector('#se-form').getClientRects().length", "the search page")
         browser.evaluate("document.querySelector('#se-range [data-hours=\"dates\"]').click(); 1")       # the date boxes
         until(browser, "document.querySelector('#se-from').getClientRects().length", "the date boxes")
@@ -181,10 +180,9 @@ def open_view(view: str, served, browser, width: int) -> None:
         open_explorer(served, browser, DESKTOP if width > 400 else PHONE)
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("width", [1280, 390])
 @pytest.mark.parametrize("view", list(VIEWS))
-def test_the_fields_a_view_draws_when_it_opens_are_16px_and_the_view_does_not_scroll_sideways(view, width, served, browser, sala):
+def test_the_fields_a_view_draws_when_it_opens_are_16px_and_the_view_does_not_scroll_sideways(view, width, served, advanced, browser, sala):   # v3 opens these views only with Advanced on
     open_view(view, served, browser, width)
     assert_all_16px(browser, f"{view} at {width}", VIEWS[view], width)
 
@@ -271,8 +269,7 @@ def test_the_base_rule_sits_at_the_top_of_style_css_under_no_media_query(served,
     assert_base_rule_is_at_the_top_level(browser, "the page")
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
-def test_the_cssom_check_finds_a_base_rule_wrapped_in_a_media_query_and_a_field_past_its_pane(served, browser):
+def test_the_cssom_check_finds_a_base_rule_wrapped_in_a_media_query_and_a_field_past_its_pane(served, advanced, browser):
     """The two checks added to the ones above fail on the cases they are for: a copy of the base rule inside an @media (what the text
     regex missed), and a field wider than the pane that clips it (what the document and body widths missed)."""
     browser.open(f"{served['url']}/#s={NAME}")
