@@ -46,20 +46,18 @@ from . import appsignin as AS
 from . import routes_debug
 from . import routes_item
 from . import routes_prefs
+from . import routes_reads
 from . import routes_shell
 from . import routes_upload
 from .appstate import AppState
 from . import account as ACC
 from . import owner as OW
 from . import credit as CR
-from . import lanedays as LD
 from . import lanenames as LNM
 from . import lanes as LN
 from . import lanestate as LS
-from . import machines as MCH
 from . import itemref as IR
 from . import mockup as MK
-from . import harness as HX
 from . import modbox as MB
 from . import oplog as OL
 from . import outbox as OB
@@ -81,7 +79,6 @@ from . import transcript as TR
 from . import unread as UR
 from . import vouch as VCH
 from . import usage as USG
-from . import usage_digest as USGD
 from .config import SESSION_NAME_RE, SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, ready_auto, said_vouch, sala_setting
 from .appconst import (
     DUP_WINDOW,
@@ -516,155 +513,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         live = S.read_live_sessions(settings)
         return live + S.read_sleeping_sessions(settings, live)
 
-    async def list_sessions(request: Request) -> Response:
-        live = await run_in_threadpool(_live_and_sleeping)
-        await run_in_threadpool(lambda: S.attach_agent_ids(live, S.load_agent_rows(settings.sala_state_dir / "sessions.json")))
-        r = await st.roles.get()
-        scopes = S.group_sessions(live, r, await run_in_threadpool(S.side_records, settings.sala_state_dir / "side"), await st.pages.types())
-        await run_in_threadpool(st.read_state.annotate, scopes)   # sets each session's "unread_count" and "unread"
-        # "groups" is the same projects as a flat list, for clients that predate scopes
-        return JSONResponse({"scopes": scopes, "groups": [g for sc in scopes for g in sc["groups"]],
-                             "rolesError": st.roles.last_error})
-
-    def _overview_rows(r: dict[str, dict], types: dict[str, str] | None) -> list[dict]:
-        # the project record is the home board's: an agent the roles map gives a project is on that board
-        rows = S.overview_rows(_live_and_sleeping(), r, S.side_records(settings.sala_state_dir / "side"), types,
-                               S.agent_boards({settings.home_board or "board": r}))
-        records = S.sala_models(settings.sala_models)  # read once per poll; {} when sala keeps no record
-        # what the CLI follows with no flag and no record: the default lane's settings.json, as the New session
-        # form reads it; one small file, read once per poll like the record ("" for what it cannot read: no default)
-        default = SP.claude_defaults(settings.claude_dir)
-        # a sleeper's lane and model are what its wake will start (sala's own answer: sleep --list --json), never "unknown" and never an alias with no version
-        plans = st.wake_plans.get() if any(row.get("sleeping") is not None for row in rows) else {}
-        wake_cat = S.wake_catalog(st.catalogs, [row["pid"] for row in rows if row["pid"]]) if plans else {}
-        for row in rows:
-            path = TR.transcript_path(settings.projects_dir, row.pop("cwd"), row["sessionId"])
-            reply = st.models.get(path) if path else {}
-            pid = row["pid"]
-            plan = plans.get(row["name"]) if row.get("sleeping") is not None else None
-            if plan and plan["lane"]:
-                row["lane"] = plan["lane"]
-            if plan and plan["model"]:
-                row.pop("tmuxSession", None)
-                row.update(S.running_model({"model": plan["model"], **({"effort": plan["effort"]} if plan["effort"] else {})}, None, {}, None,
-                                           plan["env"], wake_cat, None if row["lane"] == "subscription-2" else default))
-                row.pop("startedAt")
-                continue
-            # a pane with its own CLAUDE_CONFIG_DIR may follow another settings file: no default for it
-            cfg = S.pane_config_dir(pid)
-            own = bool(cfg) and Path(cfg).resolve() != settings.claude_dir.resolve()
-            # a sleeping session has no pane process: its model is sala's record under its name (a record is keyed by the tmux session, which a sleeper keeps under its name)
-            rec_key = row.pop("tmuxSession") or (row["name"] if row.get("sleeping") is not None else "")
-            row.update(S.running_model(S.launch_flags(pid), records.get(rec_key), reply,
-                                       row.pop("startedAt"), S.model_env(pid), st.catalogs.for_pid(pid),
-                                       None if own else default))
-        return rows
-
-    async def overview(request: Request) -> Response:
-        r = await st.roles.get()
-        rows = await run_in_threadpool(_overview_rows, r, await st.pages.types())
-        return JSONResponse({"sessions": rows, "rolesError": st.roles.last_error}, headers={"Cache-Control": "no-store"})
-
     def dormant_lanes() -> dict[str, dict]:
         """The lanes sala's record says are dormant (lanestate.py; read at each request, a small file): their card is one
         line, they are asked nothing, and the New session form does not offer them."""
         return LS.dormant(settings.sala_state_dir / "lane-state.tsv")
-
-    async def get_lane_names(request: Request) -> Response:
-        return JSONResponse(await st.lane_names.get(), headers={"Cache-Control": "no-store"})
-
-    async def get_quota(request: Request) -> Response:
-        return JSONResponse({"lanes": await st.quota.get(dormant_lanes())}, headers={"Cache-Control": "no-store"})
-
-    async def get_credit(request: Request) -> Response:
-        # the API key's spend is the card's figure whether the lane is active or dormant (a dormant lane still shows its
-        # period's spend): the same cache and the same Admin API read, at most every 15 minutes (a read of the org's cost report
-        # with the admin key, which is not the inference key whose credit ran out); the dormant record is added beside it
-        out = dict(await st.credit.get())
-        # sala's record first; else the shared API-credit record (apicredit.py) that a job's refused key call wrote: the lane's
-        # sign that the key has no credit, which the watch's record does not get when no pane stopped on it
-        d = dormant_lanes().get("api") or AC.refusal()
-        if d:
-            out.update({"lane": "api", "dormant": d})
-        return JSONResponse(out, headers={"Cache-Control": "no-store"})
-
-    async def get_spend(request: Request) -> Response:
-        # the count is from this machine's own transcripts and asks nobody anything, so a dormant lane keeps its figures;
-        # its entry only gains "dormant" (a dormant lane the count has not reached yet is just {lane, dormant}: the card says pending)
-        out = st.spend.get()
-        dormant = dormant_lanes()
-        lanes = [{**x, "dormant": dormant[x["lane"]]} if x.get("lane") in dormant else x for x in out.get("lanes") or []]
-        have = {x.get("lane") for x in lanes}
-        lanes += [{"lane": lane, "dormant": dormant[lane]} for lane in SPD.LANES if lane in dormant and lane not in have]
-        # the aws-platform lane's limit, tier and pause date from Anthropic's threshold emails (spend.py read_api_limit): the file the
-        # briefing job keeps, read at each ask so the stale and pause-ended flags are the moment's; null when there is none, when
-        # SALA_AWS_LIMIT_ORG (read at each ask too: the environment, else sala's config) is unset, or names another organization than the file
-        limit = SPD.read_api_limit(settings.sala_state_dir / SPD.LIMIT_FILE)
-        lanes = [{**x, "api_limit": limit} if x.get("lane") == "aws-platform" else x for x in lanes]
-        # the week and month figures the cards add (lanedays.py): the daily job's record of dollars per hour and lane, and the week of the ultra card
-        # (the subscription lane's weekly reset, else the last one the Usage count used); nothing is read from a transcript or asked of anyone
-        now_s = time.time()
-        reset = weekly_reset()
-        record = st.lane_hours.get()
-        weeks = [st.usage.get(0), st.usage.get(1)]   # the Usage tab's saved count (nothing is counted here): the cards' weeks are the tab's weeks
-        out["lanes"] = [{**x, **LD.card_periods(record, x["lane"], now_s, reset, weeks, x.get("monthUsd"), out.get("month"))} if x.get("lane") in SPD.LANES else x for x in lanes]
-        return JSONResponse(out, headers={"Cache-Control": "no-store"})
-
-    async def get_usage(request: Request) -> Response:
-        # the Usage analysis tab (usage.py): the last saved count at once, whoever asks and however old it is (the daily job, usage_job.py, counts);
-        # only ?fresh=1 (the Reload button) starts a count, in a thread; ?week=0|1|2 picks the range
-        try:
-            week = int(request.query_params.get("week", "0"))
-        except ValueError:
-            week = -1
-        if week not in range(USG.WEEKS):
-            return JSONResponse({"error": "week must be 0, 1 or 2"}, status_code=400, headers={"Cache-Control": "no-store"})
-        return JSONResponse(st.usage.get(week, fresh=request.query_params.get("fresh") == "1"), headers={"Cache-Control": "no-store"})
-
-    async def get_usage_digest(request: Request) -> Response:
-        # the Usage analysis tab's Digest view (usage_digest.py): the week in a few plain sentences written by code from the same saved count as
-        # /api/usage (no second scan; "noCount" before the first count, "pending" and "refreshing" while a Reload's count runs); ?week=0|1|2 and ?fresh=1 as /api/usage
-        try:
-            week = int(request.query_params.get("week", "0"))
-        except ValueError:
-            week = -1
-        if week not in range(USG.WEEKS):
-            return JSONResponse({"error": "week must be 0, 1 or 2"}, status_code=400, headers={"Cache-Control": "no-store"})
-        return JSONResponse(USGD.answer(st.usage.get(week, fresh=request.query_params.get("fresh") == "1")), headers={"Cache-Control": "no-store"})
-
-    async def get_usage_replies(request: Request) -> Response:
-        # Explorer's drill-down (usage.py, reply_list): the single replies behind a filter, newest first, capped, from the records the last count left in memory
-        # (no transcript is opened); ?week=0|1|2, then any of day, lane, model, project, agent, folder, each once or several times (alternatives), ?limit=<n> up to the cap
-        q = request.query_params
-        try:
-            week = int(q.get("week", "0"))
-            limit = int(q.get("limit", str(USG.REPLIES_CAP)))
-        except ValueError:
-            week, limit = -1, 0
-        if week not in range(USG.WEEKS) or limit < 1:
-            return JSONResponse({"error": "week must be 0, 1 or 2 and limit a positive number"}, status_code=400, headers={"Cache-Control": "no-store"})
-        where = {d: q.getlist(d) for d in USG.REPLY_DIMS if q.getlist(d)}
-        return JSONResponse(await st.usage.replies(week, where, limit), headers={"Cache-Control": "no-store"})
-
-
-    async def get_schedules(request: Request) -> Response:
-        # every scheduled job: the last reading at once, a fresh one read in the background once it is 30 s old (swr.py, the lane cards'
-        # way: the read is ~1 s of systemctl calls in a thread, which no page waits on); ?fresh=1 (the Reload button) makes it due now
-        out = st.schedules.get(fresh=request.query_params.get("fresh") == "1")
-        return JSONResponse(out, headers={"Cache-Control": "no-store"})
-
-    async def get_machines(request: Request) -> Response:
-        # the Machines tab (machines.py): stackshot's last reading of the machines' versions, a few small files read at each request
-        # (in a thread), never cached, never a call to GitHub or to a machine; a missing file is "no reading yet"
-        out = await run_in_threadpool(lambda: MCH.collect(settings))
-        return JSONResponse(out, headers={"Cache-Control": "no-store"})
-
-    async def get_harness(request: Request) -> Response:
-        # the Harness page (harness.py): one small JSON file another program writes, parsed at each request (in a thread), never
-        # cached and never written; a missing or bad file is "ok": false with a reason, still 200
-        out = await run_in_threadpool(lambda: HX.collect(settings.harness_catalog))
-        return JSONResponse(out, headers={"Cache-Control": "no-store"})
-
 
     async def get_search(request: Request) -> Response:
         # a search of this machine's transcripts (search.py): text, a range and on/off switches in, matches (snippets) out. No
@@ -2695,18 +2547,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/account", api_account),
         Route("/api/account/name", put_account_name, methods=["PUT"]),
         Route("/sessions", sessions_page),
-        Route("/api/sessions", list_sessions),
-        Route("/api/overview", overview),
-        Route("/api/lane-names", get_lane_names),
-        Route("/api/quota", get_quota),
-        Route("/api/credit", get_credit),
-        Route("/api/spend", get_spend),
-        Route("/api/schedules", owned(get_schedules)),
-        Route("/api/machines", owned(get_machines)),
-        Route("/api/harness", owned(get_harness)),
-        Route("/api/usage", owned(get_usage)),
-        Route("/api/usage/digest", owned(get_usage_digest)),
-        Route("/api/usage/replies", owned(get_usage_replies)),
+        *routes_reads.routes(st, settings, owned, _live_and_sleeping, dormant_lanes, weekly_reset),   # the read-only JSON APIs (routes_reads.py)
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
         *routes_item.routes(st, _live_and_sleeping, read_json_post),   # the board items, v3 item and canvas, color combos (routes_item.py)
