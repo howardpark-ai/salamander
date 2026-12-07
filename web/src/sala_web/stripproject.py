@@ -1,7 +1,7 @@
 """The strip's rows as a pure calculation: `project(facts, now)` returns the rows of the "in progress" panel from facts alone.
 
 A row is a thing he asked for whose first answer his screen has not drawn yet. Nothing is stored and nothing is written: the same facts give the same rows, so a
-restart gives the same rows. This module reads no file, no clock and no global, and imports nothing of the app. Nothing calls it yet; stripfacts.py reads the facts from the files (stage G4a-3a).
+restart gives the same rows. This module reads no file, no clock and no global, and imports nothing of the app. Only the shadow tick calls it (stripshadow.py); stripfacts.py reads the facts from the files.
 
 Facts: one dict of plain data. Times are epoch seconds (float). A fact dated after `now` is not known yet and is ignored, so one fact set can be asked at several
 moments. Missing keys read as empty.

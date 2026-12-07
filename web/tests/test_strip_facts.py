@@ -3,7 +3,7 @@
 Held here: what counts as his message (human, typed or queued, the sala mark first, a queued attachment, slash command; never a peer, a notice or a sidechain);
 what a launch is (a background Agent or Bash, a stackshot message found by the call's text, not a foreground Agent, a Monitor or a plain Bash); how a notice
 becomes an end (the status map, no tool-use-id dropped, "waiting on its own background work" dropped, a notice that lands in the open turn shares its turn);
-that no peer reply ends a message launch yet; the drawn lines of both log files; the window that grows until it reaches back past `since`; the cache."""
+that a peer reply ends a message launch only by id (the sender's `message id m-...` and the reply header's ` · re m-...`) and otherwise ends nothing; the drawn lines of both log files; the window that grows until it reaches back past `since`; the cache."""
 
 from __future__ import annotations
 
@@ -165,7 +165,7 @@ def test_an_answer_in_place_and_the_notice_of_later_work_are_in_two_turns(tmp_pa
 
 
 def test_no_peer_reply_ends_a_message_launch(tmp_path):
-    # G4a-1: until a reply names the message it answers, the reader gives a message launch no end.
+    # a reply that names no message (a transcript from before the ids) gives a message launch no end.
     code = "async () => codemode.stackshot_message({to: 'p', text: 'please look at the log'})"
     p = write(tmp_path / "t.jsonl", [
         user("h", 0, "ask the peer"),
@@ -176,6 +176,62 @@ def test_no_peer_reply_ends_a_message_launch(tmp_path):
     f = read(p)
     assert f["ends"] == []
     assert [(r.state, r.why) for r in SP.project(f, T0 + 3600)] == [("open", "")]
+
+
+CODE = "async () => codemode.stackshot_message({to: 'p', text: 'please look at the log'})"
+
+
+def sent(ident, sec, *mids, uuid="r"):
+    """The sender's tool result of a stackshot message call: a `message id m-...` line for each message it sent."""
+    body = "\n".join(f"delivered to p\nmessage id {m} (a reply to it passes reply_to={m!r})" for m in mids)
+    return {"type": "user", "uuid": uuid, "timestamp": iso(sec), "isSidechain": False,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": ident, "content": [{"type": "text", "text": body}]}]}}
+
+
+def peer(uuid, sec, header_tail, body="looked"):
+    return user(uuid, sec, f"[stackshot message] from p · 2026-12-07 10:00 KST{header_tail}\n{body}", origin="peer", isMeta=True)
+
+
+def id_transcript(tmp_path, *middle):
+    return write(tmp_path / "t.jsonl", [
+        user("h", 0, "ask the peer"),
+        assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code=CODE), "tool_use"),
+        *middle,
+    ])
+
+
+def test_a_peer_reply_that_names_the_message_ends_the_launch(tmp_path):
+    p = id_transcript(tmp_path, sent("toolu_M", 2, "m-0a1b2c3d"), assistant("a2", 3, say("asked")),
+                      peer("p", 5, " · id m-99887766 · re m-0a1b2c3d"), assistant("a3", 6, say("they looked")))
+    f = read(p)
+    assert f["ends"] == [{"id": "toolu_M", "ts": T0 + 5, "turn": "p", "status": "done"}]
+    assert [(r.state, r.answer) for r in SP.project(f, T0 + 3600)] == [("arrived", "a3")]
+
+
+def test_no_end_without_the_ids_on_both_sides(tmp_path):
+    # no id in the sender's result; a reply with no `re`; a reply naming another id; the id only in the body text; a header of a held line (no id at all)
+    for middle in (
+        [sent("toolu_M", 2), peer("p", 5, " · id m-99887766 · re m-0a1b2c3d")],
+        [sent("toolu_M", 2, "m-0a1b2c3d"), peer("p", 5, " · id m-99887766")],
+        [sent("toolu_M", 2, "m-0a1b2c3d"), peer("p", 5, " · id m-99887766 · re m-ffffffff")],
+        [sent("toolu_M", 2, "m-0a1b2c3d"), peer("p", 5, " · id m-99887766", body="re: x · re m-0a1b2c3d")],
+        [sent("toolu_M", 2, "m-0a1b2c3d"), peer("p", 5, "")],
+    ):
+        f = read(id_transcript(tmp_path, *middle))
+        assert f["ends"] == [], middle
+
+
+def test_a_launch_that_sent_two_messages_ends_when_both_are_answered(tmp_path):
+    first = [sent("toolu_M", 2, "m-0a1b2c3d", "m-1a2b3c4d"), peer("p", 5, " · id m-99887766 · re m-0a1b2c3d")]
+    assert read(id_transcript(tmp_path, *first))["ends"] == []
+    both = id_transcript(tmp_path, *first, peer("q", 9, " · id m-99887755 · re m-1a2b3c4d"))
+    f = read(both)
+    assert [(e["id"], e["ts"]) for e in f["ends"]] == [("toolu_M", T0 + 9)]
+
+
+def test_a_reply_is_the_replys_own_only_by_a_peer_never_by_the_owner_or_sala(tmp_path):
+    p = id_transcript(tmp_path, sent("toolu_M", 2, "m-0a1b2c3d"), user("x", 5, "typed · re m-0a1b2c3d"))
+    assert read(p)["ends"] == []
 
 
 def test_the_drawn_lines_of_both_files_and_a_missing_one(tmp_path):

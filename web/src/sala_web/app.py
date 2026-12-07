@@ -61,6 +61,7 @@ from . import modbox as MB
 from . import oplog as OL
 from . import outbox as OB
 from . import readyloop as RL
+from . import stripshadow as SSH
 from .vouchloop import vouch_loop
 from . import pageversion as PV
 from . import search as SRC
@@ -1249,6 +1250,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     _ready_auto_tick, ready_auto_loop = RL.ready_loop(st, settings, _chat_doc, _ready_taps, _reply_ref, _enqueue, _live_and_sleeping, lambda: READY_AUTO_TICK)   # the ready-auto loop (readyloop.py)
 
+    _, strip_shadow_task = SSH.strip_shadow_loop(st, settings, _live_and_sleeping)   # the shadow run of the new strip (stripshadow.py), off by default
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
         await run_in_threadpool(prune_uploads)
@@ -1256,6 +1259,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         sender = asyncio.create_task(outbox_loop())   # the outbox's sender: releases what the pages sent, in order, when a pane can take it
         vouch_task = asyncio.create_task(vouch_loop(st, settings))   # the said-vouch loop (vouchloop.py)
         ready_task = asyncio.create_task(ready_auto_loop())
+        shadow_task = asyncio.create_task(strip_shadow_task())
         yield
         st.shutting_down.set()
         st.outbox_kick.set()
@@ -1264,6 +1268,9 @@ def create_app(settings: Settings | None = None) -> Starlette:
         ready_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await ready_task
+        shadow_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await shadow_task
         vouch_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await vouch_task

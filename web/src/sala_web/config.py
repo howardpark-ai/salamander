@@ -88,6 +88,13 @@ def ready_auto() -> bool:
     return sala_setting("SALA_WEB_READY_AUTO").strip().lower() not in ("0", "off", "no", "false")
 
 
+def strip_shadow() -> bool:
+    """Whether the shadow run of the new strip computation is on (stripshadow.py): sala's setting SALA_WEB_STRIP_SHADOW. OFF by default; "1", "on", "yes" or
+    "true" turns it on. It only writes <sala state>/strip-shadow.log and changes nothing the owner sees. Read on each tick, so a changed config line takes
+    effect without a restart."""
+    return sala_setting("SALA_WEB_STRIP_SHADOW").strip().lower() in ("1", "on", "yes", "true")
+
+
 SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 

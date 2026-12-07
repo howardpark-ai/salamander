@@ -1,7 +1,7 @@
 """The facts of the strip (stripproject.py) read from the files: `read_facts(transcript, chat_rendered_paths, now, since)` (stage G4a-3a).
 
 Nothing here draws, stores or decides a row; the same files give the same facts. No global, lock or thread: pure functions and a `cache` dict the caller keeps.
-Nothing calls it yet (G4a-3b adds a shadow tick). The `session` fact (alive, asleep, dead; the G1 flag) is not in a file read here: the caller sets it.
+Only the shadow tick calls it (stripshadow.py, off by default). The `session` fact (alive, asleep, dead; the G1 flag) is not in a file read here: the caller sets it.
 
 What each fact is, in the session's transcript (each rule was checked against real transcripts):
 
@@ -17,7 +17,10 @@ What each fact is, in the session's transcript (each rule was checked against re
   ends      a task notice (a user line of origin task-notification, or a queued_command attachment of commandMode task-notification): `tool-use-id` is the end's
             id, `status` completed -> done, killed -> stopped, anything else (failed and the rest) -> failed. A notice with no tool-use-id is dropped (about
             one in eight), and so is one whose summary says the agent "is waiting on its own background work": it is not an end. A peer's reply to a stackshot
-            message ends nothing yet: the reply carries no id of the message it answers (see G4a-1 in _walk).
+            message ends by id (stackshot's message id, live since Dec 8th 2026): the sender's tool result says `message id m-xxxxxxxx` (the result's own
+            tool_use_id names the launch), and a peer line whose FIRST line (the header) ends ` · re m-xxxxxxxx` is the reply to it. A launch whose messages
+            all have such a reply ends at the last of them, status done. A message with no id in its result, or a reply with no `re` (a header from before the
+            ids, one the router dropped it from, or a held line, which carries none), ends nothing: stackshot's old sender-and-window pairing is not repeated here.
   replies   an assistant line of the session's own model that is a final reply by chatturns.reply_of (strict): uuid, time, turn.
   drawn     the `assistant` and `user` lines of chat-rendered.log and chat-rendered.log.1 (chatrendered.drawn_lines). A message missing there is "not known
             drawn", never "not drawn" (the log began at some moment, and a rotated copy is only so long).
@@ -49,6 +52,8 @@ WAITING = "is waiting on its own background work"
 MAX_TEXT = 4000                 # a message launch's text, as far as it is kept
 CACHE_ENTRIES = 8
 _STATUS = {"completed": "done", "killed": "stopped"}
+_MSG_ID_OF_RESULT = re.compile(r"\bmessage id (m-[0-9a-f]{8})\b")
+_REPLY_HEADER = re.compile(r"\s·\sre\s(m-[0-9a-f]{8})\s*$")
 _TEXT_ARG = re.compile(r'\btext\s*:\s*"((?:[^"\\]|\\.)*)"')
 
 
@@ -92,6 +97,41 @@ def _launches(d: dict, turn: str | None, ts: float) -> list[dict]:
     return out
 
 
+def _result_ids(d: dict) -> dict[str, list[str]]:
+    """{tool_use_id: [message ids]} of the tool results of a user line that say `message id m-...` (the sender's result of a stackshot message)."""
+    msg = d.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    out: dict[str, list[str]] = {}
+    for b in content if isinstance(content, list) else ():
+        if not isinstance(b, dict) or b.get("type") != "tool_result" or not isinstance(b.get("tool_use_id"), str):
+            continue
+        c = b.get("content")
+        if isinstance(c, list):
+            c = "\n".join(x["text"] for x in c if isinstance(x, dict) and isinstance(x.get("text"), str))
+        for i in _MSG_ID_OF_RESULT.findall(c if isinstance(c, str) else ""):
+            if i not in out.setdefault(b["tool_use_id"], []):
+                out[b["tool_use_id"]].append(i)
+    return out
+
+
+def _reply_to(text: str) -> str:
+    """The id of the message a peer line answers: the header (the line's first) ends ` · re m-xxxxxxxx`; "" for none."""
+    m = _REPLY_HEADER.search(text.lstrip().split("\n", 1)[0])
+    return m.group(1) if m else ""
+
+
+def _message_ends(launches: list[dict], sent: dict[str, list[str]], replied: dict[str, tuple[float, str | None]]) -> list[dict]:
+    """The ends the ids give: a message launch whose result named its message ids, every one answered, ends at the last answer (done)."""
+    out = []
+    for w in launches:
+        ids = sent.get(w["id"])
+        if w["kind"] != "message" or not ids or not all(i in replied for i in ids):
+            continue
+        ts, turn = max((replied[i] for i in ids), key=lambda r: r[0])
+        out.append({"id": w["id"], "ts": ts, "turn": turn, "status": "done"})
+    return out
+
+
 def _notice(text: str, ts: float, turn: str | None) -> dict | None:
     """The end a task notice records, or None for one that is no end (no tool-use-id, or the agent waits on its own background work)."""
     ident = _tag(text, "tool-use-id")
@@ -105,6 +145,8 @@ def _walk(lines: list[dict]) -> dict:
     facts: dict = {"messages": [], "launched": [], "ends": [], "replies": []}
     cur: str | None = None          # the turn the next line belongs to
     is_open = False
+    sent: dict[str, list[str]] = {}                       # launch id -> the ids of the messages its call sent
+    replied: dict[str, tuple[float, str | None]] = {}     # message id -> (when a peer's reply to it landed, its turn); the first reply counts
     for d in lines:
         if not isinstance(d, dict) or d.get("isSidechain"):
             continue
@@ -118,6 +160,9 @@ def _walk(lines: list[dict]) -> dict:
                 facts["replies"].append({"uuid": r["uuid"], "ts": r["ts"] / 1000, "turn": cur})
                 is_open = False
             continue
+        if d.get("type") == "user":
+            for k, v in _result_ids(d).items():
+                sent.setdefault(k, []).extend(i for i in v if i not in sent[k])
         e = CT.classify_user(d)
         if e is None or not e["uuid"] or e["ts"] is None:
             continue
@@ -135,8 +180,11 @@ def _walk(lines: list[dict]) -> dict:
             end = _notice(e["text"], ts, cur)
             if end is not None:
                 facts["ends"].append(end)
-        # G4a-1: a peer's reply to a stackshot message goes here once the reply carries the id of the message it answers (`reply_to`): append
-        # {"id": <that id>, "ts": ts, "turn": cur, "status": "done"} to facts["ends"]. Until then a reply ends nothing (the envelope names no message).
+        elif e["src"]["kind"] != "sala":   # G4a-1: a peer's reply names the message it answers in its header (` · re m-...`); `_message_ends` pairs it by id
+            rid = _reply_to(e["text"])
+            if rid:
+                replied.setdefault(rid, (ts, cur))
+    facts["ends"] += _message_ends(facts["launched"], sent, replied)
     return facts
 
 
