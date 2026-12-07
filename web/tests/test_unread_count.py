@@ -17,16 +17,13 @@ from __future__ import annotations
 
 import json
 import time
-import urllib.error
-import urllib.request
 
 import pytest
 
 from conftest import SID, transcript_file
 from sala_web import transcript as TR
 from sala_web import unread as UR
-from helpers_board_items_ui import CONTRAST, wait_for
-from helpers_fork_menu import box, row_sel
+from helpers_board_items_ui import wait_for
 from helpers_new_session import env, sala  # noqa: F401  (fixtures)
 from helpers_unread_count import call, me, scopes_of
 
@@ -510,148 +507,62 @@ SESS = """(() => {
   };
 })();"""
 UNREAD = {"example-alpha-main": 3, "example-alpha-back": 5, "example-alpha-busy": 12}   # the stub sends a count for the background row too: the page still shows none
-CHIPS = "[...document.querySelectorAll('#session-list .sess')].map((r) => ({ name: r.dataset.key, chip: r.querySelector('.ucount') ? r.querySelector('.ucount').textContent : null, label: r.querySelector('.ucount') ? r.querySelector('.ucount').getAttribute('aria-label') : null }))"
-HEADCHIPS = "[...document.querySelectorAll('#session-list .group-title, #session-list .scope-title')].map((h) => ({ ckey: h.dataset.ckey, chip: !!h.querySelector('.ucount'), text: h.querySelector('.ucount') ? h.querySelector('.ucount').textContent : null, label: h.querySelector('.ucount') ? h.querySelector('.ucount').getAttribute('aria-label') : null }))"
-GEOM = """[...document.querySelectorAll('#session-list .sess, #session-list .group-title, #session-list .scope-title')].map((e) => {
-  const r = e.getBoundingClientRect(); return { k: e.dataset.key || e.dataset.ckey, h: r.height, top: r.top }; })"""
-SIDE_IN = "document.getElementById('sidebar').getBoundingClientRect().left === 0"
 
 
-# The page is ready when its document has loaded and app.js has run (CDP.wait_ready in conftest.py: the document's load waits on the
-# stylesheet and fonts from a CDN, so on a slow network it takes far longer than a quiet machine's fraction of a second, and until
-# then there is no #sidebar and no loadSessions). The "new session" page has no chat message, so that is all it waits for, with the
-# stub's own pieces: the open button and the reads the stub keeps.
-STUB_READY = "!!document.querySelector('#side-open') && Array.isArray(window.__reads)"
+# The page: the same stub of api/sessions and api/read as the old list's tests had, on the default page ("/"). The count a row carried
+# in the old sidebar list is read here as the count the page holds for the session (`state.byName`), because the default page's rail
+# draws a count on the front agent's row only (test_v3_rail_ui.py holds that chip, its 9+ and its colours).
+READY = "Array.isArray(window.__reads) && typeof state !== 'undefined' && state.byName.has('example-alpha-quiet')"
 
 
-def put_prefs(served, **prefs) -> None:
-    assert call(served["url"], "PUT", "/api/prefs", prefs)[0] == 200
+def held(browser, name: str) -> int:
+    """The unread count the page holds for `name` (what its row would show)."""
+    return browser.evaluate(f"state.byName.get({json.dumps(name)}).unread_count")
 
 
-def open_page(browser, served, unread=UNREAD, hash_="#new", rows=3) -> None:
-    """The page with the stub's four sessions; the background one is listed only with showAll, so the default is three rows."""
+def open_default(browser, served, unread=UNREAD, path="/") -> None:
+    """The default page with the stub's four sessions, at `path`, once it has loaded them."""
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SESS % {"unread": json.dumps(unread)}})
     browser.width, browser.height = 1280, 800
     browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
     browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
-    browser.send("Page.navigate", {"url": f"{served['url']}/{hash_}"})
-    browser.wait_ready(STUB_READY)
-    browser.evaluate("document.querySelector('#side-open').click(); ''")
-    assert wait_for(browser, SIDE_IN, 5.0)
-    assert wait_for(browser, f"document.querySelectorAll('#session-list .sess').length === {rows}", 8.0), browser.evaluate(CHIPS)
+    browser.send("Page.navigate", {"url": f"{served['url']}{path}"})
+    browser.wait_ready(READY)
 
 
-def chips(browser) -> dict:
-    return {r["name"]: r["chip"] for r in browser.evaluate(CHIPS)}
-
-
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_the_count_is_on_a_front_row_only_at_its_far_right_and_reads_9_plus(sala, served, browser):
-    put_prefs(served, showAll=True)                                    # the background row is listed too
-    open_page(browser, served, rows=4)
-    assert chips(browser) == {"example-alpha-main": "3", "example-alpha-quiet": None, "example-alpha-back": None, "example-alpha-busy": "9+"}, browser.evaluate(CHIPS)
-    labels = {r["name"]: r["label"] for r in browser.evaluate(CHIPS)}
-    assert labels["example-alpha-main"] == "3 unread replies in example-alpha-main"
-    assert labels["example-alpha-busy"] == "More than 9 unread replies in example-alpha-busy"
-    # nothing was marked read by looking at the list
-    assert browser.evaluate("window.__reads") == []
-    # after the label and the ⋯, at the row's far right; the row carries no board count any more
-    order = browser.evaluate("[...document.querySelector('#session-list .sess[data-key=\"example-alpha-main\"]').children].map((c) => c.className.split(' ')[0])")
-    assert order == ["dot", "label", "sess-more", "ucount"], order
-    st = browser.evaluate("""(() => { const c = document.querySelector('#session-list .ucount'), cs = getComputedStyle(c), r = c.getBoundingClientRect(), row = c.parentElement.getBoundingClientRect(),
-      p = document.createElement('i'); p.style.background = 'var(--accent)'; p.style.color = 'var(--accent-text)'; document.body.append(p);
-      const accent = getComputedStyle(p).backgroundColor, accentText = getComputedStyle(p).color; p.remove();
-      return { h: r.height, w: r.width, color: cs.color, bg: cs.backgroundColor, accent, accentText, fs: cs.fontSize, fw: cs.fontWeight, radius: cs.borderTopLeftRadius,
-               pl: cs.paddingLeft, pr: cs.paddingRight, minw: cs.minWidth, gap: row.right - r.right }; })()""")
-    assert st["h"] == 18 and st["w"] >= 20 and st["minw"] == "20px" and st["fs"] == "12px" and st["fw"] == "600", st   # 12 px: the look's smallest step (was 11)
-    assert st["radius"] == "8px" and st["pl"] == "8px" and st["pr"] == "8px", st   # the look's 8 px corner and 4 px grid padding (were 9 and 6)
-    # the dark theme's shipped small label (the shipped dark look): the one orange on a deep brown fill; the accent is still the page's orange
-    assert (st["color"], st["bg"]) == ("rgb(240, 160, 106)", "rgb(58, 38, 25)") and st["color"] == st["accent"], st
-    assert st["gap"] < 16, st                                                          # at the right end
-    assert browser.evaluate("document.querySelectorAll('#session-list .bmark, #session-list .newchip').length") == 0
-
-
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_the_count_is_filled_in_both_themes(sala, served, browser):
-    """The light theme's count is the page's accent filled, --accent-text (white) on it. The dark theme's is the shipped small label: the orange
-    (#f0a06a) text on a deep brown fill (#3a2619). Either differs from the sidebar's background."""
-    open_page(browser, served)
-    probe = "(() => { const c = document.querySelector('#session-list .ucount'), cs = getComputedStyle(c); return [cs.color, cs.backgroundColor, getComputedStyle(document.getElementById('sidebar')).backgroundColor]; })()"
-    dark = browser.evaluate(probe)
-    browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "light"}]})
-    assert wait_for(browser, f"JSON.stringify({probe}) !== {json.dumps(json.dumps(dark))}", 5.0), dark
-    light = browser.evaluate(probe)
-    for (color, bg, side), want in ((dark, ("rgb(240, 160, 106)", "rgb(58, 38, 25)")), (light, ("rgb(255, 255, 255)", "rgb(173, 70, 8)"))):
-        assert bg != side and (color, bg) == want, (color, bg, side)
-
-
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_the_count_holds_the_ui_component_contrast_in_both_themes(sala, served, browser):
-    """The count's text on its fill, measured as the browser computed both, in the dark and the light theme. The count is an 11 px/600
-    figure, so it holds AA text contrast (4.5:1): the light theme's accent measures 5.9:1 with white, the dark theme's shipped label (#f0a06a on #3a2619)
-    6.8:1. A change that drops either theme under 4.5:1 fails here."""
-    open_page(browser, served)
-    for theme in ("dark", "light"):
-        browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": theme}]})
-        assert wait_for(browser, "document.querySelector('#session-list .ucount') !== null", 5.0)
-        got = browser.evaluate(CONTRAST + "('#session-list .ucount')")
-        assert got, theme
-        for t in got:
-            assert t["fgAlpha"] == 1 and t["bgAlpha"] == 1 and t["ratio"] >= 4.5, (theme, t)
-
-
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_opening_the_row_clears_the_count_and_tells_the_server(sala, served, browser):
-    open_page(browser, served)
-    assert chips(browser)["example-alpha-main"] == "3"
-    b = box(browser, row_sel("example-alpha-main"))
-    for t in ("mousePressed", "mouseReleased"):
-        browser.send("Input.dispatchMouseEvent", {"type": t, "x": b["x"] - 40, "y": b["y"], "button": "left", "clickCount": 1})
-    assert wait_for(browser, "document.querySelector('#session-list .sess.selected') !== null", 8.0)
-    assert wait_for(browser, "window.__reads.length === 1", 5.0), browser.evaluate("window.__reads")
-    assert browser.evaluate("window.__reads") == ["example-alpha-main"]
-    assert wait_for(browser, "document.querySelector('#session-list .sess[data-key=\"example-alpha-main\"] .ucount') === null", 5.0)
-    # the next poll (the server now says 0) keeps it clear
-    browser.evaluate("loadSessions(); ''")
-    time.sleep(0.5)
-    assert chips(browser)["example-alpha-main"] is None
-
-
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_a_reply_that_lands_in_the_open_session_never_marks_it(sala, served, browser):
-    open_page(browser, served, unread={}, hash_="#s=example-alpha-quiet")
-    assert wait_for(browser, "document.querySelector('#session-list .sess.selected') !== null", 8.0)
+def test_a_reply_that_lands_in_the_open_session_never_marks_it(served, browser):
+    open_default(browser, served, unread={}, path="/s/example-alpha-quiet")
+    assert wait_for(browser, "state.selected === 'example-alpha-quiet'", 8.0)
     # the server says the open session now has an unread reply (it landed while the page was open)
     browser.evaluate("window.__unread['example-alpha-quiet'] = 2; loadSessions(); ''")
     assert wait_for(browser, "window.__reads.includes('example-alpha-quiet')", 5.0), "the page did not mark the open session read"
-    assert chips(browser)["example-alpha-quiet"] is None
-    # and in between the poll and the post the open row never shows the count
+    assert held(browser, "example-alpha-quiet") == 0
+    # and in between the poll and the post the open session never holds the count
     browser.evaluate("window.__reads = []; window.__unread['example-alpha-quiet'] = 2; Object.assign(state.byName.get('example-alpha-quiet'), { unread: true, unread_count: 2 }); renderSidebar(); ''")
-    assert chips(browser)["example-alpha-quiet"] is None
+    assert wait_for(browser, "window.__reads.includes('example-alpha-quiet')", 5.0)
+    assert held(browser, "example-alpha-quiet") == 0
 
 
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_leaving_a_session_reads_what_landed_since_the_last_poll(sala, served, browser):
+def test_leaving_a_session_reads_what_landed_since_the_last_poll(served, browser):
     """The local count only knows the last poll: a reply that landed after it (server count 2, local count still 0) is
     read on leaving all the same, or the next poll would count a reply the owner has seen."""
-    open_page(browser, served, unread={}, hash_="#s=example-alpha-quiet")
-    assert wait_for(browser, "document.querySelector('#session-list .sess.selected') !== null", 8.0)
+    open_default(browser, served, unread={}, path="/s/example-alpha-quiet")
+    assert wait_for(browser, "state.selected === 'example-alpha-quiet'", 8.0)
     browser.evaluate("window.__reads = []; ''")   # whatever the page posted on the way in
     browser.evaluate("window.__unread['example-alpha-quiet'] = 2; ''")   # newer replies on the server; no poll has run
-    assert browser.evaluate("state.byName.get('example-alpha-quiet').unread_count") == 0
+    assert held(browser, "example-alpha-quiet") == 0
     browser.evaluate("selectSession('example-alpha-main'); ''")
     assert wait_for(browser, "window.__reads.includes('example-alpha-quiet')", 5.0), browser.evaluate("window.__reads")
     assert browser.evaluate("window.__unread['example-alpha-quiet']") == 0          # the server's answer is read now
     browser.evaluate("loadSessions(); ''")
     time.sleep(0.5)
-    assert chips(browser)["example-alpha-quiet"] is None
+    assert held(browser, "example-alpha-quiet") == 0
 
 
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_opening_a_session_reads_what_landed_since_the_last_poll(sala, served, browser):
-    open_page(browser, served, unread={})
-    assert chips(browser)["example-alpha-quiet"] is None
+def test_opening_a_session_reads_what_landed_since_the_last_poll(served, browser):
+    open_default(browser, served, unread={})
+    assert held(browser, "example-alpha-quiet") == 0
     browser.evaluate("window.__unread['example-alpha-quiet'] = 2; ''")   # landed after the last poll
     browser.evaluate("selectSession('example-alpha-quiet'); ''")
     assert wait_for(browser, "window.__reads.includes('example-alpha-quiet')", 5.0), browser.evaluate("window.__reads")
@@ -659,14 +570,13 @@ def test_opening_a_session_reads_what_landed_since_the_last_poll(sala, served, b
     browser.evaluate("selectSession('example-alpha-main'); ''")
     browser.evaluate("loadSessions(); ''")
     time.sleep(0.5)
-    assert chips(browser)["example-alpha-quiet"] is None
+    assert held(browser, "example-alpha-quiet") == 0
 
 
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_a_hidden_page_marks_nothing(sala, served, browser):
+def test_a_hidden_page_marks_nothing(served, browser):
     """the owner is not looking: a reply that lands then stays counted until the page is in view."""
-    open_page(browser, served, unread={}, hash_="#s=example-alpha-quiet")
-    assert wait_for(browser, "document.querySelector('#session-list .sess.selected') !== null", 8.0)
+    open_default(browser, served, unread={}, path="/s/example-alpha-quiet")
+    assert wait_for(browser, "state.selected === 'example-alpha-quiet'", 8.0)
     browser.send("Emulation.setFocusEmulationEnabled", {"enabled": False})
     browser.evaluate("window.__reads = []; ''")   # opening it (page in view) posted once
     browser.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); window.__unread['example-alpha-quiet'] = 2; loadSessions(); ''")
@@ -674,74 +584,6 @@ def test_a_hidden_page_marks_nothing(sala, served, browser):
     assert browser.evaluate("window.__reads") == []
     browser.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => false }); document.dispatchEvent(new Event('visibilitychange')); ''")
     assert wait_for(browser, "window.__reads.includes('example-alpha-quiet')", 5.0)
-
-
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_a_folded_project_and_its_scope_show_the_total_of_the_sessions_inside(sala, served, browser):
-    inside = {"example-alpha-main": 2, "example-alpha-quiet": 3, "example-alpha-back": 4}   # the background agent's 4 is not in the total
-    put_prefs(served, collapsed=["projects/alpha"])
-    open_page(browser, served, unread=inside, rows=0)
-    assert wait_for(browser, "document.querySelector('#session-list .group-title') !== null", 5.0)
-    heads = {h["ckey"]: h for h in browser.evaluate(HEADCHIPS)}
-    assert heads["projects/alpha"]["text"] == "5" and heads["projects/alpha"]["label"] == "5 unread replies in alpha", heads
-    assert heads["scope:example"]["chip"] is False, heads            # the scope is open: its project header says it
-    assert browser.evaluate(CHIPS) == []                           # the folded project lists no rows
-    # a folded scope shows it too
-    put_prefs(served, collapsed=["scope:example"])
-    browser.reload(STUB_READY)
-    browser.evaluate("document.querySelector('#side-open').click(); ''")
-    assert wait_for(browser, "document.querySelector('#session-list .scope-title') !== null", 8.0)
-    heads = {h["ckey"]: h for h in browser.evaluate(HEADCHIPS)}
-    assert heads["scope:example"]["text"] == "5" and heads["scope:example"]["label"] == "5 unread replies in example", heads
-
-
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_a_header_total_reads_9_plus_above_9(sala, served, browser):
-    put_prefs(served, collapsed=["projects/alpha"])
-    open_page(browser, served, unread={"example-alpha-main": 6, "example-alpha-quiet": 4}, rows=0)    # 10: past 9
-    assert wait_for(browser, "document.querySelector('#session-list .group-title .ucount') !== null", 5.0)
-    heads = {h["ckey"]: h for h in browser.evaluate(HEADCHIPS)}
-    assert heads["projects/alpha"]["text"] == "9+" and heads["projects/alpha"]["label"] == "More than 9 unread replies in alpha", heads
-    browser.evaluate("window.__unread['example-alpha-main'] = 5; window.__unread['example-alpha-quiet'] = 4; loadSessions(); ''")    # 9: exactly
-    assert wait_for(browser, "document.querySelector('#session-list .group-title .ucount').textContent === '9'", 5.0)
-
-
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_a_header_with_nothing_unread_has_no_count(sala, served, browser):
-    put_prefs(served, collapsed=["projects/alpha"])
-    open_page(browser, served, unread={}, rows=0)
-    assert wait_for(browser, "document.querySelector('#session-list .group-title') !== null", 5.0)
-    assert not any(h["chip"] for h in browser.evaluate(HEADCHIPS))
-    put_prefs(served, collapsed=[])
-    browser.reload(STUB_READY)
-
-
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_the_folded_header_of_the_open_session_has_no_count_for_it(sala, served, browser):
-    """The open session never counts, also when its project is folded around it."""
-    put_prefs(served, collapsed=["projects/alpha"])
-    open_page(browser, served, unread={"example-alpha-main": 4}, hash_="#s=example-alpha-main", rows=1)
-    assert wait_for(browser, "window.__reads.includes('example-alpha-main')", 5.0)
-    assert wait_for(browser, "!document.querySelector('#session-list .group-title .ucount')", 5.0), browser.evaluate(HEADCHIPS)
-
-
-@pytest.mark.old_page  # fails on v3: v3 draws no #session-list (no per-row count, no project or scope total); its rail counts the front agent only (test_v3_rail_ui.py)
-def test_a_count_changes_no_row_or_header_height(sala, served, browser):
-    """The same rule as test_sidebar_no_twitch.py: nothing a row or a header can show moves the rows under it."""
-    put_prefs(served, showAll=True)
-    open_page(browser, served, unread={}, rows=4)
-    base = browser.evaluate(GEOM)
-    browser.evaluate("window.__unread['example-alpha-main'] = 3; window.__unread['example-alpha-quiet'] = 12; loadSessions(); ''")
-    assert wait_for(browser, "document.querySelectorAll('#session-list .ucount').length === 2", 5.0)
-    now = browser.evaluate(GEOM)
-    assert [(g["k"], g["h"], g["top"]) for g in now] == [(g["k"], g["h"], g["top"]) for g in base]
-    # folded with a count: the project header keeps its height too
-    browser.evaluate("toggleCollapsed('projects/alpha'); ''")           # the page's own fold (saves the pref, redraws)
-    assert wait_for(browser, "document.querySelector('#session-list .group-title .ucount') !== null", 8.0)
-    h_with = browser.evaluate("document.querySelector('#session-list .group-title').getBoundingClientRect().height")
-    browser.evaluate("document.querySelector('#session-list .group-title .ucount').remove(); ''")
-    h_without = browser.evaluate("document.querySelector('#session-list .group-title').getBoundingClientRect().height")
-    assert abs(h_with - h_without) < 0.01, (h_with, h_without)
 
 
 def test_the_sidebar_text_describes_the_count():

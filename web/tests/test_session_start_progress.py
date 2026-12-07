@@ -24,7 +24,7 @@ import pytest
 
 from helpers_board_items_ui import wait_for
 from test_composer_editable import key
-from helpers_new_session import OP, click, ns, open_form, pick
+from helpers_new_session import OP, click, ns, open_page, pick, set_scope, ROWS_LOADED, OPTIONS_LOADED
 from helpers_new_session import env, sala  # noqa: F401  (fixtures)
 from helpers_side_sessions import form, open_hash, settle  # noqa: F401
 
@@ -65,7 +65,11 @@ def wait_head(browser, p: str, head: str, timeout: float = 15.0) -> dict:
 def start(browser, served, p: str) -> None:
     """Open the form as a person would and press Start on its default session."""
     if p == "ns":
-        open_form(browser, served)
+        open_page(browser, served, 1280, 800, drawer=False)   # v3 has no old sidebar button: New session is its own view, at #new
+        browser.evaluate("location.hash = '#new'; ''")
+        assert wait_for(browser, ROWS_LOADED, 10.0), ns(browser)
+        assert wait_for(browser, OPTIONS_LOADED, 10.0), ns(browser)
+        set_scope(browser, "gamma")
         pick(browser, "projects/gamma-harbor")
         assert wait_for(browser, f"document.querySelector('#ns-name').value === '{NAME_NS}'"), ns(browser)
     else:
@@ -79,7 +83,7 @@ def current(g: dict) -> list[str]:
 
 
 @pytest.mark.parametrize("p", ["ns", "sd"])
-def test_start_works_until_the_session_is_ready_or_has_failed(sala, served, browser, p):
+def test_start_works_until_the_session_is_ready_or_has_failed(sala, served, advanced, browser, p):
     start(browser, served, p)
     g = wait_head(browser, p, "Queued")
     assert g["btnDisabled"] and g["btnText"] == "Starting…" and g["btnBusy"] == "true", g   # working, from the press on
@@ -91,7 +95,7 @@ def test_start_works_until_the_session_is_ready_or_has_failed(sala, served, brow
 
 
 @pytest.mark.parametrize("p", ["ns", "sd"])
-def test_the_line_of_steps_follows_the_queue_and_the_sessions_list(sala, served, browser, p):
+def test_the_line_of_steps_follows_the_queue_and_the_sessions_list(sala, served, advanced, browser, p):
     start(browser, served, p)
     g = wait_head(browser, p, "Queued")
     assert [s["label"] for s in g["progress"]] == ["Queued", "Starting the session", "Ready"], g
@@ -108,7 +112,7 @@ def test_the_line_of_steps_follows_the_queue_and_the_sessions_list(sala, served,
 
 
 @pytest.mark.parametrize("p", ["ns", "sd"])
-def test_the_seconds_so_far_count_up_with_what_a_start_usually_takes(sala, served, browser, p):
+def test_the_seconds_so_far_count_up_with_what_a_start_usually_takes(sala, served, advanced, browser, p):
     start(browser, served, p)
     g = wait_head(browser, p, "Queued")
     m = re.match(r"(\d+) s so far\. Usually 30 seconds to a minute", g["elapsed"] or "")
@@ -121,7 +125,7 @@ def test_the_seconds_so_far_count_up_with_what_a_start_usually_takes(sala, serve
 
 
 @pytest.mark.parametrize("p", ["ns", "sd"])
-def test_the_operation_id_is_small_text_after_the_message_not_the_headline(sala, served, browser, p):
+def test_the_operation_id_is_small_text_after_the_message_not_the_headline(sala, served, advanced, browser, p):
     start(browser, served, p)
     g = wait_head(browser, p, "Queued")
     assert g["op"] == f"Operation {OP}" and OP not in g["state"] and "Queued as op" not in g["text"], g
@@ -130,7 +134,7 @@ def test_the_operation_id_is_small_text_after_the_message_not_the_headline(sala,
 
 
 @pytest.mark.parametrize("p", ["ns", "sd"])
-def test_a_failure_says_what_failed_and_what_to_try_in_plain_words(sala, served, browser, p):
+def test_a_failure_says_what_failed_and_what_to_try_in_plain_words(sala, served, advanced, browser, p):
     start(browser, served, p)
     wait_head(browser, p, "Queued")
     sala.marker("stuck", "the lane cannot launch: max is signed out", done=True)
@@ -143,22 +147,15 @@ def test_a_failure_says_what_failed_and_what_to_try_in_plain_words(sala, served,
 
 
 @pytest.mark.parametrize("p", ["ns", "sd"])
-def test_at_ready_open_is_the_primary_button_with_the_focus(sala, served, browser, p):
+def test_at_ready_open_is_the_primary_button_with_the_focus(sala, served, advanced, browser, p):
     start(browser, served, p)
     wait_head(browser, p, "Queued")
     browser.evaluate(f"window.__names = ['{FORMS[p]['name']}']; ''")
     g = wait_head(browser, p, "Ready")
     o = g["open"]
-    assert o and o["tag"] == "A" and o["href"] == "old/s/" + FORMS[p]["name"], g
+    assert o and o["tag"] == "A" and o["href"] == "s/" + FORMS[p]["name"], g
     assert o["bg"] == g["primaryBg"], g                               # the primary style: the enabled primary button's fill (the disabled Start is grey)
     assert o["size"] >= g["stateSize"] and o["size"] >= g["btnSize"] and o["h"] >= 44, g   # as large as the text around it (the look has one reading size, 15 px; the fill and the 44 px height carry the emphasis)
     assert o["focused"], g                                            # so Enter opens it
     key(browser, "Enter", "Enter", 13, "\r")
     assert wait_for(browser, f"SalaAddress.here() === '#s={FORMS[p]['name']}'", 5.0), snap(browser, p)
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
