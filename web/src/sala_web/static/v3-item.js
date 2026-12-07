@@ -1,5 +1,5 @@
 "use strict";
-/* The /v3 page's item sheet. The server puts this script in the page at /v3 only (index.html, <!--v3-->); the old page never loads it.
+/* The page's item sheet. The server puts this script in the page (index.html, <!--v3-->).
 
    A press on a title of the strip raises `v3:open-item` (v3-strip.js; detail { key, id, url, title }). This script answers it: the item opens as a
    full-screen sheet over the chat, with its own Back button. The sheet shows, from the page's own api/v3/item/<key> (itempanel.py):

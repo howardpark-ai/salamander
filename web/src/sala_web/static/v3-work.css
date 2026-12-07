@@ -1,5 +1,5 @@
-/* The /v3 page's working indicator (v3-work.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here
-   sits under html[data-ui="v3"], so none can reach the old page. */
+/* The page's working indicator (v3-work.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here
+   sits under html[data-ui="v3"], so none can reach another page (the terminal's). */
 
 /* the header's cues for the session's work are not drawn: the status badge (also where the header fold put it, in the ⋯ menu) and the busy
    colour of the dot, here and in the lists (other sessions' work is not shown on this page) */

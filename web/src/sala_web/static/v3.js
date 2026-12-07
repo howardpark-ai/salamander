@@ -1,7 +1,7 @@
 "use strict";
-/* The /v3 page's own script. The server puts it in the page at /v3 only (app.py _page; index.html, <!--v3-->); the old page never loads it.
+/* The page's own script. The server puts it in the page (app.py _page; index.html, <!--v3-->).
 
-   The page at /v3 is the page at /, so this file adds only what differs. Today that is one line at the foot of the sidebar (#v3-side-foot): the
+   This file adds to the page only what the shared files (app.js, index.html) do not hold. Today that is one line at the foot of the sidebar (#v3-side-foot): the
    version of sala (`sala v0.1.0-39-g30121e9`), which the server tells in api/config (`salaVersion`; it has none, and the line is not drawn, when
    the command has no answer). The page already reads api/config at start and at every version check, so the line costs no request of its
    own: this script watches those answers (fetch is wrapped, as signin.js wraps it; the caller gets the same answer) and reads a copy.

@@ -1,9 +1,9 @@
 "use strict";
-/* The Session list of the /v3 page (index.html #list-pane, the address /list; Advanced > Fleet tools, the owner's only: v3-advanced.js gates the view).
+/* The Session list of the page (index.html #list-pane, the address /list; Advanced > Fleet tools, the owner's only: v3-advanced.js gates the view).
 
-   What the old page's sidebar listed and the v3 rail does not: every session, by project, with the three toggles of the old list (Show all sessions: the background
-   agents and the Slack agents; Show sleeping sessions; Unread only). The toggles are the page's own prefs (showAll, showSleeping, unreadOnly), the ones the old page
-   saves, so one setting follows the owner to either page. A row is a link to the session (the page's own link handler opens it). Nothing here loads: the rows
+   What the rail does not list: every session, by project, with three toggles (Show all sessions: the background
+   agents and the Slack agents; Show sleeping sessions; Unread only). The toggles are the page's own prefs (showAll, showSleeping, unreadOnly), kept in the
+   saved prefs. A row is a link to the session (the page's own link handler opens it). Nothing here loads: the rows
    are drawn from state.byName's groups, the list the rail draws from, by app.js's visibleSessions, and drawn again each time renderSidebar runs while the view is open.
    No project fold, no drag, no fork menu: the list is a plain list.
 
@@ -64,7 +64,7 @@
     box.addEventListener("change", () => {
       savePrefs({ [pref]: box.checked });
       const o = old && document.querySelector(old);
-      if (o) o.checked = box.checked;   // the old list's own box (not drawn on /v3) stays in step
+      if (o) o.checked = box.checked;   // the sidebar markup's own box (not drawn) stays in step
       renderSidebar();
     });
   }

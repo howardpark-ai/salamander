@@ -157,7 +157,7 @@ def _read_sala_version(cmd: list[str]) -> str:
 
 
 class SalaVersion:
-    """The version line of /v3 (api/config `salaVersion`). The command runs once, at the first read after the server starts (the page's first
+    """The version line of the page (api/config `salaVersion`). The command runs once, at the first read after the server starts (the page's first
     load; a server that is never asked never runs it), and again in the background when a read finds the last one older than `every`
     seconds. A read after the first never waits for the command and never starts it twice at once."""
 
@@ -303,14 +303,14 @@ def create_app(settings: Settings | None = None) -> Starlette:
         chat = chat_session()
         html = (html.replace("{{chatSession}}", htmllib.escape(chat)) if chat
                 else re.sub(r"<!--chatboot-->.*?<!--/chatboot-->\n", "", html, flags=re.S))
-        # the sala logo at the left of the /v3 bar on every page but the chat (static/v3-bar.css, #v3-home) goes to the chat view; with no chat session set
+        # the sala logo at the left of the bar on every page but the chat (static/v3-bar.css, #v3-home) goes to the chat view; with no chat session set
         # there is no chat to go back to, so the link is not in the page (the Overview is what a launch opens then)
         html = (html.replace("{{home}}", "chat").replace("<!--home-->", "").replace("<!--/home-->", "") if chat
                 else re.sub(r"<!--home-->.*?<!--/home-->", "", html, flags=re.S))
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     async def sessions_page(request: Request) -> Response:
-        # the overview is a view of the main page now; links and bookmarks to the old page land on it. Relative, so
+        # the overview is a view of the main page now; links and bookmarks to /sessions land on it. Relative, so
         # it resolves against whatever host and path prefix the browser used
         return RedirectResponse("./overview", status_code=302)
 
@@ -373,7 +373,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         # viewer's own zone), tzLabel and tzOffsetMin say which zone every time shown is in (tz.py); brand is the suffix of the
         # title bar's "salamander" (SALA_BRAND_SUFFIX, "" = none), scopes and defaultScope the project scopes (scopes.py)
         # salaVersion: `sala --version` (one line, at most 40 characters), run once and again every 10 minutes, never per request; no key when there is none
-        # chatName: the name the chat session's entry shows (config.chat_name; one line of at most 40 characters); /v3 names the sender with it. No key when none is set
+        # chatName: the name the chat session's entry shows (config.chat_name; one line of at most 40 characters); the page names the sender with it. No key when none is set
         page, styles = page_versions()
         version = await run_in_threadpool(st.sala_version.get)   # the very first read runs the command
         return JSONResponse({"terminalUrl": settings.terminal_url, "version": page, "styles": styles, "commit": st.commit,
@@ -729,8 +729,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return view
 
     routes = [
-        # the page (v3) is served at the root and at each view's path; /v3 and /v3/<path> are a 302 to the same path without the prefix; /old and /old/<path> are the same 302
-        *routes_pages.routes(settings, owners, owned, _page),   # the pages: the root and each view, the /v3 and /old redirects, /chat, the terminal (routes_pages.py)
+        # the page is served at the root and at each view's path; /v3, /v3/<path>, /old and /old/<path> (addresses of before) are a 302 to the same path without the prefix
+        *routes_pages.routes(settings, owners, owned, _page),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
         *routes_chat.routes(st, settings, _live_and_sleeping, _ready_taps, _chat_doc),   # the chat entry, thread and rendered report (routes_chat.py)
         *AG.routes(app_google),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *AS.routes(app_signin),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it

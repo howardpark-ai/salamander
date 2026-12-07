@@ -95,7 +95,7 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
         return bool(s.name) and s.name == chat_session()
 
     def _plain_view(request: Request) -> bool:
-        """The page asks for every turn of the chat session (?all=1: the plain session view at /v3/s/<name>): the turns its owner did not start are drawn, less the
+        """The page asks for every turn of the chat session (?all=1: the plain session view at /s/<name>): the turns its owner did not start are drawn, less the
         stubs and the replies a Stop hook refused (chatkeep.Keeper, plain)."""
         return request.query_params.get("all") == "1"
 

@@ -1,5 +1,5 @@
-/* The /v3 page's sidebar (v3-rail.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
-   html[data-ui="v3"], so none can reach the old page.
+/* The page's sidebar (v3-rail.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here sits under
+   html[data-ui="v3"], so none can reach another page (the terminal's).
 
    The page's sidebar element is the one sidebar of /v3, drawn always (Advanced gates entries in it, not the sidebar): the wordmark and the fold button, the Screens,
    the search box, the sessions' rail (Advanced), the foot (v3-menu.js). The old list's parts (the brand line, the views, the project list, the two filters, the note,
@@ -58,7 +58,7 @@ html[data-ui="v3"][data-theme="dark"] {
   --v3r-rule: #3a3a3c;
 }
 
-/* what the old sidebar held and the rail does not: never drawn on /v3 */
+/* what the old sidebar held and the rail does not: never drawn */
 html[data-ui="v3"] #sidebar .brand-line,
 html[data-ui="v3"] #sidebar .side-top,
 html[data-ui="v3"] #sidebar #session-list,
@@ -90,7 +90,7 @@ html[data-ui="v3"] #sidebar .v3-side-fold {
   flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px;
   background: none; color: var(--v3r-btn-fg); cursor: pointer;
 }
-html[data-ui="v3"] #sidebar #side-close { display: none; }   /* the old page's close X: the toggle in the head closes the drawer */
+html[data-ui="v3"] #sidebar #side-close { display: none; }   /* the sidebar markup's close X: the toggle in the head closes the drawer */
 html[data-ui="v3"] #sidebar .v3-side-fold:hover,
 html[data-ui="v3"] #sidebar .v3-wordmark:hover { background: var(--hover); }
 html[data-ui="v3"] #sidebar .v3-wordmark:focus-visible,

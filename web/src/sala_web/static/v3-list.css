@@ -1,5 +1,5 @@
 /* The Session list of the /v3 page (index.html #list-pane, v3-list.js). Colours and fonts come from style.css's variables (set for the light and the dark theme);
-   every rule sits under html[data-ui="v3"], so none can reach the old page. The pane scrolls on its own, the way the Harness page does. Sizes sit on a 4 px grid. */
+   every rule sits under html[data-ui="v3"], so none can reach another page (the terminal's). The pane scrolls on its own, the way the Harness page does. Sizes sit on a 4 px grid. */
 html[data-ui="v3"] #list-pane { overflow-y: auto; overflow-x: hidden; }
 html[data-ui="v3"] body.list-open #chat-pane, html[data-ui="v3"] body.list-open #terminal-pane, html[data-ui="v3"] body.list-open #composer,
 html[data-ui="v3"] body.list-open #overview-pane, html[data-ui="v3"] body.list-open #menu-reload, html[data-ui="v3"] body.list-open #top-tools,

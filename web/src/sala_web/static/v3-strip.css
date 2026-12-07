@@ -1,5 +1,5 @@
-/* The /v3 page's strip rows (v3-strip.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
-   html[data-ui="v3"], so none can reach the old page.
+/* The page's strip rows (v3-strip.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here sits under
+   html[data-ui="v3"], so none can reach another page (the terminal's).
 
    Every row of the two lists has one shape: the item's number, the title (a button), then how long ago at the right end of the first line. The
    rows' own grid (style.css) is kept: the facts take the free track of its first line. The title is the text colour and at least 44 px high at 390 px
@@ -24,7 +24,7 @@ html[data-ui="v3"][data-theme="dark"] {
   --v3s-red: #ff7b7b;
 }
 
-/* the title: a button in the text colour (as the old page's rows and the board's own), a link by its cursor and focus ring, no line under it, cut with an ellipsis where it is too long */
+/* the title: a button in the text colour (as the board's own), a link by its cursor and focus ring, no line under it, cut with an ellipsis where it is too long */
 html[data-ui="v3"] #chat-strip-wait .wait-subj .v3-title {
   display: block;
   box-sizing: border-box;

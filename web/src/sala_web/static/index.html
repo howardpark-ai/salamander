@@ -289,7 +289,7 @@
         </section>
       </div>
     </header>
-<!--v3--><!-- the /v3 page's bar, in place of the header (v3-bar.js moves the thread's tabs into the first slot, and Reload, the ⋯ button and its menu into the second; the server drops this block from every other address) -->
+<!--v3--><!-- the page's bar, in place of the header (v3-bar.js moves the thread's tabs into the first slot, and Reload, the ⋯ button and its menu into the second) -->
     <!-- the sala logo, left of the bar on every page but the chat (v3-bar.css shows it under the Overview, Search and Harness): a plain link to the chat view, which is the page's home. The server drops it when no chat session is set (app.py _page) -->
     <div id="v3-bar" class="v3-bar"><!--home--><a id="v3-home" class="v3-home" href="{{home}}" aria-label="sala, back to chat" data-i18n-aria-label="v3.bar.home" title="Back to chat" data-i18n-title="v3.bar.homeTip"><img class="brand-icon" src="static/icons/icon-192.png" width="20" height="20" alt=""><span class="v3-home-word">sala</span></a><!--/home--><div id="v3-bar-strip" class="v3-bar-strip"></div><div id="v3-bar-end" class="v3-bar-end"></div></div><!--/v3-->
     <section id="chat-pane" class="pane active">
@@ -559,7 +559,7 @@
         <ul id="hx-rows" class="hx-rows"></ul>
       </div>
     </section>
-<!--v3-->    <!-- the Session list (/list; Advanced > Fleet tools, the owner's only: v3-list.js, app.js "the session list"): every session with the old sidebar's three toggles. The server drops this block from every other address -->
+<!--v3-->    <!-- the Session list (/list; Advanced > Fleet tools, the owner's only: v3-list.js, app.js "the session list"): every session with the sidebar's three toggles -->
     <section id="list-pane" class="pane" aria-label="Session list" data-i18n-aria-label="v3.adv.sessionList">
       <div class="v3-list">
         <h2 id="list-title" class="v3-list-title" data-i18n="v3.adv.sessionList">Session list</h2>
@@ -768,7 +768,7 @@
 <script src="static/chatquote.js?v={{v}}"></script>
 <script src="static/chatrendered.js?v={{v}}"></script>
 <script src="static/attach.js?v={{v}}"></script>
-<!--v3--><!-- the /v3 page's own script (the server writes this block into the page at /v3 and drops it from every other address); before app.js, which it watches --><script src="static/v3.js?v={{v}}"></script><script src="static/v3-work.js?v={{v}}"></script><script src="static/v3-names.js?v={{v}}"></script><!--/v3-->
+<!--v3--><!-- the page's own script (the server writes this block into the page); before app.js, which it watches --><script src="static/v3.js?v={{v}}"></script><script src="static/v3-work.js?v={{v}}"></script><script src="static/v3-names.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-bar.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-menu.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-strip.js?v={{v}}"></script><!--/v3-->

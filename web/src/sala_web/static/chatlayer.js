@@ -68,7 +68,7 @@ window.SalaThreadLayer = (() => {
   // script) runs after app.js: a thread open by then is drawn without the layer, so it counts as unflagged and the first sync opens it again
   let seen = typeof state !== "undefined" && state.selected ? { name: state.selected, chat: false } : null;
 
-  // the chat session in its chat view only (app.js inChatView: on /v3 at "#chat"); its plain view is the session view, every turn drawn as for any session. A sleeping one is shown as sala shows every sleeper
+  // the chat session in its chat view only (app.js inChatView: on the page at "#chat"); its plain view is the session view, every turn drawn as for any session. A sleeping one is shown as sala shows every sleeper
   const takes = (s) => !!s && inChatView(s) && !isSleeping(s);
 
   function clear() {

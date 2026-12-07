@@ -1,7 +1,7 @@
 "use strict";
-/* The /v3 page's bar. The server puts this script in the page at /v3 only (index.html, <!--v3-->); the old page never loads it.
+/* The page's bar. The server puts this script in the page (index.html, <!--v3-->).
 
-   The page at /v3 has no header row (v3-bar.css hides #top). What the header held that the day needs, Reload and the ⋯ menu, goes into one row, the bar
+   The page has no header row (v3-bar.css hides #top). What the header held that the day needs, Reload and the ⋯ menu, goes into one row, the bar
    (#v3-bar, in the markup after the header), at the right end of the thread's tabs (Your move, On it), which are in the row too:
 
      #v3-bar
@@ -23,7 +23,7 @@
 
   slot.append(strip);
   // the Shell button (the page's own, moved) goes first, next to Reload: an icon button on the bar, shown whatever Advanced says. The page's `common.shell`
-  // word stays on the old page; the bar's button has its own name (v3.bar.shell)
+  // word stays with the page's own button; the bar's button has its own name (v3.bar.shell)
   const shellBtn = $("#shell-btn");
   if (shellBtn) {
     // no native hover title, for good: app.js paints one back (paintShellTip, when the config arrives and when the host changes); explanatory text opens on a click only

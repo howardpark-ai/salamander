@@ -4,13 +4,13 @@
    sends it. A question that takes several is a checkbox row per option and one Send (the button, and the hint that names it, read Next when the question is not the last one): the server sets the marks, moves to the row under the options (Submit, or Next) and presses it, and
    refuses when the screen does not read as asked. The free-text row of such a question has no button (a button cannot type). Cancel sends Escape.
    Every answer carries the words of the question it was made for, so a card that has gone stale answers nothing.
-   A page may draw the card in a box of its own instead of at the end of #chat: SalaQuestionCard.mount(() => box) (the page at /v3, v3-choice.js). The card, its
+   A page may draw the card in a box of its own instead of at the end of #chat: SalaQuestionCard.mount(() => box) (the page, v3-choice.js). The card, its
    polling and its answers are the same; only the place differs, and the thread is not scrolled to it.
    NO SIDEWAYS SCROLL: every box shrinks and every run of text breaks anywhere (dialogcard.css). Words are set as text, never as HTML. */
 (function () {
   const POLL_MS = 2000;
   const IDLE_POLL_MS = 5000;   // a session that does not wait: a choice window (a picker, a trust window) may still be open in its pane
-  let boxOf = null;   // /v3 (v3-choice.js): the box the card is drawn in, under the bar; null on every other page (the end of #chat)
+  let boxOf = null;   // (v3-choice.js): the box the card is drawn in, under the bar; null when no box is mounted (the end of #chat)
   const cur = { pid: null, name: "", mode: "", timer: null, card: null, sig: "", node: null, picks: new Set(), busy: false, run: 0, read: false, told: "" };
 
   const kids = (n, ...c) => { for (const x of c) if (x != null) n.append(x); return n; };

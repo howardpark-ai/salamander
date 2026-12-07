@@ -1,8 +1,8 @@
 "use strict";
-/* The /v3 page's choice card. The server puts this script in the page at /v3 only (index.html, <!--v3-->); the old page never loads it.
+/* The page's choice card. The server puts this script in the page (index.html, <!--v3-->).
 
    A session that waits on a choice of the CLI (a permission dialog, a question with options) is drawn by dialogcard.js as a card with a button for
-   each option, at the end of the thread. On /v3 the same card is drawn at the top of the pane instead, under the bar and above the thread, so it is in
+   each option, at the end of the thread. On the page the same card is drawn at the top of the pane instead, under the bar and above the thread, so it is in
    view whatever the thread's scroll: this script makes the box (#v3-choice) and hands it to dialogcard.js (SalaQuestionCard.mount). The card is not
    copied or drawn again here: its polling (api/s/<pid>/dialog every 2 s while the session waits, slower while it does not, and none while the page is
    hidden), its buttons and its answer (one key with the words of the question, so a card gone stale answers nothing) are dialogcard.js's, unchanged.

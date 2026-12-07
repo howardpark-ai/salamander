@@ -441,9 +441,9 @@ Every pid-keyed route (`/api/s/<pid>/...`) finds nothing at pid 0, and spend, us
   with no valid name.
 - Nothing here puts a session to sleep. The idle tick that does is a later stage; today `sala sleep` is the only way.
 
-### The sidebar of the /v3 shell
+### The sidebar
 
-`/v3` has one sidebar: the page's own `#sidebar`, drawn always, with Advanced off or on (Advanced gates entries inside it, not the sidebar). From the top:
+The page has one sidebar: the page's own `#sidebar`, drawn always, with Advanced off or on (Advanced gates entries inside it, not the sidebar). From the top:
 a fixed 44 px row with the fold button (`#v3-side-fold`, at x 8 to 52, open or folded) and, only when the sidebar is open, the wordmark (`#v3-wordmark`, a link
 to the chat session's own view, whichever session is open; a phone's drawer closes behind it) that shows only the signed-in account's display name (below), or
 "salamander" when nobody is signed in; the **Screens** (Chat, Overview, and Pages with Advanced on) at the same x and y open or folded (the icons at x 20 to 40, the

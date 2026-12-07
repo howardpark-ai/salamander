@@ -12,13 +12,13 @@ deeper), which `static/address.js` fixes to the root's full address before the p
 `/#sessions`, `/#side=<id>`, …) opens the page at its root, and a link with a view after the `#` opened in a page is rewritten to the view's path in place,
 adding no history entry (`tests/test_addresses.py`, `tests/test_addresses_ui.py`).
 
-The old page is gone: `/old` and `/old/<view>` answer a relative 302 to the same path without the prefix, like `/v3`, so a bookmark or a link of before still opens the view.
+`/old` and `/old/<view>` (an earlier page, removed) answer a relative 302 to the same path without the prefix, like `/v3`, so a bookmark or a link of before still opens the view.
 
 ### The page
 
 The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`, `/list`).
 It is one `index.html` and `app.js` with `<html data-ui="v3">`, the script `static/v3.js` and the style sheet `static/v3.css` added (the server writes the
-block between `<!--v3-->` and `<!--/v3-->` into the page and drops it from the old page). Every rule in `v3.css` sits under
+block between `<!--v3-->` and `<!--/v3-->` into the page). Every rule in `v3.css` sits under
 `html[data-ui="v3"]`. `static/address.js` reads the attribute: on the page a view's path has no prefix (`s/<name>`, and `./` for the root), and a link
 with a `v3/` in front is read as the same view.
 
@@ -40,8 +40,8 @@ is drawn (a `MutationObserver` on `#chat`, one pass per batch of changes, the co
 and the chat layer's `nodeOf` are untouched. A message of tool calls and thinking alone (`.tools-only`) and a hidden one neither start nor end
 a run; an owner's bubble, one still on its way too, ends it. In daily mode the name is the chat session's display name, only in the chat
 session's own thread: `GET /api/config` carries it as `chatName` (`config.chat_name`: sala's `SALA_CHAT_NAME`, else the session's last word
-capitalized, at most 40 characters; the key is not there when no chat session is set, which is the one change to the old page's `api/config`
-answer; the old page ignores it). In advanced mode (the attribute `data-advanced` on `<html>`, which a later stage writes) it is the open
+capitalized, at most 40 characters; the key is not there when no chat session is set, which is the one change to the `api/config`
+answer that the page reads). In advanced mode (the attribute `data-advanced` on `<html>`, which a later stage writes) it is the open
 session's name. The avatar's accessible text is `v3.names.avatar`. The look is `static/v3-names.css`, every rule under `html[data-ui="v3"]`.
 Tests: `tests/test_v3_names.py` (the config key, the page, the sheet's scope, the words) and `tests/test_v3_names_ui.py` (browser).
 
@@ -49,9 +49,9 @@ On the page the open session's work is one small spinner (`#v3-work`, `role="sta
 thread and the composer (`static/v3-work.js`, `static/v3-work.css`). The thread (`#chat-pane`) is its own scroll box above it, so the spinner stays
 where it is when the thread scrolls, and its bottom is the composer's top edge. The script reads the status the header already writes (the
 "working" badge in `#top-status`, which `updateHeader` fills while the session is busy and empties when it is idle or waiting for the reader; a
-`MutationObserver`, no request and no timer) and draws or removes the row on that change. A session waiting for the reader shows none. On `/v3` the
+`MutationObserver`, no request and no timer) and draws or removes the row on that change. A session waiting for the reader shows none. On the page the
 header's status badge and the busy colour of the dot are not drawn (here and in the lists: other sessions' work is not shown), nor is the page's own
-spinner at the end of the thread, nor the chat layer's working mark (`#chat > .cl-mark`), so a working session shows exactly one spinner in every view (`tests/test_v3_one_spinner_ui.py`). With `prefers-reduced-motion` the spinner is a still dot. `/old/` is unchanged. Tests: `tests/test_v3_work_ui.py`.
+spinner at the end of the thread, nor the chat layer's working mark (`#chat > .cl-mark`), so a working session shows exactly one spinner in every view (`tests/test_v3_one_spinner_ui.py`). With `prefers-reduced-motion` the spinner is a still dot. Tests: `tests/test_v3_work_ui.py`.
 
 **The bar.** The page has no header row. In its place `#v3-bar` (markup in `index.html`, in a v3 block) is the first thing under the status bar: the
 chat strip's tabs (Your move, On it; `#chat-strip-wait`, with the lists they open) at the left, then the Shell button (`#shell-btn`, an icon button), Reload
@@ -67,7 +67,7 @@ terminal) the bar holds the three buttons alone. The thread has the header's hei
 (under node) and the sheet's scope; `tests/test_v3_bar_ui.py` holds the positions, sizes, the draft kept through a reload, the menu, and that nothing in the
 bar shifts over the load.
 
-**The logo, the way back to the chat.** (From 761 px wide the /v3 sidebar is drawn and its wordmark is the logo: the bar's logo below is not drawn there, see the header's section; it is drawn on a phone with the drawer shut and on the terminal page.) On every page that is not the chat, the bar's left end is the sala logo (`#v3-home` in `index.html`: the app's icon and the word
+**The logo, the way back to the chat.** (From 761 px wide the sidebar is drawn and its wordmark is the logo: the bar's logo below is not drawn there, see the header's section; it is drawn on a phone with the drawer shut and on the terminal page.) On every page that is not the chat, the bar's left end is the sala logo (`#v3-home` in `index.html`: the app's icon and the word
 "sala"), a plain link to `chat`. The pages are the Overview (its tabs Schedules, Machines and Usage, and a lane's page), Search and
 Harness, New session and the Session list (`/new`, `/side` and `/list` are Advanced's, the owner's only: with Advanced off v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `new-open`, `search-open`, `harness-open`, `list-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
 with its own Back) keep the bar as it was. The link is the chat view's own address: a press opens the view in place (the page's link handler), a new tab or a modified press loads `/chat`,
@@ -87,7 +87,7 @@ session's facts and the Chat / Terminal switch are not drawn (with Advanced on t
 the menu. The page's *Thinking & tool calls* toggle is not in the menu either: the page always hides thinking and tool folds, whatever `showTools` is saved as.
 `static/v3-menu.js` keeps `body.hide-tools` on (a `MutationObserver` over the body's classes puts it back when `applyShowTools` clears it) and
 `static/v3-menu.css` keeps the page's own `#show-tools` checkbox in the document, out of sight, because `app.js` reads and writes it; the saved `showTools`
-is not changed, and the old page keeps its toggle and its choice exactly as before. `static/v3-menu.js` moves the page's elements with `append`, never a copy,
+is not changed. `static/v3-menu.js` moves the page's elements with `append`, never a copy,
 and adds only the rows around them; `static/v3-menu.css` holds the sizes (every row and control is at least 44 px high; the small EN / KO segment takes its 44 px
 tap area through `::after`) and the colours of what is new, set for the light and the dark scheme. The menu is a fixed 300 px (never wider than the window),
 over the thread with an opaque background. `tests/test_v3_menu_layout_ui.py` holds it at 1440 and 390 px, light and dark, in both languages. Theme is one icon

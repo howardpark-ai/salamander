@@ -58,7 +58,7 @@ the fold: on a 360 px phone a short name keeps Shell in the bar and "demo-docs-m
 Reload, the badge and the ⋯ button are hidden in the Overview, where no session is open (the
 Overview has its own Reload).
 
-**On /v3 the sidebar's wordmark is the way back to the chat.** The wordmark at the top of the open /v3 sidebar (the signed-in account's display name, "salamander" with nobody signed in; the fold button before it is in the 44 px top row, at the same spot open or folded) links to the chat session's own view on every page
+**The sidebar's wordmark is the way back to the chat.** The wordmark at the top of the open sidebar (the signed-in account's display name, "salamander" with nobody signed in; the fold button before it is in the 44 px top row, at the same spot open or folded) links to the chat session's own view on every page
 (the Overview, the Search page, a session) and the bar's ⋯ menu no longer holds Theme, Language, the Advanced switch or the version line (they are in the sidebar's
 foot; the ⋯ button is drawn only with Advanced on, for the open session's facts and the Chat / Terminal switch). The rule for the two logos, one CSS rule
 (`v3-rail.css`, from 761 px): **where the sidebar is drawn, its wordmark is the logo and the bar's logo (`#v3-home`, see the addresses) is not**; the icon rail (the

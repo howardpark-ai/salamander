@@ -1,5 +1,5 @@
 "use strict";
-/* The /v3 page's strip rows. The server puts this script in the page at /v3 only (index.html, <!--v3-->); the old page never loads it.
+/* The page's strip rows. The server puts this script in the page (index.html, <!--v3-->).
 
    The rows of the two lists (Your move, On it) are drawn by app.js (chatWaitRow, chatBackRow; the
    first list through chatanswer.js, which keeps the rows that hold an answer frame and never moves the frame). They are not drawn again here: this

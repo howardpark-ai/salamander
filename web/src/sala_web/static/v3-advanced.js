@@ -1,5 +1,5 @@
 "use strict";
-/* The /v3 page's advanced gate. The server puts this script in the page at /v3 only (index.html, <!--v3-->); the old page never loads it.
+/* The page's advanced gate. The server puts this script in the page (index.html, <!--v3-->).
 
    What the page shows only with Advanced on (the saved setting v3Advanced, switched in the menu: v3-menu.js) is one table, GATE below: a row names a piece of the
    page (an element, by selector) or a view (by the form of its address) and says when it is shown. It is the design's Keep / Advanced / Drop table as data:
@@ -160,7 +160,7 @@
     if (closed(window.SalaAddress.here(), on())) window.route();   // app.js: draws what route() above answers
   });
 
-  // the Search page asks with the scope that holds background agents' messages too (search.py); the old page's request has none
+  // the Search page asks with the scope that holds background agents' messages too (search.py); the page's own request has none until this wrapper adds it
   const real = window.fetch.bind(window);
   window.fetch = function (input, init) {
     if (typeof input === "string" && /(?:^|\/)api\/search\?/.test(input) && !/[?&]scope=/.test(input)) input += "&scope=all";

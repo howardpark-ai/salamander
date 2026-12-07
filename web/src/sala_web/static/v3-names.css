@@ -1,5 +1,5 @@
-/* The /v3 page's sender line (v3-names.js): a small avatar and the name above the first reply of a run of replies. The server puts this sheet in
-   the page at /v3 only, and every rule sits under html[data-ui="v3"], so none can reach the old page. The line sits at the left edge of the reply
+/* The page's sender line (v3-names.js): a small avatar and the name above the first reply of a run of replies. The server puts this sheet in
+   the page, and every rule sits under html[data-ui="v3"]. The line sits at the left edge of the reply
    under it; the colours are the page's own (--muted on --bg is above 4.5:1 in both palettes). */
 html[data-ui="v3"] #chat .msg.assistant > .v3-who {
   display: flex;
