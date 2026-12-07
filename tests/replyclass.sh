@@ -5,7 +5,8 @@
 # two turns keep two records and the file is replaced by a rename (a new inode, no temporary file left); a malformed payload, a payload without
 # background_tasks and a row with no name leave the hook as it was (exit 0, nothing on stdout, the busy record as before) and write no record; a
 # replyclass folder that cannot be written (a file in its place) leaves the hook's output and the busy record as before; pruning (a record and a file
-# older than 14 days go on the next write, a fresh one stays).
+# older than 14 days go on the next write, a fresh one stays); the open lines counted as lib/motion.py load() counts them (cleaned text, an int time,
+# 64 at most); a file with invalid UTF-8 still takes the record; a file is cut to its last 500 records without a whole read; an old dotfile is pruned.
 # No tmux, no fake claude: the hook reads the payload, the registry row and the motion file. Isolated HOME, locked while the suite runs.
 # Usage: bash tests/replyclass.sh   (exit 0 = pass; seconds)
 set -u
@@ -91,6 +92,44 @@ stop_hook "{\"session_id\":\"$U1\",\"background_tasks\":[]}" >/dev/null
 [ "$(lines "$U1")" = 2 ] && [ "$(field "$U1" at 0)" = "$new" ] && ok "the 15-day-old record and the garbage line went, the 13-day-old stayed, the new one is last" || bad "prune: $(cat "$RC/$U1.jsonl")"
 [ ! -e "$RC/dead.jsonl" ] && ok "a session file untouched for 15 days is removed" || bad "dead.jsonl stays"
 [ -e "$RC/$U2.jsonl" ] && ok "a fresh file of another session stays" || bad "fresh file removed"
+
+echo "== the open lines are counted as lib/motion.py load() counts them"
+U6=$(uuid 6); row 106 "$U6" delta
+python3 -I -c '
+import json, sys
+rows = [{"text": "\x01"}, {"text": "no time", "at": "x"}, {"text": "bool time", "at": True}, {"text": "tab\there", "at": 3}]
+rows += [{"text": "line %d" % i, "at": 10 + i} for i in range(70)]
+json.dump({"v": 1, "lines": rows}, open(sys.argv[1], "w"))' "$STATE/motion/delta.json"
+stop_hook "{\"session_id\":\"$U6\",\"background_tasks\":[]}" >/dev/null
+[ "$(field "$U6" open_lines)" = 64 ] && ok "a control-only text, a line without an int time and a bool time are not counted, and the count stops at 64" || bad "motion count: $(cat "$RC/$U6.jsonl")"
+motion delta '{"text":"\u0001","at":1},{"text":"kept","at":2}'
+stop_hook "{\"session_id\":\"$U6\",\"background_tasks\":[]}" >/dev/null
+[ "$(field "$U6" open_lines)" = 1 ] && ok "a line that is empty once cleaned is not open (1 of 2)" || bad "cleaned: $(field "$U6" open_lines)"
+
+echo "== a damaged file does not stop the record"
+U7=$(uuid 7); row 107 "$U7" epsilon
+{ printf '{"v":1,"session":"%s","at":%s,"open_lines":0,"background":0,"class":"answer"}\n' "$U7" "$(( $(date +%s) - 60 ))"; printf '\377\376 not utf-8\n'; } > "$RC/$U7.jsonl"
+out=$(stop_hook "{\"session_id\":\"$U7\",\"background_tasks\":[]}"); rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] && [ "$(lines "$U7")" = 2 ] && [ "$(field "$U7" class 0)" = answer ] && ok "invalid UTF-8: the bad line is dropped, the good one kept, the new one written" || bad "bytes rc=$rc lines=$(lines "$U7")"
+
+echo "== a file is kept short"
+U8=$(uuid 8); row 108 "$U8" zeta; T0=$(( $(date +%s) - 86400 ))
+python3 -I -c '
+import json, sys
+t0 = int(sys.argv[2])
+with open(sys.argv[1], "w") as f:
+    for i in range(40000): f.write(json.dumps({"v": 1, "session": "x", "at": t0 + i, "open_lines": 0, "background": 0, "class": "answer"}) + "\n")' "$RC/$U8.jsonl" "$T0"
+sz=$(stat -c %s "$RC/$U8.jsonl")
+stop_hook "{\"session_id\":\"$U8\",\"background_tasks\":[]}" >/dev/null
+[ "$sz" -gt 3000000 ] && [ "$(lines "$U8")" = 500 ] && [ "$(field "$U8" at 0)" = "$(( T0 + 40000 - 499 ))" ] && ok "a 3.8 MB file keeps its last 499 records and the new one (500)" || bad "bound: size=$sz lines=$(lines "$U8") first=$(field "$U8" at 0)"
+stop_hook "{\"session_id\":\"$U8\",\"background_tasks\":[]}" >/dev/null
+[ "$(lines "$U8")" = 500 ] && [ "$(field "$U8" at 0)" = "$(( T0 + 40000 - 498 ))" ] && ok "the next Stop drops the oldest (still 500)" || bad "slide: lines=$(lines "$U8")"
+
+echo "== a temporary file a crash left is pruned"
+echo stale > "$RC/.$U8.9-9"; touch -d "@$(( $(date +%s) - 2 * 86400 ))" "$RC/.$U8.9-9"; echo fresh > "$RC/.$U8.8-8"
+stop_hook "{\"session_id\":\"$U8\",\"background_tasks\":[]}" >/dev/null
+[ ! -e "$RC/.$U8.9-9" ] && [ -e "$RC/.$U8.8-8" ] && ok "a dotfile two days old is removed, a fresh one (a write in flight) stays" || bad "dotfile: old=$(ls -a "$RC" | grep -c '9-9') fresh=$(ls -a "$RC" | grep -c '8-8')"
+rm -f "$RC/.$U8.8-8"
 
 echo; [ "$fail" = 0 ] && echo "replyclass: pass" || echo "replyclass: FAIL"
 exit $fail
