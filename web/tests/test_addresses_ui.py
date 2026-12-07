@@ -59,7 +59,6 @@ def test_a_reload_on_a_session_s_address_shows_that_session(served, browser, wid
     (f"#s={B}", f"/s/{B}", f"state.selected === '{B}'"),
     ("#sessions", "/overview", "document.body.classList.contains('overview-open')"),
     ("#usage", "/usage", "document.querySelector('#overview-pane').dataset.tab === 'usage'"),
-    pytest.param("#new", "/old/new", "ns.open", marks=pytest.mark.old_page),   # v3 has no New session view (v3-advanced.js lists `#new` as "never": the Overview replaces it)
     ("#lane=api", "/lane/api", "document.body.classList.contains('lane-open')"),
     ("#search?q=zebra&hours=24", "/search?q=zebra&hours=24", "SalaAddress.here().startsWith('#search?')"),
 ])
