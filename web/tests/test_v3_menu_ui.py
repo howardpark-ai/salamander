@@ -44,10 +44,10 @@ from sala_web import app as A
 from sala_web.app import create_app
 from sala_web.config import Settings
 
-from conftest import CHAT_READY, NAME
+from conftest import CHAT_READY
 from helpers_board_items_ui import wait_for
-from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat, stub
-from helpers_v3_bar_ui import SCHEMES, SIZES, STRIP_UP, chat_at, key, open_at, steady
+from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat
+from helpers_v3_bar_ui import SCHEMES, SIZES, STRIP_UP, key, open_at, steady
 from helpers_v3_shell import INDEX, NODE, app_client, needs_node, visits  # noqa: F401  (visits: the autouse fixture that keeps visits off this box)
 from helpers_v3_menu_ui import center, click, click_at, ctrl_k, IS_OPEN, menu_at, mouse, open_menu, SIDE_OPEN, tip_state, VERSION
 
@@ -200,16 +200,6 @@ def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_th
     # Chat is where the page is
     assert browser.evaluate("document.getElementById('v3-go-chat').getAttribute('aria-current')") == "page"
     assert browser.evaluate("document.getElementById('v3-screens').getAttribute('aria-label')") == "Screens", "the Screens have a name for a screen reader (no visible title)"
-
-
-@pytest.mark.parametrize("size", SIZES)
-@pytest.mark.old_page
-def test_the_old_page_s_menu_is_as_it_was(served, browser, monkeypatch, size):
-    menu_at(browser, served, monkeypatch, size, v3=False)
-    m = browser.evaluate(ROWS)
-    assert m["heads"] == ["Session", "View"] or m["heads"] == ["View"], m["heads"]
-    assert m["tabs"] is True and m["searchInSide"] is True and m["searchInMenu"] is False, m
-    assert browser.evaluate("document.querySelector('script[src*=\"v3\"]') === null && !document.getElementById('v3-advanced')")
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
@@ -585,16 +575,6 @@ def test_v3_hides_thinking_and_tool_folds_with_show_tools_saved_true_and_leaves_
     assert prefs_of(served)["showTools"] is True, "the saved choice is not changed by the page at /v3"
 
 
-@pytest.mark.old_page
-def test_the_old_page_keeps_its_toggle_and_shows_the_folds_with_show_tools_saved_true(served, browser, monkeypatch):
-    put_pref(served, {"showTools": True})
-    menu_at(browser, served, monkeypatch, PHONE, v3=False)
-    assert wait_for(browser, "state.prefs.showTools === true", 10.0)
-    assert browser.evaluate("!document.body.classList.contains('hide-tools') && document.getElementById('show-tools').checked === true")
-    assert browser.evaluate("document.getElementById('show-tools').closest('label').getClientRects().length > 0"), "the toggle is in the old page's menu"
-    assert "none" not in browser.evaluate(FOLDS), "the folds are drawn on the old page"
-
-
 def test_a_screen_row_opens_its_view_in_place_and_closes_the_menu(served, browser, monkeypatch):
     menu_at(browser, served, monkeypatch, PHONE)
     browser.evaluate("window.__same = true; ''")
@@ -609,15 +589,7 @@ def test_a_screen_row_opens_its_view_in_place_and_closes_the_menu(served, browse
 
 
 # ── the cost ─────────────────────────────────────────────────────────────────
-OPEN_TIME = """(async () => { const frame = () => new Promise((r) => requestAnimationFrame(() => r())), out = [], btn = document.getElementById('top-menu-btn'), menu = document.getElementById('top-tools');
-  for (let i = 0; i < 10; i++) {
-    if (document.body.classList.contains('top-menu-open')) { setTopMenu(false); await frame(); await frame(); await new Promise((r) => setTimeout(r, 60)); }
-    const t0 = performance.now(); btn.click();
-    await frame(); menu.getBoundingClientRect(); await frame();
-    out.push(performance.now() - t0);
-  }
-  return out; })()"""
-# the same cost on /v3: the sidebar's entries open with the phone's drawer (the ☰ button) or, on a desktop, with the fold button unfolding the rail
+# the sidebar's entries open with the phone's drawer (the ☰ button) or, on a desktop, with the fold button unfolding the rail
 OPEN_TIME_V3 = """(async () => { const frame = () => new Promise((r) => requestAnimationFrame(() => r())), out = [], btn = document.getElementById('v3-rail-open'),
   fold = document.getElementById('v3-side-fold'), side = document.getElementById('sidebar'), phone = innerWidth <= 760;
   const shut = async () => { if (phone) { if (document.body.classList.contains('side-open')) setDrawer(false); } else if (fold.getAttribute('aria-expanded') === 'true') fold.click();
@@ -632,25 +604,23 @@ OPEN_TIME_V3 = """(async () => { const frame = () => new Promise((r) => requestA
 COUNT = "performance.getEntriesByType('resource').length"
 
 
-def best_open(browser, served, monkeypatch, size, v3, rounds: int = 3) -> float:
+def best_open(browser, served, monkeypatch, size, rounds: int = 3) -> float:
     """The fastest open in `rounds` page loads of 10 opens each. A busy machine only ever adds time to a sample, so the minimum is the cost of the page itself;
     a median or one load's figure moves with the load on the runner (23 ms against 6 ms was seen in CI on a loaded runner)."""
     best = []
     for _ in range(rounds):
-        open_at(browser, served, monkeypatch, ("/chat" if v3 else f"/s/{NAME}"), size, doc=api_chat())
+        open_at(browser, served, monkeypatch, "/chat", size, doc=api_chat())
         assert wait_for(browser, STRIP_UP, 15.0)
-        steady(browser, "#chat-pane") if v3 else time.sleep(1.5)
-        best.append(min(browser.evaluate(OPEN_TIME_V3 if v3 else OPEN_TIME)))
+        steady(browser, "#chat-pane")
+        best.append(min(browser.evaluate(OPEN_TIME_V3)))
     return min(best)
 
 
 @pytest.mark.parametrize("size", SIZES)
-@pytest.mark.old_page   # compares with the old page
-def test_opening_the_menu_takes_at_most_one_frame_more_than_at_the_root_and_costs_no_request(served, browser, monkeypatch, size):
-    old = best_open(browser, served, monkeypatch, size, False)
-    new = best_open(browser, served, monkeypatch, size, True)
-    print(f"menu open, fastest of 3 x 10 (ms): / {old:.1f}  /v3 {new:.1f}")
-    assert new <= old + 16.7, (old, new)
+def test_opening_the_menu_takes_at_most_three_frames_and_costs_no_request(served, browser, monkeypatch, size):
+    new = best_open(browser, served, monkeypatch, size)
+    print(f"menu open, fastest of 3 x 10 (ms): {new:.1f}")
+    assert new <= 50.0, new   # the sample itself waits two frames (about 33 ms); the bound is one frame more
     # open, open a tooltip, type in the box, close: no request goes out
     steady(browser, "#chat-pane")
     time.sleep(1.0)

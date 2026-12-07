@@ -201,29 +201,12 @@ def test_the_daily_overview_draws_the_fleet_line_and_the_count_with_the_agents_p
 
 
 # ── the Search page ──────────────────────────────────────────────────────────
-@pytest.mark.old_page   # compares with the old page
-def test_the_search_request_from_v3_carries_the_scope_and_the_background_box_and_the_old_page_s_does_not(served, browser, monkeypatch):
+def test_the_search_request_from_v3_carries_the_scope_and_the_background_box(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, "/v3/search?q=needle", False, ready="", scripts=[SEARCH_STUB])
     assert wait_for(browser, "window.__searchCalls.length >= 1", 20.0)
     url = browser.evaluate("window.__searchCalls[0]")
     assert "scope=all" in url and "back=1" in url and "front=1" in url and "sub=0" in url, url
     assert browser.evaluate("document.getElementById('se-back').checked") is True
-    page_at(browser, served, monkeypatch, "/search?q=needle", False, ready="", scripts=[SEARCH_STUB], peers=False)
-    assert wait_for(browser, "window.__searchCalls.length >= 1", 20.0)
-    old = browser.evaluate("window.__searchCalls[0]")
-    assert "scope" not in old and "back=0" in old and "front=1" in old, old
-    assert browser.evaluate("document.getElementById('se-back').checked") is False
-
-
-# ── the old page ─────────────────────────────────────────────────────────────
-@pytest.mark.old_page
-def test_the_old_page_has_no_gate_no_fleet_line_and_every_piece_in_it(served, browser, monkeypatch):
-    page_at(browser, served, monkeypatch, "/overview", False, ready="", peers=False)
-    assert wait_for(browser, "document.body.classList.contains('overview-open')", 20.0)
-    assert browser.evaluate("typeof window.SalaV3Advanced") == "undefined"
-    assert found(browser, ["#shell-btn", "#shell-drawer", "#menu-session", "#menu-view .tabs", "#overview-pane .ov-bar", "#ov-agents", "#ov-schedules", "#ov-machines", "#ov-usage"]) != []
-    assert browser.evaluate("document.getElementById('v3-fleet') === null && document.getElementById('v3-sec-fleet') === null")
-    assert browser.evaluate("(() => { const w = document.createTreeWalker(document, NodeFilter.SHOW_COMMENT); let n = 0; while (w.nextNode()) if (w.currentNode.data.startsWith('v3-advanced')) n++; return n; })()") == 0
 
 
 # -- the owner's accounts only (owner.py) ---------------------------------------------------

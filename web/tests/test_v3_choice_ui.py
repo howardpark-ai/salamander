@@ -22,7 +22,7 @@ import time
 
 import pytest
 
-from conftest import CHAT_READY, NAME, transcript_file
+from conftest import CHAT_READY, transcript_file
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import api_chat, code_transcript, open_page
 from helpers_question_card_ui import choice, multi
@@ -165,16 +165,6 @@ def test_a_stale_card_answers_nothing_and_says_so(served, browser, monkeypatch):
     # the card is drawn again from what the pane shows now: the new question, two options
     assert wait_for(browser, "document.querySelectorAll('#v3-choice > .q-card button.q-opt').length === 2", 5.0)
     assert browser.evaluate("window.__posts.length") == 1
-
-
-@WAITING
-@pytest.mark.old_page
-def test_the_old_page_keeps_the_card_at_the_end_of_the_thread_and_has_no_box(served, browser, monkeypatch):
-    open_v3(browser, served, monkeypatch, DESKTOP, choice(3), path="#s=" + NAME)
-    assert wait_for(browser, "!!document.querySelector('#chat > .q-card')", 20.0)
-    assert browser.evaluate("document.getElementById('v3-choice')") is None
-    assert browser.evaluate("document.getElementById('chat').lastElementChild.classList.contains('q-card')")
-    assert browser.evaluate("document.querySelectorAll('#chat > .q-card button.q-opt').length") == 3
 
 
 @WAITING

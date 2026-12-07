@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from conftest import CHAT_READY, NAME
+from conftest import CHAT_READY
 from sala_web import itempanel as IP
 from helpers_board_items_ui import wait_for
 from helpers_chat_onit_ui import MOVE_TAB, click, key
@@ -372,12 +372,6 @@ def test_the_focus_starts_on_the_back_button_and_tab_never_leaves_the_sheet(serv
     for _ in range(12):
         key(browser, "Tab", "Tab", 9)
         assert browser.evaluate("document.getElementById('v3-item').contains(document.activeElement) || document.activeElement.tagName === 'IFRAME' && document.getElementById('v3-item').contains(document.activeElement)"), browser.evaluate("document.activeElement.outerHTML.slice(0, 80)")
-
-
-@pytest.mark.old_page
-def test_the_old_page_has_no_sheet_and_no_item_layer(served, browser, monkeypatch):
-    open_v3(browser, served, monkeypatch, DESKTOP, path="#s=" + NAME)
-    assert browser.evaluate("({ sheet: document.getElementById('v3-item'), api: typeof window.SalaV3Item, scripts: document.querySelectorAll('script[src*=\"v3-item\"]').length })") == {"sheet": None, "api": "undefined", "scripts": 0}
 
 
 LINKED = {**ITEM, "brief": "The draft is on [canvas 7](https://board.example.test/team/canvas/7).",
