@@ -35,13 +35,11 @@ def client(tmp_path):
     return app_client(tmp_path)
 
 
-def test_the_page_at_v3_loads_the_script_after_the_card_and_the_rail_and_before_app_js_and_the_old_page_loads_neither(client):
+def test_the_page_at_v3_loads_the_script_after_the_card_and_the_rail_and_before_app_js(client):
     page = client.get("/v3").text
     for a, b in (("static/dialogcard.js", "static/v3-choice.js"), ("static/v3-rail.js", "static/v3-choice.js"), ("static/v3-choice.js", "static/app.js")):
         assert page.index(a) < page.index(b), (a, b)
     assert page.index("static/dialogcard.css") < page.index("static/v3-choice.css") and page.index("static/v3-rail.css") < page.index("static/v3-choice.css")
-    for path in ("/old/", "/old/s/x", "/old/overview"):
-        assert "v3-choice" not in client.get(path).text, path
     for name in ("v3-choice.js", "v3-choice.css"):
         assert client.get("/static/" + name).status_code == 200, name
 

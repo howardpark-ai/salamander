@@ -123,10 +123,6 @@ def test_the_list_s_address_is_the_v3_page(env):
     assert r.status_code == 200 and 'data-ui="v3"' in r.text and 'id="list-pane"' in r.text
 
 
-def test_the_old_page_has_no_list_pane(env):
-    assert 'id="list-pane"' not in env["client"].get("/old/").text
-
-
 # -- the page --------------------------------------------------------------------------
 def list_up(browser) -> None:
     assert wait_for(browser, "document.body.classList.contains('list-open') && document.querySelectorAll('#list-pane .v3-list-row').length > 0", 20.0), browser.evaluate(

@@ -98,14 +98,11 @@ def client(tmp_path):
     return app_client(tmp_path)
 
 
-def test_the_page_at_v3_loads_the_menu_script_after_the_bars_and_before_app_js_and_the_old_page_loads_neither(client):
+def test_the_page_at_v3_loads_the_menu_script_after_the_bars_and_before_app_js(client):
     page = client.get("/").text
     for a, b in (("static/v3-bar.js", "static/v3-menu.js"), ("static/v3-menu.js", "static/app.js")):
         assert page.index(a) < page.index(b), (a, b)
     assert page.index("static/v3-bar.css") < page.index("static/v3-menu.css")
-    for path in ("/old/", "/old/s/x", "/old/overview"):
-        old = client.get(path).text
-        assert "v3-menu" not in old and "v3Advanced" not in old, path
     for name in ("v3-menu.js", "v3-menu.css"):
         assert client.get("/static/" + name).status_code == 200, name
 

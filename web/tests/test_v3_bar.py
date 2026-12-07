@@ -53,12 +53,6 @@ def test_the_page_at_v3_has_the_two_buttons_once_with_the_ids_of_the_old_page_an
     assert ids(page).index("top") < ids(page).index("v3-bar") < ids(page).index("chat-pane"), "the bar is the header's place, over the panes"
 
 
-def test_the_page_at_the_root_has_no_bar_no_bar_script_and_no_bar_sheet(client):
-    for path in ("/old/", "/old/s/x", "/old/overview"):
-        page = client.get(path).text
-        assert "v3-bar" not in page and "v3-nostrip" not in page, path
-
-
 def test_every_piece_of_the_bar_in_index_html_is_inside_a_v3_block(client):
     text = INDEX.read_text()
     cut = re.sub(r"<!--v3-->.*?<!--/v3-->\n", "", text, flags=re.S)

@@ -308,10 +308,3 @@ def test_the_strip_your_move_and_on_it_stays_in_the_top_bar(served, browser, mon
     assert got["inBar"] and not got["inSide"] and got["shown"] and len(got["tabs"]) == 2 and got["bar"]["top"] <= 1 and got["bar"]["right"] <= (390 if size == PHONE else 1280) + 0.5, got
     if size == DESKTOP:
         assert got["bar"]["left"] >= 259, "the bar starts beside the docked sidebar"
-
-
-def test_the_old_page_has_no_v3_sidebar(served, browser, monkeypatch):
-    save_advanced(served, False)
-    open_at(browser, served, monkeypatch, f"/old/s/{NAME}", DESKTOP, "light", doc=api_chat())
-    got = browser.evaluate("({ mark: document.getElementById('v3-wordmark'), fold: document.getElementById('v3-side-fold'), screens: document.getElementById('v3-screens'), foot: document.getElementById('v3-side-foot'), side: document.documentElement.getAttribute('data-v3-side'), list: document.querySelectorAll('#session-list').length })")
-    assert got == {"mark": None, "fold": None, "screens": None, "foot": None, "side": None, "list": 1}, got

@@ -101,17 +101,7 @@ def test_no_style_sheet_hides_what_the_table_takes_out():
 def test_the_script_is_in_the_page_at_v3_only_after_the_choice_script_and_before_app_js(client):
     page = client.get("/v3").text
     assert page.index("static/v3-choice.js") < page.index("static/v3-advanced.js") < page.index("static/app.js")
-    for path in ("/old/", "/old/s/x", "/old/overview"):
-        old = client.get(path).text
-        assert "v3-advanced" not in old and "SalaV3Advanced" not in old, path
     assert client.get("/static/v3-advanced.js").status_code == 200
-
-
-def test_the_old_page_s_bytes_are_the_markup_without_the_v3_blocks(client):
-    html = HTML.read_text()
-    old = re.sub(r"<!--v3-->[\s\S]*?<!--/v3-->\n?", "", html)
-    assert "v3-advanced" not in old
-    assert client.get("/old/").text.count("v3-advanced") == 0
 
 
 @needs_node

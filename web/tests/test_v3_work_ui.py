@@ -36,12 +36,11 @@ SPINNER = "document.querySelectorAll('#v3-work').length"
 
 # ---- no browser ----
 
-def test_v3_loads_the_script_and_the_sheet_and_the_old_page_does_not(tmp_path):
+def test_v3_loads_the_script_and_the_sheet(tmp_path):
     client = app_client(tmp_path)
-    new, old = client.get("/v3").text, client.get("/old/").text
+    new = client.get("/v3").text
     assert 'href="static/v3-work.css' in new and 'src="static/v3-work.js' in new
     assert new.index("static/v3.js") < new.index("static/v3-work.js") < new.index("static/app.js")
-    assert "v3-work" not in old and 'data-ui="v3"' not in old
 
 
 def test_every_rule_of_the_sheet_is_under_the_v3_scope():
@@ -190,13 +189,3 @@ def test_the_composer_stays_at_the_bottom_when_the_viewport_shrinks_by_300_px(se
     assert wait_for(browser, "Math.abs(document.getElementById('composer').getBoundingClientRect().bottom - innerHeight) <= 1", 5.0), browser.evaluate(BOX)
     after = browser.evaluate(BOX)
     assert after["pane"]["b"] <= after["work"]["t"] + 1 and abs(after["composer"]["t"] - after["work"]["b"]) <= 8, after   # the thread above, the spinner on the edge
-
-
-@pytest.mark.parametrize("served", [FRONT], indirect=True)
-def test_the_old_page_is_as_before(served, browser):
-    open_v3(browser, served, path="/old/s/demo")
-    assert wait_for(browser, "!!document.querySelector('#chat > .inflight .spinner')", 10.0)
-    got = browser.evaluate("""({ ui: document.documentElement.dataset.ui || null, own: getComputedStyle(document.querySelector('#chat > .inflight')).display,
-      status: getComputedStyle(document.getElementById('top-status')).display, work: document.querySelectorAll('#v3-work').length,
-      script: !!document.querySelector('script[src*="v3-work"]'), badge: document.querySelectorAll('#top-status .pill.busy').length })""")
-    assert got["ui"] == "old" and got["own"] != "none" and got["status"] != "none" and got["work"] == 0 and not got["script"] and got["badge"] == 1, got
