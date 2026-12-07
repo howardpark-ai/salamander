@@ -19,7 +19,7 @@ moments. Missing keys read as empty.
                                                    anything else); `turn` is the turn the notice landed in. The same notice twice counts once (the earliest).
                                                    An end whose id is no launched work, an end dated before its launch, and an end flagged `waiting` (a notice that
                                                    says the agent waits on its own background work: it is not an end) are ignored.
-  replies   list of {uuid, ts, turn}               assistant lines of a turn; the digesting turn's reply is its first one at or after the end (by ts, then uuid).
+  replies   list of {uuid, ts, turn}               assistant lines of a turn; the digesting turn's replies are the ones at or after the end (by ts, then uuid); the first is the row's answer while none is drawn.
                                                    A reply the turn wrote before the notice (an answer in place for its own message) does not digest it, and an end
                                                    with no turn pairs with no reply.
   drawn     list of {uuid, ts}                     what chat-rendered.log says his screen drew (assistant and user uuids), and when.
@@ -30,11 +30,11 @@ Row life, per message of his that has work launched in its turn:
 
   open     work launched, no end yet
   working  some end came (or all did) and the turn that digests it has not replied yet
-  arrived  all work ended, the digesting turn's first reply is in the transcript and not drawn (the 11:25 gap)
-  closed   that first reply is drawn (kept visible for ANSWERED_KEEP seconds, then gone); a row older than KEEP_OPEN closes the same way
+  arrived  all work ended, the digesting turn has replied (at or after the end) and no such reply is drawn (the 11:25 gap)
+  closed   any such reply is drawn (the earliest drawn one is the row's answer) (kept visible for ANSWERED_KEEP seconds, then gone); a row older than KEEP_OPEN closes the same way
   stuck    a work failed or stopped with no reply yet, or the session is asleep or dead with no reply yet
 
-The digesting turn is the turn of the latest end; its reply is the first one written at or after that end. A message with no work launched in its turn makes no row (he was answered in place: the 13:43 case). Two asks in
+The digesting turn is the turn of the latest end; its replies are the ones written at or after that end. A message with no work launched in its turn makes no row (he was answered in place: the 13:43 case). Two asks in
 one turn give one row each, sharing the state of the turn's work.
 """
 
@@ -61,7 +61,7 @@ class Row:
     state: str                  # open, working, arrived, closed, stuck
     why: str = ""               # stuck: failed, stopped, dead, asleep; closed: drawn or aged
     since: float | None = None  # when the row entered its state, where a fact says so
-    answer: str = ""            # uuid of the digesting turn's first reply (arrived, closed)
+    answer: str = ""            # uuid of the digesting turn's first reply (arrived), or its earliest drawn one (closed)
     cross: str = ""             # open, working: "agree", "differs" or "" (the G1 record's `background` against the computed work)
 
 
@@ -146,16 +146,18 @@ def _row(m, work, ends, replies, drawn, state, background, now):
     pending = len(mine) < len(work)
     bad = [e for e in mine if e.get("status") in BAD_ENDS]
     digest = None if pending else max(mine, key=lambda e: (e.get("ts", 0), e.get("id", "")))
-    reply = None
+    after = []
     if digest is not None and digest.get("turn") is not None:
-        reply = next((r for r in replies.get(digest["turn"], ()) if r.get("ts", 0) >= digest.get("ts", 0)), None)
+        after = [r for r in replies.get(digest["turn"], ()) if r.get("ts", 0) >= digest.get("ts", 0)]
+    reply = after[0] if after else None
 
     if reply is not None:
-        at = drawn.get(reply["uuid"])
-        if at is not None:
+        seen = [(drawn[r["uuid"]], r["uuid"]) for r in after if r.get("uuid") in drawn]
+        if seen:
+            at, uuid = min(seen)
             if now - at >= ANSWERED_KEEP:
                 return None
-            return Row(mid, text, CLOSED, "drawn", at, reply["uuid"])
+            return Row(mid, text, CLOSED, "drawn", at, uuid)
         if now - m.get("ts", 0) >= KEEP_OPEN:
             return _aged(mid, text, m, now, reply["uuid"])
         return Row(mid, text, ARRIVED, "", reply.get("ts"), reply["uuid"])

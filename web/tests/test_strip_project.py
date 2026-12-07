@@ -389,3 +389,60 @@ def test_a_word_for_a_thing_before_a_number_is_no_item(text):
 
 def test_a_stoplist_word_does_not_hide_a_real_item_in_the_same_text():
     assert SP.names_item("issue#4 is about demo#12")
+
+
+# --- a row closes when any reply of its digesting turn is drawn -----------------------------------------------------------------------------------------------
+def _two_replies(**kw):
+    return facts(
+        messages=[msg("m1", 0)],
+        launched=[work("tu1", 1, "m1")],
+        ends=[end("tu1", 5, "n1")],
+        replies=[reply("a-first", 5.1, "n1"), reply("a-second", 5.2, "n1")],
+        **kw,
+    )
+
+
+def test_only_the_second_reply_of_the_turn_is_drawn_and_the_row_closes():
+    f = _two_replies(drawn=[drawn("a-second", 9)])
+    assert shape(SP.project(f, at(8))) == [("m1", "arrived", "")]
+    row = SP.project(f, at(9.5))[0]
+    assert (row.state, row.why, row.answer, row.since) == ("closed", "drawn", "a-second", at(9))
+    assert SP.project(f, at(9 + SP.ANSWERED_KEEP / MIN + 1)) == []
+
+
+def test_the_first_reply_never_drawn_and_a_later_reply_drawn_closes_the_row():
+    # A notice starts the turn; its first reply is never drawn, a later in-place answer to the same message is.
+    f = facts(
+        messages=[msg("m1", 0)],
+        launched=[work("tu1", 1, "m1")],
+        ends=[end("tu1", 5, "m1")],
+        replies=[reply("a-notice", 5.1, "m1"), reply("a-place", 8, "m1")],
+        drawn=[drawn("a-place", 8.5)],
+    )
+    assert shape(SP.project(f, at(8.2))) == [("m1", "arrived", "")]
+    assert shape(SP.project(f, at(9))) == [("m1", "closed", "drawn")]
+
+
+def test_no_reply_of_the_turn_drawn_leaves_the_row_arrived():
+    f = _two_replies(drawn=[drawn("other-turn", 9)])
+    for minute in (6, 60, 600):
+        row = SP.project(f, at(minute))[0]
+        assert (row.state, row.answer) == ("arrived", "a-first")
+
+
+def test_a_reply_drawn_before_the_end_does_not_close_the_row():
+    f = facts(
+        messages=[msg("m1", 0)],
+        launched=[work("tu1", 1, "m1")],
+        ends=[end("tu1", 5, "m1")],
+        replies=[reply("a-early", 2, "m1"), reply("a-late", 5.5, "m1")],
+        drawn=[drawn("a-early", 3)],
+    )
+    row = SP.project(f, at(8))[0]
+    assert (row.state, row.answer) == ("arrived", "a-late")
+
+
+def test_when_several_replies_are_drawn_the_earliest_draw_names_the_answer():
+    f = _two_replies(drawn=[drawn("a-first", 12), drawn("a-second", 9)])
+    row = SP.project(f, at(13))[0]
+    assert (row.state, row.answer, row.since) == ("closed", "a-second", at(9))
