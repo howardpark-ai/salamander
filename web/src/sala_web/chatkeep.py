@@ -25,6 +25,13 @@ recognize counts as delivered):
     opens with the owner's mark still shows). Such a turn is not counted either (chatturns.kept_today skips `Turn.task`), so the count stays the number
     of lines. Only this view drops it; the transcript file and every other session's reads keep it.
 
+THE PLAIN VIEW (Keeper(plain=True), the transcript and stream reads with ?all=1: the session's own address, every turn). It draws every row the plain read of any
+session draws (no kept line, no mark taken off, no cards), in the same whole-turn pages, with two kinds of reply left out of a turn the owner did not start: the stub
+(is_stub, and not in a scheduled turn) and a reply a Stop hook refused, which the transcript records as the assistant line right before a `Stop hook feedback:` line
+(the line classify_user calls a continuation). A reply that opens with the owner's mark, and any reply of a scheduled turn, is drawn at once. Any other reply of such
+a turn is held until the next line that says anything (a hook line drops it, any other line lets it go); the stream lets it go after one idle look (Keeper.flush).
+A turn the owner started is drawn whole, refused replies included.
+
 One state machine does all of it (Keeper), fed the transcript's lines in FILE order, so a page of history, an older page, a page around a Search
 result and the live stream agree. A read starts from a point where no turn is open (just after a closing reply, found by looking back), and pages
 hold whole turns, so a page never cuts a turn in two and the cursor of an older page is always the start of a turn. A line that belongs to no turn
@@ -49,6 +56,8 @@ from . import transcript as TR
 
 KEPT = "kept"
 STUB = "No response requested."   # a reply of this text alone (trimmed, no image or other block) of a turn the owner did not start is not drawn and not counted
+STUB_KO = "\uc694\uccad\ubc1b\uc740 \uc751\ub2f5\uc740 \uc5c6\uc2b5\ub2c8\ub2e4."   # the Korean sentence for "No response requested."; the repo keeps Hangul out of source files by rule, so it is written as escapes
+STUBS = (STUB, STUB_KO)
 _REASON = r"(?:[,:].*)?"
 _WRITEUP = re.compile(r"Write-up:(?:\s*|\s*none" + _REASON + ")")
 _BOARD = re.compile(r"Board:(?:\s*|\s*(?:no change|updated)" + _REASON + ")")
@@ -56,12 +65,12 @@ _BULLET = re.compile(r"- (?:[A-Za-z0-9_-]+#)?\d+: (?:no change|updated)" + _REAS
 
 
 def is_stub(text: str) -> bool:
-    """Whether a reply is the stub and nothing a reader needs: `No response requested.` and, besides it, only the footer a Stop hook has the session
+    """Whether a reply is the stub and nothing a reader needs: `No response requested.` (or its Korean form, STUB_KO) and, besides it, only the footer a Stop hook has the session
     append, in its known shapes: `Write-up: none` (then end of line, or `,`/`:` and a reason); `Board: no change|updated` (same ending); a bare
     `Board:` with `- <item id>: no change|updated, <reason>` bullets under it (an id is `<name>#<number>` or a number). Blank lines are ignored. Any
     other line, a `Write-up:` that says anything but none, or a bullet with no `Board:` line above it, is a reply and shows. The one place that decides it."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    if not lines or lines[0] != STUB:
+    if not lines or lines[0] not in STUBS:
         return False
     board = False
     for ln in lines[1:]:
@@ -129,7 +138,9 @@ class Keeper:
     order: display messages (as transcript.parse_line makes them) and kept lines (a role "kept" message, which replaces an earlier one with its
     uuid, or {"gone": true}, which withdraws it). `turn` counts the turns started so far (a page groups its messages by it)."""
 
-    def __init__(self, session_id: str, owner: str):
+    def __init__(self, session_id: str, owner: str, plain: bool = False):
+        self.plain = plain              # the plain view (module docstring): every row, less the stubs and the refused replies of a turn the owner did not start
+        self.pending: list[dict] = []   # plain: the reply of a turn the owner did not start, held until the next line shows whether a Stop hook refused it
         self.sid = session_id
         self.mark = CT._mark_re(owner)
         self.by: str | None = None      # who started the turn the transcript is in: "human", "other", or None before the first
@@ -147,6 +158,8 @@ class Keeper:
         m = TR.parse_line(d, self.sid)
         if m is None:
             return []
+        if self.plain:
+            return [m]
         if m["role"] == "assistant":
             _strip_mark(m, self.mark)
             if not m["blocks"]:
@@ -179,6 +192,26 @@ class Keeper:
         k = self.kept
         return _kept_msg(k["uuid"], k["ts"], k["kept"]["src"], k["kept"]["what"], k["kept"]["did"], k["kept"]["open"])
 
+    def settle(self, d: dict) -> list[dict]:
+        """Plain view: what the held reply becomes as line `d` comes: dropped when `d` is the Stop hook's feedback (the reply was refused), let go when `d` is
+        any other user or assistant line that starts, continues or answers something, kept when `d` says nothing (an attachment, a tool result). Call it before feed."""
+        if not self.pending:
+            return []
+        if d.get("type") != "assistant":
+            e = CT.classify_user(d)
+            if e is None:
+                return []
+            hook = d.get("type") == "user" and d.get("isMeta") is True and d.get("origin") is None     # the feedback line is a meta user line with no origin
+            if hook and e["by"] == "other" and e.get("cont") and e["text"].startswith(CT._CONTINUATION_TEXT):
+                self.pending = []
+                return []
+        return self.flush()
+
+    def flush(self) -> list[dict]:
+        """Plain view: the held reply, now that nothing refused it."""
+        out, self.pending = self.pending, []
+        return out
+
     # -- one line ----------------------------------------------------------
     def feed(self, d: dict, strict: bool = False) -> list[dict]:
         if not isinstance(d, dict):
@@ -188,7 +221,7 @@ class Keeper:
             return self._assistant(d, strict)
         e = CT.classify_user(d)
         if e is None:     # a tool result, a command's own output, a sidechain or a summary: part of the turn it is in
-            out = [] if self.by == "other" else self._shown(d)
+            out = [] if self.by == "other" and not self.plain else self._shown(d)
             self._bang_end(d)
             return out
         self.bang, self.stopped = self.open if e.get("bang") else None, False
@@ -206,12 +239,17 @@ class Keeper:
         # delivered: it joins an open turn, goes on a closed one as a hook's follow-up, or starts a hidden turn
         task = e["src"].get("kind") == "task"      # a background task's notice: drawn nowhere in this view
         if self.open:
-            return [] if self.by == "other" or task else self._shown(d)
+            return [] if (self.by == "other" or task) and not self.plain else self._shown(d)
         if e.get("cont") and self.by is not None and self.replies:
             self.open = True
-            return [] if self.by == "other" else self._shown(d)
+            return [] if self.by == "other" and not self.plain else self._shown(d)
+        if self.plain and e.get("cont") and self.by is None and e["text"].startswith(CT._CONTINUATION_TEXT):
+            self._start("human")      # a page that starts at a hook's line (after a closing reply): the turn it belongs to began earlier, and nothing says it was not the owner's
+            return self._shown(d)
         self._start("other")
         self.scheduled = bool(e.get("scheduled"))
+        if self.plain:
+            return self._shown(d)
         if task or self.scheduled:
             return []          # a hidden turn with no kept line (and no count: chatturns.kept_today); its reply for the owner still shows
         uuid = e.get("uuid") or f"kept-{e.get('ts') or self.turn}"
@@ -222,12 +260,19 @@ class Keeper:
     def _assistant(self, d: dict, strict: bool) -> list[dict]:
         r = CT.reply_of(d, strict)
         if r is None:                                  # a tool call, narration, an empty or unfinished line: part of the turn it is in
-            return [] if self.by == "other" else self._shown(d)
+            return [] if self.by == "other" and not self.plain else self._shown(d)
         self.open = False
         self.replies += 1
         if self.by != "other":
             return self._shown(d)
         text = CT.unlabeled(r["text"])
+        if self.plain:
+            if self.scheduled or (self.mark.match(text) and self.mark.sub("", text, count=1).strip()):
+                return self._shown(d)
+            if is_stub(text) and _text_only(d["message"]["content"]):
+                return []
+            self.pending = self._shown(d)
+            return []
         if is_stub(text) and _text_only(d["message"]["content"]):
             # the session's "nothing to say" to a peer or a task: no message, so no row and no unread count; the kept line, if one stands, closes
             if self.kept is None or self.owned:
@@ -333,8 +378,8 @@ def _fold(items: list[dict], by_kept: dict, off: int, turn: int, m: dict) -> Non
     items.append(it)
 
 
-def _scan(path: Path, sid: str, owner: str, start: int, end: int, strict: bool, keeper: Keeper | None = None) -> tuple[list[dict], Keeper]:
-    kp = keeper or Keeper(sid, owner)
+def _scan(path: Path, sid: str, owner: str, start: int, end: int, strict: bool, keeper: Keeper | None = None, plain: bool = False) -> tuple[list[dict], Keeper]:
+    kp = keeper or Keeper(sid, owner, plain)
     items: list[dict] = []
     by_kept: dict = {}
     tstart: dict[int, int] = {}
@@ -342,10 +387,17 @@ def _scan(path: Path, sid: str, owner: str, start: int, end: int, strict: bool, 
         d = _decode(line)
         if d is None:
             continue
-        out = kp.feed(TR.as_delivered(path, off, d), strict)
+        d = TR.as_delivered(path, off, d)
         tstart.setdefault(kp.turn, off)       # every message of a turn is at the turn's start: a page's cursor is the start of a turn, never the middle of one
+        for m in kp.settle(d):                # plain: a held reply goes (or is dropped) before the line that follows it, in the turn it is in
+            _fold(items, by_kept, tstart[kp.turn], kp.turn, m)
+        out = kp.feed(d, strict)
+        tstart.setdefault(kp.turn, off)
         for m in out:
             _fold(items, by_kept, tstart[kp.turn], kp.turn, m)
+    if keeper is None:                        # a read of its own ends with what it holds; the stream's keeper lets it go at its next idle look
+        for m in kp.flush():
+            _fold(items, by_kept, tstart.get(kp.turn, start), kp.turn, m)
     return [it for it in items if it["m"] is not None], kp
 
 
@@ -360,14 +412,14 @@ def _groups(items: list[dict]) -> list[list[dict]]:
 
 
 def read_back(path: Path, sid: str, owner: str, end: int, n: int, strict: bool = False,
-              max_bytes: int = SCAN_MAX) -> tuple[list[dict], int, Keeper]:
+              max_bytes: int = SCAN_MAX, plain: bool = False) -> tuple[list[dict], int, Keeper]:
     """The last `n` or more messages that end before byte `end` (a line's start), in whole turns, the cursor of the next older page (the start of
     the first turn taken; 0 when the file's start is in) and the Keeper in the state it reaches at `end`."""
     window = WINDOW_FIRST
     while True:
         want = max(0, end - window)
         b = _sync(path, want)
-        items, kp = _scan(path, sid, owner, b, end, strict)
+        items, kp = _scan(path, sid, owner, b, end, strict, plain=plain)
         groups = _groups(items)
         taken: list[list[dict]] = []
         count = 0
@@ -387,22 +439,22 @@ def read_back(path: Path, sid: str, owner: str, end: int, n: int, strict: bool =
         window *= 2
 
 
-def read_tail_page(path: Path, sid: str, owner: str, n: int, strict: bool = False) -> tuple[list[dict], int, int, Keeper]:
+def read_tail_page(path: Path, sid: str, owner: str, n: int, strict: bool = False, plain: bool = False) -> tuple[list[dict], int, int, Keeper]:
     """(messages, cursor, end, keeper): the page the stream's reset and GET transcript send; `end` is where the live stream goes on from."""
     end = TR.complete_end(path)
-    msgs, cursor, kp = read_back(path, sid, owner, end, n, strict)
+    msgs, cursor, kp = read_back(path, sid, owner, end, n, strict, plain=plain)
     return msgs, cursor, end, kp
 
 
-def read_before(path: Path, sid: str, owner: str, before: object, n: int, strict: bool = False) -> tuple[list[dict], int, bool]:
+def read_before(path: Path, sid: str, owner: str, before: object, n: int, strict: bool = False, plain: bool = False) -> tuple[list[dict], int, bool]:
     """An older page: (messages, the new cursor, whether the file's start is in). A bad cursor raises TR.BadCursor."""
     end = TR.check_cursor(path, before)
-    msgs, cursor, _ = read_back(path, sid, owner, end, n, strict)
+    msgs, cursor, _ = read_back(path, sid, owner, end, n, strict, plain=plain)
     return msgs, cursor, cursor == 0
 
 
 def read_fwd(path: Path, sid: str, owner: str, start: int, n: int, strict: bool = False,
-             max_bytes: int = SCAN_MAX) -> tuple[list[dict], int, int]:
+             max_bytes: int = SCAN_MAX, plain: bool = False) -> tuple[list[dict], int, int]:
     """The `n` or more messages from byte `start` on (a turn's start), in whole turns: (messages, the cursor to go on from, the end of the
     complete lines). The cursor is the start of the first turn left out, or the end when the file's end is in."""
     end = TR.complete_end(path)
@@ -410,7 +462,7 @@ def read_fwd(path: Path, sid: str, owner: str, start: int, n: int, strict: bool 
     while True:
         stop = min(end, start + window)
         b = _sync(path, start)
-        items, _kp = _scan(path, sid, owner, b, stop, strict)
+        items, _kp = _scan(path, sid, owner, b, stop, strict, plain=plain)
         items = [it for it in items if it["off"] >= start]
         groups = _groups(items)
         reached = stop >= end
@@ -433,24 +485,24 @@ def read_fwd(path: Path, sid: str, owner: str, start: int, n: int, strict: bool 
         window *= 2
 
 
-def read_after(path: Path, sid: str, owner: str, after: object, n: int, strict: bool = False) -> tuple[list[dict], int, bool]:
+def read_after(path: Path, sid: str, owner: str, after: object, n: int, strict: bool = False, plain: bool = False) -> tuple[list[dict], int, bool]:
     start = TR.check_cursor(path, after)
-    msgs, cursor, end = read_fwd(path, sid, owner, start, n, strict)
+    msgs, cursor, end = read_fwd(path, sid, owner, start, n, strict, plain=plain)
     return msgs, cursor, cursor >= end
 
 
-def read_around(path: Path, sid: str, owner: str, at: object, n: int, strict: bool = False) -> dict:
+def read_around(path: Path, sid: str, owner: str, at: object, n: int, strict: bool = False, plain: bool = False) -> dict:
     """A page around the line that starts at byte `at` (a Search result's pos), whole turns: the turn the line is in, older ones before it and
     newer ones after it, with the cursors and flags GET transcript?around= gives."""
     at = TR.check_cursor(path, at)
     b = _sync(path, at)
     # the start of the turn `at` is in: the last message at or before it (a line that shows nothing is in the turn the last message before it started)
-    items, _kp = _scan(path, sid, owner, b, min(TR.complete_end(path), at + 1 + (1 << 20)), strict)
+    items, _kp = _scan(path, sid, owner, b, min(TR.complete_end(path), at + 1 + (1 << 20)), strict, plain=plain)
     first = [it["off"] for g in _groups(items) for it in g[:1] if it["off"] <= at]
     t = first[-1] if first else b
     half = max(1, n // 2)
-    older, before, _ = read_back(path, sid, owner, t, half, strict)
-    newer, after, end = read_fwd(path, sid, owner, t, max(1, n - len(older)), strict)
+    older, before, _ = read_back(path, sid, owner, t, half, strict, plain=plain)
+    newer, after, end = read_fwd(path, sid, owner, t, max(1, n - len(older)), strict, plain=plain)
     return {"messages": older + newer, "before": before, "start": before == 0, "after": after, "end": after >= end}
 
 

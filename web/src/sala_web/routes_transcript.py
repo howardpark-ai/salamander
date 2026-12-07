@@ -62,8 +62,8 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
         after = request.query_params.get("after")
         if sum(x is not None for x in (before, around, after)) > 1:
             return _err(400, "give one of before, around and after")
-        if _keeps_back(request, s):   # the chat session's chat view: the turns its owner did not start are kept back (chatkeep.py), the same pages otherwise
-            return await _chat_transcript_reply(s, path, n, before, around, after, request.headers.get("host", ""))
+        if _is_chat(s):   # the chat session: its chat view keeps back the turns its owner did not start, its plain view (?all=1) draws them less the stubs and refused replies (chatkeep.py)
+            return await _chat_transcript_reply(s, path, n, before, around, after, request.headers.get("host", ""), _plain_view(request))
         # a page around a line (a Search result's pos) or after a cursor a page gave: a byte offset into this session's own
         # transcript, checked as `before` is; `after` is the cursor for the next newer page, `end` that the live end is in
         if around is not None:
@@ -94,31 +94,33 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
     def _is_chat(s: S.Session) -> bool:
         return bool(s.name) and s.name == chat_session()
 
-    def _keeps_back(request: Request, s: S.Session) -> bool:
-        """The chat session's reads keep back the turns its owner did not start, unless the page asks for every turn (?all=1: the plain session view at /v3/s/<name>)."""
-        return _is_chat(s) and request.query_params.get("all") != "1"
+    def _plain_view(request: Request) -> bool:
+        """The page asks for every turn of the chat session (?all=1: the plain session view at /v3/s/<name>): the turns its owner did not start are drawn, less the
+        stubs and the replies a Stop hook refused (chatkeep.Keeper, plain)."""
+        return request.query_params.get("all") == "1"
 
-    async def _chat_transcript_reply(s: S.Session, path: Path, n: int, before, around, after, host: str = "") -> Response:
+    async def _chat_transcript_reply(s: S.Session, path: Path, n: int, before, around, after, host: str = "", plain: bool = False) -> Response:
         """_transcript_reply for the chat session: the same JSON, from chatkeep (whole turns per page, a hidden turn one "kept" message), a reply that links a
-        mockup page of this site or a claude.ai artifact carrying its `cards` (chatkeep.with_cards)."""
+        mockup page of this site or a claude.ai artifact carrying its `cards` (chatkeep.with_cards). `plain`: the plain view's read (no kept line, no cards)."""
         owner, strict = owner_name(), s.status in ("busy", "waiting")
+        cards = (lambda msgs: None) if plain else (lambda msgs: CK.with_cards(msgs, host))
         try:
             if around is not None:
-                d = await run_in_threadpool(CK.read_around, path, s.session_id, owner, around, n, strict)
-                await run_in_threadpool(CK.with_cards, d["messages"], host)
+                d = await run_in_threadpool(CK.read_around, path, s.session_id, owner, around, n, strict, plain)
+                await run_in_threadpool(cards, d["messages"])
                 d["messages"] = OB.tap_view(d["messages"])
                 return JSONResponse({"session": s.to_json(), **d})
             if after is not None:
-                msgs, cursor, at_end = await run_in_threadpool(CK.read_after, path, s.session_id, owner, after, n, strict)
-                await run_in_threadpool(CK.with_cards, msgs, host)
+                msgs, cursor, at_end = await run_in_threadpool(CK.read_after, path, s.session_id, owner, after, n, strict, plain)
+                await run_in_threadpool(cards, msgs)
                 return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "after": cursor, "end": at_end})
             if before is None:
-                msgs, cursor, off, _kp = await run_in_threadpool(CK.read_tail_page, path, s.session_id, owner, n, strict)
-                await run_in_threadpool(CK.with_cards, msgs, host)
+                msgs, cursor, off, _kp = await run_in_threadpool(CK.read_tail_page, path, s.session_id, owner, n, strict, plain)
+                await run_in_threadpool(cards, msgs)
                 return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "offset": off, "path": str(path),
                                      "before": cursor, "start": cursor == 0})
-            msgs, cursor, at_start = await run_in_threadpool(CK.read_before, path, s.session_id, owner, before, n, strict)
-            await run_in_threadpool(CK.with_cards, msgs, host)
+            msgs, cursor, at_start = await run_in_threadpool(CK.read_before, path, s.session_id, owner, before, n, strict, plain)
+            await run_in_threadpool(cards, msgs)
         except TR.BadCursor as e:
             return _err(400, str(e))
         return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": at_start})
@@ -153,7 +155,8 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
             # given (None: the page shows nothing); live_every = seconds between two captures (slow again after three looks
             # that find nothing though the record says a command runs, a stale record)
             bang: dict | None = None
-            keeper: CK.Keeper | None = None   # the chat session's state (chatkeep.py): the turns its owner did not start are kept back (not with ?all=1)
+            plain = _plain_view(request)
+            keeper: CK.Keeper | None = None   # the chat session's state (chatkeep.py): the turns its owner did not start are kept back (with ?all=1: drawn, less stubs and refused replies)
             pane: str | None = None
             live_sent: dict | None = None
             last_live = 0.0
@@ -178,10 +181,11 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
                         s = cur
                         path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
                         if path is not None:
-                            if _keeps_back(request, s):
+                            if _is_chat(s):
                                 msgs, cursor, off, keeper = await run_in_threadpool(
-                                    CK.read_tail_page, path, s.session_id, owner_name(), TAIL_N, status in ("busy", "waiting"))
-                                await run_in_threadpool(CK.with_cards, msgs, host)
+                                    CK.read_tail_page, path, s.session_id, owner_name(), TAIL_N, status in ("busy", "waiting"), plain)
+                                if not plain:
+                                    await run_in_threadpool(CK.with_cards, msgs, host)
                             else:
                                 keeper = None
                                 msgs, cursor, off = await run_in_threadpool(TR.read_tail_page, path, s.session_id, TAIL_N)
@@ -207,7 +211,8 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
                         before = off
                         if keeper is not None:
                             msgs, off = await run_in_threadpool(CK.read_from, path, keeper, off, status in ("busy", "waiting"))
-                            await run_in_threadpool(CK.with_cards, msgs, host)
+                            if not plain:
+                                await run_in_threadpool(CK.with_cards, msgs, host)
                         else:
                             msgs, off = await run_in_threadpool(TR.read_from, path, s.session_id, off)
                         if msgs:
@@ -215,6 +220,9 @@ def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> li
                         if off > before:
                             bang = await run_in_threadpool(TR.bang_scan, path, before, off, bang)
                             live_every, idle_looks = LIVE_EVERY if bang else LIVE_LOOK_EVERY, 0
+                    elif keeper is not None and keeper.pending:
+                        # the plain view held a reply of a turn its owner did not start, in case a Stop hook refuses it in the next line; none came in a look: it is drawn
+                        yield ev("append", {"messages": OB.tap_view(keeper.flush())})
                 if now - last_live >= live_every:
                     last_live = now
                     pane = pane or await _own_pane(s)
