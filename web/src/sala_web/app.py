@@ -41,11 +41,11 @@ from . import yourmove as YM
 from . import previewpanel as CVP
 from . import itempanel as IP
 from . import wheresight as WS
-from . import colors as CLR
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
 from . import routes_debug
+from . import routes_item
 from . import routes_prefs
 from . import routes_shell
 from .appstate import AppState
@@ -731,11 +731,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         state = LN.state_of(record, row, refused)
         return JSONResponse({"lane": canonical, "record": record, "state": state, "error": error},
                             headers={"Cache-Control": "no-store"})
-
-    async def get_board_items(request: Request) -> Response:
-        # the live sessions' names are the keys the board knows them by (the pane name, as the sidebar lists them)
-        live = await run_in_threadpool(_live_and_sleeping)   # a sleeping session still has its items
-        return JSONResponse(await st.board.get([s.name for s in live]), headers={"Cache-Control": "no-store"})
 
     def _session(request: Request) -> S.Session | None:
         try:
@@ -2617,52 +2612,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         status, out = PP.failure(rep, "agent")
         return JSONResponse(out, status_code=status)
 
-    # One board item for the v3 item panel (itempanel.py); nothing in either page calls it yet. GET only (the router answers 405 to
-    # the rest); the key is checked before it reaches a URL, so a bad one costs no request to the board.
-    async def get_v3_item(request: Request) -> Response:
-        status, body = await run_in_threadpool(st.item_reader.read, request.path_params["key"], request.query_params.get("ref"), request.query_params.get("home") == "1")
-        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
-    # One canvas for the item sheet's inline view (previewpanel.py), read from the board of the item named by ?ref= (the home board with none).
-    async def get_v3_canvas(request: Request) -> Response:
-        status, body = await run_in_threadpool(st.canvas_reader.read, request.path_params["n"], request.query_params.get("ref"), request.query_params.get("home") == "1")
-        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
-    # The color tool's saved combinations (colors.py; the panel is the pinned static/colortool.js): proxied to stackshot's one list with sala's
-    # pass (or this machine's token) and the label sala-web, which this server sets (the browser sends a name and the 14 colors, or an id); not
-    # cached; every answer is the list or {"error", "field"}
-    def colors_reply(status: int, body: dict) -> Response:
-        return JSONResponse(body, status_code=status, headers={"Cache-Control": "no-store"})
-
-    async def colors_body(request: Request) -> object:
-        body = await read_json_post(request)
-        if isinstance(body, Response):      # the origin, type, size and JSON guards answer as {"ok", "error"}: this page's shape is {"error", "field"}
-            try:
-                msg = json.loads(body.body).get("error") or "bad request"
-            except ValueError:
-                msg = "bad request"
-            return colors_reply(body.status_code, {"error": msg, "field": None})
-        return body
-
-    async def get_colors_combos(request: Request) -> Response:
-        return colors_reply(*CLR.answer(await run_in_threadpool(st.color_calls.list)))
-
-    async def post_colors_combos(request: Request) -> Response:
-        body = await colors_body(request)
-        if isinstance(body, Response):
-            return body
-        req = CLR.validate_save(body)
-        if isinstance(req, tuple):
-            return colors_reply(*req)
-        return colors_reply(*CLR.answer(await run_in_threadpool(st.color_calls.save, req)))
-
-    async def post_colors_combos_delete(request: Request) -> Response:
-        body = await colors_body(request)
-        if isinstance(body, Response):
-            return body
-        req = CLR.validate_delete(body)
-        if isinstance(req, tuple):
-            return colors_reply(*req)
-        return colors_reply(*CLR.answer(await run_in_threadpool(st.color_calls.delete, req)))
-
     async def spawn_status(request: Request) -> Response:
         # Not behind owned(): POST /api/wake is open to every account, so its page follows the wake here. An account that is not the owner
         # reads a wake operation's state and result and nothing else; every other case (no op id, a bad id, no such op, another verb) is 403.
@@ -2848,12 +2797,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/usage/replies", owned(get_usage_replies)),
         Route("/api/search", get_search),
         Route("/api/lanes/{lane}", owned(get_lane)),
-        Route("/api/board-items", get_board_items),
-        Route("/api/v3/item/{key:path}", get_v3_item, methods=["GET"]),
-        Route("/api/v3/canvas/{n}", get_v3_canvas, methods=["GET"]),
-        Route("/api/colors/combos", get_colors_combos),
-        Route("/api/colors/combos", post_colors_combos, methods=["POST"]),
-        Route("/api/colors/combos/delete", post_colors_combos_delete, methods=["POST"]),
+        *routes_item.routes(st, _live_and_sleeping, read_json_post),   # the board items, v3 item and canvas, color combos (routes_item.py)
         Route("/api/s/{pid:int}/transcript", get_transcript),
         Route("/api/sleeping/{name}/transcript", get_sleeper_transcript),
         Route("/api/s/{pid:int}/stream", stream),
