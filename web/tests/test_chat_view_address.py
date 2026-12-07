@@ -176,7 +176,7 @@ def test_all_asks_every_turn_of_the_chat_session_in_every_kind_of_read(served, m
     write(path, scenario())
     base = f"{served['url']}/api/s/{pid()}/transcript"
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-    plain = {q: get_json(f"{base}?{q}") for q in ("n=200", "around=0&n=6", "after=0&n=1000")}   # any other session's read: the whole thread
+    plain = {q: get_json(f"{base}?{q}") for q in ("n=200", "around=0&n=200", "after=0&n=1000")}   # any other session's read: the whole thread (n large: the plain view's pages hold whole turns, so a small n may give a few rows more)
     assert not kept(plain["n=200"]["messages"]) and "Checking." in json.dumps(plain["n=200"]["messages"])
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     # the chat view: no flag, the turns are kept back

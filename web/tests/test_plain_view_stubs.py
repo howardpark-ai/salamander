@@ -1,0 +1,211 @@
+"""The chat session's plain view (the transcript and stream read with `?all=1`) draws every row it always drew, but in a turn its owner did not start it leaves out
+the model's empty-reply stub (English `No response requested.` or its Korean form, alone or with only the Stop hook's footer) and a reply a Stop hook refused (the
+assistant line right before a `Stop hook feedback:` line of the same turn). A reply that opens with the owner's mark, or any reply of a scheduled turn, stays. A turn
+the owner started is untouched. The rule is chatkeep's own (Keeper with plain=True: the same turn-start classification and is_stub); the chat view is unchanged.
+
+What a wrong answer costs: a phone view that shows "No response requested." under every task notice, or the same reply twice (refused, then rewritten).
+Fixtures are synthetic; the names are invented."""
+
+from __future__ import annotations
+
+import json
+import shutil
+
+import pytest
+
+from conftest import NAME, transcript_file
+from sala_web import chatkeep as CK
+from sala_web import transcript as TR
+from test_chatkeep import SID, get_json, pid, texts, write
+from test_chatturns import OWNER, assistant, human, peer, tool_result, ts, _id
+
+EN = "No response requested."
+KO = "요청받은 응답은 없습니다."
+FOOTER = "Write-up: none, nothing to write\nBoard: no change"
+
+
+@pytest.fixture(autouse=True)
+def _rm_tmp(tmp_path):
+    yield
+    shutil.rmtree(tmp_path, ignore_errors=True)
+
+
+def task(minute=0):
+    return {"type": "user", "uuid": _id(), "timestamp": ts(minute), "origin": {"kind": "task-notification"},
+            "message": {"role": "user", "content": "<task-notification>\n<summary>Agent \"x\" finished</summary>\n</task-notification>"}}
+
+
+def hook(minute=0):
+    return {"type": "user", "uuid": _id(), "timestamp": ts(minute), "isMeta": True,
+            "message": {"role": "user", "content": "Stop hook feedback:\n[hook]: add a line"}}
+
+
+def from_peer(text="from: chat-other\n\nBuild green.", minute=0):
+    return peer("Another Claude session sent a message:\n" + text, minute)
+
+
+def plain(tmp_path, lines, n=10_000):
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, lines)
+    msgs, cursor, _end, _kp = CK.read_tail_page(p, SID, OWNER, n, False, plain=True)
+    assert cursor == 0
+    return p, msgs
+
+
+def said(msgs, role="assistant"):
+    return [texts(m) for m in msgs if m["role"] == role and texts(m)]
+
+
+def test_a_notice_turn_s_stub_is_not_drawn_and_the_notice_row_stays(tmp_path):
+    _, msgs = plain(tmp_path, [human("go", 1), assistant("Started.", 1), task(2), assistant(EN, 3)])
+    assert said(msgs) == ["Started."]
+    assert any("finished" in json.dumps(m) for m in msgs)       # the pill is still a row
+    _, msgs = plain(tmp_path, [task(1), assistant("Looking.", 1, stop="tool_use", tool=True), tool_result(1), assistant(EN, 2)])
+    assert said(msgs) == ["Looking."] and len(msgs) >= 3                          # the tool rows and the notice stay
+
+
+@pytest.mark.parametrize("stub", [EN, KO, EN + "\n\n" + FOOTER, KO + "\n" + FOOTER, "  " + KO + "  "], ids=["en", "ko", "en-footer", "ko-footer", "ko-spaces"])
+def test_both_stub_languages_count_with_or_without_the_hook_footer(tmp_path, stub):
+    assert CK.is_stub(stub)
+    _, msgs = plain(tmp_path, [from_peer(minute=1), assistant(stub, 2)])
+    assert said(msgs) == []
+
+
+def test_a_stub_with_other_words_is_a_reply_and_stays(tmp_path):
+    _, msgs = plain(tmp_path, [from_peer(minute=1), assistant(EN + "\nBut item 7 needs a look.", 2)])
+    assert said(msgs) == [EN + "\nBut item 7 needs a look."]
+
+
+def test_a_peer_turn_s_refused_reply_is_dropped_and_its_rewrite_stays(tmp_path):
+    lines = [from_peer(minute=1), assistant("First draft of the answer.", 2), hook(3), assistant("Rewritten answer.", 4)]
+    _, msgs = plain(tmp_path, lines)
+    assert said(msgs) == ["Rewritten answer."]
+    assert len([m for m in msgs if m["role"] == "user"]) >= 1            # the peer message row (and the hook's line, as today) stay
+
+
+def test_a_refused_reply_and_a_rewrite_that_is_a_stub_leave_nothing_to_read(tmp_path):
+    _, msgs = plain(tmp_path, [task(1), assistant("Draft.", 2), hook(3), assistant(KO, 4)])
+    assert said(msgs) == []
+
+
+def test_a_reply_for_the_owner_stays_in_a_notice_turn_with_the_mark_as_it_always_drew_it(tmp_path):
+    _, msgs = plain(tmp_path, [task(1), assistant(f"[for {OWNER}] The deck is ready.", 2)])
+    assert said(msgs) == [f"[for {OWNER}] The deck is ready."]
+
+
+def test_a_scheduled_turn_keeps_every_reply_even_a_stub(tmp_path):
+    lines = [from_peer("from: cron\n\n[scheduled-turn] morning round", 1), assistant("Round done.", 2), hook(3), assistant(EN, 4)]
+    _, msgs = plain(tmp_path, lines)
+    assert said(msgs) == ["Round done.", EN]
+
+
+def test_a_turn_the_owner_started_is_unchanged_a_short_reply_and_a_refused_one_stay(tmp_path):
+    lines = [human("hi", 1), assistant("ok", 2), hook(3), assistant("Second try.", 4), human("again", 5), assistant(EN, 6)]
+    _, msgs = plain(tmp_path, lines)
+    assert said(msgs) == ["ok", "Second try.", EN]
+
+
+def test_the_owner_speaking_into_a_notice_turn_makes_it_his(tmp_path):
+    lines = [task(1), assistant("Working.", 1, stop="tool_use", tool=True), human("what is this?", 2), assistant("Draft.", 3), hook(4), assistant("Final.", 5)]
+    _, msgs = plain(tmp_path, lines)
+    assert said(msgs) == ["Working.", "Draft.", "Final."]
+
+
+def test_a_hook_line_right_after_a_page_cut_does_not_turn_the_owner_s_turn_into_a_notice_turn(tmp_path):
+    # the page starts at the hook's line (as a look back that stops after a closing reply does): the rewrite belongs to the turn the owner started
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, [hook(3), assistant(EN, 4)])
+    msgs, _c, _e, _k = CK.read_tail_page(p, SID, OWNER, 100, False, plain=True)
+    assert said(msgs) == [EN]
+
+
+def test_every_row_the_plain_view_drew_before_is_still_there_except_the_two_kinds(tmp_path):
+    lines = [human("go", 1), assistant("Looking.", 1, stop="tool_use", tool=True), tool_result(1), assistant("Done.", 2),
+             task(3), assistant(EN, 3), from_peer(minute=4), assistant("Hm.", 4), hook(5), assistant("Hm, final.", 5),
+             from_peer("from: chat-third\n\nPing.", 6), assistant(KO, 6)]
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, lines)
+    old, _ = TR.read_tail(p, SID, 1000)
+    _, new = plain(tmp_path, lines)
+    dropped = [m for m in old if m not in new]
+    assert [texts(m) for m in dropped] == [EN, "Hm.", KO]
+    assert [m for m in new if m in old] == new and len(new) == len(old) - 3
+
+
+def test_pages_in_whole_turns_make_the_same_thread_as_one_read(tmp_path):
+    lines = []
+    for i in range(1, 6):
+        lines += [task(i), assistant("Draft %d." % i, i), hook(i), assistant(EN if i % 2 else "Final %d." % i, i)]
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, lines)
+    whole, *_ = CK.read_tail_page(p, SID, OWNER, 10_000, False, plain=True)
+    got, cursor, _e, _k = CK.read_tail_page(p, SID, OWNER, 2, False, plain=True)
+    while cursor:
+        older, cursor, _ = CK.read_before(p, SID, OWNER, cursor, 2, False, plain=True)
+        got = older + got
+    assert got == whole and said(whole) == ["Final 2.", "Final 4."]
+
+
+def test_the_stream_holds_a_reply_until_the_next_line_shows_it_was_not_refused(tmp_path):
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, [from_peer(minute=1)])
+    _m, _c, off, kp = CK.read_tail_page(p, SID, OWNER, 100, False, plain=True)
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(assistant("Draft.", 2)) + "\n")
+    out, off = CK.read_from(p, kp, off, False)
+    assert said(out) == []                                             # held: a hook may refuse it in the next line
+    assert said(kp.flush()) == ["Draft."]                              # the stream's next idle look lets it go
+    assert kp.flush() == []
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(assistant("Draft two.", 3)) + "\n")
+    out, off = CK.read_from(p, kp, off, False)
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(hook(4)) + "\n" + json.dumps(assistant("Final.", 5)) + "\n")
+    out2, off = CK.read_from(p, kp, off, False)
+    assert said(out + out2 + kp.flush()) == ["Final."]
+
+
+def test_the_chat_view_is_unchanged(tmp_path):
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, [task(1), assistant(KO, 2), human("x", 3), assistant("y", 4)])
+    chat, *_ = CK.read_tail_page(p, SID, OWNER, 100, False)
+    assert said(chat) == ["y"]
+
+
+# ── the HTTP routes ──────────────────────────────────────────────────────────
+def served_lines():
+    return [human("go", 1), assistant("Started.", 1), task(2), assistant(KO, 3), from_peer(minute=4), assistant("Draft.", 5), hook(6), assistant("Final.", 7)]
+
+
+def test_the_route_with_all_draws_the_notice_turns_without_stub_and_refused_reply(served, monkeypatch):
+    monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    write(transcript_file(served), served_lines())
+    base = f"{served['url']}/api/s/{pid()}/transcript"
+    for q in ("n=200", "n=2", "around=0&n=6", "after=0&n=1000"):
+        got = get_json(f"{base}?{q}&all=1")["messages"]
+        assert KO not in " ".join(said(got)) and "Draft." not in said(got), q
+    got = get_json(f"{base}?n=200&all=1")["messages"]
+    assert said(got) == ["Started.", "Final."]
+    monkeypatch.delenv("SALA_CHAT_SESSION")        # another session's read draws everything, as ever
+    assert said(get_json(f"{base}?n=200")["messages"]) == ["Started.", KO, "Draft.", "Final."]
+
+
+def test_the_stream_with_all_draws_the_same_thread_as_the_read_and_lets_the_held_reply_go(served, monkeypatch):
+    from test_chat_view_address import events_of
+    monkeypatch.setenv("SALA_OWNER_NAME", OWNER)
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    path = transcript_file(served)
+    lines = served_lines()
+    write(path, lines[:3])
+    out = events_of(f"{served['url']}/api/s/{pid()}/stream?all=1", 99,
+                    mid=lambda: path.open("a", encoding="utf-8").write("".join(json.dumps(d) + "\n" for d in lines[3:])))
+    reset = next(d for e, d in out if e == "reset")
+    appended = [m for e, d in out if e == "append" for m in d["messages"]]
+    assert said(reset["messages"] + appended) == ["Started.", "Final."]
+    assert KO not in json.dumps(reset["messages"] + appended)
+    # a last reply that nothing refuses is drawn after one idle look
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(from_peer("from: chat-third\n\nPing.", 9)) + "\n" + json.dumps(assistant("Pong.", 9)) + "\n")
+    out = events_of(f"{served['url']}/api/s/{pid()}/stream?all=1", 99)
+    assert said([m for e, d in out if e == "reset" for m in d["messages"]])[-1] == "Pong."
