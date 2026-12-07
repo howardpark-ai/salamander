@@ -24,7 +24,7 @@ from starlette.testclient import TestClient
 from sala_web import sessions as S
 from sala_web import spend as SPD
 from helpers_lane_cards_nowrap import MEASURE, WIDTHS, report, viewport
-from helpers_lane_dormant import SINCE, open_overview, page, record, world  # noqa: F401  (fixtures: the app, its page)
+from helpers_lane_dormant import SINCE, adv, open_overview, page, record, world  # noqa: F401  (fixtures: the app, its page)
 from test_credit import wait_for
 from test_spend import A, B, C, D, SECRET, Live, World, line  # noqa: F401
 from helpers_spend_cards import aws, card_of, cards, NOW, READY, START, WHEN
@@ -53,10 +53,9 @@ def populate(aws):
 
 
 # ── the card, drawn from a real count ────────────────────────────────────────
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_cards_show_the_month_as_an_estimate_with_models_and_sessions(world, aws, page, browser):
     populate(aws)
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, READY)
     got = cards(browser)
     assert [c["pills"] for c in got] == [["aws-platform"], ["bedrock"]]                        # after the API card, in this order
@@ -80,25 +79,23 @@ def test_the_cards_show_the_month_as_an_estimate_with_models_and_sessions(world,
     assert SECRET not in browser.evaluate("document.body.innerText")
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_aws_platform_details_page_keeps_the_models_and_the_sessions(world, aws, page, browser):
     populate(aws)
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, READY)
     browser.evaluate("location.hash = '#lane=aws-platform'")
     assert wait_for(browser, "document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .s-card .s-list')")
     d = cards(browser, "'#ld-usage .s-card'")[0]
     assert d["models"] == [{"name": "Sonnet 5.5", "usd": "$3.00", "share": "60%", "link": None},
                            {"name": "Opus 5.5", "usd": "$2.00", "share": "40%", "link": None}]
-    assert d["sessions"] == [{"name": "aws-big", "usd": "$3.00", "share": "60%", "link": "old/s/aws-big"},   # running: a link to the session
+    assert d["sessions"] == [{"name": "aws-big", "usd": "$3.00", "share": "60%", "link": "s/aws-big"},     # running: a link to the session
                              {"name": "aws-small", "usd": "$2.00", "share": "40%", "link": None}]          # not running: plain
     assert d["more"] is None and d["figure"] == "$5.00"
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_bedrock_details_page_keeps_the_models_and_the_sessions(world, aws, page, browser):
     populate(aws)
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, READY)
     browser.evaluate("location.hash = '#lane=bedrock'")
     assert wait_for(browser, "document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .s-card .s-list')")
@@ -108,9 +105,8 @@ def test_the_bedrock_details_page_keeps_the_models_and_the_sessions(world, aws, 
     assert d["sessions"] == [{"name": "bed-one", "usd": "$0.50", "share": "100%", "link": None}]
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_a_lane_with_no_usage_yet_is_active_with_zero_dollars(world, aws, page, browser):
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, READY)
     for c in cards(browser):
         assert c["chips"] == ["active"] and c["figure"] == "$0.00" and c["est"] == "Estimate at list prices since " + SINCE_WORDS, c
@@ -126,13 +122,12 @@ def test_a_lane_with_no_usage_yet_is_active_with_zero_dollars(world, aws, page, 
         assert wait_for(browser, "!document.body.classList.contains('lane-open')")
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_overview_lists_no_sessions_and_the_details_page_lists_all_of_them(world, aws, page, browser):
     for i in range(7):
         sid = f"{i + 1}0000000-0000-4000-8000-000000000001"
         aws.registry(f"bed-{i + 1}", sid, lane="bedrock")
         aws.transcript(sid, line(f"m{i}", "claude-sonnet-5-5", WHEN, out=(7 - i) * 100_000))      # bed-1 $7.00, bed-2 $6.00 ... bed-7 $1.00
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, READY)
     b = card_of(cards(browser), "bedrock")
     assert b["sessions"] is None and b["models"] is None and b["more"] is None and b["figure"] == "$28.00", b   # no "and 2 more ›" either
@@ -151,10 +146,9 @@ def test_the_overview_lists_no_sessions_and_the_details_page_lists_all_of_them(w
     assert d["chips"] == [] and d["figure"] == "$28.00" and d["pills"] == ["bedrock"]   # no status pill in the details-page card
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_aws_platform_details_page_draws_the_card_and_its_sessions_table(world, aws, page, browser):
     populate(aws)
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, READY)
     browser.evaluate("location.hash = '#lane=aws-platform'")
     assert wait_for(browser, "document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .s-card .s-list')")
@@ -169,13 +163,12 @@ def test_the_aws_platform_details_page_draws_the_card_and_its_sessions_table(wor
 
 
 # ── states ───────────────────────────────────────────────────────────────────
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_a_lane_that_is_not_set_up_says_so_and_counts_nothing(world, aws, page, browser):
     async def table():
         return {"aws-platform": False, "bedrock": True}
 
     world["app"].state.spend.lane_status = table
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, "document.querySelectorAll('#q-cards .s-card .lane-chip:not(.lane-chip-pending)').length === 2")
     got = cards(browser)
     p, b = card_of(got, "aws-platform"), card_of(got, "bedrock")
@@ -184,12 +177,11 @@ def test_a_lane_that_is_not_set_up_says_so_and_counts_nothing(world, aws, page, 
     assert b["chips"] == ["active"] and b["figure"] == "$0.00"
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_a_dormant_lane_keeps_its_month_and_its_reason(world, aws, page, browser):
     # dormant is a chip and a line, not the end of the figures; the count is local, so nothing is asked of anyone
     populate(aws)
     record(world["rec"], ("aws-platform", "dormant", "no workspace", SINCE, "", "hand"))
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, "document.querySelectorAll('#q-cards .lane-aws-platform .lane-chip:not(.lane-chip-pending)').length === 1 && !document.querySelector('#q-cards .s-card.q-pending')")
     got = cards(browser, "'#q-cards .lane-aws-platform, #q-cards .lane-bedrock'")
     p = card_of(got, "aws-platform")
@@ -241,10 +233,9 @@ def test_models_without_a_price_and_sessions_without_a_transcript_are_said_in_pl
                           "Not counted: a session on this lane whose transcript was not found (ghost)."], p["warns"]
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_a_count_that_cannot_be_made_says_so_on_the_card_and_never_a_blank(world, aws, page, browser):
     aws.sala.joinpath("sessions.json").write_text("{broken")
-    open_overview(browser, page())
+    open_overview(browser, adv(page()))
     assert wait_for(browser, "document.querySelectorAll('#q-cards .s-card .q-err').length === 2")
     for c in cards(browser):
         assert c["err"] == "sala's session record could not be read" and c["figure"] is None and c["details"], c
@@ -327,13 +318,12 @@ def test_the_spend_cards_keep_every_label_on_one_line_at_any_width(world, page, 
     report(browser.evaluate(f"({MEASURE_S})('#q-cards > .q-card')"), width)
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 @pytest.mark.parametrize("lane", ["aws-platform", "bedrock"])
 @pytest.mark.parametrize("width", WIDTHS)
 def test_the_details_page_card_keeps_every_label_on_one_line_at_any_width(world, page, browser, lane, width):
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": wide_stub(WIDE)})
-    open_overview(browser, page(), width=width)
+    open_overview(browser, adv(page()), width=width)
     viewport(browser, width)
     assert wait_for(browser, "document.querySelectorAll('#q-cards .s-card .lane-chip:not(.lane-chip-pending)').length === 2")
     browser.evaluate(f"location.hash = '#lane={lane}'")
