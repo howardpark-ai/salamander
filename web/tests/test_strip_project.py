@@ -1,13 +1,15 @@
 """The strip's rows as a pure calculation (`stripproject.project`): a table of made-up facts and the rows they give.
 
-Held here (all names and times are invented; the clock is a number the test passes in):
+Held here (all names and times are invented, board forms aside; the clock is a number the test passes in):
   - the 11:25 case: a message launches background work, the notice lands and the answer is written, but it is drawn only 49 minutes later; the row is open, then
     working, then "arrived" from the write on, and closes the moment it is drawn, and a minute-count later it is gone;
   - the 13:43 case: a notice lands in another message's turn and that turn answers in place: the other message has no work, so no row, and the first row closes;
   - a send nobody tapped (sala's own tap or auto send), the tab closed (an undrawn answer waits), the same notice twice, two asks in one turn;
-  - a message that names a board item makes no row;
+  - a message that names a board item (name#N, a lowercase name of 3 letters or more) makes no row, and one that names a PR (PR#12) or C#5 does;
   - a failed task, a stopped task, a dead or asleep session: stuck (and an answer already written beats stuck);
   - an answer drawn within the same poll: closed with no arrived step; a row older than the keep time closes;
+  - the fixes of stage G4a-3a: a reply written in place before the notice does not digest it, an end with no turn pairs with no reply, an arrived row ages,
+    the text cut by grapheme and NFC, an end before its launch, an end of no launch and a "waiting" end are ignored, white space alone makes no row;
   - the same facts give the same rows (idempotence), a fact dated after `now` is not known yet, and the G1 record is only a cross-check."""
 
 from __future__ import annotations
@@ -162,8 +164,8 @@ def test_several_works_in_one_turn_wait_for_the_last():
 
 
 @pytest.mark.parametrize("launched", [
-    {"id": "tu1", "ts": at(1), "turn": "m1", "kind": "message", "item": "demo#2564"},
-    {"id": "tu1", "ts": at(1), "turn": "m1", "kind": "message", "text": "please take demo#2564 and report"},
+    {"id": "tu1", "ts": at(1), "turn": "m1", "kind": "message", "item": "demo#12"},
+    {"id": "tu1", "ts": at(1), "turn": "m1", "kind": "message", "text": "please take demo#12 and report"},
 ])
 def test_a_message_naming_a_board_item_makes_no_row(launched):
     f = facts(messages=[msg("m1", 0)], launched=[launched])
@@ -278,3 +280,91 @@ def test_the_order_of_the_facts_does_not_matter():
     g = {k: (list(reversed(v)) if isinstance(v, list) else v) for k, v in f.items()}
     for minute in (1, 4.5, 49):
         assert SP.project(g, at(minute)) == SP.project(f, at(minute))
+
+
+# --- stage G4a-3a fixes -------------------------------------------------------------------------------------------------------------------------------------
+
+def test_a_reply_written_in_place_before_the_notice_does_not_digest_it():
+    # The notice lands in the very turn that already answered his message in place: that first reply is not the answer to the notice.
+    f = facts(
+        messages=[msg("m1", 0)],
+        launched=[work("tu1", 1, "m1")],
+        ends=[end("tu1", 5, "m1")],
+        replies=[reply("a-early", 1.5, "m1")],
+        drawn=[drawn("a-early", 2)],
+    )
+    assert shape(SP.project(f, at(6))) == [("m1", "working", "")]
+    f["replies"].append(reply("a-late", 5.5, "m1"))
+    assert shape(SP.project(f, at(6))) == [("m1", "arrived", "")]
+    assert SP.project(f, at(6))[0].answer == "a-late"
+    f["drawn"].append(drawn("a-late", 7))
+    assert shape(SP.project(f, at(8))) == [("m1", "closed", "drawn")]
+
+
+def test_an_end_with_no_turn_pairs_with_no_reply():
+    f = facts(
+        messages=[msg("m1", 0)],
+        launched=[work("tu1", 1, "m1")],
+        ends=[{"id": "tu1", "ts": at(5), "status": "done"}],
+        replies=[{"uuid": "a-x", "ts": at(6), "turn": None}, {"uuid": "a-y", "ts": at(6.5)}],
+    )
+    assert shape(SP.project(f, at(7))) == [("m1", "working", "")]
+
+
+def test_an_arrived_row_older_than_the_keep_time_closes_as_aged():
+    f = copy.deepcopy(CASE_1125)
+    f["drawn"] = []
+    just_in = SP.KEEP_OPEN / MIN - 1
+    assert shape(SP.project(f, at(just_in))) == [("m1", "arrived", "")]
+    row = SP.project(f, at(SP.KEEP_OPEN / MIN + 1))[0]
+    assert (row.state, row.why, row.answer, row.since) == ("closed", "aged", "a-n1", at(SP.KEEP_OPEN / MIN))
+    assert SP.project(f, at(SP.KEEP_OPEN / MIN + SP.ANSWERED_KEEP / MIN + 1)) == []
+
+
+@pytest.mark.parametrize("text", ["see PR#12 please", "C#5 is a language", "PR#1 and C#3", "SomeThing#7"])
+def test_a_message_naming_a_pr_or_a_name_with_a_hash_still_makes_a_row(text):
+    f = facts(messages=[msg("m1", 0)], launched=[{"id": "tu1", "ts": at(1), "turn": "m1", "kind": "message", "text": text}])
+    assert shape(SP.project(f, at(2))) == [("m1", "open", "")]
+    assert not SP.names_item(text)
+
+
+@pytest.mark.parametrize("text", ["take demo#12 now", "demo-x#12", "see demo#5."])
+def test_the_board_forms_name_an_item(text):
+    assert SP.names_item(text)
+
+
+def test_the_cut_never_splits_a_grapheme():
+    family = "\U0001F468\u200d\U0001F469\u200d\U0001F467"          # man, woman, girl joined
+    flag = "\U0001F1F0\U0001F1F7"
+    for tail, whole in [(family, family), ("e\u0301", "\u00e9"), (flag, flag), ("\U0001F44D\U0001F3FD", "\U0001F44D\U0001F3FD")]:
+        f = facts(messages=[msg("m1", 0, "a" * 79 + tail + "zz")], launched=[work("tu1", 1, "m1")])
+        assert SP.project(f, at(2))[0].text == "a" * 79 + whole
+
+
+def test_the_text_is_nfc_before_the_cut():
+    decomposed = "e\u0301" * 90
+    f = facts(messages=[msg("m1", 0, decomposed)], launched=[work("tu1", 1, "m1")])
+    assert SP.project(f, at(2))[0].text == "\u00e9" * 80
+
+
+def test_a_message_of_white_space_alone_makes_no_row():
+    f = facts(messages=[msg("m1", 0, " \n\t ")], launched=[work("tu1", 1, "m1")])
+    assert SP.project(f, at(2)) == []
+
+
+def test_an_end_dated_before_its_launch_is_ignored():
+    f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 3, "m1")], ends=[end("tu1", 2, "n1")], replies=[reply("a-n1", 2.5, "n1")])
+    assert shape(SP.project(f, at(4))) == [("m1", "open", "")]
+    f["ends"].append(end("tu1", 5, "n2"))          # the real one, later, still counts
+    f["replies"].append(reply("a-n2", 5.5, "n2"))
+    assert shape(SP.project(f, at(6))) == [("m1", "arrived", "")]
+
+
+def test_an_end_of_no_launched_work_is_ignored():
+    f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 1, "m1")], ends=[end("other", 3, "n1", "failed")])
+    assert shape(SP.project(f, at(4))) == [("m1", "open", "")]
+
+
+def test_a_waiting_end_is_ignored():
+    f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 1, "m1")], ends=[{**end("tu1", 3, "n1"), "waiting": True}])
+    assert shape(SP.project(f, at(4))) == [("m1", "open", "")]
