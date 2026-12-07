@@ -368,3 +368,24 @@ def test_an_end_of_no_launched_work_is_ignored():
 def test_a_waiting_end_is_ignored():
     f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 1, "m1")], ends=[{**end("tu1", 3, "n1"), "waiting": True}])
     assert shape(SP.project(f, at(4))) == [("m1", "open", "")]
+
+
+# --- stage G4a-3b-i fixes ------------------------------------------------------------------------------------------------------------------------------------
+def _message_launch(text):
+    return facts(messages=[msg("m1", 0)], launched=[{"id": "tu1", "ts": at(1), "turn": "m1", "kind": "message", "text": text}])
+
+
+@pytest.mark.parametrize("text", ["Demo#12 is ready", "Take Demo#12 now", "demo#12"])
+def test_a_board_name_at_a_sentence_start_names_an_item(text):
+    assert SP.names_item(text)
+    assert SP.project(_message_launch(text), at(2)) == []          # an item's result travels with the item: no stray row
+
+
+@pytest.mark.parametrize("text", ["issue#4", "Issue#4 is open", "see pull#7", "Pull#7", "bug#9 again", "BUG#9", "fix issue#4 and bug#2"])
+def test_a_word_for_a_thing_before_a_number_is_no_item(text):
+    assert not SP.names_item(text)
+    assert shape(SP.project(_message_launch(text), at(2))) == [("m1", "open", "")]
+
+
+def test_a_stoplist_word_does_not_hide_a_real_item_in_the_same_text():
+    assert SP.names_item("issue#4 is about demo#12")

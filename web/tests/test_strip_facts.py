@@ -192,7 +192,7 @@ def test_the_drawn_lines_of_both_files_and_a_missing_one(tmp_path):
 
 
 def test_a_missing_transcript_gives_empty_facts(tmp_path):
-    assert read(tmp_path / "none.jsonl") == {"messages": [], "launched": [], "ends": [], "replies": [], "drawn": []}
+    assert read(tmp_path / "none.jsonl") == {"messages": [], "launched": [], "ends": [], "replies": [], "drawn": [], "window_capped": False, "oldest_covered": None}
 
 
 def _long(tmp_path):
@@ -244,3 +244,60 @@ def test_the_cache(tmp_path, monkeypatch):
     with p.open("a", encoding="utf-8") as f:
         f.write(json.dumps(assistant("a3", 42, say("more"))) + "\n")
     assert "a3" in ids(read(p, since=T0, cache=cache)["replies"], "uuid") and len(calls) > n
+
+
+# --- stage G4a-3b-i fixes ------------------------------------------------------------------------------------------------------------------------------------
+def test_a_read_that_hit_the_cap_is_cached_like_a_whole_one(tmp_path, monkeypatch):
+    p = _long(tmp_path)
+    monkeypatch.setattr(CT, "WINDOW_FIRST", 4096)
+    monkeypatch.setattr(CT, "WINDOW_CAP", 8192)
+    calls = []
+    real = CT._read_window
+    monkeypatch.setattr(CT, "_read_window", lambda *a: calls.append(a[2]) or real(*a))
+    cache: dict = {}
+    first = read(p, since=T0, cache=cache)
+    n = len(calls)
+    assert n > 0 and first["launched"] == []
+    assert read(p, since=T0, cache=cache) == first and len(calls) == n          # the cap was hit before `since`: still no second read
+    assert read(p, since=T0 - 500, cache=cache) == first and len(calls) == n    # nor for an earlier `since`: the cap is the most it reads
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(assistant("a3", 42, say("more"))) + "\n")
+    assert "a3" in ids(read(p, since=T0, cache=cache)["replies"], "uuid") and len(calls) > n      # a grown file is read again
+    n = len(calls)
+    other = tmp_path / "other.jsonl"
+    other.write_bytes(p.read_bytes())
+    p.unlink()
+    other.rename(p)                                                             # the same bytes in a new file (a new inode) at the path
+    read(p, since=T0, cache=cache)
+    assert len(calls) > n                                                       # a replaced file is read again
+
+
+def test_a_launch_older_than_the_cap_is_flagged_not_dropped_silently(tmp_path, monkeypatch):
+    p = _long(tmp_path)
+    monkeypatch.setattr(CT, "WINDOW_FIRST", 4096)
+    monkeypatch.setattr(CT, "WINDOW_CAP", 8192)
+    capped = read(p, since=T0)
+    assert capped["launched"] == [] and capped["window_capped"] is True
+    assert T0 + 1 < capped["oldest_covered"] <= T0 + 40            # the window begins after the launch (at T0 + 1)
+    monkeypatch.setattr(CT, "WINDOW_CAP", 1 << 20)
+    full = read(p, since=T0)
+    assert ids(full["launched"]) == ["toolu_1"] and full["window_capped"] is False
+    assert full["oldest_covered"] is None                          # the whole file was read: nothing is older than the window
+    near = read(p, since=T0 + 39)                                  # reached back past `since` inside a small window: not capped
+    assert near["window_capped"] is False
+    monkeypatch.setattr(CT, "WINDOW_CAP", 8192)
+    cache: dict = {}
+    read(p, since=T0, cache=cache)
+    assert read(p, since=T0, cache=cache)["window_capped"] is True         # the flag survives the cache
+    assert read(p, since=T0 + 39, cache=cache)["window_capped"] is False   # and follows the `since` asked
+
+
+def test_an_end_notice_of_an_unlaunched_id_makes_no_row_from_the_files(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        user("n1", 2, notice("toolu_never"), origin="task-notification"),
+        assistant("a1", 3, say("done")),
+    ])
+    f = read(p)
+    assert ids(f["ends"]) == ["toolu_never"] and f["launched"] == []
+    assert SP.project(f, T0 + 60) == []

@@ -53,6 +53,7 @@ def main() -> int:
     print(f"facts: messages={len(facts['messages'])} launched={len(facts['launched'])} "
           f"(agent={sum(w['kind'] == 'agent' for w in facts['launched'])} bash={sum(w['kind'] == 'bash' for w in facts['launched'])} "
           f"message={sum(w['kind'] == 'message' for w in facts['launched'])}) ends={len(facts['ends'])} replies={len(facts['replies'])} drawn={len(facts['drawn'])}")
+    print(f"window: capped={facts['window_capped']} oldest covered {kst(facts['oldest_covered'])} KST")
     events = sorted({r["ts"] for k in ("launched", "ends", "replies", "drawn") for r in facts[k] if since <= r["ts"] <= now})
     if not events:
         print("no event in the window")
