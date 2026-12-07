@@ -27,8 +27,8 @@ function applyLaneNames(doc) {
   return changed;
 }
 // </lane-words>
-// the address of one of the page's views as a link: the view's path with the page's own prefix (v3/s/<name> on /v3, old/s/<name> on /old/), relative to <base>, so a link
-// keeps the page the owner is on; `plain` when there is no address script (a test in node)
+// the address of one of the page's views as a link: the view's path with the page's own prefix (s/<name>, none for the root), relative to <base>, so a link
+// keeps the path prefix the app is served under; `plain` when there is no address script (a test in node)
 const viewHref = (view, plain) => { const p = globalThis.SalaAddress && SalaAddress.path(view); return typeof p === "string" ? p : plain; };
 // <unread-words> (the tests run what is between these two markers in node)
 // The unread reply count of one session as the side panel shows it: a front agent has one, and so has a session the owner works with that has a
@@ -50,8 +50,8 @@ const sessionLabelFrom = (chat, name) => (chat && chat.configured === true && ch
 // </label-words>
 // <chat-view-words> (the tests run what is between these two markers in node)
 // Is the open session shown as the chat view (the strip and panel, the held-back replies, the chat layer, the header's label)? Only the chat session (the server's `chat` flag)
-// can be. On the /v3 page it is the chat view only while it was opened at "#chat" (`open`); opened at "#s=<name>" it is a plain session, as any other. On the old page,
-// where "#chat" names no view, the session's own address is the chat view.
+// can be. On the page it is the chat view only while it was opened at "#chat" (`open`); opened at "#s=<name>" it is a plain session, as any other. With `v3` false (no page does; the node tests do)
+// the session's own address is the chat view.
 const chatViewShown = (s, v3, open) => !!s && s.chat === true && (!v3 || open === true);
 // </chat-view-words>
 // <sleeping-words> (the tests run what is between these two markers in node)

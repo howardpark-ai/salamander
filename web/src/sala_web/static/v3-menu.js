@@ -1,5 +1,5 @@
 "use strict";
-/* The /v3 page's everyday entries. The server puts this script in the page at /v3 only (index.html, <!--v3-->); the old page never loads it.
+/* The page's everyday entries. The server puts this script in the page (index.html, <!--v3-->).
 
    The entries the ⋯ menu used to hold now sit in the sidebar (the rail, v3-rail.js, owns its top: the wordmark and the Screens): this script makes the
    rest of it. Short sections, each a small dim title over ONE box that holds its rows (the titles are read by a screen reader and drawn only where a
@@ -19,7 +19,7 @@
    menu is empty and v3-rail.css does not draw its button.
 
    The Shell button is not in the menu: it is an icon button on the bar, next to Reload (v3-bar.js). The page's thinking and tool-call toggle is not in the menu
-   either: /v3 always hides them (body.hide-tools is kept on below), and the toggle stays in the page, out of sight, because app.js reads and writes it.
+   either: the page always hides them (body.hide-tools is kept on below), and the toggle stays in the page, out of sight, because app.js reads and writes it.
 
    Every element the page wired is moved with `append`, never cloned, so its handlers stay on it.
 
@@ -218,7 +218,7 @@
   input.removeAttribute("title");
   input.removeAttribute("data-i18n-title");
   const sSearch = named(section("search", null, el("div", { class: "v3-row v3-search" }, form, tipButton("ui.side.searchTip"))), "common.search");
-  // Enter opens the results in place (the sidebar's own submit opens a new tab on a wide screen: that is the old page's way, and a tab leaves the app)
+  // Enter opens the results in place (the sidebar's own submit opens a new tab on a wide screen: that is the sidebar markup's own way, and a tab leaves the app)
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -229,7 +229,7 @@
     if (typeof search !== "undefined" && q.trim()) search.fromBox(q);
   });
   // Ctrl+K, and "/" outside a text field: the sidebar shows its box (a phone's drawer opens, an icon rail opens for this page) and the cursor is in it
-  // (the page's own handler would open the old sidebar's drawer)
+  // (the page's own handler would open the sidebar's drawer)
   document.addEventListener("keydown", (e) => {
     if (e.isComposing || e.defaultPrevented) return;
     const k = e.key.toLowerCase();
@@ -264,7 +264,7 @@
   setMode(stored());
   I.onChange(paintMode);
 
-  /* ---- Thinking and tool calls are never shown on /v3: the page's class stays on whatever app.js does with the saved choice (the page's toggle is out of sight, v3-menu.css) ---- */
+  /* ---- Thinking and tool calls are never shown on the page: the page's class stays on whatever app.js does with the saved choice (the page's toggle is out of sight, v3-menu.css) ---- */
   const pinHidden = () => { if (!document.body.classList.contains("hide-tools")) document.body.classList.add("hide-tools"); };
   pinHidden();
 

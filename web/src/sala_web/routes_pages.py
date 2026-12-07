@@ -1,5 +1,5 @@
-"""The page routes, moved out of app.py's create_app: the root and each view's path (v3), the redirects from /v3 and /old, the chat view's
-address /chat and the full-size terminal page (GET /, /overview ... /list, /s/{name}, /old..., /v3..., /terminal, /chat).
+"""The page routes, moved out of app.py's create_app: the root and each view's path, the redirects from /v3 and /old (addresses of before), the chat view's
+address /chat and the full-size terminal page (GET /, /overview ... /list, /s/{name}, the /old and /v3 redirects, /terminal, /chat).
 
 `routes(settings, owners, owned, _page)` takes the settings, the owner check, the owner-only wrapper and `_page`, the function that fills a page of
 static/ in and answers it, which stays in create_app because it reads `STATIC` and the page versions at each request (tests patch `app.STATIC`
@@ -19,7 +19,7 @@ from .config import chat_session
 
 def routes(settings, owners, owned, _page) -> list[Route]:
     async def index(request: Request, ui: str = "") -> Response:
-        # ui "v3": the page's <html data-ui> and its v3 script and style sheet
+        # ui "v3" (every view of the page): the page's <html data-ui> and its v3 script and style sheet
         # /?arg=<tmux session> was ttyd's own URL before sala-web took the host: keep those links working
         if "arg" in request.query_params:
             return RedirectResponse("/terminal?" + request.scope["query_string"].decode("latin-1"), status_code=302)   # as sent: request.url is rebuilt from the decoded path, where a "?" or "#" of a name would cut the query off
@@ -43,7 +43,7 @@ def routes(settings, owners, owned, _page) -> list[Route]:
         return await session_page(request, ui="v3")
 
     async def to_root(request: Request) -> Response:
-        # /v3 and /v3/<path> (the addresses the v3 page had before it was served at the root) and /old and /old/<path> (the old page, removed) are a 302
+        # /v3 and /v3/<path> (the addresses the page had before it was served at the root) and /old and /old/<path> (an earlier page, since removed) are a 302
         # to the same path without the prefix, the query kept. Relative, like /chat below: the app may sit under a path prefix
         sent = (request.scope.get("raw_path") or request.url.path.encode()).split(b"?")[0]   # as sent: a %2F inside a name is no step
         up = "../" * (sent.count(b"/") - 1) or "./"
@@ -59,7 +59,7 @@ def routes(settings, owners, owned, _page) -> list[Route]:
         return await index(request, ui="v3")
 
     async def terminal_page(request: Request) -> Response:
-        # the full-size terminal (the Shell drawer's "Open full size", the old /?arg= links): ttyd's page in a frame that fills the
+        # the full-size terminal (the Shell drawer's "Open full size", and the /?arg= links of before): ttyd's page in a frame that fills the
         # window, so that the clipboard code (static/termclip.js) is on it; bare /tty/ in a tab has none. Under the same login as
         # "/" (the proxy sends only /tty to ttyd, everything else here), and ?arg=<tmux session> is read by the page, not here.
         WS.note(request, settings)
@@ -69,7 +69,7 @@ def routes(settings, owners, owned, _page) -> list[Route]:
         Route("/", index_v3),
         *(Route(path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness", "/list")),
         Route("/s/{name:path}", session_page_v3),
-        # the addresses of before, /v3 and the removed old page's /old: the same path without the prefix
+        # the addresses of before, /v3 and /old, an earlier page since removed: the same path without the prefix
         Route("/old", to_root),
         Route("/old/{rest:path}", to_root),
         Route("/v3", to_root),

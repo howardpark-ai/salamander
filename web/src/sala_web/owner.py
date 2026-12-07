@@ -1,7 +1,7 @@
 """Who is the owner: the accounts allowed the fleet pieces (web/readme/046-the-owner.md).
 
-Advanced is an admin feature. The switch, the Fleet tools in the menu and the routes behind them (schedules, machines, usage analysis, the old page's
-full session list, and the saved Advanced setting) are for the owner's accounts only; a trial user or an invited person, signed in through the same gate,
+Advanced is an admin feature. The switch, the Fleet tools in the menu and the routes behind them (schedules, machines, usage analysis, the
+full session list (the Session list view), and the saved Advanced setting) are for the owner's accounts only; a trial user or an invited person, signed in through the same gate,
 gets a 403 from those routes and a page without the switch.
 
 The owner set is SALA_OWNER_EMAILS: addresses split by commas, spaces or newlines, case-insensitive, in the environment or in sala's config file

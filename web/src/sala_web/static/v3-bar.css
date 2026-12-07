@@ -1,5 +1,5 @@
-/* The /v3 page's bar (v3-bar.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
-   html[data-ui="v3"], so none can reach the old page.
+/* The page's bar (v3-bar.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here sits under
+   html[data-ui="v3"], so none can reach another page (the terminal's).
 
    The header row is not drawn. The bar takes its place at the top of #main: the thread's tabs (#chat-strip-wait, moved into #v3-bar-strip) at the
    left, Shell, Reload and the ⋯ button (#v3-bar-end) at the right end, the menu under the two buttons. The row is as high as the sidebar's head (44 px and the rule),

@@ -1,5 +1,5 @@
-/* The /v3 page's everyday menu (v3-menu.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
-   html[data-ui="v3"], so none can reach the old page.
+/* The page's everyday menu (v3-menu.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here sits under
+   html[data-ui="v3"], so none can reach another page (the terminal's).
 
    The sections of the sidebar's foot (Account, View, Settings, Advanced, and with Advanced on the Fleet tools), the Search row above the session list, then the version line (v3.css); the ⋯ menu under the bar keeps the open session's own Session and View boxes. The rules apply to both containers. A section is a small dim title over ONE box that holds its rows;
    the gap between two sections is wider than the gap between two rows. Every row is at least 44 px high, so a tap lands at 390 px wide. The menu fits the

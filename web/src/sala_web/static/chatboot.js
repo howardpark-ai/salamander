@@ -18,8 +18,8 @@
   };
   // is this load on its way to the chat session's chat view? By its own address; or with no address at all, where app.js opens the last view again (`reopens`: a phone's width, the
   // installed app) and that view was the chat
-  // On the /v3 page the chat view is its own address, "#chat"; "#s=<the session>" there is the plain session view, which has no chat to draw ahead of
-  // `fallback`: the view a launch with none opens (address.js fallback(true): "#chat" on /v3, "#sessions" on the old page)
+  // On the page the chat view is its own address, "#chat"; "#s=<the session>" there is the plain session view, which has no chat to draw ahead of
+  // `fallback`: the view a launch with none opens (address.js fallback(true): "#chat" with a chat session set, else "#sessions")
   const chatBootWanted = (session, hash, reopens, last, v3, fallback) => {
     const view = hash || (reopens ? last : "") || fallback || "";
     return v3 ? view === "#chat" : bootSession(view) === session;

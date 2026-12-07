@@ -3,18 +3,11 @@
 A small console at the bottom of the page, opened and closed with a button. A
 terminal on the host under every page, one click away, for the quick command that does not need a Claude session.
 
-**The button.** *Shell* (a terminal icon and the word) is the last button of the header's cluster, on every page (the
-session view, the Overview, the New session page, a lane's page). Its `aria-expanded` follows the drawer, it has the active
-style while open, its title is "Shell on <host> (Ctrl+`)", and Ctrl+` toggles the drawer when the focus is not in a text
-field. On a phone the word goes and the icon stays, 44 by 44 px. In the DOM it sits just before the ⋯ button and is drawn
-after it (`order` in `style.css`), so Tab from ⋯ goes into the menu that follows it. Where the name does not fit it **folds
-into the ⋯ menu as the first item**: a "Shell" row with the icon and the word, the same button and the same
-handler, so the state stays in step; a tap on the row closes the menu and toggles the drawer, and closing the drawer from
-inside returns the focus to ⋯. Activated from the keyboard, the row (like the Reload row) puts the focus back on ⋯ when it
-closes the menu; a wide screen's drawer then takes the focus into its terminal once the frame has loaded, unless the drawer
-was closed by then or the focus is in a text field. The layout pass moves a header item only when it is not already in its
-place, so a focused Shell or Reload button keeps its focus when the window is resized or the badge changes. On the Overview
-and the New session page, where the menu is hidden, the button stays in the bar.
+**The button.** *Shell* (a terminal icon) is a button in the bar, at the right end beside Reload and the ⋯ button (`static/v3-bar.js` moves the page's own
+`#shell-btn` there), on every page (the session view, the Overview, the New session page, a lane's page) and whatever Advanced says. Its `aria-expanded`
+follows the drawer, it has the active style while open, its title is "Shell on <host> (Ctrl+`)", and Ctrl+` toggles the drawer when the focus is not
+in a text field. It is 44 by 44 px. Activated from the keyboard, a wide screen's drawer takes the focus into its terminal once the frame has loaded,
+unless the drawer was closed by then or the focus is in a text field.
 
 **The drawer.** `#shell-drawer` sits at the bottom of the main pane, under the chat, and the composer moves up above it.
 A handle on its top edge (a 44 by 4 px bar, `ns-resize`) is dragged to resize it, or focused and moved with the arrow keys; the

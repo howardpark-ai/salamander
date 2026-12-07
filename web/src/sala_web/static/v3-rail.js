@@ -1,5 +1,5 @@
 "use strict";
-/* The /v3 page's sidebar. The server puts this script in the page at /v3 only (index.html, <!--v3-->); the old page never loads it.
+/* The page's sidebar. The server puts this script in the page (index.html, <!--v3-->).
 
    The page's sidebar element (#sidebar) is the one sidebar of the page, drawn always (Advanced does not gate it; it gates entries inside it). Top to bottom:
 
@@ -16,8 +16,8 @@
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 
    It draws the sessions from state.byName, the list the old sidebar draws from; a row is a link to the session, so the page's own link handler opens it
-   (selectSession, the stream, the composer, the unread marker are app.js's). renderSidebar (app.js) hands the drawing to paint() here on /v3 and
-   the old list is not drawn: no project grouping, no drag, no fold, no fork, no Unread-only or Show-all, no New session row, no colour foot.
+   (selectSession, the stream, the composer, the unread marker are app.js's). renderSidebar (app.js) hands the drawing to paint() here and
+   the sidebar's grouped list is not drawn: no project grouping, no drag, no fold, no fork, no Unread-only or Show-all, no New session row, no colour foot.
 
    On a wide screen the sidebar is docked beside the thread: 260 px, or a 60 px rail of icons when it is folded. The fold button toggles it and the choice
    is kept in this browser (localStorage `sala-v3-side`, "folded" or "open", like the theme); with no choice made it is open from 1100 px and folded below

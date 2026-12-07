@@ -239,7 +239,7 @@ window.SalaAnswerFrame = (() => {
   }
 
   /* ---------- a sheet's frame ---------- */
-  // The /v3 item sheet (v3-item.js) shows the answer of one item in a frame of its own: the same box a card makes, put in the slot the sheet gives (the
+  // The item sheet (v3-item.js) shows the answer of one item in a frame of its own: the same box a card makes, put in the slot the sheet gives (the
   // strip's row keeps its frame where it is; no frame is ever moved). `key` is the item's number as digits; null when the page knows no item of that
   // number (it was not on the first list). `said(plain)` is told each time the item's frame state changes, `plain` true when there is nothing to pick.
   // The answer is the board's frame's own; nothing is written here. `detach()` takes the frame away.

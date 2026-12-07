@@ -5,9 +5,9 @@
      #sessions                  overview
      #schedules, #machines,     schedules, machines,
      #usage, #new, #harness,    usage, new, harness,
-     #list                      list                (the /v3 page: the Session list)
+     #list                      list                (the page: the Session list)
      #s=<name>                  s/<name>
-     #chat                      chat                (the /v3 page only: the chat session's chat view, its strip and panel; #s=<that session> is its plain view)
+     #chat                      chat                (the page only: the chat session's chat view, its strip and panel; #s=<that session> is its plain view)
      #lane=<id>                 lane/<id>
      #search?<query>            search?<query>
      #side=<payload>            side?<payload>      (a "#" inside the payload, as in a board item's id, is %23)
@@ -23,7 +23,7 @@
    On the page (<html data-ui="v3">) a view's path has no prefix (s/<name>, overview, and the root itself); a path with the "v3/" it had before is
    read as the same view.
 
-   A launch with no view opens `fallback(chat)`: on /v3 the chat view when a chat session is set, else the Overview (an address or a saved view wins).
+   A launch with no view opens `fallback(chat)`: on the page the chat view when a chat session is set, else the Overview (an address or a saved view wins).
 
    Loaded in the head, before signin.js, chatboot.js and app.js read the address. */
 (function () {
@@ -42,7 +42,7 @@
   function path(view) {
     if (view === "") return "";
     if (PLAIN.has(view)) return PLAIN.get(view);
-    if (view === "#chat") return V3 ? "chat" : null;   // the chat view is a view of the /v3 page only: on the old page the session's own address is the chat view
+    if (view === "#chat") return V3 ? "chat" : null;   // the chat view is a view of the page: the session's own address is its plain view
     const own = (t) => t.replace(/#/g, "%23");
     if (view === "#search" || view.startsWith("#search?")) return "search" + own(view.slice("#search".length));
     if (view.startsWith("#side=")) { const q = own(view.slice("#side=".length)); return q ? "side?" + q : "side"; }
@@ -54,7 +54,7 @@
 
   // the view a path names (rest: the path under the root); "" the root, null a path that is no view
   function ofPath(rest, at) {
-    if (V3 && (rest === "v3" || rest.startsWith("v3/"))) {   // the prefix the v3 page had before it was served at the root: a link written then reads as the same view
+    if (V3 && (rest === "v3" || rest.startsWith("v3/"))) {   // the prefix the page had before it was served at the root: a link written then reads as the same view
       rest = rest.slice(3).replace(/^\//, "");
     }
     if (rest === "") return "";
@@ -82,9 +82,8 @@
 
   const here = () => read(location) || "";
 
-  /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the /v3 page it is the chat
-     view when a chat session is configured (`chat`), else the Overview; on the old page the Overview. When /v3 becomes the app's root and drops its
-     prefix, this line and the server's bare /v3 route (routes_pages.py, where the same page is served) are all that move. */
+  /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the page it is the chat
+     view when a chat session is configured (`chat`), else the Overview. */
   const fallback = (chat) => (V3 && chat === true ? "#chat" : "#sessions");
 
   // the full address of a view; the page's own query (?debug=…) goes along, never another view's

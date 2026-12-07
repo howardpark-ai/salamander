@@ -53,7 +53,7 @@ const el = (tag, attrs = {}, ...kids) => {
 const state = {
   byName: new Map(),
   selected: null,       // session name (kept in the address, /s/<name>)
-  chatOpen: false,      // the open session was opened as the chat view (/v3 at #chat: chatViewShown); false for a plain session view
+  chatOpen: false,      // the open session was opened as the chat view (at #chat: chatViewShown); false for a plain session view
   current: null,        // the selected session object (pid etc.)
   es: null,             // EventSource
   defaultScope: "",     // the scope a new project starts in (api/config)
@@ -397,14 +397,13 @@ async function saveList(key, compute) {
    - the turns the owner did not start are kept back by the SERVER (chatkeep.py: the transcript reads and the stream of this one session carry one "kept" message
      in place of each such turn, and the turns he started whole, as for any session). A kept message is one quiet line in the thread (renderKept); the strip's
      switch shows or hides them all (body.chat-kept-on), with their count of today (api/chat keptLines). Nothing here decides who started a turn.
-   Everything the strip shows is read from api/chat. /chat is only an address now: the server redirects it to /s/<the session> (app.py).
-   On /v3 all of this (the entry's link, the strip, the label, the kept-back turns, the chat layer) is the CHAT VIEW, the address "#chat" (v3/chat); the session's own address
-   "#s=<name>" there is a PLAIN session view: no strip, no label, every turn (the page asks the transcript and the stream for `all=1`). On the old page "#chat" names no view and the
-   session's own address is the chat view, as it was (inChatView). */
+   Everything the strip shows is read from api/chat. /chat is the chat view's address: the server serves the page there (routes_pages.py), and the page reads "#chat" from it (address.js).
+   On the page all of this (the entry's link, the strip, the label, the kept-back turns, the chat layer) is the CHAT VIEW, the address "#chat" (chat); the session's own address
+   "#s=<name>" there is a PLAIN session view: no strip, no label, every turn (the page asks the transcript and the stream for `all=1`). (chatViewShown keeps a `v3` false branch, where the session's own address is the chat view; no page takes it, the node tests do.) */
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
 const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, waitTab: "move", waitRove: "move", confirming: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: a pinned list is opened (closed at every page load); waitTab: which one, or the one last opened; waitRove: the tab the Tab key reaches; confirming: the ready rows whose tap is on its way
 const V3 = document.documentElement.getAttribute("data-ui") === "v3";
-// the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On /v3 only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
+// the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On the page only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
 const inChatView = (s) => chatViewShown(s, V3, !!s && s.name === state.selected && state.chatOpen);
 // the query a transcript read or stream of a chat session in its plain view carries: every turn is asked for (the server keeps turns back for the chat view only); "" for every other read
 const plainFlag = (s = state.byName.get(state.selected)) => (s && s.chat === true && !inChatView(s) ? "all=1" : "");
@@ -477,7 +476,7 @@ function paintChatEntry() {
   const a = $("#side-chat"), d = chatView.data, on = chatEntryOn();
   a.hidden = !on;
   if (!on) { a.classList.remove("selected"); a.removeAttribute("aria-current"); return; }
-  a.setAttribute("href", V3 && window.SalaAddress ? SalaAddress.path("#chat") : viewHref("#s=" + encodeURIComponent(d.session), "s/" + encodeURIComponent(d.session)));   // /v3: the chat view's own address
+  a.setAttribute("href", V3 && window.SalaAddress ? SalaAddress.path("#chat") : viewHref("#s=" + encodeURIComponent(d.session), "s/" + encodeURIComponent(d.session)));   // the chat view's own address
   a.querySelector(".label").textContent = d.name;
   const group = chatGroupName(d.group);
   // the tooltip is painted here only: its text takes {group}, and the markup's applier has no served name to fill it with
@@ -605,7 +604,7 @@ function chatHelp(on, how = "pin") {
 }
 // a click closes the open list when it lands on a node still in the page and outside the pinned part (a click on a row that a redraw has just taken out of the page is not outside)
 // a tap in the item sheet (a layer over the chat) is not a tap in the chat area
-// The open panel is the pinned box's rendered rectangle, as wide as its row: on /v3 the strip sits beside Reload and the menu button, and the panel reads as the bar's whole width.
+// The open panel is the pinned box's rendered rectangle, as wide as its row: on the page the strip sits beside Reload and the menu button, and the panel reads as the bar's whole width.
 // So a press inside that rectangle is inside, even on empty space no child of the pin covers; only the chat area below it (and the page past it) closes. `at` is a real press (a
 // script's click() has no position, so it is judged by its target alone).
 function shouldCloseStrip(target, pin, open, at) {
@@ -886,7 +885,7 @@ const visibleSessions = (g, p = state.prefs, withChat = false) => {   // withCha
   const shown = sleepersKept(orderedSessions(g).filter((s) => (withChat || !isChatRow(s)) && (p.showAll || !hiddenFromList(s) || s.name === state.selected)), state.selected, p.showSleeping);
   return p.unreadOnly ? unreadKept(shown, state.selected) : shown;   // "Unread only": the Unread entry, below
 };
-// the /v3 rail's list: what the list above shows with its toggles at their defaults (no Show all, no sleepers, no Unread only), the open session kept
+// the rail's list: what the list above shows with its toggles at their defaults (no Show all, no sleepers, no Unread only), the open session kept
 const railSessions = () => visibleSessions({ sessions: [...state.byName.values()] }, {});
 
 /* ---------- the unread reply count (which replaced the "New" chip) ----------
@@ -1107,8 +1106,8 @@ let sidebarDirty = false;
 function renderSidebar() {
   if (drag) { sidebarDirty = true; return; }  // never redraw under a drag; the drop redraws
   sidebarDirty = false;
-  // /v3: the rail (v3-rail.js) draws the list from state.byName; the project grouping, the drag, the fold and the filters are not drawn there
-  if (window.SalaV3Rail) { SalaV3Rail.paint(); if (window.SalaV3List) SalaV3List.paint(); markSessionsPainted(); return; }   // only /v3 loads v3-rail.js, and it answers for the drawing there
+  // the rail (v3-rail.js) draws the list from state.byName; the project grouping, the drag, the fold and the filters are not drawn there
+  if (window.SalaV3Rail) { SalaV3Rail.paint(); if (window.SalaV3List) SalaV3List.paint(); markSessionsPainted(); return; }   // v3-rail.js is loaded with the page, and it answers for the drawing
   const nav = $("#session-list");
   const keepTop = nav.scrollTop;
   nav.replaceChildren();
@@ -1339,7 +1338,7 @@ function nameFits() {
   try { return n.getBoundingClientRect().width >= want - 0.01; } finally { title.classList.remove("fold-centred"); }
 }
 function layoutHeader() {
-  if (document.documentElement.dataset.ui === "v3") return;   // /v3 has no header: v3-bar.js moved Reload and the menu into its bar, and nothing folds there
+  if (document.documentElement.dataset.ui === "v3") return;   // the page has no header: v3-bar.js moved Reload and the menu into its bar, and nothing folds there
   const end = $("#top-end"), menu = $("#top-tools"), btn = $("#top-menu-btn");
   // everything back into the bar first (no paint happens in between), then fold until the name fits; the ⋯ button is
   // always in the bar and takes its room before the fold is measured
@@ -2571,7 +2570,7 @@ nsEl.form.addEventListener("submit", nsSubmit);
 // the shown view, as its "#..." form ("" for none)
 function here() { return SalaAddress.here(); }
 function hashName(h = here()) {
-  if (h === "#chat") return V3 ? chatSessionName() : null;   // the chat view's address names the chat session (a view of /v3 only)
+  if (h === "#chat") return V3 ? chatSessionName() : null;   // the chat view's address names the chat session (a view of the page, not of the terminal)
   const m = /(?:^|&)s=([^&]*)/.exec(h.slice(1));
   if (!m) return null;
   try { return decodeURIComponent(m[1]); } catch { return m[1]; }
@@ -2595,7 +2594,7 @@ const overviewFamily = () => overviewHash() || laneHashId() !== null;
 // shared link open it); every in-page navigation to it is an entry (go), so Back returns to the view it was opened from
 const sideHash = (h = here()) => h.startsWith("#side=");   // a side conversation: the New session page's other form
 const newHash = (h = here()) => h === "#new";
-const listHash = (h = here()) => h === "#list";   // the Session list (the /v3 page only, v3-list.js): every session, with the old sidebar's toggles
+const listHash = (h = here()) => h === "#list";   // the Session list (the page only, v3-list.js): every session, with the old sidebar's toggles
 const newPageHash = (h = here()) => newHash(h) || sideHash(h);   // either form of the New session page
 // the view last shown, kept across launches (the installed app reopens on it)
 const LAST_VIEW = "salaweb.lastView3";
@@ -2603,7 +2602,7 @@ function rememberView(h) { try { localStorage.setItem(LAST_VIEW, h); } catch { /
 function rememberedView() { try { return localStorage.getItem(LAST_VIEW) || ""; } catch { return ""; } }
 // the page for the address: the overview once, or a session (selectSession is a no-op for the open one)
 function route() {
-  // /v3: a view only Advanced shows, asked for with Advanced off, is replaced in place by the chat's address (v3-advanced.js); the gated pieces of the page are put in or out first
+  // a view only Advanced shows, asked for with Advanced off, is replaced in place by the chat's address (v3-advanced.js); the gated pieces of the page are put in or out first
   const away = window.SalaV3Advanced ? SalaV3Advanced.route(here()) : null;
   if (away !== null) navWrite(nav.cur, away, false);
   if (newPageHash()) { showNewPage(); sdMode(); }
@@ -2753,13 +2752,13 @@ const drawerIsOpen = () => document.body.classList.contains("side-open");
 function setDrawer(on) {
   const was = drawerIsOpen();
   document.body.classList.toggle("side-open", on);
-  if (!on && was && $("#sidebar").contains(document.activeElement)) { const back = [$("#side-open"), $("#v3-rail-open")].find((b) => b && b.offsetParent); if (back) back.focus({ preventScroll: true }); }   // /v3 hides #side-open: its button in the bar takes the focus
+  if (!on && was && $("#sidebar").contains(document.activeElement)) { const back = [$("#side-open"), $("#v3-rail-open")].find((b) => b && b.offsetParent); if (back) back.focus({ preventScroll: true }); }   // the page hides #side-open: its button in the bar takes the focus
 }
-function showDrawer() { setDrawer(true); const first = [$("#v3-side-fold"), $("#side-close")].find((b) => b && b.offsetParent); if (first) first.focus({ preventScroll: true }); }   // /v3 hides #side-close: the toggle at the drawer's top left takes the focus
+function showDrawer() { setDrawer(true); const first = [$("#v3-side-fold"), $("#side-close")].find((b) => b && b.offsetParent); if (first) first.focus({ preventScroll: true }); }   // the page hides #side-close: the toggle at the drawer's top left takes the focus
 function openDrawer() { showDrawer(); pushLayer("drawer"); }
 function closeDrawer() { setDrawer(false); popLayer("drawer"); }
 defineLayer("drawer", { isOpen: drawerIsOpen, show: () => { if (narrow()) showDrawer(); }, hide: () => setDrawer(false), close: closeDrawer });
-if (window.SalaV3Item) defineLayer("item", SalaV3Item.layer(pushLayer, popLayer));   // /v3 only: the item sheet (v3-item.js) is a layer, so Back, Escape and Forward are the page's
+if (window.SalaV3Item) defineLayer("item", SalaV3Item.layer(pushLayer, popLayer));   // the item sheet (v3-item.js) is a layer, so Back, Escape and Forward are the page's
 
 // this entry's record, read before anything else runs: layers an earlier page left on it are not opened again (init
 // walks back over them), the entry is made for a first load
@@ -2950,7 +2949,7 @@ function setOverviewTab(tab) {
   $("#overview-pane").dataset.tab = tab;
   for (const t of OV_TABS) {
     const a = $("#ov-tab-" + t);
-    if (!a) continue;   // /v3 with Advanced off: the tabs are not in the page (v3-advanced.js)
+    if (!a) continue;   // with Advanced off: the tabs are not in the page (v3-advanced.js)
     a.setAttribute("aria-selected", String(t === tab));
     a.tabIndex = t === tab ? 0 : -1;
   }
@@ -2982,7 +2981,7 @@ function selectSession(name, { force = false } = {}) {
   setHarnessPage(false);
   setListPage(false);
   const wasChat = state.chatOpen, now = state.byName.get(name);
-  const chatOpen = V3 ? here() === "#chat" : !!(now && now.chat === true);   // /v3: the chat view is the address "#chat", whatever the flag says
+  const chatOpen = V3 ? here() === "#chat" : !!(now && now.chat === true);   // the chat view is the address "#chat", whatever the flag says
   if (!force && name === state.selected && state.es && (!V3 || chatOpen === wasChat)) return;   // the same session in the other view is opened again: the server's turns differ
   aheadStop();   // a chat opened far back (a Search result) ends with its stream
   const switching = name !== state.selected;
@@ -3352,7 +3351,7 @@ function scheduleReopen(name) {
    messages) says "not shown in this chat; it opens where it was". The chat session's own layer (chatlayer.js) does neither: an entry its thread does
    not hold (kept back, or of an earlier transcript) is read on its own (GET api/chat/thread?entry=) and drawn in place, marked, then lit. A tool call the chat hides (Show tools off) leaves the view at the message before it. The
    entry is scrolled to the middle, unpinned, and lit for a few seconds (.search-hit).
-   place.chat: the chat view's own press: on /v3 the chat session opens at "#chat",
+   place.chat: the chat view's own press: on the page the chat session opens at "#chat",
    not at its plain view, which Search keeps. */
 function openAt(name, uuid, place = null) {
   const at = V3 && place && place.chat === true && name === chatSessionName() ? "#chat" : "#s=" + encodeURIComponent(name);
@@ -4972,7 +4971,7 @@ window.addEventListener("resize", () => { if (shell.open && !shell.drag) applySh
 
 function shellNote(text) {
   const n = $("#shell-note");
-  if (!n) return;   // /v3 with Advanced off: the drawer is not in the page (v3-advanced.js)
+  if (!n) return;   // with Advanced off: the drawer is not in the page (v3-advanced.js)
   n.textContent = text;
   clearTimeout(shell.noteTimer);
   if (text) shell.noteTimer = setTimeout(() => { n.textContent = ""; }, 6000);
@@ -5014,7 +5013,7 @@ async function ensureShellFrame() {
    full-size link; painted when the config arrives and again when the drawer opens */
 const shellTitle = () => (state.host ? tl("app.shell.titleOn", { host: state.host }) : tl("common.shell"));
 function paintShellNames() {
-  if (!shellDrawer.isConnected) return;   // /v3 with Advanced off: the drawer and its button are not in the page (v3-advanced.js)
+  if (!shellDrawer.isConnected) return;   // with Advanced off: the drawer and its button are not in the page (v3-advanced.js)
   $("#shell-full").href = "terminal?arg=" + encodeURIComponent(state.shellSession);   // the full-size page (terminal.html), not ttyd's bare page: it carries the clipboard code
   $("#shell-chip").textContent = (state.host ? state.host + " \u00b7 " : "") + state.shellSession;
   paintShellTip();
@@ -5024,7 +5023,7 @@ function paintShellNames() {
 function paintShellTip() { shellBtn.title = state.host ? tl("app.shell.titleOn", { host: state.host }) + " (Ctrl+`)" : tl("ui.hdr.shellTip"); }
 
 function setShell(open, remember = true) {
-  if (open && !shellDrawer.isConnected) return;   // /v3 with Advanced off: no drawer to open (v3-advanced.js)
+  if (open && !shellDrawer.isConnected) return;   // with Advanced off: no drawer to open (v3-advanced.js)
   shell.open = open;
   shellDrawer.hidden = !open;
   document.body.classList.toggle("shell-open", open);
@@ -5214,7 +5213,7 @@ paintShellTip();
     const last = rememberedView(), lastName = hashName(last);
     navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || last === "#sessions" ? last : SalaAddress.fallback(!!chatSessionName()), false);   // a saved view wins over the default
   } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !listHash()) {
-    // a wide browser launched with no view: SalaAddress.fallback (the Overview; the chat view on /v3 with a chat session), not an empty "Select a session" page; the launch entry is
+    // a wide browser launched with no view: SalaAddress.fallback (the Overview; the chat view on the page with a chat session), not an empty "Select a session" page; the launch entry is
     // rewritten (replaceState), so Back is what it is for an /overview deep link
     navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);
   }

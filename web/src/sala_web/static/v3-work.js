@@ -1,5 +1,5 @@
 "use strict";
-/* The /v3 page's working indicator. The server puts this script in the page at /v3 only (index.html, <!--v3-->); the old page never loads it.
+/* The page's working indicator. The server puts this script in the page (index.html, <!--v3-->).
 
    The open session's busy state is one small spinner pinned between the thread and the composer: the thread (#chat-pane) is its own scroll box
    above it, so the spinner stays where it is when the thread scrolls. It reads the status the header already writes, and does not ask for it:

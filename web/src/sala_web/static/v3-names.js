@@ -1,5 +1,5 @@
 "use strict";
-/* The /v3 page's names. The server puts this script in the page at /v3 only (app.py _page; index.html, <!--v3-->).
+/* The page's names. The server puts this script in the page (app.py _page; index.html, <!--v3-->).
 
    The first reply of each run of replies has a line above it with a small avatar (the first letter of the name) and the sender's name; the
    owner's own messages have none. The message renderers (renderMessage in app.js, nodeOf in chatlayer.js) are not touched: the thread is drawn as

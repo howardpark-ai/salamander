@@ -1,5 +1,5 @@
-/* The /v3 page's item sheet (v3-item.js). The server puts this sheet in the page at /v3 only (index.html, <!--v3-->), and every rule here sits under
-   html[data-ui="v3"], so none can reach the old page.
+/* The page's item sheet (v3-item.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here sits under
+   html[data-ui="v3"], so none can reach another page (the terminal's).
 
    The sheet is the whole window (fixed, inset 0) over the chat, which stays mounted under it. Its top row holds the Back button (44 px square at least,
    at the left); under it the item scrolls inside the sheet, in one column of at most 920 px. The colours are the page's own variables, so light, dark
