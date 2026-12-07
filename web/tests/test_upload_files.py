@@ -12,7 +12,9 @@ import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
-from sala_web.app import create_app, safe_upload_name, valid_file_ref
+from sala_web import appconst
+from sala_web.app import create_app
+from sala_web.apphelpers import safe_upload_name, valid_file_ref
 from sala_web.config import Settings
 
 MP4 = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom" + bytes(range(256)) * 40  # binary, not text, not an image
@@ -293,8 +295,8 @@ def test_prune_removes_an_old_folder_and_a_half_written_one_and_keeps_a_new_one(
     folder("a", ["old.mp4"], 31)                # past 30 days: gone
     folder("b", ["new.mp4"], 1)                 # new: stays
     folder("c", ["fresh.mp4"], 29)              # inside 30 days: stays
-    folder("d", [A.UPLOAD_PARTIAL], 1.5)        # half-written and older than a day: gone
-    folder("e", [A.UPLOAD_PARTIAL], 0.01)       # half-written but just now (still streaming): stays
+    folder("d", [appconst.UPLOAD_PARTIAL], 1.5)        # half-written and older than a day: gone
+    folder("e", [appconst.UPLOAD_PARTIAL], 0.01)       # half-written but just now (still streaming): stays
     (up / "notes").mkdir()                      # not ours (no random name): left alone
     old_image = up / ("f" * 32 + ".png")
     old_image.write_bytes(b"x")

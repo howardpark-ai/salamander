@@ -94,7 +94,7 @@
 
   /* The view a launch with no view in its address (and no saved one to reopen) opens: THE one place the default lives. On the /v3 page it is the chat
      view when a chat session is configured (`chat`), else the Overview; on the old page the Overview. When /v3 becomes the app's root and drops its
-     prefix, this line and the server's bare /v3 route (app.py, where the same page is served) are all that move. */
+     prefix, this line and the server's bare /v3 route (routes_pages.py, where the same page is served) are all that move. */
   const fallback = (chat) => (V3 && chat === true ? "#chat" : "#sessions");
 
   // the full address of a view; the page's own query (?debug=…) goes along, never another view's

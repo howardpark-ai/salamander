@@ -10,7 +10,7 @@ chat view has an address of its own, `/chat` (`#chat`, *Addresses*), and `/s/<th
 the strip and its panel (`buildChatStrip`), the kept-back turns and their switch, the chat layer (`chatlayer.js`), the header's and the tab's label, the chat's width
 (`body.chat-session`), the sidebar entry's selected mark and the first paint of `chatboot.js` (it is held only on a load of `#chat`, or of a launch whose last view was
 `#chat`). The plain view is the session as any other: no strip, the real name in the header, and every turn drawn, because the page adds `?all=1` to the transcript reads
-(`transcript`, `before`, `around`, `after`, a sleeper's) and to the stream, and the server then keeps nothing back (`app.py _keeps_back`; the chat view sends no flag and is
+(`transcript`, `before`, `around`, `after`, a sleeper's) and to the stream, and the server then keeps nothing back (`routes_transcript.py _keeps_back`; the chat view sends no flag and is
 as before). The links to the chat go to `#chat`: the sidebar entry, the rail's first row, the menu's Chat row and the address a closed Advanced view falls back to. A
 Search result opens `#s=<name>`, the plain view, since the line it names may be one the chat keeps back. `salaweb.lastView3` stores the view as it is written, so a phone or the
 installed app reopens `#chat` as the chat view and `#s=<the session>` as the plain one. The session's own row stays out of the list and its unread count out of the Unread

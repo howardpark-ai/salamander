@@ -7,6 +7,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
+from sala_web import appconst
 from sala_web.app import create_app
 from sala_web.config import Settings
 
@@ -64,7 +65,7 @@ def test_the_order_of_sessions_is_kept_like_the_groups(env):
     assert c.put("/api/prefs", json={"sessionOrder": ["a", "b", "a"]}).json()["sessionOrder"] == ["a", "b"]   # repeats dropped
     assert c.put("/api/prefs", json={"sessionOrder": []}).json()["sessionOrder"] == []
     for bad in ({"sessionOrder": "demo-main"}, {"sessionOrder": [1]}, {"sessionOrder": [""]},
-                {"sessionOrder": [f"s{i}" for i in range(A.PREFS_MAX_GROUPS + 1)]}):
+                {"sessionOrder": [f"s{i}" for i in range(appconst.PREFS_MAX_GROUPS + 1)]}):
         assert c.put("/api/prefs", json=bad).status_code == 400, bad
 
 
@@ -129,7 +130,7 @@ def test_the_interface_language_is_kept_and_named_in_the_served_page(env):
     {"groupOrder": ["ok", 3]},
     {"groupOrder": [""]},
     {"groupOrder": ["a" * 513]},
-    {"groupOrder": [f"g{i}" for i in range(A.PREFS_MAX_GROUPS + 1)]},
+    {"groupOrder": [f"g{i}" for i in range(appconst.PREFS_MAX_GROUPS + 1)]},
     {"showAll": "yes"},
     {"unreadOnly": 1},
     {"showSleeping": "yes"},
@@ -148,7 +149,7 @@ def test_bad_json_and_too_large(env):
     c = env["client"]
     assert c.put("/api/prefs", content=b"{nope", headers={"Content-Type": "application/json"}).status_code == 400
     big = json.dumps({"groupOrder": ["k" * 500] * 200}).encode()  # over 64 KB
-    assert len(big) > A.PREFS_MAX_BYTES
+    assert len(big) > appconst.PREFS_MAX_BYTES
     assert c.put("/api/prefs", content=big, headers={"Content-Type": "application/json"}).status_code == 413
     assert not env["file"].exists()
 

@@ -48,5 +48,5 @@ generic words over the script's. Such a text is worded in script at start and ag
 afresh on every view and fails if anything changes.
 
 **Adding a language.** Another table file (`i18n-xx.js`, with a plural rule in `PLURAL` in `i18n.js` and a `LOCALE` entry), the code in
-the `PREFS_LANGS` list in `app.py`, a button in the `.side-lang` group, and the same coverage test over the new table.
+the `PREFS_LANGS` list in `appconst.py`, a button in the `.side-lang` group, and the same coverage test over the new table.
 

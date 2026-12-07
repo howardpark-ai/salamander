@@ -145,7 +145,7 @@ _web_carry_dropins() {
 }
 
 # The entries of the state directory that are the user's own, not a cache: web/src/sala_web/config.py (uploads_dir, mandates_dir),
-# app.py (prefs.json) and unread.py (read-state.json). Every other file there is a cache the app rebuilds (board-items.json,
+# apphelpers.py and routes_prefs.py (prefs.json) and unread.py (read-state.json). Every other file there is a cache the app rebuilds (board-items.json,
 # quota-*.json, spend-*.json, api-spend.json, *-debug.log).
 _web_user_owned() { case "$1" in prefs.json|read-state.json|mandates|uploads) return 0 ;; esac; return 1; }
 

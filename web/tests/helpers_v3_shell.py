@@ -3,6 +3,7 @@
 import pytest
 import shutil
 from sala_web import app as A
+from sala_web import wheresight as WS
 from sala_web.config import Settings
 from starlette.testclient import TestClient
 
@@ -24,4 +25,4 @@ def app_client(tmp_path, **kw) -> TestClient:
 @pytest.fixture(autouse=True)
 def visits(monkeypatch):
     """No visit is recorded on this box (`sala where`)."""
-    monkeypatch.setattr(A.WS, "note", lambda request, settings: None)
+    monkeypatch.setattr(WS, "note", lambda request, settings: None)

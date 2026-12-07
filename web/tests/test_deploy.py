@@ -12,6 +12,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from sala_web import app as A
+from sala_web import appconst, apphelpers
 from sala_web import sessions as S
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -84,7 +85,7 @@ def test_stream_starts_with_retry_and_version_and_ends_at_shutdown(env):
     with env["client"].stream("GET", f"/api/s/{env['pid']}/stream") as r:
         assert r.status_code == 200
         body = r.read().decode()
-    assert body.startswith(f"retry: {A.SSE_RETRY_MS}\n\n")
+    assert body.startswith(f"retry: {appconst.SSE_RETRY_MS}\n\n")
     evs = events(body)
     assert evs[0] == ("version", {"version": env["app"].state.build_version(), "styles": env["app"].state.styles_version()})
 
@@ -105,14 +106,14 @@ def test_open_stream_ends_soon_after_shutdown_starts(env):
 def test_systemd_listen_fd(monkeypatch):
     for k, v in {"LISTEN_PID": str(os.getpid()), "LISTEN_FDS": "1", "LISTEN_FDNAMES": "sala-web.socket"}.items():
         monkeypatch.setenv(k, v)
-    assert A._systemd_listen_fd() == 3
+    assert apphelpers._systemd_listen_fd() == 3
     assert "LISTEN_PID" not in os.environ and "LISTEN_FDS" not in os.environ  # children do not inherit them
     monkeypatch.setenv("LISTEN_PID", "1")  # meant for another process
     monkeypatch.setenv("LISTEN_FDS", "1")
-    assert A._systemd_listen_fd() is None
+    assert apphelpers._systemd_listen_fd() is None
     monkeypatch.delenv("LISTEN_PID", raising=False)
     monkeypatch.delenv("LISTEN_FDS", raising=False)
-    assert A._systemd_listen_fd() is None
+    assert apphelpers._systemd_listen_fd() is None
 
 
 def test_commit_is_found_from_a_subdirectory_of_a_larger_checkout(tmp_path, monkeypatch):

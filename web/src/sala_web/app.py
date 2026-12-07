@@ -32,10 +32,6 @@ from starlette.staticfiles import StaticFiles
 from . import board as B
 from . import chatpage as CP
 from . import motion as MO
-from . import yourmove as YM
-from . import previewpanel as CVP
-from . import itempanel as IP
-from . import wheresight as WS  # noqa: F401  (tests patch app.WS.note)
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
@@ -56,7 +52,6 @@ from . import routes_upload
 from .appstate import AppState
 from . import account as ACC
 from . import owner as OW
-from . import credit as CR
 from . import lanenames as LNM
 from . import lanes as LN
 from . import lanestate as LS
@@ -68,8 +63,6 @@ from . import outbox as OB
 from . import chatturns as CT
 from . import readyauto as RA
 from . import pageversion as PV
-from . import quota as Q
-from . import schedules as SCH
 from . import search as SRC
 from . import scopes as SC
 from . import spend as SPD
@@ -79,12 +72,10 @@ from . import spawn as SP
 from . import tz as TZ
 from . import tmuxio as T
 from . import transcript as TR
-from . import unread as UR
 from . import vouch as VCH
 from . import usage as USG
 from .config import SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, ready_auto, said_vouch, sala_setting
 from .appconst import (
-    DUP_WINDOW,
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
     IMAGE_TYPES,
@@ -92,12 +83,8 @@ from .appconst import (
     MOD_ENTER_WAIT,
     MOD_SEND_MAX,
     NAME_MAX,
-    PREFS_BOOLS,
-    PREFS_DEFAULTS,
     PREFS_MAX_BYTES,
-    PREFS_MAX_GROUPS,
     SEARCH_DEFAULT_HOURS,
-    SSE_RETRY_MS,   # noqa: F401  (test_deploy.py and test_hosts.py read it from here)
     UPLOAD_DIR_RE,
     UPLOAD_MAX_AGE_DAYS,
     UPLOAD_PARTIAL,
@@ -115,7 +102,6 @@ from .apphelpers import (
     display_name,
     link_compat_sockets,
     log,
-    safe_upload_name,   # noqa: F401  (test_upload_files.py imports it from here)
     valid_file_ref,
 )
 

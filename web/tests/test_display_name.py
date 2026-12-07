@@ -1,4 +1,4 @@
-"""The display name of a signed-in account (app.py clean_name / display_name, GET /api/account "name", PUT /api/account/name, state_dir/prefs.json displayNames).
+"""The display name of a signed-in account (apphelpers.py clean_name / display_name, GET /api/account "name", PUT /api/account/name, state_dir/prefs.json displayNames).
 
 The sidebar header shows the signed-in account's display name. sala-web knows the address (the sign-in proxy's answer for the request's own cookie, account.py) and
 keeps a machine-wide prefs file that is not per user, so the name is saved per address inside it, set only by this route and by no other: not by PUT /api/prefs, not
@@ -18,7 +18,8 @@ import json
 import pytest
 
 from sala_web import account as ACC
-from sala_web.app import NAME_MAX, clean_name, display_name
+from sala_web.appconst import NAME_MAX
+from sala_web.apphelpers import clean_name, display_name
 from test_account import COOKIE_B, client, cookie, source  # noqa: F401  (the fake proxy and the app on it)
 
 
