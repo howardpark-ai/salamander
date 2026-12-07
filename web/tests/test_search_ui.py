@@ -25,12 +25,7 @@ from urllib.parse import parse_qs
 import pytest
 
 from conftest import NAME
-from helpers_search_ui import entry, open_page as _open_page, page_targets, READY, wait, XSS  # noqa: F401 (entry used only as fixtures)
-
-
-def open_page(*args, **kw) -> None:
-    """The page under test is the v3 page, served at the root (the helper's default is the old page under /old/)."""
-    _open_page(*args, ui="", **kw)
+from helpers_search_ui import entry, open_page, page_targets, READY, wait, XSS  # noqa: F401 (entry used only as fixtures)
 
 
 DEFAULTS = {"hours": "6", "front": "1", "back": "1", "sub": "0", "unknown": "0", "messages": "1", "tools": "0", "output": "0", "thinking": "0"}

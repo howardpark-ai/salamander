@@ -66,7 +66,7 @@ STANDALONE = """(() => { const real = window.matchMedia.bind(window);
     return new Proxy(m, { get: (t, k) => (k === "matches" ? true : typeof t[k] === "function" ? t[k].bind(t) : t[k]) }); }; })();"""
 
 
-def open_page(served, browser, hash_: str = "#sessions", width: int = 1280, prepared: bool = False, popups: bool = False, standalone: bool = False, ui: str = "old/") -> None:
+def open_page(served, browser, hash_: str = "#sessions", width: int = 1280, prepared: bool = False, popups: bool = False, standalone: bool = False) -> None:
     if not prepared:
         prepare(served)
     browser.send("Page.enable")
@@ -75,7 +75,7 @@ def open_page(served, browser, hash_: str = "#sessions", width: int = 1280, prep
     if standalone:
         browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STANDALONE})
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": width <= 760})
-    browser.send("Page.navigate", {"url": f"{served['url']}/{ui}{hash_}"})
+    browser.send("Page.navigate", {"url": f"{served['url']}/{hash_}"})
     wait(browser, READY, "the page and its session list")
 
 

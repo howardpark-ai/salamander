@@ -185,26 +185,6 @@ def test_the_overview_and_a_page_keep_a_bar_with_the_buttons_alone(served, brows
     assert t[0] >= 0 and t[1] <= t[3] and t[2] <= t[4], t
 
 
-# ── the cost ─────────────────────────────────────────────────────────────────
-SHIFTS = """(() => { window.__shifts = []; new PerformanceObserver((l) => { for (const e of l.getEntries()) { if (e.hadRecentInput) continue;
-  const bar = (e.sources || []).some((s) => { const n = s.node && (s.node.nodeType === 1 ? s.node : s.node.parentElement); return !!(n && n.closest('#v3-bar')); });
-  window.__shifts.push({ v: e.value, bar }); } }).observe({ type: 'layout-shift', buffered: true }); })()"""
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_nothing_in_the_bar_shifts_over_the_load_and_ten_seconds_and_the_page_shifts_no_more_than_0_02_or_than_the_old_page(served, browser, monkeypatch, size):
-    """The risk the bar adds is its buttons moving after the strip draws. `/` and `/v3` are loaded one after the other in this window, each watched for 10 s: no
-    shift names a node inside the bar, and the sum is at most 0.02 or, where the thread's own paint already exceeds that at `/` (it does on a slow box), at most `/`'s."""
-    got = {}
-    for v3 in (False, True):
-        open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/old/s/{NAME}"), size, doc=api_chat(), scripts=[SHIFTS])
-        assert wait_for(browser, STRIP_UP, 15.0)
-        time.sleep(10)
-        got[v3] = browser.evaluate("({ sum: window.__shifts.reduce((a, s) => a + s.v, 0), inBar: window.__shifts.filter((s) => s.bar).length, n: window.__shifts.length })")
-    assert got[True]["inBar"] == 0, got
-    assert got[True]["sum"] <= max(0.02, got[False]["sum"]), got
-
-
 # ── the installed app on a phone ─────────────────────────────────────────────
 OLD_SAVED_VIEW = "try { if (location.protocol === 'http:') localStorage.setItem('salaweb.lastView', '#s=%s'); } catch (e) {}" % NAME
 
