@@ -5,7 +5,7 @@ signed in: an **Account** section at the top, above Screens. It holds a circle w
 second line inside its row, breaking after the @ or a dot when it can and inside a piece only when that piece alone is too long, and its title is the full address), a **?** button whose click tooltip says "Signed in through this site's gate. Only this machine sees it.", and two rows:
 **Sign out** and **Switch account**. There is no picture: a provider's picture would be a request to a third party, and sala makes none. With a source set
 and nobody signed in the section is one grey row, "Not signed in here". With no source (the default) the section is not drawn and the menu is as it was.
-The old page at `/old/` has no Account section. No new button is in the bar: at 390 px it is the existing ⋯ menu.
+No new button is in the bar: at 390 px it is the existing ⋯ menu.
 
 How it knows: sala-web has no sign-in of its own, so on `GET /api/account` it forwards the request's own gate cookie (the `__Host-sala_signin*` and
 `CF_Authorization` cookies, the ones *The app sign-in* handles, and no other cookie) to the proxy's `/oauth2/userinfo` and reads the `email` of the answer. The

@@ -3,14 +3,12 @@ tools/pin-colortool), sala's own wiring (static/colortool-sala.js), and the butt
 
 What a wrong answer costs: a pinned copy that was edited by hand or drifted from its sha file (the next pin would silently undo a local fix); a
 script missing from one of the pages (the main page, the full-size terminal), or loaded twice; a stored look that flashes on first paint
-because it is applied after the body; a floating button back in the corner, or one that sits over the composer; a panel that does not fit a phone
-or cannot be scrolled; a Fields fold that starts open or forgets whether it was left open; a Reset or the Original orange theme preset that leaves an inline property behind (the shifted surfaces, the disabled pair's opacity, the
+because it is applied after the body; a Fields fold that starts open or forgets whether it was left open; a Reset or the Original orange theme preset that leaves an inline property behind (the shifted surfaces, the disabled pair's opacity, the
 status-bar color); a look stored by the earlier try-out (a flat map of the 14 keys under `sala-colortry`) that stops loading; the light theme
 recolored by a dark pick; a saved list that breaks the panel when stackshot is away, or a token or sender label in the browser.
 
-Text checks read the files; the browser checks drive a headless Chromium (the `served` and `browser` fixtures of conftest.py) at 360 and 1280 px
-for the placement and 390 px for the picks. The saved list goes through sala's own routes to the fake stackshot (fake_stackshot.py); the real one
-is never called. The routes themselves are in test_colors_combos.py. Not covered: a real phone's color picker dialog (the picker's `input` event is
+Text checks read the files; the browser checks drive a headless Chromium (the `served` and `browser` fixtures of conftest.py) at 390 px for the picks. The saved list goes through sala's own routes to the fake stackshot (fake_stackshot.py); the real one
+is never called. The routes themselves are in test_colors_combos.py. Not covered: where the button and its panel sit (the page hides the button's mount, #side-colors, so the panel's placement has no page to be measured on), a real phone's color picker dialog (the picker's `input` event is
 dispatched by the test), the installed app's status bar (the theme-color meta is checked, the bar is not), the panel's own texts and layout inside
 (stackshot's file, tested there), and how the colors look (by eye)."""
 
@@ -364,12 +362,6 @@ def click(browser, selector: str) -> None:
     assert browser.evaluate("(() => { const b = document.querySelector(%s); if (!b) return false; b.click(); return true; })()" % json.dumps(selector)), selector
 
 
-def open_side(browser, width: int) -> None:
-    """The side panel open: the drawer on a phone, pinned on a wide screen."""
-    browser.evaluate("document.body.classList.add('%s'); ''" % ("side-open" if width < 761 else "side-pin"))
-    time.sleep(0.4)       # the slide is over
-
-
 def open_panel(browser) -> None:
     click(browser, "#ct-btn")
     wait(browser, "!document.querySelector('#ct-pop').hidden", "the panel did not open")
@@ -394,77 +386,6 @@ def reload(browser) -> None:
             pass
         time.sleep(0.1)
     pytest.fail("the page did not reload")
-
-
-GEOMETRY = """(() => {
-  const r = (e) => { const b = e.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom, w: b.width, h: b.height }; };
-  const btn = document.querySelector('.ct-btn'), side = document.getElementById('sidebar'), toggle = document.querySelector('#sidebar .toggle');
-  const pop = document.getElementById('ct-pop');
-  const fixed = [...document.querySelectorAll('body *')].filter((e) => getComputedStyle(e).position === 'fixed' && getComputedStyle(e).display !== 'none'
-    && (e.className + e.id).toLowerCase().includes('ct'))
-    .map((e) => e.id || e.className);
-  const last = (() => { const kids = [...side.children].filter((e) => getComputedStyle(e).display !== 'none'); return kids[kids.length - 1].id; })();
-  return { btn: r(btn), side: r(side), toggle: r(toggle), colors: r(document.getElementById('side-colors')), inSidebar: side.contains(btn),
-           buttons: document.querySelectorAll('.ct-btn').length, fixed, last, vw: innerWidth, vh: innerHeight,
-           btnPosition: getComputedStyle(btn).position, pop: pop.hidden ? null : r(pop), popParent: pop.parentElement.tagName,
-           popFixed: getComputedStyle(pop).position === 'fixed', popSideways: pop.scrollWidth > pop.clientWidth, popScrolls: pop.scrollHeight > pop.clientHeight,
-           overflowY: getComputedStyle(pop).overflowY, docSideways: document.documentElement.scrollWidth > innerWidth };
-})()"""
-
-
-@pytest.mark.parametrize("width,height", [(360, 740), (1280, 800)])
-def test_the_button_sits_last_in_the_side_panel_and_the_panel_opens_upward_fits_and_scrolls(fake, served, browser, width, height):
-    fake.combos = [combo("An evening look with a rather long name", full(RADIX), "c1"), combo("Warm", full(RADIX), "c2")]
-    go(browser, served["url"] + "/old/" + CHAT, width=width, height=height, ready=READY_CHAT)   # the old page: v3 hides this side panel and its color foot (the color control is in the menu), so this geometry exists only there
-    open_side(browser, width)
-    browser.settle("document.getElementById('sidebar')")     # the slide is over and the web fonts are in: the rects below are the settled ones
-    g = browser.evaluate(GEOMETRY)
-    assert g["buttons"] == 1 and g["inSidebar"] and g["btnPosition"] not in ("fixed", "absolute"), g          # one button, in the panel, in the flow
-    assert g["fixed"] == [], f"a fixed element of the tool is on the page before the panel is opened: {g['fixed']}"      # no floating corner button
-    assert g["last"] == "side-foot", g   # the foot holds the color control and the language control
-    assert g["btn"]["t"] >= g["toggle"]["b"] - 0.5, ("the button is not under 'Show all sessions'", g)
-    assert g["colors"]["b"] >= g["side"]["b"] - 1 and g["btn"]["b"] <= g["side"]["b"], ("not at the very bottom of the panel", g)     # pinned at the bottom
-    assert g["btn"]["l"] >= g["side"]["l"] and g["btn"]["r"] <= g["side"]["r"], g
-    # the open panel: in the body, fixed, above the button, inside the window, never sideways; the fields are folded away at first
-    open_panel(browser)
-    wait(browser, "document.querySelectorAll('#ct-list li').length === 2", "the saved list did not show")
-    # the panel's height is its text's: a web font that arrives after the panel is drawn re-wraps it, and a panel read on the fallback face
-    # can already be as tall as the window allows, so the closed height is read only once the fonts are in and the panel has stopped moving
-    browser.settle("document.getElementById('ct-pop')")
-    g = browser.evaluate(GEOMETRY)
-    assert g["popParent"] == "BODY" and g["popFixed"] and g["fixed"] == ["ct-pop"], g
-    p = g["pop"]
-    assert p["b"] <= g["btn"]["t"] + 0.5, ("the panel is not above the button", g)
-    assert 0 <= p["l"] and p["r"] <= g["vw"] and 0 <= p["t"] and p["b"] <= g["vh"], ("the panel does not fit the window", p, g["vw"], g["vh"])
-    assert not g["popSideways"] and not g["docSideways"], g
-    assert browser.evaluate("document.getElementById('ct-fields').hidden") is True, "the fields are not folded away on the first open"
-    assert browser.evaluate("(() => { const b = document.getElementById('ct-save'); return b.scrollWidth <= b.clientWidth && b.getClientRects().length === 1 "
-                            "&& b.textContent === 'Save' && b.getBoundingClientRect().height < 48; })()") is True, "Save is not one line"
-    # opening the fold grows the panel upward from the button, keeps it inside the window, and the panel scrolls there
-    closed = p
-    click(browser, "#ct-fold")
-    wait(browser, "!document.getElementById('ct-fields').hidden", "the fold did not open")
-    browser.settle("document.getElementById('ct-pop')")
-    g = browser.evaluate(GEOMETRY)
-    p = g["pop"]
-    assert p["b"] <= g["btn"]["t"] + 0.5 and abs(p["b"] - closed["b"]) < 1, ("the panel does not hang from the button", p, closed)
-    assert p["t"] < closed["t"] and p["h"] > closed["h"], ("the panel did not grow upward", p, closed)
-    assert 0 <= p["l"] and p["r"] <= g["vw"] and 0 <= p["t"] and p["b"] <= g["vh"], ("the open fold does not fit the window", p, g["vw"], g["vh"])
-    assert not g["popSideways"] and not g["docSideways"], g
-    assert g["overflowY"] in ("auto", "scroll") and g["popScrolls"], ("the panel cannot be scrolled", g)
-    # the foot (Reset, the presets, the saved list) stays in view as the fold opens, and the first field can be scrolled to and used inside the window
-    in_view = ("(() => { const r = document.getElementById(%s).getBoundingClientRect(), p = document.getElementById('ct-pop').getBoundingClientRect();"
-               "return r.top >= p.top - 0.5 && r.bottom <= p.bottom + 0.5 && r.bottom <= innerHeight; })()")
-    assert browser.evaluate(in_view % json.dumps("ct-reset")) is True
-    browser.evaluate("document.getElementById('ct-h-bg').scrollIntoView(); ''")
-    time.sleep(0.2)
-    assert browser.evaluate(in_view % json.dumps("ct-h-bg")) is True
-    browser.evaluate("document.getElementById('ct-reset').scrollIntoView(); ''")
-    time.sleep(0.2)
-    assert browser.evaluate(in_view % json.dumps("ct-reset")) is True
-    # Escape closes it, and the page behind scrolls nowhere sideways
-    browser.evaluate("document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); ''")
-    wait(browser, "document.querySelector('#ct-pop').hidden", "Escape did not close the panel")
 
 
 FOLD_STATE = ("(() => ({ hidden: document.getElementById('ct-fields').hidden, expanded: document.getElementById('ct-fold').getAttribute('aria-expanded'),"

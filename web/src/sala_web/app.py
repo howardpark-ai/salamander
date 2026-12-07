@@ -291,15 +291,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         html = ((STATIC / name).read_text().replace("{{build}}", page).replace("{{v}}", page).replace("{{sv}}", styles)
                 .replace("{{brand}}", brand).replace("{{owner}}", htmllib.escape(owner_name()))
                 .replace("{{lang}}", _read_prefs(st.prefs_path)["lang"])   # the saved language is in the served page: no flash of the other
-                .replace("{{base}}", base).replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"'))
-                .replace("{{pre}}", {"old": "old/"}.get(ui, "")))   # the markup's own links to the page's views carry the page's address prefix
-        # the v3 script and style sheet are in the /v3 page only: the old page is the markup without them, byte for byte. The old menu's row
-        # that opens /v3 is in the old page only (the /v3 menu has its own row to /old/: v3-menu.js)
+                .replace("{{base}}", base).replace("{{ui}}", (f' data-ui="{ui}"' if ui else "") + ("" if owner else ' data-owner="0"')))
+        # the v3 script and style sheet are in the page's v3 blocks, which a page with no ui (the terminal's) is served without
         if ui != "v3":
             html = re.sub(r"<!--v3-->.*?<!--/v3-->\n", "", html, flags=re.S)
-            html = html.replace("<!--v3link-->", "").replace("<!--/v3link-->", "")
-        else:
-            html = re.sub(r"<!--v3link-->.*?<!--/v3link-->\n", "", html, flags=re.S)
         # the overview's Get Help chip opens the session SALA_HELP_SESSION names; with none set the chip is not in the page
         help_ = help_session()
         html = (html.replace("{{help}}", htmllib.escape(help_)) if help_
@@ -734,8 +729,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return view
 
     routes = [
-        # the page (v3) is served at the root and at each view's path; /v3 and /v3/<path> are a 302 to the same path without the prefix; the old page is still served under /old/, unlinked
-        *routes_pages.routes(settings, owners, owned, _page),   # the pages: the root and each view, the old page, /v3 and /chat redirects, the terminal (routes_pages.py)
+        # the page (v3) is served at the root and at each view's path; /v3 and /v3/<path> are a 302 to the same path without the prefix; /old and /old/<path> are the same 302
+        *routes_pages.routes(settings, owners, owned, _page),   # the pages: the root and each view, the /v3 and /old redirects, /chat, the terminal (routes_pages.py)
         *routes_chat.routes(st, settings, _live_and_sleeping, _ready_taps, _chat_doc),   # the chat entry, thread and rendered report (routes_chat.py)
         *AG.routes(app_google),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *AS.routes(app_signin),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it

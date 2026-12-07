@@ -340,7 +340,7 @@ def test_old_mandate_files_are_pruned_with_the_uploads(tmp_path):
 def test_the_markup_and_the_rules_the_code_keeps():
     top = INDEX[INDEX.index('<nav class="side-top"'):INDEX.index("</nav>", INDEX.index('<nav class="side-top"'))]
     assert top.index('id="side-new"') < top.index('id="side-ovw"')   # New session above the Overview, above the list
-    assert re.search(r'<a id="side-new"[^>]*href="{{pre}}new"', top) and "aria-haspopup" not in top and "new-sheet" not in INDEX   # a link to a page of its own, no dialog
+    assert re.search(r'<a id="side-new"[^>]*href="new"', top) and "aria-haspopup" not in top and "new-sheet" not in INDEX   # a link to a page of its own, no dialog
     assert re.search(r'<section id="new-pane" class="pane"', INDEX) and 'new-scrim' not in INDEX and 'new-sheet' not in APP_JS
     assert '<form id="ns-form" class="np ns-form" novalidate' in INDEX
     assert '<textarea id="ns-mandate"' in INDEX and '<button id="ns-submit" class="ns-submit" type="submit" disabled data-i18n="ui.ns.create">' in INDEX

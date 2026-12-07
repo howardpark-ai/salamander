@@ -850,7 +850,6 @@ window.SALA_I18N_KO = {
   "v3.bar.home": "sala, \ucc44\ud305\uc73c\ub85c \ub3cc\uc544\uac00\uae30",
   "v3.bar.homeTip": "\ucc44\ud305\uc73c\ub85c \ub3cc\uc544\uac00\uae30",
   "v3.bar.shell": "\uc178",
-  "v3.entry.open": "\uc0c8 \ud654\uba74 \uc5f4\uae30",
   "v3.fleet.blocked.other": "{n}\uac1c \uc138\uc158\uc774 \uc785\ub825\uc744 \uae30\ub2e4\ub9bd\ub2c8\ub2e4.",
   "v3.fleet.normal": "\uc785\ub825\uc744 \uae30\ub2e4\ub9ac\ub294 \uc138\uc158\uc774 \uc5c6\uc2b5\ub2c8\ub2e4.",
   "v3.menu.account": "\uacc4\uc815",

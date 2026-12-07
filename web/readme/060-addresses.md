@@ -12,7 +12,7 @@ deeper), which `static/address.js` fixes to the root's full address before the p
 `/#sessions`, `/#side=<id>`, …) opens the page at its root, and a link with a view after the `#` opened in a page is rewritten to the view's path in place,
 adding no history entry (`tests/test_addresses.py`, `tests/test_addresses_ui.py`).
 
-The old page is still served at `/old/`, unlinked from every page and menu, until the next stage deletes it with its tests.
+The old page is gone: `/old` and `/old/<view>` answer a relative 302 to the same path without the prefix, like `/v3`, so a bookmark or a link of before still opens the view.
 
 ### The page
 

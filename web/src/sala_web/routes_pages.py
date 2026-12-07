@@ -1,9 +1,9 @@
-"""The page routes, moved out of app.py's create_app: the root and each view's path (v3), the old page under /old/, the redirects from /v3 and
-/old, the chat view's address /chat and the full-size terminal page (GET /, /overview ... /list, /s/{name}, /old..., /v3..., /terminal, /chat).
+"""The page routes, moved out of app.py's create_app: the root and each view's path (v3), the redirects from /v3 and /old, the chat view's
+address /chat and the full-size terminal page (GET /, /overview ... /list, /s/{name}, /old..., /v3..., /terminal, /chat).
 
 `routes(settings, owners, owned, _page)` takes the settings, the owner check, the owner-only wrapper and `_page`, the function that fills a page of
 static/ in and answers it, which stays in create_app because it reads `STATIC` and the page versions at each request (tests patch `app.STATIC`
-after the app is built). The route order in create_app is unchanged: app.py splats this list where the eleven Route lines were (28 routes, two of them written as generators).
+after the app is built). The route order in create_app is unchanged: app.py splats this list where the eleven Route lines were (18 routes, one of them written as a generator).
 """
 
 from __future__ import annotations
@@ -19,8 +19,7 @@ from .config import chat_session
 
 def routes(settings, owners, owned, _page) -> list[Route]:
     async def index(request: Request, ui: str = "") -> Response:
-        # ui "v3" or "old": the same page at /v3 and /v3/<view>, and at /old/ and /old/<view> (<html data-ui>; static/address.js puts the prefix in front of
-        # every view's path; "v3" adds the v3 script and style sheet)
+        # ui "v3": the page's <html data-ui> and its v3 script and style sheet
         # /?arg=<tmux session> was ttyd's own URL before sala-web took the host: keep those links working
         if "arg" in request.query_params:
             return RedirectResponse("/terminal?" + request.scope["query_string"].decode("latin-1"), status_code=302)   # as sent: request.url is rebuilt from the decoded path, where a "?" or "#" of a name would cut the query off
@@ -43,22 +42,12 @@ def routes(settings, owners, owned, _page) -> list[Route]:
     async def session_page_v3(request: Request) -> Response:
         return await session_page(request, ui="v3")
 
-    async def index_old(request: Request) -> Response:
-        return await index(request, ui="old")
-
-    async def session_page_old(request: Request) -> Response:
-        return await session_page(request, ui="old")
-
-    async def old_root(request: Request) -> Response:
-        # the old page's views are /old/<view>, so its root is the address with the slash (relative: the app may sit under a path prefix)
-        return RedirectResponse("old/", status_code=302)
-
     async def to_root(request: Request) -> Response:
-        # /v3 and /v3/<path> (the addresses the v3 page had before it was served at the root) are a 302 to the same path without the prefix, the query kept.
-        # Relative, like /chat below: the app may sit under a path prefix
+        # /v3 and /v3/<path> (the addresses the v3 page had before it was served at the root) and /old and /old/<path> (the old page, removed) are a 302
+        # to the same path without the prefix, the query kept. Relative, like /chat below: the app may sit under a path prefix
         sent = (request.scope.get("raw_path") or request.url.path.encode()).split(b"?")[0]   # as sent: a %2F inside a name is no step
         up = "../" * (sent.count(b"/") - 1) or "./"
-        rest = sent[1:].decode("latin-1").removeprefix("v3").removeprefix("/")
+        rest = sent[1:].decode("latin-1").partition("/")[2]   # what follows the first segment, "v3" or "old"
         query = request.scope["query_string"].decode("latin-1")
         return RedirectResponse(up + rest + ("?" + query if query else ""), status_code=302)
 
@@ -80,14 +69,9 @@ def routes(settings, owners, owned, _page) -> list[Route]:
         Route("/", index_v3),
         *(Route(path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness", "/list")),
         Route("/s/{name:path}", session_page_v3),
-        # the old page: the same views under /old/ (static/address.js reads <html data-ui="old"> and puts "old/" in front of every view's path)
-        Route("/old", old_root),
-        Route("/old/", owned(index_old)),
-        *(Route("/old" + path, owned(index_old)) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
-        Route("/old/s/{name:path}", owned(session_page_old)),
-        # the same views under /v3 (static/address.js reads <html data-ui> and puts "v3/" in front of every view's path)
-        # the bare /v3 is this same page for every launch; the page opens its default view (static/address.js fallback: the chat view when a chat
-        # session is set, else the Overview) by rewriting the address in place, so a saved view (the phone's last one) can still win. No redirect here.
+        # the addresses of before, /v3 and the removed old page's /old: the same path without the prefix
+        Route("/old", to_root),
+        Route("/old/{rest:path}", to_root),
         Route("/v3", to_root),
         Route("/v3/{rest:path}", to_root),
         Route("/terminal", owned(terminal_page)),
