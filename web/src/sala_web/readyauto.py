@@ -2,7 +2,7 @@
 
 The owner's tap on a ready row sends the session a turn (outbox.READY_TAP, tapReady in static/app.js, `POST /api/outbox/<name>` with `reply`
 {text, at, ready}); the session answers it from live reads and the row leaves the list once the session has read the turn. This module is the
-decision of doing the same by itself: which row, when. The delivery is the tap's own (app.py `_ready_auto_tick` calls the outbox path the tap
+decision of doing the same by itself: which row, when. The delivery is the tap's own (readyloop.py `_ready_auto_tick` calls the outbox path the tap
 uses, with the text `outbox.ready_tap_text` makes), so the session gets the same words and the row leaves the same way.
 
 THE RULES (`pick`), in the order they are asked:

@@ -1,5 +1,5 @@
 """A "Reply ready" row of the chat session is sent to the session by sala itself, and a row the chat answered leaves the list by itself
-(readyauto.py, app.py `_ready_auto_tick`, chatpage.answered), against the made-up pane of test_outbox_send: no tmux, no browser.
+(readyauto.py, readyloop.py `_ready_auto_tick`, chatpage.answered), against the made-up pane of test_outbox_send: no tmux, no browser.
 
 The owner used to tap each ready row, and the tap sent the session a turn (`[ready-tap] ...`, outbox.ready_tap_text) that it answers from live reads. Now
 sala sends that very turn when the row turns ready. What a wrong version costs: a turn typed into a busy session, a row sent twice (after a second look,
