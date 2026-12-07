@@ -1,0 +1,259 @@
+"""The outbox core, moved out of app.py's create_app: what keeps a message sent from a page until the session has taken it (the release, track and tick logic).
+
+`outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s, give_up_s, pulled_back)` returns
+`(session_named, view, readiness, release, track, box_kept, box_emptied, pump_name, outbox_loop)`: the nine that create_app's routes, `_enqueue` and the lifespan
+still use (`_session_named`, `_view`, `_readiness`, `_release`, `_track`, `_box_kept`, `_box_emptied`, `_pump_name`, `outbox_loop`). `_outcome`, `_hold`, `_pump_all`
+and `_settle_taps` moved with them and stay inside this function, as they were inside create_app. The helpers of create_app that other routes also use stay there and
+are passed in under their old names: `_live_and_sleeping`, `_own_pane`, `upload_path`, and the send core's `_send_locked` and `NOT_SUBMITTED` (sendcore.py).
+`tick_s`, `gap_s`, `give_up_s` and `pulled_back` are getters that return app.py's OUTBOX_TICK, OUTBOX_GAP, OUTBOX_GIVE_UP and PULLED_BACK at each use, so a test that
+sets one on `app` still takes effect. `st` is the shared state (outbox, send_locks, pump_locks, last_sent, track_seen, outbox_kick, shutting_down); no lock, cache
+or event is made here. The code moved as it was, except for the constants that are read through the getters.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import time
+
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import Response
+
+from . import modbox as MB
+from . import motion as MO
+from . import outbox as OB
+from . import sessions as S
+from . import tmuxio as T
+from . import transcript as TR
+from .apphelpers import log
+
+
+def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s, give_up_s, pulled_back):
+    async def _session_named(name: str) -> S.Session | None:
+        rows = await run_in_threadpool(_live_and_sleeping)
+        return next((x for x in rows if x.name == name), None)
+
+    def _view(name: str, mid: str) -> dict | None:
+        return next((m for m in OB.public(st.outbox.entries(name)) if m["id"] == mid), None)
+
+    async def _readiness(s: S.Session, pane: str) -> tuple[str | None, str]:
+        """Whether a message can be typed into the pane now, without typing: (None, "") when it can, else (reason, detail) with a reason of
+        OB.REASONS. The same judgments `_send_locked` makes before it types (the pane is the session's own, no dialog or overlay holds the keys, a
+        box is there and empty); this is only the look, so that a message that must wait costs no state change and no keypress. Text in the
+        box is reported as "draft" with its text, but `_release` does not wait on it: that text is never the owner's, so it is cleared (and kept
+        in the cleared-text log) and the message goes in; "draft" stays held only when the keys could not clear it."""
+        try:
+            if await _own_pane(s) != pane:
+                return "pane", ""
+            captured = await T.capture(settings, pane)
+        except T.TmuxError:
+            return "tmux", ""
+        probe = await MB.fill(settings, s.pid, "", "insert")
+        if (probe is not None and probe.refusal == "dialog") or T.overlay(captured):
+            return "dialog", ""
+        state, box_text = T.input_box(captured)
+        if probe is not None and probe.refusal is None and probe.is_filled:
+            return ("draft", probe.text) if probe.text.strip() else (None, "")
+        if state == "missing":
+            return ("dialog", "") if T.dialog(captured)[0] else ("noInput", "")
+        if state == "text":
+            return "draft", T.shown_text(box_text)
+        return None, ""
+
+    def _outcome(resp: Response) -> tuple[str, str | None, str, str]:
+        """What `_send_locked` answered, as (kind, reason, detail, error). kind: ok (typed and submitted), key (a dialog's option was pressed),
+        hold (nothing was typed: wait), pasted (typed, not submitted: the text may sit in the box), fail."""
+        try:
+            body = json.loads(bytes(resp.body))
+        except ValueError:
+            body = {}
+        err = str(body.get("error") or "")
+        if resp.status_code == 200:
+            return ("key" if body.get("dialogAnswer") else "ok"), None, "", ""
+        if isinstance(body.get("boxText"), str):
+            return "hold", "draft", body["boxText"], err
+        if body.get("noInputBox"):
+            return "hold", "noInput", "", err
+        if err.startswith("a dialog is open in the pane"):
+            return "hold", "dialog", "", err
+        if err == NOT_SUBMITTED:
+            return "pasted", "draft", "", err
+        if err.startswith("pane ") or err == "session has no tmux pane on record":
+            return "hold", "pane", "", err
+        if resp.status_code == 502:
+            return "hold", "tmux", "", err
+        return "fail", None, "", err or f"HTTP {resp.status_code}"
+
+    def _hold(name: str, mid: str, reason: str, detail: str = "") -> None:
+        """The message waits for `reason`. A reason that means the session or its pane is not there is given up on after OUTBOX_GIVE_UP s: the
+        message is failed with its text kept (Edit takes it back), never dropped."""
+        e = st.outbox.get(name, mid)
+        if e is None or e["state"] != OB.HELD:
+            return
+        now = int(time.time() * 1000)
+        lost = (e.get("lostAt") or now) if reason in ("gone", "pane", "tmux") else None
+        if lost is not None and now - lost > give_up_s() * 1000:
+            st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="",
+                          error="the session did not come back, or its pane was not found, for a long while; the message was not sent")
+            return
+        st.outbox.update(name, mid, reason=reason, detail=detail, lostAt=lost)
+
+    def _box_kept(name: str, pane: str) -> list[str]:
+        """The entries that say a take-back left this pane's input line as it was (`keptBox`, on disk with them): while any does, the
+        line's text is not cleared by the sender."""
+        return [x["id"] for x in st.outbox.entries(name) if x.get("keptBox") == pane]
+
+    def _box_emptied(name: str, pane: str) -> None:
+        for i in _box_kept(name, pane):
+            st.outbox.update(name, i, keptBox=None)
+
+    async def _release(name: str, s: S.Session | None, locked: bool = False) -> None:
+        """Send the held messages of one session, oldest first, for as long as the pane can take the next. The first one it can not send stops the
+        others behind it; a message that fails does not (its text is kept and the owner is told). `locked`: the caller (a take-back) already
+        holds the pane's send lock."""
+        while True:
+            e = st.outbox.head(name)
+            if e is None:
+                return
+            mid = e["id"]
+            if s is None:
+                _hold(name, mid, "gone")
+                return
+            if s.sleeping or not s.pid:
+                _hold(name, mid, "asleep")
+                return
+            pane = s.pane_id
+            if not pane:
+                _hold(name, mid, "pane")
+                return
+            reason, detail = await _readiness(s, pane)
+            if reason is None:
+                _box_emptied(name, pane)
+            cur = st.outbox.get(name, mid)
+            if cur is None or cur["state"] != OB.HELD:
+                continue                      # cancelled or edited while the pane was looked at
+            if cur["pasted"]:
+                # a paste of this message landed and its Enter did not: only the box holding exactly it is submitted, and a box that is empty now
+                # says nothing of whether it went in, so it is failed, never pasted again
+                if reason == "draft" and T.retry_matches(detail, cur["text"]):
+                    reason = None
+                elif reason in (None, "draft"):
+                    st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", pasted=False,
+                                  error="the message left the pane's input box and sala can not tell whether it was sent; check the terminal")
+                    continue
+            elif reason == "draft" and not _box_kept(name, pane):
+                reason = None     # text in the input line is not the owner's: it is cleared below, never waited for
+            if reason:
+                _hold(name, mid, reason, detail)
+                return
+            paths = [upload_path(n) for n in cur["uploads"]]
+            if any(p is None or not p.is_file() for p in paths):
+                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", error="an uploaded file is missing")
+                continue
+            retry = bool(cur["pasted"])
+            st.outbox.update(name, mid, state=OB.TYPING, reason=None, detail="", attempts=cur["attempts"] + 1)
+            try:
+                async with contextlib.nullcontext() if locked else st.send_locks.setdefault(pane, asyncio.Lock()):
+                    resp, _answered = await _send_locked(s, pane, cur["text"], paths, None, retry, None, clear_stray=True)
+            except T.TmuxError as ex:
+                st.outbox.update(name, mid, state=OB.HELD, reason="tmux", detail="", error=str(ex)[:200])
+                return
+            kind, why, box, err = _outcome(resp)
+            if kind == "ok":
+                st.outbox.update(name, mid, state=OB.QUEUED, reason=None, detail="", error="", sentAt=int(time.time() * 1000), pasted=False,
+                              pid=s.pid, procStart=S.proc_start(s.pid), sessionId=s.session_id)
+                st.last_sent[pane] = ((cur["text"].strip(), tuple(cur["uploads"])), time.monotonic(), None)
+                await asyncio.sleep(gap_s())
+            elif kind == "key":
+                st.outbox.update(name, mid, state=OB.DELIVERED, reason=None, detail="", sentAt=int(time.time() * 1000))
+            elif kind == "pasted":
+                st.outbox.update(name, mid, state=OB.HELD, reason="draft", detail="", pasted=True, error=err)
+                return
+            elif kind == "hold":
+                st.outbox.update(name, mid, state=OB.HELD, error="")
+                _hold(name, mid, why or "noInput", box)
+                return
+            else:
+                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", error=err)
+
+    async def _track(name: str, s: S.Session | None) -> None:
+        """Messages sent and not yet shown by the transcript: a user line (or a queued_command attachment) that has them makes them delivered. A
+        message the session's process never read (the process ended, and the transcript has the CLI's enqueue line for it and no line that took
+        it) is lost with that process: it is held again and sent again. No other evidence moves it; with none it stays queued."""
+        queued = sorted((e for e in st.outbox.entries(name) if e["state"] == OB.QUEUED), key=lambda e: e.get("sentAt") or 0)
+        if not queued or s is None:
+            return
+        path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
+        if path is None:
+            return
+        try:
+            fstat = path.stat()
+        except OSError:
+            return
+        dead = [e["id"] for e in queued if e.get("pid") and not S.pid_alive(e["pid"], e.get("procStart"))]
+        key = ((fstat.st_size, fstat.st_mtime_ns), tuple(e["id"] for e in queued), tuple(dead))
+        if st.track_seen.get(name) == key:
+            return
+        st.track_seen[name] = key
+        msgs, _cur, _end = await run_in_threadpool(TR.read_tail_page, path, s.session_id, 120)
+        rows = OB.rows_from_messages(msgs)
+        # a message typed before a /clear (another conversation, the same live process) is matched apart, so that it never stands in the way
+        # of the ones typed after it
+        old = [e for e in queued if e.get("sessionId") not in ("", None, s.session_id) and e["id"] not in dead]
+        took = set(OB.delivered_ids([e for e in queued if e not in old], rows)) | set(OB.delivered_ids(old, rows))
+        for mid in took:
+            st.outbox.update(name, mid, state=OB.DELIVERED)
+        await _settle_taps(name, took)
+        waiting = [e for e in queued if e["id"] not in took and e["id"] not in dead and e.get("sentAt")]
+        if waiting:     # one that was pulled back into the input line (an Up nothing here accounted for) is in no queue: told, with its text
+            ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in waiting))
+            for mid in OB.popped_ids(waiting, ops):
+                st.outbox.update(name, mid, state=OB.FAILED, reason=None, detail="", sentAt=None, pid=None, procStart=None, error=pulled_back())
+        gone = [e for e in queued if e["id"] in dead and e["id"] not in took]
+        if gone:
+            ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in gone if e.get("sentAt")) - OB.SLACK_MS)
+            for mid in OB.lost_ids(gone, ops):
+                st.outbox.update(name, mid, state=OB.HELD, reason=None, detail="", error="", sentAt=None, pid=None, procStart=None, resent=True, pasted=False)
+                log.info("outbox: a message was lost with the session's process; held to be sent again")
+
+    async def _pump_name(name: str, s: S.Session | None) -> None:
+        async with st.pump_locks.setdefault(name, asyncio.Lock()):
+            await _track(name, s)
+            await _release(name, s)
+
+    async def _pump_all() -> None:
+        names = st.outbox.names_with_work()
+        if not names:
+            return
+        rows = await run_in_threadpool(_live_and_sleeping)
+        by_name = {x.name: x for x in rows}
+        for name in names:
+            try:
+                await _pump_name(name, by_name.get(name))
+            except Exception as e:   # one session's trouble never stops the others' messages
+                log.warning("outbox: %s: %s: %s", name, type(e).__name__, " ".join(str(e).split())[:200])
+
+    async def outbox_loop() -> None:
+        while not st.shutting_down.is_set():
+            try:
+                await _pump_all()
+            except Exception as e:
+                log.warning("outbox: %s: %s", type(e).__name__, " ".join(str(e).split())[:200])
+            try:
+                await asyncio.wait_for(st.outbox_kick.wait(), tick_s())
+            except asyncio.TimeoutError:
+                pass
+            st.outbox_kick.clear()
+
+    async def _settle_taps(name: str, mids) -> None:
+        """A ready row's line leaves the list once the session has read the turn its tap sent (a cancel before that leaves the row where it was)."""
+        for mid in mids:
+            e = st.outbox.get(name, mid)
+            r = e.get("reply") if e else None
+            if r and r.get("ready"):
+                try:
+                    await run_in_threadpool(MO.confirm, settings.motion_dir, name, r["text"], r["at"])
+                except OSError as ex:   # the row is left out by the outbox's own entry (chatpage.assemble) until the line can be removed
+                    log.warning("outbox: %s: the ready line tapped was not removed: %s", name, type(ex).__name__)
+    return _session_named, _view, _readiness, _release, _track, _box_kept, _box_emptied, _pump_name, outbox_loop
