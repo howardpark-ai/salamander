@@ -340,5 +340,5 @@ body.lane-open #overview-pane .sp:not(.ld) { display: none; }
   #overview-pane .ov-tabs { gap: 2px; }
   #overview-pane .ov-tab { padding: 8px 4px; gap: 4px; font-size: 15px; }
 }
-/* the four tabs are 1 px wider than the pane at 320 px: 3 px a side takes it back */
-@media (max-width: 340px) { #overview-pane .ov-tab { padding: 8px 3px; } }
+/* the four tabs are 1 px wider than the pane at 320 px: 2 px a side (the grid test allows 0 to 2 px or a multiple of 4) takes it back */
+@media (max-width: 340px) { #overview-pane .ov-tab { padding: 8px 2px; } }
