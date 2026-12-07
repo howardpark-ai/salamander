@@ -1,0 +1,254 @@
+"""The transcript and stream routes, moved out of app.py's create_app: a session's conversation pages (GET /api/s/{pid}/transcript and the sleeping
+session's /api/sleeping/{name}/transcript) and its live event stream (GET /api/s/{pid}/stream).
+
+`routes(st, settings, _session, _own_pane, _bang_screen, page_versions)` takes the shared state as `st`, the settings, and four helpers of create_app that
+other groups use too, so they stay there: the session named by a request's pid, the own-pane check, the `!` command screen read and the page build versions.
+The helpers only these handlers use (`_transcript_reply`, `_is_chat`, `_keeps_back`, `_chat_transcript_reply`) moved with them. The route order in
+create_app is unchanged: app.py splats this list where the three Route lines were.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from pathlib import Path
+
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response, StreamingResponse
+from starlette.routing import Route
+
+from . import chatkeep as CK
+from . import outbox as OB
+from . import sessions as S
+from . import transcript as TR
+from .appconst import LIVE_EVERY, LIVE_LOOK_EVERY, SSE_RETRY_MS, TAIL_N
+from .apphelpers import _err
+from .config import chat_session, owner_name
+
+
+def routes(st, settings, _session, _own_pane, _bang_screen, page_versions) -> list[Route]:
+    async def get_transcript(request: Request) -> Response:
+        s = _session(request)
+        if not s:
+            return _err(404, "no live session with that pid")
+        return await _transcript_reply(request, s)
+
+    async def get_sleeper_transcript(request: Request) -> Response:
+        """A sleeping session's conversation, read from its file on disk (the same JSON and the same ?n, ?before, ?around and ?after as the live
+        route): the session has no process, so it is named, not numbered, and found the way the lists find it (the marker of its conversation id
+        and the pane map's row for the directory). Read-only; 404 when no sleeping session has that name, and {"messages": [], "path": null}
+        when the file cannot be found (the page then shows its note)."""
+        name = request.path_params["name"]
+        if not S.SLEEP_NAME_RE.match(name):
+            return _err(404, "no sleeping session with that name")
+        sleepers = await run_in_threadpool(lambda: S.read_sleeping_sessions(settings, S.read_live_sessions(settings)))
+        s = next((x for x in sleepers if x.name == name), None)
+        if s is None:
+            return _err(404, "no sleeping session with that name")
+        return await _transcript_reply(request, s)
+
+    async def _transcript_reply(request: Request, s: S.Session) -> Response:
+        path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
+        if not path:
+            return JSONResponse({"session": s.to_json(), "messages": [], "offset": 0, "path": None})
+        try:
+            n = max(1, min(int(request.query_params.get("n", TAIL_N)), 2000))
+        except ValueError:
+            return _err(400, "n is not an integer")
+        before = request.query_params.get("before")
+        around = request.query_params.get("around")
+        after = request.query_params.get("after")
+        if sum(x is not None for x in (before, around, after)) > 1:
+            return _err(400, "give one of before, around and after")
+        if _keeps_back(request, s):   # the chat session's chat view: the turns its owner did not start are kept back (chatkeep.py), the same pages otherwise
+            return await _chat_transcript_reply(s, path, n, before, around, after, request.headers.get("host", ""))
+        # a page around a line (a Search result's pos) or after a cursor a page gave: a byte offset into this session's own
+        # transcript, checked as `before` is; `after` is the cursor for the next newer page, `end` that the live end is in
+        if around is not None:
+            try:
+                d = await run_in_threadpool(TR.read_around, path, s.session_id, around, n)
+            except TR.BadCursor as e:
+                return _err(400, str(e))
+            d["messages"] = OB.tap_view(d["messages"])
+            return JSONResponse({"session": s.to_json(), **d})
+        if after is not None:
+            try:
+                msgs, cursor, at_end = await run_in_threadpool(TR.read_after, path, s.session_id, after, n)
+            except TR.BadCursor as e:
+                return _err(400, str(e))
+            return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "after": cursor, "end": at_end})
+        if before is None:
+            msgs, cursor, off = await run_in_threadpool(TR.read_tail_page, path, s.session_id, n)
+            return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "offset": off, "path": str(path),
+                                 "before": cursor, "start": cursor == 0})
+        # an older page: the messages that end before the cursor a page gave (a byte offset into this session's own
+        # transcript; the path is the server's, never the client's)
+        try:
+            msgs, cursor, at_start = await run_in_threadpool(TR.read_before, path, s.session_id, before, n)
+        except TR.BadCursor as e:
+            return _err(400, str(e))
+        return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": at_start})
+
+    def _is_chat(s: S.Session) -> bool:
+        return bool(s.name) and s.name == chat_session()
+
+    def _keeps_back(request: Request, s: S.Session) -> bool:
+        """The chat session's reads keep back the turns its owner did not start, unless the page asks for every turn (?all=1: the plain session view at /v3/s/<name>)."""
+        return _is_chat(s) and request.query_params.get("all") != "1"
+
+    async def _chat_transcript_reply(s: S.Session, path: Path, n: int, before, around, after, host: str = "") -> Response:
+        """_transcript_reply for the chat session: the same JSON, from chatkeep (whole turns per page, a hidden turn one "kept" message), a reply that links a
+        mockup page of this site or a claude.ai artifact carrying its `cards` (chatkeep.with_cards)."""
+        owner, strict = owner_name(), s.status in ("busy", "waiting")
+        try:
+            if around is not None:
+                d = await run_in_threadpool(CK.read_around, path, s.session_id, owner, around, n, strict)
+                await run_in_threadpool(CK.with_cards, d["messages"], host)
+                d["messages"] = OB.tap_view(d["messages"])
+                return JSONResponse({"session": s.to_json(), **d})
+            if after is not None:
+                msgs, cursor, at_end = await run_in_threadpool(CK.read_after, path, s.session_id, owner, after, n, strict)
+                await run_in_threadpool(CK.with_cards, msgs, host)
+                return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "after": cursor, "end": at_end})
+            if before is None:
+                msgs, cursor, off, _kp = await run_in_threadpool(CK.read_tail_page, path, s.session_id, owner, n, strict)
+                await run_in_threadpool(CK.with_cards, msgs, host)
+                return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "offset": off, "path": str(path),
+                                     "before": cursor, "start": cursor == 0})
+            msgs, cursor, at_start = await run_in_threadpool(CK.read_before, path, s.session_id, owner, before, n, strict)
+            await run_in_threadpool(CK.with_cards, msgs, host)
+        except TR.BadCursor as e:
+            return _err(400, str(e))
+        return JSONResponse({"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": at_start})
+
+    async def stream(request: Request) -> Response:
+        s0 = _session(request)
+        if not s0:
+            return _err(404, "no live session with that pid")
+        pid = s0.pid
+
+        def ev(name: str, data: object) -> str:
+            return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        async def gen():
+            # reconnect quickly after the stream drops; then tell the page which build it is talking to
+            yield f"retry: {SSE_RETRY_MS}\n\n"
+            page, styles = page_versions()
+            yield ev("version", {"version": page, "styles": styles})
+            s = s0
+            host = request.headers.get("host", "")   # a link to a mockup page "on this site" is read against it (the chat session's cards)
+            path: Path | None = None
+            off = 0
+            status = None
+            announced_empty = False
+            last_ping = time.monotonic()
+            last_check = 0.0
+            # a running `!` command: Claude Code writes its output to the transcript when it ends, and in 2.1.312
+            # nothing before, so the pane is what tells and shows it: a capture every LIVE_LOOK_EVERY s looks for one
+            # (LIVE_EVERY s while one is shown). bang = the transcript's latest `!` record when it is a <bash-input> with no
+            # output record yet (a fallback for a Claude Code that records it, kept up to date from the lines the stream
+            # reads; it speeds up the first look and supplies the uuid); live_sent = the last "live" payload the page was
+            # given (None: the page shows nothing); live_every = seconds between two captures (slow again after three looks
+            # that find nothing though the record says a command runs, a stale record)
+            bang: dict | None = None
+            keeper: CK.Keeper | None = None   # the chat session's state (chatkeep.py): the turns its owner did not start are kept back (not with ?all=1)
+            pane: str | None = None
+            live_sent: dict | None = None
+            last_live = 0.0
+            live_every = LIVE_LOOK_EVERY
+            idle_looks = 0
+            ob_seen = None   # the outbox version the page was last given
+            while True:
+                if st.shutting_down.is_set() or await request.is_disconnected():
+                    return
+                now = time.monotonic()
+                if now - last_check >= 2 or path is None:
+                    last_check = now
+                    cur = await run_in_threadpool(S.find_session, settings, pid)
+                    if cur is None:
+                        yield ev("gone", {"pid": pid})
+                        return
+                    if cur.status != status:
+                        status = cur.status
+                        yield ev("status", {"status": status})
+                    if path is None or cur.session_id != s.session_id:
+                        changed = cur.session_id != s.session_id
+                        s = cur
+                        path = TR.transcript_path(settings.projects_dir, s.cwd, s.session_id)
+                        if path is not None:
+                            if _keeps_back(request, s):
+                                msgs, cursor, off, keeper = await run_in_threadpool(
+                                    CK.read_tail_page, path, s.session_id, owner_name(), TAIL_N, status in ("busy", "waiting"))
+                                await run_in_threadpool(CK.with_cards, msgs, host)
+                            else:
+                                keeper = None
+                                msgs, cursor, off = await run_in_threadpool(TR.read_tail_page, path, s.session_id, TAIL_N)
+                            # before: the cursor for an older page (GET transcript?before=); start: there is none
+                            yield ev("reset", {"session": s.to_json(), "messages": OB.tap_view(msgs), "before": cursor, "start": cursor == 0})
+                            announced_empty = False
+                            # the reset replaced the chat, the live block with it: ask again from the transcript
+                            bang = await run_in_threadpool(TR.bang_running, path)
+                            pane, live_sent, last_live, live_every, idle_looks = None, None, 0.0, LIVE_EVERY if bang else LIVE_LOOK_EVERY, 0
+                        elif changed or not announced_empty:
+                            # a new session has no transcript until its first prompt: say so once
+                            yield ev("reset", {"session": s.to_json(), "messages": [], "note": "no transcript yet"})
+                            announced_empty = True
+                if path is not None:
+                    try:
+                        size = path.stat().st_size
+                    except OSError:
+                        size = -1
+                    if size < off:  # rewritten or gone: start over
+                        path = None
+                        continue
+                    if size > off:
+                        before = off
+                        if keeper is not None:
+                            msgs, off = await run_in_threadpool(CK.read_from, path, keeper, off, status in ("busy", "waiting"))
+                            await run_in_threadpool(CK.with_cards, msgs, host)
+                        else:
+                            msgs, off = await run_in_threadpool(TR.read_from, path, s.session_id, off)
+                        if msgs:
+                            yield ev("append", {"messages": OB.tap_view(msgs)})
+                        if off > before:
+                            bang = await run_in_threadpool(TR.bang_scan, path, before, off, bang)
+                            live_every, idle_looks = LIVE_EVERY if bang else LIVE_LOOK_EVERY, 0
+                if now - last_live >= live_every:
+                    last_live = now
+                    pane = pane or await _own_pane(s)
+                    got = await _bang_screen(pane, bang) if pane else None
+                    if got is None:
+                        idle_looks += 1
+                        if idle_looks >= 3 or bang is None:  # nothing running, or a stale record three looks running: look less often
+                            live_every = LIVE_LOOK_EVERY
+                        if live_sent is not None:  # the command ended (its output record landed, or the pane is back to its prompt): the page drops the block
+                            live_sent = None
+                            yield ev("live", {"running": False})
+                    else:
+                        live_every, idle_looks = LIVE_EVERY, 0
+                        same = bool(bang) and bang.get("command") == got["command"]
+                        payload = {"running": True, "command": got["command"],
+                                   "uuid": (bang.get("uuid") or "") if same else "", "text": got["text"]}
+                        if payload != live_sent:
+                            live_sent = payload
+                            yield ev("live", payload)
+                # the outbox: the page's own messages for this session and where each is (outbox.py); sent when the list changes, and once at the open
+                ob_ver = st.outbox.version(s.name)
+                if ob_ver != ob_seen:
+                    ob_seen = ob_ver
+                    yield ev("outbox", {"messages": OB.public(st.outbox.entries(s.name))})
+                if now - last_ping >= 15:
+                    last_ping = now
+                    yield ": ping\n\n"
+                await asyncio.sleep(0.75)
+
+        return StreamingResponse(gen(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    return [
+        Route("/api/s/{pid:int}/transcript", get_transcript),
+        Route("/api/sleeping/{name}/transcript", get_sleeper_transcript),
+        Route("/api/s/{pid:int}/stream", stream),
+    ]
