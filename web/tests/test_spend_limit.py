@@ -22,7 +22,7 @@ from starlette.testclient import TestClient
 
 from sala_web import spend as SPD
 from sala_web.app import create_app
-from helpers_lane_dormant import open_overview, page, world  # noqa: F401  (fixtures: the app, its page)
+from helpers_lane_dormant import adv, open_overview, page, world  # noqa: F401  (fixtures: the app, its page)
 from test_credit import wait_for
 from test_spend import A, B, World, line, poll, w  # noqa: F401  (w: the count's World, for the endpoint)
 from helpers_spend_cards import READY, WHEN, ZONE, aws, cards, card_of  # noqa: F401
@@ -298,10 +298,10 @@ def strips(browser, lane="aws-platform"):
     return browser.evaluate(STRIPS % lane)
 
 
-def open_card(world, aws, page, browser):
+def open_card(world, aws, page, browser, details=False):
     aws.registry("aws-one", A, lane="aws-platform")
     aws.transcript(A, line("a1", "claude-sonnet-5-5", WHEN, out=100_000))
-    open_overview(browser, page())
+    open_overview(browser, adv(page()) if details else page())   # the lane's page and its link are Advanced's
     assert wait_for(browser, READY)
 
 
@@ -378,10 +378,9 @@ def test_no_file_or_a_bad_one_leaves_the_card_as_it_is_with_no_error(world, aws,
     assert c["figure"] == "$1.00" and c["err"] is None and c["warns"] == [] and "Limit" not in c["text"], c
 
 
-@pytest.mark.old_page  # fails on v3 with a real assertion: this test checks what only the old page draws
 def test_the_other_lane_and_the_details_page_have_no_strip(world, aws, page, browser):
     state(aws, email_days_ago=3)
-    open_card(world, aws, page, browser)
+    open_card(world, aws, page, browser, details=True)
     assert strips(browser, "bedrock")["n"] == 0
     browser.evaluate("location.hash = '#lane=aws-platform'")
     assert wait_for(browser, "document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .s-card:not(.q-pending)')")

@@ -23,7 +23,7 @@ import pytest
 from helpers_card_figures_proportional import SINCE, answers
 from test_card_updated_line import LIMITS, ago, open_with, stub
 from test_credit import wait_for  # noqa: F401
-from helpers_lane_dormant import page, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import adv, page, world  # noqa: F401  (fixtures)
 
 
 # what a class is set in, as the page computes it: [class, style, how many of it the page holds]
@@ -43,7 +43,7 @@ def read(browser, sels: list[str]) -> dict:
 
 @pytest.mark.parametrize("width", [1280, 390])
 def test_a_lone_figure_has_proportional_digits_and_a_column_keeps_tabular(world, page, browser, width):
-    open_with(browser, page, answers(), width=width)
+    open_with(browser, lambda: adv(page()), answers(), width=width)   # the tabs' counts (.ov-n) are Advanced's
     assert wait_for(browser, "document.querySelectorAll('#q-chips .q-chip').length > 0 && !!document.querySelector('#q-cards .q-row .q-pct')")
     lone = LONE + ([CHIP] if width <= 760 else [])
     got = read(browser, lone + COLUMN)
@@ -61,7 +61,7 @@ def test_a_lone_figure_has_proportional_digits_and_a_column_keeps_tabular(world,
 
 
 def test_the_amounts_and_shares_of_the_models_and_sessions_lists_keep_tabular_digits(world, page, browser):
-    open_with(browser, page, answers(), width=1280)
+    open_with(browser, lambda: adv(page()), answers(), width=1280)
     browser.evaluate("location.hash = '#lane=bedrock'")
     assert wait_for(browser, "document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .s-card .s-list')")
     got = read(browser, ["#ld-usage .s-usd", "#ld-usage .s-share", "#ld-usage .c-v"])
@@ -82,7 +82,7 @@ WIDTHS = r"""(() => { const el = document.querySelector("#ld-usage .c-v");
 
 @pytest.mark.parametrize("width", [1280, 390])
 def test_the_details_page_figure_has_no_gaps_between_its_digits(world, page, browser, width):
-    open_with(browser, page, answers(), width=width)
+    open_with(browser, lambda: adv(page()), answers(), width=width)
     browser.evaluate("location.hash = '#lane=bedrock'")
     assert wait_for(browser, "document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .c-v')")
     w = browser.evaluate(WIDTHS)
@@ -103,10 +103,3 @@ def test_the_ultra_card_draws_no_cloud_credit_row_even_when_an_answer_still_carr
     assert wait_for(browser, "!!document.querySelector('#q-cards .q-row .q-pct')")
     assert browser.evaluate("document.querySelectorAll('#q-cards .q-cloud').length") == 0
     assert "Cloud credit" not in browser.evaluate("document.getElementById('q-cards').textContent")
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

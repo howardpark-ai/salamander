@@ -18,7 +18,7 @@ from sala_web.app import STATIC, create_app
 from sala_web.config import Settings
 from helpers_board_items_ui import wait_for
 from helpers_lane_details import LANE_PAGE, get, open_lane, stub_sala  # noqa: F401  (fixture: the lane table's stand-in)
-from helpers_lane_dormant import page, record, world  # noqa: F401  (fixtures: the app, its page)
+from helpers_lane_dormant import adv, page, record, world  # noqa: F401  (fixtures: the app, its page)
 from helpers_new_session import GOOD, env, sala  # noqa: F401  (fixtures: the form with sala's stand-in)
 
 EPOCH = 1767582000   # 2026-01-05T03:00:00Z
@@ -210,7 +210,7 @@ DORMANT_READY = "document.querySelector('#ld-title .lane-chip-dormant') && docum
 @pytest.mark.parametrize("word", ["api", "sdk"])
 def test_the_page_shows_the_refusal_in_english_and_korean_without_the_form_line(xdg, stub_sala, world, page, browser, word):
     write_record(xdg, json.dumps({"refused_at": EPOCH}))
-    p = open_lane(browser, page(), f"#lane={word}", ready=DORMANT_READY)
+    p = open_lane(browser, adv(page()), f"#lane={word}", ready=DORMANT_READY)
     assert p["chip"] == "dormant" and "lane-chip-dormant" in p["chipCls"] and p["headPills"] == 1, p
     assert p["line"] == "" and not p["lineShown"], p
     assert p["usage"]["dormant"] == ["No credit on the API key since Mon Jan 5th"], p["usage"]
@@ -229,13 +229,6 @@ def test_the_page_of_a_row_in_sala_s_record_still_says_the_form_line(xdg, stub_s
     write_record(xdg, json.dumps({"refused_at": EPOCH}))
     record(world["rec"], ("api", "dormant", "credit used up", "2026-01-05T20:30:00Z", "", "signal"))   # 00:30 +04 the next day
     for word in ("api", "sdk"):
-        p = open_lane(browser, page(), f"#lane={word}", ready=DORMANT_READY)
+        p = open_lane(browser, adv(page()), f"#lane={word}", ready=DORMANT_READY)
         assert p["chip"] == "dormant" and p["line"] == NOT_OFFERED, p
         assert p["usage"]["dormant"] == ["No credit on the API key since Tue Jan 6th"], p["usage"]
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page

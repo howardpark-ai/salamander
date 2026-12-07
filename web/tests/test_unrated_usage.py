@@ -14,7 +14,7 @@ import pytest
 from test_card_updated_line import ago, open_with, stub
 from test_credit import wait_for  # noqa: F401
 from test_i18n import EN, KO
-from helpers_lane_dormant import page, world  # noqa: F401  (fixtures)
+from helpers_lane_dormant import adv, page, world  # noqa: F401  (fixtures)
 
 SONNET, HAIKU = "claude-sonnet-5-5", "claude-haiku-4-5"
 
@@ -56,6 +56,11 @@ TABLE = """(() => { const card = document.querySelector("#ld-usage .ur-card"); i
            usageCards: document.querySelectorAll("#ld-usage > .q-card").length }; })()"""
 
 
+def adv_page(page):
+    """The page fixture with Advanced saved on: v3 draws a lane's page and the card's link to it only then."""
+    return lambda: adv(page())
+
+
 def en(key: str) -> str:
     return EN[key]
 
@@ -81,7 +86,7 @@ def test_nothing_estimated_is_no_line(world, page, browser):
 
 def test_a_model_with_no_price_is_a_short_notice_on_the_card_and_a_not_counted_row_in_the_table(world, page, browser):
     mystery = [{"model": "claude-mystery-9", "type": "output_tokens", "count": 1234}]
-    open_with(browser, page, answers(credit(unpriced=mystery)), width=1280)
+    open_with(browser, adv_page(page), answers(credit(unpriced=mystery)), width=1280)
     assert wait_for(browser, "!!document.querySelector('#q-cards .c-card.lane-api .c-v')")
     card = browser.evaluate(CARD)
     warn = [ln["text"] for ln in card["lines"] if "c-warn" in ln["cls"].split()]
@@ -97,7 +102,7 @@ def test_a_model_with_no_price_is_a_short_notice_on_the_card_and_a_not_counted_r
 
 
 def test_the_details_page_lists_the_usage_without_a_confirmed_rate_with_a_total(world, page, browser):
-    open_with(browser, page, answers(credit()), width=1280)
+    open_with(browser, adv_page(page), answers(credit()), width=1280)
     browser.evaluate("location.hash = '#lane=api'")
     assert wait_for(browser, "!!document.querySelector('#ld-usage .ur-card')")
     t = browser.evaluate(TABLE)
@@ -116,7 +121,7 @@ def test_the_details_page_lists_the_usage_without_a_confirmed_rate_with_a_total(
 
 
 def test_a_page_with_nothing_priced_at_list_has_no_table(world, page, browser):
-    open_with(browser, page, answers(credit(listPriced=[], monthListPriceUsd=0, monthUsd=0)), width=1280)
+    open_with(browser, adv_page(page), answers(credit(listPriced=[], monthListPriceUsd=0, monthUsd=0)), width=1280)
     browser.evaluate("location.hash = '#lane=api'")
     assert wait_for(browser, "document.body.classList.contains('lane-open') && !!document.querySelector('#ld-usage .c-card.lane-api .c-v')")
     assert browser.evaluate(TABLE) is None
@@ -124,7 +129,7 @@ def test_a_page_with_nothing_priced_at_list_has_no_table(world, page, browser):
 
 def test_the_korean_words(world, page, browser):
     mystery = [{"model": "claude-mystery-9", "type": "output_tokens", "count": 1234}]
-    open_with(browser, page, answers(credit(unpriced=mystery)), width=1280)
+    open_with(browser, adv_page(page), answers(credit(unpriced=mystery)), width=1280)
     browser.evaluate("SalaI18n.setLang('ko')")
     assert wait_for(browser, "document.documentElement.lang === 'ko'")
     assert wait_for(browser, "!!document.querySelector('#q-cards .c-card.lane-api .c-listest')")
@@ -149,7 +154,7 @@ def test_the_korean_words(world, page, browser):
 @pytest.mark.parametrize("lang", ["en", "ko"])
 def test_on_a_phone_the_table_does_not_run_off_the_edge(world, page, browser, lang):
     mystery = [{"model": "claude-mystery-9", "type": "cache_creation.ephemeral_1h_input_tokens", "count": 1234}]
-    open_with(browser, page, answers(credit(unpriced=mystery)), width=390)
+    open_with(browser, adv_page(page), answers(credit(unpriced=mystery)), width=390)
     browser.evaluate(f"SalaI18n.setLang('{lang}')")
     browser.evaluate("location.hash = '#lane=api'")
     assert wait_for(browser, "!!document.querySelector('#ld-usage .ur-card')")
@@ -157,10 +162,3 @@ def test_on_a_phone_the_table_does_not_run_off_the_edge(world, page, browser, la
     assert t["scroll"] <= t["client"] + 1, (lang, "the table is wider than its box", t)
     assert t["tableRight"] <= t["cardRight"] + 0.5 and t["cardRight"] <= 390 + 0.5, (lang, t)
     assert t["pageScroll"] <= t["pageClient"], (lang, "the page scrolls sideways", t)
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
