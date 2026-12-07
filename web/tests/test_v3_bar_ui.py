@@ -16,10 +16,9 @@ colour scheme is held in a phone's width (390 x 844) and a desktop's (1280 x 800
   - 390 px, a count of 99 in the first tab: the bar and the page do not scroll sideways;
   - the overview and the New session page keep a bar with the two buttons alone, in the window, and ⋯ opens the menu there too;
   - the stale-page banner, shown, stays above the bar;
-  - layout shift over the load and the 10 s after it: no shift names a node of the bar, and the sum is at most 0.02 or `/`'s own, measured in the same run.
+  - layout shift over the load and the 10 s after it: no shift names a node of the bar, and the sum of the page's shifts is at most 0.02.
 Not held here: the first paint against `/`'s (a median of five loads under a 4x slowed CPU on a shared runner is not steady to 10 percent; v3_probe.py prints it
-for a person who runs it on both addresses), the plan's flat 0.02 for the page's whole shift (the thread's own paint at `/` is above it in the same window),
-and a real iPhone's inset."""
+for a person who runs it on both addresses), and a real iPhone's inset."""
 
 from __future__ import annotations
 
@@ -192,17 +191,15 @@ SHIFTS = """(() => { window.__shifts = []; new PerformanceObserver((l) => { for 
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_nothing_in_the_bar_shifts_over_the_load_and_ten_seconds_and_the_page_shifts_no_more_than_0_02_or_than_the_old_page(served, browser, monkeypatch, size):
-    """The risk the bar adds is its buttons moving after the strip draws. `/` and `/v3` are loaded one after the other in this window, each watched for 10 s: no
-    shift names a node inside the bar, and the sum is at most 0.02 or, where the thread's own paint already exceeds that at `/` (it does on a slow box), at most `/`'s."""
-    got = {}
-    for v3 in (False, True):
-        open_at(browser, served, monkeypatch, ("/v3/chat" if v3 else f"/old/s/{NAME}"), size, doc=api_chat(), scripts=[SHIFTS])
-        assert wait_for(browser, STRIP_UP, 15.0)
-        time.sleep(10)
-        got[v3] = browser.evaluate("({ sum: window.__shifts.reduce((a, s) => a + s.v, 0), inBar: window.__shifts.filter((s) => s.bar).length, n: window.__shifts.length })")
-    assert got[True]["inBar"] == 0, got
-    assert got[True]["sum"] <= max(0.02, got[False]["sum"]), got
+def test_nothing_in_the_bar_shifts_over_the_load_and_ten_seconds_and_the_page_shifts_no_more_than_0_02(served, browser, monkeypatch, size):
+    """The risk the bar adds is its buttons moving after the strip draws. `/v3/chat` is loaded and watched for 10 s: no shift names a node inside the bar, and the sum of the page's
+    layout shifts is at most 0.02."""
+    open_at(browser, served, monkeypatch, "/v3/chat", size, doc=api_chat(), scripts=[SHIFTS])
+    assert wait_for(browser, STRIP_UP, 15.0)
+    time.sleep(10)
+    got = browser.evaluate("({ sum: window.__shifts.reduce((a, s) => a + s.v, 0), inBar: window.__shifts.filter((s) => s.bar).length, n: window.__shifts.length })")
+    assert got["inBar"] == 0, got
+    assert got["sum"] <= 0.02, got
 
 
 # ── the installed app on a phone ─────────────────────────────────────────────

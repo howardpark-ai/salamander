@@ -135,10 +135,10 @@
 /* the disabled pair of these two solid buttons (Create session, Start quick session) from the dark theme's shipped pair or the color tool (style.css: --dis-bg, --dis-fg, --dis-op); in the light theme, where none is set, the shipped fade (style.css .ns-submit:disabled) stands */
 #ns-submit:disabled, #sd-submit:disabled { background: var(--dis-bg, var(--accent-solid, var(--accent))); color: var(--dis-fg, var(--accent-on-solid, var(--accent-text))); }
 
-/* lane cards keep three to a row in the one column, from 980 px: three cards need the pane to be 3 x 295 px + 2 gaps (the widest head, "Not configured" chip and "Details ›", is
-   260 px); below that the cards are two to a row (sessions.css, 312 px at least), as at 900 px, where three 254 px cards cut the head's right end */
+/* lane cards keep three to a row in the one column, from 980 px: three cards need the pane to hold three of the widest head ("Not configured" chip and "Details ›") with their
+   padding, and the two gaps; below that the cards are two to a row (sessions.css, 312 px at least), as at 900 px, where three cards cut the head's right end */
 @media (min-width: 980px) { #overview-pane .q-cards { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
-  /* a card is 288 px in three columns: the head (grip, label, sdk label, chip, Details) keeps one line with 4 px gaps */
+  /* a card is narrower in three columns than in two: the head (grip, label, sdk label, chip, Details) keeps one line with 4 px gaps */
   #overview-pane .q-head, #overview-pane .q-head-end { gap: 4px; } }
 
 /* tags: tinted, no outline, 4 px corners, never a button */

@@ -7,7 +7,7 @@ move", "On it") was 1 px wider than the pane.
 
 What a wrong answer costs: "Details ›" on the third card is half outside the visible box, and the tab row's last pixel is cut.
 
-Checked at 320, 600, 900 and 1280 px with Advanced on (the lane cards and their "Details ›" link are drawn then): the pane's scrollWidth <= clientWidth, no
+Checked at 320, 600, 900, 980 and 1280 px with Advanced on (the lane cards and their "Details ›" link are drawn then): the pane's scrollWidth <= clientWidth, no
 card head is wider than its own box, and no `.q-head-end`, "Details ›" link, card, `.ov-bar` or tab ends past the pane's inner right edge (its right edge
 less its padding). A headless Chromium runs it when one is installed (conftest.py: `browser`), else it is skipped; GitHub CI runs it. The quota answers are
 stubbed (the seven cards of test_lane_cards_nowrap.py, with its widest chips); all names are invented.

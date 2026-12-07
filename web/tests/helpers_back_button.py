@@ -52,7 +52,7 @@ def open_app(browser, served, hash_: str, width: int = 390, standalone: bool = F
     """The sentinel first (its storage emptied, then `remembered` as the last view when given), then sala at `hash_`;
     the page is ready (the list rendered, the record made). `ui` is the page's path prefix: "old/" the old page, "" the v3 page."""
     global ON_V3
-    ON_V3 = ui == "" and not browser.old   # a test marked old_page opens the old page for "/" too
+    ON_V3 = ui == ""
     if ON_V3:   # the v3 sidebar lists the sessions only with Advanced on
         urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"v3Advanced": True}).encode(), method="PUT",
                                                       headers={"Content-Type": "application/json"}), timeout=10).read()

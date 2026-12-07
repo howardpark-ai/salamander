@@ -170,7 +170,7 @@ def open_view(view: str, served, browser, width: int) -> None:
     elif view == "search page":
         from helpers_search_ui import prepare
         prepare(served)
-        open_search_page(served, browser, "#search?q=zebra&hours=6&front=1&messages=1", width=width, prepared=True, ui="")
+        open_search_page(served, browser, "#search?q=zebra&hours=6&front=1&messages=1", width=width, prepared=True)
         until(browser, "document.querySelector('#se-form').getClientRects().length", "the search page")
         browser.evaluate("document.querySelector('#se-range [data-hours=\"dates\"]').click(); 1")       # the date boxes
         until(browser, "document.querySelector('#se-from').getClientRects().length", "the date boxes")
