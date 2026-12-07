@@ -126,7 +126,7 @@ end j
 echo "== a relaunch goes on over a draft that cannot be sent"
 U=$(uuid 11); mk r "$U" FAKE_SEND=fail FAKE_PANEL_STAMP=1; fake_up sala-test-r || exit 1; PR=$(cpid r)
 drafts "$U" kept-r
-out=$(SALA_RESUME_WAIT=20 SALA_EXIT_WAIT=30 "$SALA" revive --force --only sala-test-r 2>&1); rc=$?; echo "$out" | sed 's/^/    /'
+out=$(SALA_IDLE_SETTLE=6 SALA_RESUME_WAIT=10 SALA_EXIT_WAIT=10 "$SALA" revive --force --only sala-test-r 2>&1); rc=$?; echo "$out" | sed 's/^/    /'
 ! alive "$PR" && [ "$(starts "$U")" = 2 ] && NR=$(cpid r) && [ -n "$NR" ] && ok "revive: the session relaunched on its conversation" || bad "no relaunch ($rc, starts $(starts "$U"))"
 [ "$(ndrafts)" = 1 ] && [ "$(count r '^discard')" = 0 ] && [ "$(count r '^sent')" = 0 ] && ok "the draft is still queued after the relaunch" || bad "$(ndrafts) left: $(panel r)"
 has "$out" "feedback draft(s) not sent" && has "$out" "the drafts stay queued" && ! has "$out" "by hand" && ok "the output says so and asks nothing of the owner" || bad "output: $out"
@@ -135,7 +135,7 @@ end r
 echo "== the drain's own stamp is not activity"
 # record <uuid> <id> <flip>: the Stop hook's record of a turn that left nothing in flight
 record() { mkdir -p "$SALA_BUSY_DIR"; printf 'id=%s\nflip=%s\ntasks=0\ncrons=0\n' "$2" "$3" > "$SALA_BUSY_DIR/$1"; }
-relaunch() { SALA_IDLE_SETTLE=12 SALA_RESUME_WAIT=20 SALA_EXIT_WAIT=30 "$SALA" revive --force --only "sala-test-$1" 2>&1; }
+relaunch() { SALA_IDLE_SETTLE=6 SALA_RESUME_WAIT=10 SALA_EXIT_WAIT=10 "$SALA" revive --force --only "sala-test-$1" 2>&1; }
 # scratch <session>: a scratch folder of that conversation, one the idle check searches: the subagents' folder sits beside the transcript
 # (projects/x, not the pane's own folder: a conversation resumed from another folder keeps writing where it started)
 scratch() { local d; d="$SALA_PROJECTS/x/$(uuid "$1")/subagents"; mkdir -p "$d"; echo "$d"; }
@@ -164,9 +164,9 @@ left() {
         && ok "$what: the draft sent, the pane left alone" || bad "$what (starts $(starts "$u")): $out"
     end "$n"
 }
-left u "a turn running after the send" 14 "registry says 'busy'" 5000,30000
+left u "a turn running after the send" 14 "registry says 'busy'" 3000,30000
 # a turn this short is read as ended (a new idle stamp), or as running when the one-second look lands inside it
-left v "a short turn after the send" 15 "idle for only|registry says 'busy'" 5000,50
+left v "a short turn after the send" 15 "idle for only|registry says 'busy'" 3000,50
 # hookless <n> <name> <session> <ready: yes|no> <skip words> <knob…>: a record of nothing in flight over a long-lived child; during
 # the send something shows work and no Stop hook runs, so the record's id is unchanged: the pane is held and the record stays under
 # its old stamp
