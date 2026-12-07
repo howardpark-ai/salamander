@@ -56,7 +56,7 @@ from . import transcript as TR
 
 KEPT = "kept"
 STUB = "No response requested."   # a reply of this text alone (trimmed, no image or other block) of a turn the owner did not start is not drawn and not counted
-STUB_KO = "요청받은 응답은 없습니다."   # the same stub in Korean
+STUB_KO = "\uc694\uccad\ubc1b\uc740 \uc751\ub2f5\uc740 \uc5c6\uc2b5\ub2c8\ub2e4."   # the Korean sentence for "No response requested."; the repo keeps Hangul out of source files by rule, so it is written as escapes
 STUBS = (STUB, STUB_KO)
 _REASON = r"(?:[,:].*)?"
 _WRITEUP = re.compile(r"Write-up:(?:\s*|\s*none" + _REASON + ")")
@@ -201,7 +201,8 @@ class Keeper:
             e = CT.classify_user(d)
             if e is None:
                 return []
-            if e["by"] == "other" and e.get("cont") and e["text"].startswith(CT._CONTINUATION_TEXT):
+            hook = d.get("type") == "user" and d.get("isMeta") is True and d.get("origin") is None     # the feedback line is a meta user line with no origin
+            if hook and e["by"] == "other" and e.get("cont") and e["text"].startswith(CT._CONTINUATION_TEXT):
                 self.pending = []
                 return []
         return self.flush()

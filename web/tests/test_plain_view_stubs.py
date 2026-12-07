@@ -15,12 +15,14 @@ import pytest
 
 from conftest import NAME, transcript_file
 from sala_web import chatkeep as CK
+from sala_web import chatthread as CT_THREAD
+from sala_web import chatunread as CU
 from sala_web import transcript as TR
 from test_chatkeep import SID, get_json, pid, texts, write
 from test_chatturns import OWNER, assistant, human, peer, tool_result, ts, _id
 
 EN = "No response requested."
-KO = "요청받은 응답은 없습니다."
+KO = "\uc694\uccad\ubc1b\uc740 \uc751\ub2f5\uc740 \uc5c6\uc2b5\ub2c8\ub2e4."     # the Korean sentence for "No response requested." (Hangul is written as escapes)
 FOOTER = "Write-up: none, nothing to write\nBoard: no change"
 
 
@@ -170,6 +172,62 @@ def test_the_chat_view_is_unchanged(tmp_path):
     write(p, [task(1), assistant(KO, 2), human("x", 3), assistant("y", 4)])
     chat, *_ = CK.read_tail_page(p, SID, OWNER, 100, False)
     assert said(chat) == ["y"]
+
+
+def legacy_hook(minute=0):
+    """A user line that starts with the hook's words but is no meta line (no isMeta, no origin): not the Stop hook's feedback."""
+    d = hook(minute)
+    del d["isMeta"]
+    return d
+
+
+def test_a_line_with_the_hook_s_words_that_is_no_meta_line_does_not_refuse_the_reply_before_it(tmp_path):
+    _, msgs = plain(tmp_path, [from_peer(minute=1), assistant("First draft.", 2), legacy_hook(3), assistant("Second.", 4)])
+    assert said(msgs) == ["First draft.", "Second."]
+    refused = dict(hook(3), origin={"kind": "peer"})            # a meta line that has an origin is not the hook's either
+    _, msgs = plain(tmp_path, [from_peer(minute=1), assistant("First draft.", 2), refused, assistant("Second.", 4)])
+    assert said(msgs) == ["First draft.", "Second."]
+
+
+# ── the Korean stub in the chat view, the chat thread and the unread count ────
+def chat_view(tmp_path, lines):
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, lines)
+    msgs, cursor, _e, _k = CK.read_tail_page(p, SID, OWNER, 10_000, False)
+    assert cursor == 0
+    return p, msgs
+
+
+def thread_of(tmp_path, lines):
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, lines)
+    msgs, cursor, _e, _s = CT_THREAD.read_tail_page(p, SID, OWNER, 10_000)
+    assert cursor == 0
+    return p, msgs
+
+
+@pytest.mark.parametrize("starter", [task, from_peer], ids=["task", "peer"])
+def test_the_korean_stub_of_a_task_or_peer_turn_is_no_kept_reply_no_thread_row_and_no_unread(tmp_path, starter):
+    lines = [human("go", 1), assistant("Started.", 1), starter(minute=2), assistant(KO + "\n" + FOOTER, 3)]
+    p, msgs = chat_view(tmp_path, lines)
+    assert said(msgs) == ["Started."]
+    kept = [m for m in msgs if m["role"] == CK.KEPT]
+    assert all(m["kept"]["did"] == "" and m["kept"]["open"] is False for m in kept)       # a line, if any, is closed and carries no reply
+    assert KO not in json.dumps(msgs, ensure_ascii=False)
+    _, rows = thread_of(tmp_path, lines)
+    assert said(rows) == ["Started."] and KO not in json.dumps(rows, ensure_ascii=False)
+    assert CU.count_since(p, OWNER, 0) == 1 and CU.latest(p, OWNER)["ts"] == CU.visible_replies(p, OWNER)[0]["ts"]      # only "Started." counts
+    write(p, lines[2:])                                                                      # the stub alone: no reply for the owner at all
+    assert CU.count_since(p, OWNER, 0) == 0 and CU.latest(p, OWNER) is None
+
+
+def test_the_korean_stub_of_a_turn_the_owner_started_is_still_drawn_and_counted(tmp_path):
+    lines = [human("hi", 1), assistant(KO, 2)]
+    p, msgs = chat_view(tmp_path, lines)
+    assert said(msgs) == [KO]
+    _, rows = thread_of(tmp_path, lines)
+    assert said(rows) == [KO]
+    assert CU.count_since(p, OWNER, 0) == 1
 
 
 # ── the HTTP routes ──────────────────────────────────────────────────────────
