@@ -247,7 +247,7 @@ def test_an_unknown_lane_says_so(stub_sala, world, page, browser):
 
 # ── Back ─────────────────────────────────────────────────────────────────────
 def test_in_a_browser_the_details_link_pushes_and_the_back_button_is_the_browsers_back(stub_sala, served, browser):
-    open_app(browser, served, "#sessions", width=1280, ui="")
+    open_app(browser, served, "#sessions", width=1280)
     tap(browser, "a.q-details[href='lane/subscription-1']")
     h = hist(browser)
     assert h["hash"] == "#lane=subscription-1" and h["overview"] and h["entries"] == ["#sessions", "#lane=subscription-1"] and h["i"] == 1, h
@@ -261,7 +261,7 @@ def test_in_a_browser_the_details_link_pushes_and_the_back_button_is_the_browser
 
 
 def test_a_lane_page_opened_by_its_address_has_no_overview_under_it_so_back_pushes_one(stub_sala, served, browser):
-    open_app(browser, served, "#lane=subscription-2", width=1280, ui="")
+    open_app(browser, served, "#lane=subscription-2", width=1280)
     h = hist(browser)
     assert h["hash"] == "#lane=subscription-2" and h["overview"] and h["entries"] == ["#lane=subscription-2"], h
     assert browser.evaluate("document.querySelector('#title .name').textContent") == "Lane team"
@@ -272,7 +272,7 @@ def test_a_lane_page_opened_by_its_address_has_no_overview_under_it_so_back_push
 
 
 def test_on_a_phone_the_lane_page_replaces_the_view_and_one_back_leaves(stub_sala, served, browser):
-    open_app(browser, served, "#sessions", width=390, ui="")
+    open_app(browser, served, "#sessions", width=390)
     assert wait_for(browser, "document.readyState !== 'loading' && !!document.getElementById('q-strip') && getComputedStyle(document.getElementById('q-strip')).display !== 'none'")
     tap(browser, "#q-strip")     # a phone folds the lane cards into one chip strip: a tap opens them
     assert wait_for(browser, "document.getElementById('quota').classList.contains('q-open')")
@@ -288,7 +288,7 @@ def test_on_a_phone_the_lane_page_replaces_the_view_and_one_back_leaves(stub_sal
 
 
 def test_a_session_opened_from_the_lane_page_comes_back_to_it_in_a_browser(stub_sala, served, browser):
-    open_app(browser, served, "#sessions", width=1280, ui="")
+    open_app(browser, served, "#sessions", width=1280)
     tap(browser, "a.q-details[href='lane/subscription-1']")
     assert wait_for(browser, "!!document.querySelector('#ld-table a[href^=\"s/\"]')")
     tap(browser, "#ld-table a[href^='s/']")
@@ -299,7 +299,7 @@ def test_a_session_opened_from_the_lane_page_comes_back_to_it_in_a_browser(stub_
 
 
 def test_a_reload_keeps_the_lane_page(stub_sala, served, browser):
-    open_app(browser, served, "#lane=subscription-1", width=1280, ui="")
+    open_app(browser, served, "#lane=subscription-1", width=1280)
     browser.send("Page.reload")
     assert wait_for(browser, "typeof nav !== 'undefined' && !!nav.cur && document.body.classList.contains('lane-open') && !!document.querySelector('#ld-record dl')", 15.0)
     settle(browser)

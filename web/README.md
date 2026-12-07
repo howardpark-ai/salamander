@@ -1057,7 +1057,7 @@ pane's: on a phone, where the toggle and the cluster flank it, and on a desktop,
 put when the sidebar docks or closes (a docked sidebar pulls the title's grid back under it, empty there and click-through).
 The cluster never pushes it off-centre; if it does not fit between the sides it is cut with an ellipsis, centred. Only the
 sidebar's side gives: on a narrow desktop window the name moves right just far enough to clear the fixed toggle and brand
-block (296 px) and never under the cluster (`tests/test_header_layout.py`).
+block (296 px) and never under the cluster.
 
 **Under 400 px wide the name is left-aligned.** Centred, it
 got only the room between two equal side tracks, about 129 px on a 360 px phone while the bar still had the item count button
@@ -1102,8 +1102,8 @@ priority and the icons fold into the menu as on a phone; `tests/test_header_fold
 opened a sheet listing the items; the Overview's Agents table had the same count in red, opening the same sheet. All three
 were removed because open items are read on the board, not on this page (the sheet, its lists and tags, and the pieces only they used:
 `placePopover`, the lists in `static/shared.js`, the history layer of the sheet). The 43 px the button took went to the name and
-the fold: on a 360 px phone a short name keeps Shell in the bar and "demo-docs-main" keeps its status badge (`tests/test_header_fold.py`,
-`tests/test_header_layout.py`). Reload, the badge and the ⋯ button are hidden in the Overview, where no session is open (the
+the fold: on a 360 px phone a short name keeps Shell in the bar and "demo-docs-main" keeps its status badge (`tests/test_header_fold.py`).
+Reload, the badge and the ⋯ button are hidden in the Overview, where no session is open (the
 Overview has its own Reload).
 
 **On /v3 the sidebar's wordmark is the way back to the chat.** The wordmark at the top of the open /v3 sidebar (the signed-in account's display name, "salamander" with nobody signed in; the fold button before it is in the 44 px top row, at the same spot open or folded) links to the chat session's own view on every page
