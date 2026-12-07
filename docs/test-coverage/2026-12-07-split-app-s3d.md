@@ -1,0 +1,14 @@
+### `web/src/sala_web/app.py`: board item, v3 item and canvas, and color combination routes moved to `routes_item.py`, no test change (Mon Dec 7th 2026)
+
+Stage S3d of the split of `create_app`. Six handlers moved word for word into the new `web/src/sala_web/routes_item.py`, as `routes(st, _live_and_sleeping, read_json_post)`: `get_board_items` (`/api/board-items`), `get_v3_item` (`/api/v3/item/{key:path}`), `get_v3_canvas` (`/api/v3/canvas/{n}`), and the saved color combinations, `get_colors_combos`, `post_colors_combos` and `post_colors_combos_delete` (`/api/colors/combos`, `/api/colors/combos/delete`). The two helpers only the color handlers use, `colors_reply` and `colors_body`, moved with them. `app.py` now splats that list where the six Route lines were, so the route order is unchanged.
+
+Two helpers stay in `create_app` because other route groups use them, and they are passed in as plain arguments: `_live_and_sleeping` (the live then sleeping session list, which `get_board_items` calls) and `read_json_post` (the JSON POST reader with the origin, type and size guards, which `colors_body` calls). Everything else comes from the shared state (`st.board`, `st.item_reader`, `st.canvas_reader`, `st.color_calls`). The new module creates no lock, cache, event or global, and imports nothing from `app`. `app.py` dropped its `colors` import, which only these handlers used; its other unused imports were already there and are untouched.
+
+Proof, run on the test machine:
+- The route table of the app (type, path, methods, name, endpoint function name), built from `create_app` on origin/main and on this branch, is identical: 103 routes, an empty diff. Each run printed the `app.py` it loaded (the base copy and the branch copy).
+- The moved text, taken from the old `app.py` by line range, appears unchanged in the new file.
+- 629 tests pass in the non-browser test files that mention these routes (`test_board_items`, `test_colors_combos`, `test_colortool_wiring`, `test_item_board_paths`, `test_item_ref`, `test_same_number_item_refs`, `test_v3_item`, `test_v3_item_read`, `test_v3_preview_read`, `test_session_order`, `test_hide_sleeping`, `test_unread_count`, `test_unread_filter`, `test_formpass`, `test_asset_recovery`, `test_installable`, `test_field_font_size`, `test_theme_contrast`). No test patches or names a moved handler or `app.CLR`.
+- `tests/suitemap.sh --check` and the static suites that list `app.py` (`lane-subscription-codes`, `neutral-defaults`, `stackshotkey`, `syntax`, `neutral-install`, `deploy`) pass.
+- `ruff --select F821,F401` finds nothing in `routes_item.py`, no undefined name in `app.py`, and the same ten unused imports in `app.py` as on origin/main.
+
+Not covered here: the browser-driven test files that mention these routes (`*_ui.py`, `test_i18n_browser.py`, `test_chat_link_cards_ui.py`), which run only in CI, and the rest of the web test files, which CI runs in full.
