@@ -40,3 +40,10 @@ LIVE_EVERY = 0.7              # seconds between two captures of a pane that runs
 LIVE_LOOK_EVERY = 2.0         # ... when none was seen running: a look at the pane for one (Claude Code 2.1.312 does not record it in the transcript)
 GRACEFUL_SHUTDOWN_S = 8       # longest send (paste, wait for the image chips, Enter) finishes; streams end at once
 SD_LISTEN_FDS_START = 3       # systemd socket activation passes the listening socket as fd 3
+TAKE_BACK_UNCONFIRMED = "taken back into the input line, which could not be confirmed; nothing was sent again; check the terminal"
+TAKE_BACK_UNREAD = ("the terminal's input line could not be read whole after the take-back; nothing was sent again and the line was left as it is; "
+                    "check the terminal")
+TAKE_BACK_STILL_THERE = ("this was taken back, but it may still be in the terminal's input line, which could not be read whole and was left "
+                         "as it is; Enter there would send it, and no new message goes in until that line is empty; check the terminal")
+TAKE_BACK_STRAY = ("this was in the terminal's input line after the take-back and is none of the messages taken back; it was not sent; "
+                   "check it, then Edit to send it")
