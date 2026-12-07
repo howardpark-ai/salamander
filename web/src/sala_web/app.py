@@ -46,6 +46,7 @@ from . import routes_item
 from . import routes_pages
 from . import routes_prefs
 from . import routes_reads
+from . import routes_send
 from . import routes_shell
 from . import routes_spawn
 from . import routes_stop
@@ -342,7 +343,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
 
     async def manifest(request: Request) -> Response:
         # The web app manifest, at the root: its start_url and scope ("./") resolve against its own URL, so the app
-        # is the whole site. The page links it with crossorigin="use-credentials" (Cloudflare Access: without the
+        # is the whole site. The page links it with crossorigin="use-credentials" (the login in front of the site: without the
         # cookie the fetch gets the login redirect and the browser sees no manifest). Re-checked on every load, like
         # the static files, so a change shows at the next reload.
         return FileResponse(STATIC / "manifest.webmanifest", media_type="application/manifest+json",
@@ -574,58 +575,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         root = settings.uploads_dir
         p = root / ref
         return p if p.resolve().is_relative_to(root.resolve()) else None
-
-    async def send(request: Request) -> Response:
-        if _cross_origin(request):
-            return _err(403, "cross-origin request refused")
-        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
-            return _err(415, "send takes application/json")
-        s = _session(request)
-        if not s:
-            return _err(404, "no live session with that pid")
-        try:
-            body = await request.json()
-        except ValueError:
-            return _err(400, "body must be JSON")
-        text = str(body.get("text") or "").replace("\r\n", "\n").replace("\r", "\n")
-        names = body.get("uploads") or []
-        if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
-            return _err(400, "bad upload names")
-        replace = body.get("replace")
-        if replace is not None and not isinstance(replace, str):
-            return _err(400, "replace must be the text the page saw in the input box")
-        paths = [upload_path(n) for n in names]
-        if any(p is None for p in paths):
-            return _err(400, "bad upload names")
-        if any(not p.is_file() for p in paths):
-            return _err(400, "an uploaded file is missing")
-        if not text.strip() and not paths:
-            return _err(400, "nothing to send")
-        pane = s.pane_id
-        if not pane:
-            return _err(409, "session has no tmux pane on record")
-        lock = st.send_locks.setdefault(pane, asyncio.Lock())
-        async with lock:
-            # the same message to the same pane within DUP_WINDOW seconds is a double submit: refuse the copy. A
-            # dialog answer is a copy only while the same dialog is still open or the input box is back ("1" twice
-            # to two dialogs in a row is two answers), so that check waits for the capture in _send_locked.
-            sig = (text.strip(), tuple(names))
-            prev = st.last_sent.get(pane)
-            repeat = bool(prev and prev[0] == sig and time.monotonic() - prev[1] < DUP_WINDOW and not body.get("force"))
-            if repeat and prev[2] is None:
-                return _duplicate()
-            try:
-                resp, answered = await _send_locked(s, pane, text, paths, prev[2] if repeat else None,
-                                                    body.get("retry") is True, replace)
-                if resp.status_code == 200:
-                    st.last_sent[pane] = (sig, time.monotonic(), answered)
-                    if answered is None:      # typed, not a dialog's key
-                        now = int(time.time() * 1000)
-                        st.typed_direct[pane] = [d for d in st.typed_direct.get(pane, []) if now - d["sentAt"] < LINE_PATIENCE * 1000]
-                        st.typed_direct[pane].append({"text": text, "uploads": names, "sentAt": now, "sessionId": s.session_id})
-                return resp
-            except T.TmuxError as e:
-                return _err(502, f"tmux failed: {e}")
 
     def _duplicate() -> Response:
         return JSONResponse({"ok": False, "duplicate": True, "error": "already sent a moment ago"}, status_code=409)
@@ -1739,7 +1688,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/lanes/{lane}", owned(get_lane)),
         *routes_item.routes(st, _live_and_sleeping, read_json_post),   # the board items, v3 item and canvas, color combos (routes_item.py)
         *routes_transcript.routes(st, settings, _session, _own_pane, _bang_screen, page_versions),   # the transcript and stream routes (routes_transcript.py)
-        Route("/api/s/{pid:int}/send", logged("send", send), methods=["POST"]),
+        *routes_send.routes(st, _session, upload_path, _duplicate, _send_locked, lambda: LINE_PATIENCE),   # the page's send to a session (routes_send.py)
         *routes_stop.routes(st, settings, _session, _own_pane, _bang_screen, _readiness, lambda: STOP_WAIT, lambda: SEND_NOW_WINDOW),   # stop a ! command, send the waiting messages now (routes_stop.py)
         *routes_dialog.routes(st, settings, _session, _own_pane),   # the question or dialog card and its answer (routes_dialog.py)
         Route("/api/outbox/{name}", outbox_get),
