@@ -31,9 +31,7 @@ from starlette.staticfiles import StaticFiles
 
 from . import board as B
 from . import chatpage as CP
-from . import chatrendered as RN
 from . import motion as MO
-from . import chatthread as CTH
 from . import yourmove as YM
 from . import previewpanel as CVP
 from . import itempanel as IP
@@ -41,6 +39,7 @@ from . import wheresight as WS  # noqa: F401  (tests patch app.WS.note)
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
+from . import routes_chat
 from . import routes_debug
 from . import routes_item
 from . import routes_pages
@@ -95,7 +94,6 @@ from .appconst import (
     PREFS_MAX_GROUPS,
     SEARCH_DEFAULT_HOURS,
     SSE_RETRY_MS,   # noqa: F401  (test_deploy.py and test_hosts.py read it from here)
-    TAIL_N,
     UPLOAD_DIR_RE,
     UPLOAD_MAX_AGE_DAYS,
     UPLOAD_PARTIAL,
@@ -286,14 +284,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
     def styles_version() -> str:
         return page_versions()[1]
 
-    async def api_chat(request: Request) -> Response:
-        # what the chat session's entry and strip show, in one answer (chatpage.assemble): read-only. The session is the one SALA_CHAT_SESSION names, found by name
-        # among the live and sleeping sessions; the strip's list is stackshot's whole Your move read (yourmove.py, cached, read in the background), else the shared board cache's feed (the same read as /api/board/items), never a second round
-        name = chat_session()
-        if not name:
-            return JSONResponse({"configured": False}, headers={"Cache-Control": "no-store"})
-        return JSONResponse(await _chat_doc(name, _ready_taps(name), answers=ready_auto()), headers={"Cache-Control": "no-store"})   # the outbox lives on the loop's thread
-
     async def _chat_doc(name: str, taps, answers: bool = False, answered_out: list | None = None) -> dict:
         rows = await run_in_threadpool(_live_and_sleeping)
         sess = next((x for x in rows if x.name == name), None)
@@ -312,35 +302,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         doc = await _chat_doc(name, None)
         return any(m.get("text") == line and m.get("at") == at and m.get("ready") == ready for m in doc.get("motion", []))
 
-
-    async def api_chat_rendered(request: Request) -> Response:
-        # the page's report of messages it put on a visible screen (chatrendered.py): same guards as the other POSTs (the origin check, JSON), then the
-        # sign-in in front of every route. The session is the configured one, never named by the body.
-        if _cross_origin(request):
-            return _err(403, "cross-origin request refused")
-        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
-            return _err(415, "chat/rendered takes application/json")
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw += chunk
-            if len(raw) > RN.MAX_BODY:
-                return _err(413, "body too large")
-        try:
-            items = RN.parse(json.loads(raw))
-        except (ValueError, TypeError, RecursionError):   # not JSON, or nested past what the parser takes (a body of a few thousand "[" fits in the cap)
-            return _err(400, "body must be JSON")
-        if isinstance(items, str):
-            return _err(413 if items.startswith("at most") else 400, items)
-        name = chat_session()
-        if not name:
-            return _err(404, "no chat session is set")
-        if not st.rendered_rate.take():
-            return _err(429, "too many reports; try again in a minute")
-        try:
-            n = await run_in_threadpool(lambda: RN.record(settings.sala_state_dir, name, items, TZ.zone()))
-        except OSError:
-            return _err(500, "the log could not be written")
-        return JSONResponse({"ok": True, "written": n})
 
     def _page(name: str, base: str = "./", ui: str = "", owner: bool = True) -> Response:
         # the title bar's text is in the served page (paintBrand only repaints it), so a reload shows no flash of the bare name.
@@ -1892,43 +1853,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
         SP.prune_mandates(settings.mandates_dir, UPLOAD_MAX_AGE_DAYS)  # a spawned session read its mandate long ago
 
 
-    async def api_chat_thread(request: Request) -> Response:
-        # the chat session's own thread (chatthread.py): read-only. The session is the one SALA_CHAT_SESSION names and no other (nothing of the request names a
-        # session), found as GET /api/chat finds it, among the live and sleeping ones; with none set, that route's empty answer
-        name = chat_session()
-        if not name:
-            return JSONResponse({"configured": False}, headers={"Cache-Control": "no-store"})
-        try:
-            n = max(1, min(int(request.query_params.get("n", TAIL_N)), 2000))
-        except ValueError:
-            return _err(400, "n is not an integer")
-        before, around, after, entry = (request.query_params.get(k) for k in ("before", "around", "after", "entry"))
-        if sum(x is not None for x in (before, around, after, entry)) > 1:
-            return _err(400, "give one of before, around, after and entry")
-        rest = request.query_params.get("replies") == "1"   # the images, questions, API errors and interrupts of the replies too
-        host = request.headers.get("host", "")   # a link to a mockup page "on this site" is read against it (the reply's cards)
-        rows = await run_in_threadpool(_live_and_sleeping)
-        sess = next((x for x in rows if x.name == name), None)
-        def hold() -> frozenset:
-            # the replies an open ready line keeps out (chatpage.held_by_ready), read on every request: a reload before the press hides them too
-            path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
-            return CP.held_by_ready(MO.read_lines(settings.motion_dir, name), path, sess is not None and sess.status in ("busy", "waiting"),
-                                    st.chat_cache.setdefault("replies", {}), owner_name())
-        if entry is not None:   # one message a Search result names, kept back or not (chatthread.entry_answer)
-            try:
-                doc = await run_in_threadpool(lambda: CTH.entry_answer(
-                    name=name, sess=sess, projects_dir=settings.projects_dir, at=entry, session=request.query_params.get("session"), host=host, hold=hold()))
-            except TR.BadCursor as e:
-                return _err(400, str(e))
-            return JSONResponse(doc, headers={"Cache-Control": "no-store"})
-        try:
-            doc = await run_in_threadpool(lambda: CTH.answer(
-                name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
-                host=host, cache=st.thread_cache, rest=rest, hold=hold()))
-        except TR.BadCursor as e:
-            return _err(400, str(e))
-        return JSONResponse(doc, headers={"Cache-Control": "no-store"})
-
     static_app = RevalidatedStatic(directory=STATIC)
     app_signin = AS.AppSignin()
     account = ACC.Account(settings.state_dir, app_email=lambda header: app_google.email_of_cookie(AG.cookie_value(header)) if app_google.on else None)
@@ -1993,9 +1917,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     routes = [
         # the page (v3) is served at the root and at each view's path; /v3 and /v3/<path> are a 302 to the same path without the prefix; the old page is still served under /old/, unlinked
         *routes_pages.routes(settings, owners, owned, _page),   # the pages: the root and each view, the old page, /v3 and /chat redirects, the terminal (routes_pages.py)
-        Route("/api/chat", api_chat),
-        Route("/api/chat/thread", api_chat_thread),
-        Route("/api/chat/rendered", api_chat_rendered, methods=["POST"]),
+        *routes_chat.routes(st, settings, _live_and_sleeping, _ready_taps, _chat_doc),   # the chat entry, thread and rendered report (routes_chat.py)
         *AG.routes(app_google),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *AS.routes(app_signin),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
         Route("/manifest.webmanifest", manifest),
