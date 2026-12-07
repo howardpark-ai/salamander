@@ -59,6 +59,11 @@
 # whatever its label. It is recorded as it comes; busy_state leaves it out when it reads the record (common.sh, THE
 # ARTIFACT WATCH, which holds the wording and the labels).
 #
+# THE REPLY CLASS: beside the busy record, `stop` appends one JSON line to <state>/replyclass/<session id>.jsonl: {"v": 1, "session", "at" (epoch s),
+# "open_lines" (the session's open `sala motion` lines, read by the registry row's name), "background" (background_tasks + session_crons), "class":
+# "pre-answer" when either is above 0, else "answer"}. Written whole to a temporary file and renamed; lines and files older than 14 days are dropped
+# on the write. No registry row (no name) or no background_tasks: no record. Nothing reads it yet but web/src/sala_web/replyclass.py (the answer gate, G2).
+#
 # THE FLIP, measured on 2.1.294 with a throwaway `claude -p`: the hook runs BEFORE the registry row flips to idle. At hook
 # time the row still says busy, stamped at the turn's start; it flips once every Stop hook has returned (0.2 s later with one
 # fast hook, up to a minute behind the slowest). So `stop` writes the record with the stamp it saw and leaves a detached
@@ -374,7 +379,7 @@ PY
         . "$SALA_ROOT/lib/common.sh"
         IFS= read -r -d '' _py <<'PY' || true   # the program in a variable: python's stdin stays the hook's payload
 import json, os, sys, glob, time, random
-bd, rd = sys.argv[1], sys.argv[2]
+bd, rd, sd = sys.argv[1], sys.argv[2], sys.argv[3]
 try: d = json.load(sys.stdin)
 except Exception: sys.exit(0)
 if not isinstance(d, dict): sys.exit(0)
@@ -383,13 +388,13 @@ if not isinstance(sid, str) or not sid or "/" in sid or sid.startswith("."): sys
 tasks = d.get("background_tasks")
 if not isinstance(tasks, list): sys.exit(0)          # no field (an older CLI, a renamed one): no record — the safe answer
 crons = d.get("session_crons"); crons = crons if isinstance(crons, list) else []
-seen = status = regf = ""                            # the registry row now: stamped at the turn's start; the flip comes after the hooks
+seen = status = regf = rname = ""                          # the registry row now: stamped at the turn's start; the flip comes after the hooks
 for f in glob.glob(os.path.join(rd, "*.json")):
     try:
         with open(f) as fh: r = json.load(fh)
     except Exception: continue
     if isinstance(r, dict) and r.get("sessionId") == sid:
-        regf, seen, status = f, str(r.get("statusUpdatedAt") or ""), str(r.get("status") or ""); break
+        regf, seen, status, rname = f, str(r.get("statusUpdatedAt") or ""), str(r.get("status") or ""), r.get("name"); break
 def one(s, n=200):
     s = " ".join(str(s).split()); return s if len(s) <= n else s[:n] + "…"
 lines = []
@@ -407,9 +412,38 @@ os.makedirs(bd, exist_ok=True)
 tmp = os.path.join(bd, ".%s.%s" % (sid, ident))
 with open(tmp, "w") as fh: fh.write("\n".join(body) + "\n")
 os.replace(tmp, os.path.join(bd, sid))
+try:                                                 # THE REPLY CLASS: one record per Stop, for the chat's answer gate (G2); any error leaves the hook as it was
+    import re
+    kd = os.path.join(sd, "replyclass"); now = int(time.time()); nlines = None
+    if isinstance(rname, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", rname):   # the strip lines are the session's by NAME (lib/motion.py)
+        nlines = 0
+        try:
+            with open(os.path.join(os.environ.get("SALA_MOTION_DIR") or os.path.join(sd, "motion"), rname + ".json"), encoding="utf-8") as fh: doc = json.load(fh)
+            for r in (doc.get("lines") if isinstance(doc, dict) else None) or []:   # the lines motion.py load() reads as open
+                if isinstance(r, dict) and isinstance(r.get("text"), str) and r["text"].strip() and r.get("done") is None: nlines += 1
+        except (OSError, ValueError): pass                 # none, or one that does not read: no lines, as motion.py load() reads it
+    if nlines is not None:                           # the lines are not known without the name: no record, as with no background_tasks
+        bg = len(tasks) + len(crons)
+        rec = {"v": 1, "session": sid, "at": now, "open_lines": nlines, "background": bg, "class": "pre-answer" if nlines > 0 or bg > 0 else "answer"}
+        os.makedirs(kd, exist_ok=True)
+        keep = now - 14 * 86400; path = os.path.join(kd, sid + ".jsonl"); old = []
+        try:
+            with open(path, encoding="utf-8") as fh: old = fh.read().splitlines()
+        except OSError: pass
+        def fresh(l):
+            try: return json.loads(l)["at"] >= keep
+            except Exception: return False
+        tmp = os.path.join(kd, ".%s.%s" % (sid, ident))
+        with open(tmp, "w", encoding="utf-8") as fh: fh.write("\n".join([l for l in old if fresh(l)] + [json.dumps(rec)]) + "\n")
+        os.replace(tmp, path)
+        for f in glob.glob(os.path.join(kd, "*.jsonl")):   # a session that stopped long ago leaves its file: the same keep
+            try:
+                if os.stat(f).st_mtime < keep: os.unlink(f)
+            except OSError: pass
+except Exception: pass
 print("\t".join([sid, str(len(tasks)), flip or "-", regf or "-", ident]))   # "-" for an empty field: `read` folds adjacent tabs
 PY
-        _out=$(python3 -c "$_py" "$SALA_BUSY_DIR" "$SALA_REG_DIR" 2>/dev/null) || exit 0
+        _out=$(python3 -c "$_py" "$SALA_BUSY_DIR" "$SALA_REG_DIR" "$SALA_STATE_DIR" 2>/dev/null) || exit 0
         [ -n "$_out" ] || exit 0
         IFS=$'\t' read -r _sid _n _flip _regf _id <<< "$_out"; [ "$_flip" != - ] || _flip=""; [ "$_regf" != - ] || _regf=""
         _lane_turn "$SALA_STATE_DIR" "$_sid"
