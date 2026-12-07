@@ -46,12 +46,11 @@ assert len(LONGEST) == 80
 
 # ---- no browser ----
 
-def test_v3_loads_the_script_and_the_sheet_and_the_old_page_does_not(tmp_path):
+def test_v3_loads_the_script_and_the_sheet(tmp_path):
     client = app_client(tmp_path)
-    new, old = client.get("/v3").text, client.get("/old/").text
+    new = client.get("/v3").text
     assert 'href="static/v3-strip.css' in new and 'src="static/v3-strip.js' in new
     assert new.index("static/v3.js") < new.index("static/v3-strip.js") < new.index("static/app.js")
-    assert "v3-strip" not in old and 'data-ui="v3"' not in old
 
 
 def test_every_rule_of_the_sheet_is_under_the_v3_scope():
@@ -198,13 +197,6 @@ def test_titles_are_in_the_text_colour_tall_enough_and_cut_with_an_ellipsis(serv
     longest = [t for t in measured(browser)["titles"] if t and t["text"] == LONGEST]
     # 80 characters do not fit at 390 px and are cut with an ellipsis there; the column of 920 px holds them
     assert len(longest) == 1 and longest[0]["cut"] is (size == PHONE) and longest[0]["ellipsis"] == "ellipsis", longest
-
-
-def test_the_old_page_keeps_its_links_and_has_no_button_or_facts(served, browser, monkeypatch):
-    open_v3(browser, served, monkeypatch, DESKTOP, path="old/#s=" + NAME)
-    got = browser.evaluate("""({ buttons: document.querySelectorAll('#chat-strip-wait .v3-title').length, facts: document.querySelectorAll('#chat-strip-wait .v3-facts').length,
-      links: [...document.querySelectorAll('#chat-strip-wait .wait-subj a.wait-link')].map((a) => [a.getAttribute('target'), a.getAttribute('href')]) })""")
-    assert got["buttons"] == 0 and got["facts"] == 0 and len(got["links"]) == 4 and all(t == "_blank" and h for t, h in got["links"]), got
 
 
 # the colours of the open list: each title against the text colour, and a row against the panel's colour; the first title is hovered

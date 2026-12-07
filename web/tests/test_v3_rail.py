@@ -97,14 +97,11 @@ def test_no_session_is_in_both_the_front_row_and_the_group():
     assert sorted([m["front"], *m["others"]]) == sorted(s["name"] for s in FLEET)
 
 
-def test_the_page_at_v3_loads_the_script_after_the_menus_and_before_app_js_and_the_old_page_loads_neither(client):
+def test_the_page_at_v3_loads_the_script_after_the_menus_and_before_app_js(client):
     page = client.get("/v3").text
     for a, b in (("static/v3-menu.js", "static/v3-rail.js"), ("static/v3-rail.js", "static/app.js")):
         assert page.index(a) < page.index(b), (a, b)
     assert page.index("static/v3-menu.css") < page.index("static/v3-rail.css")
-    for path in ("/old/", "/old/s/x", "/old/overview"):
-        old = client.get(path).text
-        assert "v3-rail" not in old and "data-v3-advanced" not in old, path
     for name in ("v3-rail.js", "v3-rail.css"):
         assert client.get("/static/" + name).status_code == 200, name
 

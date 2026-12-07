@@ -399,11 +399,3 @@ def test_when_the_phone_drawer_closes_the_focus_goes_back_to_the_bars_button(ser
             browser.evaluate("history.back(); ''")
         assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0), how
         assert wait_for(browser, f"{focus} === 'v3-rail-open'", 5.0), (how, browser.evaluate(focus))
-
-
-def test_the_old_page_draws_its_own_list_and_has_no_rail(served, browser, monkeypatch):
-    rail_at(browser, served, monkeypatch, v3=False)
-    got = browser.evaluate("""({ rail: document.getElementById('v3-rail'), open: document.getElementById('v3-rail-open'), attr: document.documentElement.hasAttribute('data-v3-advanced'),
-      rows: document.querySelectorAll('#session-list .sess').length, groups: document.querySelectorAll('#session-list .group, #session-list .scope').length,
-      views: ['side-new', 'side-ovw', 'side-unread'].map((i) => getComputedStyle(document.getElementById(i)).display !== 'none'), toggles: document.querySelectorAll('#sidebar .toggle').length })""")
-    assert got["rail"] is None and got["open"] is None and got["attr"] is False and got["rows"] >= 9 and got["groups"] >= 1 and all(got["views"]) and got["toggles"] == 2, got

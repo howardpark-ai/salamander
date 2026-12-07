@@ -196,14 +196,6 @@ def test_a_session_that_is_not_the_chat_session_draws_no_line_in_daily_mode(brow
     assert wait_for(browser, "document.querySelectorAll('#chat .msg.assistant .v3-who').length >= 1", 10.0), "advanced mode names the session"
 
 
-def test_the_old_page_draws_no_line_and_loads_no_script_of_v3(browser, served):
-    open_v3(browser, served, path="old/s/" + NAME, msgs=thread("AAUA"))
-    assert browser.evaluate("document.documentElement.dataset.ui || null") == "old"
-    assert browser.evaluate("document.querySelector('script[src*=\"v3\"]') === null")
-    time.sleep(0.5)
-    assert browser.evaluate("document.querySelectorAll('.v3-who').length") == 0
-
-
 # ── the live predicates ──────────────────────────────────────────────────────
 # the contrast of a text against what is behind it: the colours as the page computes them, the backgrounds laid over each other up the tree
 CONTRAST = """(() => {

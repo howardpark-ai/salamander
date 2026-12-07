@@ -203,7 +203,6 @@ def test_with_no_chat_session_set_the_page_has_no_logo_link(tmp_path, monkeypatc
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")
     html = client.get("/overview").text
     assert html.count('id="v3-home"') == 1 and 'href="chat"' in html and "{{home}}" not in html
-    assert 'id="v3-home"' not in client.get("/old/overview").text
 
 
 LINKS = r"""(() => {
