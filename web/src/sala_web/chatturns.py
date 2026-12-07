@@ -5,7 +5,8 @@ WHAT SHOWS. Two kinds of turn, read from the session's transcript (~/.claude/pro
 
   1. A turn the person started: what they typed (a bubble) and the FINAL reply of the turn (a message). No tool call, no narration, no
      text a reply wrote on its way to a tool call. A reply that opens with the owner's mark, `[for <owner>]`, shows without it (the mark
-     is never displayed, in any turn); a reply that is only the mark keeps its text, never dropped.
+     is never displayed, in any turn); a reply that is only the mark keeps its text, never dropped. A reply-class label, `[pre-answer]` or `[answer]`
+     (split_label, label_of), is read and never displayed either; a reply that is only the label shows nothing (THE REPLY-CLASS LABEL, above reply_of).
   2. A turn something else started (another session, the board, sala, a background task, a plugin) whose final reply opens with the
      owner's mark, `[for <owner>]` (the mark is taken off; the message carries the label "<name>, on his own"). A reply that is only the mark shows nothing and its kept
      line's "did" is empty: the mark never reaches a kept line either. Every other such turn is
@@ -315,6 +316,39 @@ def _mark_re(owner: str) -> re.Pattern:
     return re.compile(r"^\s*\[for (?:%s)\][ \t]*:?[ \t]*\n?" % alt, re.I)
 
 
+# THE REPLY-CLASS LABEL. A reply's writer may label it `[pre-answer]` (a first look: what it found, not yet the answer) or `[answer]` (the answer), the same
+# carrier as the owner's mark: on its first line, case-insensitive, with text allowed after it on that line, and an optional `:` after it. With the owner's
+# mark (`[for <owner>]`) the two go together in either order: `[for Rowan] [answer] text`, `[for Rowan]` then `[answer]` on the next line, or the label
+# first and the mark after it. A label anywhere else (in the middle of the text, or on a later line of a reply with no mark) is plain text. The label is
+# never displayed: split_label takes it off, and a reply that is only the label has nothing left to show.
+_LABEL = r"\[(pre-answer|answer)\][ \t]*:?[ \t]*"
+_LABEL_FIRST = re.compile(r"^\s*" + _LABEL + r"\n?", re.I)
+_MARK_THEN_LABEL = re.compile(r"^(\s*\[for [^\]\n]{1,40}\][ \t]*:?)(?:[ \t]*\n[ \t]*|[ \t]+)" + _LABEL + r"\n?", re.I)
+
+
+def split_label(text: str) -> tuple[str | None, str]:
+    """(the reply-class label, "pre-answer" or "answer", or None; the text without the label). The owner's mark stays where it is."""
+    m = _LABEL_FIRST.match(text)
+    if m:
+        return m.group(1).lower(), text[m.end():]
+    m = _MARK_THEN_LABEL.match(text)
+    if m:
+        rest = text[m.end():]
+        return m.group(2).lower(), (m.group(1) + "\n" + rest) if rest.strip() else m.group(1)
+    return None, text
+
+
+def unlabeled(text: str) -> str:
+    """`text` as the chat shows it: the reply-class label taken off."""
+    return split_label(text)[1]
+
+
+def label_of(turn: "Turn") -> str | None:
+    """The reply-class label ("pre-answer" or "answer") of the turn's last reply that has text, None when it has none or the turn has no reply."""
+    last = next((r for r in reversed(turn.replies) if r["text"]), None)
+    return None if last is None else split_label(last["text"])[0]
+
+
 def reply_of(d: dict, strict: bool) -> dict | None:
     """{"text", "ts", "uuid"} when an assistant line is a final reply (module docstring, TURNS), else None."""
     if d.get("type") != "assistant" or d.get("isSidechain") or d.get("isMeta"):
@@ -334,6 +368,11 @@ def reply_of(d: dict, strict: bool) -> dict | None:
 
 class Turn:
     __slots__ = ("by", "user", "src", "replies", "open", "start_ts", "uuid", "taken", "task", "scheduled")
+
+    @property
+    def reply_label(self) -> str | None:
+        """label_of(self): "pre-answer", "answer" or None."""
+        return label_of(self)
 
     def __init__(self, by: str, user: dict | None, src: dict | None, ts: int | None, uuid: str):
         self.by, self.user, self.src, self.replies, self.open = by, user, src, [], True
@@ -461,7 +500,8 @@ def kept_today(turns: list[Turn], owner: str, midnight_ms: int, with_taken: bool
             n += 1 if (with_taken and t.taken) else 0
             continue
         last = next((r for r in reversed(t.replies) if r["text"]), None)
-        if last is not None and mark.match(last["text"]) and mark.sub("", last["text"], count=1).strip():
+        said = unlabeled(last["text"]) if last is not None else ""
+        if mark.match(said) and mark.sub("", said, count=1).strip():
             continue
         n += 1
     return n
