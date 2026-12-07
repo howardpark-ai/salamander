@@ -209,7 +209,7 @@ def test_the_marks_the_render_and_the_recorder(served, browser):
     with urllib.request.urlopen(f"{served['url']}/api/config", timeout=5) as resp:
         assert hello["version"] == json.load(resp)["version"] == by["version"]["server"]
     res = {x["url"]: x for x in recs if x["name"] == "resource"}
-    assert {"static/app.js", "static/style.css", "api/sessions", "api/config", "manifest.webmanifest"} <= set(res), sorted(res)
+    assert {"static/app.js", "static/style.css", "api/sessions", "api/config"} <= set(res), sorted(res)
     assert res["static/app.js"]["body"] > 50000 and res["static/app.js"]["dur"] >= 0 and res["static/app.js"]["as"] == "script"
     assert res["api/sessions"]["status"] == 200 and not any(u.startswith("api/debug/") for u in res)
     assert by["load"]["nav"]["load"] > 0

@@ -17,3 +17,5 @@ Narrowed tests (the rest of each test runs on `/`):
 The Terminal tab, the Shell drawer and the full-size terminal page are the same code on `/`. The tests open the Terminal tab through v3's own menu (`#menu-view .tab`, which shows with Advanced on) instead of the old header's `#top .tab`.
 
 Not covered, and why: the Shell button folding into a menu on a phone, because v3 does not have it; that is on the list of omissions told to the owner when `/old` is removed.
+
+The recorder test in `test_timing_debug.py` no longer asserts that `manifest.webmanifest` is among the logged resources, because the default page does not load it.
