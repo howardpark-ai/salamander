@@ -1,0 +1,246 @@
+"""The reader of the strip's facts (`stripfacts.read_facts`), on small made-up transcripts written under pytest's tmp_path (removed by pytest).
+
+Held here: what counts as his message (human, typed or queued, the sala mark first, a queued attachment, slash command; never a peer, a notice or a sidechain);
+what a launch is (a background Agent or Bash, a stackshot message found by the call's text, not a foreground Agent, a Monitor or a plain Bash); how a notice
+becomes an end (the status map, no tool-use-id dropped, "waiting on its own background work" dropped, a notice that lands in the open turn shares its turn);
+that no peer reply ends a message launch yet; the drawn lines of both log files; the window that grows until it reaches back past `since`; the cache."""
+
+from __future__ import annotations
+
+import calendar
+import json
+from pathlib import Path
+
+import pytest
+
+from sala_web import chatturns as CT
+from sala_web import stripfacts as SF
+from sala_web import stripproject as SP
+
+HERE = Path(__file__).parent
+T0 = calendar.timegm((2026, 12, 7, 1, 0, 0))
+
+
+def iso(sec: float) -> str:
+    ms = int(round(sec * 1000))
+    return "2026-12-07T01:%02d:%02d.%03dZ" % (ms // 60000, ms // 1000 % 60, ms % 1000)
+
+
+def user(uuid, sec, text, origin="human", **kw):
+    d = {"type": "user", "uuid": uuid, "timestamp": iso(sec), "isSidechain": False, "message": {"role": "user", "content": text}}
+    if origin:
+        d["origin"] = {"kind": origin}
+    d.update(kw)
+    return d
+
+
+def assistant(uuid, sec, content, stop="end_turn", **kw):
+    d = {"type": "assistant", "uuid": uuid, "timestamp": iso(sec), "isSidechain": False,
+         "message": {"role": "assistant", "model": "m", "stop_reason": stop, "content": content}}
+    d.update(kw)
+    return d
+
+
+def say(text):
+    return [{"type": "text", "text": text}]
+
+
+def use(ident, name, **inp):
+    return [{"type": "tool_use", "id": ident, "name": name, "input": inp}]
+
+
+def notice(ident, status="completed", summary="Task finished"):
+    tag = f"<tool-use-id>{ident}</tool-use-id>\n" if ident else ""
+    return f"<task-notification>\n<task-id>t</task-id>\n{tag}<status>{status}</status>\n<summary>{summary}</summary>\n</task-notification>"
+
+
+def write(path: Path, lines) -> Path:
+    path.write_text("".join(json.dumps(d) + "\n" for d in lines), encoding="utf-8")
+    return path
+
+
+def read(path, now=T0 + 3600, since=None, logs=(), cache=None):
+    return SF.read_facts(path, logs, now, since, cache)
+
+
+def ids(rows, key="id"):
+    return [r[key] for r in rows]
+
+
+def test_the_fixture_gives_the_facts(tmp_path):
+    f = read(HERE / "strip_replay_transcript.jsonl", logs=[tmp_path / "none.1", HERE / "strip_replay_chat_rendered.txt"])
+    assert ids(f["messages"]) == ["h1", "h2", "h4"]
+    assert [(m["id"], m["turn"], m["text"]) for m in f["messages"]][0] == ("h1", "h1", "check the nightly build")
+    assert [(w["id"], w["kind"], w["turn"]) for w in f["launched"]] == [("toolu_A", "agent", "h1"), ("toolu_B", "bash", "h2"), ("toolu_M", "message", "h4")]
+    assert f["launched"][2]["text"] == "please look at the log"
+    assert [(e["id"], e["status"], e["turn"]) for e in f["ends"]] == [("toolu_B", "failed", "h2"), ("toolu_A", "done", "n2")]
+    assert ids(f["replies"], "uuid") == ["a2", "a3", "a5", "a9", "a10", "a11", "a13", "a6"]
+    assert ids(f["drawn"], "uuid") == ["h1", "a2", "a6"]
+    assert "session" not in f
+
+
+def test_what_is_his_message(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("typed", 1, "typed one", promptSource="typed"),
+        assistant("r0", 2, say("ok")),
+        user("queued", 3, "queued one", promptSource="queued"),
+        assistant("r1", 4, say("ok")),
+        user("mark", 5, "  <!-- sala --> wake", promptSource="typed"),
+        user("meta", 6, "skill text", isMeta=True),
+        user("peer", 7, "Another Claude session sent a message:\nfrom: x\nhi", origin="peer", isMeta=True),
+        user("plugin", 8, "hook text", origin="plugin"),
+        assistant("r2", 9, say("ok")),
+        user("slash", 10, "<command-name>/model</command-name>\n<command-args>x</command-args>", origin=None),
+        user("side", 11, "a subagent's prompt", isSidechain=True),
+        {"type": "attachment", "uuid": "qc", "timestamp": iso(12), "isSidechain": False,
+         "attachment": {"type": "queued_command", "prompt": "typed while busy", "origin": {"kind": "human"}}},
+        {"type": "attachment", "uuid": "qn", "timestamp": iso(13), "isSidechain": False,
+         "attachment": {"type": "queued_command", "prompt": notice("toolu_X"), "commandMode": "task-notification"}},
+    ])
+    f = read(p)
+    assert ids(f["messages"]) == ["typed", "queued", "slash", "qc"]
+    assert ids(f["ends"]) == ["toolu_X"]         # a queued notice is an end and never a message
+
+
+def test_what_is_a_launch(tmp_path):
+    code = 'async () => { await codemode.stackshot_message({board: "b", to: "p", text: "say \\"hi\\" to it"}); }'
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, use("toolu_1", "Agent", run_in_background="true"), "tool_use"),
+        assistant("a2", 2, use("toolu_2", "Agent", description="foreground"), "tool_use"),
+        assistant("a3", 3, use("toolu_3", "Bash", run_in_background=True), "tool_use"),
+        assistant("a4", 4, use("toolu_4", "Bash", command="ls"), "tool_use"),
+        assistant("a5", 5, use("toolu_5", "Monitor", command="tail -f x"), "tool_use"),
+        assistant("a6", 6, use("toolu_6", "mcp__portal__portal_codemode_execute", code=code), "tool_use"),
+        assistant("a7", 7, use("toolu_7", "mcp__portal__portal_codemode_execute", code="async () => codemode.gbrain_search({q: 1})"), "tool_use"),
+        assistant("a8", 8, use("toolu_8", "Bash", run_in_background=True), "tool_use", isSidechain=True),
+    ])
+    got = [(w["id"], w["kind"]) for w in read(p)["launched"]]
+    assert got == [("toolu_1", "agent"), ("toolu_3", "bash"), ("toolu_6", "message")]
+    assert read(p)["launched"][2]["text"] == 'say "hi" to it'
+    assert {w["turn"] for w in read(p)["launched"]} == {"h"}
+
+
+@pytest.mark.parametrize("status,mapped", [("completed", "done"), ("killed", "stopped"), ("failed", "failed"), ("stopped", "failed"), ("", "failed")])
+def test_the_status_map(tmp_path, status, mapped):
+    p = write(tmp_path / "t.jsonl", [user("n", 1, notice("toolu_1", status), origin="task-notification")])
+    assert [e["status"] for e in read(p)["ends"]] == [mapped]
+
+
+def test_a_notice_without_an_id_or_waiting_is_no_end(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("n1", 1, notice(None), origin="task-notification"),
+        user("n2", 2, notice("toolu_1", summary='Agent "x" is waiting on its own background work'), origin="task-notification"),
+        user("n3", 3, "<task-notification>\n<summary>CI result</summary>\n</task-notification>", origin="task-notification"),
+    ])
+    assert read(p)["ends"] == []
+
+
+def test_a_notice_in_the_open_turn_shares_the_turn_and_one_after_a_reply_opens_its_own(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, use("toolu_1", "Bash", run_in_background=True), "tool_use"),
+        user("n1", 2, notice("toolu_1"), origin="task-notification"),
+        assistant("a2", 3, say("done")),
+        user("n2", 4, notice("toolu_2"), origin="task-notification"),
+        assistant("a3", 5, say("done too")),
+    ])
+    f = read(p)
+    assert [(e["id"], e["turn"]) for e in f["ends"]] == [("toolu_1", "h"), ("toolu_2", "n2")]
+    assert [(r["uuid"], r["turn"]) for r in f["replies"]] == [("a2", "h"), ("a3", "n2")]
+
+
+def test_an_answer_in_place_and_the_notice_of_later_work_are_in_two_turns(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, use("toolu_1", "Bash", run_in_background=True), "tool_use"),
+        assistant("a2", 2, say("on it")),
+        user("n1", 10, notice("toolu_1"), origin="task-notification"),
+        assistant("a3", 11, say("done")),
+    ])
+    f = read(p)
+    assert [(r["uuid"], r["turn"]) for r in f["replies"]] == [("a2", "h"), ("a3", "n1")]
+    rows = SP.project(f, T0 + 60)
+    assert [(r.state, r.answer) for r in rows] == [("arrived", "a3")]
+
+
+def test_no_peer_reply_ends_a_message_launch(tmp_path):
+    # G4a-1: until a reply names the message it answers, the reader gives a message launch no end.
+    code = "async () => codemode.stackshot_message({to: 'p', text: 'please look at the log'})"
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "ask the peer"),
+        assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code=code), "tool_use"),
+        user("p", 5, "Another Claude session sent a message:\nfrom: p\nlooked", origin="peer", isMeta=True),
+        assistant("a2", 6, say("they looked")),
+    ])
+    f = read(p)
+    assert f["ends"] == []
+    assert [(r.state, r.why) for r in SP.project(f, T0 + 3600)] == [("open", "")]
+
+
+def test_the_drawn_lines_of_both_files_and_a_missing_one(tmp_path):
+    new, old = tmp_path / "chat-rendered.log", tmp_path / "chat-rendered.log.1"
+    old.write_text("2026-12-07T10:00:00+09:00\tchat\tA\tassistant\th\tx\n"
+                   "2026-12-07T10:00:01+09:00\tchat\trow:5:ab\trow\th\tx\n"
+                   "bad line\n"
+                   "2026-12-07T10:00:02\tchat\tNOZONE\tassistant\th\tx\n", encoding="utf-8")
+    new.write_text("2026-12-07T10:05:00+09:00\tchat\tB\tuser\th\ty\n", encoding="utf-8")
+    p = write(tmp_path / "t.jsonl", [])
+    f = read(p, logs=[old, new, tmp_path / "gone.log"])
+    assert [(d["uuid"], d["ts"]) for d in f["drawn"]] == [("A", T0), ("B", T0 + 300)]      # 10:00 KST is 01:00 UTC
+    assert read(p, logs=[tmp_path / "gone.log"])["drawn"] == []
+
+
+def test_a_missing_transcript_gives_empty_facts(tmp_path):
+    assert read(tmp_path / "none.jsonl") == {"messages": [], "launched": [], "ends": [], "replies": [], "drawn": []}
+
+
+def _long(tmp_path):
+    lines = [user("h", 0, "go"), assistant("a1", 1, use("toolu_1", "Bash", run_in_background=True), "tool_use")]
+    for i in range(300):
+        lines.append(assistant(f"f{i}", 2 + i * 0.1, say("x" * 60)))
+    lines.append(user("n1", 40, notice("toolu_1"), origin="task-notification"))
+    lines.append(assistant("a2", 41, say("done")))
+    return write(tmp_path / "t.jsonl", lines)
+
+
+def test_the_window_grows_until_it_reaches_back_past_since(tmp_path, monkeypatch):
+    p = _long(tmp_path)
+    size = p.stat().st_size
+    monkeypatch.setattr(CT, "WINDOW_FIRST", 4096)
+    monkeypatch.setattr(CT, "WINDOW_CAP", 1 << 20)
+    assert size > 4 * 4096
+    near = read(p, since=T0 + 39)              # the notice is inside the first window and the launch is not
+    assert ids(near["ends"]) == ["toolu_1"] and near["launched"] == []
+    far = read(p, since=T0)                     # reaches back to the launch
+    assert ids(far["launched"]) == ["toolu_1"] and ids(far["messages"]) == ["h"]
+    assert [(r.state) for r in SP.project(far, T0 + 60)] == ["arrived"]
+
+
+def test_the_cap_stops_the_growth(tmp_path, monkeypatch):
+    p = _long(tmp_path)
+    monkeypatch.setattr(CT, "WINDOW_FIRST", 4096)
+    monkeypatch.setattr(CT, "WINDOW_CAP", 8192)
+    assert read(p, since=T0)["launched"] == []
+
+
+def test_the_cache(tmp_path, monkeypatch):
+    p = _long(tmp_path)
+    monkeypatch.setattr(CT, "WINDOW_FIRST", 4096)
+    monkeypatch.setattr(CT, "WINDOW_CAP", 1 << 20)
+    calls = []
+    real = CT._read_window
+    monkeypatch.setattr(CT, "_read_window", lambda *a: calls.append(a[2]) or real(*a))
+    cache: dict = {}
+    first = read(p, since=T0 + 39, cache=cache)
+    n = len(calls)
+    assert read(p, since=T0 + 39, cache=cache) == first and len(calls) == n          # unchanged: no read
+    assert read(p, since=T0 + 45, cache=cache) == first and len(calls) == n          # a later `since` is covered by the read
+    deeper = read(p, since=T0, cache=cache)                                          # an earlier one is not
+    assert len(calls) > n and ids(deeper["launched"]) == ["toolu_1"]
+    n = len(calls)
+    first["ends"].clear()                                                            # a caller's edit does not reach the cache
+    assert ids(read(p, since=T0, cache=cache)["ends"]) == ["toolu_1"] and len(calls) == n
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(assistant("a3", 42, say("more"))) + "\n")
+    assert "a3" in ids(read(p, since=T0, cache=cache)["replies"], "uuid") and len(calls) > n

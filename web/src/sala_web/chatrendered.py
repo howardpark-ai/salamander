@@ -205,3 +205,25 @@ def shown(root: Path, session: str, cache: dict | None = None) -> Shown:
         cache.clear()
         cache.update(key=key, val=val)
     return val
+
+
+def drawn_lines(paths) -> list[dict]:
+    """Every `assistant` and `user` line of the log files `paths` (the rotated copy first) as {uuid, ts}, ts in epoch seconds (the line's time, to the second), for any
+    session: a message id is unique. A missing file or an unreadable line is skipped: an absence means "not known drawn", never "not drawn"."""
+    out: list[dict] = []
+    for p in paths:
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    cols = line.rstrip("\n").split("\t")
+                    if len(cols) < 5 or cols[3] not in ("assistant", "user"):
+                        continue
+                    try:
+                        t = datetime.datetime.fromisoformat(cols[0])
+                    except ValueError:
+                        continue
+                    if t.tzinfo is not None:
+                        out.append({"uuid": cols[2], "ts": t.timestamp()})
+        except OSError:
+            pass
+    return out

@@ -1,7 +1,7 @@
 """The strip's rows as a pure calculation: `project(facts, now)` returns the rows of the "in progress" panel from facts alone.
 
 A row is a thing he asked for whose first answer his screen has not drawn yet. Nothing is stored and nothing is written: the same facts give the same rows, so a
-restart gives the same rows. This module reads no file, no clock and no global, and imports nothing of the app. Nothing calls it yet (stage G4a-2).
+restart gives the same rows. This module reads no file, no clock and no global, and imports nothing of the app. Nothing calls it yet; stripfacts.py reads the facts from the files (stage G4a-3a).
 
 Facts: one dict of plain data. Times are epoch seconds (float). A fact dated after `now` is not known yet and is ignored, so one fact set can be asked at several
 moments. Missing keys read as empty.
@@ -12,11 +12,16 @@ moments. Missing keys read as empty.
                                                    injected (a ready tap, an auto send): it is not his and makes no row.
   launched  list of {id, ts, turn, kind, item?}    work launched in a turn: `id` is the tool_use id; `kind` is "agent", "bash" or "message" (a stackshot
                                                    message to a peer). `item` is the board item a message names (truthy): its result travels with the item, so
-                                                   it is not work for a row. `text` (optional) is the message's text; one that names an item counts as `item`.
-  ends      list of {id, ts, status, turn}         how a launched work ended: `id` is the task-notification tool-use-id (or the id of the message a peer
-                                                   replied to); `status` is "done", "failed" or "stopped"; `turn` is the turn the notice landed in. The same
-                                                   notice twice counts once (the earliest).
-  replies   list of {uuid, ts, turn}               assistant lines of a turn; the first of a turn (by ts, then uuid) is the turn's first reply.
+                                                   it is not work for a row. `text` (optional) is the message's text; one that names a board item (ITEM_RE)
+                                                   counts as `item`.
+  ends      list of {id, ts, status, turn, waiting?} how a launched work ended: `id` is the task-notification tool-use-id (or the id of the message a peer
+                                                   replied to); `status` is "done", "failed" or "stopped" (the reader maps the transcript's completed, killed and
+                                                   anything else); `turn` is the turn the notice landed in. The same notice twice counts once (the earliest).
+                                                   An end whose id is no launched work, an end dated before its launch, and an end flagged `waiting` (a notice that
+                                                   says the agent waits on its own background work: it is not an end) are ignored.
+  replies   list of {uuid, ts, turn}               assistant lines of a turn; the digesting turn's reply is its first one at or after the end (by ts, then uuid).
+                                                   A reply the turn wrote before the notice (an answer in place for its own message) does not digest it, and an end
+                                                   with no turn pairs with no reply.
   drawn     list of {uuid, ts}                     what chat-rendered.log says his screen drew (assistant and user uuids), and when.
   session   {state, background?}                  `state` is "alive", "asleep" or "dead"; `background` is the G1 reply-class record's flag (True or False, None when
                                                    unknown), used only as a cross-check on "work still running".
@@ -29,19 +34,20 @@ Row life, per message of his that has work launched in its turn:
   closed   that first reply is drawn (kept visible for ANSWERED_KEEP seconds, then gone); a row older than KEEP_OPEN closes the same way
   stuck    a work failed or stopped with no reply yet, or the session is asleep or dead with no reply yet
 
-The digesting turn is the turn of the latest end. A message with no work launched in its turn makes no row (he was answered in place: the 13:43 case). Two asks in
+The digesting turn is the turn of the latest end; its reply is the first one written at or after that end. A message with no work launched in its turn makes no row (he was answered in place: the 13:43 case). Two asks in
 one turn give one row each, sharing the state of the turn's work.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 
 TEXT_CHARS = 80                 # row text: the first 80 characters of his message
 ANSWERED_KEEP = 600.0           # a closed row stays visible for 10 minutes
 KEEP_OPEN = 24 * 3600.0         # a row not closed after a day closes (the canvas gives none; the simplest round value)
-ITEM_RE = re.compile(r"\b[A-Za-z][\w-]*#\d+\b")   # a board item such as demo#12
+ITEM_RE = re.compile(r"\b[a-z][a-z-]{2,}#\d+\b")   # a board item: a lowercase board name of 3 letters or more, then #N (not a PR such as PR#12, nor C#5)
 
 OPEN, WORKING, ARRIVED, CLOSED, STUCK = "open", "working", "arrived", "closed", "stuck"
 BAD_ENDS = ("failed", "stopped")
@@ -63,6 +69,27 @@ def names_item(text: str) -> bool:
     return bool(ITEM_RE.search(text or ""))
 
 
+def _joins(ch: str, prev: str) -> bool:
+    """Whether `ch` continues the grapheme `prev` ends: a combining mark, a joiner (and the character after one), a variation selector, a skin tone, a tag,
+    or the second of a flag's two regional indicators."""
+    o = ord(ch)
+    return (unicodedata.category(ch) in ("Mn", "Me", "Mc") or ch == "\u200d" or prev[-1] == "\u200d" or 0x1F3FB <= o <= 0x1F3FF or 0xE0020 <= o <= 0xE007F
+            or (0x1F1E6 <= o <= 0x1F1FF and len(prev) == 1 and 0x1F1E6 <= ord(prev) <= 0x1F1FF))
+
+
+def _cut(text: str) -> str:
+    """His text as a row shows it: NFC, white space folded, the first TEXT_CHARS graphemes (a cut never splits an emoji sequence or a combining mark)."""
+    out: list[str] = []
+    for ch in " ".join(unicodedata.normalize("NFC", text).split()):
+        if out and _joins(ch, out[-1]):
+            out[-1] += ch
+        elif len(out) < TEXT_CHARS:
+            out.append(ch)
+        else:
+            break
+    return "".join(out)
+
+
 def _earliest(rows, key):
     """The earliest fact per key (ties: first seen)."""
     out = {}
@@ -77,11 +104,13 @@ def _known(rows, now):
 
 def project(facts: dict, now: float) -> list[Row]:
     messages = _earliest(_known(facts.get("messages"), now), "id")
-    ends = _earliest(_known(facts.get("ends"), now), "id")
     launched = _earliest(_known(facts.get("launched"), now), "id")
-    first_reply = {}
+    ends = _earliest([e for e in _known(facts.get("ends"), now)
+                      if not e.get("waiting") and e.get("id") in launched and e.get("ts", 0) >= launched[e["id"]].get("ts", 0)], "id")
+    replies = {}
     for r in sorted(_known(facts.get("replies"), now), key=lambda r: (r.get("ts", 0), r.get("uuid", ""))):
-        first_reply.setdefault(r.get("turn"), r)
+        if r.get("turn") is not None:
+            replies.setdefault(r["turn"], []).append(r)
     drawn = {}
     for d in sorted(_known(facts.get("drawn"), now), key=lambda d: d.get("ts", 0)):
         drawn.setdefault(d.get("uuid"), d.get("ts", 0))
@@ -101,20 +130,24 @@ def project(facts: dict, now: float) -> list[Row]:
         work = work_of.get(m.get("turn") or m.get("id"))
         if not work:
             continue
-        row = _row(m, work, ends, first_reply, drawn, state, background, now)
+        row = _row(m, work, ends, replies, drawn, state, background, now)
         if row is not None:
             rows.append(row)
     return rows
 
 
-def _row(m, work, ends, first_reply, drawn, state, background, now):
-    text = " ".join((m.get("text") or "").split())[:TEXT_CHARS]
+def _row(m, work, ends, replies, drawn, state, background, now):
+    text = _cut(m.get("text") or "")
+    if not text:
+        return None
     mid = m.get("id", "")
     mine = [ends[w["id"]] for w in work if w["id"] in ends]
     pending = len(mine) < len(work)
     bad = [e for e in mine if e.get("status") in BAD_ENDS]
     digest = None if pending else max(mine, key=lambda e: (e.get("ts", 0), e.get("id", "")))
-    reply = first_reply.get(digest.get("turn")) if digest else None
+    reply = None
+    if digest is not None and digest.get("turn") is not None:
+        reply = next((r for r in replies.get(digest["turn"], ()) if r.get("ts", 0) >= digest.get("ts", 0)), None)
 
     if reply is not None:
         at = drawn.get(reply["uuid"])
