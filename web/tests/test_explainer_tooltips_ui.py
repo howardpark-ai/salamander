@@ -52,7 +52,7 @@ ROLE = "document.querySelector('input[name=ns-role]:checked').value"
 AWAY = (1270, 790)
 
 
-def test_a_mouse_resting_on_the_marker_shows_the_box_and_a_press_keeps_it(sala, served, browser):
+def test_a_mouse_resting_on_the_marker_shows_the_box_and_a_press_keeps_it(sala, served, advanced, browser):   # v3 opens the New session view only with Advanced on
     open_form(browser, served, width=1280, height=800)
     session, back = "exp-ui-ns-sessionHint", "exp-ui-ns-backHint"
     at = spot(browser, session, scroll=True)
@@ -88,7 +88,7 @@ def test_a_mouse_resting_on_the_marker_shows_the_box_and_a_press_keeps_it(sala, 
     assert browser.evaluate("document.querySelector('.ns-more').open") is False
 
 
-def test_the_keyboard_focus_shows_the_box_and_escape_shuts_only_the_box(sala, served, browser):
+def test_the_keyboard_focus_shows_the_box_and_escape_shuts_only_the_box(sala, served, advanced, browser):
     open_form(browser, served, width=1280, height=800)
     pid, button = "ns-name-hint", "document.activeElement.getAttribute('aria-controls')"
     browser.evaluate("document.querySelector('#ns-name').focus(); ''")
@@ -106,7 +106,7 @@ def test_the_keyboard_focus_shows_the_box_and_escape_shuts_only_the_box(sala, se
 
 
 @pytest.mark.parametrize("width", [360, 390])
-def test_a_tap_shows_each_box_of_the_new_session_forms_inside_a_phones_width(sala, served, browser, width):
+def test_a_tap_shows_each_box_of_the_new_session_forms_inside_a_phones_width(sala, served, advanced, browser, width):
     open_form(browser, served, width=width, height=844)
     browser.touch()
     assert wait_for(browser, "matchMedia('(pointer: coarse)').matches", 10.0)
@@ -134,9 +134,10 @@ def test_a_tap_shows_each_box_of_the_new_session_forms_inside_a_phones_width(sal
 
 
 def test_the_chat_bars_marker_answers_a_mouse_and_the_keyboard(served, browser, monkeypatch):
-    open_strip(browser, served, monkeypatch, (1280, 800))
+    open_strip(browser, served, monkeypatch, (1280, 800), hash_="v3/chat")
     click(browser, "#chat-strip-tab-move")
     pop = "chat-strip-onit-help"
+    assert wait_for(browser, f"!!{HELP_BTN}", 10.0)   # on v3 the frames stall here, so settle() cannot be used
     at = spot(browser, pop)
     assert not at["shown"], at
     mouse(browser, at["x"], at["y"])
@@ -155,13 +156,13 @@ def test_the_chat_bars_marker_answers_a_mouse_and_the_keyboard(served, browser, 
 
 @pytest.mark.parametrize("width", [360, 390])
 def test_a_tap_on_the_chat_bars_marker_shows_the_note_and_a_tap_elsewhere_shuts_it(served, browser, monkeypatch, width):
-    open_strip(browser, served, monkeypatch, (width, 844))
+    open_strip(browser, served, monkeypatch, (width, 844), hash_="v3/chat")
     phone(browser, width)
     browser.touch()
     assert wait_for(browser, "matchMedia('(pointer: coarse)').matches", 10.0)
     browser.evaluate(MOVE_TAB + ".click(); ''")
     pop = "chat-strip-onit-help"
-    browser.settle("document.querySelector('#chat-strip-wait')")
+    assert wait_for(browser, f"!!{HELP_BTN}", 10.0)   # on v3 the frames stall here, so settle() cannot be used
     at = spot(browser, pop)
     tap(browser, at["x"], at["y"])
     shows(browser, pop, True)
@@ -169,10 +170,3 @@ def test_a_tap_on_the_chat_bars_marker_shows_the_note_and_a_tap_elsewhere_shuts_
     assert h["text"] == MOVE_NOTE and h["box"]["left"] >= 0 and h["box"]["right"] <= width + 0.5, h
     tap(browser, width / 2, 780)
     shows(browser, pop, False)
-
-
-# These tests check what only the old page (/old/) has (the chat strip, the sidebar's own list and entries, ...): v3 draws other
-# markup for them, so their browser opens "/" and the view paths on the old page until stage 3 decides.
-import pytest as _pytest  # noqa: E402
-
-pytestmark = _pytest.mark.old_page
