@@ -20,9 +20,8 @@
    An address of before, with the view after "#" (/#s=<name>, /#sessions, …: saved and shared links use them), is read as that view, and is
    rewritten to the view's path in place: here at a load, by app.js when it arrives in an open page. The server never sees a fragment.
 
-   On the /v3 page (<html data-ui="v3">) every view's path has "v3/" in front (v3/s/<name>, v3/overview, and "v3" for the root), and on the old
-   page (<html data-ui="old">) "old/" (old/s/<name>, old/overview, and "old/" for the root), and a path without it is no view of that page: both
-   are this page served at another address, so a view's form is the same on both.
+   On the page (<html data-ui="v3">) a view's path has no prefix (s/<name>, overview, and the root itself); a path with the "v3/" it had before is
+   read as the same view.
 
    A launch with no view opens `fallback(chat)`: on /v3 the chat view when a chat session is set, else the Overview (an address or a saved view wins).
 
@@ -34,8 +33,6 @@
   const html = document.documentElement;
   const UI = html && html.dataset ? html.dataset.ui : "";
   const V3 = UI === "v3";
-  const PRE = UI === "old" ? "old" : "";   // the address prefix of this page's views ("" on the v3 page, which is served at the root, and on a page with none: the terminal, a test page)
-  const HOME = PRE === "old" ? "old/" : PRE;   // the root view's path: the old page's is the folder (the server redirects a bare /old to it), the v3 page's is bare
   const PLAIN = new Map([["#sessions", "overview"], ["#schedules", "schedules"], ["#machines", "machines"], ["#usage", "usage"], ["#new", "new"], ["#harness", "harness"], ["#list", "list"]]);
   const root = () => new URL("./", document.baseURI);
   const decode = (t) => { try { return decodeURIComponent(t); } catch { return t; } };
@@ -43,10 +40,6 @@
 
   // a view form -> its path under the root; null for what names no view
   function path(view) {
-    const p = plain(view);
-    return p === null || !PRE ? p : p === "" ? HOME : PRE + "/" + p;
-  }
-  function plain(view) {
     if (view === "") return "";
     if (PLAIN.has(view)) return PLAIN.get(view);
     if (view === "#chat") return V3 ? "chat" : null;   // the chat view is a view of the /v3 page only: on the old page the session's own address is the chat view
@@ -61,10 +54,7 @@
 
   // the view a path names (rest: the path under the root); "" the root, null a path that is no view
   function ofPath(rest, at) {
-    if (PRE) {   // only the prefixed paths are this page's views; "v3" alone, and "old/", is the root
-      if (rest !== PRE && !rest.startsWith(PRE + "/")) return null;
-      rest = rest.slice(PRE.length + 1);
-    } else if (V3 && (rest === "v3" || rest.startsWith("v3/"))) {   // the prefix the v3 page had before it was served at the root: a link written then reads as the same view
+    if (V3 && (rest === "v3" || rest.startsWith("v3/"))) {   // the prefix the v3 page had before it was served at the root: a link written then reads as the same view
       rest = rest.slice(3).replace(/^\//, "");
     }
     if (rest === "") return "";

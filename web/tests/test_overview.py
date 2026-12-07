@@ -685,12 +685,12 @@ def test_sessions_overview_is_a_view_of_the_main_page(env):
     r = env["client"].get("/sessions", follow_redirects=False)
     assert r.status_code == 302 and r.headers["location"] == "./overview"
     assert env["client"].get("/static/sessions.html").status_code == 404
-    index = env["client"].get("/old/").text
+    index = env["client"].get("/").text
     assert "{{v}}" not in index and "{{build}}" not in index
     # the overview sits at the top of the sidebar and in the main area; the header's table icon is gone
-    assert 'id="side-ovw"' in index and 'href="old/overview"' in index and 'id="overview-pane"' in index
+    assert 'id="side-ovw"' in index and 'href="overview"' in index and 'id="overview-pane"' in index
     assert 'id="side-table"' not in index and 'href="sessions"' not in index
-    assert 'href="old/s/help-session"' in index
+    assert 'href="s/help-session"' in index
     assert 'href="static/sessions.css?v=' in index
     # shared helpers, then the overview, then app.js, which drives it
     assert index.index("static/shared.js") < index.index("static/sessions.js?v=") < index.index("static/app.js")

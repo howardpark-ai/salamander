@@ -6,7 +6,7 @@ Held, no browser (the page's side is test_v3_advanced_ui.py):
     a request with no identity is not; an identity that is not on the list is not;
   - the identity is, in this order: the app's session cookie (its own check), the forwarded identity header when SALA_OWNER_IDENTITY_HEADER names it
     (a client-written header is ignored otherwise), the gate's cookie as the sign-in proxy answers it;
-  - for a request that is not the owner's: schedules, machines, usage (the three of it), the old page's views (the full session list among them) and a
+  - for a request that is not the owner's: schedules, machines, usage (the three of it) and a
     saved change of the Advanced setting answer 403 with the body `owner only`, and the handler does not run; GET api/prefs reads Advanced as off
     whatever the file holds; the other prefs stay writable; for the owner every one of them answers as before;
   - the page is served with data-owner="0" for an account that is not the owner and without it for the owner.
@@ -29,7 +29,7 @@ from sala_web.config import Settings
 OWNER = "owner@example.test"
 OTHER = "trial@example.test"
 HEADER = "X-Test-Identity"
-GATED_GET = ["/api/schedules", "/api/machines", "/api/usage", "/api/usage?week=1", "/api/usage/digest", "/api/usage/replies", "/old/overview", "/old/", "/old/schedules", "/old/s/ada"]
+GATED_GET = ["/api/schedules", "/api/machines", "/api/usage", "/api/usage?week=1", "/api/usage/digest", "/api/usage/replies"]
 
 
 @pytest.fixture

@@ -54,11 +54,10 @@ NOT_PAGES = {
     "/manifest.webmanifest": "the install manifest", "/sw.js": "the service worker", "/sessions": "a redirect to /overview",
     "/mockup": "a redirect to the board's canvas", "/mockup/{n:path}": "a redirect to the board's canvas",
     "/op": "a plain-text log of an operation", "/op/{id:path}": "a plain-text log of an operation",
-    "/v3": "a redirect to /", "/v3/{rest:path}": "a redirect to /",
+    "/v3": "a redirect to /", "/v3/{rest:path}": "a redirect to /", "/old": "a redirect to /", "/old/{rest:path}": "a redirect to /",
 }
-# whole families that are not pages: the app's data (/api/...), its files (/static), the apps' sign-in doors, the old page (unlinked, the same views under /old/, kept until it goes)
-NOT_PAGE_PREFIXES = {"/api/": "data", "/static": "files", "/app-signin": "the Android app's sign-in doors", "/app-google": "the native Google sign-in doors",
-                     "/old": "the old page, unlinked: its header has its own sidebar toggle"}
+# whole families that are not pages: the app's data (/api/...), its files (/static), the apps' sign-in doors
+NOT_PAGE_PREFIXES = {"/api/": "data", "/static": "files", "/app-signin": "the Android app's sign-in doors", "/app-google": "the native Google sign-in doors"}
 
 SIZES = [pytest.param(PHONE, id="phone"), pytest.param(DESKTOP, id="desktop")]
 ROW = [pytest.param(name, id=name) for name in PAGES]

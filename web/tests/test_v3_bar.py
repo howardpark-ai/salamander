@@ -42,14 +42,18 @@ def ids(page: str) -> list[str]:
 
 
 # ── the markup ───────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("path", ["/v3", "/v3/s/x", "/v3/overview", "/v3/new"])
-def test_the_page_at_v3_has_the_two_buttons_once_with_the_ids_of_the_old_page_and_the_bar_once(client, path):
-    page, old = client.get(path).text, client.get("/old/").text
+@pytest.mark.parametrize("path", ["/", "/s/x", "/overview", "/new"])
+def test_the_page_has_the_two_buttons_once_with_the_ids_the_markup_gives_them_and_the_bar_once(client, monkeypatch, path):
+    monkeypatch.setenv("SALA_HELP_SESSION", "help-session")   # the help chip is in the page; no chat session, so no boot script and no home link
+    monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
+    page = client.get(path).text
     for i in BUTTONS:
-        assert ids(page).count(i) == 1 and ids(old).count(i) == 1, i
+        assert ids(page).count(i) == 1, i
     assert ids(page).count("v3-bar") == 1 and ids(page).count("v3-bar-strip") == 1 and ids(page).count("v3-bar-end") == 1
-    assert sorted(set(ids(page)) - {"v3-bar", "v3-bar-strip", "v3-bar-end"} - LIST_IDS) == sorted(set(ids(old)) - {"v3-entry"}), "the bar adds three ids and the Session list its own, and nothing is taken away"
-    assert len(ids(page)) == len(ids(old)) - 1 + 3 + len(LIST_IDS)   # the old page has the row to /v3 (v3-entry), which /v3 does not
+    # the markup without its v3 blocks, and without the blocks the server drops when its setting is absent (chat boot script, home link)
+    plain = re.sub(r"<!--(v3|chatboot|home)-->.*?<!--/\1-->\n?", "", INDEX.read_text(), flags=re.S)
+    assert sorted(set(ids(page)) - {"v3-bar", "v3-bar-strip", "v3-bar-end"} - LIST_IDS) == sorted(set(ids(plain))), "the bar adds three ids and the Session list its own, and nothing is taken away"
+    assert len(ids(page)) == len(ids(plain)) + 3 + len(LIST_IDS)
     assert ids(page).index("top") < ids(page).index("v3-bar") < ids(page).index("chat-pane"), "the bar is the header's place, over the panes"
 
 

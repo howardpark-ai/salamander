@@ -11,13 +11,13 @@ Held here, against the real server with the chat session's thread answered by a 
     does not leave a second line at the join; a redraw (the language) keeps the count and words the avatar again;
   - the avatar's letter is the name's first code point (a Korean name and one that starts beyond the first plane, from the server's setting);
   - the advanced flag (`data-advanced` on <html>, set here) names the open session, and takes the flag away names the display name again;
-  - a session that is not the chat session's draws no line in daily mode; the old page draws none and loads no script of v3;
+  - a session that is not the chat session's draws no line in daily mode;
   - at 390 and 1280, light and dark: two lines for a run of three replies, an owner's message and a reply; a line above its reply and at its left
-    edge; the second and third replies of the run with no line and within 12 px of the one before; the owner's bubble where `/` puts it; the
+    edge; the second and third replies of the run with no line and within 12 px of the one before; the owner's bubble right of the pane's middle; the
     name's contrast at least 4.5:1; no sideways scroll;
   - the cost of the pass on a long transcript (the cumulative mark `v3-names:pass`), at most 30 ms in all.
 
-Not held: a first-paint comparison of `/` and `/v3` (printed for the CI log, not asserted: a threshold on a shared runner is a guess).
+Not held: a first-paint threshold (the time is printed for the CI log, not asserted: a threshold on a shared runner is a guess).
 
 What a wrong answer costs: a thread that names its sender twice, never, or as someone else; a page that scrolls sideways. Names and texts are invented;
 every temporary folder is removed as the test ends."""
@@ -227,10 +227,6 @@ BOXES = """(() => {
 @pytest.mark.parametrize("size", SIZES)
 def test_a_run_of_three_replies_an_owner_message_and_a_reply_has_two_lines_placed_as_the_rule_says(browser, served, size, dark):
     msgs = thread("AAAUA")
-    open_v3(browser, served, size=size, dark=dark, path="old/s/" + NAME, msgs=msgs)   # `/`: the owner's bubble where the old page puts it
-    assert wait_for(browser, f"{KINDS} === 'AAAUA'", 30.0)
-    browser.settle("document.getElementById('chat')")
-    old = browser.evaluate(BOXES)
     open_v3(browser, served, size=size, dark=dark, msgs=msgs)
     labelled(browser, [0, 4])
     browser.settle("document.getElementById('chat')")
@@ -245,7 +241,7 @@ def test_a_run_of_three_replies_an_owner_message_and_a_reply_has_two_lines_place
         assert ms[i]["who"] is None
         assert 0 <= ms[i]["box"]["t"] - ms[i - 1]["box"]["b"] <= 12, (i, ms[i]["box"], ms[i - 1]["box"])
     assert ms[3]["who"] is None
-    assert len(got["owner"]) == 1 and abs(got["owner"][0] - old["owner"][0]) <= 0.5, (got["owner"], old["owner"])
+    assert len(got["owner"]) == 1 and got["owner"][0] > 0, got["owner"]   # the owner's bubble ends right of the pane's middle: it stays on the right
     assert browser.evaluate(CONTRAST) >= 4.5
     assert got["scrollW"] <= got["innerW"] and got["paneW"][0] <= got["paneW"][1], got
 
@@ -266,9 +262,9 @@ def as_chat_turns(text: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def test_the_pass_costs_the_long_transcript_less_than_30_ms_and_the_load_is_compared_with_the_old_page(browser, served, capsys):
-    """The pass writes one mark, `v3-names:pass`, whose detail holds its count and the milliseconds of all of them. The load of the thread on `/` and
-    on `/v3` is timed in the same run and printed, not asserted."""
+def test_the_pass_costs_the_long_transcript_less_than_30_ms(browser, served, capsys):
+    """The pass writes one mark, `v3-names:pass`, whose detail holds its count and the milliseconds of all of them. The load of the thread is timed in
+    the same run and printed, not asserted."""
     transcript_file(served).write_text(as_chat_turns(big_transcript(600, scale=0.4)))
 
     def load(path: str) -> tuple[float, dict | None]:
@@ -284,13 +280,11 @@ def test_the_pass_costs_the_long_transcript_less_than_30_ms_and_the_load_is_comp
         mark = browser.evaluate("(() => { const m = performance.getEntriesByName('v3-names:pass').pop(); return m ? m.detail : null; })()")
         return drawn, mark
 
-    old, new, last = [], [], None
+    new, last = [], None
     for _ in range(3):
-        old.append(load(f"old/s/{NAME}")[0])
         t, last = load("v3/chat")
         new.append(t)
     assert last is not None and last["passes"] >= 1, "the pass ran and wrote its mark"
     assert last["ms"] <= 30, last
     with capsys.disabled():
-        print(f"\nv3-names: pass {last['ms']:.1f} ms over {last['passes']} passes; painted median {statistics.median(old):.0f} ms on /, "
-              f"{statistics.median(new):.0f} ms on /v3 (not asserted)")
+        print(f"\nv3-names: pass {last['ms']:.1f} ms over {last['passes']} passes; painted median {statistics.median(new):.0f} ms (not asserted)")

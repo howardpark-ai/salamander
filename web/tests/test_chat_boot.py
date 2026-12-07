@@ -30,6 +30,7 @@ BOOT = STATIC / "chatboot.js"
 INDEX = (STATIC / "index.html").read_text(encoding="utf-8")
 APP_JS = (STATIC / "app.js").read_text(encoding="utf-8")
 BLOCK = re.compile(r"<!--chatboot-->.*?<!--/chatboot-->\n", re.S)
+HOME_LINK = re.compile(r'<a id="v3-home".*?</a>', re.S)   # the logo link to the chat, which the page has when a chat session is set
 
 
 @pytest.fixture
@@ -54,11 +55,13 @@ def test_with_no_chat_session_the_page_does_not_name_the_script(client, monkeypa
 
 def test_with_a_chat_session_the_page_adds_one_script_in_the_head_and_nothing_else(client, monkeypatch):
     monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
-    # the old page: v3 draws a home link to the chat when a chat session is set, so on `/` the script's block is not the only difference
-    plain = client.get("/old/").text
+    # the page draws a home link to the chat when a chat session is set, so the script's block is not the only difference: the link is cut out of the one that has it
+    plain = client.get("/").text
     monkeypatch.setenv("SALA_CHAT_SESSION", "demo-chat")   # read on each load
     monkeypatch.setenv("SALA_CHAT_NAME", "Demo Label")
-    html = client.get("/old/").text
+    html = client.get("/").text
+    assert len(HOME_LINK.findall(html)) == 1 and not HOME_LINK.search(plain)
+    html = HOME_LINK.sub("", html)
     tags = re.findall(r'<script src="static/chatboot\.js\?v=([0-9a-f]+)" data-chat-session="demo-chat"></script>', html)
     assert len(tags) == 1 and f'static/app.js?v={tags[0]}"' in html, "versioned as the other scripts are"
     assert html.index("static/chatboot.js") < html.index('<style id="look">') < html.index("</head>")

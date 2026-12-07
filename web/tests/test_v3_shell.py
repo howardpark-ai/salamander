@@ -45,6 +45,10 @@ MOVED = {"/v3": "./", "/v3/": "../", "/v3/overview": "../overview", "/v3/schedul
          "/v3/lane/api": "../../lane/api", "/v3/s/x": "../../s/x", "/v3/s/a%2Fb": "../../s/a%2Fb", "/v3/s/a/b": "../../../s/a/b",
          "/v3/chat": "../chat", "/v3/side?item%2338": "../side?item%2338", "/v3/s/x?debug=timing": "../../s/x?debug=timing",
          "/v3?entry=5": "./?entry=5", "/v3/overview?x=1&y=2": "../overview?x=1&y=2"}
+# the removed old page's addresses go the same way
+MOVED.update({"/old": "./", "/old/": "../", "/old/overview": "../overview", "/old/schedules": "../schedules", "/old/new": "../new",
+              "/old/lane/api": "../../lane/api", "/old/s/x": "../../s/x", "/old/s/a%2Fb": "../../s/a%2Fb", "/old/s/a/b": "../../../s/a/b",
+              "/old?entry=5": "./?entry=5", "/old/overview?x=1&y=2": "../overview?x=1&y=2"})
 
 
 @pytest.fixture
@@ -101,11 +105,11 @@ def test_a_path_that_is_no_view_is_not_found(client, path, status):
 
 
 @pytest.mark.parametrize("path", MOVED)
-def test_v3_addresses_are_a_relative_redirect_to_the_same_path_without_the_prefix(client, path):
+def test_v3_and_old_addresses_are_a_relative_redirect_to_the_same_path_without_the_prefix(client, path):
     r = client.get(path, follow_redirects=False)
     assert (r.status_code, r.headers["location"]) == (302, MOVED[path])
     for root in ("https://sala.example.test/", "https://sala.example.test/some/prefix/"):
-        assert urljoin(root + path[1:], r.headers["location"]) == root + re.sub(r"^/v3/?", "", path)
+        assert urljoin(root + path[1:], r.headers["location"]) == root + re.sub(r"^/(v3|old)/?", "", path)
     followed = client.get(path)
     assert followed.status_code == 200 and 'data-ui="v3"' in followed.text
 
@@ -161,13 +165,36 @@ def test_the_menu_has_no_row_to_the_old_page_and_its_words_are_gone():
     assert ko.isascii() and b"v3.menu.old" not in ko
 
 
-def test_the_old_page_is_still_served_at_old_and_the_page_links_to_it_nowhere(client):
-    for path in ("/old/", "/old/overview", "/old/s/x"):
-        r = client.get(path, follow_redirects=False)
-        assert r.status_code == 200 and 'data-ui="old"' in r.text, path
-    assert client.get("/old", follow_redirects=False).headers["location"] == "old/"
-    for path in ("/", "/overview", "/s/x"):
-        assert "old/" not in re.sub(r"<script.*?</script>", "", client.get(path).text, flags=re.S), path
+@pytest.mark.parametrize("path, to", [("/old", "/"), ("/old/", "/"), ("/old/overview", "/overview")])
+def test_the_old_page_s_addresses_answer_a_302_to_the_page_s_own(client, path, to):
+    r = client.get(path, follow_redirects=False)
+    assert r.status_code == 302 and urljoin("https://sala.example.test" + path, r.headers["location"]) == "https://sala.example.test" + to
+
+
+# a link to the old page: a quoted or bracketed "old" or "/old", on its own or followed by a slash, a query or a fragment (an attribute, a string, a url())
+OLD_LINK = re.compile(r"""(?:["'`=]|url\()/?old(?:[/"'`?#)]|$)""")
+
+
+def test_the_old_link_pattern_finds_a_link_and_leaves_ordinary_words_alone():
+    for link in ('<a href="old/overview">', "location = '/old'", 'fetch("/old/s/x")', "url(/old/x)", "`old/${name}`", 'href=old/'):
+        assert OLD_LINK.search(link), link
+    for word in ("an old page", "bold/", "the old/new pair", "fold('x')", "/v3/old-thing", 'a.className = "old-row"', "// the old page: old/s/<name>"):
+        assert not OLD_LINK.search(word), word
+
+
+def test_nothing_the_page_loads_links_to_the_old_page(client):
+    """The link check of the removal: the page at `/`, every script it loads, the service worker and the manifest hold no link to /old."""
+    page = client.get("/").text
+    scripts = re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', page) + re.findall(r'<link\b[^>]*\bhref="([^"]+\.js(?:\?[^"]*)?)"', page)
+    assert len(scripts) >= 10 and "static/app.js" in " ".join(scripts) and "static/address.js" in " ".join(scripts), scripts
+    texts = {"/": page, "/sw.js": client.get("/sw.js").text, "/manifest.webmanifest": client.get("/manifest.webmanifest").text}
+    for src in scripts:
+        r = client.get("/" + src.lstrip("./"))
+        assert r.status_code == 200 and "javascript" in r.headers["content-type"], src
+        texts[src] = r.text
+    assert all(texts.values())
+    found = {name: OLD_LINK.findall(text) for name, text in texts.items() if OLD_LINK.search(text)}
+    assert found == {}, found
 
 
 # ── api/config: the version line ─────────────────────────────────────────────

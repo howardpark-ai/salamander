@@ -865,7 +865,6 @@ window.SALA_I18N_EN = {
   "v3.bar.home": "sala, back to chat",
   "v3.bar.homeTip": "Back to chat",
   "v3.bar.shell":"Shell",
-  "v3.entry.open": "Open the new page",
   "v3.fleet.blocked.one": "{n} session is waiting for you.",
   "v3.fleet.blocked.other": "{n} sessions are waiting for you.",
   "v3.fleet.normal": "No session is waiting for you.",
