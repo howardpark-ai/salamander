@@ -50,9 +50,9 @@ def test_the_list_is_plain_by_default_with_a_surface_column_and_the_project_in_t
     icons = browser.evaluate("[...document.querySelectorAll('#sp-table td:nth-child(3) img')].map((i) => [i.alt, i.clientWidth, i.clientHeight, i.src.split('/').pop(), i.naturalWidth])")
     assert sorted(i[3] for i in icons) == ["icon-192.png"] * 3 + ["slack-logo.svg"] and all(i[:3] == ["", 16, 16] for i in icons), icons   # the three sala rows, the one slack row
     assert all(i[4] == 192 for i in icons if i[3] == "icon-192.png"), icons
-    # the project is the name's tooltip: scope/project; no project: the word unregistered
-    assert cells["example-alpha-main"]["tip"] == "example/alpha" and cells["example-beta-main"]["tip"] == "example/beta"
-    assert cells["scratch-20261125-amber"]["tip"] == "unregistered"
+    # the name's tooltip: the whole name, then the project on a second line (scope/project; no project: the word unregistered)
+    assert cells["example-alpha-main"]["tip"] == "example-alpha-main\nexample/alpha" and cells["example-beta-main"]["tip"] == "example-beta-main\nexample/beta"
+    assert cells["scratch-20261125-amber"]["tip"] == "scratch-20261125-amber\nunregistered"
 
 
 def test_each_button_groups_in_its_order_with_counts_and_a_lit_one_clicked_again_is_the_plain_list(served, advanced, browser):

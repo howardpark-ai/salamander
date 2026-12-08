@@ -185,7 +185,7 @@ function sessionRow(r) {
   const link = document.createElement("a");
   link.href = viewHref("#s=" + encodeURIComponent(r.name), "s/" + encodeURIComponent(r.name));  // opens it in this page (app.js's link handler), which leaves the overview
   link.textContent = r.name;
-  link.title = r.projectTitle ? projectLabel(r) : tl("ov.row.unregistered");   // the project is the name's tooltip, no column of its own
+  link.title = r.name + "\n" + (r.projectTitle ? projectLabel(r) : tl("ov.row.unregistered"));   // the tooltip: the whole name, then the project (no column of its own)
   const st = span("sp-status " + ({ busy: "working", waiting: "waiting" }[STATUS_DOT[r.status]] || ""), "");
   st.append(span("dot " + (STATUS_DOT[r.status] || ""), ""), span("sp-stext", statusText(r.status)));
   // a sleeping session (its claude ended on purpose, its pane stays) says only "sleeping" here: the time it went to sleep is on its own page (the band above its conversation), so the row stays as narrow as any other

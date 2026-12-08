@@ -85,7 +85,7 @@ pure functions in `shared.js` (`unreadOfSession`, `unreadTotal`, `unreadKept`, b
 
 Above the list, **Overview** opens in the main area in place of a session (`/overview`; a session is
 `/s/<name>`; what Back, Forward and a reload do with them is under *Back*): every live session's role, surface, status, model, effort and lane
-in a sortable table (the project is the name's tooltip, "unregistered" for a session with no project; *Group by*, below), each account lane's usage limits and one **API (metered)** card above it: what the API key
+in a sortable table (the name's tooltip is the whole name, then the project on a second line, "unregistered" for a session with no project; *Group by*, below), each account lane's usage limits and one **API (metered)** card above it: what the API key
 spent today and this month in the `SALA_TZ` zone (the metered and sdk lanes bill the same key, so one figure for both), the latest
 hours labelled as estimated (the Billing link is on the API lane's details page, not on the card). Tokens of a model the cost report has no rate for yet are priced at list prices (`spend.PRICES`, a dated id such as `claude-haiku-4-5-20251001` counting as its family) and counted in both figures; the card says so in one quiet line, `Partly estimated at list price`, and lists no tokens. The details page carries the table *Usage without a confirmed rate yet* (model, kind, tokens, list-price cost, a total row; a model's rows that round to `$0.00` merged into one) from `listPriced`; a row leaves it once the cost report covers the model. Tokens of a model that has no list price either are in no figure: the card says so in a short notice (a warning colour) and the table lists them as `not counted`, never as `$0`. The cards are drawn in one pass from `api/quota` and `api/credit`
 together, with same-size placeholders before the first answer, so none lands late; both endpoints answer at once
@@ -101,17 +101,17 @@ same reload as the header's icon, which keeps the composer's draft) and **Get He
 (the session that looks after the web UI; with none set the chip is not shown).
 `/sessions`, where the overview used to be its own page, redirects to `/overview`.
 
-**The Agents table never scrolls sideways, at any width.** Neither does the lane page's table of sessions. Both tables are laid out fixed
-(`table-layout: fixed`, the seven column widths in `sessions.css` add up to the box), so a long name, model or lane is cut with an ellipsis and never
-widens the table; at a phone's width (760 px and under) the rows fold into cards (`fitTable` in `sessions.js` decides it, on each draw and on each resize
+**The Agents table never scrolls sideways, at any width.** Neither does the lane page's table of sessions. Both tables size their columns by content
+(`table-layout: auto`; every column but the first is as narrow as its widest cell, `width: 1%` with nowrap text, and the Agent column takes the rest, so a whole name
+fits wherever the other columns leave room for it); at a phone's width (760 px and under), and wherever the columns together are wider than the box, the rows fold into cards (`fitTable` in `sessions.js` decides it, on each draw and on each resize
 of the box; the `.fold` class on `.sp-wrap` carries the card rules in `index.html`: the header row is hidden, a group heading is the card's full width,
 the controls are 40 px high at least), and the same fold is the safety where the columns ever do not fit. The box clips and never scrolls
 (`overflow: clip`). `tests/test_agents_no_sideways_scroll.py` holds it for the plain list and for each grouping, at 1920 to 320 px with long names,
 models and lanes; `tests/test_table_width.py` holds both tables with sleeping rows.
 
 **The columns and Group by.** The Agents table's columns are Agent, Role, Surface, Status, Model, Effort, Lane and Board; there is no Project column, the project
-(`scope/project`, or "unregistered") is the tooltip of the agent's name, and the lane page's table has the same columns. **Board** (its words are the key `ui.col.board`, in both languages; last and
-wide enough for the longest single name, 17 % of the table; a name wraps in the cell, a joined one at its `+`, and breaks last in a narrow table, to two lines at most with the ellipsis after them) is the board whose project record lists the agent: the row's `board` in `api/overview`, which is the home board's name (`SALA_WEB_HOME_BOARD`,
+(`scope/project`, or "unregistered") is the second line of the tooltip of the agent's name, whose first line is the name, and the lane page's table has the same columns. **Board** (its words are the key `ui.col.board`, in both languages; last and
+as wide as its longest name, on one line like every other column) is the board whose project record lists the agent: the row's `board` in `api/overview`, which is the home board's name (`SALA_WEB_HOME_BOARD`,
 else the last segment of stackshot's `board_url`, else the instance's name) for an agent the roles read from stackshot gives a project, `none` (drawn muted) for one in no
 record, and, if records of two boards ever list the same agent, both names joined with ` + ` so the fault shows. A board agent belongs to one board. The column sorts like the others,
 with `none` last either way, and a phone's card carries it after the lane. **Surface** says where a front
