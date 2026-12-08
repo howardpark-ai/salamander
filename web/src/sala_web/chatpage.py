@@ -93,8 +93,16 @@ def waiting(board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
             if not iid or iid in seen:
                 continue
             seen.add(iid)
-            out.append({"id": iid, "subject": str(it.get("subject") or ""), "url": str(it.get("url") or "")})
+            out.append({"id": iid, "subject": str(it.get("subject") or ""), "url": str(it.get("url") or ""), **other_board_ref(iid)})
     return out
+
+
+def other_board_ref(item: str) -> dict:
+    """{"ref": item} for an id that names another board of the boards file (`pier#7`), else {}: what the Your move list's rows carry (yourmove.py), so a
+    card of another board is read on that board by the page and never as the home board's item of the same number. A home id carries none."""
+    ref = IR.parse(item)
+    route = IR.boards().route(ref) if ref and ref.board else None
+    return {"ref": item} if route and route.board is not None else {}
 
 
 def known_items(board_doc: dict, your_move: list[dict] | None = None) -> dict[str, str]:
@@ -142,7 +150,7 @@ def with_item(x: dict, known: dict[str, str], web_base: str = "") -> dict:
         # a letter id the home board lists (`s9`) is read by that exact id on the home board, never by its digits and never on the board that lists the letter
         own = IR.parse(item) if isinstance(item, str) else None
         home = {"ref": item, "home": True} if own and own.letter and not own.board else {}
-        row["item"] = {"id": item, "url": known[item], **home}
+        row["item"] = {"id": item, "url": known[item], **home, **(other_board_ref(item) if isinstance(item, str) else {})}
     elif ref and (route is None or route.board is not None):
         # a reference of another board: its page on its own board, and the page reads it by the reference (never by the number alone); one sala
         # cannot read or link is a plain label
