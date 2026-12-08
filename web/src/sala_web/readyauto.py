@@ -135,8 +135,10 @@ def row_urgent(row: dict, board_doc: object, now: float, owner: str) -> bool:
     return by is not None and by - now <= URGENT_WITHIN_S
 
 
-def last_is_open(last: dict | None, session_id: str, folder: Path | None = None) -> bool:
-    """Whether the chat's last message leaves the gate open (`last`: chatturns.last_message). The owner's message, a pre-answer and anything unknown do."""
+def last_is_open(last: dict | None, session_id: str, folder: Path | None = None, cls: Callable[[int], str | None] | None = None) -> bool:
+    """Whether the chat's last message leaves the gate open (`last`: chatturns.last_message). The owner's message, a pre-answer and anything unknown do.
+    `cls` (the causal rule, chatcausal.py): a function from the reply's time in ms to its class, "pre-answer" or "answer" (None: unknown), read from the strip's
+    projection; given, it takes the place of the Stop hook's record. A `cls` that raises leaves the gate open, as any read error does."""
     if not isinstance(last, dict) or last.get("by") == "human":
         return True
     label = label_of(last.get("turn"))
@@ -145,6 +147,12 @@ def last_is_open(last: dict | None, session_id: str, folder: Path | None = None)
     ts = last.get("ts")
     if isinstance(ts, bool) or not isinstance(ts, int):
         return True
+    if cls is not None:
+        try:
+            got = cls(ts)
+        except Exception:
+            return True
+        return got != "answer"
     until = last.get("until")
     within = RECORD_WITHIN_S
     if isinstance(until, int) and not isinstance(until, bool):   # the next turn began: the record is of this turn, so before it started (the hook runs ahead of the next turn)

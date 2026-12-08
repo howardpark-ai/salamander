@@ -9,6 +9,7 @@ and the chat view shows it:
   - a reply in a turn something else started (another session, the board, sala, a background task, a hook) whose first message carries the scheduled-turn mark
     (`[scheduled-turn]` at the start of its text, chatturns.is_scheduled), and
   - a reply that opens with the owner's mark (and says more than the mark) in any other such turn.
+  - with SALA_WEB_CHAT_CAUSAL=on, a reply that digests an open strip row's notice and that the thread draws (chatcausal.py; the `draw` argument, empty otherwise).
 
 No other reply of a turn the owner did not start counts, and none moves the read marker.
 
@@ -39,9 +40,9 @@ from . import transcript as TR
 CHAT_TTL = 15.0   # seconds a widened scan's answer is kept (see above)
 
 
-def _feed(lines: list[dict], owner: str, strict: bool) -> list[dict]:
+def _feed(lines: list[dict], owner: str, strict: bool, draw: frozenset = frozenset()) -> list[dict]:
     """The replies (chatturns.reply_of's {"text", "ts", "uuid"}) of `lines`, in file order, that the chat view draws for `owner`."""
-    kp = CK.Keeper("", owner)
+    kp = CK.Keeper("", owner, False, draw)
     out: list[dict] = []
     for d in lines:
         shown = kp.feed(d, strict)
@@ -54,7 +55,7 @@ def _feed(lines: list[dict], owner: str, strict: bool) -> list[dict]:
 
 
 def visible_replies(path: Path, owner: str, strict: bool = False, since_ms: int | None = None, limit: int = TR.REPLY_COUNT_MAX,
-                    first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX, stats: dict | None = None) -> list[dict]:
+                    first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX, stats: dict | None = None, draw: frozenset = frozenset()) -> list[dict]:
     """The replies the owner would see at the end of the transcript, oldest first, as far back as the scan has to look. With `since_ms` it looks back until
     it has read a closing reply that is not newer (or holds `limit` newer ones); without, until it has found one reply the owner would see.
     `stats["widened"]` is set to whether the scan went beyond the first window."""
@@ -73,7 +74,7 @@ def visible_replies(path: Path, owner: str, strict: bool = False, since_ms: int 
                 if r is not None and r["ts"] is not None:
                     anchor = (i, r["ts"])
                     break
-        out = _feed(lines if anchor is None else lines[anchor[0] + 1:], owner, strict)
+        out = _feed(lines if anchor is None else lines[anchor[0] + 1:], owner, strict, draw)
         if since_ms is not None:
             newer = sum(1 for r in out if r["ts"] > since_ms)
             done = newer >= limit or (anchor is not None and anchor[1] <= since_ms)
@@ -87,12 +88,12 @@ def visible_replies(path: Path, owner: str, strict: bool = False, since_ms: int 
 
 
 def count_since(path: Path, owner: str, since_ms: int, strict: bool = False, limit: int = TR.REPLY_COUNT_MAX,
-                first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX, stats: dict | None = None) -> int:
+                first: int = TR.REPLY_TAIL, cap: int = TR.REPLY_TAIL_MAX, stats: dict | None = None, draw: frozenset = frozenset()) -> int:
     """How many replies newer than `since_ms` the owner would see, at most `limit` (the chat session's transcript.count_replies_since)."""
-    return min(limit, sum(1 for r in visible_replies(path, owner, strict, since_ms, limit, first, cap, stats) if r["ts"] > since_ms))
+    return min(limit, sum(1 for r in visible_replies(path, owner, strict, since_ms, limit, first, cap, stats, draw) if r["ts"] > since_ms))
 
 
-def latest(path: Path, owner: str, stats: dict | None = None) -> dict | None:
+def latest(path: Path, owner: str, stats: dict | None = None, draw: frozenset = frozenset()) -> dict | None:
     """The latest reply the owner would see: {"uuid", "ts"} (the chat session's transcript.latest_reply); None when there is none within the scan."""
-    got = visible_replies(path, owner, stats=stats)
+    got = visible_replies(path, owner, stats=stats, draw=draw)
     return {"uuid": got[-1]["uuid"], "ts": got[-1]["ts"]} if got else None

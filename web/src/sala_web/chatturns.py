@@ -65,6 +65,10 @@ scheduled turn: classify_user says "scheduled": True, Turn.scheduled is set, and
 chatunread), where no other reply of a turn the owner did not start does but one that opens with the owner's mark. kept_today skips it. A line the owner types is his
 own turn whatever its text says; a line sala typed is told by its own mark (so `<!-- sala --> [scheduled-turn] ...` is scheduled), and a relayed message by its origin.
 
+THE CAUSAL RULE (SALA_WEB_CHAT_CAUSAL=on, chatcausal.py). A reply of a turn the person did not start also shows when it digests an open strip row's notice (a background
+task's or a peer's reply), within the answer gate. `last_message`, `kept_today`, chatkeep.Keeper, chatthread.Selector and chatunread take the uuids of those replies
+as an optional `draw` (empty: the rules above, unchanged).
+
 Not here: the check on turns nobody marked (a later build), and anything that changes how a session is routed. A doubtful line goes to the
 kept-back list, never nowhere.
 """
@@ -496,15 +500,17 @@ LAST_WINDOW = 512 << 10         # `last_message_of` reads this much from the end
 LAST_WINDOW_CAP = 8 << 20
 
 
-def last_message(turns: list[Turn], owner: str, ignore=None) -> dict | None:
+def last_message(turns: list[Turn], owner: str, ignore=None, draw: frozenset = frozenset()) -> dict | None:
     """The newest message the chat shows, from the turns (the module docstring says what shows): {"by": "human" | "reply", "ts" (ms or None), "turn", "until"
     (the start, in ms, of the turn after it, or None)}, None when no turn shows one. A person's message is the newest of a turn whose last shown item is
     their text; a reply is the newest reply of a turn they started, or the marked (`[for <owner>]`) final reply of a turn something else started, or any reply of a
-    scheduled one. A background task's turn shows nothing. `ignore(text)`: a person's message that is not theirs (sala's own tap) is passed over."""
+    scheduled one. A background task's turn shows nothing. `ignore(text)`: a person's message that is not theirs (sala's own tap) is passed over.
+    `draw`: the uuids of the replies the causal rule draws (chatcausal.py); the newest of them in a turn something else started is a reply the chat shows too, a
+    background task's turn included. Empty (the default) is the rule above."""
     mark = _mark_re(owner)
     for i in range(len(turns) - 1, -1, -1):
         t = turns[i]
-        if t.task:
+        if t.task and not (draw and any(r.get("uuid") in draw for r in t.replies)):
             continue
         until = turns[i + 1].start_ts if i + 1 < len(turns) else None
         if t.by == "human":
@@ -520,6 +526,9 @@ def last_message(turns: list[Turn], owner: str, ignore=None) -> dict | None:
         last = next((r for r in reversed(t.replies) if r["text"]), None)
         if last is not None and (t.scheduled or (mark.match(last["text"]) and mark.sub("", last["text"], count=1).strip())):
             return {"by": "reply", "ts": last["ts"], "turn": t, "until": until}
+        drawn = next((r for r in reversed(t.replies) if r["text"] and r.get("uuid") in draw), None) if draw else None
+        if drawn is not None:
+            return {"by": "reply", "ts": drawn["ts"], "turn": t, "until": until}
     return None
 
 
@@ -537,15 +546,18 @@ def last_message_of(path: Path, owner: str, ignore=None) -> dict | None:
         return None
 
 
-def kept_today(turns: list[Turn], owner: str, midnight_ms: int, with_taken: bool = False) -> int:
+def kept_today(turns: list[Turn], owner: str, midnight_ms: int, with_taken: bool = False, draw: frozenset = frozenset()) -> int:
     """How many hidden turns started today (since `midnight_ms`) and were not marked for the person. `with_taken`: a turn something else started
     that the person then spoke into counts too (the chat session's view keeps its first line, chatkeep.py). A turn a background task's notice started has
-    no line in the chat session (chatkeep.Keeper), so it is never counted, taken over or not."""
+    no line in the chat session (chatkeep.Keeper), so it is never counted, taken over or not. A turn with a reply in `draw` (the causal rule, chatcausal.py) is
+    drawn, so its kept line is withdrawn and it is not counted either."""
     mark = _mark_re(owner)
     n = 0
     for t in turns:
         if (t.start_ts or 0) < midnight_ms or t.task or (t.by != "human" and t.scheduled):
             continue     # a scheduled turn shows all its replies: it is no kept line
+        if draw and t.by != "human" and any(r.get("uuid") in draw for r in t.replies):
+            continue
         if t.by == "human":
             n += 1 if (with_taken and t.taken) else 0
             continue

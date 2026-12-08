@@ -138,7 +138,8 @@ class Keeper:
     order: display messages (as transcript.parse_line makes them) and kept lines (a role "kept" message, which replaces an earlier one with its
     uuid, or {"gone": true}, which withdraws it). `turn` counts the turns started so far (a page groups its messages by it)."""
 
-    def __init__(self, session_id: str, owner: str, plain: bool = False):
+    def __init__(self, session_id: str, owner: str, plain: bool = False, draw: frozenset = frozenset()):
+        self.draw = draw                # the uuids of the replies the causal rule draws in a turn the owner did not start (chatcausal.py); empty: the rule of the module text
         self.plain = plain              # the plain view (module docstring): every row, less the stubs and the refused replies of a turn the owner did not start
         self.pending: list[dict] = []   # plain: the reply of a turn the owner did not start, held until the next line shows whether a Stop hook refused it
         self.sid = session_id
@@ -279,7 +280,7 @@ class Keeper:
                 return []
             self.kept["kept"]["open"] = False
             return [self._kept_copy()]
-        if self.scheduled or (self.mark.match(text) and self.mark.sub("", text, count=1).strip()):
+        if self.scheduled or (self.mark.match(text) and self.mark.sub("", text, count=1).strip()) or (self.draw and r.get("uuid") in self.draw):
             # a hidden turn that speaks to the owner: the reply alone, without the mark, and its kept line withdrawn
             m = TR.parse_line(d, self.sid)
             out: list[dict] = []

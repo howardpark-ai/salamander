@@ -89,6 +89,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from . import chatcausal as CC
 from . import chatkeep as CK
 from . import chatturns as CT
 from . import outbox as OB
@@ -257,8 +258,8 @@ class Selector(CK.Keeper):
     command that only ran locally). feed(line) -> the messages that line adds (at most one), shaped as transcript.parse_line makes them; `open` says
     whether a turn is open after the lines fed so far. `rest`: the rest of a reply is let through too (module docstring)."""
 
-    def __init__(self, session_id: str, owner: str, rest: bool = False):
-        super().__init__(session_id, owner)
+    def __init__(self, session_id: str, owner: str, rest: bool = False, draw: frozenset = frozenset()):
+        super().__init__(session_id, owner, False, draw)
         self.rest = rest
         self.before: tuple | None = None    # (open, by) as the owner's slash command found them, while its local output may still follow
         self.hold: list[dict] = []          # the final replies still waiting for their Stop hooks (items as _items makes them)
@@ -340,7 +341,7 @@ class Selector(CK.Keeper):
         unplaced = self.by is None
         out = super().feed(_words_only(d), True)
         said = CT.unlabeled(r["text"])
-        if unplaced and not (self.mark.match(said) and self.mark.sub("", said, count=1).strip()):
+        if unplaced and not (self.mark.match(said) and self.mark.sub("", said, count=1).strip()) and not (self.draw and r.get("uuid") in self.draw):
             return []
         self.final = [m for m in out if m["role"] == "assistant"]
         return self.final
@@ -482,13 +483,13 @@ def finals_from(path: Path, sid: str, owner: str, pos: int) -> list[dict]:
     return [{"at": it["at"], "m": it["m"]} for it in items + sel.hold if "at" in it]
 
 
-def _scan(path: Path, sid: str, owner: str, start: int, end: int, rest: bool = False) -> tuple[list[list[dict]], Selector]:
+def _scan(path: Path, sid: str, owner: str, start: int, end: int, rest: bool = False, draw: frozenset = frozenset()) -> tuple[list[list[dict]], Selector]:
     """(the messages of the lines in [start, end), grouped by turn as chatkeep groups them, the selector in the state it reaches)."""
-    sel = Selector(sid, owner, rest)
+    sel = Selector(sid, owner, rest, draw)
     return CK._groups(_items(path, start, end, sel)), sel
 
 
-def read_back(path: Path, sid: str, owner: str, end: int, n: int, rest: bool = False) -> tuple[list[dict], int, Selector]:
+def read_back(path: Path, sid: str, owner: str, end: int, n: int, rest: bool = False, draw: frozenset = frozenset()) -> tuple[list[dict], int, Selector]:
     """The last `n` or more messages that end before byte `end` (a line's start), in whole turns; the cursor of the next older page (0 when the file's start
     is in); and the selector in the state it reaches at `end`. Each segment starts at a turn's start, so an earlier one needs nothing of a later one."""
     groups: list[list[dict]] = []
@@ -496,7 +497,7 @@ def read_back(path: Path, sid: str, owner: str, end: int, n: int, rest: bool = F
     stop, window = end, WINDOW_FIRST
     while True:
         start = _turn_start(path, max(0, stop - window))
-        found, sel = _scan(path, sid, owner, start, stop, rest)
+        found, sel = _scan(path, sid, owner, start, stop, rest, draw)
         if state is None:
             state = sel
         groups[:0] = found
@@ -517,20 +518,20 @@ def read_back(path: Path, sid: str, owner: str, end: int, n: int, rest: bool = F
     return [it["m"] for g in taken for it in g], cursor, state
 
 
-def read_tail_page(path: Path, sid: str, owner: str, n: int, rest: bool = False) -> tuple[list[dict], int, int, Selector]:
+def read_tail_page(path: Path, sid: str, owner: str, n: int, rest: bool = False, draw: frozenset = frozenset()) -> tuple[list[dict], int, int, Selector]:
     """(messages, cursor, end, selector): the newest page; `end` and the selector are where read_from goes on from."""
     end = TR.complete_end(path)
-    msgs, cursor, sel = read_back(path, sid, owner, end, n, rest)
+    msgs, cursor, sel = read_back(path, sid, owner, end, n, rest, draw)
     return msgs, cursor, end, sel
 
 
-def read_before(path: Path, sid: str, owner: str, before: object, n: int, rest: bool = False) -> tuple[list[dict], int, bool]:
+def read_before(path: Path, sid: str, owner: str, before: object, n: int, rest: bool = False, draw: frozenset = frozenset()) -> tuple[list[dict], int, bool]:
     """An older page: (messages, the new cursor, whether the file's start is in). A bad cursor raises TR.BadCursor."""
-    msgs, cursor, _ = read_back(path, sid, owner, TR.check_cursor(path, before), n, rest)
+    msgs, cursor, _ = read_back(path, sid, owner, TR.check_cursor(path, before), n, rest, draw)
     return msgs, cursor, cursor == 0
 
 
-def read_fwd(path: Path, sid: str, owner: str, start: int, n: int, rest: bool = False) -> tuple[list[dict], int, int]:
+def read_fwd(path: Path, sid: str, owner: str, start: int, n: int, rest: bool = False, draw: frozenset = frozenset()) -> tuple[list[dict], int, int]:
     """The `n` or more messages of the turns from byte `start` (a turn's start) on, whole turns: (messages, the cursor to go on from, the end of the
     complete lines)."""
     end = TR.complete_end(path)
@@ -539,7 +540,7 @@ def read_fwd(path: Path, sid: str, owner: str, start: int, n: int, rest: bool = 
     while True:
         stop = min(end, start + window)
         reached = stop >= end
-        found, _ = _scan(path, sid, owner, base, stop, rest)
+        found, _ = _scan(path, sid, owner, base, stop, rest, draw)
         whole = end if reached else _turn_start(path, stop)      # every turn that starts before this byte was read to its end
         groups = [g for g in found if g[0]["off"] >= start]
         taken: list[list[dict]] = []
@@ -555,13 +556,13 @@ def read_fwd(path: Path, sid: str, owner: str, start: int, n: int, rest: bool = 
         window *= 2
 
 
-def read_after(path: Path, sid: str, owner: str, after: object, n: int, rest: bool = False) -> tuple[list[dict], int, bool]:
+def read_after(path: Path, sid: str, owner: str, after: object, n: int, rest: bool = False, draw: frozenset = frozenset()) -> tuple[list[dict], int, bool]:
     """A newer page: (messages, the new cursor, whether the end of the file is in). A bad cursor raises TR.BadCursor."""
-    msgs, cursor, end = read_fwd(path, sid, owner, TR.check_cursor(path, after), n, rest)
+    msgs, cursor, end = read_fwd(path, sid, owner, TR.check_cursor(path, after), n, rest, draw)
     return msgs, cursor, cursor >= end
 
 
-def read_around(path: Path, sid: str, owner: str, at: object, n: int, rest: bool = False) -> dict:
+def read_around(path: Path, sid: str, owner: str, at: object, n: int, rest: bool = False, draw: frozenset = frozenset()) -> dict:
     """A page around the line that starts at byte `at`, whole turns: the turn the line is in and newer ones, older ones before it, with the cursors and
     flags GET transcript?around= gives. A bad cursor raises TR.BadCursor."""
     at = TR.check_cursor(path, at)
@@ -570,8 +571,8 @@ def read_around(path: Path, sid: str, owner: str, at: object, n: int, rest: bool
         f.readline()
         past = min(f.tell(), TR.complete_end(path))
     turn = _turn_start(path, past)
-    older, before, _ = read_back(path, sid, owner, turn, max(1, n // 2), rest)
-    newer, after, end = read_fwd(path, sid, owner, turn, max(1, n - len(older)), rest)
+    older, before, _ = read_back(path, sid, owner, turn, max(1, n // 2), rest, draw)
+    newer, after, end = read_fwd(path, sid, owner, turn, max(1, n - len(older)), rest, draw)
     return {"messages": older + newer, "before": before, "start": before == 0, "after": after, "end": after >= end}
 
 
@@ -591,21 +592,21 @@ def is_open(path: Path, sid: str, owner: str) -> bool:
     return sel.open or bool(sel.hold)
 
 
-def tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool = False) -> tuple[list[dict], int, int, bool]:
+def tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool = False, draw: frozenset = frozenset()) -> tuple[list[dict], int, int, bool]:
     """read_tail_page as the route asks for it: (messages, cursor, end, open), kept in `cache` (a dict the caller keeps) while the file's size and time are
     unchanged, so a poll of a quiet session costs a stat; a read that still holds a reply for its Stop hooks is read again once the wait for them is over.
     The messages are the cache's own: a caller copies one before it adds to it."""
-    return _tail(path, sid, owner, n, cache, rest)[0]
+    return _tail(path, sid, owner, n, cache, rest, draw)[0]
 
 
-def _tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool) -> tuple[tuple[list[dict], int, int, bool], float | None]:
+def _tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool, draw: frozenset = frozenset()) -> tuple[tuple[list[dict], int, int, bool], float | None]:
     """tail's answer and the epoch second a reply still waiting for its Stop hooks is shown at (None when none waits)."""
     st = path.stat()
     key = (str(path), n, rest)
-    stamp = (st.st_size, st.st_mtime_ns, sid, owner)
+    stamp = (st.st_size, st.st_mtime_ns, sid, owner, draw)
     hit = cache.get(key)
     if hit is None or hit[0] != stamp or (hit[2] is not None and hit[2] <= _now()):
-        msgs, cursor, end, sel = read_tail_page(path, sid, owner, n, rest)
+        msgs, cursor, end, sel = read_tail_page(path, sid, owner, n, rest, draw)
         if len(cache) >= CACHE_MAX:
             cache.clear()
         cache[key] = hit = (stamp, (msgs, cursor, end, sel.open), sel.due())
@@ -644,20 +645,21 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
         return {"session": name, "messages": [], "offset": 0, "before": 0, "start": True, "busy": False, "cards": {}}
     sid = sess.session_id
     working = sess.status in ("busy", "waiting")
+    draw = CC.draw(path, owner)      # the causal rule's replies (empty with SALA_WEB_CHAT_CAUSAL off: nothing below changes)
     if before is None and around is None and after is None:
-        (msgs, cursor, end, open_), due = _tail(path, sid, owner, n, cache, rest)
+        (msgs, cursor, end, open_), due = _tail(path, sid, owner, n, cache, rest, draw)
         page = {"messages": msgs, "offset": end, "before": cursor, "start": cursor == 0}
         if due is not None:      # a reply waits for its Stop hooks: the page asks again when the wait is over
             page["later"] = round(min(max(due - _now(), 0.0) + 0.1, ASK_AGAIN), 1)
             open_ = True
     else:
         if around is not None:
-            page = read_around(path, sid, owner, around, n, rest)
+            page = read_around(path, sid, owner, around, n, rest, draw)
         elif after is not None:
-            msgs, cursor, at_end = read_after(path, sid, owner, after, n, rest)
+            msgs, cursor, at_end = read_after(path, sid, owner, after, n, rest, draw)
             page = {"messages": msgs, "after": cursor, "end": at_end}
         else:
-            msgs, cursor, at_start = read_before(path, sid, owner, before, n, rest)
+            msgs, cursor, at_start = read_before(path, sid, owner, before, n, rest, draw)
             page = {"messages": msgs, "before": cursor, "start": at_start}
         open_ = working and is_open(path, sid, owner)
     msgs = OB.tap_view(CK.with_cards([dict(m) for m in page["messages"] if m.get("uuid") not in hold], host))   # as in entry_answer

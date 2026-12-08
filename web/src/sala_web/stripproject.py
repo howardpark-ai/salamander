@@ -140,6 +140,35 @@ def project(facts: dict, now: float) -> list[Row]:
     return rows
 
 
+def digests(facts: dict, now: float) -> dict:
+    """{turn id: epoch second of the end it digests}, for the causal visibility rule (chatcausal.py). The digesting turn of a message of his that has work launched in
+    its turn is the turn of the latest end, once every work of it has ended (the same ends, launches and pairing as `project`; an end whose turn is None, a work with
+    no valid end, a stackshot message naming a board item and a sala-sent message give none). Two messages that digest in one turn give the earlier end. It does not
+    depend on what is drawn, nor on the age of the row, so the answer of a turn stays the same after its row has closed."""
+    messages = _earliest(_known(facts.get("messages"), now), "id")
+    launched = _earliest(_known(facts.get("launched"), now), "id")
+    ends = _earliest([e for e in _known(facts.get("ends"), now)
+                      if not e.get("waiting") and e.get("id") in launched and e.get("ts", 0) >= launched[e["id"]].get("ts", 0)], "id")
+    work_of = {}
+    for w in launched.values():
+        if not (w.get("item") or names_item(w.get("text", ""))):
+            work_of.setdefault(w.get("turn"), []).append(w)
+    out: dict = {}
+    for m in messages.values():
+        if m.get("sala"):
+            continue
+        work = work_of.get(m.get("turn") or m.get("id"))
+        if not work:
+            continue
+        mine = [ends[w["id"]] for w in work if w["id"] in ends]
+        if len(mine) < len(work):
+            continue
+        digest = max(mine, key=lambda e: (e.get("ts", 0), e.get("id", "")))
+        if digest.get("turn") is not None:
+            out[digest["turn"]] = min(out.get(digest["turn"], float("inf")), digest.get("ts", 0))
+    return out
+
+
 def _row(m, work, ends, replies, drawn, state, background, now):
     """The row of message `m` without its text (`project` sets it), or None for none."""
     text = ""
