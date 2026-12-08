@@ -140,3 +140,25 @@ def test_a_row_with_only_the_board_id_opens_its_own_board_when_the_page_sends_th
     home = read(two, "demo#77")
     assert (home.status_code, home.json()["title"]) == (200, "Home 77")
     assert asked(two["home"]) == ["/client/items/demo%2377"] and len(asked(two["dev"])) == 1
+
+
+FEED = {"sessions": {"chat": {"items": [
+    {"id": "demo#77", "subject": "Home 77", "url": HOME_WEB + "/items/77", "waiting": True, "board": "demo"},
+    {"id": "demo-dev#77", "subject": "Dev 77", "url": DEV_WEB + "/items/77", "waiting": True, "board": "demo-dev"},
+]}}}
+
+
+def test_the_fallback_list_row_of_another_board_carries_its_id_as_the_reference_and_a_home_row_none(two):
+    # the board feed's rows (your_move is None) have the same shape the Your move list's rows have: a row of another board carries `ref` = its id
+    got = CP.waiting(FEED)
+    assert got == [{"id": "demo#77", "subject": "Home 77", "url": HOME_WEB + "/items/77"},
+                   {"id": "demo-dev#77", "subject": "Dev 77", "url": DEV_WEB + "/items/77", "ref": "demo-dev#77"}]
+
+
+def test_a_known_item_of_another_board_in_the_second_list_carries_the_reference_and_a_home_item_keeps_its_shape(two):
+    known = {"demo#77": HOME_WEB + "/items/77", "demo-dev#77": DEV_WEB + "/items/77", "demo-dev#s5": DEV_WEB + "/items/s5", "s9": HOME_WEB + "/items/s9"}
+    item = lambda form: CP.with_item({"text": "t", "at": 1, "item": form}, known, HOME_WEB)["item"]
+    assert item("demo-dev#77") == {"id": "demo-dev#77", "url": DEV_WEB + "/items/77", "ref": "demo-dev#77"}
+    assert item("demo-dev#s5") == {"id": "demo-dev#s5", "url": DEV_WEB + "/items/s5", "ref": "demo-dev#s5"}
+    assert item("demo#77") == {"id": "demo#77", "url": HOME_WEB + "/items/77"}
+    assert item("s9") == {"id": "s9", "url": HOME_WEB + "/items/s9", "ref": "s9", "home": True}   # a home letter id: unchanged
