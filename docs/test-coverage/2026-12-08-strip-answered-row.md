@@ -6,7 +6,7 @@ Computed rows only (`SALA_WEB_STRIP_SOURCE=facts`). When a row opens, when it cl
 
 1. `stripproject.ANSWERED_KEEP` is 60 s (was 600 s). A closed row leaves the in-progress panel 60 s after the reply that closed it is drawn. `ARRIVED_KEEP` (2 hours) and the cap of 8 rows are as before.
 2. `stripproject.Row.replied`: set on an open or working row when a reply of the message's own turn, written at or after the message, is drawn and is not void. The state stays `open` or `working`; the row closes on the digesting reply as before. `stripsource.shape` passes `replied: true` to the page only when it is set.
-3. `app.js` (`chatBackRow`): a row whose state is working and whose `replied` is true shows `chat.onit.workingReplied` ("Answered · still working" in English and a Korean wording) instead of `chat.onit.working`. The row, its order, its class and its press behavior are the same.
+3. `app.js` (`chatBackRow`): a row whose own `state` is `working` and whose `replied` is true shows `chat.onit.workingReplied` ("Answered · still working" in English and a Korean wording) instead of `chat.onit.working`. An `open` row or a stored line with `replied` still reads "Working". The row, its order, its class and its press behavior are the same.
 4. Comments and `web/readme/180-the-chat-session.md` say a minute, and the flag.
 
 **Why the row is not closed by that reply.** A reply written while the work runs and labelled `pre-answer` is a hand-off. The delivery gate treats an open row before a reply as the reason the reply is a hand-off, so closing the row early would make the digesting reply count as a second answer. The flag only says so on the row.

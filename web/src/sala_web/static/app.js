@@ -696,7 +696,7 @@ function chatBackRow(m, now) {
   row.wline.append(row.meta);
   const state = chatBackState(m), tapped = state === "ready" && m.tapped === true;
   if (state === "ready") row.classList.add(tapped ? "tapped" : "ready");
-  row.wline.append(el("span", { class: "back-state " + (tapped ? "tapped" : state), ...tx(tapped ? "app.wait.state" : state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
+  row.wline.append(el("span", { class: "back-state " + (tapped ? "tapped" : state), ...tx(tapped ? "app.wait.state" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
   paintBackRow(row, now);
   chatExactPress(row);
   if (tapped) {

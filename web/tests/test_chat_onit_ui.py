@@ -743,7 +743,7 @@ def test_a_working_row_with_a_drawn_reply_says_answered_and_still_working(served
     open_states(browser, served, monkeypatch, DESKTOP)
     got = browser.evaluate(REPLIED_ROWS)
     assert got["replied"] == "Answered \u00b7 still working", got
-    assert got["plain"] == "Working" and got["stored"] == "Working" and got["arrived"] == "Arrived", got
+    assert got["plain"] == "Working" and got["stored"] == "Working" and got["open"] == "Working" and got["arrived"] == "Arrived", got
     assert got["shape"]["cls"] == "back-state working" and got["shape"]["role"] is None and got["shape"]["tab"] is None and got["shape"]["text"] == "row A", got
     browser.evaluate("SalaI18n.setLang('ko'); ''")
     ko = browser.evaluate(REPLIED_ROWS)
