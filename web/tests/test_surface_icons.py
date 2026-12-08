@@ -122,9 +122,10 @@ def test_the_cell_is_a_flex_row_on_the_grid_with_an_icon_that_does_not_shrink_an
     word = re.search(r"\.ag-surf-t \{([^}]*)\}", CSS).group(1)
     assert "text-overflow: ellipsis" in word and "overflow: hidden" in word and "min-width: 0" in word
     assert re.search(r"\.ag-ico-sala \{[^}]*border-radius: 4px", CSS)
-    # the columns of the table are as they were
-    widths = dict(re.findall(r"\.c-(\w+) \{ width: (\d+)%; \}", CSS))
-    assert list(widths.values()) == ["18", "8", "10", "12", "14", "9", "12", "17"]
+    # the columns of the table: laid out by content, the Agent column takes the rest and the other seven are as narrow as their widest cell
+    assert re.search(r"#sp-table, #ld-table\) \{[^}]*table-layout: auto", CSS)
+    assert re.search(r":is\(\.c-role, \.c-surface, \.c-status, \.c-model, \.c-effort, \.c-lane, \.c-board\) \{ width: 1%; \}", CSS)
+    assert not re.search(r"\.c-name \{[^}]*width", CSS)
 
 
 # ── the files and the route ─────────────────────────────────────────────────────────────────────────────────────
