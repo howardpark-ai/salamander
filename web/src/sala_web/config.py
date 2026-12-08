@@ -102,6 +102,13 @@ def strip_source() -> str:
     return "facts" if sala_setting("SALA_WEB_STRIP_SOURCE").strip().lower() == "facts" else "stored"
 
 
+def chat_causal() -> bool:
+    """Whether the chat draws a reply by the causal visibility rule (chatcausal.py): sala's setting SALA_WEB_CHAT_CAUSAL. OFF by default; only the value `on` turns it on.
+    On: a reply of a turn the owner did not start also draws when it digests the notice of an open strip row, within the answer gate. Off: the chat is as it was.
+    Read on each call, so a changed config line takes effect without a restart."""
+    return sala_setting("SALA_WEB_CHAT_CAUSAL").strip().lower() == "on"
+
+
 SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 

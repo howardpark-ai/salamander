@@ -41,6 +41,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import chatcausal as CC
 from . import chatunread as CU
 from . import config as CFG
 from . import transcript as TR
@@ -93,7 +94,7 @@ class ReadState:
         # the chat session counts only the replies its owner would see (chatunread.py), so its replies are read through the chat view's rule
         # a widened scan is kept CU.CHAT_TTL seconds (at most that stale) and the owner name is in the key; `now` is the TTL clock (tests replace it)
         self.chat_now = time.monotonic
-        self.chat_replies = TR.ReplyCache(latest=self._chat_latest, count=self._chat_count, salt=lambda: self._owner(), ttl=CU.CHAT_TTL,
+        self.chat_replies = TR.ReplyCache(latest=self._chat_latest, count=self._chat_count, salt=lambda: (self._owner(), "causal") if CFG.chat_causal() else self._owner(), ttl=CU.CHAT_TTL,
                                           now=lambda: self.chat_now())
         self._paths: dict[tuple[str, str], tuple[Path | None, float]] = {}
         self._lock = threading.Lock()
@@ -101,11 +102,11 @@ class ReadState:
 
     def _chat_latest(self, path: Path):
         stats: dict = {}
-        return CU.latest(path, self._owner(), stats), bool(stats.get("widened"))
+        return CU.latest(path, self._owner(), stats, CC.draw(path, self._owner())), bool(stats.get("widened"))
 
     def _chat_count(self, path: Path, since: int, strict: bool):
         stats: dict = {}
-        return CU.count_since(path, self._owner(), since, strict, stats=stats), bool(stats.get("widened"))
+        return CU.count_since(path, self._owner(), since, strict, stats=stats, draw=CC.draw(path, self._owner())), bool(stats.get("widened"))
 
     def _load(self) -> dict[str, dict]:
         if self._sessions is None:
