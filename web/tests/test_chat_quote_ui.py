@@ -7,7 +7,7 @@ lines after it outside it, the links kept.
 
 Held here: the button and the chip shown for a reply and not for the composer, the user's message or the sidebar; the composer text for a single line, a multi-line
 selection, typed text before a quote and two quotes in a row; the draft kept and nothing sent; the send's text, with and without typing after a quote; the bubble with the line after a quote and the links
-inside a quote; the quote's look (tinted box, accent edge, 13px, message text colour) in both themes at desktop and 360 px; on a phone (390 x 844, touch) the chip above the bottom 78 px; on a desktop the button beside the END of the selection for a single line, a multi-line
+inside a quote; the quote's look (tinted box, accent edge, 13px, message text colour) in both themes at desktop and 360 px; on a phone (390 x 844, touch) the chip above the bottom 78 px and outside the two 56 px strips where iOS may draw its own selection menu (below the selection's end, above its start; for a two-line selection mid-screen, near the bottom, near the top, and a selection that fills the screen; the placement is checked against the strips, a real iPhone callout is not driven); on a desktop the button beside the END of the selection for a single line, a multi-line
 selection and a selection dragged backwards, and above the line when text follows the end. What a wrong answer costs: typed text changed, a quote that lands mid-draft or is sent by the tap, a bubble that swallows the line after the
 quote, a chip under the phone's bottom band where the browser's own bar sits, a button that jumps to the start of the selection or hides the words after it. Runs in a headless Chromium when one
 is installed (conftest.py: `served`, `browser`), else is skipped; GitHub CI runs it. All text is invented."""
@@ -323,3 +323,102 @@ def test_the_button_is_an_accent_chip_with_a_quote_mark_and_the_word(served, bro
     assert look["scroll"] <= look["width"] + 1, look        # the word is not cut off
     tap(browser)
     assert composer_is(browser, "> Alpha line one is here.\n")
+
+
+# ── the chip stays out of the strips where iOS draws its own selection menu ───
+# A real iPhone callout cannot be driven by a browser run: these tests check the chip's touch area against the strips the
+# placement reserves (ZONE px below the end of the selection and above its start), not against iOS's actual menu.
+# ZONE is MENU_ZONE of chatquote.js: the menu measured 15 to 59 CSS px under the highlight, and 5 px of margin under it.
+ZONE = 64
+WORDS = "amber brook cedar delta ember fjord glade harbor inlet juniper kelp lagoon meadow nectar orchid prairie quartz".split()
+
+
+def long_reply() -> str:
+    """Fourteen invented paragraphs, so the reply is taller than a phone screen; the seventh carries the two markers."""
+    paras = []
+    for i in range(14):
+        body = " ".join(WORDS[(i + j) % len(WORDS)] for j in range(30))
+        if i == 6:
+            body = "Opening words of the paragraph SELSTART " + " ".join(WORDS[:14]) + " SELEND and the rest " + body
+        paras.append(body)
+    return "\n\n".join(paras)
+
+
+SEL_BOXES = """(() => { const r = getSelection().getRangeAt(0), out = [], c = r.commonAncestorContainer;
+  const w = document.createTreeWalker(c.nodeType === 3 ? c.parentNode : c, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) {
+    if (!n.textContent.trim() || !r.intersectsNode(n)) continue;
+    const s = document.createRange(); s.selectNodeContents(n);
+    if (n === r.startContainer) s.setStart(n, r.startOffset);
+    if (n === r.endContainer) s.setEnd(n, r.endOffset);
+    for (const q of s.getClientRects()) if (q.width > 0.5 && q.height > 0.5) out.push({ top: q.top, bottom: q.bottom });
+  }
+  const p = document.getElementById('chat-pane').getBoundingClientRect();
+  return { firstTop: out[0].top, lastBottom: out[out.length - 1].bottom, lines: new Set(out.map((q) => Math.round(q.top))).size, paneTop: p.top }; })()"""
+
+
+def settled_rect(browser):
+    """The button's box once it has held still for three frames in a row (the placement runs on a frame after the selection)."""
+    return browser.evaluate("""new Promise((done) => { let last = null, same = 0, n = 0;
+  const look = () => { const r = %s, k = JSON.stringify(r);
+    same = k === last ? same + 1 : 0; last = k;
+    if ((r && same >= 3) || ++n > 120) done(r); else requestAnimationFrame(look); };
+  look(); })""" % RECT)
+
+
+def chip_after_select(browser, served, monkeypatch, end_at=None, start_at=None):
+    """Opens a long reply on a phone, scrolls so the selection's end line bottom is at `end_at` (or its start line top at
+    `start_at`), selects SELSTART..SELEND there, and returns (the chip's touch area, the selection's boxes). The pane is
+    scrolled first and the selection made after it: a headless run sends no scroll event for a script's scroll."""
+    monkeypatch.setitem(globals(), "REPLY", long_reply())
+    open_reply(browser, served, monkeypatch, PHONE, touch=True)
+    # the page opens at the end of the chat: bring the marked paragraph to the middle, select, and measure where it is
+    browser.evaluate("""(() => { const p = [...document.querySelectorAll('.msg.assistant .md p')].find((x) => x.textContent.includes('SELSTART'));
+      document.getElementById('chat-pane').scrollBy(0, p.getBoundingClientRect().top - 350); })()""")
+    assert wait_for(browser, """(() => { const p = [...document.querySelectorAll('.msg.assistant .md p')].find((x) => x.textContent.includes('SELSTART'));
+      return Math.abs(p.getBoundingClientRect().top - 350) < 1.5; })()""", 5.0)
+    select(browser, "SELSTART", "SELEND")
+    s = browser.evaluate(SEL_BOXES)
+    by = s["lastBottom"] - end_at if end_at is not None else s["firstTop"] - start_at
+    browser.evaluate("document.getElementById('chat-pane').scrollBy(0, %s)" % json.dumps(by))
+    key, want = ("lastBottom", end_at) if end_at is not None else ("firstTop", start_at)
+    assert wait_for(browser, "Math.abs((%s).%s - %s) < 1.5" % (SEL_BOXES, key, json.dumps(want)), 5.0), (s, by)
+    select(browser, "SELSTART", "SELEND")
+    return settled_rect(browser), browser.evaluate(SEL_BOXES)
+
+
+def assert_out_of_the_menu_strips(b, s):
+    for lo, hi in ((s["lastBottom"], s["lastBottom"] + ZONE), (s["firstTop"] - ZONE, s["firstTop"])):
+        assert not (b["top"] < hi and b["bottom"] > lo), ("the chip's touch area is inside a menu strip", b, s, (lo, hi))
+
+
+def test_on_a_phone_the_chip_is_out_of_the_menu_strips_for_a_two_line_selection_mid_screen(served, browser, monkeypatch):
+    b, s = chip_after_select(browser, served, monkeypatch, end_at=380)
+    assert b["cls"] == "quote-chip" and s["lines"] >= 2, (b, s)
+    assert b["bottom"] <= b["vh"] - BAR_H and b["top"] >= s["paneTop"], (b, s)
+    assert_out_of_the_menu_strips(b, s)
+
+
+def test_on_a_phone_the_chip_is_out_of_the_menu_strips_for_a_selection_near_the_bottom(served, browser, monkeypatch):
+    # the end line sits just above the bottom band: no spot below it exists, so the chip goes above the start's strip
+    b, s = chip_after_select(browser, served, monkeypatch, end_at=PHONE[1] - BAR_H - 10)
+    assert b["cls"] == "quote-chip", (b, s)
+    assert b["bottom"] <= b["vh"] - BAR_H and b["top"] >= s["paneTop"], (b, s)
+    assert_out_of_the_menu_strips(b, s)
+
+
+def test_on_a_phone_the_chip_is_out_of_the_menu_strips_for_a_selection_near_the_top(served, browser, monkeypatch):
+    # the start line sits at the top of the chat: the strip above it is cut by the top, the chip goes below the end's strip
+    b, s = chip_after_select(browser, served, monkeypatch, start_at=90)
+    assert b["cls"] == "quote-chip", (b, s)
+    assert b["bottom"] <= b["vh"] - BAR_H and b["top"] >= s["paneTop"], (b, s)
+    assert_out_of_the_menu_strips(b, s)
+
+
+def test_on_a_phone_the_chip_still_shows_when_the_selection_fills_the_screen(served, browser, monkeypatch):
+    monkeypatch.setitem(globals(), "REPLY", long_reply())
+    open_reply(browser, served, monkeypatch, PHONE, touch=True)
+    select_element(browser, ".msg.assistant .md")
+    assert wait_for(browser, f"!!document.querySelector({json.dumps(BTN)})", 5.0)
+    b = browser.evaluate(RECT)
+    assert b["cls"] == "quote-chip" and b["bottom"] <= b["vh"] - BAR_H and 0 <= b["top"], b

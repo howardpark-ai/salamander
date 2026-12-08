@@ -7,6 +7,7 @@ window.SalaQuote = (() => {
   const BAR_H = 78;                                     /* the bottom band of a phone screen the browser draws over */
   const CHIP = { w: 80, h: 28, hitW: 88, hitH: 44 };    /* the visible chip and its touch area */
   const GAP = 6;
+  const MENU_ZONE = 64;                                 /* the strip iOS may draw its selection menu in, see placeChip */
   const QUOTE_MARK = "M4 17.5V13c0-4.4 2.4-7.2 6.5-8l.6 1.7C8.9 7.4 8 9 8 11h3.5v6.5zM13.5 17.5V13c0-4.4 2.4-7.2 6.5-8l.6 1.7C18.4 7.4 17.5 9 17.5 11H21v6.5z";
   const QUOTE_LINE = /^ {0,3}>/;
 
@@ -130,8 +131,16 @@ window.SalaQuote = (() => {
     desk.style.top = best.y + "px";
   }
 
-  /* a touch chip: the touch area stays above the bottom band, clear of the end handle, and covers the least text, nearest
-     first (within 40 px of the handle, then 96 px, then anywhere); a spot on the selected text only when none else exists */
+  /* a touch chip: the touch area stays above the bottom band, clear of the end handle and of the two strips where iOS may
+     draw its own selection menu, and covers the least text, nearest first (within 40 px of the handle, then 96 px, then
+     anywhere); a spot on the selected text only when none else exists.
+     The strips: iOS draws the menu (Copy, Look Up, Translate, Find, an arrow for more) on the side of the selection
+     that UIKit picks by room, not by anything the page can read: WebKit hands UIKit the selection's rects and leaves the
+     side to it (the arrow direction is "automatic", up or down by place on the screen), and the page is told neither side
+     nor size. So the chip keeps out of both sides: a strip below the end of the selection and one above its start, full
+     width, MENU_ZONE tall. On an iPhone screenshot the menu was 44 px tall and spanned 15 to 59 px under the bottom of the highlight (up to
+     about 61 under a range rect's bottom); 64 leaves 5 px under it, and the strip above the start is as tall. Every pass keeps out of the strips; only when no spot at all is outside them
+     (a selection that fills the screen) are they dropped and the chip lands where it used to */
   function placeChip(rects, v) {
     const bottom = Math.min(v.bottom, window.innerHeight - BAR_H);
     const end = rects[rects.length - 1];
@@ -140,14 +149,16 @@ window.SalaQuote = (() => {
     const q = end.bottom > v.top && end.top < bottom ? end : seen[seen.length - 1];
     const ax = q.right, ay = Math.min(Math.max(q.bottom, v.top), bottom);
     const handle = box(ax - 12, ay - 4, 24, 28);   /* the end handle, drawn under the end of the selection */
+    const vw = document.documentElement.clientWidth;
+    const first = rects[0];
+    const zones = [box(0, end.bottom, vw, MENU_ZONE), box(0, first.top - MENU_ZONE, vw, MENU_ZONE)];
     const texts = textRects(pane()).filter((t) => t.bottom > v.top && t.top < bottom)
       .map((t) => ({ left: t.left, right: t.right, top: t.top + 2, bottom: t.bottom - 2 }));
     const picked = rects.map((t) => ({ left: t.left, right: t.right, top: t.top + 1, bottom: t.bottom - 1 }));
-    const vw = document.documentElement.clientWidth;
     const mx = (CHIP.hitW - CHIP.w) / 2, my = (CHIP.hitH - CHIP.h) / 2;
     const anchor = box(ax, ay, 0, 0);
 
-    function search(reach, onText) {
+    function search(reach, onText, keepOut) {
       let best = null;
       const step = reach === Infinity ? 4 : 2;
       for (let ht = v.top; ht <= bottom - CHIP.hitH; ht += step) {
@@ -155,6 +166,7 @@ window.SalaQuote = (() => {
           const hit = box(hl, ht, CHIP.hitW, CHIP.hitH), vis = box(hl + mx, ht + my, CHIP.w, CHIP.h);
           const d = apart(vis, anchor);
           if (d > reach || area(hit, handle) > 0) continue;
+          if (keepOut && zones.some((z) => area(hit, z) > 0)) continue;   /* the visible box is inside the touch area */
           const own = picked.reduce((sum, t) => sum + area(hit, t), 0);
           if (own > 0.5 && !onText) continue;
           const covered = texts.reduce((sum, t) => sum + area(vis, t), 0);
@@ -166,7 +178,9 @@ window.SalaQuote = (() => {
       return best;
     }
 
-    const spot = search(40, false) || search(96, false) || search(Infinity, false) || search(Infinity, true);
+    const pass = (keepOut) => search(40, false, keepOut) || search(96, false, keepOut) || search(Infinity, false, keepOut) ||
+      search(Infinity, true, keepOut);
+    const spot = pass(true) || pass(false);
     if (!spot) return;
     chip.hidden = false;
     chip.style.left = spot.hl + "px";
