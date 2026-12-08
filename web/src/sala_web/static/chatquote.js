@@ -7,7 +7,7 @@ window.SalaQuote = (() => {
   const BAR_H = 78;                                     /* the bottom band of a phone screen the browser draws over */
   const CHIP = { w: 80, h: 28, hitW: 88, hitH: 44 };    /* the visible chip and its touch area */
   const GAP = 6;
-  const MENU_ZONE = 56;                                 /* the strip iOS may draw its selection menu in, see placeChip */
+  const MENU_ZONE = 64;                                 /* the strip iOS may draw its selection menu in, see placeChip */
   const QUOTE_MARK = "M4 17.5V13c0-4.4 2.4-7.2 6.5-8l.6 1.7C8.9 7.4 8 9 8 11h3.5v6.5zM13.5 17.5V13c0-4.4 2.4-7.2 6.5-8l.6 1.7C18.4 7.4 17.5 9 17.5 11H21v6.5z";
   const QUOTE_LINE = /^ {0,3}>/;
 
@@ -138,8 +138,8 @@ window.SalaQuote = (() => {
      that UIKit picks by room, not by anything the page can read: WebKit hands UIKit the selection's rects and leaves the
      side to it (the arrow direction is "automatic", up or down by place on the screen), and the page is told neither side
      nor size. So the chip keeps out of both sides: a strip below the end of the selection and one above its start, full
-     width, MENU_ZONE tall. On an iPhone screenshot the menu was 43 px tall and began 2 px off the line; 56 adds the margin the system
-     keeps and some for a larger text size. Every pass keeps out of the strips; only when no spot at all is outside them
+     width, MENU_ZONE tall. On an iPhone screenshot the menu was 44 px tall and spanned 15 to 59 px under the bottom of the highlight (up to
+     about 61 under a range rect's bottom); 64 leaves 5 px under it, and the strip above the start is as tall. Every pass keeps out of the strips; only when no spot at all is outside them
      (a selection that fills the screen) are they dropped and the chip lands where it used to */
   function placeChip(rects, v) {
     const bottom = Math.min(v.bottom, window.innerHeight - BAR_H);

@@ -328,7 +328,8 @@ def test_the_button_is_an_accent_chip_with_a_quote_mark_and_the_word(served, bro
 # ── the chip stays out of the strips where iOS draws its own selection menu ───
 # A real iPhone callout cannot be driven by a browser run: these tests check the chip's touch area against the strips the
 # placement reserves (ZONE px below the end of the selection and above its start), not against iOS's actual menu.
-ZONE = 56
+# ZONE is MENU_ZONE of chatquote.js: the menu measured 15 to 59 CSS px under the highlight, and 5 px of margin under it.
+ZONE = 64
 WORDS = "amber brook cedar delta ember fjord glade harbor inlet juniper kelp lagoon meadow nectar orchid prairie quartz".split()
 
 
@@ -356,6 +357,15 @@ SEL_BOXES = """(() => { const r = getSelection().getRangeAt(0), out = [], c = r.
   return { firstTop: out[0].top, lastBottom: out[out.length - 1].bottom, lines: new Set(out.map((q) => Math.round(q.top))).size, paneTop: p.top }; })()"""
 
 
+def settled_rect(browser):
+    """The button's box once it has held still for three frames in a row (the placement runs on a frame after the selection)."""
+    return browser.evaluate("""new Promise((done) => { let last = null, same = 0, n = 0;
+  const look = () => { const r = %s, k = JSON.stringify(r);
+    same = k === last ? same + 1 : 0; last = k;
+    if ((r && same >= 3) || ++n > 120) done(r); else requestAnimationFrame(look); };
+  look(); })""" % RECT)
+
+
 def chip_after_select(browser, served, monkeypatch, end_at=None, start_at=None):
     """Opens a long reply on a phone, scrolls so the selection's end line bottom is at `end_at` (or its start line top at
     `start_at`), selects SELSTART..SELEND there, and returns (the chip's touch area, the selection's boxes). The pane is
@@ -365,15 +375,16 @@ def chip_after_select(browser, served, monkeypatch, end_at=None, start_at=None):
     # the page opens at the end of the chat: bring the marked paragraph to the middle, select, and measure where it is
     browser.evaluate("""(() => { const p = [...document.querySelectorAll('.msg.assistant .md p')].find((x) => x.textContent.includes('SELSTART'));
       document.getElementById('chat-pane').scrollBy(0, p.getBoundingClientRect().top - 350); })()""")
-    time.sleep(0.3)
+    assert wait_for(browser, """(() => { const p = [...document.querySelectorAll('.msg.assistant .md p')].find((x) => x.textContent.includes('SELSTART'));
+      return Math.abs(p.getBoundingClientRect().top - 350) < 1.5; })()""", 5.0)
     select(browser, "SELSTART", "SELEND")
     s = browser.evaluate(SEL_BOXES)
     by = s["lastBottom"] - end_at if end_at is not None else s["firstTop"] - start_at
     browser.evaluate("document.getElementById('chat-pane').scrollBy(0, %s)" % json.dumps(by))
-    time.sleep(0.3)
+    key, want = ("lastBottom", end_at) if end_at is not None else ("firstTop", start_at)
+    assert wait_for(browser, "Math.abs((%s).%s - %s) < 1.5" % (SEL_BOXES, key, json.dumps(want)), 5.0), (s, by)
     select(browser, "SELSTART", "SELEND")
-    time.sleep(0.3)
-    return browser.evaluate(RECT), browser.evaluate(SEL_BOXES)
+    return settled_rect(browser), browser.evaluate(SEL_BOXES)
 
 
 def assert_out_of_the_menu_strips(b, s):
