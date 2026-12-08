@@ -386,12 +386,30 @@ class Turn:
         self.task = bool(src and src.get("kind") == "task")   # a background task's notice started it: the chat session draws no line for it, and counts none
 
 
+class TurnBuilder:
+    """build_turns, kept between calls: `feed(lines)` takes more parsed lines in file order and goes on from where the last call stopped, so feeding a file in
+    parts gives the turns of feeding it whole. `turns` is the list so far (a Turn already in it can still take replies on a later feed)."""
+
+    def __init__(self, strict: bool = False) -> None:
+        self.strict = strict
+        self.turns: list[Turn] = []
+        self.cur: Turn | None = None
+        self.bang: bool | None = None       # a `!` command whose output is still to come: whether a turn was open as it was typed
+        self.stopped = False                # the turn ended at that output with no reply: a line of the model's takes it up again
+
+    def feed(self, lines) -> None:
+        self.cur, self.bang, self.stopped = _turns_of(lines, self.strict, self.turns, self.cur, self.bang, self.stopped)
+
+
 def build_turns(lines, strict: bool = False) -> list[Turn]:
     """Turns from parsed transcript lines (dicts), in file order (the module docstring has the rule)."""
-    turns: list[Turn] = []
-    cur: Turn | None = None
-    bang: bool | None = None         # a `!` command whose output is still to come: whether a turn was open as it was typed
-    stopped = False                  # the turn ended at that output with no reply: a line of the model's takes it up again
+    b = TurnBuilder(strict)
+    b.feed(lines)
+    return b.turns
+
+
+def _turns_of(lines, strict: bool, turns: list, cur: "Turn | None", bang: bool | None, stopped: bool):
+    """The loop of build_turns over `lines`, on the state it is given; returns the state (cur, bang, stopped) after them."""
     for d in lines:
         if not isinstance(d, dict):
             continue
@@ -434,7 +452,7 @@ def build_turns(lines, strict: bool = False) -> list[Turn]:
         cur = Turn("other", None, {**e["src"], "text": e["text"], "images": e["images"]}, e["ts"], e["uuid"])
         cur.scheduled = bool(e.get("scheduled"))
         turns.append(cur)
-    return turns
+    return cur, bang, stopped
 
 
 def _read_window(path: Path, size: int, window: int) -> list[dict]:
