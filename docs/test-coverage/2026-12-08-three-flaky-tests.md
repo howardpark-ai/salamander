@@ -1,0 +1,11 @@
+### Three tests that failed on a loaded runner: `pause.sh`, `sleepproject.sh`, `test_shell_backend.py` (Tue Dec 8th 2026)
+
+Test files only. No product code changes, no test removed, skipped or loosened to a weaker claim.
+
+`tests/pause.sh`: the suite runs with `SALA_PAUSE_AFTER=6`, and a "before the deadline, nothing is sent" pass came a few seconds after the pass that started the clock. On a busy host the 6 s ran out between the two passes, so the pause fired early. The passes that must land before the deadline (`revive_early`, the first two passes of the a case and the first two of the j case) now run with `SALA_PAUSE_AFTER=900`, out of reach however slow the host is. The deadline itself is still crossed by aging the clock (`age_clock`), as before. The retry-wait checks of the i case (the pass inside the wait, `pause_due`, `pause_next_in_r`, `pause_retry_in_r`) did the same with 10 s and 6 s windows; they now use `SALA_PAUSE_RETRY=3600` and `SALA_PAUSE_AFTER=3600` and assert the remaining wait is within 3500 to 3600 s.
+
+`tests/sleepproject.sh`: the retry-wait check compared the `p-alpha:` line of `sleep --candidates` with the same line of `watch --sleep --dry-run`. Two runs a few seconds apart, and an age in words counts minutes (`2 h 5 min`), so a minute that ticked over between them made the lines differ. Both lines are now compared with the minutes blanked; the project, its day and hour ages, the verdict and the sessions must still match.
+
+`web/tests/test_shell_backend.py`: the scroll-on-clear test killed the only session of its private tmux server and made it again at once. The server exits a moment after its last session, so the new session could land on the dying server, and the option read could come before the change took hold. `Box.remake_session` waits until the old session is gone, makes the new one and waits until it answers; `Box.tmux_until` and `_scroll_on_clear(box, want)` poll the option through the `Box.tmux` helper (20 s bound) and the assertions are unchanged, so a wrong value still fails with the value it settled on. Not run as a browser test: it uses the test client and real tmux; the browser shard runs in CI.
+
+Tests: each of the two shell suites run five times in a row, and once under CPU load, on the test host.

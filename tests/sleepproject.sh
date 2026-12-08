@@ -247,7 +247,9 @@ WST="$SALA_LOG_DIR/salamander-watch.state"
 printf 'sleepfail.p-iota=%s\n' "$(date +%s)" >> "$WST"      # a sleep of iota failed a moment ago
 OUT=$("$SALA" sleep --candidates 2>&1); DRYS=$("$SALA" watch --sleep --dry-run 2>&1)
 has "$(grep '^p-iota:' <<< "$OUT")" "skipped" && has "$(grep '^p-alpha:' <<< "$OUT")" "would be put to sleep" && [ "$(grep -c 'would be put to sleep' <<< "$OUT")" = 1 ] && ok "sleep --candidates, cap 1: iota (in its retry wait) is skipped and alpha is the one that would be put to sleep" || bad "retry preview: $OUT"
-[ "$(grep '^p-alpha:' <<< "$DRYS")" = "$(grep '^p-alpha:' <<< "$OUT")" ] && ok "watch --sleep --dry-run names the same project" || bad "watch --sleep --dry-run: $DRYS"
+# the two previews are two runs, a few seconds apart: an age in words counts minutes ("2 h 5 min"), so the minute may have ticked over between them. Compare the lines with the minutes blanked (the project, its ages in days and hours, the verdict and the sessions still have to match)
+nomin() { sed -E 's/[0-9]+ min/N min/g'; }
+[ "$(grep '^p-alpha:' <<< "$DRYS" | nomin)" = "$(grep '^p-alpha:' <<< "$OUT" | nomin)" ] && ok "watch --sleep --dry-run names the same project" || bad "watch --sleep --dry-run: $DRYS"
 SALA_IDLE_SLEEP=on "$SALA" watch --sleep >/dev/null 2>&1
 asleep 41 && asleep 42 && asleep 43 && [ "$(nmarkers)" = 5 ] && hasclaude iot-main && hasclaude iot-eng && ok "the real run put alpha's three sessions (front agent and both background agents) to sleep together, the one the preview named, and did not try iota" || bad "retry run: markers $(ls "$SALA_SLEEP_DIR"); iota up: $(hasclaude iot-main && echo y)"
 [ "$(wlogn 'sleep: put project p-alpha to sleep (3 session(s)')" = 1 ] && [ "$(wlogn 'not put to sleep')" = 0 ] && ok "one 'put project p-alpha to sleep (3 session(s)…' line and no failure line" || bad "log: $(grep 'sleep:' "$WLOG")"
