@@ -82,12 +82,17 @@ TMUX_PANE=$ME tmux has-session -t "$(tmux_sess_t work-a)" 2>/dev/null && ok "tmu
 # session runs a process whose comm is `claude`. Both are copies of bash under $HOME (an exe of the suite's own, so the cleanup finds them by
 # /proc exe), waiting in `read -t`, no child of their own. A listing that read `=0` as the caller's window would count them as session 0's.
 BUSYDIR="$HOME/busy-bin"; mkdir -p "$BUSYDIR"; cp "$(command -v bash)" "$BUSYDIR/busy"; cp "$(command -v bash)" "$BUSYDIR/claude"
-tmux send-keys -t "$ME" "$BUSYDIR/busy -c 'read -t 600 x'" Enter
+# A pane's shell may not be reading its terminal yet on a loaded host, so keys sent at once can be lost: send a marker command first and
+# send the long-running one only once the shell has run it. kids_of names only a child whose exe is one of the two copies, never a
+# transient child of the shell.
+shell_ready() { local f="$HOME/ready-$1"; tmux send-keys -t "$2" ": > '$f'" Enter; waitfor "[ -e '$f' ]" 240; }
+kids_of() { local pp c; pp=$(tmux display -p -t "$1" '#{pane_pid}'); for c in $(pgrep -P "$pp" 2>/dev/null); do case "$(readlink "/proc/$c/exe" 2>/dev/null)" in "$BUSYDIR/busy"|"$BUSYDIR/claude") echo "$c"; return;; esac; done; }
 tmux new-window -d -t "=anchor:" -n callerclaude -c "$HOME/work"
 CW=$(tmux list-panes -t "=anchor:callerclaude" -F '#{pane_id}' | head -1)
+shell_ready me "$ME"; shell_ready cw "$CW"
+tmux send-keys -t "$ME" "$BUSYDIR/busy -c 'read -t 600 x'" Enter
 tmux send-keys -t "$CW" "$BUSYDIR/claude -c 'read -t 600 x'" Enter
-kids_of() { local pp; pp=$(tmux display -p -t "$1" '#{pane_pid}'); pgrep -P "$pp" 2>/dev/null | head -1; }
-waitfor '[ -n "$(kids_of "$ME")" ] && [ -n "$(kids_of "$CW")" ]' 40
+waitfor '[ -n "$(kids_of "$ME")" ] && [ -n "$(kids_of "$CW")" ]' 240
 BUSY_PIDS="$(kids_of "$ME") $(kids_of "$CW")"
 [ -n "$(kids_of "$ME")" ] && [ -n "$(kids_of "$CW")" ] && ok "the caller's pane $ME runs a long-running child, its second window $CW a process named claude (the suite's premise for the cases below)" || { bad "the caller's busy panes did not come up (me '$(kids_of "$ME")', window '$(kids_of "$CW")')"; exit 1; }
 
