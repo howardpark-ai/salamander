@@ -139,8 +139,10 @@ def test_switching_advanced_off_on_the_agents_tab_lands_on_the_usage_analysis(se
 
 
 def test_for_an_account_that_is_not_the_owner_the_overview_has_no_usage_analysis_and_its_address_closes(served, browser, monkeypatch):
+    add_peers(served)
+    save_advanced(served, False)   # saved as the owner, before the list is set: the prefs api answers 403 to any other account
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it: the usage api answers 403 for it
-    page_at(browser, served, monkeypatch, "/v3/usage", False, ready="")
+    open_at(browser, served, monkeypatch, "/v3/usage", DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready="")
     assert wait_for(browser, f"{LEFT} && document.documentElement.dataset.ui === 'v3'", 20.0), browser.evaluate("location.href")
     assert browser.evaluate("document.documentElement.dataset.owner") == "0"
     assert found(browser, [*OVERVIEW_OFF_ABSENT, *USAGE_PIECES]) == []

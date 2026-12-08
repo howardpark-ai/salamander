@@ -76,7 +76,7 @@ def check_chips(m: dict, vw: int) -> None:
     assert m["reload"]["right"] <= m["help"]["left"] and abs(m["reload"]["top"] - m["help"]["top"]) < 1, m
 
 
-def test_overview_reload_and_get_help_in_the_browser(served, browser):
+def test_overview_reload_and_get_help_in_the_browser(served, browser, advanced):   # Reload is the Agents tab's: with Advanced off the page opens on Usage analysis, which has its own
     browser.open(f"{served['url']}/#sessions")
     assert wait_overview(browser)
     browser.touch()   # a phone is a finger: the look draws controls 44 px under it and 32 px under a mouse
