@@ -203,7 +203,8 @@ class YourMoveCache:
         parts, statuses = await self._other_boards(others)
         out: list[dict] = []
         seen: set[str] = set()
-        for row in [*home, *(r for p in parts.values() for r in p["items"])]:
+        # a row of another board carries its id as `ref`: the item sheet reads it on that board, never the home board's item of the same number; the home board's rows carry none
+        for row in [*home, *({**r, "ref": r["id"]} for p in parts.values() for r in p["items"])]:
             if row["id"] not in seen:
                 seen.add(row["id"])
                 out.append(row)

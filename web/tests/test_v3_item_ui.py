@@ -116,7 +116,7 @@ def test_the_event_opens_one_sheet_and_pushes_one_history_entry_and_a_second_eve
     wait_open(browser)
     wait_content(browser)
     after = hist(browser)
-    assert after["len"] == before["len"] + 1 and after["at"] == before["at"] + 1 and after["layers"] == [{"item": "5", "ref": "demo#5"}] and after["idx"] == before["idx"] + 1, (before, after)
+    assert after["len"] == before["len"] + 1 and after["at"] == before["at"] + 1 and after["layers"] == [{"item": "5"}] and after["idx"] == before["idx"] + 1, (before, after)
     assert browser.evaluate("document.querySelectorAll('#v3-item').length") == 1
     browser.evaluate("document.dispatchEvent(new CustomEvent('v3:open-item', { detail: { key: '6', id: 'demo#6', url: '', title: 'x' } })); ''")
     time.sleep(0.3)
@@ -124,9 +124,9 @@ def test_the_event_opens_one_sheet_and_pushes_one_history_entry_and_a_second_eve
 
 
 def test_a_card_of_another_board_opens_that_boards_item_and_a_card_of_the_home_board_its_own(served, browser, monkeypatch):
-    """The first list's rows (the server sends no `ref` for them): `demo-dev#926` is read as `?ref=demo-dev%23926` (the home board's item 926 is not
-    asked), the home board's own `demo#5` as `?ref=demo%235`."""
-    doc = api_chat(waiting=[{"id": "demo-dev#926", "subject": "Dev board card", "url": "https://example.com/moves/926"},
+    """The first list's rows: the server marks a row of another board with its id as `ref` (yourmove.py), the home board's row has none. `demo-dev#926` is
+    read as `?ref=demo-dev%23926` (the home board's item 926 is not asked), the home board's own `demo#5` the plain way, `api/v3/item/5`."""
+    doc = api_chat(waiting=[{"id": "demo-dev#926", "subject": "Dev board card", "url": "https://example.com/moves/926", "ref": "demo-dev#926"},
                             {"id": "demo#5", "subject": "Approve the demo budget", "url": FRAME_ORIGIN + "/items/5"}])
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
@@ -134,7 +134,7 @@ def test_a_card_of_another_board_opens_that_boards_item_and_a_card_of_the_home_b
     put(browser, "926", {**WITH_A_BRIEF, "key": "926", "title": "Dev board card"})
     put(browser, "5", ITEM)
     open_list(browser, MOVE_TAB)
-    want = {"926": ("demo-dev#926", "api/v3/item/926?ref=demo-dev%23926"), "5": ("demo#5", "api/v3/item/5?ref=demo%235")}
+    want = {"926": ("demo-dev#926", "api/v3/item/926?ref=demo-dev%23926"), "5": (None, "api/v3/item/5")}
     for k, (ref, raw) in want.items():
         browser.evaluate("window.__reads = []; ''")
         press(browser, k)

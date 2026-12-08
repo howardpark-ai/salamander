@@ -94,6 +94,13 @@ def test_a_dev_board_item_is_in_the_list_next_to_a_home_board_item_each_asked_wi
     assert sorted(stand.calls) == sorted([(HOME_URL, HOME_TOKEN), (DEV_URL, DEV_TOKEN)])   # never the home token to the other board
 
 
+def test_a_row_of_another_board_carries_its_id_as_the_reference_and_a_home_row_carries_none(tmp_path):
+    # the home board's id names the board by whatever name it knows itself by (`harbor#7`, a bare `7`): none of them is a reference
+    stand = Stand([mv("harbor#7"), mv("9")], [mv("pier#7"), mv("s3")])
+    got = run(settled(make(tmp_path, stand)))
+    assert [(r["id"], r.get("ref")) for r in got] == [("harbor#7", None), ("9", None), ("pier#7", "pier#7"), ("pier#s3", "pier#s3")]
+
+
 def test_without_another_board_the_list_is_the_home_boards_alone(tmp_path):
     stand = Stand([mv("demo#1")], [mv("pier#495")])
     assert [r["id"] for r in run(settled(make(tmp_path, stand, boards=False)))] == ["demo#1"]
