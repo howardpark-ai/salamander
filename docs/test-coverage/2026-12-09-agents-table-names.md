@@ -4,12 +4,16 @@ The Overview's Agents table (and the lane page's table of sessions) was laid out
 
 **What moved**
 
-1. `web/src/sala_web/static/sessions.css`: `table-layout: auto`. Every column but the first is `width: 1%` with nowrap text (as narrow as its widest cell); the Agent column has no width and takes the rest. The Board cell no longer wraps or clamps to two lines (it is one line like the others). Where the columns together are wider than the box, `fitTable` folds the rows into cards as before; the phone layout is unchanged.
-2. `web/src/sala_web/static/sessions.js` (`sessionRow`): the name's `title` is the whole name, then the project on a second line (`name\nscope/project`, or `name\nunregistered`). The project is shown nowhere else in the row.
+1. `web/src/sala_web/static/sessions.css`: `table-layout: auto`. Every column but the first is `width: 1%` with nowrap text (as narrow as its widest cell); the Agent column has no width and takes the rest, and its cell (and only it) wraps normally, so a name too long for the room takes a second line at a hyphen (never mid-piece) before the table folds. The Board cell no longer wraps or clamps to two lines (it is one line like the others). The table stays as wide as its box while the other columns and the name's longest piece fit; only where they do not, `fitTable` folds the rows into cards as before; the phone layout is unchanged.
+2. `web/src/sala_web/static/sessions.js` (`sessionRow`): the role is a `sp-role` span (so it can be capped); the name's `title` is the whole name, then the project on a second line (`name\nscope/project`, or `name\nunregistered`). The project is shown nowhere else in the row.
 3. `web/readme/030-sidebar.md`: the table's layout, the tooltip and the Board column's width.
 
+A role, model, lane or board longer than any real one is cut with an ellipsis at 80, 100, 100 and 120 px (its title says it whole) so that one pasted id cannot fold a desktop table; the side padding of a cell is 6 px at 1000 px and under (it was 8).
+
 **Tests**
-- `web/tests/test_agents_table_names_ui.py` (new, browser, CI): a 26-character name is not cut at 960 px and 1280 px; the table is still a table there; the role column has no slack and the name column takes the rest; the title is `name\nexample/plain-project`; at 390 px the row is a card, nothing ends outside the box and nothing scrolls sideways. Two source checks: the stylesheet lays the table out by content, and the title line in `sessionRow`.
+- `web/tests/test_agents_table_names_ui.py` (new, browser, CI): at 960 px and 1280 px, with a realistic model, effort, lane and board, the table is not folded and the whole name is present and not clipped; the same with the sidebar docked; the role column has no slack and the name column takes the rest; the title is `name\nexample/plain-project`; at 390 px the row is a card, nothing ends outside the box and nothing scrolls sideways. Two source checks: the stylesheet lays the table out by content, and the title line in `sessionRow`.
 - `web/tests/test_agents_groups.py` (1 changed, source check) and `web/tests/test_agents_groups_ui.py` (1 changed, browser): the title is now name, newline, project.
 
-**Not covered.** A real zoomed browser: 960 px stands in for a 1440 px window at 150 % zoom. A name long enough that the columns no longer fit folds the table into cards (as for any long cell) instead of cutting the name.
+`web/tests/test_agents_no_sideways_scroll.py` (unchanged) holds the long-cell rows at 1920 to 1024 px as a table.
+
+**Not covered.** A real zoomed browser: 960 px stands in for a 1440 px window at 150 % zoom. A name's longest hyphen-free piece, or other columns, too wide for the box still fold the table into cards (as for any long cell) instead of cutting the name.

@@ -102,8 +102,8 @@ same reload as the header's icon, which keeps the composer's draft) and **Get He
 `/sessions`, where the overview used to be its own page, redirects to `/overview`.
 
 **The Agents table never scrolls sideways, at any width.** Neither does the lane page's table of sessions. Both tables size their columns by content
-(`table-layout: auto`; every column but the first is as narrow as its widest cell, `width: 1%` with nowrap text, and the Agent column takes the rest, so a whole name
-fits wherever the other columns leave room for it); at a phone's width (760 px and under), and wherever the columns together are wider than the box, the rows fold into cards (`fitTable` in `sessions.js` decides it, on each draw and on each resize
+(`table-layout: auto`; every column but the first is as narrow as its widest cell, `width: 1%` with nowrap text, and the Agent column takes the rest and, if a name is longer than that, wraps at its hyphens onto a second line, while a role, model, lane or board longer than any real one is cut with an ellipsis at 80, 100, 100 and 120 px, so a whole name
+shows wherever the other columns leave room for its longest piece); at a phone's width (760 px and under), and only where the other columns and that piece together are wider than the box, the rows fold into cards (`fitTable` in `sessions.js` decides it, on each draw and on each resize
 of the box; the `.fold` class on `.sp-wrap` carries the card rules in `index.html`: the header row is hidden, a group heading is the card's full width,
 the controls are 40 px high at least), and the same fold is the safety where the columns ever do not fit. The box clips and never scrolls
 (`overflow: clip`). `tests/test_agents_no_sideways_scroll.py` holds it for the plain list and for each grouping, at 1920 to 320 px with long names,

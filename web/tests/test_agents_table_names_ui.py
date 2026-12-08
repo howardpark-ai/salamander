@@ -5,9 +5,12 @@ model, effort, lane and board columns had empty room. Now the table sizes its co
 and the Agent column takes the rest. The tooltip of the name was the project alone; it is the name, then the project on a second line (the project has no
 column of its own).
 
-Held here: a 26-character name is whole (not ellipsized) in the Agents table at 960 px (a 1440 px window at 150 % zoom) and at 1280 px, the table stays a
-table there, the other columns have no slack, the name's title starts with the name and carries the project on the second line, and at 390 px the row is a
-card and no cell ends outside its box. Two source checks hold the parts a unit test reaches (the stylesheet lays the table out by content; the title).
+The Agent cell is the one cell that wraps, and only at a hyphen, so a name that does not fit on one line takes a second line before the table folds into cards.
+
+Held here: a 26-character name is whole (its text is there and its cell does not clip it) in the Agents table at 960 px (a 1440 px window at 150 % zoom), at
+1280 px and at 960 px with the sidebar docked, with a realistic model, effort, lane and board; the table stays a table there, the other columns have no slack, the
+name's title starts with the name and carries the project on the second line, and at 390 px the row is a card and no cell ends outside its box. Two source checks
+hold the parts a unit test reaches (the stylesheet lays the table out by content and wraps only the name; the title).
 
 The pages run in a headless Chromium when one is installed (conftest.py: `served`, `browser`), else are skipped; CI runs them. All names are invented.
 """
@@ -27,11 +30,14 @@ CSS = (STATIC / "sessions.css").read_text(encoding="utf-8")
 JS = (STATIC / "sessions.js").read_text(encoding="utf-8")
 
 NAME = "example-project-engineer-2"
-ROWS = [row(NAME, project="plain-project"), row("example-project-main", project="plain-project")]
+ROWS = [dict(row(NAME, project="plain-project", effort="xhigh"), board="stackshot#2403"),
+        dict(row("example-project-main", project="plain-project", effort="xhigh"), board="stackshot#2403")]
 
 CELLS = """[...document.querySelectorAll('#sp-table tbody tr')].map((tr) => { const a = tr.children[0].querySelector('a'), t = document.getElementById('sp-table').getBoundingClientRect();
-  return { text: a.textContent, cut: a.scrollWidth > a.clientWidth + 1, title: a.title, nameWidth: tr.children[0].getBoundingClientRect().width, tableWidth: t.width,
-           roleWidth: tr.children[1].getBoundingClientRect().width }; })"""
+  return { text: a.textContent, title: a.title, nameWidth: tr.children[0].getBoundingClientRect().width, tableWidth: t.width,
+           roleWidth: tr.children[1].getBoundingClientRect().width,
+           others: [...tr.children].slice(1).reduce((n, c) => n + c.getBoundingClientRect().width, 0),
+           clipped: tr.children[0].scrollWidth > tr.children[0].clientWidth + 1 || a.scrollWidth > a.clientWidth + 1 }; })"""
 
 
 def test_the_stylesheet_sizes_the_agents_table_by_its_content():
@@ -39,24 +45,37 @@ def test_the_stylesheet_sizes_the_agents_table_by_its_content():
     assert "table-layout: auto" in rule and "fixed" not in rule
     assert re.search(r"\.c-role, \.c-surface, \.c-status, \.c-model, \.c-effort, \.c-lane, \.c-board\) \{ width: 1%; \}", CSS)
     assert ".c-name {" not in CSS   # the name column has no width of its own: it takes the rest
+    wrap = re.search(r"tbody tr:not\(\.ag-g\) > td:first-child \{([^}]*)\}", CSS).group(1)
+    assert "white-space: normal" in wrap and "overflow-wrap" not in wrap and "word-break" not in wrap   # a break after a hyphen only
 
 
 def test_the_names_tooltip_is_the_name_then_the_project():
     assert 'link.title = r.name + "\\n" + (r.projectTitle ? projectLabel(r) : tl("ov.row.unregistered"))' in JS
 
 
-@pytest.mark.parametrize("width", [960, 1280])
-def test_a_long_name_is_whole_and_the_other_columns_are_tight(served, advanced, browser, width):
+def dock_sidebar(browser) -> None:
+    """The saved choice 'open' for the next page load: the sidebar sits beside the page at any width above a phone's."""
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": "localStorage.setItem('sala-v3-side', 'open')"})
+
+
+@pytest.mark.parametrize("width, docked", [(960, False), (1280, False), (960, True)], ids=["960", "1280", "960-sidebar-docked"])
+def test_a_long_name_is_whole_and_the_other_columns_are_tight(served, advanced, browser, width, docked):
+    if docked:
+        dock_sidebar(browser)
     open_at(browser, served, ROWS, "#sessions", width, AGENTS_READY % len(ROWS))
     resize(browser, width)
+    if docked:
+        assert browser.evaluate("document.documentElement.getAttribute('data-v3-side')") == "open"
+        assert browser.evaluate("document.getElementById('sidebar').getBoundingClientRect().width") >= 200
     m = browser.evaluate(f"({MEASURE})('#sp-table')")
     assert not m["folded"] and m["header"], f"a table at {width} px: {m}"
     cells = {c["text"]: c for c in browser.evaluate(CELLS)}
     c = cells[NAME]
-    assert not c["cut"], f"the name is cut with an ellipsis at {width} px: {c}"
+    assert c["text"] == NAME and not c["clipped"], f"the name is clipped at {width} px: {c}"
     assert c["title"] == NAME + "\nexample/plain-project", c
     assert c["roleWidth"] < 110, f"the role column has slack at {width} px: {c}"
-    assert c["nameWidth"] > c["tableWidth"] * 0.3, f"the name column does not take the rest at {width} px: {c}"
+    assert c["nameWidth"] >= c["tableWidth"] - c["others"] - 1, f"the name column does not take the rest at {width} px: {c}"
 
 
 def test_at_a_phone_width_the_row_is_a_card_and_nothing_overlaps(served, advanced, browser):

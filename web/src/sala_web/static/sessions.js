@@ -194,7 +194,7 @@ function sessionRow(r) {
   if (r.parkedJob) st.append(span("sp-muted", tl("ov.row.inJob", { job: r.parkedJob }), tl("ov.row.jobTitle")));
   tr.append(
     td(link),
-    td(r.role ? r.role : span("sp-muted", tl("ov.common.none"))),
+    td(r.role ? span("sp-role", r.role, r.role) : span("sp-muted", tl("ov.common.none"))),
     surfaceCell(r),
     td(st),
     td(modelCell(r)),
