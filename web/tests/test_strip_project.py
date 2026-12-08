@@ -446,3 +446,20 @@ def test_when_several_replies_are_drawn_the_earliest_draw_names_the_answer():
     f = _two_replies(drawn=[drawn("a-first", 12), drawn("a-second", 9)])
     row = SP.project(f, at(13))[0]
     assert (row.state, row.answer, row.since) == ("closed", "a-second", at(9))
+
+
+def test_row_text_is_built_only_for_the_rows_that_are_drawn(monkeypatch):
+    f = facts(
+        messages=[msg("gone", 0, "answered long ago"), msg("blank", 100, "  \n "), msg("live", 101, "still on it")],
+        launched=[work("tu1", 1, "gone"), work("tu2", 100.5, "blank"), work("tu3", 101.5, "live")],
+        ends=[end("tu1", 5, "gone")],
+        replies=[reply("a1", 6, "gone")],
+        drawn=[drawn("a1", 7)],
+    )
+    cuts = []
+    real = SP._cut
+    monkeypatch.setattr(SP, "_cut", lambda t: cuts.append(t) or real(t))
+    rows = SP.project(f, at(120))
+    assert [(r.message, r.text, r.state) for r in rows] == [("live", "still on it", "open")]
+    assert "answered long ago" not in cuts                      # closed and past the answered line: no text built
+    assert sorted(cuts) == ["  \n ", "still on it"]               # a blank message is judged by its text, as before: no row

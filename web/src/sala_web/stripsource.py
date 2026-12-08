@@ -20,6 +20,11 @@ The stackshot-message guard. A stackshot message to a peer is work only when its
 not drawn for a day). A turn that also launched an Agent or a background Bash keeps its row, for that work. A message with ids stays work, and a row of it closes
 as the reply arrives.
 
+The memo. `rows` keeps the last few results in the caller's cache dict, by (the transcript's stamp and how far back it was read, the drawn logs' stamp, the session
+state, `now` in 5-second buckets), so a poll that finds the same files and the same session state in the same bucket costs the facts' stat and a dict lookup, not a
+projection. A result is computed at the `now` of the first poll of its bucket, so a change that comes with time alone (a row aged a day, the Answered line gone
+ten minutes after it was drawn) shows up to 5 seconds late; a change of a file or of the session state has a new key and shows at once.
+
 Failure. Any error in this path returns None and logs at most once a minute (the time of the last log is kept in the caller's cache dict); the caller then
 answers with the stored lines, so GET /api/chat never fails here.
 """
@@ -35,6 +40,8 @@ from . import transcript as TR
 from .apphelpers import log
 
 LOG_EVERY = 60.0
+BUCKET = 5.0              # seconds: the `now` of the memo's key
+MEMO_ENTRIES = 4
 
 
 def session_state(s) -> str:
@@ -72,7 +79,16 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
         path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
         if path is None:
             return []
-        return [shape(r) for r in SP.project(visible(gather(path, state_dir, sess, now, cache)), now)]
+        facts = gather(path, state_dir, sess, now, cache)
+        t, d = cache.get(("t", str(path))), cache.get("drawn")
+        key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET))
+        memo = cache.setdefault("memo", {})
+        if key not in memo:
+            out = [shape(r) for r in SP.project(visible(facts), now)]
+            while len(memo) >= MEMO_ENTRIES:
+                del memo[next(iter(memo))]
+            memo[key] = out
+        return [dict(r) for r in memo[key]]
     except Exception as ex:
         if now - cache.get("logged", float("-inf")) >= LOG_EVERY or now < cache.get("logged", float("-inf")):
             cache["logged"] = now
