@@ -377,3 +377,40 @@ def test_a_failure_is_not_remembered(w, monkeypatch, projections):
     assert call(w, 30) is None
     monkeypatch.setattr(SP, "project", real)
     assert [r["state"] for r in call(w, 31)] == ["open"]
+
+
+# ---------- the cap keeps live rows first ----------
+
+def _rows(*spec):
+    """Rows oldest first, as `project` gives them: (state, text) pairs; `since` follows the order."""
+    return [SP.Row(f"m{i}", text, state, "", float(i)) for i, (state, text) in enumerate(spec)]
+
+
+def test_closed_rows_reach_the_strip_source(w, monkeypatch):
+    """A drawn answer is a closed row for 10 minutes and the page gets it (the cap has closed rows to choose from)."""
+    facts_on(monkeypatch)
+    w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("Found it.")))
+    w.draw("a3", 30)
+    assert w.rows(60) == [(ASK, "closed", "drawn")]
+
+
+def test_a_live_row_is_kept_before_eight_newer_closed_rows():
+    projected = _rows(("working", "old live"), *[("closed", f"done {i}") for i in range(10)])
+    assert [r.text for r in SSRC.cap(projected)] == [f"done {i}" for i in range(9, 2, -1)] + ["old live"]
+
+
+def test_live_rows_fill_first_then_the_newest_closed_ones_in_one_newest_first_order():
+    projected = _rows(("closed", "c0"), ("stuck", "s1"), ("closed", "c2"), ("arrived", "a3"), ("closed", "c4"), ("open", "o5"),
+                      ("closed", "c6"), ("working", "w7"), ("closed", "c8"), ("closed", "c9"))
+    assert [r.text for r in SSRC.cap(projected)] == ["c9", "c8", "w7", "c6", "o5", "c4", "a3", "s1"]
+
+
+def test_more_than_eight_live_rows_keep_the_newest_eight_and_no_closed_one():
+    projected = _rows(("closed", "c"), *[("working", f"w{i}") for i in range(10)])
+    assert [r.text for r in SSRC.cap(projected)] == [f"w{i}" for i in range(9, 1, -1)]
+
+
+def test_eight_or_fewer_rows_are_unchanged_newest_first():
+    projected = _rows(("closed", "a"), ("working", "b"), ("closed", "c"))
+    assert [r.text for r in SSRC.cap(projected)] == ["c", "b", "a"]
+    assert SSRC.cap([]) == []

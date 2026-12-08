@@ -255,17 +255,17 @@ def _row(m, work, ends, replies, drawn, state, background, now):
     reply = after[0] if after else None
 
     if reply is not None:
-        seen = [(drawn[r["uuid"]], r["uuid"]) for r in after if r.get("uuid") in drawn]
+        seen = [(drawn[r["uuid"]], r["uuid"]) for r in after if r.get("uuid") is not None and r["uuid"] in drawn]   # a reply with no uuid is not drawn
         if seen:
             at, uuid = min(seen)
             if now - at >= ANSWERED_KEEP:
                 return None
             return Row(mid, text, CLOSED, "drawn", at, uuid)
         if now - m.get("ts", 0) >= KEEP_OPEN:
-            return _aged(mid, text, m, now, reply["uuid"])
+            return _aged(mid, text, m, now, reply.get("uuid", ""))
         if now - reply.get("ts", 0) >= ARRIVED_KEEP:
             return None
-        return Row(mid, text, ARRIVED, "", reply.get("ts"), reply["uuid"])
+        return Row(mid, text, ARRIVED, "", reply.get("ts"), reply.get("uuid", ""))
 
     if now - m.get("ts", 0) >= KEEP_OPEN:
         return _aged(mid, text, m, now, "")

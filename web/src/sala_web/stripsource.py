@@ -20,7 +20,8 @@ The stackshot-message guard. A stackshot message to a peer is work only when its
 not drawn for a day). A turn that also launched an Agent or a background Bash keeps its row, for that work. A message with ids stays work, and a row of it closes
 as the reply arrives.
 
-The cap. The rows come newest first (by his message's time), at most ROWS_MAX. An arrived row leaves ARRIVED_KEEP after its answer was written, and a turn whose
+The cap. The rows come newest first (by his message's time), at most ROWS_MAX; a live row (open, working, arrived, stuck) is kept before a closed one (a row
+drawn in the last 10 minutes, or aged), so eight newer closed rows cannot hide it (`cap`). An arrived row leaves ARRIVED_KEEP after its answer was written, and a turn whose
 replies at or after the end have no words (the stub) makes no row (stripproject).
 
 The memo. `rows` keeps the last few results in the caller's cache dict, by (the transcript's stamp and how far back it was read, the drawn logs' stamp, the session
@@ -72,6 +73,18 @@ def shape(r: SP.Row) -> dict:
     return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {})}
 
 
+def cap(projected: list[SP.Row]) -> list[SP.Row]:
+    """At most ROWS_MAX of `projected` (oldest first, as `project` gives them), newest first. A live row (open, working, arrived, stuck) is kept before a closed
+    one: the live rows come first by age, the newest closed rows fill what is left, and the kept rows are returned in one newest-first order."""
+    newest = list(reversed(projected))
+    if len(newest) <= ROWS_MAX:
+        return newest
+    live = [r for r in newest if r.state != SP.CLOSED][:ROWS_MAX]
+    closed = iter(r for r in newest if r.state == SP.CLOSED)
+    keep = {id(r) for r in live} | {id(r) for r, _ in zip(closed, range(ROWS_MAX - len(live)))}
+    return [r for r in newest if id(r) in keep]
+
+
 def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict) -> list[dict] | None:
     """The computed rows for chat session `sess` (None: it is absent, so no rows), or None when anything failed (logged at most once a minute; the caller
     falls back to the stored lines). `cache` is a dict the caller keeps for this module alone."""
@@ -88,7 +101,7 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
         key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET))
         memo = cache.setdefault("memo", {})
         if key not in memo:
-            out = [shape(r) for r in reversed(SP.project(visible(facts), now))][:ROWS_MAX]
+            out = [shape(r) for r in cap(SP.project(visible(facts), now))]
             while len(memo) >= MEMO_ENTRIES:
                 del memo[next(iter(memo))]
             memo[key] = out
