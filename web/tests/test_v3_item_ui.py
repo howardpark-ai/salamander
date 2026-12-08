@@ -31,6 +31,7 @@ import pytest
 from conftest import CHAT_READY
 from sala_web import itempanel as IP
 from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import api_chat
 from helpers_chat_onit_ui import MOVE_TAB, click, key
 from helpers_v3_strip_ui import DESKTOP, FRAME_ORIGIN, PHONE, SCHEMES, SIZES, open_list, open_v3, scheme  # noqa: F401
 from test_v3_item_read import SAMPLE
@@ -46,8 +47,8 @@ WITH_A_BRIEF = {"key": "6", "title": "Pick a venue", "state": "open", "mover": "
 
 # api/v3/item/<key> is answered from window.__items (an item, or { __status: 404 }); each read is counted in window.__reads; window.__delay holds an answer back
 STUB = """(() => { if (window.top !== window) return; const real = window.fetch.bind(window); window.__items = {}; window.__reads = []; window.__delay = 0;
-  window.fetch = (u, o) => { const m = /^api\\/v3\\/item\\/(\\d+)$/.exec(String(u)); if (!m) return real(u, o);
-    window.__reads.push({ key: m[1], at: performance.now() });
+  window.fetch = (u, o) => { const m = /^api\\/v3\\/item\\/(\\d+)(?:\\?ref=([^&]*))?$/.exec(String(u)); if (!m) return real(u, o);
+    window.__reads.push({ key: m[1], ref: m[2] === undefined ? null : decodeURIComponent(m[2]), raw: String(u), at: performance.now() });
     const it = window.__items[m[1]];
     return new Promise((res) => setTimeout(() => res(!it || it.__status ? new Response(JSON.stringify({ ok: false }), { status: (it && it.__status) || 404 })
       : new Response(JSON.stringify(it), { headers: { 'Content-Type': 'application/json' } })), window.__delay)); }; })()"""
@@ -120,6 +121,29 @@ def test_the_event_opens_one_sheet_and_pushes_one_history_entry_and_a_second_eve
     browser.evaluate("document.dispatchEvent(new CustomEvent('v3:open-item', { detail: { key: '6', id: 'demo#6', url: '', title: 'x' } })); ''")
     time.sleep(0.3)
     assert hist(browser) == after and browser.evaluate("document.getElementById('v3-item-title').textContent") == "Approve the demo budget"
+
+
+def test_a_card_of_another_board_opens_that_boards_item_and_a_card_of_the_home_board_its_own(served, browser, monkeypatch):
+    """The first list's rows: the server marks a row of another board with its id as `ref` (yourmove.py), the home board's row has none. `demo-dev#926` is
+    read as `?ref=demo-dev%23926` (the home board's item 926 is not asked), the home board's own `demo#5` the plain way, `api/v3/item/5`."""
+    doc = api_chat(waiting=[{"id": "demo-dev#926", "subject": "Dev board card", "url": "https://example.com/moves/926", "ref": "demo-dev#926"},
+                            {"id": "demo#5", "subject": "Approve the demo budget", "url": FRAME_ORIGIN + "/items/5"}])
+    browser.send("Page.enable")
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUB})
+    open_v3(browser, served, monkeypatch, PHONE, doc=doc)
+    put(browser, "926", {**WITH_A_BRIEF, "key": "926", "title": "Dev board card"})
+    put(browser, "5", ITEM)
+    open_list(browser, MOVE_TAB)
+    want = {"926": ("demo-dev#926", "api/v3/item/926?ref=demo-dev%23926"), "5": (None, "api/v3/item/5")}
+    for k, (ref, raw) in want.items():
+        browser.evaluate("window.__reads = []; ''")
+        press(browser, k)
+        wait_open(browser)
+        assert wait_for(browser, "window.__reads.length >= 1", 10.0)
+        got = browser.evaluate("window.__reads[0]")
+        assert (got["key"], got["ref"], got["raw"]) == (k, ref, raw), got
+        click(browser, "document.querySelector('#v3-item .v3-item-back')")
+        wait_open(browser, False)
 
 
 @pytest.mark.parametrize("how", ["history", "button", "escape"])
@@ -223,7 +247,7 @@ def test_the_sheet_shows_every_field_present_and_hides_the_empty_ones_headings_a
 
 def test_a_failed_read_shows_the_failed_line_and_try_again_reads_again(served, browser, monkeypatch):
     open_item_page(browser, served, monkeypatch, DESKTOP)
-    browser.evaluate("window.__items['5'] = { __status: 404 }; ''")
+    browser.evaluate("window.__items['5'] = { __status: 502 }; ''")
     press(browser, "5")
     wait_open(browser)
     assert wait_for(browser, "document.querySelector('#v3-item .v3-item-note').getClientRects().length > 0 && document.querySelector('#v3-item .v3-item-retry').getClientRects().length > 0", 10.0)

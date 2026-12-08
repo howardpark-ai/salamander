@@ -129,3 +129,14 @@ def test_a_dev_form_without_the_letter_is_routed_to_the_dev_board_by_its_name():
     r = boards.route(IR.parse("demo-dev#77"))
     assert r is not None and r.board is not None and r.board.name == "demo-dev" and r.id == "demo-dev#77" and r.page_url() == DEV_WEB + "/items/77"
     assert boards.route(IR.parse("77")).board is None
+
+
+def test_a_row_with_only_the_board_id_opens_its_own_board_when_the_page_sends_that_id_as_the_reference(two):
+    # the page (app.js chatWaitRow) uses a first-list row's id `<board>#<n>` as its reference when the server sent none: a dev card reads the dev board's
+    # item, the home board's own card (`demo#77`, its own name) reads the home board's, each on its own board only
+    dev = read(two, "demo-dev#77")
+    assert (dev.status_code, dev.json()["title"]) == (200, "Dev 77")
+    assert asked(two["dev"]) == ["/client/items/demo-dev%2377"] and asked(two["home"]) == []
+    home = read(two, "demo#77")
+    assert (home.status_code, home.json()["title"]) == (200, "Home 77")
+    assert asked(two["home"]) == ["/client/items/demo%2377"] and len(asked(two["dev"])) == 1

@@ -1,0 +1,14 @@
+### A card of another board in the chat strip opens that board's item, not the home board's item of the same number (Tue Dec 8th 2026)
+
+The defect: in the chat strip's first list and in the lines of the second list, a card whose id names another board (`pier#926`) opened the item sheet with the home board's item of the same number. The server sends such a row with an id, a subject, an address and a board, but no reference. `chatWaitRow` in `app.js` set the row's reference only when the server sent one or the id was a letter id, so the sheet asked `api/v3/item/926` with no `?ref=`, and the server read the home board.
+
+The fix, in `yourmove.py`: the strip's list is built from the home board's answer and each other board's. A row read from another board now carries its id (`pier#926`) as `ref`, so the page reads that board's item by that reference. A home board row carries none, whatever name its id has (`harbor#7`, a bare number), so the home card opens the home board's item the plain way, as before. The page (`chatWaitRow`) already passes a row's `ref` on; it was not changed, because it cannot tell the home board's own name from another board's.
+
+The answer frame in the sheet (`chatanswer.js` `attach`) was found by the item's number only, and the sheet passes a reference now, so it would have found none for a card that carries one. A key that names a board (`pier#7`) now matches the row of exactly that id; a bare number matches as before.
+
+Tests:
+- `test_yourmove_boards.py::test_a_row_of_another_board_carries_its_id_as_the_reference_and_a_home_row_carries_none`: other board rows carry `ref`, the home rows (`harbor#7`, `9`) none.
+- `test_v3_item_ui.py::test_a_card_of_another_board_opens_that_boards_item_and_a_card_of_the_home_board_its_own` (browser, runs in GitHub CI): a first-list row with `ref` `demo-dev#926` makes the sheet request `api/v3/item/926?ref=demo-dev%23926`; the home `demo#5` with no `ref` asks `api/v3/item/5`.
+- `test_same_number_item_refs.py::test_a_row_with_only_the_board_id_opens_its_own_board_when_the_page_sends_that_id_as_the_reference`: the real route with that reference reads the other board's item for `demo-dev#77` and the home board's for `demo#77`, and asks only the matching board.
+- The item sheet's stand-in in `test_v3_item_ui.py` accepts `?ref=` and records it. The failed-read test uses a 502 answer: a 404 on a read made with a reference is the sheet's "not on this board" line by design.
+- A first attempt put the rule in the page (an id `<name>#<n>` became its own reference). It broke `test_item_ref_ui.py` and the id-label check in `test_yourmove_boards.py`: the page does not know the home board's own name, so the home card `harbor#7` was read by that id and not as item 7. The rule moved to the server, which knows the source of each row.
