@@ -220,7 +220,7 @@ def test_a_digesting_reply_after_a_pre_answer_or_the_owners_message_draws_at_onc
 def test_a_marked_reply_still_draws_with_the_gate_closed_and_the_mark_is_never_shown(w, monkeypatch):
     on(monkeypatch)
     w.lines(*two_works_then_another_question(f"[for {OWNER}] urgent: the build is down"))
-    assert w.texts()[-1] == "urgent: the build is down"
+    assert w.texts()[-1] == "the build is down"      # a reply of only the urgent marker line shows its reason
     off = w.texts()
     monkeypatch.delenv("SALA_WEB_CHAT_CAUSAL")
     assert w.texts() == off                                                                         # marked: drawn with the switch off too

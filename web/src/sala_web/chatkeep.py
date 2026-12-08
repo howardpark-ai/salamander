@@ -116,11 +116,12 @@ def _gone_msg(uuid: str) -> dict:
 
 
 def _strip_mark(m: dict, mark) -> dict:
-    """The owner's mark taken off the first text block of a shown reply (a reply that is only the mark keeps its text: nothing is dropped)."""
+    """The owner's mark taken off the first text block of a shown reply (a reply that is only the mark keeps its text: nothing is dropped). When the mark opens
+    an urgent marker line (`[for <owner>] urgent: <reason>`) the whole line goes too; a reply that is only that line shows its reason (CT.shown_text)."""
     for b in m.get("blocks", []):
         if b.get("kind") == "text":
             raw = CT.unlabeled(b.get("text") or "")      # the reply-class label never shows
-            body = mark.sub("", raw, count=1).strip() if mark.match(raw) else ""
+            body = (CT.shown_text(raw, mark) or mark.sub("", raw, count=1).strip()) if mark.match(raw) else ""
             if body:
                 b["text"] = body
             elif raw.strip():
