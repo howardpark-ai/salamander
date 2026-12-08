@@ -300,7 +300,7 @@ service file in git, as `set-project` does (a flow-pr repo needs the worktree as
 commit. Nothing is edited in place on a box by sala beyond that git file, and a unit file outside this repo is the owner repo's to change (below).
 
 **Installing the template.** `install.sh` links it into the user unit folder (`~/.config/systemd/user/sala-job-failed@.service` -> this checkout's `systemd/`) and runs `systemctl --user daemon-reload`;
-a link already in place is left alone and nothing is reloaded, and nothing is enabled, started or disabled. A system-scope job needs the same file in `/etc/systemd/system`, installed as root
+a link already in place is left alone and nothing is reloaded, and nothing is enabled, started or disabled. It also drops a link in the user unit folder (or a `*.target.wants/` beside it) whose target is in this checkout's `systemd/` and no longer exists (a retired job's unit file), with a plain `rm`, one line `dropped dangling link <path>` each, and reloads once; a regular file, a link elsewhere and a link to a file that exists stay. A system-scope job needs the same file in `/etc/systemd/system`, installed as root
 (`sudo systemctl link <the checkout>/systemd/sala-job-failed@.service`). Until the template is there a job's `OnFailure=` starts nothing, and `sala job add` and `set-alert` say so.
 
 **What to add to a job whose unit is not in this repo** (every registry job gets the two lines; the template above serves all of them):
