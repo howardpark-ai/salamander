@@ -731,6 +731,25 @@ def test_the_state_words_are_korean_on_a_korean_page(served, browser, monkeypatc
     assert wait_for(browser, "[...document.querySelectorAll('#chat-strip-onit-panel .back-state')].map((n) => n.textContent).join('|') === " + json.dumps("|".join(want)), 10.0)
 
 
+REPLIED_ROWS = """(() => { const now = Math.floor(Date.now() / 1000);
+  const label = (m) => chatBackRow(m, now).querySelector('.back-state').textContent;
+  const row = (m) => { const r = chatBackRow(m, now); return { cls: r.querySelector('.back-state').className, role: r.getAttribute('role'), tab: r.getAttribute('tabindex'), text: r.querySelector('.wait-title, .wait-link').textContent }; };
+  return { replied: label({ text: 'row A', at: now - 50, state: 'working', replied: true }), open: label({ text: 'row B', at: now - 50, state: 'open', replied: true }),
+    plain: label({ text: 'row C', at: now - 50, state: 'working' }), stored: label({ text: 'row D', at: now - 50, replied: true }),
+    arrived: label({ text: 'row E', at: now - 50, state: 'arrived', replied: true }), shape: row({ text: 'row A', at: now - 50, state: 'working', replied: true }) }; })()"""
+
+
+def test_a_working_row_with_a_drawn_reply_says_answered_and_still_working(served, browser, monkeypatch):
+    open_states(browser, served, monkeypatch, DESKTOP)
+    got = browser.evaluate(REPLIED_ROWS)
+    assert got["replied"] == "Answered \u00b7 still working", got
+    assert got["plain"] == "Working" and got["stored"] == "Working" and got["open"] == "Working" and got["arrived"] == "Arrived", got
+    assert got["shape"]["cls"] == "back-state working" and got["shape"]["role"] is None and got["shape"]["tab"] is None and got["shape"]["text"] == "row A", got
+    browser.evaluate("SalaI18n.setLang('ko'); ''")
+    ko = browser.evaluate(REPLIED_ROWS)
+    assert ko["replied"] == "\ub2f5\ubcc0\ub428 \u00b7 \uc791\uc5c5 \uacc4\uc18d" and ko["plain"] == cp(0xC791, 0xC5C5, 0x20, 0xC911), ko
+
+
 NOTE_ERR ="document.querySelector('#chat-strip-onit-panel .wait-err')?.textContent || ''"
 STATES = "[...document.querySelectorAll('#chat-strip-onit-panel .back-state')].map((n) => n.textContent)"
 

@@ -265,7 +265,7 @@ def test_a_held_answer_is_an_arrived_row_with_nothing_to_tap(w, monkeypatch):
         assert (row["text"], row["state"]) == (ASK, "arrived")
         assert set(row) <= {"text", "state", "why", "at"}                       # no ready, no tapped, no item: no tap on this row
     w.draw("a3", 7000)                      # his next message opened the gate and the answer was drawn
-    assert w.rows(7100) == [(ASK, "closed", "drawn")]
+    assert w.rows(7030) == [(ASK, "closed", "drawn")]
 
 
 def test_an_arrived_row_nothing_closed_leaves_after_two_hours(w, monkeypatch):
@@ -318,10 +318,10 @@ def test_a_new_bucket_projects_again_and_a_time_driven_change_shows_at_the_bucke
             user("n1", 2, notice("toolu_A"), origin="task-notification"), assistant("a2", 3, say("done")))
     w.draw("a2", 10)
     assert [r["state"] for r in call(w, 20)] == ["closed"]
-    assert [r["state"] for r in call(w, 609)] == ["closed"]       # drawn at +10 s: the answered line goes at +610 s
+    assert [r["state"] for r in call(w, 69)] == ["closed"]       # drawn at +10 s: the answered line goes at +70 s
     assert len(projections) == 2
-    assert call(w, 610) == [] and len(projections) == 3           # the bucket of 610 is a new one: the line is gone on that call
-    assert call(w, 612) == [] and len(projections) == 3
+    assert call(w, 70) == [] and len(projections) == 3           # the bucket of 610 is a new one: the line is gone on that call
+    assert call(w, 72) == [] and len(projections) == 3
 
 
 def test_a_changed_stamp_or_session_state_projects_again(w, projections):
@@ -387,7 +387,7 @@ def _rows(*spec):
 
 
 def test_closed_rows_reach_the_strip_source(w, monkeypatch):
-    """A drawn answer is a closed row for 10 minutes and the page gets it (the cap has closed rows to choose from)."""
+    """A drawn answer is a closed row for a minute and the page gets it (the cap has closed rows to choose from)."""
     facts_on(monkeypatch)
     w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("Found it.")))
     w.draw("a3", 30)

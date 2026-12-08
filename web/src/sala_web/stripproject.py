@@ -49,7 +49,7 @@ import unicodedata
 from dataclasses import dataclass, replace
 
 TEXT_CHARS = 80                 # row text: the first 80 characters of his message
-ANSWERED_KEEP = 600.0           # a closed row stays visible for 10 minutes
+ANSWERED_KEEP = 60.0            # a closed row stays visible for a minute (long enough to see it flip, then it leaves)
 KEEP_OPEN = 24 * 3600.0         # a row not closed after a day closes (the canvas gives none; the simplest round value)
 ARRIVED_KEEP = 2 * 3600.0       # an arrived row nothing closed leaves two hours after its answer was written (a held answer still draws at his next message)
 ITEM_RE = re.compile(r"\b[A-Za-z][a-z-]{2,}#\d+\b")   # a board item: a board name of 3 letters or more (lowercase, its first letter may be a capital at a sentence start), then #N (not a PR such as PR#12, nor C#5, nor SomeThing#7)
@@ -68,6 +68,7 @@ class Row:
     since: float | None = None  # when the row entered its state, where a fact says so
     answer: str = ""            # uuid of the digesting turn's first reply (arrived), or its earliest drawn one (closed)
     cross: str = ""             # open, working: "agree", "differs" or "" (the G1 record's `background` against the computed work)
+    replied: bool = False       # open, working: a reply of his own turn, written at or after his message, is drawn (a hand-off while the work runs); the state is not changed by it
 
 
 def names_item(text: str) -> bool:
@@ -277,10 +278,13 @@ def _row(m, work, ends, replies, drawn, state, background, now):
     cross = ""
     if background is not None:
         cross = "agree" if background == pending else "differs"
+    # His own turn already answered him in a reply that is drawn (a hand-off written while the work runs): the row stays as it is, and only says so.
+    replied = any(r.get("ts", 0) >= m.get("ts", 0) and not r.get("void") and r.get("uuid") is not None and r["uuid"] in drawn
+                  for r in replies.get(m.get("turn") or mid, ()))
     since = min(w.get("ts", 0) for w in work)
     if not mine:
-        return Row(mid, text, OPEN, "", since, "", cross)
-    return Row(mid, text, WORKING, "", max(e.get("ts", 0) for e in mine), "", cross)
+        return Row(mid, text, OPEN, "", since, "", cross, replied)
+    return Row(mid, text, WORKING, "", max(e.get("ts", 0) for e in mine), "", cross, replied)
 
 
 def _aged(mid, text, m, now, answer):

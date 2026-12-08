@@ -21,7 +21,7 @@ not drawn for a day). A turn that also launched an Agent or a background Bash ke
 as the reply arrives.
 
 The cap. The rows come newest first (by his message's time), at most ROWS_MAX; a live row (open, working, arrived, stuck) is kept before a closed one (a row
-drawn in the last 10 minutes, or aged), so eight newer closed rows cannot hide it (`cap`). An arrived row leaves ARRIVED_KEEP after its answer was written, and a turn whose
+drawn in the last minute, or aged), so eight newer closed rows cannot hide it (`cap`). An arrived row leaves ARRIVED_KEEP after its answer was written, and a turn whose
 replies at or after the end have no words (the stub) makes no row (stripproject).
 
 The memo. `rows` keeps the last few results in the caller's cache dict, by (the transcript's stamp and how far back it was read, the drawn logs' stamp, the session
@@ -70,7 +70,7 @@ def visible(facts: dict) -> dict:
 
 
 def shape(r: SP.Row) -> dict:
-    return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {})}
+    return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {}), **({"replied": True} if r.replied else {})}
 
 
 def cap(projected: list[SP.Row]) -> list[SP.Row]:
