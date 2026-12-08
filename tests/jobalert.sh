@@ -268,6 +268,21 @@ bash "$ROOT/install.sh" > /dev/null 2>&1
 printf '#!/bin/sh\nexit 1\n' > "$T/bin/systemctl-bad"; chmod +x "$T/bin/systemctl-bad"; rm "$T/iu/sala-job-failed@.service"
 out=$(SALA_JOB_SYSTEMCTL=$T/bin/systemctl-bad bash "$ROOT/install.sh" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ -L "$T/iu/sala-job-failed@.service" ] && case "$out" in *"daemon-reload did not run through"*) true;; *) false;; esac && ok "no user manager: the link is made, install.sh warns and still exits 0" || bad "failing reload (exit $rc): $out"
+
+# a link whose unit file is gone from this checkout's systemd/ is dropped (folder and *.target.wants/), then one reload; nothing else is touched
+mkdir -p "$T/iu/timers.target.wants" "$T/other"; : > "$T/other/elsewhere.timer"
+ln -s "$ROOT/systemd/retired-x.timer" "$T/iu/timers.target.wants/retired-x.timer"; ln -s "$ROOT/systemd/retired-x.service" "$T/iu/retired-x.service"
+ln -s "$ROOT/systemd/sala-job-failed@.service" "$T/iu/timers.target.wants/good.service"; ln -s "$T/other/gone.timer" "$T/iu/elsewhere-gone.timer"
+ln -s "$T/other/elsewhere.timer" "$T/iu/elsewhere.timer"; echo plain > "$T/iu/regular.timer"
+: > "$T/ctl.log"; out=$(bash "$ROOT/install.sh" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -e "$T/iu/timers.target.wants/retired-x.timer" ] && [ ! -L "$T/iu/timers.target.wants/retired-x.timer" ] && [ ! -L "$T/iu/retired-x.service" ] \
+  && [ "$(grep -c -- '--user daemon-reload' "$T/ctl.log")" = 1 ] && [ "$(grep -c '^dropped dangling link ' <<<"$out")" = 2 ] \
+  && [[ $out == *"dropped dangling link $T/iu/timers.target.wants/retired-x.timer"* ]] && ! grep -q 'disable' "$T/ctl.log" \
+  && ok "a dangling link into this checkout's systemd/ is dropped (folder and target.wants): one line each, one reload, no disable" || bad "dangling (exit $rc): $out / $(cat "$T/ctl.log")"
+[ -L "$T/iu/timers.target.wants/good.service" ] && [ -L "$T/iu/elsewhere-gone.timer" ] && [ -L "$T/iu/elsewhere.timer" ] && [ "$(cat "$T/iu/regular.timer")" = plain ] \
+  && ok "a good link, a dangling link elsewhere, a link elsewhere and a regular file stay" || bad "something else was touched"
+: > "$T/ctl.log"; out=$(bash "$ROOT/install.sh" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ ! -s "$T/ctl.log" ] && [[ $out != *dangling* ]] && ok "a second run drops nothing: no reload, nothing said about a link" || bad "second run (exit $rc): $out / $(cat "$T/ctl.log")"
 export SALA_JOB_USER_DIR=$T/u; unset BIN_DIR
 
 # ---- with_alert: the text function ----------------------------------------------------------------------------------------------------------------
