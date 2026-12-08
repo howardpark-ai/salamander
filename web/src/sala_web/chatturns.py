@@ -75,6 +75,7 @@ kept-back list, never nowhere.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 from datetime import datetime, timezone
@@ -314,10 +315,31 @@ def _last_line(text: str) -> str:
     return _clip(_plain(lines[-1]).lstrip("-\u2022 "), DID_MAX) if lines else ""
 
 
+_MARK_TAIL = r"[ \t]*:?[ \t]*\n?"
+
+
 def _mark_re(owner: str) -> re.Pattern:
     names = {owner.strip(), "owner", "the owner"}
     alt = "|".join(re.escape(n) for n in sorted((n for n in names if n), key=len, reverse=True))
-    return re.compile(r"^\s*\[for (?:%s)\][ \t]*:?[ \t]*\n?" % alt, re.I)
+    return re.compile(r"^\s*\[for (?:%s)\]" % alt + _MARK_TAIL, re.I)
+
+
+@functools.lru_cache(maxsize=32)
+def _urgent_line_re(mark: re.Pattern) -> re.Pattern:
+    """The owner's urgent marker line, `[for <owner>] urgent: <reason>` (also `[for <owner>]: urgent: <reason>`), for the display only: the same mark `mark`
+    (from _mark_re) reads, then `urgent`, optional spaces and a colon on the same line. Group `reason` is the rest of that line. Detection never uses it
+    (readyauto._urgent_re reads the urgent mark for the ready lines; `mark` alone decides what is a marked reply)."""
+    head = mark.pattern[:-len(_MARK_TAIL)]
+    return re.compile(head + r"[ \t]*:?[ \t]*urgent[ \t]*:[ \t]*(?P<reason>[^\n]*)(?:\n|$)", re.I)
+
+
+def shown_text(raw: str, mark: re.Pattern) -> str | None:
+    """What the chat shows of a reply `raw` (its label already off) that opens with the owner's urgent marker line, else None. The whole first line is not
+    shown; a reply that is only that line shows its reason (never an empty reply). None: no urgent marker line, or one with no reason and nothing after it."""
+    m = _urgent_line_re(mark).match(raw)
+    if m is None:
+        return None
+    return raw[m.end():].strip() or m.group("reason").strip() or None
 
 
 # THE REPLY-CLASS LABEL. A reply's writer may label it `[pre-answer]` (a first look: what it found, not yet the answer) or `[answer]` (the answer), the same
@@ -327,7 +349,7 @@ def _mark_re(owner: str) -> re.Pattern:
 # never displayed: split_label takes it off, and a reply that is only the label has nothing left to show.
 _LABEL = r"\[(pre-answer|answer)\][ \t]*:?[ \t]*"
 _LABEL_FIRST = re.compile(r"^\s*" + _LABEL + r"\n?", re.I)
-_MARK_THEN_LABEL = re.compile(r"^(\s*\[for [^\]\n]{1,40}\][ \t]*:?)(?:[ \t]*\n[ \t]*|[ \t]+)" + _LABEL + r"\n?", re.I)
+_MARK_THEN_LABEL = re.compile(r"^(\s*\[for [^\]\n]{1,40}\][ \t]*:?(?:[ \t]*urgent[ \t]*:[^\n]*(?=\n))?)(?:[ \t]*\n[ \t]*|[ \t]+)" + _LABEL + r"\n?", re.I)
 
 
 def split_label(text: str) -> tuple[str | None, str]:

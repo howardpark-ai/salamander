@@ -139,6 +139,13 @@ def test_the_five_kinds_of_kept_line_and_the_two_that_do_not_stay(tmp_path):
     assert not any("a line nobody knows" in json.dumps(m) for m in msgs if m["role"] != CK.KEPT)
 
 
+def test_the_urgent_marker_line_is_not_drawn_and_a_reply_of_only_that_line_keeps_its_reason(tmp_path):
+    lines = [human("Ping me", 1), assistant("[for Rowan] urgent: window closes\nIt is done.", 2),
+             human("again", 3), assistant("[for Rowan] urgent: window closes", 4)]
+    _, msgs = whole(tmp_path, lines)
+    assert [texts(m) for m in msgs if m["role"] == "assistant"] == ["It is done.", "window closes"]
+
+
 def test_a_hidden_turn_for_the_owner_shows_its_reply_alone_without_the_mark_and_has_no_kept_line(tmp_path):
     _, msgs = whole(tmp_path, scenario())
     shown = [texts(m) for m in msgs if m["role"] == "assistant"]
