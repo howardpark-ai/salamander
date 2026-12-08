@@ -28,8 +28,16 @@ FAILURE. Reading the facts or the transcript fails: no reply is drawn by this ru
 class fails: the gate is open. Switch off: `draw` returns an empty set at once and nothing else in the chat changes (every reader takes the set as an optional
 argument that defaults to empty).
 
-COST. The set is kept by the transcript's stamp (path, size, time, owner), so a quiet session costs a stat. A changed transcript is read again from its end as far
-back as a day (turns, as chatturns reads them, and the strip's facts, which keep their own walk between calls).
+COST (stage G4b-2b). The set is kept by the transcript's stamp (path, size, time, owner), so a quiet session costs a stat. A changed transcript costs the lines
+appended to it, not the file: the strip's facts walk (stripfacts._Walk, in this module's own cache dict) is fed the appended lines and keeps the turns of the same
+lines (chatturns.TurnBuilder), so there is no second read of the window; the class of a reply is a bisection on the intervals in which a row is open
+(stripproject.open_at), not a projection of every fact. What is left per change is a pass over the facts (the digesting turns, the intervals) and over the turns
+(the gate), none of it parsing.
+The kept turns are exactly those of the read the rule always made (the end of the transcript back a day) when that read is the whole file: the file is no longer
+than the first window (chatturns.WINDOW_FIRST), or it is no longer than the cap (WINDOW_CAP) and no turn in it starts more than a day back, since then the
+window grows to the whole file. Any other file (a longer one, one with a turn older than a day) is read as before: turns from the window at its end, the facts
+as before. State kept: the facts cache (`_FACTS`) holds at most TRANSCRIPTS transcripts, each with its facts and its turns (their texts), as large as the file's
+text up to the cap; the set memo holds MEMO_ENTRIES sets of uuids.
 """
 
 from __future__ import annotations
@@ -48,6 +56,7 @@ from .apphelpers import log
 
 DAY = 86400.0
 MEMO_ENTRIES = 16
+TRANSCRIPTS = 2              # transcripts whose walk and turns are kept between calls
 LOG_EVERY = 60.0
 
 _LOCK = threading.Lock()
@@ -60,6 +69,15 @@ def class_at(facts: dict, ts_ms: int) -> str:
     """The class of a reply written at `ts_ms`, from the strip's projection: "pre-answer" when some row is still open just before it (work launched, no end yet),
     else "answer"."""
     return "pre-answer" if any(r.state == SP.OPEN for r in SP.project(facts, ts_ms / 1000 - 0.001)) else "answer"
+
+
+def _class_fn(facts: dict):
+    """`class_at` of `facts` as a function of the reply's time in ms: the same answers (stripproject.open_at is exact), a bisection instead of a projection."""
+    try:
+        is_open = SP.open_at(facts)
+    except Exception:
+        return lambda ts_ms: class_at(facts, ts_ms)        # a fact with no usable time: the projection itself, as before
+    return lambda ts_ms: "pre-answer" if is_open(ts_ms / 1000 - 0.001) else "answer"
 
 
 def _candidates(t: CT.Turn, end: float) -> frozenset:
@@ -82,7 +100,7 @@ def draws_from(turns: list, facts: dict, owner: str, digest: dict | None = None)
     digest = SP.digests(facts, float("inf")) if digest is None else digest
     if not digest:
         return frozenset()
-    cls = lambda ts_ms: class_at(facts, ts_ms)
+    cls = _class_fn(facts)
     out: set = set()
     held: list[frozenset] = []
     for i, t in enumerate(turns):
@@ -115,14 +133,31 @@ def _turns(path, size: int, since: float) -> list:
         window = min(window * 4, CT.WINDOW_CAP)
 
 
+def _whole(size: int, floor: int | None, since: float) -> bool:
+    """Whether `_turns` would read the whole file of `size` bytes, whose least turn start is `floor` ms: the first window holds it, or it is within the cap and no
+    turn starts at or before `since`, so no window stops before the whole."""
+    return size <= CT.WINDOW_FIRST or (size <= CT.WINDOW_CAP and (floor is None or floor / 1000 > since))
+
+
 def compute(path, size: int, owner: str, now: float, cache: dict) -> frozenset:
     """The set for the transcript at `path` (`size` bytes): the causal rule over its last day. Raises on a read error (`draw` catches it)."""
     since = now - DAY
-    facts = SS.visible(SF.read_facts(path, [], now, since, cache))
+    got = SF.read_facts(path, [], now, since, cache, True)
+    turns, floor, tsize = got.pop("turns", None), got.pop("turn_floor", None), got.pop("turn_size", None)
+    facts = SS.visible(got)
     digest = SP.digests(facts, float("inf"))
     if not digest:
         return frozenset()
-    return draws_from(_turns(path, size, since), facts, owner, digest)
+    if turns is None or not _whole(tsize, floor, since):
+        turns = _turns(path, size, since)
+    return draws_from(turns, facts, owner, digest)
+
+
+def _trim(cache: dict, keep: str) -> None:
+    """Keeps the walks of at most TRANSCRIPTS transcripts in `cache` (the one just read, `keep`, first)."""
+    others = [k for k in cache if isinstance(k, tuple) and k[0] == "t" and k[1] != keep]
+    for k in others[:max(0, len(others) + 1 - TRANSCRIPTS)]:
+        del cache[k]
 
 
 def draw(path, owner: str, now: float | None = None) -> frozenset:
@@ -142,6 +177,7 @@ def draw(path, owner: str, now: float | None = None) -> frozenset:
         t = time.time() if now is None else now
         try:
             out = compute(path, st.st_size, owner, t, _FACTS)
+            _trim(_FACTS, str(path))
         except Exception as ex:
             if t - _logged[0] >= LOG_EVERY or t < _logged[0]:
                 _logged[0] = t

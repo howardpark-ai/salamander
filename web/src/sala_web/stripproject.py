@@ -40,6 +40,8 @@ one turn give one row each, sharing the state of the turn's work.
 
 from __future__ import annotations
 
+import bisect
+import math
 import re
 import unicodedata
 from dataclasses import dataclass, replace
@@ -167,6 +169,70 @@ def digests(facts: dict, now: float) -> dict:
         if digest.get("turn") is not None:
             out[digest["turn"]] = min(out.get(digest["turn"], float("inf")), digest.get("ts", 0))
     return out
+
+
+def open_at(facts: dict):
+    """A function `now -> bool`: whether `project(facts, now)` holds a row in state OPEN, for the same `facts`, without building a row (chatcausal.py asks it once per
+    reply, `project` once per call is a pass over every fact). Exact, not an estimate: a row is open on one interval of `now` (his message known, its first work
+    launched, none of its work ended, younger than KEEP_OPEN, a text left to show), so the intervals are found once and a query is a bisection. Raises ValueError
+    for a fact whose time is no number: the caller then asks `project`."""
+    if (facts.get("session") or {}).get("state", "alive") in ("dead", "asleep"):
+        return lambda now: False        # every row with work and no end is stuck
+    messages = _earliest(facts.get("messages") or [], "id")
+    launched = _earliest(facts.get("launched") or [], "id")
+    first: dict = {}        # turn -> when its first work was launched
+    for w in launched.values():
+        if not (w.get("item") or names_item(w.get("text", ""))):
+            first[w.get("turn")] = min(first.get(w.get("turn"), math.inf), _time(w))
+    ended: dict = {}        # launch id -> when the first eligible end of it landed
+    for e in facts.get("ends") or []:
+        i = e.get("id")
+        if not e.get("waiting") and i in launched and _time(e) >= _time(launched[i]):
+            ended[i] = min(ended.get(i, math.inf), _time(e))
+    over: dict = {}         # turn -> when the first of its work ended
+    for w in launched.values():
+        if w.get("turn") in first and not (w.get("item") or names_item(w.get("text", ""))):
+            over[w.get("turn")] = min(over.get(w.get("turn"), math.inf), ended.get(w.get("id"), math.inf))
+    spans = []
+    for m in messages.values():
+        k = m.get("turn") or m.get("id")
+        if m.get("sala") or k not in first:
+            continue
+        ts = _time(m)
+        lo, hi = max(ts, first[k]), min(over[k], _aging(ts))
+        if lo < hi and unicodedata.normalize("NFC", m.get("text") or "").split():       # `_cut` of it leaves something
+            spans.append((lo, hi))
+    spans.sort()
+    los: list = []
+    his: list = []
+    for lo, hi in spans:
+        if his and lo <= his[-1]:
+            his[-1] = max(his[-1], hi)
+        else:
+            los.append(lo)
+            his.append(hi)
+
+    def is_open(now: float) -> bool:
+        i = bisect.bisect_right(los, now) - 1
+        return i >= 0 and now < his[i]
+    return is_open
+
+
+def _time(row: dict) -> float:
+    t = row.get("ts", 0)
+    if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t):
+        raise ValueError("a fact with no usable time")
+    return t
+
+
+def _aging(ts: float) -> float:
+    """The least `now` with `now - ts >= KEEP_OPEN` (the float subtraction's own threshold, so a bisection agrees with `project` on every `now`)."""
+    h = ts + KEEP_OPEN
+    while h - ts >= KEEP_OPEN:
+        h = math.nextafter(h, -math.inf)
+    while h - ts < KEEP_OPEN:
+        h = math.nextafter(h, math.inf)
+    return h
 
 
 def _row(m, work, ends, replies, drawn, state, background, now):

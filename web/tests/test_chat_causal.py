@@ -21,6 +21,9 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+import math
+import random
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -32,8 +35,10 @@ from sala_web import chatturns as CT
 from sala_web import chatunread as CU
 from sala_web import config as CFG
 from sala_web import readyauto as RA
+from sala_web import stripfacts as SF
 from sala_web import stripproject as SP
 from sala_web import stripsource as SSRC
+from chat_causal_synth import BASE, Synth
 from test_strip_facts import CODE, T0, assistant, notice, peer, say, sent, use, user, write
 
 OWNER = "Rowan"
@@ -250,7 +255,7 @@ def test_a_class_that_cannot_be_read_leaves_the_gate_open(w, monkeypatch):
     on(monkeypatch)
     w.lines(*two_works_then_another_question())
     assert "B finished, so that is the whole answer." not in w.texts()                              # held with a readable class
-    monkeypatch.setattr(CC, "class_at", boom)
+    monkeypatch.setattr(CC, "_class_fn", lambda facts: boom)          # the class function (a bisection on the intervals; `class_at` is its reference) cannot read
     CC._MEMO.clear()
     assert "B finished, so that is the whole answer." in w.texts()                                 # the class cannot be read: open
 
@@ -346,3 +351,220 @@ def test_digests_are_stable_after_the_row_closes_and_ignore_what_is_not_work():
     assert SP.digests(facts, 5) == {}                              # a fact dated after `now` is not known yet
     facts["ends"][0]["turn"] = None
     assert SP.digests(facts, 1e12) == {}                           # an end with no turn pairs with no reply
+
+
+# ---------- the cost (stage G4b-2b): the old logic against the new, over made-up transcripts that grow ----------
+
+def ref_draws_from(turns, facts, owner, digest):
+    """`chatcausal.draws_from` as it was before the cost fix: the class of a reply is read from a projection of every fact."""
+    cls = lambda ts_ms: CC.class_at(facts, ts_ms)
+    out: set = set()
+    held: list = []
+    for i, t in enumerate(turns):
+        if t.by == "human":
+            for h in held:
+                out |= h
+            held = []
+            continue
+        end = digest.get(t.uuid)
+        if end is None:
+            continue
+        got = CC._candidates(t, end)
+        if not got:
+            continue
+        if CC._gate_open(turns[:i], out, owner, cls):
+            out |= got
+        else:
+            held.append(got)
+    return frozenset(out)
+
+
+def ref_draws(path, owner, now, cache):
+    """`chatcausal.compute` as it was: the facts from the walk kept in `cache` (the strip's own incremental read), the turns read again from the window at the end."""
+    since = now - CC.DAY
+    facts = SSRC.visible(SF.read_facts(path, [], now, since, cache))
+    digest = SP.digests(facts, float("inf"))
+    if not digest:
+        return frozenset()
+    return ref_draws_from(CC._turns(path, path.stat().st_size, since), facts, owner, digest)
+
+
+def write_part(path, s, cut):
+    full = s.text().encode()
+    path.write_bytes(full[:len(full) - cut])
+
+
+@pytest.mark.parametrize("skew", [False, True])
+@pytest.mark.parametrize("seed", range(10))
+def test_the_new_set_is_the_old_set_over_a_transcript_that_grows_in_steps(w, monkeypatch, seed, skew):
+    """Each poll: lines appended (1 to 12, sometimes the last one half written, sometimes with a clock that steps back); the draw set must be the old logic's."""
+    on(monkeypatch)
+    rnd = random.Random(seed)
+    s = Synth(seed)
+    s.skew = skew
+    s.grow(150 + 40 * seed)
+    ref_cache: dict = {}
+    seen = set()
+    for _ in range(16):
+        s.grow(rnd.choice((1, 2, 3, 6, 12)))
+        write_part(w.path, s, rnd.choice((0, 0, 0, 5, 17)))
+        now = BASE + s.sec + 5
+        CC._MEMO.clear()
+        got = CC.draw(w.path, OWNER, now)
+        assert got == ref_draws(w.path, OWNER, now, ref_cache)
+        seen |= got
+    assert seen                         # the table is not vacuous: replies were drawn by the rule
+
+
+def test_a_transcript_the_size_of_the_finding_gives_the_old_set_at_each_step(w, monkeypatch):
+    on(monkeypatch)
+    s = Synth(1)
+    s.grow(1650)
+    ref_cache: dict = {}
+    for _ in range(30):
+        s.grow(4)
+        write_part(w.path, s, 0)
+        now = BASE + s.sec + 5
+        CC._MEMO.clear()
+        assert CC.draw(w.path, OWNER, now) == ref_draws(w.path, OWNER, now, ref_cache)
+    assert w.path.stat().st_size > 400_000
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+def test_a_file_past_the_first_window_gives_the_old_set(w, monkeypatch, fresh):
+    """With the windows made small: a file whose every turn is newer than a day is read whole (kept turns); one with an older turn is read from its end as before."""
+    on(monkeypatch)
+    monkeypatch.setattr(CT, "WINDOW_FIRST", 20_000)
+    monkeypatch.setattr(CT, "WINDOW_CAP", 400_000)
+    base = time.time() - 3 * 3600 if fresh else time.time() - 3 * 86400
+    s = Synth(11, base=base)
+    s.grow(900)                         # about 270 KB: past the first window, within the cap
+    ref_cache: dict = {}
+    windows: list = []
+    for k in range(12):
+        s.grow(5)
+        write_part(w.path, s, 0)
+        now = time.time()
+        want = ref_draws(w.path, OWNER, now, ref_cache)
+        CC._MEMO.clear()
+        with monkeypatch.context() as m:
+            real = CC._turns
+            m.setattr(CC, "_turns", lambda *a: (windows.append(k), real(*a))[1])
+            assert CC.draw(w.path, OWNER, now) == want
+    assert w.path.stat().st_size > 100_000
+    assert (windows == []) if fresh else (len(windows) >= 6)       # kept turns, or the window read as before (whenever the rule had a digesting turn)
+
+
+def test_a_changed_poll_parses_the_appended_lines_only(w, monkeypatch):
+    on(monkeypatch)
+    s = Synth(5, base=time.time() - 3600)
+    s.grow(500)
+    write_part(w.path, s, 0)
+    CC.draw(w.path, OWNER)                               # the first read of the file
+    n0 = len(s.lines)
+    reads, parsed = [], []
+    with monkeypatch.context() as m:
+        real_w, real_p = CT._read_window, CT._parse_lines
+        m.setattr(CT, "_read_window", lambda *a: (reads.append(a), real_w(*a))[1])
+        m.setattr(CT, "_parse_lines", lambda p, parts, pos: (parsed.append(len(parts)), real_p(p, parts, pos))[1])
+        for _ in range(8):
+            s.grow(3)
+            write_part(w.path, s, 0)
+            CC.draw(w.path, OWNER)
+    assert reads == []                                   # the window is not read again
+    assert sum(parsed) == len(s.lines) - n0              # only the appended lines are parsed (once: the walk feeds the turns too)
+    now = time.time()
+    CC._MEMO.clear()
+    assert CC.draw(w.path, OWNER, now) == ref_draws(w.path, OWNER, now, {})
+
+
+def test_the_kept_state_is_bounded(w, monkeypatch, tmp_path):
+    on(monkeypatch)
+    paths = []
+    for k in range(5):
+        p = tmp_path / f"t{k}.jsonl"
+        s = Synth(k, base=time.time() - 3600)
+        s.grow(120)
+        p.write_text(s.text())
+        paths.append((p, s))
+    for p, s in paths * 2:
+        s.grow(2)
+        p.write_text(s.text())
+        CC.draw(p, OWNER)
+    assert len([k for k in CC._FACTS if isinstance(k, tuple) and k[0] == "t"]) <= CC.TRANSCRIPTS
+    assert len(CC._MEMO) <= CC.MEMO_ENTRIES
+
+
+def sig(t):
+    return (t.by, t.uuid, t.start_ts, t.open, t.taken, t.task, t.scheduled, [(r.get("uuid"), r.get("text"), r.get("ts")) for r in t.replies])
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("seed", range(6))
+def test_turns_fed_in_parts_are_the_turns_fed_whole(seed, strict):
+    rnd = random.Random(seed)
+    s = Synth(seed)
+    s.grow(400)
+    lines = [json.loads(json.dumps(d)) for d in s.lines]
+    whole = CT.build_turns(lines, strict)
+    b = CT.TurnBuilder(strict)
+    i = 0
+    while i < len(lines):
+        j = i + rnd.choice((1, 2, 5, 40))
+        b.feed(lines[i:j])
+        i = j
+    assert [sig(t) for t in b.turns] == [sig(t) for t in whole]
+
+
+def random_facts(rnd):
+    ids, turns = ["A", "B", "C", "D", "E"], ["t1", "t2", "t3", None]
+    times = [0, 1, 5.5, 10, 100.3, 3600, SP.KEEP_OPEN, SP.KEEP_OPEN + 0.1, SP.KEEP_OPEN + 5.5, SP.KEEP_OPEN + 100.3, 2 * SP.KEEP_OPEN]
+    facts = {
+        "messages": [{"id": rnd.choice(ids), "ts": rnd.choice(times), "turn": rnd.choice(turns), "sala": rnd.random() < 0.1,
+                      "text": rnd.choice(("ask", " ", "", "é more", "‍", "x y"))} for _ in range(rnd.randint(0, 6))],
+        "launched": [{"id": rnd.choice(ids), "ts": rnd.choice(times), "turn": rnd.choice(turns), "kind": "agent",
+                      **({"item": "demo#1"} if rnd.random() < 0.1 else {}), **({"text": "see demo#2"} if rnd.random() < 0.1 else {})} for _ in range(rnd.randint(0, 6))],
+        "ends": [{"id": rnd.choice(ids + ["Z"]), "ts": rnd.choice(times), "turn": rnd.choice(turns), "status": "done", **({"waiting": True} if rnd.random() < 0.1 else {})}
+                 for _ in range(rnd.randint(0, 6))],
+        "replies": [], "drawn": [],
+    }
+    st = rnd.choice((None, "alive", "alive", "dead", "asleep"))
+    if st:
+        facts["session"] = {"state": st}
+    return facts
+
+
+@pytest.mark.parametrize("seed", range(300))
+def test_the_open_intervals_answer_as_the_projection_does(seed):
+    rnd = random.Random(seed)
+    facts = random_facts(rnd)
+    is_open = SP.open_at(facts)
+    ts = {x.get("ts", 0) for k in ("messages", "launched", "ends") for x in facts[k]}
+    probes = {t + d for t in ts for d in (0, 1e-9, -1e-9, 0.5)} | {t + SP.KEEP_OPEN + d for t in ts for d in (0, 1e-9, -1e-9, 1e-6, -1e-6)}
+    probes |= {math.nextafter(t + SP.KEEP_OPEN, math.inf) for t in ts} | {math.nextafter(t + SP.KEEP_OPEN, -math.inf) for t in ts}
+    for now in sorted(probes):
+        want = any(r.state == SP.OPEN for r in SP.project(facts, now))
+        assert is_open(now) is want, (seed, now)
+
+
+def test_a_fact_with_no_usable_time_asks_the_projection():
+    facts = {"messages": [{"id": "m", "ts": True, "turn": "t", "text": "ask"}], "launched": [{"id": "w", "ts": 1, "turn": "t", "kind": "agent"}], "ends": []}
+    with pytest.raises(ValueError):
+        SP.open_at(facts)
+    for ms in (500, 2000, 5000):
+        assert CC._class_fn(facts)(ms) == CC.class_at(facts, ms)
+
+
+def test_the_facts_read_gives_turns_only_for_a_read_from_the_start(tmp_path, monkeypatch):
+    s = Synth(2, base=time.time() - 3600)
+    s.grow(600)
+    p = tmp_path / "t.jsonl"
+    p.write_text(s.text())
+    now = time.time()
+    got = SF.read_facts(p, [], now, now - 86400, {}, True)
+    assert got["turns"] is not None and got["turn_size"] == p.stat().st_size
+    assert [sig(t) for t in got["turns"]] == [sig(t) for t in CT.build_turns(CT._read_window(p, p.stat().st_size, p.stat().st_size), True)]
+    assert "turns" not in SF.read_facts(p, [], now, now - 86400, {})                 # not asked: the facts as before
+    monkeypatch.setattr(CT, "WINDOW_FIRST", 5_000)
+    monkeypatch.setattr(CT, "WINDOW_CAP", 5_000)
+    assert SF.read_facts(p, [], now, now - 86400, {}, True)["turns"] is None        # a window from the middle: no turns of the whole

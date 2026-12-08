@@ -53,6 +53,7 @@ MAX_TEXT = 4000                 # a message launch's text, as far as it is kept
 CACHE_ENTRIES = 8
 INC_SIG = 64                    # how many bytes before the end of a read are kept to check that the file only grew
 INC_MAX = 1 << 20               # a transcript that grew by more than this since its last whole read is read again (the window then starts where it would)
+_FACT_KEYS = ("messages", "launched", "ends", "replies")
 _STATUS = {"completed": "done", "killed": "stopped"}
 _MSG_ID_OF_RESULT = re.compile(r"\bmessage id (m-[0-9a-f]{8})\b")
 _REPLY_HEADER = re.compile(r"\s·\sre\s(m-[0-9a-f]{8})\s*$")
@@ -146,14 +147,22 @@ class _Walk:
     """The walk over transcript lines in file order (messages, launched, ends, replies; no `drawn`), kept between calls so that lines appended to the file
     are fed on without a walk of the lines before them. `facts` is a snapshot: feeding on does not change what it returned."""
 
-    def __init__(self) -> None:
+    def __init__(self, turns: bool = False) -> None:
         self.f: dict = {"messages": [], "launched": [], "ends": [], "replies": []}
+        self.tb = CT.TurnBuilder(True) if turns else None      # the turns of the same lines (chatcausal.py), fed on with the walk: no second read
+        self.floor: int | None = None                           # the least start of a turn so far (ms), None before one with a time
         self.cur: str | None = None          # the turn the next line belongs to
         self.is_open = False
         self.sent: dict[str, list[str]] = {}                       # launch id -> the ids of the messages its call sent
         self.replied: dict[str, tuple[float, str | None]] = {}     # message id -> (when a peer's reply to it landed, its turn); the first reply counts
 
     def feed(self, lines: list[dict]) -> None:
+        if self.tb is not None:
+            n = len(self.tb.turns)
+            self.tb.feed(lines)
+            for t in self.tb.turns[n:]:
+                if t.start_ts and (self.floor is None or t.start_ts < self.floor):
+                    self.floor = t.start_ts
         f, sent, replied = self.f, self.sent, self.replied
         for d in lines:
             if not isinstance(d, dict) or d.get("isSidechain"):
@@ -193,6 +202,10 @@ class _Walk:
                 if rid:
                     replied.setdefault(rid, (ts, self.cur))
 
+    def turns(self) -> tuple[list, int | None]:
+        """(a copy of the turn list, the least start of a turn with a time): the kept builder's, or ([], None) for a walk that keeps none."""
+        return (list(self.tb.turns), self.floor) if self.tb is not None else ([], None)
+
     def facts(self) -> dict:
         # a message launch carries the message ids its result named: the panel draws a row for a message only when it has them (stripsource.visible)
         launched = [({**w, "ids": list(self.sent[w["id"]])} if w["kind"] == "message" and self.sent.get(w["id"]) else w) for w in self.f["launched"]]
@@ -215,7 +228,7 @@ def _first_ts(lines: list[dict]) -> float | None:
     return None
 
 
-def _read_transcript(path: Path, size: int, since: float) -> tuple[_Walk, float, bool]:
+def _read_transcript(path: Path, size: int, since: float, turns: bool = False) -> tuple[_Walk, float, bool]:
     """(the walk over the lines read, how far back the read reached as an epoch second (-inf when it read the whole file, +inf when the window holds no time),
     whether it stopped at the cap: then no read of this file would reach further, so the read serves any `since`)."""
     window = CT.WINDOW_FIRST
@@ -224,7 +237,7 @@ def _read_transcript(path: Path, size: int, since: float) -> tuple[_Walk, float,
         first = _first_ts(lines)
         whole = window >= size
         if whole or window >= CT.WINDOW_CAP or (first is not None and first <= since):
-            walk = _Walk()
+            walk = _Walk(turns and whole)          # turns only of a read from the file's start: a window from its middle gives other turns than the whole
             walk.feed(lines)
             return walk, float("-inf") if whole else (first if first is not None else float("inf")), not whole and window >= CT.WINDOW_CAP
         window = min(window * 4, CT.WINDOW_CAP)
@@ -267,10 +280,12 @@ def _stamp(p: Path):
         return None
 
 
-def read_facts(transcript: Path, chat_rendered_paths, now: float, since: float | None = None, cache: dict | None = None) -> dict:
+def read_facts(transcript: Path, chat_rendered_paths, now: float, since: float | None = None, cache: dict | None = None, turns: bool = False) -> dict:
     """The facts dict `stripproject.project` takes (without `session`), from the session's transcript and the chat-rendered log files. `since` (epoch seconds;
     default a day before `now`) is how far back the transcript must be read: the oldest open row's time. `cache` is a dict the caller keeps for this function
-    alone. A missing transcript or log gives empty lists."""
+    alone. A missing transcript or log gives empty lists. `turns` (chatcausal.py): the walk also keeps the turns of the lines it is fed (chatturns.TurnBuilder), and the
+    result adds `turns` (a list, or None when the read did not start at the file's start, so the lines are a window and give other turns than the whole),
+    `turn_floor` (the least start of a turn with a time, ms) and `turn_size` (the size of the file those turns are of)."""
     since = now - DAY if since is None else since
     transcript = Path(transcript)
     cache = {} if cache is None else cache
@@ -290,10 +305,14 @@ def read_facts(transcript: Path, chat_rendered_paths, now: float, since: float |
         if inc is not None:
             reach, maxed = hit[1], hit[3]
         else:
-            walk, reach, maxed = _read_transcript(transcript, stamp[2], since)
+            walk, reach, maxed = _read_transcript(transcript, stamp[2], since, turns)
             sig = _tail_sig(transcript, stamp[2])
             inc = (walk, stamp[2], sig, 0) if sig is not None else None
-        base = (inc[0] if inc is not None else walk).facts()
+        kept = inc[0] if inc is not None else walk
+        base = kept.facts()
+        if kept.tb is not None:
+            base["turns"], base["turn_floor"] = kept.turns()
+            base["turn_size"] = stamp[2]
         if key not in cache and sum(1 for k in cache if k[0] == "t") >= CACHE_ENTRIES:
             for k in [k for k in cache if k[0] == "t"]:
                 del cache[k]
@@ -306,7 +325,9 @@ def read_facts(transcript: Path, chat_rendered_paths, now: float, since: float |
     else:
         drawn = CR.drawn_lines(paths)
         cache["drawn"] = ((tuple(map(str, paths)), dstamp), drawn)
-    out = {k: list(v) for k, v in base.items()}
+    out = {k: list(v) for k, v in base.items() if k in _FACT_KEYS}
+    if turns:
+        out["turns"], out["turn_floor"], out["turn_size"] = (list(base["turns"]), base["turn_floor"], base["turn_size"]) if "turns" in base else (None, None, None)
     out["drawn"] = list(drawn)
     out["window_capped"] = reach > since            # the read stopped at the cap before `since`: a launch older than `oldest_covered` is not in the facts
     out["oldest_covered"] = reach if math.isfinite(reach) else None      # (None: the whole file was read, or no line in the window has a time)
