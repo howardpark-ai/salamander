@@ -153,7 +153,11 @@ them, so a page with no table needs none). The server side is the host's own: `P
 never for the composer, a user's message or the sidebar. On a desktop it is a button beside the END of the selection: on
 its last line when nothing follows there, else raised above that line, so the line's following characters and the lines
 below stay readable where there is room. On a touch screen it is a chip (about 40 x 28 px drawn, 48 x 44 px to tap) near
-the end of the selection, kept above the bottom 78 px of the viewport and flipped above the selection when needed. A tap
+the end of the selection, kept above the bottom 78 px of the viewport and flipped above the selection when needed. It also
+keeps out of two full-width strips of 56 px, one under the end of the selection and one above its start, because iOS
+draws its own selection menu (Copy, Look Up, Translate, Find) on one of those two sides and the page cannot tell which;
+the chip may land farther from the selection for that, and uses the strips' room only when no spot outside them exists
+(`placeChip` in `static/chatquote.js`). A tap
 captures the text on pointerdown and puts it at the END of the composer as lines with "> ", through `app.js` `quoteInto`
 (`setText`, then the send button, the draft and the focus). What is already typed stays byte for byte; the quote starts
 on a new line, and two quotes with nothing typed between get one empty line. Nothing is sent. A send carries the box's
@@ -162,7 +166,7 @@ text byte for byte, with one exception: sent with nothing typed after a quote, t
 (`.msg.user .bubble blockquote`), the lines after it outside it, the links kept, with no markdown renderer. The quote is a
 faint accent-tinted box (8px radius, a 4px accent left edge) with 13px text in the message's own colour, in both themes.
 `tests/test_chat_quote_ui.py` holds the button's presence and absence, the composer text for each case, the draft and the
-send, the bubble, the links in a quote, the chip above 78 px at 390 x 844, and the desktop button's place at the end of
+send, the bubble, the links in a quote, the chip above 78 px at 390 x 844 and outside the two menu strips (a real iPhone callout is not driven; the placement is checked against the strips), and the desktop button's place at the end of
 the selection, off the text that follows it.
 
 ### Lists in a user's message
