@@ -64,6 +64,7 @@ busy() { set_reg_status "$(cpid "$1")" busy; }
 escs() { local n; n=$(grep -c "^esc $1 " "$FAKE_LOG" 2>/dev/null); echo "${n:-0}"; }       # <uuid> → the Escapes the fake took while busy
 typed() { local n; n=$(grep -c "^$1 $2\$" "$FAKE_TYPED_LOG" 2>/dev/null); echo "${n:-0}"; }   # <uuid> <line> → times that line was typed
 age_clock() { mkdir -p "$PD"; printf '%s %s\n' "$(( $(date +%s) - ${2:-100} ))" "$(date +%s)" > "$PD/$1.wait"; }   # <uuid> [secs] → its clock has run that long
+revive_early() { SALA_PAUSE_AFTER=900 revive_only "$1"; }   # a pass that must land BEFORE the deadline: the deadline is out of reach however slow the host is (the 6 s of the other passes can run out between two passes on a loaded one)
 revive_only() { OUT=$("$SALA" revive --force --only "$1" 2>&1); RC=$?; }
 nsock() { grep -c "^$1 .*sala note" "$FAKE_SOCK_LOG" 2>/dev/null || true; }
 escrows() { awk -F'\t' -v u="$1" -v p="${2:-}" 'substr($8,1,9)=="[escape] " && $3==u && (p=="" || $5==p)' "$NOTES" 2>/dev/null | grep -c '^'; }   # <uuid> [pid] → its [escape] note rows (on that pid)
@@ -165,12 +166,12 @@ TD="$SALA_PROJECTS/$(slug_for_cwd "$HOME")"; mkdir -p "$TD"; cp "$J" "$TD/$UA.js
 
 echo "== a: before the deadline nothing is sent; the inbox is held; at the deadline one Escape, the relaunch, the note"
 printf '{"id":"m1","ts":1000.5,"src":"msg","to":"sala-test-a","uuid":"%s","name":"sala-test-a","text":"is the release done?\\nmore","from":"infra-x"}\n' "$UA" > "$IB/msg/1-m1.json"
-revive_only sala-test-a
+revive_early sala-test-a
 has "$OUT" "sala-test-a:0: registry says 'busy'" && ok "the first pass: busy, left on its version, as before" || bad "pass 1: $OUT"
 [ "$(escs "$UA")" = 0 ] && [ "$(starts "$UA")" = 1 ] && ok "nothing sent, not relaunched" || bad "pass 1: escs $(escs "$UA") starts $(starts "$UA")"
 [ -s "$PD/$UA.wait" ] && ok "the clock started" || bad "no clock"
 grep -qF "$UA" "$HM" 2>/dev/null && ok "its stackshot inbox is held while the relaunch waits" || bad "no hold: $(cat "$HM" 2>/dev/null)"
-wait_lock; revive_only sala-test-a
+wait_lock; revive_early sala-test-a
 [ "$(escs "$UA")" = 0 ] && [ "$(starts "$UA")" = 1 ] && ok "a second pass before the deadline: still nothing sent" || bad "pass 2: escs $(escs "$UA")"
 age_clock "$UA" 100; wait_lock; revive_only sala-test-a
 has "$OUT" "sala-test-a:0: paused after" && has "$OUT" 'its turn was interrupted with one Escape' && ! has "$OUT" 'no Escape was sent' && ok "at the deadline: paused, said in the output" || bad "pass 3: $OUT"
@@ -242,9 +243,9 @@ has "$OUT" 'the pause is tried again in 1 min (failed try 1)' && ok "the line sa
 pause_clock_age_r v "$UI"; [ "$v" -ge 100 ] && ok "the clock was NOT cleared by the failure: it still has its 100+ s on it" || bad "clock after a failed pause: $v"
 [ "$(escs "$UI")" = 1 ] && ok "exactly one Escape was sent" || bad "escs after try 1: $(escs "$UI")"
 read -r ft fc < "$PD/$UI.failed"; [ "$fc" = 1 ] && [ $(( $(date +%s) - ft )) -le 30 ] && ok "the failed try is recorded: when, and 1 try" || bad "failed record: '$(cat "$PD/$UI.failed" 2>/dev/null)'"
-pause_due "$UI" && bad "due again at once after a failed try" || ok "not due while the retry wait runs (pause_due)"
-pause_next_in_r v "$UI"; [ "$v" -ge 5 ] && [ "$v" -le 10 ] && ok "the retry worker's sleep counts the retry wait ($v s, not the 1 s the clock alone leaves)" || bad "next_in with a failed try: $v"
-wait_lock; revive_only sala-test-i
+SALA_PAUSE_RETRY=3600 pause_due "$UI" && bad "due again at once after a failed try" || ok "not due while the retry wait runs (pause_due)"
+SALA_PAUSE_RETRY=3600 pause_next_in_r v "$UI"; [ "$v" -ge 3000 ] && [ "$v" -le 3600 ] && ok "the retry worker's sleep counts the retry wait (a retry wait of 3600 s here: $v s, not the 1 s the clock alone leaves)" || bad "next_in with a failed try: $v"
+wait_lock; SALA_PAUSE_RETRY=3600 revive_only sala-test-i
 has "$OUT" 'not paused' && bad "a pass inside the retry wait tried the pause again: $OUT" || ok "a pass inside the retry wait sends nothing (no second try)"
 [ "$(escs "$UI")" = 1 ] && ok "no second Escape inside the retry wait" || bad "escs inside the wait: $(escs "$UI")"
 read -r ft fc < "$PD/$UI.failed"; [ "$fc" = 1 ] && ok "and the record still says 1 failed try" || bad "record after a pass inside the wait: $ft $fc"
@@ -253,8 +254,8 @@ wait_lock; revive_only sala-test-i
 [ "$(escs "$UI")" = 2 ] && has "$OUT" '(failed try 2)' && ok "tried again: one more Escape, and the line says it was the second failed try" || bad "retry: $OUT"
 [ "$(typed "$UI" /exit)" = 0 ] && ok "still no /exit typed" || bad "/exit typed: $(typed "$UI" /exit)"
 printf '%s %s\n' "$(( $(date +%s) - 20 ))" 2 > "$PD/$UI.failed"; pause_retry_in_r v "$UI"; [ "$v" = 0 ] && ok "(control: 20 s after the last failed try, the SALA_PAUSE_RETRY wait of 10 s is over)" || bad "retry in $v"
-printf '%s %s\n' "$(( $(date +%s) - 2 ))" 1 > "$PD/$UI.failed"; pause_retry_in_r v "$UI"; [ "$v" -ge 7 ] && ok "before SALA_PAUSE_TRIES it is SALA_PAUSE_RETRY (10 s) after the last: $v s to go" || bad "retry gap before TRIES: $v"
-printf '%s %s\n' "$(( $(date +%s) - 2 ))" 2 > "$PD/$UI.failed"; pause_retry_in_r v "$UI"; [ "$v" -le 5 ] && ok "from SALA_PAUSE_TRIES on it is SALA_PAUSE_AFTER (6 s) after the last: $v s to go" || bad "retry gap from TRIES: $v"
+printf '%s %s\n' "$(( $(date +%s) - 2 ))" 1 > "$PD/$UI.failed"; SALA_PAUSE_RETRY=3600 pause_retry_in_r v "$UI"; [ "$v" -ge 3500 ] && [ "$v" -le 3600 ] && ok "before SALA_PAUSE_TRIES it is SALA_PAUSE_RETRY (10 s) after the last: $v s to go" || bad "retry gap before TRIES: $v"
+printf '%s %s\n' "$(( $(date +%s) - 2 ))" 2 > "$PD/$UI.failed"; SALA_PAUSE_AFTER=3600 pause_retry_in_r v "$UI"; [ "$v" -ge 3500 ] && [ "$v" -le 3600 ] && ok "from SALA_PAUSE_TRIES on it is SALA_PAUSE_AFTER (6 s) after the last: $v s to go" || bad "retry gap from TRIES: $v"
 age_clock "$UI" 100; pause_clock_r v "$UI"; [ -e "$PD/$UI.failed" ] && ok "a pass that refreshes the running clock keeps the record" || bad "record gone on a refresh"
 printf '%s %s\n' "$(( $(date +%s) - 4000 ))" "$(( $(date +%s) - 3000 ))" > "$PD/$UI.wait"; pause_clock_r v "$UI"; [ ! -e "$PD/$UI.failed" ] && ok "a clock that starts over (last seen held over SALA_PAUSE_GAP ago) forgets the failed tries of the old stretch" || bad "record kept across a restart"
 age_clock "$UI" 100; pause_failed "$UI"; pause_clock_clear "$UI"; [ ! -e "$PD/$UI.failed" ] && [ ! -e "$PD/$UI.wait" ] && ok "a pane found free (clock cleared) clears the record too" || bad "clear: $(ls "$PD")"
@@ -307,12 +308,12 @@ rm -f "$PD/$UG".*
 echo "== j: a row held busy by a background subagent alone: a stop notice first (once), then, at the deadline, no Escape, the exit stops the subagent, relaunched"
 UJ=$(uuid 43); FOOT=$'  shift+tab to cycle\n  ● main\n  ◯ builder  mend the esc to interrupt check' mk j "$UJ" -e FAKE_ESC_IDLE=stay -e FAKE_EXIT_DIALOG='subagent · builder'; fake_up sala-test-j; busy j; JP=$(cpid j)
 export SALA_STOP_NOTICE=on
-rm -f "$PD/$UJ".*; revive_only sala-test-j
+rm -f "$PD/$UJ".*; revive_early sala-test-j
 has "$OUT" 'sent it a stop notice' && ok "the first pass says it sent a stop notice and holds the messages" || bad "j notice line: $OUT"
 [ -e "$PD/$UJ.notified" ] && [ "$(escs "$UJ")" = 0 ] && [ "$(typed "$UJ" /exit)" = 0 ] && [ "$(starts "$UJ")" = 1 ] && ok "before the deadline: notice only, no Escape, no /exit, not relaunched" || bad "j before: escs $(escs "$UJ") starts $(starts "$UJ") $(ls "$PD")"
 waitfor '[ "$(nsock "$UJ")" -ge 1 ]' 40 && has "$(slurp "$FAKE_SOCK_LOG")" 'leave a note with' && has "$(slurp "$FAKE_SOCK_LOG")" 'sala ready' && ok "the notice reached the pane at once and tells it to stop, leave a note and end with sala ready" || bad "j notice not delivered: $(tail -2 "$FAKE_SOCK_LOG" 2>/dev/null)"
 waitfor '[ "$(grep -cF "$(printf "\t[stop] ")" "$NOTES")" = 0 ]' 40 && ok "the notice is one-time: retired once delivered" || bad "j notice stays: $(cat "$NOTES")"
-wait_lock; revive_only sala-test-j; n1=$(nsock "$UJ")
+wait_lock; revive_early sala-test-j; n1=$(nsock "$UJ")
 [ "$(nsock "$UJ")" = "$n1" ] && [ "$(escs "$UJ")" = 0 ] && ok "a second pass inside the wait sends no second notice" || bad "j second notice: $(nsock "$UJ")"
 age_clock "$UJ" 100; wait_lock; revive_only sala-test-j
 waitfor '[ "$(starts "$UJ")" = 2 ]' 60 && fake_up sala-test-j && [ "$(escs "$UJ")" = 0 ] && [ "$(typed "$UJ" /exit)" = 1 ] && ok "at the deadline: no Escape (no turn), /exit typed, the subagent stopped by the exit, relaunched" || bad "j: starts $(starts "$UJ") escs $(escs "$UJ") /exit $(typed "$UJ" /exit) $OUT"

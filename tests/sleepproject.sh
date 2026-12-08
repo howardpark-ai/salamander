@@ -172,7 +172,9 @@ L=$(grep '^p-gamma:' <<< "$CAND"); has "$L" "not a candidate" && has "$L" "not q
 L=$(grep '^p-delta:' <<< "$CAND"); has "$L" "pinned" && has "$L" "not a candidate" && has "$L" "keeps its own hours" && has "$L" "--unpin p-delta" && ok "delta: shown as pinned, with the reason and how to lift it" || bad "delta: $L"
 L=$(grep '^p-eps:' <<< "$CAND"); has "$L" "not a candidate" && has "$L" "sala-test-eps-eng: its last turn left a scheduled job" && ok "eps: one session with work in flight (eps-eng, a scheduled job) keeps the whole project awake, eps-main (idle) with it" || bad "eps: $L"
 ! has "$CAND" "orp-eng" && ok "the background agent with no project is on no line: it is never a candidate alone" || bad "orp-eng listed: $CAND"
-DRY=$("$SALA" watch --sleep --dry-run 2>&1); [ "$DRY" = "$CAND" ] && ok "watch --sleep --dry-run (off): the same lines" || bad "watch --sleep --dry-run: $DRY"
+# CAND and DRY are two runs, seconds apart (or more on a loaded runner): beta and gamma carry an age with minutes ("1 h 1 min"), and the minute may tick over between the runs. Blank the minutes only; every project, day and hour age, verdict and session must still match
+nomin() { sed -E 's/[0-9]+ min/N min/g'; }
+DRY=$("$SALA" watch --sleep --dry-run 2>&1); [ "$(nomin <<< "$DRY")" = "$(nomin <<< "$CAND")" ] && ok "watch --sleep --dry-run (off): the same lines" || bad "watch --sleep --dry-run: $DRY"
 DRYON=$(SALA_IDLE_SLEEP=on "$SALA" watch --sleep --dry-run 2>&1); [ "$(grep -c '^p-' <<< "$DRYON")" = 7 ] && ! has "$DRYON" "is off" && ok "watch --sleep --dry-run (on): the same project lines, no 'off' line" || bad "dry on: $DRYON"
 OUT=$(SALA_SLEEP_PER_TICK=2 "$SALA" sleep --candidates 2>&1); [ "$(grep -c 'would be put to sleep' <<< "$OUT")" = 2 ] && has "$(grep '^p-iota:' <<< "$OUT")" "would be put to sleep" && ok "the cap is the knob: with SALA_SLEEP_PER_TICK=2 theta and iota are marked" || bad "cap 2: $OUT"
 OUT=$(SALA_SLEEP_QUIET=$((6 * D)) "$SALA" sleep --candidates 2>&1); has "$(grep '^p-alpha:' <<< "$OUT")" "not quiet: an external anchor notice 3 d" && has "$(grep '^p-iota:' <<< "$OUT")" "would be put to sleep" || true

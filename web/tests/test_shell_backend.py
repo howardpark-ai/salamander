@@ -63,6 +63,30 @@ class Box:
         return subprocess.run(["tmux", "-L", self.sock, "-f", "/dev/null", *args], capture_output=True, text=True,
                               env={**os.environ, "HOME": str(self.home), "TMUX_TMPDIR": str(self.tmuxdir)})
 
+    def tmux_until(self, args: tuple[str, ...], want: str, secs: float = 20) -> str:
+        """Run one tmux query until its output is `want` (or `secs` pass) and return the last output: a slow host settles, a real
+        failure still ends the test with the value it saw."""
+        end = time.time() + secs
+        while True:
+            out = self.tmux(*args).stdout.strip()
+            if out == want or time.time() >= end:
+                return out
+            time.sleep(0.05)
+
+    def remake_session(self, name: str, *cmd: str, secs: float = 20) -> None:
+        """Kill a session and make it again, the way a session made earlier by something else is. Killing the last session
+        makes the tmux server exit a moment later, and a `new-session` that lands in that moment fails or goes to the dying
+        server, so wait until the server answers no more, then make the session and wait until it is there."""
+        self.tmux("kill-session", "-t", "=" + name)
+        end = time.time() + secs
+        while self.tmux("has-session", "-t", "=" + name).returncode == 0 and time.time() < end:
+            time.sleep(0.05)
+        while time.time() < end:
+            if self.tmux("new-session", "-d", "-s", name, *cmd).returncode == 0 and self.tmux("has-session", "-t", "=" + name).returncode == 0:
+                return
+            time.sleep(0.1)
+        raise AssertionError(f"tmux session {name} was not made again within {secs} s")
+
     def post(self, path: str, body: object = None, **kw):
         return self.client.post(path, json=body if body is not None else {}, **kw)
 
@@ -126,28 +150,29 @@ def test_open_creates_the_shell_when_missing_and_reuses_it_when_present(box):
     assert box.post("/api/shell/open").json()["created"] is True
 
 
-def _scroll_on_clear(box) -> str:
-    return box.tmux("show-options", "-w", "-A", "-v", "-t", "=" + SHELL_SESSION + ":", "scroll-on-clear").stdout.strip()
+def _scroll_on_clear(box, want: str, session: str = SHELL_SESSION) -> str:
+    """The window option of the session, read through the tmux helper until it is `want` (bounded): the caller asserts on what
+    it returns, so a wrong value ends the test with the value it settled on."""
+    return box.tmux_until(("show-options", "-w", "-A", "-v", "-t", "=" + session + ":", "scroll-on-clear"), want)
 
 
 def test_the_shell_window_has_scroll_on_clear_off_when_made_and_when_already_there(box):
     # ble.sh redraws its prompt on every resize and tmux's scroll-on-clear would save each one into the history
     import asyncio
     assert asyncio.run(T.ensure_shell_session(box.settings)) is True
-    assert _scroll_on_clear(box) == "off"
+    assert _scroll_on_clear(box, "off") == "off"
     # a session made before this setting existed (the option still at its default) gets it on the next ensure, nothing else changed
-    box.tmux("kill-session", "-t", "=" + SHELL_SESSION)
-    box.tmux("new-session", "-d", "-s", SHELL_SESSION, "sleep", "300")
-    assert _scroll_on_clear(box) == "on"
+    box.remake_session(SHELL_SESSION, "sleep", "300")
+    assert _scroll_on_clear(box, "on") == "on"
     pane = box.pane_field("pane_id")
     assert asyncio.run(T.ensure_shell_session(box.settings)) is False
-    assert _scroll_on_clear(box) == "off"
+    assert _scroll_on_clear(box, "off") == "off"
     assert box.pane_field("pane_id") == pane
     assert asyncio.run(T.ensure_shell_session(box.settings)) is False   # idempotent
-    assert _scroll_on_clear(box) == "off"
+    assert _scroll_on_clear(box, "off") == "off"
     # only this session: another session's window keeps the default
     box.tmux("new-session", "-d", "-s", "someone-else", "sleep", "300")
-    assert box.tmux("show-options", "-w", "-A", "-v", "-t", "=someone-else:", "scroll-on-clear").stdout.strip() == "on"
+    assert _scroll_on_clear(box, "on", "someone-else") == "on"
 
 
 def test_open_never_touches_other_sessions(box):
