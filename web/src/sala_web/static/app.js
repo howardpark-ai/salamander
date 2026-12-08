@@ -2613,7 +2613,7 @@ function route() {
     if (!document.body.classList.contains("overview-open")) showOverview();
     overview.showLane(laneHashId());  // a lane's details page, or (null) the Overview itself
     // /schedules, /machines and /usage open the Overview on their tabs
-    setOverviewTab(laneHashId() !== null ? "sessions" : schedulesHash() ? "schedules" : machinesHash() ? "machines" : usageHash() ? "usage" : "sessions");
+    setOverviewTab(laneHashId() !== null ? "sessions" : schedulesHash() ? "schedules" : machinesHash() ? "machines" : usageHash() ? "usage" : window.SalaV3Advanced ? SalaV3Advanced.home() : "sessions");   // no tab named: the first one the page has (v3-advanced.js: with Advanced off, Usage analysis)
     setOverviewTitle();
   } else selectSession(hashName());
   if (overviewHash() || hashName()) rememberView(here());
@@ -2962,7 +2962,9 @@ function setOverviewTab(tab) {
 $("#overview-pane .ov-tabs").addEventListener("keydown", (e) => {
   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   e.preventDefault();
-  const to = OV_TABS[(OV_TABS.indexOf(overviewTab) + (e.key === "ArrowRight" ? 1 : OV_TABS.length - 1)) % OV_TABS.length];
+  const tabs = OV_TABS.filter((t) => $("#ov-tab-" + t));   // the tabs in the page: with Advanced off, Usage analysis alone
+  const to = tabs[(tabs.indexOf(overviewTab) + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+  if (!to || to === overviewTab) return;
   go(TAB_HASH[to]);
   $("#ov-tab-" + to).focus();
 });

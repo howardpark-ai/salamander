@@ -59,7 +59,7 @@ def test_the_table_says_which_views_close_with_the_switch_off_and_which_with_it_
     off = lambda v: got[v][0]  # noqa: E731
     on = lambda v: got[v][1]  # noqa: E731
     for v, name in (("#schedules", "schedules-view"), ("#machines", "machines-view"), ("#usage", "usage-view"), ("#lane=api", "lane-view"), ("#new", "new-view"), ("#side=item%2338", "side-view"), ("#list", "list-view")):
-        assert off(v) == name and on(v) is None, (v, got[v])
+        assert off(v) == name and on(v) is None, (v, got[v])   # with no owner given (any other account) the usage analysis closes like the rest
     for v in ("#sessions", "#s=ada", "#s=a%2Fb", "#search?q=x", "#harness", "#sessions-x"):
         assert off(v) is None and on(v) is None, (v, got[v])
     # only a switch that is exactly on shows a row: a missing or odd value is the daily look
@@ -68,14 +68,38 @@ def test_the_table_says_which_views_close_with_the_switch_off_and_which_with_it_
 
 
 @needs_node
+def test_the_usage_analysis_is_the_one_piece_the_owner_keeps_with_advanced_off():
+    rows = {r["name"]: r for r in run("console.log(JSON.stringify(GATE));")}
+    assert {n for n, r in rows.items() if r["when"] == "owner"} == {"overview-tabs", "usage-panel", "usage-view"}
+    for n in ("agents-tab", "schedules-tab", "machines-tab", "schedules-reload", "machines-reload", "agents-table", "schedules-panel", "machines-panel"):
+        assert rows[n]["when"] == "advanced", n
+    # (on, owner) -> is the row shown
+    got = run("const r = {}; for (const row of GATE) r[row.name] = [[false, true], [true, true], [false, false], [true, false], [false, 'yes'], [undefined, undefined]].map(([on, o]) => shown(row, on, o)); console.log(JSON.stringify(r));")
+    for n, row in rows.items():
+        if row["when"] == "owner":
+            assert got[n] == [True, True, False, True, False, False], (n, got[n])
+        else:
+            assert got[n] == [False, True, False, True, False, False], (n, got[n])
+    # the views: the usage address opens for the owner with Advanced off, the other fleet views do not
+    u = run("const r = {}; for (const v of ['#usage', '#schedules', '#machines', '#lane=api']) r[v] = [[false, true], [false, false]].map(([on, o]) => { const c = closed(v, on, o); return c && c.name; }); console.log(JSON.stringify(r));")
+    assert u == {"#usage": [None, "usage-view"], "#schedules": ["schedules-view", "schedules-view"], "#machines": ["machines-view", "machines-view"], "#lane=api": ["lane-view", "lane-view"]}, u
+
+
+@needs_node
+def test_the_overview_opens_on_usage_only_with_advanced_off_for_the_owner():
+    got = run("const r = {}; for (const on of [false, true, undefined]) for (const o of [false, true, undefined]) r[on + '/' + o] = home(on, o); console.log(JSON.stringify(r));")
+    assert {k: v for k, v in got.items() if v == "usage"}.keys() == {"false/true", "undefined/true"}, got
+
+
+@needs_node
 def test_the_table_is_data_names_are_one_each_and_every_row_has_a_kind_and_a_state():
     rows = run("console.log(JSON.stringify(GATE));")
     names = [r["name"] for r in rows]
     assert len(names) == len(set(names)) and len(rows) >= 15, names
     for r in rows:
-        assert r["kind"] in ("element", "view") and r["when"] in ("advanced", "never") and r["at"], r
+        assert r["kind"] in ("element", "view") and r["when"] in ("advanced", "owner", "never") and r["at"], r
     assert {r["name"] for r in rows if r["kind"] == "view"} >= {"schedules-view", "machines-view", "usage-view", "lane-view", "new-view", "side-view", "list-view"}
-    assert {r["name"] for r in rows if r["kind"] == "element"} >= {"terminal-tab", "session-facts", "agents-table", "overview-tabs", "schedules-panel", "machines-panel", "usage-panel"}
+    assert {r["name"] for r in rows if r["kind"] == "element"} >= {"terminal-tab", "session-facts", "agents-table", "overview-tabs", "agents-tab", "schedules-tab", "machines-tab", "schedules-panel", "machines-panel", "usage-panel"}
 
 
 @needs_node

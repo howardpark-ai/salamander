@@ -4,6 +4,11 @@ The **Advanced** switch in the sidebar foot and what it brings (the **Fleet tool
 pieces of the page) are for the owner's accounts. Any other signed-in account (a trial user, an invited person) gets a page with no switch and no Fleet tools,
 and the server refuses the routes behind them, so hiding is not the only thing keeping them out.
 
+**The Usage analysis is the one fleet piece the owner keeps with Advanced off.** The Overview's tab bar then holds the Usage analysis tab alone (Reload at its
+right end), its panel is drawn under the lane cards and the Overview opens on it, and `/usage` opens it too. The Agents table, the Schedules and Machines tabs
+and panels, the Fleet tools group and the other fleet views stay Advanced's. It reads `GET /api/usage` as it did, so for an account that is not the owner (the
+route answers `403`) the bar, the panel and `/usage` stay absent: the gate row says `when: "owner"` (`static/v3-advanced.js`), shown with Advanced on or for the owner's page.
+
 **Who is the owner.** `SALA_OWNER_EMAILS` (the environment, else sala's config file; addresses split by commas, spaces or new lines, any case; read on each
 request, so no restart). **With no list set, every request is the owner's**: that is the single-user install, and it cannot lock the owner out of his own
 machine. Set the list as soon as a second account can sign in. With a list set, a request is the owner's only when its identity is on it; a request with no
