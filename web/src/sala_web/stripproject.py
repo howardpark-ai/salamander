@@ -19,7 +19,9 @@ moments. Missing keys read as empty.
                                                    anything else); `turn` is the turn the notice landed in. The same notice twice counts once (the earliest).
                                                    An end whose id is no launched work, an end dated before its launch, and an end flagged `waiting` (a notice that
                                                    says the agent waits on its own background work: it is not an end) are ignored.
-  replies   list of {uuid, ts, turn}               assistant lines of a turn; the digesting turn's replies are the ones at or after the end (by ts, then uuid); the first is the row's answer while none is drawn.
+  replies   list of {uuid, ts, turn, void?}        assistant lines of a turn; the digesting turn's replies are the ones at or after the end (by ts, then uuid); the first is the row's answer while none is drawn.
+                                                   `void: true` marks a reply with no words to draw (empty, or the stub "nothing to say"): it is no answer, so a turn whose
+                                                   replies at or after the end are all void leaves no row (nothing would ever draw it).
                                                    A reply the turn wrote before the notice (an answer in place for its own message) does not digest it, and an end
                                                    with no turn pairs with no reply.
   drawn     list of {uuid, ts}                     what chat-rendered.log says his screen drew (assistant and user uuids), and when.
@@ -30,7 +32,7 @@ Row life, per message of his that has work launched in its turn:
 
   open     work launched, no end yet
   working  some end came (or all did) and the turn that digests it has not replied yet
-  arrived  all work ended, the digesting turn has replied (at or after the end) and no such reply is drawn (the 11:25 gap)
+  arrived  all work ended, the digesting turn has replied (at or after the end, with words) and no such reply is drawn (the 11:25 gap); gone ARRIVED_KEEP after the reply
   closed   any such reply is drawn (the earliest drawn one is the row's answer) (kept visible for ANSWERED_KEEP seconds, then gone); a row older than KEEP_OPEN closes the same way
   stuck    a work failed or stopped with no reply yet, or the session is asleep or dead with no reply yet
 
@@ -49,6 +51,7 @@ from dataclasses import dataclass, replace
 TEXT_CHARS = 80                 # row text: the first 80 characters of his message
 ANSWERED_KEEP = 600.0           # a closed row stays visible for 10 minutes
 KEEP_OPEN = 24 * 3600.0         # a row not closed after a day closes (the canvas gives none; the simplest round value)
+ARRIVED_KEEP = 2 * 3600.0       # an arrived row nothing closed leaves two hours after its answer was written (a held answer still draws at his next message)
 ITEM_RE = re.compile(r"\b[A-Za-z][a-z-]{2,}#\d+\b")   # a board item: a board name of 3 letters or more (lowercase, its first letter may be a capital at a sentence start), then #N (not a PR such as PR#12, nor C#5, nor SomeThing#7)
 NOT_ITEMS = frozenset({"issue", "issues", "pull", "pulls", "bug", "bugs", "ticket", "tickets"})   # words for a thing that take a number: `issue#4` is no board item
 
@@ -246,6 +249,9 @@ def _row(m, work, ends, replies, drawn, state, background, now):
     after = []
     if digest is not None and digest.get("turn") is not None:
         after = [r for r in replies.get(digest["turn"], ()) if r.get("ts", 0) >= digest.get("ts", 0)]
+        if after and all(r.get("void") for r in after):
+            return None         # the turn answered with nothing to say: no reply will ever draw, so no row
+        after = [r for r in after if not r.get("void")]
     reply = after[0] if after else None
 
     if reply is not None:
@@ -257,6 +263,8 @@ def _row(m, work, ends, replies, drawn, state, background, now):
             return Row(mid, text, CLOSED, "drawn", at, uuid)
         if now - m.get("ts", 0) >= KEEP_OPEN:
             return _aged(mid, text, m, now, reply["uuid"])
+        if now - reply.get("ts", 0) >= ARRIVED_KEEP:
+            return None
         return Row(mid, text, ARRIVED, "", reply.get("ts"), reply["uuid"])
 
     if now - m.get("ts", 0) >= KEEP_OPEN:

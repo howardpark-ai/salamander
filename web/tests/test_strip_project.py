@@ -122,7 +122,7 @@ def test_a_send_nobody_tapped_makes_no_row():
 def test_the_tab_closed_the_answer_waits_until_drawn():
     f = copy.deepcopy(CASE_1125)
     f["drawn"] = []
-    for minute in (5, 60, 600):
+    for minute in (5, 60, 120):
         assert shape(SP.project(f, at(minute))) == [("m1", "arrived", "")]
 
 
@@ -311,14 +311,51 @@ def test_an_end_with_no_turn_pairs_with_no_reply():
     assert shape(SP.project(f, at(7))) == [("m1", "working", "")]
 
 
-def test_an_arrived_row_older_than_the_keep_time_closes_as_aged():
+def test_an_arrived_row_leaves_two_hours_after_its_answer_was_written():
+    assert SP.ARRIVED_KEEP == 2 * 3600
     f = copy.deepcopy(CASE_1125)
     f["drawn"] = []
-    just_in = SP.KEEP_OPEN / MIN - 1
-    assert shape(SP.project(f, at(just_in))) == [("m1", "arrived", "")]
-    row = SP.project(f, at(SP.KEEP_OPEN / MIN + 1))[0]
+    wrote = 4.2 + SP.ARRIVED_KEEP / MIN         # the answer was written at minute 4.2
+    assert shape(SP.project(f, at(wrote - 0.1))) == [("m1", "arrived", "")]
+    assert SP.project(f, at(wrote)) == []
+    assert SP.project(f, at(SP.KEEP_OPEN / MIN - 1)) == []
+    f["drawn"] = [drawn("a-n1", 90)]            # drawn inside the two hours: the Answered line, as before
+    assert shape(SP.project(f, at(95))) == [("m1", "closed", "drawn")]
+
+
+def test_a_row_whose_message_is_older_than_the_keep_time_closes_as_aged_even_with_a_fresh_answer():
+    f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 1, "m1")], ends=[end("tu1", SP.KEEP_OPEN / MIN + 5, "n1")],
+              replies=[reply("a-n1", SP.KEEP_OPEN / MIN + 6, "n1")])
+    row = SP.project(f, at(SP.KEEP_OPEN / MIN + 7))[0]
     assert (row.state, row.why, row.answer, row.since) == ("closed", "aged", "a-n1", at(SP.KEEP_OPEN / MIN))
     assert SP.project(f, at(SP.KEEP_OPEN / MIN + SP.ANSWERED_KEEP / MIN + 1)) == []
+
+
+# The live defect: replies that draw nothing (the stub "nothing to say") left an Arrived row for a day.
+def void_reply(uuid, minute, turn):
+    return {**reply(uuid, minute, turn), "void": True}
+
+
+@pytest.mark.parametrize("replies, state", [
+    ([void_reply("s1", 4.2, "n1")], None),                                              # only a stub after the end: no row at all
+    ([void_reply("s1", 4.2, "n1"), void_reply("s2", 4.4, "n1")], None),                 # two stubs
+    ([void_reply("s1", 4.2, "n1"), reply("a1", 4.4, "n1")], "arrived"),                 # a stub, then words: the words are the answer
+    ([reply("a1", 4.2, "n1"), void_reply("s1", 4.4, "n1")], "arrived"),                 # words, then a stub
+    ([void_reply("s0", 3.0, "n1")], "working"),                                         # a stub written before the end is no reply to it: still waiting
+    ([], "working"),                                                                    # no reply yet
+])
+def test_a_reply_with_no_words_is_no_answer(replies, state):
+    f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 0.5, "m1", "bash")], ends=[end("tu1", 4, "n1")], replies=replies)
+    rows = SP.project(f, at(30))
+    assert shape(rows) == ([] if state is None else [("m1", state, "")])
+    if state == "arrived":
+        assert rows[0].answer == "a1"
+
+
+def test_a_stub_only_turn_stays_out_for_every_age():
+    f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 0.5, "m1", "bash")], ends=[end("tu1", 4, "n1")], replies=[void_reply("s1", 4.2, "n1")])
+    for minute in (4.5, 60, 600, SP.KEEP_OPEN / MIN - 1):
+        assert SP.project(f, at(minute)) == []
 
 
 @pytest.mark.parametrize("text", ["see PR#12 please", "C#5 is a language", "PR#1 and C#3", "SomeThing#7"])
@@ -425,7 +462,7 @@ def test_the_first_reply_never_drawn_and_a_later_reply_drawn_closes_the_row():
 
 def test_no_reply_of_the_turn_drawn_leaves_the_row_arrived():
     f = _two_replies(drawn=[drawn("other-turn", 9)])
-    for minute in (6, 60, 600):
+    for minute in (6, 60, 120):
         row = SP.project(f, at(minute))[0]
         assert (row.state, row.answer) == ("arrived", "a-first")
 

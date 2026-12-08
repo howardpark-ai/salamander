@@ -260,12 +260,26 @@ def test_a_held_answer_is_an_arrived_row_with_nothing_to_tap(w, monkeypatch):
     facts_on(monkeypatch)
     w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test.")))
     write_motion(SimpleNamespace(motion_dir=w.motion), NAME, [{"text": "a stored line", "at": int(T0), "ready": int(T0) + 5}])   # a stored ready line is not drawn
-    for now_s in (30, 3600, 6 * 3600):      # held for as long as his next message does not open the gate
+    for now_s in (30, 3600, 6900):          # held for as long as his next message does not open the gate (at most ARRIVED_KEEP after the answer, second 21)
         [row] = w.motion_at(now_s)
         assert (row["text"], row["state"]) == (ASK, "arrived")
         assert set(row) <= {"text", "state", "why", "at"}                       # no ready, no tapped, no item: no tap on this row
-    w.draw("a3", 6 * 3600 + 60)             # his next message opened the gate and the answer was drawn
-    assert w.rows(6 * 3600 + 120) == [(ASK, "closed", "drawn")]
+    w.draw("a3", 7000)                      # his next message opened the gate and the answer was drawn
+    assert w.rows(7100) == [(ASK, "closed", "drawn")]
+
+
+def test_an_arrived_row_nothing_closed_leaves_after_two_hours(w, monkeypatch):
+    facts_on(monkeypatch)
+    w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test.")))
+    assert w.rows(7200) != [] and w.rows(7230) == []
+
+
+def test_the_panel_shows_at_most_eight_rows_newest_first(w, monkeypatch):
+    facts_on(monkeypatch)
+    w.lines(*background_agent_turn())
+    projected = [SP.Row(f"m{i}", f"ask {i}", "working", "", float(i)) for i in range(11)]
+    monkeypatch.setattr(SP, "project", lambda facts, now: projected)
+    assert [r["text"] for r in w.motion_at(30)] == [f"ask {i}" for i in range(10, 2, -1)]
 
 
 def test_the_page_draws_arrived_and_working_rows_from_the_computed_shape():

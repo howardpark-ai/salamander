@@ -21,7 +21,8 @@ What each fact is, in the session's transcript (each rule was checked against re
             tool_use_id names the launch), and a peer line whose FIRST line (the header) ends ` · re m-xxxxxxxx` is the reply to it. A launch whose messages
             all have such a reply ends at the last of them, status done. A message with no id in its result, or a reply with no `re` (a header from before the
             ids, one the router dropped it from, or a held line, which carries none), ends nothing: stackshot's old sender-and-window pairing is not repeated here.
-  replies   an assistant line of the session's own model that is a final reply by chatturns.reply_of (strict): uuid, time, turn.
+  replies   an assistant line of the session's own model that is a final reply by chatturns.reply_of (strict): uuid, time, turn, and `void: true` when it
+            has no words to draw (empty, or the stub chatkeep.is_stub names): it is no answer, so it never makes or keeps a row.
   drawn     the `assistant` and `user` lines of chat-rendered.log and chat-rendered.log.1 (chatrendered.drawn_lines). A message missing there is "not known
             drawn", never "not drawn" (the log began at some moment, and a rotated copy is only so long).
 
@@ -174,7 +175,9 @@ class _Walk:
                 f["launched"] += _launches(d, self.cur, ms / 1000)
                 r = CT.reply_of(d, True)
                 if r is not None and r["uuid"] and r["ts"] is not None:
-                    f["replies"].append({"uuid": r["uuid"], "ts": r["ts"] / 1000, "turn": self.cur})
+                    from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page, which imports stripsource and this module
+                    void = not r["text"] or CK.is_stub(CT.unlabeled(r["text"]))      # no words to draw: the chat keeps it back as it keeps a stub
+                    f["replies"].append({"uuid": r["uuid"], "ts": r["ts"] / 1000, "turn": self.cur, **({"void": True} if void else {})})
                     self.is_open = False
                 continue
             if d.get("type") == "user":

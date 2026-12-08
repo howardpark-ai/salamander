@@ -20,6 +20,9 @@ The stackshot-message guard. A stackshot message to a peer is work only when its
 not drawn for a day). A turn that also launched an Agent or a background Bash keeps its row, for that work. A message with ids stays work, and a row of it closes
 as the reply arrives.
 
+The cap. The rows come newest first (by his message's time), at most ROWS_MAX. An arrived row leaves ARRIVED_KEEP after its answer was written, and a turn whose
+replies at or after the end have no words (the stub) makes no row (stripproject).
+
 The memo. `rows` keeps the last few results in the caller's cache dict, by (the transcript's stamp and how far back it was read, the drawn logs' stamp, the session
 state, `now` in 5-second buckets), so a poll that finds the same files and the same session state in the same bucket costs the facts' stat and a dict lookup, not a
 projection. A result is computed at the `now` of the first poll of its bucket, so a change that comes with time alone (a row aged a day, the Answered line gone
@@ -42,6 +45,7 @@ from .apphelpers import log
 LOG_EVERY = 60.0
 BUCKET = 5.0              # seconds: the `now` of the memo's key
 MEMO_ENTRIES = 4
+ROWS_MAX = 8              # the panel shows at most this many rows, newest first (by his message's time)
 
 
 def session_state(s) -> str:
@@ -84,7 +88,7 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
         key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET))
         memo = cache.setdefault("memo", {})
         if key not in memo:
-            out = [shape(r) for r in SP.project(visible(facts), now)]
+            out = [shape(r) for r in reversed(SP.project(visible(facts), now))][:ROWS_MAX]
             while len(memo) >= MEMO_ENTRIES:
                 del memo[next(iter(memo))]
             memo[key] = out
