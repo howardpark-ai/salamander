@@ -35,7 +35,7 @@ unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_RUNTIME_DIR BIN_DIR TMUX
 
 # a copy of the checkout's install inputs under a fake HOME, so %h/<path> is what --web writes
 H="$T/home"; mkdir -p "$H/sala"
-for f in install.sh config.example bin lib contrib/compact.tsv web/contrib; do mkdir -p "$H/sala/$(dirname "$f")"; cp -R "$ROOT/$f" "$H/sala/$f"; done
+for f in install.sh config.example bin lib systemd contrib/compact.tsv web/contrib; do mkdir -p "$H/sala/$(dirname "$f")"; cp -R "$ROOT/$f" "$H/sala/$f"; done
 run() { HOME="$H" BIN_DIR="$H/bin" "$@"; }   # install.sh with the fake HOME
 U="$H/.config/systemd/user"
 
@@ -66,18 +66,18 @@ X="$T/xdg"; out=$(XDG_CONFIG_HOME="$X" run bash "$H/sala/install.sh" --web 2>&1)
 [ -f "$X/systemd/user/sala-web-ttyd.service" ] && ok "units under \$XDG_CONFIG_HOME/systemd/user" || bad "XDG: $out"
 
 echo "== a checkout outside HOME: absolute path"
-O="$T/outside/sala"; mkdir -p "$O"; for f in install.sh config.example bin lib contrib/compact.tsv web/contrib; do mkdir -p "$O/$(dirname "$f")"; cp -R "$ROOT/$f" "$O/$f"; done
+O="$T/outside/sala"; mkdir -p "$O"; for f in install.sh config.example bin lib systemd contrib/compact.tsv web/contrib; do mkdir -p "$O/$(dirname "$f")"; cp -R "$ROOT/$f" "$O/$f"; done
 H2="$T/home2"; mkdir -p "$H2"
 HOME="$H2" BIN_DIR="$H2/bin" bash "$O/install.sh" --web >/dev/null 2>&1
 grep -q "^ExecStart=$O/web/.venv/bin/sala-web\$" "$H2/.config/systemd/user/sala-web.service" && ok "absolute ExecStart" || bad "outside: $(grep ^ExecStart "$H2/.config/systemd/user/sala-web.service" 2>&1)"
 
 echo "== a path a unit cannot carry safely is refused, nothing written"
-Q="$T/we ird/sala"; mkdir -p "$Q"; for f in install.sh config.example bin lib contrib/compact.tsv web/contrib; do mkdir -p "$Q/$(dirname "$f")"; cp -R "$ROOT/$f" "$Q/$f"; done
+Q="$T/we ird/sala"; mkdir -p "$Q"; for f in install.sh config.example bin lib systemd contrib/compact.tsv web/contrib; do mkdir -p "$Q/$(dirname "$f")"; cp -R "$ROOT/$f" "$Q/$f"; done
 H3="$T/home3"; mkdir -p "$H3"
 out=$(HOME="$H3" BIN_DIR="$H3/bin" bash "$Q/install.sh" --web 2>&1); rc=$?
 [ "$rc" = 1 ] && [ -z "$(webunits "$H3/.config/systemd/user")" ] && ok "exit 1, no web unit" || bad "odd path (rc=$rc): $out"
 for odd in 'pc%t' 'dl$x'; do   # a % is a unit specifier and a $ an environment reference in an ExecStart line
-    Q2="$T/$odd/sala"; mkdir -p "$Q2"; for f in install.sh config.example bin lib contrib/compact.tsv web/contrib; do mkdir -p "$Q2/$(dirname "$f")"; cp -R "$ROOT/$f" "$Q2/$f"; done
+    Q2="$T/$odd/sala"; mkdir -p "$Q2"; for f in install.sh config.example bin lib systemd contrib/compact.tsv web/contrib; do mkdir -p "$Q2/$(dirname "$f")"; cp -R "$ROOT/$f" "$Q2/$f"; done
     out=$(HOME="$H3" BIN_DIR="$H3/bin" bash "$Q2/install.sh" --web 2>&1); rc=$?
     [ "$rc" = 1 ] && [ -z "$(webunits "$H3/.config/systemd/user")" ] && ok "a path with ${odd//[A-Za-z]/}: exit 1, nothing written" || bad "path $odd (rc=$rc): $out"
 done
@@ -101,7 +101,7 @@ out=$(run bash "$H/sala/install.sh" --bogus 2>&1); rc=$?
 echo "== the migration from the units' old name (lib/webunits.sh), with a fake systemctl and a fake uv"
 # The old units are made here under a neutral stand-in name; the migration finds them by what they are, not by name.
 M="$T/home-mig"; mkdir -p "$M/sala"
-for f in install.sh config.example bin lib contrib/compact.tsv web/contrib; do mkdir -p "$M/sala/$(dirname "$f")"; cp -R "$ROOT/$f" "$M/sala/$f"; done
+for f in install.sh config.example bin lib systemd contrib/compact.tsv web/contrib; do mkdir -p "$M/sala/$(dirname "$f")"; cp -R "$ROOT/$f" "$M/sala/$f"; done
 FB="$T/fakebin"; mkdir -p "$FB"; FLOG="$T/fake-calls"
 cat > "$FB/systemctl" <<'FAKE'
 #!/bin/bash

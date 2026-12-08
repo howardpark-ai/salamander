@@ -39,6 +39,16 @@ if [ "$(readlink "$UDIR/$TPL" 2>/dev/null)" != "$ROOT/systemd/$TPL" ]; then
          || echo "linked $UDIR/$TPL; ⚠ systemctl --user daemon-reload did not run through (no user manager here?): run it once there is one"; } \
     || echo "⚠ could not link $TPL into $UDIR: a job's OnFailure= has nothing to start until it is there (docs/units.md)"
 fi
+# A unit file removed from this checkout's systemd/ (a retired job) leaves its link in the user unit folder or a *.target.wants/ beside it, and systemd keeps listing
+# the unit as not-found. Drop each link whose target is inside this checkout's systemd/ and is gone (a regular file, a link elsewhere and a link to a file that exists are
+# left alone), then reload once. Only an rm: `systemctl --user disable` fails on a link to a missing file. Idempotent: nothing dangling, nothing said, no reload.
+dropped=0
+for l in "$UDIR"/* "$UDIR"/*.target.wants/*; do
+  [ -L "$l" ] && [ ! -e "$l" ] || continue
+  case "$(readlink "$l")" in "$ROOT/systemd/"*) rm -f "$l" && echo "dropped dangling link $l" && dropped=1;; esac
+done
+[ "$dropped" = 0 ] || ${SALA_JOB_SYSTEMCTL:-systemctl} --user daemon-reload >/dev/null 2>&1 \
+  || echo "⚠ systemctl --user daemon-reload did not run through (no user manager here?): run it once there is one"
 for dep in tmux python3 claude; do command -v "$dep" >/dev/null || echo "⚠ missing: $dep"; done
 # A terminal-only prompt (feedback-draft review, survey) holds a pane that nobody is watching; recycle
 # sends queued drafts itself, but the settings must keep them from becoming modal prompts.
