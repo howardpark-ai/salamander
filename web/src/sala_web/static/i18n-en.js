@@ -341,6 +341,7 @@ window.SALA_I18N_EN = {
   "chat.onit.stuck": "Stuck",
   "chat.onit.tabs": "Chat lists",
   "chat.onit.working": "Working",
+  "chat.onit.workingReplied": "Answered · still working",
   "chat.reply.behind": "Messages above still wait to be sent. Send this reply after them.",
   "chat.reply.command": "A command cannot reply to a line. Remove the reply reference to send it.",
   "chat.src.board": "from the board",
