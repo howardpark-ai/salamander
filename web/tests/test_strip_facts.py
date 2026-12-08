@@ -445,3 +445,19 @@ def test_a_transcript_that_grew_a_lot_is_read_again_from_its_window(tmp_path, mo
     assert 1 <= len(calls) < 6                                    # some reads were incremental, and a read of the window came after the bound
     monkeypatch.undo()
     assert read(p, cache=cache) == read(p, cache={})
+
+
+def test_a_reply_with_no_words_is_marked_void_and_makes_no_arrived_row(tmp_path):
+    from sala_web import chatkeep as CK
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, use("toolu_1", "Bash", run_in_background=True), "tool_use"),
+        user("n1", 2, notice("toolu_1"), origin="task-notification"),
+        assistant("a2", 3, say(CK.STUB)),
+        assistant("a3", 4, say(CK.STUB + "\nWrite-up: none")),
+        user("h2", 5, "again"),
+        assistant("a4", 6, say("a real answer")),
+    ])
+    f = read(p)
+    assert [(r["uuid"], bool(r.get("void"))) for r in f["replies"]] == [("a2", True), ("a3", True), ("a4", False)]
+    assert SP.project(f, T0 + 60) == []        # the digesting turn said nothing: no row, not arrived
