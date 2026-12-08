@@ -240,11 +240,12 @@ window.SalaAnswerFrame = (() => {
 
   /* ---------- a sheet's frame ---------- */
   // The item sheet (v3-item.js) shows the answer of one item in a frame of its own: the same box a card makes, put in the slot the sheet gives (the
-  // strip's row keeps its frame where it is; no frame is ever moved). `key` is the item's number as digits; null when the page knows no item of that
+  // strip's row keeps its frame where it is; no frame is ever moved). `key` is the item's number as digits, or a reference that names a board (`pier#7`, the row of exactly that id); null when the page knows no item of that
   // number (it was not on the first list). `said(plain)` is told each time the item's frame state changes, `plain` true when there is nothing to pick.
   // The answer is the board's frame's own; nothing is written here. `detach()` takes the frame away.
   function attach(key, slot, said) {
-    const found = [...items.values()].filter((it) => (/(\d+)$/.exec(it.id) || [])[1] === key);
+    // a reference that names a board (`pier#7`) matches the row of that exact id: the same number on another board is another item
+    const found = [...items.values()].filter((it) => (key.includes("#") ? it.id === key : (/(\d+)$/.exec(it.id) || [])[1] === key));
     const it = found.find((x) => x.listed) || found[0];
     if (!it) return null;
     wire();

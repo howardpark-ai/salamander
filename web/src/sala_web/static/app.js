@@ -794,6 +794,8 @@ function chatWaitRow(w, tagNew = true) {
   row.wline = wline;
   // the first list is this board's own: a letter id there (`s9`) is read on this board by that exact id, as the server marks it for a line of the lists
   if (!w.ref && /^[a-z][1-9][0-9]{0,8}$/.test(w.id || "")) { w.ref = w.id; w.home = true; }
+  // an id that names a board (`pier#7`) is read on that board, never on the home board's item of the same number; the home board's older `board#7` form is the home board's own
+  if (!w.ref) { const m = /^([A-Za-z][A-Za-z0-9_-]*)#([1-9][0-9]{0,8})$/.exec(w.id || ""); if (m && m[1] !== "board") w.ref = w.id; }
   if (w.url && (w.ref || w.id)) tapRefUrls.set(w.ref || w.id, w.url);   // a tap's bubble links its board id to this address
   if (w.id && w.named) row.dataset.itemId = w.id;   // no label draws the id, so the strip's button reads it here
   if (w.ref) { row.dataset.ref = w.ref; if (w.home) row.dataset.home = "1"; }   // an item of another board: the strip opens it by this reference, never by its number alone
