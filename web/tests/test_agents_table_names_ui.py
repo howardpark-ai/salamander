@@ -7,7 +7,7 @@ column of its own).
 
 The Agent cell is the one cell that wraps, and only at a hyphen, so a name that does not fit on one line takes a second line before the table folds into cards.
 
-Held here: a 26-character name is whole (its text is there and its cell does not clip it) in the Agents table at 960 px (a 1440 px window at 150 % zoom), at
+Held here: a 26-character name and a 39-character one of short words are whole (its text is there and its cell does not clip it) in the Agents table at 960 px (a 1440 px window at 150 % zoom), at
 1280 px and at 960 px with the sidebar docked, with a realistic model, effort, lane and board; the table stays a table there, the other columns have no slack, the
 name's title starts with the name and carries the project on the second line, and at 390 px the row is a card and no cell ends outside its box. Two source checks
 hold the parts a unit test reaches (the stylesheet lays the table out by content and wraps only the name; the title).
@@ -30,13 +30,21 @@ CSS = (STATIC / "sessions.css").read_text(encoding="utf-8")
 JS = (STATIC / "sessions.js").read_text(encoding="utf-8")
 
 NAME = "example-project-engineer-2"
-ROWS = [dict(row(NAME, project="plain-project", effort="xhigh"), board="stackshot#2403"),
-        dict(row("example-project-main", project="plain-project", effort="xhigh"), board="stackshot#2403")]
+LONG_NAME = "infra-example-long-agent-name-for-width"   # 39 characters of hyphen-separated words, none over 11
+ROWS = [dict(row(NAME, project="plain-project", effort="xhigh"), board="example-board"),
+        dict(row("example-project-main", project="plain-project", effort="xhigh"), board="example-board"),
+        dict(row(LONG_NAME, project="plain-project", effort="xhigh"), board="example-board")]
 
 CELLS = """[...document.querySelectorAll('#sp-table tbody tr')].map((tr) => { const a = tr.children[0].querySelector('a'), t = document.getElementById('sp-table').getBoundingClientRect();
   return { text: a.textContent, title: a.title, nameWidth: tr.children[0].getBoundingClientRect().width, tableWidth: t.width,
            roleWidth: tr.children[1].getBoundingClientRect().width,
            others: [...tr.children].slice(1).reduce((n, c) => n + c.getBoundingClientRect().width, 0),
+           pad: (() => { const k = getComputedStyle(tr.children[0]); return parseFloat(k.paddingLeft) + parseFloat(k.paddingRight); })(),
+           longestPiece: (() => { const f = getComputedStyle(a), g = document.createElement('canvas').getContext('2d'); g.font = f.font;
+             return Math.max(...a.textContent.split(/(?<=-)/).map((p) => g.measureText(p).width)); })(),
+           slack: [...tr.children].slice(1).map((c, i) => { const k = getComputedStyle(c), w = (e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().width; };
+             const th = document.querySelectorAll('#sp-table thead th')[i + 1];   // the header's text sets the column's width as much as a cell's
+             return c.getBoundingClientRect().width - Math.max(w(c), w(th)) - parseFloat(k.paddingLeft) - parseFloat(k.paddingRight); }),
            clipped: tr.children[0].scrollWidth > tr.children[0].clientWidth + 1 || a.scrollWidth > a.clientWidth + 1 }; })"""
 
 
@@ -59,8 +67,11 @@ def dock_sidebar(browser) -> None:
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": "localStorage.setItem('sala-v3-side', 'open')"})
 
 
-@pytest.mark.parametrize("width, docked", [(960, False), (1280, False), (960, True)], ids=["960", "1280", "960-sidebar-docked"])
-def test_a_long_name_is_whole_and_the_other_columns_are_tight(served, advanced, browser, width, docked):
+WIDTHS = pytest.mark.parametrize("width, docked", [(960, False), (1280, False), (960, True)], ids=["960", "1280", "960-sidebar-docked"])
+
+
+def open_agents(browser, served, width, docked):
+    """The Agents table at `width` (sidebar docked or not); the folded flag and the per-row measures of its cells."""
     if docked:
         dock_sidebar(browser)
     open_at(browser, served, ROWS, "#sessions", width, AGENTS_READY % len(ROWS))
@@ -70,12 +81,26 @@ def test_a_long_name_is_whole_and_the_other_columns_are_tight(served, advanced, 
         assert browser.evaluate("document.getElementById('sidebar').getBoundingClientRect().width") >= 200
     m = browser.evaluate(f"({MEASURE})('#sp-table')")
     assert not m["folded"] and m["header"], f"a table at {width} px: {m}"
-    cells = {c["text"]: c for c in browser.evaluate(CELLS)}
-    c = cells[NAME]
+    return {c["text"]: c for c in browser.evaluate(CELLS)}
+
+
+@WIDTHS
+def test_a_long_name_is_whole_and_the_other_columns_are_tight(served, advanced, browser, width, docked):
+    c = open_agents(browser, served, width, docked)[NAME]
     assert c["text"] == NAME and not c["clipped"], f"the name is clipped at {width} px: {c}"
     assert c["title"] == NAME + "\nexample/plain-project", c
     assert c["roleWidth"] < 110, f"the role column has slack at {width} px: {c}"
-    assert c["nameWidth"] >= c["tableWidth"] - c["others"] - 1, f"the name column does not take the rest at {width} px: {c}"
+    # The name column has room for its longest unbreakable piece (the table is as wide as its content needs, so no share of the box is a bound).
+    assert c["nameWidth"] >= c["longestPiece"] + c["pad"] - 1, f"the name column is narrower than its longest piece at {width} px: {c}"
+    # Each other column is as wide as its widest cell or header and its padding, within a few pixels: the table gives them no room beyond that.
+    assert all(s <= 6 for s in c["slack"]), f"another column has slack at {width} px: {c['slack']}"
+
+
+@WIDTHS
+def test_a_forty_character_name_of_short_words_is_whole(served, advanced, browser, width, docked):
+    c = open_agents(browser, served, width, docked)[LONG_NAME]
+    assert c["text"] == LONG_NAME and not c["clipped"], f"the name is clipped at {width} px: {c}"
+    assert c["title"].startswith(LONG_NAME + "\n"), c
 
 
 def test_at_a_phone_width_the_row_is_a_card_and_nothing_overlaps(served, advanced, browser):
