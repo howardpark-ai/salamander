@@ -17,7 +17,7 @@ does not have.
    no session name (*Clean commit and PR text*, below):
    `git worktree add ../salamander-<topic> -b <topic>` (for example `pr-flow`).
    Each session works in its own worktree, so two sessions never share a working tree, and none works in `~/salamander`.
-2. **The suites run before the PR** (below) **and again on the PR itself** (`.github/workflows/tests.yml`, on GitHub's hosted runners;
+2. **The suites run before the PR** (below) **and again on the PR itself** (`.github/workflows/tests.yml`, on GitHub's hosted runners or ours, *CI* below;
    a change under `web/` alone runs the web app's tests instead, *CI* below). A change to
    behaviour comes with its check in a suite. A change to an interface with stackshot (a path, a file's keys, a CLI's
    arguments or exit codes, a route) bumps `contract-version` in `docs/stackshot-contracts.md` and adds its changelog line.
@@ -508,11 +508,13 @@ Part files are plainly not code, so `tests/suites.map` lists them as `none`: a c
 
 ## CI
 
-CI runs on GitHub's hosted runners unless a maintainer routes it elsewhere. `web-shard`, `fast-check`, `pr-title-version` and `gate` have
+CI runs on GitHub's hosted runners unless a maintainer routes it elsewhere. `web-shard` always runs on them, because its browser tests and timing-sensitive tests flake on loaded self-hosted runners. `fast-check`, `pr-title-version` and `gate` have
 `runs-on: ubuntu-latest` and `smoke-macos` has `macos-latest`. The heavy jobs (`tests.yml`'s `suites-shard`, `smoke.yml`'s `smoke-linux`) read the
-repository variable `HEAVY_RUNNER`, and the light ones (`tests.yml`'s `changes`, `suites` and `web`, `clean-text.yml`'s `clean-text`) read
+repository variable `HEAVY_RUNNER`, the light ones (`tests.yml`'s `changes`, `suites` and `web`, `clean-text.yml`'s `clean-text`) read
 `LIGHT_RUNNER`: each a JSON list of runner labels, set while a self-hosted runner of that kind is online. Unset or empty, the job runs on
-`ubuntu-latest`, and a pull request from a fork always does, as does every merge-queue entry (GitHub's queue, event `merge_group`, or a push to `queue/**`), so a fork's pull request and an outside contributor's run CI with nothing to configure. The suites are written against Ubuntu 26.04's tmux 3.6
+`ubuntu-latest`, and a pull request from a fork always does, so a fork's pull request and an outside contributor's run CI with nothing to configure.
+A merge-queue entry (GitHub's queue, event `merge_group`, or a push to `queue/**`) runs `tests.yml`'s `changes`, `suites-shard`, `suites` and `web` on the variable `QUEUE_RUNNER`:
+our reserved queue runners while 2 or more of them are free, else hosted. (`web-shard`, `smoke.yml` and `clean-text.yml` still run a queue entry hosted.) The suites are written against Ubuntu 26.04's tmux 3.6
 (`hosted-setup.sh` warns on another). A hosted runner runs two suites per CPU at once, not all of them.
 
 A hosted runner is a bare image, so a job that needs tools asks the local action `.github/actions/hosted-tools` (every step asks

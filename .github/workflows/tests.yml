@@ -2,12 +2,15 @@
 # against the compiled fake claude (tests/fake-claude.c): no real session, no network. The releaser merges a PR only when
 # this is green. smoke.yml carries the on-demand macOS leg.
 #
-# WHERE THE JOBS RUN. Every job runs on GitHub's hosted runners (`ubuntu-latest`) unless a repository variable says otherwise: HEAVY_RUNNER
-# (`suites-shard`) and LIGHT_RUNNER (`changes`, `suites`, `web`, and clean-text.yml's `clean-text`) each hold a JSON list of runner labels,
-# set while a self-hosted runner of that kind is online; unset or empty, the job runs hosted. A pull request from a fork never runs on a
-# self-hosted runner (the `runs-on` expression checks the head repository), and neither does a merge-queue entry (GitHub's queue, event `merge_group`, or sala's, a push to `queue/**`): its
-# runs are hosted whatever the variables say, so the queue never waits on the local pool and a suite that is timing-sensitive on a loaded local runner cannot drop an entry. `web-shard` stays hosted (ttyd and Chrome), and so do
-# `fast-check` (web dependencies), `pr-title-version` and `gate` (the required check reports even when no runner is online).
+# WHERE THE JOBS RUN. A job runs on GitHub's hosted runners (`ubuntu-latest`) unless a repository variable says otherwise. Each variable holds a JSON
+# list of runner labels and is set by a timer (once a minute) only while the runners it names are online; unset or empty, the job runs hosted.
+# - A pull request: HEAVY_RUNNER (`suites-shard`) and LIGHT_RUNNER (`changes`, `suites`, `web`, and clean-text.yml's `clean-text`).
+# - A merge-queue entry (GitHub's queue, event `merge_group`, or sala's, a push to `queue/**`): QUEUE_RUNNER, for `changes`, `suites-shard`, `suites`
+#   and `web`. It names our reserved queue runners while 2 or more of them are free, else it is hosted, so an entry never waits
+#   behind pull-request work and never waits for a runner that is not there.
+# - A pull request from a fork never runs on a self-hosted runner (the `runs-on` expression checks the head repository).
+# - `web-shard` stays hosted for every event: its browser tests and timing-sensitive tests flake on loaded self-hosted runners.
+# - `fast-check` (web dependencies), `pr-title-version` and `gate` stay hosted (the required check reports even when no runner is online).
 #
 # A hosted runner is a bare image, so each job that needs tools calls the
 # local action `.github/actions/hosted-tools` (Python 3.14, uv, tmux, lsof, ttyd 1.7.7, a Chrome check). CONTRIBUTING.md, *CI*.
@@ -67,7 +70,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   changes:
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON('["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: git, bash and python3 only, no install; see WHERE THE JOBS RUN above; a merge-queue entry (GitHub's queue, or a push to queue/**) is hosted
+    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: git, bash and python3 only, no install; see WHERE THE JOBS RUN above; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
     timeout-minutes: 70
     outputs:
       sala: ${{ steps.paths.outputs.sala }}
@@ -147,7 +150,7 @@ jobs:
     name: suites-shard (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.sala == 'true'
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON('["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.HEAVY_RUNNER || '["ubuntu-latest"]') }}   # heavy: the long suites; see WHERE THE JOBS RUN above; a merge-queue entry (GitHub's queue, or a push to queue/**) is hosted
+    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.HEAVY_RUNNER || '["ubuntu-latest"]') }}   # heavy: the long suites; see WHERE THE JOBS RUN above; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
     timeout-minutes: 90
     strategy:
       fail-fast: false   # every shard reports, so one red shard does not hide another's failures
@@ -210,7 +213,7 @@ jobs:
     # skipped together, which release.sh reads as a verdict.
     needs: [changes, suites-shard]
     if: always() && needs.changes.outputs.sala == 'true'
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON('["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: this gate runs one shell test, so it never holds a heavy slot; a merge-queue entry (GitHub's queue, or a push to queue/**) is hosted
+    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: this gate runs one shell test, so it never holds a heavy slot; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
     timeout-minutes: 10
     steps:
       - name: every suites-shard job passed
@@ -228,7 +231,7 @@ jobs:
     name: web-shard (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest   # stays hosted on purpose: the browser tests need ttyd and Chrome, which our own runners do not carry
+    runs-on: ubuntu-latest   # stays hosted on purpose: the browser tests and timing-sensitive tests flake on loaded self-hosted runners
     timeout-minutes: 80
     strategy:
       fail-fast: false   # every shard reports, so one red shard does not hide another's failures
@@ -289,7 +292,7 @@ jobs:
     # the shards and this job are skipped together, which release.sh reads as a verdict.
     needs: [changes, web-shard]
     if: always() && needs.changes.outputs.web == 'true'
-    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON('["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: this gate runs one shell test; a merge-queue entry (GitHub's queue, or a push to queue/**) is hosted
+    runs-on: ${{ (github.event_name == 'merge_group' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/queue/')) && fromJSON(vars.QUEUE_RUNNER || '["ubuntu-latest"]') || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && fromJSON('["ubuntu-latest"]') || fromJSON(vars.LIGHT_RUNNER || '["ubuntu-latest"]') }}   # light: this gate runs one shell test; a merge-queue entry (GitHub's queue, or a push to queue/**) runs on QUEUE_RUNNER
     timeout-minutes: 10
     steps:
       - name: every web-shard job passed
