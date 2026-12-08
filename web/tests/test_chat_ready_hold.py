@@ -137,3 +137,41 @@ def test_the_entry_read_of_a_held_reply_answers_no_message_while_the_line_is_ope
     assert get(entry)["messages"] == [], "not readable through a search result while the line is open"
     write_motion(served["settings"].motion_dir, NAME, [])
     assert [t for _r, t in said(get(entry)["messages"])] == ["The answer."]
+
+
+# ---------- the strip source switch: the hold is for stored rows only ----------
+
+def facts_mode(monkeypatch, tmp_path, value="facts"):
+    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-such-config"))
+    monkeypatch.setenv("SALA_WEB_STRIP_SOURCE", value)
+
+
+def test_in_facts_mode_an_open_ready_line_holds_nothing_and_the_reply_shows(served, monkeypatch, tmp_path):
+    facts_mode(monkeypatch, tmp_path)
+    stage(served, monkeypatch, [human("do it", 1), assistant("Stub.", 5)], [{"text": "Row A", "at": epoch(1), "ready": epoch(3)}])
+    assert texts(served) == ["do it", "Stub."]
+    assert [t for _r, t in said(get(served["url"] + "/api/chat/thread?replies=1")["messages"])][-1] == "Stub."
+
+
+def test_in_stored_mode_the_same_data_still_holds_the_reply(served, monkeypatch, tmp_path):
+    facts_mode(monkeypatch, tmp_path, "stored")
+    stage(served, monkeypatch, [human("do it", 1), assistant("Stub.", 5)], [{"text": "Row A", "at": epoch(1), "ready": epoch(3)}])
+    assert texts(served) == ["do it"]
+
+
+@pytest.mark.parametrize("after", ["done", "dropped"])
+def test_in_facts_mode_a_done_or_dropped_line_shows_the_reply_as_before(served, monkeypatch, tmp_path, after):
+    facts_mode(monkeypatch, tmp_path)
+    rows = [{"text": "Row A", "at": epoch(1), "done": epoch(6)}] if after == "done" else []
+    stage(served, monkeypatch, [human("do it", 1), assistant("Stub.", 5)], rows)
+    assert texts(served) == ["do it", "Stub."]
+
+
+def test_held_by_ready_is_empty_in_facts_mode_and_unchanged_in_stored_mode(served, monkeypatch, tmp_path):
+    path = transcript_file(served)
+    write(path, [human("do it", 1), assistant("Stub.", 5)])
+    lines = [{"text": "Row A", "at": epoch(1), "ready": epoch(3)}]
+    facts_mode(monkeypatch, tmp_path)
+    assert CP.held_by_ready(lines, path, False, {}, OWNER) == frozenset()
+    facts_mode(monkeypatch, tmp_path, "stored")
+    assert len(CP.held_by_ready(lines, path, False, {}, OWNER)) == 1

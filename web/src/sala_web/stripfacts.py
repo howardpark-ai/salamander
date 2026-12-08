@@ -22,7 +22,9 @@ What each fact is, in the session's transcript (each rule was checked against re
             all have such a reply ends at the last of them, status done. A message with no id in its result, or a reply with no `re` (a header from before the
             ids, one the router dropped it from, or a held line, which carries none), ends nothing: stackshot's old sender-and-window pairing is not repeated here.
   replies   an assistant line of the session's own model that is a final reply by chatturns.reply_of (strict): uuid, time, turn, and `void: true` when it
-            has no words to draw (empty, or the stub chatkeep.is_stub names): it is no answer, so it never makes or keeps a row.
+            has no words to draw (empty, or the stub chatkeep.is_stub names), or when a Stop hook refused it (chatkeep.is_refusal: the feedback line, or a
+            `stop_hook_summary` with a non-empty `hookErrors`, comes right after it in its turn, and the chat drops such a reply for good): it is no answer,
+            so it never makes or keeps a row.
   drawn     the `assistant` and `user` lines of chat-rendered.log and chat-rendered.log.1 (chatrendered.drawn_lines). A message missing there is "not known
             drawn", never "not drawn" (the log began at some moment, and a rotated copy is only so long).
 
@@ -144,6 +146,11 @@ def _notice(text: str, ts: float, turn: str | None) -> dict | None:
     return {"id": ident, "ts": ts, "turn": turn, "status": _STATUS.get(_tag(text, "status"), "failed")}
 
 
+def _refusal(d: dict) -> bool:
+    from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page, which imports stripsource and this module
+    return CK.is_refusal(d)
+
+
 class _Walk:
     """The walk over transcript lines in file order (messages, launched, ends, replies; no `drawn`), kept between calls so that lines appended to the file
     are fed on without a walk of the lines before them. `facts` is a snapshot: feeding on does not change what it returned."""
@@ -156,6 +163,7 @@ class _Walk:
         self.is_open = False
         self.sent: dict[str, list[str]] = {}                       # launch id -> the ids of the messages its call sent
         self.replied: dict[str, tuple[float, str | None]] = {}     # message id -> (when a peer's reply to it landed, its turn); the first reply counts
+        self.last: dict | None = None        # the reply just written, until a line that says something else: a refusal right after it voids it, in a later feed too
 
     def feed(self, lines: list[dict]) -> None:
         if self.tb is not None:
@@ -168,6 +176,11 @@ class _Walk:
         for d in lines:
             if not isinstance(d, dict) or d.get("isSidechain"):
                 continue
+            if self.last is not None:
+                if _refusal(d):
+                    self.last["void"] = True
+                elif d.get("type") == "assistant" or (d.get("type") == "user" and CT.classify_user(d) is not None):
+                    self.last = None
             if d.get("type") == "assistant":
                 ms = CT._ms(d.get("timestamp"))
                 if ms is None or not CT.from_model(d):
@@ -178,6 +191,7 @@ class _Walk:
                     from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page, which imports stripsource and this module
                     void = not r["text"] or CK.is_stub(CT.unlabeled(r["text"]))      # no words to draw: the chat keeps it back as it keeps a stub
                     f["replies"].append({"uuid": r["uuid"], "ts": r["ts"] / 1000, "turn": self.cur, **({"void": True} if void else {})})
+                    self.last = f["replies"][-1]
                     self.is_open = False
                 continue
             if d.get("type") == "user":
@@ -213,7 +227,7 @@ class _Walk:
         # a message launch carries the message ids its result named: the panel draws a row for a message only when it has them (stripsource.visible)
         launched = [({**w, "ids": list(self.sent[w["id"]])} if w["kind"] == "message" and self.sent.get(w["id"]) else w) for w in self.f["launched"]]
         return {"messages": list(self.f["messages"]), "launched": launched, "ends": self.f["ends"] + _message_ends(launched, self.sent, self.replied),
-                "replies": list(self.f["replies"])}
+                "replies": [dict(r) for r in self.f["replies"]]}     # copies: a later refusal marks the walk's own reply void, not a snapshot already returned
 
 
 def _walk(lines: list[dict]) -> dict:

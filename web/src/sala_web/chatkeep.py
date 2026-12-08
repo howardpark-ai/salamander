@@ -64,6 +64,23 @@ _BOARD = re.compile(r"Board:(?:\s*|\s*(?:no change|updated)" + _REASON + ")")
 _BULLET = re.compile(r"- (?:[A-Za-z0-9_-]+#)?\d+: (?:no change|updated)" + _REASON)
 
 
+def is_hook_feedback(d: dict, e: dict | None = None) -> bool:
+    """`d` is the Stop hook's feedback line: a meta user line with no origin that classify_user calls a continuation and whose text opens with the hook's words.
+    `e` is classify_user(d), when the caller has it."""
+    if d.get("type") != "user" or d.get("isMeta") is not True or d.get("origin") is not None:
+        return False
+    e = e if e is not None else CT.classify_user(d)
+    return bool(e) and e["by"] == "other" and bool(e.get("cont")) and e["text"].startswith(CT._CONTINUATION_TEXT)
+
+
+def is_refusal(d: dict) -> bool:
+    """`d` says a Stop hook refused the reply before it: the feedback line (is_hook_feedback), or a `stop_hook_summary` system line with a non-empty `hookErrors`."""
+    if d.get("type") == "system" and d.get("subtype") == "stop_hook_summary":
+        errs = d.get("hookErrors")
+        return isinstance(errs, list) and bool(errs)
+    return is_hook_feedback(d)
+
+
 def is_stub(text: str) -> bool:
     """Whether a reply is the stub and nothing a reader needs: `No response requested.` (or its Korean form, STUB_KO) and, besides it, only the footer a Stop hook has the session
     append, in its known shapes: `Write-up: none` (then end of line, or `,`/`:` and a reason); `Board: no change|updated` (same ending); a bare
@@ -202,8 +219,7 @@ class Keeper:
             e = CT.classify_user(d)
             if e is None:
                 return []
-            hook = d.get("type") == "user" and d.get("isMeta") is True and d.get("origin") is None     # the feedback line is a meta user line with no origin
-            if hook and e["by"] == "other" and e.get("cont") and e["text"].startswith(CT._CONTINUATION_TEXT):
+            if is_hook_feedback(d, e):
                 self.pending = []
                 return []
         return self.flush()

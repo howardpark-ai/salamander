@@ -12,7 +12,7 @@ Cause, by count of the 19 arrived rows:
 The fix:
 - `stripfacts` marks a reply `void: true` when it has no words to draw (empty, or `chatkeep.is_stub`), the one place that decides it.
 - `stripproject`: void replies are no answer. A digesting turn whose replies at or after the end are all void gives no row; a void reply before the end already did not count. A turn with a void and a real reply uses the real one.
-- `ARRIVED_KEEP = 2 h`: an arrived row leaves that long after its answer was written (a row whose reply is drawn still closes and shows Answered for 10 minutes; the 24 h `KEEP_OPEN` on a message stays for the other states).
+- `ARRIVED_KEEP = 2 h`: an arrived row leaves that long after its answer was written (a row whose reply is drawn still closes and shows Answered for a minute; the 24 h `KEEP_OPEN` on a message stays for the other states).
 - `stripsource.ROWS_MAX = 8`: rows come newest first and at most 8.
 
 Live data after the fix, computed in-process from the same files: 1 row (the one working row), 0 arrived; 84 of 280 replies in the facts are void.

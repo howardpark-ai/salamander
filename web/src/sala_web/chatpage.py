@@ -316,10 +316,13 @@ def held_by_ready(lines: list[dict], path: Path | None, strict: bool, cache: dic
     before the line was marked ready is not this line's and is not held. `strict` is kept for the callers' signature: the thread always needs a stop reason,
     and so does ready_hit.
 
+    Stored-rows mode only: with SALA_WEB_STRIP_SOURCE=facts (config.strip_source) the strip rows are computed and carry no `ready`, so no row is drawn and
+    nothing can be tapped; a stored line holds nothing there, and the reply reaches the chat.
+
     A stated choice: this hold is the CHAT's alone. The raw transcript viewer routes (/api/s/{pid}/transcript, /api/sleeping/{name}/transcript) and search
     text are the full-transcript view and stay unfiltered; the thread and its `?entry=` read (chatthread.entry_answer) honor the hold."""
     out: set[str] = set()
-    if path is None:
+    if path is None or CFG.strip_source() == "facts":
         return frozenset()
     for r in lines:
         if "ready" in r and "done" not in r:

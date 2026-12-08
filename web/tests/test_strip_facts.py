@@ -461,3 +461,97 @@ def test_a_reply_with_no_words_is_marked_void_and_makes_no_arrived_row(tmp_path)
     f = read(p)
     assert [(r["uuid"], bool(r.get("void"))) for r in f["replies"]] == [("a2", True), ("a3", True), ("a4", False)]
     assert SP.project(f, T0 + 60) == []        # the digesting turn said nothing: no row, not arrived
+
+
+FEEDBACK = "Stop hook feedback:\n[hook]: not yet"
+
+
+def feedback(uuid, sec):
+    return user(uuid, sec, FEEDBACK, origin=None, isMeta=True)
+
+
+def summary(uuid, sec, errors):
+    return {"type": "system", "subtype": "stop_hook_summary", "uuid": uuid, "timestamp": iso(sec), "isSidechain": False, "hookErrors": errors}
+
+
+def voids(f):
+    return [(r["uuid"], bool(r.get("void"))) for r in f["replies"]]
+
+
+def test_a_reply_a_stop_hook_refused_is_void(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, say("a long answer")),
+        feedback("f1", 4),
+        feedback("f2", 4.1),
+        summary("s1", 4.2, ["not yet"]),
+        assistant("a2", 5, say("a second answer")),
+    ])
+    assert voids(read(p)) == [("a1", True), ("a2", False)]
+
+
+def test_the_walk_takes_a_summary_line_with_errors_as_a_refusal():
+    w = SF._Walk()
+    w.feed([user("h", 0, "go"), assistant("a1", 1, say("answer")), summary("s1", 2, ["not yet"])])     # the file reader drops system lines; a walk fed them directly keeps the rule
+    assert voids(w.facts()) == [("a1", True)]
+
+
+def test_an_unrefused_reply_is_not_void(tmp_path):
+    p = write(tmp_path / "t.jsonl", [user("h", 0, "go"), assistant("a1", 1, say("answer")), user("h2", 2, "next"), assistant("a2", 3, say("more"))])
+    assert voids(read(p)) == [("a1", False), ("a2", False)]
+
+
+def test_a_passed_hook_does_not_void_the_reply():
+    w = SF._Walk()
+    w.feed([user("h", 0, "go"), assistant("a1", 1, say("answer")), summary("s1", 2, []), summary("s2", 2.1, None)])
+    assert voids(w.facts()) == [("a1", False)]
+
+
+def test_only_the_reply_before_the_refusal_is_void(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, say("first")),
+        assistant("a2", 2, use("toolu_1", "Bash", command="ls"), "tool_use"),
+        assistant("a3", 3, say("second")),
+        feedback("f1", 4),
+    ])
+    assert voids(read(p)) == [("a1", False), ("a3", True)]
+
+
+def test_a_refusal_after_other_lines_voids_nothing(tmp_path):
+    p = write(tmp_path / "t.jsonl", [user("h", 0, "go"), assistant("a1", 1, say("answer")), user("h2", 2, "next"), feedback("f1", 3)])
+    assert voids(read(p)) == [("a1", False)]
+
+
+def test_a_refusal_in_a_later_feed_voids_the_earlier_reply(tmp_path):
+    p = write(tmp_path / "t.jsonl", [user("h", 0, "go"), assistant("a1", 1, say("answer"))])
+    cache: dict = {}
+    first = read(p, cache=cache)
+    assert voids(first) == [("a1", False)]
+    _append(p, [feedback("f1", 4)])
+    assert voids(read(p, cache=cache)) == [("a1", True)]
+    assert voids(first) == [("a1", False)]            # the snapshot read before is not changed
+    assert read(p, cache=cache) == read(p, cache={})
+
+
+def test_the_walk_marks_a_refusal_fed_apart_from_its_reply():
+    w = SF._Walk()
+    w.feed([user("h", 0, "go"), assistant("a1", 1, say("answer"))])
+    w.feed([summary("s1", 2, ["not yet"])])
+    assert voids(w.facts()) == [("a1", True)]
+
+
+def test_a_row_whose_first_reply_was_refused_pairs_to_the_next_real_reply(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, use("toolu_1", "Bash", run_in_background=True), "tool_use"),
+        user("n1", 2, notice("toolu_1"), origin="task-notification"),
+        assistant("a2", 3, say("a long digest")),
+        feedback("f1", 3.5),
+    ])
+    now = T0 + 60
+    rows = SP.project(read(p, now=now), now)
+    assert rows == []                      # its only reply was refused: no answer, so no row, as for a stub
+    _append(p, [assistant("a3", 4, say("the digest again"))])
+    rows = SP.project(read(p, now=now), now)
+    assert [(r.message, r.state, r.answer) for r in rows] == [("h", "arrived", "a3")]
