@@ -5,6 +5,7 @@
    page (an element, by selector) or a view (by the form of its address) and says when it is shown. It is the design's Keep / Advanced / Drop table as data:
 
      when "advanced"   shown with Advanced on, absent with it off
+     when "owner"      shown with Advanced on, and with it off too for the owner's own account (any other account's page is marked data-owner="0", and its api answers 403)
      when "never"      no state shows it (no row uses it today: the New session page, its quick form and the Session list are Advanced's, the owner's only)
 
    Absent is not in the page: with Advanced off the element is taken out of the document (`replaceWith` a comment that holds its place) and is put back, the same
@@ -35,23 +36,31 @@
     { name: "session-facts", kind: "element", at: "#menu-session", when: "advanced" },
     { name: "fleet-tools", kind: "element", at: "#v3-sec-fleet", when: "advanced" },
     { name: "pages-row", kind: "element", at: "#v3-go-pages", when: "advanced" },
-    { name: "overview-tabs", kind: "element", at: "#overview-pane .ov-bar", when: "advanced" },
+    // the Overview's tab bar holds the Usage analysis tab and its Reload, so it is shown wherever that is; the other tabs and their Reload buttons are Advanced's
+    { name: "overview-tabs", kind: "element", at: "#overview-pane .ov-bar", when: "owner" },
+    { name: "agents-tab", kind: "element", at: "#ov-tab-sessions", when: "advanced" },
+    { name: "schedules-tab", kind: "element", at: "#ov-tab-schedules", when: "advanced" },
+    { name: "machines-tab", kind: "element", at: "#ov-tab-machines", when: "advanced" },
+    { name: "schedules-reload", kind: "element", at: "#sc-reload", when: "advanced" },
+    { name: "machines-reload", kind: "element", at: "#mc-reload", when: "advanced" },
     { name: "agents-table", kind: "element", at: "#ov-agents", when: "advanced" },
     { name: "schedules-panel", kind: "element", at: "#ov-schedules", when: "advanced" },
     { name: "machines-panel", kind: "element", at: "#ov-machines", when: "advanced" },
-    { name: "usage-panel", kind: "element", at: "#ov-usage", when: "advanced" },
+    { name: "usage-panel", kind: "element", at: "#ov-usage", when: "owner" },
     { name: "schedules-view", kind: "view", at: "^#schedules$", when: "advanced" },
     { name: "machines-view", kind: "view", at: "^#machines$", when: "advanced" },
-    { name: "usage-view", kind: "view", at: "^#usage$", when: "advanced" },
+    { name: "usage-view", kind: "view", at: "^#usage$", when: "owner" },
     { name: "lane-view", kind: "view", at: "^#lane=", when: "advanced" },
     { name: "new-view", kind: "view", at: "^#new$", when: "advanced" },
     { name: "side-view", kind: "view", at: "^#side=", when: "advanced" },
     { name: "list-view", kind: "view", at: "^#list$", when: "advanced" },
   ];
-  // is a row shown, given the switch
-  const shown = (row, on) => row.when === "advanced" && on === true;
+  // is a row shown, given the switch and whether this is the owner's account (only a switch that is exactly on, and an owner that is exactly true, count)
+  const shown = (row, on, owner) => (row.when === "advanced" || row.when === "owner") && on === true || row.when === "owner" && owner === true;
   // the first view row an address falls under and is not shown: its row, or null
-  const closed = (view, on) => GATE.find((r) => r.kind === "view" && new RegExp(r.at).test(view) && !shown(r, on)) || null;
+  const closed = (view, on, owner) => GATE.find((r) => r.kind === "view" && new RegExp(r.at).test(view) && !shown(r, on, owner)) || null;
+  // the Overview's tab it opens on when its address names none: Agents, or with Advanced off the one tab left, Usage analysis (when this account has it)
+  const home = (on, owner) => (shown(GATE.find((r) => r.name === "agents-table"), on, owner) || !shown(GATE.find((r) => r.name === "usage-panel"), on, owner) ? "sessions" : "usage");
   // </gate-table>
 
   // <leave-closed> (the tests run what is between these two markers in node)
@@ -76,6 +85,7 @@
   }
 
   const on = () => { try { return state.prefs.v3Advanced === true; } catch { return false; } };
+  const owner = () => root.dataset.owner !== "0";   // the server marks the page of any account that is not the owner's (owner.py)
 
   /* ---- the Fleet tools group in the sidebar: put in the page now, so the gate takes it out like the rest ---- */
   const addr = window.SalaAddress;
@@ -131,7 +141,7 @@
       if (row.kind !== "element") continue;
       const h = keep(row), into = row.into && $(row.into);
       if (!h) continue;
-      if (shown(row, now)) {
+      if (shown(row, now, owner())) {
         if (into) { if (h.node.parentElement !== into) { into.append(h.node); I.apply(h.node); } }
         else if (!h.node.isConnected && h.mark.isConnected) { h.mark.replaceWith(h.node); I.apply(h.node); }   // a language change while it was out of the page did not reach it
       } else if (h.node.isConnected) {
@@ -150,14 +160,15 @@
   // app.js route(): the pieces of the page in step with the switch, then null to draw `view`, or the address to draw in its place
   function route(view) {
     sync();
-    return closed(view, on()) ? chatAddress() : null;
+    return closed(view, on(), owner()) ? chatAddress() : null;
   }
 
   // the switch in the menu changed (v3-menu.js saves it with savePrefs, which sets the page's copy at once): the page follows now, and leaves a view that closed
   document.addEventListener("change", (e) => {
     if (!e.target || e.target.id !== "v3-advanced") return;
     sync();
-    if (closed(window.SalaAddress.here(), on())) window.route();   // app.js: draws what route() above answers
+    const here = window.SalaAddress.here();
+    if (closed(here, on(), owner()) || here === "#sessions") window.route();   // app.js: draws what route() above answers; the Overview's own address opens on the tab that is left
   });
 
   // the Search page asks with the scope that holds background agents' messages too (search.py); the page's own request has none until this wrapper adds it
@@ -167,5 +178,5 @@
     return real(input, init);
   };
 
-  window.SalaV3Advanced = { route, fleet, daily: () => !on(), gate: GATE };
+  window.SalaV3Advanced = { route, fleet, daily: () => !on(), home: () => home(on(), owner()), gate: GATE };
 })();

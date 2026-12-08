@@ -3,9 +3,10 @@
 What is held (390 x 844 and 1280 x 800 where a width matters, against the real server with api/chat answered by a stand-in; the fleet is the chat session and
 nine others, as test_v3_rail_ui.py builds it):
   - Advanced off: the Chat / Terminal switch, the session's facts, the Shell button and its drawer, the Fleet tools group and the Pages row are not in the page
-    (not found by a selector: absent is not hidden), and the Overview has no tabs, no table and no schedules, machines or usage panel;
-  - Advanced on: each of them is in the page, the Shell button inside the Fleet tools group, and the Overview has its tabs and its table;
-  - a view only Advanced shows (Schedules, Machines, Usage, a lane's page) asked for with it off is replaced in place by the chat's or the Overview's address
+    (not found by a selector: absent is not hidden), and the Overview has no Agents, Schedules or Machines tab, no table and no schedules or machines panel; its tab
+    bar holds the Usage analysis tab alone and the panel is drawn and opens first (390 and 1280 px), for the owner's account; for any other account the bar and the panel are absent too;
+  - Advanced on: each of them is in the page, the Shell button inside the Fleet tools group, and the Overview has its four tabs and its table, opening on Agents;
+  - a view only Advanced shows (Schedules, Machines, a lane's page) asked for with it off is replaced in place by the chat's or the Overview's address
     with no new history entry; with it on the fleet views open, the New session page, the side page and the Session list among them (test_v3_new_session_list.py);
   - the menu's switch takes the pieces out and brings them back in place, with no reload, and the Shell button is the same node that went out; with a gated view
     open the switch off leaves it;
@@ -31,7 +32,6 @@ from helpers_v3_rail_ui import SESSIONS_STUB, add_peers, reap, save_advanced  # 
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 PIECES = ["#menu-view .tabs", "#menu-session", "#v3-sec-fleet", "#v3-go-pages"]
-OVERVIEW_PIECES = ["#overview-pane .ov-bar", "#ov-agents", "#sp-table", "#ov-schedules", "#ov-machines", "#ov-usage"]
 FOUND = "(sels) => sels.filter((s) => document.querySelector(s))"
 
 # api/overview with `window.__blocked` of its sessions needing input and no other (a stand-in over the answer the page reads)
@@ -87,20 +87,69 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage", "/new", "/list"))), got   # the last two are New session and the Session list, the page's own views
 
 
-def test_the_overview_has_no_tabs_table_or_panels_with_advanced_off_and_all_of_them_with_it_on(served, browser, monkeypatch):
-    page_at(browser, served, monkeypatch, "/v3/overview", False, ready="", scripts=[OVERVIEW_STUB % 0])
+OVERVIEW_OFF_ABSENT = ["#ov-tab-sessions", "#ov-tab-schedules", "#ov-tab-machines", "#sc-reload", "#mc-reload", "#ov-agents", "#sp-table", "#ov-schedules", "#ov-machines"]
+USAGE_PIECES = ["#overview-pane .ov-bar", "#ov-tab-usage", "#us-reload", "#ov-usage"]
+# the Usage analysis panel is drawn: its tab selected, the pane on that tab, the panel in view and inside the page's width
+USAGE_UP = """(() => {
+  const p = document.getElementById('ov-usage'), t = document.getElementById('ov-tab-usage'), b = p && p.getBoundingClientRect();
+  return !!p && !!t && document.getElementById('overview-pane').dataset.tab === 'usage' && t.getAttribute('aria-selected') === 'true' && p.getClientRects().length > 0
+    && b.width > 0 && b.left >= 0 && b.right <= innerWidth + 1;
+})()"""
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_overview_has_only_the_usage_analysis_with_advanced_off_and_all_four_tabs_with_it_on(served, browser, monkeypatch, size):
+    page_at(browser, served, monkeypatch, "/v3/overview", False, size, ready="", scripts=[OVERVIEW_STUB % 0])
     overview_up(browser)
-    assert found(browser, OVERVIEW_PIECES) == []
-    assert browser.evaluate("document.getElementById('sp-table') === null && document.getElementById('ov-n-agents') === null")
+    assert wait_for(browser, USAGE_UP, 20.0), browser.evaluate("[location.href, document.getElementById('overview-pane').dataset.tab]")
+    assert found(browser, OVERVIEW_OFF_ABSENT) == [], "Agents, Schedules and Machines are not in the page"
+    assert found(browser, USAGE_PIECES) == USAGE_PIECES
+    assert browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((a) => a.id)") == ["ov-tab-usage"]
+    assert browser.evaluate("document.getElementById('ov-n-agents') === null")
     assert browser.evaluate("document.querySelectorAll('#overview-pane .sp-head').length") > 0, "the Overview's cards and head stay"
-    page_at(browser, served, monkeypatch, "/v3/overview", True, ready="", scripts=[OVERVIEW_STUB % 0], peers=False)
+    assert browser.evaluate("[...document.querySelectorAll('#v3-screens a')].map((a) => a.id)") == ["v3-go-chat", "v3-go-overview"], "no sidebar entry is added"
+    assert browser.evaluate("document.getElementById('v3-sec-fleet') === null"), "the Fleet tools group stays Advanced's"
+    assert browser.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), "no sideways scroll"
+    page_at(browser, served, monkeypatch, "/v3/overview", True, size, ready="", scripts=[OVERVIEW_STUB % 0], peers=False)
     overview_up(browser)
     assert wait_for(browser, "document.querySelectorAll('#sp-table tbody tr').length >= 1", 20.0)
-    assert found(browser, OVERVIEW_PIECES[:3]) == OVERVIEW_PIECES[:3]
+    all_four = [*OVERVIEW_OFF_ABSENT, *USAGE_PIECES]
+    assert found(browser, all_four) == all_four
+    assert browser.evaluate("[...document.querySelectorAll('#overview-pane .ov-tab')].map((a) => a.id)") == ["ov-tab-sessions", "ov-tab-schedules", "ov-tab-machines", "ov-tab-usage"]
+    assert browser.evaluate("document.getElementById('overview-pane').dataset.tab") == "sessions", "with Advanced on the Overview opens on Agents as before"
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_the_usage_address_opens_the_usage_analysis_with_advanced_off(served, browser, monkeypatch, size):
+    page_at(browser, served, monkeypatch, "/v3/usage", False, size, ready="")
+    assert wait_for(browser, f"location.pathname.endsWith('/usage') && document.body.classList.contains('overview-open') && {USAGE_UP}", 20.0), browser.evaluate("location.href")
+    assert found(browser, OVERVIEW_OFF_ABSENT) == []
+    assert browser.evaluate("history.length") <= 2, "the address was not rewritten"
+
+
+def test_switching_advanced_off_on_the_agents_tab_lands_on_the_usage_analysis(served, browser, monkeypatch):
+    page_at(browser, served, monkeypatch, "/v3/overview", True, ready="", scripts=[OVERVIEW_STUB % 0])
+    overview_up(browser)
+    assert wait_for(browser, "document.getElementById('overview-pane').dataset.tab === 'sessions' && !!document.getElementById('ov-agents')", 20.0)
+    flip(browser)
+    assert wait_for(browser, USAGE_UP, 20.0), browser.evaluate("document.getElementById('overview-pane').dataset.tab")
+    assert found(browser, OVERVIEW_OFF_ABSENT) == []
+    flip(browser)
+    assert wait_for(browser, "!!document.getElementById('ov-tab-sessions') && !!document.getElementById('ov-agents')", 20.0)
+
+
+def test_for_an_account_that_is_not_the_owner_the_overview_has_no_usage_analysis_and_its_address_closes(served, browser, monkeypatch):
+    add_peers(served)
+    save_advanced(served, False)   # saved as the owner, before the list is set: the prefs api answers 403 to any other account
+    monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it: the usage api answers 403 for it
+    open_at(browser, served, monkeypatch, "/v3/usage", DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready="")
+    assert wait_for(browser, f"{LEFT} && document.documentElement.dataset.ui === 'v3'", 20.0), browser.evaluate("location.href")
+    assert browser.evaluate("document.documentElement.dataset.owner") == "0"
+    assert found(browser, [*OVERVIEW_OFF_ABSENT, *USAGE_PIECES]) == []
 
 
 # ── the views ────────────────────────────────────────────────────────────────
-GATED = ["/v3/schedules", "/v3/machines", "/v3/usage", "/v3/lane/api", "/v3/new", "/v3/side", "/v3/list"]
+GATED = ["/v3/schedules", "/v3/machines", "/v3/lane/api", "/v3/new", "/v3/side", "/v3/list"]
 LEFT = "!/^\\/(schedules|machines|usage|lane|new|side|list)(\\/|$)/.test(location.pathname)"
 
 
@@ -110,7 +159,7 @@ def test_a_gated_view_asked_for_with_advanced_off_is_replaced_in_place_by_the_ch
     assert wait_for(browser, f"{LEFT} && document.documentElement.dataset.ui === 'v3'", 20.0), browser.evaluate("location.href")
     assert wait_for(browser, "document.body.classList.contains('overview-open') || document.getElementById('chat-pane').getClientRects().length > 0", 20.0)
     assert browser.evaluate("history.length") <= 2, "the address was rewritten in place: Back does not return to the closed view"
-    assert browser.evaluate("document.querySelector('#ov-schedules, #ov-machines, #ov-usage')") is None
+    assert browser.evaluate("document.querySelector('#ov-schedules, #ov-machines')") is None
 
 
 @pytest.mark.parametrize("path, pane", [("/v3/schedules", "#ov-schedules"), ("/v3/machines", "#ov-machines"), ("/v3/usage", "#ov-usage")])
