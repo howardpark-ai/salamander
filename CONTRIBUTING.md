@@ -17,7 +17,7 @@ does not have.
    no session name (*Clean commit and PR text*, below):
    `git worktree add ../salamander-<topic> -b <topic>` (for example `pr-flow`).
    Each session works in its own worktree, so two sessions never share a working tree, and none works in `~/salamander`.
-2. **The suites run before the PR** (below) **and again on the PR itself** (`.github/workflows/tests.yml`, on GitHub's hosted runners;
+2. **The suites run before the PR** (below) **and again on the PR itself** (`.github/workflows/tests.yml`, on GitHub's hosted runners or ours, *CI* below;
    a change under `web/` alone runs the web app's tests instead, *CI* below). A change to
    behaviour comes with its check in a suite. A change to an interface with stackshot (a path, a file's keys, a CLI's
    arguments or exit codes, a route) bumps `contract-version` in `docs/stackshot-contracts.md` and adds its changelog line.
@@ -508,11 +508,13 @@ Part files are plainly not code, so `tests/suites.map` lists them as `none`: a c
 
 ## CI
 
-CI runs on GitHub's hosted runners unless a maintainer routes it elsewhere. `web-shard`, `fast-check`, `pr-title-version` and `gate` have
+CI runs on GitHub's hosted runners unless a maintainer routes it elsewhere. `fast-check`, `pr-title-version` and `gate` have
 `runs-on: ubuntu-latest` and `smoke-macos` has `macos-latest`. The heavy jobs (`tests.yml`'s `suites-shard`, `smoke.yml`'s `smoke-linux`) read the
-repository variable `HEAVY_RUNNER`, and the light ones (`tests.yml`'s `changes`, `suites` and `web`, `clean-text.yml`'s `clean-text`) read
-`LIGHT_RUNNER`: each a JSON list of runner labels, set while a self-hosted runner of that kind is online. Unset or empty, the job runs on
-`ubuntu-latest`, and a pull request from a fork always does, as does every merge-queue entry (GitHub's queue, event `merge_group`, or a push to `queue/**`), so a fork's pull request and an outside contributor's run CI with nothing to configure. The suites are written against Ubuntu 26.04's tmux 3.6
+repository variable `HEAVY_RUNNER`, the light ones (`tests.yml`'s `changes`, `suites` and `web`, `clean-text.yml`'s `clean-text`) read
+`LIGHT_RUNNER`, and `web-shard`, which needs ttyd and Chrome, reads `WEB_RUNNER`: each a JSON list of runner labels, set while a self-hosted runner of that kind is online. Unset or empty, the job runs on
+`ubuntu-latest`, and a pull request from a fork always does, so a fork's pull request and an outside contributor's run CI with nothing to configure.
+A merge-queue entry (GitHub's queue, event `merge_group`, or a push to `queue/**`) runs `tests.yml`'s `changes`, `suites-shard`, `suites`, `web-shard` and `web` on the variable `QUEUE_RUNNER`:
+our reserved queue runners while 2 or more of them are free, else hosted. (`smoke.yml` and `clean-text.yml` still run a queue entry hosted.) The suites are written against Ubuntu 26.04's tmux 3.6
 (`hosted-setup.sh` warns on another). A hosted runner runs two suites per CPU at once, not all of them.
 
 A hosted runner is a bare image, so a job that needs tools asks the local action `.github/actions/hosted-tools` (every step asks
@@ -522,7 +524,7 @@ A hosted runner is a bare image, so a job that needs tools asks the local action
 |---|---|
 | `changes`, `clean-text` | nothing (git, bash, gh and python3 are on the image) |
 | `suites-shard` (each of the two shards; the `suites` gate installs nothing) | Python 3.14 (`actions/setup-python`), uv (`astral-sh/setup-uv`, its cache keyed on `web/uv.lock`), tmux and lsof (apt), then `uv sync --frozen` in `web/` for `tests/neutral-install.sh`'s offline web check |
-| `web-shard` (each of the six shards; the `web` gate installs nothing) | Python 3.14, uv, tmux (apt), ttyd 1.7.7 (the release's static binary, its sha256 pinned in `.github/scripts/hosted-setup.sh`), and a check that the image's Google Chrome is there (a missing browser fails the job; the page tests would otherwise skip and read as a pass) |
+| `web-shard` (each of the six shards; the `web` gate installs nothing) | Python 3.14, uv, tmux (apt), ttyd 1.7.7 (the release's static binary, its sha256 pinned in `.github/scripts/hosted-setup.sh`), and a check that the image's Google Chrome is there (a missing browser fails the job; the page tests would otherwise skip and read as a pass). On any other runner the action installs nothing, and the job's own step fails it when ttyd or a Chrome is missing |
 | `smoke-linux` | tmux and lsof |
 
 `.github/scripts/hosted-setup.sh <tmux|lsof|ttyd|chrome>...` does the installing and exits 0 at once unless the runner sets
