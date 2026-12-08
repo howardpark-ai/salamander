@@ -500,3 +500,11 @@ def test_row_text_is_built_only_for_the_rows_that_are_drawn(monkeypatch):
     assert [(r.message, r.text, r.state) for r in rows] == [("live", "still on it", "open")]
     assert "answered long ago" not in cuts                      # closed and past the answered line: no text built
     assert sorted(cuts) == ["  \n ", "still on it"]               # a blank message is judged by its text, as before: no row
+
+
+def test_a_reply_with_no_uuid_is_not_drawn_and_does_not_raise():
+    nameless = {"ts": at(4.2), "turn": "n1"}
+    f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 0.5, "m1", "bash")], ends=[end("tu1", 4, "n1")],
+              replies=[nameless], drawn=[{"ts": at(10)}])        # a drawn line with no uuid too: None must not match
+    assert [(r.state, r.answer) for r in SP.project(f, at(30))] == [("arrived", "")]
+    assert [(r.state, r.answer) for r in SP.project(f, at(0) + SP.KEEP_OPEN + 1)] == [("closed", "")]
