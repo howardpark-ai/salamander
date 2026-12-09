@@ -204,7 +204,7 @@ jobs:
           # No runner starts every suite at once (run.sh's default): that starved the timing checks on a hosted runner (a first trial
           # failed eight suites on clocks and waits alone) and on a shared self-hosted one, where two shards on one host ran their suites
           # at 3.2 to 3.7 times the recorded times and six suites failed on clocks. Every runner runs two suites per CPU at a time.
-          j=(-j "$(( $(nproc) * 2 ))"); echo "at most  suites at once"
+          j=(-j "$(( $(nproc) * 2 ))"); echo "at most ${j[1]} suites at once"
           if [ -n "$SUITES" ] && [ "$SUITES" != all ]; then
               echo "suites for this change: $SUITES"; bash tests/run.sh "${j[@]}" --shard "$SHARD/$SHARDS" $SUITES
           else
