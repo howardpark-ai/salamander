@@ -11,7 +11,7 @@ second list is what the chat session has promised to report back and has not yet
   - a row: the topic as plain text (no id, no link, no name) and, on the first line above it, its time since in the page's own relative words ("3 min ago",
     a small muted label; amber past 3 hours, red past 24), no "new" tag; the title shrinks with an ellipsis (1280, 390, 360 px; 44 px on a
     touch screen); the exact time is on the row's tooltip; the late count over the list; with nothing in progress the tab is a quiet 0 and the list says so; with both lists empty the bar stays, both tabs reading 0;
-  - a line the session marks done leaves this list like any other session's line (test_chat_motion_done.py), and the count and the dot
+  - a line the session marks done leaves this list like any other session's line, and the count and the dot
     follow; nothing of the lines is drawn anywhere else in the strip;
   - the list's help line is behind a (?) in the bar, there only while that list is open: a button with an accessible name and aria-expanded, a press shows the line in a
     small box under the bar and a second press, a press anywhere else, Escape, and the list closing or the other tab opening shut it; a read leaves it as it is; it is
@@ -45,7 +45,6 @@ import pytest
 
 from conftest import NAME, transcript_file
 from helpers_board_items_ui import wait_for
-from test_chat_motion_done import write_motion
 from helpers_v3_strip_ui import cap_lists
 from helpers_chat_session_view_ui import DESKTOP, MEASURE, MEASURE_PARITY, SIZES, URL, WORD, api_chat, check, code_transcript, drawer_open, open_page
 from helpers_chat_onit_ui import (
@@ -487,32 +486,6 @@ def test_the_help_line_stays_inside_the_window_wraps_and_adds_no_sideways_scroll
     got = browser.evaluate(WIDE)
     assert got["doc"][0] <= got["doc"][1] and got["body"][0] <= got["body"][1] and got["pane"][0] <= got["pane"][1] and got["over"] == [] and got["wide"] == [] and got["outRow"] == [], (where, got)
     check(browser.evaluate(MEASURE), where)
-
-
-# ── the app's own answer ─────────────────────────────────────────────────────
-def read_until(browser, expr: str, timeout: float = 20.0) -> bool:
-    """The page reads api/chat again and again until `expr` holds."""
-    end = time.time() + timeout
-    while time.time() < end:
-        browser.evaluate("loadChatMarks(); ''")
-        if wait_for(browser, expr, 0.5):
-            return True
-    return False
-
-
-@pytest.mark.parametrize("size", SIZES)
-def test_the_sessions_own_lines_reach_the_tab_and_a_done_one_leaves(served, browser, monkeypatch, size):
-    path = served["settings"].motion_dir / f"{NAME}.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    late, fresh = line("research on X", 30 * DAY), line("research on Y")
-    path.write_text(json.dumps({"v": 1, "lines": [late, fresh]}))
-    open_page(browser, served, monkeypatch, size, hash_=v3())
-    assert read_until(browser, f"!!{ONIT_TAB} && {ONIT_TAB}.textContent.trim() === 'On it · 2'"), state(browser)
-    click(browser, ONIT_TAB)
-    assert [r["title"] for r in browser.evaluate(ROWS)["rows"]] == ["research on X", "research on Y"] and state(browser)["dot"]
-    path.write_text(json.dumps({"v": 1, "lines": [fresh]}))
-    assert read_until(browser, f"{ONIT_TAB}.textContent.trim() === 'On it · 1'"), state(browser)
-    assert [r["title"] for r in browser.evaluate(ROWS)["rows"]] == ["research on Y"] and not state(browser)["dot"]
 
 
 # ── only the chat session ────────────────────────────────────────────────────

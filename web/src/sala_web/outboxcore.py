@@ -2,8 +2,8 @@
 
 `outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED, tick_s, gap_s, give_up_s, pulled_back)` returns
 `(session_named, view, readiness, release, track, box_kept, box_emptied, pump_name, outbox_loop)`: the nine that create_app's routes, `_enqueue` and the lifespan
-still use (`_session_named`, `_view`, `_readiness`, `_release`, `_track`, `_box_kept`, `_box_emptied`, `_pump_name`, `outbox_loop`). `_outcome`, `_hold`, `_pump_all`
-and `_settle_taps` moved with them and stay inside this function, as they were inside create_app. The helpers of create_app that other routes also use stay there and
+still use (`_session_named`, `_view`, `_readiness`, `_release`, `_track`, `_box_kept`, `_box_emptied`, `_pump_name`, `outbox_loop`). `_outcome`, `_hold` and `_pump_all`
+moved with them and stay inside this function, as they were inside create_app. The helpers of create_app that other routes also use stay there and
 are passed in under their old names: `_live_and_sleeping`, `_own_pane`, `upload_path`, and the send core's `_send_locked` and `NOT_SUBMITTED` (sendcore.py).
 `tick_s`, `gap_s`, `give_up_s` and `pulled_back` are getters that return app.py's OUTBOX_TICK, OUTBOX_GAP, OUTBOX_GIVE_UP and PULLED_BACK at each use, so a test that
 sets one on `app` still takes effect. `st` is the shared state (outbox, send_locks, pump_locks, last_sent, track_seen, outbox_kick, shutting_down); no lock, cache
@@ -21,7 +21,6 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
 from . import modbox as MB
-from . import motion as MO
 from . import outbox as OB
 from . import sessions as S
 from . import tmuxio as T
@@ -204,7 +203,6 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
         took = set(OB.delivered_ids([e for e in queued if e not in old], rows)) | set(OB.delivered_ids(old, rows))
         for mid in took:
             st.outbox.update(name, mid, state=OB.DELIVERED)
-        await _settle_taps(name, took)
         waiting = [e for e in queued if e["id"] not in took and e["id"] not in dead and e.get("sentAt")]
         if waiting:     # one that was pulled back into the input line (an Up nothing here accounted for) is in no queue: told, with its text
             ops = await run_in_threadpool(OB.read_ops, path, min(e["sentAt"] for e in waiting))
@@ -246,14 +244,4 @@ def outbox_core(st, settings, _live_and_sleeping, _own_pane, upload_path, _send_
                 pass
             st.outbox_kick.clear()
 
-    async def _settle_taps(name: str, mids) -> None:
-        """A ready row's line leaves the list once the session has read the turn its tap sent (a cancel before that leaves the row where it was)."""
-        for mid in mids:
-            e = st.outbox.get(name, mid)
-            r = e.get("reply") if e else None
-            if r and r.get("ready"):
-                try:
-                    await run_in_threadpool(MO.confirm, settings.motion_dir, name, r["text"], r["at"])
-                except OSError as ex:   # the row is left out by the outbox's own entry (chatpage.assemble) until the line can be removed
-                    log.warning("outbox: %s: the ready line tapped was not removed: %s", name, type(ex).__name__)
     return _session_named, _view, _readiness, _release, _track, _box_kept, _box_emptied, _pump_name, outbox_loop

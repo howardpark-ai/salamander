@@ -1,11 +1,11 @@
 """The same item number on two boards, in every form a line can store it: which board the strip row, the item sheet's read and the sheet's link name.
 
 The case: a home item 77 ("Home 77") and a dev item 77 ("Dev 77"), where the dev board numbers its items both `s77` (today) and `77` (after
-its letter is dropped). A line stored with `--item` is kept as given (motion.py), and what each stored form opens must be that form's board, never the
-other board's item of the same digits. Held, against two stand-ins for the boards' client APIs (fake_stackshot.py) and a boards file, by the real app:
-  - the strip's row (chatpage.with_item) of each stored form (`demo-dev#s77`, `s77`, `demo-dev#77`, `demo#77`, and a bare `77`, which is the home board by
-    design: a bare number is the home board's item, in its older `board` form) names the right board's page address and carries the reference the sheet reads by;
-  - the sheet's read (GET /api/v3/item/77?ref=...) with the reference the row carries answers that board's own item, and the other board's stand-in sees no request;
+its letter is dropped). What each form of an item id opens must be that form's board, never the other board's item of the same digits. Held, against two
+stand-ins for the boards' client APIs (fake_stackshot.py) and a boards file, by the real app:
+  - each form (`demo-dev#s77`, `s77`, `demo-dev#77`, `demo#77`, and a bare `77`, which is the home board by design: a bare number is the home board's item, in
+    its older `board` form) names the right board's page address and carries the reference the sheet reads by;
+  - the sheet's read (GET /api/v3/item/77?ref=...) with the reference the item carries answers that board's own item, and the other board's stand-in sees no request;
   - the sheet's "Open on the board" address (the row's url, and the route's page address) is under the matching board's web address;
   - a line of a dev reference whose `ref` is not passed to the sheet is read on the home board (the documented fallback: the number alone is the home board's), and
     the page address built from the home web address alone drops the board name (`demo-dev#77` is `/items/77`); both are written down here, not changed.
@@ -75,16 +75,18 @@ def read(w, ref: str | None):
 
 
 def row(form: str) -> dict:
-    return CP.with_item({"text": "t", "at": 1, "item": form}, {}, HOME_WEB)["item"]
+    """What the sheet is given for an item written in `form`: the page address of its board, and its own reference when the board is not the home one."""
+    route = IR.boards(HOME_WEB).route(IR.parse(B.shown_id(form)))
+    return {"url": route.page_url(), **({"ref": form} if route.board is not None else {})}
 
 
 @pytest.mark.parametrize("form", FORMS)
-def test_the_strip_row_of_each_stored_form_names_its_boards_page_and_reference(two, form):
+def test_each_form_names_its_boards_page_and_reference(two, form):
     which, _id, page, ref = FORMS[form]
     r = row(form)
     assert r["url"] == f"{WEB[which]}/items/{page}", r
     assert r.get("ref") == ref, r
-    assert ("ref" in r) == (which == "dev")      # the home board's rows carry no reference: the sheet reads the number there
+    assert ("ref" in r) == (which == "dev")      # the home board's items carry no reference: the sheet reads the number there
 
 
 @pytest.mark.parametrize("form", FORMS)
@@ -153,12 +155,3 @@ def test_the_fallback_list_row_of_another_board_carries_its_id_as_the_reference_
     got = CP.waiting(FEED)
     assert got == [{"id": "demo#77", "subject": "Home 77", "url": HOME_WEB + "/items/77"},
                    {"id": "demo-dev#77", "subject": "Dev 77", "url": DEV_WEB + "/items/77", "ref": "demo-dev#77"}]
-
-
-def test_a_known_item_of_another_board_in_the_second_list_carries_the_reference_and_a_home_item_keeps_its_shape(two):
-    known = {"demo#77": HOME_WEB + "/items/77", "demo-dev#77": DEV_WEB + "/items/77", "demo-dev#s5": DEV_WEB + "/items/s5", "s9": HOME_WEB + "/items/s9"}
-    item = lambda form: CP.with_item({"text": "t", "at": 1, "item": form}, known, HOME_WEB)["item"]
-    assert item("demo-dev#77") == {"id": "demo-dev#77", "url": DEV_WEB + "/items/77", "ref": "demo-dev#77"}
-    assert item("demo-dev#s5") == {"id": "demo-dev#s5", "url": DEV_WEB + "/items/s5", "ref": "demo-dev#s5"}
-    assert item("demo#77") == {"id": "demo#77", "url": HOME_WEB + "/items/77"}
-    assert item("s9") == {"id": "s9", "url": HOME_WEB + "/items/s9", "ref": "s9", "home": True}   # a home letter id: unchanged

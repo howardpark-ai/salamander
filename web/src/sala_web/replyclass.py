@@ -1,7 +1,7 @@
 """What the Stop hook recorded about each turn's end: a "pre-answer" (an open strip line or background work was still there) or an "answer".
 
 `sala hook stop` (lib/hook.sh, THE REPLY CLASS) appends one JSON line per turn to <state>/replyclass/<session id>.jsonl:
-{"v": 1, "session": str, "at": epoch seconds, "open_lines": int, "background": int, "class": "pre-answer" | "answer"}. This module only reads it.
+{"v": 1, "session": str, "at": epoch seconds, "background": int, "class": "pre-answer" | "answer"}. This module only reads it.
 readyauto.py asks it for the answer gate. A missing or damaged file reads as no record, never as an error.
 """
 
@@ -41,7 +41,7 @@ def records(session_id: str, folder: Path | None = None) -> list[dict]:
         except ValueError:
             continue
         if (isinstance(r, dict) and r.get("class") in CLASSES and isinstance(r.get("at"), int) and not isinstance(r.get("at"), bool)
-                and isinstance(r.get("open_lines"), int) and isinstance(r.get("background"), int)):
+                and isinstance(r.get("background"), int)):
             out.append(r)
     out.sort(key=lambda r: r["at"])
     return out

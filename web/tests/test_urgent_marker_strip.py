@@ -14,7 +14,6 @@ import shutil
 
 import pytest
 
-from sala_web import chatanswer as CA
 from sala_web import chatturns as CT
 from sala_web import readyauto as RA
 from test_chatkeep import texts, whole
@@ -125,11 +124,10 @@ def test_detection_reads_the_raw_text_as_before(tmp_path):
     assert mark.sub("", CT.unlabeled(full), count=1).strip() == f"urgent: {REASON}\nThe build is red."
     assert mark.match("[for owner]: text") and mark.match("[FOR The Owner] text") and not mark.match("[for Someone] text")
     assert mark.sub("", f"[for {OWNER}]: urgent: {REASON}", count=1) == f"urgent: {REASON}"      # the mark rule does not know the urgent word
-    # the turn: last_message, the label, the answer gate (visible_reply) read the raw text
+    # the turn: last_message and the label read the raw text
     for reply in (only, full):
         turns = CT.build_turns([peer("Another Claude session sent a message:\nfrom: chat-other\n\nItem 7 changed.", 1), assistant(reply, 2)])
         msg = CT.last_message(turns, OWNER)
         assert msg is not None and msg["by"] == "reply"
-        assert CA.visible_reply(turns[0], mark) is not None
         assert CT.label_of(turns[0]) == ("answer" if reply == full else None)
         assert turns[0].replies[-1]["text"] == reply      # the turn keeps the raw text

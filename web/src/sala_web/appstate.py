@@ -27,7 +27,6 @@ from . import outbox as OB
 from . import previewpanel as CVP
 from . import projpick as PP
 from . import quota as Q
-from . import readyauto as RA
 from . import schedules as SCH
 from . import sessions as S
 from . import spawn as SP
@@ -116,5 +115,3 @@ class AppState:
         self.vouching = VCH.Vouching(settings.sala_state_dir / VCH.FILE_NAME, VCH.make_poster(settings.stackshot_url))
         self.vouch_paths: dict[tuple[str, str], Path] = {}
         self.vouch_stop = asyncio.Event()
-        self.ready_marker = RA.Marker(settings.state_dir / "ready-auto.json")
-        self.ready_stop = asyncio.Event()

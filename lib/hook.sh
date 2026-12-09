@@ -60,10 +60,10 @@
 # ARTIFACT WATCH, which holds the wording and the labels).
 #
 # THE REPLY CLASS: beside the busy record, `stop` appends one JSON line to <state>/replyclass/<session id>.jsonl: {"v": 1, "session", "at" (epoch s),
-# "open_lines" (the session's open `sala motion` lines, read by the registry row's name), "background" (background_tasks + session_crons), "class":
-# "pre-answer" when either is above 0, else "answer"}. Written whole to a temporary file and renamed; lines and files older than 14 days are dropped
+# "background" (background_tasks + session_crons), "class": "pre-answer" when background is above 0, else "answer"}. A record of an older hook also holds
+# "open_lines" (a count of stored lines); nothing reads it. Written whole to a temporary file and renamed; lines and files older than 14 days are dropped
 # on the write; a file keeps its last 500 records (only its last 256 KB is read, bytes-safe, a bad line is skipped) and a temporary file a crash left goes after
-# a day. The open lines are counted by lib/motion.py load(), the reader of the strip (clean_text, an int `at`, 64 lines at most). No registry row (no name) or no background_tasks: no record. web/src/sala_web/replyclass.py reads it (the answer gate, web/src/sala_web/readyauto.py).
+# a day. No registry row (no name) or no background_tasks: no record. web/src/sala_web/replyclass.py reads it (the answer gate, web/src/sala_web/readyauto.py).
 #
 # THE FLIP, measured on 2.1.294 with a throwaway `claude -p`: the hook runs BEFORE the registry row flips to idle. At hook
 # time the row still says busy, stamped at the turn's start; it flips once every Stop hook has returned (0.2 s later with one
@@ -414,14 +414,10 @@ tmp = os.path.join(bd, ".%s.%s" % (sid, ident))
 with open(tmp, "w") as fh: fh.write("\n".join(body) + "\n")
 os.replace(tmp, os.path.join(bd, sid))
 try:                                                 # THE REPLY CLASS: one record per Stop, for the chat's answer gate (G2); any error leaves the hook as it was
-    import importlib.util
-    kd = os.path.join(sd, "replyclass"); now = int(time.time()); nlines = None
-    spec = importlib.util.spec_from_file_location("sala_motion", os.path.join(os.environ["SALA_ROOT"], "lib", "motion.py")); MO = importlib.util.module_from_spec(spec); spec.loader.exec_module(MO)
-    if isinstance(rname, str) and MO.NAME_RE.fullmatch(rname):   # the strip lines are the session's by NAME; motion.py load() is the one reader that counts them
-        nlines = len(MO.load(os.path.join(os.environ.get("SALA_MOTION_DIR") or os.path.join(sd, "motion"), rname + ".json")))
-    if nlines is not None:                           # the lines are not known without the name: no record, as with no background_tasks
+    kd = os.path.join(sd, "replyclass"); now = int(time.time())
+    if isinstance(rname, str) and rname:             # no registry row name: no record, as with no background_tasks
         bg = len(tasks) + len(crons)
-        rec = {"v": 1, "session": sid, "at": now, "open_lines": nlines, "background": bg, "class": "pre-answer" if nlines > 0 or bg > 0 else "answer"}
+        rec = {"v": 1, "session": sid, "at": now, "background": bg, "class": "pre-answer" if bg > 0 else "answer"}
         os.makedirs(kd, exist_ok=True)
         keep = now - 14 * 86400; path = os.path.join(kd, sid + ".jsonl"); old = []; MAXREC = 500
         try:                                         # only the tail is read (a record is ~150 bytes), so a file of any size costs the same; bytes-safe: a bad line is skipped

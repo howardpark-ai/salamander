@@ -506,7 +506,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .back-row.tapped { --bar: var(--muted); cursor: default; }
 #chat-strip-wait .back-row .tap-cancel { grid-column: 6; grid-row: 1; align-self: center; }   /* the turn has no bubble: its Cancel is on the row, at the end of the first line */
 #chat-strip-wait .back-state.tapped { font-weight: 400; color: var(--muted); }
-/* computed rows (SALA_WEB_STRIP_SOURCE=facts): "Arrived" (written, not drawn yet) is a quiet accent word with no press, "Stuck" is in the warning tone, "Answered" is faint */
+/* computed rows (the chat strip): "Arrived" (written, not drawn yet) is a quiet accent word with no press, "Stuck" is in the warning tone, "Answered" is faint */
 #chat-strip-wait .back-state.arrived { color: var(--link); }
 /* an answer-ready line: the reply's first words under the line (one line, cut with an ellipsis); only the oldest one is pressed */
 #chat-strip-wait .back-head { margin-top: 2px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 18px; color: var(--muted); }
@@ -873,14 +873,6 @@ details.notice { background: transparent; }
 .sf-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sf-size { flex: none; font-size: 12px; color: var(--muted); }
 /* the row the next message replies to: a quote's bar, the line cut to one row, and the button that drops the reference */
-#reply-ref { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; padding-inline-start: 8px; border-left: 3px solid var(--border); font-size: 13px; color: var(--muted); }
-#reply-ref[hidden] { display: none; }
-#reply-ref .rr-label { flex: none; font-weight: 600; }
-#reply-ref-line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-#reply-ref-drop { flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 17px; cursor: pointer; }
-#reply-ref-drop:hover { background: var(--hover); }
-#reply-ref-drop:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-@media (pointer: coarse) { #reply-ref-drop { width: 44px; height: 44px; } }
 #send-status { font-size: 13px; }
 #send-status:not(:empty) { margin-bottom: 8px; padding: 8px 8px; border-radius: 8px; }
 #send-status.error { color: var(--error); background: var(--error-bg); }

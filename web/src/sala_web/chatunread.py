@@ -9,7 +9,7 @@ and the chat view shows it:
   - a reply in a turn something else started (another session, the board, sala, a background task, a hook) whose first message carries the scheduled-turn mark
     (`[scheduled-turn]` at the start of its text, chatturns.is_scheduled), and
   - a reply that opens with the owner's mark (and says more than the mark) in any other such turn.
-  - with SALA_WEB_CHAT_CAUSAL=on, a reply that digests an open strip row's notice and that the thread draws (chatcausal.py; the `draw` argument, empty otherwise).
+  - a reply that digests an open strip row's notice and that the thread draws (chatcausal.py; the `draw` argument, empty otherwise).
 
 No other reply of a turn the owner did not start counts, and none moves the read marker.
 

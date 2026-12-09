@@ -1,7 +1,7 @@
 """The facts of the strip (stripproject.py) read from the files: `read_facts(transcript, chat_rendered_paths, now, since)` (stage G4a-3a).
 
 Nothing here draws, stores or decides a row; the same files give the same facts. No global, lock or thread: pure functions and a `cache` dict the caller keeps.
-Only the shadow tick calls it (stripshadow.py, off by default). The `session` fact (alive, asleep, dead; the G1 flag) is not in a file read here: the caller sets it.
+Only stripsource.py calls it. The `session` fact (alive, asleep, dead; the G1 flag) is not in a file read here: the caller sets it.
 
 What each fact is, in the session's transcript (each rule was checked against real transcripts):
 
@@ -43,7 +43,7 @@ or stopped at the cap (no later read of the same file would reach further).
 
 Two keys beyond the facts say what the read covered (stage G4a-3b-i): `window_capped` is True when the read stopped at the cap before `since`, so a launch older
 than `oldest_covered` (epoch seconds of the window's first line; None when the whole file was read) is not among the facts and its notice would be an end of no launch.
-The shadow tick logs it. It follows the `since` asked, also on a cached read.
+It follows the `since` asked, also on a cached read.
 """
 
 from __future__ import annotations

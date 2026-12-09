@@ -2,12 +2,12 @@
 (GET and POST /api/outbox/{name}, POST /api/outbox/{name}/{mid}/cancel and .../edit), with the helpers only these handlers use (the dialog pass, the
 upload and text check, the take-back and its watch, the too-late and busy answers).
 
-`routes(st, settings, upload_path, session_named, message_view, enqueue, reply_ref, readiness, release, track, box_kept, box_emptied, own_pane,
-answer_dialog, log_cleared, is_open_ready_row, take_back_wait, take_back_line_wait, take_back_line_poll, line_patience)` takes the shared state as
-`st`. The helpers of create_app that the sender (outbox_loop, `release`, `track`), the ready-tap path and the stop and chat routes also use stay there and
-are passed in: `session_named` (`_session_named`), `message_view` (`_view`), `enqueue` (`_enqueue`), `reply_ref` (`_reply_ref`), `readiness`
+`routes(st, settings, upload_path, session_named, message_view, enqueue, readiness, release, track, box_kept, box_emptied, own_pane,
+answer_dialog, log_cleared, take_back_wait, take_back_line_wait, take_back_line_poll, line_patience)` takes the shared state as
+`st`. The helpers of create_app that the sender (outbox_loop, `release`, `track`) and the stop and chat routes also use stay there and
+are passed in: `session_named` (`_session_named`), `message_view` (`_view`), `enqueue` (`_enqueue`), `readiness`
 (`_readiness`), `release` (`_release`), `track` (`_track`), `box_kept` (`_box_kept`), `box_emptied` (`_box_emptied`), `own_pane` (`_own_pane`),
-`answer_dialog` (`_answer_dialog`), `log_cleared` (`_log_cleared`), `is_open_ready_row` (`_is_open_ready_row`) and `upload_path`. The four take-back
+`answer_dialog` (`_answer_dialog`), `log_cleared` (`_log_cleared`) and `upload_path`. The four take-back
 and line-patience timings are getters that return app.py's TAKE_BACK_WAIT, TAKE_BACK_LINE_WAIT, TAKE_BACK_LINE_POLL and LINE_PATIENCE at each use, so a
 test that sets them on `app` still takes effect. The handlers moved as they were, except for the names these arguments change; the route order in
 create_app is unchanged (app.py splats this list where the Route lines were).
@@ -33,8 +33,8 @@ from .appconst import TAKE_BACK_STILL_THERE, TAKE_BACK_STRAY, TAKE_BACK_UNCONFIR
 from .apphelpers import _cross_origin, _err, log, logged
 
 
-def routes(st, settings, upload_path, session_named, message_view, enqueue, reply_ref, readiness, release, track, box_kept, box_emptied, own_pane,
-           answer_dialog, log_cleared, is_open_ready_row, take_back_wait, take_back_line_wait, take_back_line_poll, line_patience) -> list[Route]:
+def routes(st, settings, upload_path, session_named, message_view, enqueue, readiness, release, track, box_kept, box_emptied, own_pane,
+           answer_dialog, log_cleared, take_back_wait, take_back_line_wait, take_back_line_poll, line_patience) -> list[Route]:
     def _outbox_name(request: Request) -> str | None:
         name = request.path_params.get("name", "")
         return name if isinstance(name, str) and 0 < len(name) <= 200 else None
@@ -85,8 +85,8 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, repl
     async def outbox_post(request: Request) -> Response:
         """A message from a page. 200 {ok, message, messages}: `message.state` says where it is (held with its reason, queued, delivered or failed);
         a lone option number or esc that answers a dialog open now is pressed at once and not kept ({ok, dialogAnswer}); a `!` command is refused
-        here (400, bang: true) and goes through api/s/<pid>/send, which holds nothing. With `reply` (_reply_ref) the message answers a line
-        of the chat session: it is always kept (never pressed as a key) and names the line; no line is removed by it (_enqueue)."""
+        here (400, bang: true) and goes through api/s/<pid>/send, which holds nothing. A body with `reply` (the answer to a stored line of an
+        older page) is refused: there are no stored lines to answer."""
         if _cross_origin(request):
             return _err(403, "cross-origin request refused")
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
@@ -104,27 +104,13 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, repl
             return got
         text, names, paths = got
         cid = body.get("cid") if isinstance(body.get("cid"), str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", body["cid"]) else None
-        reply = None
         if body.get("reply") is not None:
-            reply = reply_ref(name, body["reply"], text)
-            if isinstance(reply, Response):
-                return reply
-            if reply.get("ready"):
-                text = OB.normalize_tap(text)   # a tap from a page opened before the English turn: the session gets the current one, never the old Korean question
+            return _err(400, "a reply to a line is no longer taken: the panel keeps no lines to answer; reload the page")
         try:
-            passed = None if reply else await _dialog_pass(s, text, paths)
+            passed = await _dialog_pass(s, text, paths)
             if passed is not None:
                 return passed
-            def repeat_tap():
-                return next((e for e in st.outbox.entries(name) if (e.get("reply") or {}).get("ready") and e["reply"]["text"] == reply["text"]
-                             and e["reply"]["at"] == reply["at"] and e["state"] in (OB.HELD, OB.TYPING, OB.QUEUED, OB.DELIVERED)), None)
-
-            again = repeat_tap() if reply and reply.get("ready") else None   # a second tap on a line whose turn waits or was read sends nothing more: it gets that turn's own answer
-            if reply and reply.get("ready") and not again:
-                if not await is_open_ready_row(name, reply["text"], reply["at"], reply["ready"]):
-                    return _err(409, "that line is not a ready row now (it is gone, done, or ready at another time); nothing was sent")
-                again = repeat_tap()   # the check above awaited: another tap may have got in; no await from here to outbox.add, so one row gives one turn
-            view = message_view(name, again["id"]) if again else await enqueue(name, s, text, names, cid, reply, "tap" if reply and reply.get("ready") else None)
+            view = await enqueue(name, s, text, names, cid)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         return JSONResponse({"ok": True, "message": view, "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})
@@ -449,13 +435,6 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, repl
         old = st.outbox.get(name, request.path_params["mid"])
         if old is None:
             return _err(404, "no such message")
-        reply = old.get("reply")   # an edited reply still answers its line
-        if reply and reply.get("ready"):
-            return _err(409, "a tap on a ready row is not edited: cancel it and tap the row again; nothing was changed")
-        if reply:
-            reply = reply_ref(name, reply, text)
-            if isinstance(reply, Response):
-                return reply
         if old["state"] in (OB.QUEUED, OB.TYPING):
             try:
                 refusal = await _take_back(name, s, old["id"])
@@ -468,7 +447,7 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, repl
         except OB.TooLate as late:
             return _too_late(name, late.entry)
         try:
-            view = await enqueue(name, s, text, names, None, reply)
+            view = await enqueue(name, s, text, names, None)
         except T.TmuxError as e:
             return _err(502, f"tmux failed: {e}")
         return JSONResponse({"ok": True, "message": view, "withdrawn": old["id"], "messages": OB.public(st.outbox.entries(name))}, headers={"Cache-Control": "no-store"})

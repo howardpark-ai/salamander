@@ -2,8 +2,7 @@
 The pure parts are test_item_ref.py. All names are invented.
 
 The world: the real app (the item route and the boards file are real) with two stand-ins for two boards' client APIs (fake_stackshot.py): the home board's
-item 7 ("Home board seven") and the other board's item `s7` ("Dev board seven"), and a strip whose "On it" list has one line for each (the rows are what
-chatpage.on_it makes of the two references, so the page gets the rows the server really builds). Held:
+item 7 ("Home board seven") and the other board's item `s7` ("Dev board seven"), and a strip whose "On it" list has one line for each (the rows carry the item shape the page draws: id, page address and, for another board, its reference). Held:
   - tapping the home line opens its own item: the heading `Home board seven`, the label `harbor#7`, the link "Open on the board" to the home board's page of item 7;
   - tapping the other line opens its own item: the heading `Dev board seven`, the label `pier#s7`, the link to the other board's page `items/s7`; the home board
     is asked for item 7 only and the other board for `s7` only, once each;
@@ -16,7 +15,6 @@ from __future__ import annotations
 
 import time
 
-from sala_web import chatpage as CP
 from helpers_board_items_ui import wait_for
 from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, click
 from helpers_chat_session_view_ui import api_chat
@@ -31,10 +29,10 @@ SHEET_LINK = "document.querySelector('#v3-item .v3-item-board').href"
 
 
 def rows(now: int) -> list[dict]:
-    lines = [{"text": "Home line", "at": now - 300, "item": "harbor#7"}, {"text": "Dev line", "at": now - 200, "item": "pier#s7"},
-             {"text": "Stranger line", "at": now - 100, "item": "other#s7"},
-             {"text": "Letter line", "at": now - 50, "item": "s9"}]
-    return CP.on_it(lines, {}, [{"id": "s9", "url": HOME_WEB + "/items/s9"}], HOME_WEB)      # the home lists know s9
+    return [{"text": "Home line", "at": now - 300, "item": {"id": "harbor#7", "url": HOME_WEB + "/items/7"}},
+            {"text": "Dev line", "at": now - 200, "item": {"id": "pier#s7", "url": DEV_WEB + "/items/s7", "ref": "pier#s7"}},
+            {"text": "Stranger line", "at": now - 100, "item": {"id": "other#s7", "url": ""}},         # no board sala reads: a plain label
+            {"text": "Letter line", "at": now - 50, "item": {"id": "s9", "url": HOME_WEB + "/items/s9", "ref": "s9", "home": True}}]   # the home lists know s9
 
 
 def tap(browser, label: str) -> None:
@@ -109,18 +107,6 @@ def three_items(world) -> None:
     world["home"].items["s9"] = {"title": "Home letter nine"}
     world["home"].items["9"] = {"title": "Home number nine"}
     world["dev"].items["s9"] = {"title": "Dev letter nine"}
-
-
-def test_a_done_line_of_a_letter_id_is_drawn_in_no_list_and_opens_nothing_while_its_item_still_resolves_to_the_home_board(world, served, browser, monkeypatch):  # noqa: F811
-    three_items(world)
-    now = int(time.time())
-    done = CP.with_item({"text": "Finished line", "at": now - 900, "done": now - 600, "link": "https://result.example.test/r", "item": "s9"},
-                        {"s9": HOME_WEB + "/items/s9"}, HOME_WEB)
-    assert done["item"]["ref"] == "s9" and done["item"]["home"] is True     # the server still resolves its item (a line leaves the panel, not the board)
-    open_v3(browser, served, monkeypatch, DESKTOP, doc=api_chat(waiting=[], motion=[], mine=[done]))
-    time.sleep(0.5)
-    assert browser.evaluate("document.getElementById('chat-strip').textContent.includes('Finished line') || !!document.querySelector('#chat-strip [data-id=\"s9\"]')") is False
-    assert not sheet_open(browser) and asked(world["home"]) == [] and asked(world["dev"]) == []
 
 
 def test_a_row_of_the_first_list_with_a_letter_id_opens_that_exact_item(world, served, browser, monkeypatch):  # noqa: F811

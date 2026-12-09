@@ -11,8 +11,8 @@ because the strip, the item route and the cache all went by the number alone. He
     ask the other board nothing; the same number on both boards is two items; a copy is kept per board;
   - a reference of a board that is not listed, or a letter id nobody lists, is a 404 with no request to any board (never another board's item); a
     malformed reference, or one whose number is not the key, is a 400 with none; with no `ref` the route is the one it was;
-  - the strip's rows (chatpage.with_item): a reference of a listed board gets that board's own page address and `ref`; one of an unlisted board gets
-    no address and no `ref` (a plain label); an item of the home board is as it was. All names are invented."""
+  - the page of each form (itemref.py): a reference of a listed board gets that board's own page address; one of an unlisted board gets
+    none (a plain label); an item of the home board is as it was. All names are invented."""
 
 from __future__ import annotations
 
@@ -20,7 +20,6 @@ import pytest
 from starlette.testclient import TestClient
 
 from fake_stackshot import FakeStackshot
-from sala_web import chatpage as CP
 from sala_web import itemref as IR
 from sala_web.app import create_app
 from sala_web.config import Settings
@@ -151,20 +150,12 @@ def test_the_boards_file_is_read_again_when_it_changes_and_a_bad_file_lists_no_b
     assert IR.other_boards(world["boards"].parent / "none.toml") == {}
 
 
-# ── the strip's rows ─────────────────────────────────────────────────────────
-def test_a_line_of_another_board_carries_that_boards_page_and_its_reference(world):
-    rows = {x: CP.with_item({"text": "t", "at": 1, "item": x}, {}, HOME_WEB).get("item") for x in ("7", "harbor#7", "pier#s7", "pier#7", "other#s7", "s7")}
-    assert rows["pier#s7"] == {"id": "pier#s7", "url": DEV_WEB + "/items/s7", "ref": "pier#s7"}
-    assert rows["pier#7"] == {"id": "pier#7", "url": DEV_WEB + "/items/7", "ref": "pier#7"}
-    assert rows["s7"] == {"id": "s7", "url": DEV_WEB + "/items/s7", "ref": "s7"}
-    assert rows["7"] == {"id": OLD, "url": HOME_WEB + "/items/7"} and rows["harbor#7"] == {"id": "harbor#7", "url": HOME_WEB + "/items/7"}
-    assert rows["other#s7"] == {"id": "other#s7", "url": ""}      # no board sala reads: a plain label, no link to a page of the wrong board
-
-
-def test_a_letter_id_the_home_lists_know_carries_a_home_reference_not_its_digits(world):
-    row = CP.with_item({"text": "t", "at": 1, "item": "s9"}, {"s9": HOME_WEB + "/items/s9"}, HOME_WEB)["item"]
-    assert row == {"id": "s9", "url": HOME_WEB + "/items/s9", "ref": "s9", "home": True}
-    assert CP.with_item({"text": "t", "at": 1, "item": "harbor#9"}, {"harbor#9": HOME_WEB + "/items/9"}, HOME_WEB)["item"] == {"id": "harbor#9", "url": HOME_WEB + "/items/9"}
+# ── the pages the forms link to ──────────────────────────────────────────────
+def test_a_reference_of_another_board_links_that_boards_page_and_one_nobody_lists_links_none(world):
+    pages = {x: IR.boards(HOME_WEB).route(IR.parse(x)) for x in ("harbor#7", "pier#s7", "pier#7", "other#s7", "s7")}
+    assert pages["pier#s7"].page_url() == DEV_WEB + "/items/s7" and pages["pier#7"].page_url() == DEV_WEB + "/items/7"
+    assert pages["s7"].page_url() == DEV_WEB + "/items/s7" and pages["harbor#7"].page_url() == HOME_WEB + "/items/7"
+    assert pages["other#s7"] is None            # no board sala reads: no page, so a plain label and no link to a page of the wrong board
 
 
 def test_the_home_mark_reads_the_exact_letter_id_on_this_board_though_a_listed_board_owns_the_letter(world):
