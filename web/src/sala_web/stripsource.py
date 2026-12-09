@@ -10,6 +10,7 @@ A row, as the page gets it (a stored line has no `state`; that is how the page t
   state   open, working, arrived, closed or stuck (stripproject's row life); open and working are both drawn "Working"
   why     stuck: failed, stopped, dead or asleep; closed: drawn or aged; else ""
   at      epoch seconds the row entered its state, where a fact says so (absent otherwise)
+  sent    epoch seconds he sent the message: the time the page draws on the row, the same as its bubble's
 
 A computed row never carries `ready`, `tapped` or `item`: an answer written but not yet drawn (a held answer included) is an "arrived" row with no tap.
 
@@ -70,7 +71,7 @@ def visible(facts: dict) -> dict:
 
 
 def shape(r: SP.Row) -> dict:
-    return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {}), **({"replied": True} if r.replied else {})}
+    return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {}), **({"sent": int(r.sent)} if r.sent else {}), **({"replied": True} if r.replied else {})}
 
 
 def cap(projected: list[SP.Row]) -> list[SP.Row]:

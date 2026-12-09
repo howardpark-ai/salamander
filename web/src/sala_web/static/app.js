@@ -744,13 +744,15 @@ function tapReady(m) {
   });
 }
 // a row's tone and its since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state
+// the time a row shows: when he sent the message (a computed row's `sent`, the time its bubble shows), else when the stored line was set
+const chatRowAt = (m) => m.sent || m.at;
 function paintBackRow(row, now) {
-  const m = row.line, tone = chatBackTone(m, now), kids = [];
+  const m = row.line, tone = chatBackTone(m, now), kids = [], at = chatRowAt(m);
   row.classList.toggle("late", tone === "late");
   row.classList.toggle("red", tone === "red");
-  if (m.at) row.title = chatExactText(m.at, now);
-  if (m.at) kids.push(el("span", { class: tone, text: relTime(m.at * 1000, now), title: chatExactText(m.at, now) }));
-  if (m.at && row.classList.contains("show-exact")) kids.push(el("span", { class: "wait-exact", text: chatExactText(m.at, now) }));
+  if (at) row.title = chatExactText(at, now);
+  if (at) kids.push(el("span", { class: tone, text: relTime(at * 1000, now), title: chatExactText(at, now) }));
+  if (at && row.classList.contains("show-exact")) kids.push(el("span", { class: "wait-exact", text: chatExactText(at, now) }));
   row.meta.replaceChildren(...kids);
 }
 // a long press on a row on touch shows its exact time under the since text (a second long press hides it); the press does not follow the row's link,
