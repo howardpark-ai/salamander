@@ -25,8 +25,8 @@ MEASURE_CENTERS = r"""(() => {
     icons: ['shell-btn', 'menu-reload', 'top-menu-btn'].map((i) => { const e = document.getElementById(i); return e && e.getClientRects().length ? mid(e.getBoundingClientRect()) : null; }).filter((c) => c !== null) };
 })()"""
 
-# a first tab squeezed to 110 px: its words wrap onto several lines (the tab shrinks and wraps in what the bar leaves it), the bar grows and the icons stay centred in it
-SQUEEZE = ("(() => { const s = document.createElement('style'); s.textContent = '#chat-strip-wait .wait-tab[data-list=move] { max-width: 110px; }'; "
+# a first tab squeezed to 90 px: its words wrap onto several lines (the tab shrinks and wraps in what the bar leaves it), the bar grows and the icons stay centred in it
+SQUEEZE = ("(() => { const s = document.createElement('style'); s.textContent = '#chat-strip-wait .wait-tab[data-list=move] { max-width: 90px; }'; "
            "document.head.append(s); })()")
 TOL = 0.5
 
