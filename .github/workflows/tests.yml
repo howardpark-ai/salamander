@@ -9,6 +9,8 @@
 #   and `web`. It names our reserved queue runners while 2 or more of them are free, else it is hosted, so an entry never waits
 #   behind pull-request work and never waits for a runner that is not there.
 # - A pull request from a fork never runs on a self-hosted runner (the `runs-on` expression checks the head repository).
+# - No runner starts every suite at once: a `suites-shard` job passes `-j $(( nproc * 2 ))` to tests/run.sh on hosted and self-hosted runners alike. Two shards
+#   that shared one self-hosted host ran their 66 suites each at once and finished at 3.2 to 3.7 times the recorded times, so six timing suites failed.
 # - `web-shard` stays hosted for every event: its browser tests and timing-sensitive tests flake on loaded self-hosted runners.
 # - `fast-check` (web dependencies), `pr-title-version` and `gate` stay hosted (the required check reports even when no runner is online).
 #
@@ -146,7 +148,7 @@ jobs:
   suites-shard:
     # The shell suites, tests/*.sh, in two shards that run side by side. Each runs its share of the suites, dealt by their recorded
     # times (tests/run.sh --shard K/N → .github/scripts/deal.py, tests/timings.json: SHARDING BY RECORDED TIMES above), the longest first,
-    # at most two per CPU at once as before. The check every consumer reads is the `suites` job below, which gathers the shards.
+    # at most two per CPU at once on every runner, hosted or self-hosted. The check every consumer reads is the `suites` job below, which gathers the shards.
     name: suites-shard (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.sala == 'true'
@@ -199,9 +201,10 @@ jobs:
           SHARDS: ${{ strategy.job-total }}
         run: |
           # a queue entry always runs the full set: a suite the PR's map missed fails here, before the merge, instead of never
-          # A hosted runner has two or four CPUs: every suite at once (run.sh's default) starved the timing checks
-          # (a first hosted trial failed eight suites on clocks and waits alone), so a hosted runner runs two suites per CPU at a time
-          j=(); if [ "$RUNNER_ENVIRONMENT" = github-hosted ]; then j=(-j "$(( $(nproc) * 2 ))"); echo "hosted runner: at most ${j[1]} suites at once"; fi
+          # No runner starts every suite at once (run.sh's default): that starved the timing checks on a hosted runner (a first trial
+          # failed eight suites on clocks and waits alone) and on a shared self-hosted one, where two shards on one host ran their suites
+          # at 3.2 to 3.7 times the recorded times and six suites failed on clocks. Every runner runs two suites per CPU at a time.
+          j=(-j "$(( $(nproc) * 2 ))"); echo "at most  suites at once"
           if [ -n "$SUITES" ] && [ "$SUITES" != all ]; then
               echo "suites for this change: $SUITES"; bash tests/run.sh "${j[@]}" --shard "$SHARD/$SHARDS" $SUITES
           else
