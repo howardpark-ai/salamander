@@ -48,6 +48,19 @@
     bar.classList.add("v3-has-call");
   }
 
+  // On a phone (v3-rail.css, up to 640 px) the bar has no room for the Shell button, so the menu has an entry for it (#v3-shell-row, in the page's markup). It is drawn by that
+  // query alone: from 641 px it is display: none, so the menu has no second Shell. It is a plain button that presses the bar's Shell button (hidden then, but its one handler, and
+  // its aria-expanded, stay the page's): the same drawer opens. The menu closes first, as for Reload, and a key press (detail 0) leaves the focus on the menu's button.
+  const row = $("#v3-shell-row");
+  if (shellBtn && row) {
+    row.addEventListener("click", (e) => {
+      if (typeof setTopMenu === "function") setTopMenu(false);
+      if (e.detail === 0) button.focus();
+      shellBtn.click();
+    });
+    if (window.MutationObserver) new window.MutationObserver(() => row.setAttribute("aria-expanded", shellBtn.getAttribute("aria-expanded") || "false")).observe(shellBtn, { attributes: true, attributeFilter: ["aria-expanded"] });
+  }
+
   // the strip is the pane's: where the chat pane has no box (display: none under the overview, a page, the terminal) the bar shows the buttons alone
   // the pane's box changes with the body's class (overview-open, new-open, ...) and its own (the Chat / Terminal switch); the observer of its size is the
   // net for any other cause

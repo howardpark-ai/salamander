@@ -161,7 +161,7 @@ def test_an_answer_in_place_and_the_notice_of_later_work_are_in_two_turns(tmp_pa
     f = read(p)
     assert [(r["uuid"], r["turn"]) for r in f["replies"]] == [("a2", "h"), ("a3", "n1")]
     rows = SP.project(f, T0 + 60)
-    assert [(r.state, r.answer) for r in rows] == [("arrived", "a3")]
+    assert [(r.state, r.answer) for r in rows] == [("deliver-now", "a3")]
 
 
 def test_no_peer_reply_ends_a_message_launch(tmp_path):
@@ -205,7 +205,7 @@ def test_a_peer_reply_that_names_the_message_ends_the_launch(tmp_path):
                       peer("p", 5, " · id m-99887766 · re m-0a1b2c3d"), assistant("a3", 6, say("they looked")))
     f = read(p)
     assert f["ends"] == [{"id": "toolu_M", "ts": T0 + 5, "turn": "p", "status": "done"}]
-    assert [(r.state, r.answer) for r in SP.project(f, T0 + 3600)] == [("arrived", "a3")]
+    assert [(r.state, r.answer) for r in SP.project(f, T0 + 3600)] == [("deliver-now", "a3")]
 
 
 def test_no_end_without_the_ids_on_both_sides(tmp_path):
@@ -248,7 +248,7 @@ def test_the_drawn_lines_of_both_files_and_a_missing_one(tmp_path):
 
 
 def test_a_missing_transcript_gives_empty_facts(tmp_path):
-    assert read(tmp_path / "none.jsonl") == {"messages": [], "launched": [], "ends": [], "replies": [], "drawn": [], "window_capped": False, "oldest_covered": None}
+    assert read(tmp_path / "none.jsonl") == {"messages": [], "launched": [], "ends": [], "replies": [], "created": [], "drawn": [], "window_capped": False, "oldest_covered": None}
 
 
 def _long(tmp_path):
@@ -270,7 +270,7 @@ def test_the_window_grows_until_it_reaches_back_past_since(tmp_path, monkeypatch
     assert ids(near["ends"]) == ["toolu_1"] and near["launched"] == []
     far = read(p, since=T0)                     # reaches back to the launch
     assert ids(far["launched"]) == ["toolu_1"] and ids(far["messages"]) == ["h"]
-    assert [(r.state) for r in SP.project(far, T0 + 60)] == ["arrived"]
+    assert [(r.state) for r in SP.project(far, T0 + 60)] == ["deliver-now"]
 
 
 def test_the_cap_stops_the_growth(tmp_path, monkeypatch):
@@ -554,4 +554,79 @@ def test_a_row_whose_first_reply_was_refused_pairs_to_the_next_real_reply(tmp_pa
     assert rows == []                      # its only reply was refused: no answer, so no row, as for a stub
     _append(p, [assistant("a3", 4, say("the digest again"))])
     rows = SP.project(read(p, now=now), now)
-    assert [(r.message, r.state, r.answer) for r in rows] == [("h", "arrived", "a3")]
+    assert [(r.message, r.state, r.answer) for r in rows] == [("h", "deliver-now", "a3")]
+
+
+def made(ident, sec, text, as_list=True):
+    """The tool result of a call: a list of text blocks (as the Portal gives it) or a plain string."""
+    c = [{"type": "text", "text": text}] if as_list else text
+    return {"type": "user", "uuid": f"r-{ident}", "timestamp": iso(sec), "isSidechain": False,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": ident, "content": c}]}}
+
+
+def create_call(uuid, sec, ident, board="demo-dev"):
+    code = "async () => codemode.stackshot_create({subject: 'demo', board: '%s'})" % board
+    return assistant(uuid, sec, use(ident, "mcp__portal__portal_codemode_execute", code=code), "tool_use")
+
+
+def test_a_create_result_is_a_created_fact(tmp_path):
+    plain = "created [demo-dev#970](x) - it is being published now.\n[demo-dev#970](x) [open] demo"
+    wrapped = '{\n  "result": "created [demo#325](x) - published.\\n..."\n}'
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "make two items"),
+        create_call("a1", 1, "toolu_C1"), made("toolu_C1", 2, plain),
+        create_call("a2", 3, "toolu_C2", "demo"), made("toolu_C2", 4, wrapped),
+        assistant("a3", 5, say("done")),
+    ])
+    f = read(p)
+    assert [(c["id"], c["turn"], c["ts"], c["board"], c["item"]) for c in f["created"]] == [
+        ("toolu_C1", "h", T0 + 1, "demo-dev", 970), ("toolu_C2", "h", T0 + 3, "demo", 325)]
+    assert f["launched"] == []                  # a create is no launch: no row
+
+
+def test_a_create_by_a_tool_name_and_a_plain_string_result(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, use("toolu_C", "mcp__stackshot__create", board="demo"), "tool_use"),
+        assistant("a2", 2, use("toolu_D", "mcp__x__Stackshot__create", board="demo"), "tool_use"),
+        made("toolu_C", 3, "created [demo#7](x)", as_list=False),
+        made("toolu_D", 4, "created [demo#8](x)", as_list=False),
+    ])
+    assert [(c["id"], c["board"], c["item"]) for c in read(p)["created"]] == [("toolu_C", "demo", 7), ("toolu_D", "demo", 8)]
+
+
+@pytest.mark.parametrize("text", ["Error: Refused: the description is too long", "Refused: no", '{"result": "Refused: created [demo#5](x)"}',
+                                  "Error: created [demo#5](x)", "nothing was made", ""])
+def test_a_refused_or_failed_create_records_nothing(tmp_path, text):
+    p = write(tmp_path / "t.jsonl", [user("h", 0, "go"), create_call("a1", 1, "toolu_C"), made("toolu_C", 2, text)])
+    assert read(p)["created"] == []
+
+
+def test_a_create_with_no_result_records_nothing_until_it_comes(tmp_path):
+    p = write(tmp_path / "t.jsonl", [user("h", 0, "go"), create_call("a1", 1, "toolu_C", "demo")])
+    cache: dict = {}
+    assert read(p, cache=cache)["created"] == []
+    _append(p, [made("toolu_C", 2, "created [demo#9](x)")])
+    assert [(c["board"], c["item"]) for c in read(p, cache=cache)["created"]] == [("demo", 9)]
+    assert read(p, cache=cache) == read(p, cache={})
+
+
+def test_a_result_of_another_call_is_no_create(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, use("toolu_B", "Bash", command="echo"), "tool_use"),
+        made("toolu_B", 2, "created [demo#9](x)"),
+    ])
+    assert read(p)["created"] == []
+
+
+def test_a_reply_fact_carries_its_first_words_label_off_and_folded(tmp_path):
+    from sala_web import chatkeep as CK
+    p = write(tmp_path / "t.jsonl", [
+        user("h1", 0, "ask"),
+        assistant("a1", 1, say("[answer]\nFound   it\n\nthe slow test " + "x" * 400)),
+        assistant("a2", 2, say(CK.STUB)),
+    ])
+    r = {x["uuid"]: x for x in read(p)["replies"]}
+    assert r["a1"]["text"].startswith("Found it the slow test x") and len(r["a1"]["text"]) == SF.TEXT_KEPT and "answer" not in r["a1"]["text"][:8]
+    assert r["a2"].get("void") is True and "text" not in r["a2"]

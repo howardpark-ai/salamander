@@ -50,20 +50,25 @@ def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu
     m = chat_at(browser, served, monkeypatch, size, scheme)
     assert m["ui"] == "v3" and m["top"]["display"] == "none" and not any(m["drawn"].values()), m
     assert m["inBar"] == {"shell": True, "reload": True, "more": True, "menu": True, "strip": True}, m
-    assert m["shellShown"] and not m["shellWord"], "the Shell button is drawn on the bar, as an icon only"
-    # the ⋯ menu's entries moved into the sidebar, so with Advanced off the menu is empty and its button is not drawn (it stays in the bar's markup)
-    assert m["moreShown"] is False, "no ⋯ button with Advanced off: nothing is left in its menu"
-    # (1) the first thing on the page; the tabs, then Shell, then Reload, one row; on a desktop the bar starts where the docked sidebar ends
+    phone = size == PHONE
+    if phone:
+        assert not m["shellShown"] and m["moreShown"] is True, "on a phone the Shell button is in the menu, and the menu button is drawn for it"
+    else:
+        assert m["shellShown"] and not m["shellWord"], "the Shell button is drawn on the bar, as an icon only"
+        # the ⋯ menu's entries moved into the sidebar, so with Advanced off the menu is empty and its button is not drawn (it stays in the bar's markup)
+        assert m["moreShown"] is False, "no ⋯ button with Advanced off: nothing is left in its menu"
+    # (1) the first thing on the page; the tabs, then Shell (a desktop), then Reload, then the menu button (a phone), one row; on a desktop the bar starts where the docked sidebar ends
     assert 0 <= m["bar"]["t"] - m["inset"] <= 8 and m["bar"]["l"] == m["dockedW"] and abs(m["bar"]["r"] - m["innerW"]) < 0.5, m
     assert (m["dockedW"] > 0) == (size == DESKTOP) and m["burgerShown"] == (size == PHONE), "docked on a desktop, the ☰ drawer button on a phone"
     assert [t.split(" · ")[0] for t in m["tabText"]] == ["Your move", "On it"] and len(m["tabs"]) == 2, m
-    assert max(t["r"] for t in m["tabs"]) <= m["shell"]["l"] + 0.5 and m["shell"]["r"] <= m["reload"]["l"] + 0.5 and m["reload"]["r"] <= m["innerW"] + 0.5, m
-    tops = [t["t"] for t in m["tabs"]] + [m["shell"]["t"], m["reload"]["t"]]
-    assert max(tops) - min(tops) <= 4 and min(tops) >= m["bar"]["t"] - 0.5 and max(t["b"] for t in m["tabs"] + [m["shell"], m["reload"]]) <= m["bar"]["b"] + 0.5, m   # the tabs fill the 44 px row, the 36 px buttons are centred in it (4 px lower)
+    buttons = [m["reload"], m["more"]] if phone else [m["shell"], m["reload"]]
+    assert max(t["r"] for t in m["tabs"]) <= buttons[0]["l"] + 0.5 and buttons[0]["r"] <= buttons[1]["l"] + 0.5 and buttons[1]["r"] <= m["innerW"] + 0.5, m
+    tops = [t["t"] for t in m["tabs"]] + [b["t"] for b in buttons]
+    assert max(tops) - min(tops) <= 4 and min(tops) >= m["bar"]["t"] - 0.5 and max(t["b"] for t in m["tabs"] + buttons) <= m["bar"]["b"] + 0.5, m   # the tabs fill the 44 px row, the 36 px buttons are centred in it (4 px lower)
     # (2) every control is at least 32 x 32 and takes a tap at its centre
-    for k in ("shell", "reload"):
-        assert m[k]["w"] >= 32 and m[k]["h"] >= 32, (k, m[k])
-    assert all(t["h"] >= 32 and t["w"] >= 32 for t in m["tabs"]) and all(v for k, v in m["hit"].items() if k != "more"), m
+    for b in buttons:
+        assert b["w"] >= 32 and b["h"] >= 32, b
+    assert all(t["h"] >= 32 and t["w"] >= 32 for t in m["tabs"]) and all(v for k, v in m["hit"].items() if k not in ("more", "shell")) and m["hit"]["shell" if not phone else "more"], m
     # (3) the thread starts at the bar's bottom
     assert abs(m["pane"]["t"] - m["bar"]["b"]) <= 1, m
     assert m["scrollW"] <= m["innerW"] and m["barScroll"][0] <= m["barScroll"][1], m
@@ -74,8 +79,12 @@ def test_the_header_is_gone_and_the_row_holds_the_tabs_then_reload_then_the_menu
 def test_with_advanced_on_the_menu_button_is_back_after_reload_and_holds_what_cannot_move(served, browser, monkeypatch, size, scheme):
     """Advanced gates the Chat / Terminal switch and the session's facts, which live in the ⋯ menu: with it on the button is drawn, last on the row."""
     m = chat_at(browser, served, monkeypatch, size, scheme, advanced=True)
-    assert m["inBar"]["more"] and m["moreShown"] is True and m["shell"]["r"] <= m["reload"]["l"] + 0.5 and m["reload"]["r"] <= m["more"]["l"] + 0.5 and m["more"]["r"] <= m["innerW"] + 0.5, m
-    tops = [m["shell"]["t"], m["reload"]["t"], m["more"]["t"]]
+    assert m["inBar"]["more"] and m["moreShown"] is True and m["reload"]["r"] <= m["more"]["l"] + 0.5 and m["more"]["r"] <= m["innerW"] + 0.5, m
+    if size == PHONE:
+        assert not m["shellShown"], "on a phone the Shell button is in the menu"
+    else:
+        assert m["shell"]["r"] <= m["reload"]["l"] + 0.5, m
+    tops = [m["reload"]["t"], m["more"]["t"]] + ([] if size == PHONE else [m["shell"]["t"]])
     assert max(tops) - min(tops) <= 2 and min(m["more"]["w"], m["more"]["h"]) >= 32 and m["hit"]["more"], m
     assert m["scrollW"] <= m["innerW"] and m["barScroll"][0] <= m["barScroll"][1], m
     assert browser.evaluate("document.getElementById('top-tools').contains(document.getElementById('menu-session')) && !document.getElementById('top-tools').contains(document.getElementById('v3-advanced'))"), (
@@ -215,12 +224,12 @@ def test_a_phone_that_saved_the_plain_chat_session_under_the_old_key_opens_the_c
     assert not browser.evaluate("document.getElementById('v3-bar').classList.contains('v3-nostrip')")
 
 
-def test_on_a_touch_phone_the_shell_reload_and_menu_buttons_share_one_vertical_center(served, browser, monkeypatch):
+def test_on_a_touch_phone_the_reload_and_menu_buttons_share_one_vertical_center(served, browser, monkeypatch):
     browser.touch(True)
     chat_at(browser, served, monkeypatch, PHONE, advanced=True)
     assert browser.evaluate("matchMedia('(pointer: coarse)').matches"), "touch is emulated"
-    got = browser.evaluate("""(() => ['shell-btn', 'menu-reload', 'top-menu-btn'].map((i) => { const b = document.getElementById(i).getBoundingClientRect(); return [b.top + b.height / 2, b.height]; }))()""")
+    assert not browser.evaluate("document.getElementById('shell-btn').getClientRects().length"), "the Shell button is not drawn on a phone"
+    got = browser.evaluate("""(() => ['menu-reload', 'top-menu-btn'].map((i) => { const b = document.getElementById(i).getBoundingClientRect(); return [b.top + b.height / 2, b.height]; }))()""")
     centers = [c for c, _ in got]
     assert max(centers) - min(centers) <= 1, got
-    tap = browser.evaluate("(() => { const s = getComputedStyle(document.getElementById('shell-btn'), '::after'); return [parseFloat(s.height), parseFloat(s.width)]; })()")
-    assert tap[0] >= 44, tap
+    assert all(h >= 36 for _, h in got), got   # the touch targets are at least 36 px high

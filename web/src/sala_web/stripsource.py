@@ -7,11 +7,17 @@
 A row, as the page gets it (a stored line has no `state`; that is how the page tells the two apart):
 
   text    the first 80 characters of his own message (stripproject builds it)
-  state   open, working, arrived, closed or stuck (stripproject's row life); open and working are both drawn "Working"
-  why     stuck: failed, stopped, dead or asleep; closed: drawn or aged; else ""
-  at      epoch seconds the row entered its state, where a fact says so (absent otherwise)
+  state   open, working, deliver-now, answer-ready, closed (aged) or stuck (stripproject's row life); open and working are both drawn "Working", the two ready
+          states "Arrived" until the page has words for them
+  why     stuck: failed, stopped, dead or asleep; closed: aged; else ""
+  at      epoch seconds the row entered its state, where a fact says so (absent otherwise); for a ready state, when the reply was written
+  sent    epoch seconds he sent the message: the time the page draws on the row, the same as its bubble's
+  reply_head  deliver-now, answer-ready: the first 60 characters of the reply (only when there is one)
+  due_handoff answer-ready: true when the reply has been held 24 hours or more (only when true)
+  answer  answer-ready: the uuid of the held reply, what a press names (POST /api/chat/press; chatcausal.press)
 
-A computed row never carries `ready`, `tapped` or `item`: an answer written but not yet drawn (a held answer included) is an "arrived" row with no tap.
+A computed row never carries `ready`, `tapped` or `item`: an answer written but not yet drawn is a "deliver-now" row (the chat is free to draw it) or an
+"answer-ready" row (held, it draws at his next message), with no tap. A row whose reply is drawn is gone at once.
 
 The stackshot-message guard. A stackshot message to a peer is work only when its reply can be paired with it by the message's id (the sender's result says
 `message id m-...`, stripfacts puts those ids on the launch as `ids`, and the peer's reply names the id in its header). A message whose result carried no id
@@ -21,7 +27,7 @@ not drawn for a day). A turn that also launched an Agent or a background Bash ke
 as the reply arrives.
 
 The cap. The rows come newest first (by his message's time), at most ROWS_MAX; a live row (open, working, arrived, stuck) is kept before a closed one (a row
-drawn in the last minute, or aged), so eight newer closed rows cannot hide it (`cap`). An arrived row leaves ARRIVED_KEEP after its answer was written, and a turn whose
+drawn in the last minute, or aged), so eight newer closed rows cannot hide it (`cap`). A turn whose
 replies at or after the end have no words (the stub) makes no row (stripproject).
 
 The memo. `rows` keeps the last few results in the caller's cache dict, by (the transcript's stamp and how far back it was read, the drawn logs' stamp, the session
@@ -35,6 +41,7 @@ answers with the stored lines, so GET /api/chat never fails here.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from pathlib import Path
 
@@ -54,10 +61,13 @@ def session_state(s) -> str:
     return "asleep" if s.sleeping else ("alive" if s.pid else "dead")
 
 
-def gather(path: Path, state_dir: Path, s, now: float, cache: dict) -> dict:
+def gather(path: Path, state_dir: Path, s, now: float, cache: dict, turns: bool = False, drawn_key: str = "drawn") -> dict:
     """The facts of session `s` from its transcript `path` and sala's chat-rendered logs in `state_dir`, with the session fact set. Blocking; the transcript
-    read is cached in `cache` by size and time, so an unchanged transcript costs a stat."""
-    facts = SF.read_facts(path, [state_dir / "chat-rendered.log.1", state_dir / "chat-rendered.log"], now, None, cache)
+    read is cached in `cache` by size and time, so an unchanged transcript costs a stat. `turns`: the one walk also keeps the turns (chatcausal.compute reads them
+    from the same cache entry, over the same window, so a cold read parses the file once); they are not part of the returned facts."""
+    facts = SF.read_facts(path, [state_dir / "chat-rendered.log.1", state_dir / "chat-rendered.log"], now, None, cache, turns, drawn_key)
+    for k in ("turns", "turn_floor", "turn_size"):
+        facts.pop(k, None)
     facts["session"] = {"state": session_state(s)}
     return facts
 
@@ -70,7 +80,9 @@ def visible(facts: dict) -> dict:
 
 
 def shape(r: SP.Row) -> dict:
-    return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {}), **({"replied": True} if r.replied else {})}
+    return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {}), **({"sent": int(r.sent)} if r.sent else {}), **({"replied": True} if r.replied else {}),
+            **({"reply_head": r.reply_head} if r.reply_head else {}), **({"due_handoff": True} if r.due_handoff else {}),
+            **({"answer": r.answer} if r.state == SP.ANSWER_READY and r.answer else {})}
 
 
 def cap(projected: list[SP.Row]) -> list[SP.Row]:
@@ -85,9 +97,11 @@ def cap(projected: list[SP.Row]) -> list[SP.Row]:
     return [r for r in newest if id(r) in keep]
 
 
-def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict) -> list[dict] | None:
+def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> list[dict] | None:
     """The computed rows for chat session `sess` (None: it is absent, so no rows), or None when anything failed (logged at most once a minute; the caller
-    falls back to the stored lines). `cache` is a dict the caller keeps for this module alone."""
+    falls back to the stored lines). `cache` is a dict the caller keeps for this module alone. `facts_cache`: the dict the transcript walk is kept in, when the caller shares
+    it with chatcausal (one parse for both); default `cache`. `facts_lock`: the lock every user of `facts_cache` holds while it reads or changes it (the
+    walk is fed in place); held here for the one read only, not for the projection."""
     try:
         if state_dir is None:
             return None        # no drawn-state record to read: the stored lines stand
@@ -96,8 +110,11 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
         path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
         if path is None:
             return []
-        facts = gather(path, state_dir, sess, now, cache)
-        t, d = cache.get(("t", str(path))), cache.get("drawn")
+        fc = cache if facts_cache is None else facts_cache
+        shared = facts_cache is not None
+        with (facts_lock if facts_lock is not None else contextlib.nullcontext()):
+            facts = gather(path, state_dir, sess, now, fc, shared, "drawn-strip" if shared else "drawn")
+            t, d = fc.get(("t", str(path))), fc.get("drawn-strip" if shared else "drawn")
         key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET))
         memo = cache.setdefault("memo", {})
         if key not in memo:

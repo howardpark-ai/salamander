@@ -20,11 +20,11 @@ import pytest
 
 from helpers_board_items_ui import wait_for
 from test_chat_motion_done import write_motion
-from helpers_chat_onit_ui import ONIT_TAB, PIN, click, phone
+from helpers_chat_onit_ui import ONIT_TAB, PIN, click, open_strip, phone
 from helpers_chat_ready_row_tap_ui import STUB
-from helpers_chat_session_view_ui import open_page
+from helpers_chat_session_view_ui import api_chat, open_page
 from helpers_v3_shell import visits  # noqa: F401  (autouse)
-from helpers_v3_strip_ui import scheme
+from helpers_v3_strip_ui import DESKTOP, open_v3, scheme
 
 ROWS = "[...document.querySelectorAll('#chat-strip-onit-panel .wait-row')]"
 READY = "document.querySelector('#chat-strip-onit-panel .back-row.ready, #chat-strip-onit-panel .back-row.tapped')"
@@ -113,3 +113,36 @@ def test_the_time_of_a_row_has_one_place_on_every_row_and_in_every_state(served,
             assert r["undo"] is None, ("there is no Undo button any more", name, r)
     assert any(r["state"] in ("Waiting", "\ub300\uae30 \uc911") for r in states[1][1]["rows"]), "the tapped row says Waiting"
     assert not any(r["state"] in ("Waiting", "\ub300\uae30 \uc911") for r in states[2][1]["rows"]), "a cancel brings the row back"
+
+
+def sent_rows(now: int) -> list[dict]:
+    """A computed row whose work just ended (`at`, 5 s ago) for a request sent 5 minutes ago (`sent`), and a row with no `sent` that began 2 hours ago."""
+    return [{"text": "Sent line", "at": now - 5, "sent": now - 300},
+            {"text": "Stored line", "at": now - 2 * 3600 - 5}]
+
+
+# the label and the tooltip of each On it row, by the row's words (paintBackRow draws them in `.wait-meta > span`, which v3 hides; v3-strip.js draws `.v3-ago`)
+LABELS = """(sel) => Object.fromEntries([...document.querySelectorAll('#chat-strip-onit-panel .wait-row')].map((r) => { const n = r.querySelector(sel);
+  return [r.querySelector('.wait-subj').textContent, { label: n.textContent, tip: n.getAttribute('title') || '' }]; }))"""
+
+
+def test_a_v3_strip_row_shows_when_the_request_was_sent(served, browser, monkeypatch):
+    now = int(time.time())
+    open_v3(browser, served, monkeypatch, DESKTOP, doc=api_chat(waiting=[], motion=sent_rows(now)))
+    assert wait_for(browser, f"{ROWS}.length === 2 && {ROWS}.every((r) => r.querySelector('.v3-ago').textContent.length > 0)", 15.0)
+    got = browser.evaluate(f"({LABELS})('.v3-ago')")
+    assert got["Sent line"]["label"] == "5 min ago", got          # the sent time, not the row's own "just now"
+    assert got["Stored line"]["label"] == "2 hours ago", got      # a row with no `sent` keeps the time it was set
+    assert got["Sent line"]["tip"] != got["Stored line"]["tip"] != "", got
+
+
+def test_a_back_rows_own_paint_shows_when_the_request_was_sent(served, browser, monkeypatch):
+    now = int(time.time())
+    open_strip(browser, served, monkeypatch, DESKTOP, hash_="v3/chat", motion=sent_rows(now))
+    click(browser, ONIT_TAB)
+    assert wait_for(browser, f"{ROWS}.length === 2", 15.0)
+    got = browser.evaluate(f"({LABELS})('.wait-meta > span')")
+    assert got["Sent line"]["label"] == "5 min ago", got
+    assert got["Stored line"]["label"] == "2 hours ago", got
+    assert got["Sent line"]["tip"] != got["Stored line"]["tip"] != "", got
+    assert browser.evaluate(f"{ROWS}.find((r) => r.textContent.includes('Sent line')).title") == got["Sent line"]["tip"], got

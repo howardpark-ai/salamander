@@ -633,19 +633,20 @@ def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None
 
 
 def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, around, after, host: str, cache: dict,
-           rest: bool = False, hold: frozenset = frozenset()) -> dict:
+           rest: bool = False, hold: frozenset = frozenset(), state_dir: Path | None = None) -> dict:
     """The answer of GET /api/chat/thread for the configured chat session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session); at most one of `before`, `around` and `after` is given, and a bad one raises TR.BadCursor. {"session", "messages", the paging keys the
     transcript route gives for that kind of read, "later" (the newest page only: seconds until the page asks again, while a reply waits for its Stop hooks), "busy": a turn is open and the session is working, "cards": {uuid: the link cards of that reply}}; each
     reply that has cards also carries them as `cards`, as the session's page draws them. `rest`: the route's `replies=1` (module docstring).
     `hold`: the uuids of the replies an open "ready" line of the session keeps out of the thread for as long as the line is open (chatpage.held_by_ready): they
-    are left out of the page after it is read, so the cached read and the cursors are the same with or without it, and a reply held here is also held by the Stop hooks."""
+    are left out of the page after it is read, so the cached read and the cursors are the same with or without it, and a reply held here is also held by the Stop hooks.
+    `state_dir`: sala's state directory, where the replies the owner pressed are kept (chatcausal.press): a pressed reply draws."""
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
     if path is None:
         return {"session": name, "messages": [], "offset": 0, "before": 0, "start": True, "busy": False, "cards": {}}
     sid = sess.session_id
     working = sess.status in ("busy", "waiting")
-    draw = CC.draw(path, owner)      # the causal rule's replies (empty with SALA_WEB_CHAT_CAUSAL off: nothing below changes)
+    draw = CC.draw(path, owner, state_dir=state_dir)      # the causal rule's replies, and the held ones the owner pressed (`state_dir`: sala's state directory); empty with the rule off: nothing below changes
     if before is None and around is None and after is None:
         (msgs, cursor, end, open_), due = _tail(path, sid, owner, n, cache, rest, draw)
         page = {"messages": msgs, "offset": end, "before": cursor, "start": cursor == 0}

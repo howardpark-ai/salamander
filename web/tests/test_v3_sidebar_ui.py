@@ -154,7 +154,8 @@ def test_the_more_button_is_not_drawn_with_advanced_off_and_with_it_on_its_menu_
     assert wait_for(browser, "document.body.classList.contains('top-menu-open')", 5.0)
     got = browser.evaluate("""({ sections: [...document.querySelectorAll('#top-tools section')].map((s) => s.id), tabs: !!document.querySelector('#top-tools .tabs'), facts: !!document.getElementById('menu-session'),
       searchIn: !!document.querySelector('#top-tools #side-search'), advanced: !!document.querySelector('#top-tools #v3-advanced'), fleet: !!document.querySelector('#top-tools #v3-sec-fleet') })""")
-    assert got["sections"] == ["menu-session", "menu-view"] and got["tabs"] and got["facts"] and not got["searchIn"] and not got["advanced"] and not got["fleet"], got
+    # v3-sec-shell is the Shell entry of a phone, in the markup and not drawn from 641 px
+    assert got["sections"] == ["v3-sec-shell", "menu-session", "menu-view"] and got["tabs"] and got["facts"] and not got["searchIn"] and not got["advanced"] and not got["fleet"], got
     assert browser.evaluate("!!document.querySelector('#sidebar #v3-sec-fleet') && !!document.querySelector('#sidebar #v3-go-pages')"), "the Fleet tools and Pages are in the sidebar"
 
 
