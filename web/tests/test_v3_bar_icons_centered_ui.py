@@ -29,9 +29,13 @@ def test_the_icons_are_centred_on_the_tabs_and_the_question_mark(served, browser
     m = browser.evaluate(CENTRES)
     off = offsets(m, "tab")
     assert abs(off["tab2"]) <= 1 and abs(off["help"]) <= 1, off
-    for k in ("shell", "reload"):
+    phone = size[0] <= 640
+    for k in ("reload", "more") if phone else ("shell", "reload"):
         assert abs(off[k]) <= 1, (off, m)
-    assert off["more"] is None, "no ⋯ button with Advanced off (its menu is empty)"
+    if phone:
+        assert off["shell"] is None, "on a phone the Shell button is in the menu, not on the bar"
+    else:
+        assert off["more"] is None, "no \u22ef button with Advanced off on a desktop (its menu is empty)"
 
 
 @pytest.mark.parametrize("scheme", SCHEMES)
@@ -77,5 +81,6 @@ def test_with_advanced_on_the_icons_are_centred_on_the_drawer_button(served, bro
     steady(browser, "#chat-pane")
     m = browser.evaluate(CENTRES)
     rail = browser.evaluate("(() => { const b = document.querySelector('#v3-rail-open').getBoundingClientRect(); return b.top + b.height / 2; })()")
-    for k in ("shell", "reload", "more"):
+    assert m["shell"] is None, "on a phone the Shell button is in the menu, not on the bar"
+    for k in ("reload", "more"):
         assert abs(m[k] - rail) <= 1, (m, rail)

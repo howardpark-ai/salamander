@@ -18,7 +18,7 @@
    not to the page: the Session facts and the Chat / Terminal switch (the page's own #menu-session and #menu-view), both Advanced only. With Advanced off the
    menu is empty and v3-rail.css does not draw its button.
 
-   The Shell button is not in the menu: it is an icon button on the bar, next to Reload (v3-bar.js). The page's thinking and tool-call toggle is not in the menu
+   The Shell button is an icon button on the bar, next to Reload (v3-bar.js); on a phone the bar has no room for it and the menu has a Shell entry that presses it. The page's thinking and tool-call toggle is not in the menu
    either: the page always hides them (body.hide-tools is kept on below), and the toggle stays in the page, out of sight, because app.js reads and writes it.
 
    Every element the page wired is moved with `append`, never cloned, so its handlers stay on it.

@@ -9,8 +9,7 @@ flex item beside the buttons, so its sheets could be no wider than the space the
     every card is the sheet's inner width (its width less its side padding, within 1 px);
   - 1000, 1040 and 1280 px: the sheet and its cards are not wider than 920 px (in the tabs' column, as before: its left edge is the tab row's);
   - Advanced on and off at 320, 360, 390, 399, 400, 401, 412, 480 and 640 px, the face as it is and 10% wider, the label short ("helper") and long
-    ("backend-reviewer-lane-3-b"), the sheet shut and open (its (?) in the tab row): every tab and button is at least 32 x 32 px, the label is drawn (Advanced on)
-    at every width, from 360 px the Your move tab is at least 39 px wide (100 px with Advanced on) and at most 80 px high (the On it tab and the row of tabs too:
+    ("backend-reviewer-lane-3-b"), the sheet shut and open (its (?) in the tab row): every tab and button is at least 32 x 32 px, the label is not drawn beside the tabs (Advanced on; it is drawn where the bar has no tabs: test_v3_bar_one_row_ui.py), from 360 px the Your move tab is at least 39 px wide (100 px with Advanced on) and at most 80 px high (the On it tab and the row of tabs too:
     one line or two short ones, never a column of letters, and no jump across the 400 px line), the shut bar is at most 92 px high, the On it tab ends before the (?),
     the tab row is at least 120 px wide, and a press at the centre of every control reaches it;
   - at each of these there is no sideways scroll: the page, the bar and the sheet are no wider than their own box;
@@ -101,7 +100,7 @@ def test_on_a_wide_screen_the_sheet_and_its_cards_stay_within_920_px(served, bro
 def test_with_a_sheet_open_every_bar_button_and_tab_is_still_the_one_a_press_reaches(served, browser, monkeypatch, size, name, tab, panel, advanced):
     got = sheet_at(browser, served, monkeypatch, size, "dark", tab, panel, advanced)
     assert got["hit"] and all(got["hit"].values()), got["hit"]
-    assert ("top-menu-btn" in got["btn"]) is advanced, "the menu button is on the bar with Advanced on only"
+    assert ("top-menu-btn" in got["btn"]) is (advanced or size[0] <= 640), "the menu button is on the bar with Advanced on, and on a phone (it holds the Shell entry)"
     assert all(v["w"] >= 32 and v["h"] >= 32 for v in got["btn"].values()), got["btn"]
 
 
@@ -149,7 +148,8 @@ def test_with_advanced_on_a_long_session_label_leaves_the_tabs_their_room(served
         if id != "v3-rail-who":
             assert b["w"] >= 32 and b["h"] >= 32, (id, got)
     if advanced:
-        assert "v3-rail-who" in got["box"], ("the session's label is drawn at every width", got)
+        # up to 640 px the bar is one row and the label has no room beside the tabs (measured: at 360 px the tabs, in one line, leave the buttons 28 px): it is not drawn there
+        assert "v3-rail-who" not in got["box"], ("the session's label is not drawn beside the tabs on a phone", got)
     if roomy:
         move, onit = got["box"]["chat-strip-tab-move"], got["box"]["chat-strip-tab-onit"]
         assert move["w"] >= 39, ("the Your move tab keeps its dot and its padding", got)

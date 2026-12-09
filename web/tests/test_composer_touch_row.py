@@ -62,7 +62,7 @@ def test_a_phone_keeps_the_one_line_row_at_48px_with_a_30px_send_and_a_44px_tap_
     assert m["send"] == [30, 30], m              # drawn at 30 px
     assert m["after"]["content"] == '""' and (m["after"]["w"], m["after"]["h"]) == ("44px", "44px"), m   # its tap area, 44 px
     assert all(m["inside"]) and not any(m["outside"]), m   # a tap anywhere in the 44 px square lands on the button, none beyond it
-    assert m["shell"] == [36, 36] and (m["shellAfter"][1], m["shellAfter"][2]) == ("44px", '""') and all(m["shellTap"]), m   # the bar's button: 36 px, a 44 px tap area
+    assert m["shell"] == [0, 0], m   # on a phone the bar's Shell button is not drawn: the menu holds its entry (test_v3_bar_one_row_ui.py)
 
 
 def test_a_desktop_keeps_the_row_at_50px_and_the_send_button_at_32px_with_no_extra_tap_area(served, browser):

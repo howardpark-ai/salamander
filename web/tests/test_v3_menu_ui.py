@@ -534,7 +534,8 @@ def test_the_theme_is_one_button_and_the_old_three_buttons_are_gone(served, brow
 
 
 def test_the_shell_button_is_on_the_bar_with_advanced_off_and_opens_and_closes_the_drawer(served, browser, monkeypatch):
-    menu_at(browser, served, monkeypatch, PHONE)
+    """From 641 px the Shell button is on the bar; on a phone it is an entry in the menu (test_v3_bar_one_row_ui.py)."""
+    menu_at(browser, served, monkeypatch, DESKTOP)
     got = browser.evaluate("""(() => { const b = document.getElementById('shell-btn'), r = b.getBoundingClientRect(), bar = document.getElementById('v3-bar').getBoundingClientRect(),
       n = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2), up = document.elementFromPoint(r.left + r.width / 2, r.top + 2);
       return { inBar: document.getElementById('v3-bar').contains(b), shown: r.width > 0 && r.height > 0, inside: r.top >= bar.top - 0.5 && r.bottom <= bar.bottom + 0.5 && r.right <= innerWidth,

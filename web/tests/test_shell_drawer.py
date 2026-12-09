@@ -149,6 +149,7 @@ def test_the_markup_has_the_button_and_the_drawer():
 
 def test_the_button_is_on_every_page_and_nothing_loads_before_it_is_used(chat, fake):
     b = chat
+    wide(b)   # from 641 px the button is in the bar on every page; on a phone the chat page holds it in the menu (test_v3_bar_one_row_ui.py)
     for hash_ in (f"#s={NAME}", "#sessions", "#new"):
         b.evaluate("location.hash = %s; ''" % json.dumps(hash_))
         settle(b)
