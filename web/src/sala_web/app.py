@@ -31,6 +31,8 @@ from starlette.staticfiles import StaticFiles
 
 from . import board as B
 from . import chatpage as CP
+from . import handoff as HO
+from . import stripsource as SS
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
@@ -71,7 +73,7 @@ from . import tz as TZ
 from . import tmuxio as T
 from . import transcript as TR
 from . import usage as USG
-from .config import SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting
+from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -725,16 +727,33 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Mount("/static", static_app, name="static"),
     ]
 
+    handoff_cache: dict = {}
+
+    def _handoff_rows() -> list[dict] | None:
+        # the chat session's strip rows, read with no page open: the handoff loop's input (handoff.py). None when no chat session is set.
+        from . import chatcausal as CC     # here, not at the top: chatcausal builds on chatkeep, which imports the chat page
+        name = chat_session()
+        if not name:
+            return None
+        sess = next((x for x in _live_and_sleeping() if x.name == name), None)
+        return SS.rows(sess, settings.projects_dir, settings.sala_state_dir, time.time(), handoff_cache, CC._FACTS, CC._LOCK)
+
     @contextlib.asynccontextmanager
     async def lifespan(app):
         await run_in_threadpool(prune_uploads)
         await bring_up_shell(settings)
         sender = asyncio.create_task(outbox_loop())   # the outbox's sender: releases what the pages sent, in order, when a pane can take it
         vouch_task = asyncio.create_task(vouch_loop(st, settings))   # the said-vouch loop (vouchloop.py)
+        handoff_task = asyncio.create_task(HO.handoff_loop(st, settings, _handoff_rows, sala_setting, chat_name,
+                                                           lambda project: HO.client_post(_stackshot_get_cmd(), project)))   # the move-list handoff (handoff.py)
         yield
         st.shutting_down.set()
         st.outbox_kick.set()
         st.vouch_stop.set()
+        st.handoff_stop.set()
+        handoff_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await handoff_task
         vouch_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await vouch_task
