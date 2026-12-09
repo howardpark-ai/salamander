@@ -13,7 +13,7 @@
    #chat-strip-wait, which is moved whole, so a rebuild leaves the buttons where they are. The header itself stays in the page, hidden, and app.js
    goes on writing the title, the badge and the status into it (updateHeader), for whatever reads the same source later.
 
-   The strip is the shell's, drawn on every page (the overview, a page, search, the chat): app.js hides it, and puts v3-nostrip on the bar, only where no chat session is set.
+   Where the thread's pane is not drawn (the overview, a page, the terminal) the strip is not drawn either, and the bar holds the two buttons alone, unless a chat session is set: then the strip is the shell's and drawn on every page (app.js marks the bar v3-strip-global).
    Loaded before app.js, so the move is done before the page's first paint of the bar. */
 (function () {
   const $ = (s) => document.querySelector(s);
@@ -47,5 +47,20 @@
       shellBtn.click();
     });
     if (window.MutationObserver) new window.MutationObserver(() => row.setAttribute("aria-expanded", shellBtn.getAttribute("aria-expanded") || "false")).observe(shellBtn, { attributes: true, attributeFilter: ["aria-expanded"] });
+  }
+
+  // the strip is the pane's: where the chat pane has no box (display: none under the overview, a page, the terminal) the bar shows the buttons alone
+  // the pane's box changes with the body's class (overview-open, new-open, ...) and its own (the Chat / Terminal switch); the observer of its size is the
+  // net for any other cause
+  const pane = $("#chat-pane");
+  if (pane) {
+    const sync = () => bar.classList.toggle("v3-nostrip", pane.getClientRects().length === 0 && !bar.classList.contains("v3-strip-global"));   // app.js sets v3-strip-global while a chat session is set: the strip is then on every page
+    if (window.MutationObserver) {
+      const marks = new window.MutationObserver(sync);
+      marks.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+      marks.observe(pane, { attributes: true, attributeFilter: ["class"] });
+    }
+    if (window.ResizeObserver) new window.ResizeObserver(sync).observe(pane);
+    sync();
   }
 })();

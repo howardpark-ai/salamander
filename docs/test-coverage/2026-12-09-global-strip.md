@@ -6,7 +6,7 @@ The pinned bar of the strip (`#chat-strip-wait`) was drawn only while the chat s
 
 1. `paintChatWait` hides the bar by `chatEntryOn()` alone (it was `chatSelected() && chatEntryOn()`); `chatSync` paints the strip whenever the entry is on and sets `v3-nostrip` on the bar only when no chat session is set. `v3-bar.js` no longer watches `#chat-pane`.
 2. A row of On it with no press of its own opens the chat view from another page (`chatGoChat`); the answer-ready press does the same after `POST /api/chat/press` succeeds. A title of Your move already raised `v3:open-item` (the item's sheet over the page).
-3. The sala logo of the non-chat pages is not drawn while the bar has the strip (`v3-rail.css`), so the phone bar stays one row. `chatanswer.css` rules for the strip's rows no longer need `body.chat-session`.
+3. On a phone the sala logo of the non-chat pages is its icon alone (still the 44 px link to the chat) while the bar has the strip (`v3-rail.css`), so the phone bar stays one row. `chatanswer.css` rules for the strip's rows no longer need `body.chat-session`.
 
 **Tests**
 

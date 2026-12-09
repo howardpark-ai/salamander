@@ -8,7 +8,7 @@ What is held:
   - the bar's script comes before app.js, its sheet after the page's own; both files are served;
   - static/v3-bar.js, run under node against a small stand-in for the page, moves the page's own elements (the very objects, never a copy, and with
     `append`) into the bar in the order Strip, Reload, ⋯ button, menu, and leaves a page that lacks one of them alone; a strip the page rebuilds
-    leaves the buttons where they are; the strip stays in the bar whatever the chat pane does (app.js decides v3-nostrip);
+    leaves the buttons where they are; the strip is dropped from the bar where the chat pane has no box, and drawn again with it;
   - app.js's `layoutHeader` returns first thing on /v3, so Shell and Reload do not fold into the menu a second time;
   - every rule in static/v3-bar.css sits under html[data-ui="v3"]; `node --check` passes over the script.
 
@@ -206,11 +206,15 @@ def test_a_page_that_lacks_one_of_the_elements_is_left_as_it_is(missing):
 
 
 @needs_node
-def test_the_script_leaves_the_strip_in_the_bar_whatever_the_chat_pane_does():
-    """The strip is the shell's, drawn on every page (app.js decides v3-nostrip, from the chat session being set): the script watches no pane and sets no class."""
+def test_the_strip_is_left_out_of_the_bar_where_the_chat_pane_has_no_box_and_comes_back_with_it():
     got = run_node("""
       run();
-      console.log(JSON.stringify([page["v3-bar"].classes.size, watched.filter((w) => w !== "class:shell-btn"), names(page["v3-bar-strip"])]));""")
-    assert got == [0, [], ["chat-strip-wait"]]
-    r = subprocess.run([NODE, "--check", str(BAR_JS)], capture_output=True, text=True, timeout=60)
-    assert r.returncode == 0, r.stderr
+      const bar = page["v3-bar"], mark = () => bar.classes.has("v3-nostrip");
+      const out = [mark()];
+      const paneObservers = observers.filter((o) => o.node !== "shell-btn");   // the Shell button's own (its title kept off) is not the pane's
+      for (const o of paneObservers) {   // each of the two, alone: the overview makes the pane display: none, the next view brings it back
+        page["chat-pane"].boxes = 0; o.f(); out.push(mark());
+        page["chat-pane"].boxes = 1; o.f(); out.push(mark());
+      }
+      console.log(JSON.stringify([out, paneObservers.map((o) => o.kind), watched.filter((w) => w !== "class:shell-btn")]));""")
+    assert got == [[False] + [True, False] * 2, ["class", "size"], ["class:body", "class:chat-pane", "size:chat-pane"]]

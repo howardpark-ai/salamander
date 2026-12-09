@@ -129,7 +129,7 @@ def test_a_phones_bar_stays_one_row_with_the_strip_on_the_overview_and_search(se
     g = browser.evaluate(ONE_ROW)
     assert g["n"] == 2 and g["barH"] <= 46 and g["tabsH"] <= 46, g
     assert all(0 <= m <= 46 for m in g["mids"]) and max(g["mids"]) - min(g["mids"]) <= 6, g          # every control on the one row
-    assert g["tabsRight"] <= g["btnsLeft"] + 0.5 and g["tabsLeft"] >= g["drawerRight"] - 0.5 and not g["home"], g   # the tabs between the drawer's button and the buttons
+    assert g["tabsRight"] <= g["btnsLeft"] + 0.5 and g["tabsLeft"] >= g["drawerRight"] - 0.5 and g["home"], g   # the tabs between the drawer's button and the buttons; the logo is the icon alone beside the drawer's button
     assert g["scrollW"] <= g["innerW"], g
     m = browser.evaluate(MEASURE)
     assert m["reloadShown"] and m["hit"]["reload"] and m["reload"]["r"] <= m["innerW"] + 0.5, m

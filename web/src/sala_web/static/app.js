@@ -534,7 +534,11 @@ function chatSync() {
   if (chatEntryOn()) paintChatStrip(); else if (chatView.ui) paintChatWait();
   if (on && !was) loadChatMarks();
   const bar = $("#v3-bar");
-  if (bar) bar.classList.toggle("v3-nostrip", chatView.data !== null && !chatEntryOn());   // the bar holds the buttons alone only where no chat session is set
+  if (bar && chatView.data !== null) {   // with a chat session set the strip is on every page; with none, the bar holds the buttons alone where the chat pane has no box (v3-bar.js)
+    bar.classList.toggle("v3-strip-global", chatEntryOn());
+    const pane = $("#chat-pane");
+    bar.classList.toggle("v3-nostrip", !chatEntryOn() && !!pane && pane.getClientRects().length === 0);
+  }
   if (window.SalaThreadLayer) SalaThreadLayer.sync();   // chatlayer.js (absent only while its file is being asked for again after a failed load)
 }
 // the strip's pieces are made once; a read changes their text
