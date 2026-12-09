@@ -108,6 +108,7 @@ HOOK_WAIT = 90.0          # the same once this read has seen one (a session that
 PIN_AGE = HOOK_WAIT + 30  # seconds: a reply younger than this is left to its own Stop-hook wait and never pinned (a hook may still refuse it)
 PIN_BACK = SCAN_MAX       # how far back from the file's end a reply the panel names is looked for
 PIN_CACHE = 64            # replies kept by uuid (a line of a transcript never changes)
+PIN_MISS = 30             # seconds a reply the file did not hold (yet) is not looked for again: it may be only too young to be in the file's tail
 _NOT_WRITTEN = ("tool_use", "tool_result", "thinking")
 # Claude Code's own records (the whole text of an interrupt; how a command, the notice ahead of it and its local output begin)
 _INTERRUPT = re.compile(r"\[Request interrupted by user(?: for tool use)?\]")
@@ -370,15 +371,21 @@ class Selector(CK.Keeper):
 
 
 # ── replies the panel owes ───────────────────────────────────────────────────
-_PINNED: dict[tuple[str, str], dict | None] = {}     # (transcript path, uuid) -> the reply as the thread draws it, None for one the file does not hold
+_PINNED: dict[tuple[str, str], dict] = {}     # (transcript path, uuid) -> the reply as the thread draws it (found ones only: a line never changes)
+_MISSED: dict[tuple[str, str], float] = {}    # (transcript path, uuid) -> when a look back did not find it, kept PIN_MISS seconds
 
 
 def _reply_message(path: Path, sid: str, owner: str, uuid: str) -> dict | None:
     """The thread's message for the final reply `uuid`, found by looking back from the end of the file (at most PIN_BACK bytes), shaped as a reply of a turn the
-    owner did not start is drawn (the words only, the owner's mark and the label off); None when the file holds no such reply. Kept by uuid: a line never changes."""
+    owner did not start is drawn (the words only, the owner's mark and the label off); None when the file holds no such reply. A found reply is kept by uuid (a
+    line never changes); one not found is only not looked for again for PIN_MISS seconds (it may not be in the file yet, or be beyond PIN_BACK, and the panel
+    keeps naming it), never for good."""
     key = (str(path), uuid)
     if key in _PINNED:
         return _PINNED[key]
+    now = _now()
+    if now - _MISSED.get(key, -PIN_MISS) < PIN_MISS:
+        return None
     needle = uuid.encode("utf-8")
     msg = None
     for _, line in _lines_back(path, TR.complete_end(path), PIN_BACK):
@@ -393,6 +400,11 @@ def _reply_message(path: Path, sid: str, owner: str, uuid: str) -> dict | None:
                 m = CK._strip_mark({**m, "blocks": [b for b in m["blocks"] if b["kind"] == "text"]}, CT._mark_re(owner))
                 msg = {**m, "pinned": True} if m["blocks"] else None
         break
+    if msg is None:
+        if len(_MISSED) >= PIN_CACHE:
+            _MISSED.clear()
+        _MISSED[key] = now
+        return None
     if len(_PINNED) >= PIN_CACHE:
         _PINNED.clear()
     _PINNED[key] = msg

@@ -62,10 +62,10 @@ class P(World):
 def w(tmp_path, monkeypatch):
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-such-config"))
     monkeypatch.setattr(CTH, "_now", lambda: T0 + 3000)      # the made-up transcript is old: every reply has passed its Stop-hook wait
-    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED):
+    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED, CTH._MISSED):
         c.clear()
     yield P(tmp_path)
-    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED):
+    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED, CTH._MISSED):
         c.clear()
 
 
@@ -153,6 +153,7 @@ def test_a_held_digest_and_a_reply_no_row_names_are_never_pinned(w):
     CC._MEMO.clear()
     CC._FACTS.clear()
     CTH._PINNED.clear()
+    CTH._MISSED.clear()
     assert "rz" not in w.uuids(2)
 
 
@@ -162,10 +163,19 @@ def test_no_state_directory_pins_nothing(w):
     assert [m["uuid"] for m in doc["messages"]] == ["h4", "a5"]
 
 
-def test_a_reply_the_file_does_not_hold_is_remembered_and_pins_nothing(w):
+def test_a_reply_not_found_is_not_looked_for_again_for_a_while_and_never_for_good(w, monkeypatch):
     far(w)
-    assert CTH._reply_message(w.path, "sid", OWNER, "no-such-uuid") is None
-    assert (str(w.path), "no-such-uuid") in CTH._PINNED
+    looks = []
+    real = CTH._lines_back
+    monkeypatch.setattr(CTH, "_lines_back", lambda *a, **k: (looks.append(1), real(*a, **k))[1])
+    assert CTH._reply_message(w.path, "sid", OWNER, "late-reply") is None and len(looks) == 1
+    assert CTH._reply_message(w.path, "sid", OWNER, "late-reply") is None and len(looks) == 1       # within PIN_MISS: no second look back
+    assert (str(w.path), "late-reply") not in CTH._PINNED                                              # a miss is not kept as a reply
+    w.lines(*far_reply(), assistant("late-reply", 45, say(f"[for {OWNER}] urgent: the deploy is back\n[pre-answer] {BODY}")))
+    monkeypatch.setattr(CTH, "_now", lambda: T0 + 3000 + CTH.PIN_MISS + 1)
+    m = CTH._reply_message(w.path, "sid", OWNER, "late-reply")                                        # it reached the file: found once PIN_MISS has passed
+    assert m is not None and m["pinned"] is True and len(looks) == 2
+    assert CTH._reply_message(w.path, "sid", OWNER, "late-reply") is m and len(looks) == 2            # a found reply is kept by uuid
 
 
 # ---------- the press ----------
@@ -173,7 +183,7 @@ def test_a_reply_the_file_does_not_hold_is_remembered_and_pins_nothing(w):
 @pytest.fixture
 def live(served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
-    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED):
+    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED, CTH._MISSED):
         c.clear()
     path = served["settings"].claude_dir / "projects" / TR.project_slug(CWD) / f"{SERVED_SID}.jsonl"
 
@@ -183,7 +193,7 @@ def live(served, monkeypatch):
             call(served["url"] + "/api/chat/rendered", {"items": [{"id": u, "kind": "assistant", "text": "x"} for u in drawn]})
     served["put"], served["path"] = put, path
     yield served
-    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED):
+    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED, CTH._MISSED):
         c.clear()
 
 
