@@ -7,6 +7,7 @@ there. The handlers moved word for word; the route order in create_app is unchan
 from __future__ import annotations
 
 import json
+import time
 
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -16,6 +17,7 @@ from starlette.routing import Route
 from . import chatcausal as CC
 from . import chatrendered as RN
 from . import chatthread as CTH
+from . import stripsource as SS
 from . import transcript as TR
 from . import tz as TZ
 from .appconst import TAIL_N
@@ -96,6 +98,12 @@ def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
             queue = CC.held(path, owner, settings.sala_state_dir)
             at = next((i for i, g in enumerate(queue) if uuid in g), None)
             if at is None:
+                # not held: a reply the chat draws by another rule (the owner's mark, his own turn, a digest his next message released) that the panel still lists
+                # as written and not drawn is pressable too: the thread pins it at the bottom (chatthread._pins). Any other uuid is told as it was.
+                owed = SS.owed(sess, settings.projects_dir, settings.sala_state_dir, time.time(), st.thread_cache.setdefault("owed", {}), CC._FACTS, CC._LOCK)
+                if uuid in owed and uuid in CC.drawable(path, owner, settings.sala_state_dir):
+                    CC.press(settings.sala_state_dir, [uuid])
+                    return 200, {"ok": True, "pressed": uuid}
                 return 404, {"ok": False, "error": "that reply is not held (it was drawn, or it never was)"}
             if at > 0:
                 return 409, {"ok": False, "error": "an older reply is held first", "oldest": sorted(queue[0])[0]}

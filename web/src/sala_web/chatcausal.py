@@ -140,6 +140,23 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
     return frozenset(out), held
 
 
+def drawable_from(turns: list, owner: str, out: frozenset) -> frozenset:
+    """The uuids of the replies of `turns` the chat draws by any rule of the module text, whatever the gate: the replies of a turn the owner started (rule 1) or a
+    scheduled one and the ones that open with the owner's mark and say something after it (rule 2), whether or not they sit in a thread page, plus `out` (rule 3,
+    released or pressed). A held reply is none of these until it is released or pressed. A stub (nothing to say) is not drawn by any rule."""
+    mark = CT._mark_re(owner)
+    got: set = set(out)
+    for t in turns:
+        for r in t.replies:
+            uuid, text = r.get("uuid"), r.get("text")
+            if not uuid or not text or CK.is_stub(CT.unlabeled(text)):
+                continue
+            said = CT.unlabeled(text)
+            if t.by == "human" or t.scheduled or (mark.match(said) and mark.sub("", said, count=1).strip()):
+                got.add(uuid)
+    return frozenset(got)
+
+
 def draws_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset()) -> frozenset:
     """The uuids of the replies of `turns` the causal rule draws (`groups_from`)."""
     return groups_from(turns, facts, owner, digest, pressed)[0]
@@ -162,18 +179,20 @@ def _whole(size: int, floor: int | None, since: float) -> bool:
     return size <= CT.WINDOW_FIRST or (size <= CT.WINDOW_CAP and (floor is None or floor / 1000 > since))
 
 
-def compute(path, size: int, owner: str, now: float, cache: dict, pressed: frozenset = frozenset()) -> tuple[frozenset, list]:
-    """(the set, the groups still held) for the transcript at `path` (`size` bytes): the causal rule over its last day. Raises on a read error (`draw` catches it)."""
+def compute(path, size: int, owner: str, now: float, cache: dict, pressed: frozenset = frozenset()) -> tuple[frozenset, list, frozenset]:
+    """(the set, the groups still held, the replies drawable by any rule: `drawable_from`) for the transcript at `path` (`size` bytes): the causal rule over its last
+    day. Raises on a read error (`draw` catches it)."""
     since = now - DAY
     got = SF.read_facts(path, [], now, since, cache, True)
     turns, floor, tsize = got.pop("turns", None), got.pop("turn_floor", None), got.pop("turn_size", None)
     facts = SS.visible(got)
     digest = SP.digests(facts, float("inf"))
     if not digest:
-        return frozenset(), []
+        return frozenset(), [], frozenset()
     if turns is None or not _whole(tsize, floor, since):
         turns = _turns(path, size, since)
-    return groups_from(turns, facts, owner, digest, pressed)
+    out, held = groups_from(turns, facts, owner, digest, pressed)
+    return out, held, drawable_from(turns, owner, out)
 
 
 def _trim(cache: dict, keep: str) -> None:
@@ -250,15 +269,15 @@ def press(state_dir, uuids, now: float | None = None) -> None:
         os.close(lock)
 
 
-def _state(path, owner: str, state_dir, now: float | None) -> tuple[frozenset, list]:
-    """(the set, the held groups) for the transcript at `path`: both empty with no file, and on any error (logged at most once a minute: the
-    chat is then as if the rule were not there)."""
+def _state(path, owner: str, state_dir, now: float | None) -> tuple[frozenset, list, frozenset]:
+    """(the set, the held groups, the drawable replies) for the transcript at `path`: all empty with no file, and on any error (logged at most once a minute:
+    the chat is then as if the rule were not there)."""
     if path is None:
-        return frozenset(), []
+        return frozenset(), [], frozenset()
     try:
         st = path.stat()
     except OSError:
-        return frozenset(), []
+        return frozenset(), [], frozenset()
     stamp, ids = _pressed(state_dir)
     key = (str(path), st.st_size, st.st_mtime_ns, owner, stamp)
     with _LOCK:
@@ -273,7 +292,7 @@ def _state(path, owner: str, state_dir, now: float | None) -> tuple[frozenset, l
             if t - _logged[0] >= LOG_EVERY or t < _logged[0]:
                 _logged[0] = t
                 log.warning("chat-causal: the causal rule could not be read, no reply is drawn by it: %s", type(ex).__name__)
-            out = (frozenset(), [])
+            out = (frozenset(), [], frozenset())
         while len(_MEMO) >= MEMO_ENTRIES:
             del _MEMO[next(iter(_MEMO))]
         _MEMO[key] = out
@@ -290,3 +309,9 @@ def held(path, owner: str, state_dir=None, now: float | None = None) -> list:
     """The groups of replies still held in the transcript at `path`, oldest first: each is the uuids of one turn's replies (the line of the queue: only the first
     can be pressed). Empty on any error."""
     return _state(path, owner, state_dir, now)[1]
+
+
+def drawable(path, owner: str, state_dir=None, now: float | None = None) -> frozenset:
+    """The uuids of the replies of the transcript at `path` that the chat draws by some rule of the module text (the owner's turn, a scheduled turn, the owner's
+    mark, a released or pressed digest), wherever they stand in the file. Empty on any error."""
+    return _state(path, owner, state_dir, now)[2]
