@@ -704,7 +704,7 @@ function chatBackRow(m, now, oldestHeld = null) {
   const pressable = state === "held" && !!m.answer && m === oldestHeld;
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
   if (state === "ready") row.classList.add(tapped ? "tapped" : "ready");
-  row.wline.append(el("span", { class: "back-state " + (tapped ? "tapped" : state === "held" ? "ready" : state),...tx(tapped ? "app.wait.state" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
+  row.wline.append(el("span", { class: "back-state " + (tapped ? "tapped" : state === "held" ? "ready" : state), ...tx(tapped ? "app.wait.state" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
   paintBackRow(row, now);
   chatExactPress(row);
   if (tapped) {

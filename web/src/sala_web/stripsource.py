@@ -60,10 +60,13 @@ def session_state(s) -> str:
     return "asleep" if s.sleeping else ("alive" if s.pid else "dead")
 
 
-def gather(path: Path, state_dir: Path, s, now: float, cache: dict) -> dict:
+def gather(path: Path, state_dir: Path, s, now: float, cache: dict, turns: bool = False) -> dict:
     """The facts of session `s` from its transcript `path` and sala's chat-rendered logs in `state_dir`, with the session fact set. Blocking; the transcript
-    read is cached in `cache` by size and time, so an unchanged transcript costs a stat."""
-    facts = SF.read_facts(path, [state_dir / "chat-rendered.log.1", state_dir / "chat-rendered.log"], now, None, cache)
+    read is cached in `cache` by size and time, so an unchanged transcript costs a stat. `turns`: the one walk also keeps the turns (chatcausal.compute reads them
+    from the same cache entry, over the same window, so a cold read parses the file once); they are not part of the returned facts."""
+    facts = SF.read_facts(path, [state_dir / "chat-rendered.log.1", state_dir / "chat-rendered.log"], now, None, cache, turns)
+    for k in ("turns", "turn_floor", "turn_size"):
+        facts.pop(k, None)
     facts["session"] = {"state": session_state(s)}
     return facts
 
@@ -93,9 +96,10 @@ def cap(projected: list[SP.Row]) -> list[SP.Row]:
     return [r for r in newest if id(r) in keep]
 
 
-def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict) -> list[dict] | None:
+def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None) -> list[dict] | None:
     """The computed rows for chat session `sess` (None: it is absent, so no rows), or None when anything failed (logged at most once a minute; the caller
-    falls back to the stored lines). `cache` is a dict the caller keeps for this module alone."""
+    falls back to the stored lines). `cache` is a dict the caller keeps for this module alone. `facts_cache`: the dict the transcript walk is kept in, when the caller shares
+    it with chatcausal (one parse for both); default `cache`."""
     try:
         if state_dir is None:
             return None        # no drawn-state record to read: the stored lines stand
@@ -104,8 +108,9 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
         path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
         if path is None:
             return []
-        facts = gather(path, state_dir, sess, now, cache)
-        t, d = cache.get(("t", str(path))), cache.get("drawn")
+        fc = cache if facts_cache is None else facts_cache
+        facts = gather(path, state_dir, sess, now, fc, facts_cache is not None)
+        t, d = fc.get(("t", str(path))), fc.get("drawn")
         key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET))
         memo = cache.setdefault("memo", {})
         if key not in memo:

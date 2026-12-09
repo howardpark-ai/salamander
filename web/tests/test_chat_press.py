@@ -26,6 +26,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -331,3 +332,30 @@ def test_the_route_answers_404_with_no_chat_session_and_429_over_the_cap(live, m
     assert call(url, {"uuid": "a3"})[0] == 429
     monkeypatch.delenv("SALA_CHAT_SESSION")
     assert call(url, {"uuid": "rA2"})[0] == 404
+
+
+# ---------- one parse of the transcript for the panel and the rule ----------
+
+def test_the_panel_and_the_rule_share_one_transcript_parse_and_the_facts_are_the_same(w, monkeypatch):
+    from sala_web import stripfacts as SF
+    from sala_web import stripsource as SS
+    held_world(w)
+    reads = []
+    real = SF._read_transcript
+    monkeypatch.setattr(SF, "_read_transcript", lambda *a, **k: (reads.append(1), real(*a, **k))[1])
+    now = T0 + 60
+    sess = SimpleNamespace(pid=1, sleeping=None)
+    plain = SS.gather(w.path, w.state, sess, now, {})
+    assert len(reads) == 1
+    reads.clear()
+    shared = SS.gather(w.path, w.state, sess, now, CC._FACTS, True)
+    assert shared == plain and "turns" not in shared                         # the facts the strip reads are the same with the turns kept
+    reads.clear()
+    CC._FACTS.clear()
+    second = []
+    real_turns = CC._turns
+    monkeypatch.setattr(CC, "_turns", lambda *a, **k: (second.append(1), real_turns(*a, **k))[1])      # the rule's own second parse of the file
+    rows =SS.rows(w.sess, w.projects, w.state, now, {}, CC._FACTS)
+    drawn = CC.draw(w.path, OWNER, now=now, state_dir=w.state)
+    assert len(reads) == 1 and second == [], (reads, second)                 # panel and rule: one parse between them
+    assert [r["state"] for r in rows] == ["answer-ready"] and drawn == CC.draw(w.path, OWNER, now=now, state_dir=w.state)
