@@ -193,7 +193,7 @@ def item_href(shown: str) -> str:
 
 
 def shown_id(item: str) -> str:
-    """An item id as the board's rows show it: a bare number (what `sala motion add --item N` stores) is the older "board#N" form; every other form is as given."""
+    """An item id as the board's rows show it: a bare number is the older "board#N" form; every other form is as given."""
     return f"board#{item}" if item.isascii() and item.isdigit() else item
 
 

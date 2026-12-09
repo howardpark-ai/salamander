@@ -10,13 +10,13 @@ The file is tab-separated, one line a message, appended in the order the reports
   time     ISO 8601 with the zone's offset, to the second (the owner's zone, SALA_TZ, else this machine's own);
   session  the chat session's name (always the configured one: the page never names it);
   id       the message's id as the transcript knows it (its uuid) for `assistant` and `user`; for a `row` of the strip, row:<at>:<hash> (the line's `at`
-           as `sala motion` stored it, and the hash of its text);
+           the row's time, and the hash of its text);
   kind     assistant | user | row;
   hash     the first 12 hex digits of the SHA-256 of the message's first MAX_TEXT characters with white space folded;
   text     the first PREFIX characters of the same, with every control character folded to a space.
 A message is logged once for a session: a report of an id the log already holds (this page load's retry, a reload, a second tab) writes nothing.
 One writer (the app, under an exclusive lock on chat-rendered.lock), mode 600; the file keeps at most LOG_CAP bytes plus one rotated copy
-(chat-rendered.log.1), the 1 MB x 2 cap motion.log has.
+(chat-rendered.log.1), a 1 MB x 2 cap.
 """
 
 from __future__ import annotations

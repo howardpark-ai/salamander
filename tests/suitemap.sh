@@ -49,7 +49,7 @@
 # while the queue entry, which runs everything, failed. So a changed file under lib/ or bin/ also reaches every test whose TEXT
 # names it: the tests/<suite>.sh suites (--select) and the web/tests/test_*.py files (--select-web). A test names F when its text
 # holds F's basename standing alone (the character before it is none of a letter, digit, `_`, `.`, `-`, `/`; the one after it none
-# of a letter, digit, `_`, `-`: `"op.sh"`, `(op.sh)` and `/ "motion.py"` name lib/op.sh and lib/motion.py, `$x/op.sh` and
+# of a letter, digit, `_`, `-`: `"op.sh"`, `(op.sh)` and `/ "cipoll.py"` name lib/op.sh and lib/cipoll.py, `$x/op.sh` and
 # `tests/op.sh` do not; a name with no dot, bin/salamander, is a common word and counts by its path alone) or F's whole path
 # (`lib/op.sh`, after any character but a letter, digit, `_`, `.`, `-`). One `git grep -P`
 # per changed file over the tests at <to>. A comment that mentions the file counts: over-selecting is the safe side. A path built

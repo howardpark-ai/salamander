@@ -1253,7 +1253,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 
 - **Retired**: until version 65 sala-web read `GET <url>/client/involved?key=<the chat session's configured name>` for the second tab of the chat page's pinned strip. The read, its cache file
   (`state_dir/involved.json`, which may be left on a machine and is read by nothing), `web/src/sala_web/involved.py` and the `onIt` key of `GET /api/chat` are removed.
-- **Now**: the tab lists the chat session's own `sala motion` lines (`web/README.md`, *The chat session*). sala calls nothing of stackshot's for it; the route is stackshot's to keep or drop.
+- **Now**: the tab lists what the chat session has taken on, computed on each read (`web/README.md`, *The chat session*). sala calls nothing of stackshot's for it; the route is stackshot's to keep or drop.
 - **Test**: none (the read went with it).
 - **Stable**: retired.
 
