@@ -17,7 +17,8 @@ A held (`answer-ready`) row that carries `due_handoff` files ONE board item for 
 - Restart: an empty attempts dict with the same state file files nothing.
 - A failed post: not recorded; no attempt inside 10 minutes; one at 10 minutes; the retry is recorded; the failure is in the log.
 - A record that cannot be written: not counted, tried again after the wait.
+- Six failed attempts for one row: no seventh, one log line saying so, other rows still tried.
 - A drawn reply: nothing filed before the day; nothing more after the filing.
-- The words (subject at most 80 characters, scope in front, the reply's first words, where to press) and the client call's arguments, its stdout read, its refusal raised.
+- The words (subject at most 80 characters, scope in front, no reply text (the item is mirrored to a public issue), where to press) and the client call's arguments, its stdout read, its refusal raised.
 
-**Not covered.** The loop itself (its timing and the lifespan wiring) and a real board post are not run in a test. Chat notices (pick 4) need no code: the strip already passes his whole Your move list on, so a new item on it shows, and a row's own work shows as its row.
+**Not covered.** The loop itself (its timing and the lifespan wiring) and a real board post are not run in a test. The filed item reaches the owner's move list through the strip and the board, so no separate chat notice code is added.

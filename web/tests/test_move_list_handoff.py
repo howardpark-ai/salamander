@@ -7,7 +7,7 @@ Held here, on made-up transcripts and a fake post (the board is never called):
   - a post that fails is not recorded: the next tick inside ten minutes does not try again, the first one after them does, and one that then works is recorded;
   - a filing whose record cannot be written is not counted, and is tried again after the same wait;
   - a reply that is drawn (the row is gone from the strip) files nothing, before the day or after it, and a reply drawn after its item was filed files nothing more;
-  - the words: plain English, a subject of at most 80 characters with the scope in front, the reply's first words, where to press;
+  - the words: plain English, a subject of at most 80 characters with the scope in front, no reply text, where to press;
   - the board client's call: the arguments it is run with, the item read from stdout, a refusal raised.
 
 All names are invented. Each test writes under its own tmp_path, which pytest removes."""
@@ -94,6 +94,20 @@ def test_a_failure_is_logged_in_the_web_log(w, tmp_path, caplog):
     assert any("not filed" in r.getMessage() and "not reached" in r.getMessage() for r in caplog.records)
 
 
+def test_six_failed_attempts_stop_the_retries_and_say_so_once(w, tmp_path, caplog):
+    rows = due_rows(w)
+    post, state, tried, fails = Board(), tmp_path / HO.FILE_NAME, {}, {}
+    post.fail = True
+    with caplog.at_level("WARNING", logger="sala_web"):
+        for i in range(HO.MAX_FAILS + 3):
+            HO.tick(rows, 1000.0 + i * HO.RETRY_S, state, post, tried, fails=fails)
+    assert len(post.calls) == HO.MAX_FAILS                                 # no seventh attempt
+    assert sum("not trying again" in r.getMessage() for r in caplog.records) == 1
+    post.fail = False
+    assert HO.tick(rows, 99999.0, state, post, tried, fails=fails) == [] and len(post.calls) == HO.MAX_FAILS
+    assert HO.tick(rows, 99999.0, state, post, {}, fails={}) == ["rB"]     # a restart (memory only) starts over
+
+
 def test_a_record_that_cannot_be_written_is_not_counted(w, tmp_path):
     rows = due_rows(w)
     blocker = tmp_path / "file-not-folder"
@@ -129,7 +143,8 @@ def test_the_words_are_plain_and_the_subject_is_short(w):
     [row] = due_rows(w)
     subject, text = HO.words(row, "Ava", "alpha")
     assert subject == "[alpha] A reply from Ava has waited a day unread"
-    assert "waited a day" in text and "press the line" in text and f"It starts: {HELD}" in text
+    assert "waited a day" in text and "In-progress panel" in text
+    assert HELD not in text and HELD not in subject and "starts" not in text      # no reply text travels with the item
     long_subject, _ = HO.words(row, "N" * 200, "alpha")
     assert len(long_subject) <= HO.SUBJECT_MAX
     bare, _ = HO.words({}, "", "")

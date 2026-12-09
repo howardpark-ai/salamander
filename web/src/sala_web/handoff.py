@@ -36,6 +36,7 @@ FILE_NAME = "move-list-handoff.json"
 FORMAT_VERSION = 1
 TICK_S = 60.0
 RETRY_S = 600.0          # one attempt per row in this time
+MAX_FAILS = 6            # failed attempts for one row in this process, then it is not tried again (memory only: a restart starts over)
 SUBJECT_MAX = 80
 SENDER = "sala-web"
 POST_TIMEOUT = 30
@@ -94,24 +95,22 @@ def words(row: dict, name: str, scope: str) -> tuple[str, str]:
     who = trim(name, 30) or "chat"
     subject = trim(f"{'[%s] ' % scope if scope else ''}A reply from {who} has waited a day unread", SUBJECT_MAX)
     lines = [f"A reply from {who} has waited a day in the chat, still unread."]
-    head = one_line(row.get("reply_head", ""))
-    if head:
-        lines.append(f"It starts: {head}")
-    lines.append("To read it, open the chat and press the line in the in-progress panel.")
+    lines.append("Pressing its line in the In-progress panel of the chat shows it.")     # no reply text: the item is mirrored to a public issue
     return subject, "\n".join(lines)
 
 
-def tick(rows: list[dict] | None, now: float, state_path: Path, post: Post, tried: dict, name: str = "", scope: str = "") -> list[str]:
+def tick(rows: list[dict] | None, now: float, state_path: Path, post: Post, tried: dict, name: str = "", scope: str = "", fails: dict | None = None) -> list[str]:
     """One pass over the strip's `rows`: files an item for each due row not yet filed. `tried`: {reply uuid: time of the last attempt}, the caller's own dict
-    (kept in memory; a restart may try at once, and the request id makes that safe). Returns the reply uuids filed in this pass. Never raises."""
+    (kept in memory; a restart may try at once, and the request id makes that safe). `fails`: {reply uuid: failed attempts}, likewise; after MAX_FAILS the row is left alone. Returns the reply uuids filed in this pass. Never raises."""
     due = [r for r in rows or [] if isinstance(r, dict) and r.get("due_handoff") and r.get("answer")]
     if not due:
         return []
     filed = load(state_path)
+    fails = {} if fails is None else fails
     out: list[str] = []
     for r in due:
         uuid = str(r["answer"])
-        if uuid in filed or now - tried.get(uuid, -RETRY_S) < RETRY_S:
+        if uuid in filed or fails.get(uuid, 0) >= MAX_FAILS or now - tried.get(uuid, -RETRY_S) < RETRY_S:
             continue
         tried[uuid] = now
         subject, text = words(r, name, scope)
@@ -120,13 +119,19 @@ def tick(rows: list[dict] | None, now: float, state_path: Path, post: Post, trie
             if not item:
                 raise RuntimeError("the board returned no item id")
         except Exception as e:
-            log.warning("move-list handoff: reply %s not filed (%s); will retry", uuid[:8], one_line(str(e))[:200] or type(e).__name__)
+            fails[uuid] = fails.get(uuid, 0) + 1
+            why = one_line(str(e))[:200] or type(e).__name__
+            if fails[uuid] >= MAX_FAILS:
+                log.warning("move-list handoff: reply %s not filed (%s); %d attempts failed, not trying again until a restart", uuid[:8], why, MAX_FAILS)
+            else:
+                log.warning("move-list handoff: reply %s not filed (%s); will retry", uuid[:8], why)
             continue
         filed[uuid] = item
         if save(state_path, filed):
             out.append(uuid)
             log.info("move-list handoff: reply %s filed as %s", uuid[:8], item)
         else:
+            fails[uuid] = fails.get(uuid, 0) + 1
             filed.pop(uuid)      # not recorded: a later tick posts again (the same request id gives the same item)
             log.warning("move-list handoff: reply %s filed as %s but the record could not be written", uuid[:8], item)
     return out
@@ -158,6 +163,7 @@ async def handoff_loop(st, settings, rows_of: Callable[[], list[dict] | None], s
     """The lifespan's task. `rows_of`: the chat session's strip rows now (blocking). `setting(name)`: sala's setting reader. `post_for(project)`: the post.
     Without SALA_QUESTION_PROJECT (the project page the items go under) nothing is filed, and that is said once."""
     tried: dict = {}
+    fails: dict = {}
     said_no_project = False
     path = settings.sala_state_dir / FILE_NAME
     while not st.shutting_down.is_set():
@@ -174,7 +180,7 @@ async def handoff_loop(st, settings, rows_of: Callable[[], list[dict] | None], s
                 def once() -> None:
                     rows = rows_of()
                     if rows:
-                        tick(rows, time.time(), path, post_for(project), tried, name_of(), scope)
+                        tick(rows, time.time(), path, post_for(project), tried, name_of(), scope, fails)
 
                 await run_in_threadpool(once)
         except Exception as e:
