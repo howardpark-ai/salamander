@@ -707,13 +707,13 @@ body.side-mode #sd-form { display: block; }
 /* the footer folded in the default mode (footNotes in app.js): the toggle is one quiet line, the footer's own size and colour, the chevron down while shut
    and up while open; the shut footer is not drawn. With Advanced on (html.adv-on, app.js markAdvanced) there is no toggle and the footer shows as it always
    did. A touch screen gets a taller target; the line stays small. */
-.foot-toggle { display: flex; align-items: center; gap: 2px; margin: 6px 0 0; padding: 4px 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; }
-.foot-toggle .chev { width: 6px; height: 6px; margin: 0 0 0 4px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
+.foot-toggle { display: flex; align-items: center; gap: 4px; margin: 8px 0 0; padding: 4px 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; }
+.foot-toggle .chev { width: 8px; height: 8px; margin: 0; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); }
 .foot-toggle[aria-expanded="true"] .chev { transform: translateY(1px) rotate(-135deg); }
 .foot-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 @media (pointer: coarse) { .foot-toggle { min-height: 40px; } }
 .msg.assistant .md.footer[data-shut] { display: none; }
-.foot-toggle[aria-expanded="true"] + .md.footer.ruled { margin-top: 2px; padding-top: 6px; }
+.foot-toggle[aria-expanded="true"] + .md.footer.ruled { margin-top: 4px; padding-top: 4px; }
 html.adv-on .foot-toggle { display: none; }
 html.adv-on .msg.assistant .md.footer[data-shut] { display: block; }
 /* the closing paragraph after a footer (the ask the rulebook puts last; replyNodes' tail): body text, a gap, no rule */
