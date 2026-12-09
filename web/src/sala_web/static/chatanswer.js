@@ -44,8 +44,14 @@ window.SalaAnswerFrame = (() => {
   function address(url) {
     let u;
     try { u = new URL(String(url || "")); } catch { return null; }
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    // the board's own link to an item is `<site root>/?item=<board name>/<id>` (the home page with the item open): the item's page, and so its frame, is under the board's name
+    if (/^\/*$/.test(u.pathname)) {
+      const q = /^([A-Za-z0-9][A-Za-z0-9_-]*)\/([^/]+)$/.exec(u.searchParams.get("item") || "");
+      return q ? { origin: u.origin, item: q[2], page: u.origin + "/" + q[1] + "/items/" + encodeURIComponent(q[2]) } : null;
+    }
     const m = /^(.*\/items\/([^/]+))\/*$/.exec(u.pathname);
-    if (!m || (u.protocol !== "https:" && u.protocol !== "http:")) return null;
+    if (!m) return null;
     let item = m[2];
     try { item = decodeURIComponent(item); } catch { /* as written */ }
     return { origin: u.origin, item, page: u.origin + m[1] };
