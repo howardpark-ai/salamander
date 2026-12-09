@@ -205,11 +205,15 @@ wait_lock; fake_up sala-test-c
 case "$(proc_args "$(cpid c)")" in *"--resume $U3 --model sonnet --effort medium"*) ok "on --model sonnet --effort medium" ;; *) bad "c args: $(proc_args "$(cpid c)")" ;; esac
 
 echo "== the asking session, from the queue's runner: waited for until its turn ends, then switched in place"
-regstatus sala-test-c busy; pc=$(cpid c); sc=$(starts "$U3"); ( sleep 4; regstatus sala-test-c idle ) &
-out=$(SALA_OP_ID=1760000000-1 SALA_OP_FROM=sala-test-c SALA_MODEL_INPLACE_ASKER_WAIT=20 "$SALA" model sala-test-c haiku --effort low 2>&1); rc=$?
-wait
+# The turn ends when the runner has SAID it is waiting (its output file holds the line), not after a fixed time: a runner that starts slowly
+# (a loaded host) would otherwise find the pane already idle at its first look, never wait, and the run would not prove the wait.
+AOUT="$HOME/asker-wait.out"; : > "$AOUT"
+regstatus sala-test-c busy; pc=$(cpid c); sc=$(starts "$U3")
+( waitfor 'grep -q "the asking session is still in its turn" "$AOUT"' 240; regstatus sala-test-c idle ) &
+SALA_OP_ID=1760000000-1 SALA_OP_FROM=sala-test-c SALA_MODEL_INPLACE_ASKER_WAIT=20 "$SALA" model sala-test-c haiku --effort low >"$AOUT" 2>&1; rc=$?
+wait; out=$(<"$AOUT")
 [ "$rc" = 0 ] && has "$out" "the asking session is still in its turn" && has "$out" "switched in place: sala-test-c runs on haiku/low" && [ "$(cpid c)" = "$pc" ] && [ "$(starts "$U3")" = "$sc" ] && same_as "$SET" "$HOME/settings.orig" \
-    && ok "busy at first, idle 4 s later: switched in place, same process, settings as before" || bad "asker wait ($rc): $out / pid $pc → $(cpid c)"
+    && ok "busy at first, idle once the runner said it waits: switched in place, same process, settings as before" || bad "asker wait ($rc): $out / pid $pc → $(cpid c)"
 regstatus sala-test-c busy
 out=$(SALA_OP_ID=1760000000-2 SALA_OP_FROM=sala-test-d SALA_MODEL_INPLACE_ASKER_WAIT=20 "$SALA" model sala-test-c opus 2>&1)
 ! has "$out" "waiting up to" && has "$out" "not switched in place (not idle" && ok "a busy pane that is not the asker's own: not waited for" || bad "other asker waited: $out"
