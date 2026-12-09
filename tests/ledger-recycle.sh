@@ -71,7 +71,8 @@ chmod +x "$HOME/hook"
 echo "== compare + restore at the end of a recycle: the real driver (freeze → sweep → compare → unfreeze)"
 kill_wait sala-test-a2 sala-test-b
 nA=$(grep -c "^start $UA" "$FAKE_LOG"); nB=$(grep -c "^start $UB" "$FAKE_LOG")
-out=$(SALA_LOCK_WHO=test-driver "$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started as a detached driver' && ok "recycle detached" || bad "recycle: $out"
+# the fakes here come up and stay up, so the 5 s resume wait of tests/lib.sh is only a risk on a loaded runner: this resume gets the production 30 s
+out=$(SALA_RESUME_WAIT=30 SALA_LOCK_WHO=test-driver "$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started as a detached driver' && ok "recycle detached" || bad "recycle: $out"
 LOCK="$HOME/.claude/salamander-recycle.lock"; waitfor '[ -s "$SALA_LEDGER_FREEZE" ] && [ -n "$(cut -f1 "$LOCK" 2>/dev/null)" ]' 20; DRIVER=$(cut -f1 "$LOCK" 2>/dev/null)
 [ -s "$SALA_LEDGER_FREEZE" ] && [ "$(ledger_freeze_field owner_pid)" = "$DRIVER" ] && [ "$(ledger_freeze_field reason)" = recycle ] && [ "$(grep -c . "$SALA_LEDGER_FROZEN")" = 3 ] && ok "frozen by the driver (pid $DRIVER), roster of 3 rows" || bad "freeze during the recycle: $(slurp "$SALA_LEDGER_FREEZE") roster: $(slurp "$SALA_LEDGER_FROZEN")"
 for ((i=0; i<150; i++)); do flock -n "$LOCK" true 2>/dev/null && break; sleep 1; done; DRIVER=""
@@ -89,7 +90,7 @@ echo "$out" | grep -q 'every session of the frozen roster (3) exists' && ok "not
 echo "== reboot --resume standing in for the boot half: compare + restore, then unfreeze"
 ledger_freeze reboot $$ >/dev/null; kill_wait sala-test-b
 printf 'boot_id=not-this-boot\nwritten=%s\npaused_at=%s\npanes=%s\n' "$(date +%s)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$HOME/.claude/salamander-reboot-panes.tsv" > "$HOME/.claude/salamander-reboot.marker"
-out=$(SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --resume 2>&1); rc=$?; echo "$out" | grep -E 'Reboot|unfrozen|back in' | sed 's/^/    /'
+out=$(SALA_RESUME_WAIT=30 SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --resume 2>&1); rc=$?; echo "$out" | grep -E 'Reboot|unfrozen|back in' | sed 's/^/    /'
 tmux has-session -t =sala-test-b 2>/dev/null && echo "$out" | grep -q 'Reboot: 1 of the roster' && ok "the missing session was recreated (rc $rc)" || bad "reboot --resume: rc=$rc $out"
 [ ! -e "$SALA_LEDGER_FREEZE" ] && ok "unfrozen after the restore" || bad "after --resume: still frozen: $(<"$SALA_LEDGER_FREEZE")"
 ls "$HOME/.claude/salamander-reboot.marker.done-"* >/dev/null 2>&1 && ok "marker retired" || bad "marker not retired"
@@ -146,7 +147,7 @@ fake_up sala-test-n || bad "the session for the note did not come up"
 printf 'rb-giveup-1\tsala-test-n\t%s\t%s\t1\t0\t0\tcheck the hook after the give-up\n' "$UN" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$SALA_LOG_DIR/salamander-notes.tsv"
 "$SALA" note --deliver >/dev/null 2>&1
 [ "$(grep -c "^$UN .*rb-giveup-1" "$SOCKLOG" 2>/dev/null)" -ge 1 ] && ok "the saved note delivered with a normal note --deliver after the give-up" || bad "note not delivered: $(<"$SOCKLOG")"
-out=$(HOOK_LATE_UP=1 SALA_REBOOT_HOOKS="d=$HOME/hook-late" "$SALA" reboot --resume 2>&1); rc=$?; echo "$out" | sed 's/^/    /'
+out=$(SALA_RESUME_WAIT=30 HOOK_LATE_UP=1 SALA_REBOOT_HOOKS="d=$HOME/hook-late" "$SALA" reboot --resume 2>&1); rc=$?; echo "$out" | sed 's/^/    /'
 [ "$rc" = 0 ] && [ -e "$HOME/late.started" ] && [ "$(_kv_first "$RS" step)" = resumed ] && [ ! -e "$RM" ] && ok "--resume after the give-up: the hook started, step resumed (rc 0)" || bad "--resume: rc=$rc step=$(_kv_first "$RS" step) $out"
 kill_wait sala-test-n
 
