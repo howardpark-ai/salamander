@@ -360,6 +360,7 @@ rm -f "$PD/$UM".*
 wait_lock
 
 echo "== i again: watch's deferred list tries a pause that did not take again after SALA_PAUSE_RETRY s, not after 10 min"
+export SALA_PAUSE_RETRY=300   # this section's own wait: well past a slow runner's gap between two ticks (10 s was passed on a loaded one), below the 600 s of a pane with no failed try
 now=$(date +%s)
 printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' sala-test-i "$((now - 600))" "background work is running (a subagent)" "$(cpid i)" 1 - 0 0 0 > "$SALA_DEFERRED"
 rm -f "$PD/$UI".*; age_clock "$UI" 100
@@ -368,10 +369,11 @@ n=$(escs "$UI")
 waitfor '[ -s "$PD/$UI.failed" ]' 40 && read -r ft fc < "$PD/$UI.failed" && [ "$fc" = 1 ] && [ "$(escs "$UI")" = "$(( n + 1 ))" ] && ok "watch: the deadline reached, one Escape, the failed try recorded" || bad "watch 1: $(ls "$PD") $(tail -3 "$WLOG")"
 wait_lock; "$SALA" watch >/dev/null 2>&1; sleep 2
 read -r ft fc < "$PD/$UI.failed"; [ "$fc" = 1 ] && [ "$(escs "$UI")" = "$(( n + 1 ))" ] && ok "the next tick inside the retry wait: no new try, no Escape" || bad "watch 2: tries $fc"
-printf '%s %s\n' "$(( $(date +%s) - 20 ))" 1 > "$PD/$UI.failed"; touch -d '20 seconds ago' "$PD/$UI.tried"
+printf '%s %s\n' "$(( $(date +%s) - 400 ))" 1 > "$PD/$UI.failed"; touch -d '400 seconds ago' "$PD/$UI.tried"   # 400 s: over the 300 s retry wait, under the 600 s a pane with no failed try waits
 "$SALA" watch >/dev/null 2>&1
 waitfor '[ "$(escs "$UI")" = "$(( n + 2 ))" ]' 40 && ok "after the retry wait (and not 10 min later): tried again, one more Escape" || bad "watch 3: $(cat "$PD/$UI.failed") $(tail -3 "$WLOG")"
 : > "$SALA_DEFERRED"; rm -f "$PD/$UI".*; wait_lock
+export SALA_PAUSE_RETRY=10
 
 echo "== the deferred-pane bullet: made again for every post; the pause's clock is the age; it says when the pause comes"
 KH=$(cpid h); rm -f "$PD/$UH".*
