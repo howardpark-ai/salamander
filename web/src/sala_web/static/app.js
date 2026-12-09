@@ -303,26 +303,15 @@ function replyNodes(text, last, offered = null) {
   mdWatchFormulas(footer);
   footer.setAttribute("data-shut", "");
   markAdvanced();
-  const out = body ? [md(body, offered), footNotes(footer), footer] : [footNotes(footer), footer];
+  const out = body ? [md(body, offered), footer] : [footer];
   if (tail) { const t = md(tail, offered); t.classList.add("tail"); out.push(t); }
   return out;
 }
-// The footer is folded in the default mode: one quiet toggle line ("Notes", a chevron) above it, the footer shut (data-shut) until a tap opens it and a second
-// tap shuts it. With Advanced on (state.prefs.v3Advanced, switched in the menu) the toggle is not drawn and the footer shows as it always did; style.css keys
-// that on the root's .adv-on, which markAdvanced keeps in step on each reply drawn and on the switch itself, so replies already in the chat follow it at once.
-// Rendering only: the text, the copy button and the transcript keep every line.
+// The footer is hidden in the default mode (data-shut: not drawn, no space, no toggle). With Advanced on (state.prefs.v3Advanced, switched in the menu) it shows
+// as it always did; style.css keys that on the root's .adv-on, which markAdvanced keeps in step on each reply drawn and on the switch itself, so replies already
+// in the chat follow it at once. Rendering only: the text, the copy button and the transcript keep every line.
 function markAdvanced() { document.documentElement.classList.toggle("adv-on", !!state.prefs && state.prefs.v3Advanced === true); }
 document.addEventListener("change", (e) => { if (e.target && e.target.id === "v3-advanced") markAdvanced(); });
-function footNotes(footer) {
-  const b = el("button", { type: "button", class: "foot-toggle", "aria-expanded": "false" },
-    el("span", { text: tl("app.notes"), "data-i18n": "app.notes" }), el("span", { class: "chev", "aria-hidden": "true" }));
-  b.addEventListener("click", () => {
-    const open = footer.hasAttribute("data-shut"); footer.toggleAttribute("data-shut", !open);
-    b.setAttribute("aria-expanded", String(open));
-    if (open) markWrappedLinks(footer);   // its links had no boxes while it was shut
-  });
-  return b;
-}
 // A footer link broken over two or more lines gets .wrapped, which turns its ::after tap area off (style.css: that box is
 // one rectangle from the first line's left edge to the last line's right edge, partial or empty for a wrapped link, so a
 // wrapped link keeps its own text box, already a line or more tall, as the target). Reads every link first, then writes,
