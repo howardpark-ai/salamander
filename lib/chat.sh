@@ -24,7 +24,7 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
                 was drawn on the screen, and when. The delivered log is keyed by the transcript's reply uuid, so this pairs them from the session's current
                 transcript (the pairing of sala's "in progress" strip). One line per id, `m-... drawn 2026-12-09T21:50:03+09:00`, or with --json one object keyed by id:
                 {state, reply, drawn_at} (reply: the uuid or null; drawn_at: ISO 8601 in SALA_TZ, else this machine's zone, or null). States:
-                  unknown   the session's transcript holds no sent message with this id
+                  unknown   the transcript holds no sent message with this id; a transcript over 24 MiB is read from its end only, so an older send reads unknown too (a note on stderr says how far back the read went)
                   waiting   sent; the peer's reply has not landed
                   answered  the peer's reply landed; the reply that digests it is not drawn yet, or not written yet
                   drawn     that reply is in the delivered log (reply and drawn_at set)

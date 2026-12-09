@@ -6,7 +6,7 @@ The pairing is the one the "in progress" strip makes (`stripfacts.py` walks the 
 
 | State | Means |
 |---|---|
-| `unknown` | the session's transcript holds no sent message with this id |
+| `unknown` | the session's transcript holds no sent message with this id. A transcript over 24 MiB is read from its end only (the strip's own window): an older send reads `unknown` too, and a note on stderr says how far back the read went |
 | `waiting` | sent; the peer's reply has not landed |
 | `answered` | the peer's reply landed; the reply that digests it is not in the delivered log, or is not written yet (or the launch sent other messages that are still unanswered) |
 | `drawn` | that reply is in the delivered log: `reply` is its uuid and `drawn_at` the log's time |

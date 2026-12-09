@@ -7,7 +7,8 @@ takes no lock. Run by lib/chatlog.py (`python3 -I -S`), standard library only.
 The drawn log (chat-rendered.log, web/src/sala_web/chatrendered.py) is keyed by the transcript's reply uuid, not by the id of the message a session sent to a peer.
 The pairing is the strip's, read from the web package (web/src/sala_web: stripfacts walks the transcript, stripproject says which reply digests an end), not copied:
 
-  unknown   the session's current transcript holds no sent message with this id (its result said `message id m-...`)
+  unknown   the session's current transcript holds no sent message with this id (its result said `message id m-...`). A transcript over 24 MiB is read from its end only: an older send
+            reads unknown too, and a note on stderr says how far back the read went
   waiting   sent; no peer line whose header ends ` . re m-...` has landed
   answered  the peer's reply landed; the reply of the turn that digests it (the turn the end of the message's launch landed in, the first reply with words at or
             after the end: stripproject's `answer`) is not drawn yet, does not exist yet, or the launch's other messages are still unanswered. `reply` is that
@@ -74,15 +75,19 @@ def transcript_of(name, registry_file, projects):
     return S.transcript_file(projects, ts[-1]["id"]) if ts else None
 
 
-def states(ids, transcript, drawn_paths, zone):
+def states(ids, transcript, drawn_paths, zone, note=sys.stderr):
     """{id: {state, reply, drawn_at}} for each of `ids`, from the transcript file (a path or None) and the drawn log files `drawn_paths` (the rotated copy first)."""
     CR, SF = _web()
     out = {i: {"state": "unknown", "reply": None, "drawn_at": None} for i in ids}
     if transcript is None:
         return out
-    walk = SF.read_walk(transcript)
+    walk, oldest = SF.read_walk(transcript)
     facts = walk.facts()
-    launch_of = {i: w for w in facts["launched"] if w["kind"] == "message" for i in w.get("ids", ())}
+    launch_of = {}
+    for w in facts["launched"]:           # an id sent twice: the first send, as the first reply (`replied`) is the one that counts
+        if w["kind"] == "message":
+            for i in w.get("ids", ()):
+                launch_of.setdefault(i, w)
     ends = {}
     for e in facts["ends"]:
         ends.setdefault(e["id"], e)
@@ -109,6 +114,9 @@ def states(ids, transcript, drawn_paths, zone):
         if hit is not None:
             o["state"], o["reply"] = "drawn", hit["uuid"]
             o["drawn_at"] = datetime.datetime.fromtimestamp(drawn[hit["uuid"]], zone).isoformat(timespec="seconds")
+    if oldest is not None and any(o["state"] == "unknown" for o in out.values()):
+        print("sala chat delivered: only the last part of the transcript is read (back to %s); an id sent before that reads unknown"
+              % datetime.datetime.fromtimestamp(oldest, zone).isoformat(timespec="seconds"), file=note)
     return out
 
 
@@ -156,7 +164,7 @@ def main(argv, root, out=sys.stdout, err=sys.stderr, zone=None, registry_file=No
         return 2
     if zone is None:
         zone = datetime.datetime.now().astimezone().tzinfo
-    res = states(ids, path, [os.path.join(root, "chat-rendered.log.1"), os.path.join(root, "chat-rendered.log")], zone)
+    res = states(ids, path, [os.path.join(root, "chat-rendered.log.1"), os.path.join(root, "chat-rendered.log")], zone, err)
     if as_json:
         print(json.dumps(res, ensure_ascii=False), file=out)
     else:

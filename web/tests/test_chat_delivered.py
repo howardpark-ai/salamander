@@ -7,6 +7,8 @@ command loads with the standard library alone):
   - the pairing is the strip's: a reply written before the peer's answer is no answer, a void reply (the stub) is skipped for the next one with words, a launch of
     two messages is answered only once both replied, either log file counts, a reply drawn is found whichever session's line it is;
   - the text form, the JSON form, an id asked twice, the order of the ids;
+  - the shapes real transcripts have (a Portal result with a literal backslash-n before `message id`, a peer line whose header is its third line), an id sent twice, and a
+    send older than the read window (unknown, with a note on stderr);
   - wrong calls (exit 2): an id of another shape, none, more than 50, no session, an unknown session, an ambiguous one, an unknown option; a known session with no
     transcript on this box answers `unknown` and exits 0;
   - it writes nothing: the state folder, the registry, the transcript and the code folders are the same before and after, and the command loads under
@@ -263,3 +265,77 @@ def test_it_writes_nothing_and_loads_with_the_standard_library_alone(box, tmp_pa
     assert (done.returncode, done.stderr) == (0, "")
     assert json.loads(done.stdout) == {A: {"state": "drawn", "reply": "a3", "drawn_at": "2026-12-09T16:50:03+04:00"}, B: {"state": "unknown", "reply": None, "drawn_at": None}}
     assert _tree(*watched) == before
+
+
+# ---------- the shapes real transcripts have (made-up names and ids; the structure is copied from a real session) ----------
+
+def real_sent(ident, sec, *mids, uuid="rr"):
+    """The Portal's result as the CLI writes it: a list with one text block holding JSON whose string carries a literal backslash and `n` (not a newline) right before `message id`."""
+    body = "".join(f"delivered to 'p'\\\\nmessage id {m} (a reply to it passes reply_to)" for m in mids)
+    text = '{\n  "a": "{\\"result\\":\\"' + body + '\\"}"\n}'
+    return {"type": "user", "uuid": uuid, "timestamp": sent("x", sec)["timestamp"], "isSidechain": False,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": ident, "content": [{"type": "text", "text": text}]}]}}
+
+
+def real_sent_str(ident, sec, mid, uuid="rs"):
+    """The same result as a plain string with a real newline (a result of the plain message tool)."""
+    d = real_sent(ident, sec, mid, uuid=uuid)
+    d["message"]["content"][0]["content"] = f"delivered to 'p'\nmessage id {mid} (a reply to it passes reply_to)"
+    return d
+
+
+def real_peer(uuid, sec, header_tail, body="looked"):
+    """A peer line as the CLI writes it: a lead line, a `from:` line, then the `[stackshot message]` header."""
+    return user(uuid, sec, f"Another Claude session sent a message:\nfrom: p\n[stackshot message] from p · 2026-12-07 10:00 KST{header_tail}\n{body}", origin="peer", isMeta=True)
+
+
+def real_conversation(*after_ask, mids=(A,), sender=real_sent):
+    return [user("h", 0, "ask the peer"), assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code=CODE), "tool_use"),
+            sender("toolu_M", 2, *mids), assistant("a2", 3, say("asked")), *after_ask]
+
+
+def test_real_shapes_reach_drawn(box):
+    box.transcript(real_conversation(real_peer("p", 5, f" · id m-99887766 · re {A}"), assistant("a3", 6, say("they looked"))))
+    assert box.states(A, B)[A]["state"] == "answered"
+    box.drawn(("a3", STAMP))
+    assert box.states(A, B) == {A: {"state": "drawn", "reply": "a3", "drawn_at": "2026-12-09T16:50:03+04:00"}, B: {"state": "unknown", "reply": None, "drawn_at": None}}
+
+
+def test_real_result_and_old_peer_header_waiting_then_answered(box):
+    box.transcript(real_conversation())
+    assert box.states(A)[A]["state"] == "waiting"
+    box.transcript(real_conversation(peer("p", 5, f" · id m-99887766 · re {A}")))
+    assert box.states(A)[A]["state"] == "answered"
+
+
+def test_a_string_result_with_a_real_newline_still_pairs(box):
+    box.transcript(real_conversation(real_peer("p", 5, f" · id m-99887766 · re {A}"), assistant("a3", 6, say("done")), sender=lambda i, s, m, **k: real_sent_str(i, s, m)))
+    box.drawn(("a3", STAMP))
+    assert box.states(A)[A]["state"] == "drawn"
+
+
+def test_a_body_line_that_says_re_is_no_reply_header(box):
+    box.transcript(real_conversation(user("p", 5, f"Another Claude session sent a message:\nfrom: p\n[stackshot message] from p · id m-99887766\nsee x · re {A}", origin="peer", isMeta=True)))
+    assert box.states(A)[A]["state"] == "waiting"
+
+
+def test_an_id_sent_twice_pairs_with_the_first_send_and_the_first_reply(box):
+    box.transcript([user("h", 0, "ask"), assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code=CODE), "tool_use"), real_sent("toolu_M", 2, A),
+                    assistant("a2", 3, use("toolu_N", "mcp__portal__portal_codemode_execute", code=CODE), "tool_use"), real_sent("toolu_N", 4, A, uuid="rr2"),
+                    real_peer("p", 5, f" · id m-99887766 · re {A}"), assistant("a3", 6, say("first")), real_peer("q", 8, f" · id m-99887755 · re {A}"), assistant("a4", 9, say("second"))])
+    box.drawn(("a3", STAMP))
+    assert box.states(A)[A] == {"state": "drawn", "reply": "a3", "drawn_at": "2026-12-09T16:50:03+04:00"}
+
+
+def test_a_send_older_than_the_window_reads_unknown_and_says_how_far_the_read_went(box, monkeypatch):
+    from sala_web import chatturns as CT
+    filler = [assistant(f"f{i}", 10 + i, say("x" * 200)) for i in range(60)]
+    box.transcript(real_conversation(*filler))
+    monkeypatch.setattr(CT, "WINDOW_FIRST", 4000)
+    monkeypatch.setattr(CT, "WINDOW_CAP", 4000)
+    rc, out, err = box.run("--session", "chat-a", A)
+    assert rc == 0 and out == f"{A} unknown\n"
+    assert err.startswith("sala chat delivered: only the last part of the transcript is read (back to 2026-") and "reads unknown" in err
+    monkeypatch.undo()
+    rc, out, err = box.run("--session", "chat-a", A)
+    assert (out, err) == (f"{A} waiting\n", "")
