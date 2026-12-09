@@ -375,7 +375,7 @@ def footer_of(m: dict) -> dict:
     return fs[0]
 
 
-def test_the_footer_renders_apart_from_the_body(served, browser):
+def test_the_footer_renders_apart_from_the_body(served, advanced, browser):
     transcript_file(served).write_text(TRANSCRIPT)
     browser.open(f"{served['url']}/#s={NAME}")
     got = probe(browser)
@@ -451,7 +451,7 @@ def test_the_footer_renders_apart_from_the_body(served, browser):
     assert browser.evaluate(COPY) == BLOCK
 
 
-def test_the_footer_keeps_contrast_in_the_light_theme(served, browser):
+def test_the_footer_keeps_contrast_in_the_light_theme(served, advanced, browser):
     transcript_file(served).write_text(TRANSCRIPT)
     browser.open(f"{served['url']}/#s={NAME}", dark=False)
     got = probe(browser)
@@ -472,7 +472,7 @@ def test_the_footer_keeps_contrast_in_the_light_theme(served, browser):
 
 
 @pytest.mark.parametrize("width", [320, 390, 1280])
-def test_no_sideways_scroll_with_a_long_url_in_the_footer(served, browser, width):
+def test_no_sideways_scroll_with_a_long_url_in_the_footer(served, advanced, browser, width):
     transcript_file(served).write_text(TRANSCRIPT)
     browser.open(f"{served['url']}/#s={NAME}")
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": width <= 760})
@@ -492,7 +492,7 @@ def test_no_sideways_scroll_with_a_long_url_in_the_footer(served, browser, width
         assert tail["cls"] == "md tail" and tail["box"]["right"] <= width and all(a["right"] <= width + 0.5 and a["hit"] for a in tail["links"]), (name, tail)
 
 
-def test_a_reply_arriving_on_the_stream_gets_the_same_footer(served, browser):
+def test_a_reply_arriving_on_the_stream_gets_the_same_footer(served, advanced, browser):
     """The stream's "append" renders through the same path as the history: a footer arrives split."""
     path = transcript_file(served)
     path.write_text(transcript_line("user", [{"type": "text", "text": "report"}], "f-u")
@@ -535,7 +535,7 @@ LEVEL = r"""(() => {
 
 @pytest.mark.parametrize("scale", [1, 1.1, 1.25, 1.5])
 @pytest.mark.parametrize("width", [320, 390])
-def test_a_footer_link_sits_level_with_the_footer_text_at_fractional_zoom(served, browser, scale, width):
+def test_a_footer_link_sits_level_with_the_footer_text_at_fractional_zoom(served, advanced, browser, scale, width):
     """The rule `.md.footer a[href] { padding: 3px 0 }` (the tap target) put a link's text a device pixel or two
     below the footer's own text on Windows Chrome at fractional browser zoom (level at 100%). Padding on an inline box
     snaps its text to another pixel row there; headless Chromium on Linux does not show it, so the check pins the cause and
@@ -574,7 +574,7 @@ def test_a_footer_link_sits_level_with_the_footer_text_at_fractional_zoom(served
         assert [c for c in lvl["clips"] if c.split()[:2] != ["md", "footer"]] == [], (name, "something between the link and the pane clips its tap target", lvl)
 
 
-def test_a_footer_link_gains_and_loses_its_wrapped_mark_as_the_chat_width_changes(served, browser):
+def test_a_footer_link_gains_and_loses_its_wrapped_mark_as_the_chat_width_changes(served, advanced, browser):
     """Where a link breaks depends on the column's width, so .wrapped follows it: a slug that fits on one line in a wide
     window has its ::after tap area, loses it when a narrow window breaks it over lines, and gets it back."""
     transcript_file(served).write_text(TRANSCRIPT)
@@ -610,7 +610,7 @@ new Promise((res) => { const t0 = Date.now();
 """
 
 
-def test_a_footer_link_is_marked_again_when_a_web_font_swaps_in(served, browser):
+def test_a_footer_link_is_marked_again_when_a_web_font_swaps_in(served, advanced, browser):
     """A web font that arrives after the first layout changes the text's widths and so where a link breaks, with no change
     of the chat's width. The page marks the links again by itself once the fonts are in (markWrappedLinks, app.js): this test
     never calls it (settle(remark=False)). The first layout is on the fallback font with the face's file held back, where the
@@ -679,3 +679,23 @@ def test_a_board_note_leads_with_either_form_of_the_item_id():
     assert [r["footer"] is not None for r in got] == [True, True, True, True, False, False]
     assert got[0]["notes"] == ["Board ops#26: no change."] and got[0]["body"] == "Deployed."
     assert got[3]["notes"] == ["**Board** desk-2#9: no change."]
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_the_rule_on_the_shapes_the_folded_notes_block_is_cut_from():
+    """The block folded behind the "Notes" line in the default mode is this rule's footer: what is cut off the body is only the trailing run."""
+    cases = {
+        "both": "Body.\n\nWrite-up: none, the PR holds it.\nBoard: no change",
+        "writeup": "Body.\n\nWrite-up: none, the PR holds it.",
+        "board": "Body.\n\nBoard:\n- board#1: updated\n- board#2: no change",
+        "mid": "Body.\n\nBoard: this word starts a line in the middle.\n\nThen a paragraph.\n\nAnd another one.",
+        "after": "Body.\n\nWrite-up: none.\nBoard: no change\n\nDrop both items? Answer here.",
+        "empty": "",
+    }
+    got = dict(zip(cases, split(list(cases.values()))))
+    assert got["both"]["body"] == "Body." and got["both"]["notes"] == ["Write-up: none, the PR holds it.", "Board: no change"] and got["both"]["tail"] == ""
+    assert got["writeup"]["body"] == "Body." and got["writeup"]["notes"] == ["Write-up: none, the PR holds it."]
+    assert got["board"]["body"] == "Body." and got["board"]["notes"] == ["Board:\n- board#1: updated\n- board#2: no change"]
+    assert got["mid"] == {"body": cases["mid"], "footer": None, "notes": [], "tail": ""}   # a mid-text line followed by paragraphs stays body
+    assert got["after"]["body"] == "Body." and len(got["after"]["notes"]) == 2 and got["after"]["tail"] == "Drop both items? Answer here."   # the ask after it stays visible
+    assert got["empty"] == {"body": "", "footer": None, "notes": [], "tail": ""}

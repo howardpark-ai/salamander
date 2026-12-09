@@ -15,6 +15,7 @@ window.SALA_I18N_EN = {
   "chat.quote": "Quote",
   "app.composer.phKeys": "Message the session (Enter sends, Shift+Enter for a new line)",
   "app.composer.phTouch": "Message the session (Enter adds a line, tap Send)",
+  "app.notes": "Notes",
   "app.copied": "Copied",
   "app.copyFailed": "Copy failed",
   "app.copyMsg": "Copy message",
