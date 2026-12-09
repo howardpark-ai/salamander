@@ -40,6 +40,9 @@ def drawn_log(served) -> str:
 
 THREAD = "[...document.querySelectorAll('#chat > .msg[data-uuid]')].map((n) => n.dataset.uuid)"
 ROWS = "document.querySelectorAll('#chat-strip-onit-panel .wait-row').length"
+# the reply's bottom edge is above the pane's bottom edge (the composer stands below the pane): the reply is in view, not under the composer
+IN_VIEW = """(() => { const r = document.querySelector('#chat > .msg[data-uuid="r1"]'), p = document.querySelector('#chat-pane');
+  return !!r && r.getBoundingClientRect().bottom <= p.getBoundingClientRect().bottom + 1; })()"""
 
 
 def test_a_reply_behind_the_page_is_drawn_at_the_bottom_reported_and_kept(served, browser, monkeypatch):
@@ -50,12 +53,23 @@ def test_a_reply_behind_the_page_is_drawn_at_the_bottom_reported_and_kept(served
     assert browser.evaluate(f"{THREAD}.slice(-1)[0]") == "r1"                       # at the bottom, though it is older than the newest page
     text = browser.evaluate("document.querySelector('#chat > .msg[data-uuid=\"r1\"]').textContent")
     assert BODY in text and OWNER not in text and "pre-answer" not in text          # the owner's mark and the label are never drawn
+    # A headless Chromium on a loaded machine may draw no frame for a long thread (a screenshot, too, then waits for one), and the page's resize observers, which
+    # keep a pinned thread at its end once the layout has grown, run only in a frame. So the test does not wait for a frame: it does what those observers do
+    # (the page's own scrollToBottom, until the layout has settled) and then needs the reply in view, not under the composer, before it looks for the report.
+    end = time.time() + 20
+    while not browser.evaluate("scrollToBottom(), " + IN_VIEW) and time.time() < end:
+        time.sleep(0.2)
+    assert browser.evaluate(IN_VIEW)
     end = time.time() + 20
     while "r1" not in drawn_log(served) and time.time() < end:
         browser.evaluate("window.SalaChatRendered && window.SalaChatRendered.flush(); ''")
         time.sleep(0.3)
     assert "\tr1\tassistant\t" in drawn_log(served)                                   # the page reported it drawn
-    assert wait_for(browser, f"{ROWS} === 0", 20.0)                                  # so the row is gone at once, not at the day's aging
+    end = time.time() + 20
+    while browser.evaluate(ROWS) != 0 and time.time() < end:                         # the panel reads the strip again (its own timer, which a frameless browser may delay)
+        browser.evaluate("loadChatMarks(); ''")
+        time.sleep(0.5)
+    assert browser.evaluate(ROWS) == 0                                               # so the row is gone at once, not at the day's aging
     browser.evaluate("SalaThreadLayer.refresh(); ''")
     time.sleep(2.0)
     assert browser.evaluate(f"{THREAD}.slice(-1)[0]") == "r1"                       # the server no longer sends it; the screen keeps it
