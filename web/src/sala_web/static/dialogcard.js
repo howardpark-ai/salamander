@@ -1,5 +1,5 @@
 /* The question a session waits on, drawn as a card with buttons at the end of the conversation (the session view and the chat session's view alike).
-   While the selected session's status is "waiting" (every POLL_MS), or "idle" or unknown (every IDLE_POLL_MS; only a shown choice window is drawn), the page asks api/s/<pid>/dialog for what the pane shows (the server reads the
+   While the selected session's status is "waiting" (every POLL_MS), or "idle", "busy" or unknown (every IDLE_POLL_MS; only a shown choice window is drawn), the page asks api/s/<pid>/dialog for what the pane shows (the server reads the
    screen: a question with choices, a permission dialog with its options, or nothing). A question that takes one answer is a button per option, one tap
    sends it. A question that takes several is a checkbox row per option and one Send (the button, and the hint that names it, read Next when the question is not the last one): the server sets the marks, moves to the row under the options (Submit, or Next) and presses it, and
    refuses when the screen does not read as asked. The free-text row of such a question has no button (a button cannot type). Cancel sends Escape.
@@ -137,7 +137,10 @@
 
   // called with the selected session whenever its status or its chat may have changed: the card exists while it waits, and while a choice window
   // shows in the pane of a session that is idle or whose status is not known (polled slower; the server answers no card for any other screen)
-  const modeOf = (s) => (!s ? "" : s.status === "waiting" ? "waiting" : (s.status === "idle" || s.status === "unknown" || !s.status) && s.pid > 0 ? "idle" : "");
+  // A busy session is asked too (slowly): a permission dialog of a subagent, or a hard-coded check such as "This shell -c script runs rm and could
+  // not be checked", can open while the registry still says busy. The server draws a card only for a screen that shows a numbered dialog with no
+  // prompt box under it, so a busy session mid-turn answers no card.
+  const modeOf = (s) => (!s ? "" : s.status === "waiting" ? "waiting" : (s.status === "idle" || s.status === "busy" || s.status === "unknown" || !s.status) && s.pid > 0 ? "idle" : "");
   const every = (mode) => setInterval(() => { if (!document.hidden) poll(); }, mode === "waiting" ? POLL_MS : IDLE_POLL_MS);
   function sync(s) {
     const mode = modeOf(s);
