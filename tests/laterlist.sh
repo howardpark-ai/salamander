@@ -31,6 +31,10 @@ printf '#!/bin/sh\necho "$*" >> "%s/systemd-run.txt"\n' "$HOME" > "$HOME/.local/
 export PATH="$HOME/.local/bin:$PATH" FAKE_LOG="$HOME/fake.log" FAKE_SOCK_LOG="$HOME/sock.log"
 POSTS="$HOME/posts.txt"; export SALA_NOTIFY_CMD="{ cat; echo '%%'; } >> $POSTS"   # one post per record, '%%' between them
 export SALA_BIN="$ROOT/bin/salamander" SALA_ROOT="$ROOT" SALA_AUTO_UPDATE=off SALA_AUTO_RECYCLE=off SALA_AGENT_CHECK=off
+# The fake sessions have no pane-map row. watch skips an unmapped session while its tmux session is younger than SALA_UNMAPPED_YOUNG
+# (default 120 s), and the first report past that window posts: on a slow runner the suite runs past 120 s and the last tick posted
+# "is not in the pane map". This suite is not about that report, so the window is pinned wider than any run.
+export SALA_UNMAPPED_YOUNG=86400
 SALA="$ROOT/bin/salamander"; SOCK="sala-later-$$"; T="tmux -L $SOCK -f /dev/null"; WLOG="$HOME/.claude/salamander-watch.log"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 cleanup() {
