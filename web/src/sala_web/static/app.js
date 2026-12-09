@@ -716,9 +716,9 @@ function chatBackRow(m, now) {
   return row;
 }
 // a stored line is "working", or "ready" once its session marked it (api/chat `ready`, epoch seconds). A computed row (SALA_WEB_STRIP_SOURCE=facts) carries its own
-// `state`: open and working are both "working", arrived (the answer is written, not drawn yet) and stuck are their own words, closed is the short "answered" line;
+// `state`: open and working are both "working", arrived (the answer is written, not drawn yet; so are deliver-now and answer-ready, which have no words of their own yet) and stuck are their own words, closed is the short "answered" line;
 // a computed row is never "ready" and never tapped
-const BACK_COMPUTED = { open: "working", working: "working", arrived: "arrived", stuck: "stuck", closed: "answered" };
+const BACK_COMPUTED = { open: "working", working: "working", arrived: "arrived", "deliver-now": "arrived", "answer-ready": "arrived", stuck: "stuck", closed: "answered" };
 function chatBackState(m) {
   if (typeof m.state === "string") return BACK_COMPUTED[m.state] || "working";
   return Number.isInteger(m.ready) && m.ready > 0 ? "ready" : "working";

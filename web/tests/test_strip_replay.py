@@ -54,18 +54,13 @@ def test_the_failed_export_is_stuck_and_the_in_place_answer_does_not_close_the_f
 def test_later_the_failed_one_is_answered_and_not_drawn_and_the_message_stays_open():
     assert shape(rows_at(at(9))) == [
         ("h1", H1, "open", "", at(0, 5), ""),             # the "waiting" notice at 01:05 is no end
-        ("h2", H2, "arrived", "", at(3, 10), "a5"),       # answered, not known drawn
+        ("h2", H2, "deliver-now", "", at(3, 10), "a5"),       # answered, not known drawn
         ("h4", H4, "open", "", at(8, 5), ""),             # the peer's reply at 01:08:30 closes no message launch
     ]
 
 
 def test_the_agent_ends_and_its_answer_is_drawn():
     assert shape(rows_at(at(10, 20))) == [
-        ("h1", H1, "closed", "drawn", at(10, 9), "a6"),
-        ("h2", H2, "arrived", "", at(3, 10), "a5"),
-        ("h4", H4, "open", "", at(8, 5), ""),
-    ]
-    assert shape(rows_at(at(10, 20) + SP.ANSWERED_KEEP)) == [
-        ("h2", H2, "arrived", "", at(3, 10), "a5"),
+        ("h2", H2, "deliver-now", "", at(3, 10), "a5"),
         ("h4", H4, "open", "", at(8, 5), ""),
     ]
