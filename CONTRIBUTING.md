@@ -131,7 +131,7 @@ worktree, a PR, `release.sh`); what differs:
 
 - **tests:** `web/tests/` is a pytest suite, not one of `tests/run.sh`'s. Run it in the worktree's `web/`:
   `uv run --frozen pytest` (it syncs from the lockfile itself, so no separate sync is needed), then `node --check` over
-  `src/**/*.js` (vendored files left out). CI's `web-shard` jobs run the same checks for a change under `web/` and skip the suites. The pytest part is split in six shards that run
+  `src/**/*.js` (vendored files left out). CI's `web-shard` jobs run the same checks for a change under `web/` and skip the suites. The pytest part is split in eight shards that run
   side by side (`.github/scripts/web-shard.sh <shard> <n>` deals the `tests/test_*.py` files by their recorded times in
   `web/tests/timings.json`, so a new test file needs no list and no line anywhere: it weighs the median until a refresh records it,
   *Timings* below; each shard runs its files serially, since parallel workers in one job gave
@@ -524,7 +524,7 @@ A hosted runner is a bare image, so a job that needs tools asks the local action
 |---|---|
 | `changes`, `clean-text` | nothing (git, bash, gh and python3 are on the image) |
 | `suites-shard` (each of the two shards; the `suites` gate installs nothing) | Python 3.14 (`actions/setup-python`), uv (`astral-sh/setup-uv`, its cache keyed on `web/uv.lock`), tmux and lsof (apt), then `uv sync --frozen` in `web/` for `tests/neutral-install.sh`'s offline web check |
-| `web-shard` (each of the six shards; the `web` gate installs nothing) | Python 3.14, uv, tmux (apt), ttyd 1.7.7 (the release's static binary, its sha256 pinned in `.github/scripts/hosted-setup.sh`), and a check that the image's Google Chrome is there (a missing browser fails the job; the page tests would otherwise skip and read as a pass) |
+| `web-shard` (each of the eight shards; the `web` gate installs nothing) | Python 3.14, uv, tmux (apt), ttyd 1.7.7 (the release's static binary, its sha256 pinned in `.github/scripts/hosted-setup.sh`), and a check that the image's Google Chrome is there (a missing browser fails the job; the page tests would otherwise skip and read as a pass) |
 | `smoke-linux` | tmux and lsof |
 
 `.github/scripts/hosted-setup.sh <tmux|lsof|ttyd|chrome>...` does the installing and exits 0 at once unless the runner sets
@@ -552,11 +552,11 @@ Several things keep CI small:
   (`.github/scripts/changed.sh`: on a PR, GitHub's merge of the PR into `main` against its first parent; for a queue entry, everything;
   for a push to `main`, nothing): `suites-shard` (`tests/run.sh`, which includes `syntax` and `briefing`, in two
   shards) runs when the change touches a file
-  a suite opens (*Which suites a PR runs*, below), `web-shard` (the web app's own tests under `web/`, in six shards: `uv sync --frozen`,
+  a suite opens (*Which suites a PR runs*, below), `web-shard` (the web app's own tests under `web/`, in eight shards: `uv sync --frozen`,
   `uv run --frozen pytest` over the shard's files, `node --check` over its scripts in shard 1; inert until `web/pyproject.toml`
   exists) when something under `web/` did, or, for just the files that name it, when a `lib/` or `bin/` file did (the next bullet); a change to both runs both, a change under `.github/` too. `suites` and `web` are the gates over
   the shards: each fails unless every one of its shards passed and is the one check name for its tests
-  (the shards show as `suites-shard (1)` and `(2)`, `web-shard (1)` to `web-shard (6)`; the branch ruleset requires `gate` alone, which judges every other job, so `suites` and `web` keep their names for `release.sh` and the queue, and a matrix
+  (the shards show as `suites-shard (1)` and `(2)`, `web-shard (1)` to `web-shard (8)`; the branch ruleset requires `gate` alone, which judges every other job, so `suites` and `web` keep their names for `release.sh` and the queue, and a matrix
   job's own name carries its index, which is why the gates exist). A job that is not needed reports as
   *skipped* (the shards and their gate together), which `release.sh` reads as a verdict (a workflow kept from running by `on: paths` would report nothing,
   and the gate would wait on it); the job names (`changes`, `suites`, `web`) are what it reads, and a `suites-shard` or `web-shard` check
