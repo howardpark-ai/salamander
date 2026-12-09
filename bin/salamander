@@ -235,6 +235,10 @@
 #                                      what the chat view put on the owner's screen, and nothing else (lib/chat.sh, lib/chatlog.py): the page reports each message it rendered
 #                                      in view; this prints that record (times in SALA_TZ) or, with --check, exits 0 when a rendered message matches and 1 when none does. The
 #                                      transcript is what the model wrote, never proof of delivery; only this log says it was shown. Exit 2: a wrong call
+#   sala chat delivered --session NAME [--json] <message-id>...
+#                                      per hand-off message id (m-1a2b3c4d, at most 50 a call): was the reply that carried the peer's answer drawn on the owner's screen, and when
+#                                      (lib/chatdelivered.py, read-only). unknown | waiting | answered | drawn, with the reply's uuid and the draw time in SALA_TZ; exit 0 whenever
+#                                      the call worked, 2 for a wrong call (an id of another shape, a session the registry does not know)
 #   salamander stackshot-key init | enroll | status
 #                                      sala's own key for stackshot (lib/stackshot-key.sh, lib/stackshot_key.py, docs/stackshot-contracts.md): `enroll` makes an Ed25519 key
 #                                      if there is none (the private half stays in $XDG_STATE_HOME/salamander/stackshot-key, mode 600, never printed) and asks stackshot to trust
