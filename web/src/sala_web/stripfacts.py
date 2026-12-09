@@ -338,12 +338,13 @@ def _stamp(p: Path):
         return None
 
 
-def read_facts(transcript: Path, chat_rendered_paths, now: float, since: float | None = None, cache: dict | None = None, turns: bool = False) -> dict:
+def read_facts(transcript: Path, chat_rendered_paths, now: float, since: float | None = None, cache: dict | None = None, turns: bool = False, drawn_key: str = "drawn") -> dict:
     """The facts dict `stripproject.project` takes (without `session`), from the session's transcript and the chat-rendered log files. `since` (epoch seconds;
     default a day before `now`) is how far back the transcript must be read: the oldest open row's time. `cache` is a dict the caller keeps for this function
     alone. A missing transcript or log gives empty lists. `turns` (chatcausal.py): the walk also keeps the turns of the lines it is fed (chatturns.TurnBuilder), and the
     result adds `turns` (a list, or None when the read did not start at the file's start, so the lines are a window and give other turns than the whole),
-    `turn_floor` (the least start of a turn with a time, ms) and `turn_size` (the size of the file those turns are of)."""
+    `turn_floor` (the least start of a turn with a time, ms) and `turn_size` (the size of the file those turns are of). `drawn_key`: the key of the chat-rendered logs' entry in `cache`, so two callers that share one cache
+    and read other log paths (chatcausal reads none) do not overwrite each other's."""
     since = now - DAY if since is None else since
     transcript = Path(transcript)
     cache = {} if cache is None else cache
@@ -377,12 +378,12 @@ def read_facts(transcript: Path, chat_rendered_paths, now: float, since: float |
         cache[key] = (stamp, reach, base, maxed, inc)
     paths = [Path(p) for p in chat_rendered_paths]
     dstamp = tuple(_stamp(p) for p in paths)
-    dhit = cache.get("drawn")
+    dhit = cache.get(drawn_key)
     if dhit is not None and dhit[0] == (tuple(map(str, paths)), dstamp):
         drawn = dhit[1]
     else:
         drawn = CR.drawn_lines(paths)
-        cache["drawn"] = ((tuple(map(str, paths)), dstamp), drawn)
+        cache[drawn_key] = ((tuple(map(str, paths)), dstamp), drawn)
     out = {k: list(v) for k, v in base.items() if k in _FACT_KEYS}
     if turns:
         out["turns"], out["turn_floor"], out["turn_size"] = (list(base["turns"]), base["turn_floor"], base["turn_size"]) if "turns" in base else (None, None, None)

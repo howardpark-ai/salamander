@@ -41,6 +41,7 @@ answers with the stored lines, so GET /api/chat never fails here.
 
 from __future__ import annotations
 
+import contextlib
 import time
 from pathlib import Path
 
@@ -60,11 +61,11 @@ def session_state(s) -> str:
     return "asleep" if s.sleeping else ("alive" if s.pid else "dead")
 
 
-def gather(path: Path, state_dir: Path, s, now: float, cache: dict, turns: bool = False) -> dict:
+def gather(path: Path, state_dir: Path, s, now: float, cache: dict, turns: bool = False, drawn_key: str = "drawn") -> dict:
     """The facts of session `s` from its transcript `path` and sala's chat-rendered logs in `state_dir`, with the session fact set. Blocking; the transcript
     read is cached in `cache` by size and time, so an unchanged transcript costs a stat. `turns`: the one walk also keeps the turns (chatcausal.compute reads them
     from the same cache entry, over the same window, so a cold read parses the file once); they are not part of the returned facts."""
-    facts = SF.read_facts(path, [state_dir / "chat-rendered.log.1", state_dir / "chat-rendered.log"], now, None, cache, turns)
+    facts = SF.read_facts(path, [state_dir / "chat-rendered.log.1", state_dir / "chat-rendered.log"], now, None, cache, turns, drawn_key)
     for k in ("turns", "turn_floor", "turn_size"):
         facts.pop(k, None)
     facts["session"] = {"state": session_state(s)}
@@ -96,10 +97,11 @@ def cap(projected: list[SP.Row]) -> list[SP.Row]:
     return [r for r in newest if id(r) in keep]
 
 
-def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None) -> list[dict] | None:
+def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> list[dict] | None:
     """The computed rows for chat session `sess` (None: it is absent, so no rows), or None when anything failed (logged at most once a minute; the caller
     falls back to the stored lines). `cache` is a dict the caller keeps for this module alone. `facts_cache`: the dict the transcript walk is kept in, when the caller shares
-    it with chatcausal (one parse for both); default `cache`."""
+    it with chatcausal (one parse for both); default `cache`. `facts_lock`: the lock every user of `facts_cache` holds while it reads or changes it (the
+    walk is fed in place); held here for the one read only, not for the projection."""
     try:
         if state_dir is None:
             return None        # no drawn-state record to read: the stored lines stand
@@ -109,8 +111,10 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
         if path is None:
             return []
         fc = cache if facts_cache is None else facts_cache
-        facts = gather(path, state_dir, sess, now, fc, facts_cache is not None)
-        t, d = fc.get(("t", str(path))), fc.get("drawn")
+        shared = facts_cache is not None
+        with (facts_lock if facts_lock is not None else contextlib.nullcontext()):
+            facts = gather(path, state_dir, sess, now, fc, shared, "drawn-strip" if shared else "drawn")
+            t, d = fc.get(("t", str(path))), fc.get("drawn-strip" if shared else "drawn")
         key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET))
         memo = cache.setdefault("memo", {})
         if key not in memo:

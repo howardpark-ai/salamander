@@ -431,7 +431,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     if CFG.strip_source() == "facts":
         # the rows are computed from sala's own facts (stripsource.py), never stored: no sweep, no ready row, no tap. None (any error): the stored lines below
         from . import chatcausal as CC     # (as above: the module imports this one)
-        computed = SS.rows(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS)
+        computed = SS.rows(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK)
         if computed is not None:
             return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
                     "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,

@@ -334,6 +334,110 @@ def test_the_route_answers_404_with_no_chat_session_and_429_over_the_cap(live, m
     assert call(url, {"uuid": "rA2"})[0] == 404
 
 
+# ---------- the shared facts dict: one lock, own drawn keys, same strip facts ----------
+
+class Guarded(dict):
+    """A dict that records any use while `CC._LOCK` is not held (the panel and the rule share it: read_facts feeds a kept walk in place)."""
+
+    bad: list = []
+
+    def _check(self):
+        if not CC._LOCK.locked():
+            Guarded.bad.append(1)
+
+    def get(self, *a):
+        self._check()
+        return super().get(*a)
+
+    def __getitem__(self, k):
+        self._check()
+        return super().__getitem__(k)
+
+    def __setitem__(self, k, v):
+        self._check()
+        super().__setitem__(k, v)
+
+    def __delitem__(self, k):
+        self._check()
+        super().__delitem__(k)
+
+    def __contains__(self, k):
+        self._check()
+        return super().__contains__(k)
+
+    def __iter__(self):
+        self._check()
+        return super().__iter__()
+
+    def setdefault(self, *a):
+        self._check()
+        return super().setdefault(*a)
+
+    def clear(self):
+        self._check()
+        super().clear()
+
+
+def test_every_use_of_the_shared_facts_dict_holds_the_lock_and_threads_on_a_growing_transcript_agree(w, monkeypatch):
+    import threading
+    from sala_web import chatpage as CP
+    guarded = Guarded()
+    monkeypatch.setattr(CC, "_FACTS", guarded)
+    w.lines(*two_works_then_another_question())
+    now = T0 + 600
+    errors, stop = [], threading.Event()
+    sess = SimpleNamespace(cwd="/w", session_id=w.sess.session_id, status="idle", sleeping=None, pid=1, name=NAME)
+
+    def panel():
+        local = {}
+        while not stop.is_set():
+            try:
+                (w.state / "motion").mkdir(exist_ok=True)
+                CP.assemble(name=NAME, display=NAME, owner=OWNER, sess=sess, projects_dir=w.projects, zone=None, now_ms=int(now * 1000),
+                            motion_dir=w.state / "motion", board_doc={}, cache=local, rendered_dir=w.state)      # the page's own path: chatpage passes the shared dict and the lock
+            except Exception as ex:
+                errors.append(ex)
+
+    def thread():
+        while not stop.is_set():
+            try:
+                CC.draw(w.path, OWNER, now=now, state_dir=w.state)
+                CC.held(w.path, OWNER, w.state, now=now)
+            except Exception as ex:
+                errors.append(ex)
+    Guarded.bad.clear()
+    ts = [threading.Thread(target=f) for f in (panel, panel, thread, thread)]
+    for t in ts:
+        t.start()
+    for i in range(40):                                                    # the transcript grows while they read
+        with open(w.path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(user(f"g{i}", 100 + i * 2, f"more {i}")) + "\n" + json.dumps(assistant(f"ga{i}", 101 + i * 2, say(f"ok {i}"))) + "\n")
+        time.sleep(0.005)
+    stop.set()
+    for t in ts:
+        t.join(10)
+    assert errors == [] and Guarded.bad == [], (errors[:2], len(Guarded.bad))
+    assert CC.draw(w.path, OWNER, now=now, state_dir=w.state) == CC.draw(w.path, OWNER, now=now, state_dir=w.state)
+
+
+def test_the_panels_drawn_entry_is_its_own_and_the_strip_facts_are_as_before(w):
+    from sala_web import stripsource as SS
+    held_world(w)
+    now = T0 + 60
+    sess = SimpleNamespace(pid=1, sleeping=None)
+    alone = SS.gather(w.path, w.state, sess, now, {})
+    shared = {}
+    CC.draw(w.path, OWNER, now=now, state_dir=w.state)                       # the rule reads first (it passes no log paths)
+    SS.rows(w.sess, w.projects, w.state, now, {}, CC._FACTS, CC._LOCK)
+    kept = CC._FACTS["drawn-strip"]
+    CC.draw(w.path, OWNER, now=now + 7, state_dir=w.state)
+    assert CC._FACTS["drawn-strip"] is kept and CC._FACTS.get("drawn") is not kept           # neither overwrites the other's
+    via = SS.gather(w.path, w.state, sess, now, shared, True, "drawn-strip")
+    for k in ("oldest_covered", "window_capped", "messages", "launched", "ends", "replies", "created", "drawn"):
+        assert via[k] == alone[k], k                                         # what the strip reads is what it read with its own cache
+    assert (via["oldest_covered"], via["window_capped"]) == (alone["oldest_covered"], alone["window_capped"])
+
+
 # ---------- one parse of the transcript for the panel and the rule ----------
 
 def test_the_panel_and_the_rule_share_one_transcript_parse_and_the_facts_are_the_same(w, monkeypatch):
