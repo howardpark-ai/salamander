@@ -19,8 +19,9 @@ What each fact is, in the session's transcript (each rule was checked against re
             that starts with Refused or Error, or none, makes nothing. {id: the call's tool_use id, ts and turn of the call, board: the `board:` argument of the
             call (else the name in the result), item: N}. A fact beside the others, not a launch: it is no work and opens no row.
   ends      a task notice (a user line of origin task-notification, or a queued_command attachment of commandMode task-notification): `tool-use-id` is the end's
-            id, `status` completed -> done, killed -> stopped, anything else (failed and the rest) -> failed. A notice with no tool-use-id is dropped (about
-            one in eight), and so is one whose summary says the agent "is waiting on its own background work": it is not an end. A peer's reply to a stackshot
+            id, `status` completed -> done, killed -> stopped, anything else (failed and the rest) -> failed. A notice with no tool-use-id takes the launch its
+            `task-id` was paired with (by an earlier notice that carried both, or by the launch's own result, `agentId: ...`), and is dropped when none is known
+            (about one in eight carries none: the real end of an agent that stopped while its children ran), and so is one whose summary says the agent "is waiting on its own background work": it is not an end. A peer's reply to a stackshot
             message ends by id (stackshot's message id, live since Dec 8th 2026): the sender's tool result says `message id m-xxxxxxxx` (the result's own
             tool_use_id names the launch), and a peer line whose FIRST line (the header) ends ` · re m-xxxxxxxx` is the reply to it. A launch whose messages
             all have such a reply ends at the last of them, status done. A message with no id in its result, or a reply with no `re` (a header from before the
@@ -65,6 +66,8 @@ TEXT_KEPT = 200      # a reply fact keeps this many characters of its folded tex
 _FACT_KEYS = ("messages", "launched", "ends", "replies", "created")
 _STATUS = {"completed": "done", "killed": "stopped"}
 _MSG_ID_OF_RESULT = re.compile(r"message id (m-[0-9a-f]{8})\b")      # no `\b` before: the Portal's result holds a literal backslash-n right before it, and n and m are both word characters
+_AGENT_ID = re.compile(r"\bagentId:\s*([\w-]+)")      # a background launch's tool result names the agent's task id
+TASKS_KEPT = 512                # task id -> launch id pairs a walk keeps (the oldest go first)
 _REPLY_HEADER = re.compile(r"\s·\sre\s(m-[0-9a-f]{8})\s*$")
 _CREATED = re.compile(r'\A\s*(?:\{\s*"result"\s*:\s*")?created\s+\[([A-Za-z][\w-]*)#(\d+)\]')
 _BOARD_ARG = re.compile(r'\bboard\s*:\s*["\']([\w-]+)["\']')
@@ -172,9 +175,22 @@ def _message_ends(launches: list[dict], sent: dict[str, list[str]], replied: dic
     return out
 
 
-def _notice(text: str, ts: float, turn: str | None) -> dict | None:
-    """The end a task notice records, or None for one that is no end (no tool-use-id, or the agent waits on its own background work)."""
-    ident = _tag(text, "tool-use-id")
+def _remember(tasks: dict[str, str], task: str, ident: str) -> None:
+    """Pair a task id with its launch id, the newest last, at most TASKS_KEPT."""
+    if task and ident:
+        tasks.pop(task, None)
+        tasks[task] = ident
+        while len(tasks) > TASKS_KEPT:
+            del tasks[next(iter(tasks))]
+
+
+def _notice(text: str, ts: float, turn: str | None, tasks: dict[str, str]) -> dict | None:
+    """The end a task notice records, or None for one that is no end (no launch id it can be tied to, or the agent waits on its own background work).
+    The launch id is the notice's tool-use-id, else the one `tasks` pairs with its task-id: an agent that stops while its children run sends a waiting notice
+    with both ids, then the real end with the task-id alone."""
+    task, ident = _tag(text, "task-id"), _tag(text, "tool-use-id")
+    _remember(tasks, task, ident)
+    ident = ident or tasks.get(task, "")
     if not ident or WAITING in _tag(text, "summary"):
         return None
     return {"id": ident, "ts": ts, "turn": turn, "status": _STATUS.get(_tag(text, "status"), "failed")}
@@ -196,6 +212,7 @@ class _Walk:
         self.floor: int | None = None                           # the least start of a turn so far (ms), None before one with a time
         self.cur: str | None = None          # the turn the next line belongs to
         self.is_open = False
+        self.tasks: dict[str, str] = {}      # task id -> launch id, from a notice that carries both and from a launch's result (`agentId: ...`), at most TASKS_KEPT
         self.sent: dict[str, list[str]] = {}                       # launch id -> the ids of the messages its call sent
         self.replied: dict[str, tuple[float, str | None]] = {}     # message id -> (when a peer's reply to it landed, its turn); the first reply counts
         self.last: dict | None = None        # the reply just written, until a line that says something else: a refusal right after it voids it, in a later feed too
@@ -240,6 +257,9 @@ class _Walk:
                 for k, v in _result_ids(d).items():
                     sent.setdefault(k, []).extend(i for i in v if i not in sent[k])
                 for k, c in _result_texts(d):
+                    m = _AGENT_ID.search(c)
+                    if m:
+                        _remember(self.tasks, m.group(1), k)
                     made = self.creating.pop(k, None)
                     m = _CREATED.match(c) if made is not None else None
                     if m:
@@ -258,7 +278,7 @@ class _Walk:
             elif not self.is_open:
                 self.cur, self.is_open = e["uuid"], True
             if e["src"]["kind"] == "task":
-                end = _notice(e["text"], ts, self.cur)
+                end = _notice(e["text"], ts, self.cur, self.tasks)
                 if end is not None:
                     f["ends"].append(end)
             elif e["src"]["kind"] != "sala":   # G4a-1: a peer's reply names the message it answers in its header (` · re m-...`); `_message_ends` pairs it by id

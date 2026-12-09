@@ -2,7 +2,7 @@
 
 Held here: what counts as his message (human, typed or queued, the sala mark first, a queued attachment, slash command; never a peer, a notice or a sidechain);
 what a launch is (a background Agent or Bash, a stackshot message found by the call's text, not a foreground Agent, a Monitor or a plain Bash); how a notice
-becomes an end (the status map, no tool-use-id dropped, "waiting on its own background work" dropped, a notice that lands in the open turn shares its turn);
+becomes an end (the status map, no tool-use-id resolved by its task-id or dropped, "waiting on its own background work" dropped, a notice that lands in the open turn shares its turn);
 that a peer reply ends a message launch only by id (the sender's `message id m-...` and the reply header's ` · re m-...`) and otherwise ends nothing; the drawn lines of both log files; the window that grows until it reaches back past `since`; the cache."""
 
 from __future__ import annotations
@@ -630,3 +630,93 @@ def test_a_reply_fact_carries_its_first_words_label_off_and_folded(tmp_path):
     r = {x["uuid"]: x for x in read(p)["replies"]}
     assert r["a1"]["text"].startswith("Found it the slow test x") and len(r["a1"]["text"]) == SF.TEXT_KEPT and "answer" not in r["a1"]["text"][:8]
     assert r["a2"].get("void") is True and "text" not in r["a2"]
+
+
+# ---------- a notice with no tool-use-id: the task id names the launch ----------
+
+WAITS = 'Agent "x" is waiting on its own background work'
+
+
+def task_notice(task, ident=None, summary='Agent "x" finished', status="completed"):
+    tag = f"<tool-use-id>{ident}</tool-use-id>\n" if ident else ""
+    return f"<task-notification>\n<task-id>{task}</task-id>\n<output-file>/o/{task}.output</output-file>\n{tag}<status>{status}</status>\n<summary>{summary}</summary>\n</task-notification>"
+
+
+def launch_result(ident, sec, agent, uuid="lr"):
+    body = f"Async agent launched successfully.\nagentId: {agent} (internal ID)\nThe agent is working in the background."
+    return {"type": "user", "uuid": uuid, "timestamp": iso(sec), "isSidechain": False,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": ident, "content": [{"type": "text", "text": body}]}]}}
+
+
+def agent_turn(*agents):
+    """His message M, one background Agent per (launch id, task id) with its result, and the reply R1 ending the turn."""
+    out = [user("M", 0, "look into it")]
+    for n, (ident, agent) in enumerate(agents):
+        out += [assistant(f"u{n}", 1 + n, use(ident, "Agent", run_in_background=True), "tool_use"), launch_result(ident, 1.5 + n, agent, uuid=f"lr{n}")]
+    return out + [assistant("R1", 10, say("handed off"))]
+
+
+def rows_of(p):
+    return [(r.state, r.why) for r in SP.project(read(p), T0 + 600)]
+
+
+def test_the_real_end_without_a_tool_use_id_ends_the_launch_after_a_waiting_notice(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        *agent_turn(("toolu_A", "aaa")),
+        user("n1", 20, task_notice("aaa", "toolu_A", WAITS), origin="task-notification"),
+        user("n2", 30, task_notice("aaa"), origin="task-notification"),
+        assistant("R2", 31, say("the agent is done")),
+    ])
+    f = read(p)
+    assert [(e["id"], e["ts"], e["status"]) for e in f["ends"]] == [("toolu_A", T0 + 30, "done")]
+    assert rows_of(p) == [("deliver-now", "")]
+
+
+def test_the_launch_result_alone_pairs_the_task_id_with_the_launch(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        *agent_turn(("toolu_A", "aaa")),
+        user("n2", 30, task_notice("aaa"), origin="task-notification"),
+        assistant("R2", 31, say("the agent is done")),
+    ])
+    assert [(e["id"], e["ts"], e["status"]) for e in read(p)["ends"]] == [("toolu_A", T0 + 30, "done")]
+    assert rows_of(p) == [("deliver-now", "")]
+
+
+def test_a_notice_of_an_unknown_task_with_no_tool_use_id_is_still_dropped(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        *agent_turn(("toolu_A", "aaa")),
+        user("n2", 30, task_notice("zzz"), origin="task-notification"),
+    ])
+    assert read(p)["ends"] == []
+    assert rows_of(p) == [("open", "")]
+
+
+def test_only_the_agent_whose_notice_has_no_id_ends_and_the_other_keeps_the_row_unfinished(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        *agent_turn(("toolu_A", "aaa"), ("toolu_B", "bbb")),
+        user("n2", 30, task_notice("aaa"), origin="task-notification"),
+        assistant("R2", 31, say("one is done")),
+    ])
+    assert [e["id"] for e in read(p)["ends"]] == ["toolu_A"]
+    assert rows_of(p) == [("working", "")]          # not deliver-now: agent B has not ended
+
+
+def test_a_waiting_notice_alone_never_ends_the_work(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        *agent_turn(("toolu_A", "aaa")),
+        user("n1", 20, task_notice("aaa", "toolu_A", WAITS), origin="task-notification"),
+        user("n2", 25, task_notice("aaa", None, WAITS), origin="task-notification"),
+    ])
+    assert read(p)["ends"] == []
+    assert rows_of(p) == [("open", "")]
+
+
+def test_the_task_map_survives_a_feed_in_parts_and_is_bounded():
+    lines = [*agent_turn(("toolu_A", "aaa")), user("n2", 30, task_notice("aaa"), origin="task-notification")]
+    w = SF._Walk()
+    w.feed(lines[:-1])
+    w.feed(lines[-1:])
+    assert [e["id"] for e in w.facts()["ends"]] == ["toolu_A"]
+    big = SF._Walk()
+    big.feed([launch_result(f"toolu_{n}", 1 + n * 0.001, f"agent{n}", uuid=f"x{n}") for n in range(SF.TASKS_KEPT + 50)])
+    assert len(big.tasks) == SF.TASKS_KEPT and "agent0" not in big.tasks and f"agent{SF.TASKS_KEPT + 49}" in big.tasks
