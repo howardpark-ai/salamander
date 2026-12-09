@@ -445,7 +445,7 @@ window.SalaAnswerFrame = (() => {
     const typing = !!(row && row.box && row.box.reported && row.box.typing);
     const on = !!(seen && !row.li.classList.contains("ans-plain") && ((typing && ui.coarse.matches) || (composing() && short())));
     const box = $("#chat-strip-wait"), was = document.body.classList.contains("ans-kbd"), had = box.style.getPropertyValue("--ans-max");
-    const h = pane().clientHeight, max = on ? Math.max(Math.min(h, 120), h - THREAD) + "px" : "";
+    const h = pane().clientHeight || window.innerHeight, max = on ? Math.max(Math.min(h, 120), h - THREAD) + "px" : "";
     if (on === was && max === had) return;
     const pinned = chatScroll.pinned && state.tab === "chat";
     if (on) box.style.setProperty("--ans-max", max); else box.style.removeProperty("--ans-max");

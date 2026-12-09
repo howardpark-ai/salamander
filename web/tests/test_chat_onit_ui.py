@@ -487,23 +487,10 @@ def test_the_help_line_stays_inside_the_window_wraps_and_adds_no_sideways_scroll
     check(browser.evaluate(MEASURE), where)
 
 
-# ── only the chat session ────────────────────────────────────────────────────
-# Every element outside the pinned box, as laid out, then again with every style rule that names the box deleted from the page's sheets: in one evaluation, so
-# nothing else can move between the two. (A sheet from another origin cannot be read and holds none of the app's rules.)
-UNSTYLED = """(() => {
-  const read = () => [...document.querySelectorAll('body, body *')].filter((n) => !n.closest('#chat-strip-wait')).map((n) => { const r = n.getBoundingClientRect(), c = getComputedStyle(n);
-    return [n.tagName, n.id, n.getAttribute('class'), r.left, r.top, r.width, r.height, c.display, c.position, c.zIndex, c.paddingTop, c.paddingBottom, c.marginTop, c.marginBottom, c.overflowY].join(' '); });
-  const before = read(); let gone = 0;
-  const strip = (list) => { for (let i = list.cssRules.length - 1; i >= 0; i--) { const r = list.cssRules[i];
-    if (r.selectorText !== undefined) { if (r.selectorText.includes('#chat-strip-wait')) { list.deleteRule(i); gone++; } } else if (r.cssRules) strip(r); } };
-  for (const sheet of document.styleSheets) { try { sheet.cssRules; } catch (e) { continue; } strip(sheet); }
-  const after = read();
-  return { gone, nodes: before.length, changed: before.map((x, i) => [x, after[i]]).filter(([a, b]) => a !== b).slice(0, 5) }; })()"""
-
 
 @pytest.mark.parametrize("finger", [False, True], ids=["mouse", "touch"])
 @pytest.mark.parametrize("size", SIZES)
-def test_a_second_session_has_no_tabs_and_looks_the_same_with_lines_or_without(served, browser, monkeypatch, size, finger):
+def test_a_second_session_has_the_bars_tabs_and_looks_the_same_with_lines_or_without(served, browser, monkeypatch, size, finger):
     transcript_file(served).write_text(code_transcript())
     seen = []
     for extra in ({"motion": []}, {"motion": promises()}):
@@ -514,13 +501,11 @@ def test_a_second_session_has_no_tabs_and_looks_the_same_with_lines_or_without(s
         assert wait_for(browser, f"matchMedia('(pointer: coarse)').matches === {json.dumps(finger)}", 10.0)
         browser.settle("document.querySelector('#chat')")
         strip = browser.evaluate("""(() => { const p = document.querySelector('#chat-strip-wait');
-          return { hidden: p.hidden, rects: p.getClientRects().length, tabs: document.querySelectorAll('#chat-pane [role=tab], #chat-pane [role=tablist]').length, kids: p.children.length,
-                   strip: document.querySelector('#chat-strip').hidden }; })()""")
-        assert strip == {"hidden": True, "rects": 0, "tabs": 0, "kids": 0, "strip": True}, (extra, strip)
+          return { hidden: p.hidden, rects: Math.min(1, p.getClientRects().length), tabs: document.querySelectorAll('#chat-pane [role=tab], #chat-pane [role=tablist]').length, kids: p.children.length,
+                   strip: document.querySelector('#chat-strip').hidden, inBar: !!p.closest('#v3-bar'), barTabs: document.querySelectorAll('#v3-bar [role=tab]').length }; })()""")
+        assert strip == {"hidden": False, "rects": 1, "tabs": 0, "kids": 3, "strip": True, "inBar": True, "barTabs": 2}, (extra, strip)    # the strip is the shell's: in the bar on this page too, none in the pane
         seen.append((browser.evaluate(MEASURE_PARITY), browser.evaluate("""Math.round(document.querySelector('#chat').getBoundingClientRect().top
           - document.querySelector('#chat-pane').getBoundingClientRect().top + document.querySelector('#chat-pane').scrollTop)""")))
-        bare = browser.evaluate(UNSTYLED)
-        assert bare["gone"] > 40 and bare["nodes"] > 40 and bare["changed"] == [], (extra, bare)      # no rule of the box reaches this session's view
     assert seen[0] == seen[1], seen
 
 

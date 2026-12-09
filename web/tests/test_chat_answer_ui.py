@@ -804,10 +804,12 @@ def test_another_sessions_page_has_nothing_of_it_also_after_the_chat(served, bro
     wait(browser, KBD)
     browser.evaluate(f"location.hash = '#s={OTHER}'; ''")
     wait(browser, "document.querySelector('#chat').textContent.includes('named here too')")
+    # the strip is the shell's and stays on this page: its open list (and the keyboard layout it holds) goes when the owner closes it
+    browser.evaluate("document.getElementById('chat-strip-tab-move').click(); ''")
     wait(browser, f"!{KBD}")
     got = browser.evaluate("[document.querySelectorAll('#chat .ans-under, #chat iframe').length, document.body.classList.contains('chat-session'), "
                            "getComputedStyle(document.querySelector('#chat > .msg')).isolation, document.querySelector('#chat-strip-wait').hidden]")
-    assert got == [0, False, "auto", True], got
+    assert got[:3] == [0, False, "auto"] and got[3] is False, got   # the bar's lists are the shell's: drawn on this page too
     loads = len(frames.loads)
     browser.evaluate("location.hash = '#chat'; ''")   # v3: the chat view is at #chat (#s=<name> is a plain session there)
     wait(browser, f"{CARDS}.length === 1 && !!{card_frame(0)}")
