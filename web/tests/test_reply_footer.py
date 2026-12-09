@@ -682,8 +682,8 @@ def test_a_board_note_leads_with_either_form_of_the_item_id():
 
 
 @pytest.mark.skipif(not NODE, reason="node is not installed")
-def test_the_rule_on_the_shapes_the_folded_notes_block_is_cut_from():
-    """The block folded behind the "Notes" line in the default mode is this rule's footer: what is cut off the body is only the trailing run."""
+def test_the_rule_on_the_shapes_the_hidden_notes_block_is_cut_from():
+    """The block hidden in the default mode is this rule's footer: what is cut off the body is only the trailing run."""
     cases = {
         "both": "Body.\n\nWrite-up: none, the PR holds it.\nBoard: no change",
         "writeup": "Body.\n\nWrite-up: none, the PR holds it.",
