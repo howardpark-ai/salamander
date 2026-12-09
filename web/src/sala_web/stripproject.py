@@ -13,7 +13,7 @@ moments. Missing keys read as empty.
   launched  list of {id, ts, turn, kind, item?}    work launched in a turn: `id` is the tool_use id; `kind` is "agent", "bash" or "message" (a stackshot
                                                    message to a peer). `item` is the board item a message names (truthy): its result travels with the item, so
                                                    it is not work for a row. `text` (optional) is the message's text; one that names a board item (ITEM_RE)
-                                                   counts as `item`.
+                                                   counts as `item`, unless it quotes his message of the turn (counts_as_work).
   ends      list of {id, ts, status, turn, waiting?} how a launched work ended: `id` is the task-notification tool-use-id (or the id of the message a peer
                                                    replied to); `status` is "done", "failed" or "stopped" (the reader maps the transcript's completed, killed and
                                                    anything else); `turn` is the turn the notice landed in. The same notice twice counts once (the earliest).
@@ -51,6 +51,7 @@ from dataclasses import dataclass, replace
 TEXT_CHARS = 80                 # row text: the first 80 characters of his message
 ANSWERED_KEEP = 60.0            # a closed row stays visible for a minute (long enough to see it flip, then it leaves)
 KEEP_OPEN = 24 * 3600.0         # a row not closed after a day closes (the canvas gives none; the simplest round value)
+QUOTE_MIN = 12                  # a handed-over message that quotes his words: a shared run of this many characters
 ARRIVED_KEEP = 2 * 3600.0       # an arrived row nothing closed leaves two hours after its answer was written (a held answer still draws at his next message)
 ITEM_RE = re.compile(r"\b[A-Za-z][a-z-]{2,}#\d+\b")   # a board item: a board name of 3 letters or more (lowercase, its first letter may be a capital at a sentence start), then #N (not a PR such as PR#12, nor C#5, nor SomeThing#7)
 NOT_ITEMS = frozenset({"issue", "issues", "pull", "pulls", "bug", "bugs", "ticket", "tickets"})   # words for a thing that take a number: `issue#4` is no board item
@@ -69,11 +70,44 @@ class Row:
     answer: str = ""            # uuid of the digesting turn's first reply (arrived), or its earliest drawn one (closed)
     cross: str = ""             # open, working: "agree", "differs" or "" (the G1 record's `background` against the computed work)
     replied: bool = False       # open, working: a reply of his own turn, written at or after his message, is drawn (a hand-off while the work runs); the state is not changed by it
+    sent: float | None = None   # when he sent the message (the time its bubble shows); unlike `since` it never moves with the state
 
 
 def names_item(text: str) -> bool:
     """Does a stackshot message's text name a board item such as `demo#12`."""
     return any(m.group().partition("#")[0].lower() not in NOT_ITEMS for m in ITEM_RE.finditer(text or ""))
+
+
+def _norm(text: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", text or "").split()).lower()
+
+
+def _grams(text: str) -> set:
+    return {text[i:i + QUOTE_MIN] for i in range(len(text) - QUOTE_MIN + 1)}
+
+
+def owner_texts(messages) -> dict:
+    """{turn: [his texts]} of the messages that are his (not sala's), under the turn each starts or joins (default: its own id)."""
+    out: dict = {}
+    for m in messages:
+        if not m.get("sala"):
+            out.setdefault(m.get("turn") or m.get("id"), []).append(m.get("text") or "")
+    return out
+
+
+def counts_as_work(w: dict, owners: dict) -> bool:
+    """Whether launch `w` is work for a row. Plain words: a launch with an `item` set is never work. A stackshot message that names a board item (`demo#12`) is
+    the handing over of that item, so it is not work, unless it quotes him: his own message of the same turn (text lowercased, white space folded to one space) has a
+    run of at least QUOTE_MIN (12) characters, in Korean or English, that also stands in the message's text (same folding). Then it is work, as the ask it carries
+    is his. A run of 11 does not count. Everything else (an agent, a Bash, a message that names no item) is work. One rule, so `project`, `digests` and
+    `open_at` agree."""
+    if w.get("item"):
+        return False
+    text = w.get("text", "")
+    if not names_item(text):
+        return True
+    have = _grams(_norm(text))
+    return any(not have.isdisjoint(_grams(_norm(o))) for o in owners.get(w.get("turn"), ()))
 
 
 def _joins(ch: str, prev: str) -> bool:
@@ -125,9 +159,10 @@ def project(facts: dict, now: float) -> list[Row]:
     state = session.get("state", "alive")
     background = session.get("background")
 
+    owners = owner_texts(messages.values())
     work_of = {}
     for w in launched.values():
-        if not (w.get("item") or names_item(w.get("text", ""))):
+        if counts_as_work(w, owners):
             work_of.setdefault(w.get("turn"), []).append(w)
 
     rows = []
@@ -142,7 +177,7 @@ def project(facts: dict, now: float) -> list[Row]:
             continue
         text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
         if text:
-            rows.append(replace(row, text=text))
+            rows.append(replace(row, text=text, sent=m.get("ts")))
     return rows
 
 
@@ -155,9 +190,10 @@ def digests(facts: dict, now: float) -> dict:
     launched = _earliest(_known(facts.get("launched"), now), "id")
     ends = _earliest([e for e in _known(facts.get("ends"), now)
                       if not e.get("waiting") and e.get("id") in launched and e.get("ts", 0) >= launched[e["id"]].get("ts", 0)], "id")
+    owners = owner_texts(messages.values())
     work_of = {}
     for w in launched.values():
-        if not (w.get("item") or names_item(w.get("text", ""))):
+        if counts_as_work(w, owners):
             work_of.setdefault(w.get("turn"), []).append(w)
     out: dict = {}
     for m in messages.values():
@@ -184,9 +220,10 @@ def open_at(facts: dict):
         return lambda now: False        # every row with work and no end is stuck
     messages = _earliest(facts.get("messages") or [], "id")
     launched = _earliest(facts.get("launched") or [], "id")
+    owners = owner_texts(messages.values())
     first: dict = {}        # turn -> when its first work was launched
     for w in launched.values():
-        if not (w.get("item") or names_item(w.get("text", ""))):
+        if counts_as_work(w, owners):
             first[w.get("turn")] = min(first.get(w.get("turn"), math.inf), _time(w))
     ended: dict = {}        # launch id -> when the first eligible end of it landed
     for e in facts.get("ends") or []:
@@ -195,7 +232,7 @@ def open_at(facts: dict):
             ended[i] = min(ended.get(i, math.inf), _time(e))
     over: dict = {}         # turn -> when the first of its work ended
     for w in launched.values():
-        if w.get("turn") in first and not (w.get("item") or names_item(w.get("text", ""))):
+        if w.get("turn") in first and counts_as_work(w, owners):
             over[w.get("turn")] = min(over.get(w.get("turn"), math.inf), ended.get(w.get("id"), math.inf))
     spans = []
     for m in messages.values():

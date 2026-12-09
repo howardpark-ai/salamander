@@ -14,6 +14,10 @@ What each fact is, in the session's transcript (each rule was checked against re
               a stackshot message, found by the call's own text (sessions send through the Portal: `portal_codemode_execute` whose code calls
               `stackshot_message`), or a tool named for it -> "message", with `text` the text it sends
             Monitor is left out: its notices are events of a watch, not an end of work.
+  created   a board item the session made: a stackshot create, found like a message (`portal_codemode_execute` whose code calls `stackshot_create`, or a tool
+            named `...stackshot__create`), whose tool result says `created [name#N](...)` (plain text, or the Portal's JSON `{"result": "created ..."}`). A result
+            that starts with Refused or Error, or none, makes nothing. {id: the call's tool_use id, ts and turn of the call, board: the `board:` argument of the
+            call (else the name in the result), item: N}. A fact beside the others, not a launch: it is no work and opens no row.
   ends      a task notice (a user line of origin task-notification, or a queued_command attachment of commandMode task-notification): `tool-use-id` is the end's
             id, `status` completed -> done, killed -> stopped, anything else (failed and the rest) -> failed. A notice with no tool-use-id is dropped (about
             one in eight), and so is one whose summary says the agent "is waiting on its own background work": it is not an end. A peer's reply to a stackshot
@@ -56,10 +60,12 @@ MAX_TEXT = 4000                 # a message launch's text, as far as it is kept
 CACHE_ENTRIES = 8
 INC_SIG = 64                    # how many bytes before the end of a read are kept to check that the file only grew
 INC_MAX = 1 << 20               # a transcript that grew by more than this since its last whole read is read again (the window then starts where it would)
-_FACT_KEYS = ("messages", "launched", "ends", "replies")
+_FACT_KEYS = ("messages", "launched", "ends", "replies", "created")
 _STATUS = {"completed": "done", "killed": "stopped"}
 _MSG_ID_OF_RESULT = re.compile(r"\bmessage id (m-[0-9a-f]{8})\b")
 _REPLY_HEADER = re.compile(r"\s·\sre\s(m-[0-9a-f]{8})\s*$")
+_CREATED = re.compile(r'\A\s*(?:\{\s*"result"\s*:\s*")?created\s+\[([A-Za-z][\w-]*)#(\d+)\]')
+_BOARD_ARG = re.compile(r'\bboard\s*:\s*["\']([\w-]+)["\']')
 _TEXT_ARG = re.compile(r'\btext\s*:\s*"((?:[^"\\]|\\.)*)"')
 
 
@@ -84,6 +90,18 @@ def _message_text(name: str, inp: dict) -> str | None:
     return None
 
 
+def _create_board(name: str, inp: dict) -> str | None:
+    """The board a stackshot create call names ("" when it names none), or None when the call is no create. Found by the call's text, as `_message_text` does."""
+    code = inp.get("code")
+    if isinstance(code, str) and "stackshot_create" in code:
+        m = _BOARD_ARG.search(code)
+        return m.group(1) if m else ""
+    if name.endswith(("stackshot__create", "Stackshot__create")):
+        b = inp.get("board")
+        return b if isinstance(b, str) else ""
+    return None
+
+
 def _launches(d: dict, turn: str | None, ts: float) -> list[dict]:
     msg = d.get("message")
     content = msg.get("content") if isinstance(msg, dict) else None
@@ -103,20 +121,28 @@ def _launches(d: dict, turn: str | None, ts: float) -> list[dict]:
     return out
 
 
-def _result_ids(d: dict) -> dict[str, list[str]]:
-    """{tool_use_id: [message ids]} of the tool results of a user line that say `message id m-...` (the sender's result of a stackshot message)."""
+def _result_texts(d: dict) -> list[tuple[str, str]]:
+    """[(tool_use_id, text)] of the tool results of a user line."""
     msg = d.get("message")
     content = msg.get("content") if isinstance(msg, dict) else None
-    out: dict[str, list[str]] = {}
+    out = []
     for b in content if isinstance(content, list) else ():
         if not isinstance(b, dict) or b.get("type") != "tool_result" or not isinstance(b.get("tool_use_id"), str):
             continue
         c = b.get("content")
         if isinstance(c, list):
             c = "\n".join(x["text"] for x in c if isinstance(x, dict) and isinstance(x.get("text"), str))
-        for i in _MSG_ID_OF_RESULT.findall(c if isinstance(c, str) else ""):
-            if i not in out.setdefault(b["tool_use_id"], []):
-                out[b["tool_use_id"]].append(i)
+        out.append((b["tool_use_id"], c if isinstance(c, str) else ""))
+    return out
+
+
+def _result_ids(d: dict) -> dict[str, list[str]]:
+    """{tool_use_id: [message ids]} of the tool results of a user line that say `message id m-...` (the sender's result of a stackshot message)."""
+    out: dict[str, list[str]] = {}
+    for k, c in _result_texts(d):
+        for i in _MSG_ID_OF_RESULT.findall(c):
+            if i not in out.setdefault(k, []):
+                out[k].append(i)
     return out
 
 
@@ -156,7 +182,8 @@ class _Walk:
     are fed on without a walk of the lines before them. `facts` is a snapshot: feeding on does not change what it returned."""
 
     def __init__(self, turns: bool = False) -> None:
-        self.f: dict = {"messages": [], "launched": [], "ends": [], "replies": []}
+        self.f: dict = {"messages": [], "launched": [], "ends": [], "replies": [], "created": []}
+        self.creating: dict[str, tuple[float, str | None, str]] = {}   # create call id -> (its time, its turn, its `board:` argument), until its result lands
         self.tb = CT.TurnBuilder(True) if turns else None      # the turns of the same lines (chatcausal.py), fed on with the walk: no second read
         self.floor: int | None = None                           # the least start of a turn so far (ms), None before one with a time
         self.cur: str | None = None          # the turn the next line belongs to
@@ -186,6 +213,12 @@ class _Walk:
                 if ms is None or not CT.from_model(d):
                     continue
                 f["launched"] += _launches(d, self.cur, ms / 1000)
+                content = d["message"].get("content") if isinstance(d.get("message"), dict) else None
+                for b in content if isinstance(content, list) else ():
+                    if isinstance(b, dict) and b.get("type") == "tool_use" and isinstance(b.get("id"), str):
+                        board = _create_board(str(b.get("name") or ""), b.get("input") if isinstance(b.get("input"), dict) else {})
+                        if board is not None:
+                            self.creating[b["id"]] = (ms / 1000, self.cur, board)
                 r = CT.reply_of(d, True)
                 if r is not None and r["uuid"] and r["ts"] is not None:
                     from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page, which imports stripsource and this module
@@ -197,6 +230,11 @@ class _Walk:
             if d.get("type") == "user":
                 for k, v in _result_ids(d).items():
                     sent.setdefault(k, []).extend(i for i in v if i not in sent[k])
+                for k, c in _result_texts(d):
+                    made = self.creating.pop(k, None)
+                    m = _CREATED.match(c) if made is not None else None
+                    if m:
+                        f["created"].append({"id": k, "ts": made[0], "turn": made[1], "board": made[2] or m.group(1), "item": int(m.group(2))})
             e = CT.classify_user(d)
             if e is None or not e["uuid"] or e["ts"] is None:
                 continue
@@ -227,7 +265,7 @@ class _Walk:
         # a message launch carries the message ids its result named: the panel draws a row for a message only when it has them (stripsource.visible)
         launched = [({**w, "ids": list(self.sent[w["id"]])} if w["kind"] == "message" and self.sent.get(w["id"]) else w) for w in self.f["launched"]]
         return {"messages": list(self.f["messages"]), "launched": launched, "ends": self.f["ends"] + _message_ends(launched, self.sent, self.replied),
-                "replies": [dict(r) for r in self.f["replies"]]}     # copies: a later refusal marks the walk's own reply void, not a snapshot already returned
+                "replies": [dict(r) for r in self.f["replies"]], "created": list(self.f["created"])}     # copies: a later refusal marks the walk's own reply void, not a snapshot already returned
 
 
 def _walk(lines: list[dict]) -> dict:
@@ -310,7 +348,7 @@ def read_facts(transcript: Path, chat_rendered_paths, now: float, since: float |
     key = ("t", str(transcript))
     hit = cache.get(key)
     if stamp is None:
-        base, reach = {"messages": [], "launched": [], "ends": [], "replies": []}, float("-inf")
+        base, reach = {"messages": [], "launched": [], "ends": [], "replies": [], "created": []}, float("-inf")
     elif hit is not None and hit[0] == stamp and (hit[1] <= since or hit[3]):
         base, reach = hit[2], hit[1]
     else:

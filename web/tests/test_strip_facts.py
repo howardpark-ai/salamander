@@ -248,7 +248,7 @@ def test_the_drawn_lines_of_both_files_and_a_missing_one(tmp_path):
 
 
 def test_a_missing_transcript_gives_empty_facts(tmp_path):
-    assert read(tmp_path / "none.jsonl") == {"messages": [], "launched": [], "ends": [], "replies": [], "drawn": [], "window_capped": False, "oldest_covered": None}
+    assert read(tmp_path / "none.jsonl") == {"messages": [], "launched": [], "ends": [], "replies": [], "created": [], "drawn": [], "window_capped": False, "oldest_covered": None}
 
 
 def _long(tmp_path):
@@ -555,3 +555,66 @@ def test_a_row_whose_first_reply_was_refused_pairs_to_the_next_real_reply(tmp_pa
     _append(p, [assistant("a3", 4, say("the digest again"))])
     rows = SP.project(read(p, now=now), now)
     assert [(r.message, r.state, r.answer) for r in rows] == [("h", "arrived", "a3")]
+
+
+def made(ident, sec, text, as_list=True):
+    """The tool result of a call: a list of text blocks (as the Portal gives it) or a plain string."""
+    c = [{"type": "text", "text": text}] if as_list else text
+    return {"type": "user", "uuid": f"r-{ident}", "timestamp": iso(sec), "isSidechain": False,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": ident, "content": c}]}}
+
+
+def create_call(uuid, sec, ident, board="demo-dev"):
+    code = "async () => codemode.stackshot_create({subject: 'demo', board: '%s'})" % board
+    return assistant(uuid, sec, use(ident, "mcp__portal__portal_codemode_execute", code=code), "tool_use")
+
+
+def test_a_create_result_is_a_created_fact(tmp_path):
+    plain = "created [demo-dev#970](x) - it is being published now.\n[demo-dev#970](x) [open] demo"
+    wrapped = '{\n  "result": "created [demo#325](x) - published.\\n..."\n}'
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "make two items"),
+        create_call("a1", 1, "toolu_C1"), made("toolu_C1", 2, plain),
+        create_call("a2", 3, "toolu_C2", "demo"), made("toolu_C2", 4, wrapped),
+        assistant("a3", 5, say("done")),
+    ])
+    f = read(p)
+    assert [(c["id"], c["turn"], c["ts"], c["board"], c["item"]) for c in f["created"]] == [
+        ("toolu_C1", "h", T0 + 1, "demo-dev", 970), ("toolu_C2", "h", T0 + 3, "demo", 325)]
+    assert f["launched"] == []                  # a create is no launch: no row
+
+
+def test_a_create_by_a_tool_name_and_a_plain_string_result(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, use("toolu_C", "mcp__stackshot__create", board="demo"), "tool_use"),
+        assistant("a2", 2, use("toolu_D", "mcp__x__Stackshot__create", board="demo"), "tool_use"),
+        made("toolu_C", 3, "created [demo#7](x)", as_list=False),
+        made("toolu_D", 4, "created [demo#8](x)", as_list=False),
+    ])
+    assert [(c["id"], c["board"], c["item"]) for c in read(p)["created"]] == [("toolu_C", "demo", 7), ("toolu_D", "demo", 8)]
+
+
+@pytest.mark.parametrize("text", ["Error: Refused: the description is too long", "Refused: no", '{"result": "Refused: created [demo#5](x)"}',
+                                  "Error: created [demo#5](x)", "nothing was made", ""])
+def test_a_refused_or_failed_create_records_nothing(tmp_path, text):
+    p = write(tmp_path / "t.jsonl", [user("h", 0, "go"), create_call("a1", 1, "toolu_C"), made("toolu_C", 2, text)])
+    assert read(p)["created"] == []
+
+
+def test_a_create_with_no_result_records_nothing_until_it_comes(tmp_path):
+    p = write(tmp_path / "t.jsonl", [user("h", 0, "go"), create_call("a1", 1, "toolu_C", "demo")])
+    cache: dict = {}
+    assert read(p, cache=cache)["created"] == []
+    _append(p, [made("toolu_C", 2, "created [demo#9](x)")])
+    assert [(c["board"], c["item"]) for c in read(p, cache=cache)["created"]] == [("demo", 9)]
+    assert read(p, cache=cache) == read(p, cache={})
+
+
+def test_a_result_of_another_call_is_no_create(tmp_path):
+    p = write(tmp_path / "t.jsonl", [
+        user("h", 0, "go"),
+        assistant("a1", 1, use("toolu_B", "Bash", command="echo"), "tool_use"),
+        made("toolu_B", 2, "created [demo#9](x)"),
+    ])
+    assert read(p)["created"] == []

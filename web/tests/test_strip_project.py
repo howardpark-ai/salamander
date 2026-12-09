@@ -183,6 +183,53 @@ def test_a_message_without_an_item_is_work_and_a_mixed_turn_keeps_its_row():
     assert shape(SP.project(f, at(2))) == [("m1", "open", "")]
 
 
+def _quote_facts(owner, sent):
+    return facts(messages=[msg("m1", 0, owner)], launched=[{"id": "tu1", "ts": at(1), "turn": "m1", "kind": "message", "text": sent}],
+                 ends=[end("tu1", 3, "n1")], replies=[reply("a1", 4, "n1")])
+
+
+def _agree(f, is_work):
+    """`project`, `digests` and `open_at` give the same answer on whether the launch is work."""
+    assert bool(SP.project(f, at(2))) is is_work
+    assert bool(SP.digests(f, at(5))) is is_work
+    assert SP.open_at(f)(at(2)) is is_work
+
+
+KOREAN = "".join(map(chr, [0xC774, 32, 0xD56D, 0xBAA9, 0xC744, 32, 0xB2E4, 0xC2DC, 32, 0xD655, 0xC778, 0xD574, 32, 0xC8FC, 0xC138, 0xC694]))   # 16 characters with spaces
+
+
+@pytest.mark.parametrize("owner, sent, is_work", [
+    ("please fix the nightly build", "take demo#12: please fix the nightly build today", True),         # names an item and quotes him
+    ("please fix the nightly build", "take demo#12 and report back", False),                          # names an item, quotes nothing
+    ("Please  FIX\nthe nightly", "take demo#12: please fix the nightly", True),                        # lower case and white space folded
+    ("abcdefghijk xyz", "take demo#12 abcdefghijk", False),                                           # a shared run of 11
+    ("abcdefghijkl xyz", "take demo#12 abcdefghijkl", True),                                          # a shared run of 12
+    ("abcdefghijkl", "take demo#12 abcdefghijkl", True),                                              # his whole message is 12
+    ("abcdefghijk", "take demo#12 abcdefghijk", False),                                               # his whole message is 11
+    (KOREAN, "demo#12 " + KOREAN + " fin", True),                                                     # Korean
+    (KOREAN, "demo#12 " + KOREAN[:11], False),                                                         # Korean, 11 of them
+    (KOREAN, "demo#12 " + KOREAN[:12], True),                                                          # Korean, 12 of them
+    ("ask the peer", "ask the peer about the log", True),                                              # no item named: work as before
+])
+def test_a_message_naming_an_item_is_work_only_when_it_quotes_him(owner, sent, is_work):
+    _agree(_quote_facts(owner, sent), is_work)
+
+
+def test_a_quote_is_of_his_message_of_the_same_turn_and_a_sala_line_is_not_his():
+    f = _quote_facts("a quite different request", "take demo#12: please fix the nightly build")
+    f["messages"].append(msg("m2", 0, "please fix the nightly build", turn="other"))
+    f["messages"].append(msg("m3", 0, "please fix the nightly build", sala=True, turn="m1"))
+    _agree(f, False)
+    f["messages"].append(msg("m4", 0, "please fix the nightly build", turn="m1"))
+    assert SP.project(f, at(2)) != [] and SP.open_at(f)(at(2)) is True
+
+
+def test_a_launch_with_an_item_set_stays_no_work_even_when_it_quotes_him():
+    f = _quote_facts("please fix the nightly build", "please fix the nightly build")
+    f["launched"][0]["item"] = "demo#12"
+    _agree(f, False)
+
+
 @pytest.mark.parametrize("status", ["failed", "stopped"])
 def test_a_failed_or_stopped_task_is_stuck(status):
     f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 1, "m1")], ends=[end("tu1", 5, "n1", status)])
@@ -508,3 +555,11 @@ def test_a_reply_with_no_uuid_is_not_drawn_and_does_not_raise():
               replies=[nameless], drawn=[{"ts": at(10)}])        # a drawn line with no uuid too: None must not match
     assert [(r.state, r.answer) for r in SP.project(f, at(30))] == [("arrived", "")]
     assert [(r.state, r.answer) for r in SP.project(f, at(0) + SP.KEEP_OPEN + 1)] == [("closed", "")]
+
+
+def test_a_row_carries_the_time_his_message_was_sent_whatever_state_it_is_in():
+    """`since` is when the row entered its state (it moves with the work and the reply); `sent` is when he sent the message and never moves."""
+    working = SP.project(CASE_1125, at(4.1))[0]
+    assert (working.state, working.since, working.sent) == ("working", at(4), at(0))
+    closed = SP.project(CASE_1125, at(49.5))[0]
+    assert (closed.state, closed.since, closed.sent) == ("closed", at(49), at(0))
