@@ -9,6 +9,10 @@ follows the drawer, it has the active style while open, its title is "Shell on <
 in a text field. It is 44 by 44 px. Activated from the keyboard, a wide screen's drawer takes the focus into its terminal once the frame has loaded,
 unless the drawer was closed by then or the focus is in a text field.
 
+**The call button.** Inside the Android app only (where the app's bridge, `window.salaApp`, exists; a browser never draws it), the bar has a call button
+as the first of its right-hand buttons, left of Shell, whatever Advanced says. A tap posts `{"type":"call"}` to the app. `static/v3-bar.js` adds it,
+and on a phone the tabs' side padding goes from 12 to 8 px so "Your move" keeps one line.
+
 **The drawer.** `#shell-drawer` sits at the bottom of the main pane, under the chat, and the composer moves up above it.
 A handle on its top edge (a 44 by 4 px bar, `ns-resize`) is dragged to resize it, or focused and moved with the arrow keys; the
 height is kept in `api/prefs` as **`shellHeight`** (120 to 4000, default 300), so it follows the owner across

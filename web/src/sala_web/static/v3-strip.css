@@ -87,3 +87,8 @@ html[data-ui="v3"] #chat-strip-wait .back-row.red .v3-ago { font-weight: 600; co
 @media (min-width: 921px) {
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { grid-column: 2; }
 }
+
+/* inside the Android app the bar has a fourth button (v3-bar.css, #call-btn): it leaves the tabs 234 px and "Your move" with "On it" needs 240, so the tabs' side padding goes from 12 to 8 px (the tabs stay above 44 px wide) and Your move keeps one line */
+@media (max-width: 640px) {
+  html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-tab { padding-inline: 8px; }
+}
