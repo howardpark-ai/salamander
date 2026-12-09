@@ -3,10 +3,10 @@
 
 Held here:
   - message at 0, a background agent launched at 1, a hand-off reply written at 2 and drawn at 3: the row is open (and working once the notice lands) with
-    `replied` from the draw on, never before; it closes only on the digesting reply, as before, and the row leaves ANSWERED_KEEP (60 s) after that draw;
+    `replied` from the draw on, never before; it closes only on the digesting reply, as before, and the row is gone at the draw of the digesting reply;
   - `replied` is not set by a reply that is not drawn, a void one, one written before the message, or one of another turn;
   - the states, the closing time and the gate's facts (`open_at`, `digests`) are the same with or without the flag's reply drawn;
-  - a closed row is shown at 59 seconds after its draw and gone at 61;
+  - a delivered row is gone at its draw (no answered line);
   - the row the strip source returns carries `replied: true` only when it is set.
 
 All names are invented."""
@@ -74,9 +74,8 @@ def test_the_row_stays_open_and_then_working_and_says_replied_from_the_draw():
     assert state_flag(f, 3) == [("open", "", True)]            # drawn: the same state, with the flag
     assert state_flag(f, 99) == [("open", "", True)]
     assert state_flag(f, 110) == [("working", "", True)]       # the notice landed, the digesting turn has not replied
-    assert state_flag(f, 122) == [("arrived", "", False)]      # written, not drawn: the flag is for open and working only
-    assert state_flag(f, 125) == [("closed", "drawn", False)]
-    assert SP.project(f, at(125 + SP.ANSWERED_KEEP + 1)) == []
+    assert state_flag(f, 122) == [("deliver-now", "", False)]      # written, not drawn: the flag is for open and working only
+    assert state_flag(f, 125) == []                                # drawn: delivered, the row is gone at once
 
 
 def test_the_flag_is_not_set_by_a_reply_not_drawn_void_early_or_of_another_turn():
@@ -96,8 +95,7 @@ def test_the_flag_changes_no_state_and_no_closing_time():
     for sec in (1.5, 2.5, 3, 50, 99, 100, 110, 119, 121, 122, 124, 125, 140, 184, 186, 400):
         assert [(r.state, r.why, r.answer, r.since) for r in SP.project(on, at(sec))] == [(r.state, r.why, r.answer, r.since) for r in SP.project(off, at(sec))]
     for f in (on, off):
-        assert [r.state for r in SP.project(f, at(184))] == ["closed"]
-        assert SP.project(f, at(125 + SP.ANSWERED_KEEP)) == []
+        assert SP.project(f, at(125)) == [] and SP.project(f, at(184)) == []
 
 
 def test_the_gate_reads_the_same_facts_with_or_without_the_flag():
@@ -107,11 +105,10 @@ def test_the_gate_reads_the_same_facts_with_or_without_the_flag():
         assert SP.open_at(on)(at(sec)) == SP.open_at(off)(at(sec)) == (sec < 100)
 
 
-def test_a_closed_row_is_shown_at_59_seconds_after_its_draw_and_gone_at_61():
+def test_a_delivered_row_is_gone_at_the_draw_not_a_minute_later():
     f = one(ends=[end("ag1", 5, "n1")], replies=[reply("r2", 6, "n1")], drawn=[drawn("r2", 10)])
-    assert SP.ANSWERED_KEEP == 60
-    assert [r.state for r in SP.project(f, at(10 + 59))] == ["closed"]
-    assert SP.project(f, at(10 + 61)) == []
+    assert [r.state for r in SP.project(f, at(9.9))] == ["deliver-now"]
+    assert SP.project(f, at(10)) == [] and SP.project(f, at(10 + 59)) == []
 
 
 def test_a_working_row_with_a_reply_still_waits_for_the_digesting_reply():
@@ -126,4 +123,5 @@ def test_the_source_row_carries_replied_only_when_set():
     assert on["replied"] is True and on["state"] == "open"
     assert "replied" not in off
     f = copy.deepcopy(one())
-    assert SSRC.shape(SP.project(f, at(125))[0]).get("replied") is None
+    assert SSRC.shape(SP.project(f, at(122))[0]).get("replied") is None          # the digesting reply is written: a ready row, no flag
+    assert SP.project(f, at(125)) == []

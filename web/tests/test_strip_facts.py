@@ -161,7 +161,7 @@ def test_an_answer_in_place_and_the_notice_of_later_work_are_in_two_turns(tmp_pa
     f = read(p)
     assert [(r["uuid"], r["turn"]) for r in f["replies"]] == [("a2", "h"), ("a3", "n1")]
     rows = SP.project(f, T0 + 60)
-    assert [(r.state, r.answer) for r in rows] == [("arrived", "a3")]
+    assert [(r.state, r.answer) for r in rows] == [("deliver-now", "a3")]
 
 
 def test_no_peer_reply_ends_a_message_launch(tmp_path):
@@ -205,7 +205,7 @@ def test_a_peer_reply_that_names_the_message_ends_the_launch(tmp_path):
                       peer("p", 5, " · id m-99887766 · re m-0a1b2c3d"), assistant("a3", 6, say("they looked")))
     f = read(p)
     assert f["ends"] == [{"id": "toolu_M", "ts": T0 + 5, "turn": "p", "status": "done"}]
-    assert [(r.state, r.answer) for r in SP.project(f, T0 + 3600)] == [("arrived", "a3")]
+    assert [(r.state, r.answer) for r in SP.project(f, T0 + 3600)] == [("deliver-now", "a3")]
 
 
 def test_no_end_without_the_ids_on_both_sides(tmp_path):
@@ -270,7 +270,7 @@ def test_the_window_grows_until_it_reaches_back_past_since(tmp_path, monkeypatch
     assert ids(near["ends"]) == ["toolu_1"] and near["launched"] == []
     far = read(p, since=T0)                     # reaches back to the launch
     assert ids(far["launched"]) == ["toolu_1"] and ids(far["messages"]) == ["h"]
-    assert [(r.state) for r in SP.project(far, T0 + 60)] == ["arrived"]
+    assert [(r.state) for r in SP.project(far, T0 + 60)] == ["deliver-now"]
 
 
 def test_the_cap_stops_the_growth(tmp_path, monkeypatch):
@@ -554,7 +554,7 @@ def test_a_row_whose_first_reply_was_refused_pairs_to_the_next_real_reply(tmp_pa
     assert rows == []                      # its only reply was refused: no answer, so no row, as for a stub
     _append(p, [assistant("a3", 4, say("the digest again"))])
     rows = SP.project(read(p, now=now), now)
-    assert [(r.message, r.state, r.answer) for r in rows] == [("h", "arrived", "a3")]
+    assert [(r.message, r.state, r.answer) for r in rows] == [("h", "deliver-now", "a3")]
 
 
 def made(ident, sec, text, as_list=True):
@@ -618,3 +618,15 @@ def test_a_result_of_another_call_is_no_create(tmp_path):
         made("toolu_B", 2, "created [demo#9](x)"),
     ])
     assert read(p)["created"] == []
+
+
+def test_a_reply_fact_carries_its_first_words_label_off_and_folded(tmp_path):
+    from sala_web import chatkeep as CK
+    p = write(tmp_path / "t.jsonl", [
+        user("h1", 0, "ask"),
+        assistant("a1", 1, say("[answer]\nFound   it\n\nthe slow test " + "x" * 400)),
+        assistant("a2", 2, say(CK.STUB)),
+    ])
+    r = {x["uuid"]: x for x in read(p)["replies"]}
+    assert r["a1"]["text"].startswith("Found it the slow test x") and len(r["a1"]["text"]) == SF.TEXT_KEPT and "answer" not in r["a1"]["text"][:8]
+    assert r["a2"].get("void") is True and "text" not in r["a2"]

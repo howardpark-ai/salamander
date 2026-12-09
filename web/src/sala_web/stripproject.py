@@ -19,7 +19,7 @@ moments. Missing keys read as empty.
                                                    anything else); `turn` is the turn the notice landed in. The same notice twice counts once (the earliest).
                                                    An end whose id is no launched work, an end dated before its launch, and an end flagged `waiting` (a notice that
                                                    says the agent waits on its own background work: it is not an end) are ignored.
-  replies   list of {uuid, ts, turn, void?}        assistant lines of a turn; the digesting turn's replies are the ones at or after the end (by ts, then uuid); the first is the row's answer while none is drawn.
+  replies   list of {uuid, ts, turn, void?, text?}  assistant lines of a turn (`text`: the first words of the reply, white space folded, for `reply_head`); the digesting turn's replies are the ones at or after the end (by ts, then uuid); the first is the row's answer while none is drawn.
                                                    `void: true` marks a reply with no words to draw (empty, or the stub "nothing to say"): it is no answer, so a turn whose
                                                    replies at or after the end are all void leaves no row (nothing would ever draw it).
                                                    A reply the turn wrote before the notice (an answer in place for its own message) does not digest it, and an end
@@ -28,13 +28,17 @@ moments. Missing keys read as empty.
   session   {state, background?}                  `state` is "alive", "asleep" or "dead"; `background` is the G1 reply-class record's flag (True or False, None when
                                                    unknown), used only as a cross-check on "work still running".
 
-Row life, per message of his that has work launched in its turn:
+Row life, per message of his that has work launched in its turn (the state names are the page's):
 
-  open     work launched, no end yet
-  working  some end came (or all did) and the turn that digests it has not replied yet
-  arrived  all work ended, the digesting turn has replied (at or after the end, with words) and no such reply is drawn (the 11:25 gap); gone ARRIVED_KEEP after the reply
-  closed   any such reply is drawn (the earliest drawn one is the row's answer) (kept visible for ANSWERED_KEEP seconds, then gone); a row older than KEEP_OPEN closes the same way
-  stuck    a work failed or stopped with no reply yet, or the session is asleep or dead with no reply yet
+  open         work launched, no end yet ("received")
+  working      some end came (or all did) and the turn that digests it has not replied yet
+  deliver-now  all work ended, the digesting turn has replied (at or after the end, with words), no such reply is drawn, and the chat is free to draw it: the
+               chat's last message is his, a pre-answer, or none (the gate of chatcausal.py, read from the facts: his messages and the drawn replies)
+  answer-ready the same, but the chat's last message is a drawn answer: the reply is held and draws at his next message. Nothing is stored or sent. Held for
+               HANDOFF_AFTER (24 h) or more, counted from the reply's time (not from the row's last change), the row says `due_handoff`
+  delivered    any such reply is drawn (chat-rendered.log says so): the row is gone at once (no row is returned)
+  closed       a row older than KEEP_OPEN with no held answer closes as "aged" (kept visible for ANSWERED_KEEP seconds, then gone); an answer-ready row never ages
+  stuck        a work failed or stopped with no reply yet, or the session is asleep or dead with no reply yet
 
 The digesting turn is the turn of the latest end; its replies are the ones written at or after that end. A message with no work launched in its turn makes no row (he was answered in place: the 13:43 case). Two asks in
 one turn give one row each, sharing the state of the turn's work.
@@ -52,11 +56,14 @@ TEXT_CHARS = 80                 # row text: the first 80 characters of his messa
 ANSWERED_KEEP = 60.0            # a closed row stays visible for a minute (long enough to see it flip, then it leaves)
 KEEP_OPEN = 24 * 3600.0         # a row not closed after a day closes (the canvas gives none; the simplest round value)
 QUOTE_MIN = 12                  # a handed-over message that quotes his words: a shared run of this many characters
-ARRIVED_KEEP = 2 * 3600.0       # an arrived row nothing closed leaves two hours after its answer was written (a held answer still draws at his next message)
+HANDOFF_AFTER = 24 * 3600.0     # an answer-ready row whose reply has been held this long is due to become a board item (`due_handoff`)
+HEAD_CHARS = 60                 # reply_head: the first 60 characters of the reply
+HEAD_MIN = 30                   # a cut at a word boundary leaves at least this many characters (else the cut is at the character)
+ELLIPSIS = chr(0x2026)
 ITEM_RE = re.compile(r"\b[A-Za-z][a-z-]{2,}#\d+\b")   # a board item: a board name of 3 letters or more (lowercase, its first letter may be a capital at a sentence start), then #N (not a PR such as PR#12, nor C#5, nor SomeThing#7)
 NOT_ITEMS = frozenset({"issue", "issues", "pull", "pulls", "bug", "bugs", "ticket", "tickets"})   # words for a thing that take a number: `issue#4` is no board item
 
-OPEN, WORKING, ARRIVED, CLOSED, STUCK = "open", "working", "arrived", "closed", "stuck"
+OPEN, WORKING, DELIVER_NOW, ANSWER_READY, CLOSED, STUCK = "open", "working", "deliver-now", "answer-ready", "closed", "stuck"
 BAD_ENDS = ("failed", "stopped")
 
 
@@ -64,12 +71,14 @@ BAD_ENDS = ("failed", "stopped")
 class Row:
     message: str                # id of his message
     text: str                   # its first TEXT_CHARS characters
-    state: str                  # open, working, arrived, closed, stuck
-    why: str = ""               # stuck: failed, stopped, dead, asleep; closed: drawn or aged
+    state: str                  # open, working, deliver-now, answer-ready, closed (aged), stuck
+    why: str = ""               # stuck: failed, stopped, dead, asleep; closed: aged
     since: float | None = None  # when the row entered its state, where a fact says so
-    answer: str = ""            # uuid of the digesting turn's first reply (arrived), or its earliest drawn one (closed)
+    answer: str = ""            # uuid of the digesting turn's first reply (deliver-now, answer-ready)
     cross: str = ""             # open, working: "agree", "differs" or "" (the G1 record's `background` against the computed work)
     replied: bool = False       # open, working: a reply of his own turn, written at or after his message, is drawn (a hand-off while the work runs); the state is not changed by it
+    reply_head: str = ""        # deliver-now, answer-ready: the first HEAD_CHARS characters of the reply, one line, an ellipsis when cut ("" when the reply has no text fact)
+    due_handoff: bool = False   # answer-ready: the reply has been held HANDOFF_AFTER or more (from the reply's time)
 
 
 def names_item(text: str) -> bool:
@@ -117,17 +126,39 @@ def _joins(ch: str, prev: str) -> bool:
             or (0x1F1E6 <= o <= 0x1F1FF and len(prev) == 1 and 0x1F1E6 <= ord(prev) <= 0x1F1FF))
 
 
-def _cut(text: str) -> str:
-    """His text as a row shows it: NFC, white space folded, the first TEXT_CHARS graphemes (a cut never splits an emoji sequence or a combining mark)."""
+def _take(text: str, limit: int) -> tuple[list[str], bool]:
+    """(the first `limit` graphemes of `text` (NFC, white space folded to one space; a cut never splits an emoji sequence or a combining mark), whether more follow)."""
+    folded = " ".join(unicodedata.normalize("NFC", text or "").split())
+    if folded.isascii():        # no mark, joiner or emoji in it: every character is a grapheme
+        return list(folded[:limit]), len(folded) > limit
     out: list[str] = []
-    for ch in " ".join(unicodedata.normalize("NFC", text).split()):
+    for ch in folded:
         if out and _joins(ch, out[-1]):
             out[-1] += ch
-        elif len(out) < TEXT_CHARS:
+        elif len(out) < limit:
             out.append(ch)
         else:
-            break
-    return "".join(out)
+            return out, True
+    return out, False
+
+
+def _cut(text: str) -> str:
+    """His text as a row shows it: NFC, white space folded, the first TEXT_CHARS graphemes."""
+    return "".join(_take(text, TEXT_CHARS)[0])
+
+
+def head_of(text: str) -> str:
+    """A reply's first words for the answer-ready line: NFC, one line, at most HEAD_CHARS graphemes. A longer reply is cut at the last space when that leaves HEAD_MIN
+    or more, else at the character, and ends with an ellipsis. A short one is whole."""
+    got, more = _take(text, HEAD_CHARS + 1)
+    if len(got) <= HEAD_CHARS and not more:
+        return "".join(got)
+    body = got[:HEAD_CHARS]
+    if got[HEAD_CHARS] != " " and " " in body:
+        at = len(body) - 1 - body[::-1].index(" ")
+        if at >= HEAD_MIN:
+            body = body[:at]
+    return "".join(body).rstrip() + ELLIPSIS
 
 
 def _earliest(rows, key):
@@ -164,6 +195,7 @@ def project(facts: dict, now: float) -> list[Row]:
         if counts_as_work(w, owners):
             work_of.setdefault(w.get("turn"), []).append(w)
 
+    free = _gate(messages, work_of, ends, replies, drawn, state)
     rows = []
     for m in sorted(messages.values(), key=lambda m: (m.get("ts", 0), m.get("id", ""))):
         if m.get("sala"):
@@ -171,7 +203,7 @@ def project(facts: dict, now: float) -> list[Row]:
         work = work_of.get(m.get("turn") or m.get("id"))
         if not work:
             continue
-        row = _row(m, work, ends, replies, drawn, state, background, now)
+        row = _row(m, work, ends, replies, drawn, state, background, now, free)
         if row is None:
             continue
         text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
@@ -275,7 +307,7 @@ def _aging(ts: float) -> float:
     return h
 
 
-def _row(m, work, ends, replies, drawn, state, background, now):
+def _row(m, work, ends, replies, drawn, state, background, now, free):
     """The row of message `m` without its text (`project` sets it), or None for none."""
     text = ""
     mid = m.get("id", "")
@@ -292,17 +324,14 @@ def _row(m, work, ends, replies, drawn, state, background, now):
     reply = after[0] if after else None
 
     if reply is not None:
-        seen = [(drawn[r["uuid"]], r["uuid"]) for r in after if r.get("uuid") is not None and r["uuid"] in drawn]   # a reply with no uuid is not drawn
-        if seen:
-            at, uuid = min(seen)
-            if now - at >= ANSWERED_KEEP:
-                return None
-            return Row(mid, text, CLOSED, "drawn", at, uuid)
-        if now - m.get("ts", 0) >= KEEP_OPEN:
-            return _aged(mid, text, m, now, reply.get("uuid", ""))
-        if now - reply.get("ts", 0) >= ARRIVED_KEEP:
-            return None
-        return Row(mid, text, ARRIVED, "", reply.get("ts"), reply.get("uuid", ""))
+        if any(r.get("uuid") is not None and r["uuid"] in drawn for r in after):     # a reply with no uuid is not drawn
+            return None         # delivered: the chat-rendered log says the screen drew it, and the row is gone at once
+        at, uuid, head = reply.get("ts", 0), reply.get("uuid", ""), head_of(reply.get("text") or "")
+        if free():
+            if now - m.get("ts", 0) >= KEEP_OPEN:
+                return _aged(mid, text, m, now, uuid)
+            return Row(mid, text, DELIVER_NOW, "", at, uuid, reply_head=head)
+        return Row(mid, text, ANSWER_READY, "", at, uuid, reply_head=head, due_handoff=now - at >= HANDOFF_AFTER)     # held: the age is the reply's, and it never ages by his message
 
     if now - m.get("ts", 0) >= KEEP_OPEN:
         return _aged(mid, text, m, now, "")
@@ -321,6 +350,54 @@ def _row(m, work, ends, replies, drawn, state, background, now):
     if not mine:
         return Row(mid, text, OPEN, "", since, "", cross, replied)
     return Row(mid, text, WORKING, "", max(e.get("ts", 0) for e in mine), "", cross, replied)
+
+
+def _gate(messages, work_of, ends, replies, drawn, state):
+    """A function `() -> bool`: whether the chat is free to draw a ready reply now, from the facts alone (the gate of chatcausal.py: readyauto.last_is_open of the
+    chat's last message). The chat's last message is the newest of his messages (not sala's) and the replies drawn so far; it leaves the gate open when it is his,
+    when it is a pre-answer (a row was open just before it was written) or when there is none, and closes it when it is a drawn answer. An unreadable class
+    leaves it open. Computed on the first ask, so a panel with no ready reply pays nothing."""
+    got: list = []
+
+    def free() -> bool:
+        if not got:
+            got.append(_free(messages, work_of, ends, replies, drawn, state))
+        return got[0]
+    return free
+
+
+def _free(messages, work_of, ends, replies, drawn, state) -> bool:
+    human = max((m.get("ts", 0) for m in messages.values() if not m.get("sala")), default=None)
+    best = None         # the newest drawn reply written at or after his newest message (a tie goes to the reply)
+    for rs in replies.values():
+        for r in rs:
+            ts = r.get("ts", 0)
+            if (human is None or ts >= human) and (best is None or ts > best) and r.get("uuid") is not None and r["uuid"] in drawn and not r.get("void"):
+                best = ts
+    if best is None:
+        return True         # the chat's last message is his, or there is none
+    return _open_before(messages, work_of, ends, best - 0.001, state)     # a row open just before it: a pre-answer, which leaves the gate open
+
+
+def _open_before(messages, work_of, ends, t, state) -> bool:
+    """Whether some row is OPEN at `t` (the same answer as `open_at(facts)(t)`, one pass over his messages, newest first, from the first one that is already a day old
+    nothing more is read): his message is known, its first work launched, none of its work ended, it is younger than KEEP_OPEN and has a text to show. A dead or
+    asleep session leaves no row open."""
+    if state in ("dead", "asleep"):
+        return False
+    for m in reversed(messages.values()):       # `messages` is in the order of the earliest copy's time
+        ts = m.get("ts", 0)
+        if ts > t:
+            continue
+        if t - ts >= KEEP_OPEN:
+            return False
+        work = work_of.get(m.get("turn") or m.get("id"))
+        if m.get("sala") or not work:
+            continue
+        if min(w.get("ts", 0) for w in work) <= t and all(w["id"] not in ends or ends[w["id"]].get("ts", 0) > t for w in work) \
+                and unicodedata.normalize("NFC", m.get("text") or "").split():
+            return True
+    return False
 
 
 def _aged(mid, text, m, now, answer):

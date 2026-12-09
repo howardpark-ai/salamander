@@ -2,7 +2,7 @@
 
 Held here (all names and times are invented, board forms aside; the clock is a number the test passes in):
   - the 11:25 case: a message launches background work, the notice lands and the answer is written, but it is drawn only 49 minutes later; the row is open, then
-    working, then "arrived" from the write on, and closes the moment it is drawn, and a minute-count later it is gone;
+    working, then "deliver-now" from the write on, and closes the moment it is drawn, and a minute-count later it is gone;
   - the 13:43 case: a notice lands in another message's turn and that turn answers in place: the other message has no work, so no row, and the first row closes;
   - a send nobody tapped (sala's own tap or auto send), the tab closed (an undrawn answer waits), the same notice twice, two asks in one turn;
   - a message that names a board item (name#N, a lowercase name of 3 letters or more) makes no row, and one that names a PR (PR#12) or C#5 does;
@@ -72,12 +72,12 @@ CASE_1125 = facts(
     (0.2, None, ""),            # asked, nothing launched yet: no row
     (1, "open", ""),            # work launched, not ended
     (4.1, "working", ""),       # the notice landed, the digesting turn has not replied
-    (4.5, "arrived", ""),       # 11:29: the answer is written and not drawn
-    (30, "arrived", ""),        # still not drawn at 11:55
-    (48.9, "arrived", ""),      # one step before it is drawn
-    (49, "closed", "drawn"),    # 12:14: drawn, the row closes
-    (49.9, "closed", "drawn"),  # the answered line is kept for a minute
-    (50.1, None, ""),           # a minute after the draw it is gone
+    (4.5, "deliver-now", ""),       # 11:29: the answer is written and not drawn
+    (30, "deliver-now", ""),        # still not drawn at 11:55
+    (48.9, "deliver-now", ""),      # one step before it is drawn
+    (49, None, ""),             # 12:14: drawn, delivered: the row is gone at once
+    (49.9, None, ""),           # no answered line is kept
+    (50.1, None, ""),
 ])
 def test_the_1125_case(minute, state, why):
     rows = SP.project(CASE_1125, at(minute))
@@ -100,9 +100,9 @@ def test_the_1343_case_a_notice_in_another_turn_and_an_in_place_answer():
         replies=[reply("a-t2", 12.5, "t2")],
     )
     assert shape(SP.project(f, at(11))) == [("m1", "open", "")]
-    assert shape(SP.project(f, at(13))) == [("m1", "arrived", "")]        # m2 has no row at any time
+    assert shape(SP.project(f, at(13))) == [("m1", "deliver-now", "")]        # m2 has no row at any time
     f["drawn"] = [drawn("a-t2", 13)]
-    assert shape(SP.project(f, at(13.5))) == [("m1", "closed", "drawn")]
+    assert shape(SP.project(f, at(13.5))) == []
 
 
 def test_an_answer_in_place_makes_no_row():
@@ -123,7 +123,7 @@ def test_the_tab_closed_the_answer_waits_until_drawn():
     f = copy.deepcopy(CASE_1125)
     f["drawn"] = []
     for minute in (5, 60, 120):
-        assert shape(SP.project(f, at(minute))) == [("m1", "arrived", "")]
+        assert shape(SP.project(f, at(minute))) == [("m1", "deliver-now", "")]
 
 
 def test_the_same_notice_twice_counts_once():
@@ -131,7 +131,7 @@ def test_the_same_notice_twice_counts_once():
     f["ends"] = [end("tu1", 4, "n1"), end("tu1", 20, "n9")]     # a repeat, later and in another turn
     f["drawn"] = []
     row = SP.project(f, at(30))[0]
-    assert (row.state, row.answer) == ("arrived", "a-n1")
+    assert (row.state, row.answer) == ("deliver-now", "a-n1")
     f["ends"] = [end("tu1", 20, "n9"), end("tu1", 4, "n1")]
     assert SP.project(f, at(30)) == [row]
 
@@ -144,9 +144,9 @@ def test_two_asks_in_one_turn_give_a_row_each():
         replies=[reply("a-n1", 5.5, "n1")],
     )
     assert shape(SP.project(f, at(3))) == [("m1", "open", ""), ("m2", "open", "")]
-    assert shape(SP.project(f, at(6))) == [("m1", "arrived", ""), ("m2", "arrived", "")]
+    assert shape(SP.project(f, at(6))) == [("m1", "deliver-now", ""), ("m2", "deliver-now", "")]
     f["drawn"] = [drawn("a-n1", 7)]
-    assert shape(SP.project(f, at(7.5))) == [("m1", "closed", "drawn"), ("m2", "closed", "drawn")]
+    assert shape(SP.project(f, at(7.5))) == []
 
 
 def test_several_works_in_one_turn_wait_for_the_last():
@@ -160,7 +160,7 @@ def test_several_works_in_one_turn_wait_for_the_last():
     f["ends"].append(end("tu2", 6, "n2"))
     assert shape(SP.project(f, at(6.5))) == [("m1", "working", "")]      # the last notice's turn has not replied
     f["replies"].append(reply("a-n2", 7, "n2"))
-    assert shape(SP.project(f, at(8))) == [("m1", "arrived", "")]
+    assert shape(SP.project(f, at(8))) == [("m1", "deliver-now", "")]
 
 
 @pytest.mark.parametrize("launched", [
@@ -250,9 +250,9 @@ def test_a_failure_that_was_answered_is_arrived_then_closed_not_stuck():
         messages=[msg("m1", 0)], launched=[work("tu1", 1, "m1")], ends=[end("tu1", 5, "n1", "failed")],
         replies=[reply("a-n1", 5.5, "n1")],
     )
-    assert shape(SP.project(f, at(6))) == [("m1", "arrived", "")]
+    assert shape(SP.project(f, at(6))) == [("m1", "deliver-now", "")]
     f["drawn"] = [drawn("a-n1", 7)]
-    assert shape(SP.project(f, at(7.5))) == [("m1", "closed", "drawn")]
+    assert shape(SP.project(f, at(7.5))) == []
 
 
 @pytest.mark.parametrize("session_state", ["dead", "asleep"])
@@ -265,13 +265,13 @@ def test_a_dead_session_does_not_unstick_a_written_answer():
     f = copy.deepcopy(CASE_1125)
     f["drawn"] = []
     f["session"] = {"state": "dead"}
-    assert shape(SP.project(f, at(30))) == [("m1", "arrived", "")]
+    assert shape(SP.project(f, at(30))) == [("m1", "deliver-now", "")]
 
 
 def test_an_answer_drawn_within_the_same_poll_closes_without_an_arrived_step():
     f = copy.deepcopy(CASE_1125)
     f["drawn"] = [drawn("a-n1", 4.3)]       # the poll that first sees the answer also sees it drawn
-    assert shape(SP.project(f, at(4.5))) == [("m1", "closed", "drawn")]
+    assert shape(SP.project(f, at(4.5))) == []
 
 
 def test_a_row_older_than_the_keep_time_closes():
@@ -342,10 +342,10 @@ def test_a_reply_written_in_place_before_the_notice_does_not_digest_it():
     )
     assert shape(SP.project(f, at(6))) == [("m1", "working", "")]
     f["replies"].append(reply("a-late", 5.5, "m1"))
-    assert shape(SP.project(f, at(6))) == [("m1", "arrived", "")]
+    assert shape(SP.project(f, at(6))) == [("m1", "deliver-now", "")]
     assert SP.project(f, at(6))[0].answer == "a-late"
     f["drawn"].append(drawn("a-late", 7))
-    assert shape(SP.project(f, at(7.5))) == [("m1", "closed", "drawn")]
+    assert shape(SP.project(f, at(7.5))) == []
 
 
 def test_an_end_with_no_turn_pairs_with_no_reply():
@@ -358,16 +358,14 @@ def test_an_end_with_no_turn_pairs_with_no_reply():
     assert shape(SP.project(f, at(7))) == [("m1", "working", "")]
 
 
-def test_an_arrived_row_leaves_two_hours_after_its_answer_was_written():
-    assert SP.ARRIVED_KEEP == 2 * 3600
+def test_an_arrived_row_no_longer_lingers_and_closes_only_when_drawn():
+    assert not hasattr(SP, "ARRIVED_KEEP")
     f = copy.deepcopy(CASE_1125)
     f["drawn"] = []
-    wrote = 4.2 + SP.ARRIVED_KEEP / MIN         # the answer was written at minute 4.2
-    assert shape(SP.project(f, at(wrote - 0.1))) == [("m1", "arrived", "")]
-    assert SP.project(f, at(wrote)) == []
-    assert SP.project(f, at(SP.KEEP_OPEN / MIN - 1)) == []
-    f["drawn"] = [drawn("a-n1", 90)]            # drawn inside the two hours: the Answered line, as before
-    assert shape(SP.project(f, at(90.5))) == [("m1", "closed", "drawn")]
+    for minute in (4.3, 60, 4.2 + 2 * 60 + 1, 600):         # the old two-hour rule is gone: still a row past 2 h
+        assert shape(SP.project(f, at(minute))) == [("m1", "deliver-now", "")]
+    f["drawn"] = [drawn("a-n1", 90)]
+    assert shape(SP.project(f, at(90.5))) == []
 
 
 def test_a_row_whose_message_is_older_than_the_keep_time_closes_as_aged_even_with_a_fresh_answer():
@@ -386,8 +384,8 @@ def void_reply(uuid, minute, turn):
 @pytest.mark.parametrize("replies, state", [
     ([void_reply("s1", 4.2, "n1")], None),                                              # only a stub after the end: no row at all
     ([void_reply("s1", 4.2, "n1"), void_reply("s2", 4.4, "n1")], None),                 # two stubs
-    ([void_reply("s1", 4.2, "n1"), reply("a1", 4.4, "n1")], "arrived"),                 # a stub, then words: the words are the answer
-    ([reply("a1", 4.2, "n1"), void_reply("s1", 4.4, "n1")], "arrived"),                 # words, then a stub
+    ([void_reply("s1", 4.2, "n1"), reply("a1", 4.4, "n1")], "deliver-now"),                 # a stub, then words: the words are the answer
+    ([reply("a1", 4.2, "n1"), void_reply("s1", 4.4, "n1")], "deliver-now"),                 # words, then a stub
     ([void_reply("s0", 3.0, "n1")], "working"),                                         # a stub written before the end is no reply to it: still waiting
     ([], "working"),                                                                    # no reply yet
 ])
@@ -395,7 +393,7 @@ def test_a_reply_with_no_words_is_no_answer(replies, state):
     f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 0.5, "m1", "bash")], ends=[end("tu1", 4, "n1")], replies=replies)
     rows = SP.project(f, at(30))
     assert shape(rows) == ([] if state is None else [("m1", state, "")])
-    if state == "arrived":
+    if state == "deliver-now":
         assert rows[0].answer == "a1"
 
 
@@ -441,7 +439,7 @@ def test_an_end_dated_before_its_launch_is_ignored():
     assert shape(SP.project(f, at(4))) == [("m1", "open", "")]
     f["ends"].append(end("tu1", 5, "n2"))          # the real one, later, still counts
     f["replies"].append(reply("a-n2", 5.5, "n2"))
-    assert shape(SP.project(f, at(6))) == [("m1", "arrived", "")]
+    assert shape(SP.project(f, at(6))) == [("m1", "deliver-now", "")]
 
 
 def test_an_end_of_no_launched_work_is_ignored():
@@ -488,9 +486,8 @@ def _two_replies(**kw):
 
 def test_only_the_second_reply_of_the_turn_is_drawn_and_the_row_closes():
     f = _two_replies(drawn=[drawn("a-second", 9)])
-    assert shape(SP.project(f, at(8))) == [("m1", "arrived", "")]
-    row = SP.project(f, at(9.5))[0]
-    assert (row.state, row.why, row.answer, row.since) == ("closed", "drawn", "a-second", at(9))
+    assert shape(SP.project(f, at(8))) == [("m1", "deliver-now", "")]
+    assert SP.project(f, at(9)) == []           # delivered: gone at once
     assert SP.project(f, at(9 + SP.ANSWERED_KEEP / MIN + 1)) == []
 
 
@@ -503,15 +500,15 @@ def test_the_first_reply_never_drawn_and_a_later_reply_drawn_closes_the_row():
         replies=[reply("a-notice", 5.1, "m1"), reply("a-place", 8, "m1")],
         drawn=[drawn("a-place", 8.5)],
     )
-    assert shape(SP.project(f, at(8.2))) == [("m1", "arrived", "")]
-    assert shape(SP.project(f, at(9))) == [("m1", "closed", "drawn")]
+    assert shape(SP.project(f, at(8.2))) == [("m1", "deliver-now", "")]
+    assert shape(SP.project(f, at(9))) == []
 
 
 def test_no_reply_of_the_turn_drawn_leaves_the_row_arrived():
     f = _two_replies(drawn=[drawn("other-turn", 9)])
     for minute in (6, 60, 120):
         row = SP.project(f, at(minute))[0]
-        assert (row.state, row.answer) == ("arrived", "a-first")
+        assert (row.state, row.answer) == ("deliver-now", "a-first")
 
 
 def test_a_reply_drawn_before_the_end_does_not_close_the_row():
@@ -523,13 +520,13 @@ def test_a_reply_drawn_before_the_end_does_not_close_the_row():
         drawn=[drawn("a-early", 3)],
     )
     row = SP.project(f, at(8))[0]
-    assert (row.state, row.answer) == ("arrived", "a-late")
+    assert (row.state, row.answer) == ("deliver-now", "a-late")
 
 
 def test_when_several_replies_are_drawn_the_earliest_draw_names_the_answer():
     f = _two_replies(drawn=[drawn("a-first", 12), drawn("a-second", 9)])
-    row = SP.project(f, at(9.5))[0]
-    assert (row.state, row.answer, row.since) == ("closed", "a-second", at(9))
+    assert SP.project(f, at(9.5)) == []         # delivered by the earliest draw
+    assert shape(SP.project(f, at(8))) == [("m1", "deliver-now", "")]
 
 
 def test_row_text_is_built_only_for_the_rows_that_are_drawn(monkeypatch):
@@ -553,5 +550,5 @@ def test_a_reply_with_no_uuid_is_not_drawn_and_does_not_raise():
     nameless = {"ts": at(4.2), "turn": "n1"}
     f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 0.5, "m1", "bash")], ends=[end("tu1", 4, "n1")],
               replies=[nameless], drawn=[{"ts": at(10)}])        # a drawn line with no uuid too: None must not match
-    assert [(r.state, r.answer) for r in SP.project(f, at(30))] == [("arrived", "")]
+    assert [(r.state, r.answer) for r in SP.project(f, at(30))] == [("deliver-now", "")]
     assert [(r.state, r.answer) for r in SP.project(f, at(0) + SP.KEEP_OPEN + 1)] == [("closed", "")]

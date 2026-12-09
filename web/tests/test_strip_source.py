@@ -7,7 +7,7 @@ Held here:
     ended, goes on through the notice (Working) and the written answer (Arrived), and closes when that answer is drawn;
   - the stackshot-message guard: a row whose only evidence is a stackshot message with no message id is not drawn (not drawn and closed, not drawn for a day);
     a message with ids is work and closes with its reply; an Agent in the same turn keeps its row;
-  - a held answer (written, not drawn) is an "arrived" row with no `ready`, no `tapped` and no item: nothing to tap;
+  - a held answer (written, not drawn) is an "deliver-now" row with no `ready`, no `tapped` and no item: nothing to tap;
   - a stored line is never touched or swept in facts mode, and the same facts give the same rows;
   - the memo (stage G4b-1b): a second call with the same stamps, session state and 5-second bucket of `now` does not project again, a changed stamp, a changed
     session state or a new bucket does, the memo is bounded, and a caller that edits a returned row does not change the next answer.
@@ -188,9 +188,9 @@ def test_work_handed_to_a_background_agent_keeps_the_row_after_the_turn_ends_and
     w.lines(*turn, user("n1", 20, notice("toolu_A"), origin="task-notification"))
     assert w.rows(25) == [(ASK, "working", "")]                               # the Agent finished, the digesting turn has not replied
     w.lines(*turn, user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test.")))
-    assert w.rows(30) == [(ASK, "arrived", "")]                               # written, not drawn
+    assert w.rows(30) == [(ASK, "deliver-now", "")]                               # written, not drawn
     w.draw("a3", 22)
-    assert w.rows(40) == [(ASK, "closed", "drawn")]                           # drawn: the row closes, kept for a short "answered" line
+    assert w.rows(40) == []                                                   # drawn: delivered, the row is gone at once
     assert w.rows(40 + 700) == []                                              # and then it is gone
     w.cache = {}
     assert w.rows(40 + 700) == []                                              # a cold read of the same files gives the same rows (a restart)
@@ -226,9 +226,9 @@ def test_a_stackshot_message_with_an_id_is_a_row_that_closes_with_its_reply(w, m
     assert w.rows(60) == [("ask the peer about the log", "open", "")]
     reply = [peer("p", 20, " · id m-99887766 · re m-0a1b2c3d"), assistant("a3", 21, say("They looked at it."))]
     w.lines(*first, *reply)
-    assert w.rows(30) == [("ask the peer about the log", "arrived", "")]
+    assert w.rows(30) == [("ask the peer about the log", "deliver-now", "")]
     w.draw("a3", 22)
-    assert w.rows(40) == [("ask the peer about the log", "closed", "drawn")]
+    assert w.rows(40) == []
 
 
 def test_an_agent_in_the_same_turn_keeps_the_row_when_the_message_has_no_id(w, monkeypatch):
@@ -256,22 +256,23 @@ def test_the_facts_carry_the_ids_of_a_message_launch(w):
 
 # ---------- a held answer ----------
 
-def test_a_held_answer_is_an_arrived_row_with_nothing_to_tap(w, monkeypatch):
+def test_a_written_answer_is_a_deliver_now_row_with_nothing_to_tap(w, monkeypatch):
     facts_on(monkeypatch)
     w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test.")))
     write_motion(SimpleNamespace(motion_dir=w.motion), NAME, [{"text": "a stored line", "at": int(T0), "ready": int(T0) + 5}])   # a stored ready line is not drawn
-    for now_s in (30, 3600, 6900):          # held for as long as his next message does not open the gate (at most ARRIVED_KEEP after the answer, second 21)
+    for now_s in (30, 3600, 6900):          # held for as long as his next message does not open the gate (no limit: the row closes when the answer is drawn)
         [row] = w.motion_at(now_s)
-        assert (row["text"], row["state"]) == (ASK, "arrived")
-        assert set(row) <= {"text", "state", "why", "at"}                       # no ready, no tapped, no item: no tap on this row
+        assert (row["text"], row["state"]) == (ASK, "deliver-now")
+        assert set(row) <= {"text", "state", "why", "at", "reply_head", "due_handoff"}      # no ready, no tapped, no item: no tap on this row
+        assert row["reply_head"] == "The agent found a slow test."
     w.draw("a3", 7000)                      # his next message opened the gate and the answer was drawn
-    assert w.rows(7030) == [(ASK, "closed", "drawn")]
+    assert w.rows(7030) == []
 
 
-def test_an_arrived_row_nothing_closed_leaves_after_two_hours(w, monkeypatch):
+def test_an_arrived_row_nothing_closed_stays_past_two_hours(w, monkeypatch):
     facts_on(monkeypatch)
     w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test.")))
-    assert w.rows(7200) != [] and w.rows(7230) == []
+    assert w.rows(7200) != [] and w.rows(7230) != [] and w.rows(20 * 3600) != []        # no ARRIVED_KEEP any more
 
 
 def test_the_panel_shows_at_most_eight_rows_newest_first(w, monkeypatch):
@@ -284,8 +285,8 @@ def test_the_panel_shows_at_most_eight_rows_newest_first(w, monkeypatch):
 
 def test_the_page_draws_arrived_and_working_rows_from_the_computed_shape():
     """Frontend contract in one place: a computed row carries `state` and never `ready` or `tapped`; app.js maps it (chatBackState)."""
-    row = SSRC.shape(SP.Row("m1", "text", "arrived", "", T0 + 5.0, "a3"))
-    assert row == {"text": "text", "state": "arrived", "why": "", "at": int(T0 + 5)}
+    row = SSRC.shape(SP.Row("m1", "text", "deliver-now", "", T0 + 5.0, "a3"))
+    assert row == {"text": "text", "state": "deliver-now", "why": "", "at": int(T0 + 5)}
     assert SSRC.shape(SP.Row("m1", "text", "open")) == {"text": "text", "state": "open", "why": ""}
 
 
@@ -317,11 +318,11 @@ def test_a_new_bucket_projects_again_and_a_time_driven_change_shows_at_the_bucke
     w.lines(user("h1", 0, ASK), assistant("a1", 1, use("toolu_A", "Agent", description="look", run_in_background=True), "tool_use"),
             user("n1", 2, notice("toolu_A"), origin="task-notification"), assistant("a2", 3, say("done")))
     w.draw("a2", 10)
-    assert [r["state"] for r in call(w, 20)] == ["closed"]
-    assert [r["state"] for r in call(w, 69)] == ["closed"]       # drawn at +10 s: the answered line goes at +70 s
-    assert len(projections) == 2
-    assert call(w, 70) == [] and len(projections) == 3           # the bucket of 610 is a new one: the line is gone on that call
-    assert call(w, 72) == [] and len(projections) == 3
+    assert [r["state"] for r in call(w, 5)] == ["deliver-now"]     # written at +3 s, drawn at +10 s
+    assert [r["state"] for r in call(w, 6)] == ["deliver-now"]
+    assert len(projections) == 1
+    assert call(w, 20) == [] and len(projections) == 2             # a new bucket: the row is gone with the draw
+    assert call(w, 22) == [] and len(projections) == 2
 
 
 def test_a_changed_stamp_or_session_state_projects_again(w, projections):
@@ -387,11 +388,12 @@ def _rows(*spec):
 
 
 def test_closed_rows_reach_the_strip_source(w, monkeypatch):
-    """A drawn answer is a closed row for a minute and the page gets it (the cap has closed rows to choose from)."""
+    """A drawn answer leaves no row (delivered at once), and an aged one is a closed row for a minute."""
     facts_on(monkeypatch)
     w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("Found it.")))
     w.draw("a3", 30)
-    assert w.rows(60) == [(ASK, "closed", "drawn")]
+    assert w.rows(60) == []
+    assert w.rows(30 - 1) == [(ASK, "deliver-now", "")]
 
 
 def test_a_live_row_is_kept_before_eight_newer_closed_rows():
@@ -400,7 +402,7 @@ def test_a_live_row_is_kept_before_eight_newer_closed_rows():
 
 
 def test_live_rows_fill_first_then_the_newest_closed_ones_in_one_newest_first_order():
-    projected = _rows(("closed", "c0"), ("stuck", "s1"), ("closed", "c2"), ("arrived", "a3"), ("closed", "c4"), ("open", "o5"),
+    projected = _rows(("closed", "c0"), ("stuck", "s1"), ("closed", "c2"), ("deliver-now", "a3"), ("closed", "c4"), ("open", "o5"),
                       ("closed", "c6"), ("working", "w7"), ("closed", "c8"), ("closed", "c9"))
     assert [r.text for r in SSRC.cap(projected)] == ["c9", "c8", "w7", "c6", "o5", "c4", "a3", "s1"]
 
