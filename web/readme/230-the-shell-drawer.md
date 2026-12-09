@@ -11,7 +11,8 @@ unless the drawer was closed by then or the focus is in a text field.
 
 **The call button.** Inside the Android app only (where the app's bridge, `window.salaApp`, exists; a browser never draws it), the bar has a call button
 as the first of its right-hand buttons, left of Shell, whatever Advanced says. A tap posts `{"type":"call"}` to the app. `static/v3-bar.js` adds it,
-and on a phone the tabs' side padding goes from 12 to 8 px so "Your move" keeps one line.
+and on a phone (up to 640 px) the button is 32 px wide (its tap area stays 44 px) and the tabs take 2 px of side padding and gap, so the bar stays one row
+and "Your move" and "On it" keep one line, with a count and the late dot, from 320 px up.
 
 **The drawer.** `#shell-drawer` sits at the bottom of the main pane, under the chat, and the composer moves up above it.
 A handle on its top edge (a 44 by 4 px bar, `ns-resize`) is dragged to resize it, or focused and moved with the arrow keys; the

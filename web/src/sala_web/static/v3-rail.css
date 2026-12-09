@@ -359,6 +359,16 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .chev { margin-right: 0; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="onit"] { flex: 0 1 auto; }   /* the second tab may give a little too */
+  /* inside the Android app the bar has a fourth button (36 px more on the right, taken from the tabs' column, which is all that is left of the row at 320 px): the call button is 32 px wide (its tap
+     area is still 44 px, ::after) and the tabs take 2 px of padding and gap, 18 px back in all, so "Your move" and "On it", with a count and the late dot, keep one line without an ellipsis */
+  html[data-ui="v3"] #v3-bar.v3-has-call #call-btn { width: 32px; min-width: 32px; }
+  html[data-ui="v3"] #v3-bar.v3-has-call #call-btn::after { left: -6px; right: -6px; }
+  html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-tab { padding-inline: 2px; gap: 2px; }
+}
+/* a 320 px phone: 8 px more for the tabs (the buttons' 4 px of end padding and 1 px less at each side of a tab), the last the words of "Your move · 10" and "On it · 10" with the late dot need */
+@media (max-width: 340px) {
+  html[data-ui="v3"] #v3-bar.v3-has-call #v3-bar-end { padding-right: 0; }
+  html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-tab { padding-inline: 1px; }
 }
 /* up to 360 px the tabs' chevrons are not drawn (a long group name or count leaves them no room at 320 px): the tab still has its dot, its words and its count, and the open one its underline (aria-expanded is unchanged) */
 @media (max-width: 360px) {
