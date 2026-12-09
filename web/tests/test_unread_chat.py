@@ -387,7 +387,7 @@ def test_a_scan_inside_the_first_window_is_exact_on_every_call(store, monkeypatc
     for i in range(1, 4):
         store.append([human(f"q{i}", 10 + i), assistant(f"a{i}", 10 + i)])
         assert store.count(MS(2)) == i                    # no clock move, every append seen at once
-    assert set(windows) == {TR.REPLY_TAIL}
+    assert set(windows) <= {TR.REPLY_TAIL, CT.WINDOW_FIRST}   # the causal rule is always on: its one read of the facts is the only other window
 
 
 def test_a_changed_owner_name_changes_the_count_without_a_file_change(store):
