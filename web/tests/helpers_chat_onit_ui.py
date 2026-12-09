@@ -156,15 +156,15 @@ def press_at(browser, x: float, y: float) -> None:
         browser.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1})
 
 
-READY_AT = int(time.time()) - 100
-
-
 def states() -> list[dict]:
-    """A working line, two ready ones, and a ready one that carries a board item."""
+    """The computed rows of the strip: a working line and three answer-ready ones, the oldest of them carrying a board item (only the oldest held row is pressed)."""
     now = int(time.time())
-    return [{"text": "Working line", "at": now - 400}, {"text": "Ready line", "at": now - 300, "ready": READY_AT},
-            {"text": "Ready, second", "at": now - 200, "ready": READY_AT},
-            {"text": "Item line", "at": now - 100, "ready": READY_AT, "item": {"id": "demo#7", "url": "https://example.com/moves/seven"}}]
+    held = {"state": "answer-ready", "why": ""}
+    return [{"text": "Working line", "state": "working", "why": "", "at": now - 400, "sent": now - 400},
+            {"text": "Item line", **held, "at": now - 300, "sent": now - 300, "answer": "u-item", "reply_head": "Item reply",
+             "item": {"id": "demo#7", "url": "https://example.com/moves/seven"}},
+            {"text": "Ready line", **held, "at": now - 200, "sent": now - 200, "answer": "u-ready", "reply_head": "Ready reply"},
+            {"text": "Ready, second", **held, "at": now - 100, "sent": now - 100, "answer": "u-second", "reply_head": "Second reply"}]
 
 
 SPY = """(() => { window.__errs = []; window.__opened = [];
@@ -173,7 +173,7 @@ SPY = """(() => { window.__errs = []; window.__opened = [];
   const ce = console.error; console.error = (...a) => { window.__errs.push(a.join(' ')); ce.apply(console, a); };
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#chat-strip-wait a')) e.preventDefault(); });   // no new tab
 })()"""
-# a tap sends the session a turn (POST api/outbox/<name>): the page's fetch records each one and answers it as taken (queued), or as refused when `__refuse` is set;
+# a turn sent to the session (POST api/outbox/<name>): the page's fetch records each one and answers it as taken (queued), or as refused when `__refuse` is set (a press of a held reply sends none);
 # with `__keep` set it also holds each taken turn and lists it (GET api/outbox/<name>) the way the server does, so the page's own refresh does not find the turn gone
 SPY_POST = """(() => { window.__posts = []; window.__refuse = false; window.__keep = false; const box = [], real = window.fetch;
   const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -185,7 +185,7 @@ SPY_POST = """(() => { window.__posts = []; window.__refuse = false; window.__ke
     __posts.push(body.text);
     if (window.__refuse) return Promise.resolve(json({ ok: false, error: "refused", messages: [] }, 500));
     const now = Date.now();
-    const message = { id: "p" + __posts.length, cid: body.cid, text: body.text, uploads: [], state: "queued", reason: null, detail: "", error: "", created: now, updated: now, reply: body.reply };
+    const message = { id: "p" + __posts.length, cid: body.cid, text: body.text, uploads: [], state: "queued", reason: null, detail: "", error: "", created: now, updated: now };
     if (window.__keep) box.push(message);
     return Promise.resolve(json({ ok: true, message, messages: window.__keep ? box : [] }));
   };

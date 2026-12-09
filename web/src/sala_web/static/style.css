@@ -502,10 +502,6 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* the state word of an open line, in the line's first row after the since text: "Working" is quiet text, "Reply ready" the page's own label pill (as .new) */
 #chat-strip-wait .back-state { grid-column: 4; grid-row: 1; margin-inline-end: 8px; white-space: nowrap; font-size: 12px; line-height: 20px; color: var(--muted); }
 #chat-strip-wait .back-state.ready { padding: 0 8px; border-radius: 999px; font-weight: 600; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
-/* a ready row whose tap-turn waits to be read (the session is busy): not pressable again, the state word is the plain "Waiting" */
-#chat-strip-wait .back-row.tapped { --bar: var(--muted); cursor: default; }
-#chat-strip-wait .back-row .tap-cancel { grid-column: 6; grid-row: 1; align-self: center; }   /* the turn has no bubble: its Cancel is on the row, at the end of the first line */
-#chat-strip-wait .back-state.tapped { font-weight: 400; color: var(--muted); }
 /* computed rows (the chat strip): "Arrived" (written, not drawn yet) is a quiet accent word with no press, "Stuck" is in the warning tone, "Answered" is faint */
 #chat-strip-wait .back-state.arrived { color: var(--link); }
 /* an answer-ready line: the reply's first words under the line (one line, cut with an ellipsis); only the oldest one is pressed */
@@ -531,9 +527,6 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* what a row says or does at the end of its line: the second list's since text and a ready row's buttons */
 #chat-strip-wait .wait-meta { grid-column: 3; grid-row: 1; margin-inline-end: 8px; display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; font-weight: 400; line-height: 20px; white-space: nowrap; color: var(--muted); }
 #chat-strip-wait .back-row .wait-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#chat-strip-wait .tap-cancel { padding: 2px 8px; font-size: 12px; line-height: 14px; border: 1px solid var(--border); border-radius: 999px; background: var(--panel); color: var(--text); cursor: pointer; }
-#chat-strip-wait .tap-cancel:hover { background: var(--hover); }
-#chat-strip-wait .tap-cancel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #chat-strip-wait .wait { container-type: inline-size; }
 #chat-strip-wait .wait-err:empty { display: none; }
 #chat-strip-wait .wait-meta .late { font-weight: 600; color: var(--warn); }
@@ -558,7 +551,6 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 /* A row's Cancel target: a box of at least 44 px each way under a finger, in the row's own flex line, so it covers neither another target nor the title. Under a
    finger it keeps its drawn size; its 44 px box is an invisible one, 12 px above and below it, and the title's link is padded to 44 px, so a row is 44 px of line
    and no two boxes share a point */
-@media (pointer: coarse) { #chat-strip-wait .tap-cancel { position: relative; } #chat-strip-wait .tap-cancel::after { content: ""; position: absolute; left: -3px; right: -3px; top: -13px; bottom: -13px; } }
 .top-toggle input { margin: 0; }
 #side-open { height: 32px; display: inline-flex; align-items: center; }
 /* the session is working: a small spinner under the last message */

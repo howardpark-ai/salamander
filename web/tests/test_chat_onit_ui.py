@@ -26,10 +26,9 @@ second list is what the chat session has promised to report back and has not yet
     links' areas overlap, the rest of the row is no link and a row with a one-line title is no taller; with a mouse the link has no padding of its own;
   - under the bar a list scrolled to its end is cut 4 px below the selected tab's underline, never on it, and a list scrolls inside its own box (both held on v3, with the 40vh cap of
     cap_lists put on the list, as v3 does not bound it itself);
-  - a row says its state after its time: "Working" for an open line and "Reply ready" (the accent pill, the accent left border, a button for the keyboard and a
-    screen reader) for one the session marked ready; a press or Enter on a ready row sends the session a new turn through the outbox (and lights no reply: there is no jump),
-    a turn that fails says so and leaves the row plain, and the board item's link inside a ready row does not press the row;
-  - what a tap does after it (no bubble, Waiting, the row's Cancel, the row leaving) is test_chat_ready_row_tap_ui.py.
+  - a row says its state after its time: "Working" for a working line and "Reply ready" (the accent pill) for an answer-ready one; only the oldest answer-ready row is a
+    button for the keyboard and a screen reader (accent left border, pointer); a press or Enter on it posts the held reply to api/chat/press and sends the session
+    no turn, and the board item's link inside it does not press the row (the press itself, its refusal and the other states are test_chat_press_ui.py).
 
 What a wrong answer costs: a promise nobody sees, a bar that pushes the thread off a phone, a list the keyboard cannot reach, a page that scrolls sideways, a chat
 change that leaks into every session's view. Runs in a headless Chromium when one is installed (conftest.py: `served`, `browser`), else is skipped; GitHub CI runs
@@ -684,17 +683,18 @@ STATE_ROWS = """(() => { const probe = (c) => { const i = document.createElement
 
 
 @pytest.mark.parametrize("width", WIDTHS)
-def test_a_working_row_and_a_ready_row_are_worded_and_drawn_apart_and_only_a_ready_row_is_a_button(served, browser, monkeypatch, width):
+def test_a_working_row_and_a_ready_row_are_worded_and_drawn_apart_and_only_the_oldest_ready_row_is_a_button(served, browser, monkeypatch, width):
     open_states(browser, served, monkeypatch, (width, 844))
     got = browser.evaluate(STATE_ROWS)
     rows = {r["title"]: r for r in got["rows"]}
     assert got["sideways"] is False and len(rows) == 4, got
-    assert [rows[t]["label"] for t in ("Working line", "Ready line", "Ready, second", "Item line")] == ["Working", "Reply ready", "Reply ready", "Reply ready"], got
+    assert [rows[t]["label"] for t in ("Working line", "Item line", "Ready line", "Ready, second")] == ["Working", "Reply ready", "Reply ready", "Reply ready"], got
     assert all(r["inside"] for r in got["rows"]), got                                                      # the label is on the row at every width
-    work, ready = rows["Working line"], rows["Ready line"]
+    work, oldest, newer = rows["Working line"], rows["Item line"], rows["Ready line"]
     assert (work["role"], work["tab"], work["pill"], work["bar"], work["cursor"] == "pointer") == (None, None, False, False, False), work
-    assert (ready["role"], ready["tab"], ready["pill"], ready["bar"], ready["cursor"]) == ("button", "0", True, True, "pointer"), ready
-    assert ready["weight"] != work["weight"]
+    assert (oldest["role"], oldest["tab"], oldest["pill"], oldest["bar"], oldest["cursor"]) == ("button", "0", True, True, "pointer"), oldest
+    assert (newer["role"], newer["tab"], newer["pill"], newer["cursor"] == "pointer") == (None, None, True, False), newer      # held one at a time
+    assert oldest["weight"] != work["weight"] and newer["weight"] == oldest["weight"]
 
 
 def test_the_state_words_are_korean_on_a_korean_page(served, browser, monkeypatch):
@@ -723,66 +723,42 @@ def test_a_working_row_with_a_drawn_reply_says_answered_and_still_working(served
     assert ko["replied"] == "\ub2f5\ubcc0\ub428 \u00b7 \uc791\uc5c5 \uacc4\uc18d" and ko["plain"] == cp(0xC791, 0xC5C5, 0x20, 0xC911), ko
 
 
-NOTE_ERR ="document.querySelector('#chat-strip-onit-panel .wait-err')?.textContent || ''"
-STATES = "[...document.querySelectorAll('#chat-strip-onit-panel .back-state')].map((n) => n.textContent)"
-
-
-def test_a_press_on_a_ready_row_sends_one_turn_lights_no_reply_and_the_console_stays_quiet(served, browser, monkeypatch):
-    open_states(browser, served, monkeypatch, DESKTOP)
-    browser.evaluate(SPY_POST)
-    row = ROW % json.dumps("Ready, second")
-    browser.evaluate(row + ".click(); ''")
-    assert wait_for(browser, "window.__posts.length === 1", 5.0)
-    time.sleep(0.3)
-    posts = browser.evaluate("window.__posts")
-    assert len(posts) == 1 and posts[0].split("\n")[0].startswith("[ready-tap] ") and posts[0].split("\n")[0].endswith(" ready · Ready, second"), posts
-    assert browser.evaluate("[window.__errs, document.querySelectorAll('.search-hit').length]") == [[], 0]
-
-
-def test_a_turn_the_server_refuses_says_so_under_the_list_and_leaves_the_row_a_plain_ready_row(served, browser, monkeypatch):
-    open_states(browser, served, monkeypatch, DESKTOP)
-    browser.evaluate(SPY_POST)
-    browser.evaluate("window.__refuse = true; ''")
-    row = ROW % json.dumps("Ready line")
-    browser.evaluate(row + ".click(); ''")
-    assert wait_for(browser, "(" + NOTE_ERR + ").length > 0", 10.0), "a tap that fails is not silent"
-    assert browser.evaluate(row + ".querySelector('.back-state').textContent") == "Reply ready" and browser.evaluate(row + ".className.includes('tapped')") is False
-    assert browser.evaluate(f"{row}.getAttribute('role')") == "button"
+PRESS_SPY = """(() => { window.__press = []; const real = window.fetch;
+  window.fetch = (u, o) => {
+    if (String(u).startsWith("api/chat/press")) { window.__press.push(JSON.parse(o.body)); return Promise.resolve(new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } })); }
+    return real(u, o);
+  };
+})()"""
 
 
 @pytest.mark.parametrize("width", [1280, 390])
-def test_a_press_a_tap_or_a_key_on_a_ready_row_sends_a_turn_each_time_and_the_item_link_inside_does_not_press_the_row(served, browser, monkeypatch, width):
+def test_a_press_or_a_key_on_the_oldest_ready_row_posts_its_reply_to_the_press_route_and_the_item_link_inside_does_not_press_the_row(served, browser, monkeypatch, width):
     open_states(browser, served, monkeypatch, (width, 844))
     browser.evaluate(SPY_POST)
-    ready = ROW % json.dumps("Ready line")
-    browser.evaluate(ready + ".click(); ''")
-    assert wait_for(browser, "window.__posts.length === 1", 5.0)
-    turn = browser.evaluate("window.__posts[0]")
-    assert turn.split("\n")[0].endswith(" ready · Ready line") and turn.split("\n")[1].startswith("The owner tapped this ready row."), turn
-    assert all(ord(c) < 0x1100 for c in turn), "no Hangul in the turn"
-    # a working row is no button
+    browser.evaluate(PRESS_SPY)
+    oldest = ROW % json.dumps("Item line")
+    # a working row and a newer ready row are no button
     browser.evaluate(ROW % json.dumps("Working line") + ".click(); ''")
+    browser.evaluate(ROW % json.dumps("Ready line") + ".click(); ''")
     time.sleep(0.2)
-    assert browser.evaluate("window.__posts.length") == 1
-    # Enter and Space on the focused row press it, once each (the page's answer to the turn is queued; the row is plain until the server says tapped)
-    assert wait_for(browser, "chatView.confirming.size === 0", 5.0)
-    browser.evaluate(ready + ".focus(); ''")
+    assert browser.evaluate("window.__press.length") == 0
+    # the rest of the row presses it, and Enter and Space on the focused row press it, once each (the strip is drawn again after a press, which takes the focus)
+    browser.evaluate(oldest + ".querySelector('.back-state').click(); ''")
+    assert wait_for(browser, "window.__press.length === 1 && chatView.confirming.size === 0", 5.0)
+    time.sleep(0.6)                                          # the strip is read and drawn again after a press
+    browser.evaluate(oldest + ".focus(); ''")
     key(browser, "Enter", "Enter", 13, "\r")
-    assert wait_for(browser, "window.__posts.length === 2", 5.0)
-    assert wait_for(browser, "chatView.confirming.size === 0", 5.0), "a second tap while the first is on its way sends nothing; this one waits for it"
-    browser.evaluate(ready + ".focus(); ''")               # the strip is drawn again after a turn goes out, which takes the focus
+    assert wait_for(browser, "window.__press.length === 2 && chatView.confirming.size === 0", 5.0)
+    time.sleep(0.6)
+    browser.evaluate(oldest + ".focus(); ''")
     key(browser, " ", "Space", 32, " ")
-    assert wait_for(browser, "window.__posts.length === 3", 5.0)
-    # the item's link keeps its own click: the row is not pressed (the page's own handler is replaced by a spy, so the link opens nothing)
-    link = ROW % json.dumps("Item line") + ".querySelector('button.v3-title')"
+    assert wait_for(browser, "window.__press.length === 3", 5.0)
+    # the item's link keeps its own click (it opens the item, so it is the last step: it moves the focus): the row is not pressed
+    link = oldest + ".querySelector('button.v3-title')"
     assert browser.evaluate(f"[{link}.dataset.url, {link}.tagName]") == ["https://example.com/moves/seven", "BUTTON"]
     browser.evaluate(link + ".click(); ''")
-    time.sleep(0.2)
-    assert browser.evaluate("window.__posts.length") == 3
-    # the rest of the same row presses it
-    assert wait_for(browser, "chatView.confirming.size === 0", 5.0)
-    browser.evaluate(ROW % json.dumps("Item line") + ".querySelector('.back-state').click(); ''")
-    assert wait_for(browser, "window.__posts.length === 4", 5.0)
+    time.sleep(0.3)
+    assert browser.evaluate("window.__press") == [{"uuid": "u-item"}] * 3 and browser.evaluate("window.__posts") == []
     assert browser.evaluate("window.__errs") == []
 
 

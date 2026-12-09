@@ -27,3 +27,5 @@ The chat strip is now always the computed panel (`stripsource.rows` over the tra
 | `web/tests/test_urgent_marker_strip.py`, `test_item_ref.py`, `test_same_number_item_refs.py`, `test_yourmove_boards.py`, `test_boards_feed.py` | the urgent mark and the item reference on the computed rows |
 
 Deleted with the code they covered: `test_strip_shadow.py`, `test_chat_answered.py`, `test_chat_answered_rendered.py`, `test_chat_ready_auto.py`, `test_chat_ready_hold.py`, `test_chat_ready_tap.py`, `test_chat_ready_tap_hidden.py`, `test_chat_reply_line.py`, `test_chat_motion_done.py`, `test_v3_strip_row_time_ui.py`, `test_chat_ready_row_tap_ui.py`, `test_chat_reply_ready_chat_view_ui.py`, `helpers_chat_ready_row_tap_ui.py`.
+
+Browser tests after the flip: `web/tests/test_chat_onit_ui.py` and its helper `helpers_chat_onit_ui.py` now draw computed rows (`state`, `answer`, `reply_head`); the tap tests (a tap sends a turn, a refused turn, tap by key) are deleted with the tap, the state and button test is rewritten for the oldest answer-ready row, a press by click or key now checks the press route, and the unused `.tapped` and `.tap-cancel` rules are out of `style.css`.
