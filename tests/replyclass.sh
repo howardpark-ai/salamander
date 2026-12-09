@@ -10,7 +10,7 @@
 # No tmux, no fake claude: the hook reads the payload and the registry row. Isolated HOME, locked while the suite runs.
 # Usage: bash tests/replyclass.sh   (exit 0 = pass; seconds)
 set -u
-unset TMUX TMUX_PANE XDG_STATE_HOME SALA_MOTION_DIR SALA_SET SALA_SET_SELF
+unset TMUX TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 export HOME=$(mktemp -d); export SALA_CONFIG=/dev/null SALA_TZ=Etc/UTC

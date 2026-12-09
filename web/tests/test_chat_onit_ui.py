@@ -2,7 +2,7 @@
 and the bar's keyboard on their own are also in test_chat_wait_pin_ui.py).
 
 The rule: the pinned part of the strip is a bar of two tabs, the owner's group and "On it", each tab with its own chevron, and one list is open at a time (on the v3 page the strip is in the top bar). The
-second list is what the chat session has promised to report back and has not yet: its own `sala motion` lines (`motion` of api/chat). Held here at 1280 x 800 and
+second list is what the chat session has promised to report back and has not yet: its rows computed from the transcript (`motion` of api/chat). Held here at 1280 x 800 and
 390 x 844 (the width rule also at 360 and 320), with api/chat replaced in the page (but for one case the app answers itself from the session's own file):
   - closed: both counts in a bar one line high, no list, an amber dot while a line is late, said in the tab's name too;
   - a tab opens its list and closes it again, the other tab switches, the chevron of each tab is inside it (down, and up on the open tab alone) with no chevron button at the far end, a read keeps it open;

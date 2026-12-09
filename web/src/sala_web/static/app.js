@@ -684,8 +684,8 @@ function chatExactText(seconds, now) {
   const d = new Date(seconds * 1000);
   return CHAT_YMD.format(d) === CHAT_YMD.format(new Date(now)) ? CHAT_HM.format(d) + " " + zoneLabel(d) : sleptAt(d.toISOString());
 }
-// a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text, or with the board
-// item the line names (`item`, as the server resolved it: id and address) the same id label and link as a row of the first list; then, at the end of the same line, since when
+// a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text (the computed
+// rows carry no `item`; a row that did would show the same id label and link as a row of the first list); then, at the end of the same line, since when
 // (relTime of `at`), in the tone of its age. The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
 const BACK_STATE_WORD = { held: "chat.onit.ready", working: "chat.onit.working", arrived: "chat.onit.arrived", stuck: "chat.onit.stuck", answered: "chat.onit.answered" };
 function chatBackRow(m, now, oldestHeld = null) {
