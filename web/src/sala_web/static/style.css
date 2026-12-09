@@ -508,6 +508,11 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .back-state.tapped { font-weight: 400; color: var(--muted); }
 /* computed rows (SALA_WEB_STRIP_SOURCE=facts): "Arrived" (written, not drawn yet) is a quiet accent word with no press, "Stuck" is in the warning tone, "Answered" is faint */
 #chat-strip-wait .back-state.arrived { color: var(--link); }
+/* an answer-ready line: the reply's first words under the line (one line, cut with an ellipsis); only the oldest one is pressed */
+#chat-strip-wait .back-head { margin-top: 2px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 18px; color: var(--muted); }
+#chat-strip-wait .back-row.pressable { --bar: var(--accent); cursor: pointer; }
+#chat-strip-wait .back-row.pressable:hover { background: var(--strip-row-hover); }
+#chat-strip-wait .back-row.pressable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #chat-strip-wait .back-state.stuck { color: var(--warn); font-weight: 600; }
 #chat-strip-wait .back-state.answered { color: var(--faint); }
 #chat-strip-wait .back-row.late { --bar: var(--warn); }

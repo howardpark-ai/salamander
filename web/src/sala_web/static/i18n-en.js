@@ -337,6 +337,8 @@ window.SALA_I18N_EN = {
   "chat.onit.line": "On it · {n}",
   "chat.onit.none": "Nothing in progress right now",
   "chat.onit.note": "What the assistant has said it will report back on in this chat. When it is done, the line leaves this list; what waits for you is in the {group} list. Tap a line marked Reply ready and the session checks where it stands now and answers at the bottom of the chat. The tap shows only a short bubble marked with an arrow on your side, and nothing else of its own text; if the session is busy, Cancel on the row takes it back.",
+  "chat.onit.pressFail": "Could not show the reply. The list was read again.",
+  "chat.onit.pressHint": "Press to show this reply in the chat",
   "chat.onit.ready": "Reply ready",
   "chat.onit.stuck": "Stuck",
   "chat.onit.tabs": "Chat lists",

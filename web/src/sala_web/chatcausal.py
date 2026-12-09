@@ -24,6 +24,15 @@ ARRIVED ROWS (the rule stated). An arrived row is a computed row whose notice ha
 digesting reply draws once (when the gate lets it, or at the owner's next message) and the row closes; a notice that landed in another turn makes no row, and its
 reply is hidden as before.
 
+HOLD AND PRESS. A held reply (the gate was closed) is kept out of the chat until the owner's next message, as before, or until he PRESSES it: the answer-ready line
+of the panel names the reply (its `answer`), and a press (`press`, POST /api/chat/press) writes the reply's uuids to the press log (<sala state>/chat-pressed.log,
+one JSON line each, written under a lock). A pressed reply draws at the bottom of the chat as any reply of the rule does, whatever the gate says, and no turn is
+sent to the session: the press is only a line in sala's own log, and the session is never asked anything. Replies are held one at a time, oldest first: the groups
+still held (`held`, in file order) are the line of the queue, and only the first can be pressed (the others wait for it, and become the first when it is drawn).
+A press is never a delivery: the line leaves the panel only when the chat-rendered log says the page drew the reply (stripproject), and a pressed reply that the
+page has not drawn yet is still an answer-ready line. The press reads the transcript and the logs and never the session, so a dead or asleep session's held reply
+can be pressed too (the line does not wait for a process).
+
 FAILURE. Reading the facts or the transcript fails: no reply is drawn by this rule (the chat is as with the switch off), logged at most once a minute. Reading a
 class fails: the gate is open. Switch off: `draw` returns an empty set at once and nothing else in the chat changes (every reader takes the set as an optional
 argument that defaults to empty).
@@ -42,8 +51,12 @@ text up to the cap; the set memo holds MEMO_ENTRIES sets of uuids.
 
 from __future__ import annotations
 
+import fcntl
+import json
+import os
 import threading
 import time
+from pathlib import Path
 
 from . import chatkeep as CK
 from . import chatturns as CT
@@ -58,10 +71,14 @@ DAY = 86400.0
 MEMO_ENTRIES = 16
 TRANSCRIPTS = 2              # transcripts whose walk and turns are kept between calls
 LOG_EVERY = 60.0
+PRESS_FILE = "chat-pressed.log"
+PRESS_LOCK = "chat-pressed.lock"
+PRESS_CAP = 64 * 1024        # the log keeps at most this many bytes: a write that would pass it keeps the newest half
 
 _LOCK = threading.Lock()
 _FACTS: dict = {}            # stripfacts.read_facts's cache, for this module alone
 _MEMO: dict = {}
+_PRESSED: dict = {}          # state dir -> (the log's stamp, the uuids it holds)
 _logged = [float("-inf")]
 
 
@@ -94,12 +111,14 @@ def _gate_open(prefix: list, out: set, owner: str, cls) -> bool:
         return True
 
 
-def draws_from(turns: list, facts: dict, owner: str, digest: dict | None = None) -> frozenset:
-    """The uuids of the replies of `turns` the causal rule draws (the module text). `facts`: the strip's facts (stripsource.visible applied by the caller); `digest`:
-    stripproject.digests(facts) (computed when not given). Turns in file order; a held reply is released at the next turn of the owner's."""
+def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset()) -> tuple[frozenset, list]:
+    """(the uuids of the replies of `turns` the causal rule draws (the module text), the groups still held at the end of `turns`, each the uuids of one turn's
+    held replies, oldest first). `facts`: the strip's facts (stripsource.visible applied by the caller); `digest`: stripproject.digests(facts) (computed when not
+    given); `pressed`: the uuids the owner pressed: a group with one of them draws at once, whatever the gate says. Turns in file order; a held reply is released
+    at the next turn of the owner's."""
     digest = SP.digests(facts, float("inf")) if digest is None else digest
     if not digest:
-        return frozenset()
+        return frozenset(), []
     cls = _class_fn(facts)
     out: set = set()
     held: list[frozenset] = []
@@ -115,11 +134,16 @@ def draws_from(turns: list, facts: dict, owner: str, digest: dict | None = None)
         got = _candidates(t, end)
         if not got:
             continue
-        if _gate_open(turns[:i], out, owner, cls):
+        if not got.isdisjoint(pressed) or _gate_open(turns[:i], out, owner, cls):
             out |= got
         else:
             held.append(got)
-    return frozenset(out)
+    return frozenset(out), held
+
+
+def draws_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset()) -> frozenset:
+    """The uuids of the replies of `turns` the causal rule draws (`groups_from`)."""
+    return groups_from(turns, facts, owner, digest, pressed)[0]
 
 
 def _turns(path, size: int, since: float) -> list:
@@ -139,18 +163,18 @@ def _whole(size: int, floor: int | None, since: float) -> bool:
     return size <= CT.WINDOW_FIRST or (size <= CT.WINDOW_CAP and (floor is None or floor / 1000 > since))
 
 
-def compute(path, size: int, owner: str, now: float, cache: dict) -> frozenset:
-    """The set for the transcript at `path` (`size` bytes): the causal rule over its last day. Raises on a read error (`draw` catches it)."""
+def compute(path, size: int, owner: str, now: float, cache: dict, pressed: frozenset = frozenset()) -> tuple[frozenset, list]:
+    """(the set, the groups still held) for the transcript at `path` (`size` bytes): the causal rule over its last day. Raises on a read error (`draw` catches it)."""
     since = now - DAY
     got = SF.read_facts(path, [], now, since, cache, True)
     turns, floor, tsize = got.pop("turns", None), got.pop("turn_floor", None), got.pop("turn_size", None)
     facts = SS.visible(got)
     digest = SP.digests(facts, float("inf"))
     if not digest:
-        return frozenset()
+        return frozenset(), []
     if turns is None or not _whole(tsize, floor, since):
         turns = _turns(path, size, since)
-    return draws_from(turns, facts, owner, digest)
+    return groups_from(turns, facts, owner, digest, pressed)
 
 
 def _trim(cache: dict, keep: str) -> None:
@@ -160,30 +184,110 @@ def _trim(cache: dict, keep: str) -> None:
         del cache[k]
 
 
-def draw(path, owner: str, now: float | None = None) -> frozenset:
-    """The uuids of the replies the causal rule draws in the transcript at `path`; empty with the switch off, with no file, and on any error (logged at most once
-    a minute: the chat is then as with the switch off)."""
+def _pressed(state_dir) -> tuple:
+    """(the press log's stamp, the uuids it holds) for `state_dir`; empty for none. Read again only when the file's size or time changed."""
+    if state_dir is None:
+        return None, frozenset()
+    f = Path(state_dir) / PRESS_FILE
+    try:
+        st = f.stat()
+    except OSError:
+        return None, frozenset()
+    stamp = (st.st_size, st.st_mtime_ns, st.st_ino)
+    hit = _PRESSED.get(str(state_dir))
+    if hit is not None and hit[0] == stamp:
+        return hit
+    ids: set = set()
+    try:
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and isinstance(d.get("uuids"), list):
+                    ids.update(u for u in d["uuids"] if isinstance(u, str))
+    except OSError:
+        return None, frozenset()
+    if len(_PRESSED) >= 8:
+        _PRESSED.clear()
+    _PRESSED[str(state_dir)] = got = (stamp, frozenset(ids))
+    return got
+
+
+def pressed_stamp(state_dir):
+    """The press log's stamp: it changes when a press is written (a key for what depends on the presses)."""
+    return _pressed(state_dir)[0]
+
+
+def pressed(state_dir) -> frozenset:
+    """The uuids of the replies the owner has pressed (the press log of `state_dir`)."""
+    return _pressed(state_dir)[1]
+
+
+def press(state_dir, uuids, now: float | None = None) -> None:
+    """Appends one line to the press log: the replies of one held group, pressed together. Under an exclusive lock, so two writers lose nothing. Raises OSError
+    when the file cannot be written (the route answers 500). The file is mode 600 and never passes PRESS_CAP: a write that would pass it keeps the newest half."""
+    root = Path(state_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    line = json.dumps({"t": int(time.time() if now is None else now), "uuids": sorted(uuids)}) + "\n"
+    lock = os.open(root / PRESS_LOCK, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        f = root / PRESS_FILE
+        try:
+            old = f.read_bytes()
+        except OSError:
+            old = b""
+        if len(old) + len(line) > PRESS_CAP:
+            keep = old[len(old) // 2:]
+            old = keep[keep.find(b"\n") + 1:] if b"\n" in keep else b""
+        tmp = root / (PRESS_FILE + f".{os.getpid()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(old + line.encode("utf-8"))
+        os.replace(tmp, f)
+    finally:
+        os.close(lock)
+
+
+def _state(path, owner: str, state_dir, now: float | None) -> tuple[frozenset, list]:
+    """(the set, the held groups) for the transcript at `path`: both empty with the switch off, with no file, and on any error (logged at most once a minute: the
+    chat is then as with the switch off)."""
     if not CFG.chat_causal() or path is None:
-        return frozenset()
+        return frozenset(), []
     try:
         st = path.stat()
     except OSError:
-        return frozenset()
-    key = (str(path), st.st_size, st.st_mtime_ns, owner)
+        return frozenset(), []
+    stamp, ids = _pressed(state_dir)
+    key = (str(path), st.st_size, st.st_mtime_ns, owner, stamp)
     with _LOCK:
         hit = _MEMO.get(key)
         if hit is not None:
             return hit
         t = time.time() if now is None else now
         try:
-            out = compute(path, st.st_size, owner, t, _FACTS)
+            out = compute(path, st.st_size, owner, t, _FACTS, ids)
             _trim(_FACTS, str(path))
         except Exception as ex:
             if t - _logged[0] >= LOG_EVERY or t < _logged[0]:
                 _logged[0] = t
                 log.warning("chat-causal: the causal rule could not be read, no reply is drawn by it: %s", type(ex).__name__)
-            out = frozenset()
+            out = (frozenset(), [])
         while len(_MEMO) >= MEMO_ENTRIES:
             del _MEMO[next(iter(_MEMO))]
         _MEMO[key] = out
         return out
+
+
+def draw(path, owner: str, now: float | None = None, *, state_dir=None) -> frozenset:
+    """The uuids of the replies the causal rule draws in the transcript at `path`; empty with the switch off, with no file, and on any error (logged at most once
+    a minute: the chat is then as with the switch off). `state_dir`: sala's state directory, where the owner's presses are kept (None: no press is read)."""
+    return _state(path, owner, state_dir, now)[0]
+
+
+def held(path, owner: str, state_dir=None, now: float | None = None) -> list:
+    """The groups of replies still held in the transcript at `path`, oldest first: each is the uuids of one turn's replies (the line of the queue: only the first
+    can be pressed). Empty with the switch off and on any error."""
+    return _state(path, owner, state_dir, now)[1]
