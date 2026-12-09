@@ -536,6 +536,7 @@ if [ -n "$RELAUNCH_CWD" ]; then
             echo "[dry-run] nothing created, nothing written"; exit 0
         fi
         tmux new-session -d -s "$s" -c "$RELAUNCH_CWD" || die "$s: tmux new-session failed"
+        pane_wait_shell "$(tmux_win_t "$s")" || echo "$s: its pane still reads '${PANE_WAIT_CMD:-?}' after ${SALA_PANE_SHELL_WAIT}s, not a shell; the sweep below says what it finds" >&2   # until then the sweep reads `tmux` and leaves it alone
         # the new shell's startup files may still be running a child, which the shell-pane gate below reads as busy
         _nap 0.5; pp=$(tmux display -p -t "$(tmux_win_t "$s")" '#{pane_pid}' 2>/dev/null)
         for ((i=0; i<50; i++)); do [ -n "$(pgrep -P "$pp" 2>/dev/null)" ] || break; _nap 0.2; done
@@ -971,8 +972,8 @@ check_pane() {
     # wrapper, renamed so no reader takes it for a shell), and the claude under it is the SDK's CLI, registered as any
     # pane's: swept as a claude pane — the same idle gates, /exit typed into the wrapper's box, resume_cmd's own line.
     case "$cmd" in
-        claude|bash|sh|zsh|fish) ;;
-        *) cpid=$(claude_pid_under "$panepid" 2>/dev/null) && [ "$(proc_lane "$cpid")" = sdk ] && cmd=claude ;;
+        claude) ;;
+        *) is_shell_cmd "$cmd" || { cpid=$(claude_pid_under "$panepid" 2>/dev/null) && [ "$(proc_lane "$cpid")" = sdk ] && cmd=claude; } ;;
     esac
     case "$cmd" in
     claude)
@@ -1022,7 +1023,8 @@ check_pane() {
         hold_relaunch_mark "$uuid"   # THE CAP: the session is not told it is free while this sweep is about to /exit it
         emit CLAUDE "$pane|$sess|$label|$cpid|$ver|$uuid|$LANE_LINE|$(registry_field "$cpid" name)"   # the lane line is said when the /exit is typed (phase 2)
         ;;
-    bash|sh|zsh|fish)
+    *)
+        is_shell_cmd "$cmd" || { SKIPPED+=("$label: running '$cmd' — left alone"); return; }
         # a sleeping pane never gets here (phase 1 lists it as `sleeping` first); the guard keeps it from being resumed if a caller ever does
         is_sleeping "$sess" && return 0
         uuid=$(sidecar_uuid_for_session "$sess")
@@ -1040,7 +1042,6 @@ check_pane() {
         # renames the tmux session, pane map and notes. The session name is the one sala chose; a /rename typed after the resume still changes the row and is followed.
         emit SHELL "$pane|$sess|$label|$uuid|$LANE_LINE|$(resume_cmd "$uuid" "$sess" named)"   # on the session's lane (common.sh, lanes); the resume line last: it may hold any character
         ;;
-    *) SKIPPED+=("$label: running '$cmd' — left alone") ;;
     esac
 }
 # close_pane <pane> <sess> <label> <cpid> <ver> <uuid> <name> — phase 2: drain, re-check, /exit, wait for the shell, dedupe;
