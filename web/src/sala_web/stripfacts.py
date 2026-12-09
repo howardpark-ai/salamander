@@ -28,7 +28,8 @@ What each fact is, in the session's transcript (each rule was checked against re
   replies   an assistant line of the session's own model that is a final reply by chatturns.reply_of (strict): uuid, time, turn, and `void: true` when it
             has no words to draw (empty, or the stub chatkeep.is_stub names), or when a Stop hook refused it (chatkeep.is_refusal: the feedback line, or a
             `stop_hook_summary` with a non-empty `hookErrors`, comes right after it in its turn, and the chat drops such a reply for good): it is no answer,
-            so it never makes or keeps a row.
+            so it never makes or keeps a row. `text` is the first TEXT_KEPT characters of the reply as the chat shows it (label off, white space
+            folded; none on a void one): the answer-ready line's `reply_head`.
   drawn     the `assistant` and `user` lines of chat-rendered.log and chat-rendered.log.1 (chatrendered.drawn_lines). A message missing there is "not known
             drawn", never "not drawn" (the log began at some moment, and a rotated copy is only so long).
 
@@ -60,6 +61,7 @@ MAX_TEXT = 4000                 # a message launch's text, as far as it is kept
 CACHE_ENTRIES = 8
 INC_SIG = 64                    # how many bytes before the end of a read are kept to check that the file only grew
 INC_MAX = 1 << 20               # a transcript that grew by more than this since its last whole read is read again (the window then starts where it would)
+TEXT_KEPT = 200      # a reply fact keeps this many characters of its folded text (the answer-ready line shows the first 60)
 _FACT_KEYS = ("messages", "launched", "ends", "replies", "created")
 _STATUS = {"completed": "done", "killed": "stopped"}
 _MSG_ID_OF_RESULT = re.compile(r"\bmessage id (m-[0-9a-f]{8})\b")
@@ -223,7 +225,8 @@ class _Walk:
                 if r is not None and r["uuid"] and r["ts"] is not None:
                     from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page, which imports stripsource and this module
                     void = not r["text"] or CK.is_stub(CT.unlabeled(r["text"]))      # no words to draw: the chat keeps it back as it keeps a stub
-                    f["replies"].append({"uuid": r["uuid"], "ts": r["ts"] / 1000, "turn": self.cur, **({"void": True} if void else {})})
+                    f["replies"].append({"uuid": r["uuid"], "ts": r["ts"] / 1000, "turn": self.cur, **({"void": True} if void else {}),
+                                         **({} if void else {"text": " ".join(CT.unlabeled(r["text"]).split())[:TEXT_KEPT]})})
                     self.last = f["replies"][-1]
                     self.is_open = False
                 continue

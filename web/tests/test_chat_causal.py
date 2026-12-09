@@ -7,7 +7,7 @@ Held here, as a table of transcripts:
   - a turn a background task's notice started draws its reply once when it digests an open row's notice, and the row closes once the screen has drawn it;
     a reply to a notice that lands before the row's other work has ended, or that names no launched work, stays hidden (no row, a kept line as before);
   - a scheduled turn draws, a peer reply that ends a stackshot message of the owner's draws;
-  - the answer gate: a digesting reply that comes while the chat's last message is an answer is HELD (it shows as an "arrived" row with no tap), and draws, in place,
+  - the answer gate: a digesting reply that comes while the chat's last message is an answer is HELD (it shows as an "deliver-now" row with no tap), and draws, in place,
     when the owner's next message opens the gate; one that comes after a pre-answer or the owner's message draws at once;
   - `[for <owner>]` is still the urgent mark: a marked reply draws at once with the gate closed, and `readyauto.row_urgent` is as before;
   - any read error leaves the gate open (a class that cannot be read), and a facts error draws nothing by this rule and raises nothing;
@@ -152,9 +152,9 @@ def test_a_notice_digesting_turn_draws_once_and_the_row_closes(w, monkeypatch):
     on(monkeypatch)
     assert w.texts() == [ASK, "I handed that to an agent.", "The agent found a slow test."]
     assert w.texts().count("The agent found a slow test.") == 1
-    assert [(r["state"], r["why"]) for r in w.rows(30)] == [("arrived", "")]       # written, not drawn: an arrived row, and nothing to tap
+    assert [(r["state"], r["why"]) for r in w.rows(30)] == [("deliver-now", "")]       # written, not drawn: an arrived row, and nothing to tap
     w.draw("r1", 25)
-    assert [(r["state"], r["why"]) for r in w.rows(30)] == [("closed", "drawn")]   # drawn once: the row closes
+    assert [(r["state"], r["why"]) for r in w.rows(30)] == []   # drawn once: delivered, the row is gone
     assert w.texts().count("The agent found a slow test.") == 1
 
 
@@ -203,7 +203,7 @@ def test_a_digesting_reply_after_an_answer_is_held_until_the_owners_next_message
     on(monkeypatch)
     w.lines(*two_works_then_another_question())
     assert w.texts() == [ASK, "I handed that to two agents.", OTHER, "Lima."]                  # rB waits: the chat's last message is an answer
-    assert [(r["state"], r["why"]) for r in w.rows(60)] == [("arrived", "")]                  # and the strip says so, with no tap
+    assert [(r["state"], r["why"]) for r in w.rows(60)] == [("deliver-now", "")]                  # and the strip says so, with no tap
     assert "ready" not in w.rows(60)[0] and "tapped" not in w.rows(60)[0]
     w.lines(*two_works_then_another_question(), user("h3", 40, "thanks"), assistant("a4", 41, say("You are welcome.")))
     assert w.texts() == [ASK, "I handed that to two agents.", OTHER, "Lima.", "B finished, so that is the whole answer.", "thanks", "You are welcome."]

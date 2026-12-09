@@ -151,7 +151,7 @@ def test_with_the_switch_on_a_line_for_the_session_and_none_while_nothing_change
     notice = {"type": "user", "uuid": "n1", "timestamp": stamp(20), "origin": {"kind": "task-notification"}, "message": {"role": "user", "content": note}}
     w.write(ASK + [aline("a2", 30, [{"type": "text", "text": "started"}]), notice, aline("a3", 10, [{"type": "text", "text": "it finished"}])])   # the new side changed
     asyncio.run(tick())
-    assert len(w.lines()) == 3 and [r["state"] for r in w.lines()[-1]["new"]] == ["arrived"]
+    assert len(w.lines()) == 3 and [r["state"] for r in w.lines()[-1]["new"]] == ["deliver-now"]
 
 
 def test_a_session_that_is_not_listed_or_has_no_transcript_writes_nothing(w, monkeypatch):
