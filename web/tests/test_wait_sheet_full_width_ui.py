@@ -158,6 +158,6 @@ def test_with_advanced_on_a_long_session_label_leaves_the_tabs_their_room(served
         if not opened:
             assert got["v3bar_h"] <= 92, ("the bar is the tab row, or the buttons' row and the tab row, not a tall column", got)   # 92: the tabs are 44 px high now (36 before), so the two rows are 8 px taller
         if advanced:
-            assert move["w"] >= 100, ("with Advanced on the Your move tab is wide enough for its words in one or two lines", got)
+            assert move["w"] >= 90, ("with Advanced on the Your move tab is wide enough for its words in one line (94 px at 360 px, the chevron not drawn)", got)
         assert onit["r"] <= (got["help"] or got["bar_r"]) + 1, ("the On it tab ends before the (?) and the tab row's end", got)
         assert got["bar"] >= 120, ("the tab row was 120 px wide at 390 px before the bar became a grid", got)

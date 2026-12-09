@@ -351,8 +351,12 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"]:not([data-v3-advanced]) body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open):not(.list-open) #v3-bar #top-menu-btn { display: inline-flex; }
   html[data-ui="v3"] #v3-bar:not(.v3-nostrip) { grid-template-columns: auto minmax(0, 1fr) 0 auto; }
   html[data-ui="v3"] #v3-bar:not(.v3-nostrip) #v3-rail-who { display: none; }
-  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab { padding-inline: 4px; gap: 4px; font-size: 12px; }
+  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab { padding-inline: 4px; gap: 4px; font-size: 12px; overflow: hidden; }   /* a tab never draws past its box: the words give way first (an ellipsis), the box then clips */
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .chev { margin-right: 0; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="onit"] { flex: 0 1 auto; }   /* the second tab may give a little too */
+}
+/* up to 360 px the tabs' chevrons are not drawn (a long group name or count leaves them no room at 320 px): the tab still has its dot, its words and its count, and the open one its underline (aria-expanded is unchanged) */
+@media (max-width: 360px) {
+  html[data-ui="v3"] #v3-bar #chat-strip-wait .chev { display: none; }
 }
