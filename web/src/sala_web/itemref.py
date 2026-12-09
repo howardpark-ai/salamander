@@ -1,6 +1,6 @@
 """A board item reference, parsed once, and the board it belongs to.
 
-A reference is what `sala motion add --item` stores: a bare number (`7`), a letter id (`s7`), `<board name>#7` or `<board name>#s7`. It
+A reference is a bare number (`7`), a letter id (`s7`), `<board name>#7` or `<board name>#s7`. It
 names a board as much as a number, and sala has more than one board to read: the one its token and address files point at (the home
 board) and any other listed in the boards file. Reading a reference by its number alone shows another board's item under the right label.
 
