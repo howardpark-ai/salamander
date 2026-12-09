@@ -4,7 +4,7 @@
 #   salamander sleep NAME… [--dry-run]     the named sessions (exact tmux session names)
 #   salamander sleep --project KEY [--dry-run]   every session of one project, together: what the watch's tick runs (below)
 #   salamander sleep --list [--json]       the sleeping sessions, with the time each went to sleep; --json adds what a wake would launch each on (lane, model, effort), for the web page's Agents table
-#   salamander sleep --candidates          per project, sleeping / awake / pinned, its two quiet ages and the first reason it is not a candidate; changes nothing
+#   salamander sleep --candidates          per project, sleeping / awake / pinned, its two quiet ages and the first reason it is not a candidate, then one line per back agent (the per-agent sleep, below); changes nothing
 #   salamander sleep --pin KEY [--why TEXT] · --unpin KEY · --pins     hold a project off the automatic sleep, lift it, list the pins (a plain verb: a pin changes nothing that runs)
 #
 # WHEN A SESSION MAY SLEEP: sleep_ready (lib/wrapup.sh) says so. It is idle (the registry row says idle and has said so for SALA_SLEEP_AFTER seconds, 3600 by
@@ -45,6 +45,11 @@
 # SALA_SLEEP_PER_TICK (1) PROJECT per run, the quietest first; --candidates prints that list. The watch's wake_tick (always on) runs
 # `sala wake` for a sleeper with a stackshot message line waiting.
 #
+# THE WATCH, PER AGENT (SALA_AGENT_SLEEP=on, off by default; lib/wrapup.sh, THE SLEEP OF IDLE BACK AGENTS): the watch's agent_sleep_tick runs `sleep NAME` itself for a BACK agent that has rested
+# SALA_AGENT_SLEEP_AFTER seconds (43200, 12 h; the settle time sleep_ready asks, in place of SALA_SLEEP_AFTER), at most SALA_AGENT_SLEEP_PER_TICK (1) agent per run, the longest idle first. While it is on,
+# the whole-project tick does nothing and is not listed, and: a project's front agent and a pinned project never sleep this way, an agent that moves an open board item stays awake, and one woken less than
+# SALA_AGENT_SLEEP_QUIET (3600) s ago is left alone. A message line for the sleeper wakes it into the same conversation (the watch's wake_tick, always on).
+#
 # sleep.log: each sleep and each wake (lib/wake.sh) appends one line to $SALA_STATE_DIR/sleep.log, beside lanes.log (common.sh sleep_log: time, sleep|wake, session, the queue marker's reason, who asked; 1 MB, then sleep.log.1).
 #
 # --dry-run: nothing is typed, marked or changed; the same refusals as the real run, as "[dry-run] would refuse: …" (exit 1), and for a session that may sleep
@@ -57,7 +62,8 @@ usage="usage: salamander sleep NAME… [--dry-run] | --project KEY [--asked] [--
   --asked (with --project; \`sala op sleep --project KEY --from YOU --words \"<the owner's words>\"\` queues it): the owner asked for it now, so the quiet rule and the settle time do not apply;
     the activity reading, the pin and every in-flight check still do. A session of the project that asks is put to sleep once its turn has ended (a session cannot run this raw: queue it)
   --list --json: one JSON array, an object a sleeper (name, conversation, since, and the lane, model, effort and ANTHROPIC_DEFAULT_*_MODEL ids its wake would launch it with, read as the wake's own launch line reads them); changes nothing
-  --candidates: per project, sleeping, awake or pinned, its two quiet ages and the first reason it is not a candidate; changes nothing
+  --candidates: per project, sleeping, awake or pinned, its two quiet ages and the first reason it is not a candidate; then one line per back agent (sleeping, awake, pinned, front or open-item, its idle time and
+    the first reason it would not fall asleep: the per-agent sleep, SALA_AGENT_SLEEP=on, off by default, which puts a back agent to sleep after SALA_AGENT_SLEEP_AFTER (12 h) of rest and, while on, replaces the project tick, which then does nothing and is not listed; a message wakes it into the same conversation); changes nothing
   --pin KEY [--why TEXT] / --unpin KEY / --pins: hold a project off the automatic sleep, lift it, list the pins (kept across a reboot)"
 . "$SALA_ROOT/lib/wrapup.sh"
 NAMES=(); DRY=0; DRYFLAG=""; LIST=0; LJSON=0; CAND=0; PROJ=""; PIN=""; UNPIN=""; PINS=0; WHY=""; HAVE_WHY=0; ASKED=0
@@ -234,7 +240,7 @@ sleep_one() {
     ppid=$(tmux list-panes -t "$(tmux_win_t "$n")" -F '#{pane_pid}' 2>/dev/null | head -1)
     pid=$(claude_pid_under "$ppid" 2>/dev/null); sleeping_uuid_r uuid "$n" || uuid=""
     if [ "$DRY" = 1 ]; then
-        dry "$n: claude pid $pid in pane $pane, conversation $uuid, idle for at least ${SALA_SLEEP_AFTER}s with nothing in flight"
+        dry "$n: claude pid $pid in pane $pane, conversation $uuid, idle for at least ${SLEEP_SETTLE_SECONDS:-$SALA_SLEEP_AFTER}s with nothing in flight"
         dry "$n: would hold its stackshot inbox, send queued feedback drafts, write its sleeping marker, type /exit into pane $pane and wait up to ${SALA_EXIT_WAIT}s for the shell; the tmux session and the pane-map row stay"
         return 0
     fi
@@ -245,6 +251,12 @@ sleep_one() {
     if ! prompt_clears "$pane" 10; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — a terminal prompt is showing"; return 1; fi
     # THE RE-CHECK, with the hold in place: a line handed out before it started a turn, and an /exit typed by keys would end that turn
     if ! sleep_ready "$n" "$SMODE" >/dev/null; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — it was not ready once its inbox was held: $SLEEP_WHY"; return 1; fi
+    if [ -n "${SLEEP_AGENT_PROJECT:-}" ]; then   # the per-agent pass (lib/wrapup.sh): what agent_check asked, asked again with the hold in place
+        _ar=0; sleep_pin_r _ap "$SLEEP_AGENT_PROJECT" && _ar=1
+        [ "$_ar" = 1 ] && { inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — its project $SLEEP_AGENT_PROJECT was pinned since the check"; return 1; }
+        retire_open_items "$n" "$uuid"; _ar=$?
+        if [ "$_ar" != 0 ]; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — it moves open board item(s) or stackshot could not be asked since the check (${RETIRE_ITEMS:-$RETIRE_ITEMS_WHY})"; return 1; fi
+    fi
     if [ "$(claude_pid_under "$ppid" 2>/dev/null)" != "$pid" ]; then inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — the claude in its pane changed since the check"; return 1; fi
     sleeping_mark "$uuid" "$n" || { inbox_release "$uuid" "$n"; echo "✗ $n: not put to sleep — its sleeping marker could not be written"; return 1; }
     scr=$(pane_exit "$pane" "$pid" 2>/dev/null); rc=$?

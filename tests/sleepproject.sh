@@ -175,7 +175,7 @@ L=$(grep '^p-eps:' <<< "$CAND"); has "$L" "not a candidate" && has "$L" "sala-te
 # CAND and DRY are two runs, seconds apart (or more on a loaded runner): beta and gamma carry an age with minutes ("1 h 1 min"), and the minute may tick over between the runs. Blank the minutes only; every project, day and hour age, verdict and session must still match
 nomin() { sed -E 's/[0-9]+ min/N min/g'; }
 DRY=$("$SALA" watch --sleep --dry-run 2>&1); [ "$(nomin <<< "$DRY")" = "$(nomin <<< "$CAND")" ] && ok "watch --sleep --dry-run (off): the same lines" || bad "watch --sleep --dry-run: $DRY"
-DRYON=$(SALA_IDLE_SLEEP=on "$SALA" watch --sleep --dry-run 2>&1); [ "$(grep -c '^p-' <<< "$DRYON")" = 7 ] && ! has "$DRYON" "is off" && ok "watch --sleep --dry-run (on): the same project lines, no 'off' line" || bad "dry on: $DRYON"
+DRYON=$(SALA_IDLE_SLEEP=on "$SALA" watch --sleep --dry-run 2>&1); [ "$(grep -c '^p-' <<< "$DRYON")" = 7 ] && ! has "$DRYON" "SALA_IDLE_SLEEP is off" && ok "watch --sleep --dry-run (on): the same project lines, no 'off' line" || bad "dry on: $DRYON"
 OUT=$(SALA_SLEEP_PER_TICK=2 "$SALA" sleep --candidates 2>&1); [ "$(grep -c 'would be put to sleep' <<< "$OUT")" = 2 ] && has "$(grep '^p-iota:' <<< "$OUT")" "would be put to sleep" && ok "the cap is the knob: with SALA_SLEEP_PER_TICK=2 theta and iota are marked" || bad "cap 2: $OUT"
 OUT=$(SALA_SLEEP_QUIET=$((6 * D)) "$SALA" sleep --candidates 2>&1); has "$(grep '^p-alpha:' <<< "$OUT")" "not quiet: an external anchor notice 3 d" && has "$(grep '^p-iota:' <<< "$OUT")" "would be put to sleep" || true
 has "$(grep '^p-alpha:' <<< "$OUT")" "it needs 144 h of quiet" && ok "SALA_SLEEP_QUIET is the knob: with 6 days alpha (3 d) is no longer quiet, iota (8 d) still is" || bad "quiet 6 d: $OUT"
