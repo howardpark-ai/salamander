@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import pytest
 
-from helpers_chat_session_view_ui import api_chat
+from helpers_chat_session_view_ui import PHONE, api_chat
 from helpers_v3_bar_ui import SCHEMES, SIZES, chat_at, steady
 
 MEASURE_CENTERS = r"""(() => {
@@ -25,8 +25,8 @@ MEASURE_CENTERS = r"""(() => {
     icons: ['shell-btn', 'menu-reload', 'top-menu-btn'].map((i) => { const e = document.getElementById(i); return e && e.getClientRects().length ? mid(e.getBoundingClientRect()) : null; }).filter((c) => c !== null) };
 })()"""
 
-# a first tab squeezed to 110 px: its words wrap onto several lines (the tab shrinks and wraps in what the bar leaves it), the bar grows and the icons stay centred in it
-SQUEEZE = ("(() => { const s = document.createElement('style'); s.textContent = '#chat-strip-wait .wait-tab[data-list=move] { max-width: 110px; }'; "
+# a first tab squeezed to 90 px: its words wrap onto several lines (the tab shrinks and wraps in what the bar leaves it), the bar grows and the icons stay centred in it
+SQUEEZE = ("(() => { const s = document.createElement('style'); s.textContent = '#chat-strip-wait .wait-tab[data-list=move] { max-width: 90px; }'; "
            "document.head.append(s); })()")
 TOL = 0.5
 
@@ -50,7 +50,10 @@ def test_the_chips_are_centred_on_the_bar(served, browser, monkeypatch, size, sc
     m = browser.evaluate(MEASURE_CENTERS)
     assert len(m["chips"]) == 2 and m["icons"], m
     if squeeze:
-        assert m["chips"][0]["lines"] >= 2, ("the first tab did not wrap", m)
+        if size == PHONE:
+            assert m["chips"][0]["lines"] == 1, ("on a phone the tab words stay on one line, cut with an ellipsis", m)
+        else:
+            assert m["chips"][0]["lines"] >= 2, ("the first tab did not wrap", m)
     for chip in m["chips"]:
         assert abs(chip["words"] - m["bar"]) <= TOL, ("words off the bar's centre", chip, m)
         assert abs(chip["tab"] - m["bar"]) <= TOL, ("tab off the bar's centre", chip, m)

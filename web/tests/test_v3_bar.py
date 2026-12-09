@@ -30,6 +30,7 @@ BAR_JS = A.STATIC / "v3-bar.js"
 BAR_CSS = A.STATIC / "v3-bar.css"
 BUTTONS = ("menu-reload", "top-menu-btn")
 LIST_IDS = {"list-pane", "list-title", "list-show-all", "list-show-sleeping", "list-unread-only", "list-rows"}   # the Session list (v3 only, v3-list.js)
+SHELL_ROW_IDS = {"v3-sec-shell", "v3-shell-row"}   # the Shell entry the menu holds on a phone (v3 only)
 
 
 @pytest.fixture
@@ -52,8 +53,8 @@ def test_the_page_has_the_two_buttons_once_with_the_ids_the_markup_gives_them_an
     assert ids(page).count("v3-bar") == 1 and ids(page).count("v3-bar-strip") == 1 and ids(page).count("v3-bar-end") == 1
     # the markup without its v3 blocks, and without the blocks the server drops when its setting is absent (chat boot script, home link)
     plain = re.sub(r"<!--(v3|chatboot|home)-->.*?<!--/\1-->\n?", "", INDEX.read_text(), flags=re.S)
-    assert sorted(set(ids(page)) - {"v3-bar", "v3-bar-strip", "v3-bar-end"} - LIST_IDS) == sorted(set(ids(plain))), "the bar adds three ids and the Session list its own, and nothing is taken away"
-    assert len(ids(page)) == len(ids(plain)) + 3 + len(LIST_IDS)
+    assert sorted(set(ids(page)) - {"v3-bar", "v3-bar-strip", "v3-bar-end"} - LIST_IDS - SHELL_ROW_IDS) == sorted(set(ids(plain))), "the bar adds three ids, the Session list its own and the menu its Shell entry, and nothing is taken away"
+    assert len(ids(page)) == len(ids(plain)) + 3 + len(LIST_IDS) + len(SHELL_ROW_IDS)
     assert ids(page).index("top") < ids(page).index("v3-bar") < ids(page).index("chat-pane"), "the bar is the header's place, over the panes"
 
 

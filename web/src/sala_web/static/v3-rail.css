@@ -339,12 +339,24 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"] #v3-bar { --v3-fixed: 164px; }
   html[data-ui="v3"][data-v3-advanced] #v3-bar { --v3-fixed: 204px; }   /* the bar's three buttons, the drawer's button and the label's margins and padding: the tabs' column gets the rest */
 }
-/* a narrow phone, up to 640 px: the drawer's button, the tabs (the Your move dot, the On it tab, the open list's (?): about 280 px, more in a wider face) and the three
-   buttons do not fit one row, so the bar is two: the first holds the drawer's button, the session's label (all of its own room, ellipsized) and the buttons, the second holds the
-   tabs, the whole width of the bar. The tabs never squeeze and the label stays; the first row is as high as before, the second is a tab row. Advanced off keeps the one row (no label, no ⋯ button). */
+/* a narrow phone, up to 640 px: the bar is one row, whatever Advanced is: the drawer's button, the tabs, Reload and the ⋯ button (the Shell button is an entry of that menu here:
+   v3-bar.css). The tabs' 196 px minimum goes (the column takes what the buttons leave), each tab has less padding and a smaller gap and 12 px type, and its words and count are
+   one line (a face too wide for the room ends in an ellipsis, so the row never grows taller). The session's label (Advanced) is not drawn beside the tabs: there is no room for
+   it; where the bar has no tabs (the label's own pages) it is drawn as before. */
 @media (max-width: 640px) {
-  html[data-ui="v3"][data-v3-advanced] #v3-bar { grid-template-columns: auto minmax(0, 1fr) 0 auto; }
-  html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-bar-strip { grid-row: 2 / span 2; }
-  html[data-ui="v3"][data-v3-advanced] #v3-bar #chat-strip-wait .wait-bar { grid-column: 1 / -1; }
-  html[data-ui="v3"][data-v3-advanced] #v3-bar #v3-rail-who { grid-column: 2 / 4; }
+  /* the Shell button is an entry of the menu here (v3-bar.js builds it, v3-bar.css draws it); the pages that hide the menu keep the button on the bar, and with Advanced off the
+     menu's button is drawn, as the entry is all the menu holds */
+  html[data-ui="v3"] body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open):not(.list-open) #v3-bar #shell-btn { display: none; }
+  html[data-ui="v3"] body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open):not(.list-open) #v3-bar #v3-sec-shell { display: block; }
+  html[data-ui="v3"]:not([data-v3-advanced]) body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open):not(.list-open) #v3-bar #top-menu-btn { display: inline-flex; }
+  html[data-ui="v3"] #v3-bar:not(.v3-nostrip) { grid-template-columns: auto minmax(0, 1fr) 0 auto; }
+  html[data-ui="v3"] #v3-bar:not(.v3-nostrip) #v3-rail-who { display: none; }
+  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab { padding-inline: 4px; gap: 4px; font-size: 12px; overflow: hidden; }   /* a tab never draws past its box: the words give way first (an ellipsis), the box then clips */
+  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  html[data-ui="v3"] #v3-bar #chat-strip-wait .chev { margin-right: 0; }
+  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="onit"] { flex: 0 1 auto; }   /* the second tab may give a little too */
+}
+/* up to 360 px the tabs' chevrons are not drawn (a long group name or count leaves them no room at 320 px): the tab still has its dot, its words and its count, and the open one its underline (aria-expanded is unchanged) */
+@media (max-width: 360px) {
+  html[data-ui="v3"] #v3-bar #chat-strip-wait .chev { display: none; }
 }

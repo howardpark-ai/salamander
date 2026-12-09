@@ -153,7 +153,7 @@ def test_controls_are_44_px_under_a_finger_and_32_px_under_a_mouse(served, brows
     assert not mouse["coarse"] and mouse["ctl"] == "32px" and mouse["send"] == [32, 32], mouse
     browser.touch()
     finger = browser.evaluate(TOUCH_SIZES)
-    # the bar's Shell button is a 36 px square with a 44 px tap area drawn by its ::after (v3-bar.css), not a 44 px box
+    # on a phone the bar's Shell button is not drawn (the menu holds its entry, test_v3_bar_one_row_ui.py); from 641 px it is a 36 px square with a 44 px tap area drawn by its ::after
     assert finger["coarse"] and finger["ctl"] == "44px" and finger["send"] == [30, 30], finger
-    assert finger["shell"] == [36, 36] and finger["shellAfter"] == ["44px", '""'], finger
+    assert finger["shell"] == [0, 0], finger
 
