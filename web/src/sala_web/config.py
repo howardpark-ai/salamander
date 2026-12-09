@@ -195,7 +195,7 @@ def _home_board() -> str:
     return str(inst.get("name") or "").strip()
 
 
-home_board_name = _home_board   # the name lib/motion.py gives a bare item id of this machine's own board when the machine reads more than one
+home_board_name = _home_board   # the name sala gives a bare item id of this machine's own board when the machine reads more than one
 
 
 def _brain_dir() -> Path | None:

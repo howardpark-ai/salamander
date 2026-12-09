@@ -983,7 +983,7 @@ op_auto_idle_age() {  # <name> → on stdout the seconds the session has been id
     _stamp_age_r age "$stamp"; echo "$age"
 }
 op_auto_item_status() {  # <item> → "completed" or "open" on stdout; 1 and nothing when the board cannot say (no client, an item it does not know, no answer): never a guess
-    # The board's own record (stackshot's `client.py get item-record`, as lib/motion.py reads it); SALA_AUTO_ITEM_CMD is the tests' stand-in (a command, the item id appended).
+    # The board's own record (stackshot's `client.py get item-record`); SALA_AUTO_ITEM_CMD is the tests' stand-in (a command, the item id appended).
     local cmd=${SALA_AUTO_ITEM_CMD-} c out st
     if [ -z "$cmd" ]; then c=$(stackshot_client 2>/dev/null) || return 1; cmd="python3 $c get item-record"; fi
     out=$(timeout --kill-after=5 30 sh -c "$cmd \"\$1\"" op-auto-item "$1" </dev/null 2>/dev/null) || return 1

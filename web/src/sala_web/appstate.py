@@ -115,3 +115,4 @@ class AppState:
         self.vouching = VCH.Vouching(settings.sala_state_dir / VCH.FILE_NAME, VCH.make_poster(settings.stackshot_url))
         self.vouch_paths: dict[tuple[str, str], Path] = {}
         self.vouch_stop = asyncio.Event()
+        self.handoff_stop = asyncio.Event()      # ends the move-list handoff loop (handoff.py)

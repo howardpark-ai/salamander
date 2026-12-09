@@ -36,7 +36,7 @@ PARTS=$(dirname "$SNAP")/help-snapshots   # one file per screen; generate() fill
 
 # the verbs whose help call is safe (prints text, does nothing else), each as the words before --help
 PROBES=("lane" "model" "reauth" "question" "resume-answer" "recycle" "recycle --when-idle" "revive" "op" "restore" "sleep" "wake"
-        "note" "notice" "sdk-pane" "rc" "settings-apply" "side" "sessions" "job" "ci-runs" "codex-review" "mq" "alert" "motion" "chat" "dm" "bg-agents" "box" "stackshot-key" "machines" "host" "where" "version"
+        "note" "notice" "sdk-pane" "rc" "settings-apply" "side" "sessions" "job" "ci-runs" "codex-review" "mq" "alert" "chat" "dm" "bg-agents" "box" "stackshot-key" "machines" "host" "where" "version"
         "op --help --full" "lane --help --full" "mq --help --full")
 
 emit() {  # <screen> <printf format> <args…> → the text on stdout and, with PARTS_DIR set, the same bytes in $PARTS_DIR/<screen>.txt
