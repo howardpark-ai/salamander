@@ -79,6 +79,7 @@ class Row:
     replied: bool = False       # open, working: a reply of his own turn, written at or after his message, is drawn (a hand-off while the work runs); the state is not changed by it
     reply_head: str = ""        # deliver-now, answer-ready: the first HEAD_CHARS characters of the reply, one line, an ellipsis when cut ("" when the reply has no text fact)
     due_handoff: bool = False   # answer-ready: the reply has been held HANDOFF_AFTER or more (from the reply's time)
+    sent: float | None = None   # when he sent the message (the time its bubble shows); unlike `since` it never moves with the state
 
 
 def names_item(text: str) -> bool:
@@ -208,7 +209,7 @@ def project(facts: dict, now: float) -> list[Row]:
             continue
         text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
         if text:
-            rows.append(replace(row, text=text))
+            rows.append(replace(row, text=text, sent=m.get("ts")))
     return rows
 
 

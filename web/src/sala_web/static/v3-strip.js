@@ -65,9 +65,9 @@
     return box;
   }
 
-  // when the row's line began, in seconds; 0 when the page has no time for it
+  // when the row's message was sent (a computed row's `sent`), else when its line began, in seconds; 0 when the page has no time for it
   function timeOf(row) {
-    return row.line && row.line.at ? row.line.at : 0;
+    return row.line ? (row.line.sent || row.line.at || 0) : 0;
   }
 
   function settle(row, now) {

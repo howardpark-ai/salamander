@@ -263,7 +263,7 @@ def test_a_written_answer_is_a_deliver_now_row_with_nothing_to_tap(w, monkeypatc
     for now_s in (30, 3600, 6900):          # held for as long as his next message does not open the gate (no limit: the row closes when the answer is drawn)
         [row] = w.motion_at(now_s)
         assert (row["text"], row["state"]) == (ASK, "deliver-now")
-        assert set(row) <= {"text", "state", "why", "at", "reply_head", "due_handoff"}      # no ready, no tapped, no item: no tap on this row
+        assert set(row) <= {"text", "state", "why", "at", "sent", "reply_head", "due_handoff"}      # no ready, no tapped, no item: no tap on this row
         assert row["reply_head"] == "The agent found a slow test."
     w.draw("a3", 7000)                      # his next message opened the gate and the answer was drawn
     assert w.rows(7030) == []
@@ -285,8 +285,8 @@ def test_the_panel_shows_at_most_eight_rows_newest_first(w, monkeypatch):
 
 def test_the_page_draws_arrived_and_working_rows_from_the_computed_shape():
     """Frontend contract in one place: a computed row carries `state` and never `ready` or `tapped`; app.js maps it (chatBackState)."""
-    row = SSRC.shape(SP.Row("m1", "text", "deliver-now", "", T0 + 5.0, "a3"))
-    assert row == {"text": "text", "state": "deliver-now", "why": "", "at": int(T0 + 5)}
+    row = SSRC.shape(SP.Row("m1", "text", "deliver-now", "", T0 + 5.0, "a3", sent=T0 + 1.0))
+    assert row == {"text": "text", "state": "deliver-now", "why": "", "at": int(T0 + 5), "sent": int(T0 + 1)}
     assert SSRC.shape(SP.Row("m1", "text", "open")) == {"text": "text", "state": "open", "why": ""}
 
 
@@ -308,7 +308,7 @@ def call(w, now_s):
 def test_the_same_stamps_and_bucket_do_not_project_again(w, projections):
     w.lines(*background_agent_turn())
     first = call(w, 30)
-    assert first == [{"text": ASK, "state": "open", "why": "", "at": int(T0 + 1)}] and len(projections) == 1
+    assert first == [{"text": ASK, "state": "open", "why": "", "at": int(T0 + 1), "sent": int(T0)}] and len(projections) == 1
     for now_s in (30, 31, 34.9):                                  # the same 5-second bucket as 30
         assert call(w, now_s) == first
     assert len(projections) == 1

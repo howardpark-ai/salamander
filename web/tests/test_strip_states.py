@@ -249,7 +249,7 @@ def test_a_deliver_now_row_is_never_due_a_handoff():
 
 def test_the_shape_carries_the_new_fields_only_when_set():
     [ready] = [SSRC.shape(r) for r in SP.project(held(), at(7))]
-    assert ready == {"text": "row A", "state": "answer-ready", "why": "", "at": int(at(6)), "reply_head": "Found the slow test."}
+    assert ready == {"text": "row A", "state": "answer-ready", "why": "", "at": int(at(6)), "sent": int(at(0)), "reply_head": "Found the slow test."}
     [due] = [SSRC.shape(r) for r in SP.project(held(), at(6 + DAY))]
     assert due["due_handoff"] is True and due["state"] == "answer-ready"
     [working] = [SSRC.shape(r) for r in SP.project(one(), at(5.5))]

@@ -11,6 +11,7 @@ A row, as the page gets it (a stored line has no `state`; that is how the page t
           states "Arrived" until the page has words for them
   why     stuck: failed, stopped, dead or asleep; closed: aged; else ""
   at      epoch seconds the row entered its state, where a fact says so (absent otherwise); for a ready state, when the reply was written
+  sent    epoch seconds he sent the message: the time the page draws on the row, the same as its bubble's
   reply_head  deliver-now, answer-ready: the first 60 characters of the reply (only when there is one)
   due_handoff answer-ready: true when the reply has been held 24 hours or more (only when true)
 
@@ -74,7 +75,7 @@ def visible(facts: dict) -> dict:
 
 
 def shape(r: SP.Row) -> dict:
-    return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {}), **({"replied": True} if r.replied else {}),
+    return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {}), **({"sent": int(r.sent)} if r.sent else {}), **({"replied": True} if r.replied else {}),
             **({"reply_head": r.reply_head} if r.reply_head else {}), **({"due_handoff": True} if r.due_handoff else {})}
 
 
