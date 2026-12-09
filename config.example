@@ -296,7 +296,7 @@
                                  #   freed), its tmux session and pane-map row stay, the conversation is kept on disk. The same watch pass that wakes every sleeper (wake_tick, always on) wakes it into the SAME conversation
                                  #   when a message line waits for it. The idle clock is the one `sala sleep` uses (the session registry row's last change of state: its own turns and any input from its owner move it).
                                  #   An agent that moves an open board item, has work in flight (a turn, background work, a dialog, a scheduled job, a queued operation or note, a pending relaunch, a waiting message,
-                                 #   a limit or network stop, an open question) or was woken less than SALA_AGENT_SLEEP_QUIET ago stays awake. This supersedes the whole-project SALA_IDLE_SLEEP tick for back agents (that one stays,
+                                 #   a limit or network stop, an open question) or was woken less than SALA_AGENT_SLEEP_QUIET ago stays awake. While it is on, the whole-project SALA_IDLE_SLEEP tick does nothing (one watch-log line per run) and the reports list no project (that tick stays as it was with this off,
                                  #   off by default). See the list first: `sala sleep --candidates` (or `sala watch --sleep --dry-run`), on or off. Log lines: "agent-sleep:" in the watch log, and sleep.log
 #SALA_AGENT_SLEEP_AFTER=43200    # seconds a back agent must have rested (no turn, nothing in flight) before it falls asleep (12 h)
 #SALA_AGENT_SLEEP_PER_TICK=1     # agents put to sleep per watch run (0 = none), the longest idle first, so a first run does not stop the whole fleet at once

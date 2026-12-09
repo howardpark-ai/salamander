@@ -1,6 +1,6 @@
 ### A background agent that has rested 12 hours falls asleep by itself (Thu Dec 10th 2026)
 
-A background ("back") agent of a project that has rested `SALA_AGENT_SLEEP_AFTER` seconds (43200, 12 h) is put to sleep by the watch, one agent at a time: its claude ends, so its RAM and CPU are freed, its tmux session and pane-map row stay, and the conversation is kept on disk. A message for it wakes it into the same conversation through the existing wake pass (`wake_tick`, always on). This supersedes the whole-project tick (`sleep_tick`, `SALA_IDLE_SLEEP`) for back agents; that tick is unchanged and stays off by default. The new pass is **off by default** (`SALA_AGENT_SLEEP=on` turns it on).
+A background ("back") agent of a project that has rested `SALA_AGENT_SLEEP_AFTER` seconds (43200, 12 h) is put to sleep by the watch, one agent at a time: its claude ends, so its RAM and CPU are freed, its tmux session and pane-map row stay, and the conversation is kept on disk. A message for it wakes it into the same conversation through the existing wake pass (`wake_tick`, always on). While it is on, the whole-project tick (`sleep_tick`, `SALA_IDLE_SLEEP`) does nothing (one watch-log line per run) and the reports list no project, so no agent is listed twice; with it off that tick is unchanged and stays off by default. The new pass is **off by default** (`SALA_AGENT_SLEEP=on` turns it on).
 
 **What moved**
 

@@ -221,7 +221,37 @@ rm -f "$HOME/items.down"
 echo "== junk in a setting is the default; the whole-project tick is untouched"
 OUT=$(SALA_AGENT_SLEEP_AFTER=abc "$SALA" sleep --candidates 2>&1)
 has "$(line_of "$OUT" alp-new)" "not yet 43200 s" && [ "$(SALA_AGENT_SLEEP_QUIET=0 agent_sleep_quiet)" = 3600 ] && [ "$(SALA_AGENT_SLEEP_PER_TICK=x agent_sleep_cap)" = 1 ] && [ "$(SALA_AGENT_SLEEP_RETRY=-5 agent_sleep_retry)" = 1800 ] && ok "SALA_AGENT_SLEEP_AFTER=abc reads as 43200, QUIET=0 as 3600, PER_TICK=x as 1, RETRY=-5 as 1800" || bad "junk: $(line_of "$OUT" alp-new)"
-[ "${SALA_IDLE_SLEEP:-off}" = off ] && has "$("$SALA" sleep --candidates 2>&1)" "SALA_IDLE_SLEEP is off" && ok "the old whole-project tick is still there, off by default, and its report still prints" || bad "project tick report missing"
+[ "${SALA_IDLE_SLEEP:-off}" = off ] && has "$(SALA_AGENT_SLEEP=off "$SALA" sleep --candidates 2>&1)" "SALA_IDLE_SLEEP is off" && ok "the old whole-project tick is still there, off by default, and its report still prints" || bad "project tick report missing"
+
+echo "== leading zeros: 08 and 010 are eight and ten, not an octal error"
+z=$(SALA_AGENT_SLEEP_AFTER=0000 SALA_AGENT_SLEEP_PER_TICK=08 SALA_AGENT_SLEEP_QUIET=010 SALA_AGENT_SLEEP_RETRY=09 bash -c ". '$ROOT/lib/common.sh'; . '$ROOT/lib/wrapup.sh'; echo \$(agent_sleep_after) \$(agent_sleep_cap) \$(agent_sleep_quiet) \$(agent_sleep_retry)" 2>&1)
+[ "$z" = "43200 8 10 9" ] && ok "AFTER=0000 is the default 43200, PER_TICK=08 is 8, QUIET=010 is 10, RETRY=09 is 9" || bad "zeros: $z"
+OUT=$(SALA_AGENT_SLEEP_AFTER=08 SALA_AGENT_SLEEP_QUIET=010 SALA_AGENT_SLEEP_RETRY=09 SALA_AGENT_SLEEP_PER_TICK=08 "$SALA" sleep --candidates 2>&1)
+has "$OUT" "back agents" && ! has "$OUT" "too great" && has "$(line_of "$OUT" alp-new)" "candidate" && ok "the report with all four settings written with a leading zero prints (no 'value too great for base')" || bad "zeros report: $OUT"
+SALA_AGENT_SLEEP_AFTER=08 SALA_AGENT_SLEEP_QUIET=010 SALA_AGENT_SLEEP_RETRY=09 inproc agent_sleep_locked >/dev/null 2>&1; [ "$?" = 0 ] && ok "the pass itself runs with them (exit 0)" || bad "pass with zeros failed"
+
+echo "== both switches on: the whole-project tick stands aside and no agent is listed twice; the agent switch off: the project tick is as before"
+cat > "$HOME/unit-tick.sh" <<'EOF'
+sleep_locked() { echo CALLED >> "$HOME/project.calls"; }
+sleep_tick
+EOF
+: > "$HOME/project.calls"; : > "$ULOG"
+SALA_IDLE_SLEEP=on SALA_AGENT_SLEEP=on inproc bash -c ". '$ROOT/lib/common.sh'; . '$ROOT/lib/wrapup.sh'; wlog() { echo \"\$*\" >> '$ULOG'; }; . '$HOME/unit-tick.sh'" >/dev/null 2>&1
+[ ! -s "$HOME/project.calls" ] && [ "$(grep -c 'the whole-project tick stands aside' "$ULOG")" = 1 ] && ok "both on: sleep_tick does not run the project pass and says so in one log line" || bad "both on: calls $(cat "$HOME/project.calls"), log $(cat "$ULOG")"
+OUT=$(SALA_IDLE_SLEEP=on SALA_AGENT_SLEEP=on "$SALA" sleep --candidates 2>&1)
+! grep -q '^p-' <<< "$OUT" && has "$OUT" "the per-agent sleep is in charge" && [ "$(grep -c 'sala-test-alp-eng (' <<< "$OUT")" = 1 ] && ok "both on: the report has no project section, one line saying the per-agent pass is in charge, and each agent once" || bad "both on report: $OUT"
+: > "$HOME/project.calls"; : > "$ULOG"
+SALA_IDLE_SLEEP=on SALA_AGENT_SLEEP=off inproc bash -c ". '$ROOT/lib/common.sh'; . '$ROOT/lib/wrapup.sh'; wlog() { :; }; . '$HOME/unit-tick.sh'" >/dev/null 2>&1
+[ -s "$HOME/project.calls" ] && ok "the agent switch off, the project switch on: the project tick runs as before" || bad "project tick did not run with the agent switch off"
+OUT=$(SALA_IDLE_SLEEP=on SALA_AGENT_SLEEP=off "$SALA" sleep --candidates 2>&1)
+grep -q '^p-alpha' <<< "$OUT" && ! has "$OUT" "the per-agent sleep is in charge" && ok "the agent switch off: the project lines are in the report as before" || bad "off report: $OUT"
+rm -f "$HOME/unit-tick.sh" "$HOME/project.calls"
+
+echo "== the verb asks again, with the hold in place, what the pass asked: a pin or an open item that came after the check refuses the sleep"
+SLEEP_SETTLE_SECONDS=3600 SLEEP_AGENT_PROJECT=p-beta run sleep sala-test-bet-eng
+has "$OUT" "pinned since the check" && hasclaude bet-eng && ! asleep 67 && ok "a pinned project refuses at the re-check; bet-eng keeps its claude" || bad "pin re-check: rc=$RC $OUT"
+SLEEP_SETTLE_SECONDS=3600 SLEEP_AGENT_PROJECT=p-alpha run sleep sala-test-alp-aud
+has "$OUT" "open board item" && hasclaude alp-aud && ! asleep 64 && ok "an open item refuses at the re-check; alp-aud keeps its claude" || bad "item re-check: rc=$RC $OUT"
 
 [ "$fail" = 0 ] && echo "agentsleep: pass" || echo "agentsleep: FAIL"
 exit $fail
