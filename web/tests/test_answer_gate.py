@@ -1,13 +1,12 @@
-"""The answer gate of readyauto.pick: a ready row is sent by sala only while answers are not piling up in the chat.
+"""The answer gate of readyauto.py (the chat panel's hold-and-press draws a reply only while answers are not piling up in the chat).
 
-The rule (the owner's pick): the gate is OPEN when the chat's last message is his, or is a pre-answer, or the row is urgent. Otherwise it is closed and
-the row stays a ready row for his own tap. A last message of unknown class (no record) leaves it open: an answer is never lost. Held here:
+The rule: the gate is OPEN when the chat's last message is his, or is a pre-answer, or the row is urgent. Otherwise it is closed and
+the row waits for his own press. A last message of unknown class (no record) leaves it open: an answer is never lost. Held here:
 
   - the table of the rule: his message last, a pre-answer last, an answer last (closed), an answer last with no record (open), urgent by the line's mark,
     urgent by the item's ask-by within the hour (and not: a later one, another kind of wait, a mark with no reason);
   - the class of a reply is the record of ITS turn: the first record at or after the reply, never the one before, and never one of a later turn;
   - `chatturns.last_message` finds the newest message the chat shows (a hidden turn and a background notice show nothing, sala's own tap is not his);
-  - `pick` sends the oldest row the gate lets through, leaves a closed row unmarked (it goes when the gate opens), and is as before with no gate;
   - the writer's label (`label_of`) is a seam that overrides the facts when it answers.
 
 All names are invented."""
@@ -217,49 +216,6 @@ def test_last_message_of_reads_the_end_of_a_transcript(tmp_path):
     assert CT.last_message_of(tmp_path / "missing.jsonl", OWNER) is None
     p.write_text("not json\n", encoding="utf-8")
     assert CT.last_message_of(p, OWNER) is None
-
-
-# ── pick ───────────────────────────────────────────────────────────────────────────────────────
-
-def marker(tmp_path):
-    m = RA.Marker(tmp_path / "m.json", clock=lambda: 1000)
-    m.since()
-    return m
-
-
-def rows():
-    return [{"text": "older row", "at": 1, "ready": 1500}, {"text": "[for Rowan] urgent: money due at noon", "at": 2, "ready": 1600}]
-
-
-def test_pick_without_a_gate_is_as_before(tmp_path):
-    row, done = RA.pick(rows(), marker(tmp_path), set(), False)
-    assert row["text"] == "older row" and done == []
-
-
-def test_pick_closed_gate_sends_nothing_and_marks_nothing(tmp_path):
-    m = marker(tmp_path)
-    row, done = RA.pick(rows()[:1], m, set(), False, lambda r: False)
-    assert row is None and done == [] and not m.has(RA.row_key(rows()[0]))
-    row, _ = RA.pick(rows()[:1], m, set(), False, lambda r: True)    # the gate opens: the same row goes
-    assert row["text"] == "older row"
-
-
-def test_pick_sends_the_oldest_row_the_gate_lets_through(tmp_path):
-    row, _ = RA.pick(rows(), marker(tmp_path), set(), False, lambda r: RA.urgent_mark(r["text"], OWNER))
-    assert row["text"].startswith("[for Rowan] urgent")
-    row, _ = RA.pick(rows(), marker(tmp_path), set(), False, lambda r: True)
-    assert row["text"] == "older row"
-
-
-def test_pick_closed_gate_still_marks_rows_the_owner_tapped(tmp_path):
-    r = rows()[0]
-    row, done = RA.pick([r], marker(tmp_path), {(r["text"], r["at"])}, False, lambda x: False)
-    assert row is None and done == [RA.row_key(r)]
-
-
-def test_pick_waiting_turn_blocks_even_an_open_gate(tmp_path):
-    row, _ = RA.pick(rows(), marker(tmp_path), set(), True, lambda r: True)
-    assert row is None
 
 
 # ── the record reader's new lookup ────────────────────────────────────────────────────────────────

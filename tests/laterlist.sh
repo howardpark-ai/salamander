@@ -12,7 +12,9 @@
 #   - SALA_LATER_LIMIT is tunable from the environment (a short limit posts for a pane held only minutes);
 #   - nothing is relaunched while the shells run, and nothing is given up: the row stays;
 #   - the shells end: watch relaunches the pane, the row and the waiting flag are gone (a relaunched pane starts clean);
-#   - a row from before the change (six fields, an empty set id) is read, kept and rewritten without losing the set id's place.
+#   - a row from before the change (six fields, an empty set id) is read, kept and rewritten without losing the set id's place;
+#   - the retired `sala motion` verbs: `sala motion list` answers as any unknown subcommand (exit 2, one line, no traceback), and a watch tick
+#     with an old motion/*.json file in the state folder runs without a motion pass (no log line, no state key, the file left as it was).
 # Slack stubbed to a file (SALA_NOTIFY_CMD). Isolated HOME, a private tmux socket, the compiled fake claude (tests/fake-claude.c).
 # Usage: bash tests/laterlist.sh   (exit 0 = pass)
 set -u
@@ -117,4 +119,14 @@ grep -q 'deferred: sala-test-lt relaunched' "$WLOG" && [ "$(cpid lt)" != "$LP" ]
 [ ! -s "$SALA_DEFERRED" ] && ok "the row (with its counters) is gone" || bad "row left: $(<"$SALA_DEFERRED")"
 [ ! -e "$SALA_WAITING_DIR/$U" ] && [ ! -e "$SALA_WAITING_DIR/$U.told" ] && ok "the waiting flag it was told by is down" || bad "flag left: $(ls "$SALA_WAITING_DIR")"
 [ "$(npost 'not relaunched after')" = 0 ] && ok "no limit post for a pane that came back (only the usual \"relaunched\" one)" || bad "post: $(<"$POSTS")"
+echo "== the retired sala motion verbs: an unknown subcommand, and a watch tick with no motion pass"
+mo=$("$SALA" motion list 2>&1); rc=$?
+[ "$rc" = 2 ] && [ "$mo" = "salamander: unknown subcommand 'motion'" ] && ok "sala motion list: exit 2 and the usual unknown-subcommand line" || bad "motion verb: rc=$rc out=$mo"
+case "$mo" in *Traceback*|*"No such file"*) bad "motion verb left a trace: $mo";; *) ok "no traceback or missing-file error";; esac
+mkdir -p "$SALA_STATE_DIR/motion"; printf '[{"text":"old line","at":1,"item":"ops#1"}]\n' > "$SALA_STATE_DIR/motion/old.json"
+old=$(cat "$SALA_STATE_DIR/motion/old.json"); : > "$POSTS"
+"$SALA" watch >/dev/null 2>&1; rc=$?
+[ "$rc" = 0 ] && ok "sala watch runs with an old motion file in the state folder" || bad "watch rc=$rc"
+! grep -qi 'motion' "$WLOG" && ! grep -qi 'motion' "${WLOG%.log}.state" 2>/dev/null && ok "no motion log line and no motion state key" || bad "motion traces: $(grep -i motion "$WLOG" | tail -3)"
+[ "$(cat "$SALA_STATE_DIR/motion/old.json")" = "$old" ] && [ ! -s "$POSTS" ] && ok "the old file is left as it was and nothing is posted" || bad "old file or posts changed: $(<"$POSTS")"
 [ "$fail" = 0 ] && echo "PASS" || { echo "FAIL"; exit 1; }

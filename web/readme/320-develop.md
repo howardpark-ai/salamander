@@ -58,7 +58,9 @@ first layout and change the text's widths; one call per frame however many `load
 vertical padding on a footer link: that
 put its text a device pixel off the footer text's row at a fractional browser zoom, so the text stays on
 the footer baseline. The link stays a plain inline box; an `inline-block` does not break
-between lines and moves a long link and the words around it onto rows of their own. The rule (`splitFooter()` in
+between lines and moves a long link and the words around it onto rows of their own. In the default mode (Advanced off) the footer is hidden: it is not drawn (`data-shut`),
+takes no space and has no toggle; with Advanced on it shows as above (`html.adv-on`, kept by `markAdvanced()`, which also follows the
+switch on replies already drawn). Rendering only: the text, the copy button and the transcript keep every line. The rule (`splitFooter()` in
 `shared.js`, pure, tested in node and in the page): a *note line* is a line that opens with one of a short fixed set of
 labels followed by `:` (or by an item or a link, for the labels that take one), or the page-note form `Page <slug with a />:`
 (a deck's `Page 1: …` is prose, and so is a sentence that merely starts with one of the label words); a bold lead reads as the plain

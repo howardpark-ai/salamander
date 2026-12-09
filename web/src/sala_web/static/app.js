@@ -301,10 +301,17 @@ function replyNodes(text, last, offered = null) {
   mdEdges(footer);
   mdHang(footer);
   mdWatchFormulas(footer);
+  footer.setAttribute("data-shut", "");
+  markAdvanced();
   const out = body ? [md(body, offered), footer] : [footer];
   if (tail) { const t = md(tail, offered); t.classList.add("tail"); out.push(t); }
   return out;
 }
+// The footer is hidden in the default mode (data-shut: not drawn, no space, no toggle). With Advanced on (state.prefs.v3Advanced, switched in the menu) it shows
+// as it always did; style.css keys that on the root's .adv-on, which markAdvanced keeps in step on each reply drawn and on the switch itself, so replies already
+// in the chat follow it at once. Rendering only: the text, the copy button and the transcript keep every line.
+function markAdvanced() { document.documentElement.classList.toggle("adv-on", !!state.prefs && state.prefs.v3Advanced === true); }
+document.addEventListener("change", (e) => { if (e.target && e.target.id === "v3-advanced") markAdvanced(); });
 // A footer link broken over two or more lines gets .wrapped, which turns its ::after tap area off (style.css: that box is
 // one rectangle from the first line's left edge to the last line's right edge, partial or empty for a wrapped link, so a
 // wrapped link keeps its own text box, already a line or more tall, as the target). Reads every link first, then writes,
@@ -387,11 +394,9 @@ async function saveList(key, compute) {
      count that matters). The Overview still lists it. The marks are read every CHAT_MARKS_MS while the page is visible, whether or not the session is open;
      while it is open they are also read when the stream says something changed (chatStripSoon) and on open;
    - its strip (#chat-strip-wait and #chat-strip, in #chat-pane before #chat and outside it: showTail replaces #chat's children): what waits on the owner,
-     what the session has promised to report back, and the kept-back switch with its count (Edit of a ready row's tap puts that row over the composer,
-     #reply-ref, until the message is sent, the reference removed or the next read of api/chat). It is on screen while the open session has the `chat` flag (the
+     what the session has promised to report back, and the kept-back switch with its count. It is on screen while the open session has the `chat` flag (the
      server marks the session in api/sessions, sessions.py). The two lists are PINNED: #chat-strip-wait is sticky at the top of the pane, a bar of two tabs,
-     the owner's moves ("<group> · 3"; the group's name is the one stackshot serves) and "On it" (api/chat `motion`: the lines the session set itself with
-     `sala motion`, each on the list until the session marks it done), each tab with its own chevron inside it: one list open at a time, height-capped, and the bar drawn while either
+     the owner's moves ("<group> · 3"; the group's name is the one stackshot serves) and "On it" (api/chat `motion`: the rows the strip computes from the chat session's transcript), each tab with its own chevron inside it: one list open at a time, height-capped, and the bar drawn while either
      list has a row. The switch scrolls with the thread; it shows and hides the kept-back lines in the thread (below);
    - the assistant's messages sit to the left at a 68ch measure (style.css, body.chat-session).
    - the turns the owner did not start are kept back by the SERVER (chatkeep.py: the transcript reads and the stream of this one session carry one "kept" message
@@ -443,7 +448,6 @@ function chatMarks(d) {
   if (!d || typeof d !== "object") return;
   const was = chatEntryOn(), label = chatLabelKey(), wasHere = isChatHere(state.current);   // wasHere: the open session wore the label before this answer
   chatView.data = d;
-  dropGoneReplyRef(d);
   if (d.configured) {
     const ids = new Set((d.waiting || []).map((w) => w.id));
     if (chatView.seen === null) chatView.seen = ids;
@@ -532,9 +536,16 @@ function chatSync() {
   document.body.classList.toggle("chat-session", flagged);
   document.body.classList.toggle("chat-kept-on", flagged && chatView.kept);
   const strip = $("#chat-strip"), was = !strip.hidden, on = flagged && chatEntryOn();
-  strip.hidden = !on;
-  if (!on) $("#chat-strip-wait").hidden = true;
-  if (on) { paintChatStrip(); if (!was) loadChatMarks(); }
+  strip.hidden = !on;   // the kept-back switch is the chat view's own
+  // the two lists in the bar (#chat-strip-wait) are the shell's: drawn on every page while the chat session is configured, from the one api/chat read
+  if (chatEntryOn()) paintChatStrip(); else if (chatView.ui) paintChatWait();
+  if (on && !was) loadChatMarks();
+  const bar = $("#v3-bar");
+  if (bar && chatView.data !== null) {   // with a chat session set the strip is on every page; with none, the bar holds the buttons alone where the chat pane has no box (v3-bar.js)
+    bar.classList.toggle("v3-strip-global", chatEntryOn());
+    const pane = $("#chat-pane");
+    bar.classList.toggle("v3-nostrip", !chatEntryOn() && !!pane && pane.getClientRects().length === 0);
+  }
   if (window.SalaThreadLayer) SalaThreadLayer.sync();   // chatlayer.js (absent only while its file is being asked for again after a failed load)
 }
 // the strip's pieces are made once; a read changes their text
@@ -546,7 +557,7 @@ function buildChatStrip() {
   // the second list and the bar of two tabs over both: closed is how every page load starts
   const onitSum = el("p", { class: "wait-sum", hidden: true }), onitList = el("ul", { class: "wait-list" }), onitNone = el("p", { class: "wait-empty", ...tx("chat.onit.none") });
   // the help line of this list is not drawn under it: it sits behind a (?) in the bar and shows only while that is pressed (chatHelp)
-  const onitNote = el("p", { class: "wait-err", role: "status" });   // a tap on a ready row whose turn could not be sent says so here (tapReady)
+  const onitNote = el("p", { class: "wait-err", role: "status" });   // a press that could not be sent says so here (pressHeld)
   const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-onit" }, onitSum, onitList, onitNone, onitNote);
   const tab = (key, panel, ...kids) => {
     // each tab carries its own chevron, drawn inside it after its words (down while its list is shut, up while it is the open one) and said by the tab's aria-expanded
@@ -634,7 +645,7 @@ function chatTabKeys(e) {
 function paintChatWait() {
   const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [];
   const open = chatView.waitOpen;
-  $("#chat-strip-wait").hidden = !(chatSelected() && chatEntryOn());   // never by the counts: the bar and both tabs are there at 0 too; only another session hides it (as chatSync does)
+  $("#chat-strip-wait").hidden = !chatEntryOn();   // never by the counts: the bar and both tabs are there at 0 too, on every page; only no chat session hides it
   u.wait.hidden = !(open && chatView.waitTab === "move");
   const group = chatGroupName(d.group);
   u.moveLine.textContent = tl("chat.strip.line", { n, group });
@@ -684,17 +695,17 @@ function chatExactText(seconds, now) {
   const d = new Date(seconds * 1000);
   return CHAT_YMD.format(d) === CHAT_YMD.format(new Date(now)) ? CHAT_HM.format(d) + " " + zoneLabel(d) : sleptAt(d.toISOString());
 }
-// a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text, or with the board
-// item the line names (`item`, as the server resolved it: id and address) the same id label and link as a row of the first list; then, at the end of the same line, since when
+// a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text (the computed
+// rows carry no `item`; a row that did would show the same id label and link as a row of the first list); then, at the end of the same line, since when
 // (relTime of `at`), in the tone of its age. The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
-const BACK_STATE_WORD = { held: "chat.onit.ready", working: "chat.onit.working", ready: "chat.onit.ready", arrived: "chat.onit.arrived", stuck: "chat.onit.stuck", answered: "chat.onit.answered" };
+const BACK_STATE_WORD = { held: "chat.onit.ready", working: "chat.onit.working", arrived: "chat.onit.arrived", stuck: "chat.onit.stuck", answered: "chat.onit.answered" };
 function chatBackRow(m, now, oldestHeld = null) {
   const row = chatWaitRow({ subject: m.text, id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
   row.classList.add("back-row");
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
   row.wline.append(row.meta);
-  const state = chatBackState(m), tapped = state === "ready" && m.tapped === true;
+  const state = chatBackState(m);
   if (state === "held") {
     // an answer-ready line of a computed row: the reply's first words (set as text: a reply may hold markup) and, on the oldest held one only, a press that draws the reply
     // at the bottom of the chat (pressHeld). The others wait for it.
@@ -703,40 +714,33 @@ function chatBackRow(m, now, oldestHeld = null) {
   }
   const pressable = state === "held" && !!m.answer && m === oldestHeld;
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
-  if (state === "ready") row.classList.add(tapped ? "tapped" : "ready");
-  row.wline.append(el("span", { class: "back-state " + (tapped ? "tapped" : state === "held" ? "ready" : state), ...tx(tapped ? "app.wait.state" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
+  row.wline.append(el("span", { class: "back-state " + (state === "held" ? "ready" : state), ...tx(m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
   paintBackRow(row, now);
   chatExactPress(row);
-  if (tapped) {
-    const cancel = el("button", { type: "button", class: "tap-cancel", ...tx("app.wait.cancel") });
-    cancel.addEventListener("click", () => { const d = chatView.data || {}; if (d.session) SalaWaiting.cancelTap(d.session, m.text, m.at); });
-    row.wline.append(cancel);
-  }
   if (pressable) {
     row.setAttribute("role", "button");
     row.setAttribute("tabindex", "0");
     const show = () => pressHeld(m);
     row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) show(); });
     row.addEventListener("keydown", (e) => { if (e.target === row && !e.isComposing && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(); } });
-  }
-  if (state === "ready" && !tapped) {
-    // a ready line is pressed as a whole (the board item's link and a title button keep their own press); Enter and Space on the row itself act as a press.
-    // A row whose tap-turn waits (tapped: the session is busy) is not pressed again; its Cancel is on the row itself (the turn has no bubble)
-    row.setAttribute("role", "button");
-    row.setAttribute("tabindex", "0");
-    const show = () => tapReady(m);
-    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) show(); });
-    row.addEventListener("keydown", (e) => { if (e.target === row && !e.isComposing && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(); } });
+  } else {
+    // the strip is on every page: a press on a line that has no press of its own, off its links and buttons, opens the chat (where the session's thread is) from any other page
+    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) chatGoChat(); });
   }
   return row;
 }
-// a stored line is "working", or "ready" once its session marked it (api/chat `ready`, epoch seconds). A computed row (SALA_WEB_STRIP_SOURCE=facts) carries its own
-// `state`: open and working are both "working", arrived (the answer is written, not drawn yet; so are deliver-now and answer-ready, which have no words of their own yet) and stuck are their own words, closed is the short "answered" line;
-// a computed row is never "ready" and never tapped. Its answer-ready line is "held": the words "Reply ready", the reply's first words, and a press on the oldest one (pressHeld).
+// from a page that is not the chat view: close the open list and open the chat view, where the chat session's thread and its held reply are
+function chatGoChat() {
+  if (chatSelected() || !chatEntryOn()) return;
+  chatView.waitOpen = false;
+  paintChatWait();
+  go(V3 ? "#chat" : "#s=" + encodeURIComponent(chatView.data.session), { push: true });
+}
+// A row of the computed strip carries its own `state`: open and working are both "working", arrived (the answer is written, not drawn yet; so are deliver-now and answer-ready, which have no words of their own yet) and stuck are their own words, closed is the short "answered" line;
+// Its answer-ready line is "held": the words "Reply ready", the reply's first words, and a press on the oldest one (pressHeld).
 const BACK_COMPUTED = { open: "working", working: "working", arrived: "arrived", "deliver-now": "arrived", "answer-ready": "held", stuck: "stuck", closed: "answered" };
 function chatBackState(m) {
-  if (typeof m.state === "string") return BACK_COMPUTED[m.state] || "working";
-  return Number.isInteger(m.ready) && m.ready > 0 ? "ready" : "working";
+  return BACK_COMPUTED[m.state] || "working";
 }
 // a press on the oldest answer-ready line draws its held reply at the bottom of the chat: POST api/chat/press names the reply; the session is sent nothing (no turn, no outbox).
 // The press is not the delivery: the line leaves the strip when the page has drawn the reply and reported it (chatrendered.js), so after the press the thread and the strip are read again.
@@ -746,33 +750,13 @@ function pressHeld(m) {
   chatView.confirming.add(key);
   u.onitNote.textContent = "";
   fetch("api/chat/press", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }) })
-    .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); })
+    .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); chatGoChat(); })   // the reply is drawn in the chat view: from another page the press takes him there
     .catch(() => { u.onitNote.textContent = tl("chat.onit.pressFail"); })
     .finally(() => {
       chatView.confirming.delete(key);
       if (window.SalaThreadLayer) SalaThreadLayer.refresh();
       loadChatMarks();
     });
-}
-// a tap on a ready row sends the session a NEW turn through the outbox, as the composer does (queued while the session is busy): its title and the time the row became ready,
-// then English words for the model (waiting.js readyTapText). The turn is drawn only as a short muted bubble (tapBubble). Nothing was written ahead: the session answers from live reads, at the bottom of the chat.
-// The server takes the row off the list once the session has read the turn (while it waits the row says "Waiting" and has a Cancel; a cancel brings the row back). One tap a row at a time; a failure says so beside the list.
-function tapReady(m) {
-  const d = chatView.data || {}, u = chatView.ui, key = JSON.stringify(["tap", m.text, m.at]);
-  if (!d.session || chatView.confirming.has(key)) return;
-  chatView.confirming.add(key);
-  u.onitNote.textContent = "";
-  const text = SalaWaiting.readyTapText(m.text, chatExactText(m.ready, Date.now()), m.item ? m.item.ref || m.item.id : "");
-  if (m.item && m.item.url) tapRefUrls.set(m.item.ref || m.item.id, m.item.url);
-  const p = { id: ++pendingSeq, session: d.session, text, images: [], status: "sending", sentAt: Date.now(), ob: true, cid: SalaWaiting.newCid(), reply: { text: m.text, at: m.at, ready: m.ready } };
-  state.pending.push(p);
-  redrawPending(p);
-  if (p.session === state.selected) placeBubble(p.node);   // the short bubble goes in at the chat's end (redrawPending only makes the node)
-  SalaWaiting.post(p).finally(() => {
-    chatView.confirming.delete(key);
-    if (p.status === "failed") { dropPending(p); u.onitNote.textContent = tl("chat.onit.fail"); }
-    loadChatMarks();
-  });
 }
 // a row's tone and its since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state
 // the time a row shows: when he sent the message (a computed row's `sent`, the time its bubble shows), else when the stored line was set
@@ -866,7 +850,7 @@ function paintChatStrip() {
   u.swText.textContent = tl("chat.kept.toggle", { name: d.name });
   u.countEl.textContent = tl(d.keptTodayFloor ? "chat.kept.floor" : "chat.kept.count", { n: (d.keptLines ?? d.keptToday) | 0 });
 }
-SalaI18n.onChange(() => { if (chatEntryOn()) { paintChatEntry(); if (!$("#chat-strip").hidden) { chatView.drawn = ""; paintChatStrip(); } } });
+SalaI18n.onChange(() => { if (chatEntryOn()) { paintChatEntry(); chatView.drawn = ""; paintChatStrip(); } });
 
 /* ---------- sidebar ---------- */
 let rolesNote = "";
@@ -2816,7 +2800,6 @@ function leaveSession() {
   state.selected = null;
   state.chatOpen = false;
   state.current = null;
-  paintReplyRef();
   state.modelInfo = null; updateModelLine();
   state.termLoadedFor = null;
   $("#terminal-pane").replaceChildren();
@@ -3032,7 +3015,6 @@ function selectSession(name, { force = false } = {}) {
   $("#sleep-band").hidden = true;
   if (!document.hidden) markRead(name, { force: true });  // opening a session reads its latest reply
   if (switching) restoreDraft(name);
-  paintReplyRef();
   state.modelInfo = null; updateModelLine();
   const s = state.byName.get(name);
   perfMark("select", { session: name || "", live: !!s, force });
@@ -4314,8 +4296,6 @@ function toComposer(p) {
   }
   const cur = getText();
   if (state.selected === p.session) setText(p.text + (cur ? "\n" + cur : ""));
-  // it comes back as the reply it was; the reference lasts until that message is sent, it is removed or the next read of api/chat (dropGoneReplyRef drops it)
-  if (p.reply) setReplyRef(p.session, p.mid ? { ...p.reply, back: true } : p.reply);
   attach.restore(p.images.map((im) => (im.file ? { kind: "file", name: im.name, fileName: im.file.name, size: im.file.size }
                                               : { name: im.name, url: im.url })));
   focusEnd();
@@ -4460,20 +4440,14 @@ function send() {
   // the server's outbox takes the message, so it can be edited or cancelled while it waits. Not a "!" command; nor, to a live session with
   // nothing waiting ahead of it, a slash command; nor what follows a message this page holds itself (the order is kept)
   const behind = state.pending.some((x) => x.session === s.name && x.status === "held");
-  // a reply to a row goes through the outbox alone, which names the row: no command, and nothing ahead of it that only this page holds
-  const reply = replyRef(s.name);
-  if (reply && (isBang(text) || SalaWaiting.isSlash(text))) { setStatus(() => tl("chat.reply.command"), "error"); return; }
-  if (reply && behind) { setStatus(() => tl("chat.reply.behind"), "error"); return; }
-  const ob = !behind && !isBang(text) && (!!reply || !!asleep || !SalaWaiting.isSlash(text) || SalaWaiting.active(s.name));
+  const ob = !behind && !isBang(text) && (!!asleep || !SalaWaiting.isSlash(text) || SalaWaiting.active(s.name));
   const hold = !ob && (!!asleep || behind);
   const p = { id: ++pendingSeq, session: s.name, text, images: ups.map((u) => ({ name: u.name, url: u.url, file: u.kind === "file" ? { name: u.fileName, size: u.size } : null })),
-              status: hold ? "held" : "sending", sentAt: Date.now(), ...(hold ? { hold: true } : {}), ...(ob ? { ob: true, cid: SalaWaiting.newCid() } : {}),
-              ...(reply ? { reply, sent: SalaWaiting.replyText(reply.text, text) } : {}) };
+              status: hold ? "held" : "sending", sentAt: Date.now(), ...(hold ? { hold: true } : {}), ...(ob ? { ob: true, cid: SalaWaiting.newCid() } : {}) };
   state.pending.push(p);
   setText("");
   quotedText = null;
   clearDraft(s.name);   // sent: nothing to come back to
-  if (reply) setReplyRef(s.name, null);   // it left with the message: a bubble that fails keeps it, for Retry and Edit
   attach.clear();
   clearStatus();
   redrawPending(p);
@@ -4673,38 +4647,6 @@ function restoreDraft(name) {
     if (t && !getText()) { setText(t); refreshSendButton(); }
   } catch { /* storage unavailable */ }
 }
-// The row the composer is replying to ({text, at}), kept per session beside its draft: the next message sent there answers the row (send), and its
-// x takes the reference away. Only Edit of a reply that did not go out sets one; nothing is read out of what is typed or quoted. It goes with
-// the next read of api/chat (dropGoneReplyRef), so it does not outlive the page's view of the lists.
-const replyKey = (name) => "salaweb.reply." + name;
-const replyRefs = new Map();
-function replyRef(name) {
-  if (!name) return null;
-  if (!replyRefs.has(name)) {
-    let ref = null;
-    try { ref = JSON.parse(localStorage.getItem(replyKey(name))); } catch { /* storage unavailable, or not the reference */ }
-    replyRefs.set(name, ref && typeof ref.text === "string" && Number.isInteger(ref.at) ? { text: ref.text, at: ref.at, ...(ref.back === true ? { back: true } : {}) } : null);
-  }
-  return replyRefs.get(name);
-}
-function setReplyRef(name, ref) {
-  replyRefs.set(name, ref);
-  try {
-    if (ref) localStorage.setItem(replyKey(name), JSON.stringify(ref));
-    else localStorage.removeItem(replyKey(name));
-  } catch { /* storage unavailable */ }
-  paintReplyRef();
-}
-// With each read of api/chat: every reference is dropped, Edit's `back` one included (no list holds a line a reply could answer now).
-function dropGoneReplyRef(d) {
-  for (const name of new Set([d.session, state.selected])) if (replyRef(name)) setReplyRef(name, null);
-}
-function paintReplyRef() {
-  const ref = replyRef(state.selected);
-  $("#reply-ref").hidden = !ref;
-  $("#reply-ref-line").textContent = ref ? ref.text : "";
-}
-$("#reply-ref-drop").addEventListener("click", () => { setReplyRef(state.selected, null); clearStatus(); focusEnd(); });
 // leaving the session the composer belongs to (another session, the Overview): its text is kept and the box emptied
 function leaveComposer() {
   if (!state.selected) return;
@@ -4718,7 +4660,7 @@ function leaveComposer() {
 function keptForSignIn() {
   const unsent = state.pending.filter((p) => !p.hold && !p.mid && (p.status === "failed" || p.status === "sending")).map((p) => ({   // one with a mid is on the server
     session: p.session, text: p.text, at: p.sentAt, error: p.status === "failed" ? p.error : tl("app.pend.noNet"), ...(p.ob ? { cid: p.cid } : {}),
-    ...(p.reply ? { reply: p.reply } : {}), images: p.images.map((im) => ({ name: im.name, file: im.file || { name: im.name, size: 0 } })) }));
+    images: p.images.map((im) => ({ name: im.name, file: im.file || { name: im.name, size: 0 } })) }));
   const files = attach.getUploads().filter((u) => u.name).map((u) => ({ name: u.name, fileName: u.fileName || u.name, size: u.size }));
   const text = getText(), long = state.selected && text.length > DRAFT_MAX ? { session: state.selected, text } : null;
   return unsent.length || files.length || long ? { unsent, files, long } : null;
@@ -4726,8 +4668,7 @@ function keptForSignIn() {
 function restoreFromSignIn(kept) {
   for (const m of kept.unsent) {
     const p = { id: ++pendingSeq, session: m.session, text: m.text, status: "failed", error: m.error, sentAt: m.at,
-                ...(m.cid ? { ob: true, cid: m.cid } : {}), images: m.images.map((im) => ({ ...im, url: null })),
-                ...(m.reply ? { reply: m.reply, sent: SalaWaiting.replyText(m.reply.text, m.text) } : {}) };
+                ...(m.cid ? { ob: true, cid: m.cid } : {}), images: m.images.map((im) => ({ ...im, url: null })), };
     state.pending.push(p);
     redrawPending(p);
     if (p.session === state.selected) $("#chat").append(p.node);

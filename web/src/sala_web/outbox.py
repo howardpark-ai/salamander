@@ -219,13 +219,8 @@ class Outbox:
         return next((e for e in box if e["state"] == HELD), None)
 
     # ── writing ───────────────────────────────────────────────────────────────────────────────────────────
-    def add(self, name: str, text: str, uploads: list[str], cid: str | None = None, reply: dict | None = None,
-            origin: str | None = None) -> tuple[dict, bool]:
-        """A new held entry at the end of the list. A `cid` the list already has (the page asked twice) returns that entry, created False.
-        With `reply` ({"text", "at"}, the line this message answers) the entry's text, which is what is typed and what the transcript is
-        matched against, names that line (reply_text); the sender's own words are kept as `own`. A `reply` with "ready" (a tap on a ready row) is typed as
-        it came: its text already names the line (ready_tap_line). `origin` ("auto": sala sent a ready row itself, "tap": the owner tapped it) is kept as
-        `origin` next to the cid; an entry without the field reads as before."""
+    def add(self, name: str, text: str, uploads: list[str], cid: str | None = None) -> tuple[dict, bool]:
+        """A new held entry at the end of the list. A `cid` the list already has (the page asked twice) returns that entry, created False."""
         box = self._load(name)
         if cid:
             for e in box:
@@ -235,12 +230,6 @@ class Outbox:
         e = {"id": secrets.token_hex(5), "cid": cid or "", "text": text[:MAX_TEXT], "uploads": list(uploads), "state": HELD, "reason": None,
              "detail": "", "error": "", "created": now, "updated": now, "sentAt": None, "attempts": 0, "resent": False,
              "pasted": False, "pid": None, "procStart": None, "sessionId": ""}
-        if origin:
-            e["origin"] = origin
-        if reply and reply.get("ready"):
-            e.update(own=text[:MAX_TEXT], reply={"text": reply["text"], "at": reply["at"], "ready": reply["ready"]})
-        elif reply:
-            e.update(text=reply_text(reply["text"], text)[:MAX_TEXT], own=text[:MAX_TEXT], reply={"text": reply["text"], "at": reply["at"]})
         box.append(e)
         self._save(name)
         return e, True
@@ -271,32 +260,19 @@ class Outbox:
         return self.update(name, mid, state=WITHDRAWN, reason=None, detail="")
 
 
-# ── a message that answers a line ────────────────────────────────────────────────────────────────────
-# The line goes in front of the message as a quote (static/waiting.js replyText makes the same text).
-REPLY_HEAD = '> In reply to the done "On it" line: '
-
-
-def reply_text(line: str, own: str) -> str:
-    """The message the session receives for a reply to `line`: the line quoted, then the sender's words (after an empty line when they start
-    with a quote of their own, so the two stay apart)."""
-    if not own.strip():
-        return REPLY_HEAD + line
-    return REPLY_HEAD + line + ("\n\n" if re.match(r" {0,3}>", own) else "\n") + own
-
-
 # ── a message that is a tap on a ready row ────────────────────────────────────────────────────────────────
-# The turn the page sends when the owner taps a ready row of the "In progress" list (static/waiting.js readyTapText makes the same text):
+# The turn an earlier page sent when the owner tapped a ready row of the "In progress" list (the page no longer sends it; the transcripts hold such turns and
+# the chat draws them as a short bubble):
 #   [ready-tap] <when the line became ready> ready \u00b7 <the item's reference, with its board: demo#2386, demo-dev#s441> \u00b7 <the line>
 #   (a line that names no board item has no reference part: `ready \u00b7 <the line>`, and a turn of the page before the reference was added has none either)
 #   <READY_HINT: two English sentences for the session's model>
-# The session answers it as a new question, from live reads; nothing was written ahead. The turn is the page's instruction, not the owner's words:
-# the page draws only a short bubble of it, `\u21a9 <ref> <line>`, sent or waiting (ready_tap_short; static/waiting.js isReadyTapText: any user turn that starts with READY_TAP), and it holds no Hangul, which a language hook would read as the owner writing Korean.
+# The turn was the page's instruction, not the owner's words: the page draws only a short bubble of it, `\u21a9 <ref> <line>`, sent or waiting (ready_tap_short; static/waiting.js isReadyTapText: any user turn that starts with READY_TAP), and it holds no Hangul, which a language hook would read as the owner writing Korean.
 # An older page sent a header with the Korean ready word (READY_WORD_OLD) and a Korean question (READY_ASK_OLD) in place of the English ones: such a turn is still a tap.
 READY_TAP = "[ready-tap]"
 READY_WORD = "ready"
 READY_HINT = ("The owner tapped this ready row. Answer now about this line from live reads, not from memory of what was written earlier: "
               "start by naming the line in a few words, and give every time relative to now.")   # static/waiting.js READY_HINT, word for word
-# The turn sala itself sends for a ready row (readyauto.py), when nobody tapped: the same first line, and the same rest, but the first sentence says so.
+# The turn sala itself once sent for a ready row, when nobody tapped: the same first line, and the same rest, but the first sentence says so.
 READY_HINT_AUTO = READY_HINT.replace("The owner tapped this ready row.", "Sala sent this ready row itself; the owner did not tap it.")
 READY_WORD_OLD = "\uc900\ube44\ub428"
 READY_ASK_OLD = "\uc544\uae4c \uadf8\uac74 \uc5b4\ub5bb\uac8c \ub410\uc5b4?"   # Korean, as escapes: static/i18n-ko.js is the only file that holds Hangul
@@ -317,41 +293,7 @@ def _ready_parts(text: str) -> tuple[str | None, str] | None:
     return (None, m.group(2)) if m else None
 
 
-def ready_tap_line(text: str) -> str | None:
-    """The ready line a tap's turn names (its header's last part, without the item's reference), or None when `text` is not the shape of such a turn
-    (the current one, the one before the reference was added, or the older Korean one)."""
-    p = _ready_parts(text)
-    return p[1] if p else None
-
-
 TAP_MARK = "↩"   # the arrow the owner's bubble of a tap starts with (static/waiting.js TAP_MARK)
-
-
-def normalize_tap(text: str) -> str:
-    """A tap's turn of the older shape (the Korean ready word and question, from a page opened before the English turn) as the current shape, with the
-    same time and line and no Korean: what the session is sent and what is stored. Any other text comes back as it is."""
-    m = _READY_TURN_OLD.fullmatch(text)
-    if not m:
-        return text
-    return ready_tap_text(m.group(2), m.group(1), None)
-
-
-def ready_tap_text(line: str, when: str, ref: str | None, auto: bool = False) -> str:
-    """The turn a tap on a ready row sends, in the current shape (the same text as static/waiting.js readyTapText: a test holds the two equal): the
-    tag, `when` (ready_when), the English ready word, the item's board-qualified reference when the line names one, the line, then READY_HINT.
-    With `auto` (the server's own delivery of a ready row, readyauto.py) the first line is the same and the hint says that sala sent it and the owner
-    did not tap it (READY_HINT_AUTO); every parser here reads both."""
-    return f"{READY_TAP} {when} {READY_WORD} \u00b7 " + (f"{ref} \u00b7 " if ref else "") + f"{line}\n{READY_HINT_AUTO if auto else READY_HINT}"
-
-
-def ready_when(seconds: int, now: float, zone) -> str:
-    """When a line became ready, as the page words it (static/app.js chatExactText): `09:05 KST` on the day of `now`, else with the date
-    (`Thu, Dec 3, 09:05 KST`), in `zone` (a tzinfo)."""
-    d = datetime.fromtimestamp(seconds, zone)
-    clock = f"{d:%H:%M} {d.tzname() or ''}".rstrip()
-    if d.date() == datetime.fromtimestamp(now, zone).date():
-        return clock
-    return f"{d:%a}, {d:%b} {d.day}, {clock}"
 
 
 def ready_tap_short(text: str) -> str | None:
@@ -385,19 +327,6 @@ def tap_view(msgs: list[dict]) -> list[dict]:
     return out
 
 
-def ready_tap_ref(text: str) -> str | None:
-    """The board-qualified item reference a tap's turn names, or None (a turn without one, or not a tap's turn)."""
-    p = _ready_parts(text)
-    return p[0] if p else None
-
-
-def ready_tap_names(text: str, line: str) -> bool:
-    """Whether `text` is the tap's turn for the ready line `line`. A line that itself starts with a reference and a middle dot reads either way
-    (the reference part, or the line's own start), so both are held to match."""
-    p = _ready_parts(text)
-    return bool(p) and (p[1] == line or (p[0] is not None and f"{p[0]} \u00b7 {p[1]}" == line))
-
-
 # ── what the page is given ────────────────────────────────────────────────────────────────────────────────
 PUBLIC = ("id", "cid", "text", "uploads", "state", "reason", "detail", "error", "created", "updated", "sentAt", "attempts", "resent")
 
@@ -408,10 +337,6 @@ def public(entries: list[dict]) -> list[dict]:
     seen_active = False
     for e in entries:
         v = {k: e.get(k) for k in PUBLIC}
-        if e.get("reply"):
-            v.update(reply=e["reply"], own=e.get("own", ""))   # a tap on a ready row: reply.ready is when the line became ready
-        if e.get("origin"):
-            v["origin"] = e["origin"]   # "auto" (sala sent a ready row itself) or "tap"; a message without it reads as before
         if e["state"] in ACTIVE:
             if seen_active and e["state"] == HELD:
                 v["reason"] = "ahead"

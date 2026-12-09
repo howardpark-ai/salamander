@@ -1,9 +1,8 @@
-"""The causal visibility rule of the chat (stage G4b-2: `config.chat_causal`, `chatcausal.py`, `stripproject.digests`, `chatturns.last_message`, `chatkeep.Keeper`,
+"""The causal visibility rule of the chat (`chatcausal.py`, `stripproject.digests`, `chatturns.last_message`, `chatkeep.Keeper`,
 `chatthread.Selector`, `chatunread`, `readyauto.last_is_open`), on made-up transcripts under tmp_path, read through the thread's own answer (`chatthread.answer`).
 
 Held here, as a table of transcripts:
-  - the switch SALA_WEB_CHAT_CAUSAL: off by default and for any word but `on`; read on each call;
-  - a turn the owner started draws its reply (switch on);
+  - a turn the owner started draws its reply;
   - a turn a background task's notice started draws its reply once when it digests an open row's notice, and the row closes once the screen has drawn it;
     a reply to a notice that lands before the row's other work has ended, or that names no launched work, stays hidden (no row, a kept line as before);
   - a scheduled turn draws, a peer reply that ends a stackshot message of the owner's draws;
@@ -11,7 +10,6 @@ Held here, as a table of transcripts:
     when the owner's next message opens the gate; one that comes after a pre-answer or the owner's message draws at once;
   - `[for <owner>]` is still the urgent mark: a marked reply draws at once with the gate closed, and `readyauto.row_urgent` is as before;
   - any read error leaves the gate open (a class that cannot be read), and a facts error draws nothing by this rule and raises nothing;
-  - switch off: the thread, the unread count and the kept count are those of the code without the rule (the existing chat tests run unchanged);
   - the counts follow the thread (chatunread, chatturns.kept_today), `last_message` sees a drawn reply, and `stripproject.digests` is stable after the row closes.
 
 All names are invented."""
@@ -33,7 +31,6 @@ from sala_web import chatpage as CP
 from sala_web import chatthread as CTH
 from sala_web import chatturns as CT
 from sala_web import chatunread as CU
-from sala_web import config as CFG
 from sala_web import readyauto as RA
 from sala_web import stripfacts as SF
 from sala_web import stripproject as SP
@@ -80,17 +77,12 @@ class World:
 
 @pytest.fixture
 def w(tmp_path, monkeypatch):
-    monkeypatch.delenv("SALA_WEB_CHAT_CAUSAL", raising=False)
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-such-config"))
     CC._MEMO.clear()
     CC._FACTS.clear()
     yield World(tmp_path)
     CC._MEMO.clear()
     CC._FACTS.clear()
-
-
-def on(monkeypatch):
-    monkeypatch.setenv("SALA_WEB_CHAT_CAUSAL", "on")
 
 
 def task(uuid, sec, ident="toolu_A", status="completed"):
@@ -119,37 +111,15 @@ def two_works_then_another_question(reply_b="B finished, so that is the whole an
             assistant("rB", 31, say(reply_b))]
 
 
-# ---------- the switch ----------
-
-@pytest.mark.parametrize("value, want", [(None, False), ("", False), ("off", False), ("1", False), ("true", False), ("yes", False), ("facts", False), ("on", True), (" ON ", True), ("On", True)])
-def test_the_switch_is_on_only_for_the_word_on(w, monkeypatch, value, want):
-    if value is not None:
-        monkeypatch.setenv("SALA_WEB_CHAT_CAUSAL", value)
-    assert CFG.chat_causal() is want
-
-
-def test_the_switch_is_read_on_each_call_and_from_sala_config(w, monkeypatch, tmp_path):
-    assert CFG.chat_causal() is False
-    cfg = tmp_path / "config"
-    cfg.write_text("SALA_WEB_CHAT_CAUSAL=on   # the causal rule\n")
-    monkeypatch.setenv("SALA_CONFIG", str(cfg))
-    assert CFG.chat_causal() is True
-    monkeypatch.setenv("SALA_WEB_CHAT_CAUSAL", "off")
-    assert CFG.chat_causal() is False
-
-
 # ---------- what draws ----------
 
 def test_a_turn_the_owner_started_draws(w, monkeypatch):
-    on(monkeypatch)
     w.lines(*handed_over())
     assert w.texts() == [ASK, "I handed that to an agent."]
 
 
 def test_a_notice_digesting_turn_draws_once_and_the_row_closes(w, monkeypatch):
     w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("The agent found a slow test.")))
-    assert w.texts() == [ASK, "I handed that to an agent."]                      # off: hidden, as before
-    on(monkeypatch)
     assert w.texts() == [ASK, "I handed that to an agent.", "The agent found a slow test."]
     assert w.texts().count("The agent found a slow test.") == 1
     assert [(r["state"], r["why"]) for r in w.rows(30)] == [("deliver-now", "")]       # written, not drawn: an arrived row, and nothing to tap
@@ -159,7 +129,6 @@ def test_a_notice_digesting_turn_draws_once_and_the_row_closes(w, monkeypatch):
 
 
 def test_a_peer_reply_that_ends_the_owners_message_draws(w, monkeypatch):
-    on(monkeypatch)
     w.lines(user("h1", 0, "ask the peer"),
             assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code=CODE), "tool_use"),
             sent("toolu_M", 2, "m-0a1b2c3d", uuid="res"),
@@ -170,14 +139,12 @@ def test_a_peer_reply_that_ends_the_owners_message_draws(w, monkeypatch):
 
 
 def test_a_scheduled_turn_draws(w, monkeypatch):
-    on(monkeypatch)
     w.lines(*handed_over(), user("s1", 30, SCHED, origin="peer", isMeta=True), assistant("r1", 31, say("Quiet night.")))
     assert w.texts() == [ASK, "I handed that to an agent.", "Quiet night."]
 
 
 @pytest.mark.parametrize("what", ["a notice that names no launched work", "a notice that lands before the row's other work has ended", "a peer line that answers nothing"])
 def test_a_reply_to_a_notice_that_lands_elsewhere_stays_hidden(w, monkeypatch, what):
-    on(monkeypatch)
     if what.startswith("a notice that names"):
         w.lines(*handed_over(), task("n1", 20, "toolu_ZZ"), assistant("r1", 21, say("Something finished.")))
     elif what.startswith("a notice that lands"):
@@ -192,7 +159,6 @@ def test_a_reply_to_a_notice_that_lands_elsewhere_stays_hidden(w, monkeypatch, w
 
 def test_a_reply_before_the_notice_in_its_own_turn_is_not_drawn_by_the_rule(w, monkeypatch):
     """The turn the notice joins is the owner's here; and in a hidden turn only the replies at or after the notice are drawn."""
-    on(monkeypatch)
     w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("First thing.")), user("h2", 22, OTHER), assistant("r2", 23, say("Lima.")))
     assert w.texts() == [ASK, "I handed that to an agent.", "First thing.", OTHER, "Lima."]
 
@@ -200,7 +166,6 @@ def test_a_reply_before_the_notice_in_its_own_turn_is_not_drawn_by_the_rule(w, m
 # ---------- the gate ----------
 
 def test_a_digesting_reply_after_an_answer_is_held_until_the_owners_next_message(w, monkeypatch):
-    on(monkeypatch)
     w.lines(*two_works_then_another_question())
     assert w.texts() == [ASK, "I handed that to two agents.", OTHER, "Lima."]                  # rB waits: the chat's last message is an answer
     assert [(r["state"], r["why"]) for r in w.rows(60)] == [("deliver-now", "")]                  # and the strip says so, with no tap
@@ -210,7 +175,6 @@ def test_a_digesting_reply_after_an_answer_is_held_until_the_owners_next_message
 
 
 def test_a_digesting_reply_after_a_pre_answer_or_the_owners_message_draws_at_once(w, monkeypatch):
-    on(monkeypatch)
     w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("The agent found a slow test.")))        # last: a reply written while the row was open
     assert w.texts()[-1] == "The agent found a slow test."
     w.lines(*handed_over(), user("h2", 5, OTHER), assistant("a3", 6, say("Lima.")), task("n1", 20), assistant("r1", 21, say("Found it.")))
@@ -218,16 +182,11 @@ def test_a_digesting_reply_after_a_pre_answer_or_the_owners_message_draws_at_onc
 
 
 def test_a_marked_reply_still_draws_with_the_gate_closed_and_the_mark_is_never_shown(w, monkeypatch):
-    on(monkeypatch)
     w.lines(*two_works_then_another_question(f"[for {OWNER}] urgent: the build is down"))
     assert w.texts()[-1] == "the build is down"      # a reply of only the urgent marker line shows its reason
-    off = w.texts()
-    monkeypatch.delenv("SALA_WEB_CHAT_CAUSAL")
-    assert w.texts() == off                                                                         # marked: drawn with the switch off too
 
 
 def test_the_urgent_mark_of_the_gate_is_as_before(w, monkeypatch):
-    on(monkeypatch)
     assert RA.urgent_mark(f"[for {OWNER}] urgent: the build is down", OWNER)
     assert not RA.urgent_mark(f"[for {OWNER}] urgent:", OWNER)
     assert not RA.urgent_mark("urgent: the build is down", OWNER)
@@ -252,7 +211,6 @@ def test_a_class_that_cannot_be_read_leaves_the_gate_open(w, monkeypatch):
         raise RuntimeError("no class")
 
     assert RA.last_is_open({"by": "reply", "ts": 5000}, "s", None, boom) is True
-    on(monkeypatch)
     w.lines(*two_works_then_another_question())
     assert "B finished, so that is the whole answer." not in w.texts()                              # held with a readable class
     monkeypatch.setattr(CC, "_class_fn", lambda facts: boom)          # the class function (a bisection on the intervals; `class_at` is its reference) cannot read
@@ -261,7 +219,6 @@ def test_a_class_that_cannot_be_read_leaves_the_gate_open(w, monkeypatch):
 
 
 def test_a_facts_error_draws_nothing_by_the_rule_raises_nothing_and_logs_once(w, monkeypatch, caplog):
-    on(monkeypatch)
     w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("The agent found a slow test.")))
 
     def boom(*a, **k):
@@ -275,33 +232,6 @@ def test_a_facts_error_draws_nothing_by_the_rule_raises_nothing_and_logs_once(w,
     assert sum("chat-causal" in r.getMessage() for r in caplog.records) == 1
 
 
-# ---------- switch off ----------
-
-def test_with_the_switch_off_the_thread_is_the_thread_without_the_rule(w, monkeypatch):
-    for lines in (two_works_then_another_question(), [*handed_over(), task("n1", 20), assistant("r1", 21, say("Found it."))]):
-        w.lines(*lines)
-        msgs = CTH.read_tail_page(w.path, SID, OWNER, 50)[0]                       # no `draw` argument: the code path of before
-        base = [(m["role"], " ".join(b.get("text", "") for b in m["blocks"] if b["kind"] == "text").strip()) for m in msgs if m["role"] in ("user", "assistant") and m.get("blocks")]
-        for value in (None, "off", "", "1", "true", "ON-ish"):
-            if value is None:
-                monkeypatch.delenv("SALA_WEB_CHAT_CAUSAL", raising=False)
-            else:
-                monkeypatch.setenv("SALA_WEB_CHAT_CAUSAL", value)
-            assert w.thread() == base
-            assert CC.draw(w.path, OWNER) == frozenset()
-        assert not any(t in ("Found it.", "B finished, so that is the whole answer.") for _, t in base)
-
-
-def test_draw_costs_nothing_with_the_switch_off(w, monkeypatch):
-    w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("Found it.")))
-
-    def boom(*a, **k):
-        raise AssertionError("read with the switch off")
-
-    monkeypatch.setattr(CC.SF, "read_facts", boom)
-    assert CC.draw(w.path, OWNER) == frozenset()
-
-
 # ---------- the counts and the pieces ----------
 
 def test_the_unread_count_and_the_kept_count_follow_the_thread(w, monkeypatch):
@@ -310,7 +240,6 @@ def test_the_unread_count_and_the_kept_count_follow_the_thread(w, monkeypatch):
     assert CU.count_since(w.path, OWNER, since, True) == 0
     turns, _ = CT.read_turns(w.path, int((T0 + 30) * 1000), datetime.timezone.utc, True)
     assert CT.kept_today(turns, OWNER, 0) == 0                    # a task's turn leaves no kept line, off or on; a peer's turn does (below)
-    on(monkeypatch)
     draw = CC.draw(w.path, OWNER)
     assert draw == frozenset({"r1"})
     assert CU.count_since(w.path, OWNER, since, True, draw=draw) == 1
@@ -398,7 +327,6 @@ def write_part(path, s, cut):
 @pytest.mark.parametrize("seed", range(10))
 def test_the_new_set_is_the_old_set_over_a_transcript_that_grows_in_steps(w, monkeypatch, seed, skew):
     """Each poll: lines appended (1 to 12, sometimes the last one half written, sometimes with a clock that steps back); the draw set must be the old logic's."""
-    on(monkeypatch)
     rnd = random.Random(seed)
     s = Synth(seed)
     s.skew = skew
@@ -417,7 +345,6 @@ def test_the_new_set_is_the_old_set_over_a_transcript_that_grows_in_steps(w, mon
 
 
 def test_a_transcript_the_size_of_the_finding_gives_the_old_set_at_each_step(w, monkeypatch):
-    on(monkeypatch)
     s = Synth(1)
     s.grow(1650)
     ref_cache: dict = {}
@@ -433,7 +360,6 @@ def test_a_transcript_the_size_of_the_finding_gives_the_old_set_at_each_step(w, 
 @pytest.mark.parametrize("fresh", [True, False])
 def test_a_file_past_the_first_window_gives_the_old_set(w, monkeypatch, fresh):
     """With the windows made small: a file whose every turn is newer than a day is read whole (kept turns); one with an older turn is read from its end as before."""
-    on(monkeypatch)
     monkeypatch.setattr(CT, "WINDOW_FIRST", 20_000)
     monkeypatch.setattr(CT, "WINDOW_CAP", 400_000)
     base = time.time() - 3 * 3600 if fresh else time.time() - 3 * 86400
@@ -456,7 +382,6 @@ def test_a_file_past_the_first_window_gives_the_old_set(w, monkeypatch, fresh):
 
 
 def test_a_changed_poll_parses_the_appended_lines_only(w, monkeypatch):
-    on(monkeypatch)
     s = Synth(5, base=time.time() - 3600)
     s.grow(500)
     write_part(w.path, s, 0)
@@ -479,7 +404,6 @@ def test_a_changed_poll_parses_the_appended_lines_only(w, monkeypatch):
 
 
 def test_the_kept_state_is_bounded(w, monkeypatch, tmp_path):
-    on(monkeypatch)
     paths = []
     for k in range(5):
         p = tmp_path / f"t{k}.jsonl"

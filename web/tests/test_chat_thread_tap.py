@@ -19,7 +19,7 @@ import pytest
 from conftest import NAME, transcript_file
 from sala_web import outbox as OB
 from sala_web import search as SR
-from test_chat_ready_tap import HINT, LINE, OLD_TURN, TURN
+from test_chat_ready_tap_view import HINT, LINE, OLD_TURN, TURN
 from test_chat_thread import OWNER, get, write
 from test_chatturns import assistant, human
 

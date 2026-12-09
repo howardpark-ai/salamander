@@ -13,7 +13,7 @@
    #chat-strip-wait, which is moved whole, so a rebuild leaves the buttons where they are. The header itself stays in the page, hidden, and app.js
    goes on writing the title, the badge and the status into it (updateHeader), for whatever reads the same source later.
 
-   Where the thread's pane is not drawn (the overview, a page, the terminal) the strip is not drawn either, and the bar holds the two buttons alone.
+   Where the thread's pane is not drawn (the overview, a page, the terminal) the strip is not drawn either, and the bar holds the two buttons alone, unless a chat session is set: then the strip is the shell's and drawn on every page (app.js marks the bar v3-strip-global).
    Loaded before app.js, so the move is done before the page's first paint of the bar. */
 (function () {
   const $ = (s) => document.querySelector(s);
@@ -66,7 +66,7 @@
   // net for any other cause
   const pane = $("#chat-pane");
   if (pane) {
-    const sync = () => bar.classList.toggle("v3-nostrip", pane.getClientRects().length === 0);
+    const sync = () => bar.classList.toggle("v3-nostrip", pane.getClientRects().length === 0 && !bar.classList.contains("v3-strip-global"));   // app.js sets v3-strip-global while a chat session is set: the strip is then on every page
     if (window.MutationObserver) {
       const marks = new window.MutationObserver(sync);
       marks.observe(document.body, { attributes: true, attributeFilter: ["class"] });

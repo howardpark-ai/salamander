@@ -185,7 +185,7 @@ def test_another_sessions_load_is_the_same_with_a_chat_session_set(served, brows
         until(browser, "performance.now() > 3500")      # api/chat has answered too
         seen = frames(browser)
         assert not any(f["hold"] for f in seen)
-        assert not any(f["on"] or f["rows"] or f["bar"] for f in seen), "none of the chat page's rows on another session"
+        assert not any(f["on"] or f["rows"] for f in seen), "none of the chat page's kept-back row on another session (the bar is the shell's)"
         assert seen[-1]["below"] <= 1 and not any(f["wide"] > 0 for f in seen), seen[-1]
         got.append(steps(seen))
     without, with_chat = got
@@ -318,7 +318,7 @@ def test_the_rows_above_the_thread_wait_for_it_on_a_switch_inside_the_page(serve
     seen = frames(browser)
     there_now = [f for f in seen if f["head"] == "demo-other"]
     assert any(f["loading"] for f in there_now), seen[:5]
-    assert not any(f["on"] or f["rows"] or f["bar"] for f in there_now), there_now[:3]
+    assert not any(f["on"] or f["rows"] for f in there_now), there_now[:3]
     assert not any(f["over"] > 0 or f["wide"] > 0 for f in seen), seen[-1]
 
 

@@ -702,12 +702,6 @@
       <!-- a sleeping session's chat: it sleeps, and a message wakes it (app.js, "a sleeping session"); drawn by the script, hidden otherwise -->
       <div id="sleep-band" class="sleep-band" role="status" hidden></div>
       <div id="chips"></div>
-      <!-- the row the next message replies to: put back by Edit of a reply that did not go out, removed by the button or the next read of api/chat (app.js) -->
-      <div id="reply-ref" hidden>
-        <span class="rr-label" title="Your next message goes out as a reply to this line. The line leaves the list once the message is accepted." data-i18n-title="ui.cmp.replyTip" data-i18n="ui.cmp.reply">Replying to</span>
-        <span id="reply-ref-line"></span>
-        <button id="reply-ref-drop" type="button" aria-label="Stop replying to this line" data-i18n-aria-label="ui.cmp.replyDrop" title="Stop replying to this line" data-i18n-title="ui.cmp.replyDrop">&#215;</button>
-      </div>
       <div id="send-status" role="status"></div>
       <!-- a phone has no Tab key: Indent and Outdent, shown by app.js only on a touch screen while the caret is on a numbered item -->
       <div id="list-keys" class="list-keys" hidden>

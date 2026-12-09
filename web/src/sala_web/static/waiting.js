@@ -23,17 +23,7 @@
   const isSlash = (text) => /^\s*\//.test(String(text || ""));
   const inPane = (p) => p.state === "queued" || p.state === "typing";
   const newCid = () => Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
-  // the message the session receives for a reply to a line, the same text as outbox.py reply_text: the page knows it before the server answers,
-  // for the bubble and for matching the transcript's copy
-  const replyText = (line, own) => '> In reply to the done "On it" line: ' + line +
-    (own.trim() ? (/^ {0,3}>/.test(own) ? "\n\n" : "\n") + own : "");
-
-  // the turn a tap on a ready row sends, the same text as outbox.py ready_tap_line takes: the row's title with the time it became ready (the English ready word), then two English
-  // sentences for the session's model. It is the page's instruction, not the owner's words: no Hangul in it, and the page draws it only as the short bubble of readyTapShort, sent or waiting
-  const READY_HINT = "The owner tapped this ready row. Answer now about this line from live reads, not from memory of what was written earlier: " +
-    "start by naming the line in a few words, and give every time relative to now.";
-  // `ref` is the line's board item as the row draws it, with its board (demo#2386, demo-dev#s441); none for a line that names no item
-  const readyTapText = (line, when, ref) => "[ready-tap] " + when + " ready \u00b7 " + (ref ? ref + " \u00b7 " : "") + line + "\n" + READY_HINT;
+  // an older page sent a tap on a ready row as a turn that starts with this tag; a transcript may still hold one, and it is drawn as a short bubble
   // any user turn that starts with the tag, whatever follows (a turn of an older shape too); a message that only mentions it further in is none
   const isReadyTapText = (t) => /^\[ready-tap\]/.test(String(t || ""));
   // What the owner sees of a tap's turn, the same text as outbox.py ready_tap_short: "↩ <ref> <line>" (no ref when the turn names none), "↩ ready" when the line is empty.
@@ -45,7 +35,7 @@
     const line = m ? m[2].split(/\s+/).filter(Boolean).join(" ") : "";
     return line ? TAP_MARK + " " + (m[1] ? m[1] + " " : "") + line : TAP_MARK + " ready";
   };
-  const isReadyTap = (p) => !!(p.reply && p.reply.ready) || isReadyTapText(p.sent || p.text);
+  const isReadyTap = (p) => isReadyTapText(p.sent || p.text);
 
   // a message that waits to be read: any bubble of this page but a failed one and a "!" command's (which nothing reads as a message)
   const waits = (p) => p.status !== "failed" && !isBang(p.text);
@@ -131,10 +121,8 @@
   }
 
   function fromServer(name, m) {
-    if (m.state === "failed" && m.reply && m.reply.ready) return null;   // a tap's turn that failed has no bubble to show it: its row is a plain ready row again
     const p = { id: ++pendingSeq, session: name, ob: true, restored: true, mid: m.id, cid: m.cid, text: m.text, status: "waiting", state: m.state, sentAt: m.created,
-                images: (m.uploads || []).map((n) => ({ name: n, url: null, file: { name: n, size: 0 } })),
-                ...(m.reply ? { reply: m.reply, text: m.own, sent: m.text } : {}) };   // a reply: `text` is the sender's own words, `sent` what is typed
+                images: (m.uploads || []).map((n) => ({ name: n, url: null, file: { name: n, size: 0 } })) };
     state.pending.push(p);
     apply(p, m);
     redraw(p);
@@ -164,7 +152,7 @@
       if (done.has(m.id)) continue;
       if (m.cid && done.has(m.cid)) { done.add(m.id); continue; }
       if (p && (p.acting || m.updated < p.updated)) continue;   // being asked about, or an older answer than the one held
-      if (m.state === "withdrawn" || (m.state === "failed" && p && p.reply && p.reply.ready)) { if (p) dropPending(p); }   // a tap's failed turn has no bubble to say so: its row is plain again
+      if (m.state === "withdrawn") { if (p) dropPending(p); }
       else if (m.state === "delivered") { if (p) delivered(p, m); }
       else if (p) apply(p, m);
       else fromServer(name, m);
@@ -213,9 +201,8 @@
     state.sending = true; refreshSendButton();
     try {
       const r = await fetch(url(p.session), { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: p.text, uploads: p.images.map((im) => im.name), cid: p.cid, ...(p.reply ? { reply: p.reply } : {}) }) });
+        body: JSON.stringify({ text: p.text, uploads: p.images.map((im) => im.name), cid: p.cid }) });
       const d = await r.json().catch(() => ({}));
-      if (p.reply && r.ok && d.ok) loadChatMarks();   // the server took the reply: its line has left the done list
       if (r.ok && d.ok && d.dialogAnswer) {   // a key that answered a dialog: it never shows in the transcript, so no bubble waits for it
         dropPending(p);
         setStatus(() => (d.dialogAnswer === "Escape" ? tl("app.st.dialogEsc") : tl("app.st.dialogKey", { key: d.dialogAnswer })), "ok");
@@ -261,19 +248,8 @@
     if (out.d.messages) sync(p.session, out.d.messages);
     else await refresh(p.session);
     repaint(p.session);
-    if (isReadyTap(p) && typeof window.loadChatMarks === "function") window.loadChatMarks();   // the row is a plain ready row again (or gone, when the turn was read first)
   }
 
-  // the Cancel on a ready row whose turn waits (the turn has no bubble, so no button of a bubble): the pending turn of the row (text, at) is taken back as a bubble's Cancel would
-  const tapOf = (name, text, at) => mine(name).find((p) => isReadyTap(p) && p.reply && p.reply.text === text && p.reply.at === at && p.status === "waiting" && p.state !== "delivered") || null;
-  async function cancelTap(name, text, at) {
-    let p = tapOf(name, text, at);
-    if (!p) { await refresh(name); p = tapOf(name, text, at); }   // a page opened after the tap has not read the server's list yet
-    if (!p || p.back || p.acting) return;
-    const b = view(p).buttons.find((x) => x[0] === tl("app.wait.cancel"));
-    if (b) b[1]();
-    else setStatus(() => tl("app.wait.dialog"), "error");   // none offered: a dialog is open, or an upload or a command is in the pane's queue
-  }
 
   // a failed message the server holds is withdrawn before it is sent or edited again, so it can not go in twice
   async function withdraw(p, edit) {
@@ -317,5 +293,5 @@
     toComposer(p);
   }
 
-  window.SalaWaiting = { newCid, replyText, readyTapText, readyTapShort, TAP_MARK, isReadyTapText, isReadyTap, cancelTap, isSlash, waits, active, line, repaint, sync, refresh, tick, unsent, forget, firstSeen, post, retry, edit };
+  window.SalaWaiting = { newCid, readyTapShort, TAP_MARK, isReadyTapText, isReadyTap, isSlash, waits, active, line, repaint, sync, refresh, tick, unsent, forget, firstSeen, post, retry, edit };
 })();

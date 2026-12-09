@@ -81,36 +81,6 @@ def said_vouch() -> bool:
     return sala_setting("SALA_WEB_SAID_VOUCH").strip().lower() not in ("0", "off", "no", "false")
 
 
-def ready_auto() -> bool:
-    """Whether a "Reply ready" row of the chat session is sent to it by sala itself, once, when the session is idle (readyauto.py), and a row the
-    chat answered leaves the list by itself: sala's setting SALA_WEB_READY_AUTO. On by default; "0", "off", "no" or "false" turns it off, and the
-    owner's tap on a ready row is the only way a row is sent. Read on each cycle, so a changed config line takes effect without a restart."""
-    return sala_setting("SALA_WEB_READY_AUTO").strip().lower() not in ("0", "off", "no", "false")
-
-
-def strip_shadow() -> bool:
-    """Whether the shadow run of the new strip computation is on (stripshadow.py): sala's setting SALA_WEB_STRIP_SHADOW. OFF by default; "1", "on", "yes" or
-    "true" turns it on. It only writes <sala state>/strip-shadow.log and changes nothing the owner sees. Read on each tick, so a changed config line takes
-    effect without a restart."""
-    return sala_setting("SALA_WEB_STRIP_SHADOW").strip().lower() in ("1", "on", "yes", "true")
-
-
-def strip_source() -> str:
-    """Where the chat strip's "On it" rows come from (chatpage.assemble, stripsource.py): sala's setting SALA_WEB_STRIP_SOURCE. "facts" = computed from sala's own
-    facts on each read; anything else, and the default, = "stored" (the rows the session wrote with `sala motion`). A failure in the facts path shows the stored rows.
-    Read on each call, so a changed config line takes effect without a restart."""
-    return "facts" if sala_setting("SALA_WEB_STRIP_SOURCE").strip().lower() == "facts" else "stored"
-
-
-def chat_causal() -> bool:
-    """Whether the chat draws a reply by the causal visibility rule (chatcausal.py): sala's setting SALA_WEB_CHAT_CAUSAL. OFF by default; only the value `on` turns it on.
-    On: a reply of a turn the owner did not start also draws when it digests the notice of an open strip row, within the answer gate. Off: the chat is as it was.
-    The computed panel (SALA_WEB_STRIP_SOURCE=facts) needs the rule: its deliver-now and answer-ready rows name a reply that only the rule draws, so with the panel
-    computed the rule is on whatever SALA_WEB_CHAT_CAUSAL says (else a deliver-now row could sit for a day with nothing to draw it).
-    Read on each call, so a changed config line takes effect without a restart."""
-    return sala_setting("SALA_WEB_CHAT_CAUSAL").strip().lower() == "on" or strip_source() == "facts"
-
-
 SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
@@ -225,7 +195,7 @@ def _home_board() -> str:
     return str(inst.get("name") or "").strip()
 
 
-home_board_name = _home_board   # the name lib/motion.py gives a bare item id of this machine's own board when the machine reads more than one
+home_board_name = _home_board   # the name sala gives a bare item id of this machine's own board when the machine reads more than one
 
 
 def _brain_dir() -> Path | None:
@@ -400,12 +370,6 @@ class Settings:
     def pane_map(self) -> Path:
         """sala's pane map (SALA_SIDECAR, default <sala state>/pane-map.tsv): tmux session, conversation id, name, cwd, tab-separated. Read-only here."""
         return Path(sala_setting("SALA_SIDECAR") or self.sala_state_dir / "pane-map.tsv")
-
-    @property
-    def motion_dir(self) -> Path:
-        """Where `sala motion` keeps each session's lines, what it has promised to report back (<sala state>/motion/<session>.json); read-only
-        here (motion.py)."""
-        return self.sala_state_dir / "motion"
 
     @property
     def mandates_dir(self) -> Path:

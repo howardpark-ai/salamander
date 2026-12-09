@@ -70,6 +70,7 @@ def test_the_module_names_no_board_and_posts_to_a_named_origin_only():
 
 
 def test_every_rule_of_the_sheet_is_under_the_chat_sessions_body_class():
+    """The thread's rules are under body.chat-session; the strip's own rows (#chat-strip-wait, drawn on every page by the app shell) are under no page class."""
     css = re.sub(r"/\*.*?\*/", "", (STATIC / "chatanswer.css").read_text(encoding="utf-8"), flags=re.S)
     css = re.sub(r"@media[^{]*\{", "", css)
     rules = [block.rsplit("{", 1)[0].strip() for block in css.split("}") if "{" in block]
@@ -84,7 +85,7 @@ def test_every_rule_of_the_sheet_is_under_the_chat_sessions_body_class():
             else:
                 part += ch
         for p in parts + [part]:
-            assert re.match(r"body\.chat-session(\.ans-kbd)? ", p.strip()), selectors
+            assert re.match(r"(body\.chat-session(\.ans-kbd)?|:is\(body\.chat-session, body\)|body\.ans-kbd|#chat-strip-wait) ", p.strip()), selectors
 
 
 # ── the pure functions, in node ──────────────────────────────────────────────

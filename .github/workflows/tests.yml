@@ -19,7 +19,7 @@
 # `least_duration`, CircleCI's split by timings): a committed file records how long each test took (tests/timings.json for the shell
 # suites, web/tests/timings.json for the web test files), and .github/scripts/deal.py deals them to the shards by greedy longest-first
 # bin packing, so the slowest shard, which sets the wall time, is as light as the tests allow. The suites run in two `suites-shard`
-# jobs and the web tests in six `web-shard` jobs; the jobs named `suites` and `web` (the required checks) are the gates over them. A test
+# jobs and the web tests in eight `web-shard` jobs; the jobs named `suites` and `web` (the required checks) are the gates over them. A test
 # missing from the file weighs the median recorded time, so a new test never breaks the deal. The files are refreshed from CI's own logs
 # by .github/scripts/update_timings.py (CONTRIBUTING.md, *Timings*). Deviation from the usual shape of a matrix: the shard jobs are not
 # the required checks, because a matrix job's name carries its index (`suites-shard (1)`) and a required check is a fixed name;
@@ -221,7 +221,7 @@ jobs:
           SHARDS_RESULT: ${{ needs.suites-shard.result }}
         run: '[ "$SHARDS_RESULT" = success ] || { echo "the suites-shard jobs ended as $SHARDS_RESULT"; exit 1; }'
   web-shard:
-    # The web app under web/: its own pytest, the way its README runs it, in six shards that run side by side (the serial
+    # The web app under web/: its own pytest, the way its README runs it, in eight shards that run side by side (the serial
     # job took about 71 minutes on a two-CPU hosted runner for 2152 tests, too near the timeout). Each shard runs its share of the
     # test files serially (.github/scripts/web-shard.sh deals them out by their recorded times, web/tests/timings.json, so a new
     # file is picked up by its name and weighs the median until a refresh records it: SHARDING BY RECORDED TIMES above); no
@@ -236,7 +236,7 @@ jobs:
     strategy:
       fail-fast: false   # every shard reports, so one red shard does not hide another's failures
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - name: scratch goes to the runner's temp folder
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"   # the runner context is not available in a job-level env, so this is a step

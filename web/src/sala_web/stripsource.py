@@ -1,10 +1,7 @@
 """The strip's rows from sala's own facts, for GET /api/chat (stage G4b-1): `rows(...)` gathers the chat session's facts (stripfacts.py), projects them
-(stripproject.py) and returns the rows of the "in progress" panel as the page draws them. chatpage.assemble calls it only while config.strip_source() is
-"facts" (SALA_WEB_STRIP_SOURCE); the default is "stored" and then nothing here runs.
+(stripproject.py) and returns the rows of the "in progress" panel as the page draws them. chatpage.assemble calls it on every read of GET /api/chat.
 
-`gather` is also what the shadow tick uses (stripshadow.py), so the shadow and the panel read the facts the same way.
-
-A row, as the page gets it (a stored line has no `state`; that is how the page tells the two apart):
+A row, as the page gets it:
 
   text    the first 80 characters of his own message (stripproject builds it)
   state   open, working, deliver-now, answer-ready, closed (aged) or stuck (stripproject's row life); open and working are both drawn "Working", the two ready
@@ -36,19 +33,20 @@ projection. A result is computed at the `now` of the first poll of its bucket, s
 ten minutes after it was drawn) shows up to 5 seconds late; a change of a file or of the session state has a new key and shows at once.
 
 Failure. Any error in this path returns None and logs at most once a minute (the time of the last log is kept in the caller's cache dict); the caller then
-answers with the stored lines, so GET /api/chat never fails here.
+answers with no rows, so GET /api/chat never fails here.
 """
 
 from __future__ import annotations
 
 import contextlib
-import time
+import logging
 from pathlib import Path
 
 from . import stripfacts as SF
 from . import stripproject as SP
 from . import transcript as TR
-from .apphelpers import log
+
+log = logging.getLogger("sala_web")      # apphelpers' own logger by name: this module (and so the strip's facts, chatkeep and chatpage) imports no third-party package, so lib/chatdelivered.py can load it
 
 LOG_EVERY = 60.0
 BUCKET = 5.0              # seconds: the `now` of the memo's key
@@ -97,19 +95,17 @@ def cap(projected: list[SP.Row]) -> list[SP.Row]:
     return [r for r in newest if id(r) in keep]
 
 
-def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> list[dict] | None:
-    """The computed rows for chat session `sess` (None: it is absent, so no rows), or None when anything failed (logged at most once a minute; the caller
-    falls back to the stored lines). `cache` is a dict the caller keeps for this module alone. `facts_cache`: the dict the transcript walk is kept in, when the caller shares
-    it with chatcausal (one parse for both); default `cache`. `facts_lock`: the lock every user of `facts_cache` holds while it reads or changes it (the
-    walk is fed in place); held here for the one read only, not for the projection."""
+def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock) -> tuple[list[dict], frozenset] | None:
+    """(the shaped rows, the uuids of the replies of its ready rows) for chat session `sess`, or None when anything failed (logged at most once a minute).
+    The result is memoised in `cache` (the module text, THE MEMO); a caller copies a row before it edits it."""
     try:
         if state_dir is None:
-            return None        # no drawn-state record to read: the stored lines stand
+            return None        # no drawn-state record to read: no rows
         if sess is None:
-            return []
+            return [], frozenset()
         path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
         if path is None:
-            return []
+            return [], frozenset()
         fc = cache if facts_cache is None else facts_cache
         shared = facts_cache is not None
         with (facts_lock if facts_lock is not None else contextlib.nullcontext()):
@@ -118,13 +114,32 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
         key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET))
         memo = cache.setdefault("memo", {})
         if key not in memo:
-            out = [shape(r) for r in cap(SP.project(visible(facts), now))]
+            projected = cap(SP.project(visible(facts), now))
+            out = [shape(r) for r in projected]
+            owed = frozenset(r.answer for r in projected if r.state in (SP.DELIVER_NOW, SP.ANSWER_READY) and r.answer)
             while len(memo) >= MEMO_ENTRIES:
                 del memo[next(iter(memo))]
-            memo[key] = out
-        return [dict(r) for r in memo[key]]
+            memo[key] = (out, owed)
+        out, owed = memo[key]
+        return [dict(r) for r in out], owed
     except Exception as ex:
         if now - cache.get("logged", float("-inf")) >= LOG_EVERY or now < cache.get("logged", float("-inf")):
             cache["logged"] = now
-            log.warning("strip-source: facts failed, stored rows shown: %s", type(ex).__name__)
+            log.warning("strip-source: facts failed, no rows shown: %s", type(ex).__name__)
         return None
+
+
+def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> list[dict] | None:
+    """The computed rows for chat session `sess` (None: it is absent, so no rows), or None when anything failed (logged at most once a minute; the caller
+    answers with no rows). `cache` is a dict the caller keeps for this module alone. `facts_cache`: the dict the transcript walk is kept in, when the caller shares
+    it with chatcausal (one parse for both); default `cache`. `facts_lock`: the lock every user of `facts_cache` holds while it reads or changes it (the
+    walk is fed in place); held here for the one read only, not for the projection."""
+    got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock)
+    return None if got is None else got[0]
+
+
+def owed(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> frozenset:
+    """The uuids of the replies the panel says are written and not drawn yet (the `answer` of every deliver-now and answer-ready row, the capped list's rows
+    only), from the same read and memo as `rows`; empty when there is none or the read failed."""
+    got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock)
+    return frozenset() if got is None else got[1]

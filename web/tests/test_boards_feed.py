@@ -250,7 +250,7 @@ def test_not_reached_lists_each_board_once_from_both_feeds():
 
 
 def test_the_chat_answer_carries_not_reached(tmp_path):
-    kw = dict(name="ada", display="Ada", owner="Rowan", sess=None, projects_dir=tmp_path, zone=None, now_ms=0, motion_dir=tmp_path,
+    kw = dict(name="ada", display="Ada", owner="Rowan", sess=None, projects_dir=tmp_path, zone=None, now_ms=0,
               board_doc={"sessions": {}}, cache={})
     assert "notReached" not in CP.assemble(**kw)
     got = CP.assemble(**kw, not_reached=[{"board": "pier", "reason": "no answer"}])

@@ -148,7 +148,6 @@ def test_the_saved_list_carries_the_other_boards_items_and_no_token(tmp_path):
 def test_the_strip_carries_the_board_of_each_row():
     rows = YM.parse({"items": [mv("pier#495")]}, "pier")
     assert CP.waiting({}, rows)[0]["board"] == "pier"
-    assert CP.known_items({}, rows)["pier#495"].endswith("pier#495")
 
 
 # ---------- the strip's id label ----------

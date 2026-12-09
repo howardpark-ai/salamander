@@ -1,6 +1,6 @@
 """What a browser is given of a tap on a ready row: the owner's short form, never the page's instruction to the session (no browser, no pane).
 
-A tap sends the session a turn (`[ready-tap] <time> ready · <ref> · <line>` and two English sentences, outbox.READY_TAP). The owner sees a short bubble of it instead
+A tap sent the session a turn (`[ready-tap] <time> ready · <ref> · <line>` and two English sentences, outbox.READY_TAP). The owner sees a short bubble of it instead
 ("↩ <ref> <line>", outbox.ready_tap_short). The stored transcript and what the session reads stay as they are; every answer that returns turns to a browser goes through
 `outbox.tap_view`, and the strip never makes a row of the turn. What a wrong answer costs: a page opened before this change (it still sends the older Korean shape) shows the
 raw turn, the search tab shows it. Held here:
@@ -8,7 +8,6 @@ raw turn, the search tab shows it. Held here:
 - `ready_tap_short` for the new shape, the older Korean shape, a turn with and without a board reference, an empty line and the bare tag; a text that is no tap's is None;
 - `tap_view` copies and never changes a cached message, flags the block (`tap`), leaves an assistant's answer that quotes the tap, a message that only mentions the tag and
   every other block alone;
-- an older-shape tap from a stale tab is stored and typed in the current shape, with the same time and line, and holds no Hangul (`normalize_tap`, POST /api/outbox/<name>);
 - GET /api/s/<pid>/transcript (the plain view and the chat view, a page of the end and one around a line) and the search's snippets show the short form, while the file holds
   the turn untouched;
 - the strip: GET /api/chat has no row that holds the tag after a tap.
@@ -23,9 +22,13 @@ import time
 
 from sala_web import outbox as OB
 from sala_web import search as SE
-from test_chat_ready_tap import HINT, LINE, OLD_TURN, TAP, TURN, lines, rows  # noqa: F401  (lines: a fixture)
 from test_outbox_send import NAME, SID, append, env, iso, transcript, until, user_line  # noqa: F401  (env: a fixture)
 
+LINE = "research on the cache"
+HINT = "The owner tapped this ready row. Answer now about this line from live reads, not from memory of what was written earlier: start by naming the line in a few words, and give every time relative to now."
+TURN = f"[ready-tap] 09:05 KST ready · {LINE}\n{HINT}"
+# the shape an older page sent (a Korean ready word and question, one English sentence): a turn already in a transcript still names its line
+OLD_TURN = f"[ready-tap] 09:05 KST {OB.READY_WORD_OLD} · {LINE}\n{OB.READY_ASK_OLD}\n{OB.READY_HINT_OLD}"
 ARROW = "↩"
 HOME_TURN = f"[ready-tap] 09:05 KST ready · demo#2386 · {LINE}\n{HINT}"
 LEAK = ("[ready-tap]", "The owner tapped", OB.READY_ASK_OLD, OB.READY_WORD_OLD)
@@ -74,25 +77,6 @@ def test_tap_view_changes_a_copy_flags_the_block_and_leaves_everything_else_alon
     assert got[0]["blocks"][0] == {"kind": "text", "text": f"{ARROW} {LINE}", "truncated": False, "tap": True} and got[0]["blocks"][1] == {"kind": "image", "url": "x"}
     assert got[1:] == [plain, quote, note], "a mention, an assistant's answer that quotes the tap (not filtered) and a notice are not touched"
     assert OB.tap_view([]) == []
-
-
-def test_an_older_shape_tap_is_normalized_to_the_current_shape_and_nothing_else_is_changed():
-    assert OB.normalize_tap(OLD_TURN) == TURN
-    assert not hangul(OB.normalize_tap(OLD_TURN))
-    assert OB.ready_tap_line(OB.normalize_tap(OLD_TURN)) == LINE
-    for text in (TURN, HOME_TURN, "plain words", OLD_TURN + "\nmore", OLD_TURN.replace(OB.READY_ASK_OLD, "how is it?")):
-        assert OB.normalize_tap(text) == text
-
-
-def test_a_tap_from_a_stale_tab_is_stored_and_typed_in_the_current_shape(env, lines):
-    r = env.post(OLD_TURN, reply=TAP, cid="c1")
-    assert r.status_code == 200, r.text
-    m = r.json()["message"]
-    assert m["text"] == TURN and m["reply"] == TAP and env.pane.submitted == [TURN], "the session never receives the old Korean question"
-    assert not any(hangul(t) for t in env.pane.submitted)
-    assert rows(env)[LINE]["tapped"] is True, "the row is found by its line as before"
-    append(transcript(env), [user_line(TURN, m["sentAt"] + 400, "00000000-0000-4000-8000-000000000011")])
-    assert until(lambda: env.states() == [(TURN, "delivered", None)]), env.states()
 
 
 def with_taps(env) -> None:
@@ -144,7 +128,8 @@ def test_the_search_finds_and_shows_a_tap_as_the_owner_sees_it():
     assert list(SE.entries({"type": "assistant", "uuid": "a", "message": {"role": "assistant", "content": [{"type": "text", "text": TURN}]}})) == [("messages", "", TURN)], "an answer's text is not filtered"
 
 
-def test_the_strips_rows_hold_no_tap_after_a_tap(env, lines):
+def test_the_strips_rows_hold_no_tap_after_a_tap(env, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     env.register("busy")
     with_taps(env)
     doc = env.client.get("/api/chat").json()

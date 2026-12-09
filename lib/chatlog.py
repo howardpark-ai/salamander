@@ -6,6 +6,7 @@ Read-only. Times are shown in SALA_TZ (an IANA name), else this machine's own zo
   chat log --session NAME [--since T] [--until T] [--json]       the lines of the session, oldest first
   chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
                                                                  exit 0 when a rendered message matches, 1 when none does
+  chat delivered --session NAME [--json] <message-id>...         per hand-off message id: was the reply that carried it drawn, and when (lib/chatdelivered.py)
 
 T is HH:MM (today in that zone) or an ISO date or date and time (2026-12-04, 2026-12-04T18:35, with an offset or without: without, the zone's own).
 Exit: 0 done (a match for --check), 1 no match for --check, 2 a call that is wrong.
@@ -26,7 +27,8 @@ MAX_TEXT = 400
 PREFIX = 80            # characters of a message the log keeps (chatrendered.py)
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 USAGE = """usage: sala chat log --session NAME [--since T] [--until T] [--json]
-       sala chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]"""
+       sala chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
+       sala chat delivered --session NAME [--json] <message-id>..."""
 
 
 def fold(v):
@@ -99,8 +101,15 @@ def main(argv, root, out=sys.stdout, err=sys.stderr):
     if len(argv) >= 1 and argv[0] in ("-h", "--help", "help"):
         print(USAGE, file=out)
         return 0
+    if argv and argv[0] == "delivered":
+        sys.dont_write_bytecode = True      # read-only: no compiled module is left in the checkout
+        lib = os.path.dirname(os.path.abspath(__file__))
+        if lib not in sys.path:      # `python3 -I` leaves the script's folder off the path
+            sys.path.insert(0, lib)
+        import chatdelivered
+        return chatdelivered.main(argv[1:], root, out, err, zone())
     if not argv or argv[0] != "log":
-        print("sala chat: unknown verb '%s' (log)" % (argv[0] if argv else ""), file=err)
+        print("sala chat: unknown verb '%s' (log, delivered)" % (argv[0] if argv else ""), file=err)
         print(USAGE, file=err)
         return 2
     session = since = until = check = None

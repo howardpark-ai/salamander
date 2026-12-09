@@ -170,13 +170,13 @@ def test_a_rebuilt_strip_and_the_header_layout_move_nothing(served, browser, mon
     assert "shell-btn" not in again["menu"] and "menu-reload" not in again["menu"] and "top-status" not in again["menu"], again
 
 
-# ── a view with no strip ─────────────────────────────────────────────────────
+# ── a view with no chat session ─────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("advanced", [False, True], ids=["advanced-off", "advanced-on"])
 @pytest.mark.parametrize("path, mark", [("/v3/overview", "overview-open")])
-def test_the_overview_and_a_page_keep_a_bar_with_the_buttons_alone(served, browser, monkeypatch, size, path, mark, advanced):
-    """Reload alone with Advanced off (the ⋯ menu is empty then); Reload and ⋯ with it on, and ⋯ opens its menu there too."""
-    open_at(browser, served, monkeypatch, path, size, ready="", advanced=advanced)
+def test_with_no_chat_session_the_overview_keeps_a_bar_with_the_buttons_alone(served, browser, monkeypatch, size, path, mark, advanced):
+    """The strip is drawn on every page while a chat session is set (test_v3_global_strip_ui.py); with none the bar holds the buttons alone. Reload alone with Advanced off (the ⋯ menu is empty then); Reload and ⋯ with it on, and ⋯ opens its menu there too."""
+    open_at(browser, served, monkeypatch, path, size, ready="", advanced=advanced, chat=None)
     assert wait_for(browser, f"document.body.classList.contains('{mark}') && document.getElementById('v3-bar').classList.contains('v3-nostrip')", 15.0), browser.evaluate(
         "[document.body.className, document.getElementById('v3-bar').className, location.href, document.getElementById('chat-pane').getClientRects().length]")
     steady(browser, "#v3-bar")

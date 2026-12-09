@@ -31,7 +31,8 @@ from starlette.staticfiles import StaticFiles
 
 from . import board as B
 from . import chatpage as CP
-from . import motion as MO
+from . import handoff as HO
+from . import stripsource as SS
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
@@ -58,11 +59,8 @@ from . import lanestate as LS
 from . import itemref as IR
 from . import mockup as MK
 from . import oplog as OL
-from . import outbox as OB
-from . import readyloop as RL
 from . import outboxcore as OBC
 from . import sendcore as SND
-from . import stripshadow as SSH
 from .vouchloop import vouch_loop
 from . import pageversion as PV
 from . import search as SRC
@@ -75,7 +73,7 @@ from . import tz as TZ
 from . import tmuxio as T
 from . import transcript as TR
 from . import usage as USG
-from .config import SHELL_SESSION, Settings, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting
+from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting
 from .appconst import (
     GRACEFUL_SHUTDOWN_S,
     IMAGE_HEADERS,
@@ -106,7 +104,6 @@ from .apphelpers import (
 STATIC = Path(__file__).parent / "static"
 SEARCH_PARALLEL = 2           # transcript searches that may run at once (each reads a lot; a third is refused with a sentence)
 SEND_NOW_WINDOW = 5.0  # seconds: a send-now for a pane inside this of the last press there (another page's) is refused
-READY_AUTO_TICK = 3.0         # seconds between two looks at the chat session's ready rows (readyauto.py)
 OUTBOX_TICK = 1.5             # seconds between two looks of the outbox's sender at the messages it holds (a new message wakes it at once)
 OUTBOX_GAP = 0.4              # seconds after a message went in before the next is tried (the pane clears its box)
 TAKE_BACK_WAIT = 8.0          # seconds the take-back waits for the transcript and the input box to show the Up took the queue (the answer is a busy after it)
@@ -264,7 +261,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     def styles_version() -> str:
         return page_versions()[1]
 
-    async def _chat_doc(name: str, taps, answers: bool = False, answered_out: list | None = None) -> dict:
+    async def _chat_doc(name: str) -> dict:
         rows = await run_in_threadpool(_live_and_sleeping)
         sess = next((x for x in rows if x.name == name), None)
         board_doc = await st.board.get([x.name for x in rows])
@@ -273,14 +270,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         return await run_in_threadpool(lambda: CP.assemble(
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
-            motion_dir=settings.motion_dir, board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, web_base=settings.stackshot_web,
-            taps=taps, answers=answers, answered_out=answered_out, rendered_dir=settings.sala_state_dir,
+            board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir,
             not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses()})))
-
-    async def _is_open_ready_row(name: str, line: str, at: int, ready: int) -> bool:
-        """Whether (line, at) is a ready row the strip shows now with this ready time: a stored open ready line, or the current derived ready row."""
-        doc = await _chat_doc(name, None)
-        return any(m.get("text") == line and m.get("at") == at and m.get("ready") == ready for m in doc.get("motion", []))
 
 
     def _page(name: str, base: str = "./", ui: str = "", owner: bool = True) -> Response:
@@ -556,45 +547,11 @@ def create_app(settings: Settings | None = None) -> Starlette:
         st, settings, _live_and_sleeping, _own_pane, upload_path, _send_locked, NOT_SUBMITTED,
         lambda: OUTBOX_TICK, lambda: OUTBOX_GAP, lambda: OUTBOX_GIVE_UP, lambda: PULLED_BACK)   # the outbox core (outboxcore.py)
 
-    def _reply_ref(name: str, raw: object, text: str) -> dict | Response:
-        """The line a message says it answers, as the body carried it: {"text", "at"}. Only the chat session's lines can be answered, and
-        not by a command: the line goes in front of the message, which would turn a slash command into plain words."""
-        line = raw.get("text") if isinstance(raw, dict) else None
-        at = raw.get("at") if isinstance(raw, dict) else None
-        if (not isinstance(line, str) or not line or len(line) > MO.MAX_CHARS or line != " ".join(line.split())
-                or re.search(r"[\x00-\x1f\x7f-\x9f]", line) or isinstance(at, bool) or not isinstance(at, int)):
-            return _err(400, 'reply must be {"text": "<line>", "at": <seconds>}')
-        if name != chat_session():
-            return _err(400, "only a line of the chat session can be replied to")
-        if text.lstrip().startswith("/"):
-            return _err(400, "a command cannot be a reply to a line")
-        if isinstance(raw, dict) and "ready" in raw:   # a tap on a ready row: the message is the turn that names the line (outbox.READY_TAP)
-            ready = raw["ready"]
-            if isinstance(ready, bool) or not isinstance(ready, int) or not 0 < ready < 10**11 or not OB.ready_tap_names(text, line):
-                return _err(400, 'a reply with "ready" must be the turn that names the line (outbox.READY_TAP)')
-            return {"text": line, "at": at, "ready": ready}
-        return {"text": line, "at": at}
-
-    def _ready_taps(name: str) -> dict[tuple[str, int], bool]:
-        """The turns the owner's taps on ready rows sent, by their line (text, at): True while the turn waits (held, being typed, queued), False once the
-        session has read it (chatpage.assemble). A turn that failed or was withdrawn is none: its row is a plain ready row again."""
-        out: dict[tuple[str, int], bool] = {}
-        for e in st.outbox.entries(name):
-            r = e.get("reply")
-            if r and r.get("ready") and e["state"] in (OB.HELD, OB.TYPING, OB.QUEUED, OB.DELIVERED):
-                key = (r["text"], r["at"])
-                out[key] = e["state"] != OB.DELIVERED and out.get(key, True)
-        return out
-
-    async def _enqueue(name: str, s: S.Session, text: str, names: list[str], cid: str | None, reply: dict | None = None,
-                       origin: str | None = None) -> dict | None:
-        e, created = st.outbox.add(name, text, names, cid, reply, origin)
-        if created and origin:
-            log.info("ready row sent: origin=%s session=%s ready=%s cid=%s", origin, name, (reply or {}).get("ready"), e.get("cid") or "")
+    async def _enqueue(name: str, s: S.Session, text: str, names: list[str], cid: str | None) -> dict | None:
+        e, created = st.outbox.add(name, text, names, cid)
         if created:
             st.outbox_kick.set()
             await _pump_name(name, s)   # try it now: the answer says where the message is
-        # a reply that is not a tap on a ready row removes no line: no line waits for the owner's reply (a done line is taken off by the session itself)
         return _view(name, e["id"])
 
     async def post_read(request: Request) -> Response:
@@ -731,7 +688,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     routes = [
         # the page is served at the root and at each view's path; /v3, /v3/<path>, /old and /old/<path> (addresses of before) are a 302 to the same path without the prefix
         *routes_pages.routes(settings, owners, owned, _page),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
-        *routes_chat.routes(st, settings, _live_and_sleeping, _ready_taps, _chat_doc),   # the chat entry, thread and rendered report (routes_chat.py)
+        *routes_chat.routes(st, settings, _live_and_sleeping, _chat_doc),   # the chat entry, thread and rendered report (routes_chat.py)
         *AG.routes(app_google),   # the app's native Google sign-in (appgoogle.py): nonce and google are open doors like pickup, verify is the gate's forward_auth target
         *AS.routes(app_signin),   # the Android app's sign-in (appsignin.py); /app-signin/pickup is the one path with no sign-in in front of it
         Route("/manifest.webmanifest", manifest),
@@ -755,8 +712,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_send.routes(st, _session, upload_path, _duplicate, _send_locked, lambda: LINE_PATIENCE),   # the page's send to a session (routes_send.py)
         *routes_stop.routes(st, settings, _session, _own_pane, _bang_screen, _readiness, lambda: STOP_WAIT, lambda: SEND_NOW_WINDOW),   # stop a ! command, send the waiting messages now (routes_stop.py)
         *routes_dialog.routes(st, settings, _session, _own_pane),   # the question or dialog card and its answer (routes_dialog.py)
-        *routes_outbox.routes(st, settings, upload_path, _session_named, _view, _enqueue, _reply_ref, _readiness, _release, _track, _box_kept, _box_emptied,
-                              _own_pane, _answer_dialog, _log_cleared, _is_open_ready_row, lambda: TAKE_BACK_WAIT, lambda: TAKE_BACK_LINE_WAIT,
+        *routes_outbox.routes(st, settings, upload_path, _session_named, _view, _enqueue, _readiness, _release, _track, _box_kept, _box_emptied,
+                              _own_pane, _answer_dialog, _log_cleared, lambda: TAKE_BACK_WAIT, lambda: TAKE_BACK_LINE_WAIT,
                               lambda: TAKE_BACK_LINE_POLL, lambda: LINE_PATIENCE),   # the outbox: list, a message from a page, cancel and edit (routes_outbox.py)
         Route("/api/image/{sid}/{uuid}/{i:int}/{j}", image),
         Route("/api/file-image/{sid}/{uuid}/{i:int}/{k:int}", file_image),
@@ -770,9 +727,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Mount("/static", static_app, name="static"),
     ]
 
-    _ready_auto_tick, ready_auto_loop = RL.ready_loop(st, settings, _chat_doc, _ready_taps, _reply_ref, _enqueue, _live_and_sleeping, lambda: READY_AUTO_TICK)   # the ready-auto loop (readyloop.py)
+    handoff_cache: dict = {}
 
-    _, strip_shadow_task = SSH.strip_shadow_loop(st, settings, _live_and_sleeping)   # the shadow run of the new strip (stripshadow.py), off by default
+    def _handoff_rows() -> list[dict] | None:
+        # the chat session's strip rows, read with no page open: the handoff loop's input (handoff.py). None when no chat session is set.
+        from . import chatcausal as CC     # here, not at the top: chatcausal builds on chatkeep, which imports the chat page
+        name = chat_session()
+        if not name:
+            return None
+        sess = next((x for x in _live_and_sleeping() if x.name == name), None)
+        return SS.rows(sess, settings.projects_dir, settings.sala_state_dir, time.time(), handoff_cache, CC._FACTS, CC._LOCK)
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
@@ -780,19 +744,16 @@ def create_app(settings: Settings | None = None) -> Starlette:
         await bring_up_shell(settings)
         sender = asyncio.create_task(outbox_loop())   # the outbox's sender: releases what the pages sent, in order, when a pane can take it
         vouch_task = asyncio.create_task(vouch_loop(st, settings))   # the said-vouch loop (vouchloop.py)
-        ready_task = asyncio.create_task(ready_auto_loop())
-        shadow_task = asyncio.create_task(strip_shadow_task())
+        handoff_task = asyncio.create_task(HO.handoff_loop(st, settings, _handoff_rows, sala_setting, chat_name,
+                                                           lambda project: HO.client_post(_stackshot_get_cmd(), project)))   # the move-list handoff (handoff.py)
         yield
         st.shutting_down.set()
         st.outbox_kick.set()
         st.vouch_stop.set()
-        st.ready_stop.set()
-        ready_task.cancel()
+        st.handoff_stop.set()
+        handoff_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
-            await ready_task
-        shadow_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await shadow_task
+            await handoff_task
         vouch_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await vouch_task
@@ -814,8 +775,6 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.canvas_reader = st.canvas_reader
     app.state.schedules = st.schedules
     app.state.outbox = st.outbox
-    app.state.ready_auto_tick = _ready_auto_tick
-    app.state.ready_marker = st.ready_marker
     app.state.app_signin = app_signin
     app.state.app_google = app_google
     app.state.account = account

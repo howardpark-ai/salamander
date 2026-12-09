@@ -42,11 +42,29 @@ window.SalaThreadLayer = (() => {
     if (k < 0) {
       // a page with no message and more before it says nothing about what is held
       if (!next.length && !page.start && held.before !== null) return held;
-      return whole;
+      return keepPinned(held, whole);
     }
     const i = at.get(next[k].uuid);
-    if (i < k || (i === k && page.start)) return whole;   // the page reaches as far back as what is held, or further
-    return { items: held.items.slice(0, i - k).concat(next), before: held.before, start: held.start };
+    if (i < k || (i === k && page.start)) return keepPinned(held, whole);   // the page reaches as far back as what is held, or further
+    // what is held before the page, but not a message the page names itself (a reply the thread now pins at the bottom was held in its own place before)
+    const named = new Set(next.map((m) => m.uuid));
+    return keepPinned(held, { items: held.items.slice(0, i - k).filter((m) => !named.has(m.uuid)).concat(next), before: held.before, start: held.start });
+  }
+
+  // A reply the thread pins at the bottom (`pinned`: older than the page, or pressed, and not drawn yet; chatthread.py) stays where it was drawn for as long as this
+  // thread is open: once the page has drawn and reported it the server stops sending it, and it must not vanish from the screen then. Put back after the message
+  // that stood before it.
+  function keepPinned(held, merged) {
+    const have = new Set(merged.items.map((m) => m.uuid));
+    const lost = held.items.filter((m) => m.pinned && !have.has(m.uuid));
+    if (!lost.length) return merged;
+    const items = merged.items.slice();
+    for (const p of lost) {
+      let pos = -1;
+      for (let j = held.items.findIndex((m) => m.uuid === p.uuid) - 1; j >= 0 && pos < 0; j--) pos = items.findIndex((m) => m.uuid === held.items[j].uuid);
+      items.splice(pos < 0 ? items.length : pos + 1, 0, p);
+    }
+    return { ...merged, items };
   }
 
   // `items` with the message a Search result named (`hit`, fetched on its own: the thread keeps it back, or it is of an earlier transcript) put where its
