@@ -42,7 +42,7 @@ def test_the_icons_are_centred_on_the_tabs_and_the_question_mark(served, browser
 @pytest.mark.parametrize("size", SIZES)
 @pytest.mark.parametrize("advanced", [False, True], ids=["advanced-off", "advanced-on"])
 def test_with_no_strip_the_icons_are_centred_in_the_row(served, browser, monkeypatch, size, scheme, advanced):
-    open_at(browser, served, monkeypatch, "/v3/overview", size, scheme, ready="", advanced=advanced)
+    open_at(browser, served, monkeypatch, "/v3/overview", size, scheme, ready="", advanced=advanced, chat=None)
     assert wait_for(browser, "document.body.classList.contains('overview-open') && document.getElementById('v3-bar').classList.contains('v3-nostrip')", 15.0)
     steady(browser, "#v3-bar")
     m = browser.evaluate(CENTRES)

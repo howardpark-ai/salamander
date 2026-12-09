@@ -547,9 +547,16 @@ function chatSync() {
   document.body.classList.toggle("chat-session", flagged);
   document.body.classList.toggle("chat-kept-on", flagged && chatView.kept);
   const strip = $("#chat-strip"), was = !strip.hidden, on = flagged && chatEntryOn();
-  strip.hidden = !on;
-  if (!on) $("#chat-strip-wait").hidden = true;
-  if (on) { paintChatStrip(); if (!was) loadChatMarks(); }
+  strip.hidden = !on;   // the kept-back switch is the chat view's own
+  // the two lists in the bar (#chat-strip-wait) are the shell's: drawn on every page while the chat session is configured, from the one api/chat read
+  if (chatEntryOn()) paintChatStrip(); else if (chatView.ui) paintChatWait();
+  if (on && !was) loadChatMarks();
+  const bar = $("#v3-bar");
+  if (bar && chatView.data !== null) {   // with a chat session set the strip is on every page; with none, the bar holds the buttons alone where the chat pane has no box (v3-bar.js)
+    bar.classList.toggle("v3-strip-global", chatEntryOn());
+    const pane = $("#chat-pane");
+    bar.classList.toggle("v3-nostrip", !chatEntryOn() && !!pane && pane.getClientRects().length === 0);
+  }
   if (window.SalaThreadLayer) SalaThreadLayer.sync();   // chatlayer.js (absent only while its file is being asked for again after a failed load)
 }
 // the strip's pieces are made once; a read changes their text
@@ -649,7 +656,7 @@ function chatTabKeys(e) {
 function paintChatWait() {
   const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [];
   const open = chatView.waitOpen;
-  $("#chat-strip-wait").hidden = !(chatSelected() && chatEntryOn());   // never by the counts: the bar and both tabs are there at 0 too; only another session hides it (as chatSync does)
+  $("#chat-strip-wait").hidden = !chatEntryOn();   // never by the counts: the bar and both tabs are there at 0 too, on every page; only no chat session hides it
   u.wait.hidden = !(open && chatView.waitTab === "move");
   const group = chatGroupName(d.group);
   u.moveLine.textContent = tl("chat.strip.line", { n, group });
@@ -727,8 +734,18 @@ function chatBackRow(m, now, oldestHeld = null) {
     const show = () => pressHeld(m);
     row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) show(); });
     row.addEventListener("keydown", (e) => { if (e.target === row && !e.isComposing && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(); } });
+  } else {
+    // the strip is on every page: a press on a line that has no press of its own, off its links and buttons, opens the chat (where the session's thread is) from any other page
+    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) chatGoChat(); });
   }
   return row;
+}
+// from a page that is not the chat view: close the open list and open the chat view, where the chat session's thread and its held reply are
+function chatGoChat() {
+  if (chatSelected() || !chatEntryOn()) return;
+  chatView.waitOpen = false;
+  paintChatWait();
+  go(V3 ? "#chat" : "#s=" + encodeURIComponent(chatView.data.session), { push: true });
 }
 // A row of the computed strip carries its own `state`: open and working are both "working", arrived (the answer is written, not drawn yet; so are deliver-now and answer-ready, which have no words of their own yet) and stuck are their own words, closed is the short "answered" line;
 // Its answer-ready line is "held": the words "Reply ready", the reply's first words, and a press on the oldest one (pressHeld).
@@ -744,7 +761,7 @@ function pressHeld(m) {
   chatView.confirming.add(key);
   u.onitNote.textContent = "";
   fetch("api/chat/press", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }) })
-    .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); })
+    .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); chatGoChat(); })   // the reply is drawn in the chat view: from another page the press takes him there
     .catch(() => { u.onitNote.textContent = tl("chat.onit.pressFail"); })
     .finally(() => {
       chatView.confirming.delete(key);
@@ -844,7 +861,7 @@ function paintChatStrip() {
   u.swText.textContent = tl("chat.kept.toggle", { name: d.name });
   u.countEl.textContent = tl(d.keptTodayFloor ? "chat.kept.floor" : "chat.kept.count", { n: (d.keptLines ?? d.keptToday) | 0 });
 }
-SalaI18n.onChange(() => { if (chatEntryOn()) { paintChatEntry(); if (!$("#chat-strip").hidden) { chatView.drawn = ""; paintChatStrip(); } } });
+SalaI18n.onChange(() => { if (chatEntryOn()) { paintChatEntry(); chatView.drawn = ""; paintChatStrip(); } });
 
 /* ---------- sidebar ---------- */
 let rolesNote = "";

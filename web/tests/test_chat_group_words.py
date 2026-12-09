@@ -327,7 +327,7 @@ def test_the_served_name_is_drawn_as_text_only_and_the_group_reaches_the_strip_t
         assert not re.search(r"innerHTML|insertAdjacentHTML|outerHTML|document\.write", fn), head
     assert len(re.findall(r"chatGroupName\(", APP_JS)) == 3          # its definition and the two painters (the entry's call, the pinned line's)
     # the one language hook repaints both when the language changes, and every read of api/chat paints them again (a changed served group)
-    assert "paintChatEntry(); if (!$(\"#chat-strip\").hidden) { chatView.drawn = \"\"; paintChatStrip(); }" in APP_JS
+    assert "paintChatEntry(); chatView.drawn = \"\"; paintChatStrip();" in APP_JS
     assert "function chatMarks(d)" in APP_JS and "else paintChatEntry();" in body_of(APP_JS, "function chatMarks(d)")
 
 

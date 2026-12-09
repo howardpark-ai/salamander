@@ -206,17 +206,16 @@ def test_on_a_touch_screen_every_row_and_its_title_button_give_a_44px_target(ser
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_minute_refresh_leaves_the_strip_hidden_on_another_session(served, browser, monkeypatch, size):
+def test_the_minute_refresh_keeps_the_pinned_lists_on_another_session_and_hides_the_kept_row(served, browser, monkeypatch, size):
     open_pin(browser, served, monkeypatch, size, waiting=[])
     assert wait_for(browser, f"!{PIN}.hidden", 10.0)
     # another session is the open one (a name no session has): the page's own test for "this is the chat session" says no
     assert browser.evaluate("state.selected = 'no-such-session'; chatSelected()") is False
-    browser.evaluate(f"{PIN}.hidden = false; refreshChatOnit(); ''")        # force the strip showing, then the 60 s timer's own function runs
-    assert browser.evaluate(f"{PIN}.hidden"), "the refresh must not draw the strip over another session"
-
+    browser.evaluate("refreshChatOnit(); ''")        # the 60 s timer's own function
+    assert not browser.evaluate(f"{PIN}.hidden"), "the lists are the shell's: the refresh keeps them on every page"
 
 @pytest.mark.parametrize("size", SIZES)
-def test_another_session_has_no_line_and_its_thread_starts_at_the_top_of_the_pane(served, browser, monkeypatch, size):
+def test_another_session_has_the_bars_lines_and_its_thread_starts_at_the_top_of_the_pane(served, browser, monkeypatch, size):
     long_thread(served, pairs=3)
     open_page(browser, served, monkeypatch, size, api_chat(session="demo-someone-else", waiting=moves()), chat="demo-someone-else")
     assert wait_for(browser, "!!(chatView.data && chatView.data.configured)", 8.0)   # the read of api/chat is in (v3 keeps the entry hidden)
@@ -226,7 +225,7 @@ def test_another_session_has_no_line_and_its_thread_starts_at_the_top_of_the_pan
       chat = document.querySelector('#chat').getBoundingClientRect(), strip = document.querySelector('#chat-strip');
       return { pinHidden: p.hidden, pinRects: p.getClientRects().length, pinH: p.getBoundingClientRect().height, stripHidden: strip.hidden, cls: document.body.classList.contains('chat-session'),
                gap: Math.round(chat.top - pane.top + document.querySelector('#chat-pane').scrollTop), buttons: document.querySelectorAll('#chat-strip-wait button').length }; })()""")
-    assert s == {"pinHidden": True, "pinRects": 0, "pinH": 0, "stripHidden": True, "cls": False, "gap": 0, "buttons": 0}, s
+    assert not s["pinHidden"] and s["pinRects"] > 0 and s["stripHidden"] and not s["cls"] and s["gap"] == 0 and s["buttons"] >= 2, s     # the pinned lists are the bar's, drawn here too; the thread is the plain one
 
 
 # ── no sideways scroll ───────────────────────────────────────────────────────
