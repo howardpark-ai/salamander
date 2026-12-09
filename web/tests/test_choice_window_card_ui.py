@@ -5,7 +5,8 @@ idle (or whose status is unknown), slower, and draws a card only when the pane s
   - an idle session whose pane shows a window gets the card, at once and again when the window changes;
   - when the window is closed the card goes, and an idle session whose pane shows nothing gets no card and the thread is told nothing
     (SalaQuestionCard.standing() stays undefined: no "the Terminal tab answers it" line under an open question);
-  - a session that is busy is never asked;
+  - a session that is busy is asked too (slowly): a permission dialog can open while the registry still says busy, and its card shows; a busy
+    session whose pane shows none gets no card;
   - a registry-less answer: when api/s/<pid>/dialog says 404, the page asks again with the session's tmux name (`?name=`).
 Runs in a headless Chromium when one is installed (conftest.py: `served`, `browser`), else is skipped; GitHub CI runs it. All names are invented."""
 
@@ -69,10 +70,15 @@ def test_a_404_is_asked_again_with_the_sessions_tmux_name(served, browser, monke
 
 
 @pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
-def test_a_busy_session_is_never_asked(served, browser, monkeypatch):
-    open_view(browser, served, monkeypatch, choice(3))
-    assert wait_for(browser, "!!document.querySelector('#chat')", 20.0)
-    time.sleep(1.5)
-    assert browser.evaluate("window.__gets.length") == 0
-    assert browser.evaluate("!document.querySelector('#v3-choice > .q-card')")
+def test_a_busy_session_whose_pane_shows_a_dialog_gets_the_card(served, browser, monkeypatch):
+    open_view(browser, served, monkeypatch, choice(2))
+    assert wait_for(browser, "!!document.querySelector('#v3-choice > .q-card')", 20.0)
+    assert browser.evaluate("window.__gets.length") >= 1
 
+
+@pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
+def test_a_busy_session_whose_pane_shows_nothing_gets_no_card(served, browser, monkeypatch):
+    open_view(browser, served, monkeypatch, None)
+    assert wait_for(browser, "window.__gets.length >= 1", 20.0)
+    assert browser.evaluate("!document.querySelector('#v3-choice > .q-card')")
+    assert browser.evaluate("window.SalaQuestionCard.standing() === undefined")

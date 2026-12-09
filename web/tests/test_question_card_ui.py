@@ -6,7 +6,7 @@ The rules held here, on the v3 page (the card is drawn in the box `#v3-choice`, 
     language, when the pane's button is Next), and a Cancel; the options are not a numbered list;
   - one tap on a button sends that option's number with the words of the question; ticking boxes and tapping Send sends the picks, in order; Cancel sends esc;
   - when the pane shows no question the card is gone;
-  - a session that does not wait has no card: a session whose status is "busy" gets none even when its dialog would answer one, its box stays hidden and no request goes out;
+  - a session whose status is "busy" is asked at the idle pace: when its pane shows a dialog it gets the card, when the pane shows none its box stays hidden;
   - every tap target is at least 44 px tall;
   - NO SIDEWAYS SCROLL, at 1280, 390, 360 and 320 px, with long words, a long address and a long list of options: the page, the pane, the thread, the card and
     everything in it are never wider than the window, and nothing in the card scrolls by its own overflow.
@@ -17,7 +17,6 @@ Runs in a headless Chromium when one is installed (conftest.py: `served`, `brows
 from __future__ import annotations
 
 import json
-import time
 
 import pytest
 
@@ -106,13 +105,19 @@ def test_the_card_goes_when_the_pane_shows_no_question(served, browser, monkeypa
     assert wait_for(browser, f"!document.querySelector('{CARD}')", 10.0)
 
 
-# A session whose status is "busy" has no card even when its dialog would answer one: dialogcard.js's modeOf gives it no mode, so nothing polls the dialog.
-# Waits past the slowest poll (the idle pace, 5 s), so a card that would be drawn has been.
+# A session whose status is "busy" is asked at the idle pace (dialogcard.js's modeOf): a dialog that opens under a busy row (a subagent's permission
+# prompt) gets its card, and a busy session whose pane shows none keeps its box hidden.
 @pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
-def test_a_session_that_is_busy_has_no_card(served, browser, monkeypatch):
+def test_a_session_that_is_busy_gets_the_card_of_its_dialog(served, browser, monkeypatch):
     open_v3(browser, served, monkeypatch, (390, 844), choice(2))
+    assert wait_for(browser, "document.querySelectorAll('#v3-choice > .q-card').length === 1", 20.0)
+    assert browser.evaluate("window.__gets.length") >= 1
+
+
+@pytest.mark.parametrize("served", [{"status": "busy"}], indirect=True)
+def test_a_session_that_is_busy_with_no_dialog_has_no_card(served, browser, monkeypatch):
+    open_v3(browser, served, monkeypatch, (390, 844), None)
     assert wait_for(browser, "document.getElementById('v3-choice') !== null", 20.0)
-    time.sleep(7.0)
+    assert wait_for(browser, "window.__gets.length >= 1", 20.0)
     assert browser.evaluate("document.querySelectorAll('#v3-choice > .q-card').length") == 0
     assert browser.evaluate("document.getElementById('v3-choice').hidden")
-    assert browser.evaluate("window.__gets.length") == 0

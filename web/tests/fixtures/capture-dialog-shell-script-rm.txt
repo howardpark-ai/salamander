@@ -1,0 +1,24 @@
+● Agent(Clean up the scratch checkout)
+  ⎿  Running in the background
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+
+   R=/tmp/example/scratch/checkout; cd $R && rm -f docs/draft.md && git status --short
+   Remove the scratch checkout's draft
+
+ This command passes a shell -c script that runs rm, and Claude Code could not check the script for dangerous removals. Approve only if you
+ have read the script.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel · Tab to amend · ctrl+e to explain
+
+✻ Gusting…
+
+  ⏵⏵ bypass permissions on · 2 background tasks · esc to interrupt · ↓ to manage
+
+  ● main
+  ◯ general-purpose  Removing the scratch checkout                                                                  1m 2s · ↓ 3.1k tokens
