@@ -1,4 +1,4 @@
-"""The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/thread and POST /api/chat/rendered.
+"""The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/thread, POST /api/chat/rendered and POST /api/chat/press.
 
 `routes(st, settings, live_and_sleeping, ready_taps, chat_doc)` takes the shared state as `st`. `live_and_sleeping`, `ready_taps` and `chat_doc` are
 helpers of create_app that stay there, because the lifespan loop `_ready_auto_tick` (readyloop.py) and `outbox_post` use `_chat_doc` too. The handlers moved word for
@@ -14,6 +14,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from . import chatcausal as CC
 from . import chatpage as CP
 from . import chatrendered as RN
 from . import chatthread as CTH
@@ -63,6 +64,53 @@ def routes(st, settings, live_and_sleeping, ready_taps, chat_doc) -> list[Route]
             return _err(500, "the log could not be written")
         return JSONResponse({"ok": True, "written": n})
 
+    async def api_chat_press(request: Request) -> Response:
+        # a press on the answer-ready line (chatcausal.py, HOLD AND PRESS): the held reply it names is drawn at the bottom of the chat. Nothing is sent to the session, and
+        # nothing here says the reply was delivered: the page's own report (POST /api/chat/rendered) does. Same guards as the report. The session is the configured one.
+        if _cross_origin(request):
+            return _err(403, "cross-origin request refused")
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return _err(415, "chat/press takes application/json")
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > 4096:
+                return _err(413, "body too large")
+        try:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):
+            return _err(400, "body must be JSON")
+        uuid = body.get("uuid") if isinstance(body, dict) else None
+        if not isinstance(uuid, str) or not RN.ID_RE.fullmatch(uuid):
+            return _err(400, "uuid is the id of the held reply")
+        name = chat_session()
+        if not name:
+            return _err(404, "no chat session is set")
+        if not st.press_rate.take():
+            return _err(429, "too many presses; try again in a minute")
+        rows = await run_in_threadpool(live_and_sleeping)
+        sess = next((x for x in rows if x.name == name), None)     # a sleeping or dead session is found too: a press reads the transcript, never the process
+        path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
+        owner = owner_name()
+
+        def work() -> tuple[int, dict]:
+            if uuid in CC.pressed(settings.sala_state_dir):
+                return 200, {"ok": True, "pressed": uuid, "again": True}      # pressed already; drawn once the page reports it
+            queue = CC.held(path, owner, settings.sala_state_dir)
+            at = next((i for i, g in enumerate(queue) if uuid in g), None)
+            if at is None:
+                return 404, {"ok": False, "error": "that reply is not held (it was drawn, or it never was)"}
+            if at > 0:
+                return 409, {"ok": False, "error": "an older reply is held first", "oldest": sorted(queue[0])[0]}
+            CC.press(settings.sala_state_dir, queue[0])
+            return 200, {"ok": True, "pressed": uuid}
+
+        try:
+            code, doc = await run_in_threadpool(work)
+        except OSError:
+            return _err(500, "the press could not be written")
+        return JSONResponse(doc, status_code=code, headers={"Cache-Control": "no-store"})
+
     async def api_chat_thread(request: Request) -> Response:
         # the chat session's own thread (chatthread.py): read-only. The session is the one SALA_CHAT_SESSION names and no other (nothing of the request names a
         # session), found as GET /api/chat finds it, among the live and sleeping ones; with none set, that route's empty answer
@@ -95,7 +143,7 @@ def routes(st, settings, live_and_sleeping, ready_taps, chat_doc) -> list[Route]
         try:
             doc = await run_in_threadpool(lambda: CTH.answer(
                 name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
-                host=host, cache=st.thread_cache, rest=rest, hold=hold()))
+                host=host, cache=st.thread_cache, rest=rest, hold=hold(), state_dir=settings.sala_state_dir))
         except TR.BadCursor as e:
             return _err(400, str(e))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
@@ -104,4 +152,5 @@ def routes(st, settings, live_and_sleeping, ready_taps, chat_doc) -> list[Route]
         Route("/api/chat", api_chat),
         Route("/api/chat/thread", api_chat_thread),
         Route("/api/chat/rendered", api_chat_rendered, methods=["POST"]),
+        Route("/api/chat/press", api_chat_press, methods=["POST"]),
     ]

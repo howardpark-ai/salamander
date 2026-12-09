@@ -31,6 +31,7 @@ none itself):
                                   report back: [{text, at: when first set}], motion.py); with no
                                   session set just {configured: false} (read-only; it sends nothing, the composer uses /api/s/<pid>/send)
   POST /api/chat/rendered         the page's report of what the chat view put on a visible screen (chatrendered.py): {"items": [{"id", "kind", "text"}, ...]}
+  POST /api/chat/press            a press on the answer-ready line (chatcausal.py): {"uuid"} of the held reply; it draws at the bottom of the chat and sends the session nothing
                                   (a row: {"kind": "row", "at", "text"}), at most 100 and 64 KB -> {"ok": true, "written": n}; each message once for the
                                   configured chat session (never named by the body) in <sala state>/chat-rendered.log. 404 with no chat session, 400 for a bad
                                   body, 413 too large, 429 over 60 reports a minute, 403 cross-origin, 415 without application/json

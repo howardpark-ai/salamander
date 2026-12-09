@@ -249,7 +249,9 @@ def test_a_deliver_now_row_is_never_due_a_handoff():
 
 def test_the_shape_carries_the_new_fields_only_when_set():
     [ready] = [SSRC.shape(r) for r in SP.project(held(), at(7))]
-    assert ready == {"text": "row A", "state": "answer-ready", "why": "", "at": int(at(6)), "sent": int(at(0)), "reply_head": "Found the slow test."}
+    assert ready == {"text": "row A", "state": "answer-ready", "why": "", "at": int(at(6)), "sent": int(at(0)), "reply_head": "Found the slow test.",
+                     "answer": ready["answer"]}      # the held reply's uuid: what a press names (test_chat_press.py)
+    assert ready["answer"]
     [due] = [SSRC.shape(r) for r in SP.project(held(), at(6 + DAY))]
     assert due["due_handoff"] is True and due["state"] == "answer-ready"
     [working] = [SSRC.shape(r) for r in SP.project(one(), at(5.5))]
@@ -259,10 +261,10 @@ def test_the_shape_carries_the_new_fields_only_when_set():
     assert {"l1", "l2"} <= {r.message for r in SSRC.cap(closed + live)}                      # both are live rows: kept before closed ones
 
 
-def test_the_page_maps_both_new_states_to_the_arrived_look():
+def test_the_page_maps_both_new_states_to_their_look():
     js = (STATIC / "app.js").read_text(encoding="utf-8")
     line = next(x for x in js.splitlines() if x.startswith("const BACK_COMPUTED"))
-    assert '"deliver-now": "arrived"' in line and '"answer-ready": "arrived"' in line
+    assert '"deliver-now": "arrived"' in line and '"answer-ready": "held"' in line      # held: the "Reply ready" pill, the reply's words, a press on the oldest
     assert 'BACK_COMPUTED[m.state] || "working"' in js                # an unknown state still draws, as Working
 
 

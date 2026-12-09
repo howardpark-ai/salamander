@@ -410,9 +410,10 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
         if path is not None:
             midnight = CT.day_start_ms(now_ms, zone)
             strict = status in ("busy", "waiting")
+            from . import chatcausal as CC     # here, not at the top: chatcausal builds on chatkeep, which imports this module
             try:
                 st = path.stat()
-                stamp = (st.st_size, st.st_mtime_ns, midnight, strict, owner, CFG.chat_causal())
+                stamp = (st.st_size, st.st_mtime_ns, midnight, strict, owner, CFG.chat_causal(), CC.pressed_stamp(rendered_dir) if CFG.chat_causal() else None)
             except OSError:
                 stamp = None
             hit = counts.get(str(path))
@@ -420,8 +421,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 kept_today, floor, kept_lines, asks = hit[1], hit[2], hit[3], hit[4]
             elif stamp is not None:
                 turns, reached = CT.read_turns(path, now_ms, zone, strict)
-                from . import chatcausal as CC     # here, not at the top: chatcausal builds on chatkeep, which imports this module
-                draw = CC.draw(path, owner)      # the causal rule's replies (chatcausal.py): a turn drawn by it is no kept line; empty with the switch off
+                draw = CC.draw(path, owner, state_dir=rendered_dir)      # the causal rule's replies (chatcausal.py): a turn drawn by it is no kept line; empty with the switch off
                 kept_today, floor = CT.kept_today(turns, owner, midnight, draw=draw), not reached
                 kept_lines = CT.kept_today(turns, owner, midnight, with_taken=True, draw=draw)
                 if len(counts) > 8:

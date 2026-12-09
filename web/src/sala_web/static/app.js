@@ -687,22 +687,37 @@ function chatExactText(seconds, now) {
 // a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text, or with the board
 // item the line names (`item`, as the server resolved it: id and address) the same id label and link as a row of the first list; then, at the end of the same line, since when
 // (relTime of `at`), in the tone of its age. The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
-const BACK_STATE_WORD = { working: "chat.onit.working", ready: "chat.onit.ready", arrived: "chat.onit.arrived", stuck: "chat.onit.stuck", answered: "chat.onit.answered" };
-function chatBackRow(m, now) {
+const BACK_STATE_WORD = { held: "chat.onit.ready", working: "chat.onit.working", ready: "chat.onit.ready", arrived: "chat.onit.arrived", stuck: "chat.onit.stuck", answered: "chat.onit.answered" };
+function chatBackRow(m, now, oldestHeld = null) {
   const row = chatWaitRow({ subject: m.text, id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
   row.classList.add("back-row");
   row.line = m;
   row.meta = el("span", { class: "wait-meta" });
   row.wline.append(row.meta);
   const state = chatBackState(m), tapped = state === "ready" && m.tapped === true;
+  if (state === "held") {
+    // an answer-ready line of a computed row: the reply's first words (set as text: a reply may hold markup) and, on the oldest held one only, a press that draws the reply
+    // at the bottom of the chat (pressHeld). The others wait for it.
+    row.classList.add("held");
+    if (typeof m.reply_head === "string" && m.reply_head) row.append(el("div", { class: "back-head", text: m.reply_head }));
+  }
+  const pressable = state === "held" && !!m.answer && m === oldestHeld;
+  if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
   if (state === "ready") row.classList.add(tapped ? "tapped" : "ready");
-  row.wline.append(el("span", { class: "back-state " + (tapped ? "tapped" : state), ...tx(tapped ? "app.wait.state" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
+  row.wline.append(el("span", { class: "back-state " + (tapped ? "tapped" : state === "held" ? "ready" : state),...tx(tapped ? "app.wait.state" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
   paintBackRow(row, now);
   chatExactPress(row);
   if (tapped) {
     const cancel = el("button", { type: "button", class: "tap-cancel", ...tx("app.wait.cancel") });
     cancel.addEventListener("click", () => { const d = chatView.data || {}; if (d.session) SalaWaiting.cancelTap(d.session, m.text, m.at); });
     row.wline.append(cancel);
+  }
+  if (pressable) {
+    row.setAttribute("role", "button");
+    row.setAttribute("tabindex", "0");
+    const show = () => pressHeld(m);
+    row.addEventListener("click", (e) => { if (!(e.target.closest && e.target.closest("a, button"))) show(); });
+    row.addEventListener("keydown", (e) => { if (e.target === row && !e.isComposing && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); show(); } });
   }
   if (state === "ready" && !tapped) {
     // a ready line is pressed as a whole (the board item's link and a title button keep their own press); Enter and Space on the row itself act as a press.
@@ -717,11 +732,27 @@ function chatBackRow(m, now) {
 }
 // a stored line is "working", or "ready" once its session marked it (api/chat `ready`, epoch seconds). A computed row (SALA_WEB_STRIP_SOURCE=facts) carries its own
 // `state`: open and working are both "working", arrived (the answer is written, not drawn yet; so are deliver-now and answer-ready, which have no words of their own yet) and stuck are their own words, closed is the short "answered" line;
-// a computed row is never "ready" and never tapped
-const BACK_COMPUTED = { open: "working", working: "working", arrived: "arrived", "deliver-now": "arrived", "answer-ready": "arrived", stuck: "stuck", closed: "answered" };
+// a computed row is never "ready" and never tapped. Its answer-ready line is "held": the words "Reply ready", the reply's first words, and a press on the oldest one (pressHeld).
+const BACK_COMPUTED = { open: "working", working: "working", arrived: "arrived", "deliver-now": "arrived", "answer-ready": "held", stuck: "stuck", closed: "answered" };
 function chatBackState(m) {
   if (typeof m.state === "string") return BACK_COMPUTED[m.state] || "working";
   return Number.isInteger(m.ready) && m.ready > 0 ? "ready" : "working";
+}
+// a press on the oldest answer-ready line draws its held reply at the bottom of the chat: POST api/chat/press names the reply; the session is sent nothing (no turn, no outbox).
+// The press is not the delivery: the line leaves the strip when the page has drawn the reply and reported it (chatrendered.js), so after the press the thread and the strip are read again.
+function pressHeld(m) {
+  const d = chatView.data || {}, u = chatView.ui, key = JSON.stringify(["press", m.answer]);
+  if (!d.session || !m.answer || chatView.confirming.has(key)) return;
+  chatView.confirming.add(key);
+  u.onitNote.textContent = "";
+  fetch("api/chat/press", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }) })
+    .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); })
+    .catch(() => { u.onitNote.textContent = tl("chat.onit.pressFail"); })
+    .finally(() => {
+      chatView.confirming.delete(key);
+      if (window.SalaThreadLayer) SalaThreadLayer.refresh();
+      loadChatMarks();
+    });
 }
 // a tap on a ready row sends the session a NEW turn through the outbox, as the composer does (queued while the session is busy): its title and the time the row became ready,
 // then English words for the model (waiting.js readyTapText). The turn is drawn only as a short muted bubble (tapBubble). Nothing was written ahead: the session answers from live reads, at the bottom of the chat.
@@ -826,7 +857,9 @@ function paintChatStrip() {
       u.waitList.append(note);
     }
     const now = Date.now();
-    u.onitList.replaceChildren(...(d.motion || []).map((m) => chatBackRow(m, now)));
+    const held = (d.motion || []).filter((m) => m.state === "answer-ready" && m.answer);
+    const oldestHeld = held.length ? held.reduce((a, b) => ((b.at || 0) < (a.at || 0) ? b : a)) : null;   // held one at a time, oldest first
+    u.onitList.replaceChildren(...(d.motion || []).map((m) => chatBackRow(m, now, oldestHeld)));
   }
   paintChatWait();
   for (const [box, top] of scrolls) if (top && !box.hidden && box.scrollTop !== top) box.scrollTop = top;
