@@ -98,7 +98,13 @@ SALA_EXIT_TERM_WAIT=1 SALA_EXIT_KILL_WAIT=1; export SALA_EXIT_TERM_WAIT SALA_EXI
 end_stuck_claude "$IDA" sala-test-a "$PB"; rc=$?
 [ "$rc" = 1 ] && has "$STUCK_WHY" "is not the claude under pane" && alive "$PA" && alive "$PB" && ok "another pane's claude pid: refused ($STUCK_WHY)" || bad "other pane's pid ($rc): $STUCK_WHY"
 $T new-session -d -s sala-test-z -c "$HOME"; $T send-keys -t sala-test-z "$HOME/anc/claude -c 'import time; time.sleep(600)'" Enter
-ZP=$($T display -p -t "=sala-test-z:" '#{pane_pid}'); ZC=""; for _ in 1 2 3 4 5 6 7 8 9 10; do ZC=$(pgrep -P "$ZP" 2>/dev/null | head -1); [ -n "$ZC" ] && break; sleep 1; done
+# the pane's shell can run a short helper (run-parts, say) before the python starts: take the child whose comm is claude, not the first child
+ZP=$($T display -p -t "=sala-test-z:" '#{pane_pid}'); ZC=""
+for _ in $(seq 40); do
+    for c in $(pgrep -P "$ZP" 2>/dev/null); do zc=""; { read -r zc < "/proc/$c/comm"; } 2>/dev/null; [ "$zc" = claude ] && { ZC=$c; break; }; done
+    [ -n "$ZC" ] && break; sleep 0.5
+done
+[ -n "$ZC" ] || bad "named-claude python: no child of the pane's shell (pid $ZP) is named claude after 20 s (children: $(pgrep -P "$ZP" 2>/dev/null | tr '\n' ' '))"
 SPIDS+=("$ZC"); zcomm=""; { read -r zcomm < "/proc/${ZC:-0}/comm"; } 2>/dev/null
 end_stuck_claude "$($T display -p -t "=sala-test-z:" '#{pane_id}')" sala-test-z "$ZC"; rc=$?
 [ "$zcomm" = claude ] && [ "$rc" = 1 ] && has "$STUCK_WHY" "binary" && alive "$ZC" && ok "a process named claude whose binary is not a Claude Code install: refused, still running ($STUCK_WHY)" || bad "named-claude python ($rc, comm '$zcomm'): $STUCK_WHY"
