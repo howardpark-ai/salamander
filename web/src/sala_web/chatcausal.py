@@ -1,6 +1,6 @@
 """The causal visibility rule of the chat (stage G4b-2): which replies of a turn the owner did not start the chat draws, besides the ones it always drew.
 
-THE RULE. With SALA_WEB_CHAT_CAUSAL=on (config.chat_causal; default off) a reply draws in the chat when
+THE RULE. A reply draws in the chat when
 
   1. the owner started its turn (or spoke into it): as before, no gate;
   2. it is a reply of a scheduled turn, or opens with the owner's mark `[for <owner>]`: as before, no gate (the mark stays the optional urgent mark: it draws at
@@ -20,7 +20,7 @@ message opens the gate. The class of a message comes from the strip's projection
 yet) is a "pre-answer", any other an "answer". The Stop hook's record (replyclass.py, lib/hook.sh) is still written and its `background` field is kept; this rule does
 not read it. A class that cannot be read leaves the gate open.
 
-ARRIVED ROWS (the rule stated). An arrived row is a computed row whose notice has landed but whose answering reply is not yet drawn. With the switch on, the
+ARRIVED ROWS (the rule stated). An arrived row is a computed row whose notice has landed but whose answering reply is not yet drawn. The
 digesting reply draws once (when the gate lets it, or at the owner's next message) and the row closes; a notice that landed in another turn makes no row, and its
 reply is hidden as before.
 
@@ -33,7 +33,7 @@ A press is never a delivery: the line leaves the panel only when the chat-render
 page has not drawn yet is still an answer-ready line. The press reads the transcript and the logs and never the session, so a dead or asleep session's held reply
 can be pressed too (the line does not wait for a process).
 
-FAILURE. Reading the facts or the transcript fails: no reply is drawn by this rule (the chat is as with the switch off), logged at most once a minute. Reading a
+FAILURE. Reading the facts or the transcript fails: no reply is drawn by this rule (the chat is as if the rule were not there), logged at most once a minute. Reading a
 class fails: the gate is open. Switch off: `draw` returns an empty set at once and nothing else in the chat changes (every reader takes the set as an optional
 argument that defaults to empty).
 
@@ -60,7 +60,6 @@ from pathlib import Path
 
 from . import chatkeep as CK
 from . import chatturns as CT
-from . import config as CFG
 from . import readyauto as RA
 from . import stripfacts as SF
 from . import stripproject as SP
@@ -252,9 +251,9 @@ def press(state_dir, uuids, now: float | None = None) -> None:
 
 
 def _state(path, owner: str, state_dir, now: float | None) -> tuple[frozenset, list]:
-    """(the set, the held groups) for the transcript at `path`: both empty with the switch off, with no file, and on any error (logged at most once a minute: the
-    chat is then as with the switch off)."""
-    if not CFG.chat_causal() or path is None:
+    """(the set, the held groups) for the transcript at `path`: both empty with no file, and on any error (logged at most once a minute: the
+    chat is then as if the rule were not there)."""
+    if path is None:
         return frozenset(), []
     try:
         st = path.stat()
@@ -282,12 +281,12 @@ def _state(path, owner: str, state_dir, now: float | None) -> tuple[frozenset, l
 
 
 def draw(path, owner: str, now: float | None = None, *, state_dir=None) -> frozenset:
-    """The uuids of the replies the causal rule draws in the transcript at `path`; empty with the switch off, with no file, and on any error (logged at most once
-    a minute: the chat is then as with the switch off). `state_dir`: sala's state directory, where the owner's presses are kept (None: no press is read)."""
+    """The uuids of the replies the causal rule draws in the transcript at `path`; empty with no file and on any error (logged at most once
+    a minute: the chat is then as if the rule were not there). `state_dir`: sala's state directory, where the owner's presses are kept (None: no press is read)."""
     return _state(path, owner, state_dir, now)[0]
 
 
 def held(path, owner: str, state_dir=None, now: float | None = None) -> list:
     """The groups of replies still held in the transcript at `path`, oldest first: each is the uuids of one turn's replies (the line of the queue: only the first
-    can be pressed). Empty with the switch off and on any error."""
+    can be pressed). Empty on any error."""
     return _state(path, owner, state_dir, now)[1]

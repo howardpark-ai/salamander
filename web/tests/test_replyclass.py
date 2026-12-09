@@ -33,6 +33,11 @@ def test_records_oldest_first_and_skips_bad_lines(tmp_path):
     assert got[1]["background"] == 2 and got[2]["class"] == "pre-answer"
 
 
+def test_a_record_without_open_lines_reads_as_a_record(tmp_path):
+    write(tmp_path, "s1", [{"v": 1, "session": "s1", "at": 5, "background": 1, "class": "pre-answer"}, rec(6, "answer", 3)])
+    assert [r["at"] for r in RC.records("s1", tmp_path)] == [5, 6]
+
+
 def test_missing_unreadable_and_unsafe_ids_read_as_none(tmp_path):
     assert RC.records("nope", tmp_path) == []
     (tmp_path / "bin.jsonl").write_bytes(b"\xff\xfe\x00")

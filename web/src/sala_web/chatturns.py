@@ -65,7 +65,7 @@ scheduled turn: classify_user says "scheduled": True, Turn.scheduled is set, and
 chatunread), where no other reply of a turn the owner did not start does but one that opens with the owner's mark. kept_today skips it. A line the owner types is his
 own turn whatever its text says; a line sala typed is told by its own mark (so `<!-- sala --> [scheduled-turn] ...` is scheduled), and a relayed message by its origin.
 
-THE CAUSAL RULE (SALA_WEB_CHAT_CAUSAL=on, chatcausal.py). A reply of a turn the person did not start also shows when it digests an open strip row's notice (a background
+THE CAUSAL RULE (chatcausal.py). A reply of a turn the person did not start also shows when it digests an open strip row's notice (a background
 task's or a peer's reply), within the answer gate. `last_message`, `kept_today`, chatkeep.Keeper, chatthread.Selector and chatunread take the uuids of those replies
 as an optional `draw` (empty: the rules above, unchanged).
 
@@ -137,7 +137,7 @@ def _clean(text: str) -> str:
     return TR.PASTED_RE.sub("", TR.REMINDER_RE.sub("", text)).strip()
 
 
-_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")   # what a line of the chat session may not hold (app.py _reply_ref): a row the strip shows must be tappable
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")   # what a line of the chat session may not hold
 
 
 def _clip(s: str, n: int) -> str:

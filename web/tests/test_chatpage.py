@@ -1,5 +1,5 @@
 """The chat session's server side: GET /chat (an address that leads into sala's own view), GET /api/chat (the data of the entry and the strip), the settings that
-name the session, the link cards, the board lines, the motion lines (what the session has promised to report back).
+name the session, the link cards, the board lines, the strip rows (what the session has promised to report back).
 
 What is held:
   - nothing configured (the default): /api/chat says so and /chat leads to the sessions' own page; the session name is never in the code, only in SALA_CHAT_SESSION;
@@ -9,7 +9,7 @@ What is held:
     has no title: the page words it "Canvas <n>");
   - waiting: stackshot's whole Your move list when there is one (every item, none dropped or re-sorted, no cap, an empty list an empty strip), else the
     board's rows with a move for the owner, each item once over every session, the board's words passed through;
-  - motion: the session's own lines, at most 8, each at most 120 characters, an old one kept until it is taken off, a hand-made file that is not the format harmless;
+  - motion: the rows are computed from the transcript (test_strip_source.py), never read from a stored file;
   - /api/chat for a live session carries what the entry and the strip draw (name, live or not, working, the count of kept-back lines, the board lines, the
     motion lines) in one answer, and nothing the session's own view draws itself (no thread, no pid).
 All names are invented."""
@@ -21,13 +21,11 @@ import re
 import time
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 import pytest
 
 from conftest import NAME, transcript_file
 from sala_web import chatpage as CP
-from sala_web import motion as MO
 from sala_web.config import chat_name, chat_session
 
 HOST = "sala.example.test"
@@ -141,142 +139,8 @@ def test_waiting_falls_back_to_the_feed_when_there_is_no_your_move_list():
 def test_assemble_carries_the_your_move_list_as_the_strip(tmp_path):
     mine = [entry(i) for i in range(1, 8)]
     doc = CP.assemble(name="chat-test-ada", display="Ada", owner="Rowan", sess=None, projects_dir=tmp_path, zone=None, now_ms=1_800_000_000_000,
-                      motion_dir=tmp_path, board_doc={"sessions": {}}, cache={}, your_move=mine)
+                      board_doc={"sessions": {}}, cache={}, your_move=mine)
     assert doc["waiting"] == mine
-
-
-# ---------- motion ----------
-
-def write_motion(root: Path, session: str, rows) -> None:
-    root.mkdir(parents=True, exist_ok=True)
-    (root / f"{session}.json").write_text(json.dumps({"v": 1, "lines": rows}))
-
-
-def test_motion_lines_oldest_first_however_old_all_listed_up_to_the_safety_bound_and_cut_at_120(tmp_path):
-    now = 1_800_000_000
-    write_motion(tmp_path, "chat-a", [{"text": "a month old", "at": now - 30 * 86400}, {"text": "x" * 300, "at": now}])
-    got = MO.read_lines(tmp_path, "chat-a")
-    assert [g["text"] for g in got] == ["a month old", "x" * (MO.MAX_CHARS - 1) + chr(0x2026)] and got[0]["at"] == now - 30 * 86400
-    write_motion(tmp_path, "chat-a", [{"text": f"line {i}", "at": now - 100 + i} for i in range(10)])
-    got = MO.read_lines(tmp_path, "chat-a")
-    assert [g["text"] for g in got] == [f"line {i}" for i in range(10)]   # 3 done + 7 open: no open line sits behind done ones
-    write_motion(tmp_path, "chat-a", [{"text": f"line {i}", "at": now - 200 + i} for i in range(MO.MAX_STORED + 5)])
-    assert len(MO.read_lines(tmp_path, "chat-a")) == MO.MAX_STORED
-
-
-def test_a_motion_file_that_is_not_the_format_is_harmless(tmp_path):
-    for body in ("not json", "[]", '{"lines": "x"}', '{"lines": [1, {"text": 3, "at": 1}, {"text": "a", "at": "now"}, {"text": "ok", "at": true}]}',
-                 '{"lines": [{"text": "a", "at": 0}, {"text": "b", "at": -5}, {"text": "c", "at": 1e400}, {"text": "d", "at": 100000000000}, {"text": "e", "at": 1.5}]}'):
-        (tmp_path / "chat-a.json").write_text(body)
-        assert MO.read_lines(tmp_path, "chat-a") == [], body
-    assert MO.read_lines(tmp_path, "../chat-a") == [] and MO.read_lines(tmp_path, "missing") == []
-
-
-def test_a_motion_file_that_is_a_link_is_not_followed(tmp_path):
-    real = tmp_path / "real.json"
-    real.write_text(json.dumps({"v": 1, "lines": [{"text": "x", "at": 1}]}))
-    (tmp_path / "chat-a.json").symlink_to(real)
-    assert MO.read_lines(tmp_path, "chat-a") == []
-
-
-# ---------- a question asked in the chat is no strip row; the helpers of the derived rows (chatpending.py) ----------
-
-ASK_SID = "00000000-0000-4000-8000-000000000001"
-ASK_AT = 1_800_000_000
-
-
-class _Sess:
-    def __init__(self, cwd, status="busy", sleeping=None):
-        self.cwd, self.session_id, self.status, self.sleeping = cwd, ASK_SID, status, sleeping
-
-
-def _t(sec: int) -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(sec))
-
-
-def _line(kind, text, sec, uuid):
-    if kind == "user":
-        return {"type": "user", "uuid": uuid, "timestamp": _t(sec), "origin": {"kind": "human"}, "promptSource": "typed",
-                "message": {"role": "user", "content": text}}
-    return {"type": "assistant", "uuid": uuid, "timestamp": _t(sec),
-            "message": {"role": "assistant", "model": "m", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}
-
-
-def _asked(tmp_path, lines, status="busy", now_s=ASK_AT + 60, motion=None, cache=None):
-    from zoneinfo import ZoneInfo
-    proj = tmp_path / "projects"
-    d = proj / "-w"
-    d.mkdir(parents=True, exist_ok=True)
-    (d / f"{ASK_SID}.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
-    mdir = tmp_path / "motion"
-    write_motion(mdir, "chat-a", motion or [])
-    return CP.assemble(name="chat-a", display="A", owner="Rowan", sess=_Sess("/w", status), projects_dir=proj, zone=ZoneInfo("UTC"), now_ms=now_s * 1000,
-                       motion_dir=mdir, board_doc={"sessions": {}}, cache={} if cache is None else cache)["motion"]
-
-
-def test_a_question_asked_in_the_chat_never_makes_a_strip_row_unanswered_or_answered(tmp_path):
-    ask = [_line("user", "Is the deck done?", ASK_AT, "m-1")]
-    for status in ("busy", "waiting", "idle"):
-        assert _asked(tmp_path, ask, status=status) == [], status    # the session works on it: the answer comes in the chat, the strip says nothing
-    answered = ask + [_line("assistant", "Yes.", ASK_AT + 5, "r-1")]
-    for status in ("busy", "idle"):
-        assert _asked(tmp_path, answered, status=status, now_s=ASK_AT + 10) == [], status   # answered in the same chat: no asked row and no ready row either
-
-
-def test_a_real_line_of_the_session_is_the_only_row_of_a_question_in_the_chat(tmp_path):
-    ask = [_line("user", "Is the deck done?", ASK_AT, "m-1")]
-    got = _asked(tmp_path, ask, motion=[{"text": "Checking the deck", "at": ASK_AT + 3}])
-    assert [m["text"] for m in got] == ["Checking the deck"] and "derived" not in got[0]
-    rows = [{"text": f"line {i}", "at": ASK_AT - 500 + i} for i in range(8)]
-    assert len(_asked(tmp_path, ask, motion=rows)) == 8 and len(MO.read_lines(tmp_path / "motion", "chat-a")) == 8
-
-
-# ---------- no derived "Reply ready" row: every reply shows in the chat ----------
-
-def _note(sec, uuid):
-    return {"type": "user", "uuid": uuid, "timestamp": _t(sec), "origin": {"kind": "task-notification"},
-            "message": {"role": "user", "content": "<task-notification>build finished</task-notification>"}}
-
-
-def _after_task(reply="The build passed."):
-    """The owner asked and got "On it."; a background task then finished and the session answered, held back from the chat."""
-    return [_line("user", "Build it", ASK_AT, "m-1"), _line("assistant", "On it.", ASK_AT + 1, "r-1"), _note(ASK_AT + 60, "n-1"),
-            _line("assistant", reply, ASK_AT + 90, "r-2")]
-
-
-def _ready(tmp_path, lines, **kw):
-    return [m for m in _asked(tmp_path, lines, status=kw.pop("status", "idle"), now_s=kw.pop("now_s", ASK_AT + 120), **kw) if m.get("derived") == "ready"]
-
-
-def test_a_reply_nobody_marked_makes_no_derived_ready_row_it_shows_in_the_chat(tmp_path):
-    """Every reply of the session shows in the chat (chatthread.py), so no row stands in for one (it used to for a task's or a peer's turn)."""
-    for status in ("idle", "busy"):
-        assert _ready(tmp_path, _after_task(), status=status) == []
-    assert _ready(tmp_path, _after_task("[for Rowan] The build passed.")) == []
-    assert _asked(tmp_path, _after_task(), status="idle", now_s=ASK_AT + 120) == [], "and no other row takes its place"
-
-
-def test_the_stub_reply_makes_no_ready_row_either(tmp_path):
-    assert _ready(tmp_path, _after_task("No response requested.")) == []
-    assert _asked(tmp_path, _after_task("No response requested."), status="idle", now_s=ASK_AT + 120) == []
-
-
-def test_a_stored_ready_row_still_says_tapped_and_one_whose_turn_was_read_is_left_out(tmp_path):
-    from zoneinfo import ZoneInfo
-    line = {"text": "Build", "at": ASK_AT + 2, "ready": ASK_AT + 70}
-
-    def rows(taps):
-        proj = tmp_path / "projects"
-        (proj / "-w").mkdir(parents=True, exist_ok=True)
-        (proj / "-w" / f"{ASK_SID}.jsonl").write_text("\n".join(json.dumps(x) for x in _after_task()) + "\n")
-        write_motion(tmp_path / "motion", "chat-a", [line])
-        return CP.assemble(name="chat-a", display="A", owner="Rowan", sess=_Sess("/w", "idle"), projects_dir=proj, zone=ZoneInfo("UTC"), now_ms=(ASK_AT + 120) * 1000,
-                           motion_dir=tmp_path / "motion", board_doc={"sessions": {}}, cache={}, taps=taps)["motion"]
-    key = ("Build", ASK_AT + 2)
-    plain = rows({})
-    assert len(plain) == 1 and plain[0]["ready"] == ASK_AT + 70 and "derived" not in plain[0] and "tapped" not in plain[0]
-    assert rows({key: True})[0]["tapped"] is True
-    assert rows({key: False}) == [], "the session has read the turn the tap sent: the row is done"
 
 
 # ---------- the page and its data, served ----------
@@ -333,7 +197,6 @@ def test_api_chat_without_a_configured_session_says_so(served, monkeypatch):
 def test_api_chat_for_a_live_session_has_what_the_entry_and_the_strip_draw_and_nothing_else(served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     monkeypatch.setenv("SALA_OWNER_NAME", "Rowan")
-    write_motion(served["settings"].motion_dir, NAME, [{"text": "drawing slide 4", "at": int(time.time())}])
     now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
 
     def line(d):
@@ -355,7 +218,7 @@ def test_api_chat_for_a_live_session_has_what_the_entry_and_the_strip_draw_and_n
     assert set(d) == {"configured", "session", "name", "present", "busy", "keptToday", "keptTodayFloor", "keptLines", "waiting", "group", "motion"}, sorted(d)
     assert d["group"] is None                      # no stackshot read answered here: the page's own words
     assert d["keptToday"] == 1 and d["keptTodayFloor"] is False and d["keptLines"] == 1
-    assert [m["text"] for m in d["motion"]] == ["drawing slide 4"]
+    assert d["motion"] == []                       # the rows are computed from the transcript: an answered question leaves none
     assert d["waiting"] == [] and d["busy"] is False
 
 

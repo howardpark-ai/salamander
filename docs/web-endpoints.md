@@ -27,8 +27,8 @@ none itself):
   GET  /api/chat                  the data of the session's entry and strip, and of nothing else:
                                   {configured, session, name, present: live|sleeping|absent, busy, keptToday, keptTodayFloor, keptLines (how many
                                   kept-back lines the session's own view draws today, which also counts a turn he then spoke into), waiting (his moves:
-                                  stackshot's Your move list, else the board feed), motion (the session's own `sala motion` lines, what it has promised to
-                                  report back: [{text, at: when first set}], motion.py); with no
+                                  stackshot's Your move list, else the board feed), motion (the "On it" rows, computed on each read from the chat session's transcript
+                                  and what the page drew: [{text, state, why, at?, sent?, ...}], stripsource.py); with no
                                   session set just {configured: false} (read-only; it sends nothing, the composer uses /api/s/<pid>/send)
   POST /api/chat/rendered         the page's report of what the chat view put on a visible screen (chatrendered.py): {"items": [{"id", "kind", "text"}, ...]}
                                   (a row: {"kind": "row", "at", "text"}), at most 100 and 64 KB -> {"ok": true, "written": n}; each message once for the
@@ -265,18 +265,10 @@ none itself):
                                   the text into the pane, then Enter (with a dialog
                                   open: an option number or "esc" is sent as that one key)
   GET  /api/outbox/<name>         the messages the server holds for a session (outbox.py): {"messages": [{id, state, reason, ...}]}
-  POST /api/outbox/<name>         {"text", "uploads", "cid"?, "reply"?} -> typed at once when the pane can take it, else HELD and typed when it can,
+  POST /api/outbox/<name>         {"text", "uploads", "cid"?} -> typed at once when the pane can take it, else HELD and typed when it can,
                                   in order (a dialog is open, the terminal's box holds text, no input box, asleep, no pane); a lone option
-                                  number or "esc" over a dialog is pressed at once; a `!` command is refused (400: it goes through /send).
-                                  "reply" ({"text", "at"}, a line of the chat session) makes the message a reply to that line: it is typed with the
-                                  line quoted in front of it, is never pressed as a key, and removes no line (400: another session, a slash command, a bad shape).
-                                  With "ready" in it ({"text", "at", "ready": <seconds the row became ready>}: a tap on a ready row, the text the
-                                  header and the English sentences static/waiting.js readyTapText makes; outbox.READY_TAP; a turn of the older shape, with
-                                  the Korean word and question, still names its line) the message is the turn that asks the
-                                  session to answer about that line from live reads; the page draws no bubble for it: kept like any message
-                                  (queued while the session works, withdrawn by a cancel) and the line
-                                  is removed only when the session has read the turn. A second tap on a line whose turn waits or was read gives that
-                                  turn's own answer
+                                  number or "esc" over a dialog is pressed at once; a `!` command is refused (400: it goes through /send); a body with a
+                                  "reply" field is refused (400).
   POST /api/outbox/<name>/<id>/cancel   take a held or failed message back (409 tooLate once it is typed). A queued one (sent to a
                                   busy pane, not yet read) is taken back too: Up pulls the pane's whole queue into the input box, the
                                   others are cleared out and sent again in order. Text already in the input line is cleared first (and

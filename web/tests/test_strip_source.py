@@ -1,14 +1,14 @@
-"""The chat strip drawn from sala's own facts (stage G4b-1: `config.strip_source`, `stripsource.py`, `chatpage.assemble`), on made-up transcripts under tmp_path.
+"""The chat strip drawn from sala's own facts (`stripsource.py`, `chatpage.assemble`), on made-up transcripts under tmp_path.
 
 Held here:
-  - the switch SALA_WEB_STRIP_SOURCE: "stored" by default and for any word but "facts"; "facts" changes where `motion` comes from, and only then;
-  - any error in the facts path shows the stored lines, never raises, and logs at most once a minute;
+  - the rows are always computed from the transcript and the drawn record, never read from a stored file;
+  - any error in the facts path shows no rows, never raises, and logs at most once a minute;
   - the turn shape "his question, work handed to a background Agent, turn ends": the row stays open (Working) while the Agent has not finished, though the turn
     ended, goes on through the notice (Working) and the written answer (Arrived), and closes when that answer is drawn;
   - the stackshot-message guard: a row whose only evidence is a stackshot message with no message id is not drawn (not drawn and closed, not drawn for a day);
     a message with ids is work and closes with its reply; an Agent in the same turn keeps its row;
   - a held answer (written, not drawn) is an "deliver-now" row with no `ready`, no `tapped` and no item: nothing to tap;
-  - a stored line is never touched or swept in facts mode, and the same facts give the same rows;
+  - the same facts give the same rows;
   - the memo (stage G4b-1b): a second call with the same stamps, session state and 5-second bucket of `now` does not project again, a changed stamp, a changed
     session state or a new bucket does, the memo is bounded, and a caller that edits a returned row does not change the next answer.
 
@@ -17,14 +17,12 @@ Helpers come from test_strip_facts.py. All names are invented."""
 from __future__ import annotations
 
 import datetime
-import json
 import logging
 from types import SimpleNamespace
 
 import pytest
 
 from sala_web import chatpage as CP
-from sala_web import config as CFG
 from sala_web import stripfacts as SF
 from sala_web import stripsource as SSRC
 from sala_web import stripproject as SP
@@ -35,17 +33,11 @@ NAME = "chat-test-ada"
 ASK = "look into why the nightly build is slow"
 
 
-def write_motion(settings, session, rows):
-    settings.motion_dir.mkdir(parents=True, exist_ok=True)
-    (settings.motion_dir / f"{session}.json").write_text(json.dumps({"v": 1, "lines": rows}))
-
-
 class World:
-    """A chat session with a transcript, a state folder (chat-rendered.log) and a motion folder, all under one tmp folder."""
+    """A chat session with a transcript and a state folder (chat-rendered.log), all under one tmp folder."""
 
     def __init__(self, tmp):
         self.state = tmp / "state"
-        self.motion = tmp / "motion"
         self.projects = tmp / "projects"
         self.state.mkdir()
         (self.projects / "-w").mkdir(parents=True)
@@ -63,7 +55,7 @@ class World:
 
     def doc(self, now_s, sess="same"):
         return CP.assemble(name=NAME, display="A", owner="Rowan", sess=self.sess if sess == "same" else sess, projects_dir=self.projects, zone=None,
-                           now_ms=int((T0 + now_s) * 1000), motion_dir=self.motion, board_doc={"sessions": {}}, cache=self.cache, rendered_dir=self.state)
+                           now_ms=int((T0 + now_s) * 1000), board_doc={"sessions": {}}, cache=self.cache, rendered_dir=self.state)
 
     def motion_at(self, now_s):
         return self.doc(now_s)["motion"]
@@ -74,33 +66,9 @@ class World:
 
 @pytest.fixture
 def w(tmp_path, monkeypatch):
-    monkeypatch.delenv("SALA_WEB_STRIP_SOURCE", raising=False)
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-such-config"))
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     return World(tmp_path)
-
-
-def facts_on(monkeypatch):
-    monkeypatch.setenv("SALA_WEB_STRIP_SOURCE", "facts")
-
-
-# ---------- the switch ----------
-
-@pytest.mark.parametrize("value, want", [
-    (None, "stored"), ("", "stored"), ("stored", "stored"), ("on", "stored"), ("1", "stored"), ("fact", "stored"), ("facts", "facts"), (" Facts ", "facts"), ("FACTS", "facts"),
-])
-def test_the_switch_is_stored_unless_it_says_facts(w, monkeypatch, value, want):
-    if value is not None:
-        monkeypatch.setenv("SALA_WEB_STRIP_SOURCE", value)
-    assert CFG.strip_source() == want
-
-
-def test_the_switch_is_read_on_each_call(w, monkeypatch):
-    assert CFG.strip_source() == "stored"
-    facts_on(monkeypatch)
-    assert CFG.strip_source() == "facts"
-    monkeypatch.delenv("SALA_WEB_STRIP_SOURCE")
-    assert CFG.strip_source() == "stored"
 
 
 def background_agent_turn():
@@ -110,29 +78,12 @@ def background_agent_turn():
             assistant("a2", 2, say("I handed that to an agent."))]
 
 
-def test_default_shows_the_stored_lines_and_facts_shows_the_computed_rows(w, monkeypatch):
+def test_the_rows_are_computed_from_the_transcript(w):
     w.lines(*background_agent_turn())
-    write_motion(SimpleNamespace(motion_dir=w.motion), NAME, [{"text": "a stored line", "at": int(T0)}])
-    assert [m["text"] for m in w.motion_at(30)] == ["a stored line"]          # default: the stored lines, as before
-    monkeypatch.setenv("SALA_WEB_STRIP_SOURCE", "stored")
-    assert [m["text"] for m in w.motion_at(30)] == ["a stored line"]
-    facts_on(monkeypatch)
-    assert w.rows(30) == [(ASK, "open", "")]                                   # the same poll, now computed: his own words, not the stored line
-    monkeypatch.delenv("SALA_WEB_STRIP_SOURCE")
-    assert [m["text"] for m in w.motion_at(30)] == ["a stored line"]          # and back at once
-
-
-def test_facts_mode_leaves_the_stored_file_alone(w, monkeypatch):
-    w.lines(*background_agent_turn())
-    write_motion(SimpleNamespace(motion_dir=w.motion), NAME, [{"text": "a stored line", "at": int(T0), "ready": int(T0) + 5}])
-    before = (w.motion / f"{NAME}.json").read_bytes()
-    facts_on(monkeypatch)
-    w.motion_at(30)
-    assert (w.motion / f"{NAME}.json").read_bytes() == before
+    assert w.rows(30) == [(ASK, "open", "")]                                   # his own words, computed on every poll
 
 
 def test_row_text_is_the_first_80_characters_of_his_message(w, monkeypatch):
-    facts_on(monkeypatch)
     long = "please look into why the nightly build has become so slow since the last release and tell me what changed in it"
     w.lines(user("h1", 0, long), *background_agent_turn()[1:])
     [row] = w.motion_at(30)
@@ -141,10 +92,8 @@ def test_row_text_is_the_first_80_characters_of_his_message(w, monkeypatch):
 
 # ---------- a failure in the facts path ----------
 
-def test_a_facts_error_shows_the_stored_lines_and_logs_once_a_minute(w, monkeypatch, caplog):
+def test_a_facts_error_shows_no_rows_and_logs_once_a_minute(w, monkeypatch, caplog):
     w.lines(*background_agent_turn())
-    write_motion(SimpleNamespace(motion_dir=w.motion), NAME, [{"text": "a stored line", "at": int(T0)}])
-    facts_on(monkeypatch)
     assert w.rows(30) == [(ASK, "open", "")]
 
     def boom(*a, **k):
@@ -154,31 +103,26 @@ def test_a_facts_error_shows_the_stored_lines_and_logs_once_a_minute(w, monkeypa
     monkeypatch.setattr(SF, "read_facts", boom)
     caplog.set_level(logging.WARNING, logger="sala_web")
     for now_s, logged in ((100, 1), (110, 1), (159, 1), (161, 2), (170, 2)):   # one line a minute at most
-        assert [m["text"] for m in w.motion_at(now_s)] == ["a stored line"]       # never raises, the stored lines stand
+        assert w.motion_at(now_s) == []                                            # never raises, no rows stand
         assert sum("strip-source" in r.getMessage() for r in caplog.records) == logged, now_s
     monkeypatch.setattr(SF, "read_facts", real)
     assert w.rows(200) == [(ASK, "open", "")]                                  # the next good read is computed again
 
 
-def test_no_drawn_record_folder_falls_back_to_the_stored_lines(w, monkeypatch):
-    facts_on(monkeypatch)
+def test_no_drawn_record_folder_shows_no_rows(w):
     w.lines(*background_agent_turn())
-    write_motion(SimpleNamespace(motion_dir=w.motion), NAME, [{"text": "a stored line", "at": int(T0)}])
-    doc = CP.assemble(name=NAME, display="A", owner="Rowan", sess=w.sess, projects_dir=w.projects, zone=None, now_ms=int((T0 + 30) * 1000), motion_dir=w.motion,
+    doc = CP.assemble(name=NAME, display="A", owner="Rowan", sess=w.sess, projects_dir=w.projects, zone=None, now_ms=int((T0 + 30) * 1000),
                       board_doc={"sessions": {}}, cache={}, rendered_dir=None)
-    assert [m["text"] for m in doc["motion"]] == ["a stored line"]
+    assert doc["motion"] == []
 
 
-def test_an_absent_session_has_no_computed_rows(w, monkeypatch):
-    facts_on(monkeypatch)
-    write_motion(SimpleNamespace(motion_dir=w.motion), NAME, [{"text": "a stored line", "at": int(T0)}])
+def test_an_absent_session_has_no_computed_rows(w):
     assert w.doc(30, sess=None)["motion"] == []
 
 
 # ---------- his question, work handed to a background Agent, the turn ends ----------
 
 def test_work_handed_to_a_background_agent_keeps_the_row_after_the_turn_ends_and_closes_when_the_digest_is_drawn(w, monkeypatch):
-    facts_on(monkeypatch)
     turn = background_agent_turn()
     w.lines(*turn)
     assert w.rows(10) == [(ASK, "open", "")]                                  # the turn ended (a2 is its reply) and the Agent has not finished: still open
@@ -197,7 +141,6 @@ def test_work_handed_to_a_background_agent_keeps_the_row_after_the_turn_ends_and
 
 
 def test_a_failed_background_agent_is_stuck(w, monkeypatch):
-    facts_on(monkeypatch)
     w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A", "failed"), origin="task-notification"))
     assert w.rows(25) == [(ASK, "stuck", "failed")]
 
@@ -212,7 +155,6 @@ def message_turn(*middle):
 
 
 def test_a_stackshot_message_with_no_id_makes_no_row_at_any_time(w, monkeypatch):
-    facts_on(monkeypatch)
     w.lines(*message_turn(sent("toolu_M", 2)))     # the sender's result has no `message id`
     for now_s in (30, 3600, 20 * 3600, 23 * 3600 + 3000):
         assert w.rows(now_s) == [], now_s                                        # not open for a day...
@@ -220,7 +162,6 @@ def test_a_stackshot_message_with_no_id_makes_no_row_at_any_time(w, monkeypatch)
 
 
 def test_a_stackshot_message_with_an_id_is_a_row_that_closes_with_its_reply(w, monkeypatch):
-    facts_on(monkeypatch)
     first = message_turn(sent("toolu_M", 2, "m-0a1b2c3d"))
     w.lines(*first)
     assert w.rows(60) == [("ask the peer about the log", "open", "")]
@@ -232,7 +173,6 @@ def test_a_stackshot_message_with_an_id_is_a_row_that_closes_with_its_reply(w, m
 
 
 def test_an_agent_in_the_same_turn_keeps_the_row_when_the_message_has_no_id(w, monkeypatch):
-    facts_on(monkeypatch)
     turn = [user("h1", 0, ASK),
             assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code=CODE), "tool_use"),
             sent("toolu_M", 2),
@@ -257,9 +197,7 @@ def test_the_facts_carry_the_ids_of_a_message_launch(w):
 # ---------- a held answer ----------
 
 def test_a_written_answer_is_a_deliver_now_row_with_nothing_to_tap(w, monkeypatch):
-    facts_on(monkeypatch)
     w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test.")))
-    write_motion(SimpleNamespace(motion_dir=w.motion), NAME, [{"text": "a stored line", "at": int(T0), "ready": int(T0) + 5}])   # a stored ready line is not drawn
     for now_s in (30, 3600, 6900):          # held for as long as his next message does not open the gate (no limit: the row closes when the answer is drawn)
         [row] = w.motion_at(now_s)
         assert (row["text"], row["state"]) == (ASK, "deliver-now")
@@ -270,13 +208,11 @@ def test_a_written_answer_is_a_deliver_now_row_with_nothing_to_tap(w, monkeypatc
 
 
 def test_an_arrived_row_nothing_closed_stays_past_two_hours(w, monkeypatch):
-    facts_on(monkeypatch)
     w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test.")))
     assert w.rows(7200) != [] and w.rows(7230) != [] and w.rows(20 * 3600) != []        # no ARRIVED_KEEP any more
 
 
 def test_the_panel_shows_at_most_eight_rows_newest_first(w, monkeypatch):
-    facts_on(monkeypatch)
     w.lines(*background_agent_turn())
     projected = [SP.Row(f"m{i}", f"ask {i}", "working", "", float(i)) for i in range(11)]
     monkeypatch.setattr(SP, "project", lambda facts, now: projected)
@@ -389,7 +325,6 @@ def _rows(*spec):
 
 def test_closed_rows_reach_the_strip_source(w, monkeypatch):
     """A drawn answer leaves no row (delivered at once), and an aged one is a closed row for a minute."""
-    facts_on(monkeypatch)
     w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("Found it.")))
     w.draw("a3", 30)
     assert w.rows(60) == []

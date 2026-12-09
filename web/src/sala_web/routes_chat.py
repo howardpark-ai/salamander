@@ -1,8 +1,7 @@
 """The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/thread, POST /api/chat/rendered and POST /api/chat/press.
 
-`routes(st, settings, live_and_sleeping, ready_taps, chat_doc)` takes the shared state as `st`. `live_and_sleeping`, `ready_taps` and `chat_doc` are
-helpers of create_app that stay there, because the lifespan loop `_ready_auto_tick` (readyloop.py) and `outbox_post` use `_chat_doc` too. The handlers moved word for
-word; the route order in create_app is unchanged (app.py splats this list where the three Route lines were).
+`routes(st, settings, live_and_sleeping, chat_doc)` takes the shared state as `st`. `live_and_sleeping` and `chat_doc` are helpers of create_app that stay
+there. The handlers moved word for word; the route order in create_app is unchanged (app.py splats this list where the three Route lines were).
 """
 
 from __future__ import annotations
@@ -15,25 +14,23 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import chatcausal as CC
-from . import chatpage as CP
 from . import chatrendered as RN
 from . import chatthread as CTH
-from . import motion as MO
 from . import transcript as TR
 from . import tz as TZ
 from .appconst import TAIL_N
 from .apphelpers import _cross_origin, _err
-from .config import chat_session, owner_name, ready_auto
+from .config import chat_session, owner_name
 
 
-def routes(st, settings, live_and_sleeping, ready_taps, chat_doc) -> list[Route]:
+def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
     async def api_chat(request: Request) -> Response:
         # what the chat session's entry and strip show, in one answer (chatpage.assemble): read-only. The session is the one SALA_CHAT_SESSION names, found by name
         # among the live and sleeping sessions; the strip's list is stackshot's whole Your move read (yourmove.py, cached, read in the background), else the shared board cache's feed (the same read as /api/board/items), never a second round
         name = chat_session()
         if not name:
             return JSONResponse({"configured": False}, headers={"Cache-Control": "no-store"})
-        return JSONResponse(await chat_doc(name, ready_taps(name), answers=ready_auto()), headers={"Cache-Control": "no-store"})   # the outbox lives on the loop's thread
+        return JSONResponse(await chat_doc(name), headers={"Cache-Control": "no-store"})
 
     async def api_chat_rendered(request: Request) -> Response:
         # the page's report of messages it put on a visible screen (chatrendered.py): same guards as the other POSTs (the origin check, JSON), then the
@@ -128,22 +125,17 @@ def routes(st, settings, live_and_sleeping, ready_taps, chat_doc) -> list[Route]
         host = request.headers.get("host", "")   # a link to a mockup page "on this site" is read against it (the reply's cards)
         rows = await run_in_threadpool(live_and_sleeping)
         sess = next((x for x in rows if x.name == name), None)
-        def hold() -> frozenset:
-            # the replies an open ready line keeps out (chatpage.held_by_ready), read on every request: a reload before the press hides them too
-            path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
-            return CP.held_by_ready(MO.read_lines(settings.motion_dir, name), path, sess is not None and sess.status in ("busy", "waiting"),
-                                    st.chat_cache.setdefault("replies", {}), owner_name())
         if entry is not None:   # one message a Search result names, kept back or not (chatthread.entry_answer)
             try:
                 doc = await run_in_threadpool(lambda: CTH.entry_answer(
-                    name=name, sess=sess, projects_dir=settings.projects_dir, at=entry, session=request.query_params.get("session"), host=host, hold=hold()))
+                    name=name, sess=sess, projects_dir=settings.projects_dir, at=entry, session=request.query_params.get("session"), host=host))
             except TR.BadCursor as e:
                 return _err(400, str(e))
             return JSONResponse(doc, headers={"Cache-Control": "no-store"})
         try:
             doc = await run_in_threadpool(lambda: CTH.answer(
                 name=name, sess=sess, projects_dir=settings.projects_dir, owner=owner_name(), n=n, before=before, around=around, after=after,
-                host=host, cache=st.thread_cache, rest=rest, hold=hold(), state_dir=settings.sala_state_dir))
+                host=host, cache=st.thread_cache, rest=rest, state_dir=settings.sala_state_dir))
         except TR.BadCursor as e:
             return _err(400, str(e))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})

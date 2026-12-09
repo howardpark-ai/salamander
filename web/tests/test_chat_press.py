@@ -1,8 +1,7 @@
 """Hold and press (`chatcausal.held`, `chatcausal.press`, POST /api/chat/press, the answer-ready line of the strip), on made-up transcripts.
 
 Held here:
-  - the computed panel (SALA_WEB_STRIP_SOURCE=facts) turns the causal rule on by itself: a deliver-now row's reply is drawn with SALA_WEB_CHAT_CAUSAL unset (gap d),
-    and the stored panel (the default) does not: nothing the stored path shows changes;
+  - the panel is always computed and the causal rule always on: a deliver-now row's reply is drawn with no setting to turn on;
   - a held reply stays out of the chat, the panel says answer-ready with the reply's first words and its uuid, and a press draws the reply at the bottom of the chat
     without a byte added to the session's transcript (no turn is sent) and without a line in the session's outbox;
   - a press is not a delivery: the line stays until the chat-rendered log names the reply, then it is gone at once;
@@ -33,7 +32,6 @@ import pytest
 from conftest import CWD, NAME, SID as SERVED_SID
 from sala_web import chatcausal as CC
 from sala_web import chatthread as CTH
-from sala_web import config as CFG
 from sala_web import readyauto as RA
 from sala_web import stripproject as SP
 from sala_web import stripsource as SSRC
@@ -63,9 +61,7 @@ class W(World):
 
 @pytest.fixture
 def w(tmp_path, monkeypatch):
-    monkeypatch.delenv("SALA_WEB_CHAT_CAUSAL", raising=False)
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-such-config"))
-    monkeypatch.setenv("SALA_WEB_STRIP_SOURCE", "facts")
     CC._MEMO.clear()
     CC._FACTS.clear()
     CC._PRESSED.clear()
@@ -101,16 +97,10 @@ def two_rows_held():
 
 # ---------- the panel turns the rule on (gap d) ----------
 
-def test_the_computed_panel_turns_the_causal_rule_on_and_the_stored_panel_does_not(w, monkeypatch):
+def test_the_panel_draws_a_deliver_now_reply_with_no_setting(w):
     w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("The agent found a slow test.")))
-    assert CFG.chat_causal() is True and w.texts()[-1] == "The agent found a slow test."          # facts: the deliver-now reply is drawn, with no CAUSAL setting
+    assert w.texts()[-1] == "The agent found a slow test."          # the deliver-now reply is drawn, with no setting to turn on
     assert [r["state"] for r in w.rows(60)] == ["deliver-now"]
-    monkeypatch.setenv("SALA_WEB_STRIP_SOURCE", "stored")
-    CC._MEMO.clear()
-    assert CFG.chat_causal() is False and "The agent found a slow test." not in w.texts()          # the default path is as it was
-    monkeypatch.delenv("SALA_WEB_STRIP_SOURCE")
-    CC._MEMO.clear()
-    assert CFG.chat_causal() is False and CC.draw(w.path, OWNER) == frozenset()
 
 
 # ---------- hold and press ----------
@@ -199,10 +189,10 @@ def test_a_press_for_another_uuid_changes_nothing(w):
 
 def test_the_reply_head_is_set_as_text_never_as_markup():
     app = (STATIC / "app.js").read_text()
-    row = app[app.index("function chatBackRow("):app.index("// a stored line is \"working\"")]
+    row = app[app.index("function chatBackRow("):app.index("// A row of the computed strip carries its own")]
     assert 'el("div", { class: "back-head", text: m.reply_head })' in row
     assert "innerHTML" not in row and "insertAdjacentHTML" not in row
-    press = app[app.index("function pressHeld("):app.index("// a tap on a ready row sends")]
+    press = app[app.index("function pressHeld("):app.index("// a row's tone and its since text")]
     assert "innerHTML" not in press and "outbox" not in press            # the press sends the session nothing
 
 
@@ -255,8 +245,6 @@ def call(url, body=None, method="POST", headers=None):
 @pytest.fixture
 def live(served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
-    monkeypatch.setenv("SALA_WEB_STRIP_SOURCE", "facts")
-    monkeypatch.delenv("SALA_WEB_CHAT_CAUSAL", raising=False)
     CC._MEMO.clear()
     CC._FACTS.clear()
     CC._PRESSED.clear()
@@ -392,9 +380,8 @@ def test_every_use_of_the_shared_facts_dict_holds_the_lock_and_threads_on_a_grow
         local = {}
         while not stop.is_set():
             try:
-                (w.state / "motion").mkdir(exist_ok=True)
                 CP.assemble(name=NAME, display=NAME, owner=OWNER, sess=sess, projects_dir=w.projects, zone=None, now_ms=int(now * 1000),
-                            motion_dir=w.state / "motion", board_doc={}, cache=local, rendered_dir=w.state)      # the page's own path: chatpage passes the shared dict and the lock
+                            board_doc={}, cache=local, rendered_dir=w.state)      # the page's own path: chatpage passes the shared dict and the lock
             except Exception as ex:
                 errors.append(ex)
 

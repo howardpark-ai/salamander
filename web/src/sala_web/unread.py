@@ -94,7 +94,7 @@ class ReadState:
         # the chat session counts only the replies its owner would see (chatunread.py), so its replies are read through the chat view's rule
         # a widened scan is kept CU.CHAT_TTL seconds (at most that stale) and the owner name is in the key; `now` is the TTL clock (tests replace it)
         self.chat_now = time.monotonic
-        self.chat_replies = TR.ReplyCache(latest=self._chat_latest, count=self._chat_count, salt=lambda: (self._owner(), "causal") if CFG.chat_causal() else self._owner(), ttl=CU.CHAT_TTL,
+        self.chat_replies = TR.ReplyCache(latest=self._chat_latest, count=self._chat_count, salt=lambda: (self._owner(), "causal"), ttl=CU.CHAT_TTL,
                                           now=lambda: self.chat_now())
         self._paths: dict[tuple[str, str], tuple[Path | None, float]] = {}
         self._lock = threading.Lock()
