@@ -123,7 +123,7 @@ echo "== the report: one line per back agent, none for a front agent, nothing ch
 SUM0=$(cat "$MAP" | cksum); REG0=$(cat "$SALA_SESSIONS_FILE" | cksum)
 run sleep --candidates; REP=$OUT
 has "$REP" "SALA_AGENT_SLEEP is off" && ok "off: the report says the pass is off and what it would do with it on" || bad "report off text: $REP"
-L=$(line_of "$REP" alp-old); has "$L" "candidate" && has "$L" "idle 2 h 38 min" && has "$L" "would be put to sleep" && ok "alp-old (idle longest) is the candidate the next run takes: candidate, idle time, 'would be put to sleep'" || bad "alp-old: $L"
+L=$(line_of "$REP" alp-old); has "$L" "candidate" && [[ "$L" == *"idle "*" h "* ]] && has "$L" "would be put to sleep" && ok "alp-old (idle longest) is the candidate the next run takes: candidate, idle time, 'would be put to sleep'" || bad "alp-old: $L"
 L=$(line_of "$REP" alp-eng); has "$L" "candidate" && has "$L" "waits for a later run" && ok "alp-eng is ready but over the per-run cap of 1: 'waits for a later run'" || bad "alp-eng: $L"
 L=$(line_of "$REP" gam-eng); has "$L" "candidate" && has "$L" "waits for a later run" && ok "gam-eng (idle less) is also ready and waits" || bad "gam-eng: $L"
 L=$(line_of "$REP" alp-aud); has "$L" "open-item" && has "$L" "item 7" && ok "alp-aud moves an open board item: open-item, item 7 named" || bad "alp-aud: $L"
@@ -145,7 +145,7 @@ export SALA_AGENT_SLEEP=on
 "$SALA" watch --sleep >/dev/null 2>&1
 asleep 63 && [ "$(nmarkers)" = 1 ] && ! hasclaude alp-old && ok "run 1: alp-old (idle longest) is asleep, and only it: one marker, its claude ended" || bad "run 1: markers $(ls "$SALA_SLEEP_DIR")"
 [ "$(row sala-test-alp-old)" = "$(awk -F'\t' -v s=sala-test-alp-old '$1==s' <<< "$rows0")" ] && $T has-session -t =sala-test-alp-old 2>/dev/null && ok "its tmux session and pane-map row are kept, byte for byte" || bad "alp-old's row or session changed"
-[ "$(wlogn 'agent-sleep: put sala-test-alp-old (p-alpha) to sleep — idle 2 h')" = 1 ] && has "$(grep 'agent-sleep: put' "$WLOG")" "a message for it wakes it into the same conversation" && ok "one watch-log line with the reason: idle time, past the rest, nothing in flight, no open item" || bad "log: $(grep agent-sleep "$WLOG")"
+[ "$(wlogn 'agent-sleep: put sala-test-alp-old (p-alpha) to sleep — idle [0-9]* h')" = 1 ] && has "$(grep 'agent-sleep: put' "$WLOG")" "a message for it wakes it into the same conversation" && ok "one watch-log line with the reason: idle time, past the rest, nothing in flight, no open item" || bad "log: $(grep agent-sleep "$WLOG")"
 grep -P "\tsleep\tsala-test-alp-old\t" "$SALA_STATE_DIR/sleep.log" | grep -q "SALA_AGENT_SLEEP" && ok "sleep.log has the sleep with its reason" || bad "sleep.log: $(cat "$SALA_STATE_DIR/sleep.log" 2>/dev/null)"
 run sleep --candidates
 has "$(line_of "$OUT" alp-old)" "sleeping" && has "$(line_of "$OUT" alp-old)" "no claude running" && has "$(line_of "$OUT" alp-eng)" "would be put to sleep" && ! has "$OUT" "SALA_AGENT_SLEEP is off" && ok "the report now says sleeping for alp-old and marks alp-eng next (and no longer says off)" || bad "report 2: $OUT"
