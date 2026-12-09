@@ -338,6 +338,7 @@ sleep_ready() {
     registry_field_r stamp "$pid" statusUpdatedAt
     if [[ ${stamp:0:10} =~ ^[0-9]{10}$ ]]; then _stamp_age_r age "$stamp"; else _sleep_no "no idle time in its registry row"; return 1; fi
     settle=${SALA_SLEEP_AFTER:-3600}
+    case "${SLEEP_SETTLE_SECONDS:-}" in ''|*[!0-9]*) ;; *) settle=$SLEEP_SETTLE_SECONDS;; esac   # the settle time of the per-agent pass (SALA_AGENT_SLEEP_AFTER, below), handed to `sala sleep NAME` through the environment
     case " ${SLEEP_SETTLE_WAIVE:-} " in *" all "*|*" $sess "*) settle=$SLEEP_ASKED_SETTLE;; esac
     [ "$age" -ge "$settle" ] || { _sleep_no "idle for $((age / 60)) min, not yet $settle s"; return 1; }
     if ! wrap_ready "$sess" "$pane" "$pid" "$conv" "$age" clear; then _sleep_no "${WRAP_WHY:-not idle}"; return 1; fi
@@ -394,6 +395,7 @@ sleep_ready() {
 #               (inbox_line_waiting, the predicate sleep_ready uses), at most SALA_WAKE_PER_RUN (5) per run; a failed wake is not retried before SALA_WAKE_RETRY
 #               (600) s. The line stays in the inbox, untouched: the resumed pane takes it. A notice (sala notice) does not wake. One log line per wake. Waking is per
 #               session: the others of its project stay asleep until a line waits for them. With nobody asleep it costs a directory check.
+#   agent_sleep_tick (OFF BY DEFAULT: SALA_AGENT_SLEEP=on) puts to sleep IDLE BACK AGENTS one by one (THE SLEEP OF IDLE BACK AGENTS, below); it supersedes sleep_tick for back agents. wake_tick wakes them like any sleeper.
 # Both stand aside while a revive, retire, rename, spawn, lane, model or reboot or a queued operation runs, the pane map is frozen or a restore runs
 # (bare_busy), and on a tmux server that is not the fleet's; one flock keeps two watch runs apart. `sala watch --sleep [--dry-run]` and
 # `sala watch --wake [--dry-run]` run one alone; a dry run prints what the pass would do, on or off, and changes nothing. `sala sleep --candidates` prints the
@@ -616,7 +618,7 @@ _retry_backoff() {
 }
 # sleep_report → what sleep_tick would do now: one line per project (sleeping, awake or pinned; how long since its last anchor notice and its owner's last input; the first
 # reason it is not a candidate, or that it would be put to sleep), the candidates marked in the order the tick takes them. Says so when the pass is off or has no activity reading.
-sleep_report() {
+_sleep_report_projects() {
     local cap q qh n=0 k age; local -A rank=()
     cap=$(sleep_cap); q=$(sleep_quiet); qh=$((q / 3600))
     sleep_on || echo "SALA_IDLE_SLEEP is off: the watch puts nothing to sleep. This is what it would do with it on (at most $cap project(s) per watch run; a project must be quiet for $qh h):"
@@ -639,6 +641,7 @@ sleep_report() {
     done
     return 0
 }
+sleep_report() { _sleep_report_projects; agent_report; return 0; }   # the projects' lines, then the per-agent pass's (THE SLEEP OF IDLE BACK AGENTS, below)
 sleepstate_prune() {  # <key prefix> <ttl s> → drops the watch-state keys of that kind whose time is older than the ttl (a retired session or a project leaves its key behind)
     local kk v now; _now_r now
     for kk in $(grep -o "^$1\\.[^=]*" "$WSTATE" 2>/dev/null); do
@@ -677,6 +680,130 @@ sleep_tick() {
     tmux_server_up || return 0
     bare_busy && return 0
     ( flock -n 8 || exit 0; sleep_locked ) 8>>"$SALA_LOG_DIR/salamander-sleep.lock"
+}
+# ── THE SLEEP OF IDLE BACK AGENTS (the per-agent pass; it supersedes sleep_tick above for background agents) ────────────────────────────────────────────────────
+# A BACKGROUND ("back") AGENT of a project that has rested SALA_AGENT_SLEEP_AFTER seconds (43200, 12 h) falls asleep by itself: its claude ends (RAM and CPU are freed), its tmux
+# session and pane-map row stay, the conversation is kept on disk. The same wake_tick as for every sleeper wakes it, into the SAME conversation (`sala wake` resumes it by its id),
+# when a stackshot message line waits for it. OFF BY DEFAULT: SALA_AGENT_SLEEP=on|1|yes|true turns it on (the owner's rollout step). The unit is the agent, not the project: the
+# whole-project sleep_tick above stays as it was (off by default, SALA_IDLE_SLEEP) and is no longer the way back agents are put to sleep.
+# An agent is a candidate when ALL of this holds, asked in this order (the first refusal is the reason shown):
+#   asleep already · its project is pinned (`sala sleep --pin`) · it is a front agent (sleep_is_front: the owner talks to it) · it was woken less than SALA_AGENT_SLEEP_QUIET (3600) s ago
+#   (the wake stamp, common.sh THE WAKE STAMP) · sleep_ready accepts it with the settle time SALA_AGENT_SLEEP_AFTER (the idle clock, below; the Remote Control session, a side session,
+#   the sdk lane, SALA_NO_RELAUNCH, a turn, background work, a dialog, a scheduled job, a queued operation or note, a pending relaunch, a stackshot message, a limit or network
+#   stop and an open question all refuse it) · it moves no open board item (retire_open_items, the retire verb's own question to stackshot: an agent that is the mover of an open
+#   item is never put to sleep; a stackshot that cannot be asked is no answer, so it stays awake).
+# THE IDLE CLOCK is the one sleep_ready reads: the session registry row's statusUpdatedAt, the time its claude last changed state. Its own turn ends move it, and so does any
+# input from its owner (a typed message, a delivered message line, a wake: each ends in a turn). A session the owner works in directly is no back agent of a project (no project, or role front)
+# and are never listed. Per run at most SALA_AGENT_SLEEP_PER_TICK (1) agent, the longest idle first; one that was refused or failed is asked again after SALA_AGENT_SLEEP_RETRY (1800) s.
+# The pass runs `sala sleep NAME` as the CLI (SLEEP_SETTLE_SECONDS carries its settle time), so the verb's own checks and its hold of the stackshot inbox apply again. One watch-log line
+# per sleep ("agent-sleep: ..."), with the reason; the wake's own line says what woke it; sleep.log holds both.
+agent_sleep_on() { case "${SALA_AGENT_SLEEP:-off}" in on|1|yes|true) return 0;; esac; return 1; }
+_agent_num() { case "$1" in ''|*[!0-9]*) echo "$2";; *) [ "$1" -gt 0 ] && echo "$1" || echo "$2";; esac; }   # <value> <default> → the value; junk or 0 = the default
+agent_sleep_after() { _agent_num "${SALA_AGENT_SLEEP_AFTER:-}" 43200; }
+agent_sleep_quiet() { _agent_num "${SALA_AGENT_SLEEP_QUIET:-}" 3600; }
+agent_sleep_retry() { _agent_num "${SALA_AGENT_SLEEP_RETRY:-}" 1800; }
+agent_sleep_cap() { case "${SALA_AGENT_SLEEP_PER_TICK:-1}" in ''|*[!0-9]*) echo 1;; *) echo "$SALA_AGENT_SLEEP_PER_TICK";; esac; }   # agents per run; junk = 1; 0 = none
+# agent_idle_age_r <var> <session> → seconds since its claude's registry row last changed state, in <var>; 1 (var -1) when there is no claude or no reading
+agent_idle_age_r() {
+    local ag_pp ag_pid ag_st ag_age; printf -v "$1" %s -1
+    ag_pp=$(tmux list-panes -t "$(tmux_win_t "$2")" -F '#{pane_pid}' 2>/dev/null | head -1); [ -n "$ag_pp" ] || return 1
+    ag_pid=$(claude_pid_under "$ag_pp" 2>/dev/null); [ -n "$ag_pid" ] || return 1
+    registry_field_r ag_st "$ag_pid" statusUpdatedAt
+    [[ ${ag_st:0:10} =~ ^[0-9]{10}$ ]] || return 1
+    _stamp_age_r ag_age "$ag_st"; printf -v "$1" %s "$ag_age"
+}
+# agent_check <session> <project key> → 0 when the agent may be put to sleep now. Always sets AG_STATE (sleeping · pinned · front · open-item · awake · candidate), AG_AGE (idle seconds; -1 unknown)
+# and AG_WHY (the first refusal, or the reason it is a candidate).
+AG_STATE=""; AG_WHY=""; AG_AGE=-1
+agent_check() {
+    local n=$1 key=$2 uuid w pin after quiet t rc
+    AG_STATE=awake; AG_WHY=""; AG_AGE=-1; after=$(agent_sleep_after); quiet=$(agent_sleep_quiet)
+    if is_sleeping "$n"; then AG_STATE=sleeping; AG_WHY="already asleep"; return 1; fi
+    agent_idle_age_r AG_AGE "$n" || true
+    if sleep_pin_r pin "$key"; then AG_STATE=pinned; AG_WHY="its project $key is pinned (sala sleep --unpin $key lifts it)"; return 1; fi
+    if sleep_is_front "$n"; then AG_STATE=front; AG_WHY="a front agent: the owner talks to it"; return 1; fi
+    if sleeping_uuid_r uuid "$n" && sleeping_woke_age_r w "$uuid" && [ "$w" -lt "$quiet" ]; then AG_WHY="woken $((w / 60)) min ago, left alone for $((quiet / 60)) min"; return 1; fi
+    if ! SLEEP_SETTLE_SECONDS=$after sleep_ready "$n" >/dev/null; then AG_WHY=$SLEEP_WHY; return 1; fi
+    retire_open_items "$n" "${uuid:-}"; rc=$?
+    case "$rc" in
+        1) AG_STATE=open-item; AG_WHY="it moves open board item(s) $RETIRE_ITEMS"; return 1 ;;
+        2) AG_WHY="stackshot could not be asked what it moves ($RETIRE_ITEMS_WHY), so it stays awake"; return 1 ;;
+    esac
+    AG_STATE=candidate; sleep_ago_r t "$AG_AGE"; AG_WHY="idle $t, past the $((after / 3600)) h of rest, nothing in flight, no open board item"
+    return 0
+}
+# agent_eval_all → AG_ORDER (`<idle seconds> TAB <name> TAB <project key>` of each candidate, the longest idle first) and AG_LINES (one report line per back agent, in the registry's order); 1 with SP_WHY_LOAD when
+# the registry cannot place a session.
+AG_ORDER=""; AG_LINES=()
+agent_eval_all() {
+    AG_ORDER=""; AG_LINES=(); local k m n r t ord="" st
+    sleep_projects_load || return 1
+    for k in "${SP_KEYS[@]}"; do
+        for m in ${SP_MEM[$k]:-}; do
+            n=${m%:*}; r=${m##*:}; [ "$r" = back ] || continue
+            agent_check "$n" "$k"; st=$?
+            if [ "$AG_AGE" -ge 0 ]; then sleep_ago_r t "$AG_AGE"; t="idle $t"; else t="idle time not read"; fi
+            [ "$AG_STATE" != sleeping ] || t="no claude running"
+            AG_LINES+=("$n ($k): $AG_STATE — $t — $AG_WHY")
+            [ "$st" != 0 ] || ord="$ord$AG_AGE"$'\t'"$n"$'\t'"$k"$'\n'
+        done
+    done
+    AG_ORDER=$(printf '%s' "$ord" | LC_ALL=C sort -s -t$'\t' -k1,1nr)
+    return 0
+}
+# agent_report → what the per-agent pass would do now: one line per back agent, the candidates marked in the order the pass takes them (the report of `sala sleep --candidates` and of `watch --sleep --dry-run`)
+agent_report() {
+    local cap after n=0 line nm age k; local -A rank=()
+    cap=$(agent_sleep_cap); after=$(agent_sleep_after)
+    echo "back agents (the per-agent sleep, SALA_AGENT_SLEEP, supersedes the whole-project tick for them):"
+    agent_sleep_on || echo "  SALA_AGENT_SLEEP is off: the watch puts no agent to sleep. This is what it would do with it on (at most $cap agent(s) per watch run; an agent must have rested $((after / 3600)) h $(( (after % 3600) / 60 )) min):"
+    agent_eval_all || { echo "  no agent can sleep: $SP_WHY_LOAD"; return 0; }
+    [ "${#AG_LINES[@]}" -gt 0 ] || { echo "  no back agent has a session running here"; return 0; }
+    while IFS=$'\t' read -r age nm k; do
+        [ -n "$nm" ] || continue
+        if _retry_backoff agentsleepfail "$nm" "$(agent_sleep_retry)"; then rank[$nm]=skip; continue; fi
+        n=$((n + 1)); if [ "$n" -le "$cap" ]; then rank[$nm]=now; else rank[$nm]=later; fi
+    done <<< "$AG_ORDER"
+    for line in "${AG_LINES[@]}"; do
+        nm=${line%% *}
+        case "${rank[$nm]:-}" in
+            now)   echo "  $line — would be put to sleep" ;;
+            later) echo "  $line — ready, waits for a later run (at most $cap per run)" ;;
+            skip)  echo "  $line — asked lately and not put to sleep, skipped until its retry time ($(($(agent_sleep_retry) / 60)) min) has passed" ;;
+            *)     echo "  $line" ;;
+        esac
+    done
+    return 0
+}
+agent_sleep_locked() {
+    local age nm key now n=0 cap out rc last k after retry t
+    cap=$(agent_sleep_cap); after=$(agent_sleep_after); retry=$(agent_sleep_retry); _now_r now
+    agent_eval_all || return 0
+    while IFS=$'\t' read -r age nm key; do
+        [ -n "$nm" ] || continue
+        [ "$n" -lt "$cap" ] || break
+        if _retry_backoff agentsleepfail "$nm" "$retry"; then continue; fi   # asked lately and not put to sleep: the next one takes its turn (the report skips it too)
+        _key_r k "$nm"; sleep_ago_r t "$age"
+        n=$((n + 1))
+        out=$(SLEEP_SETTLE_SECONDS=$after SALA_OP_REASON="idle $t, SALA_AGENT_SLEEP" "$SALA_BIN" sleep "$nm" 2>&1 </dev/null); rc=$?
+        if [ "$rc" = 0 ] && printf '%s\n' "$out" | grep -q "^✅ $nm: asleep"; then
+            st_del "agentsleepfail.$k"; wlog "agent-sleep: put $nm ($key) to sleep — idle $t, past the $((after / 3600)) h of rest, nothing in flight, no open board item; a message for it wakes it into the same conversation"
+        else
+            st_set "agentsleepfail.$k" "$now"; last=$(printf '%s\n' "$out" | grep . | tail -1 | cut -c1-240)
+            wlog "agent-sleep: $nm ($key) not put to sleep — ${last:-no answer}; asked again after $((retry / 60)) min"
+        fi
+    done <<< "$AG_ORDER"
+    sleepstate_prune agentsleepfail "$retry"
+    return 0
+}
+agent_sleep_tick() {
+    [ "${SLEEP_DRY:-0}" != 1 ] || return 0   # the preview is part of sleep_report (agent_report): `watch --sleep --dry-run` and `sleep --candidates` print it
+    agent_sleep_on || return 0
+    [ -s "$SALA_SIDECAR" ] || return 0
+    on_fleet_server || return 0
+    tmux_server_up || return 0
+    bare_busy && return 0
+    ( flock -n 8 || exit 0; agent_sleep_locked ) 8>>"$SALA_LOG_DIR/salamander-sleep.lock"
 }
 # wake_candidates → `<session> TAB <conversation uuid> TAB <kind>` for each sleeper on the pane map with a message line waiting for it (inbox_line_waiting) whose
 # pane runs no claude (a sleep still ending is left to finish). Nothing asleep: a directory check.

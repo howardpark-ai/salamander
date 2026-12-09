@@ -1334,7 +1334,7 @@ back_lane_run() {  # [--dry-run]
 [ "$BACKLANES_ONLY" = 1 ] && { [ "${2:-}" = --dry-run ] || sessions_fill_roles; back_lane_run "${2:-}"; exit 0; }   # `sala watch --back-lanes [--dry-run]` (a real pass tags the rows with no role first; a dry run writes nothing, the rule reads the record for those rows itself)
 [ "$WRAPUP_ONLY" = 1 ] && { [ "${2:-}" = --dry-run ] && WRAP_DRY=1; wrapup_tick; exit 0; }   # `sala watch --wrapup [--dry-run]`
 [ "$PLUGINS_ONLY" = 1 ] && { [ $# -gt 1 ] || reload_on || echo "idle: SALA_PLUGIN_RELOAD is not on: nothing is asked (--dry-run shows what a pass would do)"; reload_tick "${@:2}"; exit; }   # `sala watch --plugins [--dry-run] [--only <session>]`
-[ "$SLEEP_ONLY" = 1 ] && { [ "${2:-}" = --dry-run ] && SLEEP_DRY=1; sleep_tick; exit 0; }   # `sala watch --sleep [--dry-run]`
+[ "$SLEEP_ONLY" = 1 ] && { [ "${2:-}" = --dry-run ] && SLEEP_DRY=1; sleep_tick; agent_sleep_tick; exit 0; }   # `sala watch --sleep [--dry-run]`
 [ "$WAKE_ONLY" = 1 ] && { [ "${2:-}" = --dry-run ] && SLEEP_DRY=1; wake_tick; exit 0; }   # `sala watch --wake [--dry-run]`
 [ "$SETS_ONLY" = 1 ] && { sets_tick "${2:-}"; exit 0; }   # `sala watch --sets [--dry-run]`
 [ "$CONT_ONLY" = 1 ] && { cont_tick; exit 0; }   # `sala watch --continued`
@@ -2007,6 +2007,7 @@ deferred_revive() {
 [ "$CHECK_ONLY" = 1 ] || wrapup_tick   # runs only when SALA_IDLE_WRAPUP=on (off by default): a background agent idle for SALA_IDLE_WRAPUP_MIN is asked to wrap up, then cleared (lib/wrapup.sh)
 [ "$CHECK_ONLY" = 1 ] || ! reload_on || reload_tick   # only with SALA_PLUGIN_RELOAD=on (off by default): a background agent's pane behind a watched plugin's update is asked to run /reload-plugins (lib/plugin-reload.sh)
 [ "$CHECK_ONLY" = 1 ] || wake_tick   # always on: a sleeping session with a stackshot message line waiting is woken (`sala wake`), at most SALA_WAKE_PER_RUN per run (lib/wrapup.sh)
+[ "$CHECK_ONLY" = 1 ] || agent_sleep_tick   # runs only when SALA_AGENT_SLEEP=on (off by default): an idle back agent (rested SALA_AGENT_SLEEP_AFTER, 12 h) is put to sleep one by one (`sala sleep NAME`), at most SALA_AGENT_SLEEP_PER_TICK per run (lib/wrapup.sh)
 [ "$CHECK_ONLY" = 1 ] || sleep_tick   # runs only when SALA_IDLE_SLEEP=on (off by default): an inactive project whose sessions sleep_ready accepts is put to sleep (`sala sleep --project`), at most SALA_SLEEP_PER_TICK projects per run (lib/wrapup.sh)
 [ "$CHECK_ONLY" = 1 ] || set_prune   # recycle sets: closed ones after 3 days, any after 9 (common.sh)
 [ "$CHECK_ONLY" = 1 ] || { waiting_prune; hold_prune; busy_prune; refusal_prune; pause_prune; }   # relaunch-waiting flags whose owner is gone; busy records of sessions long gone

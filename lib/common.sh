@@ -138,7 +138,7 @@ cs_print_config() {
              SALA_LANES SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR SALA_LANE_SDK_PIN SALA_LANE_SDK_CMD \
              SALA_LANE_BEDROCK_PROFILE SALA_LANE_BEDROCK_CREDENTIALS_FILE SALA_LANE_BEDROCK_PREFIX SALA_LANE_BEDROCK_OPUS_MODEL SALA_LANE_BEDROCK_SONNET_MODEL SALA_LANE_BEDROCK_HAIKU_MODEL \
              SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_AWSPLATFORM_CREDENTIALS_FILE SALA_LANE_AWSPLATFORM_WORKSPACE_ID SALA_LANE_AWSPLATFORM_OPUS_MODEL SALA_LANE_AWSPLATFORM_SONNET_MODEL SALA_LANE_AWSPLATFORM_HAIKU_MODEL \
-             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_ACTIVITY_CMD; do
+             SALA_LANE_MAX_SUBSCRIPTION SALA_LANE_MAX_ORG SALA_LANE_TEAM_SUBSCRIPTION SALA_LANE_TEAM_ORG SALA_MODELS SALA_JOB_LANE SALA_STACKSHOT_WEB SALA_IDLE_SLEEP SALA_SLEEP_QUIET SALA_SLEEP_AFTER SALA_SLEEP_PER_TICK SALA_AGENT_SLEEP SALA_AGENT_SLEEP_AFTER SALA_AGENT_SLEEP_PER_TICK SALA_AGENT_SLEEP_QUIET SALA_AGENT_SLEEP_RETRY SALA_ACTIVITY_CMD; do
         printf '%-20s %s\n' "$v" "${!v}"
     done
     printf '%-20s %s\n' "lane default" "$(lane_default)"   # state, not config (sala lane default <lane>; lanes above)
@@ -2532,6 +2532,10 @@ sleep_log() {  # <sleep|wake> <session> → one line in sleep.log; never fails t
 # SALA_SLEEP_ASKER_WAIT: seconds the queue's runner waits, for a sleep the owner asked for in words (lib/sleep.sh, THE ASKED SLEEP), for the ASKING session to end the turn that queued
 # it, before the sleep is refused (the way SALA_MODEL_INPLACE_ASKER_WAIT waits for the asker of a model switch).
 : "${SALA_SLEEP_ASKER_WAIT:=90}"
+# THE SLEEP OF IDLE BACK AGENTS (lib/wrapup.sh, agent_sleep_tick): a background agent of a project that has rested SALA_AGENT_SLEEP_AFTER seconds (12 h) falls asleep by itself and wakes into the same
+# conversation when a message line waits for it (wake_tick). SALA_AGENT_SLEEP: OFF by default (on|1|yes|true turns it on). SALA_AGENT_SLEEP_PER_TICK: agents put to sleep per watch run (0 = none).
+# SALA_AGENT_SLEEP_QUIET: seconds a woken agent is left alone. SALA_AGENT_SLEEP_RETRY: seconds before an agent whose sleep was refused or failed is asked again. It supersedes the whole-project tick for back agents.
+: "${SALA_AGENT_SLEEP:=off}" "${SALA_AGENT_SLEEP_AFTER:=43200}" "${SALA_AGENT_SLEEP_PER_TICK:=1}" "${SALA_AGENT_SLEEP_QUIET:=3600}" "${SALA_AGENT_SLEEP_RETRY:=1800}"
 : "${SALA_ACTIVITY_CMD:=}" "${SALA_ACTIVITY_TIMEOUT:=30}"
 : "${SALA_SLEEP_PIN_DIR:=$SALA_SLEEP_DIR.pins}"
 _sleep_uuid_ok() { [[ ${1:-} =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }   # a marker's file name: one path component, never a path (no slash, no leading dot)
