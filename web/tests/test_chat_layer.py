@@ -186,6 +186,23 @@ def test_a_newer_read_joins_what_is_held_by_uuid():
     assert [m["v"] for m in got[1]["items"]] == ["held", "page", "page", "page"]     # the newer copy of a message wins
 
 
+@needs_node
+def test_a_pinned_reply_stays_where_it_was_drawn_when_the_thread_stops_sending_it():
+    """chatthread.py pins a reply the page has not drawn at the bottom of the newest page; once the page has reported it the server stops sending it, and the
+    screen must keep it (after the message that stood before it)."""
+    def pin(held_page):
+        return {**held_page, "items": [({**m, "pinned": True} if m["uuid"] == "p" else m) for m in held_page["items"]]}
+    cases = [
+        (pin(held("abp", 10)), page("bc", 20)),         # the next read has no pin: it stays after b, before the new c
+        (pin(held("abp", 10)), page("abp", 20)),        # the next read still has it: the server's copy
+        (pin(held("p", 10)), page("xy", 90)),           # nothing in common: what was read stands, the pin with it
+        (held("abp", 10), page("bc", 20)),              # a message that was never pinned is let go as before
+    ]
+    got = run(merge=cases)["merge"]
+    assert ["".join(m["uuid"] for m in g["items"]) for g in got] == ["abpc", "abp", "xyp", "abc"]
+    assert [m["v"] for m in got[0]["items"]] == ["held", "page", "held", "page"]
+
+
 # ── a question and the card read from the pane ───────────────────────────────
 CARRIES = r"""
 const fs = require('fs');

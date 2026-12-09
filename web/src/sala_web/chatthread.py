@@ -94,6 +94,7 @@ from . import chatkeep as CK
 from . import chatturns as CT
 from . import outbox as OB
 from . import sentimages as SI
+from . import stripsource as SS
 from . import transcript as TR
 
 WINDOW_FIRST = 1 << 20    # bytes of the first segment of a read; each further one is twice as long
@@ -104,6 +105,10 @@ CACHE_MAX = 8
 BARE_WAIT = 8.0           # seconds a final reply waits for a Stop-hook record when this read has seen none (a session with no Stop hooks writes none)
 ASK_AGAIN = 1.5           # seconds the page is told to ask again after, while a reply waits (the summary line adds no message, so no stream event tells it)
 HOOK_WAIT = 90.0          # the same once this read has seen one (a session that has hooks): they ran up to 56 s, 1 in 10 of them over 7 s
+PIN_AGE = HOOK_WAIT + 30  # seconds: a reply younger than this is left to its own Stop-hook wait and never pinned (a hook may still refuse it)
+PIN_BACK = SCAN_MAX       # how far back from the file's end a reply the panel names is looked for
+PIN_CACHE = 64            # replies kept by uuid (a line of a transcript never changes)
+PIN_MISS = 30             # seconds a reply the file did not hold (yet) is not looked for again: it may be only too young to be in the file's tail
 _NOT_WRITTEN = ("tool_use", "tool_result", "thinking")
 # Claude Code's own records (the whole text of an interrupt; how a command, the notice ahead of it and its local output begin)
 _INTERRUPT = re.compile(r"\[Request interrupted by user(?: for tool use)?\]")
@@ -363,6 +368,73 @@ class Selector(CK.Keeper):
                 blocks += [b for b in m["blocks"] if b["kind"] == "file_image"] + _files(msg.get("content")) + _questions(msg.get("content"))
         out = CK._strip_mark({**m, "blocks": blocks}, self.mark) if blocks else None
         return [out] if out and out["blocks"] else []
+
+
+# ── replies the panel owes ───────────────────────────────────────────────────
+_PINNED: dict[tuple[str, str], dict] = {}     # (transcript path, uuid) -> the reply as the thread draws it (found ones only: a line never changes)
+_MISSED: dict[tuple[str, str], float] = {}    # (transcript path, uuid) -> when a look back did not find it, kept PIN_MISS seconds
+
+
+def _reply_message(path: Path, sid: str, owner: str, uuid: str) -> dict | None:
+    """The thread's message for the final reply `uuid`, found by looking back from the end of the file (at most PIN_BACK bytes), shaped as a reply of a turn the
+    owner did not start is drawn (the words only, the owner's mark and the label off); None when the file holds no such reply. A found reply is kept by uuid (a
+    line never changes); one not found is only not looked for again for PIN_MISS seconds (it may not be in the file yet, or be beyond PIN_BACK, and the panel
+    keeps naming it), never for good."""
+    key = (str(path), uuid)
+    if key in _PINNED:
+        return _PINNED[key]
+    now = _now()
+    if now - _MISSED.get(key, -PIN_MISS) < PIN_MISS:
+        return None
+    needle = uuid.encode("utf-8")
+    msg = None
+    for _, line in _lines_back(path, TR.complete_end(path), PIN_BACK):
+        if needle not in line:
+            continue
+        d = CK._decode(line)
+        if d is None or d.get("type") != "assistant" or d.get("uuid") != uuid:
+            continue
+        if CT.reply_of(d, True) is not None:
+            m = TR.parse_line(_words_only(d), sid)
+            if m is not None:
+                m = CK._strip_mark({**m, "blocks": [b for b in m["blocks"] if b["kind"] == "text"]}, CT._mark_re(owner))
+                msg = {**m, "pinned": True} if m["blocks"] else None
+        break
+    if msg is None:
+        if len(_MISSED) >= PIN_CACHE:
+            _MISSED.clear()
+        _MISSED[key] = now
+        return None
+    if len(_PINNED) >= PIN_CACHE:
+        _PINNED.clear()
+    _PINNED[key] = msg
+    return msg
+
+
+def _pins(path: Path, sid: str, sess, projects_dir: Path, owner: str, state_dir: Path | None, shown: list[dict], cache: dict) -> tuple[list[dict], set]:
+    """(the messages to put at the bottom of the newest page, the uuids of `shown` they replace). A pinned reply is one the panel says is written and not drawn
+    (stripsource.owed: the page has not reported it) that the chat draws by some rule (chatcausal.drawable) and that the page does not hold: it is older than the
+    page, so it would never be seen. A reply the owner pressed is pinned even when the page holds it (the press says "draw it at the bottom"). Each is the reply as
+    its own line says (`pinned: true`), oldest first; one younger than PIN_AGE is left to its Stop-hook wait. The page draws it once and reports it, which ends the
+    panel's row, and then the page no longer gets it."""
+    if state_dir is None:
+        return [], set()
+    now = _now()
+    owed = SS.owed(sess, projects_dir, state_dir, now, cache.setdefault("owed", {}), CC._FACTS, CC._LOCK)
+    if not owed:
+        return [], set()
+    ids = owed & CC.drawable(path, owner, state_dir)
+    here = {m["uuid"] for m in shown}
+    pressed = CC.pressed(state_dir)
+    pins = []
+    for u in ids:
+        if u in here and u not in pressed:
+            continue
+        m = _reply_message(path, sid, owner, u)
+        if m is not None and now - _epoch(m.get("ts")) >= PIN_AGE:
+            pins.append(m)
+    pins.sort(key=lambda m: (_epoch(m.get("ts")), m["uuid"]))
+    return pins, {m["uuid"] for m in pins} & here
 
 
 # ── reading ──────────────────────────────────────────────────────────────────
@@ -637,6 +709,9 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     draw = CC.draw(path, owner, state_dir=state_dir)      # the causal rule's replies, and the held ones the owner pressed (`state_dir`: sala's state directory)
     if before is None and around is None and after is None:
         (msgs, cursor, end, open_), due = _tail(path, sid, owner, n, cache, rest, draw)
+        pins, moved = _pins(path, sid, sess, projects_dir, owner, state_dir, msgs, cache)
+        if pins:
+            msgs = [m for m in msgs if m["uuid"] not in moved] + pins      # a copy: `msgs` is the cache's own
         page = {"messages": msgs, "offset": end, "before": cursor, "start": cursor == 0}
         if due is not None:      # a reply waits for its Stop hooks: the page asks again when the wait is over
             page["later"] = round(min(max(due - _now(), 0.0) + 0.1, ASK_AGAIN), 1)
