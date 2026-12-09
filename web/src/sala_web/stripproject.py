@@ -70,6 +70,7 @@ class Row:
     answer: str = ""            # uuid of the digesting turn's first reply (arrived), or its earliest drawn one (closed)
     cross: str = ""             # open, working: "agree", "differs" or "" (the G1 record's `background` against the computed work)
     replied: bool = False       # open, working: a reply of his own turn, written at or after his message, is drawn (a hand-off while the work runs); the state is not changed by it
+    sent: float | None = None   # when he sent the message (the time its bubble shows); unlike `since` it never moves with the state
 
 
 def names_item(text: str) -> bool:
@@ -176,7 +177,7 @@ def project(facts: dict, now: float) -> list[Row]:
             continue
         text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
         if text:
-            rows.append(replace(row, text=text))
+            rows.append(replace(row, text=text, sent=m.get("ts")))
     return rows
 
 

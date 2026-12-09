@@ -555,3 +555,11 @@ def test_a_reply_with_no_uuid_is_not_drawn_and_does_not_raise():
               replies=[nameless], drawn=[{"ts": at(10)}])        # a drawn line with no uuid too: None must not match
     assert [(r.state, r.answer) for r in SP.project(f, at(30))] == [("arrived", "")]
     assert [(r.state, r.answer) for r in SP.project(f, at(0) + SP.KEEP_OPEN + 1)] == [("closed", "")]
+
+
+def test_a_row_carries_the_time_his_message_was_sent_whatever_state_it_is_in():
+    """`since` is when the row entered its state (it moves with the work and the reply); `sent` is when he sent the message and never moves."""
+    working = SP.project(CASE_1125, at(4.1))[0]
+    assert (working.state, working.since, working.sent) == ("working", at(4), at(0))
+    closed = SP.project(CASE_1125, at(49.5))[0]
+    assert (closed.state, closed.since, closed.sent) == ("closed", at(49), at(0))
