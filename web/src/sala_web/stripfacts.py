@@ -301,6 +301,13 @@ def _read_transcript(path: Path, size: int, since: float, turns: bool = False) -
         window = min(window * 4, CT.WINDOW_CAP)
 
 
+def read_walk(transcript: Path, since: float = float("-inf")) -> _Walk:
+    """The walk over `transcript` read once, with no cache and no turns: back to `since` (default: as far as the window cap reaches). `sent` (launch id -> the ids of the
+    messages it sent) and `replied` (message id -> (time, turn) of the peer's first reply) are what `facts()` does not hand on. A missing file is an empty walk."""
+    stamp = _stamp(Path(transcript))
+    return _Walk() if stamp is None else _read_transcript(Path(transcript), stamp[2], since)[0]
+
+
 def _tail_sig(path: Path, size: int) -> bytes | None:
     """The last INC_SIG bytes of the first `size` bytes of `path`, when they end a line (the read stopped on a line boundary), else None."""
     try:

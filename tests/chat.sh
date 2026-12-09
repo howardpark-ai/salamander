@@ -5,6 +5,8 @@
 #   help    `chat --help`, `chat log --help` print the usage and exit 0; no verb exits 2; an unknown verb or option exits 2 with a sentence on stderr
 #   log     a delivered log written by hand (the format of web/src/sala_web/chatrendered.py): the session's lines, oldest first, in SALA_TZ; --json is one
 #           array; another session's lines never show; --since and --until narrow them; no log at all prints nothing and exits 0
+#   delivered  `chat delivered` through the registry and projects folder the dispatcher passes: a wrong id, no id and an unknown session exit 2; a made-up
+#           transcript gives waiting (sent), answered (the peer's reply landed), then drawn (the digesting reply is in the delivered log), in SALA_TZ
 #   check   exit 0 for a message that was rendered (by its whole text, its whole id or hash), 1 for one that was not, a session with no log, and a message of another
 #           session; --check is silent; a wrong call exits 2
 # Usage: bash tests/chat.sh   (exit 0 = pass; a second)
@@ -78,6 +80,35 @@ $S log --session chat-a --check "OK" >/dev/null 2>&1; rc=$?; [ "$rc" = 0 ] && ok
 $S log --check "deck" >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] && ok "check: no --session is a wrong call: exit 2" || bad "no session: rc=$rc"
 $S log --session chat-a --since "tomorrow" >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] && ok "a time that is not one: exit 2" || bad "bad time: rc=$rc"
 $S log --session chat-a --bogus >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] && ok "an unknown option of log: exit 2" || bad "bogus: rc=$rc"
+
+# -- delivered -------------------------------------------------------------------------------------------------------------------------------
+D="$S delivered"
+$D >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] && ok "delivered: no session and no id: exit 2" || bad "delivered bare: rc=$rc"
+$D --session chat-a m-1a2b3c4 >/dev/null 2>&1; rc=$?; [ "$rc" = 2 ] && ok "delivered: an id of another shape: exit 2" || bad "delivered bad id: rc=$rc"
+out=$($D --session chat-a m-1a2b3c4d 2>&1 >/dev/null); rc=$?
+[ "$rc" = 2 ] && [[ $out == *"no session 'chat-a'"* && $out == *"usage: sala chat delivered"* ]] && ok "delivered: a session the registry does not know: exit 2, a sentence and the usage" || bad "delivered unknown session: rc=$rc [$out]"
+TID=11111111-2222-4333-8444-555555555555
+mkdir -p "$HOME/.claude/projects/-proj"
+printf '{"schema":1,"sessions":{"s1":{"id":"s1","name":"chat-a","state":"live","transcripts":[{"id":"%s"}]}}}\n' "$TID" > "$SALA_STATE_DIR/sessions.json"
+TR=$HOME/.claude/projects/-proj/$TID.jsonl
+{
+  echo '{"type":"user","uuid":"h","timestamp":"2026-12-07T01:00:00.000Z","isSidechain":false,"origin":{"kind":"human"},"message":{"role":"user","content":"ask the peer"}}'
+  echo '{"type":"assistant","uuid":"a1","timestamp":"2026-12-07T01:00:01.000Z","isSidechain":false,"message":{"role":"assistant","model":"m","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_M","name":"mcp__portal__portal_codemode_execute","input":{"code":"async () => codemode.stackshot_message({to: \"p\", text: \"please look\"})"}}]}}'
+  echo '{"type":"user","uuid":"r","timestamp":"2026-12-07T01:00:02.000Z","isSidechain":false,"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_M","content":[{"type":"text","text":"delivered to p\nmessage id m-1a2b3c4d"}]}]}}'
+} > "$TR"
+out=$($D --session chat-a m-1a2b3c4d m-ffffffff 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = "$(printf 'm-1a2b3c4d waiting\nm-ffffffff unknown')" ] && ok "delivered: sent, no reply yet is waiting; an id never sent is unknown" || bad "delivered waiting: rc=$rc [$out]"
+{
+  echo '{"type":"user","uuid":"p","timestamp":"2026-12-07T01:00:05.000Z","isSidechain":false,"isMeta":true,"origin":{"kind":"peer"},"message":{"role":"user","content":"[stackshot message] from p · 2026-12-07 10:00 KST · id m-99887766 · re m-1a2b3c4d\nlooked"}}'
+  echo '{"type":"assistant","uuid":"a3","timestamp":"2026-12-07T01:00:06.000Z","isSidechain":false,"message":{"role":"assistant","model":"m","stop_reason":"end_turn","content":[{"type":"text","text":"they looked"}]}}'
+} >> "$TR"
+out=$($D --session chat-a --json m-1a2b3c4d 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = '{"m-1a2b3c4d": {"state": "answered", "reply": "a3", "drawn_at": null}}' ] && ok "delivered: the peer's reply landed and its digest is not drawn: answered, with the reply" || bad "delivered answered: rc=$rc [$out]"
+printf '2026-12-09T21:50:03+09:00\tchat-a\ta3\tassistant\t%s\tthey looked\n' 999999999999 >> "$L"
+out=$(SALA_TZ=Asia/Dubai $D --session chat-a --json m-1a2b3c4d 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$out" = '{"m-1a2b3c4d": {"state": "drawn", "reply": "a3", "drawn_at": "2026-12-09T16:50:03+04:00"}}' ] && ok "delivered: the reply is in the delivered log: drawn, with its time in SALA_TZ" || bad "delivered drawn: rc=$rc [$out]"
+out=$($D --session chat-a m-1a2b3c4d 2>&1)
+[ "$out" = "m-1a2b3c4d drawn 2026-12-09T21:50:03+09:00" ] && ok "delivered: the text form is one line" || bad "delivered text: [$out]"
 
 echo "chat: $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail
