@@ -13,4 +13,6 @@ The late and red tone of a row still follows `at` (its state age); it is not cha
 
 **Tests.** `web/tests/test_strip_project.py` (1 new): a working row and a closed row carry `sent` equal to the message time while `since` is the state time. `web/tests/test_strip_source.py` (1 changed): the computed shape carries `sent`; a row with no `sent` has no key.
 
-**Not covered.** No browser test of the label: the choice `sent || at` is two lines of page script; the existing row-time browser test covers stored lines, which are unchanged.
+**Browser tests.** `web/tests/test_v3_strip_row_time_ui.py` (2 new): `test_a_v3_strip_row_shows_when_the_request_was_sent` and `test_a_back_rows_own_paint_shows_when_the_request_was_sent`. A row sent 5 minutes ago whose `at` is "just now" reads "5 min ago" (label and tooltip) in the v3 strip label and in the back row's own paint (`paintBackRow`); a row with no `sent` still reads its `at` ("2 hours ago").
+
+**Not covered.** The late and red tone, which still follows `at`; and the label of a row after the minute's repaint (the new tests read the first paint).
