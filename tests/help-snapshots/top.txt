@@ -102,6 +102,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander watch --stuck [--dry-run]   only the stuck-question watch: a pane stopped on a terminal-only question posted once, with its sala-web link
   salamander watch --questions       only the parked-question sweep (lib/watch.sh question_sweep_tick)
   salamander watch --unit-gaps       only the unit-gap pass (lib/watch.sh unit_gaps_tick): same as `job check --post`
+  salamander watch --motion          only the item-closed notice and the stale-line reminder (lib/watch.sh motion_tick): same as `motion notify`, with no interval
   salamander watch --sets [--dry-run]   only the flag rule over the open recycle sets (lib/watch.sh sets_tick): --dry-run prints what it would settle, writes nothing
   salamander watch --back-lanes [--dry-run]   only the back agents' lane rule (lib/watch.sh back_lane_run; OFF unless SALA_BACK_LANE_RULE=on): --dry-run prints what it would queue (a dormant target is replaced by its fallback lane, named with the reason; the front step too, at SALA_BACK_LANE_FRONT_THRESHOLD, default 95), queues and writes nothing
   salamander watch --continued       only the continued-in follow (lib/continuedin.sh cont_tick): a pane that moved to a new transcript id keeps its row
@@ -231,6 +232,16 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      our own merge queue for a repo without GitHub's (lib/mq.sh, lib/mq/, docs/mq.md): PRs wait in a line, each one is
                                      an entry stacked on the entry ahead, pushed as a queue/main/g<seq> branch and tested at once, a failed one is failed alone. Host file mode = "shadow" tests and writes
                                      the verdict down, merging nothing; mode = "on" merges; off is the default. `mq --help --full` has the rest; `mq drive` is internal
+  salamander motion add "<line>" [--item ID] | done "<line>"|N | ready "<line>"|N | clear | list [--json] | notify [--dry-run]   [--for NAME]
+                                     the short topics a session has said it will look into and not answered yet (lib/motion.sh, lib/motion.py): a line is for the short wait between "I will look
+                                     into it" and the next answer of any kind; give the answer in the chat and mark it done in the same turn, and never hang a long job or a whole
+                                     board item on a line (the item carries it); at most 8, each at most 120 characters. `done` takes the
+                                     line off, in every session the chat session (SALA_CHAT_SESSION) included: the reply in the chat is the answer, nothing is left to confirm;
+                                     one small file per session under $SALA_STATE_DIR/motion. sala-web's chat session view shows the chat session's under "On it";
+                                     the default session is the one the command runs in, --for NAME names another. `notify` (run by sala-watch's tick, SALA_MOTION_NOTIFY=off stops it):
+                                     a session whose open line's --item is completed on the board gets ONE warning, once per line and item (the line is still open, an answer was probably missed); a line
+                                     open for SALA_MOTION_STALE_AFTER seconds (3 hours) gets ONE reminder to its session only, again after SALA_MOTION_STALE_REPEAT (12 hours); a line with no item gets it after SALA_MOTION_STALE_AFTER_NOITEM (1 hour), again after SALA_MOTION_STALE_REPEAT_NOITEM (2 hours); sala never removes a line;
+                                     an open, absent or unknown item, or a board that cannot be read (a log line), sends no item warning; --dry-run sends and writes nothing
   sala chat log --session NAME [--since T] [--until T] [--json] | --check TEXT_OR_ID
                                      what the chat view put on the owner's screen, and nothing else (lib/chat.sh, lib/chatlog.py): the page reports each message it rendered
                                      in view; this prints that record (times in SALA_TZ) or, with --check, exits 0 when a rendered message matches and 1 when none does. The
