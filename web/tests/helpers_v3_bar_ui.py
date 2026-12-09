@@ -43,10 +43,13 @@ def put_advanced(served, on: bool) -> None:
     urllib.request.urlopen(req, timeout=10).read()
 
 
-def open_at(browser, served, monkeypatch, path, size, scheme="dark", doc=None, ready=CHAT_READY, inset_top=None, scripts=(), advanced=False) -> None:
+def open_at(browser, served, monkeypatch, path, size, scheme="dark", doc=None, ready=CHAT_READY, inset_top=None, scripts=(), advanced=False, chat=NAME) -> None:
     """The page at `path` in a window of `size`, in `scheme`, with the chat session set, api/chat answering `doc` (None: the real answer) and the chat's layer
     files absent (the thread drawn by the shared script, as the chat strip's tests draw it). `advanced` saves the Advanced switch on first (default: off)."""
-    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    if chat is None:
+        monkeypatch.delenv("SALA_CHAT_SESSION", raising=False)
+    else:
+        monkeypatch.setenv("SALA_CHAT_SESSION", chat)
     if advanced:
         put_advanced(served, True)
     browser.send("Page.enable")

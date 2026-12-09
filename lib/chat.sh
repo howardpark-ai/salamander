@@ -1,9 +1,10 @@
-# lib/chat.sh — `sala chat log`: reads the delivered log, what sala-web's chat view put on a visible screen. Sourced by bin/salamander; the work is
-# lib/chatlog.py (standard library, read-only).
+# lib/chat.sh — `sala chat log` and `sala chat delivered`: read the delivered log, what sala-web's chat view put on a visible screen. Sourced by bin/salamander;
+# the work is lib/chatlog.py and lib/chatdelivered.py (standard library, read-only).
 chat_usage() {
     cat <<'USAGE'
 usage: sala chat log --session NAME [--since T] [--until T] [--json]
        sala chat log --session NAME --check TEXT_OR_ID [--since T] [--until T]
+       sala chat delivered --session NAME [--json] <message-id>...
 
   "The chat" is what was rendered on the owner's screen in sala's chat view, and nothing else. The session's transcript is a record of what the model
   wrote, never proof that a message was shown. The delivered log is the record of what was shown: the page reports each message once it sits in the
@@ -19,14 +20,25 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
                 whole), or its whole text: X, cut at 80 characters, is the text the log kept (case and white space folded), so `--check ok` matches a
                 message that is only "ok" and not "ok then". With --since/--until, only the messages in that range count
 
-  Exit: 0 done (--check: a match), 1 --check found no match, 2 a call that is wrong (no --session, an unknown option, a time that is not one).
+  delivered     for each message id (m-1a2b3c4d: the id a stackshot message to a peer returns; at most 50 a call) whether the reply that carried the peer's answer
+                was drawn on the screen, and when. The delivered log is keyed by the transcript's reply uuid, so this pairs them from the session's current
+                transcript (the pairing of sala's "in progress" strip). One line per id, `m-... drawn 2026-12-09T21:50:03+09:00`, or with --json one object keyed by id:
+                {state, reply, drawn_at} (reply: the uuid or null; drawn_at: ISO 8601 in SALA_TZ, else this machine's zone, or null). States:
+                  unknown   the transcript holds no sent message with this id; a transcript over 24 MiB is read from its end only, so an older send reads unknown too (a note on stderr says how far back the read went)
+                  waiting   sent; the peer's reply has not landed
+                  answered  the peer's reply landed; the reply that digests it is not drawn yet, or not written yet
+                  drawn     that reply is in the delivered log (reply and drawn_at set)
+                Read-only: it writes no file and takes no lock. A reply drawn before the log began reads as answered.
+
+  Exit: 0 done (--check: a match; delivered: the states are the answer), 1 --check found no match, 2 a call that is wrong (no --session, an unknown option, a time
+  that is not one, a message id of another shape, more than 50, a session the registry does not know).
 USAGE
 }
 case "${1:-}" in
     ''|-h|--help|help) chat_usage; [ -n "${1:-}" ] || exit 2; exit 0 ;;
-    log) case "${2:-}" in -h|--help) chat_usage; exit 0 ;; esac ;;
+    log|delivered) case "${2:-}" in -h|--help) chat_usage; exit 0 ;; esac ;;
     -*) echo "sala chat: unknown option '$1'" >&2; chat_usage >&2; exit 2 ;;
-    *) echo "sala chat: unknown verb '$1' (log)" >&2; chat_usage >&2; exit 2 ;;
+    *) echo "sala chat: unknown verb '$1' (log, delivered)" >&2; chat_usage >&2; exit 2 ;;
 esac
-export SALA_STATE_DIR SALA_TZ
+export SALA_STATE_DIR SALA_TZ SALA_SESSIONS_FILE SALA_PROJECTS
 exec python3 -I -S "$SALA_ROOT/lib/chatlog.py" "$@"

@@ -39,12 +39,14 @@ answers with no rows, so GET /api/chat never fails here.
 from __future__ import annotations
 
 import contextlib
+import logging
 from pathlib import Path
 
 from . import stripfacts as SF
 from . import stripproject as SP
 from . import transcript as TR
-from .apphelpers import log
+
+log = logging.getLogger("sala_web")      # apphelpers' own logger by name: this module (and so the strip's facts, chatkeep and chatpage) imports no third-party package, so lib/chatdelivered.py can load it
 
 LOG_EVERY = 60.0
 BUCKET = 5.0              # seconds: the `now` of the memo's key

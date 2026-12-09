@@ -64,7 +64,7 @@ INC_MAX = 1 << 20               # a transcript that grew by more than this since
 TEXT_KEPT = 200      # a reply fact keeps this many characters of its folded text (the answer-ready line shows the first 60)
 _FACT_KEYS = ("messages", "launched", "ends", "replies", "created")
 _STATUS = {"completed": "done", "killed": "stopped"}
-_MSG_ID_OF_RESULT = re.compile(r"\bmessage id (m-[0-9a-f]{8})\b")
+_MSG_ID_OF_RESULT = re.compile(r"message id (m-[0-9a-f]{8})\b")      # no `\b` before: the Portal's result holds a literal backslash-n right before it, and n and m are both word characters
 _REPLY_HEADER = re.compile(r"\s·\sre\s(m-[0-9a-f]{8})\s*$")
 _CREATED = re.compile(r'\A\s*(?:\{\s*"result"\s*:\s*")?created\s+\[([A-Za-z][\w-]*)#(\d+)\]')
 _BOARD_ARG = re.compile(r'\bboard\s*:\s*["\']([\w-]+)["\']')
@@ -150,8 +150,14 @@ def _result_ids(d: dict) -> dict[str, list[str]]:
 
 def _reply_to(text: str) -> str:
     """The id of the message a peer line answers: the header (the line's first) ends ` · re m-xxxxxxxx`; "" for none."""
-    m = _REPLY_HEADER.search(text.lstrip().split("\n", 1)[0])
-    return m.group(1) if m else ""
+    lines = text.lstrip().split("\n")
+    # the header is the first line, or (a peer line as the CLI writes it: `Another Claude session sent a message:`, `from: NAME`, then the header) the `[stackshot message]` line within the first few
+    for ln in lines[:4]:
+        if ln is lines[0] or ln.startswith("[stackshot message]"):
+            m = _REPLY_HEADER.search(ln)
+            if m:
+                return m.group(1)
+    return ""
 
 
 def _message_ends(launches: list[dict], sent: dict[str, list[str]], replied: dict[str, tuple[float, str | None]]) -> list[dict]:
@@ -299,6 +305,17 @@ def _read_transcript(path: Path, size: int, since: float, turns: bool = False) -
             walk.feed(lines)
             return walk, float("-inf") if whole else (first if first is not None else float("inf")), not whole and window >= CT.WINDOW_CAP
         window = min(window * 4, CT.WINDOW_CAP)
+
+
+def read_walk(transcript: Path, since: float = float("-inf")) -> tuple[_Walk, float | None]:
+    """(the walk over `transcript` read once, with no cache and no turns: back to `since`, default as far as the window cap reaches; the epoch second of the first line read,
+    None when the whole file was read). `sent` (launch id -> the ids of the messages it sent) and `replied` (message id -> (time, turn) of the peer's first reply) are what
+    `facts()` does not hand on. A missing file is an empty walk, read whole."""
+    stamp = _stamp(Path(transcript))
+    if stamp is None:
+        return _Walk(), None
+    walk, reach, _ = _read_transcript(Path(transcript), stamp[2], since)
+    return walk, (reach if math.isfinite(reach) else None)
 
 
 def _tail_sig(path: Path, size: int) -> bytes | None:
