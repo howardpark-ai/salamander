@@ -1,0 +1,83 @@
+"""The notification routes (notify.py, webpush.py; static/v3-push.js is their one caller). All are the owner's.
+
+  GET  /api/push                {"active": bool}: whether any browser has notifications on (an open page then says when it is visible)
+  GET  /api/push/key            {"publicKey": str}: the VAPID public key, made on the first call
+  POST /api/push/subscribe      {"subscription": PushSubscription.toJSON(), "lang": "en" | "ko"}
+  POST /api/push/unsubscribe    {"endpoint": str}
+  POST /api/push/presence       {"page": str, "visible": bool}
+"""
+
+from __future__ import annotations
+
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from . import webpush as WP
+from .apphelpers import _err
+
+NO_STORE = {"Cache-Control": "no-store"}
+
+
+def routes(notifier, owned, read_json_post) -> list[Route]:
+    store, presence = notifier.store, notifier.presence
+
+    async def body_of(request: Request) -> dict | Response:
+        body = await read_json_post(request)
+        if isinstance(body, Response):
+            return body
+        return body if isinstance(body, dict) else _err(400, "body must be a JSON object")
+
+    async def state(request: Request) -> Response:
+        return JSONResponse({"active": bool(await run_in_threadpool(store.subscriptions))}, headers=NO_STORE)
+
+    async def key(request: Request) -> Response:
+        try:
+            public = await run_in_threadpool(store.public_key)
+        except (OSError, ValueError):
+            return _err(500, "the push key cannot be read or saved")
+        return JSONResponse({"publicKey": public}, headers=NO_STORE)
+
+    async def subscribe(request: Request) -> Response:
+        body = await body_of(request)
+        if isinstance(body, Response):
+            return body
+        sub = WP.parse_subscription(body.get("subscription"), body.get("lang"))
+        if sub is None:
+            return _err(400, "not a push subscription")
+        try:
+            await run_in_threadpool(store.add, sub)
+        except OSError:
+            return _err(500, "could not save the subscription")
+        return JSONResponse({"ok": True})
+
+    async def unsubscribe(request: Request) -> Response:
+        body = await body_of(request)
+        if isinstance(body, Response):
+            return body
+        if not isinstance(body.get("endpoint"), str):
+            return _err(400, "endpoint is missing")
+        try:
+            await run_in_threadpool(store.remove, body["endpoint"])
+        except OSError:
+            return _err(500, "could not remove the subscription")
+        return JSONResponse({"ok": True})
+
+    async def beat(request: Request) -> Response:
+        body = await body_of(request)
+        if isinstance(body, Response):
+            return body
+        page = body.get("page")
+        if not isinstance(page, str) or not 0 < len(page) <= 64 or not isinstance(body.get("visible"), bool):
+            return _err(400, "page and visible are needed")
+        presence.beat(page, body["visible"])
+        return JSONResponse({"ok": True})
+
+    return [
+        Route("/api/push", owned(state)),
+        Route("/api/push/key", owned(key)),
+        Route("/api/push/subscribe", owned(subscribe), methods=["POST"]),
+        Route("/api/push/unsubscribe", owned(unsubscribe), methods=["POST"]),
+        Route("/api/push/presence", owned(beat), methods=["POST"]),
+    ]

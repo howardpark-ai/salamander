@@ -116,3 +116,4 @@ class AppState:
         self.vouch_paths: dict[tuple[str, str], Path] = {}
         self.vouch_stop = asyncio.Event()
         self.handoff_stop = asyncio.Event()      # ends the move-list handoff loop (handoff.py)
+        self.push_stop = asyncio.Event()         # ends the notification loop (notify.py)

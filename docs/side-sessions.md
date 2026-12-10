@@ -11,7 +11,7 @@ nobody's work. It exists to be talked to, and it must leave a write-up behind be
 | Start | Command | The session |
 |---|---|---|
 | **Fork** | `sala spawn --side --fork-of AGENT [--item ID] [NAME]` | continues the live conversation of `AGENT` (`claude --resume <its current uuid> --fork-session`, found for you), started in the agent's directory (the CLI finds a conversation by it) unless `--cwd` says otherwise. Named `<agent>-side-<word><nn>` (the agent's name cut at a previous `-side-`). Its summary goes to the agent. |
-| **Discuss** | `sala spawn --side --project KEY --item ID [--agents A,B] [NAME]` | a **fresh** session (not a fork), scoped to the item's project page `KEY`. Named `<the project's usual agent prefix>-side-<word><nn>` (from its contact in stackshot's project record: its lead, the one agent not marked front (not the chat session); a lead whose name ends in neither `-main` nor `-engineer`, or no contact, gives the `--suggest-name` convention). Its summary goes to the project's contact. |
+| **Discuss** | `sala spawn --side --project KEY --item ID [--agents A,B] [NAME]` | a **fresh** session (not a fork), scoped to the item's project page `KEY`. Named `<the project's usual agent prefix>-side-<word><nn>` (from the name of its `-main` front agent, else of its lead, as stackshot's roster says (`lib/roster.py`); a name ending in neither `-main` nor `-engineer`, or no such agent, gives the `--suggest-name` convention). Its summary goes to the project's contact: its front agent, else its board's front agent, else its lead. |
 
 `--suggest-name --side (--fork-of AGENT | --project KEY)` prints a name. A given name must be an agent name containing
 `-side-` (at most 48 characters). The item id is any form stackshot shows: `NAME#N` (a board name, `#`, digits, such as `ops#12`), the older `board#N`, a temporary `board-tmp-box#N`, an
@@ -53,7 +53,7 @@ Run by the side session itself (its own tmux session is the default `--name`). I
    started, in the local mirror of the pages (`$SALA_BRAIN_DIR`, unset by default; every put is committed to it at once). Where the
    mirror is not on the box, holds no such line, or holds a pointer page (front matter `type: redirect` or `redirect_to:`, or a first heading `# moved`: the page moved to stackshot's brain), the page's last change from stackshot (`get page-ts`) after the start counts, said as the weaker proof.
    No project on the record: skipped, and said.
-3. **The summary reached the origin agent (a fork) or the project's contact, its lead (not the chat session) (a start about an item).** The full write-up stays
+3. **The summary reached the origin agent (a fork) or the project's contact (its front agent, else its board's front agent, else its lead) (a start about an item).** The full write-up stays
    on the item and the page (checks 1 and 2 prove it); `side done` sends the receiver a **pointer** through stackshot's client
    `message`, once, only when everything else holds, and a repeat never sends it again. To an agent (a `-main`, any other front
    agent, a background agent; `--summary-to NAME` picks another one) the pointer is **one line, sent with `--fyi` and no

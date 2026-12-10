@@ -72,7 +72,7 @@ def test_the_menu_is_one_width_on_one_grid_and_over_the_chat(served, browser, mo
     assert m["texts"] and all(t["lines"] == 1 for t in m["texts"]), [t for t in m["texts"] if t["lines"] != 1]
     assert m["sideways"] <= 0, "the menu does not scroll sideways"
     # the controls on the right end inside their box, near its edge; so does the search row's tooltip button; every box is inside the menu, the same distance from both edges
-    assert len(m["controls"]) == 3 and all(0 <= x <= 16 for x in m["controls"]), m["controls"]
+    assert len(m["controls"]) == 4 and all(0 <= x <= 16 for x in m["controls"]), m["controls"]
     assert len(m["tips"]) == 1 and all(0 <= x <= 16 for x in m["tips"]), m["tips"]
     assert m["boxes"] and all(l >= 0 and r >= 0 and abs(l - r) <= 1.5 for l, r in m["boxes"]), m["boxes"]
     # inside the window; the last row inside the menu's own box; opaque; above the chat

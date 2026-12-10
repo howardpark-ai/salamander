@@ -149,6 +149,21 @@ class ItemReader:
             return "bad"
         return IR.Route(None, f"{r.letter}{r.number}", r, "") if home and r.letter and not r.board else IR.boards().route(r)
 
+    def owner_step(self, item_id: str, other_board: bool) -> str | None:
+        """The owner's step line of an item on the Your move list, read now (blocking), for the notifier (notify.py); None when it cannot be read
+        or the item is no longer the owner's move. `other_board`: the id names a board of the boards file, else it is this machine's own."""
+        r = IR.parse(item_id)
+        if r is None:
+            return None
+        route = IR.boards().route(r) if other_board else IR.Route(None, f"{r.letter}{r.number}" if r.letter else r.shown, r)
+        if route is None:
+            return None
+        rep = self._get(route)
+        if rep.status != 200 or not isinstance(rep.data, dict) or rep.data.get("state", "your-move") != "your-move":
+            return None
+        step = rep.data.get("step")
+        return step if isinstance(step, str) else None
+
     def read(self, key: object, ref: object = None, home: bool = False) -> tuple[int, dict]:
         """(status, body) for the route. Never raises. `key` is the item's number; `ref` (optional) the reference as written (itemref.py),
         which names the board and must carry the same number. `home`: the reference is an id the home board itself lists (`s9`): it is read

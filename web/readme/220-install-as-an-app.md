@@ -23,8 +23,8 @@ The page is an installable web app (on Android Chrome it installs as an app, not
   nothing, so the browser fetches as if no worker were there. Current Chrome does not need a handler for its install
   prompt. A worker that passes every request through with `fetch(req)` can fail: Chrome's private-network rules block that fetch
   in an app window installed while the host resolved to a public IP and later resolved to a private address (ERR_FAILED; a hard reload,
-  which skips the worker, works). Only `install` (`skipWaiting`)
-  and `activate` (`clients.claim`) remain, so a changed `/sw.js` replaces the old worker and takes over every open
+  which skips the worker, works). Its handlers are `install` (`skipWaiting`),
+  `activate` (`clients.claim`) and the two of [notifications](#notifications), `push` and `notificationclick`, so a changed `/sw.js` replaces the old worker and takes over every open
   client at once. `tests/test_installable.py` holds that there is no fetch listener.
 - In `index.html`: `<link rel="apple-touch-icon">`; two `<meta name="theme-color">`, one per colour scheme (`media=`),
   each the theme's `--bg`, since Chrome colours the installed app's status bar and the strip behind Android's gesture
