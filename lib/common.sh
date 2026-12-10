@@ -88,6 +88,7 @@ esac
 : "${SALA_SELF_WAIT:=900}"                         # recycle: how long the self-worker waits for the invoking pane to go idle
 : "${SALA_EXIT_WAIT:=30}"                          # relaunch: seconds to wait for a typed /exit to land (the pane back at its shell)
 : "${SALA_RESUME_WAIT:=30}"                        # relaunch: seconds to wait for the resumed claude to come up in its pane
+: "${SALA_RESUME_DIALOG_WAIT:=10}"                 # relaunch: seconds the resumed claude is watched for "Resume this conversation?", which is answered Resume
 : "${SALA_PANE_SHELL_WAIT:=10}"                    # restore, revive --cwd: seconds a pane just created gets to finish starting its shell before revive reads it (0 = no wait)
 : "${SALA_RESUME_LOOK:=5}"                        # relaunch: looks (0.2 s apart) at the pane after the resume line's Enter before asking whether the line is still unsent
 : "${SALA_RESUME_SEND_RETRIES:=2}"                 # relaunch: how many times a resume line found unsent at the prompt gets another Enter / C-j
@@ -7703,7 +7704,40 @@ dim_from_capture() {
     [ -z "$out" ] || printf '%s\n' "$out"
 }
 prompt_clears() { local i; for ((i=0; i<${2:-10}; i++)); do pane_prompt "$1" || return 0; sleep 1; done; return 1; }
-# resume_wait <pane> <uuid> <secs> → the resumed claude is LIVE in its pane, not merely started (revive, unpark and spawn;
+# THE RESUME DIALOG: the CLI's other question on a resume, "Resume this conversation?" (a resume that would use a large share of
+# the plan's usage limit). No environment switch turns it off (docs/design-notes.md, Full resume), so resume_wait answers it on
+# the claude it has just brought up: Enter on "Resume", the full resume resume_env_prefix chooses. No other caller.
+# resume_dialog_up <pane> → 0 when the pane shows that dialog and Enter would pick "Resume": its title, the cursor on
+# "1. Resume" with "2. Start a new …" right under it (a narrow pane cuts the words after), and its footer as the screen's last
+# line, so the same text quoted above an input box is not it
+resume_dialog_up() {
+    tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | awk '
+        /^ *Resume this conversation\? *$/ { title = 1; row = 0; next }
+        title && /^ *❯ 1\. Resume *$/ { row = 1; next }
+        row == 1 { row = /^ *2\. Start a new / ? 2 : 0 }
+        { last = $0 }
+        END { exit !(row == 2 && last ~ /^ *enter to confirm · esc to resume *$/) }'
+}
+# resume_dialog_answer <pane> <claude pid> <fresh: 1 when it registered during this wait> — watches for the dialog, which the CLI
+# draws just after it registers, for SALA_RESUME_DIALOG_WAIT seconds; a claude that had registered before the wait began (a
+# sweep verifies its panes one after another) only until it is that old. Each Enter follows its own look at the screen.
+resume_dialog_answer() {
+    local pane="$1" left=$SALA_RESUME_DIALOG_WAIT end t i said
+    [ "$3" = 1 ] || left=$((left - $(proc_etime "$2")))
+    end=$((SECONDS + left))
+    until resume_dialog_up "$pane"; do
+        [ "$SECONDS" -lt "$end" ] && proc_alive "$2" || return 0
+        sleep 0.5
+    done
+    said="still showing in pane $pane after 3 Enters — answer it there"
+    for i in 1 2 3; do
+        tmux send-keys -t "$pane" Enter
+        sleep 1
+        resume_dialog_up "$pane" || { said="answered \"Resume this conversation?\" with Resume in pane $pane"; break; }
+    done
+    _iso_now_r t; mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$t] resume dialog: $said" >> "$SALA_LOG_DIR/salamander-revive.log"
+}
+# resume_wait <pane> <uuid> <secs> [fork] → the resumed claude is LIVE in its pane, not merely started (revive, unpark and spawn;
 # here, out of revive.sh). Until a later release the check
 # was `wait_for … claude` alone, which returns the moment the pane's foreground command reads `claude`: a resume that comes
 # up and dies (a refused --resume, a CLI broken by its update) reads so until it exits, and the self-worker posted
@@ -7713,18 +7747,20 @@ prompt_clears() { local i; for ((i=0; i<${2:-10}; i++)); do pane_prompt "$1" || 
 # there a poll later, RESUMED_PID naming it; also 0 when <secs> run out with a claude alive under the pane, row or no row
 # (slow to register is not dead, and inbox_release waits for the row as before: a slow start is never called a failure).
 # <uuid> may be empty (spawn: a fresh session or a fork gets a new id): then any registry row of that process counts.
+# A resume (a <uuid>, or "fork") that has registered also gets the CLI's resume dialog answered (above).
 # 1 when none came up within <secs>. 2 when one came up and was gone again, the pane back at its shell, before it had
 # registered and stayed: the resume died, its error above the pane's prompt.
 resume_wait() {
-    local pane="$1" uuid="$2" secs="$3" i npid="" seen=0 reg=0 cmd
+    local pane="$1" uuid="$2" secs="$3" resumed="$2${4:-}" i npid="" seen=0 reg=0 fresh=0 cmd
     RESUMED_PID=""
     for ((i=0; ; i++)); do
         npid=$(claude_pid_under "$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)" 2>/dev/null)
         if [ -n "$npid" ]; then
             seen=1
-            [ "$reg" = 1 ] && { RESUMED_PID=$npid; return 0; }   # registered a poll ago and still here
+            [ "$reg" = 1 ] && break   # registered a poll ago and still here
             if [ -n "$uuid" ]; then grep -qsE "\"sessionId\" *: *\"$uuid\"" "$SALA_REG_DIR/$npid.json" && reg=1
             else [ -s "$SALA_REG_DIR/$npid.json" ] && reg=1; fi
+            [ "$reg" = 1 ] && [ "$i" -gt 0 ] && fresh=1
         else
             reg=0; cmd=$(tmux display -p -t "$pane" '#{pane_current_command}' 2>/dev/null)
             case "$cmd" in bash|sh|zsh|fish) [ "$seen" = 1 ] && return 2 ;; esac
@@ -7732,8 +7768,10 @@ resume_wait() {
         [ "$i" -lt "$secs" ] || break
         sleep 1
     done
-    [ -n "$npid" ] && { RESUMED_PID=$npid; return 0; }   # the window out with a claude alive: started, slow to register
-    return 1
+    [ -n "$npid" ] || return 1
+    RESUMED_PID=$npid   # registered, or the window out with a claude alive: started, slow to register
+    [ "$reg" = 0 ] || [ -z "$resumed" ] || resume_dialog_answer "$pane" "$npid" "$fresh"
+    return 0
 }
 wait_for() {  # $1=pane $2=want ("claude"|"shell"|<cmd>) $3=timeout-secs
     local i cmd
