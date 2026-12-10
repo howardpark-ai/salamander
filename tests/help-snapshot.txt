@@ -345,7 +345,8 @@ usage: salamander sleep NAME… [--dry-run] | --project KEY [--asked] [--dry-run
   --asked (with --project; `sala op sleep --project KEY --from YOU --words "<the owner's words>"` queues it): the owner asked for it now, so the quiet rule and the settle time do not apply;
     the activity reading, the pin and every in-flight check still do. A session of the project that asks is put to sleep once its turn has ended (a session cannot run this raw: queue it)
   --list --json: one JSON array, an object a sleeper (name, conversation, since, and the lane, model, effort and ANTHROPIC_DEFAULT_*_MODEL ids its wake would launch it with, read as the wake's own launch line reads them); changes nothing
-  --candidates: per project, sleeping, awake or pinned, its two quiet ages and the first reason it is not a candidate; changes nothing
+  --candidates: per project, sleeping, awake or pinned, its two quiet ages and the first reason it is not a candidate; then one line per back agent (sleeping, awake, pinned, front or open-item, its idle time and
+    the first reason it would not fall asleep: the per-agent sleep, SALA_AGENT_SLEEP=on, off by default, which puts a back agent to sleep after SALA_AGENT_SLEEP_AFTER (12 h) of rest and, while on, replaces the project tick, which then does nothing and is not listed; a message wakes it into the same conversation); changes nothing
   --pin KEY [--why TEXT] / --unpin KEY / --pins: hold a project off the automatic sleep, lift it, list the pins (kept across a reboot)
 
 ### sala wake --help (exit 0)
@@ -447,7 +448,8 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
        sala job relink NAME
        sala job check [--post] [--quiet]
        sala job set-alert NAME [--checkout DIR] [--quiet]
-       sala job alert failed|ok UNIT
+       sala job alert failed|ok|retry UNIT
+       sala job alert sweep
 
   add     writes NAME.service and NAME.timer into REPO's unit folder (the repo table's user_dir, e.g. ops/NAME/systemd/; salamander: systemd/), with
           Description=, X-Model-Lane= and X-Project= in the service's [Unit]; links them into ~/.config/systemd/user, daemon-reload, enable --now.
@@ -478,10 +480,19 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           ExecStopPost=-%h/salamander/bin/salamander job alert ok %n into [Service] of an existing job's service file in git (`add` writes both into every
           new job), and prints what to commit like set-project (--checkout, --quiet, system scope, a template-rendered unit refused). The template
           unit systemd/sala-job-failed@.service must be linked beside the job's unit (install.sh does; docs/units.md).
-  alert   what those two lines run, never by hand: `alert failed UNIT` (the template: drops the marker failed/UNIT in the state folder and posts
-          client.py job-failed UNIT HOST TIME PROJECT, TIME = when the run ended, ISO UTC with a Z, PROJECT = the unit's X-Project= or a single -) and
-          `alert ok UNIT` (after every run: nothing unless the run succeeded and the marker exists, then client.py job-ok UNIT HOST TIME and the
-          marker is removed). Both fail soft: a client that is missing or refuses is one log line, exit 0, and the job does not fail for it.
+  alert   what those two lines run, never by hand. A failed job is run once more before it is reported. `alert failed UNIT` (the template) posts
+          nothing for the first failure of a user oneshot unit: the marker failed/UNIT in the state folder says `retrying` and a transient timer runs
+          `alert retry UNIT` 5 minutes later, which starts the unit only if the marker still says so. A second failure posts
+          client.py job-failed UNIT HOST TIME PROJECT (TIME = when the run ended, ISO UTC with a Z, PROJECT = the unit's X-Project= or a single -).
+          The first failure is posted after all when the retry cannot be started or does not run the job (a false Condition=, a start limit), and,
+          by sala watch (`alert sweep`), when a retry has had no outcome for 15 minutes and the unit is not running (6 hours when it is).
+          Posted at the first failure, with no retry: a system unit, a unit that is not Type=oneshot, exit status 78 (the script says another run is no
+          use), a retry that cannot be scheduled, sala-watch.timer not active, and a unit that ~/.config/salamander/job-flow.tsv gives 0 (tab-separated:
+          unit pattern, retry 0 or 1, why, why in Korean; the pattern matches NAME.service, NAME or NAME.timer; the first match wins; a table that
+          cannot be read or has a malformed line stops every retry).
+          `alert ok UNIT` (after every run) does nothing unless the run succeeded and the marker exists: a `retrying` marker is removed with nothing
+          posted; after a posted failure it posts client.py job-ok UNIT HOST TIME and removes the marker.
+          All fail soft: a client that is missing or refuses is one log line, exit 0, and the job does not fail for it.
 
 ### sala ci-runs --help (exit 0)
 usage: salamander ci-runs <owner/repo> [--sha SHA] [--max-age SECS] [--text]
