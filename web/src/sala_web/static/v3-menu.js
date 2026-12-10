@@ -10,7 +10,7 @@
      Account     the signed-in email, the display name (a small inline edit), Sign out, Switch account   only where the server has an account source (api/account, account.py); see below
      View        Theme                            one icon button that steps Auto, Light, Dark
      Settings    Language                         the sidebar foot's switch, moved, drawn small
-                 Notifications                    one switch, only in a browser that can take a push (v3-push.js)
+                 Notifications                    one switch, only in a browser that can take a push, or in the Android app (v3-push.js)
      (advanced)  one switch, no title             the saved setting v3Advanced (api/prefs, saved by the page's savePrefs)
      Fleet tools Schedules, Machines, Usage analysis   Advanced only (v3-advanced.js), then the version line (v3.js)
 

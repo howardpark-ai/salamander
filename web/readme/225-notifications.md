@@ -1,8 +1,22 @@
 ## Notifications
 
 A browser can be told when there is something to see: **Notifications** in the sidebar's Settings box, then Allow when the
-browser asks. It is per browser: turn it on in each one that should be told (on Android, in the installed app or in
-Chrome; on iOS only the installed app has push at all). The same switch turns it off.
+browser asks. It is per browser: turn it on in each one that should be told (on Android, in the installed web app or in
+Chrome; on iOS only the installed web app has push at all). The same switch turns it off.
+
+**In the Android app.** Android's web view has no push, so a native Android app that shows sala has to receive it
+itself. The same switch then controls the app's notifications: over the app's page bridge (`window.salaApp`) the page
+asks the app for a Web Push subscription made for this server's key, and registers it like a browser's
+(`static/v3-push.js` documents the messages). The app gets one from Google's push service through
+[UnifiedPush](https://unifiedpush.org)'s embedded FCM distributor, so the server sends to it as to any browser and no
+account is needed. An app that does not answer the bridge shows no switch.
+
+**One ring a phone.** When the app registers, the server drops the subscriptions that may be a phone browser's, and
+while the app has one it saves none from a browser on an Android phone: that browser's switch reads off, and a press
+says the app already notifies. Desktop and tablet browsers are left alone. A subscription saved before devices were
+marked cannot be told apart, so the app's registration drops those too; a desktop browser saves its own again the next
+time a sala page in it loads or comes back into view. The server knows an Android phone browser by its user agent, so
+it counts every Android phone as one, and a phone browser set to ask for desktop sites as a desktop.
 
 What is sent:
 
@@ -34,5 +48,5 @@ The settings are lines in `~/.config/salamander/config`, read again each time, s
 It is standard Web Push (RFC 8030, 8291, 8292), so it needs no account with anyone: the server makes its own VAPID key
 pair on first use (`push-vapid.pem` in the state folder, mode 600; only the public key is ever given out), keeps the
 subscriptions beside it, drops one the push service reports gone, and sends each message encrypted to the browser through
-the push service that browser uses. The machine needs to reach that service over https. The log has a line for each send
-and failure, never the text.
+the push service that browser uses. The machine needs to reach that service over https. The log has a line for each new
+registration, send and failure, never the text or the address.

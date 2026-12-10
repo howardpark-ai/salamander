@@ -289,9 +289,10 @@ none itself):
                                   then those messages are failed with their text kept); 409 tooLate when the session already took it
   POST /api/outbox/<name>/<id>/edit     {"text", "uploads"}: withdraw it (a queued one as in cancel), then the new text joins at the end (409 as
                                   above); a reply stays a reply to its line
-  GET  /api/push                  {active}: whether any browser has notifications on (notify.py); owner only, as the four below
+  GET  /api/push                  {active}: whether any browser or app has notifications on (notify.py); owner only, as the four below
   GET  /api/push/key              {publicKey}: the VAPID public key, made with its private half on the first ask (<state dir>/push-vapid.pem, mode 600)
-  POST /api/push/subscribe        {subscription, lang}: this browser's push subscription, kept in <state dir>/push-subscriptions.json (mode 600)
+  POST /api/push/subscribe        {subscription, lang, app}: this browser's push subscription (app true: the Android app's), kept in
+                                  <state dir>/push-subscriptions.json (mode 600) -> {ok, saved}; saved is false for a phone browser while the app has one
   POST /api/push/unsubscribe      {endpoint}: removes it
   POST /api/push/presence         {page, visible}: a page says whether it is visible; nothing is pushed while one is (it expires by itself)
   GET  /api/prefs                 the page's saved preferences (scopeOrder, groupOrder, sessionOrder, collapsed,

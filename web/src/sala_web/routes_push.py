@@ -1,8 +1,11 @@
-"""The notification routes (notify.py, webpush.py; static/v3-push.js is their one caller). All are the owner's.
+"""The notification routes (notify.py, webpush.py; static/v3-push.js is their one caller, in a browser and in the Android app). All are
+the owner's.
 
-  GET  /api/push                {"active": bool}: whether any browser has notifications on (an open page then says when it is visible)
+  GET  /api/push                {"active": bool}: whether any browser or app has notifications on (an open page then says when it is visible)
   GET  /api/push/key            {"publicKey": str}: the VAPID public key, made on the first call
-  POST /api/push/subscribe      {"subscription": PushSubscription.toJSON(), "lang": "en" | "ko"}
+  POST /api/push/subscribe      {"subscription": PushSubscription.toJSON(), "lang": "en" | "ko", "app": true from the Android app}
+                                -> {"ok": true, "saved": bool}; false: a phone browser's, not saved because the app has notifications
+                                (webpush.py)
   POST /api/push/unsubscribe    {"endpoint": str}
   POST /api/push/presence       {"page": str, "visible": bool}
 """
@@ -15,7 +18,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import webpush as WP
-from .apphelpers import _err
+from .apphelpers import _err, log
 
 NO_STORE = {"Cache-Control": "no-store"}
 
@@ -43,14 +46,15 @@ def routes(notifier, owned, read_json_post) -> list[Route]:
         body = await body_of(request)
         if isinstance(body, Response):
             return body
-        sub = WP.parse_subscription(body.get("subscription"), body.get("lang"))
+        device = WP.device_of(body.get("app"), request.headers.get("user-agent", ""))
+        sub = WP.parse_subscription(body.get("subscription"), body.get("lang"), device)
         if sub is None:
             return _err(400, "not a push subscription")
         try:
-            await run_in_threadpool(store.add, sub)
+            saved = await run_in_threadpool(store.add, sub)
         except OSError:
             return _err(500, "could not save the subscription")
-        return JSONResponse({"ok": True})
+        return JSONResponse({"ok": True, "saved": saved})
 
     async def unsubscribe(request: Request) -> Response:
         body = await body_of(request)
@@ -59,9 +63,11 @@ def routes(notifier, owned, read_json_post) -> list[Route]:
         if not isinstance(body.get("endpoint"), str):
             return _err(400, "endpoint is missing")
         try:
-            await run_in_threadpool(store.remove, body["endpoint"])
+            removed = await run_in_threadpool(store.remove, body["endpoint"])
         except OSError:
             return _err(500, "could not remove the subscription")
+        if removed:
+            log.info("push: unregistered")
         return JSONResponse({"ok": True})
 
     async def beat(request: Request) -> Response:

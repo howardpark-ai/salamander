@@ -986,6 +986,93 @@ def test_a_page_reports_that_it_is_visible_and_another_site_cannot(client):
     assert c.post("/api/push/subscribe", json={"subscription": browser_json()}, headers=other).status_code == 403
 
 
+# ── one phone, one ring ──────────────────────────────────────────────────────
+CHROME = " AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 "
+UA = {"phone": "Mozilla/5.0 (Linux; Android 10; K)" + CHROME + "Mobile Safari/537.36",
+      "tablet": "Mozilla/5.0 (Linux; Android 10; K)" + CHROME + "Safari/537.36",
+      "desktop": "Mozilla/5.0 (X11; Linux x86_64)" + CHROME + "Safari/537.36",
+      "webview": "Mozilla/5.0 (Linux; Android 15; Pixel; wv)" + CHROME + "Mobile Safari/537.36"}
+
+
+def register(c, name: str, ua: str, **more) -> bool:
+    r = c.post("/api/push/subscribe", json={"subscription": browser_json(f"https://push.example.test/send/{name}"), **more},
+               headers={"User-Agent": UA[ua]})
+    assert r.status_code == 200, r.text
+    return r.json()["saved"]
+
+
+def held(rig) -> dict:
+    return {s["endpoint"].rsplit("/", 1)[1]: s.get("device") for s in rig.store.subscriptions()}
+
+
+def unmarked(rig, name: str) -> None:
+    """A subscription as it was saved before devices were marked."""
+    sub = WP.parse_subscription(browser_json(f"https://push.example.test/send/{name}"))
+    del sub["device"]
+    rig.store.add(sub)
+
+
+@pytest.mark.parametrize("ua,device", [("phone", "phone"), ("tablet", "browser"), ("desktop", "browser")])
+def test_a_browsers_subscription_is_marked_by_what_it_runs_on(client, rig, ua, device):
+    c, _ = client
+    assert register(c, "a", ua) is True
+    assert held(rig) == {"a": device}
+
+
+def test_only_the_page_in_the_app_can_say_it_is_the_app(client, rig):
+    c, _ = client
+    register(c, "yes", "webview", app=True)
+    register(c, "words", "desktop", app="true")
+    assert held(rig) == {"yes": "app", "words": "browser"}
+
+
+def test_the_apps_subscription_replaces_the_phone_browsers_and_keeps_the_desktops(client, rig):
+    c, _ = client
+    unmarked(rig, "old-phone")
+    unmarked(rig, "old-desktop")
+    register(c, "phone", "phone")
+    register(c, "desktop", "desktop")
+    assert register(c, "app", "webview", app=True) is True
+    assert held(rig) == {"desktop": "browser", "app": "app"}
+
+
+def test_a_phone_browser_is_not_saved_while_the_app_has_notifications(client, rig):
+    c, _ = client
+    register(c, "app", "webview", app=True)
+    assert register(c, "phone", "phone") is False
+    assert held(rig) == {"app": "app"}
+    c.post("/api/push/unsubscribe", json={"endpoint": "https://push.example.test/send/app"})
+    assert register(c, "phone", "phone") is True, "with the app off, the phone's browser may ring again"
+    assert held(rig) == {"phone": "phone"}
+
+
+def test_a_dropped_desktop_comes_back_when_its_page_saves_again(client, rig):
+    c, _ = client
+    unmarked(rig, "old-phone")
+    unmarked(rig, "old-desktop")
+    register(c, "app", "webview", app=True)
+    assert held(rig) == {"app": "app"}
+    assert register(c, "old-desktop", "desktop") is True
+    assert register(c, "old-phone", "phone") is False
+    register(c, "app", "webview", app=True)     # the app saving again, as each start does, leaves the desktop alone
+    assert held(rig) == {"old-desktop": "browser", "app": "app"}
+
+
+def test_registering_is_logged_once_and_without_the_endpoint(client, rig, caplog):
+    c, _ = client
+    caplog.set_level(logging.INFO)
+    unmarked(rig, "secret-old")
+    caplog.clear()
+    register(c, "secret-app", "webview", app=True)
+    register(c, "secret-app", "webview", app=True)
+    register(c, "secret-phone", "phone")
+    c.post("/api/push/unsubscribe", json={"endpoint": "https://push.example.test/send/secret-app"})
+    said = [r.getMessage() for r in caplog.records if r.getMessage().startswith("push")]
+    assert said == ["push: registered: device=app service=push.example.test replaced=1",
+                    "push: phone browser not registered, the app has notifications: service=push.example.test",
+                    "push: unregistered"]
+
+
 TERMINAL_PAGE = r"""
 const sent = [];
 globalThis.window = { addEventListener: () => {} };

@@ -7,6 +7,12 @@
    holds it; the switch asks the browser for permission, which needs the press itself. A subscription is bound to the server's key: one made
    with another key is dropped, and the switch reads off.
 
+   In the Android app (window.salaApp, its page bridge) the web view cannot take a push, so the app holds the subscription. The page asks it,
+   {"type":"push","do":"status"|"on"|"off","id":n} ("on" also carries the server's key), the app answers
+   {"type":"push","id":n,"on":bool,"subscription":{...},"error":"blocked"|"failed"}, and the page registers that subscription as its own.
+   An app from before this does not answer, and gets no row. The server saves no subscription of a phone browser while the app has one
+   (webpush.py): that browser drops its own, and a press on its switch says why.
+
    Visibility: while any browser has notifications on (GET api/push, asked again each minute), a visible page says so every 10 s, and says it
    is hidden as it goes. */
 (function () {
@@ -41,33 +47,41 @@
   async function serverKey() {
     const r = await fetch("api/push/key", { cache: "no-store" });
     if (!r.ok) throw new Error(String(r.status));
-    return bytes((await r.json()).publicKey);
+    return (await r.json()).publicKey;
   }
-  async function save(sub) {
-    const r = await post("api/push/subscribe", { subscription: sub.toJSON(), lang: I.lang });
+  // false: the server did not keep it (a phone browser, while the app has notifications)
+  async function save(subscription, more) {
+    const r = await post("api/push/subscribe", { subscription, lang: I.lang, ...more });
     if (!r.ok) throw new Error(String(r.status));
+    if ((await r.json()).saved === false) return false;
     active = true;
     beat();
+    return true;
   }
+  async function forget(endpoint) {
+    const r = await post("api/push/unsubscribe", { endpoint });
+    if (!r.ok) throw new Error(String(r.status));
+  }
+
+  /* ---- in a browser ---- */
   async function current() {
     const reg = await navigator.serviceWorker.getRegistration();
     return reg ? reg.pushManager.getSubscription() : null;
   }
   async function turnOn() {
     if ((await Notification.requestPermission()) !== "granted") throw new Error("blocked");
-    const key = await serverKey();
+    const key = bytes(await serverKey());
     await navigator.serviceWorker.register("sw.js");
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     if (sub && !same(sub.options.applicationServerKey, key)) { await sub.unsubscribe(); sub = null; }
     sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
-    await save(sub);
+    if (!(await save(sub.toJSON()))) { await sub.unsubscribe(); throw new Error("inApp"); }
   }
   async function turnOff() {
     const sub = await current();
     if (!sub) return;
-    const r = await post("api/push/unsubscribe", { endpoint: sub.endpoint });
-    if (!r.ok) throw new Error(String(r.status));
+    await forget(sub.endpoint);
     await sub.unsubscribe();
     look();
   }
@@ -76,13 +90,59 @@
     if (Notification.permission !== "granted") return false;
     const sub = await current();
     if (!sub) return false;
-    if (!same(sub.options.applicationServerKey, await serverKey())) { await sub.unsubscribe(); return false; }
-    await save(sub);
-    return true;
+    if (!same(sub.options.applicationServerKey, bytes(await serverKey()))) { await sub.unsubscribe(); return false; }
+    if (await save(sub.toJSON())) return true;
+    await sub.unsubscribe();
+    return false;
   }
 
-  function mount(box, tipButton, rowIcon) {
-    if (!able || !I || !box || document.documentElement.dataset.owner === "0") return;
+  /* ---- in the Android app ---- */
+  const app = window.salaApp;
+  const answers = new Map();
+  let asks = 0;
+  if (app) app.onmessage = (e) => {
+    let reply;
+    try { reply = JSON.parse(e.data); } catch { return; }
+    const done = reply && reply.type === "push" && answers.get(reply.id);
+    if (done) { answers.delete(reply.id); done(reply); }
+  };
+  function ask(what, more, patience = 10000) {
+    return new Promise((resolve, reject) => {
+      const id = ++asks;
+      const timer = setTimeout(() => { answers.delete(id); reject(new Error("no answer")); }, patience);
+      answers.set(id, (reply) => { clearTimeout(timer); resolve(reply); });
+      app.postMessage(JSON.stringify({ type: "push", do: what, id, ...more }));     // the app matches these words in this order
+    });
+  }
+  async function appRegister(patience) {
+    const reply = await ask("on", { key: await serverKey() }, patience);
+    if (reply.error || !reply.subscription) throw new Error(reply.error === "blocked" ? "blockedApp" : "failed");
+    await save(reply.subscription, { app: true });
+  }
+  const inApp = {
+    turnOn: () => appRegister(120000),     // long: Android may be asking the owner to allow notifications
+    async turnOff() {
+      const { subscription } = await ask("status");
+      if (subscription) await forget(subscription.endpoint);
+      await ask("off");
+      look();
+    },
+    // as the page opens: the app's subscription goes to the server again. If that fails this time, the app is still on
+    async resume() {
+      if (!(await ask("status")).on) return false;
+      await appRegister(30000).catch(() => {});
+      return true;
+    },
+  };
+  const inBrowser = { turnOn, turnOff, resume };
+  const SAYS = { blocked: "v3.push.blocked", blockedApp: "v3.push.blockedApp", inApp: "v3.push.inApp" };
+
+  async function mount(box, tipButton, rowIcon) {
+    if (!I || !box || document.documentElement.dataset.owner === "0" || !(app || able)) return;
+    if (app) {
+      try { await ask("status"); } catch { return; /* an app from before notifications */ }
+    }
+    const way = app ? inApp : inBrowser;
     const word = (tag, cls, key, props) => {
       const n = document.createElement(tag);
       n.className = cls;
@@ -106,14 +166,17 @@
       sw.disabled = true;
       fail.hidden = true;
       try {
-        await (want ? turnOn() : turnOff());
+        await (want ? way.turnOn() : way.turnOff());
       } catch (e) {
         sw.checked = !want;
-        say(e && e.message === "blocked" ? "v3.push.blocked" : "v3.push.fail");
+        say((e && SAYS[e.message]) || "v3.push.fail");
       } finally { sw.disabled = false; }
     });
-    resume().then((on) => { sw.checked = on; }).catch(() => {});
-    I.onChange(() => { if (sw.checked) resume().catch(() => {}); });
+    // asked again each time the page comes back into view: Android's settings may have changed, and the server may have dropped the record
+    const show = () => way.resume().then((on) => { if (!sw.disabled) sw.checked = on; }).catch(() => {});
+    show();
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) show(); });
+    I.onChange(() => { if (sw.checked) way.resume().catch(() => {}); });
   }
 
   window.SalaPush = { mount };

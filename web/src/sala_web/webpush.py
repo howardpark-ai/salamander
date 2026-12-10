@@ -1,9 +1,16 @@
-"""Web Push to the owner's browsers: the VAPID key (RFC 8292), the message encryption (RFC 8291, aes128gcm), the saved subscriptions and one send.
+"""Web Push to the owner's browsers and Android app: the VAPID key (RFC 8292), the message encryption (RFC 8291, aes128gcm), the saved
+subscriptions and one send.
 
 Under the state dir, each mode 600:
   push-vapid.pem           this server's key pair, made the first time a page asks for the public key. Only the public key ever leaves
                            this module (`Store.public_key`).
-  push-subscriptions.json  [{"endpoint", "p256dh", "auth", "lang"}], one per browser that turned notifications on.
+  push-subscriptions.json  [{"endpoint", "p256dh", "auth", "lang", "device"}], one per browser or app that turned notifications on.
+                           "device" is "app" (the Android app), "phone" (a browser on an Android phone) or "browser" (any other);
+                           a record saved before devices were marked has none.
+
+So that a phone does not ring twice, the app's subscription replaces every one that may be a phone browser's (a "phone" one, or an
+unmarked one), and while the app has one no "phone" subscription is saved. A "browser" one is never dropped for the app. A desktop
+browser whose unmarked record was dropped saves it again, marked, the next time one of its pages loads or comes back into view.
 
 An endpoint is a capability (whoever has it can post to that browser), so no log line holds one: a line names the push service's host.
 """
@@ -105,7 +112,15 @@ def public_host(parts: SplitResult) -> bool:
     return ip.is_global and not ip.is_multicast
 
 
-def parse_subscription(doc: object, lang: object = "en") -> dict | None:
+def device_of(in_app: object, user_agent: str) -> str:
+    """What a subscription belongs to. The page inside the Android app says so itself; a browser is a phone's when its user agent says
+    both Android and Mobile (an Android tablet's has no "Mobile")."""
+    if in_app is True:
+        return "app"
+    return "phone" if "Android" in user_agent and "Mobile" in user_agent else "browser"
+
+
+def parse_subscription(doc: object, lang: object = "en", device: str = "browser") -> dict | None:
     """A browser's PushSubscription.toJSON() as the record kept, or None when it is not one: an https endpoint on a public host and the two
     keys of the right size."""
     if not isinstance(doc, dict) or not isinstance(doc.get("keys"), dict):
@@ -121,7 +136,7 @@ def parse_subscription(doc: object, lang: object = "en") -> dict | None:
         return None
     if parts.scheme != "https" or not public_host(parts) or len(point) != 65 or len(secret) != 16:
         return None
-    return {"endpoint": endpoint, "p256dh": p256dh, "auth": auth, "lang": "ko" if lang == "ko" else "en"}
+    return {"endpoint": endpoint, "p256dh": p256dh, "auth": auth, "lang": "ko" if lang == "ko" else "en", "device": device}
 
 
 class Store:
@@ -157,10 +172,24 @@ class Store:
     def _save(self, subs: list[dict]) -> None:
         write_private(self.subs_path, json.dumps(subs).encode())
 
-    def add(self, sub: dict) -> None:
+    def add(self, sub: dict) -> bool:
+        """Saves a subscription by the one-ring rule in this module's note. False: not saved, it is a phone browser's and the app has one."""
+        device, host = sub.get("device"), urlsplit(sub["endpoint"]).netloc
         with self._lock:
-            kept = [s for s in self.subscriptions() if s["endpoint"] != sub["endpoint"]]
+            subs = self.subscriptions()
+            others = [s for s in subs if s["endpoint"] != sub["endpoint"]]
+            new = len(others) == len(subs)
+            if device == "phone" and any(s.get("device") == "app" for s in others):
+                if not new:
+                    self._save(others)
+                log.info("push: phone browser not registered, the app has notifications: service=%s", host)
+                return False
+            kept = [s for s in others if s.get("device") in ("app", "browser")] if device == "app" else others
             self._save([*kept, sub][-MAX_SUBS:])
+        replaced = len(others) - len(kept)
+        if new or replaced:     # a page saving again what is already held, as each one does when it opens, is not logged
+            log.info("push: registered: device=%s service=%s replaced=%d", device, host, replaced)
+        return True
 
     def remove(self, endpoint: str) -> bool:
         with self._lock:
