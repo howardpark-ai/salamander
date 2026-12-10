@@ -11,10 +11,14 @@
          .v3-facts      how long ago (.v3-ago); empty when the row has no time
          ...            what the row already had (the answer frame's word and arrow)
 
-   The title was a link that opened the board's page in a new tab; it is a `button.wait-link.v3-title` with the same words. Pressing it (a tap, Enter or
-   Space) raises `v3:open-item` on the button, which bubbles to the document: detail { key, id, url, title }, `key` the item's number as digits (what
-   api/v3/item/<key> reads; "" when the id holds none), `ref` the reference as written for an item of another board (api/v3/item/<key>?ref=; "" for the page's own board), `id` the label as the board wrote it, `url` the link the title had. Nothing else answers it
-   yet; until a later stage does, a press does nothing, and no window is opened. The answer frame of a row is opened by the row's own arrow, as before.
+   The title was a link that opened the board's page in a new tab; it is a `button.wait-link.v3-title` with the same words. The item's page (the sheet,
+   v3-item.js) is asked for by `v3:open-item`, which bubbles to the document: detail { key, id, url, title }, `key` the item's number as digits (what
+   api/v3/item/<key> reads; "" when the id holds none), `ref` the reference as written for an item of another board (api/v3/item/<key>?ref=; "" for the page's own board), `id` the label as the board wrote it, `url` the link the title had.
+
+   On a phone (a narrow screen or a finger) a press on the title (a tap, Enter or Space) raises it at once. On a wide screen with a mouse the press opens
+   the row in place (`.v3-open`; a row with an answer frame opens that too), and the open row ends with a link, `a.v3-page`: a plain click raises the
+   event, a modified or middle click is the browser's own and goes to the item's address. One row is open at a time. The arrow of a row opens and shuts it
+   as the title does.
 
    No owner's name is drawn per row: every row of the panel is the open session's, so the name would say the same on each. How long ago is the line's own time: when a line of the second list was set;
    the rows of the first list carry no time in what the server sends, so theirs is empty. A row of the second list's own
@@ -25,7 +29,8 @@
 (function () {
   const strip = document.getElementById("chat-strip-wait");
   if (!strip) return;
-  let scheduled = 0;
+  const phone = matchMedia("(max-width: 640px), (pointer: coarse)");   // the same line v3-strip.css draws
+  let scheduled = 0, openKey = null;
 
   const digits = (id, url) => {
     const m = /(\d+)$/.exec(id) || (url ? /(\d+)\/?$/.exec(String(url).split(/[?#]/)[0]) : null);
@@ -65,6 +70,34 @@
     return box;
   }
 
+  const titleOf = (row) => row.querySelector(":scope > .wait-line > .wait-subj > button.v3-title");
+  // what names a row across a redraw of its list: the list, the item, and for a line of the second list when it began
+  const keyOf = (row, title) => JSON.stringify([row.closest(".wait").id, title.dataset.id, title.dataset.url, row.line ? row.line.at || 0 : 0]);
+
+  // the open row of a wide screen and the link it ends with; a shut row holds no link
+  function paintOpen(row, title) {
+    const open = !phone.matches && keyOf(row, title) === openKey;
+    row.classList.toggle("v3-open", open);
+    if (phone.matches) title.removeAttribute("aria-expanded");
+    else if (title.getAttribute("aria-expanded") !== String(open)) title.setAttribute("aria-expanded", String(open));
+    let more = row.querySelector(":scope > .v3-more");
+    if (!open) { if (more) more.remove(); return; }
+    if (!more) {
+      more = document.createElement("p");
+      more.className = "v3-more";
+      const a = document.createElement("a");
+      a.className = "v3-page";
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.dataset.i18n = "v3.strip.page";
+      a.textContent = SalaI18n.t("v3.strip.page");
+      more.append(a);
+      row.append(more);
+    }
+    const a = more.firstElementChild;
+    if (a.getAttribute("href") !== title.dataset.url) a.setAttribute("href", title.dataset.url);
+  }
+
   // when the row's message was sent (a computed row's `sent`), else when its line began, in seconds; 0 when the page has no time for it
   function timeOf(row) {
     return row.line ? (row.line.sent || row.line.at || 0) : 0;
@@ -76,6 +109,8 @@
     if (!subj) return;
     const link = subj.querySelector(":scope > a.wait-link");
     if (link) link.replaceWith(button(link, subj));
+    const title = titleOf(row);
+    if (title) paintOpen(row, title);
     const box = facts(line);
     const at = timeOf(row), ago = box.lastElementChild;
     set(ago, at ? relTime(at * 1000, now) : "");
@@ -94,15 +129,43 @@
     queueMicrotask(pass);
   }
 
-  // a press on a title: the event, nothing else (no link is followed: a button has none)
-  strip.addEventListener("click", (e) => {
-    const b = e.target instanceof Element ? e.target.closest("button.v3-title") : null;
-    if (!b || !strip.contains(b)) return;
-    b.dispatchEvent(new CustomEvent("v3:open-item", {
+  function raise(from, title) {
+    from.dispatchEvent(new CustomEvent("v3:open-item", {
       bubbles: true,
-      detail: { key: b.dataset.key, id: b.dataset.id, url: b.dataset.url, title: b.textContent, ref: b.dataset.ref || "", home: !!b.dataset.home },
+      detail: { key: title.dataset.key, id: title.dataset.id, url: title.dataset.url, title: title.textContent, ref: title.dataset.ref || "", home: !!title.dataset.home },
     }));
+  }
+
+  function toggle(row, title) {
+    const want = !row.classList.contains("v3-open");
+    const framed = row.classList.contains("ans") && !row.classList.contains("ans-plain");
+    // the answer frame is chatanswer.js's, opened and shut by its arrow: this row's when it has one, else that of another row that is open
+    const arrow = framed ? (row.classList.contains("ans-open") !== want ? row.querySelector(".ans-toggle") : null)
+      : want ? strip.querySelector(".wait-row.ans-open .ans-toggle") : null;
+    if (arrow) arrow.click();
+    openKey = want ? keyOf(row, title) : null;
+    pass();
+  }
+
+  strip.addEventListener("click", (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    const row = t && t.closest(".wait-row");
+    const title = row && strip.contains(row) ? titleOf(row) : null;
+    if (!title) return;
+    if (t.closest("button.v3-title")) {
+      if (phone.matches) raise(title, title); else toggle(row, title);
+    } else if (t.closest(".ans-toggle")) {   // chatanswer.js has opened or shut the frame by now
+      openKey = row.classList.contains("ans-open") ? keyOf(row, title) : null;
+      pass();
+    } else if (t.closest("a.v3-page")) {
+      // a modified click is the browser's; so is a click on an item whose id holds no number, which the sheet cannot read
+      if (e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || !title.dataset.key) return;
+      e.preventDefault();
+      raise(t.closest("a.v3-page"), title);
+    }
   });
+
+  phone.addEventListener("change", soon);
 
   new MutationObserver(soon).observe(strip, { childList: true, subtree: true });
   setInterval(soon, 60000);   // the minute: each time again, as the page's own refresh of the second list

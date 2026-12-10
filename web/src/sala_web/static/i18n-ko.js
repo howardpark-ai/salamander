@@ -873,6 +873,7 @@ window.SALA_I18N_KO = {
   "v3.menu.switchAccount": "\uacc4\uc815 \uc804\ud658",
   "v3.names.avatar": "{name}\uc758 \ud504\ub85c\ud544",
   "v3.strip.open": "{title} \uc5f4\uae30",
+  "v3.strip.page": "\ud56d\ubaa9 \ud398\uc774\uc9c0 \uc5f4\uae30",
   "v3.rail.open": "\uc138\uc158 \ubaa9\ub85d \uc5f4\uae30",
   "v3.rail.others": "\ub2e4\ub978 \uc138\uc158",
   "v3.rail.sessions": "\uc138\uc158",

@@ -4,9 +4,9 @@
    to the board itself. Nothing here writes anything. The page always holds this file and chatanswer.css. app.js calls strip() in place of drawing the first list's rows itself; chatlayer.js asks thread() what stands under each reply, and
    hands it the redraw to call when the known items change. Neither part needs the other: with one of them absent the other works as it does.
 
-   WHICH ITEMS. A row of the first list with an id and the address of a board item's page (.../items/<n>). Its frame is <that page>/answer-frame, and its
-   messages are taken from that address's origin alone. The list does not say whether an item has anything to pick: the frame does (`closed`), and the row
-   or card is then the plain title link.
+   WHICH ITEMS. A row of the first list with an id and the address of a board item's page (.../items/<n>), unless the list says it is a step (`kind`). Its
+   frame is <that page>/answer-frame, and its messages are taken from that address's origin alone. A decision, or a row of unknown kind, may still have
+   nothing to pick: the frame says so (`closed`), and the row or card is then the plain title link.
 
    A FRAME IS NEVER MOVED OR MADE AGAIN BY A REDRAW (a browser reloads a frame whose element is moved in the page). A row that holds one stays where it is
    in the document: the others are put around it, and the style `order` gives what is seen. A card stands after its message as an element of its own. A strip
@@ -358,7 +358,8 @@ window.SalaAnswerFrame = (() => {
     const news = learn(waiting), want = [];
     for (const w of waiting) {
       const fresh = makeRow(w), it = w.id && address(w.url) ? items.get(w.id) : null;
-      if (!it) { want.push(fresh); continue; }
+      // a step has nothing to pick: its frame would only say `closed`, so its row is never given one (a row of unknown kind is, and the frame says)
+      if (!it || w.kind === "step") { if (it) dropRow(it); want.push(fresh); continue; }
       const words = fresh.innerHTML;
       if (!it.row) it.row = buildRow(it, fresh);
       if (it.row.words !== words) fillRow(it, fresh, words);
