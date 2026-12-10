@@ -6,7 +6,7 @@ sees carries the name: the directory `web/`, the package `sala_web`, the command
 `sala-web.service` and `sala-web.socket` and the socket path are named sala-web (*Renamed units* below), the settings are named `SALA_WEB_*`, and this document says sala-web wherever it
 means one of those.
 
-The sidebar's header, above the New session row, is the app's icon (`static/icons/icon-192.png`, an `<img>` with `alt=""`
+The sidebar's header is the app's icon (`static/icons/icon-192.png`, an `<img>` with `alt=""`
 and a fixed 20 x 20 size, so nothing shifts while it loads) and the words **salamander** (or **salamander : <suffix>** when `SALA_BRAND_SUFFIX` is set; written into the page by the server so a reload shows no flash, and served by `api/config` as `brand` for `app.js` to repaint) on one line, in the
 drawer on a phone and, on a wide screen, in the one fixed block at the top left. The page `<title>`, the manifest and the update banner still say "sala".
 

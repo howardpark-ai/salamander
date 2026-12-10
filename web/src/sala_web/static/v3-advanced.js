@@ -18,7 +18,7 @@
    cached node stays good while it is out of the page.
 
    Besides the gate this script adds three things the table names or the Overview needs:
-     the Fleet tools group in the sidebar Schedules, Machines and Usage analysis, New session and the Session list, the entries of what the table brings back
+     the Fleet tools group in the sidebar Schedules, Machines and Usage analysis and the Session list, entries of what the table brings back
      the fleet line on the Overview      one line, drawn from the rows the Overview already loads for its own table (sessions.js hands them over: no request)
      the search scope                    the Search page's request carries `scope=all` (search.py: background agents' messages are in it)
 
@@ -100,7 +100,7 @@
     after.after(el("section", { class: "menu-sec v3-sec", id: "v3-sec-fleet", "aria-labelledby": h.id }, h,
       el("div", { class: "v3-grp" },
         link("v3-go-schedules", "ui.ov.schedules", "#schedules"), link("v3-go-machines", "common.machines", "#machines"), link("v3-go-usage", "ui.ov.usage", "#usage"),
-        link("v3-go-new", "ui.newSession", "#new"), link("v3-go-sessions", "v3.adv.sessionList", "#list"))));   // New session (its page has the Quick session switch), and every session with the old sidebar's toggles
+        link("v3-go-sessions", "v3.adv.sessionList", "#list"))));   // every session with the old sidebar's toggles. The New session page (/new) has no menu entry
   }
 
   /* ---- the fleet line on the Overview ---- */

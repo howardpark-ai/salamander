@@ -33,7 +33,7 @@ WORDS = """
   const a = (s, n) => (document.querySelector(s) || { getAttribute: () => null }).getAttribute(n);
   return {
     lang: document.documentElement.lang,
-    newSession: t("#v3-go-new"), overview: t("#v3-go-overview"),
+    sessionList: t("#v3-go-sessions"), overview: t("#v3-go-overview"),
     searchPh: a("#side-q", "placeholder"), sendLabel: a("#send", "aria-label"),
     composerPh: (document.querySelector("#composer .cm-placeholder") || {}).textContent,
     langLabels: [...document.querySelectorAll(".side-lang [data-lang]")].map((b) => b.textContent),
@@ -62,7 +62,7 @@ def test_the_page_starts_in_english_with_the_control_showing_it(served, browser,
     open_page(served, browser)
     w = browser.evaluate(WORDS)
     assert w["lang"] == "en"
-    assert w["newSession"] == "New session" and w["overview"] == "Overview"
+    assert w["sessionList"] == "Session list" and w["overview"] == "Overview"
     assert w["langLabels"] == ["EN", "KO"], w
     assert w["searchPh"] == "Search" and w["sendLabel"] == "Send"
     assert w["langPressed"] == ["en:true", "ko:false"], w
@@ -76,7 +76,7 @@ def test_ko_words_the_chrome_in_korean_saves_it_and_keeps_it_over_a_reload(serve
     choose(browser, "ko")
     ko = browser.evaluate(WORDS)
     assert ko["lang"] == "ko"
-    for k in ("newSession", "overview", "searchPh", "sendLabel"):
+    for k in ("sessionList", "overview", "searchPh", "sendLabel"):
         assert ko[k] != en[k] and HANGUL.search(ko[k]), (k, ko[k])
     assert ko["composerPh"] and ko["composerPh"] != en["composerPh"] and HANGUL.search(ko["composerPh"]), ko["composerPh"]
     assert ko["langPressed"] == ["en:false", "ko:true"], ko
