@@ -80,6 +80,7 @@ deploy_web() {
     web_state_merge || { echo "web: the old state directory could not be merged into the new one; sala-web not restarted" >&2; return 1; }
     systemctl --user restart sala-web.service || { echo "web: the restart of sala-web.service failed" >&2; return 1; }
     echo "web: venv synced (uv sync --frozen in web/), sala-web.service restarted"
+    echo "  restarted sala-web.service"   # the release report's `restarted:` list is read from lines of exactly this shape
 }
 if [ "$MODE" = web ]; then deploy_web || exit 1; exit 0; fi
 

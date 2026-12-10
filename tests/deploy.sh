@@ -30,6 +30,7 @@ FAKE
 cat > "$HOME/bin/systemctl" <<'FAKE'
 #!/bin/bash
 echo "systemctl $*" >> "$FAKE_LOG"
+[ -z "${FAKE_RESTART_FAIL:-}" ] || [[ "$*" != *" restart "* ]]
 FAKE
 chmod +x "$HOME/bin/uv" "$HOME/bin/systemctl"
 
@@ -73,6 +74,17 @@ deploy
 [ "$rc" = 0 ] && [ "$(calls)" = "$WEB_CALLS" ] && [[ $out == *"web: venv synced"* ]] && [[ $out == *"changed: "*"install.sh not needed; web: sala-web synced and restarted"* ]] \
     && [[ $out != *"install: "* ]] && landed \
     && ok "for real: landed, uv sync --frozen in web/, then the restart, nothing of sala's install" || bad "web-only: rc=$rc calls=$(calls) $out"
+# the release engine's `restarted:` list is every `  restarted <name>` line of the deploy's output, read by this sed
+restarted() { echo "$out" | sed -n 's/^  restarted //p' | tr '\n' ' '; }
+[ "$(restarted)" = "sala-web.service " ] && ok "the restart is named in a line the release report reads" || bad "restarted line: '$(restarted)' $out"
+
+echo "== no restart, no restarted line: a dry run, a change elsewhere, a restart that fails"
+commit norestart web/src/app.py; deploy --dry-run; dry="$(restarted)"
+FAKE_RESTART_FAIL=1 deploy --web; failed="$(restarted)"; frc=$rc
+[ -z "$dry" ] && [ "$frc" = 1 ] && [ -z "$failed" ] && ok "a dry run and a failed restart name nothing" || bad "not restarted: dry='$dry' rc=$frc failed='$failed' $out"
+deploy; [ "$rc" = 0 ] && landed || bad "catch up 0: rc=$rc $out"
+commit libquiet lib/common.sh; deploy
+[ "$rc" = 0 ] && [ -z "$(restarted)" ] && ok "a change elsewhere names nothing" || bad "lib restarted: '$(restarted)' $out"
 
 echo "== a change elsewhere"
 commit lib lib/common.sh; : > "$FAKE_LOG"; deploy
@@ -266,6 +278,7 @@ mkdir -p "$U/$X.service.d" "$U/$X.socket.d"; printf '[Unit]\nAssertPathExists=/s
     && grep -qx "systemctl --user stop $X.service" "$FAKE_LOG" && grep -qx "systemctl --user stop $X.socket" "$FAKE_LOG" \
     && grep -qx "systemctl --user start sala-web.service sala-web.socket" "$FAKE_LOG" \
     && ok "for real: landed, the old units stopped, the new ones started, no restart" || bad "migrate: rc=$rc calls=$(calls) $out"
+[ "$(restarted)" = "sala-web.service " ] && ok "the migration names the service it stopped and started again, not the socket" || bad "migrate restarted line: '$(restarted)' $out"
 [ "$(readlink "$U/$X.service")" = sala-web.service ] && [ "$(readlink "$U/$X.socket")" = sala-web.socket ] && [ -f "$U/sala-web.service" ] \
     && [ "$(cat "$HOME/.local/state/sala-web/f")" = state ] && grep -qx "Environment=SALA_WEB_COMPAT_SOCKET=%t/$X/$X.sock" "$U/sala-web.service.d/old-socket-path.conf" \
     && ! grep -q TTYD "$U/sala-web.service.d/old-socket-path.conf" \
