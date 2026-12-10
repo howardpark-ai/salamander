@@ -4,7 +4,7 @@
 /* the header's cues for the session's work are not drawn: the status badge (also where the header fold put it, in the ⋯ menu) and the busy
    colour of the header's dot (the spinner above the composer says it) */
 html[data-ui="v3"] #top-status { display: none; }
-/* a working session's dot anywhere else (the Session list, the Overview's agents, their key, the sidebar's rows): green with a ring that pulses;
+/* a working session's dot anywhere else (the Overview's agents, their key, the sidebar's rows): green with a ring that pulses;
    with reduced motion the ring stands still. The count is large rather than `infinite`, so a script can still finish() every animation of the page */
 html[data-ui="v3"] .dot.busy { --ring: var(--idle); background: var(--idle); box-shadow: none; }
 html[data-ui="v3"] .v3-rail-dot,

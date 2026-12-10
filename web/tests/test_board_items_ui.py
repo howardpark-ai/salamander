@@ -141,12 +141,12 @@ def test_a_session_with_open_items_has_no_button_in_the_title_bar_and_the_agents
 
 
 def test_the_sidebar_rows_carry_no_board_count(served, advanced, browser):
-    """the board count left the session rows earlier (the unread reply count took the row's right end); it is on no row now. v3's list of every
-    session is the Session list (#list, Advanced)."""
-    open_page(browser, served, "#list")
+    """the board count left the session rows earlier (the unread reply count took the row's right end); it is on no row now. v3's sidebar
+    list is the rail (#v3-rail, Advanced); the Agents table is checked above."""
+    open_page(browser, served, "#sessions")
     assert browser.evaluate(WAIT_BOARD)
-    assert wait_for(browser, "document.querySelectorAll('#list-rows .v3-list-row').length === %d" % len(NAMES))
-    assert browser.evaluate("document.querySelectorAll('#list-rows .bmark, #v3-rail .bmark').length") == 0
+    assert wait_for(browser, "document.querySelectorAll('#v3-rail .v3-rail-row').length > 0")
+    assert browser.evaluate("document.querySelectorAll('#v3-rail .bmark').length") == 0
     assert not re.search(r"\.bmark\b|boardMark", (STATIC / "style.css").read_text() + (STATIC / "app.js").read_text())
 
 

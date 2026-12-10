@@ -118,10 +118,12 @@ with `none` last either way, and a phone's card carries it after the lane. **Sur
 agent answers its owner: `sala`, or `slack` (in the accent colour) for a row the server marks `surface: "slack"`, each after a 16 px icon (sala's own app icon,
 `static/icons/icon-192.png`, and the Slack logo, `static/icons/slack-logo.svg`, a trademark of Slack Technologies, LLC, kept with its notice in
 `static/icons/NOTICE.md`; decorative, the word beside it says it and is still the sort key); a back agent and a row with no role show a bare dash, with no
-icon (a phone's card leaves the dash out). Above the table, **Group by** has three buttons, Status, Lane and Role, a toggle group (`aria-pressed`): a lit one
+icon (a phone's card leaves the dash out). The Role column shows the role word as it is (`front`, `back`), which keeps it narrow; grouped by Role, the headings say `front agent` and `background agent`. On a phone the whole card
+opens its session. Above the table, **Group by** has four buttons, Status, Lane, Role and Project, a toggle group (`aria-pressed`): a lit one
 clicked again is the plain list, which is the default. A group is a heading row, a button (`aria-expanded`) with a chevron, the group's name and its count; it
 folds and unfolds its rows, an empty group is left out, the header's sort works inside each group; each count is of the group's rows, folded or not. The order is fixed: by Status needs input, working, shell, idle, sleeping; by Lane the lane cards' order (the saved `laneOrder` included, a lane with
-no card last), named as the Lane column names it; by Role front, back, any other word, then "no role". The grouping and the folded groups are saved in
+no card last), named as the Lane column names it; by Role front, back, any other word, then "no role"; by Project the projects as `api/sessions` groups them, each headed "<scope> / <project>" (the scope left out where it only repeats the project), in the saved `scopeOrder` and `groupOrder`, with
+"Sessions with no project" for the rest; until a column is sorted, a project's rows stand in the saved `sessionOrder`. The grouping and the folded groups are saved in
 `api/prefs` (`agentsGroup`, `agentsFolded`), so they follow the owner across browsers; a fresh browser shows the plain list. The order and membership are
 `agentGroups` in `shared.js`.
 

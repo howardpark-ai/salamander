@@ -133,5 +133,5 @@ def open_page(browser, served, hash_: str = "", ready: str = V3_READY) -> None:
 SIDEBAR_ROW = ("(() => { const r = [...document.querySelectorAll('#session-list .sess')].find(e => e.querySelector('.label').textContent === %s);"
                " return r ? { dot: r.querySelector('.dot').className, tag: (r.querySelector('.slp') || {}).textContent || '', title: r.title } : null; })()")
 
-LIST_ROW = ("(() => { const r = [...document.querySelectorAll('#list-rows .v3-list-row')].find(e => e.dataset.key === %s);"
-            " return r ? { dot: r.querySelector('.dot').className, asleep: r.classList.contains('v3-list-asleep') } : null; })()")   # the v3 Session list (#list, Advanced)
+AGENT_DOT = ("(() => { const r = [...document.querySelectorAll('#sp-table tbody tr')].find(e => e.querySelector('td:first-child').textContent.trim() === %s);"
+             " return r ? r.querySelector('.dot').className : null; })()")   # the Agents table's status dot for a session

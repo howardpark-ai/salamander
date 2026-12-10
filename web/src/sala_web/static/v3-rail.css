@@ -333,7 +333,6 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"] body.new-open #v3-bar #v3-home { margin-left: 52px; }
   html[data-ui="v3"] body.search-open #v3-bar #v3-home { margin-left: 52px; }
   html[data-ui="v3"] body.harness-open #v3-bar #v3-home { margin-left: 52px; }
-  html[data-ui="v3"] body.list-open #v3-bar #v3-home { margin-left: 52px; }
   html[data-ui="v3"] #v3-bar:not(.v3-nostrip) #v3-home { padding: 0 12px; }   /* the strip is on every page: the logo is its icon alone (still the 44 px link to the chat), so the tabs keep their room */
   html[data-ui="v3"] #v3-bar:not(.v3-nostrip) #v3-home .v3-home-word { display: none; }
   html[data-ui="v3"] #v3-bar #v3-bar-end { padding: 0 4px 0 0; }   /* the drawer's button is 44 px now (it was 36): the buttons give those 8 px back to the tabs */
@@ -350,9 +349,9 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
 @media (max-width: 640px) {
   /* the Shell button is an entry of the menu here (v3-bar.js builds it, v3-bar.css draws it); the pages that hide the menu keep the button on the bar, and with Advanced off the
      menu's button is drawn, as the entry is all the menu holds */
-  html[data-ui="v3"] body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open):not(.list-open) #v3-bar #shell-btn { display: none; }
-  html[data-ui="v3"] body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open):not(.list-open) #v3-bar #v3-sec-shell { display: block; }
-  html[data-ui="v3"]:not([data-v3-advanced]) body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open):not(.list-open) #v3-bar #top-menu-btn { display: inline-flex; }
+  html[data-ui="v3"] body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open) #v3-bar #shell-btn { display: none; }
+  html[data-ui="v3"] body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open) #v3-bar #v3-sec-shell { display: block; }
+  html[data-ui="v3"]:not([data-v3-advanced]) body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open) #v3-bar #top-menu-btn { display: inline-flex; }
   html[data-ui="v3"] #v3-bar:not(.v3-nostrip) { grid-template-columns: auto minmax(0, 1fr) 0 auto; }
   html[data-ui="v3"] #v3-bar:not(.v3-nostrip) #v3-rail-who { display: none; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab { padding-inline: 4px; gap: 4px; font-size: 12px; overflow: hidden; }   /* a tab never draws past its box: the words give way first (an ellipsis), the box then clips */

@@ -102,7 +102,6 @@
 <!--v3--><link rel="stylesheet" href="static/v3-rail.css?v={{sv}}"><!--/v3-->
 <!--v3--><link rel="stylesheet" href="static/v3-item.css?v={{sv}}"><!--/v3-->
 <!--v3--><link rel="stylesheet" href="static/v3-choice.css?v={{sv}}"><!--/v3-->
-<!--v3--><link rel="stylesheet" href="static/v3-list.css?v={{sv}}"><!--/v3-->
 <!-- the views' addresses (address.js): before any script that reads the address or writes it -->
 <script src="static/address.js?v={{v}}"></script>
 <!-- the color tool: stackshot's shared file, pinned byte for byte (colortool.js, with its sha256 beside it), then sala's own wiring, which applies the stored
@@ -189,6 +188,11 @@
 #overview-pane .sp-wrap.fold #sp-table tr.ag-g { display: block; padding: 0; background: var(--selected); }
 #overview-pane .sp-wrap.fold #sp-table tr.ag-g td { display: block; }
 #overview-pane .sp-wrap.fold #sp-table .ag-gh { min-height: 40px; padding-block: 8px; }
+/* on a phone the whole card opens its session, not the name alone: the name's link is stretched over the card */
+@media (max-width: 760px) {
+  #overview-pane .sp-wrap.fold #sp-table tr:not(.ag-g) { position: relative; min-height: 48px; }
+  #overview-pane .sp-wrap.fold #sp-table tr:not(.ag-g) > td:first-child a::after { content: ""; position: absolute; inset: 0; }
+}
 
 /* the one leftover: the model tag's inner outline */
 #overview-pane .sp-tag[class*="fam-"] { box-shadow: none; }
@@ -338,13 +342,14 @@
         </div>
         <div id="ov-agents" class="ov-panel" role="tabpanel" aria-labelledby="ov-tab-sessions">
           <div id="sp-note" class="sp-note" role="status"></div>
-          <!-- Group by: Status, Lane or Role, a toggle group (a lit button again is the plain list, the default); the choice and the folded groups are saved in api/prefs (sessions.js) -->
+          <!-- Group by: Status, Lane, Role or Project, a toggle group (a lit button again is the plain list, the default); the choice and the folded groups are saved in api/prefs (sessions.js) -->
           <div id="ag-bar" class="ag-bar" role="group" aria-labelledby="ag-lbl">
             <span id="ag-lbl" class="ag-lbl" data-i18n="ui.ov.groupBy">Group by</span>
             <span class="ag-seg">
               <button type="button" class="ag-chip" data-by="status" aria-pressed="false" data-i18n="common.status">Status</button>
               <button type="button" class="ag-chip" data-by="lane" aria-pressed="false" data-i18n="common.lane">Lane</button>
               <button type="button" class="ag-chip" data-by="role" aria-pressed="false" data-i18n="common.role">Role</button>
+              <button type="button" class="ag-chip" data-by="project" aria-pressed="false" data-i18n="ui.col.project">Project</button>
             </span>
             <span id="ag-legend" class="v3-legend-host"></span>
           </div>
@@ -563,21 +568,6 @@
         <ul id="hx-rows" class="hx-rows"></ul>
       </div>
     </section>
-<!--v3-->    <!-- the Session list (/list; Advanced > Fleet tools, the owner's only: v3-list.js, app.js "the session list"): every session with the sidebar's three toggles -->
-    <section id="list-pane" class="pane" aria-label="Session list" data-i18n-aria-label="v3.adv.sessionList">
-      <div class="v3-list">
-        <div class="v3-list-top">
-          <h2 id="list-title" class="v3-list-title" data-i18n="v3.adv.sessionList">Session list</h2>
-          <span id="list-legend" class="v3-legend-host"></span>
-        </div>
-        <div class="v3-list-toggles">
-          <label class="v3-list-toggle"><input type="checkbox" id="list-show-all"> <span data-i18n="ui.side.showAll">Show all sessions</span></label>
-          <label class="v3-list-toggle"><input type="checkbox" id="list-show-sleeping"> <span data-i18n="ui.side.showSleeping">Show sleeping sessions</span></label>
-          <label class="v3-list-toggle"><input type="checkbox" id="list-unread-only"> <span data-i18n="app.unread.only">Unread only</span></label>
-        </div>
-        <div id="list-rows" class="v3-list-rows"></div>
-      </div>
-    </section><!--/v3-->
     <!-- the New session page (/new): a view of the
          main area like the Overview, with a link of its own, so Back, a reload and a shared link reach it (app.js, "new
          session" and "selection, address, history"). It queues `sala op spawn` through POST api/spawn and makes nothing itself.
@@ -776,7 +766,7 @@
 <!--v3--><script src="static/v3-rail.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-item.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-choice.js?v={{v}}"></script><!--/v3-->
-<!--v3--><script src="static/v3-list.js?v={{v}}"></script><!--/v3-->
+<!--v3--><script src="static/v3-legend.js?v={{v}}"></script><!--/v3-->
 <!--v3--><script src="static/v3-advanced.js?v={{v}}"></script><!--/v3-->
 <script src="static/app.js?v={{v}}"></script>
 <!-- the color tool's button, in the side panel (#side-colors): colortool.js and colortool-sala.js are in the head, which applied the stored look before the first paint -->

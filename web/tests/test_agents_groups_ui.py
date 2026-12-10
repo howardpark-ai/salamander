@@ -36,10 +36,11 @@ def test_the_list_is_plain_by_default_with_a_surface_column_and_the_project_in_t
     open_agents(browser, served)
     assert browser.evaluate("[...document.querySelectorAll('#sp-table th')].map((th) => th.dataset.key)") == ["name", "role", "surface", "status", "model", "effort", "lane", "board"]
     assert browser.evaluate("document.querySelectorAll('#sp-table .ag-g').length") == 0 and len(browser.evaluate(SHOWN)) == 1
-    assert browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:false"]
+    assert browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:false", "project:false"]
     cells = browser.evaluate("""Object.fromEntries([...document.querySelectorAll('#sp-table tbody tr')].map((tr) => { const c = tr.children;
       return [c[0].textContent, { role: c[1].textContent, surface: c[2].textContent, cls: c[2].firstElementChild.className, color: getComputedStyle(c[2].firstElementChild).color,
                                   dash: c[2].classList.contains('ag-dash'), tip: c[0].querySelector('a').title }]; }))""")
+    assert [cells[n]["role"] for n in ("example-alpha-main", "example-alpha-engineer")] == ["front", "back"]
     assert cells["example-alpha-main"]["surface"] == "sala" and cells["example-alpha-slack"]["surface"] == "slack"   # an absent surface is sala
     assert cells["example-alpha-engineer"]["surface"] == "–" and cells["example-alpha-engineer"]["dash"]       # a back agent: a dash
     assert cells["scratch-20261125-amber"]["surface"] == "–" and cells["scratch-20261125-amber"]["role"] == "none"   # no role: a dash
@@ -59,15 +60,15 @@ def test_each_button_groups_in_its_order_with_counts_and_a_lit_one_clicked_again
     open_agents(browser, served)
     click(browser, "#ag-bar [data-by=status]")
     assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length === 5")
-    assert browser.evaluate(PRESSED) == ["status:true", "lane:false", "role:false"]
+    assert browser.evaluate(PRESSED) == ["status:true", "lane:false", "role:false", "project:false"]
     shown = browser.evaluate(SHOWN)
     assert [(g["head"], g["n"]) for g in shown] == [("needs input", "1"), ("working", "1"), ("shell", "1"), ("idle", "3"), ("sleeping", "1")]   # empty groups are left out
     assert shown[3]["names"] == ["example-alpha-main", "example-alpha-engineer", "scratch-20261125-amber"] and all(g["open"] == "true" for g in shown)
     assert wait_for(browser, "window.__puts.length && window.__puts[window.__puts.length - 1].agentsGroup === 'status'"), puts(browser)
     click(browser, "#ag-bar [data-by=role]")
     assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length === 3")
-    assert [(g["head"], g["n"]) for g in browser.evaluate(SHOWN)] == [("front", "4"), ("back", "2"), ("no role", "1")]
-    assert browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:true"]
+    assert [(g["head"], g["n"]) for g in browser.evaluate(SHOWN)] == [("front agent", "4"), ("background agent", "2"), ("no role", "1")]
+    assert browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:true", "project:false"]
     click(browser, "#ag-bar [data-by=lane]")
     assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length === 3")
     lanes = browser.evaluate(SHOWN)
@@ -75,7 +76,7 @@ def test_each_button_groups_in_its_order_with_counts_and_a_lit_one_clicked_again
     # a lit button again: the plain list
     click(browser, "#ag-bar [data-by=lane]")
     assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length === 0")
-    assert browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:false"]
+    assert browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:false", "project:false"]
     assert wait_for(browser, "window.__puts[window.__puts.length - 1].agentsGroup === ''"), puts(browser)
     assert len(browser.evaluate(SHOWN)) == 1 and len(browser.evaluate(SHOWN)[0]["names"]) == len(ROWS)
 
@@ -112,7 +113,7 @@ def test_a_heading_folds_its_rows_is_saved_and_keeps_the_sort_inside_each_group(
     click(browser, "#sp-table .ag-gh[data-gkey='role:back']")
     assert wait_for(browser, "document.querySelector(\"#sp-table .ag-gh[data-gkey='role:back']\").getAttribute('aria-expanded') === 'false'")
     shown = browser.evaluate(SHOWN)
-    assert shown[1]["names"] == [] and shown[1]["head"] == "back" and shown[1]["n"] == "2" and shown[0]["open"] == "true"
+    assert shown[1]["names"] == [] and shown[1]["head"] == "background agent" and shown[1]["n"] == "2" and shown[0]["open"] == "true"
     # the save reads the server's list first and sends after: wait for the PUT
     assert wait_for(browser, "window.__puts.some((p) => Array.isArray(p.agentsFolded) && p.agentsFolded.join() === 'role:back')"), puts(browser)
     assert browser.evaluate("document.activeElement.dataset.gkey") == "role:back"   # the redraw keeps the focus on the heading
@@ -128,12 +129,35 @@ def test_a_saved_grouping_and_its_folds_are_drawn_on_load(served, advanced, brow
     shown = browser.evaluate(SHOWN)
     assert [(g["head"], g["open"]) for g in shown] == [("needs input", "true"), ("working", "true"), ("shell", "true"), ("idle", "false"), ("sleeping", "true")]
     assert shown[3]["names"] == [] and shown[3]["n"] == "3"   # a fold belongs to the way of grouping it was made in: role:front does nothing here
-    assert browser.evaluate(PRESSED) == ["status:true", "lane:false", "role:false"]
+    assert browser.evaluate(PRESSED) == ["status:true", "lane:false", "role:false", "project:false"]
 
 
 def test_a_saved_value_the_page_does_not_know_is_the_plain_list(served, advanced, browser):
-    open_agents(browser, served, held={"agentsGroup": "project"})
-    assert browser.evaluate("document.querySelectorAll('#sp-table .ag-g').length") == 0 and browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:false"]
+    open_agents(browser, served, held={"agentsGroup": "folder"})
+    assert browser.evaluate("document.querySelectorAll('#sp-table .ag-g').length") == 0 and browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:false", "project:false"]
+
+
+def test_project_groups_carry_the_scope_and_the_project_and_fold(served, advanced, browser):
+    open_agents(browser, served)
+    click(browser, "#ag-bar [data-by=project]")
+    assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length >= 2")
+    assert browser.evaluate(PRESSED) == ["status:false", "lane:false", "role:false", "project:true"]
+    shown = {g["head"]: g["names"] for g in browser.evaluate(SHOWN)}
+    # the stand-in rows are not in the served app's sessions list, so each project is named from its rows
+    assert shown["example / alpha"] == ["example-alpha-main", "example-alpha-slack", "example-alpha-engineer"], shown
+    assert shown["Sessions with no project"] == ["scratch-20261125-amber"], shown
+    assert wait_for(browser, "window.__puts.length && window.__puts[window.__puts.length - 1].agentsGroup === 'project'"), puts(browser)
+    click(browser, "#sp-table .ag-gh[data-gkey='project:projects/alpha']")
+    assert wait_for(browser, "window.__puts.some((p) => Array.isArray(p.agentsFolded) && p.agentsFolded.join() === 'project:projects/alpha')"), puts(browser)
+    assert {g["head"]: g["names"] for g in browser.evaluate(SHOWN)}["example / alpha"] == []
+
+
+def test_on_a_phone_a_tap_anywhere_on_a_card_lands_on_its_sessions_link(served, advanced, browser):
+    open_agents(browser, served, width=390)
+    got = browser.evaluate("""[...document.querySelectorAll('#sp-table tbody tr')].slice(0, 3).map((tr) => { tr.scrollIntoView({ block: 'center' });
+      const r = tr.getBoundingClientRect(), hit = document.elementFromPoint(r.right - 16, r.bottom - 8);
+      return [Math.round(r.height) >= 48, hit === tr.querySelector('td:first-child a')]; })""")
+    assert got == [[True, True]] * 3, got
 
 
 def test_on_a_phone_the_rows_are_cards_and_the_buttons_and_headings_are_touch_sized(served, advanced, browser):

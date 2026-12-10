@@ -179,6 +179,10 @@ function surfaceCell(r) {
   return td(cell);
 }
 
+// a role as a person reads it; a word the page does not know shows as it is
+const ROLE_WORDS = { front: "app.list.roleFront", back: "app.list.roleBack" };
+const roleWord = (role) => (Object.hasOwn(ROLE_WORDS, role) ? tl(ROLE_WORDS[role]) : role);
+
 // one session's row, the same in the overview's table and in a lane's details page
 function sessionRow(r) {
   const tr = document.createElement("tr");
@@ -238,16 +242,31 @@ function emptyRow(text) {
 const prefsNow = () => (typeof state !== "undefined" && state.prefs) || {};
 const groupBy = () => (AGENT_GROUPS.includes(prefsNow().agentsGroup) ? prefsNow().agentsGroup : "");
 const foldedGroups = () => (Array.isArray(prefsNow().agentsFolded) ? prefsNow().agentsFolded : []);
-function groupLabel(by, key) {
+// The projects "Group by project" draws, from the sessions app.js holds (api/sessions: state.scopes), so the groups, their titles and the
+// owner's saved order are the ones that list has: "<scope> / <project>", the scope left out where it only repeats the project's name.
+function projectList() {
+  if (typeof orderedScopes !== "function") return [];   // before app.js has run
+  return orderedScopes().flatMap((sc) => orderedGroups(sc).map((g) => ({
+    key: g.key,
+    title: sc.flat ? tl("app.scope.noProject") : sc.title && sc.title !== g.title ? sc.title + " / " + g.title : g.title,
+    names: orderedSessions(g).map((s) => s.name),
+  })));
+}
+function groupLabel(by, g, projects) {
+  const key = g.key;
   if (by === "status") return key ? statusText(key) : tl("ov.common.unknown");
   if (by === "lane") return key ? laneLabel(key) : tl("ov.common.unknown");
-  return key || tl("ov.group.noRole");
+  if (by === "role") return key ? roleWord(key) : tl("ov.group.noRole");
+  const p = projects.find((x) => x.key === key);
+  if (p) return p.title;
+  const r = g.rows[0];   // a project the sessions list does not hold yet: named from the row itself
+  return r.projectTitle ? r.scope + " / " + r.projectTitle : tl("app.scope.noProject");
 }
 const focusHeading = (k) => {
   const b = [...document.querySelectorAll("#sp-table button[data-gkey]")].find((x) => x.dataset.gkey === k);
   if (b) b.focus({ preventScroll: true });
 };
-function groupBody(by, g) {
+function groupBody(by, g, projects) {
   const k = by + ":" + g.key, open = !foldedGroups().includes(k);
   const tb = document.createElement("tbody");
   const tr = document.createElement("tr");
@@ -259,7 +278,7 @@ function groupBody(by, g) {
   b.setAttribute("aria-expanded", String(open));
   b.append(span("ag-chev", ""));
   if (by === "status") b.append(span("dot " + (STATUS_DOT[g.key] || ""), ""));
-  b.append(span("ag-gname", groupLabel(by, g.key)), span("ag-gn", String(g.rows.length)));
+  b.append(span("ag-gname", groupLabel(by, g, projects)), span("ag-gn", String(g.rows.length)));
   b.addEventListener("click", () => {
     const want = !open;   // the saved list is set to the wanted state, never flipped: another device may have changed it since
     saveList("agentsFolded", (cur) => (want ? cur.filter((x) => x !== k) : cur.includes(k) ? cur : [...cur, k]));
@@ -289,12 +308,17 @@ function render() {
   if (n) n.textContent = String(sp.rows.length);   // the Agents tab's count
   if (window.SalaV3Advanced) SalaV3Advanced.fleet(sp.rows);   // the one line of the fleet, from the rows this load holds
 }
+let projectsDrawn = "";   // the projects the table was last grouped by, "" when it is not grouped by project
+// app.js has a new sessions list or a new saved order: the table grouped by project is drawn again if that changed its groups
+function regroup() { if (sp.loaded && groupBy() === "project" && JSON.stringify(projectList()) !== projectsDrawn) render(); }
 function renderTable(table) {
   const rows = sorted();
   const by = groupBy();
+  const projects = by === "project" ? projectList() : [];
+  projectsDrawn = by === "project" ? JSON.stringify(projects) : "";
   const held = table.contains(document.activeElement) && document.activeElement.dataset.gkey;   // a redraw keeps the focus on the heading it was on
   for (const tb of table.querySelectorAll("tbody")) tb.remove();
-  if (by && rows.length) table.append(...agentGroups(rows, by, sp.laneIds).map((g) => groupBody(by, g)));
+  if (by && rows.length) table.append(...agentGroups(rows, by, sp.laneIds, projects, sp.key !== null).map((g) => groupBody(by, g, projects)));
   else {
     const body = document.createElement("tbody");
     body.append(...rows.map(sessionRow));
@@ -1214,5 +1238,5 @@ function stop() {
 function redraw() { if (sp.loaded) render(); }
 // the cards are drawn again from the answers they hold (v3-advanced.js, when Advanced is switched: a card has its lane page's link only with it on)
 function recards() { if (sp.ccard) { buildCards(); drawCards(); } }
-return { start, stop, showLane, laneId, redraw, recards };
+return { start, stop, showLane, laneId, redraw, regroup, recards };
 })();

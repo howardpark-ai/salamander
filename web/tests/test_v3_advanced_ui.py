@@ -7,7 +7,7 @@ nine others, as test_v3_rail_ui.py builds it):
     bar holds the Usage analysis tab alone and the panel is drawn and opens first (390 and 1280 px), for the owner's account; for any other account the bar and the panel are absent too;
   - Advanced on: each of them is in the page, the Shell button inside the Fleet tools group, and the Overview has its four tabs and its table, opening on Agents;
   - a view only Advanced shows (Schedules, Machines, a lane's page) asked for with it off is replaced in place by the chat's or the Overview's address
-    with no new history entry; with it on the fleet views open, the New session page, the side page and the Session list among them (test_v3_new_session_list.py);
+    with no new history entry; with it on the fleet views open, the New session page and the side page among them (test_v3_new_session_list.py);
   - the menu's switch takes the pieces out and brings them back in place, with no reload, and the Shell button is the same node that went out; with a gated view
     open the switch off leaves it;
   - the fleet line on the Overview: one line over the table's place, "N sessions are waiting for you." or that none is, from the rows the Overview loaded; a
@@ -83,8 +83,8 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     got = browser.evaluate("""({ links: [...document.querySelectorAll('#v3-sec-fleet a.v3-link')].map((a) => a.id + ' ' + a.textContent.trim() + ' ' + new URL(a.href).pathname),
       head: document.getElementById('v3-h-fleet').textContent, after: document.getElementById('v3-sec-advanced').nextElementSibling.id })""")
     assert got["head"] == "Fleet tools" and got["after"] == "v3-sec-fleet", got
-    assert [x.split(" ")[0] for x in got["links"]] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-go-new", "v3-go-sessions"], got
-    assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage", "/new", "/list"))), got   # the last two are New session and the Session list, the page's own views
+    assert [x.split(" ")[0] for x in got["links"]] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-go-new"], got
+    assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage", "/new"))), got   # the last is New session, the page's own view
 
 
 OVERVIEW_OFF_ABSENT = ["#ov-tab-sessions", "#ov-tab-schedules", "#ov-tab-machines", "#sc-reload", "#mc-reload", "#ov-agents", "#sp-table", "#ov-schedules", "#ov-machines"]
@@ -264,7 +264,7 @@ def test_for_an_account_that_is_not_the_owner_the_switch_and_the_fleet_tools_are
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it
     open_at(browser, served, monkeypatch, f"/v3/s/{NAME}", DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready=CHAT_READY)
     assert browser.evaluate("document.documentElement.dataset.owner") == "0"
-    assert browser.evaluate("[document.getElementById('v3-advanced'), document.getElementById('v3-sec-advanced'), document.getElementById('v3-sec-fleet'), document.getElementById('v3-go-sessions')].every((n) => n === null)")
+    assert browser.evaluate("[document.getElementById('v3-advanced'), document.getElementById('v3-sec-advanced'), document.getElementById('v3-sec-fleet')].every((n) => n === null)")
     assert found(browser, PIECES) == []
     assert browser.evaluate("document.documentElement.hasAttribute('data-v3-advanced')") is False
 
