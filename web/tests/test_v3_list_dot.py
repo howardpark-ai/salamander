@@ -1,8 +1,8 @@
-"""The dot of a Session list row (/list, static/v3-list.js) says whether the session is alive.
+"""The dot of a Session list row (/list, static/v3-list.js) says what the session is doing.
 
-What a wrong answer costs: a working session reads as a sleeping one. The v3 page paints a `busy` dot grey (v3-work.css: other sessions' work is not
-shown), so a list row that takes the `busy` class turns grey the moment its session starts a turn, while an idle one is green. A row of a live session
-therefore carries the same dot whether it is working or idle, and only a sleeper (the server's `sleeping` key) carries the sleeping one.
+What a wrong answer costs: a working session reads as an idle one, or as a sleeping one. Each status takes its own class (style.css draws them, and
+v3-work.css gives `busy` its ring: test_v3_list_dot_ui.py reads what a browser draws); only a sleeper (the server's `sleeping` key) carries the
+sleeping one.
 
 The script runs in node against a stand-in document: the rows are what its paint() makes. All names are invented."""
 
@@ -28,7 +28,7 @@ global.document = { documentElement: { dataset: { ui: 'v3' } }, body: { classLis
 global.SalaI18n = { t: (k) => k };
 const sessions = [
   { name: 'ada', status: 'busy' }, { name: 'bob', status: 'idle' }, { name: 'cy', status: 'sleeping', sleeping: '2026-01-01T00:00:00Z' },
-  { name: 'dee', status: 'waiting' },
+  { name: 'dee', status: 'waiting' }, { name: 'eve', status: 'shell' },
 ];
 global.state = { prefs: { showSleeping: true } };
 global.orderedScopes = () => [{ title: 's' }];
@@ -51,12 +51,14 @@ def drawn() -> dict:
     return json.loads(out)
 
 
-def test_a_working_session_has_the_live_dot_not_a_grey_one():
+def test_a_working_session_does_not_take_the_idle_dot():
     got = drawn()
-    assert got["ada"] == got["bob"] == {"row": "v3-list-row", "dot": "dot idle"}, got
+    assert got["ada"] == {"row": "v3-list-row", "dot": "dot busy"}, got
+    assert got["bob"] == {"row": "v3-list-row", "dot": "dot idle"}, got
 
 
-def test_a_sleeper_and_a_waiting_session_keep_their_own_dots():
+def test_a_sleeper_a_waiting_session_and_a_shell_keep_their_own_dots():
     got = drawn()
     assert got["cy"] == {"row": "v3-list-row v3-list-asleep", "dot": "dot sleeping"}, got
     assert got["dee"] == {"row": "v3-list-row", "dot": "dot waiting"}, got
+    assert got["eve"] == {"row": "v3-list-row", "dot": "dot shell"}, got

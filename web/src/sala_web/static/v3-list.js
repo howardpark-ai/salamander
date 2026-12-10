@@ -34,11 +34,23 @@
   function row(s) {
     const asleep = s.sleeping !== undefined;
     const a = el("a", { class: "v3-list-row" + (asleep ? " v3-list-asleep" : ""), href: href(s.name), "data-key": s.name },
-      // a working row takes the idle dot: this page does not show other sessions' work, and v3-work.css paints a busy dot grey, which reads as asleep
-      el("span", { class: "dot " + (asleep ? "sleeping" : dotClass(s.status === "busy" ? "idle" : s.status)), "aria-hidden": "true" }),
+      el("span", { class: "dot " + (asleep ? "sleeping" : dotClass(s.status)), "aria-hidden": "true" }),
       el("span", { class: "v3-list-name", raw: s.name }));
     if (s.role) a.append(el("span", { class: "v3-list-role", ...(ROLE_WORDS[s.role] ? { text: ROLE_WORDS[s.role] } : { raw: s.role }) }));
     return a;
+  }
+
+  // the key to the dots, behind a "?": every class a list row or an Overview row can give one ("" is a status the page does not know)
+  const DOTS = [["busy", "v3.dots.working"], ["idle", "v3.dots.idle"], ["waiting", "v3.dots.waiting"], ["shell", "v3.dots.shell"], ["sleeping", "v3.dots.sleeping"], ["", "v3.dots.unknown"]];
+  const legend = () => el("ul", { class: "v3-legend" }, ...DOTS.map(([cls, key]) =>
+    el("li", {}, el("span", { class: ("dot " + cls).trim(), "aria-hidden": "true" }), el("span", { text: key }))));
+  for (const id of ["list-legend", "ag-legend"]) {   // the Session list's title row and the Overview's Group by bar
+    const host = document.getElementById(id);
+    if (!host || !window.SalaV3Menu) continue;
+    const b = window.SalaV3Menu.tipButton("v3.dots.legend", legend);
+    b.setAttribute("aria-label", I.t("v3.dots.legend"));
+    b.setAttribute("data-i18n-aria-label", "v3.dots.legend");
+    host.append(b);
   }
 
   function paint() {
