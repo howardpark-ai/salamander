@@ -7,6 +7,8 @@
 # own directory); resume_cmd's line with and without the flag, and with the lane's own
 # arguments before it; the real thing, argv of the relaunched fake claude read from /proc/<pid>/cmdline after `recycle --force`
 # (revive's path) and after `spawn --fork` (a fork is a resume; a plain new spawn reads the settings itself and gets no flag).
+# On the same paths, the environment that turns the CLI's resume-from-summary question off (resume_env_prefix), read from
+# /proc/<pid>/environ: a resume carries it, a new spawn does not.
 # Isolated HOME, a private tmux socket, the compiled fake claude. Usage: bash tests/permmode.sh   (exit 0 = pass; ~30 s)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH
@@ -39,6 +41,9 @@ wait_lock() { lock_wait "$HOME/.claude/salamander-recycle.lock" 80; }
 SET="$HOME/.claude/settings.json"
 setmode() { printf '{"model":"opus","permissions":{"allow":["Bash(ls)"],"defaultMode":"%s"}}\n' "$1" > "$SET"; }   # <mode> → the user settings with that defaultMode
 argv_of() { [ -n "${1:-}" ] && tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null; }                                                      # <pid> → its argv, space-separated
+noask_of() { [ -n "${1:-}" ] && tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null | grep -qx "$NOASK"; }                          # <pid> → its environment turns the question off
+NOASK=CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=999999999
+unset CLAUDE_CODE_RESUME_TOKEN_THRESHOLD
 U1=$(uuid 1); U2=$(uuid 2); UF=$(uuid 7)
 
 echo "== permission_mode_args: the settings file read, the value checked"
@@ -82,17 +87,22 @@ unset SALA_LANE_API_MCP_CONFIG
 setmode 'nonsense'
 [ "$(resume_cmd "$U1" 2>/dev/null)" = "$(mod_env_prefix)claude --resume $U1" ] && ok "a garbage defaultMode: the line as before" || bad "garbage line: $(resume_cmd "$U1" 2>/dev/null)"
 
+echo "== resume_cmd turns the resume-from-summary question off, so a relaunch never waits on it and resumes in full"
+has "$(resume_cmd "$U1" 2>/dev/null)" "$NOASK claude --resume $U1" && ok "the line carries $NOASK" || bad "no threshold: $(resume_cmd "$U1" 2>/dev/null)"
+
 echo "== a recycle (revive's path) brings the pane back with the flag; with no defaultMode, without it"
 mk() { local n="$1" u="$2"; shift 2; $T new-session -d -s "sala-test-$n" -c "$HOME" -e FAKE_SESSION_ID="$u" -e FAKE_NAME="sala-test-$n" -e FAKE_LOG="$FAKE_LOG" "$@"; $T send-keys -t "sala-test-$n" 'claude' Enter; }
 mk a "$U1"; fake_up sala-test-a || bad "the fake under sala-test-a did not come up"
 a0=$(argv_of "$(cpid a)")
 has "$a0" "--permission-mode" && bad "the by-hand launch already had the flag: $a0" || ok "the first launch (by hand) carries no flag: $a0"
+noask_of "$(cpid a)" && bad "the by-hand launch already had the threshold" || ok "the by-hand launch has no resume threshold"
 setmode bypassPermissions
 "$SALA" recycle --force >/dev/null 2>&1 || bad "recycle --force did not start"
 waitfor '[ "$(starts "$U1")" = 2 ]' 60 && ok "relaunched by the recycle" || bad "starts after recycle: $(starts "$U1") $(tail -20 "$RLOG")"
 wait_lock; fake_up sala-test-a
 a1=$(argv_of "$(cpid a)")
 has "$a1" "--resume $U1" && has "$a1" "--permission-mode bypassPermissions" && ok "the relaunched claude's argv: $a1" || bad "argv after recycle: $a1"
+noask_of "$(cpid a)" && ok "the relaunched claude's environment has $NOASK" || bad "recycle: the relaunched claude lacks $NOASK"
 rm -f "$SET"
 "$SALA" recycle --force >/dev/null 2>&1 || bad "second recycle --force did not start"
 waitfor '[ "$(starts "$U1")" = 3 ]' 60 && ok "relaunched again" || bad "starts after second recycle: $(starts "$U1") $(tail -20 "$RLOG")"
@@ -115,6 +125,7 @@ out=$("$SALA" spawn sala-test-f --cwd "$HOME" --fork "$UF" 2>&1); rc=$?
 fake_up sala-test-f
 f1=$(argv_of "$(cpid f)")
 has "$f1" "--resume $UF --fork-session" && has "$f1" "--permission-mode bypassPermissions" && ok "the fork's argv: $f1" || bad "fork argv: $f1"
+noask_of "$(cpid f)" && ok "the fork's environment has $NOASK" || bad "fork: the claude lacks $NOASK"
 rm -f "$SET"
 $T set-environment -g FAKE_SESSION_ID "$(uuid 8)"; $T set-environment -g FAKE_NAME sala-test-g
 out=$("$SALA" spawn sala-test-g --cwd "$HOME" --fork "$UF" 2>&1); rc=$?
@@ -127,6 +138,7 @@ out=$("$SALA" spawn sala-test-h --cwd "$HOME" 2>&1); rc=$?
 fake_up sala-test-h
 f3=$(argv_of "$(cpid h)")
 [ "$rc" = 0 ] && ! has "$f3" "--permission-mode" && ! has "$f3" "--resume" && ok "a new (non-fork) spawn reads the settings itself: no flag: $f3" || bad "plain spawn argv ($rc): $f3 / $out"
+noask_of "$(cpid h)" && bad "a new spawn got the resume threshold" || ok "a new spawn has no resume threshold"
 
 [ "$fail" = 0 ] && echo "permmode: pass" || echo "permmode: FAIL"
 exit $fail
