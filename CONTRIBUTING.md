@@ -113,7 +113,9 @@ deploy step failed):
 - **the record and the way back:** a deploy that passed every step above writes `last-good` (one 40-hex commit) in sala's log
   directory (`SALA_DEPLOY_STATE=<dir>` moves it, for a drill), holding `deploy.lock` there from the drift check to its end, so two
   deploys never run at once (the second refuses, or waits `SALA_DEPLOY_LOCK_WAIT` seconds, which the recycle-lock check shares, so the
-  worst case is twice the value; `release.sh` waits); `install.sh`, `uv` and `systemctl` run without the lock's file descriptor. A deploy
+  worst case is twice the value; `release.sh` waits). The release engine keeps its own lock in another file
+  (`~/.local/state/salamander/releases/deploy.lock`, `release.toml`'s `state_dir`): a deploy by hand takes that one too, after the
+  first, and `release.toml` sets `SALA_DEPLOY_LOCK_HELD=1` so a deploy the engine runs, which holds it already, does not wait for it; `install.sh`, `uv` and `systemctl` run without the lock's file descriptor. A deploy
   that fails after the fast-forward (`bash -n` on disk, `install.sh`, the web step) rolls itself back and says "rolled back to <sha>";
   `./deploy.sh --rollback` does the same by hand, after the drift check (on `main`, clean, nothing unpushed): `git reset --keep` to
   `last-good`, then the web step again when web files differ between the two commits. It refuses, changing nothing, with no record, from

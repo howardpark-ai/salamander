@@ -227,7 +227,7 @@ out="$(bash "$CO/release.sh" --status 2>&1)"; rc=$?
 echo "== release.toml: the engine reads it, with this repository's names and numbers"
 cfg="$(python3 -I "$ENGINE/tools/release_config.py" "$ROOT" 2>&1)"; rc=$?
 for want in repo.unit_prefix=salamander-release- repo.tests_check=gate repo.main_step= report.to=projects/salamander wait.checks_s=2700 wait.queue_s=7200 wait.lock_s=900 review.codex=true deploy.check_cmd= \
-    "deploy.rollback_cmd=./deploy.sh --rollback" "deploy.env=SALA_DEPLOY_LOCK_WAIT=900 SALA_RELEASE_RUN=1" deploy.hold_until_resume=true \
+    "deploy.rollback_cmd=./deploy.sh --rollback" "deploy.env=SALA_DEPLOY_LOCK_WAIT=900 SALA_RELEASE_RUN=1 SALA_DEPLOY_LOCK_HELD=1" deploy.hold_until_resume=true \
     merge.retry_failed_checks=true snapshot_mend.enabled=true snapshot_mend.list=.github/single-writer-files "deploy.after_cmd=bash .github/scripts/after-release.sh" \
     wait.no_checks_grace_s=120 report.quiet_unchanged=true; do
     grep -qxF -- "$want" <<<"$cfg" && ok "release.toml: $want" || bad "release.toml lacks $want: rc=$rc $cfg"

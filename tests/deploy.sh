@@ -260,6 +260,23 @@ deploy --rollback
 [ "$rc" = 1 ] && [[ $out == *"holds the deploy lock"* ]] && ok "--rollback takes the same lock" || bad "lock rollback: rc=$rc $out"
 wait "$holder"
 
+echo "== the release engine's deploy lock is a second file; a deploy by hand takes it too"
+EL="$HOME/.local/state/salamander/releases/deploy.lock"; mkdir -p "$(dirname "$EL")"
+[ "$EL" != "$HOME/.claude/deploy.lock" ] && ok "on this install the engine's lock ($EL) is not deploy.sh's own ($HOME/.claude/deploy.lock)" || bad "same lock path"
+commit enginelock lib/enginelock.sh
+flock "$EL" sleep 4 & holder=$!; sleep 0.5
+deploy
+[ "$rc" = 1 ] && [[ $out == *"release engine's deploy lock"* ]] && ! landed && ok "a deploy by hand while a release holds the engine's lock: refused, nothing landed" || bad "engine lock refuse: rc=$rc $out"
+: > "$FAKE_LOG"; SALA_DEPLOY_LOCK_HELD=1 deploy
+[ "$rc" = 0 ] && landed && ok "SALA_DEPLOY_LOCK_HELD=1 (the engine holds it): the deploy does not wait for its caller's lock" || bad "engine lock held by the caller: rc=$rc $out"
+wait "$holder"
+commit enginelock2 lib/enginelock2.sh
+flock "$EL" sleep 2 & holder=$!; sleep 0.5
+deploy --rollback
+[ "$rc" = 1 ] && [[ $out == *"release engine's deploy lock"* ]] && ok "--rollback by hand takes the engine's lock too" || bad "engine lock rollback: rc=$rc $out"
+wait "$holder"
+deploy; [ "$rc" = 0 ] && landed && ok "with both locks free the deploy lands" || bad "both free: rc=$rc $out"
+
 echo "== a web change on an install whose web units still have their old name: migrated instead of restarted"
 # the real units in the incoming tree (web_units_install copies them); the old ones under a neutral stand-in name, as an
 # install.sh --web of the old name wrote them for this checkout; the venv already has the new command (the fake uv makes none)
