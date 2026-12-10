@@ -358,12 +358,14 @@ run; [ "$RC" = 0 ] && [[ $OUT == *"load average could not be read"* ]] && [ "$(c
 # -- back-off ---------------------------------------------------------------------------------------------------------------------------------
 reset; printf '%s\n' "$KEY example example-main" > "$T/list.txt"; echo 409 > "$T/post.mode"; export SALA_BGAGENTS_MAX_ATTEMPTS=20 SALA_BGAGENTS_COOLDOWN_MAX=2500
 t=$N0; want=(600 1200 2400 2500 2500)
+# The failure is stamped with the clock read after the run's own work (fake clock plus real seconds), so a slow runner shifts next_try. The wait is
+# next_try - last_at (the same stamp), and each run starts from the recorded next_try, never from a guess at the clock.
 for i in 0 1 2 3 4; do
     NOW=$t run
-    f=$((i+1)); nt=$(led $KEY next_try)
-    [ "$(led $KEY failures)" = "$f" ] && [ "$nt" = "$((t + ${want[$i]}))" ] && ok "failure $f: waits ${want[$i]} s (10 min, doubling, capped at 2500 here)" || bad "failure $f: next_try=$nt (want $((t + ${want[$i]}))) $(cat "$L")"
-    NOW=$((t+${want[$i]}-1)) run; [ "$(calls "$T/post.log")" = "$f" ] && [[ $OUT == *"backing off"* ]] || bad "a call was made while backing off (failure $f): [$OUT]"
-    t=$((t + ${want[$i]}))
+    f=$((i+1)); nt=$(led $KEY next_try); la=$(led $KEY last_at)
+    [ "$(led $KEY failures)" = "$f" ] && [ "$((nt - la))" = "${want[$i]}" ] && ok "failure $f: waits ${want[$i]} s (10 min, doubling, capped at 2500 here)" || bad "failure $f: next_try=$nt last_at=$la (want a wait of ${want[$i]}) $(cat "$L")"
+    NOW=$((nt-1)) run; [ "$(calls "$T/post.log")" = "$f" ] && [[ $OUT == *"backing off"* ]] || bad "a call was made while backing off (failure $f): [$OUT]"
+    t=$nt
 done
 ok "no listing call while a project waits (checked after every failure)"
 export SALA_BGAGENTS_COOLDOWN_MAX=86400
@@ -420,7 +422,7 @@ run
 [ "$RC" = 1 ] && grep -q "retire needed: $NAME" <<<"$OUT" && ok "a failed start of an agent this job listed: \`retire needed: NAME\` and exit 1" || bad "retire needed: rc=$RC [$OUT]"
 [ "$(led $KEY retire_needed)" = True ] && [ "$(led $KEY failures)" = 1 ] && [ "$(led $KEY created)" = True ] && ok "the ledger keeps retire_needed and counts the failure" || bad "retire ledger: $(cat "$L")"
 [ "$(calls "$T/post.log")" = 1 ] && ! grep -qi retire "$T/post.log" "$T/spawn.log" && ok "nothing is taken off the project: the only call to stackshot was the listing" || bad "a retire-like call: $(cat "$T/post.log")"
-NOW=$((N0+601)) run; [ "$(calls "$T/post.log")" = 1 ] && [ "$(calls "$T/spawn.log")" = 2 ] && [ "$RC" = 1 ] && ok "the next try finds the entry (listed by the ledger): no second listing, the start tried again" || bad "retry after retire: post=$(calls "$T/post.log") spawn=$(calls "$T/spawn.log") rc=$RC [$OUT]"
+NOW=$(led $KEY next_try) run; [ "$(calls "$T/post.log")" = 1 ] && [ "$(calls "$T/spawn.log")" = 2 ] && [ "$RC" = 1 ] && ok "the next try finds the entry (listed by the ledger): no second listing, the start tried again" || bad "retry after retire: post=$(calls "$T/post.log") spawn=$(calls "$T/spawn.log") rc=$RC [$OUT]"
 echo ok > "$T/spawn.mode"; NOW=$((N0+2000)) run; [ "$RC" = 0 ] && [ "$(led $KEY retire_needed)" = False ] && [ "$(led $KEY started_at)" != 0 ] && ok "a start that works clears the mark: nothing left to retire" || bad "retire cleared: rc=$RC $(cat "$L")"
 export SALA_BGAGENTS_ASK_CMD=$SAVED_ASK
 # a spawn that says up but never is live
