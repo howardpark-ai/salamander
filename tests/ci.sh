@@ -18,7 +18,8 @@
 # tests.yml's own line that sets `-j` for a suites-shard job, run with a stand-in nproc: two per CPU, never more than 8.
 # suite-slot.sh (how many suites-shard jobs run their suites at once on one machine), with a stand-in nproc and a slot folder of its
 # own: one slot per 10 CPUs and at least one; more jobs than slots never run together; a killed holder and a process a job leaves behind
-# free the slot; past the wait limit a job runs anyway; the exit status is the command's; tests.yml runs its suites through it.
+# free the slot; past the wait limit a job runs anyway; the exit status is the command's; tests.yml runs its suites through it. A waiting
+# merge-queue job gets the next slot ahead of a pull-request job that waited longer, and holds nobody back once it has one or is gone.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
@@ -393,8 +394,10 @@ echo "== suite-slot.sh: how many suites-shard jobs run their suites at once on o
 SLOT="$ROOT/.github/scripts/suite-slot.sh"
 SL="$HOME/slot"; mkdir -p "$SL/bin"
 printf '#!/bin/sh\necho "${FAKE_NPROC:?}"\n' > "$SL/bin/nproc"; chmod +x "$SL/bin/nproc"
-# <cpus> <slot folder> <command…>: the script as a job runs it, with a stand-in nproc and never the machine's own slot folder (this job holds a slot there)
-slot() { local cpus=$1 dir=$2; shift 2; PATH="$SL/bin:$PATH" FAKE_NPROC=$cpus SUITE_SLOT_DIR=$dir SUITE_SLOT_POLL_S=0.1 bash "$SLOT" "$@"; }
+# <cpus> <slot folder> <command…>: the script as a job runs it, with a stand-in nproc and never the machine's own slot folder (this job holds a slot there).
+# The job is a pull request's unless EVENT (and REF) say otherwise, whatever event runs this suite; POLL is the pause between its tries.
+slot() { local cpus=$1 dir=$2; shift 2; PATH="$SL/bin:$PATH" FAKE_NPROC=$cpus SUITE_SLOT_DIR=$dir SUITE_SLOT_POLL_S=${POLL:-0.1} \
+    GITHUB_EVENT_NAME=${EVENT:-pull_request} GITHUB_REF=${REF:-refs/pull/1/merge} bash "$SLOT" "$@"; }
 # a job that marks itself in <folder> and stays until <folder>/go exists (90 s at most, so a failed run leaves nothing spinning)
 cat > "$SL/job.sh" <<'JOB'
 : > "$1/in.$$"
@@ -458,6 +461,53 @@ child=$(cat "$sd/child"); SLOT_PIDS+=("$child")
 free_at_once "$sd/locks" "a process the command leaves behind does not keep the slot"
 kill -0 "$child" 2>/dev/null && ok "suite-slot: (that process was still running)" || bad "suite-slot: the leftover process had ended, so the check above proved nothing"
 kill "$child" 2>/dev/null
+
+# one slot, held; a pull-request job waits first, then a merge-queue job. The queue job tries ten times less often, so only its priority can put it first.
+for c in "merge_group refs/heads/gh-readonly-queue/main/pr-1" "push refs/heads/queue/pr-1"; do
+    read -r event ref <<<"$c"
+    sd="$SL/prio-$event"; mkdir -p "$sd"
+    slot 4 "$sd/locks" bash "$SL/job.sh" "$sd" > "$sd/holder" 2>&1 & holder=$!; SLOT_PIDS+=("$holder")
+    waitfor '[ "$(count "$sd" in)" = 1 ]' 10
+    slot 4 "$sd/locks" bash -c 'echo pr >> "$1/order"' _ "$sd" > "$sd/pr" 2>&1 & pr=$!; SLOT_PIDS+=("$pr")
+    waitfor 'grep -q waiting "$sd/pr"' 10
+    EVENT=$event REF=$ref POLL=1 slot 4 "$sd/locks" bash -c 'echo queue >> "$1/order"' _ "$sd" > "$sd/queue" 2>&1 & q=$!; SLOT_PIDS+=("$q")
+    waitfor 'grep -q waiting "$sd/queue"' 10
+    : > "$sd/go"
+    wait "$holder" "$q" "$pr"
+    got=$(paste -sd' ' "$sd/order")
+    [ "$got" = "queue pr" ] && ok "suite-slot: a waiting merge-queue job ($event) runs before a pull-request job that waited longer" || bad "suite-slot: $event: ran in the order '$got', want 'queue pr'"
+done
+
+# two slots, both held, and a merge-queue job waiting. Once it has the first free one and is still running, it holds nobody back from the second.
+sd="$SL/qholds"; mkdir -p "$sd/a" "$sd/b" "$sd/q"
+slot 20 "$sd/locks" bash "$SL/job.sh" "$sd/a" >/dev/null 2>&1 & SLOT_PIDS+=("$!")
+slot 20 "$sd/locks" bash "$SL/job.sh" "$sd/b" >/dev/null 2>&1 & SLOT_PIDS+=("$!")
+waitfor '[ "$(count "$sd/a" in)$(count "$sd/b" in)" = 11 ]' 10
+EVENT=merge_group slot 20 "$sd/locks" bash "$SL/job.sh" "$sd/q" > "$sd/queue" 2>&1 & SLOT_PIDS+=("$!")
+waitfor 'grep -q waiting "$sd/queue"' 10
+: > "$sd/a/go"
+waitfor '[ "$(count "$sd/q" in)" = 1 ]' 10
+: > "$sd/b/go"
+waitfor '[ "$(count "$sd/b" done)" = 1 ]' 10
+out=$(SUITE_SLOT_WAIT_S=3 slot 20 "$sd/locks" echo ran 2>&1)
+[[ $out == *ran* && $out != *"running anyway"* ]] && [ "$(count "$sd/q" in)" = 1 ] \
+    && ok "suite-slot: a merge-queue job that has its slot does not keep others from a free one" || bad "suite-slot: beside a running queue job: $(paste -sd'|' <<<"$out")"
+: > "$sd/q/go"
+
+# a merge-queue job killed while it waits: its pause between tries (30 s here) outlives it, and must not keep its place for it
+sd="$SL/qkilled"; mkdir -p "$sd"
+slot 4 "$sd/locks" bash "$SL/job.sh" "$sd" >/dev/null 2>&1 & holder=$!; SLOT_PIDS+=("$holder")
+waitfor '[ "$(count "$sd" in)" = 1 ]' 10
+# not through `slot`: $! must be the script itself
+PATH="$SL/bin:$PATH" FAKE_NPROC=4 SUITE_SLOT_DIR="$sd/locks" SUITE_SLOT_POLL_S=30 GITHUB_EVENT_NAME=merge_group bash "$SLOT" echo ran > "$sd/queue" 2>&1 & q=$!; SLOT_PIDS+=("$q")
+pause=""
+waitfor 'pause=$(ps -o pid=,comm= --ppid "$q" | awk "\$2 == \"sleep\" {print \$1}"); [ -n "$pause" ]' 10
+SLOT_PIDS+=($pause)
+kill -9 "$q"; wait "$q" 2>/dev/null
+: > "$sd/go"; wait "$holder"
+[ -n "$pause" ] && kill -0 "$pause" 2>/dev/null && ok "suite-slot: (the killed queue job's pause was still running)" || bad "suite-slot: the killed queue job left no pause behind, so the next check proves less: $(cat "$sd/queue")"
+free_at_once "$sd/locks" "a merge-queue job killed while it waits does not keep pull-request jobs waiting"
+[ -z "$pause" ] || kill "$pause" 2>/dev/null
 
 n=$(grep -cE '^ +.*bash tests/run\.sh "\$\{j\[@\]\}"' "$ROOT/.github/workflows/tests.yml")
 held=$(grep -cE 'bash \.github/scripts/suite-slot\.sh bash tests/run\.sh "\$\{j\[@\]\}"' "$ROOT/.github/workflows/tests.yml")
