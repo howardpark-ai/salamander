@@ -1,0 +1,698 @@
+"""Notifications (notify.py, webpush.py, routes_push.py): what is pushed, what is not, and what a push carries.
+
+Every send here goes over HTTP to a push service of this file's own on 127.0.0.1, which keeps what it receives; a message is read by
+decrypting it with the keys of the made-up browser it was sent to. No real push service is ever named but in a subscription that is only saved.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import stat
+import subprocess
+import threading
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from zoneinfo import ZoneInfo
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from starlette.testclient import TestClient
+
+from sala_web import chatcausal as CC
+from sala_web import chatthread as TH
+from sala_web import notify as NF
+from sala_web import sessions as S
+from sala_web import transcript as TR
+from sala_web import webpush as WP
+from sala_web.app import STATIC, create_app
+from sala_web.config import Settings
+
+SID = "11111111-2222-3333-4444-555555555555"
+CWD = "/srv/demo/work"
+NAME = "pier-main"
+THREAD_PAST = NF.THREAD_WAIT_S + 10     # longer than the notifier waits for the chat thread to show a reply
+ZONE = ZoneInfo("Asia/Dubai")     # SALA_TZ, set by conftest.py
+
+
+def at(hour: int, minute: int = 0, day: int = 14) -> float:
+    return datetime(2026, 10, day, hour, minute, tzinfo=ZONE).timestamp()
+
+
+# ── the push service and the browser ─────────────────────────────────────────
+class PushService:
+    def __init__(self):
+        got, self.status = [], 201
+        service = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append((self.path, dict(self.headers), self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(service.status)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        self.got = got
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Browser:
+    def __init__(self, url: str, lang: str = "en"):
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.auth = os.urandom(16)
+        self.sub = {"endpoint": url, "p256dh": WP.b64u(WP.public_bytes(self.key.public_key())), "auth": WP.b64u(self.auth), "lang": lang}
+
+    def read(self, body: bytes) -> dict:
+        salt, size, n = body[:16], body[16:20], body[20]
+        sender, sealed = body[21:21 + n], body[21 + n:]
+        assert int.from_bytes(size, "big") == 4096
+        shared = self.key.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), sender))
+
+        def kdf(salt, ikm, info, length):
+            return HKDF(algorithm=hashes.SHA256(), length=length, salt=salt, info=info).derive(ikm)
+
+        ikm = kdf(self.auth, shared, b"WebPush: info\x00" + WP.public_bytes(self.key.public_key()) + sender, 32)
+        plain = AESGCM(kdf(salt, ikm, b"Content-Encoding: aes128gcm\x00", 16)).decrypt(kdf(salt, ikm, b"Content-Encoding: nonce\x00", 12), sealed, None)
+        assert plain.endswith(b"\x02")
+        return json.loads(plain[:-1])
+
+
+# ── one sala with one live session ───────────────────────────────────────────
+class Rig:
+    def __init__(self, tmp_path, monkeypatch, service):
+        claude = tmp_path / "claude"
+        (claude / "sessions").mkdir(parents=True)
+        project = claude / "projects" / TR.project_slug(CWD)
+        project.mkdir(parents=True)
+        self.transcript = project / f"{SID}.jsonl"
+        self.registry = claude / "sessions" / f"{os.getpid()}.json"
+        self.settings = Settings(socket=tmp_path / "s.sock", state_dir=tmp_path / "state", claude_dir=claude,
+                                 tmux_socket_name="salaweb-pytest-unused", roles_cmd=["false"])
+        self.config = tmp_path / "config"
+        self.replyclass = tmp_path / "xdg" / "salamander" / "replyclass"
+        monkeypatch.setenv("SALA_CONFIG", str(self.config))
+        monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+        monkeypatch.setattr(S, "live_tmux_names", lambda: {})
+        self.config.write_text("")
+        self.service = service
+        self.clock = at(12)
+        monkeypatch.setattr(TH, "_now", lambda: self.clock)     # the chat thread's wait for the Stop hooks runs on the same clock
+        self.lines: list[dict] = []
+        self.n = 0
+        self.store = WP.Store(self.settings.state_dir)
+        self.presence = NF.Presence(clock=lambda: self.clock)
+        self.notifier = NF.Notifier(self.settings, self.store, self.presence, now=lambda: self.clock, grace=0)
+        self.browser = Browser(f"http://127.0.0.1:{service.server.server_port}/send/secret-endpoint-token")
+        self.session("idle")
+
+    def subscribe(self):
+        self.store.add(self.browser.sub)
+        self.notifier.tick([])       # the first tick: what is there now is not news
+
+    def set(self, **settings):
+        self.config.write_text("".join(f"SALA_PUSH_{k.upper()}={v}\n" for k, v in settings.items()))
+
+    def session(self, status: str):
+        pid = os.getpid()
+        self.registry.write_text(json.dumps({"pid": pid, "sessionId": SID, "name": NAME, "cwd": CWD, "status": status,
+                                             "tmux": "x:@0.%0", "procStart": S.proc_start(pid)}))
+
+    def _line(self, d: dict) -> str:
+        self.n += 1
+        d = {"uuid": f"u-{self.n}", "timestamp": datetime.fromtimestamp(self.clock, timezone.utc).isoformat().replace("+00:00", "Z"), **d}
+        self.lines.append(d)
+        self.transcript.write_text("".join(json.dumps(x) + "\n" for x in self.lines))
+        os.utime(self.transcript, (self.clock, self.clock))
+        return d["uuid"]
+
+    def typed(self, text="what is left to do?"):
+        return self._line({"type": "user", "origin": {"kind": "human"}, "promptSource": "typed", "message": {"role": "user", "content": text}})
+
+    def delivered(self, text):
+        return self._line({"type": "user", "isMeta": True, "origin": {"kind": "peer"}, "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+
+    def reply(self, text, stop="end_turn"):
+        return self._line({"type": "assistant", "message": {"role": "assistant", "model": "claude-opus-5-5", "stop_reason": stop,
+                                                            "content": [{"type": "text", "text": text}]}})
+
+    def hooks_passed(self):
+        self._line({"type": "system", "subtype": "stop_hook_summary"})
+
+    def refused(self):
+        self._line({"type": "user", "isMeta": True, "message": {"role": "user", "content": "Stop hook feedback:\nsay it again"}})
+
+    def record(self, klass: str):
+        self.replyclass.mkdir(parents=True, exist_ok=True)
+        with (self.replyclass / f"{SID}.jsonl").open("a") as f:
+            f.write(json.dumps({"v": 1, "session": SID, "at": int(self.clock) + 1, "background": int(klass == "pre-answer"), "class": klass}) + "\n")
+
+    def tick(self, items=(), later: float = 1.0) -> list[dict]:
+        """One tick `later` seconds on; the messages it pushed, decrypted."""
+        self.clock += later
+        before = len(self.service.got)
+        self.notifier.tick(None if items is None else list(items))
+        return [self.browser.read(body) for _, _, body in self.service.got[before:]]
+
+    def answered(self, text="[answer] Two things are left.", question="what is left to do?") -> list[dict]:
+        self.typed(question)
+        self.reply(text)
+        return self.tick()
+
+
+@pytest.fixture
+def service():
+    s = PushService()
+    try:
+        yield s
+    finally:
+        s.close()
+
+
+@pytest.fixture
+def rig(tmp_path, monkeypatch, service):
+    r = Rig(tmp_path, monkeypatch, service)
+    r.subscribe()
+    return r
+
+
+def item(n: int, subject: str = "Sign the form") -> dict:
+    return {"id": f"pier#{n}", "subject": subject, "url": f"https://board.example.test/pier/{n}"}
+
+
+# ── the encryption and the request ───────────────────────────────────────────
+def test_encryption_reproduces_the_example_of_rfc_8291():
+    sender = ec.derive_private_key(int.from_bytes(WP.unb64u("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw"), "big"), ec.SECP256R1())
+    body = WP.encrypt(b"When I grow up, I want to be a watermelon",
+                      WP.unb64u("BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"),
+                      WP.unb64u("BTBZMqHH6r4Tts7J_aSIgg"), sender=sender, salt=WP.unb64u("DGv6ra1nlYgDCS1FRnbzlw"))
+    assert WP.b64u(body) == ("DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27ml"
+                                    "mlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPT"
+                                    "pK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN")
+
+
+def test_a_send_is_signed_with_the_server_key_for_the_service_it_goes_to(rig):
+    assert len(rig.answered()) == 1
+    path, headers, _ = rig.service.got[-1]
+    assert path == "/send/secret-endpoint-token" and headers["Content-Encoding"] == "aes128gcm" and int({k.lower(): v for k, v in headers.items()}["ttl"]) > 0
+    token, key = (part.split("=", 1)[1] for part in headers["Authorization"].removeprefix("vapid ").split(", "))
+    assert key == rig.store.public_key()
+    public = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), WP.unb64u(key))
+    claims = jwt.decode(token, public, algorithms=["ES256"], audience=f"http://127.0.0.1:{rig.service.server.server_port}")
+    assert claims["sub"].startswith("mailto:")
+
+
+def test_the_key_the_subscriptions_and_the_state_are_mode_600(rig):
+    rig.answered()
+    for name in (WP.KEY_FILE, WP.SUBS_FILE, NF.STATE_FILE):
+        assert stat.S_IMODE((rig.settings.state_dir / name).stat().st_mode) == 0o600, name
+
+
+# ── the three events ─────────────────────────────────────────────────────────
+def test_a_new_your_move_item_is_pushed_once_and_each_item_has_its_own_tag(rig):
+    got = rig.tick([item(1)])
+    assert got == [{"title": "Your move", "body": "Sign the form", "tag": "sala-item:pier#1", "url": "https://board.example.test/pier/1"}]
+    assert rig.tick([item(1)]) == []
+    assert [m["tag"] for m in rig.tick([item(1), item(2, "Pay the fee")])] == ["sala-item:pier#2"]
+
+
+def test_the_items_already_there_when_a_browser_subscribes_are_not_news(tmp_path, monkeypatch, service):
+    r = Rig(tmp_path, monkeypatch, service)
+    r.store.add(r.browser.sub)
+    assert r.tick(None) == [] and r.tick([item(1)]) == [] and r.tick([item(1)]) == []
+    assert len(r.tick([item(1), item(2)])) == 1
+
+
+def test_a_list_that_cannot_be_read_forgets_nothing(rig):
+    rig.tick([item(1)])
+    assert rig.tick(None, later=3600) == []
+    assert rig.tick([item(1)]) == []
+
+
+def test_the_final_answer_to_a_typed_turn_is_pushed_once(rig):
+    got = rig.answered("[answer] **Two** things are left.\n\nThe first is the form.")
+    assert got == [{"title": NAME, "body": "Two things are left.", "tag": f"sala-chat:{NAME}", "url": f"s/{NAME}"}]
+    assert rig.tick() == []
+
+
+def test_the_chat_session_is_called_by_its_name_and_opens_the_chat(rig, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    monkeypatch.setenv("SALA_CHAT_NAME", "Pier")
+    rig.typed()
+    rig.reply("[answer] Two things are left.")
+    rig.hooks_passed()
+    assert [(m["title"], m["url"]) for m in rig.tick()] == [("Pier", "chat")]
+
+
+# ── the chat session: what its thread shows ──────────────────────────────────
+@pytest.fixture
+def chat(rig, monkeypatch):
+    monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
+    return rig
+
+
+def said(rig, text) -> list[dict]:
+    """A reply, its Stop hooks passed, and the tick after."""
+    rig.reply(text)
+    rig.hooks_passed()
+    return rig.tick()
+
+
+@pytest.mark.parametrize("value,sent", [("", 1), ("chat", 1), ("mine", 0), ("all", 1), ("off", 0)])
+def test_a_reply_marked_for_the_owner_in_the_chat(chat, value, sent):
+    chat.set(replies=value)
+    chat.delivered("from: helper\nThe build finished.")
+    got = said(chat, "[for Rowan] The build is ready for you.") + chat.tick(later=NF.RECORD_WAIT_S)    # "all" waits for the hook's record
+    assert len(got) == sent, got
+    if sent:
+        assert got[0]["body"] == "The build is ready for you." and got[0]["url"] == "chat"
+
+
+def test_the_chat_sends_the_answer_to_a_typed_turn_once(chat):
+    chat.typed()
+    assert [m["body"] for m in said(chat, "All done.")] == ["All done."]
+    assert chat.tick(later=600) == []
+
+
+def test_a_turn_the_chat_keeps_back_never_notifies(chat):
+    chat.delivered("from: helper\nThe build finished.")
+    assert said(chat, "[answer] Noted.") == []
+    assert chat.tick(later=THREAD_PAST) == [] and chat.tick(later=600) == []
+
+
+def test_text_on_the_way_to_a_tool_call_in_the_chat_is_not_sent(chat):
+    chat.typed()
+    chat.reply("Let me look.", stop="tool_use")
+    assert chat.tick(later=THREAD_PAST) == []
+
+
+def test_the_chat_waits_for_the_stop_hooks_as_the_thread_does(chat):
+    chat.typed()
+    chat.reply("All done.")
+    assert chat.tick() == [], "the thread does not show it yet"
+    assert [m["body"] for m in chat.tick(later=TH.BARE_WAIT)] == ["All done."], "no hooks ran: the thread shows it after a short wait"
+
+
+def test_a_reply_a_stop_hook_refused_never_notifies(chat):
+    chat.typed()
+    chat.reply("First try.")
+    chat.refused()
+    assert chat.tick(later=THREAD_PAST) == []
+    assert [m["body"] for m in said(chat, "Second try.")] == ["Second try."]
+
+
+def test_a_pre_answer_the_chat_shows_is_sent_and_a_newer_reply_replaces_it(chat):
+    chat.typed()
+    first = said(chat, "[pre-answer] A first look.")
+    chat.delivered("from: helper\nHere is what I found.")
+    second = said(chat, "[for Rowan] [answer] It is the second one.")
+    assert [m["body"] for m in first + second] == ["A first look.", "It is the second one."]
+    assert first[0]["tag"] == second[0]["tag"]
+
+
+def test_a_follow_up_the_causal_rule_draws_is_sent(chat, monkeypatch):
+    chat.typed()
+    said(chat, "[pre-answer] Looking.")
+    chat.delivered("from: helper\nHere is what I found.")
+    uuid = chat.reply("It is the second one.")
+    chat.hooks_passed()
+    monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({uuid}))
+    assert [m["body"] for m in chat.tick()] == ["It is the second one."]
+
+
+@pytest.mark.parametrize("value,sent", [("on", 1), ("off", 0)])
+def test_a_scheduled_reply_in_the_chat_follows_its_own_setting(chat, value, sent):
+    chat.set(scheduled=value)
+    chat.delivered("from: timer\n[scheduled-turn] the report")
+    assert len(said(chat, "Three items need you.")) == sent
+
+
+def test_two_replies_between_two_ticks_ring_once(chat):
+    chat.delivered("from: timer\n[scheduled-turn] the report")
+    chat.reply("First part.")
+    assert [m["body"] for m in said(chat, "Second part.")] == ["Second part."]
+
+
+# ── one event, one ring ──────────────────────────────────────────────────────
+@pytest.mark.parametrize("item_first", [True, False])
+def test_an_item_and_a_reply_that_both_open_the_chat_ring_once(chat, item_first):
+    bare = {"id": "pier#9", "subject": "Sign the form", "url": ""}
+    if item_first:
+        first = chat.tick([bare])
+        chat.typed()
+        chat.reply("Please sign the form.")
+        chat.hooks_passed()
+        second = chat.tick([bare])
+    else:
+        chat.typed()
+        first = said(chat, "Please sign the form.")
+        second = chat.tick([bare])
+    assert [m.get("silent", False) for m in first + second] == [False, True]
+
+
+def test_an_item_with_a_page_of_its_own_rings_beside_the_reply(chat):
+    chat.typed()
+    got = said(chat, "Please sign the form.") + chat.tick([item(1)])
+    assert len(got) == 2 and not any(m.get("silent") for m in got)
+
+
+def test_a_newer_answer_of_the_same_conversation_has_the_same_tag(rig):
+    first = rig.answered("[answer] one")
+    second = rig.answered("[answer] two")
+    assert first[0]["tag"] == second[0]["tag"] and second[0]["body"] == "two"
+
+
+def test_text_on_the_way_to_a_tool_call_is_not_pushed(rig):
+    rig.typed()
+    rig.reply("Let me look.", stop="tool_use")
+    rig.session("busy")
+    assert rig.tick(later=600) == []
+
+
+def test_a_reply_while_the_session_still_works_waits_for_it_to_stop(rig):
+    rig.typed()
+    rig.reply("[answer] Done.")
+    rig.session("busy")
+    assert rig.tick() == []
+    rig.session("idle")
+    assert [m["body"] for m in rig.tick()] == ["Done."]
+
+
+def test_a_labelled_pre_answer_is_not_pushed(rig):
+    assert rig.answered("[pre-answer] A first look: two things.") == []
+    assert rig.tick(later=600) == []
+
+
+def test_a_reply_the_stop_hook_recorded_as_a_pre_answer_is_not_pushed(rig):
+    rig.typed()
+    rig.reply("A first look.")
+    rig.record("pre-answer")
+    assert rig.tick(later=5) == [] and rig.tick(later=600) == []
+
+
+def test_an_unlabelled_reply_is_pushed_as_soon_as_the_hook_records_an_answer(rig):
+    rig.typed()
+    rig.reply("All done.")
+    assert rig.tick() == [], "no record yet"
+    rig.record("answer")
+    assert [m["body"] for m in rig.tick()] == ["All done."]
+
+
+def test_an_unlabelled_reply_with_no_record_is_pushed_after_a_wait(rig):
+    rig.typed()
+    rig.reply("All done.")
+    assert rig.tick(later=NF.RECORD_WAIT_S - 5) == []
+    assert [m["body"] for m in rig.tick(later=10)] == ["All done."]
+
+
+def test_a_stub_reply_is_nothing_to_see(rig):
+    assert rig.answered("[answer] No response requested.") == []
+
+
+def test_a_reply_to_a_turn_nobody_typed_is_not_pushed_by_default(rig):
+    rig.delivered("from: helper\nThe build finished.")
+    rig.reply("[answer] Noted.")
+    assert rig.tick() == []
+
+
+def test_the_answer_that_follows_a_pre_answer_is_pushed_when_the_chat_draws_it(rig, monkeypatch):
+    rig.typed()
+    rig.reply("[pre-answer] Looking.")
+    rig.delivered("from: helper\nHere is what I found.")
+    uuid = rig.reply("[answer] It is the second one.")
+    monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({uuid}))
+    assert [m["body"] for m in rig.tick()] == ["It is the second one."]
+
+
+def test_a_scheduled_turns_reply_is_pushed(rig):
+    rig.delivered("from: timer\n[scheduled-turn] the morning report")
+    rig.reply("Three items need you today.")
+    assert [(m["title"], m["body"]) for m in rig.tick()] == [(NAME, "Three items need you today.")]
+
+
+def test_a_reply_from_before_the_subscription_is_not_news(tmp_path, monkeypatch, service):
+    r = Rig(tmp_path, monkeypatch, service)
+    r.typed()
+    r.reply("[answer] Old news.")
+    r.clock += 60
+    r.subscribe()
+    assert r.tick() == []
+
+
+def test_a_restart_does_not_send_a_reply_again(rig):
+    assert len(rig.answered()) == 1
+    rig.notifier = NF.Notifier(rig.settings, rig.store, rig.presence, now=lambda: rig.clock, grace=0)
+    assert rig.tick() == []
+
+
+def test_right_after_a_start_nothing_is_sent_until_the_pages_have_had_time_to_report(rig):
+    rig.notifier = NF.Notifier(rig.settings, rig.store, rig.presence, now=lambda: rig.clock)
+    assert rig.answered() == []
+    assert len(rig.tick(later=NF.START_GRACE_S)) == 1
+
+
+# ── a visible page ───────────────────────────────────────────────────────────
+def test_a_visible_page_suppresses_and_what_it_saw_is_not_sent_later(rig):
+    rig.presence.beat("phone", True)
+    assert rig.answered() == [] and rig.tick([item(1)]) == []
+    rig.presence.beat("phone", False)
+    assert rig.tick([item(1)]) == []
+
+
+def test_presence_expires_by_itself(rig):
+    rig.presence.beat("desk", True)
+    rig.clock += NF.PRESENCE_TTL_S + 1
+    assert len(rig.answered()) == 1
+
+
+def test_one_visible_page_is_enough(rig):
+    rig.presence.beat("desk", True)
+    rig.presence.beat("phone", True)
+    rig.presence.beat("phone", False)
+    assert rig.answered() == []
+
+
+# ── quiet hours ──────────────────────────────────────────────────────────────
+QUIET = "04:00-08:00"
+
+
+@pytest.mark.parametrize("hour", [0, 5, 12, 23])
+def test_by_default_there_are_no_quiet_hours(rig, hour):
+    rig.clock = at(hour, 10, day=15)
+    assert len(rig.answered()) == 1
+
+
+def test_quiet_hours_hold_everything_and_send_it_once_combined_when_they_end(rig):
+    rig.set(quiet=QUIET)
+    rig.clock = at(5, day=15)
+    assert rig.answered("[answer] first") == []
+    assert rig.answered("[answer] second") == []
+    assert rig.tick([item(1)]) == [] and rig.tick([item(1), item(2, "Pay the fee")]) == []
+    rig.clock = at(7, 59, day=15)
+    assert rig.tick([item(1), item(2, "Pay the fee")], later=0) == []
+    got = rig.tick([item(1), item(2, "Pay the fee")], later=120)
+    assert len(got) == 1, got
+    assert got[0]["title"] == "3 updates" and got[0]["tag"] == "sala-quiet" and got[0]["url"] == "chat"
+    assert "second" in got[0]["body"] and "first" not in got[0]["body"], "one line a conversation, the newest"
+    assert "Sign the form" in got[0]["body"] and "Pay the fee" in got[0]["body"]
+    assert rig.tick([item(1), item(2)]) == []
+
+
+def test_one_thing_held_is_sent_as_itself(rig):
+    rig.set(quiet=QUIET)
+    rig.clock = at(5, day=15)
+    rig.answered("[answer] only this")
+    rig.clock = at(8, 1, day=15)
+    assert [(m["body"], m["tag"]) for m in rig.tick()] == [("only this", f"sala-chat:{NAME}")]
+
+
+def test_an_item_done_during_quiet_hours_is_not_sent(rig):
+    rig.set(quiet=QUIET)
+    rig.clock = at(5, day=15)
+    rig.tick([item(1)])
+    rig.clock = at(8, 1, day=15)
+    assert rig.tick([]) == []
+
+
+@pytest.mark.parametrize("value,hour,held", [("off", 5, False), ("22:00-06:00", 23, True), ("22:00-06:00", 5, True),
+                                             ("22:00-06:00", 12, False), ("12:00-13:00", 12, True), ("", 5, False), ("nonsense", 5, False)])
+def test_the_quiet_setting(rig, value, hour, held):
+    rig.set(quiet=value)
+    rig.clock = at(hour, 10, day=15)
+    assert (rig.answered() == []) is held
+
+
+# ── each setting ─────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("value,sent", [("on", 1), ("off", 0), ("", 1)])
+def test_the_your_move_setting(rig, value, sent):
+    rig.set(yourmove=value)
+    assert len(rig.tick([item(1)])) == sent
+
+
+@pytest.mark.parametrize("value,mine,other", [("chat", 1, 0), ("mine", 1, 0), ("all", 1, 1), ("off", 0, 0), ("", 1, 0)])
+def test_the_replies_setting_in_a_session_that_is_not_the_chat(rig, value, mine, other):
+    rig.set(replies=value)
+    assert len(rig.answered()) == mine
+    rig.delivered("from: helper\nThe build finished.")
+    rig.reply("[answer] Noted.")
+    assert len(rig.tick()) == other
+
+
+@pytest.mark.parametrize("value,sent", [("on", 1), ("off", 0)])
+def test_the_scheduled_setting_is_its_own(rig, value, sent):
+    rig.set(scheduled=value, replies="off")
+    rig.delivered("from: timer\n[scheduled-turn] the report")
+    rig.reply("All quiet.")
+    assert len(rig.tick()) == sent
+
+
+@pytest.mark.parametrize("value", ["kind", "KIND", "nonsense"])
+def test_preview_kind_carries_no_text_of_any_reply_item_or_session(rig, value):
+    rig.set(preview=value)
+    reply = rig.answered("[answer] SECRETWORD in the reply")
+    rig.delivered("from: timer\n[scheduled-turn] the report")
+    rig.reply("SECRETWORD in the report")
+    report = rig.tick()
+    moved = rig.tick([item(1, "SECRETWORD in the item")])
+    assert [(m["title"], m["body"]) for m in reply + report + moved] == [("sala", "New reply"), ("sala", "Scheduled report"), ("sala", "Your move")]
+    assert "SECRETWORD" not in json.dumps(reply + report + moved)
+
+
+def test_preview_kind_holds_for_the_combined_message(rig):
+    rig.set(preview="kind", quiet=QUIET)
+    rig.clock = at(5, day=15)
+    rig.answered("[answer] SECRETWORD one")
+    rig.tick([item(1, "SECRETWORD two")])
+    rig.clock = at(8, 1, day=15)
+    got = rig.tick([item(1, "SECRETWORD two")])
+    assert got == [{"title": "2 updates", "body": "Your move 1, New reply 1", "tag": "sala-quiet", "url": "chat"}]
+
+
+def test_a_korean_browser_is_told_in_korean(rig):
+    rig.set(preview="kind")
+    rig.browser.sub["lang"] = "ko"
+    rig.store.add(rig.browser.sub)
+    assert rig.answered()[0]["body"] == NF.WORDS["ko"]["reply"]
+
+
+# ── subscriptions ────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("status,kept", [(410, 0), (404, 0), (500, 1), (429, 1)])
+def test_a_subscription_the_service_says_is_gone_is_removed(rig, status, kept):
+    rig.service.status = status
+    rig.answered()
+    assert len(rig.store.subscriptions()) == kept
+
+
+def test_the_log_says_each_send_and_failure_with_no_text_and_no_endpoint(rig, caplog):
+    with caplog.at_level(logging.INFO):
+        rig.answered("[answer] SECRETWORD fine", question="SECRETWORD asked")
+        rig.service.status = 500
+        rig.answered("[answer] SECRETWORD refused")
+        rig.service.close()
+        rig.answered("[answer] SECRETWORD unreachable")
+    text = caplog.text
+    assert "push sent: kind=reply" in text and "status=500" in text and "error=URLError" in text
+    assert "SECRETWORD" not in text and "secret-endpoint-token" not in text
+
+
+def test_with_no_subscription_nothing_is_read_written_or_sent(tmp_path, monkeypatch, service):
+    r = Rig(tmp_path, monkeypatch, service)
+    monkeypatch.setattr(S, "read_live_sessions", lambda *_: pytest.fail("read the sessions"))
+    r.typed()
+    r.reply("[answer] Done.")
+    assert r.tick([item(1)]) == [] and r.tick([item(1), item(2)]) == []
+    assert not list(r.settings.state_dir.glob("push-*"))
+
+
+# ── the routes ───────────────────────────────────────────────────────────────
+@pytest.fixture
+def client(rig):
+    rig.store.remove(rig.browser.sub["endpoint"])
+    (rig.settings.state_dir / WP.KEY_FILE).unlink(missing_ok=True)
+    app = create_app(rig.settings)
+    return TestClient(app), app
+
+
+def browser_json(endpoint="https://push.example.test/send/abc") -> dict:
+    b = Browser(endpoint)
+    return {"endpoint": endpoint, "keys": {"p256dh": b.sub["p256dh"], "auth": b.sub["auth"]}}
+
+
+def test_the_routes_save_and_remove_a_subscription_and_give_out_only_the_public_key(client, rig):
+    c, _ = client
+    assert c.get("/api/push").json() == {"active": False}
+    assert not (rig.settings.state_dir / WP.KEY_FILE).exists(), "asking whether anyone listens makes no key"
+    key = c.get("/api/push/key").json()
+    assert set(key) == {"publicKey"} and len(WP.unb64u(key["publicKey"])) == 65
+    assert c.get("/api/push/key").json() == key, "the key is kept"
+    assert c.post("/api/push/subscribe", json={"subscription": browser_json(), "lang": "ko"}).status_code == 200
+    assert c.get("/api/push").json() == {"active": True}
+    assert [s["lang"] for s in rig.store.subscriptions()] == ["ko"]
+    assert c.post("/api/push/unsubscribe", json={"endpoint": browser_json()["endpoint"]}).status_code == 200
+    assert c.get("/api/push").json() == {"active": False}
+
+
+@pytest.mark.parametrize("bad", [None, {}, {"endpoint": "https://push.example.test/x"}, browser_json("http://push.example.test/x"),
+                                 {"endpoint": "https://push.example.test/x", "keys": {"p256dh": "AAAA", "auth": "AAAA"}}])
+def test_only_a_push_subscription_is_saved(client, rig, bad):
+    c, _ = client
+    assert c.post("/api/push/subscribe", json={"subscription": bad}).status_code == 400
+    assert rig.store.subscriptions() == []
+
+
+def test_a_page_reports_that_it_is_visible_and_another_site_cannot(client):
+    c, app = client
+    assert c.post("/api/push/presence", json={"page": "p1", "visible": True}).status_code == 200
+    assert app.state.notifier.presence.visible()
+    assert c.post("/api/push/presence", json={"page": "p1", "visible": False}).status_code == 200
+    assert not app.state.notifier.presence.visible()
+    assert c.post("/api/push/presence", json={"page": "", "visible": True}).status_code == 400
+    other = {"Origin": "https://elsewhere.example.test"}
+    assert c.post("/api/push/subscribe", json={"subscription": browser_json()}, headers=other).status_code == 403
+
+
+# ── the service worker ───────────────────────────────────────────────────────
+WORKER = r"""
+const handlers = {}, shown = [], opened = [], focused = [];
+const windows = [{ url: "https://sala.example.test/s/open", focus: () => focused.push("open") }];
+globalThis.self = {
+  addEventListener: (name, f) => { handlers[name] = f; },
+  skipWaiting: () => {},
+  registration: { scope: "https://sala.example.test/", showNotification: async (title, options) => shown.push([title, options]) },
+  clients: { claim: async () => {}, matchAll: async () => windows, openWindow: async (u) => opened.push(u) },
+};
+require(process.argv[1]);
+const run = async (name, event) => { let p; handlers[name]({ ...event, waitUntil: (x) => { p = x; } }); await p; };
+(async () => {
+  await run("push", { data: { json: () => ({ title: "T", body: "B", tag: "sala-chat:x", url: "s/x" }) } });
+  await run("push", { data: null });
+  await run("push", { data: { json: () => ({ title: "T", silent: true }) } });
+  for (const url of ["chat", "s/open", "https://board.example.test/pier/1"]) await run("notificationclick", { notification: { close: () => {}, data: { url } } });
+  console.log(JSON.stringify({ names: Object.keys(handlers).sort(), shown, opened, focused }));
+})();
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_service_worker_shows_a_push_and_a_tap_opens_its_address():
+    out = subprocess.run(["node", "-e", WORKER, str(STATIC / "sw.js")], capture_output=True, text=True, timeout=30, check=True).stdout
+    got = json.loads(out)
+    assert got["names"] == ["activate", "install", "notificationclick", "push"]
+    title, options = got["shown"][0]
+    assert title == "T" and options["body"] == "B" and options["tag"] == "sala-chat:x" and options["data"] == {"url": "s/x"} and options["renotify"] is True
+    assert got["shown"][1][0] == "sala", "a push that cannot be read still shows"
+    assert got["shown"][2][1]["silent"] is True and got["shown"][2][1]["renotify"] is False
+    assert got["opened"] == ["https://sala.example.test/chat", "https://board.example.test/pier/1"] and got["focused"] == ["open"]

@@ -287,6 +287,7 @@
   // (v3-advanced.js builds the Fleet tools after it, so with no switch there is no group either)
   foot.append(sAccount, sView, sSettings);   // the Fleet tools (v3-advanced.js) follow the switch, the version line (v3.js) is last
   if (document.documentElement.dataset.owner !== "0") foot.append(sAdvanced);
+  if (window.SalaPush) SalaPush.mount(sSettings.querySelector(".v3-grp"), tipButton);   // the Notifications switch, under Language (v3-push.js)
   document.body.append(tip);
 
   // what the entries show is read when the sidebar is painted (v3-rail.js calls it): the saved switch (the page's copy of the prefs), the pressed colour, the account

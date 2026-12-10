@@ -32,6 +32,7 @@ from starlette.staticfiles import StaticFiles
 from . import board as B
 from . import chatpage as CP
 from . import handoff as HO
+from . import notify as NF
 from . import stripsource as SS
 from . import apicredit as AC
 from . import appgoogle as AG
@@ -44,6 +45,7 @@ from . import routes_item
 from . import routes_outbox
 from . import routes_pages
 from . import routes_prefs
+from . import routes_push
 from . import routes_reads
 from . import routes_send
 from . import routes_shell
@@ -72,6 +74,7 @@ from . import sessions as S
 from . import spawn as SP
 from . import tz as TZ
 from . import tmuxio as T
+from . import webpush as WP
 from . import transcript as TR
 from . import usage as USG
 from .config import SHELL_SESSION, Settings, _stackshot_get_cmd, brand_suffix, chat_name, chat_session, help_session, log_dir, owner_name, sala_setting
@@ -687,6 +690,8 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return await handler(request)
         return view
 
+    notifier = NF.Notifier(settings, WP.Store(settings.state_dir), NF.Presence())   # Web Push (notify.py)
+
     routes = [
         # the page is served at the root and at each view's path; /v3, /v3/<path>, /old and /old/<path> (addresses of before) are a 302 to the same path without the prefix
         *routes_pages.routes(settings, owners, owned, _page),   # the pages: the root and each view, the /v3 and /old redirects (addresses of before), /chat, the terminal (routes_pages.py)
@@ -724,6 +729,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         *routes_callrecord.routes(settings, owned),   # a phone app's record of a voice call (routes_callrecord.py)
         *routes_shell.routes(st, settings, owned),   # the Shell drawer (routes_shell.py)
         *routes_prefs.routes(st, owners),   # the saved page settings (routes_prefs.py)
+        *routes_push.routes(notifier, owned, read_json_post),   # notifications: the key, the subscriptions, which pages are visible (routes_push.py)
         Route("/api/read", post_read, methods=["POST"]),
         *routes_spawn.routes(st, settings, owners, owned, spawn_lanes, read_json_post),   # the New session form and the wake (routes_spawn.py)
         *routes_debug.routes(st, owned),   # the temporary debug logs (routes_debug.py)
@@ -747,6 +753,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         await bring_up_shell(settings)
         sender = asyncio.create_task(outbox_loop())   # the outbox's sender: releases what the pages sent, in order, when a pane can take it
         vouch_task = asyncio.create_task(vouch_loop(st, settings))   # the said-vouch loop (vouchloop.py)
+        notify_task = asyncio.create_task(NF.notify_loop(st, notifier))   # sends the notifications (notify.py); with no subscription it does nothing
         handoff_task = asyncio.create_task(HO.handoff_loop(st, settings, _handoff_rows, sala_setting, chat_name,
                                                            lambda project: HO.client_post(_stackshot_get_cmd(), project)))   # the move-list handoff (handoff.py)
         yield
@@ -754,6 +761,10 @@ def create_app(settings: Settings | None = None) -> Starlette:
         st.outbox_kick.set()
         st.vouch_stop.set()
         st.handoff_stop.set()
+        st.push_stop.set()
+        notify_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await notify_task
         handoff_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await handoff_task
@@ -774,6 +785,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.usage = st.usage
     app.state.board = st.board
     app.state.your_move = st.your_move_cache
+    app.state.notifier = notifier
     app.state.item_reader = st.item_reader
     app.state.canvas_reader = st.canvas_reader
     app.state.schedules = st.schedules
