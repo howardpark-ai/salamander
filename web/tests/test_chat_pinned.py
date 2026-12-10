@@ -5,6 +5,9 @@ The case: the owner's turn launched an agent; its notice started a turn the owne
 draws it at once (rule 2), whatever the gate; it was written while no page was open, and the transcript went on for more turns than the newest page holds. Nothing
 ever reported it drawn, so the panel kept an answer-ready row, and the press said "not held" (a reply the mark draws is never in the held queue).
 
+Such a reply is delivered only while it waits. Once the owner has typed after it AND a newer reply was drawn, the conversation has passed it: no row, never
+appended at the bottom, a press is a 404, and it stays in its own place in history.
+
 Held here:
   - the row is answer-ready for that reply, the held queue does not hold it, the chat draws it by the rule (`drawable`), and the newest page does not reach it;
   - the newest page puts it at the bottom, once, as the reply's own words (mark and label off), flagged `pinned`, and an older page read by its cursor does not hold it;
@@ -36,15 +39,21 @@ BODY = "The slow test is test_cache; I fixed its fixture."
 MARKED = f"[for {OWNER}] urgent: the nightly build is fixed again\n[pre-answer] {BODY}"
 
 
-def far_reply(marked: str = MARKED):
-    """His ask launches an agent; the agent's notice starts a turn whose reply opens with his mark; then three more questions, each answered."""
-    return [user("h1", 0, ASK),
-            assistant("a1", 1, use("toolu_A", "Agent", description="look", run_in_background=True), "tool_use"),
-            assistant("a2", 2, say("I handed that to an agent.")),
-            task("n1", 10), assistant("r1", 11, say(marked)),
-            user("h2", 20, OTHER), assistant("a3", 21, say("Lima.")),
-            user("h3", 30, "and Chile?"), assistant("a4", 31, say("Santiago.")),
-            user("h4", 40, "and Peru's neighbour to the north?"), assistant("a5", 41, say("Ecuador."))]
+def far_reply(marked: str = MARKED, asked: bool = False):
+    """His ask launches an agent; the agent's notice starts a turn whose reply opens with his mark; then three more turns, each with a reply the mark draws.
+    He types none of them, unless `asked`: then each is a question of his and its answer."""
+    first = [user("h1", 0, ASK),
+             assistant("a1", 1, use("toolu_A", "Agent", description="look", run_in_background=True), "tool_use"),
+             assistant("a2", 2, say("I handed that to an agent.")),
+             task("n1", 10), assistant("r1", 11, say(marked))]
+    if asked:
+        return first + [user("h2", 20, OTHER), assistant("a3", 21, say("Lima.")),
+                        user("h3", 30, "and Chile?"), assistant("a4", 31, say("Santiago.")),
+                        user("h4", 40, "and Peru's neighbour to the north?"), assistant("a5", 41, say("Ecuador."))]
+    news = f"[for {OWNER}] urgent: a job ended\n"
+    return first + [task("n2", 20, "toolu_X"), assistant("a3", 21, say(news + "The backup ran.")),
+                    task("n3", 30, "toolu_Y"), assistant("a4", 31, say(news + "The export ran.")),
+                    task("n4", 40, "toolu_Z"), assistant("a5", 41, say(news + "The mirror ran."))]
 
 
 class P(World):
@@ -71,7 +80,7 @@ def w(tmp_path, monkeypatch):
 
 def far(w):
     w.lines(*far_reply())
-    w.draw("a5", 50)         # the page's last report: the chat's last message is a drawn answer, so the gate is closed
+    w.draw("a5", 50)         # a newer reply is drawn, so the gate is closed; he has typed nothing since r1, so r1 is still waiting
     return w
 
 
@@ -86,7 +95,29 @@ def test_the_panel_lists_a_marked_reply_as_ready_that_the_held_queue_does_not_ho
     assert SSRC.owed(w.sess, w.projects, w.state, T0 + 60, {}) == {"r1"}
     assert BODY in w.texts()                                           # a read of the whole thread draws it, in its place
     msgs = CTH.read_tail_page(w.path, w.sess.session_id, OWNER, 2, True, CC.draw(w.path, OWNER, now=T0 + 3000))[0]
-    assert [m["uuid"] for m in msgs] == ["h4", "a5"]                    # the newest page of two messages does not reach it (nothing pins it in this read)
+    assert [m["uuid"] for m in msgs] == ["a4", "a5"]                    # the newest page of two messages does not reach it (nothing pins it in this read)
+
+
+# ---------- a reply later turns have passed is settled ----------
+
+def settled(w):
+    return (w.rows(60), SSRC.owed(w.sess, w.projects, w.state, T0 + 60, {}))
+
+
+@pytest.mark.parametrize("marked", [MARKED, "The slow test is test_cache."], ids=["marked", "released"])
+def test_a_reply_he_has_typed_past_with_newer_replies_drawn_is_never_appended_at_the_bottom(w, marked):
+    w.lines(*far_reply(marked, asked=True))
+    w.draw("a5", 50)         # he asked three more things after it, and the screen drew a newer answer
+    assert settled(w) == ([], frozenset())
+    assert w.uuids(2) == ["h4", "a5"]
+    assert w.uuids(50) == ["h1", "a2", "r1", "h2", "a3", "h3", "a4", "h4", "a5"]       # it stays in its own place in history
+
+
+def test_a_reply_he_typed_past_with_nothing_newer_drawn_is_still_delivered(w):
+    w.lines(*far_reply("The slow test is test_cache.", asked=True))    # a digest the gate held, released by h2
+    w.draw("a2", 3)                                                     # the screen has drawn nothing written after it
+    assert SSRC.owed(w.sess, w.projects, w.state, T0 + 60, {}) == {"r1"}
+    assert CC.held(w.path, OWNER, w.state) == [] and w.uuids(2) == ["h4", "a5", "r1"]
 
 
 # ---------- what the newest page does ----------
@@ -94,7 +125,7 @@ def test_the_panel_lists_a_marked_reply_as_ready_that_the_held_queue_does_not_ho
 def test_the_newest_page_puts_the_undrawn_reply_at_the_bottom_once(w):
     far(w)
     msgs = w.page(2)["messages"]
-    assert [m["uuid"] for m in msgs] == ["h4", "a5", "r1"]
+    assert [m["uuid"] for m in msgs] == ["a4", "a5", "r1"]
     pin = msgs[-1]
     assert pin["pinned"] is True and pin["role"] == "assistant" and pin["ts"].startswith("2026-12-07T01:00:11")
     assert [b["text"] for b in pin["blocks"]] == [BODY]               # the mark, its urgent line and the label are never drawn
@@ -116,39 +147,32 @@ def test_the_page_reports_it_drawn_the_row_is_gone_at_once_and_the_pin_ends(w):
     assert [r["state"] for r in w.rows(60)] == ["answer-ready"]
     w.draw("r1", 61)
     assert w.rows(62) == []                                            # not at the day's aging: the report ends the row
-    assert w.uuids(2) == ["h4", "a5"]                                  # and the page is no longer sent the reply
-
-
-def test_a_reply_without_the_owners_mark_released_by_his_next_message_is_pinned_too(w):
-    w.lines(*far_reply("The slow test is test_cache."))                # a digest the gate held, released by h2
-    w.draw("a5", 50)
-    assert CC.held(w.path, OWNER, w.state) == [] and "r1" in CC.draw(w.path, OWNER, now=T0 + 3000)
-    assert w.uuids(2) == ["h4", "a5", "r1"]
+    assert w.uuids(2) == ["a4", "a5"]                                  # and the page is no longer sent the reply
 
 
 def test_a_reply_the_page_holds_in_place_is_not_moved_but_a_pressed_one_is(w):
     far(w)
-    assert w.uuids(50) == ["h1", "a2", "r1", "h2", "a3", "h3", "a4", "h4", "a5"]
+    assert w.uuids(50) == ["h1", "a2", "r1", "a3", "a4", "a5"]
     CC.press(w.state, ["r1"])
-    assert w.uuids(50) == ["h1", "a2", "h2", "a3", "h3", "a4", "h4", "a5", "r1"]       # the press said: at the bottom
+    assert w.uuids(50) == ["h1", "a2", "a3", "a4", "a5", "r1"]       # the press said: at the bottom
     assert w.page(50)["messages"][-1]["pinned"] is True
 
 
 def test_a_reply_younger_than_the_hook_wait_is_left_alone(w, monkeypatch):
     far(w)
     monkeypatch.setattr(CTH, "_now", lambda: T0 + 11 + CTH.PIN_AGE - 1)
-    assert w.uuids(2) == ["h4", "a5"]
+    assert w.uuids(2) == ["a4", "a5"]
     monkeypatch.setattr(CTH, "_now", lambda: T0 + 11 + CTH.PIN_AGE + 1)
-    assert w.uuids(2) == ["h4", "a5", "r1"]
+    assert w.uuids(2) == ["a4", "a5", "r1"]
 
 
 def test_a_held_digest_and_a_reply_no_row_names_are_never_pinned(w):
-    w.lines(*far_reply("The slow test is test_cache."), user("h5", 45, "one more"), assistant("a6", 46, say("Quito.")))
-    w.draw("a6", 50)
+    w.lines(*far_reply("The slow test is test_cache.", asked=True), user("h5", 45, "one more"), assistant("a6", 46, say("Quito.")))
+    w.draw("a2", 3)
     CC._MEMO.clear()
     assert w.uuids(2) == ["h5", "a6", "r1"]                           # released by h2: drawable, so pinned
     # a transcript whose reply is held (written after his last message, the last drawn one an answer) is not drawable until his next message
-    w.lines(*far_reply("The slow test is test_cache.")[:-2], assistant("a5", 41, say("Ecuador.")), task("n2", 45, "toolu_Z"), assistant("rz", 46, say("Nobody launched that.")))
+    w.lines(*far_reply("The slow test is test_cache.", asked=True)[:-2], assistant("a5", 41, say("Ecuador.")), task("n2", 45, "toolu_Z"), assistant("rz", 46, say("Nobody launched that.")))
     w.draw("a5", 50)
     CC._MEMO.clear()
     CC._FACTS.clear()
@@ -160,7 +184,7 @@ def test_a_held_digest_and_a_reply_no_row_names_are_never_pinned(w):
 def test_no_state_directory_pins_nothing(w):
     far(w)
     doc = CTH.answer(name=NAME, sess=w.sess, projects_dir=w.projects, owner=OWNER, n=2, before=None, around=None, after=None, host="h", cache={})
-    assert [m["uuid"] for m in doc["messages"]] == ["h4", "a5"]
+    assert [m["uuid"] for m in doc["messages"]] == ["a4", "a5"]
 
 
 def test_a_reply_not_found_is_not_looked_for_again_for_a_while_and_never_for_good(w, monkeypatch):
@@ -211,22 +235,30 @@ def test_a_press_on_the_row_of_a_reply_the_page_cannot_reach_is_a_200_and_the_re
     before = live["path"].read_bytes()
     code, doc = call(live["url"] + "/api/chat/press", {"uuid": "r1"})
     assert (code, doc["ok"], doc["pressed"]) == (200, True, "r1")      # it was a 404 "not held" before
-    assert [m["uuid"] for m in thread(live)] == ["h4", "a5", "r1"] and thread(live)[-1]["pinned"] is True
+    assert [m["uuid"] for m in thread(live)] == ["a4", "a5", "r1"] and thread(live)[-1]["pinned"] is True
     assert live["path"].read_bytes() == before                         # the session was sent nothing
     assert [r["state"] for r in motion(live)] == ["answer-ready"]      # a press is not a delivery
     call(live["url"] + "/api/chat/rendered", {"items": [{"id": "r1", "kind": "assistant", "text": "x"}]})
     assert motion(live) == []                                          # the page drew it and said so: the row is gone at once
-    assert [m["uuid"] for m in thread(live)] == ["h4", "a5"]
+    assert [m["uuid"] for m in thread(live)] == ["a4", "a5"]
     code, doc = call(live["url"] + "/api/chat/press", {"uuid": "r1"})
     assert code == 200 and doc.get("again") is True
 
 
 def test_a_uuid_that_is_neither_held_nor_drawable_is_still_a_404(live):
     live["put"](far_reply(), drawn=["a5"])
-    for uuid in ("a3", "n1", "no-such-reply", "h2"):
+    for uuid in ("a3", "n1", "no-such-reply", "h1"):
         code, doc = call(live["url"] + "/api/chat/press", {"uuid": uuid})
         assert (code, doc["ok"]) == (404, False), uuid
     assert not (live["settings"].sala_state_dir / CC.PRESS_FILE).exists()
+
+
+def test_a_press_on_a_reply_he_has_typed_past_is_a_404_and_nothing_moves(live):
+    live["put"](far_reply(asked=True), drawn=["a5"])
+    assert motion(live) == []
+    code, doc = call(live["url"] + "/api/chat/press", {"uuid": "r1"})
+    assert (code, doc["ok"]) == (404, False)
+    assert [m["uuid"] for m in thread(live)] == ["h4", "a5"]
 
 
 def test_a_digest_still_held_is_not_pressed_by_the_new_path(live):

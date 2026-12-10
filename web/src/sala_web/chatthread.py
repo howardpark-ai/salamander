@@ -414,7 +414,8 @@ def _reply_message(path: Path, sid: str, owner: str, uuid: str) -> dict | None:
 def _pins(path: Path, sid: str, sess, projects_dir: Path, owner: str, state_dir: Path | None, shown: list[dict], cache: dict) -> tuple[list[dict], set]:
     """(the messages to put at the bottom of the newest page, the uuids of `shown` they replace). A pinned reply is one the panel says is written and not drawn
     (stripsource.owed: the page has not reported it) that the chat draws by some rule (chatcausal.drawable) and that the page does not hold: it is older than the
-    page, so it would never be seen. A reply the owner pressed is pinned even when the page holds it (the press says "draw it at the bottom"). Each is the reply as
+    page, so it would never be seen. A reply the conversation has passed (the owner typed after it and a newer reply was drawn) is not owed, so it is never
+    pinned: it stays in its place. A reply the owner pressed is pinned even when the page holds it (the press says "draw it at the bottom"). Each is the reply as
     its own line says (`pinned: true`), oldest first; one younger than PIN_AGE is left to its Stop-hook wait. The page draws it once and reports it, which ends the
     panel's row, and then the page no longer gets it."""
     if state_dir is None:

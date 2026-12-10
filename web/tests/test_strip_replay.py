@@ -60,7 +60,6 @@ def test_later_the_failed_one_is_answered_and_not_drawn_and_the_message_stays_op
 
 
 def test_the_agent_ends_and_its_answer_is_drawn():
-    assert shape(rows_at(at(10, 20))) == [
-        ("h2", H2, "deliver-now", "", at(3, 10), "a5"),
+    assert shape(rows_at(at(10, 20))) == [               # h2 is gone: he typed after its reply and a newer reply is drawn
         ("h4", H4, "open", "", at(8, 5), ""),
     ]

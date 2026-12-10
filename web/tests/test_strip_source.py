@@ -4,10 +4,10 @@ Held here:
   - the rows are always computed from the transcript and the drawn record, never read from a stored file;
   - any error in the facts path shows no rows, never raises, and logs at most once a minute;
   - the turn shape "his question, work handed to a background Agent, turn ends": the row stays open (Working) while the Agent has not finished, though the turn
-    ended, goes on through the notice (Working) and the written answer (Arrived), and closes when that answer is drawn;
+    ended, goes on through the notice (Working), and closes when the answer is written, drawn or not;
   - the stackshot-message guard: a row whose only evidence is a stackshot message with no message id is not drawn (not drawn and closed, not drawn for a day);
     a message with ids is work and closes with its reply; an Agent in the same turn keeps its row;
-  - a held answer (written, not drawn) is an "deliver-now" row with no `ready`, no `tapped` and no item: nothing to tap;
+  - an answered message has no row; a reply that hands the work on is a "deliver-now" row with no `ready`, no `tapped` and no item: nothing to tap;
   - the same facts give the same rows;
   - the memo (stage G4b-1b): a second call with the same stamps, session state and 5-second bucket of `now` does not project again, a changed stamp, a changed
     session state or a new bucket does, the memo is bounded, and a caller that edits a returned row does not change the next answer.
@@ -122,7 +122,7 @@ def test_an_absent_session_has_no_computed_rows(w):
 
 # ---------- his question, work handed to a background Agent, the turn ends ----------
 
-def test_work_handed_to_a_background_agent_keeps_the_row_after_the_turn_ends_and_closes_when_the_digest_is_drawn(w, monkeypatch):
+def test_work_handed_to_a_background_agent_keeps_the_row_after_the_turn_ends_and_closes_when_the_digest_is_written(w, monkeypatch):
     turn = background_agent_turn()
     w.lines(*turn)
     assert w.rows(10) == [(ASK, "open", "")]                                  # the turn ended (a2 is its reply) and the Agent has not finished: still open
@@ -132,9 +132,9 @@ def test_work_handed_to_a_background_agent_keeps_the_row_after_the_turn_ends_and
     w.lines(*turn, user("n1", 20, notice("toolu_A"), origin="task-notification"))
     assert w.rows(25) == [(ASK, "working", "")]                               # the Agent finished, the digesting turn has not replied
     w.lines(*turn, user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test.")))
-    assert w.rows(30) == [(ASK, "deliver-now", "")]                               # written, not drawn
+    assert w.rows(30) == []                                                   # the answer is written: the row is gone, drawn or not
     w.draw("a3", 22)
-    assert w.rows(40) == []                                                   # drawn: delivered, the row is gone at once
+    assert w.rows(40) == []
     assert w.rows(40 + 700) == []                                              # and then it is gone
     w.cache = {}
     assert w.rows(40 + 700) == []                                              # a cold read of the same files gives the same rows (a restart)
@@ -167,9 +167,7 @@ def test_a_stackshot_message_with_an_id_is_a_row_that_closes_with_its_reply(w, m
     assert w.rows(60) == [("ask the peer about the log", "open", "")]
     reply = [peer("p", 20, " · id m-99887766 · re m-0a1b2c3d"), assistant("a3", 21, say("They looked at it."))]
     w.lines(*first, *reply)
-    assert w.rows(30) == [("ask the peer about the log", "deliver-now", "")]
-    w.draw("a3", 22)
-    assert w.rows(40) == []
+    assert w.rows(30) == []
 
 
 def test_an_agent_in_the_same_turn_keeps_the_row_when_the_message_has_no_id(w, monkeypatch):
@@ -194,21 +192,28 @@ def test_the_facts_carry_the_ids_of_a_message_launch(w):
     assert SSRC.visible({"launched": [launch, {"id": "x", "kind": "agent"}]})["launched"] == [{"id": "x", "kind": "agent"}]
 
 
-# ---------- a held answer ----------
+# ---------- a reply that hands the work on ----------
 
-def test_a_written_answer_is_a_deliver_now_row_with_nothing_to_tap(w, monkeypatch):
-    w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test.")))
-    for now_s in (30, 3600, 6900):          # held for as long as his next message does not open the gate (no limit: the row closes when the answer is drawn)
+def handed_on_turn():
+    """The Agent ended, and the reply to it started a second Agent that still runs."""
+    return [*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"),
+            assistant("b1", 20.5, use("toolu_B", "Agent", description="fix", run_in_background=True), "tool_use"),
+            assistant("a3", 21, say("The agent found a slow test."))]
+
+
+def test_a_reply_that_hands_the_work_on_is_a_deliver_now_row_with_nothing_to_tap(w, monkeypatch):
+    w.lines(*handed_on_turn())
+    for now_s in (30, 3600, 6900):
         [row] = w.motion_at(now_s)
         assert (row["text"], row["state"]) == (ASK, "deliver-now")
         assert set(row) <= {"text", "state", "why", "at", "sent", "reply_head", "due_handoff"}      # no ready, no tapped, no item: no tap on this row
         assert row["reply_head"] == "The agent found a slow test."
-    w.draw("a3", 7000)                      # his next message opened the gate and the answer was drawn
+    w.draw("a3", 7000)                      # the reply was drawn
     assert w.rows(7030) == []
 
 
 def test_an_arrived_row_nothing_closed_stays_past_two_hours(w, monkeypatch):
-    w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test.")))
+    w.lines(*handed_on_turn())
     assert w.rows(7200) != [] and w.rows(7230) != [] and w.rows(20 * 3600) != []        # no ARRIVED_KEEP any more
 
 
@@ -252,7 +257,8 @@ def test_the_same_stamps_and_bucket_do_not_project_again(w, projections):
 
 def test_a_new_bucket_projects_again_and_a_time_driven_change_shows_at_the_bucket(w, projections):
     w.lines(user("h1", 0, ASK), assistant("a1", 1, use("toolu_A", "Agent", description="look", run_in_background=True), "tool_use"),
-            user("n1", 2, notice("toolu_A"), origin="task-notification"), assistant("a2", 3, say("done")))
+            assistant("a1c", 1.5, say("Handed over.")), user("n1", 2, notice("toolu_A"), origin="task-notification"),
+            assistant("b1", 2.5, use("toolu_B", "Agent", description="fix", run_in_background=True), "tool_use"), assistant("a2", 3, say("done")))
     w.draw("a2", 10)
     assert [r["state"] for r in call(w, 5)] == ["deliver-now"]     # written at +3 s, drawn at +10 s
     assert [r["state"] for r in call(w, 6)] == ["deliver-now"]
@@ -316,6 +322,64 @@ def test_a_failure_is_not_remembered(w, monkeypatch, projections):
     assert [r["state"] for r in call(w, 31)] == ["open"]
 
 
+# ---------- an answered message leaves the panel ----------
+
+def answered_turn():
+    return [*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test."))]
+
+
+def test_a_message_whose_answer_is_written_has_no_row_though_the_screen_never_drew_it(w):
+    """All the work ended and the session replied to it: answered. A screen that never reports the reply as drawn must not keep the row all day."""
+    w.lines(*answered_turn())
+    for now_s in (30, 3600, 20 * 3600):
+        assert w.rows(now_s) == [], now_s
+    assert SSRC.owed(w.sess, w.projects, w.state, T0 + 30, {}) == frozenset({"a3"})     # the thread still learns of the reply it owes
+
+
+def test_an_acknowledgement_is_not_an_answer(w):
+    w.lines(*background_agent_turn())                                           # "I handed that to an agent.", and the agent still runs
+    w.draw("a2", 3)
+    assert w.rows(20 * 3600) == [(ASK, "open", "")]
+
+
+def test_a_reply_that_hands_the_work_on_keeps_the_row_until_that_work_ends_too(w):
+    handed_on = [*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"),
+                 assistant("b1", 21, use("toolu_B", "Agent", description="fix", run_in_background=True), "tool_use"),
+                 assistant("a3", 22, say("It found the cause. A second agent is fixing it."))]
+    w.lines(*handed_on)
+    assert w.rows(30) == [(ASK, "deliver-now", "")]
+    w.lines(*handed_on, user("n2", 40, notice("toolu_B"), origin="task-notification"), assistant("a4", 41, say("Fixed.")))
+    assert w.rows(50) == []
+
+
+def test_a_passed_reply_that_handed_the_work_on_is_not_delivered_but_the_running_work_keeps_its_row(w):
+    w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"),
+            assistant("b1", 21, use("toolu_B", "Agent", description="fix", run_in_background=True), "tool_use"),
+            assistant("a3", 22, say("It found the cause. A second agent is fixing it.")),
+            user("h2", 30, "unrelated question"), assistant("a4", 31, say("Unrelated answer.")))
+    w.draw("a4", 40)
+    assert w.rows(50) == [(ASK, "working", "")]
+    assert SSRC.owed(w.sess, w.projects, w.state, T0 + 50, {}) == frozenset()
+
+
+def test_work_handed_on_after_the_first_of_two_ends_keeps_the_row_when_the_second_end_is_answered(w):
+    w.lines(user("h1", 0, ASK),
+            assistant("a1", 1, use("toolu_A", "Agent", description="one", run_in_background=True), "tool_use"),
+            assistant("a1b", 2, use("toolu_B", "Agent", description="two", run_in_background=True), "tool_use"),
+            assistant("a2", 3, say("Two agents are on it.")),
+            user("n1", 10, notice("toolu_A"), origin="task-notification"),
+            assistant("b1", 11, use("toolu_C", "Agent", description="fix", run_in_background=True), "tool_use"),
+            assistant("a3", 12, say("The first one found a bug, now being fixed.")),
+            user("n2", 20, notice("toolu_B"), origin="task-notification"),
+            assistant("a4", 21, say("The second one is done.")))
+    assert w.rows(30) == [(ASK, "deliver-now", "")]
+
+
+def test_an_answered_message_does_not_come_back_as_a_closed_row_when_a_day_old(w):
+    w.lines(*answered_turn())
+    assert w.rows(24 * 3600 + 10) == []
+
+
 # ---------- the cap keeps live rows first ----------
 
 def _rows(*spec):
@@ -324,8 +388,8 @@ def _rows(*spec):
 
 
 def test_closed_rows_reach_the_strip_source(w, monkeypatch):
-    """A drawn answer leaves no row (delivered at once), and an aged one is a closed row for a minute."""
-    w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("Found it.")))
+    """A drawn reply leaves no row (delivered at once); before the draw it is a row while the work it started runs."""
+    w.lines(*handed_on_turn())
     w.draw("a3", 30)
     assert w.rows(60) == []
     assert w.rows(30 - 1) == [(ASK, "deliver-now", "")]

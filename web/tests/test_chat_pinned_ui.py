@@ -15,12 +15,12 @@ import time
 from helpers_board_items_ui import wait_for
 from helpers_chat_layer_ui import write
 from helpers_chat_session_view_ui import DESKTOP, open_page
-from test_chat_causal import ASK, OTHER, OWNER, task
+from test_chat_causal import ASK, OWNER, task
 from test_chat_press import call, shifted
 from test_chat_pinned import BODY, MARKED
 from test_strip_facts import assistant, say, use, user
 
-FILLERS = 130            # question and answer each: more than the newest page (appconst.TAIL_N) holds
+FILLERS = 210            # one reply each: more than the newest page (appconst.TAIL_N) holds
 
 
 def long_transcript() -> list[dict]:
@@ -28,8 +28,8 @@ def long_transcript() -> list[dict]:
              assistant("a1", 1, use("toolu_A", "Agent", description="look", run_in_background=True), "tool_use"),
              assistant("a2", 2, say("I handed that to an agent.")),
              task("n1", 10), assistant("r1", 11, say(MARKED))]
-    for i in range(FILLERS):
-        lines += [user(f"q{i}", 20 + 2 * i, f"{OTHER} {i}"), assistant(f"p{i}", 21 + 2 * i, say(f"Lima {i}."))]
+    for i in range(FILLERS):         # turns he did not start: a reply he has typed past, with newer ones drawn, is settled and never pinned
+        lines += [task(f"t{i}", 20 + 2 * i, f"toolu_{i}"), assistant(f"p{i}", 21 + 2 * i, say(f"[for {OWNER}] urgent: a job ended\nLima {i}."))]
     return lines
 
 
