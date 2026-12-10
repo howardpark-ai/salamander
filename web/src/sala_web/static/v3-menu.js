@@ -79,16 +79,18 @@
   const tip = el("div", { id: "v3-tip", class: "v3-tip", role: "note", hidden: "" });
   const foot = el("div", { id: "v3-side-foot", class: "v3-side-foot" });   // the sidebar's lower part (below)
   let tipBtn = null;
-  function tipButton(key) {
+  // `key` names the box's one sentence; with `body` (a function that returns an element) the box holds that element instead
+  function tipButton(key, body) {
     const b = el("button", { type: "button", class: "v3-tip-btn", "aria-expanded": "false", "aria-controls": "v3-tip", label: "ui.explain", "data-tip": key },
       el("span", { class: "v3-tip-q", "aria-hidden": "true" }));
     b.firstChild.textContent = "?";
+    b.tipBody = body;
     b.addEventListener("click", () => (tipBtn === b ? closeTip() : openTip(b)));
     return b;
   }
   function placeTip() {
     if (!tipBtn) return;
-    const b = tipBtn.getBoundingClientRect(), m = (tipBtn.closest("#top-tools, #sidebar") || menu).getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    const b = tipBtn.getBoundingClientRect(), m = (tipBtn.closest("#top-tools, #sidebar, #list-pane, #overview-pane") || menu).getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
     const w = Math.min(280, Math.max(160, m.width - 16), vw - 16);
     tip.style.width = w + "px";
     const h = tip.getBoundingClientRect().height;
@@ -99,12 +101,20 @@
     tip.style.left = left + "px";
     tip.style.top = top + "px";
   }
+  function fillTip(b) {
+    tip.classList.toggle("v3-tip-rich", !!b.tipBody);
+    if (b.tipBody) {
+      tip.removeAttribute("data-i18n");
+      tip.replaceChildren(b.tipBody());
+    } else {
+      tip.textContent = I.t(b.dataset.tip);
+      tip.setAttribute("data-i18n", b.dataset.tip);
+    }
+  }
   function openTip(b) {
     if (tipBtn) tipBtn.setAttribute("aria-expanded", "false");
     tipBtn = b;
-    const key = b.dataset.tip;
-    tip.textContent = I.t(key);
-    tip.setAttribute("data-i18n", key);
+    fillTip(b);
     tip.hidden = false;
     b.setAttribute("aria-expanded", "true");
     placeTip();
@@ -128,8 +138,9 @@
   }, true);
   menu.addEventListener("scroll", () => closeTip(), { passive: true });
   side.addEventListener("scroll", () => closeTip(), { passive: true });
+  for (const id of ["list-pane", "overview-pane"]) { const p = $("#" + id); if (p) p.addEventListener("scroll", () => closeTip(), { passive: true }); }
   window.addEventListener("resize", () => closeTip());
-  I.onChange(() => { if (tipBtn) { tip.textContent = I.t(tipBtn.dataset.tip); placeTip(); } });
+  I.onChange(() => { if (tipBtn) { fillTip(tipBtn); placeTip(); } });
 
   /* ---- Account: who the sign-in proxy says this browser is (api/account), asked when the page opens and again when the menu opens after 30 s. No source set on the server (the default) = no section at all.
      A source with no one signed in = one grey row. The two rows go to the proxy's own paths, which the server hands over (settings, not written here). A letter in a
@@ -297,11 +308,12 @@
   }
   function sync() {
     pinHidden();
+    if (tipBtn && tipBtn.closest("#list-pane, #overview-pane") && !tipBtn.getClientRects().length) closeTip();   /* another view took the pane */
     if (!tipBtn) return;
     if (!document.body.classList.contains("top-menu-open") && tipBtn.closest("#top-tools")) closeTip();
     if (!document.body.classList.contains("side-open") && window.matchMedia("(max-width: 760px)").matches && tipBtn.closest("#sidebar")) closeTip();   /* a phone's drawer shut */
   }
   paintAccount();
   if (window.MutationObserver) new window.MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ["class"] });
-  window.SalaV3Menu = { refresh };
+  window.SalaV3Menu = { refresh, tipButton };
 })();

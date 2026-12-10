@@ -29,7 +29,7 @@ from helpers_v3_shell import INDEX, NODE, app_client, needs_node, visits  # noqa
 BAR_JS = A.STATIC / "v3-bar.js"
 BAR_CSS = A.STATIC / "v3-bar.css"
 BUTTONS = ("menu-reload", "top-menu-btn")
-LIST_IDS = {"list-pane", "list-title", "list-show-all", "list-show-sleeping", "list-unread-only", "list-rows"}   # the Session list (v3 only, v3-list.js)
+LIST_IDS = {"list-pane", "list-title", "list-show-all", "list-show-sleeping", "list-unread-only", "list-rows", "list-legend"}   # the Session list (v3 only, v3-list.js)
 SHELL_ROW_IDS = {"v3-sec-shell", "v3-shell-row"}   # the Shell entry the menu holds on a phone (v3 only)
 
 

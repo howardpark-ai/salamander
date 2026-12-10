@@ -136,16 +136,16 @@ html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-switch:checked::after { transfo
 html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* the tooltip's button: a 44 px square to tap, a small ring to see */
-html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-tip-btn {
+html[data-ui="v3"] :is(#top-tools, #sidebar, .v3-legend-host) .v3-tip-btn {
   flex: none; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; width: 44px; height: 44px; padding: 0; border: 0;
   background: transparent; cursor: pointer; border-radius: 8px;
 }
-html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-tip-q {
+html[data-ui="v3"] :is(#top-tools, #sidebar, .v3-legend-host) .v3-tip-q {
   display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--v3m-btn-bd);
   color: var(--v3m-btn-fg); font-size: 12px; font-weight: 600; line-height: 1;
 }
-html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-tip-btn[aria-expanded="true"] .v3-tip-q { background: var(--v3m-tip-bg); color: var(--v3m-tip-fg); border-color: var(--v3m-tip-bg); }
-html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-tip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar, .v3-legend-host) .v3-tip-btn[aria-expanded="true"] .v3-tip-q { background: var(--v3m-tip-bg); color: var(--v3m-tip-fg); border-color: var(--v3m-tip-bg); }
+html[data-ui="v3"] :is(#top-tools, #sidebar, .v3-legend-host) .v3-tip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* the box: over the menu, placed by the script from its button, in the window; not part of any row, so it moves nothing */
 html[data-ui="v3"] .v3-tip {
@@ -153,6 +153,13 @@ html[data-ui="v3"] .v3-tip {
   background: var(--v3m-tip-bg); color: var(--v3m-tip-fg); font-size: 13px; line-height: 1.4; box-shadow: var(--shadow-menu, 0 8px 24px rgba(0, 0, 0, .3));
 }
 html[data-ui="v3"] .v3-tip[hidden] { display: none; }
+/* the key to the session dots (v3-list.js): on the page's own background, so each dot has the colours it has in the list */
+html[data-ui="v3"] .v3-tip.v3-tip-rich { background: var(--bg); color: var(--text); border-color: var(--border); padding: 8px 16px; }
+html[data-ui="v3"] .v3-legend { margin: 0; padding: 0; list-style: none; }
+html[data-ui="v3"] .v3-legend li { display: flex; align-items: center; gap: 12px; min-height: 28px; }
+html[data-ui="v3"] #overview-pane .ag-bar { position: relative; }
+html[data-ui="v3"] #ag-legend { margin-left: auto; margin-block: -6px; }
+@media (max-width: 760px) { html[data-ui="v3"] #ag-legend { position: absolute; top: -12px; right: 0; margin: 0; } }
 
 /* Account (v3-menu.js paintAccount): a letter in a circle, the email shown whole (it wraps inside its row), and the two rows; every colour is a page variable, so light, dark and
    the colour tool follow. A hidden part stays hidden whatever display the rule above gives it */

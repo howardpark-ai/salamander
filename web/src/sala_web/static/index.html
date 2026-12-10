@@ -346,6 +346,7 @@
               <button type="button" class="ag-chip" data-by="lane" aria-pressed="false" data-i18n="common.lane">Lane</button>
               <button type="button" class="ag-chip" data-by="role" aria-pressed="false" data-i18n="common.role">Role</button>
             </span>
+            <span id="ag-legend" class="v3-legend-host"></span>
           </div>
           <div class="sp-wrap">
             <table id="sp-table">
@@ -565,7 +566,10 @@
 <!--v3-->    <!-- the Session list (/list; Advanced > Fleet tools, the owner's only: v3-list.js, app.js "the session list"): every session with the sidebar's three toggles -->
     <section id="list-pane" class="pane" aria-label="Session list" data-i18n-aria-label="v3.adv.sessionList">
       <div class="v3-list">
-        <h2 id="list-title" class="v3-list-title" data-i18n="v3.adv.sessionList">Session list</h2>
+        <div class="v3-list-top">
+          <h2 id="list-title" class="v3-list-title" data-i18n="v3.adv.sessionList">Session list</h2>
+          <span id="list-legend" class="v3-legend-host"></span>
+        </div>
         <div class="v3-list-toggles">
           <label class="v3-list-toggle"><input type="checkbox" id="list-show-all"> <span data-i18n="ui.side.showAll">Show all sessions</span></label>
           <label class="v3-list-toggle"><input type="checkbox" id="list-show-sleeping"> <span data-i18n="ui.side.showSleeping">Show sleeping sessions</span></label>

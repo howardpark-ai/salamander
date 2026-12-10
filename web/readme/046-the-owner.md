@@ -29,7 +29,8 @@ composer) are not gated, and neither is `POST /api/wake`: the Wake button of a s
 **Fleet tools has two more rows, New session and Session list.** *New session* opens `/new`, the page that starts a session through sala's queue (`sala op spawn`);
 its Quick session switch (`/side`) is on that page. *Session list* opens `/list`, a page that lists every session by project with three toggles
 (Show all sessions, Show sleeping sessions, Unread only; the saved `showAll`, `showSleeping` and `unreadOnly` settings).
-A working session's row has the same green dot as an idle one (the page does not show other sessions' work); a sleeper's is a hollow ring beside a muted name.
+A working session's row has a green dot with a pulsing ring (a still ring with `prefers-reduced-motion`); an idle one's is a plain green dot; a sleeper's is a hollow ring beside a muted name.
+The `?` beside the page's title, and the one in the Overview's Group by bar, opens a key to every dot (working, idle, waiting for input, a shell command still running, sleeping, unknown); a press opens and closes it, and a press elsewhere or Escape closes it.
 Both are views the Advanced gate holds (`static/v3-advanced.js`): with Advanced off, and so for every account that is not the owner, `/new`, `/side` and `/list`
 are replaced in place by the chat's or the Overview's address. The page's own rows (the front agent and Other sessions in the rail, the Overview) are not
 gated. The session list is drawn from `GET /api/sessions`, which the daily page reads too, so it is the page that is the owner's, not that data.
