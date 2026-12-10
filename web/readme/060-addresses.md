@@ -96,7 +96,7 @@ applied as `<html data-theme>`, which the page's sheets already read. The Advanc
 through the page's `savePrefs` as `showTools` is); with it on, the menu gains the Fleet tools section (Schedules, Machines, Usage analysis). Explanatory text
 is a tooltip: a small button after the label opens one box (`#v3-tip`), a second click on it, a click outside or Escape closes it (Escape leaves the menu
 open); nothing opens on a hover or on focus alone, and no native `title` is left on what moved in. `tests/test_v3_menu_ui.py` holds the setting, the files,
-the sections in order, that no title is said again and no label is in the menu twice, the one box per section, the one Theme button, the shell button on the
+the sections in order, that no title is said again and no label is in the menu twice, the one group of rows per section (a line over each titled one, an icon on every menu row), the one Theme button, the shell button on the
 bar with Advanced off, the folds hidden with `showTools` saved true, the sizes, the switch across a reload and another client, the search keys, every
 tooltip's four ways in and out, the language and theme changes and the menu's cost.
 

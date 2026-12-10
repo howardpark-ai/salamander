@@ -89,8 +89,8 @@
 
   /* ---- the Fleet tools group in the sidebar: put in the page now, so the gate takes it out like the rest ---- */
   const addr = window.SalaAddress;
-  const link = (id, key, view, href) => {
-    const a = el("a", { class: "v3-row v3-link", id, href: href || (addr ? addr.path(view) || "./" : "./") }, el("span", { class: "v3-grow", text: key }));
+  const link = (id, key, view, icon) => {
+    const a = el("a", { class: "v3-row v3-link", id, href: addr ? addr.path(view) || "./" : "./" }, window.SalaV3Menu.rowIcon(icon), el("span", { class: "v3-grow", text: key }));
     a.addEventListener("click", () => { if (typeof setDrawer === "function") setDrawer(false); });
     return a;
   };
@@ -99,8 +99,8 @@
     const h = el("h3", { class: "menu-head", id: "v3-h-fleet", text: "v3.adv.fleetTools" });
     after.after(el("section", { class: "menu-sec v3-sec", id: "v3-sec-fleet", "aria-labelledby": h.id }, h,
       el("div", { class: "v3-grp" },
-        link("v3-go-schedules", "ui.ov.schedules", "#schedules"), link("v3-go-machines", "common.machines", "#machines"), link("v3-go-usage", "ui.ov.usage", "#usage"),
-        link("v3-go-sessions", "v3.adv.sessionList", "#list"))));   // every session with the old sidebar's toggles. The New session page (/new) has no menu entry
+        link("v3-go-schedules", "ui.ov.schedules", "#schedules", "schedules"), link("v3-go-machines", "common.machines", "#machines", "machines"),
+        link("v3-go-usage", "ui.ov.usage", "#usage", "usage"), link("v3-go-sessions", "v3.adv.sessionList", "#list", "sessions"))));   // every session with the old sidebar's toggles. The New session page (/new) has no menu entry
   }
 
   /* ---- the fleet line on the Overview ---- */
