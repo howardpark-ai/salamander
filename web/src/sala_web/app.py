@@ -271,11 +271,12 @@ def create_app(settings: Settings | None = None) -> Starlette:
         board_doc = await st.board.get([x.name for x in rows])
         your_move = st.your_move_cache.items()   # the strip's list: stackshot's whole Your move read, None -> the board feed
         group = st.your_move_cache.group()       # stackshot's own name for the group ({"en", "ko"}), None -> the page's own words
+        requests = st.request_items.items()      # the items hand-off messages filed (requestitems.py): the panel's rows from the board, None -> the chat's own lines alone
         return await run_in_threadpool(lambda: CP.assemble(
             name=name, display=chat_name(), owner=owner_name(), sess=sess, projects_dir=settings.projects_dir, zone=TZ.zone(),
             now_ms=int(time.time() * 1000),
-            board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir,
-            not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses()})))
+            board_doc=board_doc, cache=st.chat_cache, your_move=your_move, group=group, rendered_dir=settings.sala_state_dir, requests=requests,
+            not_reached=B.not_reached(board_doc, {"boards": st.your_move_cache.statuses()}, {"boards": st.request_items.statuses()})))
 
 
     def _page(name: str, base: str = "./", ui: str = "", owner: bool = True) -> Response:
@@ -785,6 +786,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
     app.state.usage = st.usage
     app.state.board = st.board
     app.state.your_move = st.your_move_cache
+    app.state.request_items = st.request_items
     app.state.notifier = notifier
     app.state.item_reader = st.item_reader
     app.state.canvas_reader = st.canvas_reader

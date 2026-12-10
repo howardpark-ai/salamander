@@ -88,6 +88,10 @@ class FakeStackshot:
         self.your_move: list[dict] = []
         self.your_move_reply: tuple[int, object] | None = None
         self.your_move_group: object = None     # the answer's "group" ({"en", "ko"}), whatever a test puts there; None leaves the key out (an older stackshot)
+        # the items a hand-off message filed (`GET /client/requests?done_hours=<n>`: {"items": [{board, number, shown, url, title, requested_by, asked_at, mover, state,
+        # done_at, outcome, progress, progress_at, message_id, from_request}]}), a forced answer (an older server answers 404) and the done_hours each read asked for
+        self.request_items: list[dict] = []
+        self.request_items_reply: tuple[int, object] | None = None
         # one board item (`GET /client/items/<key>`, bodies keyed by the number as text), a forced answer and a delay; an unknown key is a 404
         self.items: dict[str, object] = {}
         self.item_reply: tuple[int, object] | None = None
@@ -131,6 +135,11 @@ class FakeStackshot:
                         if outer.your_move_group is not None:
                             body["group"] = outer.your_move_group
                         return self._send(200, body)
+                if u.path == "/client/requests":
+                    if outer.request_items_reply:
+                        return self._send(*outer.request_items_reply)
+                    with outer._lock:
+                        return self._send(200, {"items": list(outer.request_items)})
                 if u.path.startswith("/client/items/") and u.path.count("/") == 3:
                     if outer.item_delay:
                         time.sleep(outer.item_delay)

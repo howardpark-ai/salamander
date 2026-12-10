@@ -19,6 +19,7 @@ from pathlib import Path
 
 from . import chatturns as CT
 from . import itemref as IR
+from . import stripitems as SI
 from . import stripsource as SS
 from . import transcript as TR
 
@@ -108,7 +109,7 @@ def other_board_ref(item: str) -> dict:
 
 def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, zone, now_ms: int, board_doc: dict, cache: dict,
              your_move: list[dict] | None = None, group: dict | None = None, rendered_dir: Path | None = None,
-             not_reached: list[dict] | None = None) -> dict:
+             not_reached: list[dict] | None = None, requests: list[dict] | None = None) -> dict:
     """The whole answer of GET /api/chat for the configured session `name` (`sess`: its Session, live or sleeping, or None when sala has no such
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts). `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
@@ -116,7 +117,9 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     `motion` in the answer: the rows of the "in progress" panel, computed on each read from the conversation record and the chat-rendered log
     (stripsource.py); nothing is stored, and a read that fails gives no rows. `rendered_dir`: sala's state directory, with the delivered log
     (chatrendered.py) and the press log. `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as
-    `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid."""
+    `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid. `requests`: the items the stackshot server filed for
+    hand-off messages (requestitems.py), None when none were read (then `motion` is the computed lines alone, as before); with a list, even an empty one, the
+    rows of the items are in `motion` beside the lines (stripitems.py)."""
     kept_today, kept_lines, floor = 0, 0, False
     counts = cache.setdefault("counts", {})
     present = "absent"
@@ -145,7 +148,12 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 if len(counts) > 8:
                     counts.clear()
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines)
-    computed = SS.rows(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK)
+    computed = SS.rows(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK) if requests is None else None
+    if requests is not None:
+        # the board's items beside the lines computed from the transcript (stripitems.py); a failed transcript read leaves the items alone
+        got = SS.linked(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK)
+        lines, links, replied = got if got is not None else ([], [], {})
+        computed = SI.merge(lines, links, requests, replied)
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,

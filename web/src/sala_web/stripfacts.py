@@ -31,6 +31,8 @@ What each fact is, in the session's transcript (each rule was checked against re
             `stop_hook_summary` with a non-empty `hookErrors`, comes right after it in its turn, and the chat drops such a reply for good): it is no answer,
             so it never makes or keeps a row. `text` is the first TEXT_KEPT characters of the reply as the chat shows it (label off, white space
             folded; none on a void one): the answer-ready line's `reply_head`.
+  replied   a peer's first reply to each stackshot message, by the id its header names: {id, ts, turn} (the session's own reply of that turn is the reply to
+            the message; stripproject.reply_status says whether it was drawn)
   drawn     the `assistant` and `user` lines of chat-rendered.log and chat-rendered.log.1 (chatrendered.drawn_lines). A message missing there is "not known
             drawn", never "not drawn" (the log began at some moment, and a rotated copy is only so long).
 
@@ -63,7 +65,7 @@ CACHE_ENTRIES = 8
 INC_SIG = 64                    # how many bytes before the end of a read are kept to check that the file only grew
 INC_MAX = 1 << 20               # a transcript that grew by more than this since its last whole read is read again (the window then starts where it would)
 TEXT_KEPT = 200      # a reply fact keeps this many characters of its folded text (the answer-ready line shows the first 60)
-_FACT_KEYS = ("messages", "launched", "ends", "replies", "created")
+_FACT_KEYS = ("messages", "launched", "ends", "replies", "created", "replied")
 _STATUS = {"completed": "done", "killed": "stopped"}
 _MSG_ID_OF_RESULT = re.compile(r"message id (m-[0-9a-f]{8})\b")      # no `\b` before: the Portal's result holds a literal backslash-n right before it, and n and m are both word characters
 _AGENT_ID = re.compile(r"\bagentId:\s*([\w-]+)")      # a background launch's tool result names the agent's task id
@@ -294,7 +296,8 @@ class _Walk:
         # a message launch carries the message ids its result named: the panel draws a row for a message only when it has them (stripsource.visible)
         launched = [({**w, "ids": list(self.sent[w["id"]])} if w["kind"] == "message" and self.sent.get(w["id"]) else w) for w in self.f["launched"]]
         return {"messages": list(self.f["messages"]), "launched": launched, "ends": self.f["ends"] + _message_ends(launched, self.sent, self.replied),
-                "replies": [dict(r) for r in self.f["replies"]], "created": list(self.f["created"])}     # copies: a later refusal marks the walk's own reply void, not a snapshot already returned
+                "replies": [dict(r) for r in self.f["replies"]], "created": list(self.f["created"]),
+                "replied": [{"id": i, "ts": t, "turn": turn} for i, (t, turn) in self.replied.items()]}     # copies: a later refusal marks the walk's own reply void, not a snapshot already returned
 
 
 def _walk(lines: list[dict]) -> dict:

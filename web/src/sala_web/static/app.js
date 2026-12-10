@@ -712,6 +712,9 @@ function chatBackRow(m, now, oldestHeld = null) {
     row.classList.add("held");
     if (typeof m.reply_head === "string" && m.reply_head) row.append(el("div", { class: "back-head", text: m.reply_head }));
   }
+  // a row that comes from a board item says who holds it and how far it is, on one line under the title (set as text; the line is cut, never wrapped: style.css .back-head)
+  const mover = typeof m.mover === "string" ? m.mover : "", note = typeof m.progress === "string" ? m.progress : "";
+  if (mover || note) row.append(el("div", { class: "back-head", text: mover && note ? mover + " · " + note : mover || note }));
   const pressable = state === "held" && !!m.answer && m === oldestHeld;
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
   row.wline.append(el("span", { class: "back-state " + (state === "held" ? "ready" : state), ...tx(m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
