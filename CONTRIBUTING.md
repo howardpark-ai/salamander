@@ -76,8 +76,10 @@ for them: `--sweep-queue [--dry-run]` (*Two merge queues*) and `--live-guard [--
 
 `release.legacy.sh <pr>` is the script from before the engine, kept for one rollback window (`tests/release-legacy.sh`).
 `docs/merge-queues.md` still describes it where it says so. What it does and the engine does not: it reads the
-`SALA_RELEASE_*` settings and `XDG_STATE_HOME`, it writes the queue marker `<state>/releases/queue/pr-<n>`, and it ends a
-release that merged but could not deploy as "merged, not deployed" with exit 0 (the engine reports a failed release).
+`SALA_RELEASE_*` settings and `XDG_STATE_HOME` (from its own environment, so with `--run <pr>`, which releases in your shell:
+the unit that `release.legacy.sh <pr>` starts is given `PATH` alone), it writes the queue marker
+`<state>/releases/queue/pr-<n>`, and it ends a release that merged but could not deploy as "merged, not deployed" with exit 0
+(the engine reports a failed release).
 
 A deploy that fails after it moved the production checkout is rolled back (`./deploy.sh --rollback` with `DEPLOY_TO`) and pauses
 deploys: later releases still merge, and none deploys until `./release.sh deploy --resume`. A deploy that refused and never moved
@@ -128,8 +130,16 @@ deploy step failed):
   after the fetch, never to a later tip; a checkout already at it or past it prints `changed: nothing`, and a name that is not a full
   commit, an unknown commit or one that is not on `origin/main` is refused, changing nothing. `release.sh` sets it to the newest
   commit holding the PR's merge whose run on `main` passed.
-- After the merge `release.sh` waits for that run. A failing one fails the release: nothing is deployed, nothing is paused, and
-  the revert is the way back.
+- After the merge `release.sh` waits for that run. A failing one fails the release, and `main` keeps the merge until it is
+  reverted or fixed. It pauses no deploy; a release that `release.sh queue` started pauses that queue. What happens to
+  production depends on whether the checkout holds the merge by then:
+  - It does not (the usual case): nothing is deployed.
+  - It does, because something deployed past it meanwhile: the engine rolls production back to the last commit it recorded
+    as passing on `main` (`<state>/releases/last-good`). That takes out everything deployed after that commit, a later
+    release included, and each PR taken out gets its own message. It rolls nothing back, and the report says why, when there
+    is no such record or the recorded commit already holds the merge. A later release by the engine records its own commit
+    before it deploys it, so the rollback happens after a deploy that left no record: `deploy.sh` by hand, or
+    `release.legacy.sh`.
 - A deploy that fails after it moved the checkout is rolled back and writes `<state>/releases/deploy.paused`
   (`~/.local/state/salamander/releases/`; one line naming the PR, the step and the time in UTC). While it exists the next releases
   still merge, deploy nothing and fail at `deploy paused`. A refusal that touched nothing (drift, a lock, no fetch:

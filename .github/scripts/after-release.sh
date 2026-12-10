@@ -11,6 +11,7 @@
 #      hand-off. It never runs deploy.sh --rollback, and opens nothing when the branch or an open PR from it exists. SALA_LIVE_GUARD=off skips it.
 #      It looks at the PR's merge commit and at every merge after it up to RELEASE_COMMIT: those PRs' own releases find them live and deploy nothing.
 #   2. .github/scripts/regen-pr.sh: ONE pull request that regenerates the generated files when main's differ (CONTRIBUTING.md, *Generated files*).
+# When the script stops before the live check is done (an error of its own, a TERM or INT), it sends one message that says so; a SIGKILL leaves none.
 # By hand, to rehearse the guard on the production machine: ./release.sh --live-guard [--dry-run] <merge commit> [<pr>]
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$HERE" || exit 1
@@ -46,7 +47,14 @@ lg_clean() {  # the temporary worktree and its folder, on every way out
     [ -z "$LG_TMP_FD" ] || exec {LG_TMP_FD}>&-
     LG_TMP_FD=""
 }
-trap lg_clean EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
+# the PR whose live check this run still owes: set for a release, emptied once the check is done. An exit while it is set is one nobody planned.
+OWED=""
+on_exit() {
+    local rc=$?
+    lg_clean
+    [ -z "$OWED" ] || tell "[release] PR #$OWED: the step after its deploy stopped unexpectedly (exit $rc) before the live check was done, so the live page may not serve it and no revert PR may have been opened; check it with ./release.sh --live-guard <merge commit> $OWED · log $LOGDIR/after-$OWED.log"
+}
+trap on_exit EXIT; trap 'exit 143' TERM; trap 'exit 130' INT
 lg_get() { curl -s --max-time 10 --unix-socket "$LG_SOCK" -o "$2" -w '%{http_code}' "http://localhost$1" 2>/dev/null; }   # <path> <outfile>: the HTTP status ("000" or nothing when curl failed)
 # lg_look <path>…: one look at the live page against the checkout's HEAD copy of each path, read now (HEAD can move between looks; a path gone at HEAD is not asked); $lg_bad = one line per mismatch, empty when all matches. Returns 0 when it all matches.
 lg_look() {
@@ -197,6 +205,8 @@ fi
 pr="${RELEASE_PR:-}"
 [[ "$pr" =~ ^[0-9]+$ ]] || { say "after the release: RELEASE_PR is not a pull request number ('$pr'): nothing done"; exit 2; }
 if [ "${RELEASE_CHANGED:-}" = nothing ]; then say "after the release of PR #$pr: the deploy changed nothing: no live check, no regeneration"; exit 0; fi
+OWED="$pr"
 guard_release "$pr" "${RELEASE_COMMIT:-}"
+OWED=""
 # the regeneration pull request: best effort, one `regen:` line
 bash "$HERE/.github/scripts/regen-pr.sh" origin

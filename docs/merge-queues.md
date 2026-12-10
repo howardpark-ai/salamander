@@ -49,16 +49,16 @@ A PR that conflicts with `main` only in generated files needs one fix, always th
 - **What is generated:** the paths listed in main's `.github/single-writer-files` (a folder entry stands for the files under it). The list is main's, so a PR cannot widen it.
 - **A hand-written file in the conflict:** never resolved. Nothing is pushed and the release fails (`FAILED at mergeable: GitHub says CONFLICTING: …`); the log names the files, and the PR's author merges main.
 
-## The queue marker
+## The queue marker (`release.legacy.sh` only)
 
-Only `release.legacy.sh` writes it; `release.sh` does not (`CONTRIBUTING.md`, *The release engine*). Nothing here depends on it.
+`release.sh` writes no such file (`CONTRIBUTING.md`, *The release engine*), and nothing in this repository reads it. A watcher cannot use it to tell whether a release by `release.sh` is waiting on a PR.
 
-A PR that the script is waiting on, for its checks or in GitHub's queue, is not an unqueued PR. So while it waits on an open PR the run keeps one file for it, for a watcher (an alarm for "green and mergeable but not queued") to read:
+A PR that `release.legacy.sh` is waiting on, for its checks or in GitHub's queue, is not an unqueued PR. So while it waits on an open PR the run keeps one file for it, for a watcher (an alarm for "green and mergeable but not queued") to read:
 
 - **Path:** `<state>/releases/queue/pr-<N>`, next to the release log (`~/.local/state/salamander/releases/pr-<N>.log` by default; `XDG_STATE_HOME` moves both). Plain text, one `key=value` per line.
-- **Keys:** `pr` (the number), `head` (the commit the release is working on), `state` (`checks` while it waits for the checks, `queued` once GitHub accepted the enqueue call; the one retry's second enqueue keeps `queued`), `pid` (the `release.sh` process), `since` (epoch seconds, when the release started waiting), `updated` (epoch seconds of the last write).
+- **Keys:** `pr` (the number), `head` (the commit the release is working on), `state` (`checks` while it waits for the checks, `queued` once GitHub accepted the enqueue call; the one retry's second enqueue keeps `queued`), `pid` (the `release.legacy.sh` process), `since` (epoch seconds, when the release started waiting), `updated` (epoch seconds of the last write).
 - **Written:** when the checks wait starts, and again, atomically (a temp file in the folder, then `mv -f`), when `state` or `head` changes (the head moves when the PR is pushed to while it waits). Not written for an already merged PR or `--merged`.
-- **Removed:** when the release ends for any reason (pass, failure, SIGINT, SIGTERM), and only when `pid=` is its own. A marker whose pid is alive and not its own belongs to another release of the PR and is left as it is.
+- **Removed:** when the release ends for any reason (pass, failure, SIGINT, SIGTERM), and only when `pid=` is its own. A marker whose pid is alive and not its own belongs to another `release.legacy.sh` run of the PR and is left as it is.
 - **Stale:** a release killed hard (SIGKILL, a reboot) leaves its marker. A reader treats a marker whose `pid` is not alive as stale: the PR is not being waited on.
 
 ## What stays outside the repository
@@ -146,7 +146,7 @@ Administration permission on the repository is needed for steps 2 to 4. `gh pr m
 
 Either of these is enough, the first is instant and local:
 
-- `SALA_RELEASE_MERGE=direct ./release.legacy.sh <pr>`: merges directly without asking about the queue (`release.sh` has no such override). It works only while the queue ruleset is `disabled`; with it active GitHub refuses a direct merge.
+- `SALA_RELEASE_MERGE=direct ./release.legacy.sh --run <pr>`: merges directly without asking about the queue (`release.sh` has no such override). `--run` releases in your shell, in the foreground; without it the script starts a unit that is given `PATH` alone, so the variable never reaches it. It works only while the queue ruleset is `disabled`; with it active GitHub refuses a direct merge.
 - Disable the queue ruleset (`-X PUT -F enforcement=disabled`), take `refs/heads/main` out of `bot-only-pushes`'s `exclude` again, then `release.sh <pr>` finds no queue and merges directly.
 
 For `sala mq`: set `mode = "on"` in the host file with GitHub's queue disabled (and `shadow` first, below). `mode = "off"` is the instant fallback.
