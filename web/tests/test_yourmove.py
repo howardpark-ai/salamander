@@ -79,9 +79,15 @@ def run(coro):
 
 def test_parse_keeps_every_item_in_the_order_sent_with_the_strips_fields():
     rows = YM.parse({"items": [move(7), move(3, subject="  two   words "), move(5)]})
-    assert rows == [{"id": "item#7", "subject": "[x] move 7", "url": "https://tracker.example.test/t/7"},
-                    {"id": "item#3", "subject": "two words", "url": "https://tracker.example.test/t/3"},
-                    {"id": "item#5", "subject": "[x] move 5", "url": "https://tracker.example.test/t/5"}]
+    assert rows == [{"id": "item#7", "subject": "[x] move 7", "url": "https://tracker.example.test/t/7", "kind": "decision"},
+                    {"id": "item#3", "subject": "two words", "url": "https://tracker.example.test/t/3", "kind": "decision"},
+                    {"id": "item#5", "subject": "[x] move 5", "url": "https://tracker.example.test/t/5", "kind": "decision"}]
+
+
+def test_parse_says_each_rows_kind_from_its_ask_and_none_when_the_answer_has_no_ask():
+    no_ask = {k: v for k, v in move(3).items() if k != "ask"}
+    rows = YM.parse({"items": [move(1), move(2, ask=""), no_ask]})
+    assert [r.get("kind") for r in rows] == ["decision", "step", None], rows
 
 
 def test_parse_has_no_cap_at_twenty_or_a_hundred_items():
@@ -273,7 +279,7 @@ def test_the_strip_shows_all_seven_moves_where_the_feed_has_two(chat_app):
     stack.your_move = [move(i) for i in (7, 1, 6, 2, 5, 3, 4)]
     with TestClient(app) as c:
         d = chat(c, expect=[f"item#{i}" for i in (7, 1, 6, 2, 5, 3, 4)])
-    assert len(d["waiting"]) == 7 and d["waiting"][0] == {"id": "item#7", "subject": "[x] move 7", "url": "https://tracker.example.test/t/7"}
+    assert len(d["waiting"]) == 7 and d["waiting"][0] == {"id": "item#7", "subject": "[x] move 7", "url": "https://tracker.example.test/t/7", "kind": "decision"}
 
 
 def test_the_strip_is_not_capped_at_twenty_five_moves(chat_app):
@@ -312,6 +318,16 @@ def test_with_no_list_ever_read_the_strip_is_the_feeds(chat_app):
     with TestClient(app) as c:
         d = chat(c, expect=["item#1", "item#2"])
     assert [w["subject"] for w in d["waiting"]] == ["[x] feed 1", "[x] feed 2"]
+
+
+def test_the_feeds_rows_say_their_kind_from_their_needs(chat_app):
+    app, feed, stack = chat_app
+    owner = {"kind": "owner", "who": "Alex"}                     # the owner's move with nothing to decide: a step
+    feed["rows"] = [dict(r, mover=owner, needs=needs) for r, needs in zip(feed_rows(1, 2, 3), (["decision"], [], ["external"]))]
+    stack.your_move_reply = (500, "boom")
+    with TestClient(app) as c:
+        d = chat(c, expect=["item#1", "item#2", "item#3"])
+    assert [w.get("kind") for w in d["waiting"]] == ["decision", "step", "step"], d["waiting"]
 
 
 # ---------- the group's name: stackshot's own words for the strip ----------

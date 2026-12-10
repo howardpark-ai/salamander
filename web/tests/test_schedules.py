@@ -408,7 +408,7 @@ def test_the_api_carries_each_timers_own_project(box):
     box.add("brand-new", project=None)
     data = SCH.collect(box, now=NEXT)
     assert [by_name(data, n)["project"] for n in ("dusk-run.timer", "beta-feed-watch.timer", "brand-new.timer")] == ["projects/lamp", "beta/docs", None]
-    assert "groups" not in data and "group" not in by_name(data, "dusk-run.timer")   # no fixed list of groups: the category is the job's own
+    assert data["groups"] == [] and by_name(data, "dusk-run.timer")["group"] is None   # no fixed list of groups: only a job-groups file makes any
 
 
 def test_the_project_map_shows_a_units_project_as_another_and_unset_changes_nothing(box, monkeypatch):
@@ -449,7 +449,7 @@ def test_a_job_with_a_project_is_not_flagged_for_it(box):
 def test_the_code_holds_no_table_that_places_a_job():
     import inspect
     src = inspect.getsource(SCH)
-    assert "GROUP_RULES" not in src and "group_of" not in src and "fnmatch" not in src
+    assert "GROUP_RULES" not in src   # the groups and their patterns come from the machine's own job-groups.tsv, never from here
 
 
 @pytest.mark.parametrize("desc, name, want", [
@@ -1434,3 +1434,59 @@ def test_leaving_the_tab_stops_the_follow_up(served, browser):
     n = browser.evaluate(ASKED_JS)
     time.sleep(2.2)
     assert browser.evaluate(ASKED_JS) == n
+
+
+# ---- the two languages --------------------------------------------------------------------------------------------------
+
+def test_the_api_row_carries_the_schedule_as_data_and_the_owners_korean_description(box, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(box.tmp / "xdg"))
+    (box.tmp / "xdg" / "salamander").mkdir(parents=True)
+    (box.tmp / "xdg" / "salamander" / "job-descriptions.ko.tsv").write_text("told\tin korean\n", encoding="utf-8")
+    box.add("told")
+    box.add("untold")
+    data = SCH.collect(box, now=NEXT)
+    assert [by_name(data, n)["summary_ko"] for n in ("told.timer", "untold.timer")] == ["in korean", None]
+    assert by_name(data, "told.timer")["plain_parts"][0]["kind"] == "days"
+
+
+BOTH_JS = """Object.fromEntries([...document.querySelectorAll("#sc-body .sc-row")].map((r) => [r.dataset.job.replace(/\\.timer$/, ""),
+  { desc: r.querySelector(".sc-desctext").innerText, when: [...r.querySelector(".sc-c-when").children].map((d) => d.innerText) }]))"""
+
+
+def two_language_reading() -> dict:
+    """FAKE with what the server adds for Korean: each schedule as data, and a Korean description (made of code points) on two jobs."""
+    korean = "".join(map(chr, (0xC815, 0xB9AC, 0x20, 0xC791, 0xC5C5)))
+    parts = {"every 2 min": {"kind": "every", "n": 2, "unit": "min"}, "every 5 min": {"kind": "every", "n": 5, "unit": "min"},
+             "every Sunday at 04:40": {"kind": "days", "days": [6], "times": ["04:40"]},
+             "every minute, at :07": {"kind": "every", "n": 1, "unit": "min", "at": [":07"]},
+             "every day at 09:00": {"kind": "days", "days": list(range(7)), "times": ["09:00"]}}
+    timers = [{**t, "plain_parts": [parts[t["plain"]]], "summary_ko": korean if t["name"] in ("dusk-run.timer", "relay-cache.timer") else None}
+              for t in FAKE["timers"]]
+    return {**FAKE, "timers": timers, "fetchedAt": 1_000}
+
+
+@pytest.mark.parametrize("width, height", [(1280, 1100), (390, 2200)], ids=["desktop", "phone"])
+def test_the_section_reads_in_english_and_in_korean(served, browser, width, height):
+    reading = two_language_reading()
+    open_with_answers(served, browser, [reading], wide=False)
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": width < 760})
+    assert wait_for(browser, SEVEN)
+    english = browser.evaluate(BOTH_JS)
+    assert english["sala-watch"] == {"desc": "Run the watchdog: the queue, the heals and the post-boot report",
+                                     "when": ["every 2 min", "next today 23:30", "last yesterday 08:15"]}
+    assert english["dusk-run"]["desc"] == "Nightly cleanup cycle"
+    screenshot(browser, f"schedules-en-{width}.png")
+    browser.evaluate("SalaI18n.setLang('ko'); ''")
+    hangul = re.compile("[" + chr(0xAC00) + "-" + chr(0xD7A3) + "]")
+    assert wait_for(browser, "/[\\uac00-\\ud7a3]/.test(document.querySelector('#sc-body .sc-when-plain').innerText)")
+    korean = browser.evaluate(BOTH_JS)
+    for job, row in korean.items():
+        assert all(hangul.search(line) for line in row["when"]), (job, row)
+        assert not re.search(r"every|today|tomorrow|yesterday|never|running|failed", " ".join(row["when"])), (job, row)
+    assert hangul.search(korean["sala-watch"]["desc"])   # a job this repo ships: from the table
+    assert korean["dusk-run"]["desc"] == next(t["summary_ko"] for t in reading["timers"] if t["name"] == "dusk-run.timer")   # the owner's file
+    assert korean["alpha-feed-watch"]["desc"] == "Watch the demo feed"   # no Korean for it: the English stays
+    assert browser.evaluate("document.documentElement.scrollWidth") <= width
+    screenshot(browser, f"schedules-ko-{width}.png")
+    browser.evaluate("SalaI18n.setLang('en'); ''")
+    assert browser.evaluate(BOTH_JS) == english

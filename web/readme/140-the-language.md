@@ -6,7 +6,8 @@ colour (text and border), each with a tooltip naming its language in the page's 
 tooltips, the status and error lines the page itself words, relative ages ("5 min ago") and the dates in tooltips. Never
 translated: the chat (messages, tool names and output, the thinking and terminal text), session, project and machine names, paths and
 commands, and any text the server sends through (a queue note, an error reason from sala or stackshot, the Usage digest's
-sentences, the plan and lane names); those show as sent.
+sentences, the plan and lane names); those show as sent. The Schedules tab's times and job descriptions are the exception
+(*Schedules*, above).
 
 **Where the choice lives.** On the server, as the pref **`lang`** (`en` or `ko`, *Preferences* below), like the other settings, so the
 phone and the desktop agree. The page is served already in it: `index.html` and `terminal.html` carry `<html lang="{{lang}}">`, which the
