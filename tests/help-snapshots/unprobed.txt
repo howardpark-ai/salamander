@@ -1,2 +1,2 @@
 
-### verbs with no help path of their own (listed, not probed; their usage is the sala --help text above): adopt ci-poll close-shell config feedback follow forget-row heartbeat hook map provision ready reboot rename retire retire-machine snapshot spawn unpark update watch
+### verbs with no help path of their own (listed, not probed; their usage is the sala --help text above): adopt ci-poll close-shell config feedback follow forget-row heartbeat hook map merge-tally provision ready reboot rename retire retire-machine snapshot spawn unpark update watch
