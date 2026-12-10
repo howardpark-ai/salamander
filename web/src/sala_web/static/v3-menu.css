@@ -1,7 +1,7 @@
 /* The page's everyday menu (v3-menu.js). The server puts this sheet in the page (index.html, <!--v3-->), and every rule here sits under
    html[data-ui="v3"], so none can reach another page (the terminal's).
 
-   The sections of the sidebar's foot (Account, View, Settings, Advanced, and with Advanced on the Fleet tools), the Search row above the session list, then the version line (v3.css); the ⋯ menu under the bar keeps the open session's own Session and View boxes. The rules apply to both containers, and the ones near the end restyle the sidebar's foot (lines and icons, no boxes). A section is a small dim title over the one group that holds its rows;
+   The sections of the sidebar's foot (Account, View, Settings, Advanced, and with Advanced on the Fleet tools), the Search field under the sidebar's entries, then the version line (v3.css); the ⋯ menu under the bar keeps the open session's own Session and View boxes. The rules apply to both containers, and the ones near the end restyle the sidebar's foot (lines and icons, no boxes). A section is a small dim title over the one group that holds its rows;
    the gap between two titled sections is wider than the gap between two rows. Every row is at least 44 px high, so a tap lands at 390 px wide. The menu fits the
    window and scrolls inside itself where the window is shorter. The light and the dark colours of what is new here (the tooltip, the switch, the theme
    button, the language segment) are set below, for the system's scheme and for a choice made in the menu (<html data-theme>). */
@@ -12,6 +12,7 @@ html[data-ui="v3"] {
   --v3m-tip-bd: #3a3a3c;
   --v3m-btn-fg: #55544f;
   --v3m-btn-bd: #b8b7b1;
+  --v3m-field-bd: #8a8983;
   --v3m-seg-on-bg: #ffffff;
   --v3m-seg-on-fg: #1b1b1a;
   --v3m-seg-off-fg: #55544f;
@@ -26,6 +27,7 @@ html[data-ui="v3"] {
     --v3m-tip-bd: #c9c8c2;
     --v3m-btn-fg: #b9b8b3;
     --v3m-btn-bd: #6b6a66;
+    --v3m-field-bd: #75746f;
     --v3m-seg-on-bg: #3a3a3c;
     --v3m-seg-on-fg: #f4f4f2;
     --v3m-seg-off-fg: #b9b8b3;
@@ -40,6 +42,7 @@ html[data-ui="v3"][data-theme="dark"] {
   --v3m-tip-bd: #c9c8c2;
   --v3m-btn-fg: #b9b8b3;
   --v3m-btn-bd: #6b6a66;
+  --v3m-field-bd: #75746f;
   --v3m-seg-on-bg: #3a3a3c;
   --v3m-seg-on-fg: #f4f4f2;
   --v3m-seg-off-fg: #b9b8b3;
@@ -97,9 +100,17 @@ html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-link .v3-ck { flex: none; widt
 html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-link[aria-current="page"] { font-weight: 600; }
 html[data-ui="v3"] :is(#top-tools, #sidebar) a.v3-link[aria-current="page"] .v3-ck { visibility: visible; color: var(--link); }
 
-/* the search: the sidebar's form is the row itself, with no frame of its own */
-html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-search #side-search { flex: 1 1 auto; min-width: 0; margin: 0; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; }
-html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-search input#side-q { flex: 1 1 auto; width: 120px; min-width: 0; min-height: 42px; font-size: 16px; color: var(--text); background: transparent; border: 0; outline: none; }
+/* the search: one field, as wide as the sidebar's entries (v3-rail.css places it). The row is the field and draws its one edge (3:1 on the sidebar and on the
+   field's own ground); its magnifier is where an entry's icon is (x 20 to 40) and its words where an entry's are; the (?) sits inside its right end. The form and
+   the (?) are 44 px high, so they overlap the 1 px edge above and below */
+html[data-ui="v3"] #sidebar #v3-sec-search .v3-grp { border: 0; border-radius: 0; background: transparent; overflow: visible; }
+html[data-ui="v3"] #sidebar .v3-row.v3-search { gap: 0; padding: 0 0 0 calc(12px - 1px); border: 1px solid var(--v3m-field-bd); border-radius: 8px; background: var(--panel); }
+html[data-ui="v3"] #sidebar .v3-row.v3-search:has(#side-q:focus) { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: -1px; }
+html[data-ui="v3"] #sidebar .v3-search #side-search { flex: 1 1 auto; min-width: 0; margin: -1px 0; box-sizing: border-box; min-height: 44px; display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: transparent; }
+html[data-ui="v3"] #sidebar .v3-search #side-search svg { position: static; transform: none; flex: none; width: 20px; height: 20px; color: var(--muted); }
+html[data-ui="v3"] #sidebar .v3-search input#side-q { flex: 1 1 auto; width: 120px; min-width: 0; height: 44px; padding: 0; border-radius: 0; font-size: 16px; color: var(--text); background: transparent; border: 0; outline: none; }
+html[data-ui="v3"] #sidebar .v3-search input#side-q::placeholder { color: var(--muted); opacity: 1; }
+html[data-ui="v3"] #sidebar .v3-search .v3-tip-btn { margin: -1px 0; }
 
 /* theme: one icon button, 44 px to tap */
 html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-theme-btn {

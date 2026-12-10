@@ -73,7 +73,7 @@ def test_a_link_of_before_opens_its_view_at_the_view_s_address(served, browser, 
 def test_back_and_forward_walk_the_addresses_before_and_after_a_reload(served, browser):
     open_app(browser, served, "overview", width=1280)
     on_overview(hist(browser))
-    tap(browser, f"#sp-table a[href='s/{B}']")   # from the Overview the v3 sidebar draws no session rows: the Overview's own list is the way in
+    tap(browser, f"#sp-table a[href='s/{B}']")   # the Overview's table opens a session
     tap(browser, row(C))
     assert addresses(browser) == ["/overview", f"/s/{B}", f"/s/{C}"]
     in_session(back(browser), B)

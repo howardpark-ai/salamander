@@ -3,11 +3,11 @@
 A session sala put to sleep stays in the registry of the page, so the list that shows every agent of a project grew a row for each one
 that nobody is working with. The box above the list (`#list-show-sleeping` on the v3 page's Session list, Advanced; beside "Show all sessions", a pref
 kept by the server like it: `showSleeping`, off by default) leaves them out; checked, they come back in their usual places, marked sleeping. The
-open session never leaves the rail, which lists the default set; a project whose sessions all sleep leaves the list with them. The Overview is not
+open session counts as listed (the rule, in node); a project whose sessions all sleep leaves the list with them. The Overview is not
 the list: it lists every session whatever the box says.
 
-What a wrong answer costs: a sleeper the owner cannot find to wake (the box ignored, or the Overview dropping it too), the session he is
-looking at vanishing from under him when it is a sleeper, an empty project heading left in the list, a choice that is forgotten on
+What a wrong answer costs: a sleeper the owner cannot find to wake (the box ignored, or the Overview dropping it too),
+an empty project heading left in the list, a choice that is forgotten on
 reload or is not the same on the phone and the desktop. The list is drawn by a headless Chromium over `/`: from a stub of api/sessions
 for the projects (an all-sleeping one included), and from the app's own server for the Overview and the saved choice. api/prefs is the app's own."""
 
@@ -46,10 +46,9 @@ STUB = """(() => {
     return real(url, opts);
   };
 })();""" % {"at": SLEEP_AT}
-# v3's list of every session is the Session list (#list, Advanced); its rail (#v3-rail) shows the default list, the open session kept
+# v3's list of every session is the Session list (#list, Advanced)
 ROWS = "[...document.querySelectorAll('#list-rows .v3-list-row')].map((r) => r.dataset.key)"
 HEADS = "[...document.querySelectorAll('#list-rows .v3-list-head')].map((h) => h.textContent)"
-RAIL = "[...document.querySelectorAll('#v3-rail .v3-rail-row')].map((r) => r.dataset.key)"
 BOX = "(() => { const b = document.querySelector('#list-show-sleeping'); return b ? b.checked : null; })()"
 HEAD_OF = {"alpha": "example / alpha", "beta": "example / beta", "gamma": "example / gamma"}
 AWAKE = ["example-alpha-main", "example-alpha-ui", "example-gamma-main"]
@@ -159,16 +158,6 @@ def test_the_box_sits_beside_show_all_sessions_and_says_what_it_does(served, adv
     assert got["next"], got                                                # the same markup as the background agents' box, right under it
 
 
-def test_the_open_sleeper_stays_in_the_rail_while_it_is_open(served, advanced, browser):
-    """The rail (#v3-rail, Advanced) lists what the box leaves in by default, a sleeper only while it is open: it does not vanish under the owner."""
-    open_stub(browser, served, "#s=example-beta-nap2")
-    wait_rows(browser, ["example-alpha-main", "example-alpha-ui", "example-beta-nap2", "example-gamma-main"], rows=RAIL)   # not its sleeping neighbour
-    browser.evaluate("location.hash = '#s=example-alpha-nap'; ''")         # leaving it for another sleeper: the first goes, the new one stays
-    wait_rows(browser, ["example-alpha-main", "example-alpha-nap", "example-alpha-ui", "example-gamma-main"], rows=RAIL)
-    browser.evaluate("location.hash = '#sessions'; ''")                    # leaving it for the Overview: no session is open, so none stays
-    wait_rows(browser, AWAKE, rows=RAIL)
-
-
 def test_a_background_agent_is_still_hidden_by_its_own_box_and_the_two_boxes_agree(served, advanced, browser):
     open_stub(browser, served)
     wait_rows(browser, AWAKE)
@@ -223,11 +212,4 @@ def test_the_overview_lists_a_sleeper_the_session_list_leaves_out(slept, advance
     assert wait_for(browser, "[...document.querySelectorAll('#sp-table tr')].some(r => /sleeping/.test(r.textContent))", 10.0)
     assert len(browser.evaluate("[...document.querySelectorAll('#sp-table tr')].filter(r => /sleeping/.test(r.textContent)).map(r => 1)")) == 1
 
-
-def test_a_real_sleeper_that_is_open_stays_listed(slept, advanced, browser):
-    open_page(browser, slept, "#s=" + NAME)
-    assert wait_for(browser, "%s.includes(%s)" % (RAIL, json.dumps(NAME)), 10.0)   # the rail keeps the open sleeper, though the box is off
-    assert browser.evaluate(BOX) is False
-    browser.evaluate("location.hash = '#sessions'; ''")
-    assert wait_for(browser, "!%s.includes(%s)" % (RAIL, json.dumps(NAME)), 10.0)
 

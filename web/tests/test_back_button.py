@@ -417,7 +417,7 @@ def test_a_desktop_browser_pushes_a_view_per_entry_and_back_walks_the_sessions_v
     h = hist(browser)
     on_overview(h)
     assert not h["replace"], h
-    tap(browser, table(A))   # on the Overview v3's rail draws no session rows: its table opens a session
+    tap(browser, table(A))   # the Overview's table opens a session
     for name in (B, C):
         tap(browser, row(name))   # the sidebar is docked on a desktop: a row is a tap away
     h = hist(browser)
@@ -499,11 +499,11 @@ def test_a_phone_in_landscape_wider_than_the_drawer_layout_pushes_like_a_browser
     h = hist(browser)
     in_session(h, A)
     assert not h["replace"], h
-    tap(browser, "#v3-nav-sessions")   # below 1100 px v3's sidebar is the folded icon rail: its sessions icon opens it for this page
-    tap(browser, row(B))
+    tap(browser, "#sidebar a.v3-nav[href='overview']")   # below 1100 px v3's sidebar is the folded icon rail: the Overview is its icon
+    tap(browser, table(B))
     h = hist(browser)
     in_session(h, B)
-    assert h["entries"] == [f"#s={A}", f"#s={B}"], h
+    assert h["entries"] == [f"#s={A}", "#sessions", f"#s={B}"], h
 
 
 # ---------- links and rows ----------

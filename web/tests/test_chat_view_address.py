@@ -303,7 +303,7 @@ def test_the_first_paint_is_held_only_on_the_way_to_the_chat_view(hash_, reopens
 @pytest.mark.parametrize("plain, other", [(None, False), (False, False), (True, True)])
 def test_the_rail_counts_a_plain_chat_session_as_another_session(plain, other):
     sessions = [{"name": "front-1"}, {"name": "peer-1"}]
-    prog = (block(RAIL_JS, "rail-words") + f"const m = railModel({json.dumps(sessions)}, {{configured: true, session: 'front-1', name: 'Ada'}}, 'front-1', true, null, {json.dumps(plain)});"
+    prog = (block(RAIL_JS, "rail-words") + f"const m = railModel({json.dumps(sessions)}, {{configured: true, session: 'front-1', name: 'Ada'}}, 'front-1', true, {json.dumps(plain)});"
             "console.log(JSON.stringify(m.other));")
     assert node(prog) is other
 
@@ -314,10 +314,9 @@ def test_the_page_asks_for_every_turn_wherever_it_reads_the_chat_session_s_threa
         assert re.search(r"withPlain\(`" + re.escape(read) + r"`", app), read
     assert app.count("plainFlag()") >= 4, "loadOlder and loadNewer add it to the cursor reads"
     assert 'return chatViewShown(s, V3, ' not in app and "chatViewShown(s, V3," in app
-    # the sidebar entry, the rail's row, the menu's Chat row and the closed view's fallback all name the chat view
+    # the sidebar entry, the menu's Chat row and the closed view's fallback all name the chat view
     assert 'SalaAddress.path("#chat")' in app
     assert '"#chat"' in (A.STATIC / "v3-advanced.js").read_text() and 'addr.path(chat ? "#chat" : "")' in RAIL_JS.read_text(), "the sidebar's Chat link and wordmark"
-    assert '"#chat" : "#s="' in RAIL_JS.read_text()
 
 
 # ── the default view of a bare launch ────────────────────────────────────────
