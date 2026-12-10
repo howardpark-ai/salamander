@@ -67,21 +67,9 @@ session, so a count on a session you are not in can take up to 10 s to appear, a
 goes away on this device at its next poll, or when the page comes back into view. Opening or leaving a session posts even
 when the page's last poll showed it read, since a reply may have landed since. `tests/test_unread_count.py`
 
-**The Unread entry** sits under Overview (`#side-unread`, a button: a filter icon, "Unread" and the count pill). The pill is the total of the counts the
-rows show (the same `unread_count`, so the open session's replies and every background agent's are not in it; above 9 it reads 9+; none at zero).
-A tap turns **Unread only** on and the entry reads "Unread only" and takes the selected look (`aria-pressed` carries the state); a second tap turns it off. The
-drawer stays open on a phone: the entry opens no page. While it is on, the list holds only the agents with an unread reply, under their project
-and scope headings, and these rules apply:
-
-- **The open agent stays** in the list until the owner leaves it, though opening it read its replies (without that its row would vanish under the pointer). It shows no count.
-- **Headings read as open**: a folded project or scope is drawn open so an unread reply is never behind a fold. The saved folds (`collapsed`) are not changed (a tap
-  on a heading does nothing while the filter is on), so each one comes back when the filter is turned off.
-- **Background agents never show**, even with "Show all sessions" on, because they never have a count (an open one stays, like any open agent).
-- **Nothing unread** reads "Nothing unread" in the list (under the open agent's row, when one is open).
-
-The on/off is the pref `unreadOnly` (*Preferences*, below), kept on the server like "Show all sessions", so the phone and the desktop agree and a reload keeps it. The rules are
-pure functions in `shared.js` (`unreadOfSession`, `unreadTotal`, `unreadKept`, between the `<unread-words>` markers) that `app.js` calls and
-`tests/test_unread_filter.py` runs in node; the same file drives a headless Chromium over `/`, at a phone's and a desktop's width.
+**There is no unread filter on screen.** The sidebar lists no session, so the page does not draw the old **Unread** entry or its "Unread only" filter. The
+server still accepts and keeps the pref `unreadOnly` (*Preferences*, below). The filter's rules are still pure functions in `shared.js`
+(`unreadOfSession`, `unreadTotal`, `unreadKept`, between the `<unread-words>` markers), which `tests/test_unread_filter.py` runs in node.
 
 Above the list, **Overview** opens in the main area in place of a session (`/overview`; a session is
 `/s/<name>`; what Back, Forward and a reload do with them is under *Back*): every live session's role, surface, status, model, effort and lane
@@ -119,7 +107,7 @@ agent answers its owner: `sala`, or `slack` (in the accent colour) for a row the
 `static/icons/icon-192.png`, and the Slack logo, `static/icons/slack-logo.svg`, a trademark of Slack Technologies, LLC, kept with its notice in
 `static/icons/NOTICE.md`; decorative, the word beside it says it and is still the sort key); a back agent and a row with no role show a bare dash, with no
 icon (a phone's card leaves the dash out). The Role column shows the role word as it is (`front`, `back`), which keeps it narrow; grouped by Role, the headings say `front agent` and `background agent`. A click or a tap anywhere on a row or a card
-opens its session. Above the table, **Group by** has four buttons, Status, Lane, Role and Project, a toggle group (`aria-pressed`): a lit one
+opens its session, and every part of it is a link, so a middle-click and "open in new tab" work there too (each cell's link carries the cell's tooltip). Above the table, **Group by** has four buttons, Status, Lane, Role and Project, a toggle group (`aria-pressed`): a lit one
 clicked again is the plain list, which is the default. A group is a heading row, a button (`aria-expanded`) with a chevron, the group's name and its count; it
 folds and unfolds its rows, an empty group is left out, the header's sort works inside each group; each count is of the group's rows, folded or not. The order is fixed: by Status needs input, working, shell, idle, sleeping; by Lane the lane cards' order (the saved `laneOrder` included, a lane with
 no card last), named as the Lane column names it; by Role front, back, any other word, then "no role"; by Project the projects as `api/sessions` groups them, each headed "<scope> / <project>" (the scope left out where it only repeats the project), in the saved `scopeOrder` and `groupOrder`, with
@@ -398,13 +386,10 @@ Every pid-keyed route (`/api/s/<pid>/...`) finds nothing at pid 0, and spend, us
   lane: the lane's own `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` id when it pins one (the AWS lanes), else the catalog of the `claude` a wake starts. A sleeper
   never reads *version unknown* or an unknown lane; a sala that cannot answer (missing, older, slow) leaves the cells as sala's record and the transcript
   give them. `tests/test_wake_plan.py`.
-- **The sidebar leaves sleepers out unless "Show sleeping sessions" is checked.** The box sits under the list, right under "Show all sessions"
-  (`#show-sleeping`, the same markup), and is the pref `showSleeping` (*Preferences*, below): kept on the server so the phone and the desktop
-  agree and a reload keeps it, off by default. Off, a sleeping session has no row, and a project whose sessions all sleep has no heading
-  either; the session that is open stays listed (and its project with it) until the owner leaves it, so the open one never vanishes. On, the
-  sleepers are back in their usual places, marked sleeping as above. The Overview is not the sidebar and lists every session either way.
-  The rule is `sleepersKept` in `shared.js` (between the `<sleeping-words>` markers), which `app.js` applies to each project's rows after
-  the "Show all sessions" rule and `tests/test_hide_sleeping.py` runs in node; the same file drives a headless Chromium over `/`.
+- **The Agents tab lists every sleeper.** There is no "Show sleeping sessions" box: the sidebar lists no session. The server still accepts and
+  keeps the pref `showSleeping` (*Preferences*, below), and the table ignores it. The old list's rule, `sleepersKept` in `shared.js` (between the
+  `<sleeping-words>` markers), is still there; `tests/test_hide_sleeping.py` runs it in node and drives a headless Chromium to check that the
+  table lists a sleeper with the pref off.
 - **Opening one shows its conversation and wakes nothing; a message wakes it ("Wake on send").** Selecting a sleeper (a tap in the sidebar, an
   Overview link, `/s/<name>`) draws its transcript like a live session's chat, read from the file on disk by `GET /api/sleeping/<name>/transcript`
   (below); reading is free. A band above the composer (`#sleep-band`) says *asleep since ... Sending a message wakes it, and the message goes in

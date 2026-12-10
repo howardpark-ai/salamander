@@ -208,6 +208,24 @@ function sessionRow(r) {
   );
   return tr;
 }
+// A row of the Agents table is a link wherever it is pressed, so a middle-click and "open in new tab" work anywhere on it. The name's link is stretched over
+// its own cell (over the whole card when the table is folded: index.html), and each other cell gets a link of its own, which takes over the cell's tooltip
+// because it lies on top of the words that have it. One link stretched over the table row would not do: some Safari versions ignore `position` on a row.
+function agentRow(r) {
+  const tr = sessionRow(r);
+  const href = tr.querySelector("a").getAttribute("href");
+  for (const cell of [...tr.children].slice(1)) {
+    const a = document.createElement("a");
+    a.className = "ag-hit";
+    a.href = href;
+    a.tabIndex = -1;   // the name is the row's one stop for the keyboard and a screen reader
+    a.setAttribute("aria-hidden", "true");
+    const tip = cell.querySelector("[title]");
+    if (tip) a.title = tip.title;
+    cell.append(a);
+  }
+  return tr;
+}
 // A table here never scrolls sideways, at any width (the owner's rule; web/tests/test_table_width.py holds it). At a phone's width, and at any width where the
 // columns do not fit their box, the box gets .fold and CSS (index.html, "Agents as cards") draws each row as a card, which wraps; otherwise the columns stand.
 // The table is measured with the fold off (its own width: its columns' nowrap text, or the box's when they are narrower), and the check is made again when
@@ -289,7 +307,7 @@ function groupBody(by, g, projects) {
   c.colSpan = 8;
   tr.append(c);
   tb.append(tr);
-  if (open) tb.append(...g.rows.map(sessionRow));
+  if (open) tb.append(...g.rows.map(agentRow));
   return tb;
 }
 for (const b of document.querySelectorAll("#ag-bar [data-by]")) {
@@ -321,7 +339,7 @@ function renderTable(table) {
   if (by && rows.length) table.append(...agentGroups(rows, by, sp.laneIds, projects, sp.key !== null).map((g) => groupBody(by, g, projects)));
   else {
     const body = document.createElement("tbody");
-    body.append(...rows.map(sessionRow));
+    body.append(...rows.map(agentRow));
     if (!rows.length) body.append(emptyRow(tl("ov.row.noSessions")));
     table.append(body);
   }
@@ -356,15 +374,6 @@ async function load() {
     renderNote();
   }
 }
-
-// A click anywhere on an agent's row opens its session, as its name does. A link or a button keeps its own click, and a drag that selected text opens nothing.
-// The click is handed to the name's link with its modifier keys, so Ctrl or Cmd still asks for a new tab.
-document.getElementById("sp-table").addEventListener("click", (e) => {
-  const tr = e.target.closest("tbody tr:not(.ag-g)");
-  if (!tr || e.target.closest("a, button") || String(getSelection())) return;
-  const link = tr.querySelector("td:first-child a");   // none in the "no sessions" row
-  if (link) link.dispatchEvent(new MouseEvent("click", e));
-});
 
 // a header click sorts by that column, a second reverses it, a third goes back to the sidebar's order
 for (const th of document.querySelectorAll("#sp-table th")) {

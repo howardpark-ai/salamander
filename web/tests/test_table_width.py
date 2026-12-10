@@ -105,7 +105,7 @@ def check(m: dict, where: str) -> None:
     assert m["wrap"]["overflowX"] in ("clip", "hidden", "visible"), f"{where}: the box scrolls ({m['wrap']['overflowX']})"   # never auto or scroll
 
 
-AGENTS_READY = "document.querySelectorAll('#sp-table tbody tr td a').length === %d"
+AGENTS_READY = "document.querySelectorAll('#sp-table tbody tr td:first-child a').length === %d"
 LANE_READY = "document.body.classList.contains('lane-open') && document.querySelectorAll('#ld-table tbody tr td a').length === %d"
 
 

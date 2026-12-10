@@ -188,11 +188,9 @@
 #overview-pane .sp-wrap.fold #sp-table tr.ag-g { display: block; padding: 0; background: var(--selected); }
 #overview-pane .sp-wrap.fold #sp-table tr.ag-g td { display: block; }
 #overview-pane .sp-wrap.fold #sp-table .ag-gh { min-height: 40px; padding-block: 8px; }
-/* on a phone the whole card opens its session, not the name alone: the name's link is stretched over the card */
-@media (max-width: 760px) {
-  #overview-pane .sp-wrap.fold #sp-table tr:not(.ag-g) { position: relative; min-height: 48px; }
-  #overview-pane .sp-wrap.fold #sp-table tr:not(.ag-g) > td:first-child a::after { content: ""; position: absolute; inset: 0; }
-}
+/* the whole card opens its session, not the name alone: the name's stretched link (sessions.css) takes the card as its box */
+#overview-pane .sp-wrap.fold #sp-table tr:not(.ag-g) { position: relative; }
+@media (max-width: 760px) { #overview-pane .sp-wrap.fold #sp-table tr:not(.ag-g) { min-height: 48px; } }
 
 /* the one leftover: the model tag's inner outline */
 #overview-pane .sp-tag[class*="fam-"] { box-shadow: none; }

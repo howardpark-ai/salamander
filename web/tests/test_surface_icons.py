@@ -112,7 +112,8 @@ def test_one_helper_builds_the_cell_for_the_table_and_the_lane_page_and_the_card
     assert re.search(r"tr\.append\(\s*td\(link\),[^;]*?surfaceCell\(r\),", JS, re.S)
     assert JS.count("slack-logo.svg") == 1 and JS.count("icon-192.png") == 1 and JS.count("document.createElement(\"img\")") == 1
     # the lane page's table is drawn by the same row function, and the cards are the same cells under .fold
-    assert JS.count(".map(sessionRow)") >= 3   # the grouped Agents table, the plain one, the lane page's
+    assert "const tr = sessionRow(r);" in JS and JS.count(".map(agentRow)") == 2   # the grouped Agents table and the plain one, which add the cells' links
+    assert JS.count(".map(sessionRow)") == 1                                         # the lane page's
 
 
 def test_the_cell_is_a_flex_row_on_the_grid_with_an_icon_that_does_not_shrink_and_a_word_that_keeps_its_ellipsis():

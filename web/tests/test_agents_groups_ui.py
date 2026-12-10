@@ -8,16 +8,19 @@ Held here: no Project column and the project as the name's tooltip ("unregistere
 agent and a dash for a back agent and a row with no role, slack in the accent colour; the plain list is the default; each button groups in its order with
 the rows' counts, a lit button clicked again is the plain list; a heading is a button that says aria-expanded and folds its rows, the fold is saved; the
 header's sort works inside each group; a saved grouping and its folds are drawn on load; the lane groups follow the lane cards' order; on a phone the
-rows are cards, the headings are full-width and at least 40px high, and so are the group buttons. All names are invented.
+rows are cards, the headings are full-width and at least 40px high, and so are the group buttons; at every width each part of a row is a link to its
+session, so a middle-click away from the name opens it in a new tab. All names are invented.
 """
 
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
 from helpers_board_items_ui import wait_for
+from helpers_search_ui import page_targets
 from helpers_agents_groups_ui import open_agents, puts, row, ROWS  # noqa: F401 (row used only as fixtures)
 
 
@@ -173,9 +176,51 @@ def test_a_click_anywhere_on_a_row_opens_its_session_and_a_heading_or_a_column_d
     got = browser.evaluate("""(() => { const tr = [...document.querySelectorAll('#sp-table tbody tr')].find((x) => x.textContent.includes('example-beta-main'));
       tr.scrollIntoView({ block: 'center' });
       const r = tr.querySelector('.sp-stext').getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      const name = !!hit.closest('a'), cursor = getComputedStyle(hit).cursor; hit.click(); return { name, cursor }; })()""")
+      const name = hit === tr.querySelector('td:first-child a'), cursor = getComputedStyle(hit).cursor; hit.click(); return { name, cursor }; })()""")
     assert got == {"name": False, "cursor": "pointer"}, got
     assert wait_for(browser, "SalaAddress.here() === '#s=example-beta-main'", 10.0), browser.evaluate("[location.href, document.body.className]")
+
+
+# the row of example-beta-main, and under each of its cells (middle and two corners) and the row's own four corners: where the link there leads (null: no
+# link), which is what a middle-click and the browser's "open in new tab" act on
+ROW = "[...document.querySelectorAll('#sp-table tbody tr')].find((x) => x.textContent.includes('example-beta-main'))"
+UNDER = """(() => { const tr = %s; tr.scrollIntoView({ block: 'center' });
+  const t = tr.getBoundingClientRect();
+  const points = [...tr.children].map((c) => c.getBoundingClientRect()).filter((r) => r.width)
+    .flatMap((r) => [[r.left + r.width / 2, r.top + r.height / 2], [r.left + 2, r.top + 2], [r.right - 3, r.bottom - 3]]);
+  points.push([t.left + 2, t.top + 2], [t.right - 3, t.top + 2], [t.left + 2, t.bottom - 3], [t.right - 3, t.bottom - 3]);
+  return points.map(([x, y]) => { const a = document.elementFromPoint(x, y).closest('a[href]'); return a ? a.getAttribute('href') : null; }); })()""" % ROW
+
+
+@pytest.mark.parametrize("width, rows, folded", [pytest.param(1280, ROWS, False, id="table"), pytest.param(900, [LONG, *ROWS], True, id="cards"), pytest.param(390, ROWS, True, id="phone")])
+def test_every_part_of_a_row_links_to_its_session_and_a_middle_click_away_from_the_name_opens_a_new_tab(served, advanced, browser, width, rows, folded):
+    open_agents(browser, served, rows=rows, width=width)
+    assert browser.evaluate("document.querySelector('#sp-table').parentElement.classList.contains('fold')") is folded
+    under = browser.evaluate(UNDER)
+    assert set(under) == {"s/example-beta-main"}, under
+    x, y = browser.evaluate("(() => { const r = %s.querySelector('.sp-stext').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" % ROW)
+    before, here = set(page_targets(browser)), browser.evaluate("location.href")
+    new = []
+    try:
+        for kind in ("mousePressed", "mouseReleased"):
+            browser.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "middle", "clickCount": 1})
+        end = time.time() + 10
+        while time.time() < end and not new:
+            new = [i for i in page_targets(browser) if i not in before]
+            time.sleep(0.1)
+        assert new, "a middle-click on the status opened no new tab"
+        assert browser.evaluate("location.href") == here
+    finally:
+        for tid in new:
+            browser.call("Target.closeTarget", {"targetId": tid})
+
+
+def test_a_cells_link_carries_the_cells_tooltip_and_is_not_a_keyboard_stop(served, advanced, browser):
+    open_agents(browser, served)
+    got = browser.evaluate("""[...%s.children].slice(1).map((c) => { const a = c.querySelector('a.ag-hit'), said = c.querySelector('[title]:not(a)');
+      return { tip: said ? said.title : '', link: a.title, tab: a.tabIndex, hidden: a.getAttribute('aria-hidden') }; })""" % ROW)
+    assert len(got) == 7 and any(c["tip"] for c in got), got
+    assert all(c["link"] == c["tip"] and c["tab"] == -1 and c["hidden"] == "true" for c in got), got
 
 
 def test_on_a_phone_a_tap_anywhere_on_a_card_lands_on_its_sessions_link(served, advanced, browser):

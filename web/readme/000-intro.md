@@ -29,8 +29,8 @@ scroll and border) drawn over the page with a light shadow; a pinned one still d
 bar. A phone keeps its drawer: the toggle in the title bar, the header with the close button at the drawer's top, none of it fixed.
 The toggle's tooltip says "Show sidebar" (closed) or "Hide sidebar".
 
-A claude.ai-like web UI for the Claude Code sessions running in tmux on this machine: a session list grouped by
-project, each session's transcript rendered as a chat, its tmux pane in a Terminal tab (the existing ttyd at
+A claude.ai-like web UI for the Claude Code sessions running in tmux on this machine: every session in one table (the
+Overview's Agents tab, shown with the Advanced switch on, which can group them by project), each session's transcript rendered as a chat, its tmux pane in a Terminal tab (the existing ttyd at
 <sala's address>/tty/), and a composer that types a message (with pasted images and files) into the session's pane.
 
 It lives under `web/` of the salamander repo (`~/salamander/web` on the machine) and is changed and deployed the way
