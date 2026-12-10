@@ -23,6 +23,7 @@ STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) (.*)$")
 START = re.compile(r"^release of PR #(\d+) starts in \S+ \((\S+)\)")
 MERGED = re.compile(r"^merged(?: by GitHub's merge queue as \S+.*)?$")
 GH_TIMEOUT = 60
+NO_TIME = object()   # read_log's answer for a log with no timestamp line
 
 
 class Pr:
@@ -57,7 +58,7 @@ def read_log(path, n):
                 merged = ts
     ready = ready or first
     if ready is None:
-        return None
+        return NO_TIME
     pr = Pr(n, repo, parse_ts(ready))
     if merged:
         pr.merged = parse_ts(merged)
@@ -84,6 +85,7 @@ def gh_state(pr):
 
 def load(releases, jobs=8):
     prs = []
+    notime = 0
     for name in sorted(os.listdir(releases)):
         m = re.fullmatch(r"pr-(\d+)\.log", name)
         if not m:
@@ -92,12 +94,14 @@ def load(releases, jobs=8):
             pr = read_log(os.path.join(releases, name), int(m.group(1)))
         except OSError:
             continue
-        if pr:
+        if pr is NO_TIME:
+            notime += 1
+        elif pr:
             prs.append(pr)
     need = [p for p in prs if p.merged is None]
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as ex:
         list(ex.map(gh_state, need))
-    return prs
+    return prs, notime
 
 
 def kst_day(t):
@@ -148,7 +152,8 @@ def main(argv):
         print("salamander merge-tally: no release logs in %s" % releases, file=sys.stderr)
         return 1
     today = dt.datetime.now(KST).date()
-    prs = load(releases)
+    prs, notime = load(releases)
+    bad = sum(1 for p in prs if p.unresolved)
     if a.append_yesterday:
         day = today - dt.timedelta(days=1)
         out = os.path.join(state, "merge-tally.tsv")
@@ -156,6 +161,9 @@ def main(argv):
         if any(l.startswith(day.isoformat() + "\t") for l in have.splitlines()):
             print("merge-tally: %s is already in %s" % (day, out))
             return 0
+        if bad:
+            print("merge-tally: gh could not answer for %d PR(s) whose log has no merged line; no row written for %s, so a wrong waiting count is not kept" % (bad, day), file=sys.stderr)
+            return 1
         _, r, m, w = tally(prs, day, day)[0]
         with open(out, "a") as f:
             if not have:
@@ -167,7 +175,8 @@ def main(argv):
     print("%-12s %6s %7s %8s" % ("day (KST)", "ready", "merged", "waiting"))
     for d, r, m, w in rows:
         print("%-12s %6d %7d %8d%s" % (d, r, m, w, "  (today, so far)" if d == today else ""))
-    bad = sum(1 for p in prs if p.unresolved)
+    if notime:
+        print("note: %d log(s) with no time were left out" % notime)
     if bad:
         print("note: gh could not answer for %d PR(s) whose log has no merged line; they count as still waiting" % bad)
     print(verdict(prs, rows, today))

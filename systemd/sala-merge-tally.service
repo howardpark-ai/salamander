@@ -7,5 +7,6 @@ OnFailure=sala-job-failed@%n.service
 
 [Service]
 Type=oneshot
-ExecStart=%h/salamander/.claude/worktrees/agent-ad3c2460d1f7d0190/bin/salamander merge-tally --append-yesterday
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/salamander/bin/salamander merge-tally --append-yesterday
 ExecStopPost=-%h/salamander/bin/salamander job alert ok %n

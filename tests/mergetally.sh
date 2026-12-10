@@ -74,6 +74,16 @@ echo "== read-only, and a short window"
 out=$(mt 2>&1); [ "$(grep -c '^20' <<<"$out")" = 7 ] && ok "default: seven days" || bad "default window: $out"
 out=$(mt --days 1 2>&1); [ "$(grep -c '^20' <<<"$out")" = 1 ] && has "$out" "no finished day in the window yet" && ok "one day is today alone: no verdict" || bad "days 1: $out"
 
+echo "== --append-yesterday with gh failing: no row, non-zero, no file"
+out=$(mt --append-yesterday 2>&1); rc=$?
+[ "$rc" != 0 ] && [ ! -e "$STATE/merge-tally.tsv" ] && has "$out" "gh could not answer" && ok "gh fails for PR 5: nothing written, exit $rc, reason on stderr" || bad "refuse rc=$rc out=$out"
+echo '{"mergedAt":"0001-01-01T00:00:00Z","closedAt":"0001-01-01T00:00:00Z","state":"OPEN"}' > "$FAKE_DIR/gh.5"
+
+echo "== a log with no time is left out, with a note"
+echo "no stamp here" > "$REL/pr-8.log"
+out=$(mt --days 2 2>&1); has "$out" "note: 1 log(s) with no time were left out" && ok "the timestamp-less log is named in a note" || bad "no note: $out"
+rm -f "$REL/pr-8.log"
+
 echo "== --append-yesterday"
 out=$(mt --append-yesterday 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(cat "$STATE/merge-tally.tsv")" = "$(printf 'day\tready\tmerged\twaiting\n%s\t2\t1\t3' "$D1")" ] && ok "the header and yesterday's row" || bad "append rc=$rc out=$out file=$(cat "$STATE/merge-tally.tsv" 2>&1)"
