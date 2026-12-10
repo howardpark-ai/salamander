@@ -408,7 +408,7 @@ def test_the_api_carries_each_timers_own_project(box):
     box.add("brand-new", project=None)
     data = SCH.collect(box, now=NEXT)
     assert [by_name(data, n)["project"] for n in ("dusk-run.timer", "beta-feed-watch.timer", "brand-new.timer")] == ["projects/lamp", "beta/docs", None]
-    assert "groups" not in data and "group" not in by_name(data, "dusk-run.timer")   # no fixed list of groups: the category is the job's own
+    assert data["groups"] == [] and by_name(data, "dusk-run.timer")["group"] is None   # no fixed list of groups: only a job-groups file makes any
 
 
 def test_the_project_map_shows_a_units_project_as_another_and_unset_changes_nothing(box, monkeypatch):
@@ -449,7 +449,7 @@ def test_a_job_with_a_project_is_not_flagged_for_it(box):
 def test_the_code_holds_no_table_that_places_a_job():
     import inspect
     src = inspect.getsource(SCH)
-    assert "GROUP_RULES" not in src and "group_of" not in src and "fnmatch" not in src
+    assert "GROUP_RULES" not in src   # the groups and their patterns come from the machine's own job-groups.tsv, never from here
 
 
 @pytest.mark.parametrize("desc, name, want", [

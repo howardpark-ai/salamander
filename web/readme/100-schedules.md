@@ -30,8 +30,30 @@ answers without sudo (`scope` in the API); otherwise the tab says they were left
 (the schedule, the next run and the last run), **Lane**. A heading is a button that sorts the table by its column; a second click on the same heading reverses it (the
 arrow beside the heading, and `aria-sort` on it, show which way). The default is **Category, then Job A-Z**. A tie (two jobs with the same
 value in the sorted column) falls back to the category order and then the job's name, whichever way the sort runs; a job with nothing in the
-sorted column (no category, no next run, no last run, no lane) comes last in both directions. There are no groups and nothing folds or
-drags; the saved preferences `scheduleOrder` and `scheduleFolded` are gone (a `PUT api/prefs` with them is refused).
+sorted column (no category, no next run, no last run, no lane) comes last in both directions. Without a job-groups file (below)
+there are no groups and nothing folds. Nothing drags, and the saved preferences `scheduleOrder` and `scheduleFolded` are gone (a
+`PUT api/prefs` with them is refused).
+
+**Groups** are yours to define, in `~/.config/salamander/job-groups.tsv`. Fields are separated by one tab, and `#` starts a comment
+line. An invented example (`<TAB>` stands for the tab):
+
+```
+# @group <TAB> title <TAB> Korean title (optional). These lines set the order of the groups.
+@group<TAB>Website
+@group<TAB>Backups
+# pattern <TAB> title. A shell pattern on the job's name without .timer; the first line that matches wins.
+site-backup<TAB>Backups
+site-*<TAB>Website
+*-backup<TAB>Backups
+```
+
+With the file, the table lists the jobs under a heading per group, in the `@group` lines' order (a group only a pattern names comes
+after them), and a job no pattern matches is under **Other**, last. A group with no job is not shown. A heading shows how many jobs
+the group holds and, when any of them failed, *N failed*; clicking it opens or closes the group. A group with a failed job starts
+open and the others closed; with **Flagged only** on, every group that has a flagged job starts open. **Expand all** opens every
+group (**Collapse all** once they are). What you opened or closed stays through a refresh until the page is reloaded. Inside a
+group, failed jobs come first and then Job A-Z; a click on a column heading sorts inside each group by that column instead. The
+file is read with each reading of the timers, so an edit shows on the next Reload (API: `groups`, and `group` on each timer).
 
 **The Category is the job's own project**. It is the `X-Project=<scope/project>` line in the **service** unit's `[Unit]` section
 (`schedules.py` `model_project`, API field `project`, `null` when absent), stored as the label an agent's name tooltip on the Agents tab shows

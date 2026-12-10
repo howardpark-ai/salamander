@@ -65,6 +65,21 @@
   border-color: color-mix(in srgb, var(--lane) 60%, transparent); background: color-mix(in srgb, var(--lane) 12%, transparent); }
 #ov-schedules .sc-empty { color: var(--faint); text-align: center; padding: 24px 12px; margin: 0; }
 
+/* a group's heading row (only when the machine has a job-groups file): the whole row is the button that folds it */
+#ov-schedules .sc-table tbody tr.sc-gh td { padding: 0; background: var(--hover); box-shadow: none; }
+#ov-schedules .sc-gh button { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; width: 100%; min-height: 42px; padding: 8px 12px;
+  border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+#ov-schedules .sc-gh button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+#ov-schedules .sc-gh-arrow { width: 1em; color: var(--muted); }
+#ov-schedules .sc-gh-n { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+#ov-schedules .sc-gh-failed { height: 20px; line-height: 18px; padding: 0 8px; border: 1px solid var(--error); border-radius: 999px; background: var(--error-bg);
+  color: var(--error); font-size: 12px; white-space: nowrap; }
+#ov-schedules .sc-all { min-height: 32px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text);
+  font: inherit; font-size: 13px; cursor: pointer; }
+#ov-schedules .sc-all:hover { background: var(--hover); }
+#ov-schedules .sc-all:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#ov-schedules .sc-all[hidden] { display: none; }
+
 /* the crontab lines under the table: a plain table (a card a line on a phone) */
 #ov-schedules .sc-sec { margin-top: 24px; }
 #ov-schedules .sc-sec[hidden] { display: none; }
@@ -89,6 +104,7 @@
   #ov-schedules :is(.sc-table, .sc-simple) tbody tr { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); margin-bottom: 8px; padding: 8px 0; }
   #ov-schedules :is(.sc-table, .sc-simple) tbody tr.sc-flagged { border-left: 3px solid var(--busy); }
   #ov-schedules .sc-table tbody tr.sc-flagged td:first-child { box-shadow: none; }
+  #ov-schedules .sc-table tbody tr.sc-gh { padding: 0; overflow: hidden; }
   #ov-schedules :is(.sc-table, .sc-simple) td { border-bottom: 0; padding: 4px 12px; white-space: normal; min-width: 0; }
   #ov-schedules .sc-simple td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
   /* a job card: the name and its Category chip lead, then what it does, the three When lines (labelled once) and the lane */

@@ -7,7 +7,9 @@
    the category order, then the job's name, whichever way the sort runs, and a row with nothing in the sorted column (no category, no
    next run) comes last in both directions. The Category is the job's own project, the `project` the API reads from its unit file
    (X-Project=, set by `sala job add --project`): this file holds no table that places a job, and a job with no project shows "—" and
-   is flagged "no project". There is no standing timer: the tab asks when it opens (app.js calls schedules.start()) and when Reload is
+   is flagged "no project". When the API names groups (`groups`, from the machine's own job-groups.tsv) the jobs are listed under a
+   heading per group that folds, in the file's order, the unmatched ones under "Other" at the end: a group with a failed job starts
+   open and the others closed, and with no sort picked the failed jobs lead their group, then Job A-Z. There is no standing timer: the tab asks when it opens (app.js calls schedules.start()) and when Reload is
    pressed; the server answers with its last reading at once and reads again behind it, so the page asks again a few times while the
    answer says `refreshing` (load, below) and draws the new reading when it lands. On a phone the rows are cards (schedules.css) and a sort menu above them does the heading's work.
    `el`, `apiFetch` and `laneLabel` come from app.js and shared.js (used at call time). Everything else stays in this closure. */
@@ -18,7 +20,10 @@ const flagWord = (code) => (Object.hasOwn(FLAG_KEYS, code) ? tl(FLAG_KEYS[code])
 const COLUMN_COUNT = 5;   // Job | Category | What it does | When | Lane (the headings are the page's static markup)
 const SORT_OPTIONS = [["name", "ui.sc.job"], ["category", "ui.sc.category"], ["desc", "ui.sc.whatItDoes"], ["next", "sch.sort.next"], ["last", "sch.sort.last"], ["lane", "common.lane"]];   // the phone's sort menu
 const DEFAULT_KEY = "category";
-const sc = { data: null, error: null, flaggedOnly: false, active: false, seq: 0, key: DEFAULT_KEY, dir: 1, timer: 0, tries: 0 };
+/* key null: no sort picked yet. open: the headings the reader has clicked (group title, "" for Other) -> open or not */
+const sc = { data: null, error: null, flaggedOnly: false, active: false, seq: 0, key: null, dir: 1, timer: 0, tries: 0, open: new Map() };
+const grouped = () => !!(sc.data && sc.data.groups && sc.data.groups.length);
+const sortKey = () => sc.key || (grouped() ? "name" : DEFAULT_KEY);
 const $in = (sel) => document.querySelector("#ov-schedules " + sel);
 /* an error is kept as its key and values, not as text, so it is worded again when the language changes; `status` is an HTTP status the
    page words itself, `error` a text from the server or the browser, shown as it is */
@@ -98,8 +103,53 @@ function sortJobs(list, key = DEFAULT_KEY, dir = 1) {
   });
 }
 function pick(key) {   // a heading's click: the same column reverses, another starts ascending
-  if (sc.key === key) sc.dir = -sc.dir; else { sc.key = key; sc.dir = 1; }
+  sc.dir = sortKey() === key ? -sc.dir : 1;
+  sc.key = key;
   render();
+}
+
+/* ---------- groups ---------- */
+const failed = (t) => !!(t.result && t.result.state === "failed");
+/* the groups with a job in `list` (already sorted), in the file's order, "Other" (id "") last */
+function inGroups(list) {
+  const known = new Set(sc.data.groups.map((g) => g.title));
+  return [...sc.data.groups, { title: "" }].map((g) => {
+    const jobs = list.filter((t) => (known.has(t.group) ? t.group : "") === g.title);
+    if (!sc.key) jobs.sort((a, b) => failed(b) - failed(a));   // a stable sort: the list's order holds within each half
+    const name = g.title ? (SalaI18n.lang === "ko" && g.title_ko) || g.title : tl("sch.group.other");
+    return { id: g.title, name, jobs, failed: jobs.filter(failed).length };
+  }).filter((g) => g.jobs.length);
+}
+/* open or not: the reader's last click, else open when a job in it failed (or the box asks for the flagged jobs) */
+const isOpen = (g) => (sc.open.has(g.id) ? sc.open.get(g.id) : g.failed > 0 || sc.flaggedOnly);
+function groupRow(g) {
+  const open = isOpen(g);
+  const button = el("button", { type: "button", "aria-expanded": String(open) },
+    el("span", { class: "sc-gh-arrow", "aria-hidden": "true", text: open ? "▾" : "▸" }),
+    el("span", { class: "sc-gh-name", text: g.name }), el("span", { class: "sc-gh-n", text: String(g.jobs.length) }));
+  if (g.failed) button.append(el("span", { class: "sc-gh-failed", text: tl("sch.group.failed", { n: g.failed }) }));
+  button.addEventListener("click", () => {
+    sc.open.set(g.id, !open);
+    render();
+    [...document.querySelectorAll("#sc-body .sc-gh")].find((r) => r.dataset.group === g.id)?.querySelector("button").focus({ preventScroll: true });
+  });
+  const td = el("td", {}, button);
+  td.colSpan = COLUMN_COUNT;
+  const tr = el("tr", { class: "sc-gh", "data-group": g.id });
+  tr.append(td);
+  return tr;
+}
+/* the rows of the table: the jobs, under their headings when there are groups. The button over the table opens every group, or closes
+   them all when all are open. */
+function tableRows(list) {
+  const all = $in("#sc-all");
+  const groups = grouped() ? inGroups(list) : [];
+  all.hidden = !groups.length;
+  if (!grouped()) return list.map(jobRow);
+  const every = groups.every(isOpen);
+  all.textContent = tl(every ? "sch.group.collapseAll" : "sch.group.expandAll");
+  all.onclick = () => { for (const g of groups) sc.open.set(g.id, !every); render(); };
+  return groups.flatMap((g) => [groupRow(g), ...(isOpen(g) ? g.jobs.map(jobRow) : [])]);
 }
 
 /* ---------- rows ---------- */
@@ -128,10 +178,10 @@ function cronRow(c) {
 /* the headings' arrows and the phone's sort menu follow the sort */
 function showSort() {
   for (const th of document.querySelectorAll("#sc-table th")) {   // the When heading is the sorted one for "last" too (the phone's menu)
-    th.setAttribute("aria-sort", th.dataset.key === (sc.key === "last" ? "next" : sc.key) ? (sc.dir > 0 ? "ascending" : "descending") : "none");
+    th.setAttribute("aria-sort", th.dataset.key === (sortKey() === "last" ? "next" : sortKey()) ? (sc.dir > 0 ? "ascending" : "descending") : "none");
   }
   const sel = $in("#sc-sortsel"), dir = $in("#sc-sortdir");
-  sel.value = sc.key;
+  sel.value = sortKey();
   dir.textContent = sc.dir > 0 ? "▲" : "▼";
   dir.setAttribute("aria-label", tl(sc.dir > 0 ? "sch.sort.asc" : "sch.sort.desc"));
 }
@@ -149,11 +199,12 @@ function render() {
     body.replaceChildren();
     $in("#sc-cron").replaceChildren();
     $in("#sc-cron-sec").hidden = true;
+    $in("#sc-all").hidden = true;
     return;
   }
   const c = d.counts;
   document.getElementById("ov-n-schedules").textContent = String(c.timers);   // the tab's count
-  const list = sortJobs(d.timers.filter((t) => !sc.flaggedOnly || t.flags.length), sc.key, sc.dir);
+  const list = sortJobs(d.timers.filter((t) => !sc.flaggedOnly || t.flags.length), sortKey(), sc.dir);
   const parts = [tl("sch.count.jobs", { n: c.timers }), tl("sch.count.cron", { n: c.cron }), tl("sch.count.flagged", { n: c.flagged })];
   const why = Object.entries(c.byReason).map(([k, n]) => tl("sch.count.reason", { n, reason: flagWord(k) }));
   // the sort tip sits behind a (?) after the count: it only says how the table sorts
@@ -162,7 +213,7 @@ function render() {
   if (c.packaged) notes.push(tl("sch.note.packaged", { n: c.packaged }));
   if (d.scopes && d.scopes.system === false) notes.push(tl("sch.note.system"));
   $in("#sc-scope-note").textContent = notes.join(" ");
-  body.replaceChildren(...list.map(jobRow));
+  body.replaceChildren(...tableRows(list));
   if (!list.length) {
     const tr = el("tr"), td = el("td", { class: "sc-empty", text: tl(sc.flaggedOnly ? "sch.empty.flagged" : "sch.empty.none") });
     td.colSpan = COLUMN_COUNT;
@@ -210,7 +261,7 @@ let bound = false;
 function fillSortOptions() {
   const sel = $in("#sc-sortsel");
   sel.replaceChildren(...SORT_OPTIONS.map(([k, key]) => el("option", { value: k, text: tl(key) })));
-  sel.value = sc.key;
+  sel.value = sortKey();
 }
 function bind() {
   if (bound || !$in("#sc-body")) return;
