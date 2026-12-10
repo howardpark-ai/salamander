@@ -100,17 +100,18 @@ window.SalaAnswerFrame = (() => {
     const t = document.documentElement.getAttribute("data-theme");
     return (t ? t === "light" : matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
   };
-  const source = (it) => it.at.page + "/answer-frame?lang=" + SalaI18n.lang + "&theme=" + theme();
+  // `surface`: the screen that holds the frame, under which the board logs a send from it ([a-z][a-z0-9-]{0,31})
+  const source = (it, surface) => it.at.page + "/answer-frame?lang=" + SalaI18n.lang + "&theme=" + theme() + "&surface=" + surface;
 
   /* ---------- frames ---------- */
-  function make(it) {
+  function make(it, surface) {
     // no scrollbar inside the frame: the frame is as tall as its page says. A scrollbar there would take room from the page, whose words then wrap into a
     // taller page; given that height the bar goes, the page is short again, and where the bar comes back the two heights take turns with no end
     const frame = el("iframe", { class: "ans-frame", scrolling: "no", ...tx("chat.answer.frame", { id: it.id }, "title") });
     frame.style.height = FIRST + "px";
-    frame.setAttribute("src", source(it));
+    frame.setAttribute("src", source(it, surface));
     frame.style.visibility = "hidden";   // until its first report: the board's own content (an old answer, say) is not seen; the frame still loads and runs
-    const box = { it, frame, origin: it.at.origin, item: it.at.item, theme: theme(), reported: false, silent: false, typing: false,
+    const box = { it, frame, surface, origin: it.at.origin, item: it.at.item, theme: theme(), reported: false, silent: false, typing: false,
       timer: 0, reloaded: false, reloadedAt: 0, state: "", asked: false, quiet: false };   // state: its last word; asked: it has shown a question; quiet: that word is an answer it never asked
     frames.set(frame, box);
     arm(box);
@@ -144,7 +145,7 @@ window.SalaAnswerFrame = (() => {
   function reload(box) {
     Object.assign(box, { reloaded: true, reloadedAt: Date.now(), reported: false, typing: false, theme: theme() });
     arm(box);
-    box.frame.contentWindow.location.replace(source(box.it));
+    box.frame.contentWindow.location.replace(source(box.it, box.surface));
   }
   function onMessage(e) {
     if (!e.source) return;
@@ -255,7 +256,7 @@ window.SalaAnswerFrame = (() => {
     const it = found.find((x) => x.listed) || found[0];
     if (!it) return null;
     wire();
-    const box = make(it);
+    const box = make(it, "sala-item");
     box.said = said;
     slot.append(box.frame);
     return { frame: box.frame, detach() { drop(box); } };
@@ -301,7 +302,7 @@ window.SalaAnswerFrame = (() => {
   function toggle(it) {
     openId = openId === it.id ? null : it.id;
     const r = it.row;
-    if (openId === it.id && !r.box) { r.box = make(it); r.slot.append(r.box.frame); }
+    if (openId === it.id && !r.box) { r.box = make(it, "sala-progress"); r.slot.append(r.box.frame); }
     for (const o of items.values()) {
       if (!o.row) continue;
       if (o.id !== openId && o.row.box) o.row.box.typing = false;
@@ -415,7 +416,7 @@ window.SalaAnswerFrame = (() => {
         cards.set(key, c);
       }
       c.newest = top;
-      if (top && !c.box && it.listed) { c.box = make(it); c.slot.append(c.box.frame); }   // no frame is made for an item off the list
+      if (top && !c.box && it.listed) { c.box = make(it, "sala-chat-card"); c.slot.append(c.box.frame); }   // no frame is made for an item off the list
       if (!here.has(uuid)) here.set(uuid, []);
       here.get(uuid).push(c);
     }
