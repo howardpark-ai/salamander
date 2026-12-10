@@ -36,7 +36,7 @@ function chips(flags) {
 /* a run time for a row, as the API writes it in the SALA_TZ zone with the day counted there ("today 08:45", "tomorrow 08:45",
    "yesterday 08:45", else "Sun Nov 8th 05:17"; no zone label, the header names the zone); the iso string (+04:00) is the tooltip */
 function runTime(t) {
-  return el("span", { title: t.iso, text: t.when || String(t.text).replace(/ \S+$/, "") });
+  return el("span", { title: t.iso, text: scheduleWords.time(t) });
 }
 
 /* a job's name: it breaks only at its hyphens, never inside a word (a <wbr> after each hyphen; the CSS keeps every word whole) */
@@ -51,9 +51,9 @@ function whenCell(t) {
   const raw = (t.schedule || []).join("\n");
   const r = t.result || {};
   const line = (cls, label, ...kids) => el("div", { class: "sc-when-" + cls }, el("span", { class: "sc-when-k", text: label }), " ", ...kids);
-  const last = [t.last ? runTime(t.last) : el("span", { class: "sc-res-never", text: (r.state === "never" && r.text) || tl("sch.when.never") })];
-  if (r.state === "failed" || r.state === "running") last.push(el("div", { class: "sc-res-" + r.state, text: r.text || r.state }));
-  return [el("div", { class: "sc-when-plain sc-plain", title: raw || null, text: t.plain || raw || tl("sch.when.noSchedule") }),
+  const last = [t.last ? runTime(t.last) : el("span", { class: "sc-res-never", text: (r.state === "never" && scheduleWords.result(r)) || tl("sch.when.never") })];
+  if (r.state === "failed" || r.state === "running") last.push(el("div", { class: "sc-res-" + r.state, text: scheduleWords.result(r) || r.state }));
+  return [el("div", { class: "sc-when-plain sc-plain", title: raw || null, text: scheduleWords.schedule(t) || raw || tl("sch.when.noSchedule") }),
           line("next", tl("app.ns.pr.next"), t.next ? runTime(t.next) : el("span", { class: "sc-muted", text: tl("ov.common.none") })),
           line("last", tl("sch.when.last"), ...last)];
 }
@@ -75,7 +75,7 @@ const jobName = (t) => t.name.replace(/\.timer$/, "");
 const SORT_VALUE = {
   name: (t) => jobName(t).toLowerCase(),
   category: (t) => t.project || "",
-  desc: (t) => (t.summary || t.description || "").toLowerCase(),
+  desc: (t) => scheduleWords.description(t).toLowerCase(),
   next: (t) => (t.next && typeof t.next.epoch === "number" ? t.next.epoch : null),
   last: (t) => (t.last && typeof t.last.epoch === "number" ? t.last.epoch : null),
   lane: (t) => t.lane || "",
@@ -107,7 +107,7 @@ const cell = (cls, label, ...kids) => el("td", { class: "sc-c sc-c-" + cls, "dat
 function jobRow(t) {
   const path = (t.runs && (t.runs.script || t.runs.line)) || "";   // the script is only a tooltip
   const flagged = t.flags.length > 0;
-  const desc = t.summary || t.description || "";
+  const desc = scheduleWords.description(t);
   const tr = el("tr", { class: "sc-row" + (flagged ? " sc-flagged" : ""), "data-job": t.name });
   tr.append(
     cell("name", "", el("div", { class: "sc-name", title: path || null }, ...nameParts(jobName(t)))),

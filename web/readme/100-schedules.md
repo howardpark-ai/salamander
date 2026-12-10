@@ -67,6 +67,13 @@ Each row (the columns stack into a card on a phone, so the page never scrolls si
   in red, running in the busy colour).
 - **Lane**: the lane chip (below); a unit with no lane reads *not set*.
 
+**In Korean** the *When* column and the descriptions read in Korean (`static/schedules-words.js`); English is the server's own text.
+The server sends each schedule as data too (`plain_parts`) and the page words it; lines for the same days merge into one with all
+the times, and a line the server cannot read shows as written. A job's Korean description comes from
+`~/.config/salamander/job-descriptions.ko.tsv`, one job a line, the name (without `.timer`), a tab, the text (`#` starts a comment;
+API field `summary_ko`). The jobs this repo ships have Korean in the page's own table, so the file is only needed for your own
+jobs, or to reword a shipped one. A job with no Korean shows its English description.
+
 The tab shows no link to the service or timer unit files, no script path and no *via* line (the API still sends `links`, `rendered` and
 `unit_files`; the script is the name's tooltip). The user's crontab (`crontab -l`) is listed under the table, every line flagged
 `cron: move to a timer`; no crontab is an empty list.
