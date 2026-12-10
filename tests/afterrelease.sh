@@ -144,6 +144,13 @@ mkchange css 216 some-owner/some-branch; setup; stale; after 216; RMSG="$("$REAL
 [ "$(head -1 <<<"$RMSG")" = "revert: PR #216 failed the live check" ] && has "$RMSG" "Reverts the merge of PR #216." && ! has "$RMSG" some-owner && ! has "$RMSG" some-branch && ! has "$RMSG" "$MERGE" && [ -z "$(g config --get user.name)" ] \
     && ok "the revert commit names the PR number only (no owner, branch or commit), and no git identity is written" || bad "revert message: [$RMSG] $out"
 
+echo "== a long answer from fastlane.py: the match is early and much follows it"
+mkchange css 224; setup; cp "$CO/.github/scripts/fastlane.py" "$T/fastlane.real.py"
+printf 'print("fast=true")\nprint("css=x\\n" * 200000)\n' > "$CO/.github/scripts/fastlane.py"   # far more than a pipe holds
+after 224
+cp "$T/fastlane.real.py" "$CO/.github/scripts/fastlane.py"
+[ "$rc" = 0 ] && has "$out" "live guard: ok" && asked && ok "still read as a fast-lane change: the live page is checked" || bad "long answer: rc=$rc ${out:0:600}"
+
 echo "== changes there is nothing live to check for"
 mkchange py 204; setup; after 204
 [ "$rc" = 0 ] && has "$out" "live guard: PR #204 is not a fast-lane change, skipped" && ! asked && [ "$(created)" = 0 ] && regen_ran && ok "a .py change: skipped, the page never asked, regen-pr.sh runs" || bad "py: rc=$rc $out"
