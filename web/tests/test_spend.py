@@ -14,11 +14,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
@@ -173,6 +175,24 @@ def test_prices_are_list_price_with_each_cache_tier_apart():
     # a Bedrock id is the same model at the same price
     assert SPD.price("global.anthropic.claude-sonnet-5-5-v1:0", [1000, 2000, 3000, 4000, 500]) == pytest.approx(0.0244)
     assert SPD.price("claude-opus-4-8", [1, 1, 1, 1, 1]) is None     # no rate: None, never 0
+
+
+@pytest.mark.parametrize("model, usd", [
+    # a million of every kind of token, from the published list prices
+    ("claude-sonnet-5", 18.7),      # $2 + $2.50 + $4 + $0.20 + $10
+    ("claude-fable-5-2", 74.2),     # $8 + $10 + $16 + $0.20 + $40
+])
+def test_sonnet_5_and_fable_5_2_have_their_own_list_price(model, usd):
+    assert SPD.price(model, [10**6] * 5) == pytest.approx(usd)
+
+
+def test_every_model_sala_pins_has_a_list_price():
+    # the ids sala itself starts a session or a check on, read from where they are set: a new pin needs its price row
+    lib = Path(__file__).resolve().parents[2] / "lib"
+    lane_pins = re.findall(r"SALA_LANE_[A-Z]+_[A-Z]+_MODEL:=([^}]+)\}", (lib / "common.sh").read_text())
+    check_pin = re.findall(r"^SW_API_MODEL_PIN=(\S+)", (lib / "watch.sh").read_text(), re.M)
+    assert lane_pins and check_pin, "the pins moved: point this test at them"
+    assert [m for m in lane_pins + check_pin if SPD.normalize_model(m) not in SPD.PRICES] == []
 
 
 def test_usage_tokens_reads_both_cache_tiers_and_an_old_row_as_five_minute():
