@@ -49,6 +49,9 @@
 /* the Category chip: the job's project in the Agents tab's Project label, in the page's quiet pill */
 #ov-schedules .sc-cat { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 12px; font-weight: 500;
   white-space: nowrap; border: 1px solid color-mix(in srgb, var(--text) 30%, transparent); background: var(--hover); color: var(--text); }
+/* what happens on a failure, under the project; the table's box clips (sessions.css), so it lets an open reason out */
+#ov-schedules .sc-flow { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+#ov-schedules #sc-timers:has(.exp-help[aria-expanded="true"]) { overflow: visible; }
 #ov-schedules .sc-res-never { color: var(--faint); }   /* no last run on record: neutral grey, never the failed colour */
 #ov-schedules .sc-res-failed { color: var(--error); font-weight: 600; }
 #ov-schedules .sc-res-running { color: var(--busy); }
@@ -109,6 +112,8 @@
   #ov-schedules .sc-simple td[data-label]::before { content: attr(data-label); display: block; font-size: 12px; font-weight: 600; color: var(--muted); }
   /* a job card: the name and its Category chip lead, then what it does, the three When lines (labelled once) and the lane */
   #ov-schedules .sc-table td.sc-c-name { padding-top: 2px; }
+  #ov-schedules .sc-table td.sc-c-cat { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }   /* the failure line beside the chip */
+  #ov-schedules .sc-flow { margin-top: 0; }
   #ov-schedules .sc-table td[data-label]::before { content: attr(data-label) ": "; font-size: 12px; font-weight: 600; color: var(--muted); }
   /* the When card: one label, then the three lines under it */
   #ov-schedules .sc-table td.sc-c-when::before { content: attr(data-label); display: block; }
