@@ -26,6 +26,7 @@ SHOTS = os.environ.get("SALA_TAB_ROW_SHOTS")
 MEASURE = r"""(() => {
   const box = (name, tab, r) => ({ name, tab, l: r.left, r: r.right, t: r.top, b: r.bottom });
   const bar = document.querySelector("#overview-pane .ov-bar"), boxes = [];
+  for (const [id, n] of [["ov-n-agents", "24"], ["ov-n-schedules", "38"], ["ov-n-machines", "6"]]) document.getElementById(id).textContent = n;   // a real fleet's counts are wider than the fixture's
   for (const a of bar.querySelectorAll(".ov-tab")) {
     boxes.push(box(a.id, a.id, a.getBoundingClientRect()));
     const walk = document.createTreeWalker(a, NodeFilter.SHOW_TEXT);
