@@ -88,7 +88,7 @@ esac
 : "${SALA_SELF_WAIT:=900}"                         # recycle: how long the self-worker waits for the invoking pane to go idle
 : "${SALA_EXIT_WAIT:=30}"                          # relaunch: seconds to wait for a typed /exit to land (the pane back at its shell)
 : "${SALA_RESUME_WAIT:=30}"                        # relaunch: seconds to wait for the resumed claude to come up in its pane
-: "${SALA_PANE_SHELL_WAIT:=10}"                    # restore, revive --cwd: seconds a pane just created gets to show its shell (not still `tmux`) before revive reads it (0 = no wait)
+: "${SALA_PANE_SHELL_WAIT:=10}"                    # restore, revive --cwd: seconds a pane just created gets to finish starting its shell before revive reads it (0 = no wait)
 : "${SALA_RESUME_LOOK:=5}"                        # relaunch: looks (0.2 s apart) at the pane after the resume line's Enter before asking whether the line is still unsent
 : "${SALA_RESUME_SEND_RETRIES:=2}"                 # relaunch: how many times a resume line found unsent at the prompt gets another Enter / C-j
 : "${SALA_IDLE_SETTLE:=10}"                        # is_idle: a registry row idle for less than this many seconds still counts as busy
@@ -4264,16 +4264,29 @@ restore_check() {  # <session> [row] → 0 it can be recreated · 3 left alone (
 }
 # is_shell_cmd <pane_current_command> — what revive treats as a shell to resume into (revive's own sort calls this, so the two never differ)
 is_shell_cmd() { case "$1" in bash|sh|zsh|fish) return 0;; esac; return 1; }
-# pane_wait_shell <pane> — a pane just created reads `tmux` until its shell has exec'd, and revive leaves anything but a shell alone: wait (0.2 s steps,
-# SALA_PANE_SHELL_WAIT seconds) until its #{pane_current_command} is a shell. 0 = it reads a shell · 1 = it never did (PANE_WAIT_CMD: the last reading)
+# pane_shell_ready <pane> — 0 when the pane's shell has finished starting. Its name alone does not say so: tmux runs a default-command through
+# `<shell> -c`, which reads as a shell until it has exec'd the command, and a shell still in its startup files has a child, which revive leaves
+# alone. PANE_WAIT_CMD: the pane's #{pane_current_command}
+pane_shell_ready() {
+    local pid arg1
+    read -r pid PANE_WAIT_CMD <<< "$(tmux display -p -t "$1" '#{pane_pid} #{pane_current_command}' 2>/dev/null)"
+    is_shell_cmd "$PANE_WAIT_CMD" || return 1
+    read -r _ arg1 _ <<< "$(proc_args "$pid")"
+    [ "$arg1" != -c ] && [ -z "$(pgrep -P "$pid" 2>/dev/null)" ]
+}
+# pane_wait_shell <pane> — a pane just created is not ready to be resumed into: wait (0.2 s steps, SALA_PANE_SHELL_WAIT seconds) until
+# pane_shell_ready holds, and still holds 0.5 s later (a shell between two startup commands has no child for a moment). 0 = ready · 1 = it
+# never was (PANE_WAIT_WHY: what it still showed)
 pane_wait_shell() {
-    local pane="$1" i n=$(( ${SALA_PANE_SHELL_WAIT:-10} * 5 ))
+    local pane="$1" i s=${SALA_PANE_SHELL_WAIT:-10}
     for ((i=0; ; i++)); do
-        PANE_WAIT_CMD=$(tmux display -p -t "$pane" '#{pane_current_command}' 2>/dev/null)
-        is_shell_cmd "$PANE_WAIT_CMD" && return 0
-        [ "$i" -ge "$n" ] && return 1
+        pane_shell_ready "$pane" && { _nap 0.5; pane_shell_ready "$pane" && return 0; }
+        [ "$i" -ge $((s * 5)) ] && break
         _nap 0.2
     done
+    if is_shell_cmd "$PANE_WAIT_CMD"; then PANE_WAIT_WHY="its shell is still starting after ${s}s"
+    else PANE_WAIT_WHY="its pane still reads '${PANE_WAIT_CMD:-?}' after ${s}s, not a shell"; fi
+    return 1
 }
 restore_session() {  # <session> [row] → 0 recreated and resumed · 3 left alone (its conversation is live elsewhere) · 1 failed; one line on stdout
     local sess="$1" row="${2:-}" out why rc sess_re uuid cwd note pane
@@ -4281,7 +4294,7 @@ restore_session() {  # <session> [row] → 0 recreated and resumed · 3 left alo
     uuid=$RS_UUID; cwd=$RS_CWD; note=$RS_NOTE
     pane=$(tmux new-session -d -P -F '#{pane_id}' -s "$sess" -c "$cwd") || { echo "$sess: tmux new-session failed"; return 1; }
     # revive sorts the pane by what it runs: wait for the new pane's shell, or a loaded machine has it skipped as "running 'tmux'"
-    pane_wait_shell "$pane" || echo "$sess: its pane still reads '${PANE_WAIT_CMD:-?}' after ${SALA_PANE_SHELL_WAIT:-10}s, not a shell; revive runs anyway and says what it finds" >&2
+    pane_wait_shell "$pane" || echo "$sess: $PANE_WAIT_WHY; revive runs anyway and says what it finds" >&2
     # not the recycle's own sweep (SALA_RECYCLE would re-post and stop retry workers); the guard was this caller's to pass
     out=$(env -u SALA_RECYCLE -u SALA_SKIP_PANE "$SALA_BIN" revive --only "$sess" 2>&1)
     re_escape_r sess_re "$sess"; printf '%s\n' "$out" | grep -E "^ *$sess_re:0: |^✗|^⚠" | sed 's/^ */      /'
