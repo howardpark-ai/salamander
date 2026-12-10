@@ -28,9 +28,9 @@ def shows(browser, pid: str, on: bool) -> None:
     assert spot(browser, pid)["expanded"] == ("true" if on else "false")
 
 
-def stays(browser, pid: str) -> None:
-    time.sleep(0.6)   # longer than the wait before a box a mouse left is shut
-    shows(browser, pid, True)
+def stays(browser, pid: str, on: bool = True) -> None:
+    time.sleep(0.6)   # time for anything the pointer would set off
+    shows(browser, pid, on)
 
 
 def mouse(browser, x: float, y: float) -> None:
@@ -52,27 +52,30 @@ ROLE = "document.querySelector('input[name=ns-role]:checked').value"
 AWAY = (1270, 790)
 
 
-def test_a_mouse_resting_on_the_marker_shows_the_box_and_a_press_keeps_it(sala, served, advanced, browser):   # v3 opens the New session view only with Advanced on
+def test_a_mouse_resting_on_the_marker_leaves_the_box_shut(sala, served, advanced, browser):   # v3 opens the New session view only with Advanced on
     open_form(browser, served, width=1280, height=800)
-    session, back = "exp-ui-ns-sessionHint", "exp-ui-ns-backHint"
+    session = "exp-ui-ns-sessionHint"
     at = spot(browser, session, scroll=True)
     assert not at["shown"] and at["expanded"] == "false", at
     mouse(browser, at["x"], at["y"])
+    stays(browser, session, False)
+
+
+def test_a_press_shows_the_box_until_a_second_press_escape_or_a_press_elsewhere(sala, served, advanced, browser):
+    open_form(browser, served, width=1280, height=800)
+    session, back = "exp-ui-ns-sessionHint", "exp-ui-ns-backHint"
+    at = spot(browser, session, scroll=True)
+    press(browser, at["x"], at["y"])
     shows(browser, session, True)
     box = spot(browser, session)
     assert box["onTop"] and box["left"] >= 0 and box["right"] <= box["vw"], box
-    mouse(browser, box["px"], box["py"])          # the way into the box does not shut it
+    mouse(browser, *AWAY)                         # kept until the next press, wherever the mouse goes
     stays(browser, session)
-    mouse(browser, *AWAY)
+    press(browser, at["x"], at["y"])
     shows(browser, session, False)
-    # hover, then a press: kept until the next press, wherever the mouse goes
-    at = spot(browser, session)
-    mouse(browser, at["x"], at["y"])
+    press(browser, at["x"], at["y"])
     shows(browser, session, True)
-    press(browser, at["x"], at["y"])
-    mouse(browser, *AWAY)
-    stays(browser, session)
-    press(browser, at["x"], at["y"])
+    key(browser, "Escape", "Escape", 27)
     shows(browser, session, False)
     # the (?) beside the other choice picks nothing, and a press elsewhere shuts its box
     other = spot(browser, back)
@@ -133,7 +136,7 @@ def test_a_tap_shows_each_box_of_the_new_session_forms_inside_a_phones_width(sal
             assert browser.evaluate(ROLE) == "none" and browser.evaluate("document.querySelector('.ns-more').open") is False
 
 
-def test_the_chat_bars_marker_answers_a_mouse_and_the_keyboard(served, browser, monkeypatch):
+def test_the_chat_bars_marker_answers_a_press_and_the_keyboard_and_not_a_hover(served, browser, monkeypatch):
     open_strip(browser, served, monkeypatch, (1280, 800), hash_="v3/chat")
     click(browser, "#chat-strip-tab-move")
     pop = "chat-strip-onit-help"
@@ -141,10 +144,18 @@ def test_the_chat_bars_marker_answers_a_mouse_and_the_keyboard(served, browser, 
     at = spot(browser, pop)
     assert not at["shown"], at
     mouse(browser, at["x"], at["y"])
+    stays(browser, pop, False)
+    press(browser, at["x"], at["y"])
     shows(browser, pop, True)
     assert helped(browser)["text"] == MOVE_NOTE
-    mouse(browser, 640, 790)
+    press(browser, at["x"], at["y"])
     shows(browser, pop, False)
+    press(browser, at["x"], at["y"])
+    shows(browser, pop, True)
+    press(browser, 640, 790)
+    shows(browser, pop, False)
+    click(browser, "#chat-strip-tab-move")        # that press shut the list too, and the (?) with it
+    assert wait_for(browser, f"{HELP_BTN}.getClientRects().length > 0", 5.0)
     browser.evaluate(MOVE_TAB + ".focus(); ''")
     key(browser, "Tab", "Tab", 9)                 # the other tab is not in the tab order: the (?) is next
     assert wait_for(browser, f"document.activeElement === {HELP_BTN}", 5.0), browser.evaluate("document.activeElement.outerHTML")

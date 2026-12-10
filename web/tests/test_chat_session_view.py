@@ -287,7 +287,7 @@ def test_the_help_line_is_a_pressed_button_and_a_hidden_box_never_a_line_under_t
     assert 'tx("chat.onit.help", null, "aria-label")' in body_of(APP_JS, "function chatHelpText("), "the label is set with the box's text"
     assert 'class: "wait-pop", id: "chat-strip-onit-help", role: "note", hidden: true });' in build, "the box's text comes from chatHelpText, per list"
     assert "wait-cap" not in build and 'chat.wait.note' not in build, "the first list's note is behind the (?) too"
-    assert 'help.addEventListener("click", () => chatHelp(pop.hidden || help.dataset.tip === "peek"))' in build, "a press on the (?) toggles, and keeps a box a hover opened"
+    assert 'help.addEventListener("click", () => chatHelp(pop.hidden || help.dataset.tip === "peek"))' in build, "a press on the (?) toggles, and keeps a box the focus opened"
     assert 'document.addEventListener("click"' in build and 'e.key === "Escape"' in build, "a press elsewhere and Escape shut it"
     assert "tabs, help, pop" in build, "in the bar, not among the tabs"
     paint_bar = body_of(APP_JS, "function paintChatBar(")

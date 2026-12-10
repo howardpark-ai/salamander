@@ -12,7 +12,7 @@
    Each card ends with a "Details" button whose box holds the row's virtues (strength, token, speed, compute, availability, coherence: short values the
    file gives; a missing object shows blanks), then, only when the row carries them, when it last fired, its misfire count, its owner, the harnesses that
    enforce it and the evidence for each. The meanings of each chip row sit in a button too. All of them open their box on a click or a tap and shut it on a second
-   click, a press elsewhere or Escape; hover and focus alone never open one (the (?) of the other pages peeks on hover, so these are not .exp-help).
+   click, a press elsewhere or Escape; hover and focus alone never open one (the (?) of the other pages also opens under the keyboard's focus, so these are not .exp-help).
    `el`, `apiFetch`, `tl`, `tx` and `explainPlace` come from app.js and shared.js (used at call time). Everything else stays in this closure. */
 const harness = (() => {
 const hx = { data: null, error: null, filter: "all", strength: "", seq: 0, bound: false };

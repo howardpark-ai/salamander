@@ -574,7 +574,7 @@ function buildChatStrip() {
   const help = el("button", { type: "button", class: "wait-help", hidden: true, "aria-expanded": "false", "aria-controls": "chat-strip-onit-help" },
     el("span", { class: "q", "aria-hidden": "true", text: "?" }));
   const pop = el("div", { class: "wait-pop", id: "chat-strip-onit-help", role: "note", hidden: true });
-  help.addEventListener("click", () => chatHelp(pop.hidden || help.dataset.tip === "peek"));   // a press keeps a box the mouse or the focus opened
+  help.addEventListener("click", () => chatHelp(pop.hidden || help.dataset.tip === "peek"));   // a press keeps a box the focus opened
   // a press anywhere else (on the line itself too) closes it, and so does Escape; a press on the button is the button's own toggle
   document.addEventListener("click", (e) => { if (!pop.hidden && !help.contains(e.target)) chatHelp(false); });
   // a tap (a click: a scroll by touch or wheel makes none) outside the pinned bar and its lists closes the open list
@@ -4731,11 +4731,9 @@ function applyShowTools() { document.body.classList.toggle("hide-tools", !state.
 $("#show-tools").addEventListener("change", (e) => { savePrefs({ showTools: e.target.checked }); applyShowTools(); });
 /* ---------- the (?) beside a text that explains ----------
    A (?) is a button and the box it names (aria-controls): .exp-help beside a label (index.html, expHtml in i18n.js) and the chat bar's .wait-help. The box
-   opens under a mouse and under the keyboard's focus ("peek": it goes when they leave) and on a press, a tap or Enter ("pin": until another press, a press
-   elsewhere, Escape or the focus moving on). */
+   opens on a press, a tap or Enter ("pin": until another press, a press elsewhere, Escape or the focus moving on) and under the keyboard's focus ("peek":
+   it goes when the focus leaves). A mouse over it opens nothing. */
 const TIP_BTN = ".exp-help, .wait-help";
-const TIP_LEAVE_MS = 200;   // the way from a (?) to its box crosses a small gap
-let tipLeave = 0;
 function explainSet(btn, on, how = "pin") {
   const pop = document.getElementById(btn.getAttribute("aria-controls"));
   if (!pop) return;
@@ -4758,29 +4756,11 @@ function explainPlace(pop) {
 }
 const tipSet = (btn, on, how) => (btn.classList.contains("wait-help") ? chatHelp(on, how) : explainSet(btn, on, how));
 const explainOpen = () => [...document.querySelectorAll('.exp-help[aria-expanded="true"]')];
-// the (?) a node belongs to: the button, or the one whose box the node is in
-function tipOf(node) {
-  if (!node || !node.closest) return null;
-  const box = node.closest(".exp-pop, .wait-pop");
-  return box ? document.querySelector('[aria-controls="' + box.id + '"]') : node.closest(TIP_BTN);
-}
 function tipPeek(btn) {
   if (btn.getAttribute("aria-expanded") === "true") return;
   for (const b of explainOpen()) explainSet(b, false);
   tipSet(btn, true, "peek");
 }
-document.addEventListener("pointerover", (e) => {
-  const b = e.pointerType === "touch" ? null : tipOf(e.target);   // a finger has no hover: its tap is the press
-  if (!b) return;
-  clearTimeout(tipLeave);
-  if (tipOf(e.relatedTarget) !== b) tipPeek(b);
-});
-document.addEventListener("pointerout", (e) => {
-  const b = e.pointerType === "touch" ? null : tipOf(e.target);
-  if (!b || b.dataset.tip !== "peek" || tipOf(e.relatedTarget) === b) return;
-  clearTimeout(tipLeave);
-  tipLeave = setTimeout(() => { if (b.dataset.tip === "peek") tipSet(b, false); }, TIP_LEAVE_MS);
-});
 document.addEventListener("focusin", (e) => {
   const b = e.target.closest ? e.target.closest(TIP_BTN) : null;
   if (b && b.matches(":focus-visible")) tipPeek(b);
