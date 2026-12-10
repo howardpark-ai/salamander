@@ -1,7 +1,7 @@
 """A line of the chat session's strip does not jump under the owner's finger, on the v3 page, in a headless Chromium (the frame's own rules: test_chat_answer_ui.py).
 
 Held here: every line of both tabs is the same two-row line (the number label 12px 400 20px before the title, the title alone on row 2 and cut with an ellipsis); at 390 px the number and the "new" tag (and the time) are at one height in both palettes and the number is whole on one line;
-a tap on a line's arrow (on v3 a press on the title opens the item's sheet instead) changes neither its box nor its font, a frame that says there is nothing to pick (or says nothing) leaves the line as it was,
+a tap on a line's arrow changes neither the line's box nor its font, a frame that says there is nothing to pick (or says nothing) leaves the line as it was (on a wide screen the opened row keeps the "Open item page" link under it),
 and the body of a line that opens is under the line, which keeps its box and font, at 1280 and at 390 px.
 
 v3 keeps the old page's two-row grid (style.css `#chat-strip-wait .wait-line`: the number `.wait-id` and the "new" tag `.new` on row 1, the title alone on row 2), puts the title in a button and the
@@ -46,7 +46,7 @@ def look(browser, n: int) -> dict:
 
 
 def title(browser, n: int) -> None:
-    """A tap on the row's arrow: on v3 a press on the title opens the item's sheet (test_v3_strip_ui), and the arrow opens the answer frame."""
+    """A tap on the row's arrow, which opens the answer frame on every screen (what a press on the title does: test_v3_strip_ui)."""
     browser.evaluate(f"{row(n)}.querySelector('button.ans-toggle').click(); ''")
 
 
@@ -59,7 +59,14 @@ def test_a_tap_changes_neither_the_box_nor_the_font_of_a_row_and_a_frame_that_sa
     title(browser, 1)
     ready(frames, "1")
     wait(browser, f"{row(1)}.classList.contains('ans-plain')")
-    assert look(browser, 1) == first, ("the frame said there is nothing to pick: the row is as it was before the tap", look(browser, 1), first)
+    plain = look(browser, 1)
+    assert plain["font"] == first["font"] and plain["line"] == first["line"], ("the frame said there is nothing to pick: the line is as it was before the tap", plain, first)
+    if size == DESKTOP:      # the row he opened stays open, with the link to the item's page and nothing else under its line (v3-strip.js)
+        under = browser.evaluate(f"[...{row(1)}.children].filter((n) => !n.matches('.wait-line') && n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden').map((n) => n.className)")
+        assert under == ["v3-more"] and 0 < plain["row"][1] - first["row"][1] <= 40, (under, plain, first)
+        browser.evaluate(f"{row(1)}.querySelector('button.v3-title').click(); ''")
+        wait(browser, f"!{row(1)}.querySelector('.v3-more')")
+    assert look(browser, 1) == first, ("shut, the row is as it was before the tap", look(browser, 1), first)
     title(browser, 2)
     ready(frames, "2")
     wait(browser, f"{row(2)}.classList.contains('ans-open') && {row(2)}.querySelector('.ans-frame').style.height === '200px'")
