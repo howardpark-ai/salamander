@@ -259,7 +259,7 @@ callin sala-test-owner env -u TMUX_PANE "$SALA" op retire sala-test-own1 --from 
 [ "$RC" = 0 ] && [ "$(queued)" = 1 ] && ok "a claude child in owner's pane with no TMUX_PANE at all: queued (the pane is found by ancestry)" || { bad "no TMUX_PANE in a real pane: rc=$RC queued=$(queued) — $OUT"; }
 dropall
 rm -f "$HOME/orph.out"
-callin sala-test-owner bash -c '( ( sleep 0.5; "$1" op retire sala-test-own1 --from sala-test-owner > "$2" 2>&1; echo "rc=$?" >> "$2" ) & )' _ "$SALA" "$HOME/orph.out"
+callin sala-test-owner bash -c '( ( while kill -0 $$ 2>/dev/null; do sleep 0.05; done; "$1" op retire sala-test-own1 --from sala-test-owner > "$2" 2>&1; echo "rc=$?" >> "$2" ) & )' _ "$SALA" "$HOME/orph.out"
 waitfor "grep -q '^rc=' '$HOME/orph.out' 2>/dev/null" 60 || bad "the orphaned call did not end"
 OUT=$(<"$HOME/orph.out")
 has "$OUT" "rc=1" && [ "$(queued)" = 0 ] && has "$OUT" "process ancestry" && ok "an orphaned call (double fork, adopted by init) from owner's pane, --from owner: refused" || { bad "orphan: $OUT"; dropall; }
@@ -708,12 +708,12 @@ callin sala-test-other env TMUX_PANE="$PANE_O" "$SALA" op revive --only "$RA" --
 callin sala-test-human env TMUX_PANE="$PANE_O" "$SALA" op revive --only "$RA" --item board#9007 --from sala-test-owner
 [ "$RC" != 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "process ancestry" && ok "a person's shell in a pane (no claude above the call): refused" || { bad "human pane: rc=$RC queued=$(queued) — $OUT"; dropall; }
 rm -f "$HOME/orph.out"
-callin sala-test-owner bash -c '( ( sleep 0.5; "$1" op revive --only "$3" --item board#9007 --from sala-test-owner > "$2" 2>&1; echo "rc=$?" >> "$2" ) & )' _ "$SALA" "$HOME/orph.out" "$RA"
+callin sala-test-owner bash -c '( ( while kill -0 $$ 2>/dev/null; do sleep 0.05; done; "$1" op revive --only "$3" --item board#9007 --from sala-test-owner > "$2" 2>&1; echo "rc=$?" >> "$2" ) & )' _ "$SALA" "$HOME/orph.out" "$RA"
 waitfor "grep -q '^rc=' '$HOME/orph.out' 2>/dev/null" 60 || bad "the orphaned call did not end"
 OUT=$(<"$HOME/orph.out"); has "$OUT" "rc=1" && [ "$(queued)" = 0 ] && has "$OUT" "process ancestry" && ok "an orphaned call (double fork, adopted by init): refused" || { bad "orphan: $OUT"; dropall; }
 rrefuse "--auto in a Claude session (a relayed message is never the owner's words)" "--auto is for markers sala writes itself" "" "$PO" revive --only "$RA" --item board#9007 --from sala-test-owner --auto
 rm -f "$HOME/auto.out" "$HOME/auto.anc"
-( ( sleep 0.5; p=$BASHPID; anc=""; while [ "$p" -gt 1 ] 2>/dev/null; do anc="$anc $(cat /proc/$p/comm 2>/dev/null)"; p=$(awk '{print $4}' /proc/$p/stat 2>/dev/null); done; echo "$anc" > "$HOME/auto.anc"
+( o=$BASHPID; ( while kill -0 "$o" 2>/dev/null; do sleep 0.05; done; p=$BASHPID; anc=""; while [ "$p" -gt 1 ] 2>/dev/null; do anc="$anc $(cat /proc/$p/comm 2>/dev/null)"; p=$(awk '{print $4}' /proc/$p/stat 2>/dev/null); done; echo "$anc" > "$HOME/auto.anc"
     "$SALA" op revive --only "$RA" --item board#9007 --from t --auto > "$HOME/auto.out" 2>&1; echo "rc=$?" >> "$HOME/auto.out" ) & )
 waitfor "grep -q '^rc=' '$HOME/auto.out' 2>/dev/null" 60 || bad "the orphaned --auto call did not end"
 OUT=$(<"$HOME/auto.out")   # (a suite run from a Claude session's pane may still sit under a claude, where the older --auto refusal is the one that answers)
