@@ -86,18 +86,24 @@ grep -q "	freeze	-	open → recycle" "$LOG" && grep -q "	unfreeze	-	.*recycle do
 ledger_freeze recycle $$ >/dev/null; out=$(ledger_compare_restore Recycle); ledger_unfreeze test >/dev/null
 echo "$out" | grep -q 'every session of the frozen roster (3) exists' && ok "nothing missing → nothing recreated, no post" || bad "compare with nothing missing: $out"
 
-echo "== a pane that is slow to reach its shell: restore waits for it (a new pane reads 'tmux', then the starter's name, before 'bash')"
-# the server's default-command stands in for a loaded machine: the pane runs python3 (not a shell) for a while, then becomes bash
-slow_shell() { tmux set -g default-command "exec python3 -c 'import os,time; time.sleep($1); os.execvp(\"bash\",[\"bash\"])'"; }
+echo "== a pane that is slow to reach its shell: restore waits for it (a new pane reads 'tmux', then the launcher shell's name, then the starter's, before 'bash')"
+# the server's default-command stands in for a loaded machine. tmux runs it through `<shell> -c`, so until that shell has
+# exec'd the starter the pane already reads as a shell; `sleep 1` holds it there. Then python3 holds the pane, then bash.
+starter() { tmux set -g default-command "$1exec python3 -c 'import os,time; time.sleep($2); os.execvp(\"bash\",[\"bash\"])'"; }
 kill_wait sala-test-a2; nA=$(grep -c "^start $UA" "$FAKE_LOG")
-slow_shell 3; out=$(SALA_PANE_SHELL_WAIT=1 "$SALA" restore sala-test-a2 2>&1); rc=$?
+# the capped case's starter outlasts the whole step, so revive finds python3 however slowly the machine gets to it
+starter "" 600; out=$(SALA_PANE_SHELL_WAIT=1 "$SALA" restore sala-test-a2 2>&1); rc=$?
 [ "$rc" != 0 ] && echo "$out" | grep -q "pane still reads 'python3' after 1s, not a shell" && echo "$out" | grep -q 'not resumed' && ok "a pane that never reads a shell within the wait: said so, revive reports what it finds" || bad "capped wait: rc=$rc $out"
 [ "$(grep -c "^start $UA" "$FAKE_LOG")" = "$nA" ] && ok "(the capped case started no claude)" || bad "capped case started a claude"
-kill_wait sala-test-a2
-slow_shell 3; out=$("$SALA" restore sala-test-a2 2>&1); rc=$?; tmux set -gu default-command
-[ "$rc" = 0 ] && echo "$out" | grep -q 'on its conversation' && ok "slow shell start: restore waited, the session is resumed" || bad "slow shell start: rc=$rc $out"
-waitfor '[ -n "$(pane_claude sala-test-a2)" ]' 20
-[ "$(registry_field "$(pane_claude sala-test-a2)" sessionId)" = "$UA" ] && [ "$(grep -c "^start $UA" "$FAKE_LOG")" = $((nA+1)) ] && ok "slow shell start: right conversation, started once more" || bad "slow shell start: conversation $(registry_field "$(pane_claude sala-test-a2)" sessionId), starts $(grep -c "^start $UA" "$FAKE_LOG") (was $nA)"
+slow_restore() {  # <label> — restore a2 on a pane that is slow in the way just set up: it must come back, on its conversation, started once
+    local n; n=$(grep -c "^start $UA" "$FAKE_LOG"); out=$("$SALA" restore sala-test-a2 2>&1); rc=$?
+    [ "$rc" = 0 ] && echo "$out" | grep -q 'on its conversation' && ok "$1: restore waited, the session is resumed" || bad "$1: rc=$rc $out"
+    waitfor '[ -n "$(pane_claude sala-test-a2)" ]' 20
+    [ "$(registry_field "$(pane_claude sala-test-a2)" sessionId)" = "$UA" ] && [ "$(grep -c "^start $UA" "$FAKE_LOG")" = $((n+1)) ] && ok "$1: right conversation, started once more" || bad "$1: conversation $(registry_field "$(pane_claude sala-test-a2)" sessionId), starts $(grep -c "^start $UA" "$FAKE_LOG") (was $n)"
+}
+kill_wait sala-test-a2; starter "sleep 1; " 2; slow_restore "slow shell start"; tmux set -gu default-command
+# the pane reads 'bash' while a startup file still runs a command, and revive leaves a shell with a child alone
+kill_wait sala-test-a2; echo 'sleep 3' > "$HOME/.profile"; slow_restore "slow startup file"; rm -f "$HOME/.profile"
 
 echo "== reboot --resume standing in for the boot half: compare + restore, then unfreeze"
 ledger_freeze reboot $$ >/dev/null; kill_wait sala-test-b
