@@ -1,7 +1,8 @@
 ## New session
 
-The sidebar's first row, above the Overview, is **New session** (a page
-of its own, not a pop-up): a link to `/new`, which fills the main
+**New session** is a page
+of its own, not a pop-up, at `/new`. No menu has an entry for it: it is opened by its address (Advanced on, the
+owner's accounts only), or from the switch on the Quick session form. It fills the main
 area where the chat sits (the sidebar stays beside it, and its rows work), with the form that starts a project's session.
 The page has its own link, so Back returns from it and a reload or a shared link opens it (*Back* above). **It is one
 centered column**, about
