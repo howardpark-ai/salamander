@@ -57,7 +57,13 @@ cat > "$BIN/git" <<'SH'
 [ "$*" = "remote get-url origin" ] && { echo https://github.com/o/r.git; exit 0; }
 exec "$REAL_GIT" "$@"
 SH
-printf '#!/bin/bash\nexec /bin/sleep 0.05\n' > "$BIN/sleep"
+cat > "$BIN/sleep" <<'SH'
+#!/bin/bash
+# with $FAKE_DIR/stop-the-script, the script is stopped between two looks, as a stopped unit would be: TERM to the caller,
+# by its PID, and only when that is a bash running after-release.sh
+if [ -e "$FAKE_DIR/stop-the-script" ] && tr '\0' ' ' < "/proc/$PPID/cmdline" | grep -q 'after-release\.sh'; then kill -TERM "$PPID"; fi
+exec /bin/sleep 0.05
+SH
 chmod +x "$BIN"/*
 export PATH="$BIN:$PATH"
 
@@ -199,6 +205,12 @@ setup; : > "$FAKE_DIR/viewfail"; after 999
 [ "$rc" = 0 ] && has "$out" "neither GitHub nor this checkout names the merge commit of PR #999, skipped" && regen_ran && ok "neither knows it: the check is skipped with one line, regen-pr.sh runs" || bad "unknown PR: rc=$rc $out"
 setup; after ""
 [ "$rc" = 2 ] && has "$out" "RELEASE_PR is not a pull request number" && [ -z "$(calls)" ] && ok "run with no PR number: one line, exit 2, nothing done" || bad "no PR: rc=$rc $out"
+
+echo "== the script stops before the live check is done: it says so itself"
+mkchange css 223; setup; stale; : > "$FAKE_DIR/stop-the-script"; after 223
+[ "$rc" = 143 ] && [ "$(created)" = 0 ] && ! regen_ran && [ "$(left)" = "1 0" ] && ok "stopped between two looks: no revert PR, no regeneration, nothing left behind" || bad "stopped: rc=$rc left=$(left) $(calls) $out"
+[ "$(nmsgs)" = 1 ] && has "$(msgs)" "message pages/demo [release] PR #223: the step after its deploy stopped unexpectedly (exit 143) before the live check was done" && has "$(msgs)" "release.sh --live-guard <merge commit> 223" && has "$(msgs)" "after-223.log --sender release" \
+    && ok "one message, to release.toml's report target: how it ended, the command to check by hand, the log" || bad "stopped message: $(msgs) $out"
 
 echo "== by hand: ./release.sh --live-guard (needs no release engine)"
 byhand() { out="$(SALA_STACKSHOT_DIR="$T/nowhere" bash "$CO/release.sh" --live-guard "$@" 2>&1)"; rc=$?; }
