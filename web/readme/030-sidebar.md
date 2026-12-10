@@ -449,7 +449,7 @@ to the chat session's own view, whichever session is open; a phone's drawer clos
 "salamander" when nobody is signed in; the **Screens** (Chat, Overview, and Pages with Advanced on) at the same x and y open or folded (the icons at x 20 to 40, the
 entries 44 px high from y 48, 93 and 138); the search box (in the Search entry's place); the sessions' rail (Advanced), its first row where the folded rail's
 Sessions icon is; and the foot
-(`#v3-side-foot`) with what the ⋯ menu used to hold: Account (when signed in), Theme, Language, the Advanced switch, the Fleet tools (Advanced) and the
+(`#v3-side-foot`) with what the ⋯ menu used to hold: Account (when signed in), Theme, Language, Notifications, the Advanced switch, the Fleet tools (Advanced) and the
 version line. The bar's ⋯ button stays only for what belongs to the open session (its facts and the Chat / Terminal switch, both Advanced only), so it is
 not drawn with Advanced off. The strip (Your move, On it) stays in the top bar, which is 45 px high on the chat.
 
