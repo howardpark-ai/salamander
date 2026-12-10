@@ -54,7 +54,7 @@ def test_inside_the_app_the_call_button_is_first_with_a_big_tap_area_and_centred
 def test_a_tap_on_the_call_button_posts_the_one_message_once(served, browser, monkeypatch):
     chat_at(browser, served, monkeypatch, (390, 844), "light", scripts=[BRIDGE])
     steady(browser, "#chat-pane")
-    browser.evaluate("document.querySelector('#call-btn').click(); ''")
+    browser.evaluate("window.__posts.length = 0; document.querySelector('#call-btn').click(); ''")   # the Notifications switch asked too, as the page opened
     assert browser.evaluate("window.__posts") == ['{"type":"call"}']
 
 
