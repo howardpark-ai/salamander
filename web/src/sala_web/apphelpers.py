@@ -15,7 +15,7 @@ import unicodedata
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 
 from .appconst import (NAME_MAX, PREFS_AGENT_GROUPS, PREFS_BOOLS, PREFS_DEFAULTS, PREFS_LANGS, PREFS_LISTS, PREFS_MAX_GROUPS, SD_LISTEN_FDS_START, SHELL_HEIGHT_RANGE, UPLOAD_DIR_RE, UPLOAD_NAME_MAX_BYTES, UPLOAD_NAME_MAX_CHARS)
@@ -146,10 +146,14 @@ def refusal_reason(resp: Response) -> str:
 def logged(what: str, handler):
     """Wraps an endpoint so that every refusal (status 400 and up) and every unhandled error is logged with the request path,
     the status and the reason, and never the request body (the typed text, the file's bytes): uvicorn's access line says
-    "409 Conflict" and nothing more, which left a refused send without a reason anywhere but the page that showed it."""
+    "409 Conflict" and nothing more, which left a refused send without a reason anywhere but the page that showed it.
+    A client that drops the connection while sending is no error of the server's: one line, no traceback."""
     async def run(request: Request) -> Response:
         try:
             resp = await handler(request)
+        except ClientDisconnect:
+            log.warning("%s: %s the client went away before the request was complete", what, request.url.path)
+            return Response(status_code=400)   # nobody is left to read it
         except Exception as e:
             log.warning("%s refused: %s 500 %s: %s", what, request.url.path, type(e).__name__, " ".join(str(e).split())[:300])
             raise

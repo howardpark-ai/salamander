@@ -622,6 +622,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                             shutil.rmtree(p, ignore_errors=True)
                 except OSError:
                     pass
+        routes_callrecord.prune_partials(settings)
         SP.prune_mandates(settings.mandates_dir, UPLOAD_MAX_AGE_DAYS)  # a spawned session read its mandate long ago
 
 
