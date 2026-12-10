@@ -60,7 +60,7 @@ suite briefing contrib/briefing/README.md contrib/briefing/aws-limit.sh contrib/
 suite busyhooks lib/feedback.sh lib/holders.py lib/hook.sh lib/revive.sh
 suite chat lib/chat.sh lib/chatdelivered.py lib/chatlog.py lib/lanewords.py lib/sessions.py web/src/sala_web/__init__.py web/src/sala_web/chatkeep.py web/src/sala_web/chatpage.py web/src/sala_web/chatrendered.py web/src/sala_web/chatturns.py web/src/sala_web/itemref.py web/src/sala_web/sentimages.py web/src/sala_web/stripfacts.py web/src/sala_web/stripproject.py web/src/sala_web/stripsource.py web/src/sala_web/transcript.py
 suite choicewindow lib/common.sh lib/stuck.sh
-suite ci .github/scripts/changed.sh .github/scripts/gate.sh
+suite ci .github/scripts/changed.sh .github/scripts/gate.sh .github/scripts/suite-slot.sh
 suite cipoll lib/ci-repos lib/cipoll-tell.sh lib/cipoll.py lib/cipoll.sh lib/unit-repos.tsv systemd/sala-cipoll.service
 suite cleantext .githooks/chain-global .githooks/commit-msg .githooks/pre-commit .githooks/pre-merge-commit .githooks/pre-push .github/scripts/clean_text.py
 suite codex-review lib/codex-review.py lib/codex-review.sh
