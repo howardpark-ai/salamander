@@ -15,7 +15,9 @@
  * the fake for its life — work in flight to work_children; dies with the fake) · FAKE_PROMPT_FILE=<file> (whenever
  * the fake is about to show its ❯ prompt and that file exists and is not empty, it shows the file's text instead — a
  * permission dialog, a menu, as the test wrote it — and waits for ONE key, as the CLI's dialogs hold the pane; any key clears
- * the screen and the loop looks at the file again: rewritten, the new dialog shows; removed, the ❯ prompt is back) ·
+ * the screen and the loop looks at the file again: rewritten, the new dialog shows; removed, the ❯ prompt is back; a digit key is
+ * logged as the digit; FAKE_PROMPT_DELAY_MS=<ms> keeps the dialog on screen that long after its key, a slow repaint; FAKE_PROMPT_NEXT=<file>
+ * with FAKE_PROMPT_ONCE: that file becomes the next dialog once the first is answered) ·
  * FAKE_ESC_IDLE=1 (the composer reads raw keys, as under FAKE_MODEL_MODE, and an Esc turns a busy registry row idle with a fresh stamp,
  * as the CLI's Esc ends a running turn; one "esc <uuid> <epoch.micros>" line in FAKE_LOG; FAKE_ESC_IDLE=stay takes and logs the Esc and the turn goes on, the row stays busy;
  * FAKE_ESC_IDLE=turn: the Esc ends the turn and the rows under the composer go, but the row stays busy, as while a background subagent
@@ -90,8 +92,14 @@ static int prompt_file(void) {   /* FAKE_PROMPT_FILE: the file's text as a dialo
     if (have) { raw = old; raw.c_lflag &= ~(ICANON | ECHO); raw.c_cc[VMIN] = 1; raw.c_cc[VTIME] = 0; tcsetattr(0, TCSANOW, &raw); }
     unsigned char c; if (read(0, &c, 1) != 1) { for (;;) pause(); }
     { const char *kl = getenv("FAKE_PROMPT_KEY_LOG"); FILE *k = kl ? fopen(kl, "a") : NULL;   /* FAKE_PROMPT_KEY_LOG: the key the dialog got */
-      if (k) { fprintf(k, "%s\n", c == '\r' || c == '\n' ? "enter" : c == 0x1b ? "esc" : "other"); fclose(k); } }
-    if (getenv("FAKE_PROMPT_ONCE")) unlink(pf);   /* FAKE_PROMPT_ONCE: the key answers the dialog, which does not come back */
+      if (k) { if (c >= '1' && c <= '9') fprintf(k, "%c\n", c);   /* a digit picks that numbered row: logged as itself */
+               else fprintf(k, "%s\n", c == '\r' || c == '\n' ? "enter" : c == 0x1b ? "esc" : "other");
+               fclose(k); } }
+    { const char *dl = getenv("FAKE_PROMPT_DELAY_MS"); if (dl && atoi(dl) > 0) usleep((useconds_t)atoi(dl) * 1000); }   /* FAKE_PROMPT_DELAY_MS: a slow repaint, the dialog stays on screen that long after its key */
+    if (getenv("FAKE_PROMPT_ONCE")) {   /* FAKE_PROMPT_ONCE: the key answers the dialog, which does not come back */
+        unlink(pf);
+        const char *nx = getenv("FAKE_PROMPT_NEXT"); if (nx && *nx) rename(nx, pf);   /* FAKE_PROMPT_NEXT=<file>: the question that follows it, shown at the next look */
+    }
     if (have) tcsetattr(0, TCSANOW, &old);
     fputs("\033[2J\033[H", stdout); fflush(stdout);
     return 1;
