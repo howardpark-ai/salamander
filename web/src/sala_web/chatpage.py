@@ -74,7 +74,9 @@ def waiting(board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
     in the page's own order): when it is a list, even an empty one, that is the answer, passed on as it is. With None (never read, or the
     reads have failed for too long) the strip falls back to the board feed: every row board.py marks `waiting` (the mover is the owner
     with no `via`, or an older stackshot's needs-a-decision-and-not-held), over every session the cache holds, each item once (by id),
-    in the board's own order. Rows are passed through as sent (id, subject, url): nothing here writes, rewrites, re-sorts or caps them."""
+    in the board's own order. Rows are passed through as sent (id, subject, url): nothing here writes, rewrites, re-sorts or caps them.
+    A feed row says its `kind` as a Your move row does (yourmove.py), here from `needs`: "decision" when it holds decision (the one case
+    in which stackshot sends an `ask`), else "step"."""
     if your_move is not None:
         return [dict(w) for w in your_move]
     out: list[dict] = []
@@ -89,7 +91,10 @@ def waiting(board_doc: dict, your_move: list[dict] | None = None) -> list[dict]:
             if not iid or iid in seen:
                 continue
             seen.add(iid)
-            out.append({"id": iid, "subject": str(it.get("subject") or ""), "url": str(it.get("url") or ""), **other_board_ref(iid)})
+            row = {"id": iid, "subject": str(it.get("subject") or ""), "url": str(it.get("url") or ""), **other_board_ref(iid)}
+            if isinstance(it.get("needs"), list):
+                row["kind"] = "decision" if any(str(n).strip().lower() == "decision" for n in it["needs"]) else "step"
+            out.append(row)
     return out
 
 

@@ -1,7 +1,8 @@
 "use strict";
 /* The page's item sheet. The server puts this script in the page (index.html, <!--v3-->).
 
-   A press on a title of the strip raises `v3:open-item` (v3-strip.js; detail { key, id, url, title }). This script answers it: the item opens as a
+   The strip raises `v3:open-item` (v3-strip.js; detail { key, id, url, title }) on a press on a title on a phone, and on a click on an open row's
+   "Open item page" link on a wide screen with a mouse. This script answers it: the item opens as a
    full-screen sheet over the chat, with its own Back button. The sheet shows, from the page's own api/v3/item/<key> (itempanel.py):
 
      Back, the item's id and title, who has the move and since when,

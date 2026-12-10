@@ -20,10 +20,23 @@ STANDALONE = """(() => { const real = window.matchMedia.bind(window);
   window.matchMedia = (q) => { const m = real(q); if (!/display-mode:\\s*standalone/.test(q)) return m;
     return new Proxy(m, { get: (t, k) => (k === "matches" ? true : typeof t[k] === "function" ? t[k].bind(t) : t[k]) }); }; })();"""
 
-# the list drawn, no layers of an earlier page still being walked back over (a reload with layers); the v3 sidebar lists the
-# sessions as rail rows (Advanced on, which open_app saves)
-RAIL = "#v3-rail .v3-rail-row"
-READY = """typeof nav !== 'undefined' && !!nav.cur && nav.reload === 0 && document.querySelectorAll('%s').length === %d""" % (RAIL, len(NAMES))
+# The history checks need a link to a session that is a tap away on every view: the phone's drawer, a docked sidebar. The page's
+# sidebar lists no session (the Overview's table does), so the test puts its own links there: plain <a href="s/name">, which the
+# page's own link handler opens, hiding the drawer first as the sidebar's entries do
+PEERS = "#t-peers a"
+LINKS = """document.addEventListener("DOMContentLoaded", () => {
+  const side = document.getElementById("sidebar"); if (!side || document.getElementById("t-peers")) return;   // open_app twice: this script is registered twice
+  const box = document.createElement("nav"); box.id = "t-peers"; box.style.cssText = "flex:none";
+  for (const name of %s) {
+    const a = document.createElement("a"); a.href = "s/" + encodeURIComponent(name); a.textContent = name; a.style.cssText = "display:block;line-height:44px";
+    a.addEventListener("click", (e) => { if (!(e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0)) setDrawer(false); });
+    box.append(a);
+  }
+  side.insertBefore(box, side.querySelector(":scope > #v3-side-foot"));
+});""" % json.dumps(list(NAMES))
+
+# the list read, no layers of an earlier page still being walked back over (a reload with layers), the test's links in the sidebar
+READY = """typeof nav !== 'undefined' && !!nav.cur && nav.reload === 0 && state.byName.size >= %d && document.querySelectorAll('%s').length === %d""" % (len(NAMES), PEERS, len(NAMES))
 
 
 # no history step in flight, and the drawer not mid-slide (.18 s; a tap meanwhile would land on it)
@@ -42,11 +55,12 @@ PAGE = """(() => typeof nav === 'undefined' ? { sala: false, href: location.href
 def open_app(browser, served, hash_: str, width: int = 390, standalone: bool = False, remembered: str | None = None) -> None:
     """The sentinel first (its storage emptied, then `remembered` as the last view when given), then sala at `hash_`;
     the page is ready (the list rendered, the record made). The page is v3, served at the root."""
-    # the v3 sidebar lists the sessions only with Advanced on
+    # Advanced on: the Overview's Agents tab and the Pages entry
     urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"v3Advanced": True}).encode(), method="PUT",
                                                   headers={"Content-Type": "application/json"}), timeout=10).read()
     browser.send("Page.enable")
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub(PIDS, BOARD)})
+    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": LINKS})
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": width <= 760})
     browser.send("Emulation.setEmulatedMedia", {"features": [{"name": "prefers-color-scheme", "value": "dark"}]})
     if standalone:
@@ -144,7 +158,7 @@ def tap(browser, sel: str) -> None:
 
 
 def row(name: str) -> str:
-    return f"{RAIL}[href='s/{name}']"
+    return f"{PEERS}[href='s/{name}']"
 
 
 def in_session(h: dict, name: str) -> None:

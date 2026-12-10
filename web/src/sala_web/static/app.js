@@ -543,6 +543,7 @@ function chatSync() {
   const bar = $("#v3-bar");
   if (bar && chatView.data !== null) {   // with a chat session set the strip is on every page; with none, the bar holds the buttons alone where the chat pane has no box (v3-bar.js)
     bar.classList.toggle("v3-strip-global", chatEntryOn());
+    bar.classList.toggle("v3-notabs", !chatEntryOn());   // no tabs on any page: the app's bar then has no second row for them (v3-rail.css)
     const pane = $("#chat-pane");
     bar.classList.toggle("v3-nostrip", !chatEntryOn() && !!pane && pane.getClientRects().length === 0);
   }
@@ -904,8 +905,6 @@ const visibleSessions = (g, p = state.prefs) => {
   const shown = sleepersKept(orderedSessions(g).filter((s) => !isChatRow(s) && (p.showAll || !hiddenFromList(s) || s.name === state.selected)), state.selected, p.showSleeping);
   return p.unreadOnly ? unreadKept(shown, state.selected) : shown;   // "Unread only": the Unread entry, below
 };
-// the rail's list: what the list above shows with its toggles at their defaults (no Show all, no sleepers, no Unread only), the open session kept
-const railSessions = () => visibleSessions({ sessions: [...state.byName.values()] }, {});
 
 /* ---------- the unread reply count (which replaced the "New" chip) ----------
    A front agent's row carries a filled orange count at its right end: the replies it has written since the owner last opened it.
@@ -1125,7 +1124,7 @@ let sidebarDirty = false;
 function renderSidebar() {
   if (drag) { sidebarDirty = true; return; }  // never redraw under a drag; the drop redraws
   sidebarDirty = false;
-  // the rail (v3-rail.js) draws the list from state.byName; the project grouping, the drag, the fold and the filters are not drawn there
+  // the v3 sidebar (v3-rail.js) lists no session: its paint() keeps the unread count, the screens' marks and the bar's label in step with state.byName
   if (window.SalaV3Rail) { SalaV3Rail.paint(); overview.regroup(); markSessionsPainted(); return; }   // v3-rail.js is loaded with the page, and it answers for the drawing
   const nav = $("#session-list");
   const keepTop = nav.scrollTop;

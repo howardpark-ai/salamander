@@ -3,8 +3,8 @@ when none is installed; GitHub CI runs it). All names are invented.
 
 Positions are measured as boxes, in window pixels, at 1280 x 800 (docked sidebar) and 390 x 844 (a phone), in the light and the dark scheme:
   - wide, open (260 px) and closed (60 px): the toggle is x 8 to 52, y 0 to 44 in both; the Chat, Overview and Pages entries are at y 48 to 92, 93 to 137 and
-    138 to 182 in both, their icons at x 20 to 40; the Search entry (the icon closed, the box open) and the Sessions entry (the icon closed, the first row
-    open) start at the same y in both; the bar is 45 px high, so its rule is under the toggle's row;
+    138 to 182 in both, their icons at x 20 to 40; the search (the icon closed, the box open) is at y 194 to 238 in both, 12 px under Pages; the bar is
+    45 px high, so its rule is under the toggle's row;
   - the logo and the display name are in the head only while the sidebar is open, after the toggle; the closed rail has no logo; the open head holds the name and
     nothing else ("salamander : ..." is gone);
   - phone: the bar's button is x 8 to 52, y 0 to 44, and the drawer's own toggle is at that same spot, so the thumb that opens the drawer closes it; the old close X is
@@ -63,7 +63,7 @@ def test_wide_the_toggle_and_the_entries_do_not_move_between_open_and_closed(ser
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, scheme, on=True)
     assert browser.evaluate("document.documentElement.getAttribute('data-v3-side')") == "open"
     time.sleep(0.3)
-    extra = {"open-search": "#side-q", "rail-first": "#v3-rail .v3-rail-row", "mark": "#v3-wordmark", "mark-img": "#v3-wordmark .v3-wordmark-img"}
+    extra = {"open-search": "#v3-sec-search .v3-search", "mark": "#v3-wordmark", "mark-img": "#v3-wordmark .v3-wordmark-img"}
     opened = measure(browser, **extra)
     assert opened["width"] == 260, opened
     entries(opened, folded=False)
@@ -73,7 +73,7 @@ def test_wide_the_toggle_and_the_entries_do_not_move_between_open_and_closed(ser
     fold(browser)
     assert browser.evaluate("document.documentElement.getAttribute('data-v3-side')") == "folded"
     time.sleep(0.3)
-    closed = measure(browser, **{"closed-search": "#v3-nav-search", "closed-sessions": "#v3-nav-sessions", "mark": "#v3-wordmark"})
+    closed = measure(browser, **{"closed-search": "#v3-nav-search", "mark": "#v3-wordmark"})
     assert closed["width"] == 60, closed
     entries(closed, folded=True)
     assert closed["mark"] is None, "the closed rail has no logo"
@@ -81,21 +81,20 @@ def test_wide_the_toggle_and_the_entries_do_not_move_between_open_and_closed(ser
         assert near(opened[k], closed[k]) or k in ("chat", "overview", "pages"), (k, opened[k], closed[k])
     for k in ("chat", "overview", "pages"):
         assert opened[k][1] == closed[k][1] and opened[k][3] == closed[k][3], (k, opened[k], closed[k])
-    # the Search entry (the box open, the icon closed) and the Sessions entry (the first row open, the icon closed) start at the same y
-    assert closed["closed-search"][1] == pytest.approx(183, abs=0.6) and closed["closed-sessions"][1] == pytest.approx(228, abs=0.6), closed
-    assert opened["open-search"][1] >= 183 - 0.6 and opened["open-search"][3] <= 227 + 0.6, ("the search box sits in the Search entry's slot", opened["open-search"])
-    assert opened["rail-first"][1] == pytest.approx(closed["closed-sessions"][1], abs=0.6), (opened["rail-first"], closed["closed-sessions"])
+    # the search (the box open, the icon closed) is at the same y, 12 px under Pages
+    for at in (closed["closed-search"], opened["open-search"]):
+        assert at[1] == pytest.approx(194, abs=0.6) and at[3] == pytest.approx(238, abs=0.6), (opened["open-search"], closed["closed-search"])
     # the toggle is the same button the other way round
     fold(browser)
     again = measure(browser)
     assert near(again["fold"], [8, 0, 52, 44]) and again["width"] == 260, again
 
 
-def test_wide_the_closed_rail_has_the_same_entries_as_before_and_keeps_every_target_44_px(served, browser, monkeypatch):
+def test_wide_the_closed_rail_has_the_toggle_the_screens_and_search_and_keeps_every_target_44_px(served, browser, monkeypatch):
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, on=True)
     fold(browser)
     got = browser.evaluate(f"""[...document.querySelectorAll('#v3-side-fold, #v3-screens .v3-nav')].filter({SHOWN}).map((e) => ({{ id: e.id, w: e.getBoundingClientRect().width, h: e.getBoundingClientRect().height, name: e.getAttribute('aria-label') }}))""")
-    assert [g["id"] for g in got] == ["v3-side-fold", "v3-go-chat", "v3-go-overview", "v3-go-pages", "v3-nav-search", "v3-nav-sessions"], got
+    assert [g["id"] for g in got] == ["v3-side-fold", "v3-go-chat", "v3-go-overview", "v3-go-pages", "v3-nav-search"], got
     assert all(g["w"] >= 43.9 and g["h"] >= 43.9 and g["name"] for g in got), got
 
 

@@ -1,6 +1,6 @@
 ## The owner's accounts: Advanced is an admin feature
 
-The **Advanced** switch in the sidebar foot and what it brings (the **Fleet tools** group: Schedules, Machines, Usage analysis and New session, and the fleet
+The **Advanced** switch in the sidebar foot and what it brings (the **Fleet tools** group: Schedules, Machines and Usage analysis, and the fleet
 pieces of the page) are for the owner's accounts. Any other signed-in account (a trial user, an invited person) gets a page with no switch and no Fleet tools,
 and the server refuses the routes behind them, so hiding is not the only thing keeping them out.
 
@@ -26,10 +26,10 @@ carries `v3Advanced` is `403` too (the other settings still save), and `GET /api
 `<html data-owner="0">`, and then the sidebar builds no Advanced switch and no Fleet tools. The routes the daily page uses (`/api/sessions`, the chat, the
 composer) are not gated, and neither is `POST /api/wake`: the Wake button of a sleeping session and a message sent to one are the daily session view's. So that a non-owner still sees a wake fail, `GET /api/spawn/status?op=<id>` answers any account for a wake operation, with `op`, `state` and `result` and no other field (no arguments, no unit, no queue); for any other operation, an unknown or malformed id, or no id it answers `403 owner only` to a non-owner. The owner's answer is the full record.
 
-**Fleet tools has one more row, New session.** It opens `/new`, the page that starts a session through sala's queue (`sala op spawn`);
-its Quick session switch (`/side`) is on that page. Every session, the ones the rail does not list too, is on the Overview's Agents tab (*Group by*, in the sidebar's section).
+**New session** has no row: `/new`, the page that starts a session through sala's queue (`sala op spawn`), is opened by its address,
+and its Quick session switch (`/side`) is on that page. Every session is on the Overview's Agents tab (*Group by*: Status, Lane, Role or Project).
 There a working session's row has a green dot with a pulsing ring (a still ring with `prefers-reduced-motion`); an idle one's is a plain green dot; a sleeper's is a hollow ring.
 The `?` in the Group by bar opens a key to every dot (working, idle, waiting for input, a shell command still running, sleeping, unknown); a press opens and closes it, and a press elsewhere or Escape closes it.
 `/new` and `/side` are views the Advanced gate holds (`static/v3-advanced.js`): with Advanced off, and so for every account that is not the owner, they
-are replaced in place by the chat's or the Overview's address. The page's own rows (the front agent and Other sessions in the rail, the Overview) are not
+are replaced in place by the chat's or the Overview's address. The sidebar's Chat and Overview entries are not
 gated.

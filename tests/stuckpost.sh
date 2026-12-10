@@ -282,8 +282,10 @@ echo "== the prompt box's border line is not part of the question"
 BD="$HOME/border-q.txt"
 dash=$(printf '╌%.0s' $(seq 1 150)); spaced=$(printf -- '- %.0s' $(seq 1 75))
 $T new-session -d -s sala-test-border -x 160 -y 40 -c "$HOME" "cat $BD; sleep 600"
+bd_drawn() { [ "$(tmux capture-pane -p -t "$(pane border)")" = "$(sed 's/ *$//' "$BD")" ]; }   # the whole of $BD is on the screen (capture-pane drops trailing spaces)
 bq() {  # <file> → the summary sq_read gives for the screen in <file>, shown in the border pane
-    cp "$1" "$BD"; $T respawn-pane -k -t sala-test-border "cat $BD; sleep 600"; sleep 0.5
+    cp "$1" "$BD"; $T respawn-pane -k -t sala-test-border "cat $BD; sleep 600"
+    waitfor bd_drawn || echo "  the border pane never showed $1: $(screen border)" >&2
     local r; r=$(sq_read "$(pane border)") && printf '%s' "${r#*$'\t'}"
 }
 CMD="git status --short | head -3; git checkout -b next-c"

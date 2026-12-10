@@ -26,7 +26,6 @@ import pytest
 from conftest import CHAT_READY, NAME, transcript_file, transcript_line
 from helpers_board_items_ui import wait_for
 from test_composer_attach import WAIT_CHIPS
-from helpers_v3_rail_ui import save_advanced
 from helpers_chat_session_view_ui import (
     api_chat,
     check,
@@ -90,12 +89,10 @@ def test_the_strip_survives_the_thread_being_replaced_and_is_read_again_after_st
 
 @pytest.mark.parametrize("size", SIZES)
 def test_no_strip_and_no_class_for_any_other_session(served, browser, monkeypatch, size):
-    save_advanced(served, True)         # the rail (the sessions list on v3) is drawn with Advanced on
     open_page(browser, served, monkeypatch, size, api_chat(session="demo-someone-else"), chat="demo-someone-else")
     s = browser.evaluate(STRIP)
     assert s["hidden"] and not s["cls"] and s["msgs"] >= 1, s
-    assert wait_for(browser, "!!state.byName.get(%s) && !!document.querySelector('#v3-rail a[data-key=\"%s\"]')" % (json.dumps(NAME), NAME), 8.0), "its ordinary row stays"
-    assert browser.evaluate("document.querySelectorAll('#v3-rail a[data-key]').length") == 1, "the one session is the rail's only row (no front-agent row for another session's name)"
+    assert wait_for(browser, "!!state.byName.get(%s)" % json.dumps(NAME), 8.0), "the session is in the list the page read"
 
 
 # ── everything else is sala's own ────────────────────────────────────────────

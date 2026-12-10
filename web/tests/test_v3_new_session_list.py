@@ -1,13 +1,13 @@
-"""New session on the v3 page, under Advanced > Fleet tools, for the owner's accounts only, and /list, the address of the Session list of before.
+"""New session (its address) on the v3 page, for the owner's accounts only, and /list, the address of the Session list of before.
 
 What a wrong answer costs: a way to start a session from the web that any signed-in account can use (a trial user queuing work on the owner's machine), an
 owner with no way to start a session from the web once the old page is gone, or a saved /list link that leads nowhere.
 
 Held without a browser (the routes): for a request that is not the owner's, every /api/spawn route answers 403 `owner only` and the handler does not run; for the
 owner the same routes answer as before; /list redirects to the Overview.
-Held in a headless Chromium (390 and 1280 px, against the real server and the stand-in sala of test_new_session.py): the owner's Fleet tools has a New session row
-that opens the form in the v3 shell, and Create queues a spawn through the stand-in; an account that is not the owner has no such row, and the address #new is
-replaced; /list opens the Agents tab with every session, and a name there opens its session; with Advanced off there is no Agents table.
+Held in a headless Chromium (390 and 1280 px, against the real server and the stand-in sala of test_new_session.py): no menu has a New session or a Session
+list row; for the owner the address /new opens the form in the v3 shell, and Create queues a spawn through the stand-in; for an account that is not the owner
+the address #new is replaced; /list opens the Agents tab with every session, and a name there opens its session; with Advanced off there is no Agents table.
 Names and addresses are invented (example.test)."""
 
 from __future__ import annotations
@@ -125,12 +125,14 @@ def test_the_old_list_address_redirects_to_the_overview(env, path, to):
 
 # -- the page --------------------------------------------------------------------------
 @pytest.mark.parametrize("size", SIZES)
-def test_the_owner_s_fleet_tools_has_a_new_session_row_and_no_session_list_row(served, browser, monkeypatch, size):
+def test_the_owner_s_fleet_tools_has_no_session_list_row_and_no_menu_offers_new_session(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, f"/s/{NAME}", True, size)
     got = browser.evaluate("[...document.querySelectorAll('#v3-sec-fleet a.v3-link')].map((a) => a.id + ' ' + new URL(a.href).pathname)")
-    assert [x.split(" ")[0] for x in got] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-go-new"], got
-    assert got[3].endswith(" /new"), got
+    assert [x.split(" ")[0] for x in got] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
     assert not any("/old/" in x for x in got), got
+    drawn = browser.evaluate("""[...document.querySelectorAll('a[href]')].filter((a) => !a.closest('#new-pane') && new URL(a.href).pathname === '/new'
+      && a.getClientRects().length > 0).map((a) => a.id)""")
+    assert drawn == [], drawn
 
 
 AGENT_NAMES = "[...document.querySelectorAll('#sp-table tbody td:first-child a')].map((a) => a.textContent)"
@@ -159,7 +161,7 @@ def test_a_phone_whose_saved_view_is_the_old_list_opens_the_agents_tab(served, b
 def test_with_advanced_off_the_old_list_address_shows_no_agents_table(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, "/list", False, ready="")
     # the redirect lands before the page's scripts have taken the Advanced pieces out, so the wait is for the pieces to be gone
-    gone = "document.readyState === 'complete' && location.pathname.endsWith('/overview') && !document.querySelector('#ov-agents') && !document.querySelector('#v3-go-new')"
+    gone = "document.readyState === 'complete' && location.pathname.endsWith('/overview') && !document.querySelector('#ov-agents') && !document.querySelector('#v3-sec-fleet')"
     assert wait_for(browser, gone, 15.0), browser.evaluate("[location.href, document.body.className]")
 
 
@@ -179,9 +181,8 @@ def test_for_an_account_that_is_not_the_owner_neither_page_opens_and_there_is_no
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_the_owner_opens_new_session_from_the_fleet_tools_and_creates_one_through_the_stand_in_sala(sala, served, browser, monkeypatch, size):  # noqa: F811
-    page_at(browser, served, monkeypatch, f"/s/{NAME}", True, size)
-    click(browser, "#v3-go-new")
+def test_the_owner_opens_new_session_by_its_address_and_creates_one_through_the_stand_in_sala(sala, served, browser, monkeypatch, size):  # noqa: F811
+    page_at(browser, served, monkeypatch, "/new", True, size, ready="")
     assert wait_for(browser, "document.body.classList.contains('new-open') && !nav.busy", 10.0), browser.evaluate("[location.href, document.body.className]")
     assert wait_for(browser, ROWS_LOADED, 15.0), ns(browser)
     assert wait_for(browser, OPTIONS_LOADED, 15.0), ns(browser)

@@ -5,7 +5,7 @@ import pytest
 import time
 
 from helpers_board_items_ui import wait_for
-from helpers_chat_onit_ui import MOVE_TAB, click
+from helpers_chat_onit_ui import MOVE_TAB, click, press_at
 from helpers_chat_session_view_ui import api_chat, open_page
 
 PHONE, DESKTOP = (390, 844), (1280, 800)
@@ -53,6 +53,27 @@ def open_list(browser, tab: str) -> None:
     click(browser, tab)
     panel = "chat-strip-wait-panel" if tab == MOVE_TAB else "chat-strip-onit-panel"
     assert wait_for(browser, f"!document.getElementById('{panel}').hidden", 10.0)
+
+
+def tap_node(browser, node: str) -> None:
+    """A real mouse press and release at the centre of `node` (a JS expression), scrolled into view first."""
+    x, y = browser.evaluate("(() => { const b = %s; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" % node)
+    press_at(browser, x, y)
+
+
+def page_link(title: str) -> str:
+    """The link to the item's page in the row of the title button `title` (a JS expression); a row of a wide screen has it while it is open."""
+    return f"({title}).closest('.wait-row').querySelector(':scope > .v3-more > a.v3-page')"
+
+
+def open_item_of(browser, title: str) -> None:
+    """The item of a title opened as a person does it: on a phone a tap on the title; on a wide screen the title opens the row (unless it is open) and the row's link the item."""
+    if browser.evaluate("matchMedia('(max-width: 640px), (pointer: coarse)').matches"):
+        tap_node(browser, title)
+        return
+    if not browser.evaluate(f"!!{page_link(title)}"):
+        tap_node(browser, title)
+    tap_node(browser, page_link(title))
 
 
 def cap_lists(browser, vh: int = 40) -> None:

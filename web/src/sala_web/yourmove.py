@@ -23,7 +23,8 @@ of, so this module reads the answer of the home board (the token and address fil
 (itemref.py: its own token and address), and the strip lists them all. A board that cannot be read this time keeps its last good items for
 STALE_MAX; the home board failing is a failed read as before (the strip falls back to the board feed).
 
-An item is passed on as {"id": shown, "subject", "url"} (the strip's entry shape), plus "board" (the board's name) when it is known: the
+An item is passed on as {"id": shown, "subject", "url"} (the strip's entry shape), plus "kind" ("decision" when its `ask` has words, "step"
+when it is empty: a step's row gets no answer frame) when the answer has an `ask`, plus "board" (the board's name) when it is known: the
 answer's own `board` word, else the name of the other board it was read from (the home board's items carry its name in the id, `demo#7`, which
 the strip draws as the id's label). A bare id read
 from another board is written with that board's name in front (`s7` of `pier` is `pier#s7`), so an id is never taken for the home board's own.
@@ -104,6 +105,8 @@ def parse(body: object, board: str = "") -> list[dict]:
         name = _board_of(it, shown, board)
         if name:
             row["board"] = name
+        if isinstance(it.get("ask"), str):   # stackshot sends the open ask line, "" for an item that asks nothing; with no such field the kind is not known
+            row["kind"] = "decision" if it["ask"].strip() else "step"
         out.append(row)
     return out
 

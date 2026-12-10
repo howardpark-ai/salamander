@@ -73,7 +73,7 @@ def run(coro):
 
 def test_a_prefixed_id_of_another_board_is_kept_and_carries_the_board():
     rows = YM.parse({"items": [mv("pier#495")]}, "pier")
-    assert rows == [{"id": "pier#495", "subject": "a decision", "url": "https://tracker.example.test/pier#495", "board": "pier"}]
+    assert rows == [{"id": "pier#495", "subject": "a decision", "url": "https://tracker.example.test/pier#495", "board": "pier", "kind": "decision"}]
 
 
 def test_a_bare_id_of_another_board_is_written_with_the_boards_name():
