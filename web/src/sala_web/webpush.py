@@ -11,14 +11,16 @@ An endpoint is a capability (whoever has it can post to that browser), so no log
 from __future__ import annotations
 
 import base64
+import ipaddress
 import json
 import os
+import socket
 import threading
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 import jwt
 from cryptography.hazmat.primitives import hashes, serialization
@@ -84,8 +86,28 @@ def write_private(path: Path, data: bytes) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def public_host(parts: SplitResult) -> bool:
+    """Whether an endpoint's host can be a push service's: not `localhost`, and not an address (however it is written) that is loopback,
+    link-local, private or otherwise not on the public internet. A name is taken as it is: it is not looked up."""
+    if not parts.netloc.isascii() or any(c in parts.netloc for c in "%@\\"):     # urllib can read another host out of these
+        return False
+    host = (parts.hostname or "").rstrip(".")
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:
+            ip = ipaddress.ip_address(socket.inet_aton(host))     # "127.1", "2130706433": a resolver takes these for addresses
+        except (OSError, ValueError):
+            return True
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_global and not ip.is_multicast
+
+
 def parse_subscription(doc: object, lang: object = "en") -> dict | None:
-    """A browser's PushSubscription.toJSON() as the record kept, or None when it is not one: an https endpoint and the two keys of the right size."""
+    """A browser's PushSubscription.toJSON() as the record kept, or None when it is not one: an https endpoint on a public host and the two
+    keys of the right size."""
     if not isinstance(doc, dict) or not isinstance(doc.get("keys"), dict):
         return None
     endpoint, p256dh, auth = doc.get("endpoint"), doc["keys"].get("p256dh"), doc["keys"].get("auth")
@@ -97,7 +119,7 @@ def parse_subscription(doc: object, lang: object = "en") -> dict | None:
         ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), point)
     except ValueError:
         return None
-    if parts.scheme != "https" or not parts.hostname or len(point) != 65 or len(secret) != 16:
+    if parts.scheme != "https" or not public_host(parts) or len(point) != 65 or len(secret) != 16:
         return None
     return {"endpoint": endpoint, "p256dh": p256dh, "auth": auth, "lang": "ko" if lang == "ko" else "en"}
 

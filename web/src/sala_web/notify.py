@@ -1,9 +1,15 @@
 """The notifier: when there is something for the owner to see, a Web Push to each browser that turned notifications on (webpush.py).
 
 THREE EVENTS, read every TICK_S:
-  yourmove   an item that was not on the Your move list at the read before (yourmove.py)
+  yourmove   a decision or step the Your move list (yourmove.py) asks of the owner and did not ask before (below)
   reply      a reply for the owner, in a live session (below)
   scheduled  a reply of a turn a scheduled job started ([scheduled-turn])
+
+WHICH ASKS. Each item's last ask is remembered, and a listed item rings when its ask is not that one: a new item, a new question or step on a
+known one, a step that became a decision. A decision's ask is its ask line; a step's is its step line, which the list does not carry, so it
+is read from the item when the item's `updated` time moves. The `updated` time alone never rings: a note on an item moves it. An item that
+leaves the list is still remembered (the newest ASKS_MAX), so the same ask coming back is silent, whether the item was away or its board
+could not be read. An item whose step cannot be read rings if it is new, and the step is read again at the next tick.
 
 WHICH REPLIES. With replies = chat, the chat session's are exactly the final replies its chat thread draws, asked of the thread's own selector
 (chatthread.py): the final reply of a turn the owner typed (a pre-answer too, the thread shows it), a reply marked for the owner, a scheduled
@@ -46,6 +52,7 @@ from . import replyclass as RC
 from . import sessions as S
 from . import transcript as TR
 from . import webpush as WP
+from . import yourmove as YM
 from .apphelpers import log
 from .config import chat_name, chat_session, owner_name, sala_setting
 from . import tz as TZ
@@ -58,7 +65,7 @@ PAGES_MAX = 100
 RECORD_WAIT_S = 90.0          # an unlabelled reply waits this long for the Stop hook's record; with none by then it is an answer
 RECORD_WITHIN_S = 300         # a record this long after a reply is still that reply's
 MAX_AGE_S = 6 * 3600.0        # a reply older than this is no news (the server was down)
-ITEM_GONE_S = 600.0           # an item off the list this long is new if it comes back
+ASKS_MAX = 2000               # the items whose last ask is remembered; the longest unlisted is forgotten first
 HELD_MAX = 50
 LINE_MAX = 140
 LINES_SHOWN = 5
@@ -128,6 +135,12 @@ class Presence:
         return any(until > now for until in list(self._pages.values()))
 
 
+def same_ask(before: str, now: str) -> bool:
+    """An ask is "d:<digest>" (a decision), "s:<digest>" (a step), or "d?", "s?", "?" while its words are not known: learning them later
+    is not a new ask."""
+    return before == now or before in ("?", now[:1] + "?")
+
+
 def first_line(text: str, owner: str) -> str:
     """The first line of a reply as the chat shows it (no label, no owner's mark, no markup), "" when it has nothing to say."""
     from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page
@@ -165,8 +178,9 @@ def render(events: list[dict], preview: str, lang: str, combined: bool = False) 
 
 
 class Notifier:
-    def __init__(self, settings, store: WP.Store, presence: Presence, *, now=time.time, grace: float = START_GRACE_S):
+    def __init__(self, settings, store: WP.Store, presence: Presence, *, now=time.time, grace: float = START_GRACE_S, step_of=None):
         self.settings, self.store, self.presence, self.now = settings, store, presence, now
+        self.step_of = step_of or (lambda item_id, other_board: None)     # itempanel.ItemReader.owner_step
         self.path = settings.state_dir / STATE_FILE
         self._ready_at = now() + grace
         self._seen: dict[str, tuple] = {}     # session id -> its transcript's stamp at the last read that left nothing waiting
@@ -179,7 +193,7 @@ class Notifier:
                 return s
         except (OSError, ValueError):
             pass
-        return {"since": self.now(), "done": {}, "items": None, "held": []}
+        return {"since": self.now(), "done": {}, "held": []}
 
     def _forget(self) -> None:
         self._seen.clear()
@@ -187,7 +201,7 @@ class Notifier:
 
     # ---- one tick ----
     def tick(self, items: list[dict] | None) -> None:
-        """`items`: the Your move list (None when it cannot be read now)."""
+        """`items`: the Your move list as YourMoveCache.watched gives it (None when it cannot be read now)."""
         if not self.store.subscriptions():
             self._forget()
             return
@@ -203,7 +217,7 @@ class Notifier:
             state["held"] = state["held"][-HELD_MAX:]
             batches = []
         else:
-            held = self._still_news(state["held"], items, prefs)
+            held = self._still_news(state, items, prefs)
             state["held"] = []
             tags = {e["tag"] for e in events}
             held = [h for h in held if h["tag"] not in tags]
@@ -238,27 +252,54 @@ class Notifier:
             WP.send(self.store, sub, json.dumps(message, ensure_ascii=False).encode(), kind)
 
     @staticmethod
-    def _still_news(held: list[dict], items: list[dict] | None, prefs: Prefs) -> list[dict]:
-        """The kept events that are still worth saying: their kind is still on, and a Your move item is still on the list."""
+    def _still_news(state: dict, items: list[dict] | None, prefs: Prefs) -> list[dict]:
+        """The kept events that are still worth saying: their kind is still on, and a Your move item is still on the list. One that is not
+        was never said, so its ask is forgotten and rings if the item comes back."""
         listed = None if items is None else {str(i.get("id")) for i in items}
         on = {"yourmove": prefs.yourmove, "reply": prefs.replies != "off", "scheduled": prefs.scheduled}
-        return [h for h in held if on.get(h["kind"]) and not (h["kind"] == "yourmove" and listed is not None and h["key"] not in listed)]
+        news = []
+        for h in state["held"]:
+            if h["kind"] == "yourmove" and listed is not None and h["key"] not in listed:
+                state.get("asks", {}).pop(h["key"], None)
+            elif on.get(h["kind"]):
+                news.append(h)
+        return news
 
     # ---- Your move ----
     def _item_events(self, state: dict, items: list[dict] | None, prefs: Prefs) -> list[dict]:
         if items is None:
             return []
-        now, seen = self.now(), state.get("items")
+        first = "asks" not in state     # the first list read is what was already there
+        asks: dict[str, list] = state.setdefault("asks", {})     # item id -> [its ask (same_ask), the item's `updated` when it was read]
         listed = {str(i["id"]): i for i in items if i.get("id")}
-        if seen is None:     # the first list read is what was already there
-            state["items"] = dict.fromkeys(listed, now)
-            return []
-        new = [(key, i) for key, i in listed.items() if key not in seen]
-        state["items"] = {**{k: at for k, at in seen.items() if now - at < ITEM_GONE_S}, **dict.fromkeys(listed, now)}
+        new = []
+        for key, item in listed.items():
+            before = asks.pop(key, None)
+            asks[key] = self._ask_of(key, item, before)     # put back at the end: the front holds the longest unlisted
+            if not first and (before is None or not same_ask(before[0], asks[key][0])):
+                new.append((key, item))
+        for key in list(asks)[:max(0, len(asks) - max(ASKS_MAX, len(listed)))]:
+            del asks[key]
         if not prefs.yourmove:
             return []
         return [{"kind": "yourmove", "key": key, "tag": f"sala-item:{key}", "url": i.get("url") or "chat", "who": "",
                  "line": CT._clip(str(i.get("subject") or key), LINE_MAX)} for key, i in new]
+
+    def _ask_of(self, key: str, item: dict, before: list | None) -> list:
+        """[the ask of a listed item, the `updated` it was read at]; `before` when this read cannot tell what is asked now."""
+        kind, rev = item.get("kind"), item.get("rev")
+        mark = {"decision": "d", "step": "s"}.get(kind, "")
+        if kind == "decision" and item.get("askId"):
+            return [f"d:{item['askId']}", rev]
+        if kind == "step":
+            if before and before[0].startswith("s:") and rev is not None and rev == before[1]:
+                return before     # nothing was written to the item since its step was read
+            step = self.step_of(key, bool(item.get("ref")))
+            if step is not None:
+                return [f"s:{YM.ask_digest(step)}", rev]
+        if before and before[0].startswith(mark):
+            return before     # with its old `updated`, so a step is read again
+        return [f"{mark}?", None]
 
     # ---- replies ----
     def _reply_events(self, state: dict, prefs: Prefs) -> list[dict]:
@@ -371,7 +412,7 @@ async def notify_loop(st, notifier: Notifier) -> None:
     while not st.shutting_down.is_set():
         try:
             # the list's cache starts its own refresh on the running loop, so it is read here and not in the thread
-            items = st.your_move_cache.items() if notifier.store.subscriptions() else None
+            items = st.your_move_cache.watched() if notifier.store.subscriptions() else None
             await run_in_threadpool(notifier.tick, items)
         except Exception as e:
             log.warning("push: %s", type(e).__name__)

@@ -6,6 +6,7 @@ decrypting it with the keys of the made-up browser it was sent to. No real push 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -27,10 +28,12 @@ from starlette.testclient import TestClient
 
 from sala_web import chatcausal as CC
 from sala_web import chatthread as TH
+from sala_web import itempanel as IP
 from sala_web import notify as NF
 from sala_web import sessions as S
 from sala_web import transcript as TR
 from sala_web import webpush as WP
+from sala_web import yourmove as YM
 from sala_web.app import STATIC, create_app
 from sala_web.config import Settings
 
@@ -240,6 +243,159 @@ def test_a_list_that_cannot_be_read_forgets_nothing(rig):
     rig.tick([item(1)])
     assert rig.tick(None, later=3600) == []
     assert rig.tick([item(1)]) == []
+
+
+# ── what is asked of the owner, not only which items ─────────────────────────
+def decision(ask: str, rev: int = 1) -> dict:
+    return {**item(1), "kind": "decision", "askId": ask, "rev": rev}
+
+
+def step(rev: int) -> dict:
+    return {**item(1), "kind": "step", "rev": rev}
+
+
+@pytest.fixture
+def steps(rig):
+    """The step line the board holds for each item, as the notifier reads it; None: it cannot be read."""
+    lines = {"pier#1": "Sign page 2"}
+    rig.notifier.step_of = lambda item_id, other_board: lines.get(item_id)
+    return lines
+
+
+def tags(messages: list[dict]) -> list[str]:
+    return [m["tag"] for m in messages]
+
+
+def test_an_answered_item_that_comes_back_with_a_new_question_is_pushed(rig):
+    assert len(rig.tick([decision("which plan?")])) == 1
+    assert rig.tick([]) == []
+    assert tags(rig.tick([decision("which date?", rev=2)], later=360)) == ["sala-item:pier#1"]
+
+
+def test_a_new_question_on_a_listed_item_is_pushed(rig):
+    rig.tick([decision("which plan?")])
+    assert len(rig.tick([decision("which date?", rev=2)])) == 1
+    assert rig.tick([decision("which date?", rev=2)]) == []
+
+
+def test_a_step_that_becomes_a_decision_is_pushed_and_so_is_the_way_back(rig, steps):
+    assert len(rig.tick([step(1)])) == 1
+    assert len(rig.tick([decision("which plan?", rev=2)])) == 1
+    assert len(rig.tick([step(3)])) == 1
+
+
+@pytest.mark.parametrize("away", [False, True])
+def test_a_new_step_on_a_known_item_is_pushed(rig, steps, away):
+    rig.tick([step(1)])
+    if away:
+        rig.tick([])
+    steps["pier#1"] = "Send the signed copy"
+    assert len(rig.tick([step(2)], later=360)) == 1
+    assert rig.tick([step(2)]) == []
+
+
+def test_a_note_on_an_item_is_not_a_new_ask(rig, steps):
+    rig.tick([decision("which plan?")])
+    assert rig.tick([decision("which plan?", rev=2)]) == []
+    rig.tick([step(3)])
+    assert rig.tick([step(4)]) == []
+    assert rig.tick([{**step(5), "subject": "Sign the form (urgent)"}]) == []
+
+
+@pytest.mark.parametrize("kind", ["decision", "step"])
+def test_the_same_ask_back_after_its_board_was_unreachable_is_not_pushed_again(rig, steps, kind):
+    row = decision("which plan?") if kind == "decision" else step(1)
+    assert len(rig.tick([row, item(2)])) == 2
+    assert rig.tick([item(2)], later=60) == []
+    assert rig.tick([item(2)], later=1200) == []
+    assert rig.tick([row, item(2)]) == []
+
+
+def test_a_step_that_cannot_be_read_rings_for_a_new_item_and_is_read_again(rig, steps):
+    del steps["pier#1"]
+    assert len(rig.tick([step(1)])) == 1
+    assert rig.tick([step(1)]) == []
+    steps["pier#1"] = "Sign page 2"
+    assert rig.tick([step(1)]) == [], "learning its words is not a new step"
+    del steps["pier#1"]
+    assert rig.tick([step(2)]) == [], "not known to be new yet"
+    steps["pier#1"] = "Send the signed copy"
+    assert len(rig.tick([step(2)])) == 1
+
+
+def test_a_step_is_read_only_when_its_item_was_written(rig):
+    reads = []
+    rig.notifier.step_of = lambda item_id, other_board: reads.append(item_id) or "Sign page 2"
+    for rev in (1, 1, 1, 2, 2):
+        rig.tick([step(rev)])
+    assert len(reads) == 2
+
+
+def test_an_item_held_by_quiet_hours_and_unlisted_when_they_end_rings_when_it_is_back(rig):
+    rig.set(quiet="13:00-14:00")
+    rig.clock = at(13, 30)
+    assert rig.tick([decision("which plan?")]) == []
+    rig.clock = at(14, 1)
+    assert rig.tick([]) == []
+    assert len(rig.tick([decision("which plan?")])) == 1
+
+
+def test_the_remembered_asks_are_bounded_and_a_listed_one_is_never_dropped(rig, monkeypatch):
+    monkeypatch.setattr(NF, "ASKS_MAX", 3)
+    for n in range(1, 8):
+        rig.tick([item(n)])
+    state = json.loads((rig.settings.state_dir / NF.STATE_FILE).read_text())
+    assert list(state["asks"]) == ["pier#5", "pier#6", "pier#7"]
+    many = [item(n) for n in range(10, 15)]
+    assert len(rig.tick(many)) == 5 and rig.tick(many) == []
+
+
+def test_a_change_on_the_board_reaches_the_phone(rig, tmp_path):
+    """The board's own answers, through the list's cache and the item read, to the notifier."""
+    board = {"ask": "", "step": "Sign page 2", "updated": 1.0, "asked": []}
+
+    class Board(BaseHTTPRequestHandler):
+        def do_GET(self):
+            board["asked"].append(self.path)
+            row = {"shown": "pier#1", "subject": "The form", "url": "", "ask": board["ask"], "updated": board["updated"]}
+            doc = {"items": [row]} if self.path == "/client/your-move" else {"state": "your-move", "step": board["step"]}
+            body = json.dumps(doc).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Board)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        (tmp_path / "token").write_text("made-up-token\n")
+        (tmp_path / "url").write_text(f"http://127.0.0.1:{server.server_port}\n")
+        cache = YM.YourMoveCache(tmp_path / "token", tmp_path / "url", None, boards=dict)
+        rig.notifier.step_of = IP.ItemReader(tmp_path / "token", tmp_path / "url").owner_step
+
+        def pushed(**change) -> list[dict]:
+            board.update(change, updated=board["updated"] + 1)
+
+            async def read():
+                await cache._swr.refresh_now(cache._refresh)
+                return cache.watched(), cache.items()
+
+            watched, shown = asyncio.run(read())
+            assert set(shown[0]) == {"id", "subject", "url", "kind"}, "the page's rows are as they were"
+            return rig.tick(watched)
+
+        assert len(pushed()) == 1
+        assert pushed() == []
+        assert len(pushed(step="Send the signed copy")) == 1
+        assert len(pushed(ask="Which plan?")) == 1
+        assert pushed() == []
+        assert "/client/items/pier%231" in board["asked"]
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_the_final_answer_to_a_typed_turn_is_pushed_once(rig):
@@ -651,6 +807,22 @@ def test_only_a_push_subscription_is_saved(client, rig, bad):
     c, _ = client
     assert c.post("/api/push/subscribe", json={"subscription": bad}).status_code == 400
     assert rig.store.subscriptions() == []
+
+
+@pytest.mark.parametrize("host", [
+    "127.0.0.1", "127.0.0.1:8443", "localhost", "LocalHost.", "push.localhost", "169.254.169.254", "0.0.0.0", "127.1", "2130706433",
+    "0x7f000001", "192.0.2.7", "198.18.0.1", "240.0.0.1", "[::1]", "[fe80::1]", "[fd00::1]", "[::ffff:127.0.0.1]", "%31%32%37.0.0.1",
+    "push.example.test@127.0.0.1"])
+def test_an_endpoint_on_this_machine_or_a_private_network_is_refused(client, rig, host):
+    c, _ = client
+    assert c.post("/api/push/subscribe", json={"subscription": browser_json(f"https://{host}/send/abc")}).status_code == 400
+    assert rig.store.subscriptions() == []
+
+
+@pytest.mark.parametrize("host", ["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com",
+                                  "wns2-par02p.notify.windows.com", "93.184.216.34", "[2606:4700::1111]"])
+def test_an_endpoint_of_a_push_service_is_saved(host):
+    assert WP.parse_subscription(browser_json(f"https://{host}/send/abc")) is not None
 
 
 def test_a_page_reports_that_it_is_visible_and_another_site_cannot(client):

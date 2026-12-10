@@ -10,8 +10,8 @@ in the page's own order (the owner's longest wait first). This module reads it a
   - a failed read keeps the last good answer, and `items()` hands it out while it is no older than STALE_MAX (10 minutes), saying
     nothing is wrong; older, or never read, `items()` is None and the caller falls back to the board feed, so the strip is never emptier
     than it was before this read existed;
-  - the answer is kept under the state dir as text (id, subject, url) so a restart has it too: never the token. The token goes only in
-    the Authorization header and in no error text, log line or file.
+  - the answer is kept under the state dir as text (id, subject, url, a digest of the ask) so a restart has it too: never the token. The
+    token goes only in the Authorization header and in no error text, log line or file.
 
 The answer also carries the group's own name, "group": {"en", "ko"}, which the page draws in the strip's words (the pinned line, its
 titles, the sidebar chip) in place of its own copy, so a rename in stackshot cannot leave the old words here. `parse_group` accepts only a
@@ -30,11 +30,15 @@ the strip draws as the id's label). A bare id read
 from another board is written with that board's name in front (`s7` of `pier` is `pier#s7`), so an id is never taken for the home board's own.
 Items come in the order stackshot sent, the home board's first and then each other board's in the boards file's order, each id once, none
 dropped and none re-sorted. An empty group is an empty list, which is an answer (the strip draws no pinned line).
+
+The notifier (notify.py) reads the same list with `watched()`, whose rows say two things more that the page is not given: "askId", a digest
+of the item's `ask` line, and "rev", its `updated` time.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import time
 import unicodedata
@@ -53,6 +57,7 @@ STALE_MAX = 600.0    # the last good list stands this long (seconds) while the r
 SUBJECT_MAX = 300
 SHOWN_MAX = 80
 GROUP_MAX = 40       # the longest word of the group's name taken, in characters, once stripped
+WATCH_ONLY = ("askId", "rev")   # what a row holds for the notifier and not for the page
 
 
 def fetch_your_move(url: str, token: str) -> object:
@@ -81,10 +86,16 @@ def _board_of(it: dict, shown: str, read_from: str) -> str:
     return own.strip().lower() if isinstance(own, str) and IR.NAME_RE.fullmatch(own.strip().lower()) else read_from
 
 
-def parse(body: object, board: str = "") -> list[dict]:
+def ask_digest(text: str) -> str:
+    """What tells one ask line or step line from another: a digest of its words, however they are spaced."""
+    return hashlib.sha256(" ".join(text.split()).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def parse(body: object, board: str = "", watch: bool = False) -> list[dict]:
     """The strip's entries of one answer, in the order sent, each id once. `board` is the name of the board the answer was read from, given when
     the machine reads more than one: each entry then carries it and its id names it (`name#7`, never bare), so two boards' items never share an
     id. "" with one board, or for this machine's own board when it has no name here: its ids and `board` word are as the answer sent them.
+    `watch`: each row also carries what WATCH_ONLY names.
     RuntimeError for an answer that is no list of items."""
     items = body.get("items") if isinstance(body, dict) else None
     if not isinstance(items, list):
@@ -107,6 +118,10 @@ def parse(body: object, board: str = "") -> list[dict]:
             row["board"] = name
         if isinstance(it.get("ask"), str):   # stackshot sends the open ask line, "" for an item that asks nothing; with no such field the kind is not known
             row["kind"] = "decision" if it["ask"].strip() else "step"
+            if watch and it["ask"].strip():
+                row["askId"] = ask_digest(it["ask"])
+        if watch and isinstance(it.get("updated"), (int, float)):
+            row["rev"] = it["updated"]
         out.append(row)
     return out
 
@@ -159,6 +174,11 @@ class YourMoveCache:
     def items(self) -> list[dict] | None:
         """The list now (a refresh started when one is due, never waited for): the last good answer while it is no older than STALE_MAX,
         else None (never read, or the reads have been failing for too long) and the caller uses the board feed."""
+        rows = self.watched()
+        return None if rows is None else [{k: v for k, v in r.items() if k not in WATCH_ONLY} for r in rows]
+
+    def watched(self) -> list[dict] | None:
+        """`items()` with what the notifier compares besides (WATCH_ONLY)."""
         doc = self._current()
         return None if doc is None else doc["items"]
 
@@ -180,7 +200,7 @@ class YourMoveCache:
         """One board's list and group name; raises what a failed read raises (ConfigError, Unauthorized, RuntimeError)."""
         token, url = src.target()
         body = await asyncio.to_thread(self.fetch, url, token)
-        return parse(body, src.name if multi else ""), parse_group(body)
+        return parse(body, src.name if multi else "", watch=True), parse_group(body)
 
     def _sources(self) -> list[B.Source]:
         """This machine's own board, then the other boards of the boards file, read again at each refresh (the file may change)."""

@@ -690,7 +690,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
             return await handler(request)
         return view
 
-    notifier = NF.Notifier(settings, WP.Store(settings.state_dir), NF.Presence())   # Web Push (notify.py)
+    notifier = NF.Notifier(settings, WP.Store(settings.state_dir), NF.Presence(), step_of=st.item_reader.owner_step)   # Web Push (notify.py)
 
     routes = [
         # the page is served at the root and at each view's path; /v3, /v3/<path>, /old and /old/<path> (addresses of before) are a 302 to the same path without the prefix

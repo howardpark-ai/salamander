@@ -6,7 +6,8 @@ Chrome; on iOS only the installed app has push at all). The same switch turns it
 
 What is sent:
 
-- a new item on the **Your move** list, one notification each;
+- a new decision or step on the **Your move** list: a new item, or a new question or step on one already there, one
+  notification an item. A note on an item, or the same question coming back, sends nothing;
 - **replies**: in the chat session, every final reply the chat view shows (the answer to a turn the owner typed, a
   pre-answer too; a reply marked `[for <owner>]`; a follow-up it draws), never a turn it keeps back; in any other session,
   the **final answer** to a turn the owner typed, never a pre-answer. Text on the way to a tool call is never sent. One
