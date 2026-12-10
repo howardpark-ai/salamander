@@ -40,6 +40,9 @@ Row life, per message of his that has work launched in its turn (the state names
   answer-ready the same, but the chat's last message is a drawn answer: the reply is held and draws at his next message. Nothing is stored or sent. Held for
                HANDOFF_AFTER (24 h) or more, counted from the reply's time (not from the row's last change), the row says `due_handoff`
   delivered    any such reply is drawn (chat-rendered.log says so): the row is gone at once (no row is returned)
+  passed       a deliver-now or answer-ready reply, never drawn, after which he typed a message AND the screen drew a newer reply (_passed_before): the
+               conversation has moved on, so no row is returned and nothing delivers it late. It stays in its own place in the history. If work that grew from his
+               message still runs, the row stays, as `working`, with no reply to deliver
   closed       a row older than KEEP_OPEN with no held answer closes as "aged" (kept visible for ANSWERED_KEEP seconds, then gone); an answer-ready row never ages
   stuck        a work failed or stopped with no reply yet, or the session is asleep or dead with no reply yet
 
@@ -201,6 +204,7 @@ def project(facts: dict, now: float) -> list[Row]:
             work_of.setdefault(w.get("turn"), []).append(w)
 
     free = _gate(messages, work_of, ends, replies, drawn, state)
+    past = _passed_before(messages, replies, drawn)
     rows = []
     for m in sorted(messages.values(), key=lambda m: (m.get("ts", 0), m.get("id", ""))):
         if m.get("sala"):
@@ -211,7 +215,11 @@ def project(facts: dict, now: float) -> list[Row]:
         row = _row(m, work, ends, replies, drawn, state, background, now, free)
         if row is None:
             continue
-        if row.state in (DELIVER_NOW, CLOSED) and row.answer:       # its reply is written; CLOSED: and the message is a day old
+        if row.state in (DELIVER_NOW, ANSWER_READY) and row.since < past:      # later turns passed the reply: it stays where it is in the history
+            if not _still_running(m.get("turn") or m.get("id"), work_of, ends):
+                continue
+            row = replace(row, state=WORKING, answer="", reply_head="", due_handoff=False)
+        elif row.state in (DELIVER_NOW, CLOSED) and row.answer:     # its reply is written; CLOSED: and the message is a day old
             row = replace(row, answered=not _still_running(m.get("turn") or m.get("id"), work_of, ends))
         text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
         if text:
@@ -312,6 +320,13 @@ def _aging(ts: float) -> float:
     while h - ts < KEEP_OPEN:
         h = math.nextafter(h, math.inf)
     return h
+
+
+def _passed_before(messages, replies, drawn) -> float:
+    """A reply written before this time has been passed: after it, he typed a message and the screen drew a newer reply. Both are needed; -inf when either is absent."""
+    his = max((m.get("ts", 0) for m in messages.values() if not m.get("sala")), default=-math.inf)
+    shown = max((r.get("ts", 0) for rs in replies.values() for r in rs if r.get("uuid") is not None and r["uuid"] in drawn and not r.get("void")), default=-math.inf)
+    return min(his, shown)
 
 
 def _still_running(turn, work_of, ends) -> bool:

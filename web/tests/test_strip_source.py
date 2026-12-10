@@ -352,6 +352,16 @@ def test_a_reply_that_hands_the_work_on_keeps_the_row_until_that_work_ends_too(w
     assert w.rows(50) == []
 
 
+def test_a_passed_reply_that_handed_the_work_on_is_not_delivered_but_the_running_work_keeps_its_row(w):
+    w.lines(*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"),
+            assistant("b1", 21, use("toolu_B", "Agent", description="fix", run_in_background=True), "tool_use"),
+            assistant("a3", 22, say("It found the cause. A second agent is fixing it.")),
+            user("h2", 30, "unrelated question"), assistant("a4", 31, say("Unrelated answer.")))
+    w.draw("a4", 40)
+    assert w.rows(50) == [(ASK, "working", "")]
+    assert SSRC.owed(w.sess, w.projects, w.state, T0 + 50, {}) == frozenset()
+
+
 def test_work_handed_on_after_the_first_of_two_ends_keeps_the_row_when_the_second_end_is_answered(w):
     w.lines(user("h1", 0, ASK),
             assistant("a1", 1, use("toolu_A", "Agent", description="one", run_in_background=True), "tool_use"),

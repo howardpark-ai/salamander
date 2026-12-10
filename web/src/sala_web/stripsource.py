@@ -16,7 +16,8 @@ A row, as the page gets it:
 A computed row never carries `ready`, `tapped` or `item`. A message that is answered has no row: once all its work ended and the reply to it is written and
 free to draw, `rows` leaves it out (stripproject's `answered`), whether or not the screen has reported the reply drawn. A "deliver-now" row is listed only while
 that reply handed the work on and the new work still runs. A held answer stays an "answer-ready" row (it draws at his next message, or at a press). A row whose
-reply is drawn is gone at once.
+reply is drawn is gone at once. So is one whose reply the conversation has passed (stripproject's "passed"): it has no row and `owed` does not name its reply,
+so the thread never appends it at the bottom.
 
 The stackshot-message guard. A stackshot message to a peer is work only when its reply can be paired with it by the message's id (the sender's result says
 `message id m-...`, stripfacts puts those ids on the launch as `ids`, and the peer's reply names the id in its header). A message whose result carried no id
@@ -142,6 +143,6 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
 
 def owed(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> frozenset:
     """The uuids of the replies that are written and not drawn yet (the `answer` of every deliver-now and answer-ready row of the capped projection, the answered
-    ones the panel does not list included), from the same read and memo as `rows`; empty when there is none or the read failed."""
+    ones the panel does not list included; a reply the conversation has passed is in no row, so never here), from the same read and memo as `rows`; empty when there is none or the read failed."""
     got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock)
     return frozenset() if got is None else got[1]
