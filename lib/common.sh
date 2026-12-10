@@ -7718,24 +7718,79 @@ resume_dialog_up() {
         { last = $0 }
         END { exit !(row == 2 && last ~ /^ *enter to confirm · esc to resume *$/) }'
 }
-# resume_dialog_answer <pane> <claude pid> <fresh: 1 when it registered during this wait> — watches for the dialog, which the CLI
-# draws just after it registers, for SALA_RESUME_DIALOG_WAIT seconds; a claude that had registered before the wait began (a
-# sweep verifies its panes one after another) only until it is that old. Each Enter follows its own look at the screen.
+# THE RENDERER QUESTION: the CLI's startup question "Try the new fullscreen renderer?" (2.1.341), asked when a session would start in the
+# classic renderer with no `tui` setting saved. Accepting it relaunches into the fullscreen renderer and "Not now" keeps the one the session
+# has, so that is the answer. No documented environment variable or setting marks it answered without choosing a renderer (CLAUDE_CODE_NO_FLICKER
+# and the tui setting pick one, which would change it for a session that would have started in the other), and a config key is no place for sala
+# to write, so the screen is answered as the resume dialog is.
+# renderer_question_key <pane> → prints the key that picks "Not now" and returns 0 when the pane shows that question: its title, a
+# choice row whose words are "Not now" (Enter when the cursor is on it, else the row's number), and the select's footer ("Enter to …")
+# as the screen's last line, so the same text quoted above an input box is not it. Nothing and 1 for any other screen, and for a
+# question whose "Not now" row can be neither numbered nor under the cursor.
+renderer_question_key() {
+    tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 30 | awk '
+        /^ *Try the new fullscreen renderer\? *$/ { title = 1; key = ""; next }
+        title && /^ *(❯ +)?([0-9]+\. +)?Not now/ {
+            if ($0 ~ /^ *❯/) key = "Enter"
+            else { n = $0; sub(/^ */, "", n); if (match(n, /^[1-9]\. /)) key = substr(n, 1, 1) }
+        }
+        { last = $0 }
+        END { if (key != "" && last ~ /[Ee]nter to /) { print key; exit 0 } exit 1 }'
+}
+# startup_question_key <pane> <resume|renderer> → the key that answers that question when the pane shows it (0), else nothing (1)
+startup_question_key() {
+    case "$2" in
+        resume)   resume_dialog_up "$1" && echo Enter ;;
+        renderer) renderer_question_key "$1" ;;
+    esac
+}
+# startup_question_answer <pane> <resume|renderer> → sends the key that answers the question and logs it. At most two keys, each after a
+# look at the screen, and the second only when the question is still showing SALA_STARTUP_ANSWER_WAIT seconds (3) after the first: a
+# slow repaint is not a refusal, and a second key would land on the next screen (the question after the resume dialog is one whose
+# default is the switch). A pane in copy mode takes its keys itself: it is taken out of the mode first, and looked at again. 1 when
+# the question is not showing at all (nothing sent, nothing logged).
+startup_question_answer() {
+    local pane="$1" kind="$2" key i j t said what wait=${SALA_STARTUP_ANSWER_WAIT:-3} cleared=0 log
+    case "$kind" in
+        resume)   what="\"Resume this conversation?\" with Resume"; log="resume dialog" ;;
+        renderer) what="\"Try the new fullscreen renderer?\" with Not now"; log="renderer question" ;;
+        *) return 1 ;;
+    esac
+    said="still showing in pane $pane after 2 keys — answer it there"
+    for i in 1 2; do
+        if [ "$(tmux display -p -t "$pane" '#{pane_in_mode}' 2>/dev/null)" = 1 ]; then tmux send-keys -t "$pane" -X cancel 2>/dev/null; sleep 0.3; fi
+        key=$(startup_question_key "$pane" "$kind") || { [ "$i" = 1 ] && return 1; cleared=1; break; }
+        tmux send-keys -t "$pane" "$key"
+        for ((j=0; j<wait*2; j++)); do
+            sleep 0.5
+            startup_question_key "$pane" "$kind" >/dev/null || { cleared=1; break; }
+        done
+        [ "$cleared" = 1 ] && break
+    done
+    [ "$cleared" = 0 ] || said="answered $what in pane $pane"
+    _iso_now_r t; mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$t] $log: $said" >> "$SALA_LOG_DIR/salamander-revive.log"
+}
+# resume_dialog_answer <pane> <claude pid> <fresh: 1 when it registered during this wait> — watches for the resume dialog, which the CLI
+# draws just after it registers, and the renderer question (above) that may follow it, for SALA_RESUME_DIALOG_WAIT seconds; a claude
+# that had registered before the wait began (a sweep verifies its panes one after another) only until it is that old. Each question is
+# answered once (startup_question_answer), and after an answer the watch goes on for 3 seconds for the question that comes next.
 resume_dialog_answer() {
-    local pane="$1" left=$SALA_RESUME_DIALOG_WAIT end t i said
+    local pane="$1" left=$SALA_RESUME_DIALOG_WAIT end kind seen_resume=0 seen_renderer=0
     [ "$3" = 1 ] || left=$((left - $(proc_etime "$2")))
     end=$((SECONDS + left))
-    until resume_dialog_up "$pane"; do
-        [ "$SECONDS" -lt "$end" ] && proc_alive "$2" || return 0
-        sleep 0.5
+    while :; do
+        kind=""
+        if [ "$seen_resume" = 0 ] && resume_dialog_up "$pane"; then kind=resume
+        elif [ "$seen_renderer" = 0 ] && renderer_question_key "$pane" >/dev/null; then kind=renderer; fi
+        if [ -z "$kind" ]; then
+            [ "$SECONDS" -lt "$end" ] && proc_alive "$2" || return 0
+            sleep 0.5; continue
+        fi
+        startup_question_answer "$pane" "$kind"
+        [ "$kind" = resume ] && seen_resume=1 || seen_renderer=1
+        [ "$seen_resume$seen_renderer" = 11 ] && return 0
+        end=$((SECONDS + 3))
     done
-    said="still showing in pane $pane after 3 Enters — answer it there"
-    for i in 1 2 3; do
-        tmux send-keys -t "$pane" Enter
-        sleep 1
-        resume_dialog_up "$pane" || { said="answered \"Resume this conversation?\" with Resume in pane $pane"; break; }
-    done
-    _iso_now_r t; mkdir -p "$SALA_LOG_DIR" 2>/dev/null; echo "[$t] resume dialog: $said" >> "$SALA_LOG_DIR/salamander-revive.log"
 }
 # resume_wait <pane> <uuid> <secs> [fork] → the resumed claude is LIVE in its pane, not merely started (revive, unpark and spawn;
 # here, out of revive.sh). Until a later release the check
@@ -7747,11 +7802,12 @@ resume_dialog_answer() {
 # there a poll later, RESUMED_PID naming it; also 0 when <secs> run out with a claude alive under the pane, row or no row
 # (slow to register is not dead, and inbox_release waits for the row as before: a slow start is never called a failure).
 # <uuid> may be empty (spawn: a fresh session or a fork gets a new id): then any registry row of that process counts.
-# A resume (a <uuid>, or "fork") that has registered also gets the CLI's resume dialog answered (above).
+# A resume (a <uuid>, or "fork") that has registered also gets the CLI's resume dialog answered (above); the renderer question is answered
+# whether or not it has registered, in any start this waits for, since a claude held by it does not register.
 # 1 when none came up within <secs>. 2 when one came up and was gone again, the pane back at its shell, before it had
 # registered and stayed: the resume died, its error above the pane's prompt.
 resume_wait() {
-    local pane="$1" uuid="$2" secs="$3" resumed="$2${4:-}" i npid="" seen=0 reg=0 fresh=0 cmd
+    local pane="$1" uuid="$2" secs="$3" resumed="$2${4:-}" i npid="" seen=0 reg=0 fresh=0 rq=0 cmd
     RESUMED_PID=""
     for ((i=0; ; i++)); do
         npid=$(claude_pid_under "$(tmux display -p -t "$pane" '#{pane_pid}' 2>/dev/null)" 2>/dev/null)
@@ -7761,6 +7817,8 @@ resume_wait() {
             if [ -n "$uuid" ]; then grep -qsE "\"sessionId\" *: *\"$uuid\"" "$SALA_REG_DIR/$npid.json" && reg=1
             else [ -s "$SALA_REG_DIR/$npid.json" ] && reg=1; fi
             [ "$reg" = 1 ] && [ "$i" -gt 0 ] && fresh=1
+            # a claude held by the renderer question does not register: answered while it is waited for, once, not only after it registers
+            [ "$reg" = 0 ] && [ "$rq" = 0 ] && renderer_question_key "$pane" >/dev/null && { rq=1; startup_question_answer "$pane" renderer; }
         else
             reg=0; cmd=$(tmux display -p -t "$pane" '#{pane_current_command}' 2>/dev/null)
             case "$cmd" in bash|sh|zsh|fish) [ "$seen" = 1 ] && return 2 ;; esac
