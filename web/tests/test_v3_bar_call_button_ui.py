@@ -13,9 +13,10 @@ import time
 import pytest
 
 from sala_web import app as A
+from conftest import NAME
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import api_chat
-from helpers_v3_bar_ui import SCHEMES, chat_at, steady
+from helpers_v3_bar_ui import SCHEMES, chat_at, open_at, steady
 from helpers_v3_menu_ui import click
 from test_v3_bar_one_row_ui import EN, KO, set_lang
 
@@ -151,6 +152,41 @@ def test_in_the_app_an_open_list_is_under_the_tabs_and_the_menu_is_still_reached
     assert wait_for(browser, "document.body.classList.contains('top-menu-open')", 10.0)
     assert browser.evaluate("(() => { const e = document.querySelector('#v3-shell-row'), r = e.getBoundingClientRect(); "
                             "return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()")   # the menu is drawn over the tabs' row
+
+
+# a bar with no tabs, ever (no chat session set), is one row; a bar whose tabs are not drawn yet (api/chat has not answered) keeps their row, so their arrival moves nothing
+ONE_ROW = r"""(() => { const bar = document.querySelector('#v3-bar'); return { h: bar.getBoundingClientRect().height, cls: bar.className,
+  pane: document.querySelector('#chat-pane').getClientRects().length, tabs: document.querySelector('#chat-strip-wait').hidden }; })()"""
+UNANSWERED = """(() => { const real = window.fetch.bind(window); window.fetch = (url, opts) => String(url).startsWith("api/chat") ? new Promise(() => {}) : real(url, opts); })()"""
+
+
+def test_in_the_app_a_session_view_with_no_chat_session_keeps_a_bar_of_one_row(served, browser, monkeypatch):
+    open_at(browser, served, monkeypatch, f"/v3/s/{NAME}", (360, 844), "light", ready="", chat=None, scripts=[BRIDGE])
+    assert wait_for(browser, "typeof chatView === 'object' && chatView.data !== null && document.querySelector('#chat-pane').getClientRects().length > 0", 15.0)
+    steady(browser, "#chat-pane")
+    m = browser.evaluate(ONE_ROW)
+    assert m["pane"] and m["tabs"] and 44 <= m["h"] <= 46, m
+
+
+def test_in_the_app_the_tabs_row_is_there_before_the_tabs_are_drawn(served, browser, monkeypatch):
+    open_at(browser, served, monkeypatch, f"/v3/s/{NAME}", (360, 844), "light", ready="", scripts=[BRIDGE, UNANSWERED])
+    assert wait_for(browser, "!!document.querySelector('#call-btn') && document.querySelector('#chat-pane').getClientRects().length > 0", 15.0)
+    steady(browser, "#chat-pane")
+    m = browser.evaluate(ONE_ROW)
+    assert m["tabs"] and 88 <= m["h"] <= 90, m
+
+
+@pytest.mark.parametrize("key", ("move", "onit"))
+def test_in_the_app_a_long_open_list_leaves_the_composer_on_the_screen(served, browser, monkeypatch, key):
+    chat_at(browser, served, monkeypatch, (360, 844), "light", scripts=[BRIDGE], doc=busy(10))
+    browser.evaluate(f"document.querySelector('#chat-strip-wait .wait-tab[data-list={key}]').click()")
+    assert wait_for(browser, f"!!document.querySelector('{OPEN_LIST}')", 10.0)
+    steady(browser, "#composer")
+    m = browser.evaluate(f"""(() => {{ const p = document.querySelector('{OPEN_LIST}'), c = document.querySelector('#composer').getBoundingClientRect();
+      p.scrollTop = p.scrollHeight; const rows = p.querySelectorAll('.wait-row'), last = rows[rows.length - 1].getBoundingClientRect(), b = p.getBoundingClientRect();
+      return {{ composerT: c.top, composerB: c.bottom, innerH: innerHeight, listB: b.bottom, listH: b.height, lastB: last.bottom, rows: rows.length }}; }})()""")
+    assert m["rows"] == 10 and m["composerB"] <= m["innerH"] + 0.5 and m["listB"] <= m["composerT"] + 0.5, m
+    assert m["listH"] >= 300 and m["lastB"] <= m["listB"] + 0.5, ("the list's last row is reached by scrolling it", m)
 
 
 # `--v3-fixed` is what the bar reserves for its other columns (the buttons, the drawer's button, the label's margins): the tabs' column keeps its floor in what is left. The

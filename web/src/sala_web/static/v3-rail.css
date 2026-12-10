@@ -361,12 +361,13 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="onit"] { flex: 0 1 auto; }   /* the second tab may give a little too */
   /* inside the Android app the bar has a fourth button, and one row cannot hold it and both tabs without cramming them together. So the bar is two rows there: the buttons on the
      first, the tabs on the second, as wide as the bar, with their usual type, room between them and their chevrons; an open list is the third. The second row is there before the
-     tabs are drawn, so their arrival moves nothing. A page with no tabs keeps one row */
-  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip) { grid-template-rows: 44px 44px auto; }
-  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip) #v3-bar-strip,
-  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip) #chat-strip-wait { grid-row: 1 / span 3; }
+     tabs are drawn, so their arrival moves nothing. A page with no tabs keeps one row: one with no chat pane (v3-nostrip), and every page once api/chat has said no chat session is set (v3-notabs, app.js).
+     An open list stops 220 px short of the window (the two rows, the composer under the list and some of the thread) and scrolls: nothing else bounds its height in this bar */
+  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip):not(.v3-notabs) { grid-template-rows: 44px 44px auto; }
+  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip):not(.v3-notabs) #v3-bar-strip,
+  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip):not(.v3-notabs) #chat-strip-wait { grid-row: 1 / span 3; }
   html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-bar { grid-column: 1 / -1; grid-row: 2; }
-  html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait[role="tabpanel"] { grid-row: 3; }
+  html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait[role="tabpanel"] { grid-row: 3; max-height: calc(var(--app-h, 100dvh) - 220px); }
   html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-tab { padding-inline: 12px; gap: 8px; font-size: 13px; }
   html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-tab .chev { display: block; }
 }
