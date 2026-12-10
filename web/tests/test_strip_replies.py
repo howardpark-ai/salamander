@@ -94,7 +94,7 @@ def test_the_pure_function_reads_the_facts_alone():
 @pytest.fixture
 def served_chat(tmp_path, monkeypatch, w):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
-    claude = tmp_path / "claude"
+    claude = w.projects.parent      # the world's folder is the claude dir: its projects/ holds the transcript
     (claude / "sessions").mkdir(parents=True)
     pid = os.getpid()
     (claude / "sessions" / f"{pid}.json").write_text(json.dumps(
@@ -103,7 +103,7 @@ def served_chat(tmp_path, monkeypatch, w):
     stack = FakeStackshot(tmp_path / "stackshot-cfg")
     settings = Settings(claude_dir=claude, state_dir=tmp_path / "state", stackshot_token=stack.token_file, stackshot_url=stack.url_file,
                         stackshot_web="https://tracker.example.test", admin_key=tmp_path / "none-key", roles_cmd=["false"], sala_models=tmp_path / "none.tsv",
-                        projects_dir=w.projects, sala_state_dir=w.state)
+                        sala_state_dir=w.state)
     yield create_app(settings), w
     stack.close()
 

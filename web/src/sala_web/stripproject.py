@@ -87,6 +87,8 @@ class Row:
     due_handoff: bool = False   # answer-ready: the reply has been held HANDOFF_AFTER or more (from the reply's time)
     sent: float | None = None   # when he sent the message (the time its bubble shows); unlike `since` it never moves with the state
     answered: bool = False      # deliver-now, closed: the answer is written and nothing that grew from his message still runs, so the panel does not list the row
+    handoffs: tuple = ()        # the ids of the stackshot messages the row's work sent (a board item filed for one of them stands in for the row: stripitems.py)
+    only_handoffs: bool = False  # every work of the row is such a message
 
 
 def names_item(text: str) -> bool:
@@ -223,8 +225,27 @@ def project(facts: dict, now: float) -> list[Row]:
             row = replace(row, answered=not _still_running(m.get("turn") or m.get("id"), work_of, ends))
         text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
         if text:
-            rows.append(replace(row, text=text, sent=m.get("ts")))
+            rows.append(replace(row, text=text, sent=m.get("ts"), handoffs=tuple(dict.fromkeys(i for w in work if w.get("kind") == "message" for i in w.get("ids") or ())),
+                                only_handoffs=all(w.get("kind") == "message" for w in work)))
     return rows
+
+
+def reply_status(facts: dict, now: float) -> dict:
+    """{message id: {"replied_at", "drawn", "drawn_at"}} for each stackshot message a peer has replied to (the `replied` facts): `replied_at` is when the peer's
+    reply landed; `drawn` is whether the session's own reply of that turn (at or after it, with words) was drawn on his screen, and `drawn_at` when (the earliest
+    such), else None. A message nobody replied to is not in it. Facts dated after `now` are not known yet."""
+    replies: dict = {}
+    for r in _known(facts.get("replies"), now):
+        if r.get("turn") is not None and not r.get("void"):
+            replies.setdefault(r["turn"], []).append(r)
+    drawn: dict = {}
+    for d in sorted(_known(facts.get("drawn"), now), key=lambda d: d.get("ts", 0)):
+        drawn.setdefault(d.get("uuid"), d.get("ts", 0))
+    out: dict = {}
+    for r in sorted(_known(facts.get("replied"), now), key=lambda r: r.get("ts", 0)):
+        seen = [drawn[x["uuid"]] for x in replies.get(r.get("turn"), ()) if x.get("ts", 0) >= r.get("ts", 0) and x.get("uuid") in drawn]
+        out.setdefault(r.get("id"), {"replied_at": r.get("ts", 0), "drawn": bool(seen), "drawn_at": min(seen) if seen else None})
+    return out
 
 
 def digests(facts: dict, now: float) -> dict:

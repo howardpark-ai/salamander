@@ -55,7 +55,7 @@ def item(n, board="demo", **kw):
 
 
 def done(n, **kw):
-    return item(n, state="done", done_at=NOW - 1200, outcome="the cause is a slow fixture", progress="", progress_at=None, **kw)
+    return item(n, **{"state": "done", "done_at": NOW - 1200, "outcome": "the cause is a slow fixture", "progress": "", "progress_at": None, **kw})
 
 
 class Stand:

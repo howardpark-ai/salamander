@@ -36,6 +36,7 @@ from . import transcript as TR
 from . import unread as UR
 from . import usage as USG
 from . import vouch as VCH
+from . import requestitems as RQ
 from . import yourmove as YM
 from .config import Settings
 
@@ -76,6 +77,8 @@ class AppState:
                                   settings.state_dir / "board-items.json", sources=feed_sources)
         # the owner's whole Your move list for the chat session's strip (yourmove.py): one background read per 30 s, of each board
         self.your_move_cache = YM.YourMoveCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "your-move.json", home_name=settings.home_board or "board")
+        # the items the server filed for hand-off messages, for the strip's "In progress" rows (requestitems.py): one background read a minute, of each board
+        self.request_items = RQ.RequestItemsCache(settings.stackshot_token, settings.stackshot_url, settings.state_dir / "request-items.json", home_name=settings.home_board or "board")
         # one board item for the v3 item panel (itempanel.py): read on request with the same token, a copy kept per key
         self.item_reader = IP.ItemReader(settings.stackshot_token, settings.stackshot_url)
         self.canvas_reader = CVP.CanvasReader(self.item_reader)       # the item sheet's inline canvas (previewpanel.py): 3 s, kept 5 s

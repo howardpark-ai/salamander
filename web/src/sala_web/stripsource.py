@@ -98,17 +98,17 @@ def cap(projected: list[SP.Row]) -> list[SP.Row]:
     return [r for r in newest if id(r) in keep]
 
 
-def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock) -> tuple[list[dict], frozenset] | None:
-    """(the shaped rows, the uuids of the replies of its ready rows) for chat session `sess`, or None when anything failed (logged at most once a minute).
+def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock) -> tuple[list[dict], frozenset, list, dict] | None:
+    """(the shaped rows, the uuids of the replies of its ready rows, each row's hand-off message ids as (ids, only), the reply status of each message id) for chat session `sess`, or None when anything failed (logged at most once a minute).
     The result is memoised in `cache` (the module text, THE MEMO); a caller copies a row before it edits it."""
     try:
         if state_dir is None:
             return None        # no drawn-state record to read: no rows
         if sess is None:
-            return [], frozenset()
+            return [], frozenset(), [], {}
         path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
         if path is None:
-            return [], frozenset()
+            return [], frozenset(), [], {}
         fc = cache if facts_cache is None else facts_cache
         shared = facts_cache is not None
         with (facts_lock if facts_lock is not None else contextlib.nullcontext()):
@@ -118,13 +118,15 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
         memo = cache.setdefault("memo", {})
         if key not in memo:
             projected = SP.project(visible(facts), now)
-            out = [shape(r) for r in cap([r for r in projected if not r.answered])]
+            kept = cap([r for r in projected if not r.answered])
+            out = [shape(r) for r in kept]
+            links = [(r.handoffs, r.only_handoffs) for r in kept]
             owed = frozenset(r.answer for r in cap(projected) if r.state in (SP.DELIVER_NOW, SP.ANSWER_READY) and r.answer)
             while len(memo) >= MEMO_ENTRIES:
                 del memo[next(iter(memo))]
-            memo[key] = (out, owed)
-        out, owed = memo[key]
-        return [dict(r) for r in out], owed
+            memo[key] = (out, owed, links, SP.reply_status(facts, now))
+        out, owed, links, replied = memo[key]
+        return [dict(r) for r in out], owed, links, replied
     except Exception as ex:
         if now - cache.get("logged", float("-inf")) >= LOG_EVERY or now < cache.get("logged", float("-inf")):
             cache["logged"] = now
@@ -139,6 +141,20 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
     walk is fed in place); held here for the one read only, not for the projection."""
     got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock)
     return None if got is None else got[0]
+
+
+def linked(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> tuple[list[dict], list, dict] | None:
+    """`rows`, with what stripitems needs to put the board's items beside them: (the rows, each row's hand-off message ids as (ids, only), the reply status of each
+    message id (`replies`)); None when the read failed."""
+    got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock)
+    return None if got is None else (got[0], got[2], got[3])
+
+
+def replies(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> dict | None:
+    """{message id: {"replied_at", "drawn", "drawn_at"}} for the stackshot messages the chat session sent that a peer replied to (stripproject.reply_status), from the
+    same read and memo as `rows`; {} for no session, None when the read failed. Read only: nothing is recorded for it."""
+    got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock)
+    return None if got is None else got[3]
 
 
 def owed(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> frozenset:

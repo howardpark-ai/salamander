@@ -7,6 +7,7 @@ there. The handlers moved word for word; the route order in create_app is unchan
 from __future__ import annotations
 
 import json
+import re
 import time
 
 from starlette.concurrency import run_in_threadpool
@@ -23,6 +24,10 @@ from . import tz as TZ
 from .appconst import TAIL_N
 from .apphelpers import _cross_origin, _err
 from .config import chat_session, owner_name
+
+
+REPLY_IDS_MAX = 60
+_MESSAGE_ID = re.compile(r"m-[0-9a-f]{8}")
 
 
 def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
@@ -148,7 +153,28 @@ def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
             return _err(400, str(e))
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
+    async def api_chat_replies(request: Request) -> Response:
+        # read-only: per hand-off message id, whether the reply to it was written and whether the chat drew it, and when (stripproject.reply_status)
+        name = chat_session()
+        if not name:
+            return JSONResponse({"configured": False}, headers={"Cache-Control": "no-store"})
+        raw = request.query_params.get("ids", "")
+        ids = list(dict.fromkeys(x for x in raw.split(",") if x))
+        if not ids or len(ids) > REPLY_IDS_MAX or not all(_MESSAGE_ID.fullmatch(x) for x in ids):
+            return _err(400, f"ids is a list of 1 to {REPLY_IDS_MAX} message ids (m-, then 8 hex digits), comma-separated")
+        rows = await run_in_threadpool(live_and_sleeping)
+        sess = next((x for x in rows if x.name == name), None)
+        got = await run_in_threadpool(lambda: SS.replies(
+            sess, settings.projects_dir, settings.sala_state_dir, time.time(), st.chat_cache.setdefault("strip", {}), CC._FACTS, CC._LOCK))
+        known = got or {}
+        out = {}
+        for i in ids:
+            s = known.get(i)
+            out[i] = ({"replied": True, **s} if s else {"replied": False, "replied_at": None, "drawn": False, "drawn_at": None})
+        return JSONResponse({"replies": out}, headers={"Cache-Control": "no-store"})
+
     return [
+        Route("/api/chat/replies", api_chat_replies),
         Route("/api/chat", api_chat),
         Route("/api/chat/thread", api_chat_thread),
         Route("/api/chat/rendered", api_chat_rendered, methods=["POST"]),
