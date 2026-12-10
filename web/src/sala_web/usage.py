@@ -30,7 +30,7 @@ KEEPING IT CHEAP. Per transcript the cache holds the inode, the size and mtime l
 first `cwd` and its replies in the window as {message id: [epoch ms, model, five token counts]}. A file whose size and mtime are as they were is not
 opened; one that grew is read from where it stopped; a file replaced or shrunk is read again. The cache lives in memory and in
 usage-scan.json (saved after every count). WHEN IT COUNTS: a visit to the tab never starts a count. The count is the job of its own schedule,
-once a day (`python -m sala_web.usage_job`, usage_job.py, which counts and saves usage-answer.json, usage-replies.json and usage-scan.json
+every 30 minutes (`python -m sala_web.usage_job`, usage_job.py, which counts and saves usage-answer.json, usage-replies.json and usage-scan.json
 and exits non-zero when the count failed), and the tab's Reload (`?fresh=1`) makes one more, in a thread, through the same code. The app serves the
 last saved answer at once (swr.py `peek`), and reads a file again when the job has written a newer one. With no count made yet the answer is
 {"noCount": true} (the tab says so and offers Reload); while a Reload's count runs it is {"pending": true} and the page asks again.

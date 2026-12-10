@@ -43,15 +43,15 @@ only**: the server keeps the token counts on each row and the page never shows t
 - **Keeping it cheap.** Per transcript the scan cache holds the inode, size and mtime last seen, the offset after the last complete line, the first `cwd` and the replies of the window.
   A file whose size and mtime are as they were is not opened; one that grew is read from where it stopped; a replaced or shortened one is read again. The cache lives in memory and in
   `usage-scan.json` in the state directory (tens of MB on a busy machine; saved at the end of every count), and reaches an
-  hour back of the oldest week so a reset moving a little never rebuilds it. A day's growth is read in seconds, so the count is not throttled.
-- **When it counts.** The count is **a job of its own, once a day at 05:00 KST, plus the tab's Reload; opening the tab, the Explorer or the Digest never starts one.** The job is
+  hour back of the oldest week so a reset moving a little never rebuilds it. A half hour's growth is read in seconds, so the count is not throttled.
+- **When it counts.** The count is **a job of its own, every 30 minutes (it was once a day, and the tab then showed a day-old total and limit as if current), plus the tab's Reload; opening the tab, the Explorer or the Digest never starts one.** The job is
   `contrib/sala-web-usage-count` (`python -m sala_web.usage_job` in the web environment; a timer made with `sala job add`, listed on the Schedules tab; no model call, nothing asked
   of AWS, and of Anthropic only the usage check of a live lane whose saved reading is due, the quota route's own refresh, so the digest keeps its weekly percent): it counts with the code Reload uses, saves `usage-answer.json`, `usage-replies.json` and `usage-scan.json` in the state directory, and exits 1 with one plain line on
   stderr when the count failed, leaving the last saved count in place. The app serves the last saved count at once (`swr.py` `peek`), however old, and reads the files again when the
-  job has written newer ones, so a restart or a nightly count needs nothing from anyone. Each answer carries `generated`, and the tab says *counted 5 h ago* from it. `?fresh=1` (the
+  job has written newer ones, so a restart or a scheduled count needs nothing from anyone. Each answer carries `generated`, and the tab says *as of Fri Dec 11th 05:00 KST* above the totals and the limits from it, and *Old: as of …* when that is more than an hour back (the job did not run or failed). `?fresh=1` (the
   tab's Reload) starts one more count in a thread and never blocks the server; a second Reload while one runs joins it, and the page asks again every 3 s (`pending` before there is
   any count, `refreshing` with an older one on screen) until it lands. **With no count made yet** the answer is `noCount: true` (not `pending`: nothing is running, so the page does
-  not poll): the tab says *No count yet. The replies are counted once a day; Reload counts them now.*
+  not poll): the tab says *No count yet. The replies are counted every half hour; Reload counts them now.*
 - **Replies.** Beside the rows the count keeps, per reply, only its time, the key of its row and its dollars. Every count saves them (`usage-replies.json`, a few MB on a busy machine),
   so after a restart, or when the job has counted, `GET /api/usage/replies` reads that file on the first drill-down and counts nothing; with no such file yet (no count made, or only one
   from before the file existed) it answers `noCount: true`, and Reload makes one. `GET /api/usage/replies?week=<0|1|2>&limit=<n>&<dimension>=<value>…` filters by any of `day`, `lane`, `model`, `project`, `agent`, `folder`

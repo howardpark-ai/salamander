@@ -325,6 +325,62 @@ def test_a_failed_read_keeps_the_last_figures_and_says_so(served, browser):
     assert m["hero"] == "$20.00" and "the server answered 500" in m["note"], m
 
 
+# ── when the figures were taken ───────────────────────────────────────────────
+ASOF = r"^as of (Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{1,2}(st|nd|rd|th) \d\d:\d\d KST$"
+
+
+def asof(browser) -> dict:
+    return browser.evaluate("""(() => { const f = document.querySelector("#us-asof"); if (!f) return null;
+      const pop = f.querySelector(".exp-pop"), btn = f.querySelector(".exp-help");
+      const text = [...f.childNodes].filter((n) => !(n.nodeType === 1 && n.classList.contains("exp"))).map((n) => n.textContent).join("").replace(/\\s+/g, " ").trim();
+      return { text, old: f.classList.contains("us-old"), tip: !!(pop && btn), tipHidden: !!pop && pop.hidden, tipText: pop ? pop.textContent : "",
+               above: f.getBoundingClientRect().bottom <= document.querySelector("#us-hero").getBoundingClientRect().top + 1,
+               right: Math.round(f.getBoundingClientRect().right), vw: document.documentElement.clientWidth }; })()""")
+
+
+def age_the_count(served: dict, hours: float) -> None:
+    """Make the saved count look `hours` old, as when its job has not run."""
+    path = served["settings"].state_dir / "usage-answer.json"
+    d = json.loads(path.read_text())
+    d["generated"] = int(time.time() - hours * 3600)
+    path.write_text(json.dumps(d))
+
+
+@pytest.mark.parametrize("size", [DESKTOP, PHONE])
+def test_the_report_says_when_its_figures_were_taken_in_kst_with_the_reason_in_a_tooltip(served, browser, size):
+    open_tab(served, browser, size)
+    a = asof(browser)
+    assert a, "the Report has a line saying when its totals and limits were taken (#us-asof)"
+    import re
+    assert re.match(ASOF, a["text"]), a                                                          # KST only, a date like "Fri Dec 11th"
+    assert not a["old"] and a["above"], a                                                        # a count just made is not called old; the line sits above the totals
+    assert a["tip"] and a["tipHidden"] and a["tipText"].strip() and a["tipText"] not in a["text"], a   # the explanation is a click-to-open tooltip, never inline
+    assert a["right"] <= a["vw"], a                                                              # fits the phone's width
+    click(browser, "#us-asof .exp-help")
+    assert browser.evaluate('document.querySelector("#us-asof .exp-pop").hidden') is False
+    assert errors(browser) == []
+
+
+def test_a_count_older_than_an_hour_is_called_old_plainly(served, browser):
+    fake_replies(served)
+    warm(served)
+    age_the_count(served, 5)
+    open_tab(served, browser, PHONE)
+    a = asof(browser)
+    assert a and a["old"] and a["text"].startswith("Old: as of "), a
+    assert "KST" in a["text"] and "5 h" in a["text"], a                                         # how old, in the page's usual wording
+    assert a["right"] <= a["vw"], a
+
+
+def test_a_count_of_forty_minutes_is_not_called_old(served, browser):
+    fake_replies(served)
+    warm(served)
+    age_the_count(served, 40 / 60)
+    open_tab(served, browser, DESKTOP)
+    a = asof(browser)
+    assert a and not a["old"] and a["text"].startswith("as of "), a
+
+
 # ── the layout ───────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size,name", [(DESKTOP, "desktop"), (PHONE, "phone")])
 def test_the_layout_never_scrolls_sideways_and_a_phone_has_44px_targets_and_four_tabs_in_one_bar(served, browser, size, name):

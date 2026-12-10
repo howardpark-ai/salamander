@@ -1,5 +1,5 @@
 """When the Usage analysis count is made (usage.py `UsageCache`, swr.py `peek`/`start`/`refresh_now`/`reload`, usage_job.py, contrib/sala-web-usage-count): a job of its
-own once a day, and the tab's Reload; never a visit.
+own every 30 minutes, and the tab's Reload; never a visit.
 
 What a wrong build costs: a visit that starts a count (the first one reads every recent transcript and the page then asks again every few seconds for as long as it
 runs, which is how the tab came to be slow after every restart of the app), a Reload that blocks the server or starts a second count beside one that runs, a restarted
@@ -258,3 +258,21 @@ def test_peek_starts_nothing_start_and_refresh_now_never_run_two_and_reload_read
         await asyncio.wait([r._task])
 
     asyncio.run(go())
+
+
+def test_the_timer_counts_at_least_every_half_hour_so_a_figure_is_never_a_day_old():
+    """The tab shows the last count's totals and its limit percent; a timer that fires once a day left a day-old figure on a page that looks live."""
+    import re
+    timer = (WEB.parent / "systemd" / "sala-web-usage-count.timer").read_text()
+    spec = re.search(r"^OnCalendar=(.+)$", timer, re.M).group(1)
+    time_part = spec.split()[1] if len(spec.split()) > 1 and ":" in spec.split()[1] else spec.split()[0]
+    hours, minutes = time_part.split(":")[:2]
+    assert hours == "*", f"every hour, not only at fixed hours: {spec}"
+    if "/" in minutes:
+        starts = [int(minutes.split("/")[0] or 0) % 60]
+        step = int(minutes.split("/")[1])
+        marks = list(range(starts[0], 60, step))
+    else:
+        marks = sorted(int(m) for m in minutes.split(","))
+    gaps = [(b - a) for a, b in zip(marks, marks[1:] + [marks[0] + 60])]
+    assert max(gaps) <= 30, f"the count runs {len(marks)} times an hour, the longest wait {max(gaps)} min: {spec}"

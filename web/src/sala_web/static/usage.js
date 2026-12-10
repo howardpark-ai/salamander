@@ -292,10 +292,20 @@ function renderNotes(d) {
   const about = expHtml("us.howTo", "us.machines", "us.prices", ...(p.asOf ? [["us.asOf", { date: p.asOf }]] : []));
   $u("#us-notes").innerHTML = `<p><span data-i18n="us.about">${esc(tl("us.about"))}</span> ${about}</p>${un}${table}`;
 }
+const OLD_AFTER = 3600;   // seconds: a count older than an hour is called old, plainly
+const kstClock = (epoch) => new Date((epoch + 9 * 3600) * 1000).toISOString().slice(11, 16);   // KST is a fixed +9 h
 function showAge() {
   const f = $u("#us-upd"), d = D();
   if (!f) return;
-  f.textContent = d && d.generated ? tl("us.counted", { when: agoText(serverNow(d) - d.generated) }) : "";
+  const age = d && d.generated ? serverNow(d) - d.generated : 0;
+  f.textContent = d && d.generated ? tl("us.counted", { when: agoText(age) }) : "";
+  const a = $u("#us-asof"), t = $u("#us-asof-t");   // when the totals and the limit percent were taken (both come from the one count)
+  if (!a || !t) return;
+  a.hidden = !(d && d.generated);
+  if (a.hidden) return;
+  const old = age > OLD_AFTER, when = fmtDay(kstDay(d.generated)) + " " + kstClock(d.generated);
+  a.classList.toggle("us-old", old);
+  t.textContent = old ? tl("us.asofOld", { when, ago: agoText(age) }) : tl("us.asof", { when });
 }
 
 /* what the Digest view (usage-digest.js) shares with the Report: the week, the words, the formatters and the note line */
