@@ -16,6 +16,7 @@ const SHIPPED = {
   "sala-briefing-release": "sch.job.briefingRelease",
   "sala-briefing-summary-lean": "sch.job.briefingSummary",
   "sala-heartbeat": "sch.job.heartbeat",
+  "sala-merge-tally": "sch.job.mergeTally",
   "sala-pr-watcher-cleanup": "sch.job.prWatcherCleanup",
   "sala-test-trim": "sch.job.testTrim",
   "sala-watch": "sch.job.watch",

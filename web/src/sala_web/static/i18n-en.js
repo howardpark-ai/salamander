@@ -564,6 +564,7 @@ window.SALA_I18N_EN = {
   "sch.job.briefingSummary": "Briefing: post the morning email summary to Slack",
   "sch.job.heartbeat": "Publish this machine's CLI version and live sessions",
   "sch.job.machineFollow": "Start the follow of every machine the coordinator machine drives that is due",
+  "sch.job.mergeTally": "Once a day, count the pull requests that were ready and merged and append the numbers to a log",
   "sch.job.prWatcherCleanup": "Delete the finished one-time scheduled tasks that watched a pull request",
   "sch.job.releaseDaily": "Tag the deployed main commit with the next version and publish a GitHub Release",
   "sch.job.testTrim": "Weekly report on the size of the test suites",
