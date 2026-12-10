@@ -1,6 +1,8 @@
 """The strip's rows at /v3 (the fifth stage of the second page): every row has one shape, and the title is a button.
 
 What is held:
+  - on a wide screen a title opens its row in place with a link to the item, one row at a time; on a phone it raises the event at once; a step's row has
+    no arrow and no answer frame;
   - the page at /v3 loads the stage's script and sheet, after v3.js and before app.js; the page at `/` loads neither; every rule of the sheet is under
     html[data-ui="v3"]; the title's label is in both tables and named by the script (no browser);
   - in a headless Chromium (skipped where none is installed; GitHub CI runs it), against the real server with api/chat answered by a stand-in: two rows of
@@ -23,12 +25,13 @@ import pytest
 
 from helpers_board_items_ui import wait_for
 from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, click, key, press_at
-from helpers_chat_session_view_ui import open_page
+from helpers_chat_session_view_ui import api_chat, open_page
 from test_i18n import EN, KO
 from helpers_v3_shell import INDEX, app_client, visits  # noqa: F401  (visits is an autouse fixture)
 from helpers_v3_work_ui import _blocks
 from helpers_v3_strip_ui import (
     DESKTOP,
+    FRAME_ORIGIN,
     LONGEST,
     open_list,
     open_v3,
@@ -127,8 +130,8 @@ OPENED = """(() => { window.__opened = []; window.__windows = 0; const o = windo
   document.addEventListener('v3:open-item', (e) => window.__opened.push({ key: e.detail.key, id: e.detail.id, url: e.detail.url, title: e.detail.title, on: e.target.tagName })); return ''; })()"""
 
 
-def test_a_press_on_a_title_raises_one_event_and_opens_no_window(served, browser, monkeypatch):
-    open_v3(browser, served, monkeypatch, DESKTOP)
+def test_on_a_phone_a_press_on_a_title_raises_one_event_and_opens_no_window(served, browser, monkeypatch):
+    open_v3(browser, served, monkeypatch, PHONE)
     browser.evaluate(OPENED)
     here = browser.evaluate("location.href")
     open_list(browser, MOVE_TAB)
@@ -142,14 +145,72 @@ def test_a_press_on_a_title_raises_one_event_and_opens_no_window(served, browser
 
 
 @pytest.mark.parametrize("name,code,vk,text", [("Enter", "Enter", 13, "\r"), (" ", "Space", 32, " ")], ids=["enter", "space"])
-def test_enter_and_space_on_a_focused_title_press_it(served, browser, monkeypatch, name, code, vk, text):
-    open_v3(browser, served, monkeypatch, DESKTOP)
+def test_on_a_phone_enter_and_space_on_a_focused_title_press_it(served, browser, monkeypatch, name, code, vk, text):
+    open_v3(browser, served, monkeypatch, PHONE)
     browser.evaluate(OPENED)
     open_list(browser, MOVE_TAB)
     browser.evaluate("document.querySelector('#chat-strip-wait-panel .wait-row:nth-child(2) .v3-title').focus(); ''")
     key(browser, name, code, vk, text)
     assert wait_for(browser, "window.__opened.length === 1", 5.0)
     assert browser.evaluate("window.__opened[0].key") == "6" and browser.evaluate("window.__windows") == 0
+
+
+# which rows are open, and the link each open row ends with
+OPEN_ROWS = """(() => [...document.querySelectorAll('#chat-strip-wait .wait-row.v3-open')].map((r) => { const a = r.querySelector(':scope > .v3-more > a.v3-page');
+  return { title: r.querySelector('.v3-title').textContent, expanded: r.querySelector('.v3-title').getAttribute('aria-expanded'), href: a.getAttribute('href'), target: a.target, shown: a.getClientRects().length > 0 }; }))()"""
+SECOND = "document.querySelector('#chat-strip-wait-panel .wait-row:nth-child(2) .v3-title')"
+FIRST = "document.querySelector('#chat-strip-wait-panel .wait-row:nth-child(1) .v3-title')"
+
+
+def test_on_a_wide_screen_a_title_opens_its_row_in_place_and_the_rows_link_opens_the_item(served, browser, monkeypatch):
+    open_v3(browser, served, monkeypatch, DESKTOP)
+    browser.evaluate(OPENED)
+    here = browser.evaluate("location.href")
+    open_list(browser, MOVE_TAB)
+    assert browser.evaluate("document.querySelectorAll('#chat-strip-wait a.v3-page').length") == 0
+    click(browser, SECOND)
+    assert browser.evaluate(OPEN_ROWS) == [{"title": "Pick a venue", "expanded": "true", "href": "https://example.com/moves/6", "target": "_blank", "shown": True}]
+    assert browser.evaluate("[window.__opened.length, window.__windows, location.href]") == [0, 0, here]
+    # the open row stays open when the lists are drawn again
+    browser.evaluate("chatView.drawn = ''; paintChatStrip(); ''")
+    assert wait_for(browser, "!!document.querySelector('#chat-strip-wait-panel .wait-row.v3-open a.v3-page')", 5.0)
+    # a modified click on the link is left to the browser; a plain one opens the item, once
+    browser.evaluate("window.__left = []; document.addEventListener('click', (e) => { if (e.target.closest('a.v3-page')) { window.__left.push(!e.defaultPrevented); e.preventDefault(); } }); ''")
+    for mod in ("ctrlKey", "metaKey", "shiftKey"):
+        browser.evaluate("document.querySelector('#chat-strip-wait a.v3-page').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, %s: true })); ''" % mod)
+    assert browser.evaluate("[window.__left, window.__opened.length]") == [[True, True, True], 0]
+    click(browser, "document.querySelector('#chat-strip-wait a.v3-page')")
+    assert browser.evaluate("window.__opened.map((o) => [o.key, o.url, o.title])") == [["6", "https://example.com/moves/6", "Pick a venue"]]
+    assert browser.evaluate("window.__left") == [True, True, True, False]
+
+
+def test_on_a_wide_screen_one_row_is_open_at_a_time_and_a_second_press_shuts_it(served, browser, monkeypatch):
+    open_v3(browser, served, monkeypatch, DESKTOP)
+    open_list(browser, MOVE_TAB)
+    click(browser, FIRST)                                    # the row that can be answered: its frame opens with it
+    assert [r["title"] for r in browser.evaluate(OPEN_ROWS)] == ["Approve the demo budget"]
+    assert browser.evaluate("document.querySelector('#chat-strip-wait-panel .ans-toggle').getAttribute('aria-expanded')") == "true"
+    click(browser, SECOND)
+    assert [r["title"] for r in browser.evaluate(OPEN_ROWS)] == ["Pick a venue"]
+    assert browser.evaluate("document.querySelector('#chat-strip-wait-panel .ans-toggle').getAttribute('aria-expanded')") == "false"
+    click(browser, SECOND)
+    assert browser.evaluate(OPEN_ROWS) == []
+    assert browser.evaluate("document.querySelectorAll('#chat-strip-wait a.v3-page').length") == 0
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_a_steps_row_has_no_arrow_and_no_frame_from_the_first_draw_and_a_decisions_row_has_both(served, browser, monkeypatch, size):
+    doc = api_chat(waiting=[{"id": "demo#5", "subject": "Book the hall", "url": FRAME_ORIGIN + "/items/5", "kind": "step"},
+                            {"id": "demo#9", "subject": "Pick a venue", "url": FRAME_ORIGIN + "/items/9", "kind": "decision"}], motion=[])
+    open_v3(browser, served, monkeypatch, size, doc=doc)
+    open_list(browser, MOVE_TAB)
+    arrows = "[...document.querySelectorAll('#chat-strip-wait-panel .wait-row')].map((r) => [r.querySelector('.v3-title').textContent, r.querySelectorAll('.ans-toggle').length])"
+    assert browser.evaluate(arrows) == [["Book the hall", 0], ["Pick a venue", 1]]
+    if size == DESKTOP:
+        click(browser, FIRST)
+        assert [r["title"] for r in browser.evaluate(OPEN_ROWS)] == ["Book the hall"]
+    assert browser.evaluate(arrows) == [["Book the hall", 0], ["Pick a venue", 1]]
+    assert browser.evaluate("document.querySelectorAll('#chat-strip-wait-panel iframe').length") == 0
 
 
 def test_the_answer_frame_is_the_same_node_after_the_strip_is_drawn_again_and_the_arrow_opens_it(served, browser, monkeypatch):

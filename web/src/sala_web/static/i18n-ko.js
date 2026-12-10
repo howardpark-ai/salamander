@@ -874,6 +874,7 @@ window.SALA_I18N_KO = {
   "v3.names.avatar": "{name}\uc758 \ud504\ub85c\ud544",
   "v3.strip.open": "{title} \uc5f4\uae30",
   "v3.rail.open": "\uba54\ub274 \uc5f4\uae30",
+  "v3.strip.page": "\ud56d\ubaa9 \ud398\uc774\uc9c0 \uc5f4\uae30",
   "v3.side.home": "sala, \ucc44\ud305\uc73c\ub85c \uc774\ub3d9",
   "v3.side.toggle": "\uc0ac\uc774\ub4dc\ubc14",
   "v3.work.label": "\uc791\uc5c5 \uc911",

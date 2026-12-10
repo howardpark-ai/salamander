@@ -890,6 +890,7 @@ window.SALA_I18N_EN = {
   "v3.names.avatar": "Avatar of {name}",
   "v3.strip.open": "Open {title}",
   "v3.rail.open": "Show the menu",
+  "v3.strip.page": "Open item page",
   "v3.side.home": "sala, go to the chat",
   "v3.side.toggle": "Sidebar",
   "v3.work.label": "Working",
