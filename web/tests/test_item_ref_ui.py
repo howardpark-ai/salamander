@@ -20,7 +20,7 @@ from helpers_chat_onit_ui import MOVE_TAB, ONIT_TAB, click
 from helpers_chat_session_view_ui import api_chat
 from test_item_ref import DEV_WEB, HOME_WEB, asked, world  # noqa: F401  (world: the two stand-in boards, the boards file and the app's settings)
 from helpers_v3_item_ui import sheet_open, wait_open
-from helpers_v3_strip_ui import DESKTOP, open_v3
+from helpers_v3_strip_ui import DESKTOP, open_item_of, open_v3
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 
 SHEET_TITLE = "document.getElementById('v3-item-title').textContent"
@@ -36,11 +36,8 @@ def rows(now: int) -> list[dict]:
 
 
 def tap(browser, label: str) -> None:
-    """A real tap on the title of the row whose id label is `label` (history is pushed only for a gesture of the person)."""
-    sel = "[...document.querySelectorAll('#chat-strip-wait .v3-title')].find((b) => b.dataset.id === %r)" % label
-    x, y = browser.evaluate("(() => { const b = %s; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" % sel)
-    for t in ("mousePressed", "mouseReleased"):
-        browser.send("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "clickCount": 1})
+    """Opens the item of the row whose id label is `label` with real taps (history is pushed only for a gesture of the person)."""
+    open_item_of(browser, "[...document.querySelectorAll('#chat-strip-wait .v3-title')].find((b) => b.dataset.id === %r)" % label)
 
 
 def open_strip(browser, served, monkeypatch) -> None:

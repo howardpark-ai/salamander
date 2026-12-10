@@ -33,7 +33,7 @@ from sala_web import itempanel as IP
 from helpers_board_items_ui import wait_for
 from helpers_chat_session_view_ui import api_chat
 from helpers_chat_onit_ui import MOVE_TAB, click, key
-from helpers_v3_strip_ui import DESKTOP, FRAME_ORIGIN, PHONE, SCHEMES, SIZES, open_list, open_v3, scheme  # noqa: F401
+from helpers_v3_strip_ui import DESKTOP, FRAME_ORIGIN, PHONE, SCHEMES, SIZES, open_item_of, open_list, open_v3, page_link, scheme  # noqa: F401
 from test_v3_item_read import SAMPLE
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
 from helpers_v3_item_ui import wait_open
@@ -74,10 +74,8 @@ def title_of(k: str) -> str:
 
 
 def press(browser, k: str) -> None:
-    """A real tap on the title (a mouse press and release at its centre): the browser pushes a history entry only for a gesture of the person, as the page notes."""
-    x, y = browser.evaluate("(() => { const b = %s; b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()" % title_of(k))
-    for t in ("mousePressed", "mouseReleased"):
-        browser.send("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "clickCount": 1})
+    """Opens the item with real taps (on a wide screen: the title, then the open row's link): the browser pushes a history entry only for a gesture of the person, as the page notes."""
+    open_item_of(browser, title_of(k))
 
 
 def wait_content(browser, text: str = "Which of the two lantern designs") -> None:
@@ -167,7 +165,7 @@ def test_each_way_of_closing_returns_to_the_chat_with_its_scroll_and_draft_and_p
     assert after["idx"] == before["idx"] and after["layers"] == [], (before, after)   # the entry is popped (it stays ahead as a Forward entry, as after any Back)
     assert browser.evaluate(PANE) == 600 and browser.evaluate("getText()") == "half a thought"
     assert browser.evaluate("document.getElementById('app').inert") is False
-    assert browser.evaluate("document.activeElement === (" + title_of("5") + ")"), "the focus goes back to the title"
+    assert browser.evaluate("document.activeElement === (" + page_link(title_of("5")) + ")"), "the focus goes back to the link that opened the sheet"
 
 
 def test_forward_opens_the_sheet_again(served, browser, monkeypatch):
@@ -204,11 +202,11 @@ def test_the_answer_frame_is_made_once_is_the_boards_own_and_is_the_same_node_af
     browser.evaluate("(() => { window.__chat = Object.assign({}, window.__chat, { motion: window.__chat.motion.concat([{ text: 'One more', at: %d }]) }); loadChatMarks(); return ''; })()" % now)
     assert wait_for(browser, "document.querySelectorAll('#chat-strip-onit-panel .wait-row').length === 4", 10.0)
     assert browser.evaluate("document.querySelectorAll('#v3-item iframe').length === 1 && document.querySelector('#v3-item iframe') === window.__frame")
-    assert browser.evaluate("document.querySelectorAll('#chat-strip-wait-panel .ans-slot iframe').length") == 0, "the row made none: the sheet has its own"
-    # closing takes the frame away; opening again makes one
+    assert browser.evaluate("document.querySelector('#chat-strip-wait-panel .ans-slot iframe') !== window.__frame"), "the open row has its own frame: the sheet's is another"
+    # closing takes the sheet's frame away (the open row keeps its own); opening again makes one
     click(browser, "document.querySelector('#v3-item .v3-item-back')")
     wait_open(browser, False)
-    assert browser.evaluate("document.querySelectorAll('iframe.ans-frame').length") == 0
+    assert browser.evaluate("[...document.querySelectorAll('iframe.ans-frame')].map((f) => !!f.closest('#chat-strip-wait-panel'))") == [True]
     press(browser, "5")
     assert wait_for(browser, "document.querySelectorAll('#v3-item iframe').length === 1 && document.querySelector('#v3-item iframe') !== window.__frame", 10.0)
 
@@ -319,7 +317,7 @@ def test_one_read_opens_the_sheet_a_second_open_within_15_s_asks_for_nothing_and
     wait_open(browser, False)
     browser.evaluate("window.__delay = 5000; ''")                  # a read now would be held back 5 s: the copy must not wait for it
     t = browser.evaluate("""(async () => { const t0 = performance.now(); (%s).click();
-      while (!document.getElementById('v3-item').innerText.includes('Which of the two lantern designs')) await new Promise((r) => requestAnimationFrame(r)); return performance.now() - t0; })()""" % title_of("5"))
+      while (!document.getElementById('v3-item').innerText.includes('Which of the two lantern designs')) await new Promise((r) => requestAnimationFrame(r)); return performance.now() - t0; })()""" % page_link(title_of("5")))
     assert t < 100, t
     assert browser.evaluate("window.__reads.length") == 1
 

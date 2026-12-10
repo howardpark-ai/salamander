@@ -46,6 +46,12 @@ html[data-ui="v3"] #chat-strip-wait .wait-subj .v3-title {
 }
 html[data-ui="v3"] #chat-strip-wait .wait-subj .v3-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* a wide screen: the row that a press on its title opened (v3-strip.js) ends with the link to the item's page; a row with no answer frame shows its whole title */
+html[data-ui="v3"] #chat-strip-wait .wait-row > .v3-more { margin: 4px 0 0; font-size: 13px; line-height: 20px; }
+html[data-ui="v3"] #chat-strip-wait .wait-row > .v3-more > .v3-page { display: inline-block; padding: 4px 0; color: var(--text); text-decoration: underline; }
+html[data-ui="v3"] #chat-strip-wait .wait-row > .v3-more > .v3-page:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-ui="v3"] #chat-strip-wait .wait-row.v3-open:not(.ans) .wait-subj .v3-title { white-space: normal; overflow-wrap: anywhere; }
+
 /* THE END COLUMN: the line's last track (the arrow of an open row) is the same fixed width on EVERY row, empty or not, so how long ago,
    which ends at the free track's right end, ends at the same place on every row and in every state of a row. Until this was set the track was as wide as what it held (0 on a
    Working row, 24 px with an arrow), and the time moved by that much from row to row and when a row was tapped. The 64 px is kept as it was; the 8 px gap before it is the time's own margin. */

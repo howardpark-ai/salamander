@@ -293,7 +293,9 @@ ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
   (the journal of the unit), never a failed job or a failed template unit. `ExecStopPost=` and the template's `ExecStart=` carry a `-` as well.
 - **The contract** with stackshot is interface 36 of [stackshot-contracts.md](stackshot-contracts.md).
 - **The names are in one place.** The client's two verbs are `CLIENT_VERBS` in `lib/jobalert.py`; a rename on stackshot's side is that one line. (`job-failed` and
-  `job-ok` are the shape agreed with stackshot; its side of the call is built separately, and until it is a failed post is one log line.)
+  `job-ok` are stackshot's verbs; a client without them is one log line.)
+- **What happens next.** stackshot keeps one open item per unit and host, moved by the project's builder, and the next success closes it. It may hold a first failure for a grace
+  period before the item exists; the template unit's journal says which (`stackshot answered: …`, the item's id or "no item yet"). Interface 36 has the rule.
 
 **Where the lines come from.** `sala job add` writes both lines into every new service file. `sala job set-alert NAME [--checkout DIR] [--quiet]` writes them into an existing job's
 service file in git, as `set-project` does (a flow-pr repo needs the worktree as `--checkout`; a unit rendered from a template is refused: its template gets the lines), and prints what to

@@ -130,7 +130,8 @@ def client_call(kind, unit, host, when, project="-"):
     if not c or not os.path.isfile(c):
         return 127, "no stackshot client.py on this box (SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR)"
     p = u.run(u.client_argv() + list(CLIENT_VERBS[kind]) + [unit, host, when] + ([project] if kind == "failed" else []), CLIENT_TIMEOUT)
-    return p.returncode, u.one_line(p.stderr or p.stdout)[:200]
+    # a good call can answer on both streams (the item id on stdout, a note about it on stderr); a failed one says why on stderr
+    return p.returncode, u.one_line(p.stdout + " " + p.stderr if p.returncode == 0 else p.stderr or p.stdout)[:200]
 
 
 def alert_failed(unit):
@@ -150,6 +151,8 @@ def alert_failed(unit):
     rc, said = client_call("failed", unit, host, when, project)
     if rc != 0:
         log("%s failed at %s: the post to stackshot did not go (client exit %s%s)" % (unit, when, rc, ": " + said if said else ""))
+    else:   # the journal is where a person looks: was an item filed, and which
+        log("%s failed at %s: stackshot answered: %s" % (unit, when, said or "nothing"))
 
 
 def alert_ok(unit):

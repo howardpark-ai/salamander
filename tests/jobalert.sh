@@ -53,7 +53,9 @@ if not a or a[0] not in ("job-failed", "job-ok") or len(a) != (5 if a[0] == "job
     print(USAGE, file=sys.stderr); sys.exit(1)
 if os.path.exists(os.path.join(T, "client.fail")):
     print("stackshot: refused (test)", file=sys.stderr); sys.exit(1)
-print("ok")
+if os.path.exists(os.path.join(T, "client.pending")):   # stackshot holds a first failure for a grace period: no item id, a line on stderr, exit 0
+    print("stackshot: job-failed noted, no item yet", file=sys.stderr); sys.exit(0)
+print("item-seven")
 PY
 chmod +x "$T/bin/systemctl" "$T/bin/client"
 LOG=$T/client.log; : > "$LOG"
@@ -165,6 +167,13 @@ printf '[Unit]\nDescription=sys\nX-Project=projects/sys\nOnFailure=sala-job-fail
 : > "$LOG"; run_unit sysunit.service 1
 [ "$(cut -f2,5 "$LOG")" = "$(printf 'sysunit.service\tprojects/sys')" ] && ok "a unit that is only in the system unit folder is read for its project too" || bad "system unit: $(cat "$LOG")"
 run_unit sysunit.service 0
+
+# ---- the journal says what stackshot did with a failure -------------------------------------------------------------------------------------------
+run_unit flaky.service 1 2> "$T/err"; out=$(cat "$T/err")
+case "$out" in *"flaky.service failed at $FAILED_Z: stackshot answered: item-seven"*) ok "a post that went through logs the item stackshot answered with" ;; *) bad "no answer line: $out" ;; esac
+touch "$T/client.pending"; run_unit flaky.service 1 2> "$T/err"; out=$(cat "$T/err"); rm -f "$T/client.pending"
+case "$out" in *"flaky.service failed at $FAILED_Z: stackshot answered: stackshot: job-failed noted, no item yet"*) ok "a failure that is only noted logs that no item was filed yet" ;; *) bad "no pending line: $out" ;; esac
+run_unit flaky.service 0
 
 # ---- fail soft ------------------------------------------------------------------------------------------------------------------------------------
 : > "$LOG"; touch "$T/client.fail"

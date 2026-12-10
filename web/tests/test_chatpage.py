@@ -100,7 +100,7 @@ def test_waiting_is_the_boards_own_rows_once_each_over_every_session():
     }}
     got = CP.waiting(doc)
     assert [w["id"] for w in got] == ["item#1", "item#4"]
-    assert got[0] == {"id": "item#1", "subject": "[x] decide A", "url": "https://tracker.example.test/t/1"}
+    assert got[0] == {"id": "item#1", "subject": "[x] decide A", "url": "https://tracker.example.test/t/1", "kind": "decision"}
     assert got[1]["subject"].startswith("[x] decide B")   # passed through, not cut or rewritten
 
 
