@@ -117,6 +117,14 @@ def test_parse_writes_an_id_that_names_its_board_when_there_are_two():
     assert one["id"] == "pier#5" and one["board"] == "pier"
 
 
+def test_parse_reads_a_non_finite_time_as_no_time_and_the_row_still_draws():
+    body = json.loads('{"items": [{"board": "demo", "number": 1, "title": "Check", "state": "done", "asked_at": NaN, "done_at": Infinity, "progress_at": -Infinity}]}')
+    [got] = RI.parse(body, "demo")
+    assert got["asked_at"] is None and got["done_at"] is None and got["progress_at"] is None
+    [row] = SI.merge([], [], [got], {})
+    assert row["text"] == "Check" and "at" not in row and "sent" not in row
+
+
 def test_parse_of_an_empty_list_is_an_empty_list_and_of_anything_else_an_error():
     assert RI.parse({"items": []}, "demo") == []
     for bad in (None, [], {}, {"items": "x"}, "text"):
@@ -218,6 +226,29 @@ def test_two_boards_are_read_at_their_own_address_with_their_own_token_and_both_
     assert sorted(stand.calls) == sorted([(HOME_URL, TOKEN), (DEV_URL, DEV_TOKEN)])
 
 
+def test_a_board_that_fails_keeps_its_last_good_items_for_stale_max_and_no_longer(tmp_path, monkeypatch):
+    # The documented bound (module text: "keeps its last good items for STALE_MAX"): an item that finished meanwhile stays as it was until then.
+    clock = [time.time()]
+    start = clock[0]
+    monkeypatch.setattr(RI.time, "time", lambda: clock[0])
+    stand = Stand([item(1)], [item(2, board="pier", shown="2")])
+    cache = make(tmp_path, stand, boards=True)
+
+    async def at(offset):
+        clock[0] = start + offset
+        cache._swr.expire()
+        return await settled(cache)
+
+    async def go():
+        await settled(cache)
+        stand.answers[DEV_URL] = RuntimeError("stackshot unreachable (refused)")
+        return await at(RI.STALE_MAX - 60), await at(RI.STALE_MAX + 60)
+    before, after = run(go())
+    assert RI.STALE_MAX == 3 * 3600.0
+    assert [r["id"] for r in before] == ["demo#1", "pier#2"]
+    assert [r["id"] for r in after] == ["demo#1"]
+
+
 def test_a_board_that_fails_keeps_its_last_good_items_and_is_said_not_reached(tmp_path):
     stand = Stand([item(1)], [item(2, board="pier", shown="2")])
     cache = make(tmp_path, stand, boards=True)
@@ -257,6 +288,13 @@ def test_an_open_item_is_a_working_row_with_its_subject_its_holder_and_its_progr
     assert row["mover"] == "build-agent" and row["progress"] == "running the slow test"
     assert row["sent"] == int(NOW - 3600) and row["at"] == int(NOW - 600)
     assert row["item"] == {"id": "demo#4", "url": "https://tracker.example.test/?item=demo/4"}
+
+
+def test_one_message_filed_on_two_boards_is_one_row():
+    both = (RI.parse({"items": [item(1, board="demo", shown="1")]}, "demo", multi=True)
+            + RI.parse({"items": [item(9, board="pier", shown="9", message_id="m-00000001")]}, "pier", multi=True))
+    assert [i["id"] for i in both] == ["demo#1", "pier#9"] and both[0]["message_id"] == both[1]["message_id"]
+    assert [r["item"]["id"] for r in SI.merge([], [], both, {})] == ["demo#1"]
 
 
 def test_an_open_item_with_no_progress_line_is_a_row_with_no_progress():
