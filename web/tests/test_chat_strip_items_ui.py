@@ -2,7 +2,7 @@
 in a headless Chromium (skipped when none is installed; GitHub CI runs it). All names are invented.
 
 Held here, at 1280, 390 and 320 px:
-  - an open item is a "Working" line whose title is a link to the item, and under it one line says who holds it and the progress, cut with an ellipsis rather
+  - an open item is a "Working" line whose title opens the item (a link, or on the v3 page a button that carries its address), and under it one line says who holds it and the progress, cut with an ellipsis rather
     than wrapped, inside the window and not wider than the list;
   - a finished item is an "Answered" line and says its outcome in the same place;
   - a line that came from the transcript (no mover, no progress) has no such line;
@@ -23,10 +23,10 @@ LONG = "running the slow nightly test with the full fixture set and checking the
 
 ROWS = """(() => [...document.querySelectorAll('#chat-strip-onit-panel .back-row')].map((r) => {
   const head = r.querySelector('.back-head'), box = r.getBoundingClientRect(), list = document.querySelector('#chat-strip-onit-panel').getBoundingClientRect(),
-        link = r.querySelector('a.wait-link'), hb = head ? head.getBoundingClientRect() : null;
+        link = r.querySelector('.wait-link'), hb = head ? head.getBoundingClientRect() : null;
   return { text: (r.querySelector('.wait-subj') || {}).textContent, state: (r.querySelector('.back-state') || {}).textContent, head: head ? head.textContent : null,
            oneLine: head ? hb.height <= 20 : null, inside: box.left >= 0 && box.right <= innerWidth && (!hb || (hb.left >= box.left && hb.right <= box.right + 1)),
-           href: link ? link.getAttribute('href') : null, listFits: box.right <= list.right + 1 };
+           href: link ? (link.getAttribute('href') || link.getAttribute('data-url')) : null, listFits: box.right <= list.right + 1 };
 }))()"""
 
 
@@ -41,7 +41,7 @@ def items() -> list[dict]:
 
 @pytest.mark.parametrize("size", SIZES)
 def test_item_rows_say_who_holds_them_and_the_progress_on_one_line(served, browser, monkeypatch, size):
-    open_strip(browser, served, monkeypatch, size, motion=items())
+    open_strip(browser, served, monkeypatch, size, hash_="v3/chat", motion=items())
     click(browser, ONIT_TAB)
     assert wait_for(browser, "!document.getElementById('chat-strip-onit-panel').hidden && document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 3", 10.0)
     rows = browser.evaluate(ROWS)
@@ -54,7 +54,7 @@ def test_item_rows_say_who_holds_them_and_the_progress_on_one_line(served, brows
 
 
 def test_no_explanation_of_an_item_row_opens_on_hover(served, browser, monkeypatch):
-    open_strip(browser, served, monkeypatch, (390, 844), motion=items())
+    open_strip(browser, served, monkeypatch, (390, 844), hash_="v3/chat", motion=items())
     click(browser, ONIT_TAB)
     assert wait_for(browser, "document.querySelectorAll('#chat-strip-onit-panel .back-row').length === 3", 10.0)
     assert browser.evaluate("document.querySelectorAll('#chat-strip-onit-panel [role=tooltip], #chat-strip-onit-panel .back-row:hover .pop').length") == 0
