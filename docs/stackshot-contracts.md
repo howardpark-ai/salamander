@@ -576,6 +576,9 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 ## 9. Release report
 
 - **Direction**: sala → stackshot (CLI message).
+- **Who calls**: `release.sh` runs stackshot's release engine, which makes both calls itself with its own checkout's client
+  (`message projects/salamander "<text>" --sender release`, `released --pr <url> --sha <merge commit>`), and
+  `.github/scripts/after-release.sh` sends the live guard's messages. The mechanism below is `release.legacy.sh`'s.
 - **Mechanism**: `release.sh` `CLIENT="${STACKSHOT_CLIENT:-$SALA_STACKSHOT_DIR/stackshot/fleet/client.py}"` (`~/stackshot` when the knob is unset;
   empty: no client, the message is only logged; from the environment, the script reads no config), `tell()` runs
   `python3 "$CLIENT" message <project page key> "<text>" --sender release`; texts
@@ -1005,8 +1008,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   file untouched, so `updated` ages. The reader is `salamander ci-runs <owner/repo> [--sha SHA] [--max-age SECS (120)] [--text]`: exit 0 and the JSON when fresh,
   3 no file for that repo, 4 older than `--max-age`, 5 unreadable, 2 usage; a caller falls back to its own GitHub read on 3, 4 and 5. The repos are the lines of
   `~/.config/salamander/ci-repos` (the tracked `lib/ci-repos` lists none, so a fresh install polls nothing).
-- **Owners**: sala `lib/cipoll.py` (`poll_one`, `publish`, `cmd_runs`), `lib/cipoll.sh`, `lib/ci-repos`, `systemd/sala-cipoll.service`, `release.sh` (`ci_file_pending`).
-  stackshot: any reader (none yet in the repo at the time of writing).
+- **Owners**: sala `lib/cipoll.py` (`poll_one`, `publish`, `cmd_runs`), `lib/cipoll.sh`, `lib/ci-repos`, `systemd/sala-cipoll.service`, `release.legacy.sh` (`ci_file_pending`).
+  stackshot: its release engine, which `release.sh` runs, calls the reader (`ci_going`).
 - **Absent or changed**: no poller running or a repo not in the list → exit 3 or 4 and the reader reads GitHub itself; the file is a window of the newest 30 runs, never a
   history, and its absence of a commit proves nothing (`docs/ci-runs.md`).
 - **Test**: `tests/cipoll.sh` (the poller against a fake `gh`, the reader's exit codes), `tests/release.sh` (release.sh's use of it).

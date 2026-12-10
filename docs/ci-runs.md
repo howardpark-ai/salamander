@@ -117,7 +117,11 @@ salamander ci-runs example-org/demo-web --sha "$(git rev-parse HEAD)" --text || 
 
 ## What release.sh does with it
 
-`release.sh` waits for a PR's checks by reading the commit's check runs every minute. Now, each look first asks `cipoll.py pending`: when the file
+`release.sh` runs stackshot's release engine, which asks `salamander ci-runs` about the commit it waits for and, like what is
+described below, only ever waits longer because of the answer. The command names and settings in the rest of this section are
+`release.legacy.sh`'s.
+
+`release.legacy.sh` waits for a PR's checks by reading the commit's check runs every minute. Now, each look first asks `cipoll.py pending`: when the file
 for the repo is fresh (`SALA_RELEASE_CIFILE_MAX_AGE`, 120 s; `0` = never use the file) **and lists a workflow run of that commit that has not completed**,
 the look makes no check-runs call and the release goes on waiting (one log line: `… 1 of 1 run(s) of 0123456 not completed (file 18s old); waiting on the ci-runs file, no GitHub call`).
 In every other case, which is: the run is listed as completed, no run of the commit is listed, the file is missing, stale or unreadable, or this checkout has no `lib/cipoll.py`,

@@ -27,32 +27,32 @@ does not have.
 4. **The releaser merges it.** The releaser is the project's builder session (a background agent, `demo-builder` here), which also reviews: it reads the
    diff first (the maintainer agent reviews, and a small change goes on CI alone). Then it runs one
    command on the coordinator machine, `~/salamander/release.sh <pr>`. That
-   runs detached (a transient user unit, `salamander-release-<pr>`): it checks the PR is open and mergeable (the production
-   checkout's drift check comes after the merge, below: a dirty checkout never stops a PR from merging), waits for the PR's checks (a job the change did not need reports as skipped,
-   which counts as a verdict; a pass is still needed), merges, either with `gh pr merge --merge --delete-branch --admin`
+   runs detached (a transient user unit, `salamander-release-<pr>`): it checks the PR is open and mergeable (a dirty
+   production checkout never stops a PR from merging), waits for the PR's checks (a job the change did not need reports as skipped,
+   which counts as a verdict; a pass is still needed), merges, either with `gh pr merge --merge --admin`
    (`--admin` because a ruleset limits who may update branches, which makes a plain merge refused client-side; the required checks still apply to it)
    or, when GitHub's merge queue is on for `main`, by putting the PR in that queue and waiting until GitHub has merged it (`docs/merge-queues.md`),
-   runs `deploy.sh` in the production checkout (pinned to the merge commit, once that commit's own checks on `main` have passed;
-   *The deploy lane* in *What a deploy does*, below), and reports once to `projects/salamander` as a `[release]` message:
-   green with the PR, the commit and what changed, or red with the step that failed and the log, or "merged, not deployed: <why>"
-   (the PR is merged and the release succeeded; only the deploy was skipped). Just before a green message the
-   live release is also reported to stackshot (`client.py released --pr <PR url> --sha <merge commit>`), which settles the items whose
-   step is `release PR #N`; stackshot refuses it until its server accepts this repository (then it is only logged), and a failure of
-   it never fails the release.
-   A PR the queue drops because the merge group failed its required checks is put in the queue once more by the same run,
-   when the head is still the queued commit and the PR is still open, ready, mergeable and green (every condition:
-   `docs/merge-queues.md`, *The one retry*). The log and the report name the failed run, so a flaky test stays visible;
-   a second such drop fails the release with both runs. No other failure is retried.
+   waits for `main`'s own run on the merge commit, runs `deploy.sh` in the production checkout (*The deploy lane* in
+   *What a deploy does*, below), and reports to `projects/salamander` as a `[release]` message: green with the PR, the
+   commit and what changed, or red with the step that failed and the log. A release whose deploy changed nothing sends no
+   message. The live release is also reported to stackshot (`client.py released --pr <PR url> --sha <merge commit>`), which
+   settles the items whose step is `release PR #N`; a failure of it never fails the release. A merge commit that no
+   workflow has run on after 2 min has nothing to wait for: it is deployed, and the report says so.
+   Two things are put right without anyone:
+   - a PR the queue drops because the merge group failed its required checks is put in the queue once more by the same run,
+     when the head is still the queued commit and the PR is still open, ready and green. The log and the report name the
+     failed run, so a flaky test stays visible; a second such drop fails the release. No other failure is retried.
+   - a PR that conflicts with `main` only in generated files (`.github/single-writer-files`) gets a merge of `main` with
+     main's copies pushed to its branch, and the release waits for the checks on that. A conflict in any other file fails
+     the release.
+
    `release.sh --status [<pr>]` shows a run; logs are under `~/.local/state/salamander/releases/`.
-   A PR somebody already merged (by hand) is found at step 1: `release.sh <pr>` skips the merge, waits
-   for the check runs on its merge commit on main (a failing one stops it before the deploy), then deploys and reports "merged
-   and deployed (it was already merged)"; `release.sh --merged <pr>` is the same and refuses a PR that is still open.
+   A PR somebody already merged (by hand) is released the same way, without the merge: `release.sh <pr>`, or
+   `release.sh --merged <pr>`, which refuses a PR that is still open.
    Hand a reviewed, anchored PR to the builder session at once, with no CI watch: `release.sh` waits for the checks,
    and the stackshot anchor delivers the CI notices.
    The wait spends GitHub's 5,000 calls an hour, which every tool and agent on the coordinator machine shares: it looks
-   every `SALA_RELEASE_POLL` s (60 by default), through `gh api -i` with the url's ETag so that a 304 costs nothing, and
-   keeps each answer in `<state>/gh-cache` for `SALA_RELEASE_GH_TTL` s (the poll interval) for every release on the box, so
-   releases waiting on one commit read it once between them. A new poll of GitHub in this repo does the same.
+   once a minute, and releases on the same machine share each answer. A new poll of GitHub in this repo is as sparing.
 5. **Incident fixes take the same path.** A fix for something broken right now is still a branch and a PR; it merges as
    soon as its tests are green, without waiting for anything else.
 
@@ -63,16 +63,21 @@ A PR passes the required checks (*main is protected at GitHub*, above) by runnin
 
 `release.sh` holds no release logic: it runs stackshot's `release.sh --repo <this checkout>`, so both repositories release the
 same way and a release fix is made once. This repository's side is `release.toml` (the unit's name, the state folder, the check
-`gate`, the waits, `./deploy.sh` and its rollback). The engine is the checkout in `SALA_STACKSHOT_DIR`, else `~/stackshot`; without one
-`release.sh` prints one line and releases nothing. A started release runs a copy of the engine kept under
-`<state>/releases/engine/`, so updating that checkout does not change a running release. `tests/release.sh` runs the engine
-at the commit in `tests/release-engine.ref`.
+`gate`, the waits, `./deploy.sh` and its rollback, what is retried and mended) and `.github/scripts/after-release.sh`. The
+engine starts that script, detached, after a deploy (`[deploy] after_cmd`; its output is `<state>/releases/after-<pr>.log`):
+the fast lane's live check (*The fast lane*, below), then the pull request that regenerates the generated files
+(*Generated files*). It does neither when the deploy changed nothing.
 
-`release.legacy.sh <pr>` is the script from before the engine, kept for one rollback window (`tests/release-legacy.sh`). The
-engine does not do these yet, so where this file or `docs/merge-queues.md` describes them, it is true of `release.legacy.sh`
-only: the one retry, the conflict mend, `--merged`, `--sweep-queue`, the live guard, the regeneration pull request after a
-release, the queue marker, the `SALA_RELEASE_*` settings, "merged, not deployed" with exit 0 (the engine reports a failed
-release), and no message for a release that changes nothing.
+The engine is the checkout in `SALA_STACKSHOT_DIR`, else `~/stackshot`; without one `release.sh` prints one line and releases
+nothing. A started release runs a copy of the engine kept under `<state>/releases/engine/`, so updating that checkout does not
+change a running release. `tests/release.sh` runs the engine at the commit in `tests/release-engine.ref`. `release.sh --help`
+prints this repository's commands and then the engine's. Two commands are this wrapper's own, because the engine has no verb
+for them: `--sweep-queue [--dry-run]` (*Two merge queues*) and `--live-guard [--dry-run] <merge commit> [<pr>]`.
+
+`release.legacy.sh <pr>` is the script from before the engine, kept for one rollback window (`tests/release-legacy.sh`).
+`docs/merge-queues.md` still describes it where it says so. What it does and the engine does not: it reads the
+`SALA_RELEASE_*` settings and `XDG_STATE_HOME`, it writes the queue marker `<state>/releases/queue/pr-<n>`, and it ends a
+release that merged but could not deploy as "merged, not deployed" with exit 0 (the engine reports a failed release).
 
 A deploy that fails after it moved the production checkout is rolled back (`./deploy.sh --rollback` with `DEPLOY_TO`) and pauses
 deploys: later releases still merge, and none deploys until `./release.sh deploy --resume`. A deploy that refused and never moved
@@ -82,7 +87,7 @@ the checkout pauses nothing.
 
 A PR can also merge through a queue that tests it on top of `main` (and of the entries ahead of it) before `main` moves: GitHub's merge queue, or `sala mq` (`docs/mq.md`). The tests workflow runs for an entry of either one
 (a `merge_group` event, or a push to `queue/**`) with every suite and the web tests, plus `gate` for the sala queue to require (*CI layout*, below). `.github/mergequeue.toml` holds the sala queue's rules. Which way a PR goes in, how to switch
-and what stays out of the repo (the rulesets, the host file) is in `docs/merge-queues.md`; `SALA_RELEASE_MERGE=direct` makes `release.sh` skip the queue question and merge as before. `release.sh --sweep-queue [--dry-run]` cancels the runs of merge groups GitHub's queue dropped (a release also does it while it waits for the queue; it cancels nothing on an unreadable queue, and an empty queue cancels only a run whose branch is gone).
+and what stays out of the repo (the rulesets, the host file) is in `docs/merge-queues.md`; `[merge] mode` in `release.toml` is `auto`, so a release takes the queue when `main` has one and merges at once when it has none. `release.sh --sweep-queue [--dry-run]` cancels the runs of merge groups GitHub's queue dropped (a release also does it while it waits for the queue; it cancels nothing when the queue's branches cannot be read or none is listed, and no run younger than 10 min).
 
 ## What a deploy does
 
@@ -121,18 +126,16 @@ deploy step failed):
 
 - `DEPLOY_TO=<40-hex commit> ./deploy.sh` (also with `--dry-run`) fast-forwards to exactly that commit, which must be on `origin/main`
   after the fetch, never to a later tip; a checkout already at it or past it prints `changed: nothing`, and a name that is not a full
-  commit, an unknown commit or one that is not on `origin/main` is refused, changing nothing. `release.sh` sets it to the PR's merge commit.
-- After the merge, in this order, each ending the release as **merged, not deployed: <why>** (one `[release]` message, exit 0, the
-  PR stays merged): a deploy pause (below); the production checkout's drift check (`deploy.sh --check`, which used to run before the
-  merge). Then `release.sh` waits for the merge commit's own check runs on `main` the way it waited for the PR's (a failing one fails the
-  release, nothing is deployed, nothing is paused: the revert is the way back), and only a green commit is deployed.
-- A deploy that fails after it started (it rolled the checkout back to `last-good` itself) writes `<state>/releases/deploy.paused`
-  (`~/.local/state/salamander/releases/`; three lines, `when=`, `pr=`, `reason=`). While it exists the next releases still merge and say
-  "merged, not deployed: deploys paused (since <when>, after PR #<n> failed to deploy: <reason>)", and deploy nothing. A refusal that
-  touched nothing (drift, a lock, no fetch: `deploy refused: ...`) fails that release but pauses nothing.
-- The way out: `release.sh deploy --resume` removes the file; then `release.sh --merged <pr>` deploys a merged PR (pinned to its commit,
-  so the checkout lands on that commit and everything before it). `release.sh --merged <pr>` (or `release.sh <pr>` for a merged one) is
-  never held by the pause: it deploys when main's checks on the commit pass, and a deploy that succeeds and moved the checkout removes the file by itself (one that printed `changed: nothing`, the checkout already at or past that commit, leaves it). `when=` is UTC, like the release log.
+  commit, an unknown commit or one that is not on `origin/main` is refused, changing nothing. `release.sh` sets it to the newest
+  commit holding the PR's merge whose run on `main` passed.
+- After the merge `release.sh` waits for that run. A failing one fails the release: nothing is deployed, nothing is paused, and
+  the revert is the way back.
+- A deploy that fails after it moved the checkout is rolled back and writes `<state>/releases/deploy.paused`
+  (`~/.local/state/salamander/releases/`; one line naming the PR, the step and the time in UTC). While it exists the next releases
+  still merge, deploy nothing and fail at `deploy paused`. A refusal that touched nothing (drift, a lock, no fetch:
+  `deploy refused: ...`) fails that release but pauses nothing.
+- The way out: `release.sh deploy --resume` removes the file and deploys nothing itself; then `release.sh --merged <pr>` deploys a
+  merged PR and everything before it. Until the resume every release is held, `--merged` too.
 
 It never restarts the tmux server, a session or a unit of sala's (sala-web.service, above, is the one unit it restarts).
 `deploy.sh --check` reports drift and changes nothing;
@@ -270,7 +273,7 @@ without raising the minimum here, in the README and in that check. On macOS that
 | `tests/side.sh` | the side sessions (`lib/spawn.sh` A SIDE SESSION, `lib/side.sh`, `lib/retire.sh`, `docs/side-sessions.md`) against stubs for stackshot's client (items, page-ts, message), a `pages.py` tripwire (never run), a project record file and the fake claude: the argument matrix refused before anything is made; the generated names (`<prefix>-side-<word><nn>` from the record's `-main` or the convention, the prefix cut to 48 characters, a fork's from the agent), every item id form accepted; the dry run making nothing and asking no page (a project the record does not list is no refusal); the real start of a fresh session about an item (mandate file with the item, its link, the agents, the transcript rule, `side done`, retire-only-on-the-owner's-word and the owner's own text appended; the record; the registry row's side fields; `sessions` showing `side`) and of a fork (the agent's conversation resumed, its directory, summary to the agent); `side done` (all three checks run and said, the summary only sent when the rest holds, once, `[for <owner>]` to a `-main`, a failing send leaving no marker, `--item-updated`, the page-ts fallback, a fork without an item); the retire gate (refused in the dry run and for real, `--skip-writeup`, the record moved, a plain session untouched) | ~35 s |
 | `tests/spawn.sh` | the project spawn (`lib/spawn.sh` THE MANDATE and A PROJECT AGENT, `lib/common.sh` THE PROJECT SPAWN'S CHECKS, `lib/op.sh` the spawn verb and THE MANDATE'S TRANSPORT) against stackshot's project record (a file the suite writes), a stub client, a stub register hook and the fake claude: the argument matrix refused before anything is asked; a record that cannot answer (missing, stale, unreadable, another schema, no such project) refused with exit 6 and no pane for a project spawn and a plain spawn alike, with the exempt names, `SALA_AGENT_CHECK=off` and a box with no stackshot unchecked; not listed on THAT project (exit 3, the `REGISTER:` line and stackshot's `post project-agent` command with the name, the role cut from the project's -main agent, `--front` or `--back` and the first line cut to 70 characters, shell-quoted, and no `ADD-TO-PAGE:` or page edit — nobody messaged; a spawn with `--role` and `--mandate` registers through stackshot and starts the pane only on its yes and the read-back); `--dry-run` making and recording nothing; `--suggest-name`; the real spawns (front: the orientation line with the marker and the absolute path, waiting; back: starting on it; `--lane` recorded; the hook's arguments and environment; a failing hook one ⚠ line); through the queue: the shape refusals with no mandate file left, `--plan`, a TEXT mandate to its file (bytes kept) and a FILE as it is, exit 3 and 6 passed through (the `REGISTER:` line and command unindented for 3), queued → unit → the session up reading its file → done with the file kept, a second spawn of one name refused, a line removed between queue and run → stuck with no claude -p | ~45 s |
 | `tests/settingsapply.sh` | the settings-apply service (`lib/settings-apply.sh`, `watch --settings`, `provision --quiet`) against a fake spec checkout, a steps script stub, fake hosts behind an `ssh` stub and systemd-run / systemctl stubs: the kill switch; the first tick's dry look (recorded, nothing changed); an unchanged spec launching nothing; an asleep box waiting for the store; a spec change → check, backup beside settings.json, apply where a settings step drifts, the key-by-key diff logged; repo-only drift applying nothing; a failing step posted once in its own words, retried, fixed; a settings.json that no longer parses put back from the backup; an unknown step refused before any box, posted once; empty steps and inputs (the defaults) leaving the tick and the run with nothing to apply; the run's lock (exit 75); a unit still running; the stale post once per fingerprint; `--check` writing nothing; `--status`; `provision --quiet` alone refused | ~20 s |
-| `tests/stackshotpath.sh` | where sala looks for stackshot's programs (`lib/stackshot-path.sh`, the client function in `lib/unitjob.py`, `lib/pr_watcher_cleanup.py` and `contrib/question-board.py`, the default commands of `lib/side.sh` and `lib/spawn.sh`, `release.sh`'s client) on fake checkouts in four layouts (the package path, the old root path, both, neither); a named file wins over the probe. |
+| `tests/stackshotpath.sh` | where sala looks for stackshot's programs (`lib/stackshot-path.sh`, the client function in `lib/unitjob.py`, `lib/pr_watcher_cleanup.py` and `contrib/question-board.py`, the default commands of `lib/side.sh` and `lib/spawn.sh`, `release.legacy.sh`'s client) on fake checkouts in four layouts (the package path, the old root path, both, neither); a named file wins over the probe. |
 | `tests/stackshotshape.sh` | contract 12's guard (`docs/stackshot-contracts.md`): the state files stackshot reads, each written by sala's own writer and read back by a copy of stackshot's rule: `lanes.tsv` rows (`<session>\t<lane>`, sorted), `lane-default` (the lane alone on line 1), the fall to the default and to `subscription-1`, a rename moving and a retire dropping the row; `salamander-limit.json` from `watch --limit` against two fake panes (`panes` keyed by transcript uuid with `s`, `lane`, `lim`, `since`, `reset`; a gone pane dropped) | ~15 s |
 | `tests/webinstall.sh` | `install.sh --web` and the web UI's ttyd pieces (`web/contrib/sala-web-ttyd.service`, `web/contrib/sala-web-ttyd-attach`) under a fake HOME: a plain install writes no unit and names `--web`; `--web` writes `sala-web.socket`, `sala-web.service` and `sala-web-ttyd.service` into `$XDG_CONFIG_HOME/systemd/user` (else `~/.config/systemd/user`), mode 644, with `%h/<path>` in `ExecStart` for a checkout under HOME and an absolute path outside it, starting and enabling nothing; a second run changes nothing; a path with a space, a % or a $ is refused with exit 1 and nothing written; a write that fails (a folder the user cannot write to) removes its temporary file, exits 1 with a message and prints no next steps; an unknown option exits 2; the ttyd unit keeps its own runtime directory, a unix socket, `--base-path /tty`, `--url-arg` and `--check-origin`, names no owner value and passes `systemd-analyze verify` (skipped where there is no user manager); the attach script on a private tmux server (`tmux -L`) attaches an existing session and nothing else, and refuses an invalid name before tmux sees it | ~15 s |
 | `tests/trimreport.sh` | the weekly size report `.github/scripts/trim_report.py` on throwaway trees: the counts of both families (the shell suites' `ok` lines and the web files' `assert` lines, a comment and a helper definition not counted), a recorded time and an untimed suite, the suites added and deleted since a prior state, each threshold's `TRIGGER` line and none under the limits, an unknown config key, every bad config (a value of the wrong type, a pipe, `/dev/stdin`) exiting 2, a state file that cannot be written (exit 1), a corrupt previous state started over, `--dry-run` writing nothing; `--fresh-timings` with a stand-in `gh` (the runs' medians over the committed numbers, nothing written in the checkout, no numbers means exit 1 and no record); `on_trigger` with a stand-in command (what it reads, when it runs, exit 3 and the triggers owed until one run's command takes them); and this checkout's `tests/timings.json` parsing; no network, no tmux | ~30 s |
@@ -520,12 +523,12 @@ shards, `combine_parts.py` in the web shards and the fast lane), so a pull reque
 because the committed one lags main. The committed copy follows main after each release, not in the pull request that changed the
 part. `tests/singlewriter.sh` tests the check.
 
-After a release ends done, `release.sh` starts `.github/scripts/regen-pr.sh` detached (best effort: its failure changes nothing about the release, and it logs one `regen:` line into the release's log). The script runs the generator on a temporary worktree of `origin/main` and, when a file in `.github/single-writer-files` differs, pushes the branch `bot/regen-<short sha>` and opens one pull request, `chore: regenerate the generated files`, ending `Release: auto`, so it goes through main's merge queue like any other (a direct push to main is refused, and a pull request opened with the Actions token starts no checks, so it is opened from the machine that holds the bot's credential). It never releases that pull request itself. At most one is open: while one younger than six hours exists the script leaves it alone, an older one is closed and replaced, and a branch whose pull request is closed or merged is deleted. If the generator changes a path outside the list, nothing is committed. The single-writer check lets that pull request through by its branch name (`bot/regen-*`, a branch of this repository, never a fork's) and requires it to hold listed paths only. `tests/regenpr.sh` tests it, and `tests/release.sh` the hook.
+After a release whose deploy changed something, `.github/scripts/after-release.sh` runs `.github/scripts/regen-pr.sh` (best effort: its failure changes nothing about the release, and it logs one `regen:` line into `<state>/releases/after-<pr>.log`). The script runs the generator on a temporary worktree of `origin/main` and, when a file in `.github/single-writer-files` differs, pushes the branch `bot/regen-<short sha>` and opens one pull request, `chore: regenerate the generated files`, ending `Release: auto`, so it goes through main's merge queue like any other (a direct push to main is refused, and a pull request opened with the Actions token starts no checks, so it is opened from the machine that holds the bot's credential). It never releases that pull request itself. At most one is open: while one younger than six hours exists the script leaves it alone, an older one is closed and replaced, and a branch whose pull request is closed or merged is deleted. If the generator changes a path outside the list, nothing is committed. The single-writer check lets that pull request through by its branch name (`bot/regen-*`, a branch of this repository, never a fork's) and requires it to hold listed paths only. `tests/regenpr.sh` tests it, and `tests/afterrelease.sh` and `tests/release.sh` what runs it.
 
 Every file in a parts folder is named `NNN-<words>.md` (a help screen `<screen>.txt`); the generator stops on any other name, a `README.md` included.
 Two pull requests that each add or change a part never conflict, and a combined file never conflicts because no pull request holds it. A pull request opened
 before this rule that still carries a generated file is refused until it drops the file (`git checkout origin/main -- <file>`); when `release.sh` finds one in
-conflict with main on generated files alone it takes main's copy of them itself, once per release (*The conflict mend*, `docs/merge-queues.md`), and a conflict in any hand-written file it never resolves: the author merges main.
+conflict with main on generated files alone it takes main's copy of them itself, once per release (`[snapshot_mend]` in `release.toml`), and a conflict in any hand-written file it never resolves: the author merges main.
 Part files are plainly not code, so `tests/suites.map` lists them as `none`: a change to a part runs no suite by itself (a web part runs the web tests, as anything under `web/`; a docs part is on the fast lane, whose `fast-check` runs `destination` on the regenerated pages), and the bot's pull request, which changes the combined files, runs the suites that read them.
 
 ## CI
@@ -561,8 +564,8 @@ variables, so a variable is never a place for anything private: the clean-text d
 - **A pull request runs only what its change reaches** (`tests/suites.map`, below), so its feedback is quick.
 - **A push to `main` runs no suite and no web test.** Its `changes` job runs (the map check), and `suites` and `web` report *skipped*, which the branch rule accepts and `release.sh` reads as a verdict. The pushed commit is the one the queue
   tested, so a rerun would test the same tree twice.
-- **A release takes the commit the queue tested:** `release.sh` puts the PR in the queue pinned to its head, waits for MERGED and deploys the merge commit the queue made. Its `--merged <pr>` path, for a PR merged some other way, waits
-  for the check runs of that commit and judges each check by its newest run: the queue's passes, then the push run's `changes` pass and its skipped `suites` and `web`, which is a pass.
+- **A release takes the commit the queue tested:** `release.sh` puts the PR in the queue pinned to its head, waits for MERGED and for `main`'s push run on the merge commit the queue made (`changes` passes, `suites` and `web` are
+  skipped, so the run succeeds), and deploys it. `--merged <pr>`, for a PR merged some other way, waits for the same run.
 - **A newer push to a pull request cancels that pull request's run still going, and nothing else is ever cancelled.** `tests.yml` and `clean-text.yml` carry a `concurrency` group keyed by the PR number, with
   `cancel-in-progress` true for the `pull_request` event only; every other event (`merge_group`, a push to `queue/**`, a push to `main`) gets its own group, the run id, so a queue entry is never cancelled by another run.
   `release.sh` reads the check runs of the PR's current head commit only, and a cancelled run of an older head sits on that older commit, so it never counts against the new head; on one commit the newest run of a check name decides, so a
@@ -625,14 +628,14 @@ Several things keep CI small:
   **The base of the diff** is per event: a pull request, its head against its merge base with the base branch; a merge-queue entry (or a push to `queue/**`),
   its commit against the current tip of `main`, so the entries ahead of it count and one large or off-list entry ahead makes it a full run. A change that wants a full
   run anyway touches a file off the list. `tests/ci.sh` covers the qualifier (the allow list, 40 and 41 lines, a rename, an empty diff, a missing base, garbage).
-  **The live guard.** A fast-lane change skips the heavy shards, so `release.sh` checks the result after its deploy: when the deploy moved the checkout and `fastlane.py <merge commit>^1 <merge commit>`
-  says `fast=true`, each `.css` and `i18n-*.js` file the change touched under `web/src/sala_web/static/` is fetched from the running sala-web over its unix socket
+  **The live guard.** A fast-lane change skips the heavy shards, so `.github/scripts/after-release.sh` checks the result after a release's deploy: when the deploy moved the checkout and `fastlane.py <merge commit>^1 <merge commit>`
+  says `fast=true` (asked for the released PR's merge, and for every later merge the same deploy carried), each `.css` and `i18n-*.js` file the change touched under `web/src/sala_web/static/` is fetched from the running sala-web over its unix socket
   (`SALA_WEB_SOCKET`, else `$XDG_RUNTIME_DIR/sala-web/sala-web.sock`) and must equal the production checkout's current `HEAD` copy byte for byte (read again at every look, because a later fast-lane release may have moved the file and the page then rightly serves that one; the merge commit must still be an ancestor of `HEAD`, else the guard is skipped, and a file gone at `HEAD` is left out), and `GET /` must answer 200. It looks up to
-  `SALA_LIVE_GUARD_TRIES` times (10), `SALA_LIVE_GUARD_SLEEP` seconds apart (3), because sala-web restarts after a deploy. When it still does not match, `release.sh` takes the deploy lock (`<state>/deploy.lock`, the one `deploy.sh` holds; at most `SALA_LIVE_GUARD_LOCK_WAIT` seconds, 300) so no deploy is half way, and looks once more under it: a pass there opens nothing, and a lock that stays held sends one message and opens nothing. Only a second failure makes `release.sh` open one revert PR
+  `SALA_LIVE_GUARD_TRIES` times (10), `SALA_LIVE_GUARD_SLEEP` seconds apart (3), because sala-web restarts after a deploy. When it still does not match, it takes the deploy lock (`<state>/deploy.lock`, the one `deploy.sh` holds; at most `SALA_LIVE_GUARD_LOCK_WAIT` seconds, 300) so no deploy is half way, and looks once more under it: a pass there opens nothing, and a lock that stays held sends one message and opens nothing. Only a second failure makes it open one revert PR
   (branch `revert/pr-<pr>`, `git revert -m 1` of the merge commit on a temporary worktree of `main`, last body line `Release: auto`) and sends one message naming it. It never merges, queues or
-  releases anything, never runs `deploy.sh --rollback`, never fails the release (every error is one `live guard:` line in the release log), opens nothing when the branch or an open PR from
+  releases anything, never runs `deploy.sh --rollback`, runs on its own and so never fails the release (every error is one `live guard:` line in `<state>/releases/after-<pr>.log`), opens nothing when the branch or an open PR from
   it exists, and only says so when the revert conflicts. `SALA_LIVE_GUARD=off` skips it. To rehearse it on the production machine: `release.sh --live-guard [--dry-run] <merge commit> [<pr>]`; with `--dry-run`
-  it prints what it would push and open and creates nothing. `tests/release-legacy.sh` covers it with a fake `curl` and `gh`.
+  it prints what it would push and open and creates nothing. `tests/afterrelease.sh` covers it with a fake `curl` and `gh`.
 - **Timings: the shards are balanced by recorded times, `tests/timings.json` and `web/tests/timings.json`.** CI splits both families
   the way pytest-split (`least_duration`) and CircleCI's split-by-timings do: a committed file records how long each test took, and
   `.github/scripts/deal.py` deals the tests to the shards by greedy longest-first bin packing (each test, the slowest first, to the shard
