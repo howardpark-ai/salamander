@@ -355,6 +355,8 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"]:not([data-v3-advanced]) body:not(.overview-open):not(.new-open):not(.search-open):not(.harness-open):not(.list-open) #v3-bar #top-menu-btn { display: inline-flex; }
   html[data-ui="v3"] #v3-bar:not(.v3-nostrip) { grid-template-columns: auto minmax(0, 1fr) 0 auto; }
   html[data-ui="v3"] #v3-bar:not(.v3-nostrip) #v3-rail-who { display: none; }
+  /* an open list stops short of the window's end (the bar's row and room for the composer) and scrolls: the strip's 40vh bounds nothing in this bar (a subgrid), so without this the list was as tall as its rows and ran past the window */
+  html[data-ui="v3"] #v3-bar #chat-strip-wait .wait[role="tabpanel"] { max-height: calc(var(--app-h, 100dvh) - 170px); }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab { padding-inline: 4px; gap: 4px; font-size: 12px; overflow: hidden; }   /* a tab never draws past its box: the words give way first (an ellipsis), the box then clips */
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab .chev { margin-right: 0; }
