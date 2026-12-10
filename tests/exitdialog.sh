@@ -30,9 +30,11 @@ export SALA_STUCK_CONFIRM=0 SALA_STUCK_RETRIES=2 SALA_PAUSE_QUIET=1
 SALA="$ROOT/bin/salamander"; SOCK="sala-exitdialog-$$"; T="tmux -L $SOCK -f /dev/null"
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 WLOG="$HOME/.claude/salamander-watch.log"; STATE="$HOME/.local/state/salamander/stuck.state"
-VIEWER=""
+VIEWER=""   # set while a second private tmux server holds the attached client in one pane (a real pty with its own TERM)
+VSOCK="$SOCK-v"
+viewer_stop() { command tmux -L "$VSOCK" -f /dev/null kill-server 2>/dev/null; VIEWER=""; }
 cleanup() {
-    local f; [ -z "$VIEWER" ] || kill "$VIEWER" 2>/dev/null
+    local f; [ -z "$VIEWER" ] || viewer_stop
     for f in "$HOME"/.claude/salamander-retry*.pid; do [ -s "$f" ] && kill "$(<"$f")" 2>/dev/null; done
     $T kill-server 2>/dev/null; tmux_socket_rm; sleep 1
     kill_fake_claude "$FAKE"
@@ -94,13 +96,14 @@ screen c | grep -q "Background work is running" && screen d | grep -q "Backgroun
 rm -f "$DLGC" "$DLGD"
 # a pane someone is attached to is theirs
 export SALA_PAUSE_QUIET=3600   # any client attached to the session counts as watching it
-script -qfc "tmux -L $SOCK -f /dev/null attach -r -t sala-test-d" /dev/null >/dev/null 2>&1 </dev/null & VIEWER=$!
+# (not `script`: where the caller has no usable TERM, as on a CI runner, tmux attach refuses to start; a pane of another server sets its own)
+command tmux -L "$VSOCK" -f /dev/null new-session -d -x 100 -y 30 "env -u TMUX TERM=screen $(command -v tmux) -L $SOCK -f /dev/null attach -r -t sala-test-d; sleep 60" && VIEWER=1
 waitfor '[ -n "$(tmux list-clients -F "#{client_session}" | grep -x sala-test-d)" ]' 20 || bad "no client attached to d"
 export SALA_EXIT_DIALOG_AFTER=0
 sw
 waitfor 'at_prompt c' 20 && ok "past the grace: Esc (Stay) sent to c, the dialog gone, the prompt back" || bad "c still on its dialog: $(screen c | tail -4)"
 screen d | grep -q "Background work is running" && ok "d: the dialog stays while a client is attached to the pane" || bad "d answered under a watching client: $(screen d | tail -3); clients: $(tmux list-clients -F "#{client_session} #{client_activity}") now $(date +%s)"
-tmux detach-client -s sala-test-d 2>/dev/null; kill "$VIEWER" 2>/dev/null; VIEWER=""
+tmux detach-client -s sala-test-d 2>/dev/null; viewer_stop
 waitfor '[ -z "$(tmux list-clients -F "#{client_session}" | grep -x sala-test-d)" ]' 20
 sw
 waitfor 'at_prompt d' 20 && ok "d: answered once nobody is attached" || bad "d: $(screen d | tail -3)"
