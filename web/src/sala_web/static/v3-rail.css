@@ -363,7 +363,8 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
      first, the tabs on the second, as wide as the bar, with their usual type, room between them and their chevrons; an open list is the third. The second row is there before the
      tabs are drawn, so their arrival moves nothing. A page with no tabs keeps one row */
   html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip) { grid-template-rows: 44px 44px auto; }
-  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip) :is(#v3-bar-strip, #chat-strip-wait) { grid-row: 1 / span 3; }
+  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip) #v3-bar-strip,
+  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip) #chat-strip-wait { grid-row: 1 / span 3; }
   html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-bar { grid-column: 1 / -1; grid-row: 2; }
   html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait[role="tabpanel"] { grid-row: 3; }
   html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-tab { padding-inline: 12px; gap: 8px; font-size: 13px; }
