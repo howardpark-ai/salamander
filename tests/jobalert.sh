@@ -39,8 +39,10 @@ HOST=$(hostname)
 ISO_RE='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$'
 
 # stand-ins: systemctl logs its arguments and answers `show` with two timestamps (none when $T/show.none exists) and, for the user manager, what it knows of a unit in
-# $T/u (loaded, its Type= line, the exit status in $T/code); `start` fails while $T/start.fail exists. systemd-run logs its argv, one word a line, and fails while
-# $T/run.fail exists. The client logs its argv and takes exactly the shapes `job-failed UNIT HOST TIME PROJECT` and `job-ok UNIT HOST TIME`
+# $T/u (loaded, its Type= line, the exit status in $T/code, an ExecStartPre= that exited with the status in $T/pre). `start` is the retry's blocking start: it fails
+# without running the job while $T/start.fail exists, answers 0 without running it while $T/start.skip exists (a false Condition=), and else "runs" it (a new
+# ExecMainStartTimestampMonotonic) and answers as $T/code says. $T/active is the unit's ActiveState; `is-active` (the sweep's timer) fails while $T/watch.off
+# exists. systemd-run logs its argv, one word a line, and fails while $T/run.fail exists. The client logs its argv and takes exactly the shapes `job-failed UNIT HOST TIME PROJECT` and `job-ok UNIT HOST TIME`
 cat > "$T/bin/systemctl" <<'SH'
 #!/bin/sh
 echo "$*" >> "$JA_T/ctl.log"
@@ -49,10 +51,20 @@ case " $* " in
     *" show "*"LoadState"*)
         if [ -e "$JA_T/u/$unit" ]; then
             type=$(sed -n 's/^Type=//p' "$JA_T/u/$unit")
-            printf 'LoadState=loaded\nType=%s\nExecMainStatus=%s\n' "${type:-simple}" "$(cat "$JA_T/code")"
+            if [ -e "$JA_T/pre" ]; then
+                printf 'LoadState=loaded\nType=%s\nExecMainStatus=0\n' "${type:-simple}"
+                printf 'ExecStartPre={ path=/bin/sh ; argv[]=/bin/sh -c check ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=7 ; code=exited ; status=%s }\n' "$(cat "$JA_T/pre")"
+            else printf 'LoadState=loaded\nType=%s\nExecMainStatus=%s\n' "${type:-simple}" "$(cat "$JA_T/code")"; fi
         else printf 'LoadState=not-found\nType=simple\nExecMainStatus=0\n'; fi ;;
+    *" show "*"ExecMainStartTimestampMonotonic"*) printf 'ExecMainStartTimestampMonotonic=%s\n' "$(cat "$JA_T/mono" 2>/dev/null || echo 100)" ;;
+    *" show "*"ActiveState"*) printf 'ActiveState=%s\nJob=\n' "$(cat "$JA_T/active" 2>/dev/null || echo failed)" ;;
     *" show "*) [ -e "$JA_T/show.none" ] || printf 'ExecMainExitTimestamp=@1795399118\nStateChangeTimestamp=@1795399120\n' ;;
-    *" start "*) [ ! -e "$JA_T/start.fail" ] || { echo "Failed to start $unit (test)" >&2; exit 1; } ;;
+    *" is-active "*) [ ! -e "$JA_T/watch.off" ] || exit 3 ;;
+    *" start "*)
+        [ ! -e "$JA_T/start.fail" ] || { echo "Failed to start $unit (test)" >&2; exit 1; }
+        [ ! -e "$JA_T/start.skip" ] || exit 0
+        echo "$(( $(cat "$JA_T/mono" 2>/dev/null || echo 100) + 1 ))" > "$JA_T/mono"
+        [ "$(cat "$JA_T/code")" = 0 ] || exit 1 ;;
 esac
 exit 0
 SH
@@ -237,9 +249,9 @@ rm -f "$(marker manual.service)"
 # ---- one more run before the report ----------------------------------------------------------------------------------------------------------------
 rm -f "$FLOW"
 U=flaky.service; M=$(marker $U)
-fresh() { rm -f "$M" "$T/run.fail" "$T/start.fail" "$FLOW"; : > "$LOG"; : > "$T/run.log"; : > "$T/ctl.log"; }
+fresh() { rm -f "$M" "$T/run.fail" "$T/start.fail" "$T/start.skip" "$T/pre" "$T/active" "$T/watch.off" "$T/client.fail" "$FLOW"; : > "$LOG"; : > "$T/run.log"; : > "$T/ctl.log"; }
 waiting() { printf '%s\tprojects/example\tretrying' "$FAILED_Z"; }
-starts() { grep -c -- "^--user start --no-block $U\$" "$T/ctl.log"; }
+starts() { grep -c -- "^--user start $U\$" "$T/ctl.log"; }
 fire() { local words; mapfile -t words < <(sed -n '/^--$/,$p' "$T/run.log" | tail -n +2); "${words[@]}"; }   # what the timer would run: the command after --
 said() { case "$(cat "$T/err")" in *"$1"*) true ;; *) false ;; esac; }
 POSTED=$(printf 'job-failed\t%s\t%s\t%s\tprojects/example' $U "$HOST" "$FAILED_Z")
@@ -252,7 +264,7 @@ grep -qx -- '--user' "$T/run.log" && grep -qx -- '--on-active=5min' "$T/run.log"
 [ "$(wc -l < "$T/err")" = 1 ] && said "$U failed at $FAILED_Z: it runs once more in 5min, nothing posted yet" && ok "and one log line says so" || bad "log: $(cat "$T/err")"
 [ "$(starts)" = 0 ] && ok "nothing is started before the timer fires" || bad "started early"
 fire 2> "$T/err"
-[ "$(starts)" = 1 ] && [ "$(calls)" = 0 ] && said "$U: started once more" && ok "when the timer fires the unit is started once, without waiting for it" || bad "fire: starts $(starts), $(cat "$T/err")"
+[ "$(starts)" = 1 ] && [ "$(calls)" = 0 ] && [ "$(cat "$M")" = "$(waiting)" ] && said "$U: the retry ran and failed" && ok "when the timer fires the unit is started once; a run that fails is left to its OnFailure= to post" || bad "fire: starts $(starts), $(cat "$T/err")"
 run_unit $U 1 2> "$T/err"
 [ "$(cat "$LOG")" = "$POSTED" ] && [ "$(cat "$M")" = "$(printf '%s\tprojects/example' "$FAILED_Z")" ] && ok "the retry fails too: job-failed is posted, in the same words as before, and the marker no longer says retrying" || bad "second failure: $(cat "$LOG") / $(cat "$M")"
 [ "$(wc -l < "$T/err")" = 1 ] && said "stackshot answered: item-seven" && [ "$(grep -c '^--on-active' "$T/run.log")" = 1 ] && ok "one log line, and no second retry" || bad "log: $(cat "$T/err")"
@@ -269,7 +281,32 @@ fire 2> "$T/err"
 [ "$(starts)" = 0 ] && said "$U: not run again" && ok "and the timer that then fires starts nothing" || bad "cancelled retry started the unit"
 
 fresh; run_unit $U 1; touch "$T/start.fail"; fire 2> "$T/err"
-[ "$(cat "$LOG")" = "$POSTED" ] && said "the retry did not start, posting now (systemctl exit 1: Failed to start $U (test))" && ok "a retry that cannot be started posts the failure" || bad "start fails: $(cat "$LOG") / $(cat "$T/err")"
+[ "$(cat "$LOG")" = "$POSTED" ] && said "the retry did not run the job, posting now (systemctl exit 1: Failed to start $U (test))" && ok "a retry that cannot be started posts the failure" || bad "start fails: $(cat "$LOG") / $(cat "$T/err")"
+fresh; run_unit $U 1; touch "$T/start.skip"; fire 2> "$T/err"
+[ "$(cat "$LOG")" = "$POSTED" ] && [ "$(cat "$M")" = "$(printf '%s\tprojects/example' "$FAILED_Z")" ] && said "the retry did not run the job, posting now (systemctl exit 0" \
+    && ok "a retry that systemd skips (exit 0, the job never ran) posts the failure" || bad "skipped start: $(cat "$LOG") / $(cat "$T/err")"
+fresh; run_unit $U 1; printf 'flaky.service\t0\tadded since\t-\n' > "$FLOW"; fire 2> "$T/err"
+[ "$(starts)" = 0 ] && [ "$(cat "$LOG")" = "$POSTED" ] && ok "a table that protects the unit by the time the timer fires: not started, posted" || bad "late table: starts $(starts), $(cat "$T/err")"
+
+# a retry that never reports an outcome (a restart of the machine, a stopped timer) is posted by sala watch
+age() { touch -d "$1 ago" "$M"; }
+sweep() { : > "$SALA_LOG_DIR/salamander-watch.log"; $S watch --job-retries > "$T/err" 2>&1; cat "$SALA_LOG_DIR/salamander-watch.log" >> "$T/err"; }
+fresh; run_unit $U 1; sweep
+[ "$(calls)" = 0 ] && [ "$(cat "$M")" = "$(waiting)" ] && ok "sala watch leaves a retry that is not due yet" || bad "early sweep: calls $(calls)"
+age "20 min"; sweep
+[ "$(cat "$LOG")" = "$POSTED" ] && [ "$(cat "$M")" = "$(printf '%s\tprojects/example' "$FAILED_Z")" ] && [ "$(starts)" = 0 ] && said "$U: no outcome of its retry" \
+    && ok "a retry with no outcome after 15 minutes is posted by sala watch, without running the job" || bad "stale sweep: $(cat "$LOG") / $(cat "$T/err")"
+sweep
+[ "$(calls)" = 1 ] && ok "and only once" || bad "swept twice: $(calls)"
+fresh; run_unit $U 1; age "20 min"; echo activating > "$T/active"; sweep
+[ "$(calls)" = 0 ] && [ "$(cat "$M")" = "$(waiting)" ] && ok "a unit that is still running is left alone" || bad "running: calls $(calls)"
+age "7 hours"; sweep
+[ "$(calls)" = 1 ] && ok "but not past 6 hours: a run that hangs is reported" || bad "hung: calls $(calls)"
+fresh; run_unit $U 1; age "20 min"; touch "$T/client.fail"; sweep
+[ "$(cat "$M")" = "$(waiting)" ] && ok "a post that does not go keeps the retry marker" || bad "refused sweep: $(cat "$M")"
+rm -f "$T/client.fail"; : > "$LOG"; sweep
+[ "$(cat "$LOG")" = "$POSTED" ] && ok "and the next sweep posts it" || bad "second sweep: $(cat "$LOG")"
+grep -q '^\[ "$CHECK_ONLY" = 1 \] || job_retry_tick' "$ROOT/lib/watch.sh" && ok "the ordinary watch run sweeps too" || bad "watch.sh does not call job_retry_tick on a tick"
 
 # posted at once: at_once <what> <the reason in the log> [unit] [exit code]
 at_once() {
@@ -285,6 +322,10 @@ fresh; at_once "a system unit" "it is not a user unit" sysunit.service
 fresh; at_once "a unit that is not Type=oneshot" "it is not Type=oneshot" weird.service
 fresh; touch "$T/run.fail"; at_once "systemd-run fails" "systemd-run did not schedule it, exit 1: Failed to connect to bus (test)"
 fresh; SALA_JOB_SYSTEMD_RUN=$T/bin/none at_once "no systemd-run" "systemd-run did not schedule it"
+fresh; touch "$T/watch.off"; at_once "no sala-watch.timer to report a lost retry" "sala-watch.timer is not active"
+fresh; echo 78 > "$T/pre"; at_once "exit status 78 from ExecStartPre=" "it exited 78: another run is no use"
+fresh; echo 1 > "$T/pre"; run_unit $U 1
+[ "$(calls)" = 0 ] && ok "another status from ExecStartPre= is retried" || bad "pre 1: calls $(calls)"
 
 # the exceptions table
 fresh; printf '# a comment\n\n  # an indented one\nflaky*.service\t0\tit sends mail\t-\nflaky.service\t1\tnever reached\t-\n' > "$FLOW"
@@ -294,9 +335,20 @@ fresh; printf 'flaky.service\t1\tsafe\t-\n*\t0\teverything else\t-\n' > "$FLOW";
 [ "$(calls)" = 0 ] && [ "$(cat "$M")" = "$(waiting)" ] && ok "the first match wins: retry 1 above a catch-all 0 is run again" || bad "first match: calls $(calls)"
 fresh; printf 'other-*.service\t0\tnot this one\t-\nFlaky.service\t0\tcase counts\t-\n' > "$FLOW"; run_unit $U 1
 [ "$(calls)" = 0 ] && [ "$(cat "$M")" = "$(waiting)" ] && ok "no line matches: one retry" || bad "no match: calls $(calls)"
-fresh; printf 'flaky.service 0 spaces, not tabs\nflaky.service\tno\tnot 0 or 1\t-\n\t0\tno pattern\t-\n' > "$FLOW"; run_unit $U 1 2> "$T/err"
-[ "$(calls)" = 0 ] && [ "$(cat "$M")" = "$(waiting)" ] && [ "$(grep -c 'warning: .*job-flow.tsv line [123] skipped' "$T/err")" = 3 ] && ok "a malformed line is skipped with a warning, and nothing crashes" || bad "malformed: $(cat "$T/err")"
-fresh; printf 'junk\nflaky.service\t0\n' > "$FLOW"; at_once "a good line after a bad one, with no why columns" "job-flow.tsv line 2 says retry 0"
+# a malformed line anywhere stops every retry: it may be the line that protects this unit
+bad_table() { fresh; printf "$2" > "$FLOW"; at_once "$1" "job-flow.tsv line $3 is malformed"; [ ! -s "$T/run.log" ] && ok "and nothing was scheduled" || bad "$1 scheduled a retry"; }
+bad_table "spaces in place of tabs" 'flaky.service 0 spaces, not tabs\n' 1
+bad_table "a retry value that is not 0 or 1" 'other.service\tno\tnot 0 or 1\t-\n' 1
+bad_table "no pattern" '\t0\tno pattern\t-\n' 1
+bad_table "a space inside the pattern" 'flaky.service 0\t1\n' 1
+bad_table "a bad line below a line that says 1" 'flaky.service\t1\nother.service 0\n' 2
+fresh; printf 'flaky.service\t0\n' > "$FLOW"; at_once "a line with no why columns" "job-flow.tsv line 1 says retry 0"
+# the job's bare name and its timer's name protect it too
+for p in flaky flaky.timer 'fla*.timer'; do
+    fresh; printf '%s\t0\tby another name\t-\n' "$p" > "$FLOW"; at_once "a table that names $p" "job-flow.tsv line 1 says retry 0"
+done
+fresh; printf 'flak\t0\ntimer\t0\n' > "$FLOW"; run_unit $U 1
+[ "$(calls)" = 0 ] && ok "part of a name matches nothing" || bad "partial name: calls $(calls)"
 fresh; mkdir "$FLOW"; at_once "a table that cannot be read (a folder)" "job-flow.tsv cannot be read: IsADirectoryError"; rmdir "$FLOW"
 fresh; ln -s "$T/nowhere" "$FLOW"; at_once "a table that is a link to nothing" "job-flow.tsv cannot be read: FileNotFoundError"; rm -f "$FLOW"
 fresh; printf '\377\376\000junk\n' > "$FLOW"; at_once "a table that is not UTF-8" "job-flow.tsv cannot be read: UnicodeDecodeError"
