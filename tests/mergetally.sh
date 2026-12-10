@@ -86,7 +86,7 @@ rm -f "$REL/pr-8.log"
 
 echo "== --append-yesterday"
 out=$(mt --append-yesterday 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(cat "$STATE/merge-tally.tsv")" = "$(printf 'day\tready\tmerged\twaiting\n%s\t2\t1\t3' "$D1")" ] && ok "the header and yesterday's row" || bad "append rc=$rc out=$out file=$(cat "$STATE/merge-tally.tsv" 2>&1)"
+[ "$rc" = 0 ] && [ "$(cat "$STATE/merge-tally.tsv")" = "$(printf 'day\tready\tmerged\twaiting\twait_n\twait_p50_min\twait_p90_min\n%s\t2\t1\t3\t1\t1440\t1440' "$D1")" ] && ok "the header and yesterday's row" || bad "append rc=$rc out=$out file=$(cat "$STATE/merge-tally.tsv" 2>&1)"
 out=$(mt --append-yesterday 2>&1); [ "$(wc -l < "$STATE/merge-tally.tsv")" = 2 ] && has "$out" "already in" && ok "a second run adds nothing" || bad "second append: $out"
 
 echo "== the calls that are refused"
@@ -97,5 +97,29 @@ for a in "--days" "--days x" "--days 0" "--bogus" "--days 3 --append-yesterday";
 done
 out=$(XDG_STATE_HOME="$T/none" bash "$ROOT/bin/salamander" merge-tally 2>&1); rc=$?
 [ "$rc" = 1 ] && has "$out" "no release logs" && ok "no logs folder: exit 1" || bad "no logs rc=$rc out=$out"
+
+echo "== the wait from ready to merged, per day of merge (a fresh set of logs)"
+export XDG_STATE_HOME="$T/state2"; STATE="$XDG_STATE_HOME/salamander"; REL="$STATE/releases"; mkdir -p "$REL"
+at() { echo "$(day "$1")T$2:00Z"; }   # UTC stamp on KST day <k> ago, at HH:MM (02:00 to 04:00 stays inside the KST day)
+wlog() { { echo "$(at "$2" "$3") release of PR #$1 starts in /x/salamander (example/queue-repo)"; echo "$(at "$4" "$5") merged"; } > "$REL/pr-$1.log"; }
+# day-4: two PRs (even): waits 10 and 30 min -> median 20, p90 30
+wlog 11 4 02:00 4 02:10; wlog 12 4 02:00 4 02:30
+# day-3: three PRs (odd): 5 min, 60 min, and one ready on day-4 and merged on day-3 (1440 min) -> median 60, p90 1440
+wlog 13 3 02:00 3 02:05; wlog 14 3 02:00 3 03:00; wlog 15 4 03:00 3 03:00
+# day-2: no PR merged (one is ready, gh answers OPEN); day-1 and today: none
+echo "$(at 2 02:00) release of PR #16 starts in /x/salamander (example/queue-repo)" > "$REL/pr-16.log"
+echo '{"mergedAt":"0001-01-01T00:00:00Z","closedAt":"0001-01-01T00:00:00Z","state":"OPEN"}' > "$FAKE_DIR/gh.16"
+out=$(mt --days 5 2>&1); rc=$?
+wt=$(grep '^wait ' <<<"$out" | sed 's/^wait //')
+want=$(printf '%-12s %6s %7s %8s\n%-12s %6d %7s %8s\n%-12s %6d %7s %8s\n%-12s %6d %7s %8s\n%-12s %6d %7s %8s\n%-12s %6d %7s %8s' \
+    "day (KST)" n median p90 "$(day 4)" 2 20 30 "$(day 3)" 3 60 1440 "$(day 2)" 0 - - "$(day 1)" 0 - - "$(day 0)" 0 - -)
+[ "$rc" = 0 ] && [ "$wt" = "$want" ] && ok "even n=2 (20, 30), odd n=3 with a next-day merge (60, 1440), empty days print a dash" || bad "wait table rc=$rc: $wt"$'\n'"want: $want"
+has "$out" "minutes waited from ready to merged" && ok "the table says what it measures" || bad "no caption: $out"
+echo '{"mergedAt":"'"$(at 2 04:00)"'","closedAt":"'"$(at 2 04:00)"'","state":"MERGED"}' > "$FAKE_DIR/gh.16"
+out=$(mt --days 5 2>&1); wt=$(grep "^wait $(day 2) " <<<"$out" | sed 's/^wait //')
+[ "$(tr -s ' ' <<<"$wt")" = "$(day 2) 1 120 120" ] && ok "gh's mergedAt gives a wait too (02:00 to 04:00: 120 min)" || bad "gh wait: $wt"
+rm -f "$STATE/merge-tally.tsv"
+out=$(mt --append-yesterday 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(tail -1 "$STATE/merge-tally.tsv")" = "$(printf '%s\t0\t0\t0\t0\t-\t-' "$(day 1)")" ] && ok "an empty day appends zeros and dashes, no division by zero" || bad "empty append rc=$rc: $out $(cat "$STATE/merge-tally.tsv")"
 
 [ "$fail" = 0 ]

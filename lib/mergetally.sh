@@ -12,7 +12,10 @@ usage: salamander merge-tally [--days N]
     waiting  at the end of that day: ready but not yet merged (a PR gh reports closed unmerged leaves the pile when it closed)
   Prints a table of the last N days (default 7, today included and marked) and one line: whether merged >= ready over the finished days and
   whether the pile grew (also over the last 3 days). A PR gh cannot answer for counts as waiting, and a note says how many.
-  --append-yesterday  (the daily timer) add yesterday's row to ~/.local/state/salamander/merge-tally.tsv once (day, ready, merged, waiting)
+  A second table (its lines start with "wait") gives, per day, over the PRs merged that day: n, and the median and 90th percentile (nearest rank) of the minutes from ready to merged
+  ("-" for a day with none).
+  --append-yesterday  (the daily timer) add yesterday's row to ~/.local/state/salamander/merge-tally.tsv once (day, ready, merged, waiting, wait_n,
+                      wait_p50_min, wait_p90_min)
   Exit 0 ok, 1 no release logs, 2 a wrong call.
 USAGE
 }
