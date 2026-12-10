@@ -44,6 +44,10 @@ has none.
 The answer's `groups` and each timer's `group` come from the owner's `job-groups.tsv` in the same folder (`job_groups`): the headings
 the tab lists the jobs under. With no such file `groups` is [] and the tab is one flat table.
 
+Each timer's `flow` is what happens when it fails (`failure_flow`): whether its unit has the failure alert's `OnFailure=` at all, and
+whether a failed run is run again, with the reason when it is not: a line of the owner's `job-flow.tsv` in the same folder
+(`job_flows`), a system unit, a service that is not oneshot, a table that is broken, or an inactive `sala-watch.timer`.
+
 Each timer also carries `project` (its `X-Project=`, the category the tab shows and sorts by; None when the service has none, which is
 flagged `no-project`: the UI holds no table that places a job) and `summary` (its description with a leading "<job name> — " trimmed).
 
@@ -76,8 +80,10 @@ LANE_KEY = "X-Model-Lane"
 PROJECT_KEY = "X-Project"   # the job's project: scope/project, as an agent's name tooltip on the Agents table shows it
 NOTE_KEY = "X-Model-Note"   # optional, beside the lane
 NOTE_MAX = 300
+ALERT_UNIT = "sala-job-failed@"   # the template a job's OnFailure= starts (docs/units.md, "A failed run reaches stackshot")
+SWEEP_TIMER = "sala-watch.timer"   # reports a retry that got lost: while it is not active, no job is run again
 CRON_FLAG = "cron: move to a timer"
-SHOW_PROPS = "Id,LoadState,ActiveState,SubState,Result,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecStart,FragmentPath,Description"
+SHOW_PROPS = "Id,LoadState,Type,ActiveState,SubState,Result,ExecMainStatus,ExecMainStartTimestamp,ExecMainExitTimestamp,ExecStart,FragmentPath,Description"
 TIMER_PROPS = "Id,LoadState,FragmentPath,Unit,Description,TimersCalendar,TimersMonotonic,LastTriggerUSec"
 SYSTEM_PACKAGE_DIRS = ("/usr/", "/lib/")   # a unit (system or user scope) shipped by a package: not ours, left out of the list
 KNOWN_REPOS = ("salamander", "stackshot")   # under $HOME: where a unit file's git source is looked for (then the unit-repo table's checkouts)
@@ -313,6 +319,57 @@ def job_groups() -> tuple[list[dict], list[tuple[str, str]]]:
 def group_of(name: str, rules: list[tuple[str, str]]) -> str | None:
     """The group of the first rule whose pattern the job's name matches; None for none."""
     return next((title for pattern, title in rules if fnmatchcase(name, pattern)), None)
+
+
+def job_flows() -> list[tuple[str, bool, str | None, str | None]] | None:
+    """The rules of `job-flow.tsv` in sala's config folder, as [(unit name pattern, run a failed job again, why, why in Korean)] in file
+    order; None when no job is run again, because the table is there and cannot be read or has one malformed line. A line is
+    `pattern<TAB>0 or 1<TAB>why<TAB>why in Korean` (the two reasons optional); blank lines and `#` lines are skipped. No file is no
+    rules. The failure handler decides by the same file, so this reads it exactly as lib/jobalert.py `flow_refusal` does."""
+    path = config_file("job-flow.tsv")
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            lines = f.read().split("\n")
+    except FileNotFoundError:
+        return None if os.path.islink(path) else []   # a link to nothing is a table that cannot be read
+    except (OSError, UnicodeError):
+        return None
+    rules = []
+    for line in lines:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = [x.strip() for x in line.split("\t")]
+        if len(cols) < 2 or cols[0].split() != [cols[0]] or cols[1] not in ("0", "1"):
+            return None
+        pattern, retry, why, why_ko = [*cols, "", ""][:4]
+        rules.append((pattern, retry == "1", why or None, why_ko or None))
+    return rules
+
+
+def failure_flow(unit: str, cat_text: str, rules: list[tuple[str, bool, str | None, str | None]] | None, *,
+                 scope: str, service_type: str, watched: bool) -> dict:
+    """What happens when the service `unit` fails. {"alert": False} when its [Unit] section has no `OnFailure=` that starts the failure
+    template: nothing hears of the failure. Else {"alert": True, "retry", "why", "why_ko"}: the default runs the job again, unless the
+    first rule that matches the unit's name (with or without .service, or its timer's name) says 0. A job that is not run again for
+    any other reason has a "cause" too: "system" (not a user unit), "type" (not Type=oneshot), "table" (`rules` is None) or "watch"
+    (`watched` is false: sala-watch.timer, which reports a lost retry, is not active). A run that exits 78 is not run again either;
+    that is known only once it has failed, so it is not part of this answer."""
+    if not any(w.startswith(ALERT_UNIT) for k, v in unit_sections(cat_text).get("Unit", []) if k == "OnFailure" for w in v.split()):
+        return {"alert": False}
+    stem = unit.removesuffix(".service")
+    names = (unit, stem, stem + ".timer")
+    _, retry, why, why_ko = next((r for r in rules or [] if any(fnmatchcase(n, r[0]) for n in names)), ("", True, None, None))
+    if scope != "user":
+        cause = "system"
+    elif service_type != "oneshot":
+        cause = "type"
+    elif rules is None:
+        cause = "table"
+    elif retry and not watched:
+        cause = "watch"
+    else:
+        return {"alert": True, "retry": retry, "why": why, "why_ko": why_ko}
+    return {"alert": True, "retry": False, "why": None, "why_ko": None, "cause": cause}
 
 
 # ---- a schedule in plain words ------------------------------------------------------------------------------------------
@@ -892,6 +949,8 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
             wanted.append((sname, sshow.get(sname, {}).get("FragmentPath", "")))
     cats = cat_units(ctl, wanted, run)
     korean = ko_descriptions()
+    flows = job_flows()
+    watched = scope == "user" and run([*ctl, "is-active", "--quiet", SWEEP_TIMER])[0] == 0
     rows = []
     for t in visible:
         tprops = tshow.get(t["unit"], {})
@@ -940,6 +999,7 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
             "schedule": sched, "plain": plain, "plain_parts": plain_parts,
             "next": zone_time(t["next"], now), "last": zone_time(last, now), "result": result, "lane": lane,
             "lane_note": model_note(scat),
+            "flow": failure_flow(sname, scat, flows, scope=scope, service_type=svc.get("Type", ""), watched=watched) if scat else None,   # None: the unit's text could not be read, so nothing is claimed
             "links": {"script": repos.link(script) if script else None, "service": sfile["link"], "timer": tfile["link"]},
             "rendered": {k: f["rendered"] for k, f in (("service", sfile), ("timer", tfile)) if f["rendered"]},
             "unit_files": {"service": tilde(sfile["path"]), "timer": tilde(tfile["path"])},

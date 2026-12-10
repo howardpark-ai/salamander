@@ -451,7 +451,8 @@ def test_the_new_session_page_is_a_view_with_a_link_of_its_own_in_push_mode(serv
     tap(browser, table(A))
     in_session(hist(browser), A)
     # the New session page is a view with a link of its own (/new, an entry in either mode), not a layer: Back returns from it
-    tap(browser, "#v3-go-new")   # v3's sidebar foot (Fleet tools, Advanced on: open_app saves it); the old sidebar's #side-new is not drawn on /
+    browser.evaluate("go('#new')")   # no menu has an entry for it; this is the page's own navigation (Advanced on: open_app saves it)
+    settle(browser)
     h = hist(browser)
     assert h["newOpen"] and h["hash"] == "#new" and h["state"]["layers"] == [] and h["i"] == 2 and h["entries"][-1] == "#new" and not h["drawer"], h
     h = back(browser)

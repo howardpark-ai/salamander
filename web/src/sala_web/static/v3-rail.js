@@ -11,7 +11,7 @@
      Sessions        (Advanced only) the rail below, drawn by paint():
                        the front agent        first, by its display name, with the count of replies not yet read (the page's own `unread_count`)
                        Other sessions         one collapsed group below it, a button with the number of rows; every other session is a row with its tmux name and,
-                                              while it works, a small dot (no text); the open one is marked
+                                              while it works, a small dot with a pulsing ring (no text; v3-work.css); the open one is marked
      the foot        Account, Theme, Language, the Advanced switch, with Advanced on the Fleet tools, the version line (v3-menu.js, v3-advanced.js, v3.js).
                      What the ⋯ menu held and the page itself does not need to keep in a menu moved here; the menu keeps the open session's facts and the Chat / Terminal switch.
 

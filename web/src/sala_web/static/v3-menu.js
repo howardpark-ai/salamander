@@ -2,9 +2,8 @@
 /* The page's everyday entries. The server puts this script in the page (index.html, <!--v3-->).
 
    The entries the ⋯ menu used to hold now sit in the sidebar (the rail, v3-rail.js, owns its top: the wordmark and the Screens): this script makes the
-   rest of it. Short sections, each a small dim title over ONE box that holds its rows (the titles are read by a screen reader and drawn only where a
-   box has no other context: the Fleet tools), and the gap between two sections is wider than the gap between two rows. A title is never said again by
-   its first row. In the sidebar, top to bottom after the Screens:
+   rest of it. Short sections, each a small dim title over the one group that holds its rows. In the sidebar a line starts a titled section and every menu row has an
+   icon. A title is never said again by its first row. In the sidebar, top to bottom after the Screens:
 
      (search)    the sidebar's box, #side-q       no title: the box is the row. The same form and input, moved: Ctrl+K and "/" and Enter work as they did
    and in the foot of the sidebar (#v3-side-foot, the last block, pinned to the bottom of a tall window and scrolling with the list in a short one):
@@ -75,20 +74,43 @@
   };
   const svg = (inner) => '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + "</svg>";
 
+  // the icon at the left of each menu row of the sidebar's foot; v3-advanced.js draws its Fleet tools rows from the same table (SalaV3Menu.rowIcon)
+  const ROW_ICON = {
+    name: '<path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19zM14.5 6.5l3 3"/>',
+    signOut: '<path d="M10 4H4v16h6M15 8l4 4-4 4M19 12H9"/>',
+    switchAccount: '<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>',
+    theme: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>',
+    language: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 4.8 5 12.2 0 17-5-4.8-5-12.2 0-17z"/>',
+    advanced: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+    schedules: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    machines: '<path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01"/>',
+    usage: '<path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/>',
+    sessions: '<path d="M8 6.5h12M8 12h12M8 17.5h12M4 6.5h.01M4 12h.01M4 17.5h.01"/>',
+  };
+  function rowIcon(name) {
+    const t = document.createElement("template");
+    t.innerHTML = '<svg class="v3-row-ic" data-ic="' + name + '" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ROW_ICON[name] + "</svg>";
+    return t.content.firstChild;
+  }
+  // an account link: its words in a span of their own, so a language change rewrites the span and leaves the icon
+  const accLink = (id, key, icon) => el("a", { class: "v3-row v3-acc-link", id, href: "/oauth2/sign_out", hidden: "" }, rowIcon(icon), el("span", { class: "v3-grow", text: key }));
+
   /* ---- the tooltip: one box, opened by the small button that names it ---- */
   const tip = el("div", { id: "v3-tip", class: "v3-tip", role: "note", hidden: "" });
   const foot = el("div", { id: "v3-side-foot", class: "v3-side-foot" });   // the sidebar's lower part (below)
   let tipBtn = null;
-  function tipButton(key) {
+  // `key` names the box's one sentence; with `body` (a function that returns an element) the box holds that element instead
+  function tipButton(key, body) {
     const b = el("button", { type: "button", class: "v3-tip-btn", "aria-expanded": "false", "aria-controls": "v3-tip", label: "ui.explain", "data-tip": key },
       el("span", { class: "v3-tip-q", "aria-hidden": "true" }));
     b.firstChild.textContent = "?";
+    b.tipBody = body;
     b.addEventListener("click", () => (tipBtn === b ? closeTip() : openTip(b)));
     return b;
   }
   function placeTip() {
     if (!tipBtn) return;
-    const b = tipBtn.getBoundingClientRect(), m = (tipBtn.closest("#top-tools, #sidebar") || menu).getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    const b = tipBtn.getBoundingClientRect(), m = (tipBtn.closest("#top-tools, #sidebar, #list-pane, #overview-pane") || menu).getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
     const w = Math.min(280, Math.max(160, m.width - 16), vw - 16);
     tip.style.width = w + "px";
     const h = tip.getBoundingClientRect().height;
@@ -99,12 +121,20 @@
     tip.style.left = left + "px";
     tip.style.top = top + "px";
   }
+  function fillTip(b) {
+    tip.classList.toggle("v3-tip-rich", !!b.tipBody);
+    if (b.tipBody) {
+      tip.removeAttribute("data-i18n");
+      tip.replaceChildren(b.tipBody());
+    } else {
+      tip.textContent = I.t(b.dataset.tip);
+      tip.setAttribute("data-i18n", b.dataset.tip);
+    }
+  }
   function openTip(b) {
     if (tipBtn) tipBtn.setAttribute("aria-expanded", "false");
     tipBtn = b;
-    const key = b.dataset.tip;
-    tip.textContent = I.t(key);
-    tip.setAttribute("data-i18n", key);
+    fillTip(b);
     tip.hidden = false;
     b.setAttribute("aria-expanded", "true");
     placeTip();
@@ -128,8 +158,9 @@
   }, true);
   menu.addEventListener("scroll", () => closeTip(), { passive: true });
   side.addEventListener("scroll", () => closeTip(), { passive: true });
+  for (const id of ["list-pane", "overview-pane"]) { const p = $("#" + id); if (p) p.addEventListener("scroll", () => closeTip(), { passive: true }); }
   window.addEventListener("resize", () => closeTip());
-  I.onChange(() => { if (tipBtn) { tip.textContent = I.t(tipBtn.dataset.tip); placeTip(); } });
+  I.onChange(() => { if (tipBtn) { fillTip(tipBtn); placeTip(); } });
 
   /* ---- Account: who the sign-in proxy says this browser is (api/account), asked when the page opens and again when the menu opens after 30 s. No source set on the server (the default) = no section at all.
      A source with no one signed in = one grey row. The two rows go to the proxy's own paths, which the server hands over (settings, not written here). A letter in a
@@ -138,8 +169,8 @@
   const accDot = el("span", { class: "v3-acc-dot", "aria-hidden": "true" });
   const accMail = el("span", { class: "v3-grow v3-acc-mail" });
   const accNone = el("div", { class: "v3-row v3-acc-none", text: "v3.menu.notSignedIn", hidden: "" });
-  const accOut = el("a", { class: "v3-row v3-acc-link", id: "v3-acc-out", href: "/oauth2/sign_out", text: "v3.menu.signOut", hidden: "" });
-  const accSwitch = el("a", { class: "v3-row v3-acc-link", id: "v3-acc-switch", href: "/oauth2/sign_out", text: "v3.menu.switchAccount", hidden: "" });
+  const accOut = accLink("v3-acc-out", "v3.menu.signOut", "signOut");
+  const accSwitch = accLink("v3-acc-switch", "v3.menu.switchAccount", "switchAccount");
   accId.append(accDot, accMail);
   const accTip = tipButton("v3.menu.accountTip");   // in the row only while someone is signed in
   accId.hidden = true;
@@ -147,7 +178,7 @@
      leaves it, an empty name takes the saved one away and the part of the address before the @ shows again). Saved by the server for this signed-in address only */
   const nameLabel = el("span", { class: "v3-grow", text: "v3.menu.name" });
   const nameShown = el("span", { class: "v3-acc-name-v" });
-  const nameBtn = el("button", { type: "button", class: "v3-row v3-acc-name-btn", id: "v3-acc-name" }, nameLabel, nameShown);
+  const nameBtn = el("button", { type: "button", class: "v3-row v3-acc-name-btn", id: "v3-acc-name" }, rowIcon("name"), nameLabel, nameShown);
   const nameIn = el("input", { type: "text", class: "v3-acc-name-in", id: "v3-acc-name-in", maxlength: "40", autocomplete: "off", label: "v3.menu.name" });
   const nameSave = el("button", { type: "button", class: "v3-acc-name-save", id: "v3-acc-name-save", text: "v3.menu.nameSave" });
   const nameEdit = el("div", { class: "v3-row v3-acc-name-edit", hidden: "" }, nameIn, nameSave);
@@ -260,7 +291,7 @@
   const themeBtn = el("button", { type: "button", class: "v3-theme-btn", id: "v3-theme" });
   themeBtn.innerHTML = Object.entries(ICON).map(([mode, inner]) => svg(inner).replace("<svg ", '<svg data-m="' + (mode || "system") + '" ')).join("");
   themeBtn.addEventListener("click", () => { const i = MODES.findIndex(([m]) => m === stored()); setMode(MODES[(i + 1) % MODES.length][0]); });
-  const sView = section("view", "ui.hdr.view", el("div", { class: "v3-row v3-color" }, el("span", { class: "v3-grow", id: "v3-color-l", text: "v3.menu.color" }), themeBtn));
+  const sView = section("view", "ui.hdr.view", el("div", { class: "v3-row v3-color" }, rowIcon("theme"), el("span", { class: "v3-grow", id: "v3-color-l", text: "v3.menu.color" }), themeBtn));
   setMode(stored());
   I.onChange(paintMode);
 
@@ -269,12 +300,12 @@
   pinHidden();
 
   /* ---- Settings: the language switch, moved ---- */
-  const sSettings = section("settings", "v3.menu.settings", el("div", { class: "v3-row v3-lang" }, el("span", { class: "v3-grow", id: "v3-lang-l", text: "side.lang" }), lang));
+  const sSettings = section("settings", "v3.menu.settings", el("div", { class: "v3-row v3-lang" }, rowIcon("language"), el("span", { class: "v3-grow", id: "v3-lang-l", text: "side.lang" }), lang));
 
   /* ---- Advanced: one switch, no title, saved on the server (v3Advanced) ---- */
   const adv = el("input", { type: "checkbox", id: "v3-advanced", role: "switch", class: "v3-switch" });
   const sAdvanced = named(section("advanced", null,
-    el("div", { class: "v3-row v3-adv" }, el("label", { class: "v3-grow v3-adv-l", for: "v3-advanced", text: "v3.menu.advanced" }), tipButton("v3.menu.advancedTip"), adv)), "v3.menu.advanced");
+    el("div", { class: "v3-row v3-adv" }, rowIcon("advanced"), el("label", { class: "v3-grow v3-adv-l", for: "v3-advanced", text: "v3.menu.advanced" }), tipButton("v3.menu.advancedTip"), adv)), "v3.menu.advanced");
   const known = () => typeof state !== "undefined" && state.prefs && state.prefs.v3Advanced === true;
   adv.addEventListener("change", () => {
     if (typeof savePrefs === "function") savePrefs({ v3Advanced: adv.checked });
@@ -297,11 +328,12 @@
   }
   function sync() {
     pinHidden();
+    if (tipBtn && tipBtn.closest("#list-pane, #overview-pane") && !tipBtn.getClientRects().length) closeTip();   /* another view took the pane */
     if (!tipBtn) return;
     if (!document.body.classList.contains("top-menu-open") && tipBtn.closest("#top-tools")) closeTip();
     if (!document.body.classList.contains("side-open") && window.matchMedia("(max-width: 760px)").matches && tipBtn.closest("#sidebar")) closeTip();   /* a phone's drawer shut */
   }
   paintAccount();
   if (window.MutationObserver) new window.MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ["class"] });
-  window.SalaV3Menu = { refresh };
+  window.SalaV3Menu = { refresh, tipButton, rowIcon };
 })();
