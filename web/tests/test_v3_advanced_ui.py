@@ -83,8 +83,8 @@ def test_with_advanced_on_each_of_them_is_in_the_page_and_the_shell_button_stays
     got = browser.evaluate("""({ links: [...document.querySelectorAll('#v3-sec-fleet a.v3-link')].map((a) => a.id + ' ' + a.textContent.trim() + ' ' + new URL(a.href).pathname),
       head: document.getElementById('v3-h-fleet').textContent, after: document.getElementById('v3-sec-advanced').nextElementSibling.id })""")
     assert got["head"] == "Fleet tools" and got["after"] == "v3-sec-fleet", got
-    assert [x.split(" ")[0] for x in got["links"]] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-go-new", "v3-go-sessions"], got
-    assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage", "/new", "/list"))), got   # the last two are New session and the Session list, the page's own views
+    assert [x.split(" ")[0] for x in got["links"]] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-go-sessions"], got
+    assert all(x.endswith(p) for x, p in zip(got["links"], ("/schedules", "/machines", "/usage", "/list"))), got   # the last is the Session list, the page's own view
 
 
 OVERVIEW_OFF_ABSENT = ["#ov-tab-sessions", "#ov-tab-schedules", "#ov-tab-machines", "#sc-reload", "#mc-reload", "#ov-agents", "#sp-table", "#ov-schedules", "#ov-machines"]
