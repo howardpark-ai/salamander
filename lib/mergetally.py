@@ -7,6 +7,7 @@ Read-only over the release logs (<state>/releases/pr-N.log); the one thing it wr
   ready    the PR's release started: the time of the first "release of PR #N starts" line of its log (else the log's first line).
   merged   the log's own line "merged" or "merged by GitHub's merge queue as <sha>"; with neither, `gh pr view N --json mergedAt`.
   waiting  at the end of a day: ready by then, and neither merged nor (per gh) closed by then.
+  wait     per day, over the PRs merged that day: the median and the 90th percentile (nearest rank) of the minutes from ready to merged, and n.
 Times in the logs are UTC; the days here are Asia/Seoul days.
 """
 import argparse
@@ -121,6 +122,20 @@ def tally(prs, first, last):
     return rows
 
 
+def wait_stats(prs, day):
+    """(n, median, p90) of the minutes from ready to merged, over the PRs merged on KST `day`; (0, None, None) for none. The p90 is the nearest rank."""
+    w = sorted(max(0.0, (p.merged - p.ready).total_seconds() / 60) for p in prs if p.merged and kst_day(p.merged) == day)
+    n = len(w)
+    if not n:
+        return 0, None, None
+    med = w[n // 2] if n % 2 else (w[n // 2 - 1] + w[n // 2]) / 2
+    return n, med, w[-(-9 * n // 10) - 1]
+
+
+def fmt_min(x):
+    return "-" if x is None else "%d" % int(x + 0.5)
+
+
 def verdict(prs, rows, today):
     """One line over the whole days of `rows` (today, unfinished, is left out): merged >= ready, and whether the pile grew."""
     done = [r for r in rows if r[0] < today]
@@ -165,16 +180,22 @@ def main(argv):
             print("merge-tally: gh could not answer for %d PR(s) whose log has no merged line; no row written for %s, so a wrong waiting count is not kept" % (bad, day), file=sys.stderr)
             return 1
         _, r, m, w = tally(prs, day, day)[0]
+        n, p50, p90 = wait_stats(prs, day)
         with open(out, "a") as f:
             if not have:
-                f.write("day\tready\tmerged\twaiting\n")
-            f.write("%s\t%d\t%d\t%d\n" % (day, r, m, w))
-        print("merge-tally: %s ready %d merged %d waiting %d -> %s" % (day, r, m, w, out))
+                f.write("day\tready\tmerged\twaiting\twait_n\twait_p50_min\twait_p90_min\n")
+            f.write("%s\t%d\t%d\t%d\t%d\t%s\t%s\n" % (day, r, m, w, n, fmt_min(p50), fmt_min(p90)))
+        print("merge-tally: %s ready %d merged %d waiting %d wait(n=%d p50=%s p90=%s min) -> %s" % (day, r, m, w, n, fmt_min(p50), fmt_min(p90), out))
         return 0
     rows = tally(prs, today - dt.timedelta(days=a.days - 1), today)
     print("%-12s %6s %7s %8s" % ("day (KST)", "ready", "merged", "waiting"))
     for d, r, m, w in rows:
         print("%-12s %6d %7d %8d%s" % (d, r, m, w, "  (today, so far)" if d == today else ""))
+    print("minutes waited from ready to merged, of the PRs merged that day:")
+    print("wait %-12s %6s %7s %8s" % ("day (KST)", "n", "median", "p90"))
+    for d, *_ in rows:
+        n, p50, p90 = wait_stats(prs, d)
+        print("wait %-12s %6d %7s %8s" % (d, n, fmt_min(p50), fmt_min(p90)))
     if notime:
         print("note: %d log(s) with no time were left out" % notime)
     if bad:
