@@ -445,6 +445,13 @@ def cmd_record(R, a):
 ROLES = ("front", "back")   # `tag`: the role vocabulary of stackshot-contracts.md interface 19 (spawn --role takes the same two)
 
 
+def board_front(project):
+    """The front agent the roster gives PROJECT's board, "" when it cannot say (lib/roster.py, common.sh one_front_refuse)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import roster
+    return roster.Seats("one_front").board_front(project)
+
+
 def cmd_tag(R, a):
     """Fill `project`, `role` and/or `surface` of an existing live row (a row made without `spawn --project --role`, an adopted one). Only the given
     fields are written. `project_key` is not a stored field: export_doc derives it from `project`, so --project-key is the same field
@@ -476,7 +483,7 @@ def cmd_tag(R, a):
     if role == "back" and surface != "sala" and row_surface(row):
         raise RegistryError("%s is a slack agent, and a slack agent is a front agent: --role back needs --surface sala too" % row.get("name"))
     chat = os.environ.get("SALA_CHAT_SESSION", "")
-    if role == "front" and chat and row.get("name") != chat:
+    if role == "front" and chat and row.get("name") != chat and row.get("name") != board_front(proj or row.get("project") or ""):
         raise RegistryError("refused: SALA_CHAT_SESSION=%s is set, so %s is the one front agent and no second front is registered; a project's lead is --role back" % (chat, chat))
     ch = apply_tag(R, row, proj, role, a.dry_run, surface)
     if not ch:

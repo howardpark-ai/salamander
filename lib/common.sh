@@ -1635,9 +1635,10 @@ except Exception: pass' 2>/dev/null
 # RL_LINE (the mandate line, one line cut at 200 characters: the first line of the owner's own instructions for the session when its mandate file has them,
 # else where the session came from) · rc 1: RL_WHY says why sala cannot list it
 chat_session_set() { [[ ${SALA_CHAT_SESSION:-} =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; }   # → 0 when SALA_CHAT_SESSION names a session (an invalid name counts as empty, as the web UI reads it)
-one_front_refuse() {  # <session name or empty> → rc 1 and the reason on stderr when SALA_CHAT_SESSION is set and the name is not that session: the installation has one front agent, a project's lead is --role back
+one_front_refuse() {  # <session name or empty> [<page key>] → rc 1 and the reason on stderr when SALA_CHAT_SESSION is set and the name is neither that session nor the front agent the roster gives the project's board (no page key: the default board's): a board has one front agent, a project's lead is --role back. A roster that cannot say leaves the setting alone to decide
     chat_session_set || return 0
     [ "${1:-}" = "$SALA_CHAT_SESSION" ] && return 0
+    [ -n "${1:-}" ] && [ "$(roster_run python3 -I "$SALA_ROSTER_PY" board-front ${2:+"$2"} 2>/dev/null)" = "$1" ] && return 0
     echo "refused: SALA_CHAT_SESSION=$SALA_CHAT_SESSION is set, so $SALA_CHAT_SESSION is the one front agent and no second front is registered; a project's lead is --role back" >&2
     return 1
 }
@@ -1651,12 +1652,12 @@ rename_side_hub() {  # <OLD> <NEW> → rc 0: RL_HUB (the side record's project, 
     page_key_ok "$RL_HUB" || { RL_WHY="'$old' is a side session whose project '$RL_HUB' is not a hub page key (<dir>/<slug>, the dir one of ${SALA_PAGE_DIRS// /, }), so sala cannot list '$new' there"; return 1; }
 }
 rename_side_plan() {
-    local old=$1 new=$2 origin item mf contact
+    local old=$1 new=$2 origin item mf namer
     RL_ROLE="" RL_LINE=""
     origin=$(side_val "$old" origin); item=$(side_val "$old" item); mf=$(side_val "$old" mandate)
     rename_side_hub "$old" "$new" || return 1
-    contact=$(project_record_agent "$RL_HUB" "side-probe-nobody" 2>/dev/null | sed -n 2p)
-    RL_ROLE=$(agent_role_word "$new" "$contact")
+    namer=$(project_record_agent "$RL_HUB" "side-probe-nobody" 2>/dev/null | sed -n 4p)
+    RL_ROLE=$(agent_role_word "$new" "$namer")
     [[ $RL_ROLE =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$ ]] || { RL_WHY="no role for '$new' on $RL_HUB (its part after the project's name is not letters, digits, . _ - of at most 32 characters)"; return 1; }
     if [ -n "$mf" ] && [ -r "$mf" ]; then RL_LINE=$(awk '/^## (.*[ ])?[Ii]nstructions for this conversation/ {f=1; next} f && NF {print; exit}' "$mf" 2>/dev/null); fi
     [ -n "$RL_LINE" ] || RL_LINE="was the side session $old${origin:+, a fork of $origin}${item:+, about $item}"
@@ -1771,6 +1772,11 @@ record_file_r() {
     printf -v "$_v" '%s' "$p"; REC_SRC=$src REC_NOTE=$note REC_WHY=$why
     [ "$src" = live ] || [ "$src" = file ]
 }
+: "${SALA_ROSTER_PY:=${SALA_RECORD_PY%/*}/roster.py}"
+roster_run() {  # <command ...> → runs it with the settings lib/roster.py reads, which this shell does not all export
+    local c; c=$(stackshot_client 2>/dev/null) || c=""
+    SALA_STACKSHOT_CLIENT=$c SALA_STATE_DIR=$SALA_STATE_DIR SALA_LOG_DIR=$SALA_LOG_DIR SALA_ROLES_FILE=$SALA_ROLES_FILE SALA_CHAT_SESSION=$SALA_CHAT_SESSION "$@"
+}
 record_file() {  # <projects|roles> [--file-only] → stdout the path (see record_file_r); the rc is its rc
     local _p rc=0; record_file_r _p "$@" || rc=$?; printf '%s\n' "$_p"; return "$rc"
 }
@@ -1787,30 +1793,24 @@ except OSError as e:
     case "$rc" in 0|10) return "$rc" ;; 11) printf '%s\n' "$out"; return 11 ;; esac
     if [ -e "$1" ]; then return 0; else return 10; fi
 }
-# THE LEAD AND THE CONTACT (docs/subcommands.md, spawn). A project's LEAD is the one entry of its agents map that is not marked front; the registry role
-# never decides it. No such entry, several, or a sole one that gives no front or back: no lead. Its CONTACT is the front -main agent, and with none the
-# lead; with neither, each caller does what it does for a project that has no -main. A -main or -engineer ending is cut off a contact's name to get the
-# project's name (contact_stem, stem_of); a lead named otherwise is still the contact but names no project. _PY_LEAD is the python the record's readers exec.
-_PY_LEAD='
-def lead_of(agents):
-    rest = [n for n, a in agents.items() if isinstance(a, dict) and a.get("front") is not True]
-    return rest[0] if len(rest) == 1 and agents[rest[0]].get("front") is False else ""
-def stem_of(name):
-    return next((name[:-len(s)] for s in ("-main", "-engineer") if name.endswith(s)), "")
-'
-contact_stem() {  # <contact name, or empty> → the name without its -main or -engineer ending; nothing for any other name
+# THE LEAD AND THE CONTACT (docs/subcommands.md, spawn). Who is a project's front, lead and contact is decided in one place, lib/roster.py, from the
+# roster of the project's own board, with the project record as the logged fallback. Its CONTACT is its own front agent, else its board's front agent, else
+# its lead. Its NAMER is its -main front agent, else its lead (never the board's front agent): a -main or -engineer ending is cut off that name to get
+# the project's name (contact_stem, roster.stem_of); a namer named otherwise names no project.
+contact_stem() {  # <agent name, or empty> → the name without its -main or -engineer ending; nothing for any other name
     case "$1" in ?*-main) printf '%s\n' "${1%-main}" ;; ?*-engineer) printf '%s\n' "${1%-engineer}" ;; esac
 }
-project_record_agent() {  # <page key, or empty for any project> <name> [front|back to check] [unique] → rc 0 listed (stdout line 1: the mandate line, line 2: the project's contact, its -main agent (SALA_CHAT_SESSION set: any but that front session; unset: the one listed front) else its lead, or empty) · 3 the project is in the record and the name is not on its agents map, or (no page key given) the name is on no project of a fresh record (line 1 the why, line 2 the contact, empty for no key; line 3 `lead`, only when the contact is the lead) · 4 (only with `unique` as the fourth argument, no page key) the name is on the agents maps of two or more projects: line 1 names their keys · 5 listed with the other role (the why) · 1 the record cannot answer (the why)
+project_record_agent() {  # <page key, or empty for any project> <name> [front|back to check] [unique] → rc 0 listed (stdout line 1: the mandate line, line 2: the project's contact (lib/roster.py), or empty) · 3 the project is in the record and the name is not on its agents map, or (no page key given) the name is on no project of a fresh record (line 1 the why, line 2 the contact, empty for no key; line 3 `board` when the contact is the board's front agent, `lead` when it is the lead, else empty; line 4 the project's namer) · 4 (only with `unique` as the fourth argument, no page key) the name is on the agents maps of two or more projects: line 1 names their keys · 5 listed with the other role (the why) · 1 the record cannot answer (the why)
     local rf note out rc
     record_file_r rf projects; rc=$?; note=$REC_NOTE
     if [ "$rc" != 0 ]; then   # stackshot did not answer and the file copy is missing: absent only when stat says so (a parent that denies traversal makes `-e` false for a file that is there)
         _record_stat "$rf" >/dev/null; case $? in 10) echo "no project record at $rf${REC_WHY:+ ($note)}" ;; *) echo "the project record at $rf is not readable${REC_WHY:+ ($note)}" ;; esac; return 1
     fi
-    out=$(python3 -I - "$rf" "$SALA_PROJECT_RECORD_MAX_AGE" "$1" "$2" "${3:-}" "${4:-}" "$_PY_LEAD" 2>&1 <<'PY'
-import datetime, json, os, sys
+    out=$(roster_run python3 -I - "$rf" "$SALA_PROJECT_RECORD_MAX_AGE" "$1" "$2" "${3:-}" "${4:-}" "${SALA_ROSTER_PY%/*}" 2>&1 <<'PY'
+import datetime, json, sys
 path, max_age, key, name, role, uniq = sys.argv[1:7]
-exec(sys.argv[7])   # lead_of, stem_of (_PY_LEAD)
+sys.path.insert(0, sys.argv[7])
+import roster
 def no(why): print(why); sys.exit(1)
 try:
     d = json.load(open(path, encoding="utf-8"))
@@ -1820,11 +1820,7 @@ try:
     projects = d["projects"]
     if not isinstance(projects, dict): no("the project record has no projects")
     def agents_of(p): return p["agents"] if isinstance(p, dict) and isinstance(p.get("agents"), dict) else {}
-    chat = os.environ.get("SALA_CHAT_SESSION", "")
-    def contact_of(p):  # -> (the contact, whether it is the lead): the first -main entry (SALA_CHAT_SESSION set: every one but that session; unset: the one with front true), else the lead
-        mains = sorted(n for n, a in agents_of(p).items() if isinstance(a, dict) and n.endswith("-main") and (n != chat if chat else a.get("front") is True))
-        if mains: return mains[0], False
-        lead = lead_of(agents_of(p)); return lead, bool(lead)
+    def seat_of(p): return roster.Seats("project_record_agent").of(key, p)
     if not key:  # any project: is the name listed anywhere
         hits = [projects[k].get("key", k) for k in sorted(projects) if isinstance(agents_of(projects[k]).get(name), dict)]
         if len(hits) > 1 and uniq == "unique": hits.sort(); print("listed on %s and %s" % (", ".join(hits[:-1]), hits[-1])); print(""); sys.exit(4)   # the first of them is no answer for a caller that must pick one
@@ -1836,15 +1832,15 @@ try:
     if p is None: no("the project record has no project %s" % key)
     a = agents_of(p).get(name)
     if not isinstance(a, dict):
-        contact, led = contact_of(p)
+        seat = seat_of(p); contact, kind = seat.contact()
         print("not on the agents map of %s in stackshot's project record (%s)" % (key, p.get("id", pid))); print(contact)
-        if led: print("lead")
+        print("" if kind == "front" else kind); print(seat.namer())
         sys.exit(3)
     front = a.get("front")
     if not isinstance(front, bool): no("the project record gives no front/back for %s" % name)
     if role and (role == "front") != front:
         print("the project record lists '%s' on %s as a %s agent (front: %s), not a %s agent" % (name, key, "front" if front else "back", str(front).lower(), role)); sys.exit(5)
-    print(str(a.get("mandate_line") or "") + (" (the page's line is still owed: registered through client.py post project-agent)" if a.get("page_owed") else "")); print(contact_of(p)[0]); sys.exit(0)
+    print(str(a.get("mandate_line") or "") + (" (the page's line is still owed: registered through client.py post project-agent)" if a.get("page_owed") else "")); print(seat_of(p).contact()[0]); sys.exit(0)
 except SystemExit: raise
 except Exception as e: no("the project record is unreadable (%s)" % e)
 PY
@@ -1905,18 +1901,19 @@ agent_gate_exempt() {  # <name> <side 0|1> <generated 0|1> [<no role 0|1>] → r
     return 1
 }
 stackshot_present() { [ -r "$SALA_PROJECT_RECORD" ] || stackshot_client >/dev/null 2>&1; }   # → 0 when this box has stackshot (a record file or a client); a box without it has nothing to ask (docs/running-without-stackshot.md)
-agent_role_word() {  # <name> <the project's contact, or empty> → the role word stackshot's register call takes: the part of NAME after the project's name, else its last dash-part
+agent_role_word() {  # <name> <the project's namer, or empty> → the role word stackshot's register call takes: the part of NAME after the project's name, else its last dash-part
     local pre; pre=$(contact_stem "$2")
     if [ -n "$pre" ] && [[ $1 == "$pre"-?* ]]; then printf '%s\n' "${1#"$pre"-}"; else printf '%s\n' "${1##*-}"; fi
 }
-project_for_name() {  # <name> → rc 0: the page key of the one project whose name (its -main agent's without -main: SALA_CHAT_SESSION set, any -main agent but that front session; unset, a -main agent listed front; with none, its lead's, contact_stem) is the longest prefix of NAME (stdout) · rc 1: none or ambiguous, or the record cannot say (stdout: why)
+project_for_name() {  # <name> → rc 0: the page key of the one project whose name (its -main front agent's without -main; with none, its lead's, contact_stem: lib/roster.py) is the longest prefix of NAME (stdout) · rc 1: none or ambiguous, or the record cannot say (stdout: why)
     local rf out rc
     record_file_r rf projects || { echo "no readable project record at $rf${REC_WHY:+ ($REC_NOTE)}"; return 1; }
-    out=$(python3 -I - "$rf" "$SALA_PROJECT_RECORD_MAX_AGE" "$1" "$_PY_LEAD" 2>&1 <<'PY'
-import datetime, json, os, sys
+    out=$(roster_run python3 -I - "$rf" "$SALA_PROJECT_RECORD_MAX_AGE" "$1" "${SALA_ROSTER_PY%/*}" 2>&1 <<'PY'
+import datetime, json, sys
 path, max_age, name = sys.argv[1:4]
-exec(sys.argv[4])   # lead_of, stem_of (_PY_LEAD)
-chat = os.environ.get("SALA_CHAT_SESSION", "")
+sys.path.insert(0, sys.argv[4])
+import roster
+seats = roster.Seats("project_for_name")
 def no(why): print(why); sys.exit(1)
 try:
     d = json.load(open(path, encoding="utf-8"))
@@ -1925,10 +1922,8 @@ try:
     if age > float(max_age) or age < -60: no("the project record is stale (written %d s ago)" % age)
     best, hits = -1, []
     for p in d["projects"].values():
-        ag = p.get("agents") if isinstance(p, dict) and isinstance(p.get("agents"), dict) else {}
-        stems = [m[:-5] for m, a in ag.items() if isinstance(a, dict) and m.endswith("-main") and (m != chat if chat else a.get("front") is True)]
-        if not stems: stems = [s for s in [stem_of(lead_of(ag))] if s]   # no such -main: the lead's name gives the project's
-        for stem in stems:
+        if not isinstance(p, dict) or p.get("retired") is True: continue
+        for stem in seats.of(p.get("key") or "", p).stems():
             if name.startswith(stem + "-"):
                 n = len(stem)
                 if n > best: best, hits = n, [p.get("key") or ""]
@@ -4546,7 +4541,8 @@ sessions_record() {  # <id|name> <claude session id> <clear|resume|start> [machi
       sessions_py record "$1" --transcript "$2" --why "$3" ${4:+--tmachine "$4"} ) 6>>"$SALA_SIDECAR.lock"
 }
 sessions_tag() {  # <id|name> [--project P] [--role R] [--surface S] [--project-key P] [--dry-run] | --auto [<id|name>] [--dry-run] — fill project/role of a live row; sessions_py's status. A dry run only reads: no lock
-    local -x SALA_CHAT_SESSION="$(chat_session_set && echo "$SALA_CHAT_SESSION")"   # sessions.py reads it: with it set, tag --role front is refused for any other session (an invalid value counts as empty)
+    local -x SALA_CHAT_SESSION="$(chat_session_set && echo "$SALA_CHAT_SESSION")"   # sessions.py reads it: with it set, tag --role front is refused for any other session but the board's front agent (an invalid value counts as empty)
+    local -x SALA_STACKSHOT_CLIENT="$(stackshot_client 2>/dev/null)" SALA_STATE_DIR="$SALA_STATE_DIR" SALA_LOG_DIR="$SALA_LOG_DIR" SALA_ROLES_FILE="$SALA_ROLES_FILE"   # what that refusal's roster lookup reads (lib/roster.py)
     local ra=() rf; case " $* " in *" --auto "*) record_file_r rf projects || true; ra=(--record "$rf" --record-max-age "$SALA_PROJECT_RECORD_MAX_AGE");; esac   # --auto: the roles come from stackshot's project record (stackshot first, the file copy when it does not answer)
     case " $* " in *" --dry-run "*) sessions_py tag "$@" ${ra[@]+"${ra[@]}"}; return $? ;; esac
     ( if command -v flock >/dev/null 2>&1; then flock -w 10 6 || { echo "the pane map's lock is held (another write hung?) - nothing written" >&2; exit 1; }; fi

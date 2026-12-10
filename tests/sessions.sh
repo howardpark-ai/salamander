@@ -674,6 +674,14 @@ out=$(SALA_CHAT_SESSION=some-chat "$SALA" sessions tag tage --role front 2>&1); 
 [ "$rc" != 0 ] && echo "$out" | grep -q "SALA_CHAT_SESSION=some-chat" && echo "$out" | grep -q -- "--role back" && same_file "$REG" "$HOME/reg.before" && ok "SALA_CHAT_SESSION set: tag --role front on another session is refused, nothing written" || bad "second front tag: rc=$rc $out"
 out=$(SALA_CHAT_SESSION=some-chat "$SALA" sessions tag tage --role front --dry-run 2>&1); rc=$?
 [ "$rc" != 0 ] && echo "$out" | grep -q "SALA_CHAT_SESSION=some-chat" && ok "the same refusal under --dry-run" || bad "second front dry: rc=$rc $out"
+cat > "$HOME/fake-roster.py" <<'PY'
+import datetime, json, sys
+if sys.argv[1:3] != ["get", "roster"]: sys.exit(1)
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+print(json.dumps({"schema": 1, "generated": now, "board": "main", "projects": {}, "agents": {"tage": {"board": "main", "kind": "agent", "front": True, "projects": []}}}))
+PY
+out=$(SALA_CHAT_SESSION=some-chat SALA_STACKSHOT_CLIENT="$HOME/fake-roster.py" "$SALA" sessions tag tage --role front --dry-run 2>&1); rc=$?
+[ "$rc" = 0 ] && echo "$out" | grep -q "would tag" && ok "SALA_CHAT_SESSION set: the front agent stackshot's roster gives the board may be tagged front" || bad "board front tag: rc=$rc $out"
 out=$(SALA_CHAT_SESSION=tage "$SALA" sessions tag tage --role front 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(q tage role)" = '"front"' ] && ok "SALA_CHAT_SESSION set: the chat session itself may be tagged front" || bad "chat front tag: rc=$rc $out"
 out=$(SALA_CHAT_SESSION=some-chat "$SALA" sessions tag tage --role back 2>&1); rc=$?

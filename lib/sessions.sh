@@ -33,8 +33,8 @@
 #                                               birth): the session is an id, a unique id prefix of 8+ characters or the name of a live session; only the
 #                                               given fields change. --surface slack marks a front agent that answers the owner's Slack app messages (it
 #                                               needs the front role, given or on the row); --surface sala is the default and takes the mark off (the row
-#                                               stores the field only when it is slack). --role front is refused for any session but the one SALA_CHAT_SESSION
-#                                               names while that is set (a project's lead is --role back). The row has one project value (the published project_key is derived from it), so
+#                                               stores the field only when it is slack). while SALA_CHAT_SESSION is set, --role front is refused for any session
+#                                               but that one or the front agent stackshot's roster gives the project's board (a project's lead is --role back). The row has one project value (the published project_key is derived from it), so
 #                                               --project-key P is the same field under that name. --role needs a project (given in the same command or already on the row): a row
 #                                               with no project is refused, so a throwaway is never made a project's agent by a bare role; give it a project first. A bad --role, a retired row, an unknown session or
 #                                               no field: the reason on stderr, exit 1, nothing written. --dry-run reads only. SALA_SESSIONS=off: exit 1,

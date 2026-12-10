@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""lib/roster.py - who is a project's front, lead and contact (docs/stackshot-contracts.md, interface 20).
+
+stackshot publishes one roster per board (`client.py get roster [--board B]`: {schema, generated, board, agents: {name: {board, kind, front,
+projects: [{project, id, front, roles}]}}, projects: {page key: {board, id}}}). Every sala lookup of a front, a lead or a contact asks it
+here, and follows stackshot's own rules, so the two never name different agents:
+
+    front        the agents the roster lists as front members of the project, a Slack ("surface") agent never; a name ending -main first
+    board front  the front agent of the project's OWN board (the board the roster places it on, whose roster is then the one asked); where the board
+                 lists several, the one SALA_CHAT_SESSION names, else none
+    lead         the project's keeper, else its stored lead, else its stored builder; one that is front anywhere, a Slack agent or retired is passed over
+    contact      front, else board front, else lead
+    namer        the agent whose name names the project (prefixes, role words): its -main front, else its lead; never the board front, who is not the project's
+
+The project record is the fallback, and every use of its agents is a line `roster fallback: <reader> <project key>[: why]` in
+$SALA_LOG_DIR/salamander-record.log (at most one an hour for each such line):
+    the roster cannot be read, is stale or is not understood   the record alone answers, with no board front
+    hub                                                       a sub-page or a `hub:` page keeps the record's front and lead (the roster records a page's own members only)
+    front, lead                                               the roster names none and the record does
+    no-board-front                                            asked who may be front, and the board's roster names nobody
+A roster that cannot be read therefore never refuses what the record allows.
+
+Command line: `python3 -I roster.py board-front [PAGE KEY]` prints the board front's name, or nothing. Standard library only."""
+import json
+import os
+import sys
+from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import stackshot_record as SR  # noqa: E402
+
+LOG_GAP = 3600
+ENDINGS = ("-main", "-engineer")
+
+
+def stem_of(name):
+    """The project's name inside an agent's name: the name without its -main or -engineer ending, "" for any other name."""
+    return next((name[:-len(s)] for s in ENDINGS if name.endswith(s)), "")
+
+
+def _agents(p):
+    got = p.get("agents") if isinstance(p, dict) else None
+    return {n: a for n, a in got.items() if isinstance(a, dict)} if isinstance(got, dict) else {}
+
+
+def _record_lead(p):
+    """The record's own lead: the one entry of the agents map that is not marked front, when it says so (front false)."""
+    all_ = p.get("agents") if isinstance(p, dict) and isinstance(p.get("agents"), dict) else {}
+    rest = [n for n, a in all_.items() if isinstance(a, dict) and a.get("front") is not True]
+    return rest[0] if len(rest) == 1 and all_[rest[0]].get("front") is False else ""
+
+
+def _ordered(names):
+    return sorted(set(names), key=lambda n: (not n.endswith("-main"), n))
+
+
+class Seat:
+    """One project's answer. `mains`: its fronts whose name ends in -main."""
+
+    def __init__(self, front="", mains=(), board_front="", lead=""):
+        self.front, self.mains, self.board_front, self.lead = front, list(mains), board_front, lead
+
+    def contact(self):
+        """-> (the contact, "front" | "board" | "lead"), ("", "") when there is none."""
+        for name, kind in ((self.front, "front"), (self.board_front, "board"), (self.lead, "lead")):
+            if name:
+                return name, kind
+        return "", ""
+
+    def namer(self):
+        return self.mains[0] if self.mains else self.lead
+
+    def stems(self):
+        """The names the project goes by: its -main fronts' stems, else its lead's."""
+        return [s for s in (stem_of(n) for n in (self.mains or [self.lead])) if s]
+
+
+class Seats:
+    """The lookups of one command: each board's roster is read once. READER names the caller in the fallback's log line."""
+
+    def __init__(self, reader, chat=None):
+        self.reader = reader
+        self.chat = os.environ.get("SALA_CHAT_SESSION", "") if chat is None else chat
+        self._boards = {}
+        self._roles = None
+
+    # ---- reading ----
+    def _read(self, board):
+        """-> (the roster, "") or (None, why). BOARD "" is the board stackshot's client serves by default."""
+        if board not in self._boards:
+            try:
+                r = SR.resolve("roster", board=board)
+                with open(r["path"], encoding="utf-8") as f:
+                    d = json.load(f)
+                age = datetime.now().timestamp() - datetime.fromisoformat(str(d["generated"]).replace("Z", "+00:00")).timestamp()
+                if d.get("schema") != 1 or not isinstance(d.get("agents"), dict) or not isinstance(d.get("projects"), dict) or not d.get("board"):
+                    got = (None, "unreadable")
+                elif age > SR._num("SALA_ROSTER_MAX_AGE", SR.KINDS["roster"]["age"]) or age < -60:
+                    got = (None, "stale")
+                elif board and d["board"] != board:
+                    got = (None, "other-board")
+                else:
+                    got = (d, "")
+            except Exception as e:  # noqa: BLE001 - any fault of the roster means it did not answer
+                got = (None, "unreadable" if isinstance(e, (OSError, ValueError)) else type(e).__name__)
+            self._boards[board] = got
+        return self._boards[board]
+
+    def _roster_for(self, key):
+        """The roster of KEY's own board."""
+        d, why = self._read("")
+        if d is None:
+            return d, why
+        own = (d["projects"].get(key) or {}).get("board")
+        return self._read(own) if own and own != d["board"] else (d, why)
+
+    def _session(self, name):
+        """The roles list's entry for NAME ({} when the list cannot say): it is where a retired session is marked."""
+        if self._roles is None:
+            try:
+                with open(SR.resolve("roles")["path"], encoding="utf-8") as f:
+                    self._roles = dict(json.load(f)["sessions"])
+            except Exception:  # noqa: BLE001
+                self._roles = {}
+        got = self._roles.get(name)
+        return got if isinstance(got, dict) else {}
+
+    def fell_back(self, key, why):
+        SR.log_line("roster fallback: %s %s%s" % (self.reader, key or "-", ": " + why if why else ""), LOG_GAP)
+
+    # ---- the answers ----
+    def _board_fronts(self, d):
+        return _ordered(n for n, e in d["agents"].items()
+                        if e.get("board") == d["board"] and e.get("front") and e.get("kind") != "surface" and not self._session(n).get("retired"))
+
+    def _board_front(self, d):
+        """The board's one front agent. A board listing several is answered by the one SALA_CHAT_SESSION names, else by none: picking one by its name would file items under an agent nobody chose."""
+        names = self._board_fronts(d)
+        if self.chat in names:
+            return self.chat
+        return names[0] if len(names) == 1 else ""
+
+    def board_front(self, key=""):
+        """The front agent of KEY's board (no key: of the default board), "" when its roster names none, names several and none is chosen, or cannot be read."""
+        try:
+            d, why = self._roster_for(key)
+            got = self._board_front(d) if d is not None else ""
+        except Exception as e:  # noqa: BLE001
+            got, why = "", type(e).__name__
+        if not got:
+            self.fell_back(key, why or "no-board-front")
+        return got
+
+    def of(self, key, p):
+        """The Seat of the project with page key KEY; P is its entry in the project record, the fallback."""
+        # the record's own reading: a -main agent (SALA_CHAT_SESSION set: any but that front session; unset: one listed front), and its one background agent
+        mains = sorted(n for n, a in _agents(p).items() if n.endswith("-main") and (n != self.chat if self.chat else a.get("front") is True))
+        record = Seat(mains[0] if mains else "", mains, "", _record_lead(p))
+        try:
+            d, why = self._roster_for(key)
+            if d is not None:
+                return self._from_roster(d, key, p, record)
+        except Exception as e:  # noqa: BLE001
+            why = type(e).__name__
+        self._record_used(key, p, why)
+        return record
+
+    def _record_used(self, key, p, why):
+        """Log that the record's agents answered. A page the record lists nobody on (most pages are such) gives no answer to log."""
+        if _agents(p):
+            self.fell_back(key, why)
+
+    def _from_roster(self, d, key, p, record):
+        board_front = self._board_front(d)
+        if p.get("hub") or p.get("sub_page"):
+            self._record_used(key, p, "hub")
+            return Seat(record.front, record.mains, board_front, record.lead)
+        pid = (d["projects"].get(key) or {}).get("id")
+        members = [(n, e, m) for n, e in d["agents"].items() if e.get("board") == d["board"]
+                   for m in e.get("projects") or [] if m.get("project") == key or (pid and m.get("id") == pid)]
+        retired = lambda n: bool(self._session(n).get("retired"))
+
+        fronts = _ordered(n for n, e, m in members if m.get("front") and e.get("kind") != "surface" and not retired(n))
+        if not fronts:
+            fronts = _ordered(n for n, a in _agents(p).items() if a.get("front") is True and not a.get("surface") and not retired(n))
+            if fronts:
+                self.fell_back(key, "front")
+
+        def usable(n):
+            e = d["agents"].get(n) or {}
+            return e.get("kind") != "surface" and not e.get("front") and self._session(n).get("role") != "front" and not retired(n)
+        lead = next((n for role in ("keeper", "lead", "builder")
+                     for n in sorted(n for n, _e, m in members if role in (m.get("roles") or [])) if usable(n)), "")
+        if not lead and record.lead and usable(record.lead):
+            lead = record.lead
+            self.fell_back(key, "lead")
+        return Seat(fronts[0] if fronts else "", [n for n in fronts if n.endswith("-main")], board_front, lead)
+
+
+def _main(argv):
+    if not argv or argv[0] != "board-front" or len(argv) > 2:
+        print("usage: roster.py board-front [PAGE KEY]", file=sys.stderr)
+        return 2
+    print(Seats("one_front").board_front(argv[1] if len(argv) > 1 else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))
