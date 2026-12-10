@@ -63,13 +63,16 @@ static void child_spawn(void) {   /* a live child process under the fake (Linux:
 }
 static void child_start(void) { if (getenv("FAKE_CHILD")) child_spawn(); }   /* FAKE_CHILD: one for the fake's life */
 static void child_stop(void) { if (child > 0) { kill(child, SIGTERM); waitpid(child, NULL, 0); child = 0; } }
-static int exit_dialog(void) {   /* FAKE_EXIT_DIALOG: the dialog, then one key; 1 = exit (Enter on the selected choice), 0 = stay (Esc) */
+static int exit_dialog(void) {   /* FAKE_EXIT_DIALOG (FAKE_EXIT_DIALOG_3: the 2.1.34x shape): the dialog, then one key; 1 = exit (Enter on the selected choice), 0 = stay (Esc) */
     const char *rows = getenv("FAKE_EXIT_DIALOG"); if (!rows || !*rows) return 1;
     struct termios old, raw; int have = tcgetattr(0, &old) == 0;
     printf("\n Background work is running\n The following will stop when you exit:\n");
     char buf[2048]; snprintf(buf, sizeof buf, "%s", rows);
     for (char *p = strtok(buf, ";"); p; p = strtok(NULL, ";")) printf("   %s\n", p);
-    printf(" \xe2\x9d\xaf 1. Exit and stop tasks\n   2. Stay\n Enter to select \xc2\xb7 Esc to cancel\n"); fflush(stdout);
+    if (getenv("FAKE_EXIT_DIALOG_3")) /* the 2.1.34x shape: a third choice and no "Esc to cancel" footer */
+        printf(" \xe2\x9d\xaf 1. Exit and stop tasks\n   2. Move to background and exit\n   3. Stay\n Enter to confirm\n");
+    else printf(" \xe2\x9d\xaf 1. Exit and stop tasks\n   2. Stay\n Enter to select \xc2\xb7 Esc to cancel\n");
+    fflush(stdout);
     if (have) { raw = old; raw.c_lflag &= ~(ICANON | ECHO); raw.c_cc[VMIN] = 1; raw.c_cc[VTIME] = 0; tcsetattr(0, TCSANOW, &raw); }
     int r = 0; unsigned char c;
     for (;;) { if (read(0, &c, 1) != 1) break; if (c == '\r' || c == '\n') { r = 1; break; } if (c == 0x1b) break; }
