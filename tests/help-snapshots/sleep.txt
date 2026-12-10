@@ -7,6 +7,5 @@ usage: salamander sleep NAME… [--dry-run] | --project KEY [--asked] [--dry-run
   --asked (with --project; `sala op sleep --project KEY --from YOU --words "<the owner's words>"` queues it): the owner asked for it now, so the quiet rule and the settle time do not apply;
     the activity reading, the pin and every in-flight check still do. A session of the project that asks is put to sleep once its turn has ended (a session cannot run this raw: queue it)
   --list --json: one JSON array, an object a sleeper (name, conversation, since, and the lane, model, effort and ANTHROPIC_DEFAULT_*_MODEL ids its wake would launch it with, read as the wake's own launch line reads them); changes nothing
-  --candidates: per project, sleeping, awake or pinned, its two quiet ages and the first reason it is not a candidate; then one line per back agent (sleeping, awake, pinned, front or open-item, its idle time and
-    the first reason it would not fall asleep: the per-agent sleep, SALA_AGENT_SLEEP=on, off by default, which puts a back agent to sleep after SALA_AGENT_SLEEP_AFTER (12 h) of rest and, while on, replaces the project tick, which then does nothing and is not listed; a message wakes it into the same conversation); changes nothing
+  --candidates: per project, sleeping, awake or pinned, its two quiet ages and the first reason it is not a candidate; changes nothing
   --pin KEY [--why TEXT] / --unpin KEY / --pins: hold a project off the automatic sleep, lift it, list the pins (kept across a reboot)
