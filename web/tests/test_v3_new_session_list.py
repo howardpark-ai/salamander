@@ -173,6 +173,8 @@ def test_for_an_account_that_is_not_the_owner_neither_page_opens_and_there_is_no
     assert found(browser, ["#v3-go-new", "#v3-sec-fleet"]) == []
     assert wait_for(browser, "!document.body.classList.contains('new-open')", 15.0), browser.evaluate("[location.href, document.body.className]")
     if path == "/list":   # it lands on the Overview, which has no Agents table for this account
+        # the table is in the markup until the page's scripts take it out, so the wait is for it to be gone
+        assert wait_for(browser, "location.pathname.endsWith('/overview') && !document.querySelector('#ov-agents')", 15.0), browser.evaluate("[location.href, document.body.className]")
         assert found(browser, ["#ov-agents"]) == []
 
 
