@@ -11,6 +11,9 @@
 # /proc/<pid>/environ: a resume carries it, a new spawn does not.
 # The CLI's other question, "Resume this conversation?", has no such switch: a relaunched pane that shows it with the cursor on
 # Resume gets one Enter (resume_dialog_up, resume_dialog_answer), and no other screen or pane gets a key.
+# A third startup question, "Try the new fullscreen renderer?" (2.1.341; no documented switch turns it off short of choosing a renderer, which
+# would change the one the session uses), is answered "Not now" (renderer_question_key, startup_question_answer): the pane keeps its renderer
+# and the session starts. At most two keys per question, each after a look, none to another screen, none into a pane in copy mode.
 # Isolated HOME, a private tmux socket, the compiled fake claude. Usage: bash tests/permmode.sh   (exit 0 = pass; ~60 s)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH
@@ -173,6 +176,41 @@ for c in ON_NEW:"the cursor on Start a new conversation" NO_CURSOR:"no cursor on
 done
 $T kill-session -t scr 2>/dev/null
 
+echo "== the \"Try the new fullscreen renderer?\" question is told from every other screen"
+# the question as the CLI's strings and docs give it (its title, its bullets, a "Not now" choice); the layout around them is a guess, so the
+# matcher reads the title, the choice row by its words, and the select's footer
+RQ='  Try the new fullscreen renderer?
+
+  Flicker-free output
+  Mouse support: click to move your cursor or expand results
+  Selected text auto-copies to your clipboard
+
+  ❯ 1. Yes, try it
+    2. Not now
+
+  Enter to confirm · Esc to cancel'
+RQ_ON_NOT=${RQ/❯ 1. Yes, try it/  1. Yes, try it}; RQ_ON_NOT=${RQ_ON_NOT/  2. Not now/❯ 2. Not now}
+RQ_PLAIN='  Try the new fullscreen renderer?
+
+  ❯ Yes, try it
+    Not now
+
+  Enter to confirm · Esc to cancel'
+RQ_NO_CHOICE=${RQ/    2. Not now/    2. Maybe later}
+RQ_QUOTED="$RQ
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ? for shortcuts"
+shows "$RQ";          [ "$(renderer_question_key scr)" = 2 ] && ok "the question: key 2 (Not now)" || bad "the question: key '$(renderer_question_key scr)'"
+shows "$RQ_ON_NOT";   [ "$(renderer_question_key scr)" = Enter ] && ok "the cursor on Not now: Enter" || bad "cursor on Not now: key '$(renderer_question_key scr)'"
+shows "$RQ_PLAIN";    [ -z "$(renderer_question_key scr)" ] && ok "no numbers and the cursor elsewhere: no key" || bad "plain rows: key '$(renderer_question_key scr)'"
+for c in RQ_NO_CHOICE:"the question with no Not now choice" RQ_QUOTED:"the question's text above an input box" DLG:"the resume dialog" OTHER:"another dialog"; do
+    v=${c%%:*}; shows "${!v}"; [ -z "$(renderer_question_key scr)" ] && ok "no key: ${c#*:}" || bad "keyed for the question: ${c#*:} '$(renderer_question_key scr)'"
+done
+shows "$RQ"; resume_dialog_up scr && bad "the renderer question read as the resume dialog" || ok "the question is not the resume dialog"
+$T kill-session -t scr 2>/dev/null
+
 echo "== a relaunched pane that shows the dialog is answered Resume, once, and the log says so"
 export SALA_RESUME_DIALOG_WAIT=5
 U3=$(uuid 3); PF="$HOME/prompt-d.txt"; KEYS="$HOME/prompt-keys.txt"
@@ -212,6 +250,42 @@ out=$("$SALA" spawn sala-test-k --cwd "$HOME" --fork "$UF" 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(keys)" = "enter " ] && ok "the fork's dialog got one Enter" || bad "fork ($rc): keys '$(keys)' / $out"
 grep -q '/rename sala-test-k' "$TYPED" 2>/dev/null && ok "/rename reached the input box after it" || bad "typed: $(cat "$TYPED" 2>/dev/null)"
 for k in FAKE_PROMPT_FILE FAKE_PROMPT_KEY_LOG FAKE_PROMPT_ONCE FAKE_TYPED_LOG; do $T set-environment -gu "$k"; done
+
+$T kill-session -t sala-test-k 2>/dev/null   # its fake carries the prompt file's variables: a recycle would show it the screens below
+echo "== a relaunch held by the renderer question is answered Not now, once"
+rlog_n() { grep -c "$1" "$RLOG" 2>/dev/null; }
+U5=$(uuid 5); U6=$(uuid 6)
+mk r "$U5" -e FAKE_PROMPT_FILE="$PF" -e FAKE_PROMPT_KEY_LOG="$KEYS" -e FAKE_PROMPT_ONCE=1; fake_up sala-test-r || bad "the fake under sala-test-r did not come up"
+printf '%s\n' "$RQ" > "$PF"; : > "$KEYS"
+"$SALA" recycle --force >/dev/null 2>&1 || bad "recycle --force did not start"
+waitfor '[ "$(starts "$U5")" = 2 ]' 60 && ok "relaunched by the recycle" || bad "starts after recycle: $(starts "$U5") $(tail -20 "$RLOG")"
+waitfor '[ -s "$KEYS" ]' 30; wait_lock
+[ "$(keys)" = "2 " ] && ok "the question got one key, 2 (Not now)" || bad "keys: '$(keys)' $(tail -20 "$RLOG")"
+[ "$(rlog_n 'renderer question: answered')" = 1 ] && ok "the log says sala answered it" || bad "log: $(tail -20 "$RLOG")"
+$T kill-session -t sala-test-r 2>/dev/null
+
+echo "== the resume dialog, then the renderer question, the repaint slow: one key each, none to the wrong screen"
+mk s "$U6" -e FAKE_PROMPT_FILE="$PF" -e FAKE_PROMPT_KEY_LOG="$KEYS" -e FAKE_PROMPT_ONCE=1 -e FAKE_PROMPT_DELAY_MS=1500 -e FAKE_PROMPT_NEXT="$HOME/next-s.txt"; fake_up sala-test-s || bad "the fake under sala-test-s did not come up"
+printf '%s\n' "$DLG" > "$PF"; printf '%s\n' "$RQ" > "$HOME/next-s.txt"; : > "$KEYS"
+"$SALA" recycle --force >/dev/null 2>&1 || bad "recycle --force did not start"
+waitfor '[ "$(starts "$U6")" = 2 ]' 60 && ok "relaunched by the recycle" || bad "starts after recycle: $(starts "$U6") $(tail -20 "$RLOG")"
+waitfor '[ "$(keys)" = "enter 2 " ]' 40; wait_lock
+[ "$(keys)" = "enter 2 " ] && ok "Enter for Resume, 2 for the renderer question, nothing else" || bad "keys: '$(keys)' $(tail -20 "$RLOG")"
+$T kill-session -t sala-test-s 2>/dev/null
+
+echo "== a pane in copy mode is taken out of it before a key is sent; a question that stays gets two keys at most"
+KEYF="$HOME/scr-keys.txt"
+shows_keys() {  # <text> → a pane "scr" showing that text, then logging each key it reads, one per line (Enter as "enter")
+    $T kill-session -t scr 2>/dev/null; printf '%s\n' "$1" > "$HOME/scr.txt"; : > "$KEYF"
+    $T new-session -d -s scr -x 80 -y 40 "cat '$HOME/scr.txt'; while IFS= read -rsn1 k; do printf '%s\\n' \"\${k:-enter}\" >> '$KEYF'; done"
+    waitfor '$T capture-pane -p -t scr 2>/dev/null | grep -q "Not now"' 10
+}
+shows_keys "$RQ"; $T copy-mode -t scr
+[ "$($T display -p -t scr '#{pane_in_mode}')" = 1 ] && ok "the pane is in copy mode" || bad "copy mode did not start"
+SALA_STARTUP_ANSWER_WAIT=1 startup_question_answer scr renderer; sleep 1   # this pane never clears the question: every key it reads is logged, and it stays
+[ "$($T display -p -t scr '#{pane_in_mode}')" = 0 ] && ok "copy mode was left" || bad "the pane is still in copy mode"
+[ "$(tr '\n' ' ' < "$KEYF")" = "2 2 " ] && ok "both keys reached the pane (none went into the mode), and a question that stayed got two at most" || bad "keys: '$(tr '\n' ' ' < "$KEYF")'"
+$T kill-session -t scr 2>/dev/null
 unset SALA_RESUME_DIALOG_WAIT
 
 echo "== spawn --fork (a resume) carries the flag; a new spawn does not"

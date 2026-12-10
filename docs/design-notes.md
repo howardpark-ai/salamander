@@ -87,6 +87,17 @@ The failure modes that shaped sala, and what each design choice answers.
   screen, a reworded dialog included, gets no key, and no pane sala did not just resume is looked at. A claude slower to
   register than `SALA_RESUME_WAIT` is not watched either; its dialog waits for a person.
   `claude -p --resume` asks nothing.
+  A third startup question, "Try the new fullscreen renderer?", is asked when a session would start in the classic renderer
+  with no `tui` setting saved (2.1.341), and a claude held by it never registers. Nothing documented marks it answered
+  without choosing a renderer (`CLAUDE_CODE_NO_FLICKER` and the `tui` setting pick one, which would switch a session that
+  would have started in the other), so it is answered from the screen too, with the choice that keeps the renderer, "Not
+  now": `renderer_question_key` reads the title, a "Not now" row and the select's footer, and the key is that row's number
+  (Enter when the cursor is already on it). `resume_wait` looks for it on every poll of a claude that has not registered, and
+  `resume_dialog_answer` for the 3 seconds after the resume dialog. Each question gets at most two keys, the second only if
+  it is still showing 3 seconds (`SALA_STARTUP_ANSWER_WAIT`) after the first, so a slow repaint never sends a key to the next
+  screen, which would be the switch. A pane in copy mode is taken out of it first. A screen that is not exactly the question
+  gets no key. The layout of the question was not seen on a screen (only its title and the "Not now" choice are known), so
+  a layout the matcher misses is left for a person, as before. The sdk lane's pane line has no such watch.
 - **Permission-mode re-pass.** `claude --resume` restores the permission mode its transcript recorded, not the
   settings' `permissions.defaultMode`. Every relaunch (recycle, revive, unpark, restore, the retry workers, and `spawn --fork`) passes that
   `defaultMode` as `--permission-mode` (`permission_mode_args` in `lib/common.sh`, appended by `resume_cmd`); read from the lane's
