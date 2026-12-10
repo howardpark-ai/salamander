@@ -21,6 +21,8 @@
 # check-runs read, and that alone decides pass or fail (a stale 'completed' file never passes a release whose check runs fail).
 # A check is judged by its newest run: an old failed run + a newer pass of the same check passes (in either list order), an old pass + a newer
 # fail fails with nothing merged, an old pass + a newer run in progress keeps waiting, an old fail + a newer queued run (no start time) waits, and a failed run of a different check is not hidden.
+# A canceled row named by an unexpanded matrix template is ignored once a later run of the same workflow and event reported the shards; with no such run, another app's, workflow's or
+# event's,an earlier one, unreadable workflow runs, or only a static job sharing the prefix, it still fails, and so do any other canceled check and a failed shard.
 # The live release is reported to stackshot (client.py released --pr <PR url> --sha <merge commit>; the fake client logs it apart from the messages) after
 # a successful deploy and before the final message: the merge commit is the open PR's from `gh pr view --json mergeCommit` after the merge, else the first-parent
 # merge in the checkout, else a log line and no call; an already merged PR passes the merge commit its checks ran on; the client's lines are logged as 'items of PR #n: …';
@@ -494,6 +496,49 @@ reset; view OPEN MERGEABLE null; prhead 1 "$SHA"
 cruns_t 1 "clean-text|completed|success|$NEW|3" "suites|completed|failure|$OLD|1"
 release --run 65
 [ "$rc" = 1 ] && ! called "pr merge" && [[ "$out" == *"suites=fail"* ]] && ok "a failed run of a different check is not superseded by another check's newer pass" || bad "other check: rc=$rc $out"
+
+echo "== a run canceled before its matrix expanded: the row left named by the template"
+# mxcr <id|check suite|conclusion|name>… → cr.1.json; mxwr <run id|check suite|workflow id|event>… → wr.1.json, the commit's workflow runs
+mxcr() {
+    local body="" r a s c d
+    for r in "$@"; do IFS='|' read -r a s c d <<< "$r"; body="$body${body:+,}{\"id\":$a,\"name\":\"$d\",\"status\":\"completed\",\"conclusion\":\"$c\",\"app\":{\"id\":15368},\"check_suite\":{\"id\":$s}}"; done
+    echo "{\"total_count\":$#,\"check_runs\":[$body]}" > "$FAKE_DIR/cr.1.json"
+}
+mxwr() {
+    local body="" r a s w e
+    for r in "$@"; do IFS='|' read -r a s w e <<< "$r"; body="$body${body:+,}{\"id\":$a,\"check_suite_id\":$s,\"workflow_id\":$w,\"event\":\"$e\"}"; done
+    echo "{\"total_count\":$#,\"workflow_runs\":[$body]}" > "$FAKE_DIR/wr.1.json"
+}
+TPL='web-shard (${{ matrix.shard }})'
+LATER=("21|902|success|changes" "22|902|success|web-shard (1)" "23|902|success|web-shard (2)" "24|902|success|web")
+mxopen() { reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; }
+mxblocked() {  # <pr> <the row that must still count> <case>
+    release --run "$1"
+    [ "$rc" = 1 ] && ! called "pr merge" && ! called "^deploy.sh $" && [[ "$out" == *"a check failed"* ]] && [[ "$out" == *"$2"* ]] && ok "$3: still fails, nothing merged" || bad "$3: rc=$rc calls=$(calls) $out"
+}
+mxopen; mxcr "11|901|cancelled|changes" "12|901|cancelled|$TPL" "13|901|cancelled|web" "${LATER[@]}"; mxwr "501|901|7|pull_request" "502|902|7|pull_request"
+release --run 70
+[ "$rc" = 0 ] && called "pr merge 70" && called "^deploy.sh $" && called "gh api repos/o/r/actions/runs?head_sha=$SHA" && [ ! -e "$FAKE_DIR/bad" ] \
+    && ok "a later run of the same workflow and event reported the shards: the canceled template row is ignored, merged and deployed" || bad "placeholder: rc=$rc calls=$(calls) $out"
+mxopen; mxcr "12|901|cancelled|$TPL" "21|902|success|changes" "24|902|success|web"; mxwr "501|901|7|pull_request" "502|902|7|pull_request"
+mxblocked 71 "$TPL=cancel" "a template row with no later expansion"
+mxopen; mxcr "11|901|success|web-shard plan" "12|901|cancelled|web-shard \${{ matrix.shard }}" "21|902|success|web-shard plan" "22|902|success|changes"; mxwr "501|901|7|pull_request" "502|902|7|pull_request"
+mxblocked 72 'web-shard ${{ matrix.shard }}=cancel' "a static job that only shares the prefix is no expansion"
+mxopen; mxcr "12|901|cancelled|$TPL" "${LATER[@]}"; mxwr "501|901|7|pull_request" "502|902|8|pull_request"
+mxblocked 73 "$TPL=cancel" "the expansion is another workflow's"
+mxopen; mxcr "12|901|cancelled|$TPL" "${LATER[@]}"; mxwr "501|901|7|pull_request" "502|902|7|push"
+mxblocked 74 "$TPL=cancel" "the expansion is another event's"
+mxopen; mxcr "12|901|cancelled|$TPL" "${LATER[@]}"; mxwr "501|901|7|pull_request" "502|902|7|pull_request"
+sed -i 's/"app":{"id":15368}/"app":{"id":99}/' "$FAKE_DIR/cr.1.json"   # no g: only the first row, the template's
+mxblocked 79 "$TPL=cancel" "the expansion is another app's"
+mxopen; mxcr "31|903|cancelled|$TPL" "${LATER[@]}"; mxwr "503|903|7|pull_request" "502|902|7|pull_request"
+mxblocked 75 "$TPL=cancel" "the expansion is an earlier run's"
+mxopen; mxcr "12|901|cancelled|$TPL" "${LATER[@]}"
+mxblocked 76 "$TPL=cancel" "the workflow runs cannot be read"
+mxopen; mxcr "12|901|cancelled|$TPL" "${LATER[@]}" "25|902|cancelled|fast-check"; mxwr "501|901|7|pull_request" "502|902|7|pull_request"
+mxblocked 77 "fast-check=cancel" "another canceled check beside a replaced template row"
+mxopen; mxcr "12|901|cancelled|$TPL" "21|902|success|changes" "22|902|failure|web-shard (1)"; mxwr "501|901|7|pull_request" "502|902|7|pull_request"
+mxblocked 78 "web-shard (1)=fail" "the expansion itself failed"
 
 echo "== GitHub's merge queue on main: the PR is put in the queue, GitHub merges it, the merge commit is deployed"
 # mq=1 in the fake's folder: main has a merge queue. gq <n> <STATE> <merge oid|-> [entry state] [position] → the n-th read of the PR (the last one repeats)
