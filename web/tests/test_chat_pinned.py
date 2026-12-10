@@ -89,6 +89,28 @@ def test_the_panel_lists_a_marked_reply_as_ready_that_the_held_queue_does_not_ho
     assert [m["uuid"] for m in msgs] == ["h4", "a5"]                    # the newest page of two messages does not reach it (nothing pins it in this read)
 
 
+# ---------- a reply later turns have passed is settled ----------
+
+def settled(w):
+    return (w.rows(60), SSRC.owed(w.sess, w.projects, w.state, T0 + 60, {}))
+
+
+@pytest.mark.parametrize("marked", [MARKED, "The slow test is test_cache."], ids=["marked", "released"])
+def test_a_reply_he_has_typed_past_with_newer_replies_drawn_is_never_appended_at_the_bottom(w, marked):
+    w.lines(*far_reply(marked))
+    w.draw("a5", 50)         # he asked three more things after it, and the screen drew a newer answer
+    assert settled(w) == ([], frozenset())
+    assert w.uuids(2) == ["h4", "a5"]
+    assert w.uuids(50) == ["h1", "a2", "r1", "h2", "a3", "h3", "a4", "h4", "a5"]       # it stays in its own place in history
+
+
+def test_a_reply_he_typed_past_with_nothing_newer_drawn_is_still_delivered(w):
+    w.lines(*far_reply("The slow test is test_cache."))
+    w.draw("a2", 3)                                                     # the screen has drawn nothing written after it
+    assert SSRC.owed(w.sess, w.projects, w.state, T0 + 60, {}) == {"r1"}
+    assert w.uuids(2) == ["h4", "a5", "r1"]
+
+
 # ---------- what the newest page does ----------
 
 def test_the_newest_page_puts_the_undrawn_reply_at_the_bottom_once(w):
