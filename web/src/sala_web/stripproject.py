@@ -1,6 +1,6 @@
 """The strip's rows as a pure calculation: `project(facts, now)` returns the rows of the "in progress" panel from facts alone.
 
-A row is a thing he asked for whose first answer his screen has not drawn yet. Nothing is stored and nothing is written: the same facts give the same rows, so a
+A row is a thing he asked for whose first answer his screen has not drawn yet (the panel leaves out the ones marked `answered`, below). Nothing is stored and nothing is written: the same facts give the same rows, so a
 restart gives the same rows. This module reads no file, no clock and no global, and imports nothing of the app. Only stripsource.py calls it; stripfacts.py reads the facts from the files.
 
 Facts: one dict of plain data. Times are epoch seconds (float). A fact dated after `now` is not known yet and is ignored, so one fact set can be asked at several
@@ -33,7 +33,10 @@ Row life, per message of his that has work launched in its turn (the state names
   open         work launched, no end yet ("received")
   working      some end came (or all did) and the turn that digests it has not replied yet
   deliver-now  all work ended, the digesting turn has replied (at or after the end, with words), no such reply is drawn, and the chat is free to draw it: the
-               chat's last message is his, a pre-answer, or none (the gate of chatcausal.py, read from the facts: his messages and the drawn replies)
+               chat's last message is his, a pre-answer, or none (the gate of chatcausal.py, read from the facts: his messages and the drawn replies). The
+               row says `answered` when nothing that grew from his message still runs (_still_running): the panel then lists no row for it (stripsource), drawn or
+               not. A reply that hands the work on (a turn that took in one of the ends launched more, not ended yet) is not the answer, and the row stays listed.
+               A reply written before the work ended (an acknowledgement, "handed to X") never makes a row `answered`
   answer-ready the same, but the chat's last message is a drawn answer: the reply is held and draws at his next message. Nothing is stored or sent. Held for
                HANDOFF_AFTER (24 h) or more, counted from the reply's time (not from the row's last change), the row says `due_handoff`
   delivered    any such reply is drawn (chat-rendered.log says so): the row is gone at once (no row is returned)
@@ -80,6 +83,7 @@ class Row:
     reply_head: str = ""        # deliver-now, answer-ready: the first HEAD_CHARS characters of the reply, one line, an ellipsis when cut ("" when the reply has no text fact)
     due_handoff: bool = False   # answer-ready: the reply has been held HANDOFF_AFTER or more (from the reply's time)
     sent: float | None = None   # when he sent the message (the time its bubble shows); unlike `since` it never moves with the state
+    answered: bool = False      # deliver-now, closed: the answer is written and nothing that grew from his message still runs, so the panel does not list the row
 
 
 def names_item(text: str) -> bool:
@@ -207,6 +211,8 @@ def project(facts: dict, now: float) -> list[Row]:
         row = _row(m, work, ends, replies, drawn, state, background, now, free)
         if row is None:
             continue
+        if row.state in (DELIVER_NOW, CLOSED) and row.answer:       # its reply is written; CLOSED: and the message is a day old
+            row = replace(row, answered=not _still_running(m.get("turn") or m.get("id"), work_of, ends))
         text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
         if text:
             rows.append(replace(row, text=text, sent=m.get("ts")))
@@ -306,6 +312,21 @@ def _aging(ts: float) -> float:
     while h - ts < KEEP_OPEN:
         h = math.nextafter(h, math.inf)
     return h
+
+
+def _still_running(turn, work_of, ends) -> bool:
+    """Whether work launched in `turn`, or in a turn where such work's end landed (and so on), has no end yet."""
+    todo, seen = [turn], set()
+    while todo:
+        t = todo.pop()
+        if t is None or t in seen:
+            continue
+        seen.add(t)
+        for w in work_of.get(t, ()):
+            if w["id"] not in ends:
+                return True
+            todo.append(ends[w["id"]].get("turn"))
+    return False
 
 
 def _row(m, work, ends, replies, drawn, state, background, now, free):

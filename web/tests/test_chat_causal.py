@@ -122,9 +122,9 @@ def test_a_notice_digesting_turn_draws_once_and_the_row_closes(w, monkeypatch):
     w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("The agent found a slow test.")))
     assert w.texts() == [ASK, "I handed that to an agent.", "The agent found a slow test."]
     assert w.texts().count("The agent found a slow test.") == 1
-    assert [(r["state"], r["why"]) for r in w.rows(30)] == [("deliver-now", "")]       # written, not drawn: an arrived row, and nothing to tap
+    assert w.rows(30) == []                                                        # answered: no row, though the screen has not drawn it
     w.draw("r1", 25)
-    assert [(r["state"], r["why"]) for r in w.rows(30)] == []   # drawn once: delivered, the row is gone
+    assert w.rows(30) == []
     assert w.texts().count("The agent found a slow test.") == 1
 
 
@@ -168,7 +168,8 @@ def test_a_reply_before_the_notice_in_its_own_turn_is_not_drawn_by_the_rule(w, m
 def test_a_digesting_reply_after_an_answer_is_held_until_the_owners_next_message(w, monkeypatch):
     w.lines(*two_works_then_another_question())
     assert w.texts() == [ASK, "I handed that to two agents.", OTHER, "Lima."]                  # rB waits: the chat's last message is an answer
-    assert [(r["state"], r["why"]) for r in w.rows(60)] == [("deliver-now", "")]                  # and the strip says so, with no tap
+    w.draw("a3", 22)                                                                          # the screen drew that answer
+    assert [(r["state"], r["why"]) for r in w.rows(60)] == [("answer-ready", "")]                 # and the strip says so, with no tap
     assert "ready" not in w.rows(60)[0] and "tapped" not in w.rows(60)[0]
     w.lines(*two_works_then_another_question(), user("h3", 40, "thanks"), assistant("a4", 41, say("You are welcome.")))
     assert w.texts() == [ASK, "I handed that to two agents.", OTHER, "Lima.", "B finished, so that is the whole answer.", "thanks", "You are welcome."]

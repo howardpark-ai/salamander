@@ -1,7 +1,7 @@
 """Hold and press (`chatcausal.held`, `chatcausal.press`, POST /api/chat/press, the answer-ready line of the strip), on made-up transcripts.
 
 Held here:
-  - the panel is always computed and the causal rule always on: a deliver-now row's reply is drawn with no setting to turn on;
+  - the panel is always computed and the causal rule always on: an answer that is free to draw is drawn with no setting to turn on, and has no row;
   - a held reply stays out of the chat, the panel says answer-ready with the reply's first words and its uuid, and a press draws the reply at the bottom of the chat
     without a byte added to the session's transcript (no turn is sent) and without a line in the session's outbox;
   - a press is not a delivery: the line stays until the chat-rendered log names the reply, then it is gone at once;
@@ -97,10 +97,10 @@ def two_rows_held():
 
 # ---------- the panel turns the rule on (gap d) ----------
 
-def test_the_panel_draws_a_deliver_now_reply_with_no_setting(w):
+def test_the_chat_draws_a_free_reply_with_no_setting(w):
     w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("The agent found a slow test.")))
     assert w.texts()[-1] == "The agent found a slow test."          # the deliver-now reply is drawn, with no setting to turn on
-    assert [r["state"] for r in w.rows(60)] == ["deliver-now"]
+    assert w.rows(60) == []
 
 
 # ---------- hold and press ----------
