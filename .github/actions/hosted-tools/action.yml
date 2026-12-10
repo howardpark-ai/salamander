@@ -28,6 +28,7 @@ runs:
         python-version: ${{ inputs.uv-python }}
         enable-cache: true
         cache-dependency-glob: web/uv.lock
+        ignore-nothing-to-cache: true   # a docs-only fast-check installs nothing, and the post step would fail on the missing cache folder
     - if: runner.environment == 'github-hosted' && inputs.tools != ''
       shell: bash
       env:
