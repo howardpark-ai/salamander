@@ -3,23 +3,30 @@
 
 Standard library only, no model call; run as `python3 -I -S jobalert.py <verb> …` by lib/job.sh.
 
-  alert failed UNIT   what systemd/sala-job-failed@.service runs when UNIT fails: drops the marker `failed/UNIT` in the state folder and posts ONE call,
+  alert failed UNIT   what systemd/sala-job-failed@.service runs when UNIT fails. The first failure of a user oneshot unit posts nothing: the marker
+                      `failed/UNIT` in the state folder says `retrying` and a transient timer (systemd-run) runs `alert retry UNIT` 5 minutes later. A failure
+                      while the marker says so, and any failure of a unit that is not run again (no_retry_reason), posts ONE call,
                       `client.py job-failed UNIT HOST TIME PROJECT` (TIME = when the failing run ended, ISO-8601 UTC with a Z; PROJECT = the unit's X-Project=
                       value, or a single `-` when it has none)
-  alert ok UNIT       what a job's ExecStopPost= runs after every run: nothing, unless the run succeeded (SERVICE_RESULT) and the marker exists; then it posts
-                      `client.py job-ok UNIT HOST TIME` (TIME = now) and removes the marker (a failed post keeps the marker: the next success tries again)
+  alert retry UNIT    what that timer runs: starts UNIT, only if the marker still says `retrying`
+  alert ok UNIT       what a job's ExecStopPost= runs after every run: nothing, unless the run succeeded (SERVICE_RESULT) and the marker exists. A marker that
+                      says `retrying` is removed and nothing is posted; after a posted failure it posts `client.py job-ok UNIT HOST TIME` (TIME = now) and
+                      removes the marker (a failed post keeps the marker: the next success tries again)
   set-alert NAME [--checkout DIR] [--quiet]   write the two lines (OnFailure=, ExecStopPost=) into an existing job's service file in git; prints what to commit
   (`sala job add` writes the same two lines into every new service: with_alert_lines)
 
-Both alert verbs fail soft: a missing or refusing client, a state folder that cannot be written, any error at all is one log line on stderr (the journal) and
+Which units are never run again is the machine's own table, ~/.config/salamander/job-flow.tsv (flow_refusal).
+
+The alert verbs fail soft: a missing or refusing client, a state folder that cannot be written, any error at all is one log line on stderr (the journal) and
 exit 0, so a failed post never fails the job or the template unit. No polling anywhere: the template starts only when a unit fails, and ExecStopPost= after a run.
 
 The stackshot client's verbs are named once, in CLIENT_VERBS: if stackshot renames them (or files them under `post`), change that line.
 
 Environment (the tests point these at a temporary tree): SALA_STATE_DIR, SALA_JOB_USER_DIR, SALA_JOB_SYSTEM_DIR, SALA_JOB_SYSTEMCTL, SALA_STACKSHOT_CLIENT /
-SALA_STACKSHOT_DIR (as for `sala job check`), SALA_UNIT_PROJECT_MAP (the project is written as the Schedules tab shows it).
+SALA_STACKSHOT_DIR (as for `sala job check`), SALA_UNIT_PROJECT_MAP (the project is written as the Schedules tab shows it), XDG_CONFIG_HOME (where
+job-flow.tsv is), SALA_JOB_SYSTEMD_RUN (systemd-run), SALA_JOB_RETRY_DELAY (5min; for tests only).
 """
-import os, re, socket, sys, time
+import fnmatch, os, re, shlex, socket, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)   # run with -I -S: the script's folder is not on the path by itself
@@ -27,11 +34,16 @@ sys.path.insert(0, HERE)   # run with -I -S: the script's folder is not on the p
 # the stackshot client's calls: the argv words after client.py for each kind. The one place to change when stackshot names them otherwise.
 CLIENT_VERBS = {"failed": ("job-failed",), "ok": ("job-ok",)}
 CLIENT_TIMEOUT = 30
+RETRY_DELAY = "5min"
+RETRYING = "retrying"   # the marker's third field while the one retry is waiting; a marker without it is a reported failure
+EX_CONFIG = 78          # sysexits: a script exits with it to say that another run is no use
+# what the retry's transient unit is handed, when set: it runs under the user manager's environment, not this one's
+RETRY_ENV = ("SALA_CONFIG", "SALA_STACKSHOT_CLIENT", "SALA_STACKSHOT_DIR", "SALA_UNIT_PROJECT_MAP", "XDG_CONFIG_HOME", "XDG_STATE_HOME")
 TEMPLATE = "sala-job-failed@.service"
 ONFAILURE_LINE = "OnFailure=sala-job-failed@%n.service"
 STOPPOST_LINE = "ExecStopPost=-%h/salamander/bin/salamander job alert ok %n"
 UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.@\\-]{0,200}$")   # a unit name: also the marker's file name, so no slash and no leading dot
-USAGE = {"alert": "usage: sala job alert failed UNIT | sala job alert ok UNIT   (run by systemd: OnFailure= and ExecStopPost=; docs/units.md)",
+USAGE = {"alert": "usage: sala job alert failed UNIT | sala job alert ok UNIT | sala job alert retry UNIT   (run by systemd: OnFailure=, ExecStopPost=, the retry's timer; docs/units.md)",
          "set-alert": "usage: sala job set-alert NAME [--checkout DIR] [--quiet]"}
 
 
@@ -134,49 +146,171 @@ def client_call(kind, unit, host, when, project="-"):
     return p.returncode, u.one_line(p.stdout + " " + p.stderr if p.returncode == 0 else p.stderr or p.stdout)[:200]
 
 
-def alert_failed(unit):
-    u = uj()
-    host, when, project = socket.gethostname(), failed_at(unit), project_of(unit)
-    c = u.client_path()
-    if not c or not os.path.isfile(c):
-        log("%s failed at %s: no stackshot client.py on this box, nothing posted" % (unit, when))
-        return
+def read_marker(unit):
+    """The unit's marker as [time, project] or [time, project, RETRYING]; None when there is none. One that cannot be read counts as a reported failure."""
+    m = marker_path(unit)
+    if not os.path.isfile(m):
+        return None
+    try:
+        with open(m, encoding="utf-8") as f:
+            return f.readline().rstrip("\n").split("\t")
+    except (OSError, UnicodeError):
+        return []
+
+
+def is_retrying(marker):
+    return marker is not None and marker[2:3] == [RETRYING]
+
+
+def write_marker(unit, *fields):
+    """→ True when written; a failure to write is logged."""
     m = marker_path(unit)
     try:
         os.makedirs(os.path.dirname(m), exist_ok=True)
-        with open(m, "w", encoding="utf-8") as f:   # what a person looking needs to know: when it failed, and under which project
-            f.write("%s\t%s\n" % (when, project))
-    except OSError as e:   # no marker means the next success cannot close the item; the failure is still posted
-        log("%s: the marker %s could not be written (%s)" % (unit, u.tilde(m), e.strerror or type(e).__name__))
-    rc, said = client_call("failed", unit, host, when, project)
+        with open(m, "w", encoding="utf-8") as f:   # what a person looking needs to know: when it failed, under which project, and whether a retry is waiting
+            f.write("\t".join(fields) + "\n")
+        return True
+    except OSError as e:
+        log("%s: the marker %s could not be written (%s)" % (unit, uj().tilde(m), e.strerror or type(e).__name__))
+        return False
+
+
+def remove_marker(unit):
+    try:
+        os.unlink(marker_path(unit))
+    except OSError:
+        pass
+
+
+def flow_path():
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config"), "salamander", "job-flow.tsv")
+
+
+def flow_refusal(unit):
+    """Why the exceptions table says UNIT is not run again, or '' when it may be. A line is `unit-pattern<TAB>retry 0|1<TAB>why<TAB>why in Korean`; the first
+    pattern (fnmatch) that matches the unit's name wins, and no file or no match means one retry. A table that is there but cannot be read refuses every unit:
+    it may name this one as unsafe to run twice."""
+    path = flow_path()
+    shown = uj().tilde(path)
+    try:
+        with open(path, encoding="utf-8-sig") as f:
+            lines = f.read().split("\n")
+    except (OSError, UnicodeError) as e:
+        if isinstance(e, FileNotFoundError) and not os.path.islink(path):   # a link to nothing is a table that cannot be read
+            return ""
+        return "%s cannot be read: %s" % (shown, type(e).__name__)
+    for n, line in enumerate(lines, 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        cols = [c.strip() for c in line.split("\t")]
+        if len(cols) < 2 or not cols[0] or cols[1] not in ("0", "1"):   # the two why columns are for people: their absence does not undo a 0
+            log("warning: %s line %d skipped: not a unit pattern, a tab, then 0 or 1" % (shown, n))
+            continue
+        if fnmatch.fnmatchcase(unit, cols[0]):
+            if cols[1] == "1":
+                return ""
+            why = cols[2] if len(cols) > 2 else ""
+            return "%s line %d says retry 0%s" % (shown, n, ": " + why if why else "")
+    return ""
+
+
+def no_retry_reason(unit):
+    """Why a first failure of UNIT is posted at once, or '' when UNIT gets one more run first."""
+    u = uj()
+    p = u.run(u.systemctl_argv("--user", "show", "-p", "LoadState", "-p", "Type", "-p", "ExecMainStatus", unit), 10)
+    if p.returncode != 0:
+        return "the user manager did not answer about it"
+    got = dict(l.split("=", 1) for l in p.stdout.splitlines() if "=" in l)
+    if got.get("LoadState") != "loaded":
+        return "it is not a user unit"
+    if got.get("Type") != "oneshot":
+        return "it is not Type=oneshot"
+    if got.get("ExecMainStatus") == str(EX_CONFIG):
+        return "it exited %d: another run is no use" % EX_CONFIG
+    return flow_refusal(unit)
+
+
+def schedule_retry(unit, delay):
+    """One `alert retry UNIT` after the delay, as a transient user timer. → '' when scheduled, else why not."""
+    u = uj()
+    argv = shlex.split(os.environ.get("SALA_JOB_SYSTEMD_RUN") or "systemd-run")
+    argv += ["--user", "--quiet", "--collect", "--on-active=" + delay, "--timer-property=AccuracySec=1s", "--description=Run %s once more after its failure" % unit]
+    argv += ["--setenv=%s=%s" % (k, os.environ[k]) for k in RETRY_ENV if k in os.environ]
+    argv += ["--", os.path.join(os.path.dirname(HERE), "bin", "salamander"), "job", "alert", "retry", unit]
+    p = u.run(argv, 30)
+    return "" if p.returncode == 0 else "systemd-run did not schedule it, exit %s: %s" % (p.returncode, u.one_line(p.stderr)[:200])
+
+
+def post_failed(unit, when, project):
+    """Mark the failure as reported and post it."""
+    write_marker(unit, when, project)   # no marker means the next success cannot close the item; the failure is still posted
+    rc, said = client_call("failed", unit, socket.gethostname(), when, project)
     if rc != 0:
         log("%s failed at %s: the post to stackshot did not go (client exit %s%s)" % (unit, when, rc, ": " + said if said else ""))
     else:   # the journal is where a person looks: was an item filed, and which
         log("%s failed at %s: stackshot answered: %s" % (unit, when, said or "nothing"))
 
 
+def alert_failed(unit):
+    u = uj()
+    when, project = failed_at(unit), project_of(unit)
+    c = u.client_path()
+    if not c or not os.path.isfile(c):
+        log("%s failed at %s: no stackshot client.py on this box, nothing posted" % (unit, when))
+        return
+    if read_marker(unit) is None:   # a first failure; with a marker, the retry failed too, or the failure is reported already
+        why = no_retry_reason(unit)
+        if not why:
+            delay = os.environ.get("SALA_JOB_RETRY_DELAY") or RETRY_DELAY
+            # the marker first: the timer starts the unit only when it finds `retrying`
+            why = schedule_retry(unit, delay) if write_marker(unit, when, project, RETRYING) else "the marker could not be written"
+            if not why:
+                log("%s failed at %s: it runs once more in %s, nothing posted yet" % (unit, when, delay))
+                return
+        log("%s failed at %s: no retry, posting now (%s)" % (unit, when, why))
+    post_failed(unit, when, project)
+
+
+def alert_retry(unit):
+    u = uj()
+    marker = read_marker(unit)
+    if not is_retrying(marker):
+        log("%s: not run again, it has succeeded or its failure was posted since" % unit)
+        return
+    p = u.run(u.systemctl_argv("--user", "start", "--no-block", unit), 30)
+    if p.returncode == 0:
+        log("%s: started once more" % unit)
+        return
+    log("%s: the retry did not start, posting now (systemctl exit %s: %s)" % (unit, p.returncode, u.one_line(p.stderr)[:200]))
+    post_failed(unit, marker[0], marker[1])
+
+
 def alert_ok(unit):
     if os.environ.get("SERVICE_RESULT", "success") != "success":   # ExecStopPost= also runs after a failed run: that one is the template's
         return
-    m = marker_path(unit)
-    if not os.path.isfile(m):
+    marker = read_marker(unit)
+    if marker is None:
+        return
+    if is_retrying(marker):
+        remove_marker(unit)
+        log("%s succeeded after one failure: nothing posted" % unit)
         return
     rc, said = client_call("ok", unit, socket.gethostname(), iso_z())
     if rc != 0:
         log("%s succeeded after a failure: the post to stackshot did not go (client exit %s%s); the marker stays, the next success tries again" % (unit, rc, ": " + said if said else ""))
         return
-    try:
-        os.unlink(m)
-    except OSError:
-        pass
+    remove_marker(unit)
+
+
+ALERT_VERBS = {"failed": alert_failed, "ok": alert_ok, "retry": alert_retry}
 
 
 def cmd_alert(args):
-    if len(args) != 2 or args[0] not in ("failed", "ok") or not UNIT_RE.match(args[1]) or ".." in args[1]:
+    if len(args) != 2 or args[0] not in ALERT_VERBS or not UNIT_RE.match(args[1]) or ".." in args[1]:
         print(USAGE["alert"], file=sys.stderr)
         return 2
     try:
-        (alert_failed if args[0] == "failed" else alert_ok)(args[1])
+        ALERT_VERBS[args[0]](args[1])
     except Exception as e:   # fail soft: whatever went wrong, the job and the template unit do not fail for it
         log("%s %s: %s: %s" % (args[0], args[1], type(e).__name__, e))
     return 0
@@ -248,7 +382,7 @@ def main(argv):
         return cmd_alert(argv[1:])
     if verb == "set-alert":
         return cmd_set_alert(argv[1:]) or 0
-    print("usage: sala job alert failed|ok UNIT | sala job set-alert NAME …  (sala job --help)", file=sys.stderr)
+    print("usage: sala job alert failed|ok|retry UNIT | sala job set-alert NAME …  (sala job --help)", file=sys.stderr)
     return 2
 
 

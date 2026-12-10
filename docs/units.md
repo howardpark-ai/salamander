@@ -71,7 +71,7 @@ relaunched pane included, would inherit the lane; its own model calls take `SALA
 | `sala-bg-agents.service` | `systemd/` | every 10 min (`OnBootSec=5min`, `OnUnitActiveSec=10min`) | `none` | `salamander bg-agents` ([bg-agents.md](bg-agents.md)): reads the want list and starts the background agent of at most one project a run, then records it; it makes no model call itself (the agent it starts runs on its own lane). Off unless `SALA_BGAGENTS=on` in the config: off prints one line, exits 0 and reads, writes and starts nothing. Installed by `sala job relink sala-bg-agents` after the deploy |
 | `machine-follow.service` | `systemd/` | every 10 min (`machine-follow.timer`) and when `machine-follow.path` fires | `none` | `lib/machine-follow.py` (the dispatcher, no `--host`): fingerprints what the machines follow, starts `machine-follow@<hostname>.service` with `systemctl --user start --no-block` for each machine that is due and has no instance running, then exits (`TimeoutStartSec=5min`); no model call. The unit names have no `sala-` prefix on purpose (*machine-follow*, below); a unit linked by hand like `sala-cipoll.service` |
 | `machine-follow@.service` | `systemd/` | none (a template, started by the dispatcher) | `none` | `lib/machine-follow.py --host %i`: one machine's follow, its step run with its own timeout (the data file); `TimeoutStartSec=3h`, above the largest step plus the settle wait; no `[Install]`, never enabled; no model call |
-| `sala-job-failed@.service` | `systemd/` | none (a template: a job's `OnFailure=` starts `sala-job-failed@<the failing unit>.service`) | `none` | `sala job alert failed %i` (`lib/jobalert.py`): drops the marker `failed/<unit>` in the state folder and makes one stackshot call, `client.py job-failed`; no model call, no polling ([below](#a-failed-run-reaches-stackshot)) |
+| `sala-job-failed@.service` | `systemd/` | none (a template: a job's `OnFailure=` starts `sala-job-failed@<the failing unit>.service`) | `none` | `sala job alert failed %i` (`lib/jobalert.py`): at a first failure schedules one more run of the unit; at the second, or at once for a unit that is not run again, drops the marker `failed/<unit>` in the state folder and makes one stackshot call, `client.py job-failed`; no model call, no polling ([below](#a-failed-run-reaches-stackshot)) |
 | `machine-follow.path` | `systemd/` | triggers `machine-follow.service` | `none` | `PathChanged=` on `~/stackshot/.git/refs/heads/main`, `~/salamander/.git/refs/heads/main`, `~/.bun/install/global/bun.lock` and `~/.local/bin/claude`: a deploy, a knowledge-base install or a CLI update on the driving machine |
 | `machine-follow.timer` | `systemd/` | `OnBootSec=5min`, then every 10 min after the last start | `none` | the fallback for a missed path event and the refresh a machine with `catch_up_minutes` gets |
 
@@ -265,7 +265,7 @@ systemctl --user enable --now sala-unit-gaps.path`.
 
 ## A failed run reaches stackshot
 
-A scheduled job that fails tells stackshot once, and its next success closes the report. systemd does the telling: no timer and no poll watches the jobs.
+A scheduled job that fails is run once more. If it fails again, stackshot is told, and the job's next success closes the report. systemd does the telling: no poll watches the jobs.
 
 ```
 [Unit]                                    # of the job's service file
@@ -275,8 +275,13 @@ ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
 ```
 
 - **A failed run** (any non-success: exit code, signal, timeout) starts the template `systemd/sala-job-failed@.service` for that unit. It runs
-  `sala job alert failed UNIT`, which does two things: it writes the marker `failed/UNIT` in sala's state folder (`~/.local/state/salamander/`, so
-  `~/.local/state/salamander/failed/UNIT`: one line, the time of the failing run and the project), and it posts ONE call to stackshot's client
+  `sala job alert failed UNIT`.
+- **The first failure is not reported.** The marker `failed/UNIT` in sala's state folder (`~/.local/state/salamander/failed/UNIT`) gets one line, the time
+  of the failing run, the project and the word `retrying`, and `systemd-run --user --on-active=5min --collect` schedules `sala job alert retry UNIT`.
+  That starts the unit only if the marker still says `retrying`, so a success in between (the next timer run, a run by hand) cancels the retry. A
+  success while the marker says `retrying` removes it and posts nothing. If the retry cannot be started when its time comes, the failure is posted then.
+  A restart of the machine drops the waiting retry; the marker stays, so the unit's next run either clears it or reports the failure.
+- **A second failure** (the retry, or the next timer run, while the marker says `retrying`) rewrites the marker without that word and posts ONE call to stackshot's client
   (the client is found as for `sala job check`: `SALA_STACKSHOT_CLIENT`, else `SALA_STACKSHOT_DIR/stackshot/fleet/client.py`, else `~/stackshot/stackshot/fleet/client.py`; the client holds the box's token, sala never reads it):
 
   ```
@@ -285,11 +290,29 @@ ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
 
   `<unit>` is the unit's name as systemd gives it (`nightly.service`), `<host>` the box's hostname, the time is `ExecMainExitTimestamp` of the unit (else `StateChangeTimestamp`, else now)
   as `2026-11-23T01:58:38Z`, and `<project>` is the unit's `X-Project=` as the Schedules tab shows it (`SALA_UNIT_PROJECT_MAP` applied), or a single `-` for a unit with none or one that is
-  not `scope/project`: stackshot files that under the general builder. A job that fails again posts again (one call per failing run); stackshot dedups.
+  not `scope/project`: stackshot files that under the general builder. A job that keeps failing posts again (one call per failing run, with no further retry); stackshot dedups.
 - **A successful run** runs `sala job alert ok UNIT` through `ExecStopPost=`. It does nothing, in no python, unless the marker `failed/UNIT` exists: a one-minute timer's green runs post
-  nothing. With the marker (and `$SERVICE_RESULT` = `success`: `ExecStopPost=` also runs after a failed run, and that one is the template's) it posts
+  nothing. With the marker of a reported failure (and `$SERVICE_RESULT` = `success`: `ExecStopPost=` also runs after a failed run, and that one is the template's) it posts
   `client.py job-ok <unit> <host> <ISO-Z time of the success>` and removes the marker. A post that did not go keeps the marker, so the next success tries again.
-- **Fails soft.** Both calls end in exit 0 whatever happens (no client on the box, a client without the verb, a refusal, a timeout, an unwritable state folder): one line on stderr
+- **Not run again: posted at the first failure.**
+  - a system unit;
+  - a unit that is not `Type=oneshot`;
+  - a run that exited with status 78 (`EX_CONFIG` of sysexits): a script exits with it to say that another run is no use;
+  - a unit that the exceptions table below gives `0`, or any unit while that table cannot be read;
+  - a retry that could not be scheduled.
+- **The exceptions table** is `~/.config/salamander/job-flow.tsv` (under `$XDG_CONFIG_HOME` when set), one per machine and not part of this repo. It names the
+  jobs that must not run twice, one a line, four fields separated by one tab: a unit name pattern (shell wildcards, matched against the whole unit name),
+  `0` (never run again) or `1` (run again), why in English, why in Korean. `#` starts a comment line; blank lines are skipped. The first line that matches wins;
+  with no file, or no matching line, a unit is run once more. A line without a pattern, a tab and `0` or `1` is skipped with a warning in the journal.
+
+  ```
+  # unit-pattern<TAB>retry<TAB>why<TAB>why in Korean
+  send-*.service	0	sends mail: a second run sends it twice	(the same, in Korean)
+  ```
+- **The journal** of `sala-job-failed@UNIT.service` has one line for each decision: the retry is scheduled, there is none and why, or the failure was posted
+  and what stackshot answered. The line that says the retry was started is in the journal of the transient unit that `systemd-run` made.
+- **Why not `Restart=`.** systemd's `Restart=` has no count of retries, and `StartLimitBurst=` counts timer starts and starts by hand too.
+- **Fails soft.** All three verbs end in exit 0 whatever happens (no client on the box, a client without the verb, a refusal, a timeout, an unwritable state folder): one line on stderr
   (the journal of the unit), never a failed job or a failed template unit. `ExecStopPost=` and the template's `ExecStart=` carry a `-` as well.
 - **The contract** with stackshot is interface 36 of [stackshot-contracts.md](stackshot-contracts.md).
 - **The names are in one place.** The client's two verbs are `CLIENT_VERBS` in `lib/jobalert.py`; a rename on stackshot's side is that one line. (`job-failed` and
