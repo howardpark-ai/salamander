@@ -16,11 +16,16 @@
 # path with a space, an empty diff, a missing base or head, bad arguments, and garbage bytes for the judgment: all fast=false but the
 # allowed ones. css_balance.py (the brace check of the fast-check job) over balanced and unbalanced text.
 # tests.yml's own line that sets `-j` for a suites-shard job, run with a stand-in nproc: two per CPU, never more than 8.
+# suite-slot.sh (how many suites-shard jobs run their suites at once on one machine), with a stand-in nproc and a slot folder of its
+# own: one slot per 10 CPUs and at least one; more jobs than slots never run together; a killed holder and a process a job leaves behind
+# free the slot; past the wait limit a job runs anyway; the exit status is the command's; tests.yml runs its suites through it.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
 export HOME=$(mktemp -d); mkdir -p "$HOME/bin"; export PATH="$HOME/bin:$PATH"
-trap 'rm -rf "$HOME"' EXIT
+exec 8< "$HOME"; flock -n 8 2>/dev/null   # systemd-tmpfiles' ageing skips a directory held with flock
+SLOT_PIDS=()   # what the suite-slot.sh checks start, by PID: ended here when a check failed before ending it itself
+trap 'for p in ${SLOT_PIDS[@]+"${SLOT_PIDS[@]}"}; do kill "$p" 2>/dev/null; done; rm -rf "$HOME"' EXIT
 CHANGED="$ROOT/.github/scripts/changed.sh"
 
 echo "== changed.sh"
@@ -383,6 +388,80 @@ for c in "2 4" "4 8" "21 8"; do
     got=$(nproc() { echo "$cpus"; }; eval "$jline" >/dev/null; echo "${j[1]-}")
     [ "$got" = "$want" ] && ok "suites-shard: $cpus CPUs → -j $want" || bad "suites-shard: $cpus CPUs → -j ${got:-<none>}, want $want"
 done
+
+echo "== suite-slot.sh: how many suites-shard jobs run their suites at once on one machine"
+SLOT="$ROOT/.github/scripts/suite-slot.sh"
+SL="$HOME/slot"; mkdir -p "$SL/bin"
+printf '#!/bin/sh\necho "${FAKE_NPROC:?}"\n' > "$SL/bin/nproc"; chmod +x "$SL/bin/nproc"
+# <cpus> <slot folder> <command…>: the script as a job runs it, with a stand-in nproc and never the machine's own slot folder (this job holds a slot there)
+slot() { local cpus=$1 dir=$2; shift 2; PATH="$SL/bin:$PATH" FAKE_NPROC=$cpus SUITE_SLOT_DIR=$dir SUITE_SLOT_POLL_S=0.1 bash "$SLOT" "$@"; }
+# a job that marks itself in <folder> and stays until <folder>/go exists (90 s at most, so a failed run leaves nothing spinning)
+cat > "$SL/job.sh" <<'JOB'
+: > "$1/in.$$"
+for _ in $(seq 1800); do [ -e "$1/go" ] && break; sleep 0.05; done
+rm -f "$1/in.$$"; : > "$1/done.$$"
+JOB
+count() { find "$1" -maxdepth 1 -name "$2.*" 2>/dev/null | wc -l; }
+
+for c in "4 1" "6 1" "19 1" "20 2" "21 2" "40 4"; do
+    read -r cpus want <<<"$c"
+    sd="$SL/cpus$cpus"; mkdir -p "$sd"
+    for i in $(seq 1 $((want + 2))); do slot "$cpus" "$sd/locks" bash "$SL/job.sh" "$sd" > "$sd/out$i" 2>&1 & SLOT_PIDS+=("$!"); done
+    # every job has either started or said it waits
+    waitfor '[ $(( $(count "$sd" in) + $(grep -l "waiting" "$sd"/out* 2>/dev/null | wc -l) )) -ge $((want + 2)) ]' 10
+    got=$(count "$sd" in)
+    [ "$got" = "$want" ] && ok "suite-slot: $cpus CPUs → $want of $((want + 2)) jobs run, the rest wait" || bad "suite-slot: $cpus CPUs → $got jobs run at once, want $want: $(cat "$sd"/out* | paste -sd'|')"
+    : > "$sd/go"
+    waitfor '[ "$(count "$sd" done)" = $((want + 2)) ]' 10
+    [ "$(count "$sd" done)" = $((want + 2)) ] && ok "suite-slot: $cpus CPUs → every waiting job ran once a slot was free" || bad "suite-slot: $cpus CPUs → $(count "$sd" done) of $((want + 2)) jobs ran: $(cat "$sd"/out* | paste -sd'|')"
+    cat "$sd"/out* | grep -qE 'after waiting [0-9]+s' && ok "suite-slot: $cpus CPUs → a job that waited says for how long" || bad "suite-slot: no waited time: $(cat "$sd"/out* | paste -sd'|')"
+done
+
+# 8 jobs for 2 slots, each counting who is inside while it is: the count never passes 2
+sd="$SL/many"; mkdir -p "$sd"
+cat > "$SL/count.sh" <<'JOB'
+: > "$1/in.$$"
+find "$1" -maxdepth 1 -name 'in.*' | wc -l >> "$1/seen"
+sleep 0.2
+rm -f "$1/in.$$"
+JOB
+many=()
+for i in $(seq 1 8); do slot 21 "$sd/locks" bash "$SL/count.sh" "$sd" > "$sd/out$i" 2>&1 & many+=("$!"); SLOT_PIDS+=("$!"); done
+for p in "${many[@]}"; do wait "$p"; done
+peak=$(sort -n "$sd/seen" 2>/dev/null | tail -1); ran=$(grep -c . "$sd/seen" 2>/dev/null)
+[ "$ran" = 8 ] && [ "${peak:-9}" -le 2 ] && ok "suite-slot: 8 jobs, 2 slots: all ran, never more than 2 at once" || bad "suite-slot: 8 jobs, 2 slots: ran=$ran peak=$peak"
+
+slot 4 "$SL/rc" bash -c 'exit 7' >/dev/null 2>&1; rc=$?
+[ "$rc" = 7 ] && ok "suite-slot: the command's exit status is the job's" || bad "suite-slot: exit status $rc, want 7"
+
+# the next job on a one-slot machine: it must get the slot itself, not run because its wait ran out
+free_at_once() {  # <slot folder> <label>
+    local out; out=$(SUITE_SLOT_WAIT_S=8 slot 4 "$1" echo ran 2>&1)
+    [[ $out == *ran* && $out != *"running anyway"* && $out != *waiting* ]] && ok "suite-slot: $2" || bad "suite-slot: $2: $(paste -sd'|' <<<"$out")"
+}
+
+sd="$SL/killed"; mkdir -p "$sd"
+slot 4 "$sd/locks" bash -c 'echo $$ > "$1/child"; exec sleep 30' _ "$sd" >/dev/null 2>&1 & holder=$!; SLOT_PIDS+=("$holder")
+waitfor '[ -s "$sd/child" ]' 10; child=$(cat "$sd/child"); SLOT_PIDS+=("$child")
+# `slot` is a shell function, so $! is the subshell around the script; the script is the command's parent
+script=$(ps -o ppid= -p "$child" | tr -d ' '); SLOT_PIDS+=("$script")
+out=$(SUITE_SLOT_WAIT_S=1 slot 4 "$sd/locks" echo ran 2>&1)
+[[ $out == *waiting* && $out == *"running anyway"* && $out == *ran* ]] && kill -0 "$child" 2>/dev/null \
+    && ok "suite-slot: past the wait limit the job runs anyway, and says so" || bad "suite-slot: wait limit: $(paste -sd'|' <<<"$out")"
+kill -9 "$script"; wait "$holder" 2>/dev/null
+free_at_once "$sd/locks" "a holder killed with SIGKILL frees its slot, while the command it left behind still runs"
+kill "$child" 2>/dev/null
+
+sd="$SL/leftover"; mkdir -p "$sd"
+slot 4 "$sd/locks" bash -c 'sleep 30 >/dev/null 2>&1 & echo $! > "$1/child"' _ "$sd" >/dev/null 2>&1
+child=$(cat "$sd/child"); SLOT_PIDS+=("$child")
+free_at_once "$sd/locks" "a process the command leaves behind does not keep the slot"
+kill -0 "$child" 2>/dev/null && ok "suite-slot: (that process was still running)" || bad "suite-slot: the leftover process had ended, so the check above proved nothing"
+kill "$child" 2>/dev/null
+
+n=$(grep -cE '^ +.*bash tests/run\.sh "\$\{j\[@\]\}"' "$ROOT/.github/workflows/tests.yml")
+held=$(grep -cE 'bash \.github/scripts/suite-slot\.sh bash tests/run\.sh "\$\{j\[@\]\}"' "$ROOT/.github/workflows/tests.yml")
+[ "$n" = 2 ] && [ "$held" = 2 ] && ok "tests.yml: both ways a suites-shard job runs its suites go through suite-slot.sh" || bad "tests.yml: $held of $n suite runs go through suite-slot.sh"
 
 echo "== hosted-tools (a run that installs nothing must not fail at cleanup)"
 # a docs-only fast-check never runs `uv sync`, so setup-uv's post step finds no cache folder and, without this input, fails the job
