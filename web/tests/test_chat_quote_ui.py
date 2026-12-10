@@ -114,6 +114,93 @@ def test_the_button_shows_in_the_chat_session_view_too(served, browser, monkeypa
     assert browser.evaluate(RECT)["cls"] == "quote-btn"
 
 
+# ── a triple click on a reply's last line ────────────────────────────────────
+# A triple click ends its selection at the start of the next drawn block, which for a reply's last line is outside the
+# reply. What lies between can hold text that is not drawn: the reply's footer (hidden unless Advanced is on) or a tool
+# call (hidden unless tool calls are shown).
+FOOTER = "\n\nWrite-up: not needed.\nBoard: nothing open."
+LAST_LINES = {   # the reply's text, the element its last line is in, that line
+    "paragraph": ("Intro paragraph.\n\nClosing paragraph of the reply.", "p:last-child", "Closing paragraph of the reply."),
+    "list-item": ("Intro paragraph.\n\n- first item\n- last item of the reply.", "li:last-child", "last item of the reply."),
+    "code-block": ("Run this:\n\n```\necho one\necho two\n```", "pre", "echo two"),
+}
+# a point on the last drawn line of an element, the element scrolled to the middle of the screen
+LAST_LINE_POINT = """(() => { const e = document.querySelector(%s); e.scrollIntoView({ block: 'center' });
+  const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT); let n, last;
+  while ((n = w.nextNode())) if (n.textContent.trim()) last = n;
+  const r = document.createRange(); r.selectNodeContents(last);
+  const q = [...r.getClientRects()].filter((c) => c.width > 1).pop();
+  return [q.left + 10, q.top + q.height / 2]; })()"""
+
+
+def open_thread(browser, served, monkeypatch, *messages) -> None:
+    """messages: (uuid, role, blocks), a str for blocks being one text block."""
+    lines = ""
+    for uuid, role, blocks in messages:
+        blocks = [{"type": "text", "text": blocks}] if isinstance(blocks, str) else blocks
+        extra = {"human": True} if role == "user" else {"model": "claude-opus-5-5"}
+        lines += transcript_line(role, blocks, uuid, **extra)
+    transcript_file(served).write_text(lines)
+    open_page(browser, served, monkeypatch, DESKTOP)
+    assert wait_for(browser, "!!document.querySelector('[data-uuid=\"%s\"] .actions')" % messages[-1][0], 10.0)
+
+
+def triple_click(browser, selector: str) -> str:
+    """Three real mouse clicks on the element's last line; returns the selected text, less its closing newlines."""
+    browser.evaluate(LAST_LINE_POINT % json.dumps(selector))
+    time.sleep(0.5)   # the chat may still be moving to its end
+    x, y = browser.evaluate(LAST_LINE_POINT % json.dumps(selector))
+    for n in (1, 2, 3):
+        for kind in ("mousePressed", "mouseReleased"):
+            browser.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, "button": "left", "clickCount": n})
+    time.sleep(0.5)   # the second click's word already shows a button; wait for the third click's selection event
+    return browser.evaluate("getSelection().toString().replace(/\\n+$/, '')")
+
+
+@pytest.mark.parametrize("footer", [pytest.param("", id="no-footer"), pytest.param(FOOTER, id="hidden-footer")])
+@pytest.mark.parametrize("kind", list(LAST_LINES))
+@pytest.mark.parametrize("which", ["older", "newest"])
+def test_a_triple_click_on_a_replys_last_line_offers_a_quote(served, browser, monkeypatch, which, kind, footer):
+    reply, element, line = LAST_LINES[kind]
+    messages = [("q-1", "user", USER), ("q-2", "assistant", reply + footer)]
+    if which == "older":
+        messages += [("q-3", "user", "Next question"), ("q-4", "assistant", "Next answer.")]
+    open_thread(browser, served, monkeypatch, *messages)
+    assert triple_click(browser, f'[data-uuid="q-2"] .md:not(.footer) {element}') == line
+    assert wait_for(browser, f"!!document.querySelector({json.dumps(BTN)})", 5.0)
+    tap(browser)
+    assert composer_is(browser, f"> {line}\n"), browser.evaluate(COMPOSER)
+
+
+def test_a_triple_click_offers_a_quote_when_a_hidden_tool_call_follows_the_text(served, browser, monkeypatch):
+    blocks = [{"type": "text", "text": "I will look it up."},
+              {"type": "tool_use", "id": "t-1", "name": "Bash", "input": {"command": "ls"}}]
+    open_thread(browser, served, monkeypatch, ("q-1", "user", USER), ("q-2", "assistant", blocks))
+    assert browser.evaluate("getComputedStyle(document.querySelector('[data-uuid=\"q-2\"] details.tool')).display") == "none"
+    assert triple_click(browser, '[data-uuid="q-2"] .md p') == "I will look it up."
+    assert wait_for(browser, f"!!document.querySelector({json.dumps(BTN)})", 5.0)
+
+
+def test_a_triple_click_on_a_users_last_line_offers_no_quote(served, browser, monkeypatch):
+    open_thread(browser, served, monkeypatch, ("q-1", "user", "First line\nlast line of mine"),
+                ("q-2", "assistant", "An answer." + FOOTER))
+    assert triple_click(browser, '[data-uuid="q-1"] .bubble') == "last line of mine"
+    time.sleep(0.5)
+    assert browser.evaluate(f"!document.querySelector({json.dumps(BTN)})")
+
+
+@pytest.mark.parametrize("end", ["q-3", "q-4"], ids=["into-the-next-question", "into-the-next-reply"])
+def test_a_selection_that_runs_into_another_message_offers_no_quote(served, browser, monkeypatch, end):
+    open_thread(browser, served, monkeypatch, ("q-1", "user", USER), ("q-2", "assistant", "First answer." + FOOTER),
+                ("q-3", "user", "Next question"), ("q-4", "assistant", "Next answer."))
+    text = browser.evaluate("""(() => { const text = (s) => document.createTreeWalker(document.querySelector(s), NodeFilter.SHOW_TEXT).nextNode();
+  const a = text('[data-uuid="q-2"] .md p'), b = text('[data-uuid="%s"] :is(.md p, .bubble)');
+  getSelection().setBaseAndExtent(a, 0, b, 4); return getSelection().toString(); })()""" % end)
+    assert text.startswith("First answer.") and text.endswith("Next")
+    time.sleep(0.5)
+    assert browser.evaluate(f"!document.querySelector({json.dumps(BTN)})")
+
+
 # ── the composer text ────────────────────────────────────────────────────────
 def test_a_tap_on_an_empty_composer_puts_the_quote_at_its_end_and_sends_nothing(served, browser, monkeypatch):
     open_reply(browser, served, monkeypatch, DESKTOP)
