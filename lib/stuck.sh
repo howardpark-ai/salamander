@@ -34,6 +34,7 @@ sq_read() {
     [[ $tail2 =~ $SALA_CHOICE_FOOTER_RE ]] && hit=1
     screen=${screen%$'\n'}
     [ "$hit" = 1 ] || return 1   # pane_prompt's own test first: python runs only for a pane that shows one
+    exit_dialog_in <<< "$screen" && return 1   # the CLI's "Background work is running" dialog is no question for the owner: sq_exit_dialog answers it
     printf '%s\n' "$screen" | RE="$SALA_PROMPT_RE" FRE="$SALA_CHOICE_FOOTER_RE" python3 -c "$SALA_SCRUB_PY"'
 import hashlib, os, re, sys
 pat = re.compile(os.environ["RE"]); ask = re.compile(r"Do you want to|\?\s*$|Press Enter|Any key to continue|Switch model|Send feedback|Draft preview|quality survey|Feedback drafts|unsent feedback draft")
@@ -61,6 +62,36 @@ head = lines[: (q + 1) if q is not None else 1]
 summary = scrub(" · ".join(head))
 if len(summary) > 200: summary = summary[:199] + "…"
 print(hashlib.sha1(scrub("\n".join(lines)).encode()).hexdigest()[:16] + "\t" + summary.replace("\t", " "))'
+}
+# sq_exit_dialog <session> <key prefix> <pane> → 0 when the pane shows the CLI's "Background work is running" dialog (common.sh, THE EXIT DIALOG),
+# which is sala's own to answer and never a question for the owner: it is what a /exit typed by a relaunch (recycle, revive, a lane or model
+# move) opens in a session with a background shell, monitor or subagent. A relaunch answers it within SALA_EXIT_WAIT seconds (revive.sh exit_wait);
+# one still on the screen SALA_EXIT_DIALOG_AFTER seconds after a tick first saw it (default 60, so the second tick) is one that answer missed,
+# and the watch sends Esc, the dialog's "Stay": no work is stopped, the session carries on, and the relaunch is tried again once the work is
+# done (the deferred list). "Move to background and exit" is not chosen: it ends the claude with its work handed to the background, which a
+# relaunch that resumes the session over it cannot count on. A pane someone is attached to (pane_watched) is left alone: that person is
+# answering it. Nothing is posted and no board row opens. Esc is sent again at each tick the dialog is still there.
+: "${SALA_EXIT_DIALOG_AFTER:=60}"
+sq_exit_dialog() {
+    local sess=$1 k=$2 pane=$3 now since tsess
+    pane_exit_dialog "$pane" || return 1
+    _now_r now; sq_get_r since "$k.exitdlg"
+    if [ -z "$since" ]; then
+        [ "$SQ_DRY" = 1 ] && { echo "$sess: shows the exit dialog (Background work is running); sala answers it with Esc if it is still there after $SALA_EXIT_DIALOG_AFTER s"; return 0; }
+        sq_set "$k.exitdlg" "$now"
+        sq_log "stuck: $sess shows the exit dialog (Background work is running): not a question for the owner; sala answers it with Esc (Stay) if it is still there after $SALA_EXIT_DIALOG_AFTER s"
+        return 0
+    fi
+    [ $(( now - since )) -ge "$SALA_EXIT_DIALOG_AFTER" ] || return 0
+    tsess=$(tmux display -p -t "$pane" '#{session_name}' 2>/dev/null)
+    if [ -n "$tsess" ] && pane_watched "$tsess"; then
+        [ "$SQ_DRY" = 1 ] && echo "$sess: shows the exit dialog; someone is attached ($PANE_WATCHED_AGO s ago), left to them"
+        return 0
+    fi
+    [ "$SQ_DRY" = 1 ] && { echo "$sess: would answer the exit dialog with Esc (Stay)"; return 0; }
+    tmux send-keys -t "$pane" Escape 2>/dev/null
+    sq_log "stuck: $sess: the exit dialog was still there after $(( now - since )) s: answered it with Esc (Stay), so no work is stopped; the relaunch tries again once the work is done"
+    return 0
 }
 sq_send() {  # <headline> [bullet…] → the notify command's exit code (sala_post swallows it; a failed post is retried here), 3 with none configured
     local cmd="${SALA_NOTIFY_CMD:-${SALA_WATCH_NOTIFY_CMD:-}}"
@@ -136,6 +167,7 @@ sq_row_hook() {  # <pane id> — a PostToolUse / Stop hook ran in this pane (run
 sq_instant() {
     local sess="$1" pane="$2" pid="$3" ntype="$4" msg="$5" dry="${6:-}" now k r hash sum prev since posted tries rc
     now=$(date +%s); k=$(sq_key "$sess")
+    pane_exit_dialog "$pane" && return 0   # the exit dialog is sala's to answer (sq_exit_dialog, at the watch's tick), not an alert
     if r=$(sq_read "$pane") && [ -n "$r" ]; then hash=${r%%$'\t'*}; sum=${r#*$'\t'}
     else
         sum=$(printf '%s' "${msg:-$ntype}" | scrub_text | tr -s '[:space:]' ' ' | cut -c1-200)

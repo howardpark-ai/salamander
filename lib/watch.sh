@@ -1232,6 +1232,8 @@ sq_locked() {
         [ -n "$sess" ] && [ "$sess" != "${SALA_RC_SESSION:-}" ] || continue
         case "$seen" in *" $sess "*) continue;; esac; seen="$seen$sess "
         sq_key_r k "$sess"; seenk="$seenk$k "
+        if sq_exit_dialog "$sess" "$k" "$pane"; then continue; fi   # the CLI's exit dialog: answered here, never posted (lib/stuck.sh)
+        sq_get_r prev "$k.exitdlg"; [ -z "$prev" ] || [ "$SQ_DRY" = 1 ] || sq_set "$k.exitdlg" ""   # it is gone: the next one starts its own clock
         if ! r=$(sq_read "$pane") || [ -z "$r" ]; then
             sq_get_r prev "$k.hash"; sq_get_r row "$k.row"; sq_get_r bp_ "$k.bpend"; [ -n "$prev" ] || [ -n "$row" ] || [ -n "$bp_" ] || continue   # (a row or a board close a failed call left is tried here too)
             [ "$SQ_DRY" = 1 ] && { echo "$sess: no question on its screen any more; its record would be dropped"; continue; }
