@@ -65,17 +65,79 @@ def test_the_first_rule_that_matches_the_unit_name_wins(box):
         "site-build": DEFAULT}
 
 
+def no_retry(cause):
+    """The flow of a job that is not run again for a reason that is not a line of the table."""
+    return {"alert": True, "retry": False, "why": None, "why_ko": None, "cause": cause}
+
+
 @pytest.mark.parametrize("line", ["site-build.service", "site-build.service 0 spaces for tabs", "site-build.service\tno\twhy",
-                                  "site-build.service\t\twhy", "\t0\twhy", "#site-build.service\t0\twhy"])
-def test_a_malformed_line_is_skipped_and_the_next_one_still_counts(box, line):
-    write_flows(box, line + "\n*\t0\tthe line after\n")
-    assert SCH.job_flows() == [("*", False, "the line after", None)]
+                                  "site-build.service\t\twhy", "\t0\twhy", "two words\t0\twhy"],
+                         ids=["no tab", "spaces for tabs", "not 0 or 1", "empty flag", "empty pattern", "space in pattern"])
+def test_one_malformed_line_anywhere_stops_every_retry(box, line):
+    write_flows(box, "site-build.service\t1\n*\t1\n" + line + "\n")   # the lines above it match and say "run again"
+    add(box, "site-build")
+    add(box, "other")
+    assert flows(box) == {"site-build": no_retry("table"), "other": no_retry("table")}
 
 
-def test_a_file_that_cannot_be_read_is_no_rules(box):
-    (box.tmp / "xdg" / "salamander" / "job-flow.tsv").write_bytes(b"*\t0\t\xff\n")
+@pytest.mark.parametrize("break_it", [lambda p: p.write_bytes(b"*\t1\t\xff\n"), lambda p: p.mkdir(),
+                                      lambda p: p.symlink_to(p.parent / "gone")],
+                         ids=["not UTF-8", "a folder", "a link to nothing"])
+def test_a_table_that_cannot_be_read_stops_every_retry(box, break_it):
+    break_it(box.tmp / "xdg" / "salamander" / "job-flow.tsv")
+    add(box, "site-build")
+    assert flows(box) == {"site-build": no_retry("table")}
+
+
+def test_blank_lines_and_comments_are_not_malformed(box):
+    write_flows(box, "\n   \n\t\n  # indented comment\n#site-build.service\t0\n")
     add(box, "site-build")
     assert flows(box) == {"site-build": DEFAULT}
+
+
+@pytest.mark.parametrize("pattern", ["site-build.service", "site-build", "site-build.timer", "site-*"])
+def test_a_pattern_names_a_job_by_its_unit_its_bare_name_or_its_timer(box, pattern):
+    write_flows(box, f"{pattern}\t0\twhy\n")
+    add(box, "site-build")
+    assert flows(box)["site-build"] == {"alert": True, "retry": False, "why": "why", "why_ko": None}
+
+
+def test_a_pattern_is_case_sensitive(box):
+    write_flows(box, "Site-Build\t0\n")
+    add(box, "site-build")
+    assert flows(box) == {"site-build": DEFAULT}
+
+
+@pytest.mark.parametrize("separator", [chr(0x0C), chr(0x2028)], ids=["form feed", "line separator"])
+def test_only_a_newline_ends_a_line_of_the_table(box, separator):
+    write_flows(box, f"# note{separator}a second thought\nsite-build\t0\twhy{separator}more\n")
+    add(box, "site-build")
+    assert flows(box)["site-build"] == {"alert": True, "retry": False, "why": f"why{separator}more", "why_ko": None}
+
+
+@pytest.mark.parametrize("service_type", ["simple", "notify", "forking"])
+def test_a_service_that_is_not_oneshot_is_never_run_again(box, service_type):
+    write_flows(box, "*\t1\n")
+    add(box, "site-build")
+    box.types["site-build.service"] = service_type
+    assert flows(box) == {"site-build": no_retry("type")}
+
+
+def test_a_system_unit_is_never_run_again(box):
+    write_flows(box, "*\t1\n")
+    add(box, "site-build")
+    box.system = box.listing()
+    got = SCH.collect(box, now=NEXT)["timers"]
+    assert {t["scope"]: t["flow"] for t in got} == {"user": DEFAULT, "system": no_retry("system")}
+
+
+def test_with_the_watch_timer_inactive_no_job_is_run_again(box):
+    write_flows(box, "send-digest\t0\tit would send twice\n")
+    add(box, "site-build")
+    add(box, "send-digest")
+    box.watched = False
+    assert flows(box) == {"site-build": no_retry("watch"),
+                          "send-digest": {"alert": True, "retry": False, "why": "it would send twice", "why_ko": None}}
 
 
 @pytest.mark.parametrize("unit_lines", [None, "[Unit]\nOnFailure=page-someone.service\n", "[Service]\nOnFailure=sala-job-failed@%n.service\n",
@@ -132,6 +194,20 @@ def test_each_row_says_how_its_failure_is_handled_and_only_no_retry_has_a_reason
                                           "send-digest": "On failure: default, no retry"}
     assert browser.evaluate("[...document.querySelectorAll('#sc-body .exp-help')].map((b) => b.closest('tr').dataset.job)") == ["send-digest.timer"]
     assert browser.evaluate(POP_JS)[0] is False and WHY not in browser.evaluate("document.querySelector('#sc-body').innerText")
+
+
+@pytest.mark.parametrize("cause", ["system", "type", "table", "watch"])
+@pytest.mark.parametrize("lang", ["en", "ko"])
+def test_a_built_in_reason_for_no_retry_is_said_behind_the_help_button(served, browser, advanced, cause, lang):
+    job = flow_job("send-digest", no_retry(cause))
+    open_with_answers(served, browser, [{**READING, "timers": [job]}], wide=False)
+    assert wait_for(browser, "document.querySelectorAll('#sc-body .sc-row').length === 1")
+    browser.evaluate(f"SalaI18n.setLang('{lang}'); ''")
+    words = browser.evaluate(f"tl('sch.flow.cause.{cause}')")
+    assert words != f"sch.flow.cause.{cause}" and words not in browser.evaluate("document.querySelector('#sc-body').innerText")
+    assert browser.evaluate(LINES_JS)["send-digest"] == browser.evaluate("tl('sch.flow.noRetry')")
+    browser.evaluate(BTN + ".click(); ''")
+    assert browser.evaluate(POP_JS) == [True, words]
 
 
 @pytest.mark.parametrize("close", [BTN + ".click()", "document.querySelector('#sc-count').click()",

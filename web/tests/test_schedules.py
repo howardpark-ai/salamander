@@ -79,6 +79,8 @@ class Box:
         self.journal: dict[str, float] = {}   # service name -> time of its newest journal entry (epoch s)
         self.missing: set[str] = set()        # units `systemctl cat` does not find (it skips them and exits 1)
         self.dropin: dict[str, str] = {}      # unit -> the text of a drop-in file, printed after the unit
+        self.types: dict[str, str] = {}       # service name -> its Type=, "oneshot" when not named
+        self.watched = True                   # is the user's sala-watch.timer active
 
     def script(self, name="job.sh") -> str:
         p = self.repo / "bin" / name
@@ -120,7 +122,8 @@ class Box:
                               + (f"LastTriggerUSec=@{int(self.trigger[u])}\n" if u in self.trigger else "LastTriggerUSec=\n"))
             else:
                 ts = f"@{int(t['last'])}" if t["started"] else ""
-                blocks.append(f"Id={u}\nLoadState=loaded\nActiveState={t['active']}\nSubState=dead\nResult={t['result']}\n"
+                blocks.append(f"Id={u}\nLoadState=loaded\nType={self.types.get(u, 'oneshot')}\n"
+                              f"ActiveState={t['active']}\nSubState=dead\nResult={t['result']}\n"
                               f"ExecMainStatus={t['status']}\nExecMainStartTimestamp={ts}\nExecMainExitTimestamp={ts}\n"
                               f"FragmentPath={self.user / u}\nDescription={t['description']}\n"
                               f"ExecStart={{ path=/bin/bash ; argv[]=/bin/bash {t['script']} --flag ; ignore_errors=no ; start_time=[n/a] }}\n")
@@ -162,6 +165,9 @@ class Box:
             return (0, self.system) if self.system is not None else (1, "")
         if verb == "show":
             return 0, self.show(argv)
+        if verb == "is-active":
+            assert user and argv[-1] == "sala-watch.timer"
+            return (0 if self.watched else 3), ""
         if verb == "cat":
             return self.cat_many([a for a in argv[argv.index("cat") + 1:] if not a.startswith("-")])
         raise AssertionError(argv)

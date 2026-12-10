@@ -66,14 +66,18 @@ maps a name to a category, and the category order is read off the jobs on screen
 
 - **On failure: default**. The service has `OnFailure=sala-job-failed@%n.service` (`docs/units.md`, *A failed run reaches
   stackshot*) and nothing says otherwise. The default flow runs a failed job once more, and only a second failure opens an item.
-- **On failure: default, no retry**. The job is not run again, for a job that must not run twice. A (?) beside the line holds the
-  reason; it opens on a click or tap and closes on a second one, a click elsewhere or Escape.
+- **On failure: default, no retry**. The job is not run again, and its first failure is reported. A (?) beside the line holds the
+  reason; it opens on a click or tap and closes on a second one, a click elsewhere or Escape. The reasons: the table below says `0`,
+  or is broken; the unit is a system unit; the service is not `Type=oneshot`; the user's `sala-watch.timer` is not active.
 - **No failure alert**. The service has no such `OnFailure=`, so nothing hears that it failed.
 
+The line is about the job, not about one run: a run that exits with status 78 is not run again, whatever the line says.
+
 Which jobs are not run again is yours to say, in `~/.config/salamander/job-flow.tsv`. The tab only displays the file. One line a
-rule, the fields separated by one tab: a shell pattern on the **service unit's name**, `0` (do not run again) or `1` (run again),
-the reason in English and the reason in Korean (both optional). The first line that matches wins, `#` starts a comment line, and a
-line of any other shape is skipped. With no file, or no matching line, a job has the default. An invented example:
+rule, the fields separated by one tab: a shell pattern on the job's name (`NAME.service`, `NAME` or `NAME.timer`; case counts),
+`0` (do not run again) or `1` (run again), the reason in English and the reason in Korean (both optional). The first line that
+matches wins; blank lines and `#` lines are skipped. With no file, or no matching line, a job has the default. **One line of any
+other shape, or a file that cannot be read (not UTF-8, a folder, a link to nothing), and no job is run again.** An invented example:
 
 ```
 # pattern <TAB> retry <TAB> why <TAB> why in Korean
