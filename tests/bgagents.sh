@@ -361,7 +361,8 @@ t=$N0; want=(600 1200 2400 2500 2500)
 for i in 0 1 2 3 4; do
     NOW=$t run
     f=$((i+1)); nt=$(led $KEY next_try)
-    [ "$(led $KEY failures)" = "$f" ] && [ "$nt" = "$((t + ${want[$i]}))" ] && ok "failure $f: waits ${want[$i]} s (10 min, doubling, capped at 2500 here)" || bad "failure $f: next_try=$nt (want $((t + ${want[$i]}))) $(cat "$L")"
+    # next_try counts from the failure itself (the fake clock runs on with the process), so a slow runner can put it a few seconds past t + want: a window, not one exact second
+    [ "$(led $KEY failures)" = "$f" ] && [ "$nt" -ge "$((t + ${want[$i]}))" ] && [ "$nt" -le "$((t + ${want[$i]} + 120))" ] && ok "failure $f: waits ${want[$i]} s (10 min, doubling, capped at 2500 here)" || bad "failure $f: next_try=$nt (want $((t + ${want[$i]}))) $(cat "$L")"
     NOW=$((t+${want[$i]}-1)) run; [ "$(calls "$T/post.log")" = "$f" ] && [[ $OUT == *"backing off"* ]] || bad "a call was made while backing off (failure $f): [$OUT]"
     t=$((t + ${want[$i]}))
 done
