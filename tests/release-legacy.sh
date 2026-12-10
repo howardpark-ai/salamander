@@ -815,7 +815,7 @@ cat > "$CO/bin/salamander" <<'FAKE'
 echo "salamander $*" >> "$FAKE_DIR/crcalls"
 case "${FAKE_CR:-ok}" in
     fail) exit 1 ;;
-    slow) sleep 3; echo slow-done >> "$FAKE_DIR/crdone" ;;
+    slow) for _ in $(seq 1 1200); do [ -e "$FAKE_DIR/crgo" ] && break; sleep 0.1; done; echo slow-done >> "$FAKE_DIR/crdone" ;;   # runs until the test lets it go (120 s at most)
 esac
 FAKE
 chmod +x "$CO/bin/salamander"
@@ -843,8 +843,10 @@ release --run 12
 waitfor '[ -e "$FAKE_DIR/crcalls" ]' 50
 [ "$rc" = 0 ] && called "gh pr merge 12" && called "^deploy.sh $" && [[ "$(msgs)" == *"merged and deployed"* ]] && ok "a review start that exits 1 never changes the release: merged, deployed, rc 0" || bad "codex fail: rc=$rc calls=$(calls) $out"
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; export FAKE_CR=slow
-t0=$(date +%s); release --run 12; t1=$(date +%s)
-[ "$rc" = 0 ] && [ $((t1 - t0)) -lt 3 ] && [ ! -e "$FAKE_DIR/crdone" ] && ok "a review that runs 3 s is not waited for: the release was over before it was" || bad "codex slow: rc=$rc secs=$((t1 - t0)) done=$(cat "$FAKE_DIR/crdone" 2>/dev/null)"
+rm -f "$FAKE_DIR/crgo" "$FAKE_DIR/crdone"
+release --run 12   # the review holds until crgo exists: if the release waited for it, this call would not return before the 120 s hold ran out
+[ "$rc" = 0 ] && [ ! -e "$FAKE_DIR/crdone" ] && ok "a review that is still running is not waited for: the release was over before it was" || bad "codex slow: rc=$rc done=$(cat "$FAKE_DIR/crdone" 2>/dev/null)"
+touch "$FAKE_DIR/crgo"
 waitfor '[ -e "$FAKE_DIR/crdone" ]' 80 && ok "(and the detached run finished on its own)" || bad "codex slow: never finished"
 unset FAKE_CR
 printf '#!/bin/bash\necho "systemd-run $*" >> "$FAKE_DIR/calls"\n' > "$HOME/bin/systemd-run"
@@ -861,7 +863,7 @@ cat > "$CO/.github/scripts/regen-pr.sh" <<'FAKE'
 echo "regen-pr $*" >> "$FAKE_DIR/regencalls"
 case "${FAKE_REGEN:-ok}" in
     fail) echo "regen: skipped: the generator failed"; exit 1 ;;
-    slow) sleep 8; echo slow-done >> "$FAKE_DIR/regendone" ;;
+    slow) for _ in $(seq 1 1200); do [ -e "$FAKE_DIR/regengo" ] && break; sleep 0.1; done; echo slow-done >> "$FAKE_DIR/regendone" ;;   # runs until the test lets it go (120 s at most)
 esac
 echo "regen: nothing to regenerate"
 FAKE
@@ -889,8 +891,10 @@ waitfor '[ -e "$FAKE_DIR/regencalls" ]' 50
 [ "$rc" = 0 ] && [[ "$out" == *"regen: started (detached, no user unit)"* ]] && called "gh pr merge 12" && called "^deploy.sh $" && [[ "$(msgs)" == *"[release] PR #12 merged and deployed — Fix the thing"* ]] && grep -q "^regen-pr origin\$" "$FAKE_DIR/regencalls" \
     && ok "a script that exits 1 never changes the release: merged, deployed, rc 0, the same message" || bad "regen fail: rc=$rc calls=$(calls) msgs=$(msgs) $out"
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; export FAKE_REGEN=slow
-t0=$(date +%s); release --run 12; t1=$(date +%s)
-[ "$rc" = 0 ] && [ $((t1 - t0)) -lt 8 ] && [ ! -e "$FAKE_DIR/regendone" ] && ok "a script that runs 8 s is not waited for: the release was over before it was" || bad "regen slow: rc=$rc secs=$((t1 - t0)) done=$(cat "$FAKE_DIR/regendone" 2>/dev/null)"
+rm -f "$FAKE_DIR/regengo" "$FAKE_DIR/regendone"
+release --run 12   # the script holds until regengo exists
+[ "$rc" = 0 ] && [ ! -e "$FAKE_DIR/regendone" ] && ok "a script that is still running is not waited for: the release was over before it was" || bad "regen slow: rc=$rc done=$(cat "$FAKE_DIR/regendone" 2>/dev/null)"
+touch "$FAKE_DIR/regengo"
 waitfor '[ -e "$FAKE_DIR/regendone" ]' 100 && ok "(and the detached run finished on its own)" || bad "regen slow: never finished"
 unset FAKE_REGEN
 printf '#!/bin/bash\necho "systemd-run $*" >> "$FAKE_DIR/calls"\n' > "$HOME/bin/systemd-run"
