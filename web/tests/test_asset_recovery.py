@@ -8,7 +8,7 @@ What a wrong answer costs: a half-made page that stays half-made; a retry that l
 end of the head, which would win the cascade over the page's own `<style id="look">`; a second color button; a page that asks again for files that loaded.
 
 For each of the three files (search.css, termclip.css, colortool.js) and the wiring script beside the last, on `/` (the v3 page) at a phone's width, the
-first request fails (the request aborted, or a 404) and the second goes through: the file comes back, the search box is styled, the Colors button is
+first request fails (the request aborted, or a 404) and the second goes through: the file comes back, the Search page's box is styled, the Colors button is
 made (on the v3 page it is in the document, its container hidden: v3-menu.css) and a marker set on the window survives (nothing reloaded). A file that always fails is asked for 5 times in all and then left alone, and the
 page still works; a page whose files all load makes no retry. Requests are held and answered by the test through DevTools' Fetch domain.
 
@@ -32,10 +32,9 @@ import pytest
 from conftest import NAME
 
 CHAT = f"#s={NAME}"
-# search.css is what gives the box its 32 px left padding (room for the icon) and its form the relative position; the v3 sidebar restyles the
-# box's height and border itself (v3-menu.css), so those two are no proof of search.css there
-STYLED = ("(() => { const q = document.getElementById('side-q'), s = getComputedStyle(q);"
-          " return s.paddingLeft === '32px' && getComputedStyle(document.getElementById('side-search')).position === 'relative'; })()")
+# search.css is what gives the Search page's box (#se-query, in the document from the start, hidden) its 32 px left padding, room for the icon.
+# The sidebar's box is no proof of search.css on the v3 page: v3-menu.css styles it
+STYLED = "getComputedStyle(document.getElementById('se-query')).paddingLeft === '32px'"
 TERMCLIP = "getComputedStyle(document.getElementById('terminal-pane')).position === 'relative'"
 BUTTON = "document.querySelectorAll('#side-colors .ct-btn').length === 1"
 READY = "document.readyState === 'complete' && typeof state !== 'undefined'"
@@ -218,6 +217,7 @@ def test_a_file_that_always_fails_is_asked_for_a_bounded_number_of_times_and_the
     gate.hold(3)
     assert len(gate.seen[name]) == 1 + MAX_TRIES, "it asked again after giving up"
     gate.until(BUTTON, "the Colors button is missing because of an unrelated file")
+    assert browser.evaluate(STYLED) is False, "the probe reads as styled with no search.css"
     assert browser.evaluate("document.getElementById('side-q') !== null && document.querySelector('#chat .msg') !== null")
 
 
