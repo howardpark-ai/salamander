@@ -543,6 +543,7 @@ function chatSync() {
   const bar = $("#v3-bar");
   if (bar && chatView.data !== null) {   // with a chat session set the strip is on every page; with none, the bar holds the buttons alone where the chat pane has no box (v3-bar.js)
     bar.classList.toggle("v3-strip-global", chatEntryOn());
+    bar.classList.toggle("v3-notabs", !chatEntryOn());   // no tabs on any page: the app's bar then has no second row for them (v3-rail.css)
     const pane = $("#chat-pane");
     bar.classList.toggle("v3-nostrip", !chatEntryOn() && !!pane && pane.getClientRects().length === 0);
   }

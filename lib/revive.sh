@@ -536,10 +536,7 @@ if [ -n "$RELAUNCH_CWD" ]; then
             echo "[dry-run] nothing created, nothing written"; exit 0
         fi
         tmux new-session -d -s "$s" -c "$RELAUNCH_CWD" || die "$s: tmux new-session failed"
-        pane_wait_shell "$(tmux_win_t "$s")" || echo "$s: its pane still reads '${PANE_WAIT_CMD:-?}' after ${SALA_PANE_SHELL_WAIT}s, not a shell; the sweep below says what it finds" >&2   # until then the sweep reads `tmux` and leaves it alone
-        # the new shell's startup files may still be running a child, which the shell-pane gate below reads as busy
-        _nap 0.5; pp=$(tmux display -p -t "$(tmux_win_t "$s")" '#{pane_pid}' 2>/dev/null)
-        for ((i=0; i<50; i++)); do [ -n "$(pgrep -P "$pp" 2>/dev/null)" ] || break; _nap 0.2; done
+        pane_wait_shell "$(tmux_win_t "$s")" || echo "$s: $PANE_WAIT_WHY; the sweep below says what it finds" >&2   # until then the sweep leaves the pane alone
     fi
 fi
 tmux_server_up || { echo "no tmux server running; nothing to revive"; exit 0; }

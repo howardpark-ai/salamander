@@ -1,4 +1,4 @@
-"""The /v3 menu's layout: one fixed width that fits its longest label, one box per section with its controls on the right, and the sidebar (its drawer over the chat on a phone, docked beside it on a desktop).
+"""The /v3 menu's layout: one fixed width that fits its longest label, one group of rows per section with its controls on the right, and the sidebar (its drawer over the chat on a phone, docked beside it on a desktop).
 
 A headless Chromium at 1440 x 900 and 390 x 844, light and dark, in Korean and in English (skipped where none is installed; GitHub CI runs it). The page's
 own words are read from the page, none is written here. Held, with the chat session open and the menu open:

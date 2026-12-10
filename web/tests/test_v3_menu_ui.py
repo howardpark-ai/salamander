@@ -240,14 +240,14 @@ def test_the_colours_of_what_is_new_are_set_for_the_scheme(served, browser, monk
     got = browser.evaluate("""(() => { const s = (e, p) => getComputedStyle(e)[p], t = document.getElementById('v3-tip'), q = document.querySelector('.v3-tip-q'),
       on = document.querySelector('#v3-side-foot .side-lang button[aria-pressed=true]'), sw = document.getElementById('v3-advanced'), th = document.getElementById('v3-theme');
       return { tip: [s(t, 'backgroundColor'), s(t, 'color')], q: s(q, 'borderTopColor'), seg: [s(on, 'backgroundColor'), s(on, 'color')], sw: s(sw, 'backgroundColor'), menu: s(document.getElementById('sidebar'), 'backgroundColor'),
-               theme: s(th, 'color'), box: s(document.querySelector('#v3-side-foot .v3-grp'), 'backgroundColor') }; })()""")
+               theme: s(th, 'color') }; })()""")
     rgb = lambda c: [float(x) for x in re.findall(r"[\d.]+", c)[:3]]  # noqa: E731
     lum = lambda c: sum(rgb(c)) / 3  # noqa: E731
     assert all(c.startswith("rgb") and "0, 0, 0, 0" not in c for c in [got["tip"][0], got["tip"][1], got["seg"][0], got["seg"][1], got["sw"], got["q"]]), got
     # the box stands out of the menu: a light box over a dark menu and the other way round
     assert abs(lum(got["tip"][0]) - lum(got["menu"])) > 60 and abs(lum(got["tip"][0]) - lum(got["tip"][1])) > 120, got
     assert abs(lum(got["seg"][0]) - lum(got["seg"][1])) > 120, got
-    assert abs(lum(got["theme"]) - lum(got["box"])) > 60, "the theme icon reads on the box"
+    assert abs(lum(got["theme"]) - lum(got["menu"])) > 60, "the theme icon reads on the sidebar"
 
 
 # ── the switch ───────────────────────────────────────────────────────────────
@@ -505,23 +505,26 @@ def test_a_title_is_not_said_again_by_its_first_row_with_advanced_on_and_in_kore
 
 @pytest.mark.parametrize("scheme", SCHEMES)
 @pytest.mark.parametrize("size", SIZES)
-def test_each_section_s_rows_sit_in_one_box_and_the_gap_between_sections_is_wider_than_between_rows(served, browser, monkeypatch, size, scheme):
+def test_each_section_s_rows_sit_in_one_group_and_a_titled_section_starts_further_down_under_a_line(served, browser, monkeypatch, size, scheme):
     menu_at(browser, served, monkeypatch, size, scheme)
     secs = all_sections(browser)
     assert len(secs) == 4, [s["id"] for s in secs]
     for s in secs:
         assert s["grps"] == 1 and s["rowsInGrp"] and s["rowsInside"], s
         if s["title"]:
-            assert 0 < s["grp"]["t"] - s["head"]["b"] <= 10, ("the title sits just over its box", s["id"], s["head"], s["grp"])
-    nav = browser.evaluate(STRUCT)["nav"]   # the Screens' links (Chat, Overview) are the rows of one box, as the Screens section's rows were in the menu
+            assert 0 < s["grp"]["t"] - s["head"]["b"] <= 10, ("the title sits just over its rows", s["id"], s["head"], s["grp"])
+    nav = browser.evaluate(STRUCT)["nav"]   # the Screens' links (Chat, Overview) are the rows of one group, as the Screens section's rows were in the menu
     assert len(nav) >= 2, nav
     rows_gap = [b["t"] - a["b"] for s in secs for a, b in zip(s["rowBoxes"], s["rowBoxes"][1:])] + [b["t"] - a["b"] for a, b in zip(nav, nav[1:])]
-    assert rows_gap and max(rows_gap) <= 1.5, f"two rows of one box touch (a hairline between): {rows_gap}"
-    gaps = []
-    for a, b in zip(secs, secs[1:]):
-        top = b["head"]["t"] if b.get("head") else b["grp"]["t"]
-        gaps.append(top - a["grp"]["b"])
-    assert min(gaps) >= 12 and min(gaps) > max(rows_gap) + 8, f"sections are further apart than rows: {gaps} vs {rows_gap}"
+    assert rows_gap and max(rows_gap) <= 1.5, f"two rows of one group are 1 px apart at most: {rows_gap}"
+    gaps = [b["head"]["t"] - a["grp"]["b"] for a, b in zip(secs, secs[1:]) if b["head"]]
+    assert gaps and min(gaps) >= 12 and min(gaps) > max(rows_gap) + 8, f"sections are further apart than rows: {gaps} vs {rows_gap}"
+    # a line over each titled section of the foot but the first one drawn, which has the foot's own line above it; no frame around a group, no line between rows
+    lines = browser.evaluate("""(() => { const f = document.getElementById('v3-side-foot'), top = (e) => getComputedStyle(e).borderTopWidth;
+      return { secs: [...f.querySelectorAll('section.v3-sec')].filter((s) => s.getClientRects().length).map((s) => [s.id, top(s)]),
+               grps: [...f.querySelectorAll('.v3-grp, .v3-grp > *')].map(top) }; })()""")
+    assert lines["secs"] == [["v3-sec-view", "0px"], ["v3-sec-settings", "1px"], ["v3-sec-advanced", "0px"]], lines
+    assert set(lines["grps"]) == {"0px"}, lines
 
 
 def test_the_theme_is_one_button_and_the_old_three_buttons_are_gone(served, browser, monkeypatch):
