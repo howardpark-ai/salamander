@@ -46,6 +46,10 @@ if a == ["get", "state-files"]:
     print(json.dumps({"host": "stub", "generated": "2026-01-01T00:00:00Z", "projects": None if mode == "norecord" else json.load(open(home + "/ss-projects.json")), "fleet": {}, "versions": None, "advertised_commit": ""})); sys.exit(0)
 if a == ["get", "roles"]:
     print(open(home + "/ss-roles.json").read()); sys.exit(0)
+if a[:2] == ["get", "roster"]:
+    f = home + "/ss-roster%s.json" % ("." + a[3] if len(a) == 4 and a[2] == "--board" else "")
+    if not os.path.exists(f): print("[404] no such read: roster"); sys.exit(1)
+    print(open(f).read()); sys.exit(0)
 sys.stderr.write("stub: unexpected %s\n" % " ".join(a)); sys.exit(2)
 PY
 
@@ -72,6 +76,23 @@ for spec in sys.argv[3:]:
     n, p, r = spec.split(":"); d["sessions"][n] = {"project": p, "role": r, "live": True}
 json.dump(d, open(out, "w"))
 PY
+# mkroster <file> <board> <name:project:flags | place:project:board>… : a board's roster; flags: front surface keeper lead builder member, comma separated
+cat > "$HOME/mkroster.py" <<'PY'
+import datetime, json, sys
+out, board = sys.argv[1], sys.argv[2]
+d = {"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "board": board, "agents": {}, "projects": {}}
+for spec in sys.argv[3:]:
+    a, key, rest = spec.split(":")
+    if a == "place": d["projects"][key] = {"board": rest, "id": ""}; continue
+    f = rest.split(",")
+    d["projects"].setdefault(key, {"board": board, "id": ""})
+    e = d["agents"].setdefault(a, {"board": board, "kind": "agent", "front": False, "projects": []})
+    if "front" in f: e["front"] = True
+    if "surface" in f: e["kind"] = "surface"
+    e["projects"].append({"project": key, "id": "", "front": "front" in f, "roles": [r for r in f if r in ("keeper", "lead", "builder")]})
+json.dump(d, open(out, "w"))
+PY
+mkroster() { python3 -I "$HOME/mkroster.py" "$@"; }
 mkrec() { python3 -I "$HOME/mkrec.py" "$@"; }
 mkroles() { python3 -I "$HOME/mkroles.py" "$@"; }
 mode() { if [ "$1" = ok ]; then rm -f "$MODE"; else echo "$1" > "$MODE"; fi; }
@@ -85,6 +106,7 @@ export SALA_STACKSHOT_CLIENT="$HOME/fake-ss.py"
 echo "== stackshot answers: its answer is read, the file copy is not"
 mkrec "$FILE_REC" 5 projects/alpha:alpha-main:front projects/alpha:alpha-oldcopy:back
 mkrec "$LIVE_REC" 5 projects/alpha:alpha-main:front projects/alpha:alpha-newcomer:back
+mkroster "$HOME/ss-roster.json" main alpha-main:projects/alpha:front alpha-newcomer:projects/alpha:builder; mkroles "$HOME/ss-roles.json" 5   # the roles list says which of them is retired
 reset
 got=$(sx 'project_record_agent "" alpha-newcomer; echo "rc=$?"')
 [ "$got" = "listed on projects/alpha
@@ -101,6 +123,7 @@ got=$(sx 'record_note projects')
 got=$(sx 'project_for_name alpha-newcomer; echo "rc=$?"')
 [ "$got" = "projects/alpha
 rc=0" ] && ok "project_for_name reads stackshot's answer too" || bad "project_for_name: '$got'"
+rm -f "$HOME/ss-roster.json" "$HOME/ss-roles.json"   # the sections below are about the record and the roles list alone
 
 echo "== stackshot cannot be reached: the file copy, its age said"
 mkrec "$FILE_REC" 125 projects/alpha:alpha-main:front projects/alpha:alpha-oldcopy:back
@@ -266,6 +289,75 @@ has "$got" "rc=1" && ok "SALA_CHAT_SESSION set: the front session's own -main na
 got=$(sx 'project_for_name zed-builder; echo "rc=$?"; project_for_name alpha-newcomer; echo "rc=$?"')
 has "$got" "projects/zed" && has "$got" "rc=1" && ! has "$got" "projects/alpha" && ok "unset: a front row ending in -main still owns its prefix, a back one does not (unchanged)" || bad "unset: '$got'"
 unset SALA_RECORD_LIVE
+
+echo "== who is front and who is lead: stackshot's roster of the project's own board (lib/roster.py)"
+ROSTER="$HOME/ss-roster.json"; OTHER="$HOME/ss-roster.other.json"; COPY="$HOME/.local/state/stackshot/roster.json"
+recs="projects/alpha:alpha-engineer:back projects/alpha:alpha-helper:back projects/beta:beta-engineer:back projects/gamma:gamma-x-one:back projects/gamma:gamma-x-two:back projects/own:own-main:front projects/own:own-engineer:back projects/desk:desk-front:front"
+mkrec "$LIVE_REC" 5 $recs; mkrec "$FILE_REC" 5 $recs; mkroles "$LIVE_ROLES" 5; mkroles "$FILE_ROLES" 5
+base="desk-front:projects/desk:front alpha-engineer:projects/alpha:builder alpha-helper:projects/alpha:member own-engineer:projects/own:builder gm-engineer:projects/gamma:builder place:projects/beta:other"
+mkroster "$ROSTER" main $base
+mkroster "$OTHER" other other-front:projects/otherdesk:front beta-engineer:projects/beta:builder
+# seats <project> → "<contact>|<kind>|<namer>", what the record check says of a name that is not on the project
+seats() { local o; o=$(sx "project_record_agent projects/$1 ghost"); printf '%s|%s|%s' "$(sed -n 2p <<<"$o")" "$(sed -n 3p <<<"$o")" "$(sed -n 4p <<<"$o")"; }
+is() { [ "$2" = "$3" ] && ok "$1" || bad "$1: got '$2', want '$3'"; }
+
+reset
+is "a project with no front agent of its own: the contact is its board's front agent, its name is still its builder's" "$(seats alpha)" "desk-front|board|alpha-engineer"
+is "a project on another board: that board's roster is asked, and its front agent is the contact" "$(seats beta)" "other-front|board|beta-engineer"
+grep -q "^get roster --board other stdin-closed" "$CALLS" && ok "the other board's roster was asked by name" || bad "calls: $(cat "$CALLS")"
+is "a listed name's second line is the contact too" "$(sx 'project_record_agent projects/alpha alpha-helper' | sed -n 2p)" "desk-front"
+is "a new name's project comes from the roster's builder, though the record has two background agents" "$(sx 'project_for_name gm-newbie')" "projects/gamma"
+mkdir -p "$HOME/.local/bin"; printf '#!/bin/sh\n' > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"   # spawn looks for it before it suggests a name
+got=$(env -u TMUX TMUX_TMPDIR="$T" SALA_CONFIG=/dev/null SALA_PROJECT_RECORD="$FILE_REC" SALA_ROLES_FILE="$FILE_ROLES" bash "$ROOT/bin/salamander" spawn --suggest-name --project projects/gamma --role back 2>&1)
+case "$got" in gm-*) ok "a suggested name takes the prefix of the roster's builder" ;; *) bad "suggest-name: '$got'" ;; esac
+! grep -q "roster fallback: project_record_agent projects/alpha" "$LOG" 2>/dev/null && ok "an answer the roster gives logs no fallback" || bad "fallback logged: $(cat "$LOG")"
+got=$(SALA_CHAT_SESSION=desk-chat sx 'one_front_refuse desk-front projects/alpha >/dev/null 2>&1; echo $?; one_front_refuse other-front projects/beta >/dev/null 2>&1; echo $?; one_front_refuse desk-chat projects/beta >/dev/null 2>&1; echo $?' | paste -sd' ')
+is "SALA_CHAT_SESSION set: --role front is open to the board's front agent and to that session" "$got" "0 0 0"
+got=$(SALA_CHAT_SESSION=desk-chat sx 'one_front_refuse desk-front projects/beta >/dev/null 2>&1; echo $?; one_front_refuse alpha-engineer projects/alpha >/dev/null 2>&1; echo $?' | paste -sd' ')
+is "and to nobody else: another board's front agent and a lead are refused" "$got" "1 1"
+
+mkroster "$ROSTER" main $base own-main:projects/own:front
+is "a project with its own front agent: that agent is the contact" "$(seats own)" "own-main||own-main"
+is "a board that lists two front agents and no SALA_CHAT_SESSION: neither is picked, the contact is the lead" "$(seats alpha)" "alpha-engineer|lead|alpha-engineer"
+is "two front agents: the one SALA_CHAT_SESSION names is the board's" "$(SALA_CHAT_SESSION=desk-front seats alpha)" "desk-front|board|alpha-engineer"
+
+mkroster "$ROSTER" main $base alpha-helper:projects/alpha:keeper
+is "the keeper is the lead before the builder" "$(seats alpha)" "desk-front|board|alpha-helper"
+printf '{"generated": "%s", "sessions": {"alpha-helper": {"project": "projects/alpha", "role": "back", "retired": true}}}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$LIVE_ROLES"
+is "a retired keeper is passed over" "$(seats alpha)" "desk-front|board|alpha-engineer"
+mkroles "$LIVE_ROLES" 5
+
+mkroster "$ROSTER" main alpha-engineer:projects/alpha:builder alpha-helper:projects/alpha:member
+reset
+is "a board with no front agent: the contact is the project's lead" "$(seats alpha)" "alpha-engineer|lead|alpha-engineer"
+
+echo "== the roster cannot be read: the record answers as before, and each use is logged"
+rm -f "$ROSTER" "$OTHER"; reset
+is "two background agents in the record: no lead, no contact" "$(seats alpha)" "||"
+is "one background agent in the record: it is the contact" "$(seats beta)" "beta-engineer|lead|beta-engineer"
+is "the record's front agent is still the contact" "$(seats own)" "own-main||own-main"
+grep -q "roster fallback: project_record_agent projects/alpha: unreadable" "$LOG" && ok "the log names the reader, the project and why" || bad "log: $(cat "$LOG" 2>/dev/null)"
+seats alpha >/dev/null; seats alpha >/dev/null
+is "the same line is logged once an hour, not once a read" "$(grep -c "roster fallback: project_record_agent projects/alpha" "$LOG")" "1"
+got=$(sx 'project_record_agent projects/own own-engineer back >/dev/null; echo $?')
+is "a listed agent still passes the record check" "$got" "0"
+got=$(SALA_CHAT_SESSION=desk-chat sx 'one_front_refuse desk-chat projects/alpha >/dev/null 2>&1; echo $?; one_front_refuse desk-front projects/alpha >/dev/null 2>&1; echo $?' | paste -sd' ')
+is "SALA_CHAT_SESSION set and no roster: that session alone may be front, as before" "$got" "0 1"
+mkroster "$COPY" main $base own-main:projects/own:front; reset; mode down; export SALA_CHAT_SESSION=desk-front
+is "stackshot down: the roster's file copy answers" "$(seats alpha)" "desk-front|board|alpha-engineer"
+unset SALA_CHAT_SESSION; mode ok; rm -f "$COPY"
+
+echo "== what lib/roster.py is told: the settings as this shell reads them"
+mkrec "$LIVE_REC" 5 projects/delta:delta-main:back projects/delta:delta-helper:back; reset
+is "an invalid SALA_CHAT_SESSION counts as unset in lib/roster.py too: a back -main agent is no front" "$(SALA_CHAT_SESSION='not a name' seats delta)" "||"
+mkrec "$LIVE_REC" 5 $recs
+# cfg_seats <config line> → seats alpha under a config file holding that line, not exported
+cfg_seats() { printf '%s\n' "$1" > "$HOME/roster.conf"; env -u SALA_ROSTER_FILE -u SALA_ROSTER_MAX_AGE SALA_CONFIG="$HOME/roster.conf" SALA_ROOT="$ROOT" SALA_PROJECT_RECORD="$FILE_REC" SALA_ROLES_FILE="$FILE_ROLES" bash -c '. "$SALA_ROOT/lib/common.sh"; project_record_agent projects/alpha ghost' 2>&1 | sed -n '2,4p' | paste -sd'|'; }
+mkroster "$HOME/elsewhere-roster.json" main $base; reset; mode down
+is "SALA_ROSTER_FILE set in the config file: lib/roster.py reads that copy" "$(cfg_seats "SALA_ROSTER_FILE=$HOME/elsewhere-roster.json")" "desk-front|board|alpha-engineer"
+mkroster "$ROSTER" main $base; sed -i 's/"generated": "[^"]*"/"generated": "'"$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)"'"/' "$ROSTER"; reset
+is "SALA_ROSTER_MAX_AGE set in the config file: a two hour old roster is still read" "$(cfg_seats SALA_ROSTER_MAX_AGE=86400)" "desk-front|board|alpha-engineer"
+rm -f "$ROSTER" "$HOME/elsewhere-roster.json" "$HOME/roster.conf"
 
 [ "$fail" = 0 ] && echo "recordlive: pass" || echo "recordlive: FAIL"
 exit "$fail"

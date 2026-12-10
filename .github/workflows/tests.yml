@@ -7,11 +7,17 @@
 # - A pull request: HEAVY_RUNNER (`suites-shard`) and LIGHT_RUNNER (`changes`, `suites`, `web`, and clean-text.yml's `clean-text`).
 # - A merge-queue entry (GitHub's queue, event `merge_group`, or sala's, a push to `queue/**`): QUEUE_RUNNER, for `changes`, `suites-shard`, `suites`
 #   and `web`. It names our reserved queue runners while 2 or more of them are free, else it is hosted, so an entry never waits
-#   behind pull-request work and never waits for a runner that is not there.
+#   behind pull-request work for a runner and never waits for a runner that is not there. Its shard jobs do share the machine's suite slots (below),
+#   where they go ahead of pull-request jobs.
 # - A pull request from a fork never runs on a self-hosted runner (the `runs-on` expression checks the head repository).
 # - No runner starts every suite at once: a `suites-shard` job passes tests/run.sh `-j` with two per CPU, at most 8 (what a 4-CPU hosted runner gets). Two shards
 #   that shared one self-hosted host ran their 66 suites each at once and finished at 3.2 to 3.7 times the recorded times, so six timing suites failed.
 #   The limit of 8 is for a host with many CPUs and many runners, where several jobs at two per CPU each start far more suites than the CPUs can run.
+# - The cap above is per job, so the jobs on one machine are limited too: at most one per 10 CPUs (at least one) run their suites at once
+#   (.github/scripts/suite-slot.sh, a flock per slot). Five jobs on one 21-CPU host put its load near 65 and all five failed on time limits;
+#   two at a time passed. A job with no free slot waits, holding its runner, and after 30 minutes runs anyway (the merge queue drops an entry
+#   whose checks take 60). While a merge-queue job waits, no pull-request job takes a slot, so the next free one is the queue job's. Waiting is
+#   before the first suite, so no suite's time limit counts it. A hosted runner has one job and never waits.
 # - `web-shard` stays hosted for every event: its browser tests and timing-sensitive tests flake on loaded self-hosted runners.
 # - `fast-check` (web dependencies), `pr-title-version` and `gate` stay hosted (the required check reports even when no runner is online).
 #
@@ -149,7 +155,8 @@ jobs:
   suites-shard:
     # The shell suites, tests/*.sh, in two shards that run side by side. Each runs its share of the suites, dealt by their recorded
     # times (tests/run.sh --shard K/N → .github/scripts/deal.py, tests/timings.json: SHARDING BY RECORDED TIMES above), the longest first,
-    # at most two per CPU and never more than 8 at once, hosted or self-hosted. The check every consumer reads is the `suites` job below, which gathers the shards.
+    # at most two per CPU and never more than 8 at once, hosted or self-hosted; on one machine, at most one job per 10 CPUs runs its suites
+    # at a time and the others wait, a merge-queue job first in line. The check every consumer reads is the `suites` job below, which gathers the shards.
     name: suites-shard (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.sala == 'true'
@@ -207,10 +214,11 @@ jobs:
           # at 3.2 to 3.7 times the recorded times and six suites failed on clocks. A job runs two suites per CPU at a time, at most 8:
           # `nproc` is the whole host's count, and a host with many CPUs runs many jobs side by side.
           n=$(( $(nproc) * 2 )); j=(-j "$(( n < 8 ? n : 8 ))"); echo "at most ${j[1]} suites at once"
+          # Several runners share one machine, so the run also waits for one of its suite slots (one per 10 CPUs, merge-queue jobs first; .github/scripts/suite-slot.sh).
           if [ -n "$SUITES" ] && [ "$SUITES" != all ]; then
-              echo "suites for this change: $SUITES"; bash tests/run.sh "${j[@]}" --shard "$SHARD/$SHARDS" $SUITES
+              echo "suites for this change: $SUITES"; bash .github/scripts/suite-slot.sh bash tests/run.sh "${j[@]}" --shard "$SHARD/$SHARDS" $SUITES
           else
-              echo "every suite"; bash tests/run.sh "${j[@]}" --shard "$SHARD/$SHARDS"
+              echo "every suite"; bash .github/scripts/suite-slot.sh bash tests/run.sh "${j[@]}" --shard "$SHARD/$SHARDS"
           fi
   suites:
     # The gate over suites-shard: the check named `suites` that the branch ruleset, release.sh, the merge queue and `gate` read. It passes

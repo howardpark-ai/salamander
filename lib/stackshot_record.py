@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""lib/stackshot_record.py - where sala reads stackshot's project record and roles list from (docs/stackshot-contracts.md, interface 20).
+"""lib/stackshot_record.py - where sala reads stackshot's project record, roles list and rosters from (docs/stackshot-contracts.md, interface 20).
 
 The record and the list are stackshot's. A file copy of each (~/.local/state/stackshot/projects.json and roles.json) is written by a puller, so it is
 only as new as the puller's last run: when stackshot's server moved, the copy sat 18 hours old while the truth had not moved. So a reader asks
@@ -8,8 +8,11 @@ list), and reads the file copy ONLY when stackshot cannot be reached, saying how
 A stackshot that predates `get projects-record` answers 404 "no such read": the record is then asked once more with `get state-files` (its `projects` member is the
 same record), which still works there, and the one line in the record log says that the old read was used; it is never an error.
 
-    resolve(kind) -> dict(path, source, note, why)
-        kind    "projects" or "roles"
+A board's roster (`client.py get roster [--board B]`, read by lib/roster.py) is asked the same way. Only the default board's has a file copy (SALA_ROSTER_FILE).
+
+    resolve(kind, board="") -> dict(path, source, note, why)
+        kind    "projects", "roles" or "roster"
+        board   for "roster": another board than the one the client serves by default
         path    a file the caller reads as it always read the file: stackshot's answer written (atomically) to sala's state folder, or the file copy
                 (always set: when there is nothing to read it is the file copy's path, so a caller's "no record at <path>" stays as it was)
         source  "live" (stackshot answered, now or within the last few seconds), "file" (the copy, because stackshot could not be asked or did not
@@ -28,8 +31,10 @@ Command line (the shell side, lib/common.sh `record_file_r`):
                                  [--ttl S] [--timeout S] [--file-only]
     prints `<path> TAB <source> TAB <note> TAB <why>`; exit 0 for live or file, 1 for none. Standard library only (bgagents.py runs with -I -S)."""
 import datetime
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -41,7 +46,10 @@ KINDS = {
                  "old_verb": ["get", "state-files"], "old_member": "projects"},   # an older stackshot has no projects-record (404): state-files carries the record as `projects`
     "roles": {"env_file": "SALA_ROLES_FILE", "file": "roles.json", "env_age": "SALA_ROLES_FILE_MAX_AGE", "age": 1800,
               "verb": ["get", "roles"], "what": "roles list"},
+    "roster": {"env_file": "SALA_ROSTER_FILE", "file": "roster.json", "env_age": "SALA_ROSTER_MAX_AGE", "age": 3600,   # stackshot rewrites it when it changes, and at least every 30 minutes
+               "verb": ["get", "roster"], "what": "roster"},
 }
+BOARD_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 LOG_GAP = 300   # seconds: one log line per record at most this often while the ask keeps failing
 
 
@@ -117,6 +125,10 @@ def _extract(kind, text, member=None):
         if d.get("schema") != 1 or not isinstance(d.get("projects"), dict):
             return None, "its project record is not schema 1"
         return d, ""
+    if kind == "roster":
+        if not isinstance(d, dict) or d.get("schema") != 1 or not isinstance(d.get("agents"), dict) or not isinstance(d.get("projects"), dict):
+            return None, "its roster is not schema 1"
+        return d, ""
     if not isinstance(d, dict) or not isinstance(d.get("sessions"), dict):
         return None, "its roles list has no sessions"
     return d, ""
@@ -139,11 +151,11 @@ def _ask(client, verb, timeout):
     return p.stdout, "", ""
 
 
-def fetch(kind, client, timeout):
+def fetch(kind, client, timeout, board=""):
     """One ask of stackshot through its client, stdin closed, under a timeout -> (object, "", old) or (None, why, old).
     old is True when the answer came from the older read (a stackshot with no `get projects-record`), so that the caller can say so."""
     k = KINDS[kind]
-    out, why, gone = _ask(client, k["verb"], timeout)
+    out, why, gone = _ask(client, k["verb"] + (["--board", board] if board else []), timeout)
     if out is not None:
         return _extract(kind, out) + (False,)
     if gone and k.get("old_verb"):
@@ -178,12 +190,18 @@ def _mtime_age(path, now):
         return None
 
 
-def _log(log_dir, state_dir, kind, line, now):
-    """One line in salamander-record.log, at most one per LOG_GAP seconds for a record; never an error."""
+def log_line(line, gap):
+    """LINE in salamander-record.log, at most once per GAP seconds for the same words; never an error."""
+    log_dir = os.environ.get("SALA_LOG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    _log(log_dir, default_state_dir(), "line-" + hashlib.sha1(line.encode("utf-8", "replace")).hexdigest()[:16], line, time.time(), gap)
+
+
+def _log(log_dir, state_dir, kind, line, now, gap=LOG_GAP):
+    """One line in salamander-record.log, at most one per GAP seconds for a record; never an error."""
     try:
         mark = os.path.join(state_dir, "record-live", kind + ".logged")
         a = _mtime_age(mark, now)
-        if a is not None and 0 <= a < LOG_GAP:
+        if a is not None and 0 <= a < gap:
             return
         os.makedirs(os.path.dirname(mark), exist_ok=True)
         with open(mark, "w", encoding="utf-8"):
@@ -196,10 +214,13 @@ def _log(log_dir, state_dir, kind, line, now):
         pass
 
 
-def resolve(kind, fallback=None, max_age=None, client=None, state_dir=None, log_dir=None, ttl=None, timeout=None, live=None, now=None):
+def resolve(kind, fallback=None, max_age=None, client=None, state_dir=None, log_dir=None, ttl=None, timeout=None, live=None, now=None, board=""):
     k = KINDS[kind]
     now = time.time() if now is None else now
-    fallback = fallback or default_fallback(kind)
+    if board and (kind != "roster" or not BOARD_RE.match(board)):
+        raise ValueError("not a board to ask for: %r" % board)
+    name = kind + ("-" + board if board else "")
+    fallback = fallback or (default_fallback(kind) + ("." + board if board else ""))   # another board's roster has no file copy: nothing writes this path
     max_age = _num(k["env_age"], k["age"]) if max_age is None else float(max_age)
     client = find_client() if client is None else client
     state_dir = state_dir or default_state_dir()
@@ -208,8 +229,8 @@ def resolve(kind, fallback=None, max_age=None, client=None, state_dir=None, log_
     timeout = _num("SALA_RECORD_LIVE_TIMEOUT", 15) if timeout is None else float(timeout)
     if live is None:
         live = os.environ.get("SALA_RECORD_LIVE", "on") != "off"
-    memo = os.path.join(state_dir, "record-live", kind + ".json")
-    fail = os.path.join(state_dir, "record-live", kind + ".fail")
+    memo = os.path.join(state_dir, "record-live", name + ".json")
+    fail = os.path.join(state_dir, "record-live", name + ".fail")
     why = ""
     if live and client:
         a = _mtime_age(memo, now)
@@ -223,7 +244,7 @@ def resolve(kind, fallback=None, max_age=None, client=None, state_dir=None, log_
             except OSError:
                 why = "it did not answer a moment ago"
         else:
-            obj, why, old = fetch(kind, client, timeout)
+            obj, why, old = fetch(kind, client, timeout, board)
             if old and obj is not None:   # an older stackshot: its `get state-files` was read; one line says so (never an error)
                 _log(log_dir, state_dir, kind + "-old", "%s: stackshot has no `%s` read yet (404 no such read), so `%s` was read instead"
                      % (k["what"], " ".join(k["verb"]), " ".join(k["old_verb"])), now)
@@ -247,11 +268,11 @@ def resolve(kind, fallback=None, max_age=None, client=None, state_dir=None, log_
     if age is None:
         note = "%sthere is no readable file copy at %s" % (asked, fallback)
         if why:
-            _log(log_dir, state_dir, kind, "%s: %s" % (k["what"], note), now)
+            _log(log_dir, state_dir, name, "%s: %s" % (k["what"], note), now)
         return {"path": fallback, "source": "none", "note": note, "why": why}
     note = "%sthe file copy %s is %s old%s" % (asked, fallback, age_words(age), " (past its %s limit, so it answers nothing)" % age_words(max_age) if age > max_age else "")
     if why:
-        _log(log_dir, state_dir, kind, "%s: %s" % (k["what"], note), now)
+        _log(log_dir, state_dir, name, "%s: %s" % (k["what"], note), now)
     return {"path": fallback, "source": "file", "note": note, "why": why}
 
 

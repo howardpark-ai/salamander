@@ -74,6 +74,22 @@ function laneChip(t) {
   return t.lane ? el("span", { class: "sc-lane", text: t.lane, title: t.lane }) : el("span", { class: "sc-muted sc-unset", text: tl("ov.row.notSet") });
 }
 
+/* what happens when the job fails (`flow`), under its project: the default, the default with no second run (the reason behind a (?):
+   the file's own, in Korean when it has it, or the page's words for a `cause`), or no failure alert at all. null: the server could
+   not read the unit, so nothing is said. */
+const FLOW_CAUSES = { system: "sch.flow.cause.system", type: "sch.flow.cause.type", table: "sch.flow.cause.table", watch: "sch.flow.cause.watch" };
+
+function flowLine(f) {
+  if (!f) return null;
+  const key = !f.alert ? "sch.flow.noAlert" : f.retry ? "sch.flow.default" : "sch.flow.noRetry";
+  const line = el("span", { class: "sc-flow" }, el("span", { text: tl(key) }));
+  const why = f.alert && !f.retry && ((SalaI18n.lang === "ko" && f.why_ko) || f.why);
+  const cause = f.alert && !f.retry && FLOW_CAUSES[f.cause];
+  if (cause) line.append(expEl(cause));
+  else if (why) line.append(expEl(["sch.flow.why", { why }]));
+  return line;
+}
+
 /* ---------- sorting ---------- */
 const jobName = (t) => t.name.replace(/\.timer$/, "");
 /* what each column sorts by: text lower-cased, a run time by its epoch; null or "" is "nothing here" and sorts last */
@@ -161,7 +177,7 @@ function jobRow(t) {
   const tr = el("tr", { class: "sc-row" + (flagged ? " sc-flagged" : ""), "data-job": t.name });
   tr.append(
     cell("name", "", el("div", { class: "sc-name", title: path || null }, ...nameParts(jobName(t)))),
-    cell("cat", "", t.project ? el("span", { class: "sc-cat", title: "X-Project=" + t.project, text: t.project }) : el("span", { class: "sc-muted sc-nocat", title: tl("sch.cat.noneTip"), text: "—" })),
+    cell("cat", "", t.project ? el("span", { class: "sc-cat", title: "X-Project=" + t.project, text: t.project }) : el("span", { class: "sc-muted sc-nocat", title: tl("sch.cat.noneTip"), text: "—" }), flowLine(t.flow)),
     cell("desc", "", desc ? el("div", { class: "sc-desctext", text: desc }) : null, flagged ? el("div", { class: "sc-chips" }, ...chips(t.flags)) : null),
     cell("when", tl("ui.sc.when"), ...whenCell(t)),
     cell("lane", "", laneChip(t)));
