@@ -33,7 +33,8 @@
   function row(s) {
     const asleep = s.sleeping !== undefined;
     const a = el("a", { class: "v3-list-row" + (asleep ? " v3-list-asleep" : ""), href: href(s.name), "data-key": s.name },
-      el("span", { class: "dot " + (asleep ? "sleeping" : dotClass(s.status)), "aria-hidden": "true" }),
+      // a working row takes the idle dot: this page does not show other sessions' work, and v3-work.css paints a busy dot grey, which reads as asleep
+      el("span", { class: "dot " + (asleep ? "sleeping" : dotClass(s.status === "busy" ? "idle" : s.status)), "aria-hidden": "true" }),
       el("span", { class: "v3-list-name", raw: s.name }));
     if (s.role) a.append(el("span", { class: "v3-list-role", raw: s.role }));
     return a;
