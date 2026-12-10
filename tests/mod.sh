@@ -150,7 +150,7 @@ got=$(CLAUDE_CODE_PLUGIN_DIRS=/other/mods bash -c "${P}sh -c 'echo \$CLAUDE_CODE
 [ -z "$(SALA_MOD_DIR="$HOME/nowhere" bash -c ". '$ROOT/lib/common.sh'; mod_env_prefix")" ] && ok "no mod folder there: no prefix" || bad "missing folder prefixes"
 mkdir -p "$HOME/a dir/.claude-plugin"; touch "$HOME/a dir/.claude-plugin/plugin.json"
 [ -z "$(SALA_MOD_DIR="$HOME/a dir" bash -c ". '$ROOT/lib/common.sh'; mod_env_prefix")" ] && ok "a path that needs quoting: no prefix" || bad "quoted path prefixed"
-case "$(resume_cmd 22222222-0000-4000-8000-000000000002)" in "${P}claude --resume 22222222-0000-4000-8000-000000000002") ok "resume_cmd carries it (now in common.sh, where unpark reaches it)";; *) bad "resume_cmd: $(resume_cmd 22222222-0000-4000-8000-000000000002)";; esac
+case "$(resume_cmd 22222222-0000-4000-8000-000000000002)" in "${P}$(resume_env_prefix)claude --resume 22222222-0000-4000-8000-000000000002") ok "resume_cmd carries it (now in common.sh, where unpark reaches it)";; *) bad "resume_cmd: $(resume_cmd 22222222-0000-4000-8000-000000000002)";; esac
 
 echo "== spawn: claude starts with the mod's folder appended to the pane's own"
 $T new-session -d -s keep-alive; $T set-environment -g CLAUDE_CODE_PLUGIN_DIRS /other/mods

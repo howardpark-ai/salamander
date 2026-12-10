@@ -70,7 +70,7 @@ lane_check bogus >/dev/null 2>&1 && bad "an unknown lane passed" || ok "an unkno
 printf '{"fake":true}\n' > "$HOME/.claude-team/.credentials.json"
 
 echo "== resume_cmd: the session's lane on the resume line (every relaunch path builds it here)"
-[ "$(resume_cmd "$UX")" = "$(mod_env_prefix)claude --resume $UX" ] && ok "no session, nothing recorded: the line as before (subscription-1)" || bad "resume_cmd: $(resume_cmd "$UX")"
+[ "$(resume_cmd "$UX")" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UX" ] && ok "no session, nothing recorded: the line as before (subscription-1)" || bad "resume_cmd: $(resume_cmd "$UX")"
 lane_write sala-test-x api && [ "$(lane_for_session sala-test-x)" = api ] && ok "lane_write: the row is read back" || bad "lane_write/lane_for_session: $(slurp "$SALA_LANES")"
 r=$(resume_cmd "$UX" sala-test-x)
 case "$r" in "ANTHROPIC_API_KEY=\"\$(cat $KEYF)\" "*"claude --resume $UX") ok "a session on api: the key prefix, then the resume" ;; *) bad "resume_cmd on api: $r" ;; esac
@@ -88,7 +88,7 @@ arec() {  # <model> [extra json fields] → one assistant record
     printf '{"type":"assistant","isSidechain":false,"message":{"model":"%s","role":"assistant","content":[{"type":"text","text":"x"}]}%s,"sessionId":"%s"}\n' "$1" "${2:-}" "$UM"
 }
 { arec claude-sonnet-5 ',"effort":"medium"'; arec claude-opus-5 ',"effort":"high"'; arec claude-opus-5 ',"effort":"high"'; } > "$TM"
-[ "$(resume_cmd "$UM")" = "$(mod_env_prefix)claude --resume $UM --model opus --effort high" ] && ok "an opus version pin (claude-opus-5): --model opus, the effort kept" || bad "opus pin: $(resume_cmd "$UM")"
+[ "$(resume_cmd "$UM")" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UM --model opus --effort high" ] && ok "an opus version pin (claude-opus-5): --model opus, the effort kept" || bad "opus pin: $(resume_cmd "$UM")"
 arec claude-sonnet-5-5 ',"effort":"medium"' >> "$TM"
 case "$(resume_cmd "$UM")" in *" --model sonnet "*) ok "the newest turn on sonnet: --model sonnet (a family picked on purpose stays)" ;; *) bad "sonnet: $(resume_cmd "$UM")" ;; esac
 { arec claude-fable-5-1; arec claude-haiku-4-5-20251001; } >> "$TM"
@@ -105,8 +105,8 @@ arec claude-opus-5 ',"attributionSkill":"some-skill"' >> "$TM"
 { arec '<synthetic>'; arec gpt-unknown-1; } > "$TM"
 r=$(resume_cmd "$UM"); case "$r" in *--model*) bad "an unknown model gave a --model: $r" ;; *) ok "only <synthetic> and an unknown model: no --model" ;; esac
 printf '{"type":"user","message":{"role":"user","content":"hi"}}\nnot json\n' > "$TM"
-[ "$(resume_cmd "$UM")" = "$(mod_env_prefix)claude --resume $UM" ] && ok "no assistant record: the line as before" || bad "no model: $(resume_cmd "$UM")"
-chmod 000 "$TM"; [ "$(resume_cmd "$UM")" = "$(mod_env_prefix)claude --resume $UM" ] && ok "unreadable transcript: the line as before" || bad "unreadable: $(resume_cmd "$UM")"
+[ "$(resume_cmd "$UM")" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UM" ] && ok "no assistant record: the line as before" || bad "no model: $(resume_cmd "$UM")"
+chmod 000 "$TM"; [ "$(resume_cmd "$UM")" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UM" ] && ok "unreadable transcript: the line as before" || bad "unreadable: $(resume_cmd "$UM")"
 chmod 600 "$TM"; arec claude-opus-5 ',"effort":"xhigh"' > "$TM"
 mkdir -p "$HOME/.config/claude-lanes"; echo '{"mcpServers":{}}' > "$HOME/.config/claude-lanes/api-mcp.json"
 r=$(resume_cmd "$UM" sala-test-x)

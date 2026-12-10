@@ -15,6 +15,8 @@
 #      SALA_RC_SERVED_WAIT 120 → 10  served sessions back after a Remote Control server restart (no server in the suites)
 #      SALA_SNAPSHOT_DELAY  4 → 1   a snapshot coalescing a burst of tmux events
 #      SALA_RESUME_GAP      1 → 0   the gap between two resumes of a sweep (phases sets its own 2 where it checks the gap)
+#      SALA_RESUME_DIALOG_WAIT 10 → 0  how long a relaunch watches for the CLI's "Resume this conversation?" dialog (0: one look;
+#                                 permmode sets 5 for its cases)
 #      SALA_HOLD_SETTLE     3 → 0.2 revive: the pause between holding every pane's inbox and the first /exit (phases runs the default 3 where it
 #                                 sends a late message to a held pane inside it and measures the settle)
 #      SALA_SPAWN_SETTLE    3 → 0.2 spawn: the pause before it types /rename (the fake claude reads at once)
@@ -77,7 +79,7 @@ unset CLAUDE_CODE_ENTRYPOINT ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_C
 unset CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_ANTHROPIC_AWS AWS_PROFILE AWS_REGION ANTHROPIC_BEDROCK_REGION_PREFIX
 unset ENABLE_PROMPT_CACHING_1H ENABLE_PROMPT_CACHING_1H_BEDROCK   # a runner that sets them (this box does) would read as the lane's cache switch in the checks that watch it
 export SALA_EXIT_WAIT=5 SALA_EXIT_TERM_WAIT=3 SALA_EXIT_KILL_WAIT=3 SALA_RESUME_WAIT=5 SALA_SELF_WAIT=20 SALA_READY_WAIT=20 SALA_RC_SERVED_WAIT=10 SALA_SNAPSHOT_DELAY=1 \
-    SALA_RESUME_GAP=0 SALA_HOLD_SETTLE=0.2 SALA_SPAWN_SETTLE=0.2 SALA_SHELL_SETTLE=0.2 SALA_RENAME_SETTLE=0.2 SALA_BRIDGE_SETTLE=0.5
+    SALA_RESUME_GAP=0 SALA_HOLD_SETTLE=0.2 SALA_SPAWN_SETTLE=0.2 SALA_SHELL_SETTLE=0.2 SALA_RENAME_SETTLE=0.2 SALA_BRIDGE_SETTLE=0.5 SALA_RESUME_DIALOG_WAIT=0
 export SALA_RECYCLE_GATHER=0 SALA_RECYCLE_GATHER_MAX=0 SALA_RECYCLE_REST=0   # the waits are flags.sh's (the header)
 export SALA_PAUSE_AFTER=0      # the pause of a busy turn (production: 60 s) holds a busy pane's inbox while its relaunch waits and would interrupt one past the deadline; the
                                # other suites check the old wait. tests/pause.sh turns it on, with its own short deadline

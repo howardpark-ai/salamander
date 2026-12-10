@@ -73,6 +73,20 @@ The failure modes that shaped sala, and what each design choice answers.
   to stop or re-arm one.
 - **Effort re-pass.** `claude --resume` restores the model but not the effort; it is read off the transcript's
   last assistant turn and passed as `--effort`. A format change degrades to "no --effort", never to a failed resume.
+- **Full resume.** An interactive `claude --resume` of an old, long conversation can stop on a menu (resume from a summary,
+  resume the full session, or don't ask again) and wait for an answer nobody is there to give. Every resume line sala types
+  (`resume_cmd` and `spawn --fork`) sets `CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=999999999` (`resume_env_prefix` in
+  `lib/common.sh`), so the menu never shows and the conversation resumes in full. Full, not the summary: nothing is lost
+  that way, while a summary silently drops detail from a long-running session. The variable is not in Claude Code's docs
+  (read from the CLI, probed on 2.1.341), and no user config file is edited. The CLI's other dialog, "Resume this
+  conversation?", shown when resuming would use a large share (5% or more on 2.1.341) of the plan's 5-hour limit, has no
+  such variable: only the user config key `resumeReturnDismissed` turns it off. So the relaunch answers it from the
+  screen: `resume_wait`, which every relaunch goes through, watches the claude it has just resumed for
+  `SALA_RESUME_DIALOG_WAIT` seconds (10; the dialog came half a second after the process registered), presses Enter only
+  when the screen is that dialog with the cursor on "Resume", and writes a line to `salamander-revive.log`. Any other
+  screen, a reworded dialog included, gets no key, and no pane sala did not just resume is looked at. A claude slower to
+  register than `SALA_RESUME_WAIT` is not watched either; its dialog waits for a person.
+  `claude -p --resume` asks nothing.
 - **Permission-mode re-pass.** `claude --resume` restores the permission mode its transcript recorded, not the
   settings' `permissions.defaultMode`. Every relaunch (recycle, revive, unpark, restore, the retry workers, and `spawn --fork`) passes that
   `defaultMode` as `--permission-mode` (`permission_mode_args` in `lib/common.sh`, appended by `resume_cmd`); read from the lane's
