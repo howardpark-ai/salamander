@@ -836,7 +836,8 @@ def group_sessions(sessions: list[Session], roles: dict[str, dict], side: dict[s
     `types` is the pages' `type` field (spawn.page_types): a group exists only for a page whose type is `project`, and a
     session whose page is a sub-page or a note page is grouped under its nearest parent that is one (nearest_project); one
     with none stays in Unregistered unless its registry row names a project (own_project): then it is grouped there, under that
-    project's nearest project parent, else under the row's own key. None (no pages checkout to read) leaves the project as stackshot's roles name it."""
+    project's nearest project parent; when it has none, under the row's own key if `types` knows the page the roles name, else under the roles' key.
+    None (no pages checkout to read) leaves the project as stackshot's roles name it."""
     groups: dict[str, list[Session]] = {}
     side = side or {}
     for s in sessions:
@@ -855,8 +856,10 @@ def group_sessions(sessions: list[Session], roles: dict[str, dict], side: dict[s
                 s.project = side_project(s.name, side, roles)
         if types is not None and s.project:
             near = nearest_project(s.project, types)
-            if near is None and s.own_project:   # the page the map names is no project (a redirect, a note) but the row names one: its nearest project parent, else the row's own key
-                near = nearest_project(s.own_project, types) or s.own_project
+            if near is None and s.own_project:
+                # the page the map names is no project but the row names one: its nearest project parent. When `types` knows neither, the map's
+                # key stands if `types` has never heard of it (a project the record does not list): the row was written when the session started
+                near = nearest_project(s.own_project, types) or (s.own_project if s.project in types else s.project)
             s.project = near
         groups.setdefault(s.project or UNREGISTERED, []).append(s)
 

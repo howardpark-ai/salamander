@@ -35,6 +35,8 @@ window.SALA_I18N_EN = {
   "app.img.sentAlt": "image sent by the session",
   "app.jump.new": "↓ New messages",
   "app.laneTitle": "Lane {name}",
+  "app.list.roleBack": "background agent",
+  "app.list.roleFront": "front agent",
   "app.live.failed": "Stop failed ({status})",
   "app.live.label": "Running in the terminal",
   "app.live.none": "(no output yet)",

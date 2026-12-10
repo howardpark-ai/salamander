@@ -33,6 +33,8 @@ window.SALA_I18N_KO = {
   "app.img.sentAlt": "\uc138\uc158\uc774 \ubcf4\ub0b8 \uc774\ubbf8\uc9c0",
   "app.jump.new": "\u2193 \uc0c8 \uba54\uc2dc\uc9c0",
   "app.laneTitle": "\ub808\uc778 {name}",
+  "app.list.roleBack": "background agent",
+  "app.list.roleFront": "front agent",
   "app.live.failed": "\uc911\uc9c0\ud558\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4 ({status})",
   "app.live.label": "\ud130\ubbf8\ub110\uc5d0\uc11c \uc2e4\ud589 \uc911",
   "app.live.none": "(\uc544\uc9c1 \ucd9c\ub825 \uc5c6\uc74c)",
