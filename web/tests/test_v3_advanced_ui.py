@@ -159,7 +159,8 @@ def test_a_gated_view_asked_for_with_advanced_off_is_replaced_in_place_by_the_ch
     assert wait_for(browser, f"{LEFT} && document.documentElement.dataset.ui === 'v3'", 20.0), browser.evaluate("location.href")
     assert wait_for(browser, "document.body.classList.contains('overview-open') || document.getElementById('chat-pane').getClientRects().length > 0", 20.0)
     assert browser.evaluate("history.length") <= 2, "the address was rewritten in place: Back does not return to the closed view"
-    assert browser.evaluate("document.querySelector('#ov-schedules, #ov-machines')") is None
+    # /list is redirected by the server, and the chat pane is in the markup before the page's scripts take the panels out, so the wait is for them to be gone
+    assert wait_for(browser, "!document.querySelector('#ov-schedules, #ov-machines')", 20.0)
 
 
 @pytest.mark.parametrize("path, pane", [("/v3/schedules", "#ov-schedules"), ("/v3/machines", "#ov-machines"), ("/v3/usage", "#ov-usage")])
