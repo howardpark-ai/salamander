@@ -49,13 +49,16 @@ def merge(computed: list[dict], links: list, items: list[dict], replies: dict) -
         shadowed |= hit
         kept.append(row)
     rows = list(kept)
+    drawn: set[str] = set()         # the message ids of the item rows so far: one message filed on two boards is one row
     for it in items:
         mid = it.get("message_id")
-        if mid and mid in shadowed:
+        if mid and (mid in shadowed or mid in drawn):
             continue
         if it["state"] == "done" and (replies.get(mid) or {}).get("drawn"):
             continue                # answered: the chat has drawn the reply to it
         rows.append(_row(it))
+        if mid:
+            drawn.add(mid)
     rows.sort(key=lambda r: -(r.get("sent") or 0))
     if len(rows) <= ROWS_MAX:
         return rows
