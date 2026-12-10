@@ -36,6 +36,7 @@ from . import stripsource as SS
 from . import apicredit as AC
 from . import appgoogle as AG
 from . import appsignin as AS
+from . import routes_callrecord
 from . import routes_chat
 from . import routes_debug
 from . import routes_dialog
@@ -621,6 +622,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
                             shutil.rmtree(p, ignore_errors=True)
                 except OSError:
                     pass
+        routes_callrecord.prune_partials(settings)
         SP.prune_mandates(settings.mandates_dir, UPLOAD_MAX_AGE_DAYS)  # a spawned session read its mandate long ago
 
 
@@ -719,6 +721,7 @@ def create_app(settings: Settings | None = None) -> Starlette:
         Route("/api/file-image/{sid}/{uuid}/{i:int}/{k:int}", file_image),
         Route("/api/md-image/{sid}/{uuid}/{i:int}/{n:int}", md_image),
         *routes_upload.routes(settings),   # the image and file upload (routes_upload.py)
+        *routes_callrecord.routes(settings, owned),   # a phone app's record of a voice call (routes_callrecord.py)
         *routes_shell.routes(st, settings, owned),   # the Shell drawer (routes_shell.py)
         *routes_prefs.routes(st, owners),   # the saved page settings (routes_prefs.py)
         Route("/api/read", post_read, methods=["POST"]),
