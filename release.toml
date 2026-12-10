@@ -1,0 +1,56 @@
+# release.toml: how release.sh releases this repository. The release engine (stackshot's release.sh, run as
+# `release.sh --repo <this checkout>`) reads it; a key it does not know stops the release.
+# Where a number differs from the engine's default, it is the one release.legacy.sh used.
+
+[repo]
+name = "salamander"
+unit_prefix = "salamander-release-"              # the systemd unit of one release is <unit_prefix><pr>
+state_dir = "~/.local/state/salamander/releases" # logs, the deploy lock, the release queue, the last good commit
+tests_check = ["gate"]                           # the one required check of main's ruleset
+main_step = ""                                   # main's run has no one step that holds the tests: its conclusion decides
+
+[report]
+to = "projects/salamander"
+client = ""                                      # "" = the stackshot client of the engine's checkout
+quiet_unchanged = true                           # a release that changed nothing sends no message (a failure always does)
+
+[wait]
+checks_s = 2700
+poll_s = 60
+queue_s = 7200
+orphan_queued_s = 1800
+runner_wait_s = 1200
+lock_s = 900
+no_checks_grace_s = 120                          # no workflow run on the merge commit after this long: nothing to wait for. Never lower: a run takes a while to appear
+
+[merge]
+mode = "auto"                                    # GitHub's merge queue when main has one, a plain merge when it has none
+start_max = 4                                    # queued releases running at once (release.sh queue)
+host_mq = false
+retry_failed_checks = true                       # a PR the queue dropped for failed checks (most often a flaky test) is queued once more
+
+[review]
+codex = true
+
+[deploy]
+cmd = "./deploy.sh"
+rollback_cmd = "./deploy.sh --rollback"          # goes to DEPLOY_TO; counts only when the checkout is then there
+env = ["SALA_DEPLOY_LOCK_WAIT=900", "SALA_RELEASE_RUN=1"]  # deploy.sh waits for a recycle; install.sh leaves out its setup hints
+hold_until_resume = true                         # after a failed deploy no release deploys until `release.sh deploy --resume`
+check_cmd = ""                                   # none: it would run before the merge, and a drifted checkout does not stop a merge here
+per_batch = true
+ssh = ""                                         # no server box: the deploy is here
+last_good_copy = false
+running_notice = false
+# detached after the deploy: the fast lane's live check and the pull request that regenerates the generated files
+after_cmd = "bash .github/scripts/after-release.sh"
+
+[session]
+enabled = false
+
+[snapshot_mend]                                  # a conflict in generated files alone: main's copies are taken, pushed, and the release goes on
+enabled = true
+list = ".github/single-writer-files"             # read from origin/main
+
+[warm]
+cmd = ""

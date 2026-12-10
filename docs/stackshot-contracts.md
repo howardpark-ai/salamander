@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 79
+contract-version: 80
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -345,6 +345,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **77** — Thu Dec 3rd 2026. Interface 42 (the auto spawn door): the engineer is named `<lead>-N` (lowest free N from 2) in place of a random word, is spawned with its lead's own model and effort (neither flag when none is recorded), and an accepted spawn's `queued` op log line and its `autospawn.tsv` row carry the logind peer (new last column `autopeer`). The residual-risk text now says a same-user caller who can set `SALA_STATE_DIR` can move the caps' counters. `sala spawn --suggest-name` gains `--numbered-of LEAD [--except A,B]`. Nothing of stackshot's changed.
 - **78** — Thu Dec 10th 2026. Interface 20 (project record): sala also reads stackshot's roster (`get roster [--board B]`, copy `roster.json`), and who a project's front agent, lead and contact are comes from it; the record's answer is a logged fallback. A project with no front agent of its own now has its board's front agent as contact, and the record check's exit 3 answer has a fourth line, the agent the project is named by.
 - **79** — Thu Dec 10th 2026. Interface 36 (failed scheduled runs): the first failure of a user oneshot unit no longer calls `client.py job-failed`. sala marks it `retrying`, runs the unit once more 5 minutes later (a new verb, `sala job alert retry <unit>`), and calls only when it fails again; a success in between calls nothing. A system unit, a unit that is not `Type=oneshot`, exit status 78 and a unit the machine's `job-flow.tsv` gives 0 are still posted at the first failure, and every unit is while `sala-watch.timer` is not active. A retry that does not run the job, or that is lost (`sala watch` finds it), posts the first failure. The two calls and their arguments are unchanged.
+- **80** — Thu Dec 10th 2026. Interface 9 (release report): `release.sh` now runs stackshot's release engine, which makes the `message` and `released` calls with its own checkout's client and no longer reads `STACKSHOT_CLIENT`; `.github/scripts/after-release.sh` sends the live guard's messages, and a new one when it stops before the check is done. The report's text changed from `merged and deployed … — main at <sha>; changed: …` to `merged and deployed — <title> — main at <sha>, restarted: …, healthz ok…`, a clean one carries `--release green --pr <url>`, and it goes out before `released`. `SALA_STACKSHOT_DIR` set empty now releases nothing (exit 1) where it released and only logged the messages. Interface 27 (CI-run files): the reader's caller is the engine.
 
 ## How each entry reads
 
@@ -372,7 +373,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 6 | Puller-lag file and path unit | stackshot → sala; sala → provision | retired in version 11 | none (the checks went with it) |
 | 7 | Agents-map checks (`pages.py resolve`, `agent-listed`) | sala → stackshot | retired in version 49 (the project record, interface 20, decides alone) | `tests/spawn.sh` (a `pages.py` tripwire that must never run) |
 | 8 | Spawn keeper ask (`client.py message`) | sala → stackshot | retired in version 49 | none (the ask went with it) |
-| 9 | Release report (`release.sh` → `client.py message`, `client.py released`) | sala → stackshot | stable | `tests/release.sh` (the `released` call) |
+| 9 | Release report (stackshot's release engine, run by `release.sh`, and `.github/scripts/after-release.sh` → `client.py message`, `client.py released`) | sala → stackshot | stable | `tests/release.sh`, `tests/afterrelease.sh` |
 | 10 | sala-web board items (`GET /client/items`) | sala web → stackshot | stable | `web/tests/test_board_items.py`, `test_board_items_ui.py` |
 | 11 | sala-web roles (`client.py get roles`) | sala web → stackshot | stable | `web/tests/test_sessions.py` |
 | 12 | Lanes and limit state read by stackshot | stackshot → sala | stable from version 11 | `tests/stackshotshape.sh` |
@@ -576,22 +577,23 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 ## 9. Release report
 
 - **Direction**: sala → stackshot (CLI message).
-- **Mechanism**: `release.sh` `CLIENT="${STACKSHOT_CLIENT:-$SALA_STACKSHOT_DIR/stackshot/fleet/client.py}"` (`~/stackshot` when the knob is unset;
-  empty: no client, the message is only logged; from the environment, the script reads no config), `tell()` runs
-  `python3 "$CLIENT" message <project page key> "<text>" --sender release`; texts
-  `[release] PR #N merged and deployed — <title> — main at <sha>; changed: …` and `[release] PR #N FAILED at <step>: …`.
-  A release that queued the PR a second time (`docs/merge-queues.md`, *The one retry*) says so in free text after those starts: appended to the green one
-  after what changed (`· queued twice: …`), inside the red one's reason; both name the failed run and still end `· log <path>`.
-  After a successful deploy and before that message, `report_live` runs
-  `python3 "$CLIENT" released --pr https://github.com/<owner>/<repo>/pull/<n> --sha <merge commit>` (stackshot `client.py released`): the merge commit is main's
-  for a PR that was already merged, else what `gh pr view --json mergeCommit` names after the merge, else the first-parent merge of that PR in the checkout.
-  Its output lines are logged as `items of PR #N: …`. A failed release never calls it.
-- **Owners**: sala `release.sh` (`tell`, `report_live`, `run`). stackshot `client.py` `message` and `released`; `routing.py` records the message under
+- **Who calls**: `release.sh` runs stackshot's release engine (`<engine>/release.sh --repo <this checkout>`, the engine in `SALA_STACKSHOT_DIR`, else `~/stackshot`),
+  which sends the release's report and the `released` call. `.github/scripts/after-release.sh` sends the live guard's messages. `release.legacy.sh`, kept for one rollback window, makes both calls as `release.sh` did before version 80.
+- **Mechanism**, the engine: it runs the client of its own checkout, `stackshot/fleet/client.py` (a started release runs the copy it took of that checkout), and reads no `STACKSHOT_CLIENT`;
+  `release.toml` must leave `[report] client` empty. `python3 <client> message <[report] to, projects/salamander> "<text>" --sender release`, with `--release green --pr <PR url>` added to the report of a release with nothing to look at. Texts:
+  `[release] PR #N merged and deployed — <title> — main at <sha>, restarted: <names|nothing>, healthz ok[; <notes>] · log <path>` and `[release] PR #N FAILED at <step>: <why> · log <path>`.
+  `restarted:` is read from `  restarted <name>` lines of the deploy's output: `deploy.sh` prints `  restarted sala-web.service` after a restart that succeeded (a migration of the old web units prints one for each service it started again), so it reads `nothing` when no service was restarted; `healthz ok` is the engine's fixed wording, and nothing asks a health route.
+  The report no longer carries the deploy's `changed:` line. Notes are free text (the wait for main's tests, a merge without the queue, `queued twice: …`, a mended conflict). A release that was rolled back along with another PR's failure gets its own `[release] PR #N was rolled back with #M's failure …`.
+  Once main's run passed on what is live, the engine runs `client.py released --pr https://github.com/<owner>/<repo>/pull/<n> --sha <merge commit>` with the engine checkout's `uv` project (`uv run --project <engine> --locked --extra server`),
+  after the report. Its output lines are logged as `items of PR #N: …`. A failed release never calls it.
+- **Mechanism**, the live guard: `.github/scripts/after-release.sh` runs `python3 <client> message <[report] to> "<text>" --sender release`, where the client is `STACKSHOT_CLIENT`, else the one under `SALA_STACKSHOT_DIR` (unset: `~/stackshot`; set empty: no client).
+  Its texts start `[release] PR #N failed the live check after its fast-lane deploy`, or `[release] PR #N: the step after its deploy stopped unexpectedly (exit <n>) before the live check was done` when the script itself stops early.
+- **Owners**: sala `release.sh`, `release.toml` (`[report]`), `.github/scripts/after-release.sh` (`tell`, `on_exit`). stackshot `release.sh` (`tell`, `released`), `client.py` `message` and `released`; `routing.py` records the message under
   `<state>/routing/salamander.jsonl`.
-- **Absent or changed**: a deploy that changed nothing (`deploy.sh` printed `changed: nothing`) sends no message, only the log line `no message: the deploy changed nothing …`. `tell` never fails the run; a missing client logs `message not sent: <text>` in the release log. `report_live` never fails it either:
-  no client logs `stackshot not configured: live release not reported`; a refusal (stackshot does not accept this repo yet) or an unreachable server logs
-  `live release not reported to stackshot: <first 300 characters of the output>`; no merge commit found logs the reason and sends nothing. Fail-open.
-- **Test**: `tests/release.sh` (the `released` call, against a fake client; the `message` call is not covered).
+- **Absent or changed**: `SALA_STACKSHOT_DIR` set empty, or naming no checkout with `release.sh` and `tools/release_config.py`: `release.sh` prints one line, exits 1 and releases nothing (before version 80 an empty value released and only logged the messages).
+  A deploy that changed nothing sends no report (`[report] quiet_unchanged`), only the log line `no message: the deploy changed nothing`. A message that cannot be sent never fails the run; it logs `message not sent: <text>`.
+  A refused or failed `released` logs `the items of PR #N were not settled: <last line of the output>`. Fail-open once the release has started.
+- **Test**: `tests/release.sh` (the engine's report and `released` call, against a fake client), `tests/afterrelease.sh` (the live guard's messages), `tests/release-legacy.sh` (the old script's calls).
 - **Stable**: yes.
 
 ## 10. sala-web board items
@@ -1005,8 +1007,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
   file untouched, so `updated` ages. The reader is `salamander ci-runs <owner/repo> [--sha SHA] [--max-age SECS (120)] [--text]`: exit 0 and the JSON when fresh,
   3 no file for that repo, 4 older than `--max-age`, 5 unreadable, 2 usage; a caller falls back to its own GitHub read on 3, 4 and 5. The repos are the lines of
   `~/.config/salamander/ci-repos` (the tracked `lib/ci-repos` lists none, so a fresh install polls nothing).
-- **Owners**: sala `lib/cipoll.py` (`poll_one`, `publish`, `cmd_runs`), `lib/cipoll.sh`, `lib/ci-repos`, `systemd/sala-cipoll.service`, `release.sh` (`ci_file_pending`).
-  stackshot: any reader (none yet in the repo at the time of writing).
+- **Owners**: sala `lib/cipoll.py` (`poll_one`, `publish`, `cmd_runs`), `lib/cipoll.sh`, `lib/ci-repos`, `systemd/sala-cipoll.service`, `release.legacy.sh` (`ci_file_pending`).
+  stackshot: its release engine, which `release.sh` runs, calls the reader (`ci_going`).
 - **Absent or changed**: no poller running or a repo not in the list → exit 3 or 4 and the reader reads GitHub itself; the file is a window of the newest 30 runs, never a
   history, and its absence of a commit proves nothing (`docs/ci-runs.md`).
 - **Test**: `tests/cipoll.sh` (the poller against a fake `gh`, the reader's exit codes), `tests/release.sh` (release.sh's use of it).

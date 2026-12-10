@@ -275,4 +275,6 @@ web_migrate() {
     [ ${#en[@]} = 0 ] || systemctl --user enable --quiet "${en[@]}" || { echo "web: enabling ${en[*]} failed" >&2; return 1; }
     [ ${#start[@]} = 0 ] || systemctl --user start "${start[@]}" || { echo "web: starting ${start[*]} failed" >&2; return 1; }
     echo "web: migrated to sala-web (enabled: ${en[*]:-none}; started: ${start[*]:-none})"
+    # each service that was running and is running again: the line the release report reads (deploy.sh prints the same)
+    [ ${#start[@]} = 0 ] || printf '%s\n' "${start[@]}" | sed -n 's/.*\.service$/  restarted &/p' | sort -u
 }
