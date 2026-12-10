@@ -203,7 +203,7 @@ def test_only_the_replies_after_the_marker_count_and_hidden_ones_between_do_not(
     store.write([human("one", 1), assistant("Reply one.", 2),
                  peer("Another Claude session sent a message:\nfrom: chat-other\n\nbuild green", 3), assistant("Fine.", 4),
                  human("two", 5), assistant("Reply two.", 6),
-                 peer("Another Claude session sent a message:\nfrom: chat-other\n\nagain", 7), assistant("[for Rowan] Look at this.", 8),
+                 peer("Another Claude session sent a message:\nfrom: chat-other\n\nagain", 7), assistant("[for Rowan] urgent: Look at this.", 8),
                  peer("Another Claude session sent a message:\nfrom: chat-other\n\nlast", 9), assistant("Fine.", 10)])
     assert store.count(0) == 3
     assert store.count(MS(2)) == 2
@@ -253,7 +253,7 @@ def test_first_sight_and_mark_read_stop_at_the_latest_reply_the_owner_would_see(
     s = sd()
     store.st.annotate(scopes_of(s), now)
     assert (s["unread"], s["unread_count"]) == (False, 0)
-    store.append([peer("Another Claude session sent a message:\nfrom: chat-other\n\nlook", 7), assistant("[for Rowan] Look.", 8),
+    store.append([peer("Another Claude session sent a message:\nfrom: chat-other\n\nlook", 7), assistant("[for Rowan] urgent: Look.", 8),
                   peer("Another Claude session sent a message:\nfrom: chat-other\n\nlast", 9), assistant("Fine.", 10)])
     s = sd()
     store.st.annotate(scopes_of(s), now)
