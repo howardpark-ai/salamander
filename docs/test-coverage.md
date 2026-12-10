@@ -16,15 +16,15 @@ Checks of these are dropped:
 - cases that duplicate another check's protection;
 - trivia: parse-only checks that `tests/syntax.sh` already makes, config echoes, cosmetic ordering.
 
-When unsure, the check stays, and the list below says why. A new check follows the same rule.
+When unsure, the check stays, and its entry (*Per suite*, below) says why. A new check follows the same rule.
 
 Counts are the `ok` lines of a passing run.
 
-`web/` (sala-web) is outside this list: it has its own pytest suite, `web/tests/`, run
-by CI's `web-shard` jobs (gathered in the `web` check) for a change under `web/` and documented in `web/README.md` (*Develop*, *Deploying*) and in
-CONTRIBUTING.md (*web/*). The one web entry below (the board items) is here because its checks guarded something the
+`web/` (sala-web) is outside this rule: it has its own pytest suite, `web/tests/`, run
+by CI's `web-shard` jobs (gathered in the `web` check) for a change under `web/` or `.github/`, or to a `lib/` or `bin/` file a web test names (not for a fast-lane change), and documented in `web/README.md` (*Develop*, *Deploying*) and in
+CONTRIBUTING.md (*web/*). The board items entry (`docs/test-coverage/2026-10-15-test-board-items.md`) is here because its checks guarded something the
 rule's two losses do not name and a reader would otherwise drop: what the page tells the user is waiting on them. The page no
-longer says it (the item count button, its sheet and the Overview's red count are gone; the entry at the end says
+longer says it (the item count button, its sheet and the Overview's red count are gone; `2026-11-05-test-board-items-ui.md` says
 what stayed), so its page checks are history.
 
 ## Totals
@@ -34,7 +34,7 @@ with no measurable change. The suites run side by side, so the wall time is set 
 `sets-master`), and their flows all stayed: what went were checks on flows that run anyway. The suites that lost a flow got
 faster on their own (`busyhooks`, `briefing`). Later the run grew (`lanes`, `sets` and `ledger` were the slowest; 1361 checks)
 and was brought back down with 1365 checks by the same rule: `watch`'s sign-in step off outside `signin.sh`, its bridge settle
-a knob, `lanes` and `ledger` each split in two files (the entries below say what moved); no check dropped.
+a knob, `lanes` and `ledger` each split in two files (their entries in `docs/test-coverage/` say what moved); no check dropped.
 
 ## What the suites share, and what they cost
 
@@ -73,7 +73,7 @@ loops (`ok` counts 59, 89, 67, as unloaded).
 files it opens. `--measure` runs each suite under `strace -f -y` (open, openat, openat2) and keeps the tracked files it
 opened, minus the shared `full` files and its own file; `--select <from> <to>` turns a PR's diff into the suites that
 open a changed file; `--check` keeps the map honest (every suite has its line, every file is covered). A PR runs that
-selection; a merge-queue entry runs every suite, so a file the map misses fails there, before the merge. The map says what a suite *opens*,
+selection; a merge-queue entry runs every suite (a fast-lane change runs none), so a file the map misses fails there, before the merge. The map says what a suite *opens*,
 not what it *checks*: a suite that reads a file as data but asserts nothing about it still lists it, and a flow that
 reaches a file only by a path the run did not take (a suite that stops at an early failure, a `git clone` of the
 checkout, a file handed to a process the trace does not follow) is not on the line. Those are the misses the queue catches.
