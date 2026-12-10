@@ -10,6 +10,7 @@
      Account     the signed-in email, the display name (a small inline edit), Sign out, Switch account   only where the server has an account source (api/account, account.py); see below
      View        Theme                            one icon button that steps Auto, Light, Dark
      Settings    Language                         the sidebar foot's switch, moved, drawn small
+                 Notifications                    one switch, only in a browser that can take a push (v3-push.js)
      (advanced)  one switch, no title             the saved setting v3Advanced (api/prefs, saved by the page's savePrefs)
      Fleet tools Schedules, Machines, Usage analysis   Advanced only (v3-advanced.js), then the version line (v3.js)
 
@@ -81,6 +82,7 @@
     switchAccount: '<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>',
     theme: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>',
     language: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c5 4.8 5 12.2 0 17-5-4.8-5-12.2 0-17z"/>',
+    notifications: '<path d="M6.5 10a5.5 5.5 0 0 1 11 0v4.5l2 3h-15l2-3zM10 20.5h4"/>',
     advanced: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
     schedules: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     machines: '<path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01"/>',
@@ -307,7 +309,7 @@
   // (v3-advanced.js builds the Fleet tools after it, so with no switch there is no group either)
   foot.append(sAccount, sView, sSettings);   // the Fleet tools (v3-advanced.js) follow the switch, the version line (v3.js) is last
   if (document.documentElement.dataset.owner !== "0") foot.append(sAdvanced);
-  if (window.SalaPush) SalaPush.mount(sSettings.querySelector(".v3-grp"), tipButton);   // the Notifications switch, under Language (v3-push.js)
+  if (window.SalaPush) SalaPush.mount(sSettings.querySelector(".v3-grp"), tipButton, rowIcon);   // the Notifications switch, under Language (v3-push.js)
   document.body.append(tip);
 
   // what the entries show is read when the sidebar is painted (v3-rail.js calls it): the saved switch (the page's copy of the prefs), the pressed colour, the account

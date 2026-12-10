@@ -2,7 +2,7 @@
 /* Notifications (notify.py): the switch in the sidebar's Settings box, and the page saying when it is visible, so that nothing is pushed while
    the owner is looking. The full-size terminal page (terminal.html) loads this file for the second alone.
 
-   v3-menu.js calls SalaPush.mount(box, tipButton) when it builds the box. The row is there only in a browser that can take a push (a service
+   v3-menu.js calls SalaPush.mount(box, tipButton, rowIcon) when it builds the box. The row is there only in a browser that can take a push (a service
    worker, PushManager and Notification: on iOS, the installed app) and only for the owner. On = this browser has a subscription and the server
    holds it; the switch asks the browser for permission, which needs the press itself. A subscription is bound to the server's key: one made
    with another key is dropped, and the switch reads off.
@@ -81,7 +81,7 @@
     return true;
   }
 
-  function mount(box, tipButton) {
+  function mount(box, tipButton, rowIcon) {
     if (!able || !I || !box || document.documentElement.dataset.owner === "0") return;
     const word = (tag, cls, key, props) => {
       const n = document.createElement(tag);
@@ -96,7 +96,7 @@
     sw.setAttribute("role", "switch");
     const row = document.createElement("div");
     row.className = "v3-row v3-push";
-    row.append(word("label", "v3-grow v3-push-l", "v3.push.label", { for: "v3-push" }), tipButton("v3.push.tip"), sw);
+    row.append(rowIcon("notifications"), word("label","v3-grow v3-push-l", "v3.push.label", { for: "v3-push" }), tipButton("v3.push.tip"), sw);
     const fail = word("div", "v3-row v3-push-fail", "v3.push.fail", { role: "alert" });
     fail.hidden = true;
     box.append(row, fail);
