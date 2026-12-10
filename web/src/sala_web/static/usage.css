@@ -42,6 +42,8 @@
 /* the week picker, its range and the hero total */
 #ov-usage .us-wk { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
 #ov-usage .us-range { font-size: 13px; color: var(--muted); }
+#ov-usage .us-asof { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
+#ov-usage .us-asof.us-old { color: var(--warn, #b45309); font-weight: 600; }
 #ov-usage .us-card { border: 1px solid var(--border); border-radius: 8px; background: var(--panel); padding: 12px 16px; min-width: 0; }
 #ov-usage .us-hero { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 24px; }
 #ov-usage .us-big { font-size: 22px; font-weight: 600; line-height: 1.1; }

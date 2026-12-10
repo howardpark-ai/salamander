@@ -1,5 +1,5 @@
 """When the Usage analysis count is made (usage.py `UsageCache`, swr.py `peek`/`start`/`refresh_now`/`reload`, usage_job.py, contrib/sala-web-usage-count): a job of its
-own once a day, and the tab's Reload; never a visit.
+own every 30 minutes, and the tab's Reload; never a visit.
 
 What a wrong build costs: a visit that starts a count (the first one reads every recent transcript and the page then asks again every few seconds for as long as it
 runs, which is how the tab came to be slow after every restart of the app), a Reload that blocks the server or starts a second count beside one that runs, a restarted
