@@ -75,7 +75,7 @@ BAR = r"""(() => {
 
 
 @pytest.mark.parametrize("advanced", (False, True), ids=["adv-off", "adv-on"])
-@pytest.mark.parametrize("width", (360, 390, 412))
+@pytest.mark.parametrize("width", (320, 360, 390, 412))
 def test_on_a_phone_the_apps_bar_is_the_browsers_bar_with_call_in_and_reload_out(served, browser, monkeypatch, width, advanced):
     got = {}
     for where, scripts in (("browser", []), ("app", [BRIDGE])):   # the browser first: a script added to the page stays for its later loads
@@ -92,8 +92,15 @@ def test_on_a_phone_the_apps_bar_is_the_browsers_bar_with_call_in_and_reload_out
 # every page that has the bar: the chat, and the pages the body's class names
 PAGES = ("", "overview-open", "new-open", "search-open", "harness-open", "list-open")
 END_BUTTONS = "[...document.querySelectorAll('#v3-bar-end > button')].filter((e) => e.getClientRects().length > 0).length"
-REACHED = ("(() => { const e = document.querySelector('#top-tools #menu-reload'); if (!e || !e.getClientRects().length) return false; const r = e.getBoundingClientRect(); "
-           "return r.height >= 44 && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()")
+
+
+def reached(row):
+    """JavaScript that is true when this row of the open menu is drawn, at least 44 px high, and a press on its middle lands on it."""
+    return (f"(() => {{ const e = document.querySelector('#top-tools {row}'); if (!e || !e.getClientRects().length) return false; const r = e.getBoundingClientRect(); "
+            "return r.height >= 44 && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()")
+
+
+REACHED = reached("#menu-reload")
 
 
 @pytest.mark.parametrize("advanced", (False, True), ids=["adv-off", "adv-on"])
@@ -109,6 +116,8 @@ def test_on_every_page_the_app_has_as_many_buttons_as_a_browser_and_reload_in_th
             if where == "app":
                 browser.evaluate("document.getElementById('top-menu-btn').click(); ''")
                 assert wait_for(browser, REACHED, 5.0), (page, count)
+                if not advanced:   # the menu's button is in the Shell button's place, so Shell has to be a row of the menu
+                    assert wait_for(browser, reached("#v3-shell-row"), 5.0), (page, count)
                 browser.evaluate("setTopMenu(false); ''")
             if page:
                 browser.evaluate(f"document.body.classList.remove('{page}'); ''")
