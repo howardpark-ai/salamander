@@ -4,8 +4,9 @@ THE RULE. A reply draws in the chat when
 
   1. the owner started its turn (or spoke into it): as before, no gate;
   2. it is a reply of a scheduled turn, or opens with the owner's mark `[for <owner>]`: as before, no gate, except that a marked reply that digests an open row's
-     notice (rule 3) goes through rule 3's gate like any digesting reply, and is held while the gate is closed. Only the urgent mark, `[for <owner>] urgent:
-     <reason>`, draws at once whatever the gate says. A session that marks every reply it addresses to the owner is held to one reply after his last message;
+     notice (rule 3), or that sits in a turn that digests no row (a peer's message starts it), goes through rule 3's gate like any digesting reply, and is held
+     while the gate is closed. Only the urgent mark, `[for <owner>] urgent: <reason>`, draws at once whatever the gate says. A session that marks every reply it
+     addresses to the owner is held to one reply after his last message;
   3. NEW: it DIGESTS an open row's notice: its turn is the digesting turn of a strip row (stripproject.digests: the turn the latest end of the row's work landed
      in, once every work of the row has ended; a background task's notice, or the reply of a peer the owner's session wrote to), and the reply was written at or after
      that end. The reply draws once, in its place in the file, and the row closes by itself when the screen has drawn it (stripproject: closed, "drawn").
@@ -124,9 +125,8 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
     given); `pressed`: the uuids the owner pressed: a group with one of them draws at once, whatever the gate says. Turns in file order; a held reply is released
     at the next turn of the owner's."""
     digest = SP.digests(facts, float("inf")) if digest is None else digest
-    if not digest:
-        return frozenset(), []
     cls = _class_fn(facts)
+    mark = CT._mark_re(owner)
     out: set = set()
     held: list[frozenset] = []
     for i, t in enumerate(turns):
@@ -136,9 +136,13 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
             held = []
             continue
         end = digest.get(t.uuid)
-        if end is None:
-            continue
-        got = _candidates(t, end)
+        if end is None:           # a turn that digests no row: only its marked replies are the rule's (a scheduled turn draws whole, with no gate)
+            if t.scheduled:
+                continue
+            got = frozenset(r["uuid"] for r in t.replies if r.get("uuid") and r.get("text") and not CK.is_stub(CT.unlabeled(r["text"]))
+                            and CT.says(mark, CT.unlabeled(r["text"])))
+        else:
+            got = _candidates(t, end)
         if not got:
             continue
         if not got.isdisjoint(pressed) or _gate_open(turns[:i], out, held, owner, cls):
@@ -198,8 +202,6 @@ def compute(path, size: int, owner: str, now: float, cache: dict, pressed: froze
     turns, floor, tsize = got.pop("turns", None), got.pop("turn_floor", None), got.pop("turn_size", None)
     facts = SS.visible(got)
     digest = SP.digests(facts, float("inf"))
-    if not digest:
-        return frozenset(), [], frozenset()
     if turns is None or not _whole(tsize, floor, since):
         turns = _turns(path, size, since)
     out, held = groups_from(turns, facts, owner, digest, pressed)
