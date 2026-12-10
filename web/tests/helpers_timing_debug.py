@@ -7,7 +7,10 @@ import urllib.request
 
 def log_records(served) -> list[dict]:
     with urllib.request.urlopen(f"{served['url']}/api/debug/timing?raw=1&n=2000", timeout=5) as r:
-        return [json.loads(ln) for ln in r.read().decode().splitlines() if ln]
+        text = r.read().decode()
+    # the server reads the file while a post may still be writing it: a last line with no newline is half written, the next read has it whole
+    # (split on "\n" only, as the server does: a record's strings may hold other line breaks)
+    return [json.loads(ln) for ln in text.split("\n")[:-1] if ln]
 
 
 def wait_log(served, pred, timeout: float = 8.0) -> list[dict]:
