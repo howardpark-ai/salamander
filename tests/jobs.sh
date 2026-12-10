@@ -38,14 +38,14 @@ printf '#!/bin/sh\necho "$*" >> "%s/ctl.log"\nexit 0\n' "$T" > "$T/bin/systemctl
 export JOBS_T=$T
 cat > "$T/bin/client" <<'PY'
 #!/usr/bin/env python3
-# A fake stackshot client.py: `post job-gap open <timer> <code> --repo R [--detail T] [--sender L]` and `... clear <timer> <code> [--sender L]`, parsed as strictly as
+# A fake stackshot client.py: `post job-gap open <timer> <code> --repo R [--project P] [--detail T] [--sender L]` and `... clear <timer> <code> [--sender L]`, parsed as strictly as
 # the real one (client.py job_gap and _opts: `--name value` in two argv slots, never `--name=value`; anything left over prints the usage and exits 1; --repo needed
 # for an open and one of the three repos stackshot lists; a detail of at most 600 characters). Appends its argv, TAB-joined, to $JOBS_T/client.log; keeps one open
 # item per "timer|code" in $JOBS_T/client.items (open: the same id for a repeat; clear: closes it, "no open item" and exit 0 when there is none); refuses the verb named in
 # the file $JOBS_T/client.fail (open, clear or all), after logging the call.
 import os, sys, zlib
 T = os.environ["JOBS_T"]; a = sys.argv[1:]
-USAGE = ('usage: client.py post job-gap open <timer> <code> --repo <owner/name> [--detail "<text, at most 600 characters>"] [--sender <label>]\n'
+USAGE = ('usage: client.py post job-gap open <timer> <code> --repo <owner/name> [--project <page>] [--detail "<text, at most 600 characters>"] [--sender <label>]\n'
          '       client.py post job-gap clear <timer> <code> [--sender <label>]')
 KNOWN = ("example-org/team-config", "example-org/salamander", "example-org/stackshot")
 open(os.path.join(T, "client.log"), "a").write("\t".join(a) + "\n")
@@ -54,7 +54,7 @@ if a[:2] != ["post", "job-gap"]: die(USAGE)
 a = a[2:]; verb = a[0] if a else ""
 if verb not in ("open", "clear") or len(a) < 3 or a[1].startswith("--") or a[2].startswith("--"): die(USAGE)
 timer, code, r, opt = a[1].strip(), a[2].strip(), a[3:], {}
-for k in (("repo", "detail", "sender") if verb == "open" else ("sender",)):
+for k in (("repo", "project", "detail", "sender") if verb == "open" else ("sender",)):
     if "--" + k in r:
         i = r.index("--" + k)
         if i + 1 >= len(r): die("--" + k + " needs a value\n" + USAGE)
@@ -304,7 +304,8 @@ want:
 $want"
 
 # ---- check --post: one board item per timer and gap (client.py post job-gap open / clear) -------------------------------------------
-# the log lines are the client's argv, TAB-joined: 1 post, 2 job-gap, 3 open|clear, 4 timer, 5 code, then for an open 6 --repo 7 <repo> 8 --detail 9 <text> 10 --sender 11 <label>
+# the log lines are the client's argv, TAB-joined: 1 post, 2 job-gap, 3 open|clear, 4 timer, 5 code, then for an open 6 --repo 7 <repo> 8 --detail 9 <text> 10 --sender 11 <label>,
+# and 12 --project 13 <page> when the repo has a project page (a repo with none: eleven fields, no --project)
 calls() { wc -l < "$T/client.log"; }
 detail_of() {  # <timer> <code>: the --detail of the (last) open for that gap
     awk -F'\t' -v t="$1" -v c="$2" '$3 == "open" && $4 == t && $5 == c {d = $9} END {print d}' "$T/client.log"
@@ -320,8 +321,8 @@ repo_of() { awk -F'\t' -v t="$1" -v c="$2" '$3 == "open" && $4 == t && $5 == c {
 : > "$T/client.log"
 out=$($S job check --post 2>&1); rc=$?
 [ "$rc" = 0 ] && [ "$(calls)" = 3 ] && ok "check --post: at most three opens in one pass (eight gaps)" || bad "first pass (exit $rc, $(calls) calls): $out"
-[ "$(awk -F'\t' '$1 == "post" && $2 == "job-gap" && $3 == "open" && $6 == "--repo" && $8 == "--detail" && $10 == "--sender" && $11 == "sala-unit-gaps" && NF == 11' "$T/client.log" | wc -l)" = 3 ] \
-    && ok "the call is: client.py post job-gap open <timer> <code> --repo <owner/name> --detail <text> --sender sala-unit-gaps (two-argument options)" || bad "client calls: $(cat "$T/client.log")"
+[ "$(awk -F'\t' '$1 == "post" && $2 == "job-gap" && $3 == "open" && $6 == "--repo" && $8 == "--detail" && $10 == "--sender" && $11 == "sala-unit-gaps" && $12 == "--project" && $13 ~ /^projects\// && NF == 13' "$T/client.log" | wc -l)" = 3 ] \
+    && ok "the call is: client.py post job-gap open <timer> <code> --repo <owner/name> --detail <text> --sender sala-unit-gaps --project <page> (two-argument options)" || bad "client calls: $(cat "$T/client.log")"
 $S job check --post > /dev/null 2>&1; $S job check --post > /dev/null 2>&1
 [ "$(calls)" = 8 ] && [ "$(cut -f1 "$T/state/salamander/unit-gaps.tsv" | sort -u | wc -l)" = 8 ] && [ "$(sort -u "$T/client.items" | wc -l)" = 8 ] && ok "the next passes open the other five and then nothing: deduped by timer + gap code" || bad "dedupe: $(calls) calls; state: $(cat "$T/state/salamander/unit-gaps.tsv")"
 n=$(calls); $S job check --post > /dev/null 2>&1
@@ -334,10 +335,21 @@ item=$(awk -F'\t' '$1 == "bad1.timer|no-lane" {print $4}' "$T/state/salamander/u
     && ok "--repo is the GitHub owner/name of the script's repo (salamander -> example-org/salamander, team-config -> example-org/team-config)" || bad "repos: $(awk -F'\t' '{print $4, $5, $7}' "$T/client.log")"
 [ "$(repo_of sysbad.timer no-lane)" = example-org/team-config ] && [ "$(repo_of sysbad.timer not-git)" = example-org/team-config ] && ok "a script in no known repo (the * row) goes in as example-org/team-config" || bad "* row: $(repo_of sysbad.timer no-lane)"
 for r in $(awk -F'\t' '$3 == "open" {print $7}' "$T/client.log" | sort -u); do case "$r" in example-org/team-config|example-org/salamander|example-org/stackshot) ;; *) bad "an open named a repo stackshot does not list: $r";; esac; done
+# --project is the repo's project page (the table's project column): it picks the board that holds the project; a clear never takes it
+project_of() { awk -F'\t' -v t="$1" -v c="$2" '$3 == "open" && $4 == t && $5 == c {d = $13} END {print d}' "$T/client.log"; }
+[ "$(project_of bad1.timer no-lane)" = projects/tool-a ] && [ "$(project_of bad2.timer no-description)" = projects/example ] && [ "$(project_of sysbad.timer no-lane)" = projects/example ] \
+    && ok "--project is the project page of the script's repo (salamander -> projects/tool-a, team-config and the * row -> projects/example)" || bad "projects: $(awk -F'\t' '$3 == "open" {print $4, $5, $13}' "$T/client.log")"
+# a repo with no project page (None or empty): the open is today's call, no --project (eleven fields); a clear has none either. Its own client log folder.
+mkdir -p "$T/np"
+JOBS_T=$T/np PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob
+g = {"unit": "np.timer", "scope": "user", "code": "no-lane", "text": "t", "repo": "*", "path": "/x/np.timer", "script": None, "github": "example-org/team-config"}
+unitjob.board_open(dict(g, project=None)); unitjob.board_open(dict(g, project="")); unitjob.board_close("np.timer|no-lane")' "$ROOT/lib" > /dev/null 2>&1
+[ "$(wc -l < "$T/np/client.log")" = 3 ] && [ "$(awk -F'\t' '$3 == "open" && NF == 11 && $6 == "--repo" && $10 == "--sender"' "$T/np/client.log" | wc -l)" = 2 ] && ! grep -q -e '--project' "$T/np/client.log" \
+    && ok "a repo with no project page (None or empty): the open has no --project; a clear has none either" || bad "no-project calls: $(cat "$T/np/client.log")"
 # every detail is one line of at most 600 characters, and says the gap and the fix
 python3 -I -c 'import sys
 rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1], encoding="utf-8")]
-sys.exit(1 if any(len(r) != 11 or not (40 <= len(r[8]) <= 600 and "Fix: " in r[8]) for r in rows if r[2] == "open") else 0)' "$T/client.log" && ok "every --detail is one line of 40 to 600 characters with the fix in it" || bad "a detail out of shape: $(cat "$T/client.log")"
+sys.exit(1 if any(len(r) != 13 or r[11] != "--project" or not (40 <= len(r[8]) <= 600 and "Fix: " in r[8]) for r in rows if r[2] == "open") else 0)' "$T/client.log" && ok "every --detail is one line of 40 to 600 characters with the fix in it" || bad "a detail out of shape: $(cat "$T/client.log")"
 # the Fix text follows the scope: a system unit (/etc/systemd/system) gets root commands, a user unit the user-scope ones (unchanged)
 sysmsg=$(detail_of sysbad.timer no-lane); usrmsg=$(detail_of diff1.timer git-differs)
 sysdiff=$(PYTHONDONTWRITEBYTECODE=1 python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import unitjob

@@ -11,7 +11,8 @@
 #   user_dir  where user-scope unit files go, relative to the checkout; {name} is the job name; - = sala does not write units into this repo
 #   system_dir  the same for system-scope unit files (sala never installs them: it prints the root command); - = none
 #   flow      main = commits straight to main; pr = a branch in a worktree and a pull request (--checkout names the worktree)
-#   project   the stackshot project page key of the repo
+#   project   the stackshot project page key of the repo; the --project of `client.py post job-gap open` (it picks the board that holds the project;
+#             empty = no --project, the call goes to the box's own board)
 #   builder   the project's background builder: the mover of a unit gap's item (stackshot sets it from the project page; `sala job check` shows it),
 #             and the session the CI-run poller tells about a stuck run of the row's github repo (docs/ci-runs.md)
 #   note      one sentence printed with the git steps, or the reason user_dir is -

@@ -1,6 +1,6 @@
 # sala ↔ stackshot: the interface contracts
 
-contract-version: 80
+contract-version: 81
 
 Every interface between sala (this repo) and stackshot (`howardpark-ai/stackshot`), in both directions, and the scripts of a host config repo
 that sit between them. One document, one version number. This is step 2 of the goal "sala runs, installs and is
@@ -346,6 +346,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 - **78** — Thu Dec 10th 2026. Interface 20 (project record): sala also reads stackshot's roster (`get roster [--board B]`, copy `roster.json`), and who a project's front agent, lead and contact are comes from it; the record's answer is a logged fallback. A project with no front agent of its own now has its board's front agent as contact, and the record check's exit 3 answer has a fourth line, the agent the project is named by.
 - **79** — Thu Dec 10th 2026. Interface 36 (failed scheduled runs): the first failure of a user oneshot unit no longer calls `client.py job-failed`. sala marks it `retrying`, runs the unit once more 5 minutes later (a new verb, `sala job alert retry <unit>`), and calls only when it fails again; a success in between calls nothing. A system unit, a unit that is not `Type=oneshot`, exit status 78 and a unit the machine's `job-flow.tsv` gives 0 are still posted at the first failure, and every unit is while `sala-watch.timer` is not active. A retry that does not run the job, or that is lost (`sala watch` finds it), posts the first failure. The two calls and their arguments are unchanged.
 - **80** — Thu Dec 10th 2026. Interface 9 (release report): `release.sh` now runs stackshot's release engine, which makes the `message` and `released` calls with its own checkout's client and no longer reads `STACKSHOT_CLIENT`; `.github/scripts/after-release.sh` sends the live guard's messages, and a new one when it stops before the check is done. The report's text changed from `merged and deployed … — main at <sha>; changed: …` to `merged and deployed — <title> — main at <sha>, restarted: …, healthz ok…`, a clean one carries `--release green --pr <url>`, and it goes out before `released`. `SALA_STACKSHOT_DIR` set empty now releases nothing (exit 1) where it released and only logged the messages. Interface 27 (CI-run files): the reader's caller is the engine.
+- **81** — Thu Dec 10th 2026. Interface 26 (unit-gap item): `client.py post job-gap open` now also gets `--project <page>`, the project page of the repo that owns the script (the repo table's project column), when the table gives one; a repo with no project page sends none, as before. The client reads it only to pick the board that holds the project and does not send it, so the item no longer lands on a machine's own board when the project is on another. `post job-gap clear` is unchanged (it takes no `--project`; stackshot tries the other boards itself). A `client.py` from before `--project` refuses the open with its usage.
 
 ## How each entry reads
 
@@ -390,7 +391,7 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 | 23 | CLI update hook (`SALA_POST_UPDATE_CMD` → `publish.py bump`, stackshot's `bump_versions`) | sala → stackshot | stable | none (the suites blank the command) |
 | 24 | Terminal-prompt "Your move" row (`client.py post terminal-prompt open` / `clear`) | sala → stackshot | stable from version 15 (stackshot side unreleased when written) | `tests/stuckpost.sh`, `tests/instantalert.sh` (a stub client.py) |
 | 25 | Project agent retire (`client.py post project-agent-retire`, after a successful `sala retire`) | sala → stackshot | stable from version 16 (stackshot's side live); answers changed in version 25; items read before a retire added in version 26 | `tests/retire.sh` (a stub client.py) |
-| 26 | Unit-gap item (`client.py post job-gap open` / `clear`, from `sala job check --post`) | sala → stackshot | stable from version 18 (a message in version 17) | `tests/jobs.sh` (a stub client.py) |
+| 26 | Unit-gap item (`client.py post job-gap open` / `clear`, from `sala job check --post`) | sala → stackshot | stable from version 18 (a message in version 17); `--project` on the open added in version 81 | `tests/jobs.sh` (a stub client.py) |
 | 27 | CI-run files (`ci-runs/<owner>__<repo>.json`, `salamander ci-runs`) | sala → stackshot | stable from version 20 | `tests/cipoll.sh` |
 | 28 | Lane names (`salamander lane names [--json]`, `$SALA_STATE_DIR/lane-names.json`) | sala → stackshot | stable from version 27 | `tests/lane-subscription-codes.sh` |
 | 29 | Fleet-op end event (`client.py event --kind fleet_op`, from `op_finish`) | sala → stackshot | stable from version 29 | `tests/op.sh` (a fake client that logs the calls) |
@@ -982,7 +983,8 @@ the stackshot maintainers before the bump lands, as the heartbeat header already
 
 - **Direction**: sala → stackshot (CLI, from the machine that drives, `client.py post job-gap`; `client.py` is found as for interface 18: `SALA_STACKSHOT_CLIENT`, else `SALA_STACKSHOT_DIR/stackshot/fleet/client.py`, `~/stackshot/stackshot/fleet/client.py` when that is unset).
 - **Mechanism**: for a new gap, `client.py post job-gap open <timer> <code> --repo <owner/name> --detail "<one line, at most 600 characters>" --sender sala-unit-gaps`
-  (two-argument options only: `--repo X`, never `--repo=X`); exit 0 prints the item id. `<code>` is one of `no-description`, `no-lane`, `bad-lane`, `no-project`, `not-git`,
+  (two-argument options only: `--repo X`, never `--repo=X`), followed by `--project <page>` (the repo table's project column for that repo; version 81) when the table gives one, and without it
+  when the column is empty. The client reads `--project` only to pick the board that holds the project and does not send it; a `clear` takes none. Exit 0 prints the item id. `<code>` is one of `no-description`, `no-lane`, `bad-lane`, `no-project`, `not-git`,
   `git-differs`; `<timer>` is the unit's name (`x.timer`). `--repo` is the last column of the repo table (`~/.config/salamander/unit-repos.tsv`, else `lib/unit-repos.tsv`) for the repo that holds the timer's script
   (no known repo → the `*` row, else `SALA_JOB_GITHUB`; both empty → the gap is not posted);
   stackshot refuses a repo it does not list with a 400. `--detail` is the gap, the timer file, the script, the owner repo and the fix, cut to 600 characters
