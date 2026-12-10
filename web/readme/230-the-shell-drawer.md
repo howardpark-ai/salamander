@@ -10,8 +10,8 @@ in a text field. It is 44 by 44 px. Activated from the keyboard, a wide screen's
 unless the drawer was closed by then or the focus is in a text field.
 
 **The call button.** Inside the Android app only (where the app's bridge, `window.salaApp`, exists; a browser never draws it), the bar has a call button
-as the first of its right-hand buttons, left of Shell, whatever Advanced says. A tap posts `{"type":"call"}` to the app. `static/v3-bar.js` adds it,
-and on a phone (up to 640 px) the bar is then two rows, the buttons and then the tabs (see *The bar*).
+as the first of its right-hand buttons, whatever Advanced says. A tap posts `{"type":"call"}` to the app. `static/v3-bar.js` adds it
+in Reload's place, and Reload is then a row of the ⋯ menu (see *The bar*).
 The button is 36 px wide (its tap area is 44 px), and "Your move" and "On it" keep one line, with a count and the late dot, from 320 px up.
 
 **The drawer.** `#shell-drawer` sits at the bottom of the main pane, under the chat, and the composer moves up above it.
