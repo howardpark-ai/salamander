@@ -316,6 +316,36 @@ def test_a_failure_is_not_remembered(w, monkeypatch, projections):
     assert [r["state"] for r in call(w, 31)] == ["open"]
 
 
+# ---------- an answered message leaves the panel ----------
+
+def answered_turn():
+    return [*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"), assistant("a3", 21, say("The agent found a slow test."))]
+
+
+def test_a_message_whose_answer_is_written_has_no_row_though_the_screen_never_drew_it(w):
+    """All the work ended and the session replied to it: answered. A screen that never reports the reply as drawn must not keep the row all day."""
+    w.lines(*answered_turn())
+    for now_s in (30, 3600, 20 * 3600):
+        assert w.rows(now_s) == [], now_s
+    assert SSRC.owed(w.sess, w.projects, w.state, T0 + 30, {}) == frozenset({"a3"})     # the thread still learns of the reply it owes
+
+
+def test_an_acknowledgement_is_not_an_answer(w):
+    w.lines(*background_agent_turn())                                           # "I handed that to an agent.", and the agent still runs
+    w.draw("a2", 3)
+    assert w.rows(20 * 3600) == [(ASK, "open", "")]
+
+
+def test_a_reply_that_hands_the_work_on_keeps_the_row_until_that_work_ends_too(w):
+    handed_on = [*background_agent_turn(), user("n1", 20, notice("toolu_A"), origin="task-notification"),
+                 assistant("b1", 21, use("toolu_B", "Agent", description="fix", run_in_background=True), "tool_use"),
+                 assistant("a3", 22, say("It found the cause. A second agent is fixing it."))]
+    w.lines(*handed_on)
+    assert w.rows(30) == [(ASK, "deliver-now", "")]
+    w.lines(*handed_on, user("n2", 40, notice("toolu_B"), origin="task-notification"), assistant("a4", 41, say("Fixed.")))
+    assert w.rows(50) == []
+
+
 # ---------- the cap keeps live rows first ----------
 
 def _rows(*spec):
