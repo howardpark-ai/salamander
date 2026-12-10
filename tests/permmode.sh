@@ -9,7 +9,9 @@
 # (revive's path) and after `spawn --fork` (a fork is a resume; a plain new spawn reads the settings itself and gets no flag).
 # On the same paths, the environment that turns the CLI's resume-from-summary question off (resume_env_prefix), read from
 # /proc/<pid>/environ: a resume carries it, a new spawn does not.
-# Isolated HOME, a private tmux socket, the compiled fake claude. Usage: bash tests/permmode.sh   (exit 0 = pass; ~30 s)
+# The CLI's other question, "Resume this conversation?", has no such switch: a relaunched pane that shows it with the cursor on
+# Resume gets one Enter (resume_dialog_up, resume_dialog_answer), and no other screen or pane gets a key.
+# Isolated HOME, a private tmux socket, the compiled fake claude. Usage: bash tests/permmode.sh   (exit 0 = pass; ~60 s)
 set -u
 unset TMUX_PANE XDG_STATE_HOME SALA_SET SALA_SET_SELF SALA_POST_RECYCLE_CMD SALA_RECYCLE SALA_RETRY_WORKER SALA_NO_RELAUNCH
 unset ANTHROPIC_API_KEY ANTHROPIC_CUSTOM_HEADERS CLAUDE_CONFIG_DIR SALA_LANE_API_KEY_FILE SALA_LANE_API_WORKSPACE_FILE SALA_LANE_API_MCP_CONFIG SALA_LANE_TEAM_DIR
@@ -115,6 +117,102 @@ waitfor '[ "$(starts "$U1")" = 4 ]' 60 && ok "relaunched a third time" || bad "s
 wait_lock; fake_up sala-test-a
 a3=$(argv_of "$(cpid a)")
 has "$a3" "--resume $U1" && ! has "$a3" "--permission-mode" && ok "a garbage defaultMode: the relaunch has no flag: $a3" || bad "argv after garbage: $a3"
+
+echo "== the \"Resume this conversation?\" screen is told from every other screen"
+# the screen as Claude Code 2.1.341 draws it, in an 80-column pane; narrow: the second choice cut off, its note wrapped
+DLG='────────────────────────────────────────
+  Resume this conversation?
+
+  This conversation has been inactive for 7h and is 380k tokens long.
+  Resuming it will use about 6% of your 5-hour usage limit.
+
+  ❯ 1. Resume
+    2. Start a new conversation  Claude can look this one up if you refer to it
+                                 later
+
+  enter to confirm · esc to resume'
+NARROW='  Resume this conversation?
+
+  ❯ 1. Resume
+    2. Start a new conversa…  Claude can
+                              look this
+                              one up if
+                              you refer to
+                              it later
+
+  enter to confirm · esc to resume'
+ON_NEW=${DLG/❯ 1. Resume/  1. Resume}; ON_NEW=${ON_NEW/  2. Start/❯ 2. Start}
+NO_CURSOR=${DLG/❯ 1. Resume/  1. Resume}
+QUOTED="$DLG
+────────────────────────────────────────
+❯
+────────────────────────────────────────
+  ? for shortcuts"
+SUMMARY='  This session is 6h 47m old and 165.4k tokens.
+
+  ❯ 1. Resume from summary (instant, recommended)
+    2. Resume full session as-is
+    3. Don'\''t ask again
+
+  Enter to confirm · Esc to cancel'
+OTHER='  Switch model?
+
+  ❯ 1. Yes, switch
+    2. No, keep the current model
+
+  Enter to confirm · Esc to cancel'
+shows() {  # <text> → a pane "scr" showing that text
+    $T kill-session -t scr 2>/dev/null; printf '%s\n' "$1" > "$HOME/scr.txt"
+    $T new-session -d -s scr -x 80 -y 40 "cat '$HOME/scr.txt'; exec sleep 60"
+    waitfor '[ -n "$($T capture-pane -p -t scr 2>/dev/null | tr -d " \n")" ]' 10
+}
+shows "$DLG";    resume_dialog_up scr && ok "the dialog, cursor on Resume" || bad "the dialog was not seen: $($T capture-pane -p -t scr)"
+shows "$NARROW"; resume_dialog_up scr && ok "the dialog in a narrow pane" || bad "the narrow dialog was not seen"
+for c in ON_NEW:"the cursor on Start a new conversation" NO_CURSOR:"no cursor on any choice" QUOTED:"the dialog's text above an input box" SUMMARY:"the resume-from-summary menu" OTHER:"another dialog"; do
+    v=${c%%:*}; shows "${!v}"; resume_dialog_up scr && bad "taken for the dialog: ${c#*:}" || ok "not it: ${c#*:}"
+done
+$T kill-session -t scr 2>/dev/null
+
+echo "== a relaunched pane that shows the dialog is answered Resume, once, and the log says so"
+export SALA_RESUME_DIALOG_WAIT=5
+U3=$(uuid 3); PF="$HOME/prompt-d.txt"; KEYS="$HOME/prompt-keys.txt"
+keys() { tr '\n' ' ' < "$KEYS" 2>/dev/null; }
+answered() { grep -c 'answered "Resume this conversation?" with Resume' "$RLOG" 2>/dev/null; }
+mk d "$U3" -e FAKE_PROMPT_FILE="$PF" -e FAKE_PROMPT_KEY_LOG="$KEYS" -e FAKE_PROMPT_ONCE=1; fake_up sala-test-d || bad "the fake under sala-test-d did not come up"
+printf '%s\n' "$DLG" > "$PF"; : > "$KEYS"   # the running claude waits for input; the relaunched one draws the dialog
+"$SALA" recycle --force >/dev/null 2>&1 || bad "recycle --force did not start"
+waitfor '[ "$(starts "$U3")" = 2 ]' 60 && ok "relaunched by the recycle" || bad "starts after recycle: $(starts "$U3") $(tail -20 "$RLOG")"
+waitfor '[ -s "$KEYS" ]' 30; wait_lock
+[ "$(keys)" = "enter " ] && ok "the dialog got one Enter" || bad "keys: '$(keys)' $(tail -20 "$RLOG")"
+[ "$(answered)" = 1 ] && ok "the log says sala answered it" || bad "log lines: $(answered) $(tail -20 "$RLOG")"
+
+echo "== with the cursor elsewhere, the relaunched pane gets no key"
+[ -s "$KEYS" ] || { $T send-keys -t sala-test-d x; sleep 1; }   # a dialog nobody answered is cleared, so the rest runs
+fake_up sala-test-d
+printf '%s\n' "$ON_NEW" > "$PF"; : > "$KEYS"
+"$SALA" recycle --force >/dev/null 2>&1 || bad "recycle --force did not start"
+waitfor '[ "$(starts "$U3")" = 3 ]' 60 && ok "relaunched by the recycle" || bad "starts after recycle: $(starts "$U3") $(tail -20 "$RLOG")"
+wait_lock
+[ -z "$(keys)" ] && ok "no key was sent" || bad "keys: '$(keys)'"
+
+echo "== a pane sala did not just relaunch gets no key, though it shows the dialog"
+: > "$KEYS"; $T send-keys -t sala-test-d x; waitfor '[ -s "$KEYS" ]' 10; sleep 1   # the test's own key clears the screen of the case above
+printf '%s\n' "$DLG" > "$PF"; : > "$KEYS"
+$T send-keys -t sala-test-d y Enter; waitfor '$T capture-pane -p -t sala-test-d | grep -q "❯ 1. Resume"' 10 || bad "the dialog did not come up"   # the fake draws it before it reads again
+"$SALA" recycle --force >/dev/null 2>&1 || bad "recycle --force did not start"
+sleep 2; wait_lock
+[ -z "$(keys)" ] && [ "$(starts "$U3")" = 3 ] && ok "not relaunched, and no key was sent" || bad "keys: '$(keys)' starts: $(starts "$U3")"
+$T kill-session -t sala-test-d
+
+echo "== spawn --fork answers it too, before it types anything else"
+echo '{"type":"user"}' > "$HOME/.claude/projects/x/$UF.jsonl"
+printf '%s\n' "$DLG" > "$PF"; : > "$KEYS"; TYPED="$HOME/typed-k.txt"
+for kv in FAKE_PROMPT_FILE="$PF" FAKE_PROMPT_KEY_LOG="$KEYS" FAKE_PROMPT_ONCE=1 FAKE_TYPED_LOG="$TYPED" FAKE_SESSION_ID="$(uuid 4)" FAKE_NAME=sala-test-k; do $T set-environment -g "${kv%%=*}" "${kv#*=}"; done
+out=$("$SALA" spawn sala-test-k --cwd "$HOME" --fork "$UF" 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(keys)" = "enter " ] && ok "the fork's dialog got one Enter" || bad "fork ($rc): keys '$(keys)' / $out"
+grep -q '/rename sala-test-k' "$TYPED" 2>/dev/null && ok "/rename reached the input box after it" || bad "typed: $(cat "$TYPED" 2>/dev/null)"
+for k in FAKE_PROMPT_FILE FAKE_PROMPT_KEY_LOG FAKE_PROMPT_ONCE FAKE_TYPED_LOG; do $T set-environment -gu "$k"; done
+unset SALA_RESUME_DIALOG_WAIT
 
 echo "== spawn --fork (a resume) carries the flag; a new spawn does not"
 echo '{"type":"user"}' > "$HOME/.claude/projects/x/$UF.jsonl"   # spawn --fork wants the conversation's transcript

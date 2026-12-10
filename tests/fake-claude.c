@@ -89,6 +89,9 @@ static int prompt_file(void) {   /* FAKE_PROMPT_FILE: the file's text as a dialo
     fputs(buf, stdout); fflush(stdout);
     if (have) { raw = old; raw.c_lflag &= ~(ICANON | ECHO); raw.c_cc[VMIN] = 1; raw.c_cc[VTIME] = 0; tcsetattr(0, TCSANOW, &raw); }
     unsigned char c; if (read(0, &c, 1) != 1) { for (;;) pause(); }
+    { const char *kl = getenv("FAKE_PROMPT_KEY_LOG"); FILE *k = kl ? fopen(kl, "a") : NULL;   /* FAKE_PROMPT_KEY_LOG: the key the dialog got */
+      if (k) { fprintf(k, "%s\n", c == '\r' || c == '\n' ? "enter" : c == 0x1b ? "esc" : "other"); fclose(k); } }
+    if (getenv("FAKE_PROMPT_ONCE")) unlink(pf);   /* FAKE_PROMPT_ONCE: the key answers the dialog, which does not come back */
     if (have) tcsetattr(0, TCSANOW, &old);
     fputs("\033[2J\033[H", stdout); fflush(stdout);
     return 1;
