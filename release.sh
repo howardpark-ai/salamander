@@ -70,6 +70,8 @@
 #   A check is judged by its newest run: when one commit carries several runs of the same check (same app and name; a
 #   workflow run again after the PR body was edited, a re-run), only the newest (highest check-run id) counts, an older run is ignored
 #   whether it passed or failed; a newest run still going still waits, a newest one that failed still fails.
+#   A run canceled before its matrix expanded leaves a canceled row named `... (${{ matrix.shard }})`; it is ignored once a later run of the same app,
+#   workflow and event has reported the expanded names (`actions/runs?head_sha=<sha>`, read only then). Any other canceled check still fails.
 #   The CI-run poller: while the file `salamander ci-poll` keeps for this repo (<state>/ci-runs/<owner>__<repo>.json, docs/ci-runs.md)
 #   is fresh (SALA_RELEASE_CIFILE_MAX_AGE s, 120; 0 = ignore it) and shows a workflow run of the commit still going, the loop waits on it and
 #   makes no check-runs call. It only ever says "still going": a finished run, no run of the sha, a missing or stale file all go to the
@@ -175,13 +177,37 @@ print("gh_read %s: HTTP %s %s" % (path, status or "?", "".join((r.stderr or "").
 
 # checks_of <sha>: the commit's check runs as JSON [{name, bucket, url}], put into gh pr checks' buckets: not completed = pending; success = pass; neutral and
 # skipped = skipping; cancelled = cancel; anything else (failure, timed_out, …) = fail. A check is judged by its newest run only: the same check (app + name) can
-# have several runs on one commit (a workflow run again after the PR body was edited, a re-run), and an older one, passed or failed, is superseded. An unreadable
-# answer prints [] and returns non-zero.
+# have several runs on one commit (a workflow run again after the PR body was edited, a re-run), and an older one, passed or failed, is superseded. A run canceled
+# before its matrix expanded leaves a row named by the template (`web-shard (${{ matrix.shard }})`) that no later run reuses: it is left out once a later workflow run
+# of the same app, workflow and event reports a name the template expands to, one the canceled run had no job of. When the commit's workflow runs cannot be read,
+# the row stays. An unreadable answer prints [] and returns non-zero.
 checks_of() {
-    gh_read "repos/$REPO/commits/$1/check-runs?per_page=100" | python3 -c '
-import json,sys
+    local runs flows="" rc=0
+    runs="$(gh_read "repos/$REPO/commits/$1/check-runs?per_page=100")" || rc=1
+    # the workflow runs are asked for only when a canceled template row may be there; TTL 0, since a list kept from before the later run would hold the row
+    if [[ "$runs" == *'${{'* && "$runs" == *'"cancelled"'* ]]; then
+        flows="$(GH_TTL=0 gh_read "repos/$REPO/actions/runs?head_sha=$1&per_page=100")" || flows=""
+    fi
+    printf '%s' "$runs" | python3 -c '
+import json,re,sys
 try: runs=json.load(sys.stdin)["check_runs"]
 except Exception: runs=[]
+try:
+    with open(sys.argv[1]) as f: flows={w["check_suite_id"]:(w["id"],w["workflow_id"],w["event"]) for w in json.load(f)["workflow_runs"]}
+except Exception: flows={}
+def app(r): return (r.get("app") or {}).get("id")
+def flow(r): return flows.get((r.get("check_suite") or {}).get("id"))   # (workflow run id, workflow id, event)
+def replaced(old):
+    parts=re.split(r"\$\{\{.*?\}\}",old.get("name",""))
+    mine=flow(old)
+    if old.get("conclusion")!="cancelled" or len(parts)==1 or not "".join(parts).strip() or not mine: return False
+    shape=re.compile(".+".join(map(re.escape,parts)))
+    own={r.get("name") for r in runs if flow(r)==mine}   # a static job `x plan` fits `x ${{ matrix.shard }}` too
+    for r in runs:
+        new,name=flow(r),r.get("name","")
+        if new and new[0]>mine[0] and new[1:]==mine[1:] and app(r)==app(old) and name not in own and "${{" not in name and shape.fullmatch(name): return True
+    return False
+runs=[r for r in runs if not replaced(r)]
 def bucket(r):
     if r.get("status")!="completed": return "pending"
     c=r.get("conclusion")
@@ -191,7 +217,8 @@ for r in runs:
     k=((r.get("app") or {}).get("id"),r.get("name",""))
     t=(r.get("id") or 0,r.get("started_at") or "")   # ids grow with creation, and a queued run has no started_at yet; the start time orders only runs with no id
     if k not in newest or t>=newest[k][0]: newest[k]=(t,r)
-print(json.dumps([{"name":r.get("name",""),"bucket":bucket(r),"url":r.get("details_url") or r.get("html_url") or ""} for t,r in newest.values()]))'
+print(json.dumps([{"name":r.get("name",""),"bucket":bucket(r),"url":r.get("details_url") or r.get("html_url") or ""} for t,r in newest.values()]))' <(printf '%s' "$flows") || rc=1
+    return "$rc"
 }
 # checks_verdict: checks_of's JSON on stdin → fail | pending | pass | none (no check, or only skipped ones)
 checks_verdict() {
@@ -965,7 +992,7 @@ case "${1:-}" in
                 else echo "deploys were not paused ($PAUSE does not exist)"; fi ;;
             *) echo "usage: release.sh deploy --resume" >&2; exit 2 ;;
         esac ;;
-    ''|-h|--help) sed -n '2,97p' "$0"; exit 2 ;;
+    ''|-h|--help) sed -n '2,99p' "$0"; exit 2 ;;
     *)
         flag=; [ "$1" = --merged ] && { flag=--merged; shift; }
         pr="${1:-}"; [[ "$pr" =~ ^[0-9]+$ ]] || { echo "usage: release.sh [--merged] <pr> | --status [pr] | --run [--merged] <pr> | deploy --resume" >&2; exit 2; }

@@ -21,6 +21,8 @@
 # check-runs read, and that alone decides pass or fail (a stale 'completed' file never passes a release whose check runs fail).
 # A check is judged by its newest run: an old failed run + a newer pass of the same check passes (in either list order), an old pass + a newer
 # fail fails with nothing merged, an old pass + a newer run in progress keeps waiting, an old fail + a newer queued run (no start time) waits, and a failed run of a different check is not hidden.
+# A canceled row named by an unexpanded matrix template is ignored once a later run of the same workflow and event reported the shards; with no such run, another app's, workflow's or
+# event's,an earlier one, unreadable workflow runs, or only a static job sharing the prefix, it still fails, and so do any other canceled check and a failed shard.
 # The live release is reported to stackshot (client.py released --pr <PR url> --sha <merge commit>; the fake client logs it apart from the messages) after
 # a successful deploy and before the final message: the merge commit is the open PR's from `gh pr view --json mergeCommit` after the merge, else the first-parent
 # merge in the checkout, else a log line and no call; an already merged PR passes the merge commit its checks ran on; the client's lines are logged as 'items of PR #n: …';
@@ -526,6 +528,9 @@ mxopen; mxcr "12|901|cancelled|$TPL" "${LATER[@]}"; mxwr "501|901|7|pull_request
 mxblocked 73 "$TPL=cancel" "the expansion is another workflow's"
 mxopen; mxcr "12|901|cancelled|$TPL" "${LATER[@]}"; mxwr "501|901|7|pull_request" "502|902|7|push"
 mxblocked 74 "$TPL=cancel" "the expansion is another event's"
+mxopen; mxcr "12|901|cancelled|$TPL" "${LATER[@]}"; mxwr "501|901|7|pull_request" "502|902|7|pull_request"
+sed -i 's/"app":{"id":15368}/"app":{"id":99}/' "$FAKE_DIR/cr.1.json"   # no g: only the first row, the template's
+mxblocked 79 "$TPL=cancel" "the expansion is another app's"
 mxopen; mxcr "31|903|cancelled|$TPL" "${LATER[@]}"; mxwr "503|903|7|pull_request" "502|902|7|pull_request"
 mxblocked 75 "$TPL=cancel" "the expansion is an earlier run's"
 mxopen; mxcr "12|901|cancelled|$TPL" "${LATER[@]}"
