@@ -50,7 +50,7 @@ thread and the composer (`static/v3-work.js`, `static/v3-work.css`). The thread 
 where it is when the thread scrolls, and its bottom is the composer's top edge. The script reads the status the header already writes (the
 "working" badge in `#top-status`, which `updateHeader` fills while the session is busy and empties when it is idle or waiting for the reader; a
 `MutationObserver`, no request and no timer) and draws or removes the row on that change. A session waiting for the reader shows none. On the page the
-header's status badge and the busy colour of the dot are not drawn (here and in the lists: other sessions' work is not shown), nor is the page's own
+header's status badge and the busy colour of the header's dot are not drawn (in the Session list, the Overview and the sidebar a working session's dot is green with a pulsing ring), nor is the page's own
 spinner at the end of the thread, nor the chat layer's working mark (`#chat > .cl-mark`), so a working session shows exactly one spinner in every view (`tests/test_v3_one_spinner_ui.py`). With `prefers-reduced-motion` the spinner is a still dot. Tests: `tests/test_v3_work_ui.py`.
 
 **The bar.** The page has no header row. In its place `#v3-bar` (markup in `index.html`, in a v3 block) is the first thing under the status bar: the

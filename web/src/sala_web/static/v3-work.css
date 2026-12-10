@@ -2,9 +2,25 @@
    sits under html[data-ui="v3"], so none can reach another page (the terminal's). */
 
 /* the header's cues for the session's work are not drawn: the status badge (also where the header fold put it, in the ⋯ menu) and the busy
-   colour of the dot, here and in the lists (other sessions' work is not shown on this page) */
+   colour of the header's dot (the spinner above the composer says it) */
 html[data-ui="v3"] #top-status { display: none; }
-html[data-ui="v3"] .dot.busy { background: var(--other); box-shadow: none; }
+/* a working session's dot anywhere else (the Session list, the Overview's agents, their key, the sidebar's rows): green with a ring that pulses;
+   with reduced motion the ring stands still. The count is large rather than `infinite`, so a script can still finish() every animation of the page */
+html[data-ui="v3"] .dot.busy { --ring: var(--idle); background: var(--idle); box-shadow: none; }
+html[data-ui="v3"] .v3-rail-dot,
+html[data-ui="v3"] .v3-rail-any { --ring: var(--v3r-dot); margin-inline: 4px; }
+html[data-ui="v3"] .dot.busy,
+html[data-ui="v3"] .v3-rail-dot,
+html[data-ui="v3"] .v3-rail-any { outline: 1.5px solid var(--ring); outline-offset: 2px; animation: v3-dot-pulse 1.8s ease-in-out 100000; }
+html[data-ui="v3"] #title .dot.busy { background: var(--other); outline: none; animation: none; }
+/* room for the ring at the left of the Overview's status cell, which cuts off what overhangs it */
+html[data-ui="v3"] #overview-pane .sp-status .dot { margin-left: 4px; }
+@keyframes v3-dot-pulse { 50% { outline-color: color-mix(in srgb, var(--ring) 20%, transparent); outline-offset: 3.5px; } }
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="v3"] .dot.busy,
+  html[data-ui="v3"] .v3-rail-dot,
+  html[data-ui="v3"] .v3-rail-any { animation: none; }
+}
 /* the page's own spinner at the end of the thread (.inflight), and the chat layer's working mark (.cl-mark, the same spinner drawn by chatlayer.js): the one above
    the composer replaces both. `body` in the selector keeps this above chatlayer.css's `body.chat-layer #chat > .cl-mark`, which shows the mark */
 html[data-ui="v3"] body #chat > .inflight,

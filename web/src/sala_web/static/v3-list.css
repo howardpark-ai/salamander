@@ -7,7 +7,8 @@ html[data-ui="v3"] body.list-open #top-menu-btn, html[data-ui="v3"] body.list-op
 html[data-ui="v3"] body.list-open #list-pane { display: block; }
 html[data-ui="v3"] #list-pane [hidden] { display: none !important; }
 html[data-ui="v3"] #list-pane .v3-list { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px; }
-html[data-ui="v3"] #list-pane .v3-list-title { margin: 0 0 12px; font-size: 17px; line-height: 28px; font-weight: 600; color: var(--text); }
+html[data-ui="v3"] #list-pane .v3-list-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -8px 0 4px; }
+html[data-ui="v3"] #list-pane .v3-list-title { margin: 0; font-size: 17px; line-height: 28px; font-weight: 600; color: var(--text); }
 html[data-ui="v3"] #list-pane .v3-list-toggles { display: flex; flex-wrap: wrap; gap: 0 16px; margin: 0 0 16px; }
 html[data-ui="v3"] #list-pane .v3-list-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 15px; line-height: 20px; color: var(--text); cursor: pointer; }
 html[data-ui="v3"] #list-pane .v3-list-toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
