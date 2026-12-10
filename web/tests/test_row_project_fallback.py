@@ -63,3 +63,22 @@ def test_a_no_role_row_still_has_no_role_and_a_row_with_neither_mark_nor_role_st
     assert by["proj-pink"][0] == "projects/example" and by["proj-pink"][1]["role"] is None
     by, _ = grouped([row("proj-pink", project="projects/example")], ["proj-pink"])
     assert by["proj-pink"][0] == S.UNREGISTERED
+
+
+def test_a_project_the_record_does_not_list_is_taken_from_the_roles_map_not_from_an_old_row():
+    # the roles map names a project the record does not list (the record is one board's; the roles carry every board's), and
+    # the row still names the key the project had when the session started: taking the row draws a second group that
+    # reads like the listed project of the same name
+    rows = [row("plan-back", project="projects/plan", role="back"), row("plan-front", project="work/plan", role="front")]
+    roles = {"plan-back": {"role": "back", "project": "projects/example/plan"}, "plan-front": {"role": "front", "project": "work/plan"}}
+    by, out = grouped(rows, ["plan-back", "plan-front"], roles, types={"work/plan": "project"})
+    assert (by["plan-front"][0], by["plan-back"][0]) == ("work/plan", "projects/example/plan")
+    titles = [g["title"] for sc in out for g in sc["groups"]]
+    assert len(titles) == len(set(titles)), titles
+
+
+def test_a_page_the_record_knows_is_no_project_still_leaves_the_row_to_name_the_group():
+    rows = [row("proj-back", project="projects/example", role="back")]
+    roles = {"proj-back": {"role": "back", "project": "projects/notes"}}
+    by, _ = grouped(rows, ["proj-back"], roles, types={"projects/notes": "note"})
+    assert by["proj-back"][0] == "projects/example"
