@@ -810,7 +810,7 @@ else
 fi
 compact_tokens_r CMP "$NAME"   # the session's compact window, if compact.tsv has a row (common.sh)
 # a fork is a resume: it restores the permissionMode its transcript recorded, so it gets the settings' defaultMode as a flag; a new session reads the settings itself
-shell_send "$PANE" "${SPAWN_SID:+SALA_SESSION_ID=$SPAWN_SID }$(lane_env_prefix "$LANE")$(mod_env_prefix)$SALA_CLAUDE${FORK:+ --resume $FORK --fork-session}${MODEL:+ --model $MODEL}${EFFORT:+ --effort $EFFORT}${CMP:+ --autocompact $CMP}$(lane_args "$LANE")${FORK:+$(permission_mode_args "$LANE")}"   # into the pane's shell, not a composer (common.sh)
+shell_send "$PANE" "${SPAWN_SID:+SALA_SESSION_ID=$SPAWN_SID }$(lane_env_prefix "$LANE")$(mod_env_prefix)${FORK:+$(resume_env_prefix)}$SALA_CLAUDE${FORK:+ --resume $FORK --fork-session}${MODEL:+ --model $MODEL}${EFFORT:+ --effort $EFFORT}${CMP:+ --autocompact $CMP}$(lane_args "$LANE")${FORK:+$(permission_mode_args "$LANE")}"   # into the pane's shell, not a composer (common.sh)
 resume_wait "$PANE" "" 45; rc=$?   # live, not merely started: any registry row, the session id is new
 [ "$rc" = 2 ] && die "claude started and died in $NAME:0 within 45s — the pane is back at a shell, the error above its prompt (tmux attach -t =$NAME)"
 [ "$rc" = 0 ] || die "claude did not start in $NAME:0 within 45s"

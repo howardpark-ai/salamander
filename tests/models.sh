@@ -55,7 +55,7 @@ for e in low medium high xhigh max; do effort_known "$e" || bad "effort_known re
 for e in '' none ultra High 'max ' -; do effort_known "$e" && bad "effort_known passed '$e'"; done; ok "efforts: low medium high xhigh max, nothing else"
 
 echo "== resume_cmd: the session's row over the transcript"
-base="$(mod_env_prefix)claude --resume $UX"
+base="$(mod_env_prefix)$(resume_env_prefix)claude --resume $UX"
 [ "$(resume_cmd "$UX" sala-test-x)" = "$base --model opus --effort high" ] && ok "no row: the transcript's family and effort (as before)" || bad "no row: $(resume_cmd "$UX" sala-test-x)"
 model_write sala-test-x sonnet medium && [ "$(row sala-test-x)" = sonnet/medium ] && ok "model_write: the row is read back" || bad "model_write: $(slurp "$SALA_MODELS")"
 [ "$(resume_cmd "$UX" sala-test-x)" = "$base --model sonnet --effort medium" ] && ok "row sonnet/medium: --model sonnet --effort medium over the transcript's opus/high" || bad "row over transcript: $(resume_cmd "$UX" sala-test-x)"
@@ -120,7 +120,7 @@ out=$("$SALA" model sala-test-a --clear --dry-run 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q 'would drop' <<< "$out" && [ "$(row sala-test-a)" = sonnet/medium ] && ok "--clear --dry-run: the row stays" || bad "clear dry run ($rc): $out / $(row sala-test-a)"
 out=$("$SALA" model sala-test-a --clear 2>&1); rc=$?
 sleep 2; [ "$rc" = 0 ] && [ -z "$(row sala-test-a)" ] && [ "$(starts "$U1")" = 3 ] && ok "--clear: the row gone, nothing relaunched" || bad "clear ($rc): $out / row '$(row sala-test-a)', starts $(starts "$U1")"
-[ "$(resume_cmd "$U1" sala-test-a)" = "$(mod_env_prefix)claude --resume $U1 --model opus --effort high" ] && ok "the transcript decides again" || bad "after clear: $(resume_cmd "$U1" sala-test-a)"
+[ "$(resume_cmd "$U1" sala-test-a)" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $U1 --model opus --effort high" ] && ok "the transcript decides again" || bad "after clear: $(resume_cmd "$U1" sala-test-a)"
 out=$("$SALA" model sala-test-a --clear 2>&1); rc=$?
 [ "$rc" = 0 ] && grep -q 'no model recorded' <<< "$out" && ok "--clear with no row: says so, exit 0" || bad "clear again ($rc): $out"
 
@@ -152,7 +152,7 @@ model_write sala-test-r opus; out=$("$SSALA" model sala-test-r sonnet --record-o
 out=$("$SSALA" model sala-test-a --clear --record-only 2>&1); rc=$?
 [ "$rc" = 1 ] && grep -q 'takes no --record-only' <<< "$out" && [ "$(row sala-test-a)" = sonnet/low ] && ok "--clear --record-only: an error, the row stays" || bad "clear+record-only ($rc): $out"
 "$SALA" model | grep -qE '^sala-test-c +haiku/low +- +- +no tmux session' && ok "the table shows the recorded row of a session with no tmux session" || bad "table: $("$SALA" model)"
-[ "$(resume_cmd "$UX" sala-test-c)" = "$(mod_env_prefix)claude --resume $UX --model haiku --effort low" ] && ok "its next resume line carries the record (resume_cmd)" || bad "resume_cmd after record-only: $(resume_cmd "$UX" sala-test-c)"
+[ "$(resume_cmd "$UX" sala-test-c)" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UX --model haiku --effort low" ] && ok "its next resume line carries the record (resume_cmd)" || bad "resume_cmd after record-only: $(resume_cmd "$UX" sala-test-c)"
 "$SALA" revive --force --only sala-test-a >/dev/null 2>&1 || bad "revive --only did not run"
 waitfor '[ "$(starts "$U1")" = $((sa+1)) ]' 40 && ok "a later relaunch of sala-test-a (revive --force --only)" || bad "no relaunch: $(tail -20 "$RLOG")"
 wait_lock; fake_up sala-test-a
@@ -235,14 +235,14 @@ model_write sala-test-b haiku low
 
 echo "== compact.tsv: --autocompact on a pane's launch line (lib/common.sh COMPACT WINDOW)"
 model_drop sala-test-x 2>/dev/null; rm -f "$SALA_MODELS" "$SALA_COMPACT"; mkdir -p "$SALA_STATE_DIR"
-base="$(mod_env_prefix)claude --resume $UX --model opus --effort high"
+base="$(mod_env_prefix)$(resume_env_prefix)claude --resume $UX --model opus --effort high"
 [ "$(resume_cmd "$UX" sala-test-x)" = "$base" ] && ok "no compact.tsv: no flag, the line as before" || bad "no file: $(resume_cmd "$UX" sala-test-x)"
 printf '# a comment\nsala-test-x\t150000\n' > "$SALA_COMPACT"
 [ "$(resume_cmd "$UX" sala-test-x)" = "$base --autocompact 150000" ] && ok "a row: --autocompact 150000 on the resume line (a comment line above is no row)" || bad "row: $(resume_cmd "$UX" sala-test-x)"
 [ "$(resume_cmd "$UX" sala-test-y)" = "$base" ] && [ "$(resume_cmd "$UX")" = "$base" ] && ok "another session, or none named: no flag (the project setting applies)" || bad "row leaked: $(resume_cmd "$UX" sala-test-y)"
 model_write sala-test-x sonnet medium
-[ "$(resume_cmd "$UX" sala-test-x)" = "$(mod_env_prefix)claude --resume $UX --model sonnet --effort medium --autocompact 150000" ] && ok "with a model row too: both on the line" || bad "model + compact: $(resume_cmd "$UX" sala-test-x)"
-[ "$(resume_cmd "$UX" sala-test-x parked)" = "$(mod_env_prefix)claude --resume $UX --name sala-test-x --model sonnet --effort medium --autocompact 150000" ] && ok "a parked revive (--name) carries it as well" || bad "parked: $(resume_cmd "$UX" sala-test-x parked)"
+[ "$(resume_cmd "$UX" sala-test-x)" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UX --model sonnet --effort medium --autocompact 150000" ] && ok "with a model row too: both on the line" || bad "model + compact: $(resume_cmd "$UX" sala-test-x)"
+[ "$(resume_cmd "$UX" sala-test-x parked)" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $UX --name sala-test-x --model sonnet --effort medium --autocompact 150000" ] && ok "a parked revive (--name) carries it as well" || bad "parked: $(resume_cmd "$UX" sala-test-x parked)"
 model_drop sala-test-x
 f0=$fail; for v in 100000 1000000 999999; do printf 'sala-test-x\t%s\n' "$v" > "$SALA_COMPACT"; [ "$(resume_cmd "$UX" sala-test-x)" = "$base --autocompact $v" ] || bad "good value $v: $(resume_cmd "$UX" sala-test-x)"; done; [ "$fail" = "$f0" ] && ok "100000, 999999 and 1000000 (the CLI's 100k–1M) pass"
 f0=$fail; for v in 0 5000 99999 1000001 2000000 abc 150k 1.5e5 -150000 0150000 ' 150000' '150000 ' '150000 --x' '15000;rm' '$(id)' ''; do

@@ -6664,6 +6664,13 @@ print("restored: " + ", ".join(changed))
 PYSET
 }
 
+# resume_env_prefix → the environment of every interactive resume sala types (resume_cmd, spawn --fork). Claude Code stops
+# such a resume of an old, long conversation on a menu ("Resume from summary" or "Resume full session as-is") and waits, and
+# nobody is watching the pane. The menu shows only at or above CLAUDE_CODE_RESUME_TOKEN_THRESHOLD tokens (the CLI's own
+# default 100000; not in its docs), so a value no conversation reaches turns it off and the session resumes in full.
+# docs/design-notes.md, *Full resume*.
+resume_env_prefix() { printf 'CLAUDE_CODE_RESUME_TOKEN_THRESHOLD=999999999 '; }
+
 # resume_cmd <uuid> [tmux session] → the line that resumes a conversation in a pane's shell: on the session's lane
 # (lane_env_prefix, lane_args; no session → the default lane), with the mod, and with the effort it ran on
 # (revive, the self-worker, unpark — here, where unpark can reach it), and with its model family as --model
@@ -6705,7 +6712,7 @@ resume_cmd() {
     # (the wrapper reads the lane's files itself); no mod prefix — the SDK's CLI loads the user settings, whose env names the mod
     [ "$lane" = sdk ] && { echo "$SALA_BIN sdk-pane $1 ${2:--}${fam:+ --model $fam}${eff:+ --effort $eff}"; return; }
     compact_tokens_r cmp "${2:-}"   # the session's compact window (compact.tsv); none: the project setting applies
-    echo "$(lane_env_prefix "$lane")$(mod_env_prefix)claude --resume $1$nm${fam:+ --model $fam}${eff:+ --effort $eff}${cmp:+ --autocompact $cmp}$(lane_args "$lane")$(permission_mode_args "$lane")"
+    echo "$(lane_env_prefix "$lane")$(mod_env_prefix)$(resume_env_prefix)claude --resume $1$nm${fam:+ --model $fam}${eff:+ --effort $eff}${cmp:+ --autocompact $cmp}$(lane_args "$lane")$(permission_mode_args "$lane")"
 }
 # mod_reply_field <reply json> <key> → that field as text (empty when absent; true/false for ok)
 mod_reply_field() {

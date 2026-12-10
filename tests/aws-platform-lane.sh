@@ -146,7 +146,7 @@ echo '{"mcpServers":{}}' > "$HOME/.config/claude-lanes/api-mcp.json"
 [ "$(lane_args aws-platform)" = " --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && [ "$(lane_args aws-platform)" = "$(lane_args api)" ] && [ "$(lane_args aws-platform)" = "$(lane_args bedrock)" ] && ok "with the file: --mcp-config <SALA_LANE_API_MCP_CONFIG>, the api and bedrock lanes' own" || bad "mcp: $(lane_args aws-platform)"
 lane_rc aws-platform && bad "aws-platform claims a Remote Control bridge" || ok "lane_rc aws-platform: no Remote Control (no claude.ai login behind it)"
 lane_write sala-test-x aws-platform; r=$(resume_cmd "$U3" sala-test-x)
-[ "$r" = "$p$(mod_env_prefix)claude --resume $U3 --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && ok "resume_cmd for a session on aws-platform: env -u …, the env, claude --resume, then --mcp-config" || bad "resume_cmd: $r"
+[ "$r" = "$p$(mod_env_prefix)$(resume_env_prefix)claude --resume $U3 --mcp-config $HOME/.config/claude-lanes/api-mcp.json" ] && ok "resume_cmd for a session on aws-platform: env -u …, the env, claude --resume, then --mcp-config" || bad "resume_cmd: $r"
 [ "$(grep -o -- '--mcp-config' <<< "$r" | wc -l)" = 1 ] && ! leaks <<< "$r" && ok "--mcp-config once; no credential value on the resume line" || bad "resume line: $r"
 lane_drop sala-test-x
 lane_out aws-platform >/dev/null; [ $? = 1 ] && ok "lane_out aws-platform: nothing wrong (the rescue may move a pane to it)" || bad "lane_out aws-platform: $(lane_out aws-platform)"

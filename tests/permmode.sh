@@ -76,16 +76,16 @@ mkdir -p "$HOME/.claude-team"; printf '{"permissions":{"defaultMode":"dontAsk"}}
 
 echo "== resume_cmd: the flag last, the lane's own arguments before it"
 rm -f "$SET"
-[ "$(resume_cmd "$U1")" = "$(mod_env_prefix)claude --resume $U1" ] && ok "no defaultMode: the line as before" || bad "plain: $(resume_cmd "$U1")"
+[ "$(resume_cmd "$U1")" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $U1" ] && ok "no defaultMode: the line as before" || bad "plain: $(resume_cmd "$U1")"
 setmode bypassPermissions
-[ "$(resume_cmd "$U1")" = "$(mod_env_prefix)claude --resume $U1 --permission-mode bypassPermissions" ] && ok "defaultMode set: --permission-mode bypassPermissions ends the line" || bad "bypass line: $(resume_cmd "$U1")"
+[ "$(resume_cmd "$U1")" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $U1 --permission-mode bypassPermissions" ] && ok "defaultMode set: --permission-mode bypassPermissions ends the line" || bad "bypass line: $(resume_cmd "$U1")"
 [ "$(resume_cmd "$U1" "" named | grep -c -- '--permission-mode')" = 1 ] && ok "the flag appears once" || bad "count: $(resume_cmd "$U1")"
 mkdir -p "$HOME/.config/claude-lanes"; : > "$HOME/.config/claude-lanes/api-mcp.json"; export SALA_LANE_API_MCP_CONFIG="$HOME/.config/claude-lanes/api-mcp.json"
 r=$(lane_args bedrock)$(permission_mode_args bedrock)
 [ "$r" = " --mcp-config $SALA_LANE_API_MCP_CONFIG --permission-mode bypassPermissions" ] && ok "after the lane's --mcp-config" || bad "lane args then mode: '$r'"
 unset SALA_LANE_API_MCP_CONFIG
 setmode 'nonsense'
-[ "$(resume_cmd "$U1" 2>/dev/null)" = "$(mod_env_prefix)claude --resume $U1" ] && ok "a garbage defaultMode: the line as before" || bad "garbage line: $(resume_cmd "$U1" 2>/dev/null)"
+[ "$(resume_cmd "$U1" 2>/dev/null)" = "$(mod_env_prefix)$(resume_env_prefix)claude --resume $U1" ] && ok "a garbage defaultMode: the line as before" || bad "garbage line: $(resume_cmd "$U1" 2>/dev/null)"
 
 echo "== resume_cmd turns the resume-from-summary question off, so a relaunch never waits on it and resumes in full"
 has "$(resume_cmd "$U1" 2>/dev/null)" "$NOASK claude --resume $U1" && ok "the line carries $NOASK" || bad "no threshold: $(resume_cmd "$U1" 2>/dev/null)"
