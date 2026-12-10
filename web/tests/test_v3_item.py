@@ -142,7 +142,7 @@ def test_chatanswer_offers_a_frame_of_its_own_and_moves_no_frame():
     src = ANSWER_JS.read_text()
     body = src[src.index("function attach("):]
     body = body[:body.index("\n  }\n")]
-    assert "make(it)" in body and "slot.append(box.frame)" in body
+    assert 'make(it, "sala-item")' in body and "slot.append(box.frame)" in body
     assert not re.search(r"insertBefore|\.replaceWith|\.after\(|\.before\(|row\.box|cards\.", body), "no frame of a row or card is touched"
     assert "drop(box)" in src[src.index("return { frame: box.frame"):][:120]
     assert "attach," in src[src.rindex("return { strip"):]
