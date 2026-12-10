@@ -375,5 +375,10 @@ python3 "$CB" "$HOME/no-such.css" >/dev/null 2>&1; [ $? = 1 ] && ok "css_balance
 python3 "$CB" >/dev/null 2>&1; [ $? = 2 ] && ok "css_balance: no argument → usage, exit 2" || bad "css_balance: usage"
 python3 "$CB" "$ROOT"/web/src/sala_web/static/*.css >"$HOME/cb.out" 2>&1 && ok "css_balance: every shipped stylesheet balances" || bad "css_balance: a shipped stylesheet: $(grep -v balanced "$HOME/cb.out")"
 
+echo "== hosted-tools (a run that installs nothing must not fail at cleanup)"
+# a docs-only fast-check never runs `uv sync`, so setup-uv's post step finds no cache folder and, without this input, fails the job
+uvstep=$(awk '/^    - /{f=0} /uses: astral-sh\/setup-uv@/{f=1} f' "$ROOT/.github/actions/hosted-tools/action.yml")
+grep -qE '^ +ignore-nothing-to-cache: true( +#.*)?$' <<<"$uvstep" && ok "hosted-tools: setup-uv ignores an empty cache" || bad "hosted-tools: setup-uv needs ignore-nothing-to-cache: true"
+
 [ "$fail" = 0 ] && echo "ci: pass" || echo "ci: FAIL"
 exit $fail
