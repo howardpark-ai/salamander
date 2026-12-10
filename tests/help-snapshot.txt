@@ -14,7 +14,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      --surface slack (the front agent only) is the front agent that answers the owner's Slack app messages: it starts in the directory SALA_SLACK_CWD names (refused when that key is unset or the directory is missing; --cwd wins) and its row carries surface: slack; SALA_SPAWN_REGISTER runs after
   salamander spawn  --suggest-name --project <page key> --role back|none [--prefix P] [--new]   a free name, never a taken one: <prefix>-<random word>;
                                      with --role back --numbered-of LEAD [--except A,B]: <lead>-N, N the lowest free number from 2 (the auto spawn door's name)
-                                     (--role front is for the one front agent, the chat session, only)
+                                     (--role front is for a front agent only: while SALA_CHAT_SESSION is set, that session or the board's front agent)
                                      the prefix is --prefix, else the project record's, else the page-name convention (<scope>-<slug>, the scopes SALA_SCOPES)
   salamander spawn  NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--dry-run]
                                      a side conversation (lib/spawn.sh, docs/side-sessions.md): a short-lived session started in one step, on no
@@ -64,7 +64,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      fill project/role/surface of an existing live row (a row spawn --project --role did not make); only the given
                                      fields change; a retired row, an unknown session, a bad role or a bad surface is an error, nothing written;
                                      --role needs a project, given in the same command or already on the row (a row with none is refused: give it a project first);
-                                     --role front is refused for any session but the one SALA_CHAT_SESSION names while that is set (a project's lead is --role back)
+                                     while SALA_CHAT_SESSION is set, --role front is refused for any session but that one or the front agent stackshot's roster gives the project's board (a project's lead is --role back)
   salamander sessions tag --auto [<id|name>] [--dry-run]   the backfill: every live row with no role (or the one named) gets its project and
                                      role from stackshot's project record (a top-level entry of the agents map is front, one under background: is
                                      back); a role already on a row is never overwritten; a listed row also takes the entry's surface (slack, or none: clears a stale slack); --dry-run prints what it would write; the watch runs it each tick
@@ -88,7 +88,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander side done [--name NAME] [--item NAME#N (or board#N)] [--item-updated EPOCH|ISO] [--summary FILE|TEXT|-] [--summary-to NAME|projects/SLUG] [--dry-run]
                                      a side session's write-up gate (lib/side.sh), run by the session itself before it ends: the marker retire asks for
                                      is written only when the board item changed since the start, the project page has a timeline line from the session,
-                                     and the summary was sent (by sala, through stackshot's client) to the origin agent or the project's contact (its lead, `<project>-engineer`, not the chat session)
+                                     and the summary was sent (by sala, through stackshot's client) to the origin agent or the project's contact (its front agent, else its board's front agent, else its lead)
   salamander adopt NAME                           put a live session made by hand (outside spawn) into the pane map
   salamander restore (NAME… | --missing) [--dry-run]  recreate a session from its pane-map row (tmux session in its cwd, a back agent's in SALA_BACK_CWD when that names a directory, then resumed by uuid); --dry-run shows the plan, a session queues it: op restore
   salamander sleep NAME… [--dry-run] | --project KEY [--dry-run] | --list [--json] | --candidates | --pin KEY [--why TEXT] | --unpin KEY | --pins    end the claude of an idle session (nothing in flight; never a front agent by name), keeping its tmux session and pane-map row; a session queues it: op sleep; --project sleeps every session of one project together; --list --json adds, for each sleeper, the lane and model a wake would launch it on; --candidates lists, per project, what the watch's idle sleep tick (SALA_IDLE_SLEEP=on, off by default) would put to sleep; --pin holds a project off it; its stackshot inbox is held, and checked for a waiting line, through stackshot's server on a box that is not the server's (the stackshot client's push_mode decides; SALA_INBOX_MODE files|server overrides), and a server that cannot be asked refuses the sleep
@@ -345,7 +345,8 @@ usage: salamander sleep NAME… [--dry-run] | --project KEY [--asked] [--dry-run
   --asked (with --project; `sala op sleep --project KEY --from YOU --words "<the owner's words>"` queues it): the owner asked for it now, so the quiet rule and the settle time do not apply;
     the activity reading, the pin and every in-flight check still do. A session of the project that asks is put to sleep once its turn has ended (a session cannot run this raw: queue it)
   --list --json: one JSON array, an object a sleeper (name, conversation, since, and the lane, model, effort and ANTHROPIC_DEFAULT_*_MODEL ids its wake would launch it with, read as the wake's own launch line reads them); changes nothing
-  --candidates: per project, sleeping, awake or pinned, its two quiet ages and the first reason it is not a candidate; changes nothing
+  --candidates: per project, sleeping, awake or pinned, its two quiet ages and the first reason it is not a candidate; then one line per back agent (sleeping, awake, pinned, front or open-item, its idle time and
+    the first reason it would not fall asleep: the per-agent sleep, SALA_AGENT_SLEEP=on, off by default, which puts a back agent to sleep after SALA_AGENT_SLEEP_AFTER (12 h) of rest and, while on, replaces the project tick, which then does nothing and is not listed; a message wakes it into the same conversation); changes nothing
   --pin KEY [--why TEXT] / --unpin KEY / --pins: hold a project off the automatic sleep, lift it, list the pins (kept across a reboot)
 
 ### sala wake --help (exit 0)
