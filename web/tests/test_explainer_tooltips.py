@@ -53,9 +53,9 @@ def test_no_marker_sits_inside_a_label_so_a_fields_name_is_only_its_label():
     assert len(labels) > 10 and not [x for x in labels if "exp-help" in x]
 
 
-def test_one_controller_opens_one_box_on_hover_focus_and_press_and_shuts_it():
-    for want in ('function explainSet(btn, on, how = "pin")', 'document.addEventListener("pointerover"', 'document.addEventListener("pointerout"',
-                 'document.addEventListener("focusin"', 'document.addEventListener("focusout"', 'e.pointerType === "touch"', 'matches(":focus-visible")'):
+def test_one_controller_opens_one_box_on_focus_and_press_and_shuts_it():
+    for want in ('function explainSet(btn, on, how = "pin")', 'document.addEventListener("focusin"', 'document.addEventListener("focusout"',
+                 'matches(":focus-visible")'):
         assert want in APP_JS, want
     # Escape is taken before the page's own Escape, so it shuts the box and nothing under it
     assert "if (seen) { e.preventDefault(); e.stopPropagation(); }   // this press shuts the box and nothing under it\n}, true);" in APP_JS
@@ -77,4 +77,4 @@ def test_the_box_is_hidden_until_opened_and_the_marker_shows_its_focus_and_a_fin
     assert ".exp-pop[hidden] { display: none; }" in STYLE and ".exp[hidden] { display: none; }" in STYLE
     assert ".exp-help:focus-visible" in STYLE
     assert "@media (pointer: coarse) { .exp-help { width: 44px; height: 44px; } }" in STYLE
-    assert ".exp:hover" not in STYLE, "app.js opens the box on hover, so Escape and aria-expanded hold for it too"
+    assert ".exp:hover" not in STYLE, "a mouse over a (?) opens nothing"
