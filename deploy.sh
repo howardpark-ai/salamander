@@ -42,6 +42,8 @@
 # SALA_DEPLOY_LOCK_WAIT seconds first; the same value also bounds the wait for the recycle lock, so the worst case is twice it). A deploy that fails after the fast-forward runs the rollback itself and says
 # "rolled back to <sha>"; with no record it says so and rolls nothing back. <state> is the log directory of the recycle lock
 # (SALA_LOG_DIR, the config file's, else ~/.claude); SALA_DEPLOY_STATE=<dir> sets it apart (a drill on a scratch checkout).
+# The release engine's own lock (~/.local/state/salamander/releases/deploy.lock, SALA_RELEASE_LOCK moves it) is taken as well, unless
+# SALA_DEPLOY_LOCK_HELD=1 says the caller (the engine, by release.toml) holds it.
 # SALA_DEPLOY_CHECKOUT=<dir> points it at another checkout (default: the directory this script is in), so a branch's
 # deploy.sh can check production before it is merged.
 set -euo pipefail
@@ -121,10 +123,21 @@ STATE="${SALA_DEPLOY_STATE:-$LOGD}"; LASTGOOD="$STATE/last-good"
 if [ "$MODE" = deploy ] || [ "$MODE" = rollback ]; then
     mkdir -p "$STATE"
     if command -v flock >/dev/null 2>&1; then
-        exec {DLFD}>"$STATE/deploy.lock"   # the commands that run long or start others (install.sh, the web step) are called with {DLFD}>&-, so none inherits the lock
+        exec {DLFD}>"$STATE/deploy.lock"   # the commands that run long or start others (install.sh, the web step) are called with {DLFD}>&- {ELFD}>&-, so none inherits the lock
         flock -w "${SALA_DEPLOY_LOCK_WAIT:-0}" "$DLFD" || refuse "another deploy or rollback holds the deploy lock ($STATE/deploy.lock); try again once it has ended"
+        # The release engine's own deploy lock is a second file: <release.toml state_dir>/deploy.lock, ~/.local/state/salamander/releases
+        # on a real install, while $STATE above is the log directory (~/.claude). A deploy by hand takes it too, so it cannot run beside
+        # a release's deploy. The engine holds it while it runs this script and says so with SALA_DEPLOY_LOCK_HELD=1 (release.toml
+        # [deploy] env); taking it then would wait for the engine itself. Taken after $STATE's lock by hand, the engine takes only this one.
+        if [ "${SALA_DEPLOY_LOCK_HELD:-}" = 1 ]; then
+            exec {ELFD}>/dev/null
+        else
+            ELOCK="${SALA_RELEASE_LOCK:-$HOME/.local/state/salamander/releases/deploy.lock}"; mkdir -p "$(dirname "$ELOCK")"
+            exec {ELFD}>"$ELOCK"
+            flock -w "${SALA_DEPLOY_LOCK_WAIT:-0}" "$ELFD" || refuse "a release holds the release engine's deploy lock ($ELOCK); try again once it has ended"
+        fi
     else
-        exec {DLFD}>/dev/null   # no flock: nothing is held, but the fd is still there to close
+        exec {DLFD}>/dev/null; exec {ELFD}>/dev/null   # no flock: nothing is held, but the fds are still there to close
     fi
 fi
 
@@ -158,7 +171,7 @@ rollback() {  # [<commit>]
         while IFS= read -r f; do
             case "$f" in web/*|lib/webunits.sh) web_file_inert "$f" || web=1 ;; esac
         done < <(g diff --name-only "$good" "$cur")
-        if [ $web = 1 ]; then deploy_web {DLFD}>&- || { echo "rollback: the checkout is back at $(short "$good"), but the web step of the rollback failed; run ./deploy.sh --web in $CO once the cause is fixed" >&2; return 1; }; fi
+        if [ $web = 1 ]; then deploy_web {DLFD}>&- {ELFD}>&- || { echo "rollback: the checkout is back at $(short "$good"), but the web step of the rollback failed; run ./deploy.sh --web in $CO once the cause is fixed" >&2; return 1; }; fi
     fi
     echo "rolled back to $good"
 }
@@ -267,8 +280,8 @@ failed_after_ff() {  # <what failed>: back to last-good when there is a record, 
     exit 1
 }
 syntax_at HEAD || failed_after_ff "bash -n fails on disk"
-if [ $install = 1 ]; then "$CO/install.sh" {DLFD}>&- 2>&1 | sed 's/^/  install: /' || failed_after_ff "install.sh failed"; fi
-if [ $web = 1 ]; then deploy_web {DLFD}>&- || failed_after_ff "the web step failed"; fi
+if [ $install = 1 ]; then "$CO/install.sh" {DLFD}>&- {ELFD}>&- 2>&1 | sed 's/^/  install: /' || failed_after_ff "install.sh failed"; fi
+if [ $web = 1 ]; then deploy_web {DLFD}>&- {ELFD}>&- || failed_after_ff "the web step failed"; fi
 # every step passed: this commit is the last good one
 record_good "$(g rev-parse HEAD)"
 echo "$summary"

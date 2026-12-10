@@ -29,6 +29,15 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 [ "${1:-}" != --live-guard ] || exec bash "$HERE/.github/scripts/after-release.sh" "$@"
 SS_DIR="${SALA_STACKSHOT_DIR-$HOME/stackshot}"
 if [ -z "$SS_DIR" ] || [ ! -x "$SS_DIR/release.sh" ] || [ ! -f "$SS_DIR/tools/release_config.py" ]; then
+    # The engine cannot run, so nothing has started: the legacy script takes the commands it also has (a PR number, --merged,
+    # --status, --sweep-queue). Never reached once the engine was exec'd, so a release that started and failed is not run twice.
+    case "${1:-}" in
+        [0-9]*|--merged|--status|--sweep-queue)
+            if [ -x "$HERE/release.legacy.sh" ]; then
+                echo "release.sh: no release engine in '$SS_DIR': running release.legacy.sh instead" >&2
+                exec "$HERE/release.legacy.sh" "$@"
+            fi ;;
+    esac
     echo "release.sh: no release engine in '$SS_DIR' (SALA_STACKSHOT_DIR, or ~/stackshot: a checkout with release.sh and tools/release_config.py): nothing was released" >&2
     exit 1
 fi

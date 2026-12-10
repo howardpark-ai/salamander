@@ -35,7 +35,7 @@ codex = true
 [deploy]
 cmd = "./deploy.sh"
 rollback_cmd = "./deploy.sh --rollback"          # goes to DEPLOY_TO; counts only when the checkout is then there
-env = ["SALA_DEPLOY_LOCK_WAIT=900", "SALA_RELEASE_RUN=1"]  # deploy.sh waits for a recycle; install.sh leaves out its setup hints
+env = ["SALA_DEPLOY_LOCK_WAIT=900", "SALA_RELEASE_RUN=1", "SALA_DEPLOY_LOCK_HELD=1"]  # deploy.sh waits for a recycle; install.sh leaves out its setup hints; the engine holds its deploy lock
 hold_until_resume = true                         # after a failed deploy no release deploys until `release.sh deploy --resume`
 check_cmd = ""                                   # none: it would run before the merge, and a drifted checkout does not stop a merge here
 per_batch = true
