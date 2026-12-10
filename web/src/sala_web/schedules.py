@@ -37,6 +37,13 @@ Only jobs that are ours are listed: a unit a package ships (a file under /usr/ o
 and the counts and only counted as `counts.packaged`. Each timer also carries `plain`: its schedule in plain words (a pure
 function of the raw On… lines, `plain_schedule`), the raw lines staying in `schedule`.
 
+Beside `plain`, `plain_parts` is the same schedule as data (`read_schedule`), which the page words itself in Korean; and `summary_ko`
+is the job's Korean description from the owner's `job-descriptions.ko.tsv` in sala's config folder (`ko_descriptions`), None when it
+has none.
+
+The answer's `groups` and each timer's `group` come from the owner's `job-groups.tsv` in the same folder (`job_groups`): the headings
+the tab lists the jobs under. With no such file `groups` is [] and the tab is one flat table.
+
 Each timer also carries `project` (its `X-Project=`, the category the tab shows and sorts by; None when the service has none, which is
 flagged `no-project`: the UI holds no table that places a job) and `summary` (its description with a leading "<job name> — " trimmed).
 
@@ -51,6 +58,7 @@ import os
 import re
 import subprocess
 from datetime import datetime, timezone, tzinfo
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Callable
 from urllib.parse import quote
@@ -254,7 +262,66 @@ def summary_of(description: str, name: str) -> str:
     return trimmed.strip() or (description or "").strip()
 
 
+def config_file(name: str) -> str:
+    """A file beside sala's other config files (~/.config/salamander/)."""
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"), "salamander", name)
+
+
+def ko_descriptions() -> dict[str, str]:
+    """{job name: its Korean description} from `job-descriptions.ko.tsv` beside sala's other config files (~/.config/salamander/):
+    one job a line, `name<TAB>text`, the name without .timer; `#` starts a comment line. The text lives outside this repo because a job
+    may come from any other one. No file, or a file that cannot be read, is no descriptions: the page then shows the English one."""
+    out: dict[str, str] = {}
+    try:
+        with open(config_file("job-descriptions.ko.tsv"), encoding="utf-8-sig") as f:
+            for line in f:
+                name, _, text = line.partition("\t")
+                name = name.strip().removesuffix(".timer")
+                if name and not name.startswith("#") and text.strip():
+                    out[name] = text.strip()
+    except (OSError, UnicodeDecodeError):
+        return {}
+    return out
+
+
+def job_groups() -> tuple[list[dict], list[tuple[str, str]]]:
+    """The tab's groups from `job-groups.tsv` in sala's config folder, as ([{"title", "title_ko"}] in the order shown,
+    [(job name pattern, group title)] in file order). A line is `@group<TAB>title<TAB>Korean title` (the third field optional; these
+    lines set the order) or `pattern<TAB>title`, a shell pattern on the job's name without .timer; `#` starts a comment line. A group
+    only a rule names comes after the `@group` ones. The names live outside this repo, as the jobs do. No file, a file that cannot
+    be read, or one with no group is ([], [])."""
+    try:
+        with open(config_file("job-groups.tsv"), encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return [], []
+    named: dict[str, str | None] = {}   # title -> Korean title, in the @group lines' order
+    rules: list[tuple[str, str]] = []
+    for line in lines:
+        first, second, third = [*(x.strip() for x in line.split("\t")), "", ""][:3]
+        if not first or first.startswith("#") or not second:
+            continue
+        if first == "@group":
+            named[second] = third or None
+        else:
+            rules.append((first.removesuffix(".timer"), second))
+    for _pattern, title in rules:
+        named.setdefault(title, None)
+    return [{"title": t, "title_ko": ko} for t, ko in named.items()], rules
+
+
+def group_of(name: str, rules: list[tuple[str, str]]) -> str | None:
+    """The group of the first rule whose pattern the job's name matches; None for none."""
+    return next((title for pattern, title in rules if fnmatchcase(name, pattern)), None)
+
+
 # ---- a schedule in plain words ------------------------------------------------------------------------------------------
+# Each reading is (English words, the same as data). The data is what the page words in Korean: {"kind": "every", "n",
+# "unit" (sec | min | hour | day), "at"?}, {"kind": "days", "days" (0 = Monday), "times"}, {"kind": "month", "day", "times"},
+# {"kind": "monthstep", "day", "n", "times"}, {"kind": "once", "span"}, {"kind": "afterRun", "span"}; "first" (a span) is added to a
+# timer that also fires after boot, and a span is {"n", "unit"}. Words of None: no English for the shape (the raw lines show).
+Reading = tuple["str | None", "dict | None"]
+UNREAD: Reading = (None, None)
 
 _UNIT_SECONDS = {"us": 1e-6, "usec": 1e-6, "ms": 1e-3, "msec": 1e-3, "": 1, "s": 1, "sec": 1, "second": 1, "seconds": 1,
                  "m": 60, "min": 60, "minute": 60, "minutes": 60, "h": 3600, "hr": 3600, "hour": 3600, "hours": 3600,
@@ -278,13 +345,22 @@ def parse_span(text: str) -> float | None:
     return total or None
 
 
-def _span_words(sec: float, every: bool) -> str:
-    """A span as "5 min" (every=False) or "every 5 min" / "every hour" / "every 2 hours" / "every day" (every=True)."""
+def _span(sec: float) -> dict:
+    """A span in the largest unit that holds it whole: 5400 is {"n": 90, "unit": "min"}."""
     sec = max(1, int(round(sec)))
     for size, unit in ((86400, "day"), (3600, "hour"), (60, "min"), (1, "sec")):
         if sec % size == 0:
-            n = sec // size
             break
+    return {"n": sec // size, "unit": unit}
+
+
+def _every(n: int, unit: str, at: list[str] | None = None) -> dict:
+    return {"kind": "every", "n": n, "unit": unit, **({"at": at} if at else {})}
+
+
+def _span_words(sec: float, every: bool) -> str:
+    """A span as "5 min" (every=False) or "every 5 min" / "every hour" / "every 2 hours" / "every day" (every=True)."""
+    n, unit = _span(sec).values()
     plural = "" if unit in ("min", "sec") or n == 1 else "s"
     if not every:
         return f"{n} {unit}{plural}"
@@ -333,27 +409,30 @@ def _days_words(days: list[int]) -> str:
     return "every " + _join([_DAYS[d][:3] for d in days])
 
 
-def _seconds_words(sv: list[int], kind: str) -> str:
+def _seconds_words(sv: list[int], kind: str) -> Reading:
     """The seconds field of a job that runs every minute of the day, when it is not :00: "*" every second; "07" every minute, at :07;
     "*/20" or "0/20" every 20 sec; "7/30" every 30 sec, at :07 and :37; "5,10" every minute, at :05 and :10."""
     if len(sv) == 60:
-        return "every second"
-    at = "at " + _join([f":{x:02d}" for x in sv])
+        return "every second", _every(1, "sec")
+    marks = [f":{x:02d}" for x in sv]
+    at = "at " + _join(marks)
     if len(sv) > 1:
         step = sv[1] - sv[0]
         if 60 % step == 0 and sv == list(range(sv[0], 60, step)) and sv[0] < step:
-            return f"every {step} sec" if kind == "step" and sv[0] == 0 else f"every {step} sec, {at}"
-    return f"every minute, {at}"
+            if kind == "step" and sv[0] == 0:
+                return f"every {step} sec", _every(step, "sec")
+            return f"every {step} sec, {at}", _every(step, "sec", marks)
+    return f"every minute, {at}", _every(1, "min", marks)
 
 
-def _calendar_words(expr: str, src: tzinfo, ref: datetime) -> str | None:
-    """One OnCalendar expression in plain words with its clock times converted from `src` to the SALA_TZ zone (local when unset); None for a shape not handled."""
+def _calendar_words(expr: str, src: tzinfo, ref: datetime) -> Reading:
+    """One OnCalendar expression in plain words with its clock times converted from `src` to the SALA_TZ zone (local when unset); UNREAD for a shape not handled."""
     parts = expr.split()
     if len(parts) > 1 and re.fullmatch(r"[A-Za-z][A-Za-z_]*(?:/[A-Za-z_+-]+)+|UTC|GMT", parts[-1]):   # a trailing zone name
         try:
             src = ZoneInfo(parts[-1])
         except Exception:
-            return None
+            return UNREAD
         parts = parts[:-1]
     if len(parts) == 1 and parts[0].lower() in _SHORTCUTS:
         parts = _SHORTCUTS[parts[0].lower()].split()
@@ -363,7 +442,7 @@ def _calendar_words(expr: str, src: tzinfo, ref: datetime) -> str | None:
         for piece in parts[0].lower().split(","):
             a, _, b = piece.partition("..")
             if a not in _DAY_KEYS or (b and b not in _DAY_KEYS) or _DAY_KEYS[a] > _DAY_KEYS[b or a]:
-                return None
+                return UNREAD
             got.update(range(_DAY_KEYS[a], _DAY_KEYS[b or a] + 1))
         days, parts = sorted(got), parts[1:]
     if len(parts) == 2:
@@ -371,46 +450,51 @@ def _calendar_words(expr: str, src: tzinfo, ref: datetime) -> str | None:
     elif len(parts) == 1 and ":" in parts[0]:
         date_s, time_s = "*-*-*", parts[0]
     else:
-        return None
-    mday = None
+        return UNREAD
+    mday = mstep = None
     if date_s != "*-*-*":
-        m = re.fullmatch(r"\*-\*-(\d{1,2})", date_s)
+        m = re.fullmatch(r"\*-\*-(\d{1,2})(?:/([1-9]\d?))?", date_s)
         if not m or not 1 <= int(m.group(1)) <= 28 or days != list(range(7)):
-            return None
+            return UNREAD
         mday = int(m.group(1))
+        mstep = int(m.group(2)) if m.group(2) else None
     t = time_s.split(":")
     if len(t) == 2:
         t.append("0")
     if len(t) != 3:
-        return None
+        return UNREAD
     hours, minutes, secs = _field(t[0], 0, 23), _field(t[1], 0, 59), _field(t[2], 0, 59)
     if not (hours and minutes and secs):
-        return None
+        return UNREAD
     (hv, hk), (mv, mk) = hours, minutes
     (sv, sk) = secs
     on_the_minute = sv == [0]
     shift_min = int((ref.astimezone(TZ.zone()).utcoffset() - ref.astimezone(src).utcoffset()).total_seconds() // 60)
     if hk == "all" and mday is None and days == list(range(7)):   # every hour or more often
         if shift_min % 60:
-            return None
+            return UNREAD
         if not on_the_minute:   # a seconds field ("*-*-* *:*:07"): only for a job that runs every minute of the day
-            return _seconds_words(sv, sk) if mk == "all" else None
+            return _seconds_words(sv, sk) if mk == "all" else UNREAD
         if mk == "all":
-            return "every minute"
+            return "every minute", _every(1, "min")
         if mv == [0]:
-            return "every hour"
+            return "every hour", _every(1, "hour")
+        marks = [f":{x:02d}" for x in mv]
         if len(mv) == 1:
-            return f"every hour at :{mv[0]:02d}"
+            return f"every hour at {marks[0]}", _every(1, "hour", marks)
         step = mv[1] - mv[0]
         even = 60 % step == 0 and mv == list(range(mv[0], 60, step)) and mv[0] < step
-        at = "at " + _join([f":{x:02d}" for x in mv])
+        at = "at " + _join(marks)
         if even and mk == "step" and mv[0] == 0:
-            return f"every {step} min"
-        return f"every {step} min, {at}" if even else f"every hour, {at}"
+            return f"every {step} min", _every(step, "min")
+        if even:
+            return f"every {step} min, {at}", _every(step, "min", marks)
+        return f"every hour, {at}", _every(1, "hour", marks)
     if hk == "all" or len(mv) != 1 or (not on_the_minute and len(sv) != 1):
-        return None
+        return UNREAD
     if on_the_minute and hk == "step" and len(hv) > 1 and 24 % (hv[1] - hv[0]) == 0 and hv == list(range(0, 24, hv[1] - hv[0])) and mday is None and days == list(range(7)):
-        return f"every {hv[1] - hv[0]} hours" + (f" at :{mv[0]:02d}" if mv[0] else "")
+        marks = [f":{mv[0]:02d}"] if mv[0] else []
+        return f"every {hv[1] - hv[0]} hours" + (f" at {marks[0]}" if marks else ""), _every(hv[1] - hv[0], "hour", marks)
     clock, shifts = [], set()
     for h in hv:
         d = datetime(ref.year, ref.month, ref.day, h, mv[0], tzinfo=src)
@@ -418,14 +502,18 @@ def _calendar_words(expr: str, src: tzinfo, ref: datetime) -> str | None:
         clock.append(f"{k.hour:02d}:{k.minute:02d}" + ("" if on_the_minute else f":{sv[0]:02d}"))
         shifts.add((k.date() - d.date()).days)
     if len(shifts) != 1:
-        return None
+        # some times cross midnight and some do not: no English for it, but a job of every day still runs at these times every day
+        return (None, {"kind": "days", "days": days, "times": sorted(clock)}) if mday is None and days == list(range(7)) else UNREAD
     shift = shifts.pop()
     times = _join(clock)
+    if mstep is not None:   # "*-*-03/3": no English for it
+        return (None, {"kind": "monthstep", "day": mday, "n": mstep, "times": clock}) if shift == 0 else UNREAD
     if mday is not None:
         if not 1 <= mday + shift <= 28:
-            return None
-        return f"on the {ordinal(mday + shift)} of every month at {times}"
-    return f"{_days_words(sorted((x + shift) % 7 for x in days))} at {times}"
+            return UNREAD
+        return f"on the {ordinal(mday + shift)} of every month at {times}", {"kind": "month", "day": mday + shift, "times": clock}
+    shown = sorted((x + shift) % 7 for x in days)
+    return f"{_days_words(shown)} at {times}", {"kind": "days", "days": shown, "times": clock}
 
 
 def plain_schedule(lines: list[str], tz: tzinfo | None = None, now: float | None = None) -> str:
@@ -434,6 +522,11 @@ def plain_schedule(lines: list[str], tz: tzinfo | None = None, now: float | None
     09:00"; ["OnBootSec=1min"] "once, 1 min after boot"; OnBootSec with OnUnitActiveSec "every 5 min, first 1 min after boot".
     The clock times of an OnCalendar line are read in `tz` (default: this box's zone, Etc/UTC here) and shown in the SALA_TZ zone (UTC in the examples; local time when unset)
     with no zone label (the tab's header names the zone), with the day moved when the zone change crosses midnight. Anything not recognized gives the raw lines joined with "; "."""
+    return read_schedule(lines, tz, now)[0]
+
+
+def read_schedule(lines: list[str], tz: tzinfo | None = None, now: float | None = None) -> tuple[str, list[dict] | None]:
+    """(`plain_schedule`'s English, the same schedule as data, one entry an OnCalendar line; None when a line is not recognized)."""
     raw = "; ".join(lines)
     props: dict[str, list[str]] = {}
     for ln in lines:
@@ -443,24 +536,26 @@ def plain_schedule(lines: list[str], tz: tzinfo | None = None, now: float | None
     src = tz or datetime.now().astimezone().tzinfo or timezone.utc
     try:
         if set(props) == {"OnCalendar"}:
-            words = [_calendar_words(v, src, ref) for v in props["OnCalendar"]]
-            return "; ".join(words) if all(words) else raw
+            got = [_calendar_words(v, src, ref) for v in props["OnCalendar"]]
+            words, parts = [w for w, _ in got], [p for _, p in got]
+            return "; ".join(words) if all(words) else raw, parts if all(parts) else None
         if not props or set(props) - {"OnBootSec", "OnUnitActiveSec", "OnUnitInactiveSec"} or any(len(v) != 1 for v in props.values()) \
                 or ("OnUnitActiveSec" in props and "OnUnitInactiveSec" in props):
-            return raw
+            return raw, None
         boot = parse_span(props["OnBootSec"][0]) if "OnBootSec" in props else None
         key = "OnUnitActiveSec" if "OnUnitActiveSec" in props else "OnUnitInactiveSec"
         every = parse_span(props[key][0]) if key in props else None
         if ("OnBootSec" in props and boot is None) or (key in props and every is None):
-            return raw
+            return raw, None
         first = f", first {_span_words(boot, False)} after boot" if boot is not None else ""
+        then = {"first": _span(boot)} if boot is not None else {}
         if every is not None and key == "OnUnitActiveSec":
-            return _span_words(every, True) + first
+            return _span_words(every, True) + first, [{"kind": "every", **_span(every), **then}]
         if every is not None:   # OnUnitInactiveSec: counted from the moment the last run ended
-            return f"{_span_words(every, False)} after each run ends" + first
-        return f"once, {_span_words(boot, False)} after boot"
+            return f"{_span_words(every, False)} after each run ends" + first, [{"kind": "afterRun", "span": _span(every), **then}]
+        return f"once, {_span_words(boot, False)} after boot", [{"kind": "once", "span": _span(boot)}]
     except (ValueError, OverflowError):
-        return raw
+        return raw, None
 
 
 # ---- where a file lives: git and GitHub -----------------------------------------------------------------------------
@@ -796,6 +891,7 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
         if sname:
             wanted.append((sname, sshow.get(sname, {}).get("FragmentPath", "")))
     cats = cat_units(ctl, wanted, run)
+    korean = ko_descriptions()
     rows = []
     for t in visible:
         tprops = tshow.get(t["unit"], {})
@@ -835,12 +931,13 @@ def collect_scope(scope: str, run: Runner, repos: Repos, roots: list[str], repo_
             flags.append(_flag("no-project", f"no {PROJECT_KEY}= in the service unit's [Unit] section (sala job set-project {sname.removesuffix('.service') or t['unit'].removesuffix('.timer')} <scope/project>)"))
         runs = redact(" ".join(argv)) if argv else ""
         sched = timer_schedule(tcat, tprops)
+        plain, plain_parts = read_schedule(sched)
         rows.append({
             "scope": scope, "name": t["unit"], "service": sname, "description": (desc := svc.get("Description") or tprops.get("Description", "")),
-            "summary": summary_of(desc, t["unit"]), "project": project,
+            "summary": summary_of(desc, t["unit"]), "summary_ko": korean.get(t["unit"].removesuffix(".timer")), "project": project,
             "runs": {"command": os.path.basename(argv[0]) if argv else "", "script": tilde(script) if script else "",
                      "line": tilde(runs) if runs else ""},
-            "schedule": sched, "plain": plain_schedule(sched),
+            "schedule": sched, "plain": plain, "plain_parts": plain_parts,
             "next": zone_time(t["next"], now), "last": zone_time(last, now), "result": result, "lane": lane,
             "lane_note": model_note(scat),
             "links": {"script": repos.link(script) if script else None, "service": sfile["link"], "timer": tfile["link"]},
@@ -877,11 +974,14 @@ def collect(run: Runner = run_cmd, now: float | None = None, render_roots: list[
     repos = Repos(run)
     roots = [str(Path.home() / "stackshot")] if render_roots is None else list(render_roots)
     timers, scopes, packaged = [], {}, 0
+    groups, rules = job_groups()
     for scope in ("user", "system"):
         got = collect_scope(scope, run, repos, roots, now=now)
         scopes[scope] = got is not None
         timers += got[0] if got else []
         packaged += got[1] if got else 0
+    for t in timers:
+        t["group"] = group_of(t["name"].removesuffix(".timer"), rules)
     _rc, cron_text = run(["crontab", "-l"])   # no crontab is a non-zero exit with a message on stderr: stdout is empty then
     cron = parse_crontab(cron_text if _rc == 0 else "")
     by_reason: dict[str, int] = {}
@@ -891,7 +991,7 @@ def collect(run: Runner = run_cmd, now: float | None = None, render_roots: list[
     counts = {"timers": len(timers), "cron": len(cron), "packaged": packaged,
               "flagged": sum(1 for x in [*timers, *cron] if x["flags"]), "byReason": dict(sorted(by_reason.items()))}
     return {"generated": zone_time(now if now is not None else datetime.now(timezone.utc).timestamp()), "timezone": TZ.setting(), "tzLabel": TZ.label(),
-            "timers": timers, "cron": cron, "counts": counts, "scopes": scopes}
+            "timers": timers, "cron": cron, "counts": counts, "scopes": scopes, "groups": groups}
 
 
 class SchedulesCache:

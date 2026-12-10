@@ -515,7 +515,7 @@ repository variable `HEAVY_RUNNER`, the light ones (`tests.yml`'s `changes`, `su
 `ubuntu-latest`, and a pull request from a fork always does, so a fork's pull request and an outside contributor's run CI with nothing to configure.
 A merge-queue entry (GitHub's queue, event `merge_group`, or a push to `queue/**`) runs `tests.yml`'s `changes`, `suites-shard`, `suites` and `web` on the variable `QUEUE_RUNNER`:
 our reserved queue runners while 2 or more of them are free, else hosted. (`web-shard`, `smoke.yml` and `clean-text.yml` still run a queue entry hosted.) The suites are written against Ubuntu 26.04's tmux 3.6
-(`hosted-setup.sh` warns on another). A runner, hosted or self-hosted, runs two suites per CPU at once, not all of them (`nproc * 2`, passed as `tests/run.sh -j`).
+(`hosted-setup.sh` warns on another). A `suites-shard` job, hosted or self-hosted, runs two suites per CPU at once and never more than 8 (passed as `tests/run.sh -j`), not all of them.
 
 A hosted runner is a bare image, so a job that needs tools asks the local action `.github/actions/hosted-tools` (every step asks
 `runner.environment`). It installs, per job:
