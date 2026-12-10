@@ -7,6 +7,7 @@ name = "salamander"
 unit_prefix = "salamander-release-"              # the systemd unit of one release is <unit_prefix><pr>
 state_dir = "~/.local/state/salamander/releases" # logs, the deploy lock, the release queue, the last good commit
 tests_check = ["gate"]                           # the one required check of main's ruleset
+main_step = ""                                   # main's run has no one step that holds the tests: its conclusion decides
 
 [report]
 to = "projects/salamander"
@@ -30,6 +31,9 @@ codex = true
 
 [deploy]
 cmd = "./deploy.sh"
+rollback_cmd = "./deploy.sh --rollback"          # goes to DEPLOY_TO; counts only when the checkout is then there
+env = ["SALA_DEPLOY_LOCK_WAIT=900", "SALA_RELEASE_RUN=1"]  # deploy.sh waits for a recycle; install.sh leaves out its setup hints
+hold_until_resume = true                         # after a failed deploy no release deploys until `release.sh deploy --resume`
 check_cmd = ""                                   # none: it would run before the merge, and a drifted checkout does not stop a merge here
 per_batch = true
 ssh = ""                                         # no server box: the deploy is here

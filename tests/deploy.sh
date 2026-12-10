@@ -9,7 +9,7 @@
 # lib-only change (neither; sala's note as before), a change under web/ that only holds tests or documents (nothing synced or
 # restarted: deploy.sh web_file_inert; any other file under web/ still restarts, and so does a change that mixes the two), install.sh changed (re-run as before), both, the web step failing
 # after the fast-forward (rolled back to the last good commit, which a deploy that passed every step records under the deploy lock; with no
-# record: exit 1, the sala side landed, the last line names --web; --rollback by hand and its refusal with no record; two deploys serialize on the lock), --web by hand, nothing to deploy; and the drift check's
+# record: exit 1, the sala side landed, the last line names --web; --rollback by hand and its refusal with no record, and with DEPLOY_TO; two deploys serialize on the lock), --web by hand, nothing to deploy; and the drift check's
 # fetch time, written in SALA_TZ's zone (the environment or sala's config file) with the zone's own label, else in this machine's local time;
 # and an install whose web units still have their old name (lib/webunits.sh): its dry run says so, the deploy migrates them
 # (old units stopped and aliased, their drop-ins copied to the new units, new ones started, the state moved, the old socket path in a
@@ -192,6 +192,29 @@ echo 'exit 1' >> "$WORK/install.sh"; push installfail; : > "$FAKE_LOG"; deploy
 [ "$rc" = 1 ] && [ "$(git -C "$PROD" rev-parse HEAD)" = "$GOOD" ] && [ "$(cat "$LG")" = "$GOOD" ] && [[ $out == *"install.sh failed after the fast-forward"* ]] && [[ $out == *"rolled back to $GOOD"* ]] \
     && [[ $out == *"the checkout is at last-good"* ]] && ok "install.sh failing: exit 1, rolled back to the record, the record unchanged" || bad "install fail: rc=$rc $out"
 git -C "$WORK" revert --no-edit HEAD >/dev/null; git -C "$WORK" push -q origin main; deploy; [ "$rc" = 0 ] && landed || bad "catch up 3: rc=$rc $out"
+
+echo "== --rollback with DEPLOY_TO: back to that commit, not to the record's"
+at() { git -C "$PROD" rev-parse HEAD; }
+BASE=$(at)
+commit to1 docs/to1.md; deploy; TO1=$(at)
+commit to2 web/src/app.py; deploy; TO2=$(at)
+: > "$FAKE_LOG"; DEPLOY_TO="$BASE" deploy --rollback
+[ "$rc" = 0 ] && [ "$(at)" = "$BASE" ] && [[ $out == *"rolled back to $BASE"* ]] && [ "$(calls)" = "$WEB_CALLS" ] && [ "$(cat "$LG")" = "$BASE" ] \
+    && ok "two behind the record: the checkout at DEPLOY_TO, the web step run, the record moved back with it" || bad "to base: rc=$rc head=$(at) record=$(cat "$LG") $out"
+deploy; printf '%s\n' "$BASE" > "$LG"; : > "$FAKE_LOG"; DEPLOY_TO="$TO1" deploy --rollback
+[ "$rc" = 0 ] && [ "$(at)" = "$TO1" ] && [ "$(cat "$LG")" = "$BASE" ] && ok "a record older than DEPLOY_TO: the checkout at DEPLOY_TO, the record left alone" || bad "to one: rc=$rc head=$(at) record=$(cat "$LG") $out"
+deploy; mv "$LG" "$LG.keep"; DEPLOY_TO="$TO1" deploy --rollback
+[ "$rc" = 0 ] && [ "$(at)" = "$TO1" ] && [ ! -e "$LG" ] && ok "no record: DEPLOY_TO is enough, and none is written" || bad "to, no record: rc=$rc head=$(at) $out"
+mv "$LG.keep" "$LG"; record=$(cat "$LG")
+for t in "${BASE:0:12}" "$TO2"; do
+    : > "$FAKE_LOG"; DEPLOY_TO="$t" deploy --rollback
+    [ "$rc" = 1 ] && [[ $out == *"nothing rolled back"* ]] && [ "$(at)" = "$TO1" ] && [ "$(cat "$LG")" = "$record" ] && [ ! -s "$FAKE_LOG" ] \
+        && ok "DEPLOY_TO of ${#t} characters (${t:0:7}), not a full commit at or behind HEAD: refused, nothing changed" || bad "to refused $t: rc=$rc head=$(at) $out"
+done
+deploy; GOOD=$(at)
+commit tofail web/BAD; : > "$FAKE_LOG"; DEPLOY_TO=$(git -C "$WORK" rev-parse HEAD) deploy
+[ "$rc" = 1 ] && [ "$(at)" = "$GOOD" ] && [ "$(cat "$LG")" = "$GOOD" ] && ok "a failed deploy of DEPLOY_TO still rolls itself back to the record, not to DEPLOY_TO" || bad "failed DEPLOY_TO: rc=$rc head=$(at) $out"
+git -C "$WORK" revert --no-edit HEAD >/dev/null; git -C "$WORK" push -q origin main; deploy; [ "$rc" = 0 ] && landed || bad "catch up 4: rc=$rc $out"
 
 echo "== the deploy lock is not inherited by what a deploy runs (install.sh, uv, systemctl)"
 cat > "$HOME/bin/fdcheck" <<'FAKE'

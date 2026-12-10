@@ -14,10 +14,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ENGINE_FROM="${SALA_TEST_ENGINE_DIR:-}"
 for v in $(compgen -e | grep -E '^(RELEASE_|DEPLOY_|STACKSHOT_|SALA_(DEPLOY|RELEASE|CODEX|LOG_DIR|CONFIG|STACKSHOT_DIR))'); do unset "$v"; done
 T="$(mktemp -d)"
-trap 'rm -rf "$T"' EXIT
+HOLDER=""
+trap '[ -z "$HOLDER" ] || kill "$HOLDER" 2>/dev/null; rm -rf "$T"' EXIT
 exec {TLOCK}<"$T"; flock -s "$TLOCK"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
-REAL_GIT="$(command -v git)"; export REAL_GIT
+REAL_GIT="$(command -v git)"; REAL_FLOCK="$(command -v flock)"; export REAL_GIT REAL_FLOCK
 
 # --- the engine ---------------------------------------------------------------------------------------------------------
 if [ -z "$ENGINE_FROM" ]; then
@@ -103,6 +104,11 @@ echo "$*" >> "$FAKE_DIR/salamander.log"
 if [ "$1" = ci-runs ] && [ -f "$FAKE_DIR/ciruns" ]; then cat "$FAKE_DIR/ciruns"; rm -f "$FAKE_DIR/ciruns"; exit 0; fi
 exit 3
 SH
+cat > "$BIN/flock" <<'SH'
+#!/bin/bash
+[ -z "${FAKE_DIR:-}" ] || echo "$*" >> "$FAKE_DIR/flock.log"
+exec "$REAL_FLOCK" "$@"
+SH
 cat > "$BIN/uv" <<'SH'
 #!/bin/bash
 while [ $# -gt 0 ] && [ "$1" != python ]; do shift; done
@@ -160,7 +166,8 @@ out="$(bash "$CO/release.sh" --status 2>&1)"; rc=$?
 
 echo "== release.toml: the engine reads it, with this repository's names and numbers"
 cfg="$(python3 -I "$ENGINE/tools/release_config.py" "$ROOT" 2>&1)"; rc=$?
-for want in repo.unit_prefix=salamander-release- repo.tests_check=gate report.to=projects/salamander wait.checks_s=2700 wait.queue_s=7200 wait.lock_s=900 review.codex=true deploy.check_cmd=; do
+for want in repo.unit_prefix=salamander-release- repo.tests_check=gate repo.main_step= report.to=projects/salamander wait.checks_s=2700 wait.queue_s=7200 wait.lock_s=900 review.codex=true deploy.check_cmd= \
+    "deploy.rollback_cmd=./deploy.sh --rollback" "deploy.env=SALA_DEPLOY_LOCK_WAIT=900 SALA_RELEASE_RUN=1" deploy.hold_until_resume=true; do
     grep -qxF -- "$want" <<<"$cfg" && ok "release.toml: $want" || bad "release.toml lacks $want: rc=$rc $cfg"
 done
 required="$(sed -n '/^  gate:/,$p' "$ROOT/.github/workflows/tests.yml" | head -1)"
@@ -185,14 +192,10 @@ has "$(log client)" "released --pr https://github.com/o/r/pull/7 --sha $MERGE" &
 has "$(log gh)" "api -X DELETE repos/o/r/git/refs/heads/pr" && ok "the head branch is deleted" || bad "branch delete: $(log gh)"
 has "$(log systemd-run)" "--unit salamander-codex-review-7-" && has "$(log systemd-run)" "codex-review o/r 7" && ok "the second-model review starts in its own unit" || bad "codex review: $(log systemd-run)"
 [ "$(cat "$LOGS/last-good" 2>/dev/null)" = "$MERGE" ] && [ -s "$LOGS/pr-7.log" ] && ok "log pr-7.log and the last good commit in the state folder" || bad "state: $(ls "$LOGS")"
-has "$(log client)" "step results never arrived" && ok "GAP main's run: no step 'run every suite, measured' here, so a green run is waited on and then reported as unread" || bad "main watch: $(log client)"
+! has "$(log client)" "step results never arrived" && ! has "$out" "filled in its step results" && ok "main's green run is the verdict: no wait for a named step, nothing reported as unread" || bad "main watch: $(log client) $out"
 [ ! -e "$FAKE_DIR/regen-ran" ] && ok "GAP regen: .github/scripts/regen-pr.sh is not run after the release" || bad "regen ran"
 release --status 7
 [ "$rc" = 0 ] && has "$out" "unit salamander-release-7: finished" && has "$out" "done:" && ok "--status 7: the unit's state and the log's tail" || bad "status: rc=$rc $out"
-
-echo "== main's run with the step the engine asks for: a plain green report"
-world; set_world '{"steps": ["run every suite, measured"]}'; release --run 7
-[ "$rc" = 0 ] && ! has "$(log client)" "step results never arrived" && ok "with that step the report is clean: the step name is the whole difference" || bad "named step: rc=$rc $(log client)"
 
 echo "== the checks"
 world; set_world '{"checks": [{"name": "gate", "bucket": "fail"}]}'; release --run 7
@@ -229,46 +232,54 @@ for a in "--merged 7" "--sweep-queue" "--live-guard HEAD"; do
     [ "$rc" = 2 ] && has "$out" "usage: release.sh <pr>" && [ ! -e "$FAKE_DIR/systemd-run.log" ] && ok "GAP verbs: $a is refused with the usage line, nothing started" || bad "$a: rc=$rc $out"
 done
 
-echo "== the deploy"
-world; mkdir -p "$HOME/.claude"
-exec {RL}>"$HOME/.claude/salamander-recycle.lock"; flock "$RL"
-release --run 7
-exec {RL}>&-
-[ "$rc" = 1 ] && has "$out" "deploy refused: a recycle or revive holds the recycle lock" && [ "$(head_of)" = "$BASE" ] \
-    && ok "GAP deploy env: no SALA_DEPLOY_LOCK_WAIT, so deploy.sh refuses at once while a recycle holds its lock" || bad "recycle lock: rc=$rc $out"
-[ -f "$LOGS/deploy.paused" ] && ok "GAP pause: a refusal that changed nothing pauses deploys too" || bad "no pause: $(ls "$LOGS")"
+echo "== the deploy waits for a recycle to let go of its lock"
+world install.sh $'#!/usr/bin/env bash\necho "${SALA_RELEASE_RUN-unset}" > "$FAKE_DIR/release-run"'
+mkdir -p "$HOME/.claude"; RLOCK="$HOME/.claude/salamander-recycle.lock"
+( exec 8>"$RLOCK"; flock 8; exec /bin/sleep 120 ) & HOLDER=$!
+for _ in $(seq 200); do [ -e "$RLOCK" ] && ! flock -n "$RLOCK" true && break; /bin/sleep 0.05; done
+( release --run 7; printf '%s' "$out" > "$W/out"; echo "$rc" > "$W/rc" ) & RUN=$!
+for _ in $(seq 600); do grep -qF -- "-w 900 $RLOCK" "$FAKE_DIR/flock.log" 2>/dev/null || [ -e "$W/rc" ] && break; /bin/sleep 0.1; done
+/bin/sleep 0.5
+grep -qF -- "-w 900 $RLOCK" "$FAKE_DIR/flock.log" 2>/dev/null && [ ! -e "$W/rc" ] && [ "$(head_of)" = "$BASE" ] \
+    && ok "while a recycle holds its lock, deploy.sh waits up to 900 s and nothing is deployed" || bad "not waiting: $(cat "$W/out" 2>/dev/null)"
+kill "$HOLDER" 2>/dev/null; wait "$HOLDER" 2>/dev/null; HOLDER=""; wait "$RUN"
+[ "$(cat "$W/rc")" = 0 ] && [ "$(head_of)" = "$MERGE" ] && ok "the lock let go: the same release deploys" || bad "after the lock: rc=$(cat "$W/rc") $(cat "$W/out")"
+[ "$(cat "$FAKE_DIR/release-run" 2>/dev/null)" = 1 ] && ok "the deploy has SALA_RELEASE_RUN=1" || bad "SALA_RELEASE_RUN: $(cat "$FAKE_DIR/release-run" 2>&1)"
+
+echo "== a deploy that refuses and changes nothing"
 world; echo "# local edit" >> "$CO/lib/webunits.sh"; release --run 7
 [ "$rc" = 1 ] && [ "$(enqueues)" = 1 ] && has "$out" "has drifted" && [ "$(head_of)" = "$BASE" ] && ok "a drifted checkout does not stop the merge; deploy.sh refuses it" || bad "drift: rc=$rc $out"
-has "$(log client)" "FAILED at deploy" && [ -f "$LOGS/deploy.paused" ] && ok "GAP pause: a drifted checkout is a FAILED release and a deploy pause (it was 'merged, not deployed')" || bad "drift report: $(log client)"
-release deploy --resume
-[ "$rc" = 0 ] && [ ! -e "$LOGS/deploy.paused" ] && ok "deploy --resume lifts the pause" || bad "resume: rc=$rc $out"
+[ ! -e "$LOGS/deploy.paused" ] && has "$out" "deploys are not paused" && ok "the checkout never moved, so deploys are not paused" || bad "paused after a refusal: $(ls "$LOGS") $out"
+has "$(log client)" "FAILED at deploy" && ok "GAP report: it is a FAILED release (it was 'merged, not deployed', exit 0)" || bad "drift report: $(log client)"
 
 echo "== a deploy that fails after it moved the checkout, with nothing for deploy.sh to go back to by itself"
 world install.sh $'#!/usr/bin/env bash\nexit 1'; release --run 7
 [ "$rc" = 1 ] && has "$out" "install.sh failed after the fast-forward" && ok "the deploy fails and is reported" || bad "failing deploy: rc=$rc $out"
-has "$out" "rolled back to ${BASE:0:7}" && [ "$(head_of)" = "$MERGE" ] \
-    && ok "GAP rollback: the engine says 'rolled back to ${BASE:0:7}' and the checkout is still on the failed commit (deploy.sh does not know DEPLOY_ROLLBACK)" || bad "rollback: head=$(head_of) base=$BASE $out"
+has "$out" "rolled back to ${BASE:0:7}" && [ "$(head_of)" = "$BASE" ] && ok "release.sh rolls it back: the checkout is at the commit the report names" || bad "rollback: head=$(head_of) base=$BASE $out"
+[ -f "$LOGS/deploy.paused" ] && ok "deploys are paused" || bad "no pause: $(ls "$LOGS")"
 
 echo "== main's run fails after the merge"
 world; set_world '{"main": "failure"}'; release --run 7
 [ "$rc" = 1 ] && [ "$(enqueues)" = 1 ] && [ "$(head_of)" = "$BASE" ] && ok "merged, but main's run failed: nothing deployed" || bad "main red: rc=$rc head=$(head_of) $out"
 
 echo "== a deploy pause that is already there"
-world; mkdir -p "$LOGS"; printf 'when=x\npr=3\nreason=deploy boom\n' > "$LOGS/deploy.paused"; release --run 7
-[ "$rc" = 0 ] && [ "$(head_of)" = "$MERGE" ] && [ ! -e "$LOGS/deploy.paused" ] && has "$out" "the deploy pause is cleared" \
-    && ok "GAP pause: a pause from an earlier failed deploy does not hold: the next green release deploys and lifts it" || bad "paused: rc=$rc head=$(head_of) $out"
+world; mkdir -p "$LOGS"; echo "PR #3 failed at deploy after its merge" > "$LOGS/deploy.paused"; release --run 7
+[ "$rc" = 1 ] && [ "$(enqueues)" = 1 ] && has "$out" "FAILED at deploy paused" && [ "$(head_of)" = "$BASE" ] && [ -f "$LOGS/deploy.paused" ] \
+    && ok "a pause from an earlier failed deploy holds: the next release merges, deploys nothing and leaves the pause" || bad "paused: rc=$rc head=$(head_of) $out"
+release deploy --resume
+[ "$rc" = 0 ] && [ ! -e "$LOGS/deploy.paused" ] && [ "$(head_of)" = "$BASE" ] && ok "deploy --resume lifts the pause and deploys nothing itself" || bad "resume: rc=$rc $out"
+release --run 7
+[ "$rc" = 0 ] && [ "$(head_of)" = "$MERGE" ] && ok "after it, releasing the merged PR deploys it" || bad "after resume: rc=$rc head=$(head_of) $out"
 
 echo "== the SALA_RELEASE_* settings and XDG_STATE_HOME"
 world; SALA_RELEASE_MERGE=direct XDG_STATE_HOME="$W/xdg" release --run 7
 [ "$rc" = 0 ] && [ "$(enqueues)" = 1 ] && ! has "$(log gh)" "pr merge" && ok "GAP settings: SALA_RELEASE_MERGE=direct is not read (the PR went to the queue)" || bad "env: rc=$rc $out"
 [ -s "$LOGS/pr-7.log" ] && [ ! -e "$W/xdg/salamander" ] && ok "GAP settings: the state folder is release.toml's, XDG_STATE_HOME does not move it" || bad "state dir: $(ls "$LOGS" "$W/xdg" 2>&1)"
 
-echo "== the state folder as release.legacy.sh leaves it: queue/ is a directory there, the engine's queue is a file"
-world; release queue 7
-[ "$rc" = 0 ] && has "$(log systemd-run)" "--unit salamander-release-7" && ok "with no queue/ there: queue 7 starts the release's unit" || bad "queue: rc=$rc $out"
-world; mkdir -p "$LOGS/queue"; release queue 7; first="$out"; release queue --list
-has "$first" "queued PR #7" && has "$first" "the release queue is empty" && has "$out" "release queue: empty" && ! has "$(log systemd-run)" "salamander-release-7" \
-    && ok "GAP queue path: with the directory there, queue 7 says queued and the PR is lost: nothing starts" || bad "queue dir: first=$first list=$out"
+echo "== the state folder as release.legacy.sh leaves it: queue/ is a directory there"
+world; mkdir -p "$LOGS/queue"; release queue 7
+[ "$rc" = 0 ] && has "$out" "queued PR #7" && has "$(log systemd-run)" "--unit salamander-release-7" && ok "queue 7 starts the release's unit" || bad "queue: rc=$rc $out"
+[ "$(cat "$LOGS/release-queue" 2>/dev/null)" = 7 ] && [ -d "$LOGS/queue" ] && ok "the queue's list is release-queue, and the old directory is left alone" || bad "queue list: $(ls "$LOGS")"
 
 unknown="$(cat "$T"/w*/fake/gh.unknown 2>/dev/null | head -3)"
 [ -z "$unknown" ] && ok "every gh call the engine made is one the fake knows" || bad "gh calls the fake does not know: $unknown"

@@ -14,6 +14,8 @@
 #   ./deploy.sh --rollback   the drift check (on main, clean, nothing unpushed), then `git reset --keep` to the last good commit
 #                            (the record below) and, when web files differ between the two, the web step again; refuses
 #                            with no record, or when the record is not HEAD or an ancestor of it, and then changes nothing
+#   DEPLOY_TO=<sha> ./deploy.sh --rollback   the same, to that 40-hex commit (HEAD or an ancestor of it) instead of the record's; a
+#                            record that is not that commit or older is moved to it. release.sh rolls back this way
 #
 # The web app lives under web/ (sala-web, once merged in; Wed Oct 14th 2026). A deploy that brings a file under web/ runs
 # its own deploy after the fast-forward, the way its README does it: `uv sync --frozen` in web/, then
@@ -52,7 +54,7 @@ case "${1:-}" in
     --dry-run) MODE=dry ;;
     --web) MODE=web ;;
     --rollback) MODE=rollback ;;
-    -h|--help) sed -n '2,44p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,46p' "$0"; exit 0 ;;
     *) echo "usage: deploy.sh [--check | --dry-run | --web | --rollback]" >&2; exit 2 ;;
 esac
 g() { git -C "$CO" "$@"; }
@@ -125,20 +127,33 @@ if [ "$MODE" = deploy ] || [ "$MODE" = rollback ]; then
     fi
 fi
 
-# The rollback: the checkout back to the last good commit, the web step again when web files differ between the two.
-# The record must be HEAD or an ancestor of HEAD (a rollback goes back along this branch, never sideways). RESET_DONE=1 once
+record_good() {  # <commit>: written whole, then moved into place
+    { printf '%s\n' "$1" > "$LASTGOOD.tmp" && mv -f "$LASTGOOD.tmp" "$LASTGOOD"; } || echo "warning: could not write $LASTGOOD; a later failed deploy cannot roll back to this one" >&2
+}
+
+# The rollback: the checkout back to the last good commit, or to the commit given as $1 (--rollback with DEPLOY_TO), the web step again when web files differ between the two.
+# The target must be HEAD or an ancestor of HEAD (a rollback goes back along this branch, never sideways). RESET_DONE=1 once
 # the checkout was moved, so a caller can tell "nothing rolled back" from "rolled back, then the web step failed".
 RESET_DONE=0
-rollback() {
-    local good cur f web=0
-    [ -f "$LASTGOOD" ] || { echo "rollback: no last-good record ($LASTGOOD); nothing rolled back" >&2; return 1; }
-    good="$(cat "$LASTGOOD")"
-    [[ "$good" =~ ^[0-9a-f]{40}$ ]] && g cat-file -e "$good^{commit}" 2>/dev/null || { echo "rollback: $LASTGOOD does not hold a commit of $CO; nothing rolled back" >&2; return 1; }
+rollback() {  # [<commit>]
+    local to="${1:-}" good what=last-good cur f web=0
+    if [ -n "$to" ]; then
+        good="$to"; what=DEPLOY_TO
+        [[ "$good" =~ ^[0-9a-f]{40}$ ]] && g cat-file -e "$good^{commit}" 2>/dev/null || { echo "rollback: DEPLOY_TO '$good' is not a full 40-hex commit of $CO; nothing rolled back" >&2; return 1; }
+    else
+        [ -f "$LASTGOOD" ] || { echo "rollback: no last-good record ($LASTGOOD); nothing rolled back" >&2; return 1; }
+        good="$(cat "$LASTGOOD")"
+        [[ "$good" =~ ^[0-9a-f]{40}$ ]] && g cat-file -e "$good^{commit}" 2>/dev/null || { echo "rollback: $LASTGOOD does not hold a commit of $CO; nothing rolled back" >&2; return 1; }
+    fi
     cur="$(g rev-parse HEAD)"
-    g merge-base --is-ancestor "$good" "$cur" || { echo "rollback: last-good $(short "$good") is neither HEAD ($(short "$cur")) nor an ancestor of it; nothing rolled back" >&2; return 1; }
+    g merge-base --is-ancestor "$good" "$cur" || { echo "rollback: $what $(short "$good") is neither HEAD ($(short "$cur")) nor an ancestor of it; nothing rolled back" >&2; return 1; }
     if [ "$cur" != "$good" ]; then
         g reset --keep --quiet "$good" || { echo "rollback: git reset --keep to $(short "$good") failed in $CO" >&2; return 1; }
         RESET_DONE=1
+    fi
+    # a record left ahead of the target would send a later failed deploy back to a commit that was just rolled back
+    if [ -n "$to" ] && [ -f "$LASTGOOD" ] && ! g merge-base --is-ancestor "$(cat "$LASTGOOD")" "$good" 2>/dev/null; then record_good "$good"; fi
+    if [ "$cur" != "$good" ]; then
         while IFS= read -r f; do
             case "$f" in web/*|lib/webunits.sh) web_file_inert "$f" || web=1 ;; esac
         done < <(g diff --name-only "$good" "$cur")
@@ -165,7 +180,7 @@ refuse_drift() {
 # record must be HEAD or an ancestor of it (rollback() above)
 if [ "$MODE" = rollback ]; then
     [ ${#drift[@]} = 0 ] || refuse_drift
-    rollback || exit 1; exit 0
+    rollback "${DEPLOY_TO:-}" || exit 1; exit 0
 fi
 
 if [ "$MODE" = check ]; then
@@ -253,6 +268,6 @@ failed_after_ff() {  # <what failed>: back to last-good when there is a record, 
 syntax_at HEAD || failed_after_ff "bash -n fails on disk"
 if [ $install = 1 ]; then "$CO/install.sh" {DLFD}>&- 2>&1 | sed 's/^/  install: /' || failed_after_ff "install.sh failed"; fi
 if [ $web = 1 ]; then deploy_web {DLFD}>&- || failed_after_ff "the web step failed"; fi
-# every step passed: this commit is the last good one (written whole, then moved into place)
-{ printf '%s\n' "$(g rev-parse HEAD)" > "$LASTGOOD.tmp" && mv -f "$LASTGOOD.tmp" "$LASTGOOD"; } || echo "warning: could not write $LASTGOOD; a later failed deploy cannot roll back to this one" >&2
+# every step passed: this commit is the last good one
+record_good "$(g rev-parse HEAD)"
 echo "$summary"
