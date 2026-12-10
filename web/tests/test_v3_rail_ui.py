@@ -1,147 +1,150 @@
-"""The /v3 page's rail in a headless Chromium (skipped when none is installed; GitHub CI runs it). The model under node, the files and the sheet's scope
+"""The /v3 page's sidebar in a headless Chromium (skipped when none is installed; GitHub CI runs it). The model under node, the files and the sheet's scope
 are test_v3_rail.py. All names are invented.
 
 The world: the chat session (the front agent, shown as "Ada") and nine other sessions, three of them at work, in the real server's session list; the
 list's answer for the front agent carries a count of 4 unread replies (a stand-in over api/sessions: the count is what unread.py would send). Each
 check is held at 390 x 844 and 1280 x 800 where it has a width, in the light and the dark scheme:
-  - the rail is one list: a title, the front agent's row first, then one collapsed group holding the nine others; the group opens on a press; the three
-    busy sessions have a dot with no text and the others none; the old list (project groups, drag, fork, Unread-only) is not drawn;
-  - the front agent's row shows the count of unread replies while another session is open, and none while it is open itself;
-  - a row opens its session in the same page: the address becomes /v3/s/<name>, the page's own selectSession runs, its thread and stream and composer
-    are that session's, the row is marked, and the front agent's row brings the daily look back (no label in the bar, no advanced flag);
-  - another session in the bar: a label names it, the sender line over its replies names it, a busy one shows the spinner;
-  - Advanced off: the sidebar is there (docked on a desktop, the ☰ drawer on a phone) but has no sessions rail and no row in it, no scrim, nothing of
-    the rail takes a tab stop; the switch in the sidebar's lower part brings the rail and takes it away again, in place, twice;
-  - a wide window: the rail is docked, 240 to 300 px wide, and the thread keeps at least 640 px; every row and the group's button are 44 px high;
-  - a phone: the rail is a drawer opened by a button in the bar row; it closes on a row, the scrim and Back; no sideways scroll, drawer open or shut;
-  - the tooltip: a hover leaves it closed, a press opens it, a second press, a press outside and Escape close it;
-  - the words follow the language in place; the text and the count have at least 4.5:1 against their ground in both schemes, and the palettes differ;
-  - the paint of 60 sessions is no slower than the old sidebar's by more than 10 percent (and 1 ms), and asks for nothing from the server;
-  - `/` is the page it was: its sidebar draws the old list and has no rail.
-Not held here: the installed app's drawer gesture, a rail over the real fleet's sessions, a long-task count during a poll (a shared runner is not steady
-enough for a threshold; v3_probe.py prints them)."""
+  - the sidebar lists no session: the head, the Screens, the search box and the lower part, and no link to a session;
+  - the search box is one field as wide as the Screens' entries, its magnifier where their icons are and its words where their words are, with at least
+    12 px above and below (a short window too); its edge reads at 3:1 on the sidebar and on its own ground, its placeholder at 4.5:1; a keyboard in it
+    draws a ring;
+  - the front agent's count of unread replies is on the Chat entry (Advanced) while another view is open, and nowhere while the front agent is open,
+    with Advanced off, or on the folded icon rail;
+  - the Overview's Agents table is the way to another session, on a phone too; the bar and the line over its replies name it, and Chat brings the daily
+    look back;
+  - Advanced off: the sidebar is there (docked on a desktop, the drawer on a phone), and the switch in it brings what Advanced gates and takes it away
+    again, in place, twice;
+  - a wide window: the sidebar is docked, 240 to 300 px wide, and the thread keeps at least 640 px;
+  - a phone: the sidebar is a drawer opened by a button in the bar row; it closes on an entry, Escape, the scrim and Back, and the focus goes back to
+    the button.
+Not held here: the installed app's drawer gesture."""
 
 from __future__ import annotations
 
 import json
-import subprocess
-import urllib.request
 
 import pytest
 
-from conftest import CHAT_READY, NAME, transcript_line
-from sala_web import sessions as S
-from sala_web import transcript as TR
+from conftest import NAME
 from helpers_board_items_ui import wait_for
-from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat
+from helpers_chat_session_view_ui import DESKTOP, PHONE
 from test_i18n import EN, KO
-from helpers_v3_bar_ui import SCHEMES, SIZES, key, open_at
+from helpers_v3_bar_ui import SCHEMES, SIZES, key
+from helpers_v3_menu_ui import ctrl_k
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
-from helpers_v3_rail_ui import (
-    BUSY,
-    CONTRAST,
-    open_drawer,
-    PEERS,
-    press,
-    rail_at,
-    reap,
-    ROWS,
-    SHOWN,
-    UNREAD,
-)
+from helpers_v3_rail_ui import CONTRAST, SHOWN, UNREAD, open_drawer, press, rail_at, reap  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 
 
 SAVED = "document.documentElement.hasAttribute('data-v3-advanced')"
-
-
-def open_group(browser) -> None:
-    if browser.evaluate("document.getElementById('v3-rail-others').getAttribute('aria-expanded')") != "true":
-        press(browser, "#v3-rail-others")
-    assert wait_for(browser, f"{SHOWN}(document.getElementById('v3-rail-list')) && document.getElementById('v3-rail-others').getAttribute('aria-expanded') === 'true'", 5.0)
+COUNT = "document.getElementById('v3-chat-unread')"
 
 
 def thread_has(browser, text: str) -> bool:
     return wait_for(browser, f"document.getElementById('chat').textContent.includes({json.dumps(text)})", 20.0)
 
 
-# ── the list ─────────────────────────────────────────────────────────────────
+def count(browser):
+    """What the Chat entry's count shows: {text, label}, or None when none is drawn."""
+    return browser.evaluate(f"(() => {{ const c = {COUNT}; return {SHOWN}(c) ? {{ text: c.textContent, label: c.getAttribute('aria-label') }} : null; }})()")
+
+
+# ── no list ──────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
-def test_the_rail_is_one_list_with_the_front_agent_first_and_the_others_in_one_collapsed_group(served, browser, monkeypatch, size):
+def test_the_sidebar_lists_no_session(served, browser, monkeypatch, size):
     rail_at(browser, served, monkeypatch, size)
-    parts = browser.evaluate("[...document.querySelectorAll('#v3-rail > *')].map((e) => e.tagName.toLowerCase() + '.' + e.className.split(' ')[0])")
-    assert parts == ["h2.v3-rail-title", "a.v3-rail-row", "div.v3-rail-group"], parts
-    front = browser.evaluate("(() => { const a = document.querySelector('#v3-rail > .v3-rail-row'); return { key: a.dataset.key, text: a.textContent, label: a.getAttribute('aria-current') }; })()")
-    assert front == {"key": NAME, "text": "Ada", "label": "page"}, front   # the front agent is open: marked, and no count
-    assert browser.evaluate("document.getElementById('v3-rail-others').getAttribute('aria-expanded')") == "false"
-    assert browser.evaluate(f"!{SHOWN}(document.getElementById('v3-rail-list')) && document.getElementById('v3-rail-list').children.length") == 9
-    assert sorted(browser.evaluate("[...document.querySelectorAll('#v3-rail-list > a')].map((a) => a.dataset.key)")) == PEERS
-    assert not browser.evaluate(f"{ROWS}.slice(1).some((r) => {SHOWN}(r))"), "a collapsed row is not drawn"
     if size == PHONE:
         open_drawer(browser)
-    press(browser, "#v3-rail-others")
-    assert wait_for(browser, f"{ROWS}.slice(1).every((r) => {SHOWN}(r))", 5.0)
-    assert browser.evaluate("document.querySelector('#v3-rail-others .v3-rail-n').textContent") == "9"
-    press(browser, "#v3-rail-others")
-    assert wait_for(browser, f"!{ROWS}.slice(1).some((r) => {SHOWN}(r))", 5.0), "a second press folds it again"
+    got = browser.evaluate(f"""({{
+      blocks: [...document.getElementById('sidebar').children].filter({SHOWN}).map((e) => e.id || e.className.split(' ')[0]),
+      entries: [...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).map((e) => e.id),
+      sessionLinks: [...document.querySelectorAll('#sidebar a[href]')].filter({SHOWN}).filter((a) => /(^|\\/)s\\/[^/]+$/.test(a.getAttribute('href'))).length,
+      old: document.querySelectorAll('#session-list *').length,
+      text: document.getElementById('sidebar').innerText }})""")
+    assert got["blocks"] == ["side-head", "v3-screens", "v3-sec-search", "v3-side-foot"], got
+    assert got["entries"] == ["v3-go-chat", "v3-go-overview", "v3-go-pages"], got
+    assert got["sessionLinks"] == 0 and got["old"] == 0 and "peer-" not in got["text"] and "Ada" not in got["text"], got
 
 
-def test_busy_sessions_have_a_dot_with_no_text_and_the_others_none(served, browser, monkeypatch):
+# ── the search box ───────────────────────────────────────────────────────────
+FIELD = r"""(() => {
+  const q = (s) => document.querySelector(s), box = (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, h: r.height }; };
+  const shown = (e) => e.getClientRects().length > 0;
+  const rgb = (s) => { const m = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/.exec(s); if (!m || (m[4] !== undefined && +m[4] !== 1)) throw new Error('colour ' + s); return [1, 2, 3].map((i) => m[i] / 255); };
+  const lum = (s) => rgb(s).map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)).reduce((t, x, i) => t + x * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a, b) => { const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05); };
+  const field = q('#v3-sec-search .v3-search'), input = q('#side-q'), style = getComputedStyle(field), ground = style.backgroundColor, side = getComputedStyle(q('#sidebar')).backgroundColor;
+  const entries = [...document.querySelectorAll('#v3-screens .v3-nav')].filter(shown), word = document.createRange();
+  word.selectNodeContents(q('#v3-go-chat .v3-lbl'));
+  return {
+    field: box(field), first: box(entries[0]), above: box(field).t - box(entries[entries.length - 1]).b, below: box(q('#v3-side-foot')).t - box(field).b,
+    icon: box(q('#side-search svg')), entryIcon: box(q('#v3-go-chat .v3-ic')), textLeft: box(input).l, wordLeft: word.getBoundingClientRect().left,
+    tip: box(q('#v3-sec-search .v3-tip-btn')), borderWidth: parseFloat(style.borderTopWidth),
+    edgeOnSidebar: ratio(style.borderTopColor, side), edgeOnGround: ratio(style.borderTopColor, ground),
+    placeholder: ratio(getComputedStyle(input, '::placeholder').color, ground), words: input.getAttribute('placeholder'),
+    overflow: document.documentElement.scrollWidth - innerWidth,
+  };
+})()"""
+
+
+@pytest.mark.parametrize("on", [True, False], ids=["advanced", "everyday"])
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("size", SIZES)
+def test_the_search_box_is_as_wide_as_the_entries_reads_in_both_schemes_and_has_room_above_and_below(served, browser, monkeypatch, size, scheme, on):
+    rail_at(browser, served, monkeypatch, size, scheme, on=on)
+    if size == PHONE:
+        open_drawer(browser)
+    m = browser.evaluate(FIELD)
+    assert m["field"]["l"] == pytest.approx(m["first"]["l"], abs=0.6) and m["field"]["r"] == pytest.approx(m["first"]["r"], abs=0.6), m
+    assert m["field"]["h"] == pytest.approx(44, abs=0.6), m
+    assert m["icon"]["l"] == pytest.approx(m["entryIcon"]["l"], abs=0.6) and m["icon"]["r"] == pytest.approx(m["entryIcon"]["r"], abs=0.6), m
+    assert m["textLeft"] == pytest.approx(m["wordLeft"], abs=1.0), m
+    assert m["field"]["l"] < m["tip"]["l"] and m["tip"]["r"] <= m["field"]["r"] + 0.5, ("the (?) is inside the field", m)
+    assert m["above"] >= 11.5 and m["below"] >= 11.5, m
+    assert m["borderWidth"] >= 1 and m["edgeOnSidebar"] >= 3 and m["edgeOnGround"] >= 3, m
+    assert m["words"] == EN["common.search"] and m["placeholder"] >= 4.5, m
+    assert m["overflow"] <= 0, m
+
+
+def test_in_a_short_window_the_search_box_keeps_its_room_and_the_lower_part_scrolls(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch)
-    dots = browser.evaluate("[...document.querySelectorAll('#v3-rail .v3-rail-dot')].map((d) => ({ key: d.closest('a').dataset.key, text: d.textContent, kids: d.children.length }))")
-    assert sorted(d["key"] for d in dots) == sorted(BUSY) and all(d["text"] == "" and d["kids"] == 0 for d in dots), dots
-    assert browser.evaluate(f"{ROWS}[0].querySelector('.v3-rail-dot')") is None
-    assert browser.evaluate("document.querySelectorAll('#v3-rail .v3-rail-dot[aria-label]').length") == 3
-    assert browser.evaluate("document.querySelector('#v3-rail-others .v3-rail-any') !== null"), "folded, the group says that one inside is at work"
-    open_group(browser)
-    assert browser.evaluate("document.querySelector('#v3-rail-others .v3-rail-any') === null || !" + SHOWN + "(document.querySelector('#v3-rail-others .v3-rail-any'))")
+    browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 480, "deviceScaleFactor": 1, "mobile": False})
+    assert wait_for(browser, "innerHeight === 480 && document.getElementById('sidebar').getBoundingClientRect().height <= 480.5", 10.0), browser.evaluate("[innerHeight, document.getElementById('sidebar').getBoundingClientRect().height]")
+    m = browser.evaluate(FIELD)
+    assert m["below"] == pytest.approx(12, abs=0.6) and m["above"] == pytest.approx(12, abs=0.6) and m["field"]["h"] == pytest.approx(44, abs=0.6), m
+    assert browser.evaluate("(() => { const f = document.getElementById('v3-side-foot'); return f.scrollHeight > f.clientHeight && f.getBoundingClientRect().bottom <= innerHeight + 0.5; })()")
 
 
-def test_the_old_list_is_not_drawn_no_grouping_no_drag_no_fork_no_filters(served, browser, monkeypatch):
-    rail_at(browser, served, monkeypatch)
-    open_group(browser)
-    gone = browser.evaluate("""({
-      list: document.querySelectorAll('#session-list *').length,
-      grouping: document.querySelectorAll('#sidebar .scope, #sidebar .group, #sidebar .group-title, #sidebar .scope-title').length,
-      drag: document.querySelectorAll('#v3-rail [draggable], #v3-rail .sess-more, #v3-rail [role=menu], #v3-rail a[href*="from"]').length,
-      sess: document.querySelectorAll('#v3-rail .sess').length,
-      views: [...document.querySelectorAll('#sidebar .side-top, #sidebar .toggle, #side-foot, #side-note')].filter(%s).length })""" % SHOWN)
-    assert gone == {"list": 0, "grouping": 0, "drag": 0, "sess": 0, "views": 0}, gone
-    assert browser.evaluate("document.querySelectorAll('#v3-rail a, #v3-rail button').length") == 1 + 1 + 1 + 9
+@pytest.mark.parametrize("scheme", SCHEMES)
+def test_a_keyboard_in_the_search_box_draws_a_ring_around_the_whole_field(served, browser, monkeypatch, scheme):
+    rail_at(browser, served, monkeypatch, DESKTOP, scheme)
+    ring = "(() => { const s = getComputedStyle(document.querySelector('#v3-sec-search .v3-search')); return [s.outlineStyle, parseFloat(s.outlineWidth)]; })()"
+    assert browser.evaluate(ring)[0] == "none"
+    ctrl_k(browser)
+    assert wait_for(browser, "document.activeElement && document.activeElement.id === 'side-q'", 5.0)
+    got = browser.evaluate(ring)
+    assert got[0] == "solid" and got[1] >= 2, got
 
 
-def test_the_front_agents_row_shows_the_count_of_unread_replies_while_another_session_is_open(served, browser, monkeypatch):
-    rail_at(browser, served, monkeypatch, path="/v3/s/peer-1")
-    assert browser.evaluate("document.querySelector('#v3-rail > .v3-rail-row .v3-rail-count') === null") is False
-    chip = browser.evaluate("(() => { const c = document.querySelector('#v3-rail > .v3-rail-row .v3-rail-count'); return { text: c.textContent, label: c.getAttribute('aria-label'), at: c.closest('a').dataset.key }; })()")
-    assert chip == {"text": str(UNREAD), "label": f"{UNREAD} unread replies", "at": NAME}, chip
-    assert browser.evaluate(f"{ROWS}.filter((r) => r.querySelector('.v3-rail-count')).length") == 1
-    assert browser.evaluate("document.querySelector('#v3-rail-others').getAttribute('aria-expanded')") == "true", "the open session is never hidden in the folded group"
-    assert browser.evaluate("document.querySelector('#v3-rail a[aria-current=page]').dataset.key") == "peer-1"
-
-
-LONG = """(() => { const a = document.querySelector('#v3-rail > .v3-rail-row'), n = a.querySelector('.v3-rail-name'), c = a.querySelector('.v3-rail-count'), r = a.getBoundingClientRect();
-  return { text: n.textContent, cut: n.scrollWidth > n.clientWidth, nameW: n.clientWidth, row: { left: r.left, right: r.right }, nameRight: n.getBoundingClientRect().right,
-           count: c && { text: c.textContent, left: c.getBoundingClientRect().left, right: c.getBoundingClientRect().right, whole: c.scrollWidth <= c.clientWidth }, vw: document.documentElement.clientWidth,
-           overflow: document.documentElement.scrollWidth - innerWidth }; })()"""
-
-
-@pytest.mark.parametrize("width", [390, 360, 320])
-def test_a_long_front_agent_name_is_cut_by_the_ellipsis_and_the_count_stays_whole_inside_the_row(served, browser, monkeypatch, width):
-    rail_at(browser, served, monkeypatch, PHONE, path="/v3/s/peer-1", doc=api_chat(name="A" * 40))
-    browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": PHONE[1], "deviceScaleFactor": 1, "mobile": True})
-    assert wait_for(browser, f"document.documentElement.clientWidth === {width}", 10.0)
-    open_drawer(browser)
-    e = browser.evaluate(LONG)
-    assert e["text"] == "A" * 40 and e["cut"] and e["nameW"] >= 48, (width, e)      # cut by its ellipsis, never squeezed to nothing
-    assert e["count"] and e["count"]["text"] == str(UNREAD) and e["count"]["whole"], (width, e)
-    assert e["count"]["right"] <= e["row"]["right"] + 0.5 and e["count"]["left"] >= e["nameRight"] - 0.5, (width, e)   # the mark is inside the row, right of the name
-    assert e["row"]["right"] <= e["vw"] + 0.5 and e["overflow"] <= 0, (width, e)
+# ── the unread count ─────────────────────────────────────────────────────────
+@pytest.mark.parametrize("size", SIZES)
+def test_the_chat_entry_counts_the_front_agents_unread_replies_while_another_view_is_open(served, browser, monkeypatch, size):
+    rail_at(browser, served, monkeypatch, size, path="/v3/s/peer-1")
+    if size == PHONE:
+        open_drawer(browser)
+    assert count(browser) == {"text": str(UNREAD), "label": f"{UNREAD} unread replies"}
+    assert browser.evaluate(f"{COUNT}.closest('a').id") == "v3-go-chat"
+    assert browser.evaluate("document.getElementById('v3-go-chat').getAttribute('aria-describedby')") == "v3-chat-unread"
+    inside = browser.evaluate(f"(() => {{ const c = {COUNT}.getBoundingClientRect(), a = document.getElementById('v3-go-chat').getBoundingClientRect(); return c.right <= a.right && c.left > a.left + a.width / 2; }})()")
+    assert inside, "at the entry's right end"
+    press(browser, "#v3-go-chat")
+    assert wait_for(browser, f"state.selected === {json.dumps(NAME)} && !{SHOWN}({COUNT})", 10.0), "the front agent is open: read, no count"
+    assert browser.evaluate("document.getElementById('v3-go-chat').hasAttribute('aria-describedby')") is False
 
 
 def set_unread(browser, n: int):
-    """The front agent's unread count set in the page's own list and the rail painted again; what its row's count shows."""
+    """The front agent's unread count set in the page's own list and the sidebar painted again; what the Chat entry's count shows."""
     browser.evaluate("(() => { const s = state.byName.get(%s); s.unread_count = %d; s.unread = %s; renderSidebar(); })(); ''" % (json.dumps(NAME), n, "true" if n else "false"))
-    return browser.evaluate("(() => { const c = document.querySelector('#v3-rail > .v3-rail-row .v3-rail-count'); return c && { text: c.textContent, label: c.getAttribute('aria-label') }; })()")
+    return count(browser)
 
 
 def test_the_count_reads_9_plus_above_nine_and_the_number_at_nine_or_fewer_and_the_label_says_the_real_number(served, browser, monkeypatch):
@@ -151,246 +154,123 @@ def test_the_count_reads_9_plus_above_nine_and_the_number_at_nine_or_fewer_and_t
     assert set_unread(browser, 0) is None, "no unread, no count"
 
 
-def test_the_overview_lists_the_front_agents_session_and_links_to_it_in_this_page(served, browser, monkeypatch):
-    """The rail draws the front agent as its own row (not among the others); the Overview (Advanced on) still lists its session in the Agents table."""
-    rail_at(browser, served, monkeypatch, path="/v3/overview", ready="")
-    link = f"document.querySelector('#overview-pane #sp-table a[href$=\"s/{NAME}\"]')"
+def test_the_folded_icon_rail_draws_no_count_and_its_icons_stay_in_place(served, browser, monkeypatch):
+    rail_at(browser, served, monkeypatch, path="/v3/s/peer-1")
+    assert count(browser)
+    press(browser, "#v3-side-fold")
+    assert wait_for(browser, "document.documentElement.getAttribute('data-v3-side') === 'folded'", 5.0)
+    assert count(browser) is None
+    assert browser.evaluate("document.querySelector('#v3-go-chat .v3-ic').getBoundingClientRect().left") == pytest.approx(20, abs=0.6)
+
+
+# ── another session ──────────────────────────────────────────────────────────
+@pytest.mark.parametrize("size", SIZES)
+def test_the_overview_is_the_way_to_another_session_and_chat_brings_the_daily_look_back(served, browser, monkeypatch, size):
+    rail_at(browser, served, monkeypatch, size)
+    if size == PHONE:
+        open_drawer(browser)
+    press(browser, "#v3-go-overview")
+    link = "document.querySelector('#overview-pane #sp-table a[href$=\"s/peer-1\"]')"
     assert wait_for(browser, f"!!{link}", 20.0), browser.evaluate("[location.href, document.body.className]")
-    assert browser.evaluate(f"new URL({link}.href).pathname") == f"/s/{NAME}"
-    assert browser.evaluate(f"{ROWS}.filter((r) => r.dataset.key === {json.dumps(NAME)}).length") == 1, "the rail still has its one row"
-
-
-# ── selecting a row ──────────────────────────────────────────────────────────
-def test_a_row_opens_its_session_in_the_same_page_and_the_front_agents_row_brings_the_daily_look_back(served, browser, monkeypatch):
-    rail_at(browser, served, monkeypatch)
-    calls = browser.evaluate("window.__sel = []; const was = selectSession; selectSession = (...a) => { window.__sel.push(a[0]); return was(...a); }; ''")
-    open_group(browser)
-    press(browser, "#v3-rail-list a[data-key='peer-3']")
-    assert wait_for(browser, "location.pathname.endsWith('/s/peer-3')", 10.0), browser.evaluate("location.pathname")
-    assert thread_has(browser, "I am peer-3")
-    got = browser.evaluate("""({ sel: state.selected, calls: window.__sel, stream: !!state.es && state.es.readyState !== 2, composer: %s(document.getElementById('composer')),
-      thread: document.getElementById('chat').textContent.includes(%s), mark: document.querySelector('#v3-rail a[aria-current=page]').dataset.key,
-      advanced: document.documentElement.hasAttribute('data-advanced'), who: document.getElementById('v3-rail-who').textContent, shown: %s(document.getElementById('v3-rail-who')) })""" % (SHOWN, json.dumps("hello from " + NAME), SHOWN))
-    assert got["sel"] == "peer-3" and got["calls"] == ["peer-3"] and got["stream"] and got["composer"] and not got["thread"], got
-    assert got["mark"] == "peer-3" and got["advanced"] is True and got["who"] == "peer-3" and got["shown"], got
-    press(browser, f"#v3-rail a[data-key='{NAME}']")
-    assert wait_for(browser, f"location.pathname.endsWith('/chat') && state.selected === {json.dumps(NAME)}", 10.0)
-    assert wait_for(browser, "!document.documentElement.hasAttribute('data-advanced') && document.getElementById('v3-rail-who').hidden", 5.0)
-    assert browser.evaluate("document.documentElement.hasAttribute('data-v3-advanced')"), "the rail stays; only the look is the daily one"
-
-
-def test_another_session_is_named_in_the_bar_and_over_its_replies_and_a_busy_one_shows_the_spinner(served, browser, monkeypatch):
-    rail_at(browser, served, monkeypatch)
-    open_group(browser)
-    press(browser, "#v3-rail-list a[data-key='peer-1']")
+    assert browser.evaluate(f"!!document.querySelector('#overview-pane #sp-table a[href$=\"s/{NAME}\"]')"), "the front agent's session is listed too"
+    browser.evaluate(f"{link}.click(); ''")
+    assert wait_for(browser, "location.pathname.endsWith('/s/peer-1') && state.selected === 'peer-1'", 10.0), browser.evaluate("location.pathname")
     assert thread_has(browser, "I am peer-1")
     assert wait_for(browser, "[...document.querySelectorAll('#chat .v3-who .v3-name')].map((n) => n.textContent).join() === 'peer-1'", 10.0), browser.evaluate("document.getElementById('chat').innerHTML")
-    assert browser.evaluate("document.getElementById('v3-work')") is None
     assert browser.evaluate("document.getElementById('v3-bar').contains(document.getElementById('v3-rail-who')) && document.getElementById('v3-rail-who').textContent") == "peer-1"
-    press(browser, "#v3-rail-list a[data-key='peer-2']")
+    assert browser.evaluate("document.documentElement.hasAttribute('data-advanced')")
+    if size == PHONE:
+        open_drawer(browser)
+    press(browser, "#v3-go-chat")
+    assert wait_for(browser, f"location.pathname.endsWith('/chat') && state.selected === {json.dumps(NAME)}", 10.0)
+    assert wait_for(browser, "!document.documentElement.hasAttribute('data-advanced') && document.getElementById('v3-rail-who').hidden", 5.0)
+
+
+def test_a_busy_session_shows_the_spinner(served, browser, monkeypatch):
+    rail_at(browser, served, monkeypatch)
+    browser.evaluate("go('#s=peer-2'); ''")
     assert thread_has(browser, "hello from peer-2")
     assert wait_for(browser, "document.getElementById('v3-work') !== null", 15.0), browser.evaluate("document.getElementById('top-status').innerHTML")
-    assert browser.evaluate("document.getElementById('v3-rail-who').textContent") == "peer-2"
 
 
 # ── Advanced off ─────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
-def test_with_advanced_off_the_sidebar_is_there_with_no_sessions_rail_and_no_tab_stop_in_what_is_off(served, browser, monkeypatch, size):
-    """The sidebar is always there (the screens, the search box, the lower part); Advanced off takes away only the sessions rail and the entries Advanced gates."""
-    rail_at(browser, served, monkeypatch, size, on=False)
-    assert browser.evaluate("(document.getElementById('sidebar'), " + SAVED + ")") is False
-    docked = size == DESKTOP
+def test_with_advanced_off_the_sidebar_is_there_with_no_count_and_no_pages(served, browser, monkeypatch, size):
+    rail_at(browser, served, monkeypatch, size, path="/v3/s/peer-1", on=False)
+    assert browser.evaluate(SAVED) is False
     got = browser.evaluate("""({
       sidebar: getComputedStyle(document.getElementById('sidebar')).display, scrim: getComputedStyle(document.getElementById('scrim')).display,
-      button: getComputedStyle(document.getElementById('v3-rail-open')).display, rows: document.querySelectorAll('#v3-rail *').length,
-      railStops: [...document.querySelectorAll('#v3-rail a, #v3-rail button, #v3-rail input, #v3-rail [tabindex]')].filter(%s).length,
-      sessionsNav: %s(document.getElementById('v3-nav-sessions')), pages: document.getElementById('v3-go-pages') !== null,
+      button: getComputedStyle(document.getElementById('v3-rail-open')).display, pages: document.getElementById('v3-go-pages') !== null,
       stops: [...document.querySelectorAll('#sidebar a, #sidebar button, #sidebar input, #sidebar [tabindex]')].filter(%s).length,
-      main: document.getElementById('main').getBoundingClientRect().left, overflow: document.documentElement.scrollWidth - innerWidth })""" % (SHOWN, SHOWN, SHOWN))
-    assert got["rows"] == 0 and got["railStops"] == 0 and got["sessionsNav"] is False and got["pages"] is False and got["overflow"] == 0 and got["scrim"] == "none", got
-    assert got["sidebar"] != "none", "the sidebar is not behind the Advanced switch"
-    if docked:
+      main: document.getElementById('main').getBoundingClientRect().left, overflow: document.documentElement.scrollWidth - innerWidth })""" % SHOWN)
+    assert got["pages"] is False and got["overflow"] == 0 and got["scrim"] == "none" and got["sidebar"] != "none", got
+    if size == DESKTOP:
         assert got["button"] == "none" and got["main"] == 260 and got["stops"] > 0, got   # docked: the page starts where the sidebar ends, its entries take a tab stop
     else:
-        assert got["button"] != "none" and got["main"] == 0 and got["stops"] == 0, got   # a phone: the ☰ button is drawn, the shut drawer takes no tab stop
+        assert got["button"] != "none" and got["main"] == 0 and got["stops"] == 0, got   # a phone: the drawer's button is drawn, the shut drawer takes no tab stop
+        open_drawer(browser)
+    assert count(browser) is None
 
 
-def test_the_switch_in_the_sidebar_brings_the_rail_and_takes_it_away_in_place_twice(served, browser, monkeypatch):
-    rail_at(browser, served, monkeypatch, on=False)
+def test_the_switch_in_the_sidebar_brings_the_count_and_takes_it_away_in_place_twice(served, browser, monkeypatch):
+    rail_at(browser, served, monkeypatch, path="/v3/s/peer-1", on=False)
     assert browser.evaluate(f"{SHOWN}(document.getElementById('v3-advanced'))"), "the switch is in the docked sidebar's lower part"
     for _ in range(2):
         press(browser, "#v3-advanced")
-        assert wait_for(browser, f"{SAVED} && {ROWS}.length === 10 && {SHOWN}(document.getElementById('v3-rail'))", 10.0), browser.evaluate(f"{SAVED}")
+        assert wait_for(browser, f"{SAVED} && {SHOWN}({COUNT}) && {SHOWN}(document.getElementById('v3-go-pages'))", 10.0), browser.evaluate(SAVED)
         press(browser, "#v3-advanced")
-        assert wait_for(browser, f"!{SAVED} && {ROWS}.length === 0 && !{SHOWN}(document.getElementById('v3-rail')) && {SHOWN}(document.getElementById('sidebar'))", 10.0)
-    assert browser.evaluate("location.pathname").endswith("/chat"), "no reload, no navigation"
+        assert wait_for(browser, f"!{SAVED} && !{SHOWN}({COUNT}) && !{SHOWN}(document.getElementById('v3-go-pages'))", 10.0)
+    assert browser.evaluate("location.pathname").endswith("/s/peer-1"), "no reload, no navigation"
 
 
 # ── where it sits ────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("scheme", SCHEMES)
-def test_on_a_wide_window_the_rail_is_docked_240_to_300_px_and_the_thread_keeps_640(served, browser, monkeypatch, scheme):
+def test_on_a_wide_window_the_sidebar_is_docked_240_to_300_px_and_the_thread_keeps_640(served, browser, monkeypatch, scheme):
     rail_at(browser, served, monkeypatch, DESKTOP, scheme)
-    open_group(browser)
-    m = browser.evaluate("""(() => { const b = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width, h: r.height, t: r.top, b: r.bottom }; };
-      return { side: b('#sidebar'), pane: b('#chat-pane'), main: b('#main'), rows: %s.map((r) => r.getBoundingClientRect().height), group: b('#v3-rail-others'), tipBtn: b('#v3-rail-tip-btn'),
-        overflow: document.documentElement.scrollWidth - innerWidth, fixed: getComputedStyle(document.getElementById('sidebar')).position, scroll: document.getElementById('v3-rail').scrollWidth - document.getElementById('v3-rail').clientWidth }; })()""" % ROWS)
+    m = browser.evaluate("""(() => { const b = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width }; };
+      return { side: b('#sidebar'), pane: b('#chat-pane'), main: b('#main'), overflow: document.documentElement.scrollWidth - innerWidth,
+        fixed: getComputedStyle(document.getElementById('sidebar')).position }; })()""")
     assert m["side"]["l"] == 0 and 240 <= m["side"]["w"] <= 300 and m["fixed"] == "static", m
-    assert m["pane"]["w"] >= 640 and m["side"]["r"] <= m["main"]["l"] + 1 and m["overflow"] <= 0 and m["scroll"] <= 0, m
-    assert all(h >= 44 for h in m["rows"]) and m["group"]["h"] >= 44 and m["tipBtn"]["h"] >= 44 and m["tipBtn"]["w"] >= 44, m
-    assert not browser.evaluate(SHOWN + "(document.getElementById('v3-rail-open'))"), "a docked rail has no button to open"
-
-
-@pytest.mark.parametrize("scheme", SCHEMES)
-def test_on_a_phone_the_rail_is_a_drawer_opened_from_the_bar_and_closed_by_a_row_the_scrim_and_back(served, browser, monkeypatch, scheme):
-    rail_at(browser, served, monkeypatch, PHONE, scheme)
-    shut = browser.evaluate(f"""({{ side: {SHOWN}(document.getElementById('sidebar')), button: document.getElementById('v3-rail-open').getBoundingClientRect().toJSON(),
-      bar: document.getElementById('v3-bar').getBoundingClientRect().toJSON(), overflow: document.documentElement.scrollWidth - innerWidth,
-      expanded: document.getElementById('v3-rail-open').getAttribute('aria-expanded'), inBar: document.getElementById('v3-bar').contains(document.getElementById('v3-rail-open')) }})""")
-    assert not shut["side"] and shut["inBar"] and shut["expanded"] == "false" and shut["overflow"] <= 0, shut
-    assert shut["button"]["width"] >= 32 and shut["button"]["height"] >= 32 and shut["button"]["left"] >= 0 and shut["button"]["bottom"] <= shut["bar"]["bottom"] + 1, shut
-    path = browser.evaluate("location.pathname")
-    open_drawer(browser)
-    open_group(browser)
-    m = browser.evaluate(f"""({{ side: document.getElementById('sidebar').getBoundingClientRect().toJSON(), scrim: {SHOWN}(document.getElementById('scrim')),
-      rows: {ROWS}.map((r) => r.getBoundingClientRect().height), overflow: document.documentElement.scrollWidth - innerWidth,
-      expanded: document.getElementById('v3-rail-open').getAttribute('aria-expanded') }})""")
-    assert m["side"]["left"] == 0 and m["side"]["right"] <= 390 and m["scrim"] and m["expanded"] == "true" and m["overflow"] <= 0, m
-    assert len(m["rows"]) == 10 and all(h >= 44 for h in m["rows"]), m
-    press(browser, "#v3-rail-list a[data-key='peer-4']")        # a row: the drawer closes, the session opens
-    assert wait_for(browser, "!document.body.classList.contains('side-open') && location.pathname.endsWith('/s/peer-4') && state.selected === 'peer-4'", 10.0)
-    assert not browser.evaluate("(document.getAnimations().forEach((a) => a.finish()), " + SHOWN + "(document.getElementById('sidebar')))")
-    open_drawer(browser)
-    press(browser, "#scrim")                                       # the scrim
-    assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0)
-    open_drawer(browser)
-    here = browser.evaluate("location.pathname")
-    browser.evaluate("history.back(); ''")                          # Back closes the drawer and stays on the page
-    assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0)
-    assert browser.evaluate("location.pathname") == here and path != here
-    assert browser.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0
-
-
-# ── the tooltip ──────────────────────────────────────────────────────────────
-@pytest.mark.parametrize("size", SIZES)
-def test_the_tooltip_opens_on_a_press_and_not_on_a_hover_and_closes_on_a_second_press_outside_and_escape(served, browser, monkeypatch, size):
-    rail_at(browser, served, monkeypatch, size)
-    if size == PHONE:
-        open_drawer(browser)
-    box = f"{SHOWN}(document.getElementById('v3-rail-tip'))"
-    browser.evaluate("for (const t of ['mouseover', 'mouseenter', 'pointerover', 'pointerenter', 'focus', 'focusin']) document.getElementById('v3-rail-tip-btn').dispatchEvent(new Event(t, { bubbles: true })); ''")
-    assert browser.evaluate(box) is False, "a hover or a focus alone opens nothing"
-    press(browser, "#v3-rail-tip-btn")
-    assert wait_for(browser, box, 5.0)
-    got = browser.evaluate("(() => { const r = document.getElementById('v3-rail-tip').getBoundingClientRect(); return { text: document.getElementById('v3-rail-tip').textContent, l: r.left, r: r.right, t: r.top, b: r.bottom, vw: innerWidth, vh: innerHeight, expanded: document.getElementById('v3-rail-tip-btn').getAttribute('aria-expanded') }; })()")
-    assert got["text"] == EN["v3.rail.tip"] and got["l"] >= 0 and got["r"] <= got["vw"] and got["t"] >= 0 and got["b"] <= got["vh"] and got["expanded"] == "true", got
-    assert EN["v3.rail.tip"] not in browser.evaluate("document.getElementById('v3-rail').textContent"), "no explanation is inline"
-    press(browser, "#v3-rail-tip-btn")
-    assert wait_for(browser, "!" + box, 5.0)
-    press(browser, "#v3-rail-tip-btn")
-    assert wait_for(browser, box, 5.0)
-    press(browser, "#chat")                                         # outside
-    assert wait_for(browser, "!" + box, 5.0)
-    press(browser, "#v3-rail-tip-btn")
-    assert wait_for(browser, box, 5.0)
-    key(browser, "Escape", "Escape", 27)
-    assert wait_for(browser, "!" + box, 5.0)
-    assert browser.evaluate(SHOWN + "(document.getElementById('v3-rail'))"), "Escape closes the box and only the box"
-
-
-# ── words and colours ────────────────────────────────────────────────────────
-def test_the_words_follow_the_language_in_place(served, browser, monkeypatch):
-    rail_at(browser, served, monkeypatch)
-    before = browser.evaluate("[document.querySelector('.v3-rail-title').textContent, document.querySelector('.v3-rail-others-l').textContent, document.getElementById('v3-rail-tip-btn').getAttribute('aria-label')]")
-    assert before == [EN["v3.rail.sessions"], EN["v3.rail.others"], EN["ui.explain"]]
-    browser.evaluate("SalaI18n.setLang('ko'); ''")
-    assert wait_for(browser, f"document.querySelector('.v3-rail-others-l').textContent === {json.dumps(KO['v3.rail.others'])}", 5.0)
-    after = browser.evaluate("[document.querySelector('.v3-rail-title').textContent, document.getElementById('v3-rail-tip-btn').getAttribute('aria-label')]")
-    assert after == [KO["v3.rail.sessions"], KO["ui.explain"]]
-    browser.evaluate("SalaI18n.setLang('en'); ''")
-
-
-@pytest.mark.parametrize("scheme", SCHEMES)
-@pytest.mark.parametrize("size", SIZES)
-def test_the_text_and_the_count_read_at_4_5_to_1_in_both_schemes_and_the_palettes_differ(served, browser, monkeypatch, size, scheme):
-    rail_at(browser, served, monkeypatch, size, scheme, path="/v3/s/peer-1")
-    if size == PHONE:
-        open_drawer(browser)
-    open_group(browser)
-    press(browser, "#v3-rail-tip-btn")
-    assert wait_for(browser, SHOWN + "(document.getElementById('v3-rail-tip'))", 5.0)
-    pairs = [["#v3-rail .v3-rail-title", "#sidebar"], ["#v3-rail-list a:not([aria-current]) .v3-rail-name", "#sidebar"], ["#v3-rail-others .v3-rail-others-l", "#sidebar"],
-             ["#v3-rail-others .v3-rail-n", "#sidebar"], ["#v3-rail > a .v3-rail-name", "#sidebar"], ["#v3-rail a[aria-current=page]", "#v3-rail a[aria-current=page]"],
-             ["#v3-rail .v3-rail-count", "#v3-rail .v3-rail-count"], ["#v3-rail-tip", "#v3-rail-tip"], ["#v3-rail-who", "#v3-rail-who"], ["#v3-rail-tip-btn .v3-rail-q", "#sidebar"]]
-    for r in browser.evaluate(f"{CONTRAST}({json.dumps(pairs)})"):
-        assert r["bgAlpha"] == 1 and r["ratio"] >= 4.5, r
-    palette = browser.evaluate("(() => { const s = getComputedStyle(document.documentElement); return ['--v3r-dot', '--v3r-count-bg', '--v3r-sel-bg', '--v3r-tip-bg'].map((k) => s.getPropertyValue(k).trim()); })()")
-    assert all(palette), palette
-    json_path = browser.evaluate("JSON.stringify(['--v3r-dot', '--v3r-count-bg', '--v3r-sel-bg', '--v3r-tip-bg'].map((k) => getComputedStyle(document.documentElement).getPropertyValue(k).trim()))")
-    assert json.loads(json_path) == palette
-    expect_dark = scheme == "dark"
-    assert (palette[3] == "#f4f4f2") == expect_dark and (palette[0] == "#4cc38a") == expect_dark, (scheme, palette)
-
-
-# ── the cost ─────────────────────────────────────────────────────────────────
-FLEET60 = """(() => {
-  const list = []; for (let i = 0; i < 60; i++) list.push({ pid: 1, sessionId: 's' + i, name: 'fleet-' + i, cwd: '/x', status: i %% 5 === 0 ? 'busy' : 'idle', tmux: 'x:@0.%%0', tmuxSession: 'fleet-' + i,
-    paneId: '%%0', role: i %% 3 === 0 ? 'back' : 'front', ...(i %% 13 === 2 ? { surface: 'slack' } : {}), ...(i %% 10 === 4 ? { sleeping: 1700000000, pid: 0 } : {}), project: 'projects/demo' + (i %% 4), lane: 'subscription-1', unread_count: i %% 7 === 0 ? 2 : 0 });
-  state.scopes = [{ key: 'example', title: 'example', groups: [{ key: 'projects/demo', title: 'demo', scope: 'example', sessions: list }] }];
-  state.byName = new Map(list.map((s) => [s.name, s]));
-  state.prefs.showAll = %s; state.prefs.v3Advanced = true; state.selected = 'fleet-3';   // fleet-3 is a background session: open, so the rail keeps it
-  window.__asked = 0; const real = window.fetch.bind(window); window.fetch = (...a) => { window.__asked++; return real(...a); };
-  const once = () => { const t0 = performance.now(); (%s)(); return performance.now() - t0; };
-  once(); const times = []; for (let i = 0; i < 25; i++) times.push(once());
-  times.sort((a, b) => a - b); return { median: times[12], asked: window.__asked, rows: document.querySelectorAll(%s).length, keys: [...document.querySelectorAll(%s)].map((r) => r.dataset.key || '') };
-})()"""
-
-
-def fleet_hidden(i: int, open_: str = "fleet-3") -> bool:
-    """What the rail leaves out with its toggles at their defaults: a background session (every third), a Slack one, a sleeper; the open one stays."""
-    return f"fleet-{i}" != open_ and (i % 3 == 0 or i % 13 == 2 or i % 10 == 4)
-
-
-def test_the_rail_paints_sixty_sessions_without_the_hidden_ones_and_asks_for_nothing(served, browser, monkeypatch):
-    rail_at(browser, served, monkeypatch)
-    new = browser.evaluate(FLEET60 % ("false", "() => SalaV3Rail.paint()", json.dumps("#v3-rail .v3-rail-row"), json.dumps("#v3-rail .v3-rail-row")))
-    want = sorted(f"fleet-{i}" for i in range(60) if not fleet_hidden(i))
-    assert "fleet-3" in want and "fleet-6" not in want and "fleet-4" not in want and "fleet-2" not in want
-    assert sorted(new["keys"]) == want and new["asked"] == 0, (new["rows"], new["asked"], sorted(set(new["keys"]) ^ set(want)))
-
-
-def rail_others(browser) -> list:
-    return sorted(browser.evaluate("[...document.querySelectorAll('#v3-rail-list > a')].map((a) => a.dataset.key)"))
-
-
-def test_a_background_a_slack_and_a_sleeping_session_are_not_in_the_rail_unless_open_and_show_all_does_not_change_it(served, browser, monkeypatch):
-    rail_at(browser, served, monkeypatch)
-    hide = "state.byName.get('peer-6').role = 'back'; state.byName.get('peer-7').surface = 'slack'; state.byName.get('peer-9').sleeping = 1700000000;"
-    gone = {"peer-6", "peer-7", "peer-9"}
-    browser.evaluate(hide + " renderSidebar(); ''")
-    assert rail_others(browser) == sorted(set(PEERS) - gone)
-    assert browser.evaluate("document.querySelector('#v3-rail-others .v3-rail-n').textContent") == "6"
-    browser.evaluate("savePrefs({ showAll: true, showSleeping: true }); renderSidebar(); ''")
-    assert rail_others(browser) == sorted(set(PEERS) - gone), "Show all is not a rail control"
-    for name in sorted(gone):                                       # each of them, open, is there (and marked)
-        browser.evaluate(f"state.selected = {json.dumps(name)}; renderSidebar(); ''")
-        assert rail_others(browser) == sorted(set(PEERS) - gone | {name}), name
-        assert browser.evaluate("document.querySelector('#v3-rail a[aria-current=page]').dataset.key") == name
-    browser.evaluate(f"state.selected = {json.dumps(NAME)}; renderSidebar(); ''")
-    assert rail_others(browser) == sorted(set(PEERS) - gone)
+    assert m["pane"]["w"] >= 640 and m["side"]["r"] <= m["main"]["l"] + 1 and m["overflow"] <= 0, m
+    assert not browser.evaluate(SHOWN + "(document.getElementById('v3-rail-open'))"), "a docked sidebar has no button to open"
 
 
 def test_when_the_phone_drawer_closes_the_focus_goes_back_to_the_bars_button(served, browser, monkeypatch):
     rail_at(browser, served, monkeypatch, PHONE)
     focus = "document.activeElement && document.activeElement.id"
-    for how in ("escape", "scrim", "row", "back"):
+    for how in ("escape", "scrim", "entry", "back"):
         open_drawer(browser)
         if how == "escape":
             key(browser, "Escape", "Escape", 27)
         elif how == "scrim":
             press(browser, "#scrim")
-        elif how == "row":
-            press(browser, f"#v3-rail > a[data-key='{NAME}']")
+        elif how == "entry":
+            press(browser, "#v3-go-chat")
         else:
             browser.evaluate("history.back(); ''")
         assert wait_for(browser, "!document.body.classList.contains('side-open')", 5.0), how
         assert wait_for(browser, f"{focus} === 'v3-rail-open'", 5.0), (how, browser.evaluate(focus))
+    assert browser.evaluate("document.documentElement.scrollWidth - innerWidth") <= 0
+
+
+# ── words and colours ────────────────────────────────────────────────────────
+def test_the_words_follow_the_language_in_place(served, browser, monkeypatch):
+    rail_at(browser, served, monkeypatch, path="/v3/s/peer-1")
+    words = "[document.getElementById('v3-rail-open').getAttribute('aria-label'), document.getElementById('side-q').getAttribute('placeholder')]"
+    assert browser.evaluate(words) == [EN["v3.rail.open"], EN["common.search"]]
+    browser.evaluate("SalaI18n.setLang('ko'); ''")
+    assert wait_for(browser, f"document.getElementById('side-q').getAttribute('placeholder') === {json.dumps(KO['common.search'])}", 5.0)
+    assert browser.evaluate(words) == [KO["v3.rail.open"], KO["common.search"]]
+    assert count(browser)["label"] != f"{UNREAD} unread replies"
+    browser.evaluate("SalaI18n.setLang('en'); ''")
+
+
+@pytest.mark.parametrize("scheme", SCHEMES)
+@pytest.mark.parametrize("size", SIZES)
+def test_the_count_and_the_bars_label_read_at_4_5_to_1_in_both_schemes(served, browser, monkeypatch, size, scheme):
+    rail_at(browser, served, monkeypatch, size, scheme, path="/v3/s/peer-1")
+    if size == PHONE:
+        open_drawer(browser)
+    pairs = [["#v3-chat-unread", "#v3-chat-unread"], ["#v3-rail-who", "#v3-rail-who"]]
+    for r in browser.evaluate(f"{CONTRAST}({json.dumps(pairs)})"):
+        assert r["bgAlpha"] == 1 and r["ratio"] >= 4.5, r

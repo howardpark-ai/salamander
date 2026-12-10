@@ -1,10 +1,10 @@
 "use strict";
 /* The Session list of the page (index.html #list-pane, the address /list; Advanced > Fleet tools, the owner's only: v3-advanced.js gates the view).
 
-   What the rail does not list: every session, by project, with three toggles (Show all sessions: the background
+   Every session, by project, with three toggles (Show all sessions: the background
    agents and the Slack agents; Show sleeping sessions; Unread only). The toggles are the page's own prefs (showAll, showSleeping, unreadOnly), kept in the
    saved prefs. A row is a link to the session (the page's own link handler opens it). Nothing here loads: the rows
-   are drawn from state.byName's groups, the list the rail draws from, by app.js's visibleSessions, and drawn again each time renderSidebar runs while the view is open.
+   are drawn from state.byName's groups, by app.js's visibleSessions, and drawn again each time renderSidebar runs while the view is open.
    No project fold, no drag, no fork menu: the list is a plain list.
 
    The server marks the page of an account that is not the owner (data-owner="0") and reads its Advanced switch as off, so the gate closes the view for it; this

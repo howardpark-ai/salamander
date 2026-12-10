@@ -28,8 +28,6 @@ SESSIONS_STUB = """(() => {
   });
 })()""" % (json.dumps(NAME), UNREAD)
 
-ROWS = "[...document.querySelectorAll('#v3-rail .v3-rail-row')]"
-
 SHOWN = "((e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden')"
 
 PROCS: list = []
@@ -79,12 +77,13 @@ def save_advanced(served, on: bool) -> None:
 
 
 def rail_at(browser, served, monkeypatch, size=DESKTOP, scheme="dark", path=None, on=True, ready=CHAT_READY, doc=None) -> None:
-    """The page at `path` (default: the front agent's) in `size` and `scheme`, Advanced saved `on`, api/chat answering `doc` (default: api_chat()); with it on, waits until the rail has its ten rows."""
+    """The page at `path` (default: the front agent's) in `size` and `scheme`, Advanced saved `on`, api/chat answering `doc` (default: api_chat()); waits until the page has its ten sessions and, with it on, the Advanced look."""
     add_peers(served)
     save_advanced(served, on)
     open_at(browser, served, monkeypatch, path or "/chat", size, scheme, doc=doc or api_chat(), scripts=[SESSIONS_STUB], ready=ready)
+    assert wait_for(browser, "typeof state !== 'undefined' && state.byName.size === 10", 20.0), browser.evaluate("[location.href, state.byName.size]")
     if on:
-        assert wait_for(browser, f"{ROWS}.length === 10", 20.0), browser.evaluate(f"JSON.stringify({ROWS}.map((r) => r.dataset.key))")
+        assert wait_for(browser, "document.documentElement.hasAttribute('data-v3-advanced') && !!document.getElementById('v3-go-pages')", 20.0)
 
 
 def press(browser, selector: str) -> None:

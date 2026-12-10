@@ -146,7 +146,7 @@ def test_the_sidebar_rows_carry_no_board_count(served, advanced, browser):
     open_page(browser, served, "#list")
     assert browser.evaluate(WAIT_BOARD)
     assert wait_for(browser, "document.querySelectorAll('#list-rows .v3-list-row').length === %d" % len(NAMES))
-    assert browser.evaluate("document.querySelectorAll('#list-rows .bmark, #v3-rail .bmark').length") == 0
+    assert browser.evaluate("document.querySelectorAll('#list-rows .bmark').length") == 0
     assert not re.search(r"\.bmark\b|boardMark", (STATIC / "style.css").read_text() + (STATIC / "app.js").read_text())
 
 

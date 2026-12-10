@@ -1,4 +1,4 @@
-"""The /v3 page's sidebar in a headless Chromium (skipped when none is installed; GitHub CI runs it). The sessions' rail inside it is test_v3_rail_ui.py, the
+"""The /v3 page's sidebar in a headless Chromium (skipped when none is installed; GitHub CI runs it). Its search box and unread count are test_v3_rail_ui.py, the
 entries of its foot are test_v3_menu_ui.py, the bar beside it is test_v3_bar_ui.py. All names are invented.
 
 The sidebar is the page's own sidebar element, the one sidebar of /v3, drawn always (Advanced gates entries inside it, not the sidebar). Held, in a window of
@@ -74,10 +74,10 @@ def test_the_sidebar_is_on_the_chat_and_on_pages_that_are_not_the_chat_docked_on
     got = browser.evaluate(f"""({{ side: {SHOWN}(document.getElementById('sidebar')), mark: {SHOWN}(document.getElementById('v3-wordmark')),
       nav: [...document.querySelectorAll('#v3-screens .v3-nav:not(.v3-nav-folded)')].filter({SHOWN}).map((a) => a.id), width: {WIDTH}, pos: getComputedStyle(document.getElementById('sidebar')).position,
       sidebars: document.querySelectorAll('#sidebar, #v3-sidebar, .v3-sidebar').length, asides: document.querySelectorAll('aside').length,
-      railIn: !!document.getElementById('v3-rail').closest('#sidebar'), open: {SHOWN}(document.getElementById('v3-rail-open')), search: {SHOWN}(document.getElementById('side-q')) }})""")
+      open:{SHOWN}(document.getElementById('v3-rail-open')), search: {SHOWN}(document.getElementById('side-q')) }})""")
     assert got["side"] and got["mark"] and got["pos"] == "static" and got["width"] == 260, got
     assert got["nav"] == ["v3-go-chat", "v3-go-overview"] + (["v3-go-pages"] if on else []), got
-    assert got["sidebars"] == 1 and got["asides"] == 1 and got["railIn"] and not got["open"] and got["search"], "one sidebar, and no drawer button on a wide window"
+    assert got["sidebars"] == 1 and got["asides"] == 1 and not got["open"] and got["search"], "one sidebar, and no drawer button on a wide window"
 
 
 @pytest.mark.parametrize("on", [False, True], ids=["advanced-off", "advanced-on"])
@@ -141,7 +141,7 @@ def test_the_entries_the_menu_held_are_reachable_inside_the_sidebar_and_work_the
     click(browser, ".side-lang [data-lang='en']")
     assert wait_for(browser, "document.documentElement.lang === 'en'", 5.0)
     click(browser, "#v3-advanced")                                                    # Advanced: saved on the server, the gated pieces come in place
-    assert wait_for(browser, "state.prefs.v3Advanced === true && !!document.getElementById('v3-go-pages') && !!document.getElementById('v3-rail').children.length", 10.0)
+    assert wait_for(browser, "state.prefs.v3Advanced === true && !!document.getElementById('v3-go-pages')", 10.0)
     assert browser.evaluate("location.pathname").endswith("/chat"), "no navigation"
 
 
@@ -175,12 +175,12 @@ def test_the_fold_button_folds_to_an_icon_rail_and_the_choice_is_there_after_a_r
     fold(browser)
     got = browser.evaluate(f"""({{ state: {STATE}, saved: localStorage.getItem({json.dumps(SIDE)}), width: {WIDTH}, expanded: document.getElementById('v3-side-fold').getAttribute('aria-expanded'),
       labels: [...document.querySelectorAll('#sidebar .v3-lbl')].filter({SHOWN}).length, search: {SHOWN}(document.getElementById('v3-sec-search')), foot: {SHOWN}(document.getElementById('v3-side-foot')),
-      rail: {SHOWN}(document.getElementById('v3-rail')), icons: [...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).map((a) => a.id),
+      icons:[...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).map((a) => a.id),
       names: [...document.querySelectorAll('#v3-screens .v3-nav')].filter({SHOWN}).every((a) => !!a.getAttribute('aria-label')), mark: {SHOWN}(document.getElementById('v3-wordmark')),
       mainLeft: document.getElementById('main').getBoundingClientRect().left, overflow: {OVERFLOW} }})""")
     assert got["state"] == "folded" and got["saved"] == "folded" and got["width"] == 60 and got["expanded"] == "false", got
-    assert got["labels"] == 0 and not got["search"] and not got["foot"] and not got["rail"] and got["names"] and not got["mark"], got
-    assert got["icons"] == ["v3-go-chat", "v3-go-overview", "v3-go-pages", "v3-nav-search", "v3-nav-sessions"] and got["mainLeft"] == 60 and got["overflow"] == 0, got
+    assert got["labels"] == 0 and not got["search"] and not got["foot"] and got["names"] and not got["mark"], got
+    assert got["icons"] == ["v3-go-chat", "v3-go-overview", "v3-go-pages", "v3-nav-search"] and got["mainLeft"] == 60 and got["overflow"] == 0, got
     reload(browser)
     assert browser.evaluate(STATE) == "folded" and browser.evaluate(WIDTH) == 60 and browser.evaluate(f"localStorage.getItem({json.dumps(SIDE)})") == "folded"
     fold(browser)
@@ -210,9 +210,6 @@ def test_the_icon_rails_search_button_and_ctrl_k_open_it_for_the_page_without_sa
     browser.evaluate("document.activeElement && document.activeElement.blur(); ''")
     ctrl_k(browser)
     assert wait_for(browser, f"{STATE} === 'open' && document.activeElement && document.activeElement.id === 'side-q'", 5.0), browser.evaluate("document.activeElement && document.activeElement.id")
-    fold(browser)
-    click(browser, "#v3-nav-sessions")
-    assert wait_for(browser, f"{STATE} === 'open' && {SHOWN}(document.getElementById('v3-rail'))", 5.0)
 
 
 # ── the phone's drawer ───────────────────────────────────────────────────────
@@ -253,9 +250,9 @@ def test_nothing_scrolls_sideways_at_390_800_and_1280_open_or_folded_and_the_thr
         open_drawer(browser)
     time.sleep(0.2)
     m = browser.evaluate(f"""(() => {{ const b = (s) => {{ const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return {{ l: r.left, r: r.right, w: r.width }}; }};
-      return {{ overflow: {OVERFLOW}, side: b('#sidebar'), main: b('#main'), pane: b('#chat-pane'), bar: b('#v3-bar'), rail: document.getElementById('v3-rail').scrollWidth - document.getElementById('v3-rail').clientWidth,
+      return {{ overflow: {OVERFLOW}, side: b('#sidebar'), main: b('#main'), pane: b('#chat-pane'), bar: b('#v3-bar'), search: document.getElementById('v3-sec-search').scrollWidth - document.getElementById('v3-sec-search').clientWidth,
         foot: document.getElementById('v3-side-foot').scrollWidth - document.getElementById('v3-side-foot').clientWidth, w: innerWidth }}; }})()""")
-    assert m["overflow"] == 0 and m["bar"]["r"] <= m["w"] + 0.5 and m["rail"] <= 0 and m["foot"] <= 0, m
+    assert m["overflow"] == 0 and m["bar"]["r"] <= m["w"] + 0.5 and m["search"] <= 0 and m["foot"] <= 0, m
     if size != PHONE:
         assert m["side"]["r"] <= m["main"]["l"] + 1 and m["main"]["r"] <= m["w"] + 0.5, m
         if path == "/chat":
@@ -270,7 +267,7 @@ def test_every_target_in_the_sidebar_is_44_px_and_the_toggle_says_whether_it_is_
         fold(browser)
     assert browser.evaluate("document.getElementById('v3-side-fold').getAttribute('aria-expanded')") == ("false" if folded else "true")
     assert browser.evaluate("document.getElementById('v3-side-fold').getAttribute('aria-controls')") == "sidebar" and browser.evaluate("!!document.getElementById('v3-side-fold').getAttribute('aria-label')")
-    small = browser.evaluate(f"""[...document.querySelectorAll('#v3-wordmark, #v3-side-fold, #v3-screens .v3-nav, #sidebar .v3-rail-row, #v3-rail-others, #v3-side-foot a, #v3-sec-advanced .v3-row, #v3-theme')]
+    small = browser.evaluate(f"""[...document.querySelectorAll('#v3-wordmark, #v3-side-fold, #v3-screens .v3-nav, #v3-sec-search .v3-search, #v3-side-foot a, #v3-sec-advanced .v3-row, #v3-theme')]
       .filter({SHOWN}).map((e) => ({{ id: e.id || e.className, h: e.getBoundingClientRect().height, w: e.getBoundingClientRect().width }})).filter((r) => r.h < 43.9 || (r.id.includes('fold') && r.w < 43.9))""")
     assert small == [], small
     if not folded:
@@ -286,7 +283,7 @@ def test_every_target_in_the_sidebar_is_44_px_and_the_toggle_says_whether_it_is_
 def test_a_keyboard_focus_is_drawn_on_every_kind_of_entry_and_the_colours_are_set_for_the_scheme(served, browser, monkeypatch, scheme):
     side_at(browser, served, monkeypatch, "/chat", DESKTOP, scheme, on=True, peers=True)
     key(browser, "Shift", "ShiftLeft", 16)                                          # the last input is a key: a script's focus() then draws a keyboard ring
-    for sel in ("#v3-wordmark", "#v3-side-fold", "#v3-go-overview", "#v3-rail-others", "#v3-theme", "#v3-advanced"):
+    for sel in ("#v3-wordmark", "#v3-side-fold", "#v3-go-overview", "#v3-theme", "#v3-advanced"):
         ring = browser.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(sel)}); e.focus(); const s = getComputedStyle(e); return [e.matches(':focus-visible'), s.outlineStyle, s.outlineWidth, s.outlineColor]; }})()")
         assert ring[0] and ring[1] != "none" and float(ring[2].rstrip("px")) >= 2 and ring[3] not in ("rgba(0, 0, 0, 0)", "transparent"), (sel, ring)
     pairs = [["#v3-go-overview", "#sidebar"], ["#v3-go-chat", "#v3-go-chat"], ["#v3-wordmark", "#sidebar"], ["#v3-side-fold", "#sidebar"], ["#v3-side-foot .v3-grow", "#sidebar"]]

@@ -369,11 +369,11 @@ def test_the_results_page_has_its_own_query_box_that_searches_again_with_the_fil
     open_page(served, browser)
     box_search(browser, "zebra")
     wait(browser, 'document.querySelectorAll("#se-hits .se-hit").length === 3', "three results")
-    box = browser.evaluate("""(() => { const q = document.querySelector("#se-query"), s = document.querySelector("#side-q"), r = (e) => e.getBoundingClientRect();
+    box = browser.evaluate("""(() => { const q = document.querySelector("#se-query"), s = document.querySelector("#v3-sec-search .v3-search"), r = (e) => e.getBoundingClientRect();
       return { value: q.value, shown: r(q).width > 200, aboveWhen: r(q).bottom <= r(document.querySelector("#se-range")).top, max: q.maxLength,
                look: [getComputedStyle(q).height, getComputedStyle(q).borderRadius], sideLook: [getComputedStyle(s).height, getComputedStyle(s).borderRadius] }; })()""")
-    # prefilled from the address; v3 draws the sidebar's box 42 px high and the results page's 34 px, both with an 8 px radius
-    assert box["value"] == "zebra" and box["shown"] and box["aboveWhen"] and box["max"] == 200 and box["look"] == ["34px", "8px"] and box["sideLook"] == ["42px", "8px"], box
+    # prefilled from the address; v3 draws the sidebar's field 44 px high and the results page's box 34 px, both with an 8 px radius
+    assert box["value"] == "zebra" and box["shown"] and box["aboveWhen"] and box["max"] == 200 and box["look"] == ["34px", "8px"] and box["sideLook"] == ["44px", "8px"], box
     browser.evaluate('document.querySelector("#se-tools").click()')
     browser.evaluate('document.querySelector("#se-range [data-hours=\\"1\\"]").click()')
     wait(browser, 'window.__searchCalls.length === 3 && document.querySelectorAll("#se-hits .se-hit").length === 4', "the search with tool calls over 1 h")

@@ -2,22 +2,17 @@
    html[data-ui="v3"], so none can reach another page (the terminal's).
 
    The page's sidebar element is the one sidebar of /v3, drawn always (Advanced gates entries in it, not the sidebar): the wordmark and the fold button, the Screens,
-   the search box, the sessions' rail (Advanced), the foot (v3-menu.js). The old list's parts (the brand line, the views, the project list, the two filters, the note,
+   the search box, the foot (v3-menu.js). The old list's parts (the brand line, the views, the project list, the two filters, the note,
    the old foot) are not drawn. A wide screen docks it beside the thread: 260 px, or a 60 px rail of icons when folded (<html data-v3-side>, v3-rail.js). The head (the toggle, 44 px high) and the entries under it are where they are open or folded. A phone
    keeps the page's own drawer, opened by the button in the bar. Every target is at least 44 px. The colours of what is new here are set below for each scheme (the
    system's, and a choice made in the menu: <html data-theme>). */
 
 html[data-ui="v3"] {
-  --v3r-dot: #1a7f37;
   --v3r-sel-bg: #e6e5df;
   --v3r-sel-fg: #1b1b1a;
   --v3r-count-bg: #ad4608;
   --v3r-count-fg: #ffffff;
-  --v3r-tip-bg: #1f1f21;
-  --v3r-tip-fg: #f4f4f2;
-  --v3r-tip-bd: #3a3a3c;
   --v3r-btn-fg: #55544f;
-  --v3r-btn-bd: #b8b7b1;
   --v3r-who-fg: #55544f;
   --v3r-who-bg: #ecebe6;
   --v3r-ring: #0b57d0;
@@ -25,16 +20,11 @@ html[data-ui="v3"] {
 }
 @media (prefers-color-scheme: dark) {
   html[data-ui="v3"]:not([data-theme="light"]) {
-    --v3r-dot: #4cc38a;
     --v3r-sel-bg: #2f2f31;
     --v3r-sel-fg: #f4f4f2;
     --v3r-count-bg: #f0a06a;
     --v3r-count-fg: #1b1b1a;
-    --v3r-tip-bg: #f4f4f2;
-    --v3r-tip-fg: #1b1b1a;
-    --v3r-tip-bd: #c9c8c2;
     --v3r-btn-fg: #b9b8b3;
-    --v3r-btn-bd: #6b6a66;
     --v3r-who-fg: #c9c8c2;
     --v3r-who-bg: #2a2a2c;
     --v3r-ring: #8ab4f8;
@@ -42,23 +32,18 @@ html[data-ui="v3"] {
   }
 }
 html[data-ui="v3"][data-theme="dark"] {
-  --v3r-dot: #4cc38a;
   --v3r-sel-bg: #2f2f31;
   --v3r-sel-fg: #f4f4f2;
   --v3r-count-bg: #f0a06a;
   --v3r-count-fg: #1b1b1a;
-  --v3r-tip-bg: #f4f4f2;
-  --v3r-tip-fg: #1b1b1a;
-  --v3r-tip-bd: #c9c8c2;
   --v3r-btn-fg: #b9b8b3;
-  --v3r-btn-bd: #6b6a66;
   --v3r-who-fg: #c9c8c2;
   --v3r-who-bg: #2a2a2c;
   --v3r-ring: #8ab4f8;
   --v3r-rule: #3a3a3c;
 }
 
-/* what the old sidebar held and the rail does not: never drawn */
+/* what the old sidebar held and this one does not: never drawn */
 html[data-ui="v3"] #sidebar .brand-line,
 html[data-ui="v3"] #sidebar .side-top,
 html[data-ui="v3"] #sidebar #session-list,
@@ -68,12 +53,10 @@ html[data-ui="v3"] #sidebar #side-foot,
 html[data-ui="v3"] #side-open,
 html[data-ui="v3"] #side-edge { display: none; }
 
-/* Advanced off: the sessions' rail and the icon rail's sessions entry are not drawn, and the ⋯ button is not (its menu would hold nothing: the open session's
-   facts and the Chat / Terminal switch are Advanced's) */
-html[data-ui="v3"]:not([data-v3-advanced]) #v3-rail,
+/* Advanced off: Pages and the Fleet tools are not drawn, and the ⋯ button is not (its menu would hold nothing: the open session's facts and the Chat / Terminal
+   switch are Advanced's) */
 html[data-ui="v3"]:not([data-v3-advanced]) #v3-go-pages,
-html[data-ui="v3"]:not([data-v3-advanced]) #v3-sec-fleet,   /* what the Advanced gate (v3-advanced.js) takes out is not drawn before it has run: no shift of the search and the foot when it does */
-html[data-ui="v3"]:not([data-v3-advanced]) .v3-nav-adv { display: none !important; }
+html[data-ui="v3"]:not([data-v3-advanced]) #v3-sec-fleet { display: none !important; }   /* what the Advanced gate (v3-advanced.js) takes out is not drawn before it has run: no shift of the search and the foot when it does */
 html[data-ui="v3"]:not([data-v3-advanced]) body #v3-bar #top-menu-btn { display: none; }
 
 /* the head: ONE row, 44 px high, the same in every state (open, folded, a phone's drawer): the toggle first, at x 8 to 52, y 0 to 44, then (open only) the logo and the
@@ -97,8 +80,9 @@ html[data-ui="v3"] #sidebar .v3-wordmark:focus-visible,
 html[data-ui="v3"] #sidebar .v3-side-fold:focus-visible,
 html[data-ui="v3"] #sidebar .v3-nav:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
 
-/* the Screens, and the icon rail's own entries: the first entry is at y 48 (the row's 44 and 4), each 44 px high with 1 px between, and the search box in the slot of the
-   rail's Search icon (the fifth entry's, 44 px from y 183) so the entries of the rail are where the open list's are */
+/* the Screens, and the icon rail's own entry: the first entry is at y 48 (the row's 44 and 4), each 44 px high with 1 px between. The search box is as wide as the
+   entries and 44 px high, 12 px under the last of them and 12 px over what follows; the folded rail's Search icon is moved down the same 12 px, so the magnifier
+   is at one spot open or folded */
 html[data-ui="v3"] #sidebar .v3-screens { display: flex; flex-direction: column; gap: 1px; padding: 4px 8px 0; }
 html[data-ui="v3"] #sidebar .v3-nav {
   display: flex; align-items: center; gap: 12px; box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px;
@@ -107,162 +91,22 @@ html[data-ui="v3"] #sidebar .v3-nav {
 html[data-ui="v3"] #sidebar .v3-nav:hover { background: var(--hover); }
 html[data-ui="v3"] #sidebar .v3-nav[aria-current="page"] { background: var(--v3r-sel-bg); color: var(--v3r-sel-fg); font-weight: 600; }
 html[data-ui="v3"] #sidebar .v3-nav-folded { display: none; }
+html[data-ui="v3"] #sidebar #v3-nav-search { margin-top: calc(12px - 1px); }   /* with the 1 px between entries: 12 px */
 html[data-ui="v3"] #sidebar .v3-ic { flex: none; width: 20px; height: 20px; display: inline-flex; }
 html[data-ui="v3"] #sidebar .v3-ic svg { display: block; }
-html[data-ui="v3"] #sidebar #v3-sec-search { box-sizing: border-box; padding: 0 8px; margin-top: 1px; min-height: 44px; flex: none; display: flex; align-items: center; }
-html[data-ui="v3"] #sidebar #v3-sec-search > * { flex: 1 1 auto; min-width: 0; }
+html[data-ui="v3"] #sidebar #v3-sec-search { box-sizing: border-box; padding: 0 8px; margin: 12px 0; flex: none; }
+/* the front agent's unread count, at the Chat entry's right end (Advanced) */
+html[data-ui="v3"] #sidebar .v3-nav-count {
+  flex: none; margin-left: auto; min-width: 20px; height: 20px; padding: 0 8px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 999px; font-size: 12px; font-weight: 600; line-height: 1; background: var(--v3r-count-bg); color: var(--v3r-count-fg);
+}
+html[data-ui="v3"] #sidebar .v3-nav-count[hidden] { display: none; }
 
-/* the foot: Account, Theme, Language, Advanced, Fleet tools, the version. A tall window shows it whole under the list; a short one scrolls it inside itself */
+/* the foot: Account, Theme, Language, Advanced, Fleet tools, the version, at the bottom. A tall window shows it whole; a short one scrolls it inside itself */
 html[data-ui="v3"] #sidebar .v3-side-foot {
-  flex: 0 1 auto; margin-top: auto; min-height: 88px; display: flex; flex-direction: column; gap: 0; box-sizing: border-box; max-height: 55%; overflow-y: auto; overscroll-behavior: contain;
+  flex: 0 1 auto; margin-top: auto; min-height: 88px; display: flex; flex-direction: column; gap: 0; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain;
   padding: 12px 8px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--v3r-rule);
 }
-
-/* the sessions' rail */
-html[data-ui="v3"] #v3-rail {
-  flex: 1 100 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0 8px 12px; margin-top: -1px;   /* the first row at the Sessions icon's y of the folded rail (the sentence of the title is read by a screen reader only) */
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-html[data-ui="v3"] .v3-rail-title {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
-}
-html[data-ui="v3"] .v3-rail-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  min-height: 44px;
-  padding: 0 12px;
-  border-radius: 8px;
-  font-size: 15px;
-  line-height: 1.2;
-  color: var(--text);
-  text-decoration: none;
-}
-html[data-ui="v3"] .v3-rail-row:hover,
-html[data-ui="v3"] .v3-rail-row:focus-visible { background: var(--hover); outline: none; }
-html[data-ui="v3"] .v3-rail-row:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
-html[data-ui="v3"] .v3-rail-row[aria-current="page"] { background: var(--v3r-sel-bg); color: var(--v3r-sel-fg); font-weight: 600; }
-html[data-ui="v3"] .v3-rail-front { font-weight: 600; }
-html[data-ui="v3"] .v3-rail-asleep .v3-rail-name { color: var(--muted); }
-html[data-ui="v3"] .v3-rail-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-html[data-ui="v3"] .v3-rail-dot,
-html[data-ui="v3"] .v3-rail-any { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--v3r-dot); }
-html[data-ui="v3"] .v3-rail-any[hidden] { display: none; }
-html[data-ui="v3"] .v3-rail-count {
-  flex: none;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 8px;
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 999px;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  background: var(--v3r-count-bg);
-  color: var(--v3r-count-fg);
-}
-
-/* the group: its name and number as one button, the tooltip's button beside it */
-html[data-ui="v3"] .v3-rail-head { display: flex; align-items: center; gap: 2px; margin-top: 4px; }
-html[data-ui="v3"] .v3-rail-others {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  min-height: 44px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  font: inherit;
-  font-size: 15px;
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-html[data-ui="v3"] .v3-rail-others:hover,
-html[data-ui="v3"] .v3-rail-others:focus-visible { background: var(--hover); outline: none; }
-html[data-ui="v3"] .v3-rail-others:focus-visible { outline: 2px solid var(--v3r-ring); outline-offset: -2px; }
-html[data-ui="v3"] .v3-rail-chev {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-right: 2px solid var(--muted);
-  border-bottom: 2px solid var(--muted);
-  transform: rotate(-45deg);
-  transition: transform .12s ease;
-}
-html[data-ui="v3"] .v3-rail-others[aria-expanded="true"] .v3-rail-chev { transform: rotate(45deg); }
-html[data-ui="v3"] .v3-rail-others-l { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-html[data-ui="v3"] .v3-rail-n { flex: none; font-size: 12px; color: var(--muted); }
-html[data-ui="v3"] .v3-rail-list[hidden] { display: none; }
-html[data-ui="v3"] .v3-rail-list { display: flex; flex-direction: column; gap: 2px; }
-@media (prefers-reduced-motion: reduce) {
-  html[data-ui="v3"] .v3-rail-chev { transition: none; }
-}
-
-/* the tooltip's button and its box (opened by a press, never by hover) */
-html[data-ui="v3"] .v3-rail-tip-btn {
-  flex: none;
-  width: 44px;
-  height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  background: none;
-  cursor: pointer;
-}
-html[data-ui="v3"] .v3-rail-q {
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  border: 1px solid var(--v3r-btn-bd);
-  border-radius: 50%;
-  font-size: 12px;
-  line-height: 1;
-  color: var(--v3r-btn-fg);
-}
-html[data-ui="v3"] .v3-rail-tip-btn:focus-visible .v3-rail-q { outline: 2px solid var(--v3r-ring); outline-offset: 2px; }
-html[data-ui="v3"] .v3-rail-tip {
-  position: fixed;
-  z-index: 61;
-  box-sizing: border-box;
-  padding: 8px 12px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--v3r-tip-fg);
-  background: var(--v3r-tip-bg);
-  border: 1px solid var(--v3r-tip-bd);
-  border-radius: 8px;
-  box-shadow: var(--shadow-pop, 0 4px 16px rgba(0, 0, 0, .16));
-  overflow-wrap: anywhere;
-}
-html[data-ui="v3"] .v3-rail-tip[hidden] { display: none; }
 
 /* the bar's two additions: the drawer's button (a phone only) and the label of the open session (advanced, a session other than the front agent) */
 html[data-ui="v3"] #v3-bar #v3-rail-open {
@@ -321,7 +165,7 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-wordmark,
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-lbl,
   html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-sec-search,
-  html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-rail,
+  html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav-count,
   html[data-ui="v3"][data-v3-side="folded"] #sidebar #v3-side-foot { display: none; }
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav { width: 44px; justify-content: center; padding: 0; }
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav-folded { display: flex; }

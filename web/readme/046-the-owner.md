@@ -32,5 +32,5 @@ A working session's row has the same green dot as an idle one (the page does not
 **New session** has no row: `/new`, the page that starts a session through sala's queue (`sala op spawn`), is opened by its address,
 and its Quick session switch (`/side`) is on that page.
 All three are views the Advanced gate holds (`static/v3-advanced.js`): with Advanced off, and so for every account that is not the owner, `/new`, `/side` and `/list`
-are replaced in place by the chat's or the Overview's address. The page's own rows (the front agent and Other sessions in the rail, the Overview) are not
+are replaced in place by the chat's or the Overview's address. The sidebar's Chat and Overview entries are not
 gated. The session list is drawn from `GET /api/sessions`, which the daily page reads too, so it is the page that is the owner's, not that data.

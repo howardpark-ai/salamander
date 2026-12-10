@@ -5,7 +5,7 @@
    rest of it. Short sections, each a small dim title over the one group that holds its rows. In the sidebar a line starts a titled section and every menu row has an
    icon. A title is never said again by its first row. In the sidebar, top to bottom after the Screens:
 
-     (search)    the sidebar's box, #side-q       no title: the box is the row. The same form and input, moved: Ctrl+K and "/" and Enter work as they did
+     (search)    the sidebar's box, #side-q       no title: the box is the row, one bordered field. The same form and input, moved: Ctrl+K and "/" and Enter work as they did
    and in the foot of the sidebar (#v3-side-foot, the last block, pinned to the bottom of a tall window and scrolling with the list in a short one):
      Account     the signed-in email, the display name (a small inline edit), Sign out, Switch account   only where the server has an account source (api/account, account.py); see below
      View        Theme                            one icon button that steps Auto, Light, Dark
@@ -300,7 +300,7 @@
     if (typeof savePrefs === "function") savePrefs({ v3Advanced: adv.checked });
   });
 
-  /* ---- the sidebar: the search box under the Screens (v3-rail.js puts the wordmark and the Screens above it and the session list under it), the foot below
+  /* ---- the sidebar: the search box under the Screens (v3-rail.js puts the wordmark and the Screens above it), the foot below
      everything. The tip box is in the body: the sidebar and the menu both open it, and the sidebar clips what is inside it ---- */
   side.append(sSearch, foot);
   // Advanced is the owner's (owner.py): the server marks the page data-owner="0" for any other account, and then the switch is not in the page at all
