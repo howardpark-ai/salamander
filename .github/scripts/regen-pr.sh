@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # regen-pr.sh: after a merge, open ONE pull request that makes main's generated files what the generator makes (CONTRIBUTING.md, *Generated files*).
-# release.sh runs it once after a release ends "done", detached, on the machine that holds the bot's credential; the PR then goes through main's merge queue
-# like any other (a direct push to main is refused by the ruleset, and a PR opened with the Actions token starts no checks).
+# .github/scripts/after-release.sh runs it once after a release whose deploy changed something, detached, on the machine that holds the bot's credential; the PR
+# then goes through main's merge queue like any other (a direct push to main is refused by the ruleset, and a PR opened with the Actions token starts no checks).
 # On <remote>'s main (or the commit given) it makes a temporary worktree, runs the generator (.github/scripts/regen-generated.sh) there and looks at what changed:
 #   - nothing listed in .github/single-writer-files changed: nothing is made, exit 0 ("regen: nothing to regenerate")
 #   - a path outside the list changed (the generator touched something it should not): nothing is committed or pushed, exit 1
@@ -11,7 +11,7 @@
 # not updated, because a regeneration is a function of main's tree, so the run after that one merges covers whatever main gained since. One that is older was
 # dropped from the queue or forgotten: it is closed with a comment (its branch deleted) and this run opens a fresh one, so a stuck PR never blocks the next.
 # A bot/regen-* branch whose pull request is closed or merged is deleted on every run. It never releases the PR it opens (the release feeder or a person does),
-# and never loops: the release of a regen PR runs it again, finds no difference, and makes nothing.
+# and never loops: after the release of a regen PR it runs again, finds no difference, and makes nothing.
 # Prints one line, `regen: opened PR #N` | `regen: nothing to regenerate` | `regen: skipped: <why>`, and exits 0 (opened, nothing, or skipped for a PR already open) or 1.
 # Usage: bash .github/scripts/regen-pr.sh [<remote> [<main sha>]]     (remote defaults to origin; the sha to the fetched tip of its main)
 #   REGEN_CMD          the generator command, run in the worktree (default `bash .github/scripts/regen-generated.sh`); tests/regenpr.sh sets a stub

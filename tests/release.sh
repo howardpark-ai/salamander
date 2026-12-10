@@ -7,18 +7,22 @@
 # The engine: SALA_TEST_ENGINE_DIR names a stackshot checkout; unset, the commit in tests/release-engine.ref is fetched
 # from GitHub (a public repository, no sign-in) into the temp folder, so CI and a test machine need nothing set up.
 #
+# What follows the deploy (.github/scripts/after-release.sh) is checked here as far as the engine starts it;
+# tests/afterrelease.sh holds what it does.
+#
 # A check marked GAP pins what the engine does NOT do the way release.legacy.sh did (tests/release-legacy.sh holds the
 # old behavior). When the engine gains it and the ref is moved forward, that check fails: rewrite it to the old behavior.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/tests/lib.sh"
 ENGINE_FROM="${SALA_TEST_ENGINE_DIR:-}"
-for v in $(compgen -e | grep -E '^(RELEASE_|DEPLOY_|STACKSHOT_|SALA_(DEPLOY|RELEASE|CODEX|LOG_DIR|CONFIG|STACKSHOT_DIR))'); do unset "$v"; done
+for v in $(compgen -e | grep -E '^(RELEASE_|DEPLOY_|REGEN_|STACKSHOT_|SALA_(DEPLOY|RELEASE|CODEX|LIVE_GUARD|LOG_DIR|CONFIG|STACKSHOT_DIR))'); do unset "$v"; done
 T="$(mktemp -d)"
 HOLDER=""
 trap '[ -z "$HOLDER" ] || kill "$HOLDER" 2>/dev/null; rm -rf "$T"' EXIT
 exec {TLOCK}<"$T"; flock -s "$TLOCK"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
 REAL_GIT="$(command -v git)"; REAL_FLOCK="$(command -v flock)"; export REAL_GIT REAL_FLOCK
+export SALA_WEB_SOCKET="$T/no-web.sock"   # the live check must never reach a real page
 
 # --- the engine ---------------------------------------------------------------------------------------------------------
 if [ -z "$ENGINE_FROM" ]; then
@@ -44,15 +48,25 @@ F = os.environ["FAKE_DIR"]; a = sys.argv[1:]; s = " ".join(a).replace("\n", " ")
 open(F + "/gh.log", "a").write(s + "\n")
 w = json.load(open(F + "/world.json"))
 merged = lambda: os.path.exists(F + "/merged")
+def origin(*c):
+    return subprocess.run([os.environ["REAL_GIT"], "-C", w["origin"], *c], check=True, capture_output=True, text=True).stdout.strip()
+def head():   # moving_head: the PR's branch on origin, which the conflict mend pushes to
+    return origin("rev-parse", "refs/heads/pr") if w.get("moving_head") else w["head"]
 def merge():
-    subprocess.run([os.environ["REAL_GIT"], "-C", w["origin"], "update-ref", "refs/heads/main", w["merge"]], check=True)
+    if w.get("moving_head"):   # the head as it stands, merged into main as it stands
+        h = head()
+        w["merge"] = origin("commit-tree", h + "^{tree}", "-p", origin("rev-parse", "refs/heads/main"), "-p", h, "-m", "Merge pull request #7 from o/pr")
+        json.dump(w, open(F + "/world.json", "w"))
+    origin("update-ref", "refs/heads/main", w["merge"])
     open(F + "/merged", "w").close()
 def out(x):
     print(json.dumps(x)); sys.exit(0)
 def pr_state(entry=None):
     out({"data": {"repository": {"pullRequest": {"state": "MERGED" if merged() else "OPEN", "mergeCommit": {"oid": w["merge"]} if merged() else None, "mergeQueueEntry": entry}}}})
 if a[:2] == ["pr", "view"]:
-    out({"state": "MERGED" if merged() else "OPEN", "mergeable": w.get("mergeable", "MERGEABLE"), "title": "a change", "headRefName": "pr", "isCrossRepository": False, "headRefOid": w["head"]})
+    mergeable = "CONFLICTING" if w.get("moving_head") and head() == w["head"] else "MERGEABLE"
+    out({"state": "MERGED" if merged() else "OPEN", "mergeable": mergeable, "title": "a change", "headRefName": "pr", "isCrossRepository": False, "headRefOid": head(), "isDraft": False,
+         "mergeCommit": {"oid": w["merge"]} if merged() else None})
 if a[:2] == ["pr", "checks"]:
     out(w.get("checks", [{"name": "gate", "bucket": "pass"}]))
 if a[:2] == ["pr", "merge"]:
@@ -61,10 +75,14 @@ if a[:2] == ["pr", "list"]:
     out([])
 if a[:2] == ["api", "graphql"]:
     if "enqueuePullRequest" in s:
-        if not w.get("removal"): merge()
+        open(F + "/enqueued", "a").write("x")
+        if w.get("removal") and len(open(F + "/enqueued").read()) <= w.get("removals", 99):   # the queue drops it: seen in it once more first
+            if os.path.exists(F + "/seen-in-queue"): os.remove(F + "/seen-in-queue")
+        else: merge()
         out({"data": {"enqueuePullRequest": {"mergeQueueEntry": {"state": "QUEUED", "position": 1}}}})
     if "timelineItems" in s:
-        out({"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": [{"reason": w["removal"], "createdAt": "2099-01-01T00:00:00Z"}]}}}}})
+        group = {"oid": "a" * 40, "parents": {"nodes": [{"oid": w["head"]}]}}   # the merge group GitHub built from the head
+        out({"data": {"repository": {"pullRequest": {"timelineItems": {"nodes": [{"reason": w["removal"], "createdAt": "2099-01-01T00:00:00Z", "beforeCommit": group}]}}}}})
     if 'mergeQueue(branch:"main"){id}' in s:
         out({"data": {"repository": {"mergeQueue": {"id": "Q"} if w.get("queue", True) else None, "pullRequest": {"id": "PR_1"}}}})
     if w.get("removal") and not os.path.exists(F + "/seen-in-queue"):   # in the queue at the first read, gone after it
@@ -72,7 +90,7 @@ if a[:2] == ["api", "graphql"]:
         pr_state({"state": "QUEUED", "position": 1, "enqueuedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
     pr_state()
 if a[:2] == ["run", "list"]:
-    if "--branch main" in s and merged():
+    if "--branch main" in s and merged() and not w.get("no_main_run"):
         out([{"databaseId": 1, "headSha": w["merge"], "status": "completed", "conclusion": w.get("main", "success"), "attempt": 1}])
     out([])
 if a[:2] == ["run", "view"]:
@@ -80,7 +98,13 @@ if a[:2] == ["run", "view"]:
     out({"status": "completed", "conclusion": c, "jobs": [{"databaseId": 11, "name": "changes", "steps": [{"name": n, "conclusion": c} for n in w.get("steps", ["paths"])]}]})
 if a and a[0] == "api":
     if "annotations" in s: out([])
-    if "check-runs" in s: out({"check_runs": []})
+    if "/commits/" + "a" * 40 + "/check-runs" in s:
+        out({"check_runs": [{"name": "suites-shard (1)", "status": "completed", "conclusion": "failure", "details_url": "https://github.com/o/r/actions/runs/555/job/1"}]})
+    if "check-runs" in s:
+        mended = w.get("moving_head") and "/commits/" + head() + "/" in s
+        out({"check_runs": [{"name": "gate", "status": "completed", "conclusion": "success"}] if mended else []})
+    if "actions/runs?head_sha=" in s: out({"total_count": 0})
+    if "matching-refs" in s: out([[]])
     if "git/ref" in s: out({})
 open(F + "/gh.unknown", "a").write(s + "\n"); sys.exit(1)
 PY
@@ -93,6 +117,7 @@ SH
 cat > "$BIN/systemd-run" <<'SH'
 #!/bin/bash
 echo "$*" >> "$FAKE_DIR/systemd-run.log"
+case "$*" in *"--unit after-deploy-"*) printf '%s\0' "$@" > "$FAKE_DIR/after.args" ;; esac
 SH
 cat > "$BIN/systemctl" <<'SH'
 #!/bin/bash
@@ -126,12 +151,13 @@ world() {  # [file the PR changes] [its content]
     "$REAL_GIT" init -q --bare -b main "$ORIGIN"
     "$REAL_GIT" clone -q "$ORIGIN" "$CO" 2>/dev/null
     mkdir -p "$CO/lib" "$CO/.github/scripts"
-    cp "$ROOT/release.sh" "$ROOT/release.toml" "$ROOT/deploy.sh" "$CO/"; cp "$ROOT/lib/webunits.sh" "$CO/lib/"
+    cp "$ROOT/release.sh" "$ROOT/release.toml" "$ROOT/deploy.sh" "$CO/"; cp "$ROOT/lib/webunits.sh" "$ROOT/lib/stackshot-path.sh" "$CO/lib/"
+    cp "$ROOT/.github/scripts/after-release.sh" "$ROOT/.github/scripts/fastlane.py" "$CO/.github/scripts/"; cp "$ROOT/.github/single-writer-files" "$CO/.github/"
     printf '#!/usr/bin/env bash\ntouch "$FAKE_DIR/regen-ran"\n' > "$CO/.github/scripts/regen-pr.sh"; chmod +x "$CO/.github/scripts/regen-pr.sh"
     "$REAL_GIT" -C "$CO" add -A; "$REAL_GIT" -C "$CO" commit -qm base; "$REAL_GIT" -C "$CO" push -q origin HEAD:main
     BASE="$("$REAL_GIT" -C "$CO" rev-parse HEAD)"
     "$REAL_GIT" -C "$CO" checkout -q -b pr
-    printf '%s\n' "${2:-a change}" > "$CO/${1:-note.txt}"; chmod +x "$CO/${1:-note.txt}"
+    mkdir -p "$(dirname "$CO/${1:-note.txt}")"; printf '%s\n' "${2:-a change}" > "$CO/${1:-note.txt}"; chmod +x "$CO/${1:-note.txt}"
     "$REAL_GIT" -C "$CO" add -A; "$REAL_GIT" -C "$CO" commit -qm change
     HEADSHA="$("$REAL_GIT" -C "$CO" rev-parse HEAD)"
     "$REAL_GIT" -C "$CO" checkout -q main; "$REAL_GIT" -C "$CO" merge -q --no-ff pr -m "Merge pull request #7 from o/pr"
@@ -148,6 +174,21 @@ PY
 release() {  # arguments of ./release.sh → $out, $rc
     out="$(env SALA_STACKSHOT_DIR="$ENGINE" RELEASE_POLL_PR=1 RELEASE_POLL_MAIN=1 RELEASE_POLL_QUEUE=1 RELEASE_WAIT_CHECKS=3 RELEASE_WAIT_STEPS=1 \
         RELEASE_GH_TTL=0 RELEASE_QUEUE_GRACE=2 RELEASE_SWEEP_QUEUE="${SWEEP-}" bash "$CO/release.sh" "$@" 2>&1)"; rc=$?
+}
+conflict() {  # <file>: a world where the PR and a later commit on main both write <file>; the PR's branch is on origin, where a mend pushes
+    world "$1" "from the pr"
+    "$REAL_GIT" -C "$CO" push -q origin "$HEADSHA:refs/heads/pr" "$HEADSHA:refs/pull/7/head"
+    "$REAL_GIT" -C "$CO" checkout -q -b moved "$BASE"; mkdir -p "$(dirname "$CO/$1")"; printf 'from main\n' > "$CO/$1"
+    "$REAL_GIT" -C "$CO" add -A; "$REAL_GIT" -C "$CO" commit -qm moved; "$REAL_GIT" -C "$CO" push -q origin moved:main; "$REAL_GIT" -C "$CO" checkout -q main
+    set_world '{"moving_head": true}'
+}
+run_after() {  # the unit the engine asked systemd-run for after the deploy, run as systemd would run it → $out, $rc
+    local -a args=() envs=(); local i
+    mapfile -d '' -t args < "$FAKE_DIR/after.args"
+    for i in "${!args[@]}"; do
+        case "${args[i]}" in --setenv=*=*) envs+=("${args[i]#--setenv=}") ;; */release.sh) break ;; esac
+    done
+    out="$(cd "$CO" && env "${envs[@]}" SALA_STACKSHOT_DIR="$ENGINE" "${args[@]:i}" 2>&1)"; rc=$?
 }
 head_of() { "$REAL_GIT" -C "$CO" rev-parse HEAD; }
 log() { cat "$FAKE_DIR/$1.log" 2>/dev/null; }
@@ -167,7 +208,9 @@ out="$(bash "$CO/release.sh" --status 2>&1)"; rc=$?
 echo "== release.toml: the engine reads it, with this repository's names and numbers"
 cfg="$(python3 -I "$ENGINE/tools/release_config.py" "$ROOT" 2>&1)"; rc=$?
 for want in repo.unit_prefix=salamander-release- repo.tests_check=gate repo.main_step= report.to=projects/salamander wait.checks_s=2700 wait.queue_s=7200 wait.lock_s=900 review.codex=true deploy.check_cmd= \
-    "deploy.rollback_cmd=./deploy.sh --rollback" "deploy.env=SALA_DEPLOY_LOCK_WAIT=900 SALA_RELEASE_RUN=1" deploy.hold_until_resume=true; do
+    "deploy.rollback_cmd=./deploy.sh --rollback" "deploy.env=SALA_DEPLOY_LOCK_WAIT=900 SALA_RELEASE_RUN=1" deploy.hold_until_resume=true \
+    merge.retry_failed_checks=true snapshot_mend.enabled=true snapshot_mend.list=.github/single-writer-files "deploy.after_cmd=bash .github/scripts/after-release.sh" \
+    wait.no_checks_grace_s=120 report.quiet_unchanged=true; do
     grep -qxF -- "$want" <<<"$cfg" && ok "release.toml: $want" || bad "release.toml lacks $want: rc=$rc $cfg"
 done
 required="$(sed -n '/^  gate:/,$p' "$ROOT/.github/workflows/tests.yml" | head -1)"
@@ -193,9 +236,12 @@ has "$(log gh)" "api -X DELETE repos/o/r/git/refs/heads/pr" && ok "the head bran
 has "$(log systemd-run)" "--unit salamander-codex-review-7-" && has "$(log systemd-run)" "codex-review o/r 7" && ok "the second-model review starts in its own unit" || bad "codex review: $(log systemd-run)"
 [ "$(cat "$LOGS/last-good" 2>/dev/null)" = "$MERGE" ] && [ -s "$LOGS/pr-7.log" ] && ok "log pr-7.log and the last good commit in the state folder" || bad "state: $(ls "$LOGS")"
 ! has "$(log client)" "step results never arrived" && ! has "$out" "filled in its step results" && ok "main's green run is the verdict: no wait for a named step, nothing reported as unread" || bad "main watch: $(log client) $out"
-[ ! -e "$FAKE_DIR/regen-ran" ] && ok "GAP regen: .github/scripts/regen-pr.sh is not run after the release" || bad "regen ran"
+has "$(log systemd-run)" "--unit after-deploy-salamander-release-7-" && has "$(log systemd-run)" "--setenv=RELEASE_PR=7 --setenv=RELEASE_COMMIT=$MERGE --setenv=RELEASE_CHANGED=${BASE:0:7}..${MERGE:0:7}" \
+    && [ ! -e "$FAKE_DIR/regen-ran" ] && ok "after the deploy: a unit of its own, told the PR, the commit and what changed; the release does not run it itself" || bad "after unit: $(log systemd-run)"
 release --status 7
 [ "$rc" = 0 ] && has "$out" "unit salamander-release-7: finished" && has "$out" "done:" && ok "--status 7: the unit's state and the log's tail" || bad "status: rc=$rc $out"
+run_after
+[ "$rc" = 0 ] && has "$out" "live guard:" && [ -e "$FAKE_DIR/regen-ran" ] && ok "that unit runs after-release.sh in the checkout: the live check, then regen-pr.sh" || bad "after run: rc=$rc $out"
 
 echo "== the checks"
 world; set_world '{"checks": [{"name": "gate", "bucket": "fail"}]}'; release --run 7
@@ -213,24 +259,55 @@ world; set_world '{"queue": false}'; release --run 7
 printf '#!/usr/bin/env python3\nimport os, sys\nopen(os.environ["FAKE_DIR"] + "/sweep.log", "a").write(" ".join(sys.argv[1:]) + "\\n")\n' > "$T/sweep.py"; chmod +x "$T/sweep.py"
 world; SWEEP="$T/sweep.py" release --run 7
 [ "$rc" = 0 ] && [ -s "$FAKE_DIR/sweep.log" ] && ok "runs the queue has dropped are swept after the enqueue" || bad "sweep: rc=$rc $out"
+
+echo "== a PR the queue drops for failed checks is queued once more"
+world; set_world '{"removal": "failed_checks", "removals": 1}'; release --run 7
+[ "$rc" = 0 ] && [ "$(enqueues)" = 2 ] && [ "$(head_of)" = "$MERGE" ] && ok "dropped once: queued again, merged and deployed" || bad "retry: rc=$rc enqueues=$(enqueues) $out"
+has "$(log client)" "queued twice: the first merge group failed its required checks (run 555, failed jobs: suites-shard (1))" && ok "the report names the run that failed the first time" || bad "retry report: $(log client)"
 world; set_world '{"removal": "failed_checks"}'; release --run 7
-[ "$rc" = 1 ] && has "$out" "FAILED at merge queue: removed from the merge queue: the merge group failed its required checks" && [ "$(enqueues)" = 1 ] && [ "$(head_of)" = "$BASE" ] \
-    && ok "GAP retry: removed for failed checks, the release fails at once (enqueued once, never again)" || bad "removal: rc=$rc enqueues=$(enqueues) $out"
-world; set_world '{"mergeable": "CONFLICTING"}'; release --run 7
-[ "$rc" = 1 ] && has "$out" "CONFLICTING" && [ "$(enqueues)" = 0 ] && ok "GAP mend: a conflict fails the release; generated files are not regenerated" || bad "conflict: rc=$rc $out"
+[ "$rc" = 1 ] && [ "$(enqueues)" = 2 ] && has "$out" "twice, the second time after the one retry" && [ "$(head_of)" = "$BASE" ] && ok "dropped again: the release fails, never a third enqueue" || bad "twice: rc=$rc enqueues=$(enqueues) $out"
+world; set_world '{"removal": "manual"}'; release --run 7
+[ "$rc" = 1 ] && [ "$(enqueues)" = 1 ] && has "$out" "FAILED at merge queue" && ok "dropped for any other reason: not queued again" || bad "other removal: rc=$rc enqueues=$(enqueues) $out"
+
+echo "== a conflict with main"
+conflict docs/subcommands.md; release --run 7; pushed="$("$REAL_GIT" -C "$ORIGIN" rev-parse refs/heads/pr)"
+[ "$rc" = 0 ] && [ "$pushed" != "$HEADSHA" ] && [ "$("$REAL_GIT" -C "$ORIGIN" show "$pushed:docs/subcommands.md")" = "from main" ] && ok "in a generated file alone: a merge of main with main's copy is pushed to the PR branch" || bad "mend: rc=$rc $out"
+[ "$(cat "$CO/docs/subcommands.md" 2>/dev/null)" = "from main" ] && has "$(log client)" "a merge conflict in generated files was mended" && ok "the release goes on: merged, deployed, and the report says it was mended" || bad "mended release: $(log client) $out"
+conflict note.txt; release --run 7
+[ "$rc" = 1 ] && has "$out" "the conflict is not only generated files: note.txt" && has "$out" "FAILED at mergeable" && [ "$(enqueues)" = 0 ] && [ "$("$REAL_GIT" -C "$ORIGIN" rev-parse refs/heads/pr)" = "$HEADSHA" ] \
+    && ok "in a hand-written file: the release fails, the file is named in the log, nothing is pushed" || bad "conflict: rc=$rc $out"
 
 echo "== an already merged PR"
 world; "$REAL_GIT" -C "$ORIGIN" update-ref refs/heads/main "$MERGE"; touch "$FAKE_DIR/merged"; release --run 7
 [ "$rc" = 0 ] && [ "$(enqueues)" = 0 ] && ! has "$(log gh)" "pr merge" && [ "$(head_of)" = "$MERGE" ] && ok "merged already: not merged again, deployed" || bad "merged: rc=$rc $out"
-: > "$FAKE_DIR/client.log"; release --run 7
-[ "$rc" = 0 ] && has "$(log client)" "merged and already live" && ok "GAP report: a release that changes nothing still sends a report" || bad "already live: rc=$rc $(log client)"
+: > "$FAKE_DIR/client.log"; rm -f "$FAKE_DIR/after.args" "$FAKE_DIR/regen-ran"; release --run 7
+[ "$rc" = 0 ] && has "$out" "no message: the deploy changed nothing" && ! has "$(log client)" "message projects/salamander" && ok "a release that changes nothing sends no message" || bad "already live: rc=$rc $(log client) $out"
+run_after
+[ "$rc" = 0 ] && has "$out" "no live check, no regeneration" && [ ! -e "$FAKE_DIR/regen-ran" ] && ok "and what follows a deploy does nothing then" || bad "after nothing: rc=$rc $out $(log systemd-run)"
 
-echo "== verbs release.legacy.sh had"
-world
-for a in "--merged 7" "--sweep-queue" "--live-guard HEAD"; do
-    release $a
-    [ "$rc" = 2 ] && has "$out" "usage: release.sh <pr>" && [ ! -e "$FAKE_DIR/systemd-run.log" ] && ok "GAP verbs: $a is refused with the usage line, nothing started" || bad "$a: rc=$rc $out"
-done
+echo "== --merged <pr>"
+world; release --merged 7
+[ "$rc" = 0 ] && has "$(log systemd-run)" "--unit salamander-release-7 " && has "$(log systemd-run)" "--repo $CO --run --merged 7" && ok "--merged 7 starts the release's unit" || bad "--merged: rc=$rc $out"
+release --run --merged 7
+[ "$rc" = 1 ] && has "$out" "the PR is OPEN, not merged" && [ "$(enqueues)" = 0 ] && [ "$(head_of)" = "$BASE" ] && ok "an open PR is refused: nothing merged or deployed" || bad "--merged open: rc=$rc $out"
+world; "$REAL_GIT" -C "$ORIGIN" update-ref refs/heads/main "$MERGE"; touch "$FAKE_DIR/merged"; release --run --merged 7
+[ "$rc" = 0 ] && [ "$(enqueues)" = 0 ] && [ "$(head_of)" = "$MERGE" ] && ok "a merged one is deployed" || bad "--merged merged: rc=$rc $out"
+
+echo "== a merge commit no workflow ran on"
+world; "$REAL_GIT" -C "$ORIGIN" update-ref refs/heads/main "$MERGE"; touch "$FAKE_DIR/merged"; set_world '{"no_main_run": true}'
+# the test cannot wait the 120 s: its copy of release.toml says 2, hidden from deploy.sh's drift check
+sed -i 's/^no_checks_grace_s = 120/no_checks_grace_s = 2/' "$CO/release.toml"; "$REAL_GIT" -C "$CO" update-index --assume-unchanged release.toml
+release --run 7
+[ "$rc" = 0 ] && has "$(log client)" "no workflow ran on the merge commit ${MERGE:0:7}" && [ "$(head_of)" = "$MERGE" ] && ok "after the grace there is nothing to wait for: deployed, and the report says no test ran" || bad "no run: rc=$rc $(log client) $out"
+
+echo "== the commands the engine does not have"
+world; release --sweep-queue --dry-run
+[ "$rc" = 0 ] && has "$(log gh)" "run list --repo o/r --event merge_group" && [ ! -e "$FAKE_DIR/systemd-run.log" ] && ok "--sweep-queue --dry-run: the engine's sweep tool, on this repository" || bad "sweep verb: rc=$rc $out"
+release --live-guard --dry-run "$MERGE"
+[ "$rc" = 0 ] && has "$out" "live guard: the checkout no longer contains ${MERGE:0:7}, skipped" && [ ! -e "$FAKE_DIR/systemd-run.log" ] && ok "--live-guard: this repository's live check, no unit" || bad "live-guard verb: rc=$rc $out"
+release --help
+has "$out" "./release.sh --merged <pr>" && has "$out" "./release.sh --sweep-queue [--dry-run]" && has "$out" "./release.sh --live-guard [--dry-run] <merge commit> [<pr>]" && has "$out" "the engine, stackshot release.sh" \
+    && [ ! -e "$FAKE_DIR/systemd-run.log" ] && ok "--help: this repository's commands, then the engine's help" || bad "help: rc=$rc $out"
 
 echo "== the deploy waits for a recycle to let go of its lock"
 world install.sh $'#!/usr/bin/env bash\necho "${SALA_RELEASE_RUN-unset}" > "$FAKE_DIR/release-run"'

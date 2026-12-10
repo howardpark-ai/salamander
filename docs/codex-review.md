@@ -55,13 +55,13 @@ Codex signs in through a ChatGPT seat (`CODEX_HOME=~/.config/codex codex login`)
 ## How a release starts it
 
 `release.sh` runs inside a transient user unit, and systemd ends a unit's whole cgroup when its main process exits, which would cut a review that outlives the release. So the review gets a unit of its own,
-`salamander-codex-review-<pr>-<time>`, with its output in `<state>/releases/codex-review-pr-<pr>.log`; with no user manager it is started with `setsid nohup` instead. One release-log line says it was started or why not.
+`salamander-codex-review-<pr>-<time>`, with its output in `<state>/releases/codex-review-<pr>.log`; with no user manager it is started with `setsid nohup` instead. One release-log line says it was started or why not.
 Neither a failed start nor a failing review can change what `release.sh` does or returns.
 
 ## The trial, and turning it off
 
 The trial runs for two weeks. Its question is whether the second opinion finds what the other reviews do not. To stop it, set `SALA_CODEX_REVIEW=off` in `~/.config/salamander/config`: a release still starts the verb, which logs
-`SALA_CODEX_REVIEW=off` and does nothing. To end it for good, remove the call in `release.sh` (`codex_review_start`) and the verb.
+`SALA_CODEX_REVIEW=off` and does nothing. To end it for good, set `[review] codex = false` in `release.toml` and remove the verb.
 
 ## What this does not protect against
 

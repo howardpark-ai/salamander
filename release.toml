@@ -12,6 +12,7 @@ main_step = ""                                   # main's run has no one step th
 [report]
 to = "projects/salamander"
 client = ""                                      # "" = the stackshot client of the engine's checkout
+quiet_unchanged = true                           # a release that changed nothing sends no message (a failure always does)
 
 [wait]
 checks_s = 2700
@@ -20,11 +21,13 @@ queue_s = 7200
 orphan_queued_s = 1800
 runner_wait_s = 1200
 lock_s = 900
+no_checks_grace_s = 120                          # no workflow run on the merge commit after this long: nothing to wait for. Never lower: a run takes a while to appear
 
 [merge]
 mode = "auto"                                    # GitHub's merge queue when main has one, a plain merge when it has none
 start_max = 4                                    # queued releases running at once (release.sh queue)
 host_mq = false
+retry_failed_checks = true                       # a PR the queue dropped for failed checks (most often a flaky test) is queued once more
 
 [review]
 codex = true
@@ -39,12 +42,15 @@ per_batch = true
 ssh = ""                                         # no server box: the deploy is here
 last_good_copy = false
 running_notice = false
+# detached after the deploy: the fast lane's live check and the pull request that regenerates the generated files
+after_cmd = "bash .github/scripts/after-release.sh"
 
 [session]
 enabled = false
 
-[snapshot_mend]
-enabled = false
+[snapshot_mend]                                  # a conflict in generated files alone: main's copies are taken, pushed, and the release goes on
+enabled = true
+list = ".github/single-writer-files"             # read from origin/main
 
 [warm]
 cmd = ""
