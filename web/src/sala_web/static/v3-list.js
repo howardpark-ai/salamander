@@ -15,6 +15,7 @@
   const pane = document.getElementById("list-pane"), rows = document.getElementById("list-rows");
   if (!pane || !rows) return;
   const I = SalaI18n;
+  const ROLE_WORDS = { front: "app.list.roleFront", back: "app.list.roleBack" };
   const TOGGLES = [["list-show-all", "showAll", "#show-back"], ["list-show-sleeping", "showSleeping", "#show-sleeping"], ["list-unread-only", "unreadOnly", null]];
 
   function el(tag, props, ...kids) {
@@ -36,7 +37,7 @@
       // a working row takes the idle dot: this page does not show other sessions' work, and v3-work.css paints a busy dot grey, which reads as asleep
       el("span", { class: "dot " + (asleep ? "sleeping" : dotClass(s.status === "busy" ? "idle" : s.status)), "aria-hidden": "true" }),
       el("span", { class: "v3-list-name", raw: s.name }));
-    if (s.role) a.append(el("span", { class: "v3-list-role", raw: s.role }));
+    if (s.role) a.append(el("span", { class: "v3-list-role", ...(ROLE_WORDS[s.role] ? { text: ROLE_WORDS[s.role] } : { raw: s.role }) }));
     return a;
   }
 

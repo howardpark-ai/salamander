@@ -117,7 +117,8 @@ def test_the_korean_table_has_every_key_with_the_same_placeholders_and_no_englis
 
 
 # words that read the same in both languages (a term both languages keep as it is)
-ALLOWED_SAME: set[str] = {"cron", "Shell", "shell", "Shell (Ctrl+`)"}   # Shell: the feature's name, kept in English on every screen
+ALLOWED_SAME: set[str] = {"cron", "Shell", "shell", "Shell (Ctrl+`)",   # Shell: the feature's name, kept in English on every screen
+                          "front agent", "background agent"}             # the two role names, kept in English beside a Session list row
 
 
 def test_a_key_with_a_count_has_the_plural_forms_each_language_needs():
