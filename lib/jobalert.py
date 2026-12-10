@@ -141,6 +141,10 @@ def project_of(unit):
     return "-"
 
 
+REGISTRY_NOTE = "registry database: not readable"
+ANSWER_CUT = 600   # characters of the server's answer the journal keeps
+
+
 def client_call(kind, unit, host, when, project="-"):
     """The one call to stackshot's client: `client.py <CLIENT_VERBS[kind]> UNIT HOST TIME [PROJECT]` (PROJECT for `failed` only). → (exit code, one line of what it said)."""
     u = uj()
@@ -149,7 +153,10 @@ def client_call(kind, unit, host, when, project="-"):
         return 127, "no stackshot client.py on this box (SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR)"
     p = u.run(u.client_argv() + list(CLIENT_VERBS[kind]) + [unit, host, when] + ([project] if kind == "failed" else []), CLIENT_TIMEOUT)
     # a good call can answer on both streams (the item id on stdout, a note about it on stderr); a failed one says why on stderr
-    return p.returncode, u.one_line(p.stdout + " " + p.stderr if p.returncode == 0 else p.stderr or p.stdout)[:200]
+    said = p.stdout + " " + p.stderr if p.returncode == 0 else p.stderr or p.stdout
+    # the client opens with a harmless note when the registry database is not readable; it would hide the real answer behind the cut
+    said = "\n".join(l for l in str(said or "").splitlines() if not l.lstrip().startswith(REGISTRY_NOTE))
+    return p.returncode, u.one_line(said)[:ANSWER_CUT]
 
 
 def read_marker(unit):
