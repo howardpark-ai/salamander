@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # tests/regenpr.sh: the regeneration pull request (.github/scripts/regen-pr.sh, started by release.sh after a release; CONTRIBUTING.md, *Generated files*).
 # Everything runs in a locked temporary folder against a local bare repository standing for the remote, a stub `gh` on PATH that answers from files and logs
-# every call, and the generator stubbed (REGEN_CMD) except in case 9; no network, nothing of this checkout is written. The release.sh side (the hook is best
-# effort, detached, never changes the result) is in tests/release.sh.
+# every call, and the generator stubbed (REGEN_CMD) except in case 9; no network, nothing of this checkout is written. The release.legacy.sh side (the hook is best
+# effort, detached, never changes the result) is in tests/release-legacy.sh.
 #   1. a listed file differs: ONE branch bot/regen-<short sha>, ONE `gh pr create` (title, body headings, ends `Release: auto`), one commit holding only the changed
 #      listed paths by the neutral identity, pushed plainly (a git shim records the push: no --force, no +refspec), the main branch untouched, no worktree or temp folder left
 #   2. no difference: no branch, no pull request, exit 0
