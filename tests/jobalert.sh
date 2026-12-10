@@ -15,8 +15,9 @@
 #   set-alert  the two lines are written into an existing job's git file (and nothing else), idempotent, a pr repo through a worktree, refusals
 #   with_alert the text function: trailing blank lines, no trailing newline, another OnFailure=, missing sections
 #   retry      a first failure posts nothing, marks `retrying` and schedules one start through systemd-run (a stub that logs its argv; `fire` runs the command it
-#              was given); the second failure posts; a success cancels; no retry for exit 78, a system unit, a unit that is not oneshot, a table line with 0, an
-#              unreadable table, a systemd-run that fails. Every other part of the suite runs with a table that says 0 for every unit, so a failure posts at once.
+#              was given); the second failure posts; a success cancels; a retry that does not run the job, or that sala watch finds without an outcome, posts; no
+#              retry for exit 78, a system unit, a unit that is not oneshot, a table line with 0, an unreadable or malformed table, a systemd-run that fails, no
+#              active watch timer. Every other part of the suite runs with a table that says 0 for every unit, so a failure posts at once.
 # Usage: bash tests/jobalert.sh   (exit 0 = pass; a few seconds). The temporary tree is locked while the suite runs and removed at its end.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd); cd "$ROOT"
@@ -353,6 +354,18 @@ fresh; mkdir "$FLOW"; at_once "a table that cannot be read (a folder)" "job-flow
 fresh; ln -s "$T/nowhere" "$FLOW"; at_once "a table that is a link to nothing" "job-flow.tsv cannot be read: FileNotFoundError"; rm -f "$FLOW"
 fresh; printf '\377\376\000junk\n' > "$FLOW"; at_once "a table that is not UTF-8" "job-flow.tsv cannot be read: UnicodeDecodeError"
 fresh
+
+# a user whose client is named only in ~/.config/salamander/config: the retry and the watch, started with the bare environment a timer gives them, still find it
+CONF=$HOME/.config/salamander/config
+printf 'SALA_STACKSHOT_CLIENT=%s\nexport SALA_JOB_SYSTEMCTL=%s SALA_JOB_SYSTEMD_RUN=%s\n' "$T/bin/client" "$T/bin/systemctl" "$T/bin/systemd-run" > "$CONF"
+as_conf_user() { ( unset SALA_CONFIG SALA_STACKSHOT_CLIENT; "$@" ); }
+bare() { env -i PATH="$PATH" HOME="$HOME" JA_T="$T" "$@"; }
+fire_bare() { local words sets; mapfile -t words < <(sed -n '/^--$/,$p' "$T/run.log" | tail -n +2); mapfile -t sets < <(sed -n 's/^--setenv=//p' "$T/run.log"); bare "${sets[@]}" "${words[@]}"; }
+as_conf_user run_unit $U 1 2> "$T/err"; touch "$T/start.fail"; fire_bare 2>> "$T/err"
+[ "$(cat "$LOG")" = "$POSTED" ] && ok "a client named only in the user's config file: the retry run posts through it" || bad "config client, retry: $(cat "$LOG") / $(cat "$T/err")"
+fresh; as_conf_user run_unit $U 1 2> "$T/err"; age "20 min"; bare XDG_STATE_HOME="$XDG_STATE_HOME" SALA_LOG_DIR="$SALA_LOG_DIR" bash "$ROOT/bin/salamander" watch --job-retries >> "$T/err" 2>&1
+[ "$(cat "$LOG")" = "$POSTED" ] && ok "and so does the watch" || bad "config client, watch: $(cat "$LOG") / $(cat "$T/err")"
+rm -f "$CONF"; fresh
 
 # ---- set-alert ------------------------------------------------------------------------------------------------------------------------------------
 printf '[Unit]\nDescription=old job\nX-Model-Lane=none\nX-Project=projects/example\n\n[Service]\nType=oneshot\nExecStart=%s/hub/scripts/job.sh\n' "$T" > "$T/hub/units/oldjob.service.src"
