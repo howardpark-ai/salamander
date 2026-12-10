@@ -336,7 +336,7 @@ echo "== 10b. a routine recycle skips a pane that relaunched 10 min ago and rela
 reset_sets; : > "$FAKE_LOG"; rm -f "$HOME"/.claude/sessions/*.json
 export SALA_RETRY_EVERY=2 SALA_RETRY_WINDOW=120
 mk ra "$RA"; mk rb "$RB" -e FAKE_STARTED_AT=$((TT-3600)); fake_up ra rb
-export SALA_RECYCLE_REST=9
+export SALA_RECYCLE_REST=40   # a loaded runner can take many seconds to reach the sweep: ra must still be resting then (it is waited for below, up to 160 s)
 out=$("$SALA" recycle --force 2>&1); echo "$out" | grep -q 'recycle started' || bad "recycle did not start: $out"
 waitfor '[ -n "$(post "resting until")" ]' 120 && ok "the left-behind post names ra as resting until a time" || bad "no rest post: $(<"$POSTS"; tail -20 "$RLOG")"
 [ "$(starts "$RB")" = 2 ] && ok "rb (an hour old) was relaunched at once" || bad "rb starts: $(starts "$RB")"

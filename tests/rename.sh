@@ -144,6 +144,9 @@ d = {"schema": 1, "generated": datetime.datetime.now(datetime.timezone.utc).strf
 json.dump(d, open(sys.argv[1], "w"))
 PY
 export SALA_PROJECT_RECORD="$HOME/projects.json" SALA_STACKSHOT_CLIENT="$HOME/fake-client.py"
+# The record is written once at the top; the readers refuse a copy older than 600 s by default, and a loaded runner can take longer than that
+# to reach the later cases (seen in CI). Half an hour keeps the fixture fresh for the whole run; the stale case (d) writes one that is an hour old.
+export SALA_PROJECT_RECORD_MAX_AGE=1800
 unset SALA_AGENT_CHECK SALA_RENAME_SENDER
 mode() { printf '%s\n' "$1" > "$HOME/client-mode"; }
 untouched() { tmux has-session -t "=$1" 2>/dev/null && ! tmux has-session -t "=$2" 2>/dev/null && [ "$(slurp "$MAP")" = "$MAP_BEFORE" ]; }   # <OLD> <NEW>: the rename changed nothing

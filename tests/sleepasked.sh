@@ -11,7 +11,7 @@
 #  - the real asked run (the queue's runner, SALA_OP_ID) of a project the asker is not in: every session asleep together, front agent included, markers written, tmux sessions and
 #    pane-map rows kept; the same run again is "already asleep";
 #  - the asker among the sleepers: the plan says "the asking session sleeps once idle" and still refuses a project that has a session with work in flight; the runner waits
-#    for the asker's turn to end (busy at first, idle 4 s later), then sleeps the whole project with the asker last; an asker that stays busy past SALA_SLEEP_ASKER_WAIT leaves
+#    for the asker's turn to end (busy at first, idle once the verb waits), then sleeps the whole project with the asker last; an asker that stays busy past SALA_SLEEP_ASKER_WAIT leaves
 #    the whole project untouched; a member asking without the queue's runner (no SALA_OP_ID) is refused as before;
 #  - `--only YOU` with the words: a background agent that asks about itself sleeps once idle; a front agent alone is still refused (a front agent sleeps only with its project);
 #  - the queue: `op sleep --project KEY` with no words, with --item or --why, with --only beside it, with a bad key, or twice is refused and queues nothing; the plan names the
@@ -213,10 +213,12 @@ OUT=$(SALA_OP_FROM=sala-test-two-eng "$SALA" sleep --project p-two --asked 2>&1)
 [ "$RC" = 1 ] && has "$OUT" "is one of its sessions and the session this command runs in" && noneasleep $U_TWO && ok "a member asking with no SALA_OP_ID (not the runner): refused, nothing touched" || bad "member real: rc=$RC $OUT"
 
 echo "== the runner waits for the asker's turn to end, then sleeps the whole project with the asker last"
-regstatus two-eng busy; ( sleep 4; regstatus two-eng idle ) &
-OUT=$(SALA_OP_ID=1760000000-7 SALA_OP_FROM=sala-test-two-eng SALA_SLEEP_ASKER_WAIT=30 "$SALA" sleep --project p-two --asked 2>&1); RC=$?
-wait
-[ "$RC" = 0 ] && has "$OUT" "the asking session 'sala-test-two-eng' is still in its turn" && has "$OUT" "project p-two: asleep — 2 session(s): sala-test-two-main sala-test-two-eng" && allasleep $U_TWO && ok "busy at first, idle 4 s later: p-two asleep, asker named last" || bad "asker wait: rc=$RC $OUT"
+# The turn ends when the verb says it is waiting for it (not after a fixed 4 s: a loaded runner can start the verb later than that); the wait is only a cap.
+regstatus two-eng busy
+SALA_OP_ID=1760000000-7 SALA_OP_FROM=sala-test-two-eng SALA_SLEEP_ASKER_WAIT=120 "$SALA" sleep --project p-two --asked > "$HOME/asker.out" 2>&1 & AP=$!
+waitfor 'grep -q "still in its turn" "$HOME/asker.out"' 120; regstatus two-eng idle
+wait "$AP"; RC=$?; OUT=$(<"$HOME/asker.out"); rm -f "$HOME/asker.out"
+[ "$RC" = 0 ] && has "$OUT" "the asking session 'sala-test-two-eng' is still in its turn" && has "$OUT" "project p-two: asleep — 2 session(s): sala-test-two-main sala-test-two-eng" && allasleep $U_TWO && ok "busy at first, idle once the verb waits: p-two asleep, asker named last" || bad "asker wait: rc=$RC $OUT"
 L1=$(grep -n "two-main: asleep" <<< "$OUT" | cut -d: -f1); L2=$(grep -n "two-eng: asleep" <<< "$OUT" | cut -d: -f1)
 [ -n "$L1" ] && [ -n "$L2" ] && [ "$L1" -lt "$L2" ] && ok "the asker's own line comes after the other session's" || bad "order: main line $L1, asker line $L2: $OUT"
 ! hasclaude two-main && ! hasclaude two-eng && ok "both claudes ended" || bad "claudes of p-two still run"
@@ -234,9 +236,10 @@ OUT=$(SALA_OP_PLAN=1 SALA_OP_FROM=sala-test-sol-eng "$SALA" sleep sala-test-sol-
 [ "$RC" = 0 ] && has "$OUT" "the asking session sleeps once idle" && ok "plan: the asker's own sleep says it sleeps once idle" || bad "only plan: rc=$RC $OUT"
 OUT=$(SALA_OP_FROM=sala-test-sol-eng "$SALA" sleep sala-test-sol-eng 2>&1); RC=$?
 [ "$RC" = 1 ] && has "$OUT" "the session this command runs in" && ! asleep 73 && ok "outside the queue's runner it is refused as before" || bad "only raw: rc=$RC $OUT"
-regstatus sol-eng busy; ( sleep 3; regstatus sol-eng idle ) &
-OUT=$(SALA_OP_ID=1760000000-9 SALA_OP_FROM=sala-test-sol-eng SALA_SLEEP_ASKER_WAIT=30 "$SALA" sleep sala-test-sol-eng 2>&1); RC=$?
-wait
+regstatus sol-eng busy
+SALA_OP_ID=1760000000-9 SALA_OP_FROM=sala-test-sol-eng SALA_SLEEP_ASKER_WAIT=120 "$SALA" sleep sala-test-sol-eng > "$HOME/asker.out" 2>&1 & AP=$!
+waitfor 'grep -q "still in its turn" "$HOME/asker.out"' 120; regstatus sol-eng idle
+wait "$AP"; RC=$?; OUT=$(<"$HOME/asker.out"); rm -f "$HOME/asker.out"
 [ "$RC" = 0 ] && has "$OUT" "still in its turn" && has "$OUT" "sala-test-sol-eng: asleep" && asleep 73 && ok "the runner waited for its turn to end, then put it to sleep" || bad "only real: rc=$RC $OUT"
 OUT=$(SALA_OP_PLAN=1 SALA_OP_FROM=sala-test-sol-main "$SALA" sleep sala-test-sol-main --dry-run 2>&1); RC=$?
 [ "$RC" = 1 ] && has "$OUT" "a front agent" && has "$OUT" "sala op sleep --project KEY" && ok "a front agent asking about itself alone: refused, the line points at its whole project" || bad "front alone: rc=$RC $OUT"
