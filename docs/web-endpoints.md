@@ -261,6 +261,10 @@ none itself):
   POST /api/upload                raw body -> stored under uploads/: an image (Content-Type image/png|jpeg|gif|webp) under a
                                   random name; any other file (?name=<its name>) streamed to disk, 500 MB at most, as
                                   uploads/<random folder>/<its name made safe> -> {"ok", "name", "path", ...}
+  POST /api/call-record           the owner's only. A phone app's record of a voice call, a zip (Content-Type application/zip,
+                                  500 MB at most) -> stored 0600 under <sala's state dir>/call-records/ as
+                                  call-<time received, UTC>-<digest of its contents>.zip -> {"ok", "name"}; the same record
+                                  sent again answers with the name it already has
   POST /api/s/<pid>/send          {"text", "uploads": [names, as /api/upload returned them]} -> paste the stored paths and
                                   the text into the pane, then Enter (with a dialog
                                   open: an option number or "esc" is sent as that one key)
