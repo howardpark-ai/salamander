@@ -26,7 +26,7 @@ from sala_web import chatthread as CTH
 from sala_web import chatturns as CT
 from sala_web import chatunread as CU
 from test_chat_causal import ASK, NAME, OTHER, OWNER, World, task
-from test_strip_facts import T0, assistant, say, use, user
+from test_strip_facts import T0, assistant, peer, say, use, user
 
 FIRST = "The first agent found a slow test."
 SECOND = "The second agent found a slow fixture."
@@ -149,3 +149,34 @@ def test_a_held_marked_reply_is_not_the_last_message_and_not_unread(w):
     draw = CC.draw(w.path, OWNER, state_dir=w.state)
     assert CT.last_message(turns(w), OWNER, None, draw)["turn"].uuid == "h2"      # Lima (a reply of the turn h2 started), not the held reply
     assert CU.count_since(w.path, OWNER, int((T0 + 25) * 1000), True, draw=draw) == 0
+
+
+# ---------- a marked reply of a turn that digests no row is held too ----------
+
+def peer_replies(n: int, with_rows: bool = True):
+    """His last message is answered (Lima, an answer); then `n` peer messages arrive, each starts a turn that digests no row's notice, and each is answered with a
+    marked `[answer]` reply (a session that writes the mark on every reply it addresses to him)."""
+    head = after_his_message(marked("the second agent is done")) if with_rows else [user("h2", 20, OTHER), assistant("a3", 21, say("Lima."))]
+    more = [x for i in range(n) for x in (peer(f"p{i}", 40 + 10 * i, "", f"news {i}"), assistant(f"q{i}", 41 + 10 * i, say(marked(f"Reply {i}."))))]
+    return [*head, *more]
+
+
+@pytest.mark.parametrize("with_rows", [True, False])
+def test_marked_replies_of_peer_turns_after_his_last_message_are_held_and_a_page_open_draws_none(w, with_rows):
+    w.lines(*peer_replies(3, with_rows))
+    for _ in range(3):                                    # the page opens (and opens again after a reload): every cache cold, the thread read from the file
+        cold()
+        assert not any(f"Reply {i}." in w.texts() for i in range(3))
+    queue = [g for g in CC.held(w.path, OWNER, w.state) if g & {"q0", "q1", "q2"}]
+    assert queue == [frozenset({"q0"}), frozenset({"q1"}), frozenset({"q2"})]
+    assert not CC.drawable(w.path, OWNER, w.state) & {"q0", "q1", "q2"}
+
+
+def test_held_marked_replies_of_peer_turns_draw_in_file_order_when_he_types_next(w):
+    w.lines(*peer_replies(2), user("h3", 90, "thanks"), assistant("a4", 91, say("You are welcome.")))
+    assert w.texts()[-4:] == ["Reply 0.", "Reply 1.", "thanks", "You are welcome."]
+
+
+def test_the_urgent_mark_of_a_peer_turn_still_draws_at_once(w):
+    w.lines(*peer_replies(1), peer("pu", 80, "", "build"), assistant("qu", 81, say(marked("the build is down", "urgent: "))))
+    assert w.texts()[-1] == "the build is down" and "Reply 0." not in w.texts()
