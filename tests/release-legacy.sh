@@ -65,7 +65,7 @@ case "$1 $2" in
     "pr view") if [[ "$*" == *--jq* ]]; then cat "$FAKE_DIR/mergeoid" 2>/dev/null; exit 0; fi   # the merge commit asked for by itself: what the test put in mergeoid (nothing: GitHub names none)
                if [[ "$*" == *isDraft* ]]; then n=$(nth view2); [ -f "$FAKE_DIR/view2.$n.json" ] || n=$(last view2 "$n"); cat "$FAKE_DIR/view2.$n.json"; exit; fi   # the re-read before the one retry of the queue
                if [[ "$*" == *"--json headRefOid,state"* ]]; then printf '{"state":"OPEN","headRefOid":"%s"}\n' "$(git -C "${FAKE_BARE:-/nonexistent}" rev-parse refs/heads/b 2>/dev/null)"; exit; fi   # the conflict mend's wait for the PR head to move: the head of branch b in the fake origin (FAKE_BARE)
-               cat "$FAKE_DIR/view.json"; exit ;;
+               cat "$FAKE_DIR/view.json"; [ ! -f "$FAKE_DIR/view.next.json" ] || mv "$FAKE_DIR/view.next.json" "$FAKE_DIR/view.json"; exit ;;   # view.next.json: what every later ask gets
     "run list") if [[ "$*" == *"--event merge_group "* ]]; then   # the sweep's reads: runs.queued.json / runs.in_progress.json (default []); only the merge_group event is ever asked for
                     st="$*"; st="${st#*--status }"; st="${st%% *}"; [ -e "$FAKE_DIR/runsfail" ] && exit 1; cat "$FAKE_DIR/runs.$st.json" 2>/dev/null || echo '[]'; exit 0; fi
                 echo "gh $1 $2 must not be used" >> "$FAKE_DIR/bad"; exit 1 ;;
@@ -210,6 +210,12 @@ release --run 12
     && ok "open: gh pr merge ran, then deploy.sh, one plain 'merged and deployed' message" || bad "open: rc=$rc calls=$(calls) msgs=$(msgs) $out"
 called "gh api repos/o/r/pulls/12 " && called "gh api repos/o/r/commits/$SHA/check-runs" && [ ! -e "$FAKE_DIR/bad" ] \
     && ok "open: the PR's head commit and that commit's check runs are read through gh api (no gh pr checks)" || bad "open: calls=$(calls) bad=$(cat "$FAKE_DIR/bad" 2>/dev/null)"
+
+echo "== a long pr view answer that says UNKNOWN early: still asked again"
+reset; view OPEN MERGEABLE null; mv "$FAKE_DIR/view.json" "$FAKE_DIR/view.next.json"; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"
+{ echo '{"state":"OPEN","mergeable":"UNKNOWN",'; yes ' ' | head -n 200000; echo '"title":"Fix the thing","headRefName":"b","mergeCommit":null}'; } > "$FAKE_DIR/view.json"   # far more than a pipe holds
+release --run 12
+[ "$rc" = 0 ] && called "gh pr merge 12 " && ok "UNKNOWN is seen however much follows it: asked again, then merged" || bad "long view: rc=$rc ${out:0:600}"
 
 echo "== a deploy that changed nothing sends no message"
 reset; view OPEN MERGEABLE null; prhead 1 "$SHA"; cruns 1 "${PASS3[@]}"; export FAKE_DEPLOY_NOCHANGE=1
@@ -1214,6 +1220,12 @@ lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; lgrun 
 lgb branch -q -D revert/pr-203; lgsetup; git -C "$CO" show "$LIVE^1:$LGF" > "$FAKE_DIR/served.style.css"; echo "https://github.com/o/r/pull/77" > "$FAKE_DIR/prlist"; lgrun --run 203
 [ "$rc" = 0 ] && ! called "pr create" && [[ "$out" == *"an open PR from revert/pr-203 exists already (https://github.com/o/r/pull/77)"* ]] && [ -z "$(lgb for-each-ref refs/heads/revert)" ] \
     && ok "an open PR from the revert branch already exists: nothing pushed or opened" || bad "open pr: rc=$rc $out"
+
+mkchange css 230; lgsetup; cp "$CO/.github/scripts/fastlane.py" "$HOME/fastlane.real.py"
+printf 'print("fast=true")\nprint("css=x\\n" * 200000)\n' > "$CO/.github/scripts/fastlane.py"   # far more than a pipe holds
+lgrun --run 230
+cp "$HOME/fastlane.real.py" "$CO/.github/scripts/fastlane.py"
+[ "$rc" = 0 ] && [[ "$out" == *"live guard: ok"* ]] && [ -e "$FAKE_DIR/curlcalls" ] && ok "a long answer from fastlane.py is still read as fast-lane: the page is checked" || bad "long answer: rc=$rc ${out:0:600}"
 
 mkchange py 204; lgsetup; printf 'stale\n' > "$FAKE_DIR/served.app.py"; lgrun --run 204
 [ "$rc" = 0 ] && [[ "$out" == *"live guard: not a fast-lane change, skipped"* ]] && [ ! -e "$FAKE_DIR/curlcalls" ] && ! called "pr create" && [ "$(nlines "$(msgs)")" = 1 ] && [ "$(lg_left)" = "1 0" ] \

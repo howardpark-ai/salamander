@@ -725,7 +725,8 @@ lg_work() {
     local -a files=() kept=()
     git -C "$HERE" merge-base --is-ancestor "$sha" HEAD 2>/dev/null || { say "live guard: the checkout no longer contains ${sha:0:7}, skipped"; return 0; }
     fl="$(python3 "$HERE/.github/scripts/fastlane.py" "$sha^1" "$sha" 2>&1)" || { say "live guard: fastlane.py could not run, skipped: $(printf '%s' "$fl" | tail -n 1 | cut -c1-200)"; return 0; }
-    printf '%s\n' "$fl" | grep -qx 'fast=true' || { say "live guard: not a fast-lane change, skipped"; return 0; }
+    # not a pipe: under pipefail, grep -q leaving early kills the writer and a match reads as none
+    grep -qx 'fast=true' <<<"$fl" || { say "live guard: not a fast-lane change, skipped"; return 0; }
     mapfile -t files < <(git -C "$HERE" diff --name-only "$sha^1" "$sha" 2>/dev/null | grep -E '^web/src/sala_web/static/([^/]+\.css|i18n-[A-Za-z0-9_-]+\.js)$')
     [ "${#files[@]}" -gt 0 ] || { say "live guard: the fast-lane change touches no stylesheet or i18n file, so nothing live to check"; return 0; }
     for p in "${files[@]}"; do
@@ -774,7 +775,7 @@ run() {
     local view tries=0
     while :; do
         view="$(gh pr view "$pr" --repo "$REPO" --json state,mergeable,title,headRefName,isCrossRepository,mergeCommit 2>&1)" || fail "pr view" "$(echo "$view" | tail -1)"
-        echo "$view" | grep -q '"state":"OPEN"' && echo "$view" | grep -q '"mergeable":"UNKNOWN"' && [ "$tries" -lt 12 ] || break
+        grep -q '"state":"OPEN"' <<<"$view" && grep -q '"mergeable":"UNKNOWN"' <<<"$view" && [ "$tries" -lt 12 ] || break
         tries=$((tries + 1)); sleep 10
     done
     title="$(echo "$view" | python3 -c 'import json,sys; print(json.load(sys.stdin)["title"])')"
