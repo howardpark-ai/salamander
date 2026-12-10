@@ -86,15 +86,17 @@ KEEP_OBSERVED = 20     # lane sightings kept per session
 # spend report script, if the operator keeps one, carries the same table; keep the two in step.
 PRICES = {
     "claude-opus-5-5": (4, 5, 8, 0.20, 20),
+    "claude-fable-5-2": (8, 10, 16, 0.20, 40),
     "claude-fable-5-1": (10, 12.5, 20, 0.25, 50),
     "claude-sonnet-5-5": (2, 2.5, 4, 0.10, 10),
     "claude-opus-5": (5, 6.25, 10, 0.50, 25),
+    "claude-sonnet-5": (2, 2.5, 4, 0.20, 10),
     "claude-haiku-5-5": (0.1, 0.125, 0.2, 0.01, 0.5),
     "claude-haiku-4-5": (1, 1.25, 2, 0.10, 5),
 }
 # The marker the Usage analysis tab prints beside the prices ("as of"). It says when the table was last read against the published price
 # page: whoever checks the prices, or changes a row above, sets it in the same commit. It is not a verification date by itself.
-PRICES_AS_OF = "2026-11-07"
+PRICES_AS_OF = "2026-12-11"
 
 _REGION = re.compile(r"^(?:global|us|eu|apac|jp|au|us-gov)\.")
 _PROVIDER = re.compile(r"^anthropic\.")
