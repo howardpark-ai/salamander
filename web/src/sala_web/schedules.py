@@ -41,6 +41,9 @@ Beside `plain`, `plain_parts` is the same schedule as data (`read_schedule`), wh
 is the job's Korean description from the owner's `job-descriptions.ko.tsv` in sala's config folder (`ko_descriptions`), None when it
 has none.
 
+The answer's `groups` and each timer's `group` come from the owner's `job-groups.tsv` in the same folder (`job_groups`): the headings
+the tab lists the jobs under. With no such file `groups` is [] and the tab is one flat table.
+
 Each timer also carries `project` (its `X-Project=`, the category the tab shows and sorts by; None when the service has none, which is
 flagged `no-project`: the UI holds no table that places a job) and `summary` (its description with a leading "<job name> — " trimmed).
 
@@ -55,6 +58,7 @@ import os
 import re
 import subprocess
 from datetime import datetime, timezone, tzinfo
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Callable
 from urllib.parse import quote
@@ -258,14 +262,18 @@ def summary_of(description: str, name: str) -> str:
     return trimmed.strip() or (description or "").strip()
 
 
+def config_file(name: str) -> str:
+    """A file beside sala's other config files (~/.config/salamander/)."""
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"), "salamander", name)
+
+
 def ko_descriptions() -> dict[str, str]:
     """{job name: its Korean description} from `job-descriptions.ko.tsv` beside sala's other config files (~/.config/salamander/):
     one job a line, `name<TAB>text`, the name without .timer; `#` starts a comment line. The text lives outside this repo because a job
     may come from any other one. No file, or a file that cannot be read, is no descriptions: the page then shows the English one."""
-    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"), "salamander", "job-descriptions.ko.tsv")
     out: dict[str, str] = {}
     try:
-        with open(path, encoding="utf-8-sig") as f:
+        with open(config_file("job-descriptions.ko.tsv"), encoding="utf-8-sig") as f:
             for line in f:
                 name, _, text = line.partition("\t")
                 name = name.strip().removesuffix(".timer")
@@ -274,6 +282,37 @@ def ko_descriptions() -> dict[str, str]:
     except (OSError, UnicodeDecodeError):
         return {}
     return out
+
+
+def job_groups() -> tuple[list[dict], list[tuple[str, str]]]:
+    """The tab's groups from `job-groups.tsv` in sala's config folder, as ([{"title", "title_ko"}] in the order shown,
+    [(job name pattern, group title)] in file order). A line is `@group<TAB>title<TAB>Korean title` (the third field optional; these
+    lines set the order) or `pattern<TAB>title`, a shell pattern on the job's name without .timer; `#` starts a comment line. A group
+    only a rule names comes after the `@group` ones. The names live outside this repo, as the jobs do. No file, a file that cannot
+    be read, or one with no group is ([], [])."""
+    try:
+        with open(config_file("job-groups.tsv"), encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return [], []
+    named: dict[str, str | None] = {}   # title -> Korean title, in the @group lines' order
+    rules: list[tuple[str, str]] = []
+    for line in lines:
+        first, second, third = [*(x.strip() for x in line.split("\t")), "", ""][:3]
+        if not first or first.startswith("#") or not second:
+            continue
+        if first == "@group":
+            named[second] = third or None
+        else:
+            rules.append((first.removesuffix(".timer"), second))
+    for _pattern, title in rules:
+        named.setdefault(title, None)
+    return [{"title": t, "title_ko": ko} for t, ko in named.items()], rules
+
+
+def group_of(name: str, rules: list[tuple[str, str]]) -> str | None:
+    """The group of the first rule whose pattern the job's name matches; None for none."""
+    return next((title for pattern, title in rules if fnmatchcase(name, pattern)), None)
 
 
 # ---- a schedule in plain words ------------------------------------------------------------------------------------------
@@ -935,11 +974,14 @@ def collect(run: Runner = run_cmd, now: float | None = None, render_roots: list[
     repos = Repos(run)
     roots = [str(Path.home() / "stackshot")] if render_roots is None else list(render_roots)
     timers, scopes, packaged = [], {}, 0
+    groups, rules = job_groups()
     for scope in ("user", "system"):
         got = collect_scope(scope, run, repos, roots, now=now)
         scopes[scope] = got is not None
         timers += got[0] if got else []
         packaged += got[1] if got else 0
+    for t in timers:
+        t["group"] = group_of(t["name"].removesuffix(".timer"), rules)
     _rc, cron_text = run(["crontab", "-l"])   # no crontab is a non-zero exit with a message on stderr: stdout is empty then
     cron = parse_crontab(cron_text if _rc == 0 else "")
     by_reason: dict[str, int] = {}
@@ -949,7 +991,7 @@ def collect(run: Runner = run_cmd, now: float | None = None, render_roots: list[
     counts = {"timers": len(timers), "cron": len(cron), "packaged": packaged,
               "flagged": sum(1 for x in [*timers, *cron] if x["flags"]), "byReason": dict(sorted(by_reason.items()))}
     return {"generated": zone_time(now if now is not None else datetime.now(timezone.utc).timestamp()), "timezone": TZ.setting(), "tzLabel": TZ.label(),
-            "timers": timers, "cron": cron, "counts": counts, "scopes": scopes}
+            "timers": timers, "cron": cron, "counts": counts, "scopes": scopes, "groups": groups}
 
 
 class SchedulesCache:
