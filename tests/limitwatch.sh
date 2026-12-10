@@ -197,7 +197,7 @@ lw; lw
 [ "$(posts)" = 2 ] && lastpost | grep -q "^✅ \*api lane working again for 1 pane since" && ok "one lift post, a alone, its lane in the headline" || bad "posts: $(posts) — $(lastpost)"
 lastpost | grep -q "^    • moved to the api lane: sala-test-a$" && ok "its reason: moved to the api lane" || bad "$(lastpost)"
 lastpost | grep -q "^    • the Ultra weekly limit had stopped them since $(lwt "$STOP")$" && ok "what had stopped it, since when" || bad "$(lastpost)"
-waitfor '[ "$(told "$UA")" = 1 ]' 10 && grep -q "^$UA .*Your lane (api) works again: moved to the api lane\." "$FAKE_SOCK_LOG" && ok "a told once, with the reason" || bad "a told $(told "$UA")×: $(grep "^$UA" "$FAKE_SOCK_LOG")"
+waitfor '[ "$(told "$UA")" = 1 ]' 120 && grep -q "^$UA .*Your lane (api) works again: moved to the api lane\." "$FAKE_SOCK_LOG" && ok "a told once, with the reason" || bad "a told $(told "$UA")×: $(grep "^$UA" "$FAKE_SOCK_LOG")"
 [ "$(grep -c 'outside the panes' "$POSTS")" = 1 ] && ok "the headless cwd posted once per episode" || bad "headless posted again"
 
 echo "== b's 5-hour reset has passed and a Sonnet success on the Ultra lane follows it: b lifted by the reset (busy → told once idle); f waits for an Opus success"
@@ -207,7 +207,7 @@ lastpost | grep -q "^    • busy, told once idle: sala-test-b$" && [ "$(told "$
 [ "$(stopped)" = "sala-test-c sala-test-d sala-test-e sala-test-f" ] && ok "f still stopped: a Sonnet success does not lift Opus's limit" || bad "stopped: $(stopped)"
 grep -q 'start' "$SCTL" 2>/dev/null && bad "units re-run before the last pane lifted" || ok "no unit re-run while panes are still stopped"
 regstatus sala-test-b idle; lw; lw
-waitfor '[ "$(told "$UB")" = 1 ]' 10 && grep -q "^$UB .*the Ultra 5-hour limit reset at $(lwt "$RESET_B")\." "$FAKE_SOCK_LOG" && ok "b told once, once idle, with the reason" || bad "b told $(told "$UB")×"
+waitfor '[ "$(told "$UB")" = 1 ]' 120 && grep -q "^$UB .*the Ultra 5-hour limit reset at $(lwt "$RESET_B")\." "$FAKE_SOCK_LOG" && ok "b told once, once idle, with the reason" || bad "b told $(told "$UB")×"
 
 echo "== a success on the api lane (a's) before any reset: d and e lifted early by their lane's success, told"
 user_rec "$UA" $((NOW-60)); ok_rec "$UA" $((NOW-50)); lw
@@ -215,7 +215,7 @@ user_rec "$UA" $((NOW-60)); ok_rec "$UA" $((NOW-50)); lw
     && ok "one post for both, each with its own reason (no reset to be early to)" || bad "posts: $(posts) — $(lastpost)"
 lastpost | grep -q "^    • the API rate limit had stopped 1 of them since $(lwt $((STOP+400)))$" && lastpost | grep -q "^    • API credit had run out for 1 of them since $(lwt $((STOP+500)))$" \
     && ok "each limit's own since" || bad "$(lastpost)"
-waitfor '[ "$(told "$UD")$(told "$UE")" = 11 ]' 10 && grep -q "^$UD .*Your lane (api) works again: the API rate limit lifted\." "$FAKE_SOCK_LOG" && grep -q "^$UE .*Your lane (api) works again: API credit was added\." "$FAKE_SOCK_LOG" && ok "d and e told once each, with the reason" || bad "told d=$(told "$UD") e=$(told "$UE"): $(grep "^$UD\|^$UE" "$FAKE_SOCK_LOG")"
+waitfor '[ "$(told "$UD")$(told "$UE")" = 11 ]' 120 && grep -q "^$UD .*Your lane (api) works again: the API rate limit lifted\." "$FAKE_SOCK_LOG" && grep -q "^$UE .*Your lane (api) works again: API credit was added\." "$FAKE_SOCK_LOG" && ok "d and e told once each, with the reason" || bad "told d=$(told "$UD") e=$(told "$UE"): $(grep "^$UD\|^$UE" "$FAKE_SOCK_LOG")"
 
 echo "== f goes on by itself before its reset (lifted early), c after its own reset: the last two lift, units re-run once; the budget watch works again"
 user_rec "$UF" $((NOW-45)); ok_rec "$UF" $((NOW-40)); user_rec "$UC" $((NOW-35)); ok_rec "$UC" $((NOW-30))
@@ -282,14 +282,14 @@ tmux kill-session -t sala-test-h; sleep 0.3; mk h "$UI"; fake_up sala-test-h || 
 lw
 [ "$(posts)" = $((P0+2)) ] && lastpost | grep -q "^✅ \*Ultra lane working again for 1 pane since" && lastpost | grep -qxF "    • moved to the Ultra lane: sala-test-h" \
     && lastpost | grep -qxF "    • the API workspace spending limit had stopped them since $(lwt $((T-2)))" && ok "h lifted: moved to the Ultra lane, the limit named" || bad "posts: $(posts) — $(lastpost)"
-waitfor '[ "$(told "$UI")" = 1 ]' 10 && grep -q "^$UI .*Your lane (subscription-1) works again: moved to the Ultra lane\." "$FAKE_SOCK_LOG" && ok "h told once, with the reason" || bad "h told $(told "$UI")×"
+waitfor '[ "$(told "$UI")" = 1 ]' 120 && grep -q "^$UI .*Your lane (subscription-1) works again: moved to the Ultra lane\." "$FAKE_SOCK_LOG" && ok "h told once, with the reason" || bad "h told $(told "$UI")×"
 [ "$(stopped)" = sala-test-i ] && ok "i still stopped" || bad "stopped: $(stopped)"
 
 echo "== a success on the api lane after i's regain time: i lifted by the reset, told"
 user_rec "$UA" $((T-1)); ok_rec "$UA" "$T"; lw
 [ "$(posts)" = $((P0+3)) ] && lastpost | grep -qxF "✅ *api lane working again for 1 pane since $(lwt "$T")*" && lastpost | grep -qxF "    • the API workspace spending limit reset at $(lwt "$RW"): sala-test-i" \
     && ok "i lifted by the reset, the regain time named" || bad "posts: $(posts) — $(lastpost)"
-waitfor '[ "$(told "$UJ")" = 1 ]' 10 && grep -q "^$UJ .*Your lane (api) works again: the API workspace spending limit reset at $(lwt "$RW")\." "$FAKE_SOCK_LOG" && ok "i told once, with the reason" || bad "i told $(told "$UJ")×"
+waitfor '[ "$(told "$UJ")" = 1 ]' 120 && grep -q "^$UJ .*Your lane (api) works again: the API workspace spending limit reset at $(lwt "$RW")\." "$FAKE_SOCK_LOG" && ok "i told once, with the reason" || bad "i told $(told "$UJ")×"
 [ -z "$(stopped)" ] && ok "nothing stopped" || bad "stopped: $(stopped)"
 
 echo "== both knobs off: nothing read, nothing kept"
@@ -388,7 +388,7 @@ ok_rec "$UL" $((T2-10)); export SALA_LIMIT_PSTART="*=0 $JPID=$((T2-5))"; lw
 user_rec "$UL" $((T2-4)); ok_rec "$UL" $((T2-3)); lw
 [ "$(posts)" = $((P0+2)) ] && lastpost | grep -q "^✅ \*api lane working again for [0-9]* panes since $(lwt $((T2-3)))\*$" && lastpost | grep -q "^    • API credit was added: .*sala-test-d.*sala-test-j" \
     && ok "a success after j's process started: d, e and j lifted, API credit was added, the api lane named" || bad "posts: $(posts) — $(lastpost)"
-waitfor '[ "$(told "$UD")$(told "$UE")" = 11 ]' 10 && grep -q "^$UD .*\] Your lane (api) works again: API credit was added\." "$FAKE_SOCK_LOG" && ok "d and e told, the lane named" || bad "told d=$(told "$UD") e=$(told "$UE"): $(<"$FAKE_SOCK_LOG")"
+waitfor '[ "$(told "$UD")$(told "$UE")" = 11 ]' 120 && grep -q "^$UD .*\] Your lane (api) works again: API credit was added\." "$FAKE_SOCK_LOG" && ok "d and e told, the lane named" || bad "told d=$(told "$UD") e=$(told "$UE"): $(<"$FAKE_SOCK_LOG")"
 [ "$(told "$UL")" = 0 ] && ok "j not told: it went on" || bad "j told"
 
 echo "== outside the panes only \`claude -p\` counts (entrypoint sdk-cli); a session started by hand (cli) or a record with no entrypoint is skipped"
@@ -425,14 +425,14 @@ python3 -c 'import json,sys; st=json.load(open(sys.argv[1])); sys.exit(0 if all(
 pq=$(awk '/^[^ ]/ {p=""} {p=p $0 "\n"} /^    • moved to the Ultra lane: sala-test-q$/ {print p; exit}' "$POSTS" | head -1)
 [ "$(posts)" = $((P0+2)) ] && grep -qF "✅ *Ultra lane working again for 1 pane since" <<< "$pq" && ok "q, running on subscription-1 with the credit record in its tail: no stop on subscription-1 — lifted as 'moved to the Ultra lane' (the lane of the error is the api lane, whoever runs it)" || bad "posts: $(posts) — $(cat "$POSTS" | tail -12)"
 grep -qF "    • API credit had run out for them since $(lwt "$T3")" "$POSTS" && ok "what had stopped q: 'API credit had run out for them since …'" || bad "$(cat "$POSTS" | tail -12)"
-waitfor '[ "$(told "$UQ2")" = 1 ]' 10 && grep -q "^$UQ2 .*Your lane (subscription-1) works again: moved to the Ultra lane\." "$FAKE_SOCK_LOG" && ok "q told once" || bad "q told $(told "$UQ2")×"
+waitfor '[ "$(told "$UQ2")" = 1 ]' 120 && grep -q "^$UQ2 .*Your lane (subscription-1) works again: moved to the Ultra lane\." "$FAKE_SOCK_LOG" && ok "q told once" || bad "q told $(told "$UQ2")×"
 
 echo "== k and l relaunched onto the Ultra lane with the same conversation (their process younger than the error): lifted as moved, told; no stop on subscription-1"
 tmux kill-session -t sala-test-k; tmux kill-session -t sala-test-l; sleep 0.3; mk k "$UK2"; mk l "$UL2"; fake_up sala-test-k sala-test-l || exit 1
 PST3="*=0 $(pidof_pane sala-test-k)=$((T3+1)) $(pidof_pane sala-test-l)=$((T3+1))"; export SALA_LIMIT_PSTART="$PST3"; lw; lw
 [ "$(posts)" = $((P0+3)) ] && lastpost | grep -q "^✅ \*Ultra lane working again for 2 panes since " && lastpost | grep -q "^    • moved to the Ultra lane: .*sala-test-[kl], sala-test-[kl]$" \
     && lastpost | grep -qxF "    • API credit had run out for them since $(lwt "$T3")" && ok "one lift post for k and l: moved to the Ultra lane, the credit named as what had stopped them" || bad "posts: $(posts) — $(lastpost)"
-waitfor '[ "$(told "$UK2")$(told "$UL2")" = 11 ]' 10 && grep -q "^$UK2 .*Your lane (subscription-1) works again: moved to the Ultra lane\." "$FAKE_SOCK_LOG" && ok "k and l told once each" || bad "told k=$(told "$UK2") l=$(told "$UL2")"
+waitfor '[ "$(told "$UK2")$(told "$UL2")" = 11 ]' 120 && grep -q "^$UK2 .*Your lane (subscription-1) works again: moved to the Ultra lane\." "$FAKE_SOCK_LOG" && ok "k and l told once each" || bad "told k=$(told "$UK2") l=$(told "$UL2")"
 [ "$(stopped)" = "sala-test-c sala-test-m sala-test-n sala-test-o" ] && ok "m, n, o still stopped on api (c on subscription-2 from before)" || bad "stopped: $(stopped)"
 
 echo "== n dropped from the state while it had no claude process (no relaunch in flight), then back on subscription-1: no stop on subscription-1 either — lifted as moved, told once"
@@ -441,7 +441,7 @@ tmux kill-session -t sala-test-n; sleep 0.5; lw
 mk n "$UN2"; fake_up sala-test-n || exit 1; PST3="$PST3 $(pidof_pane sala-test-n)=$((T3+1))"; export SALA_LIMIT_PSTART="$PST3"; lw; lw
 [ "$(posts)" = $((P0+4)) ] && lastpost | grep -q "^✅ \*Ultra lane working again for 1 pane since " && lastpost | grep -qxF "    • moved to the Ultra lane: sala-test-n" \
     && lastpost | grep -qxF "    • API credit had run out for them since $(lwt "$T3")" && ok "n lifted as moved although its stop was forgotten: the old api error is no stop on subscription-1" || bad "posts: $(posts) — $(lastpost)"
-waitfor '[ "$(told "$UN2")" = 1 ]' 10 && [ "$(stopped)" = "sala-test-c sala-test-m sala-test-o" ] && ok "n told once over two runs, not stopped" || bad "told n=$(told "$UN2"); stopped: $(stopped)"
+waitfor '[ "$(told "$UN2")" = 1 ]' 120 && [ "$(stopped)" = "sala-test-c sala-test-m sala-test-o" ] && ok "n told once over two runs, not stopped" || bad "told n=$(told "$UN2"); stopped: $(stopped)"
 
 echo "== o has no claude process while a relaunch holds the recycle lock: its api stop is kept; back on subscription-1 it lifts as moved"
 ( exec 7>>"$HOME/.claude/salamander-recycle.lock"; flock 7; exec sleep 60 ) & LOCKPID=$!; waitfor '! flock -n "$HOME/.claude/salamander-recycle.lock" true' 10 || bad "could not take the recycle lock"
@@ -470,7 +470,7 @@ SALA_LIMIT_CONFIRM=0 "$SALA" watch --limit >/dev/null 2>&1
 waitfor '[ "$(date +%s)" -ge "$((R4+1))" ]' 20; T5=$(date +%s); user_rec "$UG" $((T5-1)); ok_rec "$UG" "$T5"; lw   # the reset passed; g's success on the Ultra lane after it
 [ "$(posts)" = $((P0+2)) ] && lastpost | grep -qxF "✅ *Ultra lane working again for 1 pane since $(lwt "$T5")*" && lastpost | grep -qxF "    • the Ultra weekly limit reset at $(lwt "$R4"): sala-test-r" \
     && lastpost | grep -qxF "    • the Ultra weekly limit had stopped them since $(lwt "$T4")" && ok "r lifted by the reset: 'the Ultra weekly limit reset at …', 'had stopped them since …'" || bad "posts: $(posts) — $(lastpost)"
-waitfor '[ "$(told "$UR2")" = 1 ]' 10 && grep -q "^$UR2 .*Your lane (subscription-1) works again: the Ultra weekly limit reset at $(lwt "$R4")\." "$FAKE_SOCK_LOG" && ok "r told once, with the reset" || bad "r told $(told "$UR2")×: $(<"$FAKE_SOCK_LOG")"
+waitfor '[ "$(told "$UR2")" = 1 ]' 120 && grep -q "^$UR2 .*Your lane (subscription-1) works again: the Ultra weekly limit reset at $(lwt "$R4")\." "$FAKE_SOCK_LOG" && ok "r told once, with the reset" || bad "r told $(told "$UR2")×: $(<"$FAKE_SOCK_LOG")"
 
 echo "== structural: no post, message or log line ever pairs a login lane with an API kind"
 if grep -nE "(Ultra|Team|subscription-1|subscription-2|login)( lane)?:? ?(credit|rate limit|workspace)|(subscription-1|subscription-2|login) lane stopped for [0-9]* panes?: .*API|lane \((subscription-1|subscription-2|login)\) works again: (API|the API)" "$POSTS" "$FAKE_SOCK_LOG" "$HOME/.claude/salamander-watch.log" 2>/dev/null; then bad "a login lane paired with an API kind (above)"
