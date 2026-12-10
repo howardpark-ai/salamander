@@ -231,7 +231,7 @@ unit file that is neither a symlink into a git repo, nor a stackshot-rendered fi
 file of the same name in a repo of the table, or in the repo of the unit's script) or `git-differs` (a plain copy that differs from the git file of its name). It reads files; the only git call is for a regular file's tracked twin, and a hit is
 remembered (`unit-gaps.twin` in the state folder). It mirrors `web/src/sala_web/schedules.py` (the Schedules tab flags the same).
 `--post` opens each gap as **one board item**, `client.py post job-gap open <timer> <code> --repo <owner/name> --detail "<the gap, the
-files and the fix, one line of at most 600 characters>" --sender sala-unit-gaps`, which prints the item's id (`docs/stackshot-contracts.md`, interface 26). `--repo` is the GitHub owner/name of the repo that owns the unit's script, the
+files and the fix, one line of at most 600 characters>" --sender sala-unit-gaps --project <page>`, which prints the item's id (`docs/stackshot-contracts.md`, interface 26). `--project` is the table's `project` column for that repo (it picks the board that holds the project, so the item is not filed on a machine's own board when the project is on another; a repo with no project there sends no `--project`; a `clear` takes none). `--repo` is the GitHub owner/name of the repo that owns the unit's script, the
 table's last column (`github`; a script in no repo of the table
 → the `*` row, else the `SALA_JOB_GITHUB` setting; both empty = the gap is not posted, and `sala job check` says so; stackshot refuses a repo it does not list). **The mover is stackshot's to set**: the
 builder of that repo's project (the table's `builder` column is what `sala job check` shows, not what is sent). A gap is opened once, deduped

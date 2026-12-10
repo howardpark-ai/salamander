@@ -505,13 +505,17 @@ def client_has_job_gap():
 
 
 def board_open(g):
-    """The one call that gives a gap to the board: `client.py post job-gap open <timer> <code> --repo <owner/name> --detail <text> --sender sala-unit-gaps`
-    (docs/stackshot-contracts.md, interface 26). One open item per timer + code; a repeat prints the same id; the mover is the
-    builder of the project that owns the repo, set by stackshot. Returns (exit code, item id, stderr)."""
+    """The one call that gives a gap to the board: `client.py post job-gap open <timer> <code> --repo <owner/name> --detail <text> --sender sala-unit-gaps
+    [--project <page>]` (docs/stackshot-contracts.md, interface 26). One open item per timer + code; a repeat prints the same id; the mover is the
+    builder of the project that owns the repo, set by stackshot. --project is the repo's project page (the table's project column): the client reads it
+    only to pick the board that holds the project; a repo with no project page sends none (the call goes to the machine's own board, as before).
+    Returns (exit code, item id, stderr)."""
     argv = client_argv()
     if not argv or not os.path.isfile(client_path()):
         return 127, "", ""
-    p = run(argv + ["post", "job-gap", "open", g["unit"], g["code"], "--repo", g["github"], "--detail", gap_detail(g), "--sender", SENDER], 20)
+    project = (g.get("project") or "").strip()
+    p = run(argv + ["post", "job-gap", "open", g["unit"], g["code"], "--repo", g["github"], "--detail", gap_detail(g), "--sender", SENDER]
+            + (["--project", project] if project else []), 20)
     out = p.stdout.strip().splitlines()
     return p.returncode, (out[0].strip() if out else ""), p.stderr.strip()
 
