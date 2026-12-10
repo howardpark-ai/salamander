@@ -110,6 +110,69 @@ def at(origin: str, item: str, path: str) -> dict:
     return {"origin": origin, "item": item, "page": origin + path}
 
 
+# Each screen's frame, made by the module's own functions over a page that holds only what they touch: the strip's row opened, a card under a reply, the
+# item sheet's frame, and the row's frame loaded again for a changed question.
+SCREENS = r"""
+const fs = require('fs');
+const made = [], heard = {}, BOARD = process.argv[2];
+function node(tag, props) {
+  const attrs = {}, on = {}, kids = {};
+  const n = { tag, attrs, on, style: { setProperty() {}, removeProperty() {} }, children: [], hidden: false, isConnected: true,
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute(k, v) { attrs[k] = String(v); }, getAttribute: (k) => (k in attrs ? attrs[k] : null), removeAttribute(k) { delete attrs[k]; },
+    addEventListener(k, f) { on[k] = f; }, append() {}, replaceChildren() {}, replaceWith() {}, remove() {}, insertBefore() {},
+    querySelector: (s) => (kids[s] = kids[s] || node('div')), closest: () => null, contains: () => false, getClientRects: () => [] };
+  n.wline = tag === 'li' ? node('div') : null;
+  if (tag === 'iframe') { n.contentWindow = { postMessage() {}, location: { replace(u) { n.reloadedTo = u; } } }; }
+  for (const [k, v] of Object.entries(props || {})) attrs[k] = String(v);
+  made.push(n);
+  return n;
+}
+globalThis.window = { addEventListener: (k, f) => { heard[k] = f; } };
+globalThis.document = { documentElement: node('html'), body: node('body'), addEventListener() {}, activeElement: null };
+globalThis.el = (tag, props) => node(tag, props);
+globalThis.tx = () => ({});
+globalThis.tl = (k) => k;
+globalThis.SalaI18n = { lang: 'en' };
+globalThis.state = { tab: 'other' };
+globalThis.chatScroll = { pinned: false };
+const paneNode = node('div');
+globalThis.pane = () => paneNode;
+globalThis.$ = () => node('div');
+globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
+globalThis.MutationObserver = globalThis.ResizeObserver = class { observe() {} };
+globalThis.requestAnimationFrame = () => 1;
+globalThis.setTimeout = () => 0;
+eval(fs.readFileSync(process.argv[1], 'utf8'));
+const A = window.SalaAnswerFrame;
+const frames = () => made.filter((n) => n.tag === 'iframe');
+const newest = () => frames()[frames().length - 1];
+const out = {};
+
+A.strip(node('ul'), [{ id: 'item#7', subject: 'Pick a venue', url: BOARD + '/items/7' }], () => node('li'));
+made.find((n) => n.attrs.class === 'ans-toggle').on.click();
+const row = newest();
+out.row = row.attrs.src;
+A.thread([{ uuid: 'u1', role: 'assistant', blocks: [{ kind: 'text', text: '[card: item#7]' }] }], () => {});
+out.card = newest().attrs.src;
+A.attach('7', node('div'), () => {});
+out.sheet = newest().attrs.src;
+heard.message({ source: row.contentWindow, origin: BOARD, data: { source: 'stackshot', kind: 'answer-frame', v: 1, item: '7', state: 'changed' } });
+out.reload = row.reloadedTo;
+out.count = frames().length;
+console.log(JSON.stringify(out));
+"""
+
+
+@needs_node
+def test_each_screen_names_itself_in_its_frames_address_and_a_reload_keeps_the_name():
+    """The board logs a send from the frame under the `surface` of the frame's address: a name of lower-case letters, digits and hyphens, 32 at most."""
+    got = json.loads(subprocess.run([NODE, "-e", SCREENS, str(JS), BOARD], capture_output=True, text=True, check=True, timeout=60).stdout)
+    page = BOARD + "/items/7/answer-frame?lang=en&theme=dark&surface="
+    assert got == {"row": page + "sala-progress", "card": page + "sala-chat-card", "sheet": page + "sala-item",
+                   "reload": page + "sala-progress", "count": 3}
+
+
 @needs_node
 def test_only_the_address_of_a_boards_item_page_gives_a_frame():
     cases = [

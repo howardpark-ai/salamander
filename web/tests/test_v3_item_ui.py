@@ -196,7 +196,7 @@ def test_the_answer_frame_is_made_once_is_the_boards_own_and_is_the_same_node_af
     wait_open(browser)
     assert wait_for(browser, "document.querySelectorAll('#v3-item iframe').length === 1", 10.0)
     src = browser.evaluate("document.querySelector('#v3-item iframe').getAttribute('src')")
-    assert src.startswith(FRAME_ORIGIN + "/items/5/answer-frame?"), src
+    assert src.startswith(FRAME_ORIGIN + "/items/5/answer-frame?") and src.endswith("&surface=sala-item"), src
     browser.evaluate("window.__frame = document.querySelector('#v3-item iframe'); ''")
     now = int(time.time())
     browser.evaluate("(() => { window.__chat = Object.assign({}, window.__chat, { motion: window.__chat.motion.concat([{ text: 'One more', at: %d }]) }); loadChatMarks(); return ''; })()" % now)

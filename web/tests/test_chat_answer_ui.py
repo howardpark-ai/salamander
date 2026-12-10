@@ -125,7 +125,7 @@ def test_a_row_opens_to_its_frame_by_a_tap_one_at_a_time_and_keeps_it(served, br
     assert browser.evaluate(f"{row(1)}.querySelector(':scope > .wait-line > .wait-subj').textContent.includes('Approve the demo budget')")
     tap(browser, 1)
     ready(frames, "1")
-    assert frames.loads == [("1", {"lang": "en", "theme": "dark"})], frames.loads
+    assert frames.loads == [("1", {"lang": "en", "theme": "dark", "surface": "sala-progress"})], frames.loads
     assert browser.evaluate(f"{row_frame(1)}.style.height") == "160px"
     assert browser.evaluate(f"{row_frame(1)}.getAttribute('src').startsWith({json.dumps(frames.url(1) + '/answer-frame?')})")
     assert browser.evaluate(f"!{row_frame(1)}.hasAttribute('sandbox') && {row_frame(1)}.title === 'Answer item#1'")
@@ -164,6 +164,7 @@ def test_no_repaint_and_no_growing_thread_moves_or_remakes_a_live_frame(served, 
     ready(frames, "1")
     open_row(browser, frames, 1)
     open_row(browser, frames, 2)
+    assert browser.evaluate(f"new URL({card_frame(0)}.src).searchParams.get('surface')") == "sala-chat-card"
     browser.evaluate(f"window.__f = [{row_frame(1)}, {row_frame(2)}, {card_frame(0)}]; window.__w = window.__f.map((f) => f.contentWindow); "
                      "window.__moved = 0; new MutationObserver((rs) => { for (const r of rs) for (const n of r.removedNodes) "
                      "if (n.nodeType === 1 && window.__f.some((f) => n.contains(f))) window.__moved++; }).observe(document.body, { childList: true, subtree: true }); ''")
