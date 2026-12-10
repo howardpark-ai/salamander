@@ -95,6 +95,7 @@ def test_a_title_of_the_first_list_opens_its_item_over_the_page(served, browser,
     browser.evaluate("document.getElementById('chat-strip-tab-move').click(); ''")
     assert wait_for(browser, "!document.getElementById('chat-strip-wait-panel').hidden", 5.0)
     browser.evaluate("document.querySelector('#chat-strip-wait-panel .wait-row button.v3-title').click(); ''")
+    browser.evaluate("document.querySelector('#chat-strip-wait-panel .wait-row a.v3-page').click(); ''")   # a wide screen: the title opens the row, its link the item
     assert wait_for(browser, "!document.getElementById('v3-item').hidden", 10.0)
     assert browser.evaluate("document.body.classList.contains('search-open') && !document.body.classList.contains('chat-session')"), "the page stays under the sheet"
 
