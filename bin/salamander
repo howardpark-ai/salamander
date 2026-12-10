@@ -227,6 +227,10 @@
 #                                      lib/codex-review.py, docs/codex-review.md). Only the two repos it names; one review per head sha; a review passes the public scan
 #                                      before it is posted on a public repo. Never blocks or fails a merge or release: exit 0 for a valid call, one short line, log under
 #                                      ~/.local/state/salamander/codex-review/; SALA_CODEX_REVIEW=off turns it off. release.sh --run starts it detached for an open PR
+#   salamander merge-tally [--days N] | --append-yesterday
+#                                      per Asia/Seoul day, from the release logs: PRs ready to merge, PRs merged, and the waiting pile at the day's end (default 7 days),
+#                                      then one line: merged >= ready, and did the pile grow. Read-only; --append-yesterday (the daily timer) adds yesterday's row to
+#                                      ~/.local/state/salamander/merge-tally.tsv (lib/mergetally.sh, lib/mergetally.py)
 #   salamander mq add N… | status [--json] | drop N | pause | resume | wait N [--timeout S] | doctor   [--repo OWNER/NAME]
 #                                      our own merge queue for a repo without GitHub's (lib/mq.sh, lib/mq/, docs/mq.md): PRs wait in a line, each one is
 #                                      an entry stacked on the entry ahead, pushed as a queue/main/g<seq> branch and tested at once, a failed one is failed alone. Host file mode = "shadow" tests and writes
@@ -276,6 +280,7 @@ case "$sub" in
     resume-answer) . "$SALA_ROOT/lib/question.sh"; qs_main resume-answer "$@" ;;
     bg-agents) . "$SALA_ROOT/lib/bgagents.sh" ;;   # the want list's background agents: list and start one engineer a run (a timer; docs/bg-agents.md)
     ci-poll|ci-runs) . "$SALA_ROOT/lib/cipoll.sh" ;;   # the CI-run poller and its reader
+    merge-tally) . "$SALA_ROOT/lib/mergetally.sh" ;;   # per KST day: PRs ready, PRs merged, the waiting pile (read-only; docs/subcommands.md)
     codex-review) . "$SALA_ROOT/lib/codex-review.sh" ;;   # a Codex CLI review of a PR, posted on it (a trial; never fails a caller)
     mq) . "$SALA_ROOT/lib/mq.sh" ;;   # our own merge queue (shadow mode)
     dm) . "$SALA_ROOT/lib/dm.sh"; dm_main "$@"; exit $? ;;   # a message into a Slack app's Direct Message with the owner, as that app (docs/subcommands.md)

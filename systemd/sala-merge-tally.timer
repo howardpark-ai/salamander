@@ -1,0 +1,10 @@
+[Unit]
+Description=Append yesterday's KST row (PRs ready, PRs merged, waiting pile) to merge-tally.tsv (timer)
+
+[Timer]
+OnCalendar=*-*-* 00:10:00 Asia/Seoul
+Persistent=true
+Unit=sala-merge-tally.service
+
+[Install]
+WantedBy=timers.target

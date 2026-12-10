@@ -1,0 +1,11 @@
+[Unit]
+Description=Append yesterday's KST row (PRs ready, PRs merged, waiting pile) to merge-tally.tsv
+X-Model-Lane=none
+X-Project=infra/salamander
+X-Runs-With=home
+OnFailure=sala-job-failed@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/salamander/.claude/worktrees/agent-ad3c2460d1f7d0190/bin/salamander merge-tally --append-yesterday
+ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
