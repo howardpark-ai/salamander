@@ -1,5 +1,5 @@
-// sala-web's service worker. It exists so that the page counts as an installable app and for nothing else: it keeps no
-// cache and has NO fetch handler, on purpose. A worker with a fetch handler sits in front of every request of the
+// sala-web's service worker. It exists so that the page counts as an installable app and can show a notification (below),
+// and for nothing else: it keeps no cache and has NO fetch handler, on purpose. A worker with a fetch handler sits in front of every request of the
 // site, and the pass-through handler an earlier version had (`event.respondWith(fetch(req))`) broke once sala also
 // resolved to the tailnet address: Chrome's private-network rules block a fetch made from a worker installed while the
 // host resolved to a public IP, so the installed app window showed ERR_FAILED (a hard reload, which skips the worker,
@@ -16,3 +16,24 @@
 // registers it.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+
+// A push from sala (notify.py): {title, body, tag, url, silent?}. A notification with the tag of an earlier one replaces it, and renotify makes
+// the replacement sound too, unless the message says silent. Every push shows one: a browser takes the subscription away from a site that
+// receives a push and shows nothing.
+self.addEventListener("push", (event) => {
+  let m = {};
+  try { m = event.data.json() || {}; } catch (e) { /* an empty or unreadable push still shows */ }
+  event.waitUntil(self.registration.showNotification(m.title || "sala", {
+    body: m.body || "", tag: m.tag || "sala", renotify: !m.silent, silent: !!m.silent, data: { url: m.url || "./" },
+    icon: "static/icons/icon-192.png",
+  }));
+});
+// A tap: the window already at that address comes forward, else one opens there. An open window is never navigated away from what it shows.
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const url = new URL((event.notification.data && event.notification.data.url) || "./", self.registration.scope).href;
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((all) => {
+    const there = all.find((w) => w.url === url);
+    return there ? there.focus() : self.clients.openWindow(url);
+  }));
+});

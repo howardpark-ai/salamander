@@ -1,0 +1,5 @@
+/* the Notifications row of the sidebar's Settings box (v3-push.js): laid out as the Advanced row is, and one line under it when turning it on failed */
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-push { padding-right: 12px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-push .v3-push-l { display: flex; align-items: center; min-height: 44px; cursor: pointer; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-push-fail { color: var(--waiting); font-size: 13px; }
+html[data-ui="v3"] :is(#top-tools, #sidebar) .v3-push-fail[hidden] { display: none; }

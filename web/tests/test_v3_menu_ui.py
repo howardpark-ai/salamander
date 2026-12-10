@@ -182,10 +182,10 @@ def test_the_sidebar_holds_the_screens_the_search_box_and_three_sections_with_th
     m = browser.evaluate(ROWS)
     assert m["heads"] == ["View", "Settings"], m["heads"]   # the Advanced switch is a row with no title over it; the Screens and the search box sit above the lower part
     assert m["ids"] == ["v3-sec-view", "v3-sec-settings", "v3-sec-advanced", "v3-version"], m["ids"]
-    assert [r["cls"] for r in m["rows"]] == ["v3-color", "v3-lang", "v3-adv"], [r["cls"] for r in m["rows"]]
+    assert [r["cls"] for r in m["rows"]] == ["v3-color", "v3-lang", "v3-push", "v3-adv"], [r["cls"] for r in m["rows"]]
     by = {r["cls"]: r["text"].replace("?", "").strip() for r in m["rows"]}
     assert m["screens"] == [["v3-go-chat", "Chat"], ["v3-go-overview", "Overview"]], m["screens"]   # Screens has no row to another page (Pages is Advanced)
-    assert by["v3-color"] == "Theme" and by["v3-lang"].startswith("Language") and by["v3-adv"] == "Advanced", by
+    assert by["v3-color"] == "Theme" and by["v3-lang"].startswith("Language") and by["v3-push"] == "Notifications" and by["v3-adv"] == "Advanced", by
     assert "Thinking" not in browser.evaluate("document.getElementById('sidebar').innerText"), "the thinking and tool-call toggle is not in the sidebar"
     tops = [r["t"] for r in m["rows"]]
     assert tops == sorted(tops) and len(set(tops)) == len(tops), "one row under the other, in the order named"
@@ -322,7 +322,7 @@ TIPS = "[...document.querySelectorAll('#sidebar .v3-tip-btn')]"
 def test_every_tooltip_opens_on_a_click_and_closes_on_a_second_click_a_click_outside_and_escape_and_never_on_a_hover(served, browser, monkeypatch, size, scheme):
     menu_at(browser, served, monkeypatch, size, scheme)
     keys = browser.evaluate(f"{TIPS}.map((b) => b.dataset.tip)")
-    assert keys == ["ui.side.searchTip", "v3.menu.advancedTip"], keys
+    assert keys == ["ui.side.searchTip", "v3.push.tip", "v3.menu.advancedTip"], keys
     assert browser.evaluate(f"{TIPS}.every((b) => b.getAttribute('aria-expanded') === 'false' && b.getAttribute('aria-controls') === 'v3-tip' && !!b.getAttribute('aria-label'))")
     assert not browser.evaluate("document.querySelector('#sidebar [title]')"), "no native title tip in the menu"
     for i, k in enumerate(keys):
