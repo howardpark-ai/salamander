@@ -373,7 +373,7 @@ while [ $# -gt 0 ]; do
         --model)  MODEL="${2:-}";  shift 2 || die "--model needs an alias";;
         --effort) EFFORT="${2:-}"; shift 2 || die "--effort needs a level";;
         --project) PROJECT="${2:-}"; shift 2 || die "--project needs a page key (<dir>/<slug>, e.g. projects/demo)";;
-        --role)   ROLE="${2:-}";   shift 2 || die "--role needs back or none (with --project; front is the chat session's alone), or a role word for stackshot (a plain spawn, below)";;
+        --role)   ROLE="${2:-}";   shift 2 || die "--role needs back or none (with --project; front too for a front agent: with SALA_CHAT_SESSION set, only that session or the board's front agent), or a role word for stackshot (a plain spawn, below)";;
         --front)  REG_SIDE=front; shift;;          # a plain spawn that registers its name with stackshot (THE SPAWN GATE, the header): which side; --back (the default) is a background agent
         --back)   REG_SIDE=back; shift;;
         --surface) SURFACE_OPT="${2:-}"; SURFACE_GIVEN=1; shift 2 || die "--surface needs sala or slack";;   # where a front agent talks with the owner (the header, THE SURFACE)
@@ -420,7 +420,7 @@ fi
 # THE PROJECT AGENT'S ARGUMENTS (the header): --project and --role go together; a back agent needs a mandate
 if [ "$SIDE" = 0 ] && { [ -n "$PROJECT" ] || [ -n "$ROLE" ] || [ "$SUGGEST" = 1 ]; }; then
     [ -n "$PROJECT" ] || die "--role needs --project <page key> (<dir>/<slug>, e.g. projects/demo): a project agent is a session of a project page"
-    [ -n "$ROLE" ] || die "--project needs --role back or none (none: a session to work with, on no agents map; back: a background agent, under background:; front is the chat session's alone)"
+    [ -n "$ROLE" ] || die "--project needs --role back or none (none: a session to work with, on no agents map; back: a background agent, under background:; front too for a front agent: with SALA_CHAT_SESSION set, only that session or the board's front agent)"
     case "$ROLE" in front|back|none) ;; *) die "--role takes front, back or none, not '$ROLE'";; esac
     [ "$ROLE" != front ] || [ "$SUGGEST" = 1 ] || one_front_refuse "$NAME" "$PROJECT" || exit 1   # one front agent a board (SALA_CHAT_SESSION set): refused before any pane is made
     page_key_ok "$PROJECT" || die "'$PROJECT' is not a page key: <dir>/<slug> with the dir one of ${SALA_PAGE_DIRS// /, } and the slug lowercase letters, digits and dashes (projects/site-redesign, projects/demo)"

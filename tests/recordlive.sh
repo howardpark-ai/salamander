@@ -347,5 +347,17 @@ mkroster "$COPY" main $base own-main:projects/own:front; reset; mode down; expor
 is "stackshot down: the roster's file copy answers" "$(seats alpha)" "desk-front|board|alpha-engineer"
 unset SALA_CHAT_SESSION; mode ok; rm -f "$COPY"
 
+echo "== what lib/roster.py is told: the settings as this shell reads them"
+mkrec "$LIVE_REC" 5 projects/delta:delta-main:back projects/delta:delta-helper:back; reset
+is "an invalid SALA_CHAT_SESSION counts as unset in lib/roster.py too: a back -main agent is no front" "$(SALA_CHAT_SESSION='not a name' seats delta)" "||"
+mkrec "$LIVE_REC" 5 $recs
+# cfg_seats <config line> → seats alpha under a config file holding that line, not exported
+cfg_seats() { printf '%s\n' "$1" > "$HOME/roster.conf"; env -u SALA_ROSTER_FILE -u SALA_ROSTER_MAX_AGE SALA_CONFIG="$HOME/roster.conf" SALA_ROOT="$ROOT" SALA_PROJECT_RECORD="$FILE_REC" SALA_ROLES_FILE="$FILE_ROLES" bash -c '. "$SALA_ROOT/lib/common.sh"; project_record_agent projects/alpha ghost' 2>&1 | sed -n '2,4p' | paste -sd'|'; }
+mkroster "$HOME/elsewhere-roster.json" main $base; reset; mode down
+is "SALA_ROSTER_FILE set in the config file: lib/roster.py reads that copy" "$(cfg_seats "SALA_ROSTER_FILE=$HOME/elsewhere-roster.json")" "desk-front|board|alpha-engineer"
+mkroster "$ROSTER" main $base; sed -i 's/"generated": "[^"]*"/"generated": "'"$(date -u -d '2 hours ago' +%Y-%m-%dT%H:%M:%SZ)"'"/' "$ROSTER"; reset
+is "SALA_ROSTER_MAX_AGE set in the config file: a two hour old roster is still read" "$(cfg_seats SALA_ROSTER_MAX_AGE=86400)" "desk-front|board|alpha-engineer"
+rm -f "$ROSTER" "$HOME/elsewhere-roster.json" "$HOME/roster.conf"
+
 [ "$fail" = 0 ] && echo "recordlive: pass" || echo "recordlive: FAIL"
 exit "$fail"

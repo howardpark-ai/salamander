@@ -1639,7 +1639,7 @@ one_front_refuse() {  # <session name or empty> [<page key>] → rc 1 and the re
     chat_session_set || return 0
     [ "${1:-}" = "$SALA_CHAT_SESSION" ] && return 0
     [ -n "${1:-}" ] && [ "$(roster_run python3 -I "$SALA_ROSTER_PY" board-front ${2:+"$2"} 2>/dev/null)" = "$1" ] && return 0
-    echo "refused: SALA_CHAT_SESSION=$SALA_CHAT_SESSION is set, so $SALA_CHAT_SESSION is the one front agent and no second front is registered; a project's lead is --role back" >&2
+    echo "refused: SALA_CHAT_SESSION=$SALA_CHAT_SESSION is set, so only $SALA_CHAT_SESSION or the board's front agent may take --role front; a project's lead is --role back" >&2
     return 1
 }
 rename_side_hub() {  # <OLD> <NEW> → rc 0: RL_HUB (the side record's project, else its origin agent's) · rc 1: RL_WHY says why not. Reads no stackshot record.
@@ -1773,9 +1773,11 @@ record_file_r() {
     [ "$src" = live ] || [ "$src" = file ]
 }
 : "${SALA_ROSTER_PY:=${SALA_RECORD_PY%/*}/roster.py}"
+export SALA_ROSTER_FILE SALA_ROSTER_MAX_AGE   # lib/roster.py reads them from its environment, and the config file may set them without export
 roster_run() {  # <command ...> → runs it with the settings lib/roster.py reads, which this shell does not all export
-    local c; c=$(stackshot_client 2>/dev/null) || c=""
-    SALA_STACKSHOT_CLIENT=$c SALA_STATE_DIR=$SALA_STATE_DIR SALA_LOG_DIR=$SALA_LOG_DIR SALA_ROLES_FILE=$SALA_ROLES_FILE SALA_CHAT_SESSION=$SALA_CHAT_SESSION "$@"
+    local c chat=""; c=$(stackshot_client 2>/dev/null) || c=""
+    ! chat_session_set || chat=$SALA_CHAT_SESSION   # an invalid value counts as empty
+    SALA_STACKSHOT_CLIENT=$c SALA_STATE_DIR=$SALA_STATE_DIR SALA_LOG_DIR=$SALA_LOG_DIR SALA_ROLES_FILE=$SALA_ROLES_FILE SALA_CHAT_SESSION=$chat "$@"
 }
 record_file() {  # <projects|roles> [--file-only] → stdout the path (see record_file_r); the rc is its rc
     local _p rc=0; record_file_r _p "$@" || rc=$?; printf '%s\n' "$_p"; return "$rc"
