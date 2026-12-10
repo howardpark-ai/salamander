@@ -28,6 +28,9 @@ Use one queue at a time. With GitHub's queue active, keep the host file at `off`
 
 ## The one retry
 
+`release.sh` now runs stackshot's release script, which has no retry, no conflict mend and no queue marker yet: this
+section and the two after it describe `release.legacy.sh` (`CONTRIBUTING.md`, *The release engine*).
+
 Most drops for failed checks pass the next time on the very same head (flaky browser tests), so `release.sh` queues such a PR once more by itself. Once per release run, and only when all of this holds, each read again after the removal:
 
 1. GitHub's removal reason (`RemovedFromMergeQueueEvent.reason` in the PR's timeline) is `failed_checks`.

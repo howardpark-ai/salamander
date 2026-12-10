@@ -59,6 +59,22 @@ does not have.
 A PR passes the required checks (*main is protected at GitHub*, above) by running the tests workflow, and a job the change does not need reports as skipped, which counts as passed.
 `release.sh` merges the PR on GitHub's side once its checks pass: `gh pr merge --admin` (the required checks still apply to it), or the PR is put in GitHub's merge queue when `main` has one.
 
+## The release engine
+
+`release.sh` holds no release logic: it runs stackshot's `release.sh --repo <this checkout>`, so both repositories release the
+same way and a release fix is made once. This repository's side is `release.toml` (the unit's name, the state folder, the check
+`gate`, the waits, `./deploy.sh`). The engine is the checkout in `SALA_STACKSHOT_DIR`, else `~/stackshot`; without one
+`release.sh` prints one line and releases nothing. A started release runs a copy of the engine kept under
+`<state>/releases/engine/`, so updating that checkout does not change a running release. `tests/release.sh` runs the engine
+at the commit in `tests/release-engine.ref`.
+
+`release.legacy.sh <pr>` is the script from before the engine, kept for one rollback window (`tests/release-legacy.sh`). The
+engine does not do these yet, so where this file or `docs/merge-queues.md` describes them, it is true of `release.legacy.sh`
+only: the one retry, the conflict mend, `--merged`, `--sweep-queue`, the live guard, the regeneration pull request after a
+release, the queue marker, the `SALA_RELEASE_*` settings, "merged, not deployed" with exit 0, a deploy pause that holds later
+releases, and the wait for the recycle lock. After a failed deploy the engine's "rolled back to" line is not to be trusted:
+check the production checkout's `HEAD`, and run `./deploy.sh --rollback` there if it did not move.
+
 ## Two merge queues
 
 A PR can also merge through a queue that tests it on top of `main` (and of the entries ahead of it) before `main` moves: GitHub's merge queue, or `sala mq` (`docs/mq.md`). The tests workflow runs for an entry of either one
@@ -611,7 +627,7 @@ Several things keep CI small:
   (branch `revert/pr-<pr>`, `git revert -m 1` of the merge commit on a temporary worktree of `main`, last body line `Release: auto`) and sends one message naming it. It never merges, queues or
   releases anything, never runs `deploy.sh --rollback`, never fails the release (every error is one `live guard:` line in the release log), opens nothing when the branch or an open PR from
   it exists, and only says so when the revert conflicts. `SALA_LIVE_GUARD=off` skips it. To rehearse it on the production machine: `release.sh --live-guard [--dry-run] <merge commit> [<pr>]`; with `--dry-run`
-  it prints what it would push and open and creates nothing. `tests/release.sh` covers it with a fake `curl` and `gh`.
+  it prints what it would push and open and creates nothing. `tests/release-legacy.sh` covers it with a fake `curl` and `gh`.
 - **Timings: the shards are balanced by recorded times, `tests/timings.json` and `web/tests/timings.json`.** CI splits both families
   the way pytest-split (`least_duration`) and CircleCI's split-by-timings do: a committed file records how long each test took, and
   `.github/scripts/deal.py` deals the tests to the shards by greedy longest-first bin packing (each test, the slowest first, to the shard
