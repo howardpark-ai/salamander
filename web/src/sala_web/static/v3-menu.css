@@ -164,7 +164,7 @@ html[data-ui="v3"] .v3-tip {
   background: var(--v3m-tip-bg); color: var(--v3m-tip-fg); font-size: 13px; line-height: 1.4; box-shadow: var(--shadow-menu, 0 8px 24px rgba(0, 0, 0, .3));
 }
 html[data-ui="v3"] .v3-tip[hidden] { display: none; }
-/* the key to the session dots (v3-list.js): on the page's own background, so each dot has the colours it has in the list */
+/* the key to the session dots (v3-legend.js): on the page's own background, so each dot has the colours it has in the Agents table */
 html[data-ui="v3"] .v3-tip.v3-tip-rich { background: var(--bg); color: var(--text); border-color: var(--border); padding: 8px 16px; }
 html[data-ui="v3"] .v3-legend { margin: 0; padding: 0; list-style: none; }
 html[data-ui="v3"] .v3-legend li { display: flex; align-items: center; gap: 12px; min-height: 28px; }

@@ -16,9 +16,9 @@ none itself):
   GET  /                          the page (v3; /?arg=<tmux session> redirects to /terminal first)
   GET  /s/<name>, /overview,      the same page: each view of it has an address of its own (static/address.js): a session, the sessions overview (every live
        /schedules, /machines,     session's role, status, model and lane, with account usage and API spend above them) and its other tabs, a lane's details,
-       /usage, /lane/<id>,        the New session page and its quick form, the search results, the Harness page (/harness) and the Session list (/list). /s/ with no name is a 404. An
+       /usage, /lane/<id>,        the New session page and its quick form, the search results and the Harness page (/harness). /list is a relative 302 to overview. /s/ with no name is a 404. An
        /new, /side, /search,      address of before (/#s=<name>, /#sessions) reaches the server as "/" and the page rewrites it to the view's path. The page's
-       /harness, /list, /chat     <base> climbs back to the app's root from a deeper path. /chat is its chat view (the strip and panel, the kept-back replies)
+       /harness, /chat            <base> climbs back to the app's root from a deeper path. /chat is its chat view (the strip and panel, the kept-back replies)
                                   with a chat session set (SALA_CHAT_SESSION), and a relative 302 to `./` with none; /s/<chat session> is the same session as a
                                   plain session view (every turn, no strip)
   GET  /v3, /v3/<path>,           the addresses of before (the page served under /v3, and an earlier page under /old): a relative 302 to the same path

@@ -1,14 +1,13 @@
-"""New session (its address) and the Session list (under Advanced > Fleet tools) on the v3 page, for the owner's accounts only.
+"""New session (its address) on the v3 page, for the owner's accounts only, and /list, the address of the Session list of before.
 
 What a wrong answer costs: a way to start a session from the web that any signed-in account can use (a trial user queuing work on the owner's machine), an
-owner with no way to start a session from the web once the old page is gone, a session list that opens in the old page's frame, or that overflows a phone.
+owner with no way to start a session from the web once the old page is gone, or a saved /list link that leads nowhere.
 
 Held without a browser (the routes): for a request that is not the owner's, every /api/spawn route answers 403 `owner only` and the handler does not run; for the
-owner the same routes answer as before; the page's own address /list is the v3 page.
-Held in a headless Chromium (390 and 1280 px, against the real server and the stand-in sala of test_new_session.py): no menu has a New session row; for the
-owner the address /new opens the form in the v3 shell, and Create queues a spawn through the stand-in; for an account that is not the owner the address #new is
-replaced; the Session list row opens #list in the v3 shell (bar and sidebar in place, no sideways scroll), lists every session with the three toggles
-(Show all sessions, Show sleeping sessions, Unread only), and with Advanced off the address is replaced.
+owner the same routes answer as before; /list redirects to the Overview.
+Held in a headless Chromium (390 and 1280 px, against the real server and the stand-in sala of test_new_session.py): no menu has a New session or a Session
+list row; for the owner the address /new opens the form in the v3 shell, and Create queues a spawn through the stand-in; for an account that is not the owner
+the address #new is replaced; /list opens the Agents tab with every session, and a name there opens its session; with Advanced off there is no Agents table.
 Names and addresses are invented (example.test)."""
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ from helpers_board_items_ui import wait_for
 from helpers_new_session import OPTIONS_LOADED, ROWS_LOADED, click, ns, pick, sala, wait_state  # noqa: F401  (sala: fixture)
 from test_owner import HEADER, OTHER, OWNER, as_, configure, env, refused  # noqa: F401  (env: fixture)
 from test_v3_advanced_ui import found, page_at
-from helpers_chat_session_view_ui import DESKTOP, api_chat
+from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat
 from helpers_v3_bar_ui import SIZES, open_at
 from helpers_v3_rail_ui import PEERS, SESSIONS_STUB, add_peers, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
@@ -118,77 +117,52 @@ def test_the_owner_s_status_read_is_unchanged(ops):
     assert ops.get("/api/spawn/status?op=1760000002-333", headers=as_(OWNER)).status_code == 404
 
 
-def test_the_list_s_address_is_the_v3_page(env):
-    r = env["client"].get("/list")
-    assert r.status_code == 200 and 'data-ui="v3"' in r.text and 'id="list-pane"' in r.text
+@pytest.mark.parametrize("path, to", [("/list", "overview"), ("/list?debug=1", "overview?debug=1")])
+def test_the_old_list_address_redirects_to_the_overview(env, path, to):
+    r = env["client"].get(path, follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == to, (r.status_code, r.headers)
 
 
 # -- the page --------------------------------------------------------------------------
-def list_up(browser) -> None:
-    assert wait_for(browser, "document.body.classList.contains('list-open') && document.querySelectorAll('#list-pane .v3-list-row').length > 0", 20.0), browser.evaluate(
-        "[location.href, document.body.className, document.getElementById('list-pane') && document.getElementById('list-pane').outerHTML.slice(0, 600)]")
-
-
 @pytest.mark.parametrize("size", SIZES)
-def test_the_owner_s_fleet_tools_has_a_session_list_row_and_no_menu_offers_new_session(served, browser, monkeypatch, size):
+def test_the_owner_s_fleet_tools_has_no_session_list_row_and_no_menu_offers_new_session(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, f"/s/{NAME}", True, size)
     got = browser.evaluate("[...document.querySelectorAll('#v3-sec-fleet a.v3-link')].map((a) => a.id + ' ' + new URL(a.href).pathname)")
-    assert [x.split(" ")[0] for x in got] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage", "v3-go-sessions"], got
-    assert got[3].endswith(" /list"), got   # the session list is the page's own view now, not /old/overview
+    assert [x.split(" ")[0] for x in got] == ["v3-go-schedules", "v3-go-machines", "v3-go-usage"], got
     assert not any("/old/" in x for x in got), got
     drawn = browser.evaluate("""[...document.querySelectorAll('a[href]')].filter((a) => !a.closest('#new-pane') && new URL(a.href).pathname === '/new'
       && a.getClientRects().length > 0).map((a) => a.id)""")
     assert drawn == [], drawn
 
 
+AGENT_NAMES = "[...document.querySelectorAll('#sp-table tbody td:first-child a')].map((a) => a.textContent)"
+
+
 @pytest.mark.parametrize("size", SIZES)
-def test_the_session_list_opens_in_the_v3_shell_with_every_session_and_the_three_toggles(served, browser, monkeypatch, size):
+def test_the_old_list_address_opens_the_agents_tab_with_every_session_and_a_name_opens_it(served, browser, monkeypatch, size):
     page_at(browser, served, monkeypatch, "/list", True, size, ready="")
-    list_up(browser)
-    g = browser.evaluate("""(() => {
-      const r = (s) => { const e = document.querySelector(s); const b = e && e.getBoundingClientRect(); return b ? [Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height)] : null; };
-      const pane = document.getElementById('list-pane');
-      return { ui: document.documentElement.dataset.ui, shown: getComputedStyle(pane).display !== 'none', bar: r('#v3-bar'), side: r('#sidebar'), pane: r('#list-pane'),
-        rows: [...pane.querySelectorAll('.v3-list-row')].map((a) => a.dataset.key), links: [...pane.querySelectorAll('.v3-list-row')].every((a) => new URL(a.href).pathname.includes('/s/')),
-        toggles: [...pane.querySelectorAll('input[type=checkbox]')].map((i) => i.id), title: document.querySelector('#title .name').textContent,
-        scrollW: document.documentElement.scrollWidth, clientW: document.documentElement.clientWidth, paneOver: pane.scrollWidth - pane.clientWidth,
-        oldList: document.getElementById('session-list').children.length };
-    })()""")
-    assert g["ui"] == "v3" and g["shown"] and g["bar"] and g["pane"], g
-    assert g["toggles"] == ["list-show-all", "list-show-sleeping", "list-unread-only"], g
-    assert NAME in g["rows"] and all(p in g["rows"] for p in PEERS), g   # every session by default: the peers and the chat session
-    assert g["links"], g
-    assert g["scrollW"] <= g["clientW"] and g["paneOver"] <= 0, g   # no sideways scroll at 390 or 1280
-    assert g["title"] == "Session list", g
-    # 4 px grid: the row heights and the pane's padding are multiples of 4
-    assert browser.evaluate("[...document.querySelectorAll('#list-pane .v3-list-row')].every((a) => a.getBoundingClientRect().height % 4 === 0)"), "rows on the 4 px grid"
+    want = json.dumps([NAME, *PEERS])
+    assert wait_for(browser, f"document.body.classList.contains('overview-open') && {want}.every((n) => ({AGENT_NAMES}).includes(n))", 20.0), browser.evaluate(
+        f"[location.href, document.body.className, {AGENT_NAMES}]")
+    assert browser.evaluate("location.pathname.endsWith('/overview') && document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    assert browser.evaluate(f"(() => {{ const a = [...document.querySelectorAll('#sp-table tbody td:first-child a')].find((x) => x.textContent === {json.dumps(PEERS[0])}); a.click(); return true; }})()")
+    assert wait_for(browser, f"SalaAddress.here() === '#s={PEERS[0]}' && !document.body.classList.contains('overview-open')", 10.0), browser.evaluate("[location.href, document.body.className]")
 
 
-def test_the_toggles_show_the_hidden_sessions_and_are_kept_as_prefs(served, browser, monkeypatch):
-    page_at(browser, served, monkeypatch, "/list", True, ready="")
-    list_up(browser)
-    before = browser.evaluate("document.querySelectorAll('#list-pane .v3-list-row').length")
-    # unread only: the list keeps the open session and the ones with unread replies
-    click(browser, "#list-unread-only")
-    assert wait_for(browser, f"document.querySelectorAll('#list-pane .v3-list-row').length < {before} && state.prefs.unreadOnly === true", 10.0)
-    click(browser, "#list-unread-only")
-    assert wait_for(browser, f"document.querySelectorAll('#list-pane .v3-list-row').length === {before} && state.prefs.unreadOnly === false", 10.0)
-    click(browser, "#list-show-all")
-    assert wait_for(browser, "state.prefs.showAll === true", 10.0)
-    assert browser.evaluate("document.getElementById('list-show-all').checked")
+SAVED_LIST = "try { if (location.protocol === 'http:') localStorage.setItem('salaweb.lastView3', '#list'); } catch (e) {}"
 
 
-def test_a_row_opens_its_session_and_leaves_the_list(served, browser, monkeypatch):
-    page_at(browser, served, monkeypatch, "/list", True, ready="")
-    list_up(browser)
-    click(browser, f'#list-pane .v3-list-row[data-key="{PEERS[0]}"]')
-    assert wait_for(browser, f"SalaAddress.here() === '#s={PEERS[0]}' && !document.body.classList.contains('list-open')", 10.0), browser.evaluate("[location.href, document.body.className]")
+def test_a_phone_whose_saved_view_is_the_old_list_opens_the_agents_tab(served, browser, monkeypatch):
+    page_at(browser, served, monkeypatch, "/", True, PHONE, ready="", scripts=[SAVED_LIST])   # a chat session is set, so the fallback view is the chat
+    assert wait_for(browser, "SalaAddress.here() === '#sessions' && document.body.classList.contains('overview-open') && !!document.querySelector('#sp-table')", 20.0), browser.evaluate(
+        "[location.href, document.body.className]")
 
 
-def test_with_advanced_off_the_list_and_the_new_session_addresses_are_replaced(served, browser, monkeypatch):
+def test_with_advanced_off_the_old_list_address_shows_no_agents_table(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, "/list", False, ready="")
-    assert wait_for(browser, "!document.body.classList.contains('list-open') && SalaAddress.here() !== '#list'", 15.0), browser.evaluate("[location.href, document.body.className]")
-    assert found(browser, ["#v3-go-new", "#v3-go-sessions"]) == []
+    # the redirect lands before the page's scripts have taken the Advanced pieces out, so the wait is for the pieces to be gone
+    gone = "document.readyState === 'complete' && location.pathname.endsWith('/overview') && !document.querySelector('#ov-agents') && !document.querySelector('#v3-sec-fleet')"
+    assert wait_for(browser, gone, 15.0), browser.evaluate("[location.href, document.body.className]")
 
 
 @pytest.mark.parametrize("path", ["/new", "/list", "/side"])
@@ -198,8 +172,12 @@ def test_for_an_account_that_is_not_the_owner_neither_page_opens_and_there_is_no
     monkeypatch.setenv("SALA_OWNER_EMAILS", "owner@example.test")   # a list is set and this visit carries no identity on it
     open_at(browser, served, monkeypatch, path, DESKTOP, "light", doc=api_chat(), scripts=[SESSIONS_STUB], ready="")
     assert browser.evaluate("document.documentElement.dataset.owner") == "0"
-    assert found(browser, ["#v3-go-new", "#v3-go-sessions", "#v3-sec-fleet"]) == []
-    assert wait_for(browser, "!document.body.classList.contains('list-open') && !document.body.classList.contains('new-open')", 15.0), browser.evaluate("[location.href, document.body.className]")
+    assert found(browser, ["#v3-go-new", "#v3-sec-fleet"]) == []
+    assert wait_for(browser, "!document.body.classList.contains('new-open')", 15.0), browser.evaluate("[location.href, document.body.className]")
+    if path == "/list":   # it lands on the Overview, which has no Agents table for this account
+        # the table is in the markup until the page's scripts take it out, so the wait is for it to be gone
+        assert wait_for(browser, "location.pathname.endsWith('/overview') && !document.querySelector('#ov-agents')", 15.0), browser.evaluate("[location.href, document.body.className]")
+        assert found(browser, ["#ov-agents"]) == []
 
 
 @pytest.mark.parametrize("size", SIZES)

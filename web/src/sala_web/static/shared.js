@@ -61,26 +61,33 @@ const chatViewShown = (s, v3, open) => !!s && s.chat === true && (!v3 || open ==
 const sleepersKept = (sessions, selected, showSleeping) => (showSleeping ? sessions : sessions.filter((s) => s.name === selected || s.sleeping === undefined));
 // </sleeping-words>
 // <agent-group-words> (the tests run what is between these two markers in node, with the lane words above)
-// The Agents list's "Group by": three ways to split the rows; a lit button clicked again goes back to the plain list ("" is that choice). The
+// The Agents list's "Group by": four ways to split the rows; a lit button clicked again goes back to the plain list ("" is that choice). The
 // rows come in already sorted (the header's sort) and each group keeps that order inside it. The groups are in a fixed order and an empty one
 // is left out (a group exists only because a row has its key); a key the order does not name goes after the ones it does, and the rows with
 // no value at all ("" for a missing role, lane or status) go last.
 //   status: needs input, working, shell, idle, sleeping      role: front, back, then any other role word
 //   lane:   the lane cards' order on the page (the caller passes the lane ids as the cards stand; a lane without a card goes last)
-const AGENT_GROUPS = ["status", "lane", "role"];
+//   project: the projects as api/sessions groups them, in the owner's saved order (the caller passes `projects`: [{ key, names }], names in
+//           their saved order inside the project). A row no project lists yet (the two lists load apart) goes by its own `project`. With no
+//           header sort chosen (`headerSort` false) a project's rows stand in that saved order
+const AGENT_GROUPS = ["status", "lane", "role", "project"];
 const AGENT_STATUS_ORDER = ["needs input", "working", "shell", "idle", "sleeping"];
 const AGENT_ROLE_ORDER = ["front", "back"];
-const agentGroupKey = (by, r) => (by === "status" ? r.status || "" : by === "lane" ? (r.lane ? laneNorm(r.lane) : "") : by === "role" ? r.role || "" : "");
-function agentGroups(rows, by, laneIds) {
+const agentGroupKey = (by, r) => (by === "status" ? r.status || "" : by === "lane" ? (r.lane ? laneNorm(r.lane) : "") : by === "role" ? r.role || "" : by === "project" ? r.project || "" : "");
+function agentGroups(rows, by, laneIds, projects = [], headerSort = false) {
   if (!AGENT_GROUPS.includes(by)) return [];
-  const order = by === "status" ? AGENT_STATUS_ORDER : by === "role" ? AGENT_ROLE_ORDER : (laneIds || []).map(laneNorm);
+  const order = by === "status" ? AGENT_STATUS_ORDER : by === "role" ? AGENT_ROLE_ORDER : by === "project" ? projects.map((p) => p.key) : (laneIds || []).map(laneNorm);
+  const places = new Map();   // a session's name -> the project that lists it and its place there
+  if (by === "project") for (const p of projects) p.names.forEach((n, at) => places.set(n, { key: p.key, at }));
+  const place = (r) => (places.has(r.name) ? places.get(r.name).at : Infinity);
   const rank = (k) => (k === "" ? order.length + 1 : order.includes(k) ? order.indexOf(k) : order.length);
   const groups = new Map();
   for (const r of rows) {
-    const k = agentGroupKey(by, r);
+    const k = places.has(r.name) ? places.get(r.name).key : agentGroupKey(by, r);
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(r);
   }
+  if (by === "project" && !headerSort) for (const rs of groups.values()) rs.sort((a, b) => (place(a) === place(b) ? 0 : place(a) < place(b) ? -1 : 1));
   return [...groups].map(([key, rs]) => ({ key, rows: rs }))
     .sort((a, b) => rank(a.key) - rank(b.key) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }

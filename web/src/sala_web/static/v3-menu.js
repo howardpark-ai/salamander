@@ -87,7 +87,6 @@
     schedules: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     machines: '<path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM7.5 7.5h.01M7.5 16.5h.01"/>',
     usage: '<path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/>',
-    sessions: '<path d="M8 6.5h12M8 12h12M8 17.5h12M4 6.5h.01M4 12h.01M4 17.5h.01"/>',
   };
   function rowIcon(name) {
     const t = document.createElement("template");
@@ -112,7 +111,7 @@
   }
   function placeTip() {
     if (!tipBtn) return;
-    const b = tipBtn.getBoundingClientRect(), m = (tipBtn.closest("#top-tools, #sidebar, #list-pane, #overview-pane") || menu).getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    const b = tipBtn.getBoundingClientRect(), m = (tipBtn.closest("#top-tools, #sidebar, #overview-pane") || menu).getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
     const w = Math.min(280, Math.max(160, m.width - 16), vw - 16);
     tip.style.width = w + "px";
     const h = tip.getBoundingClientRect().height;
@@ -160,7 +159,8 @@
   }, true);
   menu.addEventListener("scroll", () => closeTip(), { passive: true });
   side.addEventListener("scroll", () => closeTip(), { passive: true });
-  for (const id of ["list-pane", "overview-pane"]) { const p = $("#" + id); if (p) p.addEventListener("scroll", () => closeTip(), { passive: true }); }
+  const overviewPane = $("#overview-pane");
+  if (overviewPane) overviewPane.addEventListener("scroll", () => closeTip(), { passive: true });
   window.addEventListener("resize", () => closeTip());
   I.onChange(() => { if (tipBtn) { fillTip(tipBtn); placeTip(); } });
 
@@ -331,7 +331,7 @@
   }
   function sync() {
     pinHidden();
-    if (tipBtn && tipBtn.closest("#list-pane, #overview-pane") && !tipBtn.getClientRects().length) closeTip();   /* another view took the pane */
+    if (tipBtn && tipBtn.closest("#overview-pane") && !tipBtn.getClientRects().length) closeTip();   /* another view took the pane */
     if (!tipBtn) return;
     if (!document.body.classList.contains("top-menu-open") && tipBtn.closest("#top-tools")) closeTip();
     if (!document.body.classList.contains("side-open") && window.matchMedia("(max-width: 760px)").matches && tipBtn.closest("#sidebar")) closeTip();   /* a phone's drawer shut */

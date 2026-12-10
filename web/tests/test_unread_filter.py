@@ -1,12 +1,10 @@
-"""The "Unread only" filter: the rules, and its Session list box (app.js "the unread reply count").
+"""The unread reply count and which sessions an unread filter keeps: the pure rules (app.js "the unread reply count").
 
-The filter keeps the agents with an unread reply (unread.py: front agents only, the open agent never counted) plus the open agent
-until the owner leaves it; background agents have no count, so they never show. The on/off is the `unreadOnly` pref, kept by the
-server like "Show all sessions", so the phone and the desktop agree and a reload keeps it.
+The rules keep the agents with an unread reply (unread.py: front agents only, the open agent never counted) plus the open agent
+until the owner leaves it; background agents have no count, so they never show.
 
-What a wrong answer costs: an unread reply hidden behind a background agent's row, a total that disagrees with the rows, or a filter
-that is forgotten on reload. The pure rules run in node; the page is a headless Chromium on the Session list (`/list`, Advanced).
-api/sessions is a stub, api/prefs the app's own."""
+What a wrong answer costs: an unread reply hidden behind a background agent's row, or a total that disagrees with the rows.
+The pure rules run in node."""
 
 from __future__ import annotations
 
@@ -17,8 +15,6 @@ import subprocess
 import pytest
 
 from sala_web.app import STATIC
-from helpers_board_items_ui import wait_for
-from helpers_unread_filter import get_prefs, put_prefs
 
 # ── the pure rules, in node ───────────────────────────────────────────────────
 NODE = r"""
@@ -90,68 +86,3 @@ def test_a_session_with_no_role_and_a_project_has_the_count_a_front_agent_has():
     assert got["total"] == 10, got
     assert got["kept"] == ["own", "front", "own-nocount", "own-empty"], got      # "Unread only" keeps it
     assert got["keptOpen"] == ["own", "own-nopro", "front", "own-nocount", "own-empty"], got
-
-
-# ── the page ──────────────────────────────────────────────────────────────────
-SESS = """(() => {
-  const real = window.fetch.bind(window), json = (o) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } });
-  // window.__unread: name -> the unread reply count the server would send (a front agent only)
-  window.__unread = %s;
-  const sess = (n, role) => ({ pid: 1, sessionId: n, name: n, cwd: "/x", status: "idle", tmux: "x:@0.%%0", tmuxSession: n, paneId: "%%0",
-    role, project: "", lane: "subscription-1", updatedAt: null, startedAt: null, agentId: "agent-" + n,
-    unread_count: role === "front" ? (window.__unread[n] || 0) : 0, unread: role === "front" && (window.__unread[n] || 0) > 0 });
-  const proj = (key, names) => ({ key: "projects/" + key, title: key, scope: "example", sessions: names.map((n) => sess(n, n.endsWith("-engineer") ? "back" : "front")) });
-  window.fetch = (url, opts) => {
-    const u = String(url);
-    if (u.startsWith("api/sessions")) {
-      const groups = [proj("alpha", ["example-alpha-engineer", "example-alpha-main", "example-alpha-ui"]), proj("beta", ["example-beta-main", "example-beta-x"]),
-                      proj("gamma", ["example-gamma-engineer", "example-gamma-main"])];
-      return Promise.resolve(json({ scopes: [{ key: "example", title: "example", groups }], groups, rolesError: null }));
-    }
-    if (u.startsWith("api/board-items")) return Promise.resolve(json({ sessions: {}, fetchedAt: Date.now() }));
-    return real(url, opts);
-  };
-})();"""
-UNREAD = {"example-alpha-main": 2, "example-beta-main": 1, "example-gamma-main": 3}
-ROWS = "[...document.querySelectorAll('#list-pane .v3-list-row')].map((r) => r.dataset.key)"
-UNREAD_ROWS = ["example-alpha-main", "example-beta-main", "example-gamma-main"]
-EVERY_ROW = ["example-alpha-main", "example-alpha-ui", "example-beta-main", "example-beta-x", "example-gamma-main"]   # background agents are not listed without Show all sessions
-
-
-def open_list(browser, served) -> None:
-    """The Session list (#list, Advanced) drawn from the stub's sessions."""
-    browser.send("Page.enable")
-    browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": SESS % json.dumps(UNREAD)})
-    browser.width, browser.height = 1280, 800
-    browser.send("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
-    browser.send("Page.navigate", {"url": f"{served['url']}/list"})
-    browser.wait_ready()
-    assert wait_for(browser, "document.body.classList.contains('list-open') && document.querySelectorAll('#list-pane .v3-list-row').length > 0", 15.0), browser.evaluate(ROWS)
-
-
-def wait_rows(browser, want: list, secs: float = 6.0) -> None:
-    assert wait_for(browser, f"JSON.stringify({ROWS}) === {json.dumps(json.dumps(want, separators=(',', ':')))}", secs), browser.evaluate(ROWS)
-
-
-def test_the_choice_is_kept_by_the_server_and_survives_a_reload(served, advanced, browser):
-    assert get_prefs(served)["unreadOnly"] is False
-    open_list(browser, served)
-    wait_rows(browser, EVERY_ROW)
-    assert browser.evaluate("document.getElementById('list-unread-only').checked") is False
-    browser.evaluate("document.getElementById('list-unread-only').click(); ''")
-    wait_rows(browser, UNREAD_ROWS)
-    for _ in range(50):                                                                       # the save is asynchronous
-        if get_prefs(served)["unreadOnly"]:
-            break
-        browser.evaluate("new Promise((r) => setTimeout(r, 100))")
-    assert get_prefs(served)["unreadOnly"] is True
-    browser.reload()
-    assert wait_for(browser, "document.body.classList.contains('list-open') && document.querySelectorAll('#list-pane .v3-list-row').length > 0", 15.0)
-    wait_rows(browser, UNREAD_ROWS)                                                           # the first paint after the reload is already filtered
-    assert browser.evaluate("document.getElementById('list-unread-only').checked") is True
-    # another device that turned it off: the next load shows everything
-    put_prefs(served, {"unreadOnly": False})
-    browser.reload()
-    assert wait_for(browser, "document.body.classList.contains('list-open') && document.querySelectorAll('#list-pane .v3-list-row').length > 0", 15.0)
-    wait_rows(browser, EVERY_ROW)
-    assert browser.evaluate("document.getElementById('list-unread-only').checked") is False

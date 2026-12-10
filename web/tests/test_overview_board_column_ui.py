@@ -26,7 +26,7 @@ def open_agents(browser, served, rows, width=1280) -> None:
     browser.send("Page.addScriptToEvaluateOnNewDocument", {"source": stub(rows, {})})
     browser.send("Emulation.setDeviceMetricsOverride", {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": False})
     browser.send("Page.navigate", {"url": served["url"] + "/#sessions"})
-    assert wait_for(browser, f"document.readyState === 'complete' && document.querySelectorAll('#sp-table tbody tr td a').length === {len(rows)}", 30.0)
+    assert wait_for(browser, f"document.readyState === 'complete' && document.querySelectorAll('#sp-table tbody tr td:first-child a').length === {len(rows)}", 30.0)
     browser.settle("document.getElementById('overview-pane')")
 
 

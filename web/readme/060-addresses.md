@@ -16,7 +16,7 @@ adding no history entry (`tests/test_addresses.py`, `tests/test_addresses_ui.py`
 
 ### The page
 
-The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`, `/list`).
+The page is served at `/` and at `/<view>` (`/s/<name>`, `/overview`, `/schedules`, `/machines`, `/usage`, `/lane/<id>`, `/new`, `/side`, `/search`, `/harness`). `/list`, the address of the Session list of before, is a relative 302 to `overview`, whose Agents tab has every session.
 It is one `index.html` and `app.js` with `<html data-ui="v3">`, the script `static/v3.js` and the style sheet `static/v3.css` added (the server writes the
 block between `<!--v3-->` and `<!--/v3-->` into the page). Every rule in `v3.css` sits under
 `html[data-ui="v3"]`. `static/address.js` reads the attribute: on the page a view's path has no prefix (`s/<name>`, and `./` for the root), and a link
@@ -50,7 +50,7 @@ thread and the composer (`static/v3-work.js`, `static/v3-work.css`). The thread 
 where it is when the thread scrolls, and its bottom is the composer's top edge. The script reads the status the header already writes (the
 "working" badge in `#top-status`, which `updateHeader` fills while the session is busy and empties when it is idle or waiting for the reader; a
 `MutationObserver`, no request and no timer) and draws or removes the row on that change. A session waiting for the reader shows none. On the page the
-header's status badge and the busy colour of the header's dot are not drawn (in the Session list and the Overview a working session's dot is green with a pulsing ring), nor is the page's own
+header's status badge and the busy colour of the header's dot are not drawn (in the Overview a working session's dot is green with a pulsing ring), nor is the page's own
 spinner at the end of the thread, nor the chat layer's working mark (`#chat > .cl-mark`), so a working session shows exactly one spinner in every view (`tests/test_v3_one_spinner_ui.py`). With `prefers-reduced-motion` the spinner is a still dot. Tests: `tests/test_v3_work_ui.py`.
 
 **The bar.** The page has no header row. In its place `#v3-bar` (markup in `index.html`, in a v3 block) is the first thing under the status bar: the
@@ -69,7 +69,7 @@ bar shifts over the load.
 
 **The logo, the way back to the chat.** (From 761 px wide the sidebar is drawn and its wordmark is the logo: the bar's logo below is not drawn there, see the header's section; it is drawn on a phone with the drawer shut and on the terminal page.) On every page that is not the chat, the bar's left end is the sala logo (`#v3-home` in `index.html`: the app's icon and the word
 "sala"), a plain link to `chat`. The pages are the Overview (its tabs Schedules, Machines and Usage, and a lane's page), Search and
-Harness, New session and the Session list (`/new`, `/side` and `/list` are Advanced's, the owner's only: with Advanced off v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `new-open`, `search-open`, `harness-open`, `list-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
+Harness and New session (`/new` and `/side` are Advanced's, the owner's only: with Advanced off v3-advanced.js opens the chat in their place); the body's class (`overview-open`, `new-open`, `search-open`, `harness-open`) shows it (`static/v3-bar.css`), so the chat, a session's own view and the item sheet (a layer over the chat
 with its own Back) keep the bar as it was. The link is the chat view's own address: a press opens the view in place (the page's link handler), a new tab or a modified press loads `/chat`,
 which `chat_page` serves as the chat view, and the chat session is the one `SALA_CHAT_SESSION` names, so "the last chat" is that session, not state of its own. With no chat session set `_page`
 leaves the link out (there is no chat to go back to; a launch opens the Overview). The link is 44 px high and at least 44 wide; the bar is 45 px high on the chat and on these pages, the

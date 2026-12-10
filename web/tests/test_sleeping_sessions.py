@@ -48,7 +48,7 @@ from helpers_sleeping_sessions import (
     OP,
     open_page,
     settings_for,
-    LIST_ROW,
+    AGENT_DOT,
     SINCE,
     SLEEP_UUID,
     slept,
@@ -218,15 +218,12 @@ def slept_shown(slept):
     return slept
 
 
-def test_the_session_list_marks_a_sleeper_sleeping_and_a_live_session_not(slept_shown, advanced, browser):
-    """v3's list of every session is the Session list (#list, Advanced): a sleeper's row has the hollow dot and its muted class, a live one neither."""
-    slept = slept_shown
-    open_page(browser, slept, "#list")
-    assert wait_for(browser, LIST_ROW % json.dumps(NAME) + " !== null")
-    row = browser.evaluate(LIST_ROW % json.dumps(NAME))
-    assert "sleeping" in row["dot"].split() and row["asleep"] is True, row
-    live = browser.evaluate(LIST_ROW % json.dumps(slept["name"]))
-    assert "sleeping" not in live["dot"].split() and live["asleep"] is False, live
+def test_the_agents_table_marks_a_sleeper_with_the_sleeping_dot_and_a_live_session_not(slept, advanced, browser):
+    open_page(browser, slept, "#sessions")
+    assert wait_for(browser, AGENT_DOT % json.dumps(NAME) + " !== null", 15.0)
+    assert "sleeping" in browser.evaluate(AGENT_DOT % json.dumps(NAME)).split()
+    assert wait_for(browser, AGENT_DOT % json.dumps(slept["name"]) + " !== null")
+    assert "sleeping" not in browser.evaluate(AGENT_DOT % json.dumps(slept["name"])).split()
 
 
 def test_the_overview_row_says_sleeping_and_no_time(slept, advanced, browser):

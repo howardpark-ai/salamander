@@ -913,7 +913,6 @@ window.SALA_I18N_EN = {
   "ui.side.harness": "Harness",
   "ui.side.harnessTip": "The rules sessions follow and what enforces each",
   "v3.adv.fleetTools": "Fleet tools",
-  "v3.adv.sessionList": "Session list",
   "v3.bar.call": "Call",
   "v3.bar.home": "sala, back to chat",
   "v3.bar.homeTip": "Back to chat",

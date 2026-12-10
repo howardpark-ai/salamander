@@ -900,9 +900,9 @@ async function loadSessions() {
 // sessions all sleep leaves the list with them (renderSidebar drops a group with nothing to show). The Overview lists every session.
 const HIDDEN_ROLES = new Set(["back"]);
 const hiddenFromList = (s) => HIDDEN_ROLES.has(s.role) || s.surface === "slack";
-const visibleSessions = (g, p = state.prefs, withChat = false) => {   // withChat: the Session list (v3-list.js) keeps the chat session's own row
+const visibleSessions = (g, p = state.prefs) => {
   // the chat session's own row is never here while its entry exists (the open one included): the entry stands for it
-  const shown = sleepersKept(orderedSessions(g).filter((s) => (withChat || !isChatRow(s)) && (p.showAll || !hiddenFromList(s) || s.name === state.selected)), state.selected, p.showSleeping);
+  const shown = sleepersKept(orderedSessions(g).filter((s) => !isChatRow(s) && (p.showAll || !hiddenFromList(s) || s.name === state.selected)), state.selected, p.showSleeping);
   return p.unreadOnly ? unreadKept(shown, state.selected) : shown;   // "Unread only": the Unread entry, below
 };
 
@@ -1125,7 +1125,7 @@ function renderSidebar() {
   if (drag) { sidebarDirty = true; return; }  // never redraw under a drag; the drop redraws
   sidebarDirty = false;
   // the v3 sidebar (v3-rail.js) lists no session: its paint() keeps the unread count, the screens' marks and the bar's label in step with state.byName
-  if (window.SalaV3Rail) { SalaV3Rail.paint(); if (window.SalaV3List) SalaV3List.paint(); markSessionsPainted(); return; }   // v3-rail.js is loaded with the page, and it answers for the drawing
+  if (window.SalaV3Rail) { SalaV3Rail.paint(); overview.regroup(); markSessionsPainted(); return; }   // v3-rail.js is loaded with the page, and it answers for the drawing
   const nav = $("#session-list");
   const keepTop = nav.scrollTop;
   nav.replaceChildren();
@@ -2612,7 +2612,6 @@ const overviewFamily = () => overviewHash() || laneHashId() !== null;
 // shared link open it); every in-page navigation to it is an entry (go), so Back returns to the view it was opened from
 const sideHash = (h = here()) => h.startsWith("#side=");   // a side conversation: the New session page's other form
 const newHash = (h = here()) => h === "#new";
-const listHash = (h = here()) => h === "#list";   // the Session list (the page only, v3-list.js): every session, with the old sidebar's toggles
 const newPageHash = (h = here()) => newHash(h) || sideHash(h);   // either form of the New session page
 // the view last shown, kept across launches (the installed app reopens on it)
 const LAST_VIEW = "salaweb.lastView3";
@@ -2624,7 +2623,6 @@ function route() {
   const away = window.SalaV3Advanced ? SalaV3Advanced.route(here()) : null;
   if (away !== null) navWrite(nav.cur, away, false);
   if (newPageHash()) { showNewPage(); sdMode(); }
-  else if (listHash() && window.SalaV3List) showListPage();
   else if (searchHash()) showSearchPage();
   else if (harnessHash()) showHarnessPage();
   else if (overviewFamily()) {
@@ -2723,7 +2721,6 @@ function syncLayers(st, back) {
 // the view of the page shown now (what route() last drew)
 const shownHash = () => (document.body.classList.contains("new-open") ? (sideHash() ? here() : "#new") : document.body.classList.contains("search-open") ? searchAt
   : document.body.classList.contains("harness-open") ? "#harness"
-  : document.body.classList.contains("list-open") ? "#list"
   : document.body.classList.contains("overview-open")
   ? (overview.laneId() !== null ? "#lane=" + encodeURIComponent(overview.laneId()) : TAB_HASH[overviewTab] || "#sessions")
   : (state.selected ? (V3 && state.chatOpen ? "#chat" : "#s=" + encodeURIComponent(state.selected)) : ""));
@@ -2811,7 +2808,6 @@ function showOverview() {
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
-  setListPage(false);
   setOverview(true);
   renderSidebar();
   setTitle(tl("common.overview"));
@@ -2829,7 +2825,6 @@ function showNewPage() {
   setOverview(false);
   setSearchPage(false);
   setHarnessPage(false);
-  setListPage(false);
   setNewPage(true);
   renderSidebar();
   setTitle(tl("ui.newSession"));
@@ -2849,7 +2844,6 @@ function showSearchPage() {
     setOverview(false);
     setNewPage(false);
     setHarnessPage(false);
-    setListPage(false);
     setSearchPage(true);
     renderSidebar();
     setTitle(tl("common.search"));
@@ -2860,28 +2854,6 @@ function showSearchPage() {
   }
   search.show(here());
 }
-// the Session list (/list, v3-list.js): a view of the main area like Harness; it is drawn from the page's own state, so nothing is loaded
-function showListPage() {
-  if (document.body.classList.contains("list-open")) { SalaV3List.paint(); return; }
-  perfMark("list");
-  leaveSession();
-  setOverview(false);
-  setNewPage(false);
-  setSearchPage(false);
-  setHarnessPage(false);
-  setListPage(true);
-  renderSidebar();
-  setTitle(tl("v3.adv.sessionList"));
-  $("#title .name").textContent = tl("v3.adv.sessionList");
-  clearHeaderBadges();
-  layoutHeader();
-  updateJump();
-}
-function setListPage(on) {
-  if (document.body.classList.contains("list-open") === on) return;
-  document.body.classList.toggle("list-open", on);
-  if (on) { setTopMenu(false); SalaV3List.paint(); }
-}
 // the Harness page (/harness): the rules and the harness that enforces each (harness.js); a view of the main area like Search, with a
 // link of its own and a sidebar entry (#side-harness) beside Overview
 function showHarnessPage() {
@@ -2891,7 +2863,6 @@ function showHarnessPage() {
   setOverview(false);
   setNewPage(false);
   setSearchPage(false);
-  setListPage(false);
   setHarnessPage(true);
   renderSidebar();
   setTitle(tl("ui.hx.title"));
@@ -2931,7 +2902,6 @@ function retitle() {
   const on = (c) => document.body.classList.contains(c);
   if (on("overview-open")) setOverviewTitle();
   else if (on("new-open")) sdMode();
-  else if (on("list-open")) { setTitle(tl("v3.adv.sessionList")); $("#title .name").textContent = tl("v3.adv.sessionList"); }
   else if (on("harness-open")) { setTitle(tl("ui.hx.title")); $("#title .name").textContent = tl("ui.hx.title"); }
   else if (on("search-open")) { setTitle(tl("common.search")); $("#title .name").textContent = tl("common.search"); }
   else if (state.current && state.selected) updateHeader(state.current);
@@ -2998,7 +2968,6 @@ function selectSession(name, { force = false } = {}) {
   setNewPage(false);
   setSearchPage(false);
   setHarnessPage(false);
-  setListPage(false);
   const wasChat = state.chatOpen, now = state.byName.get(name);
   const chatOpen = V3 ? here() === "#chat" : !!(now && now.chat === true);   // the chat view is the address "#chat", whatever the flag says
   if (!force && name === state.selected && state.es && (!V3 || chatOpen === wasChat)) return;   // the same session in the other view is opened again: the server's turns differ
@@ -5165,11 +5134,11 @@ paintShellTip();
   restoreHeld();   // what a reload left held for a sleeping session comes back before the chat is drawn
   const name = hashName();
   if (name) perfMark("restore", { session: name });
-  if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !listHash()) {
+  if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash()) {
     // a phone or the installed app launched with no view: the view it was last on (a session still live), else the Overview
-    const last = rememberedView(), lastName = hashName(last);
+    const saved = rememberedView(), last = saved === "#list" ? "#sessions" : saved, lastName = hashName(last);   // a saved Session list is the Agents tab
     navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || last === "#sessions" ? last : SalaAddress.fallback(!!chatSessionName()), false);   // a saved view wins over the default
-  } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash() && !listHash()) {
+  } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash()) {
     // a wide browser launched with no view: SalaAddress.fallback (the Overview; the chat view on the page with a chat session), not an empty "Select a session" page; the launch entry is
     // rewritten (replaceState), so Back is what it is for an /overview deep link
     navWrite(nav.cur, SalaAddress.fallback(!!chatSessionName()), false);

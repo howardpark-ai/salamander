@@ -41,7 +41,7 @@ def test_every_board_name_is_whole_in_the_advanced_overview_table(served, browse
     save_advanced(served, True)
     open_at(browser, served, monkeypatch, "/v3/overview", size, scheme, doc=api_chat(), scripts=[STUB], ready="")
     overview_up(browser)
-    assert wait_for(browser, "document.querySelectorAll('#sp-table tbody tr td a').length === %d" % len(ROWS), 20.0)
+    assert wait_for(browser, "document.querySelectorAll('#sp-table tbody tr td:first-child a').length === %d" % len(ROWS), 20.0)
     assert wait_for(browser, "document.fonts.status === 'loaded'", 20.0)
     cells = browser.evaluate(CELLS)
     assert [c["text"] for c in cells] == BOARDS, cells

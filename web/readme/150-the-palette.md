@@ -19,9 +19,9 @@ computed colours (`test_unread_count.py`, `test_header_layout.py`, `test_lane_st
 
 ### The color tool
 
-A **Colors** button at the bottom of the side panel, under "Show all sessions" (`#side-colors`, the last thing in `#sidebar`), opens a panel for choosing colors on the **dark** theme;
-in the light theme (the system's, or `data-theme="light"` on `<html>`) there is no button and nothing is applied. It is a permanent part of the page, and it does not float over the
-composer. The panel opens upward from the button, fits 360 px without a sideways scroll and scrolls inside the window. At the bottom of the panel, beside the button, one box holds the presets and the saved
+The page does not draw the color tool's **Colors** button (`#side-colors`; `v3-menu.css` hides it, and the sidebar's **Theme** button is what the page offers).
+The tool still loads, and a look stored in the browser still applies on the **dark** theme; in the light theme (the system's, or `data-theme="light"` on `<html>`)
+nothing is applied. What follows is the tool behind that button: its panel opens upward from the button, fits 360 px without a sideways scroll and scrolls inside the window. At the bottom of the panel, beside the button, one box holds the presets and the saved
 combinations; above it a **Fields** button folds away the 14 fields (each with the browser's own color picker and a hex box; the contrast numbers) and the preview, closed at first and opened by a click, and
 opening it grows the panel upward. The panel itself (**Reset**; the presets; the saved combinations; the fold; the fields) is **stackshot's shared color tool**, `static/colortool.js`, which sala pins as a verbatim copy
 and never edits: its sha256 is in `static/colortool.js.sha256`, and `tests/test_colortool_wiring.py` fails when the two differ. To take a newer version, run `web/tools/pin-colortool`

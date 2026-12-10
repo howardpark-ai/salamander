@@ -108,11 +108,11 @@ ICONS = """[...document.querySelectorAll('#v3-side-foot .v3-row')].filter((r) =>
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_each_of_the_eleven_menu_rows_has_a_20_px_icon_and_keeps_it_in_the_other_language(served, browser, monkeypatch, size):
+def test_each_of_the_ten_menu_rows_has_a_20_px_icon_and_keeps_it_in_the_other_language(served, browser, monkeypatch, size):
     urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=b'{"v3Advanced": true}', method="PUT", headers={"Content-Type": "application/json"}), timeout=10).read()
     account_menu(browser, served, monkeypatch, size, {**signed("a@example.com"), "name": "Sam"})
     assert wait_for(browser, "!!document.getElementById('v3-sec-fleet')", 5.0)
-    names = ["name", "signOut", "switchAccount", "theme", "language", "notifications", "advanced", "schedules", "machines", "usage", "sessions"]
+    names = ["name", "signOut", "switchAccount", "theme", "language", "notifications", "advanced", "schedules", "machines", "usage"]
     for lang in ("en", "ko"):
         browser.evaluate(f"SalaI18n.setLang({lang!r}); ''")
         assert wait_for(browser, f"document.documentElement.lang === {lang!r}", 5.0)

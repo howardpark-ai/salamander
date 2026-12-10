@@ -6,7 +6,7 @@
 
      when "advanced"   shown with Advanced on, absent with it off
      when "owner"      shown with Advanced on, and with it off too for the owner's own account (any other account's page is marked data-owner="0", and its api answers 403)
-     when "never"      no state shows it (no row uses it today: the New session page, its quick form and the Session list are Advanced's, the owner's only)
+     when "never"      no state shows it (no row uses it today: the New session page and its quick form are Advanced's, the owner's only)
 
    Absent is not in the page: with Advanced off the element is taken out of the document (`replaceWith` a comment that holds its place) and is put back, the same
    node, when the switch goes on; nothing is hidden by a style or a zero size, and nothing is cloned, so every handler the page wired stays on it. A view in the table
@@ -18,7 +18,7 @@
    cached node stays good while it is out of the page.
 
    Besides the gate this script adds three things the table names or the Overview needs:
-     the Fleet tools group in the sidebar Schedules, Machines and Usage analysis and the Session list, entries of what the table brings back
+     the Fleet tools group in the sidebar Schedules, Machines and Usage analysis, entries of what the table brings back
      the fleet line on the Overview      one line, drawn from the rows the Overview already loads for its own table (sessions.js hands them over: no request)
      the search scope                    the Search page's request carries `scope=all` (search.py: background agents' messages are in it)
 
@@ -53,7 +53,6 @@
     { name: "lane-view", kind: "view", at: "^#lane=", when: "advanced" },
     { name: "new-view", kind: "view", at: "^#new$", when: "advanced" },
     { name: "side-view", kind: "view", at: "^#side=", when: "advanced" },
-    { name: "list-view", kind: "view", at: "^#list$", when: "advanced" },
   ];
   // is a row shown, given the switch and whether this is the owner's account (only a switch that is exactly on, and an owner that is exactly true, count)
   const shown = (row, on, owner) => (row.when === "advanced" || row.when === "owner") && on === true || row.when === "owner" && owner === true;
@@ -100,7 +99,7 @@
     after.after(el("section", { class: "menu-sec v3-sec", id: "v3-sec-fleet", "aria-labelledby": h.id }, h,
       el("div", { class: "v3-grp" },
         link("v3-go-schedules", "ui.ov.schedules", "#schedules", "schedules"), link("v3-go-machines", "common.machines", "#machines", "machines"),
-        link("v3-go-usage", "ui.ov.usage", "#usage", "usage"), link("v3-go-sessions", "v3.adv.sessionList", "#list", "sessions"))));   // every session with the old sidebar's toggles. The New session page (/new) has no menu entry
+        link("v3-go-usage", "ui.ov.usage", "#usage", "usage"))));   // The New session page (/new) has no menu entry
   }
 
   /* ---- the fleet line on the Overview ---- */

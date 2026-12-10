@@ -1,5 +1,5 @@
 """The page routes, moved out of app.py's create_app: the root and each view's path, the redirects from /v3 and /old (addresses of before), the chat view's
-address /chat and the full-size terminal page (GET /, /overview ... /list, /s/{name}, the /old and /v3 redirects, /terminal, /chat).
+address /chat and the full-size terminal page (GET /, /overview ... /harness, /list, /s/{name}, the /old and /v3 redirects, /terminal, /chat).
 
 `routes(settings, owners, owned, _page)` takes the settings, the owner check, the owner-only wrapper and `_page`, the function that fills a page of
 static/ in and answers it, which stays in create_app because it reads `STATIC` and the page versions at each request (tests patch `app.STATIC`
@@ -51,6 +51,11 @@ def routes(settings, owners, owned, _page) -> list[Route]:
         query = request.scope["query_string"].decode("latin-1")
         return RedirectResponse(up + rest + ("?" + query if query else ""), status_code=302)
 
+    async def to_agents(request: Request) -> Response:
+        # /list was the Session list; the Agents tab of the Overview has it all now. Relative, the query kept, like to_root
+        query = request.scope["query_string"].decode("latin-1")
+        return RedirectResponse("overview" + ("?" + query if query else ""), status_code=302)
+
     async def chat_page(request: Request) -> Response:
         # /chat is the chat session's chat view (the page reads the address "#chat", static/address.js); /s/<name> is the same session as a plain session view.
         # With no chat session set there is no chat view: the root (relative, so a path prefix is kept)
@@ -67,7 +72,8 @@ def routes(settings, owners, owned, _page) -> list[Route]:
 
     return [
         Route("/", index_v3),
-        *(Route(path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness", "/list")),
+        *(Route(path, index_v3) for path in ("/overview", "/schedules", "/machines", "/usage", "/lane/{id}", "/new", "/side", "/search", "/harness")),
+        Route("/list", to_agents),
         Route("/s/{name:path}", session_page_v3),
         # the addresses of before, /v3 and /old, an earlier page since removed: the same path without the prefix
         Route("/old", to_root),
