@@ -68,8 +68,9 @@ engine starts that script, detached, after a deploy (`[deploy] after_cmd`; its o
 the fast lane's live check (*The fast lane*, below), then the pull request that regenerates the generated files
 (*Generated files*). It does neither when the deploy changed nothing.
 
-The engine is the checkout in `SALA_STACKSHOT_DIR`, else `~/stackshot`; without one `release.sh` prints one line and releases
-nothing. A started release runs a copy of the engine kept under `<state>/releases/engine/`, so updating that checkout does not
+The engine is the checkout in `SALA_STACKSHOT_DIR`, else `~/stackshot`; without one, `release.sh <pr>`, `--merged`, `--status`
+and `--sweep-queue` print one line and run `release.legacy.sh` instead; any other command prints one line and releases nothing.
+(Only a missing or non-executable engine falls back: a release the engine started and failed is never run again.) A started release runs a copy of the engine kept under `<state>/releases/engine/`, so updating that checkout does not
 change a running release. `tests/release.sh` runs the engine at the commit in `tests/release-engine.ref`. `release.sh --help`
 prints this repository's commands and then the engine's. Two commands are this wrapper's own, because the engine has no verb
 for them: `--sweep-queue [--dry-run]` (*Two merge queues*) and `--live-guard [--dry-run] <merge commit> [<pr>]`.

@@ -197,10 +197,29 @@ enqueues() { grep -c enqueuePullRequest "$FAKE_DIR/gh.log" 2>/dev/null || true; 
 echo "== the wrapper: the engine it cannot find is one plain line, and nothing happens"
 world
 for d in "$T/nowhere" ""; do
-    out="$(SALA_STACKSHOT_DIR="$d" bash "$CO/release.sh" 7 2>&1)"; rc=$?
+    out="$(SALA_STACKSHOT_DIR="$d" bash "$CO/release.sh" queue --list 2>&1)"; rc=$?
     [ "$rc" = 1 ] && [ "$(wc -l <<<"$out")" = 1 ] && has "$out" "no release engine in '$d'" && has "$out" "nothing was released" && [ ! -e "$FAKE_DIR/systemd-run.log" ] && [ ! -e "$FAKE_DIR/gh.log" ] \
         && ok "SALA_STACKSHOT_DIR='${d##*/}': one line, exit 1, no unit, no GitHub call" || bad "no engine '$d': rc=$rc $out"
 done
+# the engine missing or not runnable: a PR number and the commands the legacy script shares go to it, with one line saying so;
+# release.legacy.sh is a stub that logs what it was given (tests/release-legacy.sh holds the real one)
+cp "$CO/release.legacy.sh" "$T/release.legacy.real"
+printf '#!/usr/bin/env bash\necho "legacy ran: $*"\n' > "$CO/release.legacy.sh"; chmod +x "$CO/release.legacy.sh"
+for d in "$T/nowhere" ""; do
+    out="$(SALA_STACKSHOT_DIR="$d" bash "$CO/release.sh" 7 2>&1)"; rc=$?
+    [ "$rc" = 0 ] && [ "$(wc -l <<<"$out")" = 2 ] && has "$out" "no release engine in '$d': running release.legacy.sh instead" && has "$out" "legacy ran: 7" && [ ! -e "$FAKE_DIR/systemd-run.log" ] \
+        && ok "SALA_STACKSHOT_DIR='${d##*/}': release 7 falls back to release.legacy.sh, and says so" || bad "fallback '$d': rc=$rc $out"
+done
+mkdir -p "$T/noexec/tools"; : > "$T/noexec/release.sh"; : > "$T/noexec/tools/release_config.py"   # a release.sh that is not executable
+out="$(SALA_STACKSHOT_DIR="$T/noexec" bash "$CO/release.sh" --merged 7 2>&1)"; rc=$?
+[ "$rc" = 0 ] && has "$out" "legacy ran: --merged 7" && ok "an engine that is not executable: --merged 7 falls back too" || bad "fallback noexec: rc=$rc $out"
+out="$(SALA_STACKSHOT_DIR="$T/nowhere" bash "$CO/release.sh" deploy --resume 2>&1)"; rc=$?
+[ "$rc" = 1 ] && ! has "$out" "legacy ran" && has "$out" "nothing was released" && ok "a command the legacy script lacks (deploy --resume) is not handed to it" || bad "no fallback for deploy: rc=$rc $out"
+# a release that started and failed is never run a second time: an engine that runs and exits 1 leaves the legacy script alone
+mkdir -p "$T/failing/tools"; printf '#!/usr/bin/env bash\necho engine failed\nexit 1\n' > "$T/failing/release.sh"; chmod +x "$T/failing/release.sh"; : > "$T/failing/tools/release_config.py"
+out="$(SALA_STACKSHOT_DIR="$T/failing" bash "$CO/release.sh" 7 2>&1)"; rc=$?
+[ "$rc" = 1 ] && has "$out" "engine failed" && ! has "$out" "legacy ran" && ok "an engine that ran and failed: exit 1, the legacy script is not run" || bad "failed engine: rc=$rc $out"
+mv "$T/release.legacy.real" "$CO/release.legacy.sh"
 cp -R "$ENGINE" "$HOME/stackshot"
 out="$(bash "$CO/release.sh" --status 2>&1)"; rc=$?
 [ "$rc" = 0 ] && has "$out" "no release yet" && ok "SALA_STACKSHOT_DIR unset: the engine in ~/stackshot" || bad "default engine dir: rc=$rc $out"
