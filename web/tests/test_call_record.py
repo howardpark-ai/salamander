@@ -11,15 +11,20 @@ All addresses are invented (example.test)."""
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
+import os
 import re
+import shutil
 import stat
+import time
 import zipfile
 
 import pytest
 from starlette.testclient import TestClient
 
+from sala_web import routes_callrecord
 from sala_web.app import create_app
 from sala_web.config import Settings
 
@@ -152,6 +157,95 @@ def test_a_record_that_would_fill_the_disk_is_refused(tmp_path):
     client, folder = make(tmp_path, min_free_bytes=10**18)
     r = client.post("/api/call-record", content=record(), headers=ZIP)
     assert r.status_code == 507, r.text
+    assert stored(folder) == []
+
+
+@pytest.mark.parametrize("declared", [True, False])
+def test_the_disk_is_looked_at_again_while_the_record_arrives(tmp_path, monkeypatch, declared):
+    # room when the request starts, none once the body is coming in (a chunked body, or other uploads taking the space)
+    looks = []
+
+    def disk_usage(path):
+        looks.append(path)
+        return shutil._ntuple_diskusage(10**12, 0, 10**12 if len(looks) == 1 else 0)
+
+    monkeypatch.setattr(routes_callrecord.shutil, "disk_usage", disk_usage)
+    monkeypatch.setattr(routes_callrecord, "UPLOAD_DISK_CHECK_EVERY", 100, raising=False)
+    client, folder = make(tmp_path, min_free_bytes=1000)
+    data = record()
+    r = client.post("/api/call-record", content=data if declared else iter([data[:100], data[100:]]), headers=ZIP)
+    assert r.status_code == 507, r.text
+    assert len(looks) > 1
+    assert stored(folder) == []
+
+
+def many_files(chunks: int) -> bytes:
+    """A record of a long call: the event log and one piece of sound after another."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("20260102-030405/events.log", "1\t0\tHEARD\thello\n")
+        for i in range(chunks):
+            z.writestr(f"20260102-030405/audio/chunk-{i:06d}.wav", b"")
+    return out.getvalue()
+
+
+def test_a_long_calls_record_is_taken(tmp_path):
+    client, folder = make(tmp_path)
+    r = client.post("/api/call-record", content=many_files(20_000), headers=ZIP)   # 11 hours at a piece every 2 seconds
+    assert r.status_code == 200, r.text
+
+
+def test_a_zip_with_too_many_files_is_refused(tmp_path):
+    client, folder = make(tmp_path)
+    r = client.post("/api/call-record", content=many_files(50_000), headers=ZIP)
+    assert r.status_code == 400, r.text
+    assert stored(folder) == []
+
+
+def test_a_huge_file_list_is_refused_without_being_read(tmp_path, monkeypatch):
+    data = many_files(100_000)
+    opened = []
+    real = zipfile.ZipFile
+    monkeypatch.setattr(routes_callrecord.zipfile, "ZipFile", lambda *a, **kw: opened.append(a) or real(*a, **kw))
+    client, folder = make(tmp_path)
+    r = client.post("/api/call-record", content=data, headers=ZIP)
+    assert r.status_code == 400, r.text
+    assert opened == []   # opening a zip loads its whole file list into memory
+    assert stored(folder) == []
+
+
+def test_a_partial_file_left_by_a_killed_server_is_removed_at_start(tmp_path):
+    client, folder = make(tmp_path)
+    folder.mkdir(parents=True)
+    old, fresh, kept = folder / ".0123456789abcdef.partial", folder / ".fedcba9876543210.partial", folder / "call-old.zip"
+    for p in (old, fresh, kept):
+        p.write_bytes(b"x")
+    two_days_ago = time.time() - 2 * 86400
+    for p in (old, kept):
+        os.utime(p, (two_days_ago, two_days_ago))
+    with client:   # runs the app's start-up
+        pass
+    assert stored(folder) == [fresh, kept]
+
+
+def test_a_client_that_goes_away_is_one_log_line(tmp_path, caplog):
+    client, folder = make(tmp_path)
+    incoming = iter([{"type": "http.request", "body": b"PK" + bytes(100), "more_body": True}, {"type": "http.disconnect"}])
+
+    async def receive():
+        return next(incoming)
+
+    async def send(message):
+        pass
+
+    scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
+             "path": "/api/call-record", "raw_path": b"/api/call-record", "query_string": b"", "root_path": "",
+             "headers": [(b"host", b"testserver"), (b"content-type", b"application/zip")],
+             "client": ("testclient", 50000), "server": ("testserver", 80)}
+    with caplog.at_level(logging.INFO, logger="sala_web"):
+        asyncio.run(client.app(scope, receive, send))   # raising here is what makes the server print a traceback
+    lines = [r.getMessage() for r in caplog.records if r.name == "sala_web"]
+    assert lines == ["call record: /api/call-record the client went away before the request was complete"]
     assert stored(folder) == []
 
 
