@@ -88,6 +88,10 @@ if os.path.exists(os.path.join(T, "client.fail")):
     print("stackshot: refused (test)", file=sys.stderr); sys.exit(1)
 if os.path.exists(os.path.join(T, "client.pending")):   # stackshot holds a first failure for a grace period: no item id, a line on stderr, exit 0
     print("stackshot: job-failed noted, no item yet", file=sys.stderr); sys.exit(0)
+if os.path.exists(os.path.join(T, "client.say")):   # the registry-database note first, then the file's text as the answer, refused when client.say.rc exists
+    print("registry database: not readable (the database driver is not installed for this python (module psycopg); run the tool through ...); the last-good copy, then the files, stand in", file=sys.stderr)
+    print(open(os.path.join(T, "client.say")).read().strip(), file=sys.stderr)
+    sys.exit(1 if os.path.exists(os.path.join(T, "client.say.rc")) else 0)
 print("item-seven")
 PY
 chmod +x "$T/bin/systemctl" "$T/bin/systemd-run" "$T/bin/client"
@@ -207,6 +211,15 @@ case "$out" in *"flaky.service failed at $FAILED_Z: stackshot answered: item-sev
 touch "$T/client.pending"; run_unit flaky.service 1 2> "$T/err"; out=$(cat "$T/err"); rm -f "$T/client.pending"
 case "$out" in *"flaky.service failed at $FAILED_Z: stackshot answered: stackshot: job-failed noted, no item yet"*) ok "a failure that is only noted logs that no item was filed yet" ;; *) bad "no pending line: $out" ;; esac
 run_unit flaky.service 0
+echo "409 demo is no project page here (test)" > "$T/client.say"; touch "$T/client.say.rc"; run_unit flaky.service 1 2> "$T/err"; out=$(cat "$T/err")
+case "$out" in *"client exit 1: 409 demo is no project page here (test)"*) ok "the registry-database note is dropped and the 409 answer reaches the journal" ;; *) bad "409 lost: $out" ;; esac
+case "$out" in *"registry database"*) bad "the note is still in the journal: $out" ;; *) ok "the journal line carries no registry-database note" ;; esac
+rm -f "$T/client.say.rc"; echo "short answer" > "$T/client.say"; run_unit flaky.service 1 2> "$T/err"; out=$(cat "$T/err")
+case "$out" in *"stackshot answered: short answer"*) ok "a short answer is logged whole" ;; *) bad "short answer: $out" ;; esac
+python3 -c 'print("x" * 700)' > "$T/client.say"; run_unit flaky.service 1 2> "$T/err"; out=$(cat "$T/err")
+n=$(grep -o 'x\+' "$T/err" | head -1 | tr -d '\n' | wc -c)
+[ "$n" = 600 ] && ok "a very long answer is cut at 600 characters" || bad "long answer kept $n characters"
+rm -f "$T/client.say" "$T/client.say.rc"; run_unit flaky.service 0
 
 # ---- fail soft ------------------------------------------------------------------------------------------------------------------------------------
 : > "$LOG"; touch "$T/client.fail"
