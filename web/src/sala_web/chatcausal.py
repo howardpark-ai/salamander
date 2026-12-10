@@ -3,8 +3,9 @@
 THE RULE. A reply draws in the chat when
 
   1. the owner started its turn (or spoke into it): as before, no gate;
-  2. it is a reply of a scheduled turn, or opens with the owner's mark `[for <owner>]`: as before, no gate (the mark stays the optional urgent mark: it draws at
-     once, whatever the gate says);
+  2. it is a reply of a scheduled turn, or opens with the owner's mark `[for <owner>]`: as before, no gate, except that a marked reply that digests an open row's
+     notice (rule 3) goes through rule 3's gate like any digesting reply, and is held while the gate is closed. Only the urgent mark, `[for <owner>] urgent:
+     <reason>`, draws at once whatever the gate says. A session that marks every reply it addresses to the owner is held to one reply after his last message;
   3. NEW: it DIGESTS an open row's notice: its turn is the digesting turn of a strip row (stripproject.digests: the turn the latest end of the row's work landed
      in, once every work of the row has ended; a background task's notice, or the reply of a peer the owner's session wrote to), and the reply was written at or after
      that end. The reply draws once, in its place in the file, and the row closes by itself when the screen has drawn it (stripproject: closed, "drawn").
@@ -102,12 +103,19 @@ def _candidates(t: CT.Turn, end: float) -> frozenset:
                      if r.get("text") and r.get("uuid") and isinstance(r.get("ts"), int) and r["ts"] / 1000 >= end and not CK.is_stub(CT.unlabeled(r["text"])))
 
 
-def _gate_open(prefix: list, out: set, owner: str, cls) -> bool:
-    """The answer gate before the next turn of `prefix`'s end: readyauto.last_is_open of the chat's last message there. Any error leaves it open."""
+def _gate_open(prefix: list, out: set, held: list, owner: str, cls) -> bool:
+    """The answer gate before the next turn of `prefix`'s end: readyauto.last_is_open of the chat's last message there (a reply still held is no message). Any
+    error leaves it open."""
     try:
-        return RA.last_is_open(CT.last_message(prefix, owner, None, frozenset(out)), "", None, cls)
+        return RA.last_is_open(CT.last_message(prefix, owner, None, CT.Drawn(out, frozenset().union(*held))), "", None, cls)
     except Exception:
         return True
+
+
+def _urgent(t: CT.Turn, got: frozenset, owner: str) -> frozenset:
+    """The replies of `got` that open with the urgent mark, `[for <owner>] urgent: <reason>`: they draw at once, whatever the gate says. A reply that only opens
+    with `[for <owner>]` is no urgent mark: it waits at a closed gate as any reply does."""
+    return frozenset(r["uuid"] for r in t.replies if r.get("uuid") in got and RA.urgent_mark(CT.unlabeled(r.get("text") or ""), owner))
 
 
 def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset()) -> tuple[frozenset, list]:
@@ -133,11 +141,14 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
         got = _candidates(t, end)
         if not got:
             continue
-        if not got.isdisjoint(pressed) or _gate_open(turns[:i], out, owner, cls):
+        if not got.isdisjoint(pressed) or _gate_open(turns[:i], out, held, owner, cls):
             out |= got
-        else:
-            held.append(got)
-    return frozenset(out), held
+            continue
+        rush = _urgent(t, got, owner)
+        out |= rush
+        if got - rush:
+            held.append(got - rush)
+    return CT.Drawn(out, frozenset().union(*held)), held
 
 
 def drawable_from(turns: list, owner: str, out: frozenset) -> frozenset:
@@ -152,7 +163,7 @@ def drawable_from(turns: list, owner: str, out: frozenset) -> frozenset:
             if not uuid or not text or CK.is_stub(CT.unlabeled(text)):
                 continue
             said = CT.unlabeled(text)
-            if t.by == "human" or t.scheduled or (mark.match(said) and mark.sub("", said, count=1).strip()):
+            if t.by == "human" or t.scheduled or CT.says(mark, said, uuid, out):
                 got.add(uuid)
     return frozenset(got)
 

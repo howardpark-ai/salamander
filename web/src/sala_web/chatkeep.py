@@ -285,7 +285,7 @@ class Keeper:
             return self._shown(d)
         text = CT.unlabeled(r["text"])
         if self.plain:
-            if self.scheduled or (self.mark.match(text) and self.mark.sub("", text, count=1).strip()):
+            if self.scheduled or CT.says(self.mark, text, r.get("uuid"), self.draw):
                 return self._shown(d)
             if is_stub(text) and _text_only(d["message"]["content"]):
                 return []
@@ -297,7 +297,7 @@ class Keeper:
                 return []
             self.kept["kept"]["open"] = False
             return [self._kept_copy()]
-        if self.scheduled or (self.mark.match(text) and self.mark.sub("", text, count=1).strip()) or (self.draw and r.get("uuid") in self.draw):
+        if self.scheduled or CT.says(self.mark, text, r.get("uuid"), self.draw) or (self.draw and r.get("uuid") in self.draw):
             # a hidden turn that speaks to the owner: the reply alone, without the mark, and its kept line withdrawn
             m = TR.parse_line(d, self.sid)
             out: list[dict] = []

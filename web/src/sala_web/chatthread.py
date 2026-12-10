@@ -346,7 +346,7 @@ class Selector(CK.Keeper):
         unplaced = self.by is None
         out = super().feed(_words_only(d), True)
         said = CT.unlabeled(r["text"])
-        if unplaced and not (self.mark.match(said) and self.mark.sub("", said, count=1).strip()) and not (self.draw and r.get("uuid") in self.draw):
+        if unplaced and not CT.says(self.mark, said, r.get("uuid"), self.draw) and not (self.draw and r.get("uuid") in self.draw):
             return []
         self.final = [m for m in out if m["role"] == "assistant"]
         return self.final
