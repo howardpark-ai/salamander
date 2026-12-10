@@ -121,6 +121,9 @@ rest_applies() {
 # no child process runs under that claude — the rows are the registry's leftovers — and RESCUE_NOTE says so for the row.
 # The dialog's text, read from the 2.1.299 binary (its exit prompt): the title, "The following will stop when you exit:",
 # one row per task (its label, " · " and a detail), then the choices, "Exit and stop tasks" selected first, "Stay" last.
+# 2.1.34x puts "Move to background and exit" between them and ends in a footer that does not say "Esc to cancel": the dialog is read by its
+# title and its numbered Exit/Stay choices (common.sh, THE EXIT DIALOG), never by a footer. A pane that stays on it is also answered
+# by the stuck-question watch (lib/stuck.sh sq_exit_dialog), which never posts it.
 # THE DRAFTS GATE (lib/feedback.sh): a /exit that stops at the unsent-feedback prompt, drafts the drain could not send, is
 # passed keeping them all (common.sh, drafts_gate_pass), and DRAFTS_NOTE says so.
 exit_wait() {
@@ -128,17 +131,17 @@ exit_wait() {
     while [ "$t" -lt "$2" ]; do
         wait_for "$1" shell 2 && return 0
         if drafts_gate_pass "$1"; then DRAFTS_NOTE="the exit stopped at the unsent feedback drafts prompt: passed, the drafts stay queued"; t=$((t+2)); continue; fi
-        scr=$(tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -14)
-        if grep -q 'Background work is running' <<< "$scr" && grep -q 'Esc to cancel' <<< "$scr"; then
-            list=$(sed -n '/will stop when you exit/,/❯ 1\./p' <<< "$scr" | sed '1d;$d')
-            if [ -n "$list" ] && ! grep -qvE '^[[:space:]]*(scheduled|task)\b' <<< "$list" && grep -q '❯ 1\. Exit and stop tasks' <<< "$scr"; then
+        scr=$(tmux capture-pane -p -t "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -24)
+        if exit_dialog_in <<< "$scr"; then   # the title and a numbered Exit/Stay choice (common.sh, THE EXIT DIALOG): no footer is read, 2.1.34x has none that says "Esc to cancel"
+            list=$(sed -nE '/will stop when you exit/,/^[[:space:]]*(❯ )?1\./p' <<< "$scr" | sed '1d;$d')
+            if [ -n "$list" ] && ! grep -qvE '^[[:space:]]*(scheduled|task)\b' <<< "$list" && grep -q '❯ 1\. Exit' <<< "$scr"; then
                 tmux send-keys -t "$1" Enter   # option 1 is selected: exit; the resume brings the jobs back
-            elif [ -n "${3:-}" ] && pause_active "$3" && grep -q '❯ 1\. Exit and stop tasks' <<< "$scr"; then
+            elif [ -n "${3:-}" ] && pause_active "$3" && grep -q '❯ 1\. Exit' <<< "$scr"; then
                 # A PAUSED PANE (common.sh, THE PAUSE): its turn was interrupted so the relaunch could go on, and the work this dialog lists is what
                 # the relaunch cuts (a subagent the resume note tells the session to dispatch again, a shell, a monitor)
                 PAUSE_NOTE="the exit dialog listed background work ($(printf '%s\n' "$list" | sed 's/^[[:space:]]*//' | paste -sd';' - | sed 's/;/; /g')), stopped by the pause"
                 tmux send-keys -t "$1" Enter
-            elif [ "$RESCUE" = 1 ] && [ -n "${3:-}" ] && [ -z "$(work_children "$3")" ] && grep -q '❯ 1\. Exit and stop tasks' <<< "$scr"; then
+            elif [ "$RESCUE" = 1 ] && [ -n "${3:-}" ] && [ -z "$(work_children "$3")" ] && grep -q '❯ 1\. Exit' <<< "$scr"; then
                 RESCUE_NOTE="the exit dialog listed background work ($(printf '%s\n' "$list" | sed 's/^[[:space:]]*//' | paste -sd';' - | sed 's/;/; /g')), but no child process ran under the claude: stale rows, 'Exit and stop tasks' confirmed (--rescue)"
                 tmux send-keys -t "$1" Enter
             else

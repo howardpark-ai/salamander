@@ -7377,6 +7377,22 @@ pane_prompt() {
     tail -30 <<< "$scr" | grep -qE "$SALA_PROMPT_RE" && return 0
     grep -v '^[[:space:]]*$' <<< "$scr" | tail -2 | grep -qE "$SALA_CHOICE_FOOTER_RE"
 }
+# THE EXIT DIALOG. /exit in a session that still has a background shell, monitor or subagent opens the CLI's own dialog: the title
+# "Background work is running", "The following will stop when you exit:", one row per task, then the choices — "Exit and stop tasks",
+# "Move to background and exit" (2.1.34x; older builds have two choices) and "Stay" — and a footer that is "Esc to cancel" on some builds
+# and only "Enter to confirm" on others, so the footer is never read: the title on a line of its own, followed by a numbered choice
+# that starts with "Exit" or "Stay", in the last 24 non-blank lines, with no composer line (a "❯" with no number) after the title.
+# Esc is "Stay" and loses nothing. This is the one reading of it: exit_wait (lib/revive.sh) answers it for a relaunch, and the
+# stuck-question watch (lib/stuck.sh) leaves it out of its questions and answers it itself when a relaunch did not.
+# exit_dialog_in reads a screen on stdin; pane_exit_dialog <pane> reads a pane. 0 = the dialog is showing.
+exit_dialog_in() {
+    grep -v '^[[:space:]]*$' | tail -24 | sed 's/\xc2\xa0/ /g; s/[│┃]/ /g' | awk '
+        /^[ ]*Background work is running[ ]*$/ { t = 1; o = 0; next }
+        t && /^[ ]*(❯ )?[0-9]+\.[ ]+(Exit|Stay)/ { o = 1 }
+        t && /^[ ]*❯[ ]*([^0-9 ]|$)/ { t = 0; o = 0 }
+        END { exit !(t && o) }'
+}
+pane_exit_dialog() { tmux capture-pane -p -t "$1" 2>/dev/null | exit_dialog_in; }
 # scrub_text (stdin → stdout) — text bound for a post or a log with anything that looks like a secret masked as "…": a
 # `token=`, `key:` or `password=` value (reauth.sh's masking of a failed login's output, widened), the known key and token
 # shapes (sk-ant-…, sk-…, xox?-…, gh?_…, github_pat_…, AKIA…, a JWT, a Slack webhook url) and any long opaque run (32+ hex
