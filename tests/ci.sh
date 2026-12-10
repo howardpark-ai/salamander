@@ -15,6 +15,7 @@
 # a .py file, a file under tests/, .github/, pyproject.toml, web/README.md, a rename, a delete, a binary, a mode change, a symlink, a
 # path with a space, an empty diff, a missing base or head, bad arguments, and garbage bytes for the judgment: all fast=false but the
 # allowed ones. css_balance.py (the brace check of the fast-check job) over balanced and unbalanced text.
+# tests.yml's own line that sets `-j` for a suites-shard job, run with a stand-in nproc: two per CPU, never more than 8.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
@@ -374,6 +375,14 @@ cb "an empty file"                  0 ''
 python3 "$CB" "$HOME/no-such.css" >/dev/null 2>&1; [ $? = 1 ] && ok "css_balance: an unreadable file → exit 1" || bad "css_balance: unreadable"
 python3 "$CB" >/dev/null 2>&1; [ $? = 2 ] && ok "css_balance: no argument → usage, exit 2" || bad "css_balance: usage"
 python3 "$CB" "$ROOT"/web/src/sala_web/static/*.css >"$HOME/cb.out" 2>&1 && ok "css_balance: every shipped stylesheet balances" || bad "css_balance: a shipped stylesheet: $(grep -v balanced "$HOME/cb.out")"
+
+echo "== tests.yml: how many suites one suites-shard job runs at once"
+jline=$(grep -E '^ +(n=.*; )?j=\(-j ' "$ROOT/.github/workflows/tests.yml")
+for c in "2 4" "4 8" "21 8"; do
+    read -r cpus want <<<"$c"
+    got=$(nproc() { echo "$cpus"; }; eval "$jline" >/dev/null; echo "${j[1]-}")
+    [ "$got" = "$want" ] && ok "suites-shard: $cpus CPUs → -j $want" || bad "suites-shard: $cpus CPUs → -j ${got:-<none>}, want $want"
+done
 
 echo "== hosted-tools (a run that installs nothing must not fail at cleanup)"
 # a docs-only fast-check never runs `uv sync`, so setup-uv's post step finds no cache folder and, without this input, fails the job
