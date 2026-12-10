@@ -8,7 +8,9 @@ Standard library only, no model call; run as `python3 -I -S jobalert.py <verb> â
                       while the marker says so, and any failure of a unit that is not run again (no_retry_reason), posts ONE call,
                       `client.py job-failed UNIT HOST TIME PROJECT` (TIME = when the failing run ended, ISO-8601 UTC with a Z; PROJECT = the unit's X-Project=
                       value, or a single `-` when it has none)
-  alert retry UNIT    what that timer runs: starts UNIT, only if the marker still says `retrying`
+  alert retry UNIT    what that timer runs: starts UNIT, only if the marker still says `retrying`, waits for the run, and posts the failure when the job
+                      did not run (a false Condition=, a start limit)
+  alert sweep         what sala watch runs: posts each failure whose retry has had no outcome for RETRY_LOST_S (the timer was lost to a restart)
   alert ok UNIT       what a job's ExecStopPost= runs after every run: nothing, unless the run succeeded (SERVICE_RESULT) and the marker exists. A marker that
                       says `retrying` is removed and nothing is posted; after a posted failure it posts `client.py job-ok UNIT HOST TIME` (TIME = now) and
                       removes the marker (a failed post keeps the marker: the next success tries again)
@@ -18,13 +20,14 @@ Standard library only, no model call; run as `python3 -I -S jobalert.py <verb> â
 Which units are never run again is the machine's own table, ~/.config/salamander/job-flow.tsv (flow_refusal).
 
 The alert verbs fail soft: a missing or refusing client, a state folder that cannot be written, any error at all is one log line on stderr (the journal) and
-exit 0, so a failed post never fails the job or the template unit. No polling anywhere: the template starts only when a unit fails, and ExecStopPost= after a run.
+exit 0, so a failed post never fails the job or the template unit. Nothing polls the jobs: the template starts only when a unit fails, ExecStopPost= runs
+after a run, and the sweep reads only the markers.
 
 The stackshot client's verbs are named once, in CLIENT_VERBS: if stackshot renames them (or files them under `post`), change that line.
 
 Environment (the tests point these at a temporary tree): SALA_STATE_DIR, SALA_JOB_USER_DIR, SALA_JOB_SYSTEM_DIR, SALA_JOB_SYSTEMCTL, SALA_STACKSHOT_CLIENT /
 SALA_STACKSHOT_DIR (as for `sala job check`), SALA_UNIT_PROJECT_MAP (the project is written as the Schedules tab shows it), XDG_CONFIG_HOME (where
-job-flow.tsv is), SALA_JOB_SYSTEMD_RUN (systemd-run), SALA_JOB_RETRY_DELAY (5min; for tests only).
+job-flow.tsv is), SALA_JOB_SYSTEMD_RUN (systemd-run), SALA_JOB_RETRY_DELAY (5min) and SALA_JOB_SWEEP_TIMER (sala-watch.timer), both for tests only.
 """
 import fnmatch, os, re, shlex, socket, sys, time
 
@@ -35,6 +38,9 @@ sys.path.insert(0, HERE)   # run with -I -S: the script's folder is not on the p
 CLIENT_VERBS = {"failed": ("job-failed",), "ok": ("job-ok",)}
 CLIENT_TIMEOUT = 30
 RETRY_DELAY = "5min"
+RETRY_LOST_S = 15 * 60       # a retry with no outcome by then, and the unit not running, is lost: sala watch posts the failure
+RETRY_HUNG_S = 6 * 60 * 60   # ... and by then even when the unit is still running
+SWEEP_TIMER = "sala-watch.timer"   # what runs the sweep: with it inactive, no failure is held back
 RETRYING = "retrying"   # the marker's third field while the one retry is waiting; a marker without it is a reported failure
 EX_CONFIG = 78          # sysexits: a script exits with it to say that another run is no use
 # what the retry's transient unit is handed, when set: it runs under the user manager's environment, not this one's
@@ -43,7 +49,7 @@ TEMPLATE = "sala-job-failed@.service"
 ONFAILURE_LINE = "OnFailure=sala-job-failed@%n.service"
 STOPPOST_LINE = "ExecStopPost=-%h/salamander/bin/salamander job alert ok %n"
 UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9:_.@\\-]{0,200}$")   # a unit name: also the marker's file name, so no slash and no leading dot
-USAGE = {"alert": "usage: sala job alert failed UNIT | sala job alert ok UNIT | sala job alert retry UNIT   (run by systemd: OnFailure=, ExecStopPost=, the retry's timer; docs/units.md)",
+USAGE = {"alert": "usage: sala job alert failed UNIT | sala job alert ok UNIT | sala job alert retry UNIT | sala job alert sweep   (run by systemd: OnFailure=, ExecStopPost=, the retry's timer, sala watch; docs/units.md)",
          "set-alert": "usage: sala job set-alert NAME [--checkout DIR] [--quiet]"}
 
 
@@ -188,8 +194,8 @@ def flow_path():
 
 def flow_refusal(unit):
     """Why the exceptions table says UNIT is not run again, or '' when it may be. A line is `unit-pattern<TAB>retry 0|1<TAB>why<TAB>why in Korean`; the first
-    pattern (fnmatch) that matches the unit's name wins, and no file or no match means one retry. A table that is there but cannot be read refuses every unit:
-    it may name this one as unsafe to run twice."""
+    pattern (fnmatch) that matches the unit's name, with or without .service, or its timer's name wins, and no file or no match means one retry. A table that
+    is there but cannot be read, or has one malformed line, refuses every unit: it may name this one as unsafe to run twice."""
     path = flow_path()
     shown = uj().tilde(path)
     try:
@@ -199,14 +205,18 @@ def flow_refusal(unit):
         if isinstance(e, FileNotFoundError) and not os.path.islink(path):   # a link to nothing is a table that cannot be read
             return ""
         return "%s cannot be read: %s" % (shown, type(e).__name__)
+    rows = []
     for n, line in enumerate(lines, 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         cols = [c.strip() for c in line.split("\t")]
-        if len(cols) < 2 or not cols[0] or cols[1] not in ("0", "1"):   # the two why columns are for people: their absence does not undo a 0
-            log("warning: %s line %d skipped: not a unit pattern, a tab, then 0 or 1" % (shown, n))
-            continue
-        if fnmatch.fnmatchcase(unit, cols[0]):
+        # the two why columns are for people: their absence does not undo a 0. A unit name has no space, so a pattern with one is a line typed without its tab
+        if len(cols) < 2 or cols[0].split() != [cols[0]] or cols[1] not in ("0", "1"):
+            return "%s line %d is malformed (not a unit pattern, a tab, then 0 or 1): nothing is run again until it is fixed" % (shown, n)
+        rows.append((n, cols))
+    stem = unit[:-len(".service")] if unit.endswith(".service") else unit
+    for n, cols in rows:
+        if any(fnmatch.fnmatchcase(name, cols[0]) for name in (unit, stem, stem + ".timer")):
             if cols[1] == "1":
                 return ""
             why = cols[2] if len(cols) > 2 else ""
@@ -217,7 +227,7 @@ def flow_refusal(unit):
 def no_retry_reason(unit):
     """Why a first failure of UNIT is posted at once, or '' when UNIT gets one more run first."""
     u = uj()
-    p = u.run(u.systemctl_argv("--user", "show", "-p", "LoadState", "-p", "Type", "-p", "ExecMainStatus", unit), 10)
+    p = u.run(u.systemctl_argv("--user", "show", "-p", "LoadState", "-p", "Type", "-p", "ExecMainStatus", "-p", "ExecStartPre", unit), 10)
     if p.returncode != 0:
         return "the user manager did not answer about it"
     got = dict(l.split("=", 1) for l in p.stdout.splitlines() if "=" in l)
@@ -225,9 +235,17 @@ def no_retry_reason(unit):
         return "it is not a user unit"
     if got.get("Type") != "oneshot":
         return "it is not Type=oneshot"
-    if got.get("ExecMainStatus") == str(EX_CONFIG):
+    # a failing ExecStartPre= leaves ExecMainStatus at 0: its status is on its own line, one line per command
+    pre = re.compile(r"^ExecStartPre=\{.*; ignore_errors=no ;.*; code=exited ; status=%d(/\S+)? \}$" % EX_CONFIG, re.M)
+    if got.get("ExecMainStatus") == str(EX_CONFIG) or pre.search(p.stdout):
         return "it exited %d: another run is no use" % EX_CONFIG
-    return flow_refusal(unit)
+    why = flow_refusal(unit)
+    if why:
+        return why
+    timer = os.environ.get("SALA_JOB_SWEEP_TIMER") or SWEEP_TIMER
+    if u.run(u.systemctl_argv("--user", "is-active", "--quiet", timer), 10).returncode != 0:
+        return "%s is not active: nothing would report a retry that is lost" % timer
+    return ""
 
 
 def schedule_retry(unit, delay):
@@ -241,14 +259,20 @@ def schedule_retry(unit, delay):
     return "" if p.returncode == 0 else "systemd-run did not schedule it, exit %s: %s" % (p.returncode, u.one_line(p.stderr)[:200])
 
 
-def post_failed(unit, when, project):
-    """Mark the failure as reported and post it."""
-    write_marker(unit, when, project)   # no marker means the next success cannot close the item; the failure is still posted
+def send_failed(unit, when, project):
+    """Post one failure and log the answer. â†’ True when it went."""
     rc, said = client_call("failed", unit, socket.gethostname(), when, project)
     if rc != 0:
         log("%s failed at %s: the post to stackshot did not go (client exit %s%s)" % (unit, when, rc, ": " + said if said else ""))
     else:   # the journal is where a person looks: was an item filed, and which
         log("%s failed at %s: stackshot answered: %s" % (unit, when, said or "nothing"))
+    return rc == 0
+
+
+def post_failed(unit, when, project):
+    """Mark the failure as reported and post it."""
+    write_marker(unit, when, project)   # no marker means the next success cannot close the item; the failure is still posted
+    send_failed(unit, when, project)
 
 
 def alert_failed(unit):
@@ -271,18 +295,68 @@ def alert_failed(unit):
     post_failed(unit, when, project)
 
 
+def show(unit, *props):
+    """`systemctl --user show` of those properties as a dict; {} when it does not answer."""
+    u = uj()
+    p = u.run(u.systemctl_argv("--user", "show", *[w for name in props for w in ("-p", name)], unit), 10)
+    return dict(l.split("=", 1) for l in p.stdout.splitlines() if "=" in l) if p.returncode == 0 else {}
+
+
 def alert_retry(unit):
     u = uj()
     marker = read_marker(unit)
     if not is_retrying(marker):
         log("%s: not run again, it has succeeded or its failure was posted since" % unit)
         return
-    p = u.run(u.systemctl_argv("--user", "start", "--no-block", unit), 30)
-    if p.returncode == 0:
-        log("%s: started once more" % unit)
+    why = flow_refusal(unit)   # the table may have been written or broken since the first failure
+    if why:
+        log("%s: not run again, posting now (%s)" % (unit, why))
+        post_failed(unit, marker[0], marker[1])
         return
-    log("%s: the retry did not start, posting now (systemctl exit %s: %s)" % (unit, p.returncode, u.one_line(p.stderr)[:200]))
-    post_failed(unit, marker[0], marker[1])
+    # systemctl's exit status does not say whether the job ran: a false Condition= or ExecCondition= is a successful start of nothing. A new
+    # main process does, so the start waits for the run to end and compares its start time.
+    key = "ExecMainStartTimestampMonotonic"
+    before = show(unit, key).get(key, "")
+    p = u.run(u.systemctl_argv("--user", "start", unit), None)
+    if not is_retrying(read_marker(unit)):
+        return   # the run reported itself: ExecStopPost= cleared the marker, or OnFailure= posted
+    after = show(unit, key).get(key, "")
+    if after in ("", "0", before):
+        said = u.one_line(p.stderr)[:200]
+        log("%s: the retry did not run the job, posting now (systemctl exit %s%s)" % (unit, p.returncode, ": " + said if said else ""))
+        post_failed(unit, marker[0], marker[1])
+    elif p.returncode == 0:
+        remove_marker(unit)
+        log("%s succeeded after one failure: nothing posted" % unit)
+    else:
+        log("%s: the retry ran and failed, its OnFailure= posts it" % unit)
+
+
+def is_running(unit):
+    got = show(unit, "ActiveState", "Job")
+    return got.get("ActiveState") in ("activating", "active", "reloading", "deactivating") or bool(got.get("Job"))
+
+
+def alert_sweep():
+    """What sala watch runs: post each failure whose retry never reported an outcome (a restart of the machine drops the transient timer). Nothing is
+    started. A post that does not go leaves the marker as it was, so the next run tries again."""
+    try:
+        units = sorted(os.listdir(os.path.join(uj().state_dir(), "failed")))
+    except FileNotFoundError:
+        return
+    for unit in units:
+        marker = read_marker(unit) if UNIT_RE.match(unit) else None
+        if not is_retrying(marker):
+            continue
+        try:
+            age = time.time() - os.path.getmtime(marker_path(unit))
+        except OSError:
+            continue   # a success removed it just now
+        if age < RETRY_LOST_S or (age < RETRY_HUNG_S and is_running(unit)):
+            continue
+        log("%s: no outcome of its retry after %d minutes, posting the first failure" % (unit, age // 60))
+        if send_failed(unit, marker[0], marker[1]):
+            write_marker(unit, marker[0], marker[1])
 
 
 def alert_ok(unit):
@@ -306,13 +380,17 @@ ALERT_VERBS = {"failed": alert_failed, "ok": alert_ok, "retry": alert_retry}
 
 
 def cmd_alert(args):
-    if len(args) != 2 or args[0] not in ALERT_VERBS or not UNIT_RE.match(args[1]) or ".." in args[1]:
+    if args == ["sweep"]:
+        run = alert_sweep
+    elif len(args) == 2 and args[0] in ALERT_VERBS and UNIT_RE.match(args[1]) and ".." not in args[1]:
+        run = lambda: ALERT_VERBS[args[0]](args[1])
+    else:
         print(USAGE["alert"], file=sys.stderr)
         return 2
     try:
-        ALERT_VERBS[args[0]](args[1])
+        run()
     except Exception as e:   # fail soft: whatever went wrong, the job and the template unit do not fail for it
-        log("%s %s: %s: %s" % (args[0], args[1], type(e).__name__, e))
+        log("%s: %s: %s" % (" ".join(args), type(e).__name__, e))
     return 0
 
 
@@ -382,7 +460,7 @@ def main(argv):
         return cmd_alert(argv[1:])
     if verb == "set-alert":
         return cmd_set_alert(argv[1:]) or 0
-    print("usage: sala job alert failed|ok|retry UNIT | sala job set-alert NAME â€¦  (sala job --help)", file=sys.stderr)
+    print("usage: sala job alert failed|ok|retry UNIT | sala job alert sweep | sala job set-alert NAME â€¦  (sala job --help)", file=sys.stderr)
     return 2
 
 

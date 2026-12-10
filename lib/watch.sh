@@ -11,6 +11,7 @@
 #   salamander watch --settings     only the settings-apply tick (settings_tick, lib/settings-apply.sh)
 #   salamander watch --questions    only the parked-question sweep (question_sweep_tick, below)
 #   salamander watch --unit-gaps    only the unit-gap pass (unit_gaps_tick, below)
+#   salamander watch --job-retries  only the lost retries of failed scheduled jobs (job_retry_tick, below)
 #   salamander watch --sets [--dry-run]   only the flag rule over the open recycle sets (sets_tick, below); --dry-run prints what it would settle and writes nothing
 #   salamander watch --continued    only the continued-in follow (cont_tick, lib/continuedin.sh): a pane that moved to a new transcript id keeps its row
 #   salamander watch --back-lanes [--dry-run]   only the back agents' lane rule (back_lane_run, below; SALA_BACK_LANE_RULE=on; common.sh "THE BACK AGENTS' LANE RULE"); --dry-run prints what it would queue (the lane it would really use: a dormant target is replaced by its fallback lane, with the reason), and queues and writes nothing
@@ -1294,6 +1295,15 @@ notice_tick() {   # `sala notice` housekeeping: one python only while a notice o
     "$SALA_BIN" notice prune >/dev/null 2>&1 || true
 }
 where_tick() { "$SALA_BIN" where --scan >/dev/null 2>&1 || true; }   # the owner's box from the newest ssh-attached tmux client (lib/where.sh); fail-soft
+# A LOST RETRY (lib/jobalert.py alert_sweep, docs/units.md): a failed scheduled job whose one retry never reported an outcome (a restart drops its
+# transient timer) is posted. Nothing starts while no marker says `retrying`. Fail-soft.
+job_retry_tick() {
+    grep -qs 'retrying$' "$SALA_STATE_DIR"/failed/* || return 0
+    local out l
+    out=$("$SALA_BIN" job alert sweep 2>&1 </dev/null) || wlog "job-retries: the pass failed (exit $?)"
+    while IFS= read -r l; do [ -n "$l" ] && wlog "job-retries: $l"; done <<< "$out"
+    return 0
+}
 unit_gaps_tick() {
     case "${SALA_UNIT_GAPS:-on}" in off|no|false|0) return 0;; esac
     local out l
@@ -1339,6 +1349,7 @@ back_lane_run() {  # [--dry-run]
 [ "$SETS_ONLY" = 1 ] && { sets_tick "${2:-}"; exit 0; }   # `sala watch --sets [--dry-run]`
 [ "$CONT_ONLY" = 1 ] && { cont_tick; exit 0; }   # `sala watch --continued`
 [ "$UNITGAPS_ONLY" = 1 ] && { unit_gaps_tick; exit 0; }   # `sala watch --unit-gaps`: the unit-gap pass alone
+[ "${1:-}" = --job-retries ] && { job_retry_tick; exit 0; }   # `sala watch --job-retries`: the lost retries of failed jobs alone
 [ "$LIMIT_ONLY" = 1 ] && { limit_tick; ld_post_tick; exit 0; }   # `sala watch --limit`: the usage-limit watch alone
 [ "$NET_ONLY" = 1 ] && { net_tick; exit 0; }   # `sala watch --net`: the network-stop wake alone
 [ "$SIGNIN_ONLY" = 1 ] && { signin_tick; ld_post_tick; exit 0; }   # `sala watch --signin`: the lane sign-in watch alone
@@ -1493,6 +1504,7 @@ unregistered_tick() {
 unset _TICK_PANES_SET _TICK_PANES   # what follows may relaunch panes: it reads them afresh
 [ "$CHECK_ONLY" = 1 ] || question_sweep_tick   # the same: no tmux; the sweep is its own unit
 [ "$CHECK_ONLY" = 1 ] || settings_tick   # the same: no tmux; a run it starts is its own unit, so nothing below waits on it
+[ "$CHECK_ONLY" = 1 ] || job_retry_tick   # the same: no tmux; one grep unless a retry is waiting
 [ "$CHECK_ONLY" = 1 ] || unit_gaps_tick   # the same: file reads and at most three job-gap opens and three clears
 # THE OPERATION QUEUE (lib/op.sh): the oldest queued operation starts as its own sala-op-<id> unit, one at a time;
 # a runner that ended without a result is settled. One started here counts as this run's automatic

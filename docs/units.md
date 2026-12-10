@@ -265,7 +265,7 @@ systemctl --user enable --now sala-unit-gaps.path`.
 
 ## A failed run reaches stackshot
 
-A scheduled job that fails is run once more. If it fails again, stackshot is told, and the job's next success closes the report. systemd does the telling: no poll watches the jobs.
+A scheduled job that fails is run once more. If it fails again, stackshot is told, and the job's next success closes the report. systemd does the telling: no poll watches the jobs. `sala watch` only picks up a retry that got lost.
 
 ```
 [Unit]                                    # of the job's service file
@@ -279,8 +279,13 @@ ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
 - **The first failure is not reported.** The marker `failed/UNIT` in sala's state folder (`~/.local/state/salamander/failed/UNIT`) gets one line, the time
   of the failing run, the project and the word `retrying`, and `systemd-run --user --on-active=5min --collect` schedules `sala job alert retry UNIT`.
   That starts the unit only if the marker still says `retrying`, so a success in between (the next timer run, a run by hand) cancels the retry. A
-  success while the marker says `retrying` removes it and posts nothing. If the retry cannot be started when its time comes, the failure is posted then.
-  A restart of the machine drops the waiting retry; the marker stays, so the unit's next run either clears it or reports the failure.
+  success while the marker says `retrying` removes it and posts nothing.
+- **A retry that does not run the job posts the first failure.** The retry waits for the start to end and looks for a new main process
+  (`ExecMainStartTimestampMonotonic`), because `systemctl start` exits 0 when a false `Condition…=` or `ExecCondition=` skips the job. A start that fails
+  before the job runs (a false `Assert…=`, a start limit, a failing `ExecStartPre=`) is posted the same way.
+- **A lost retry is posted by `sala watch`.** A restart of the machine drops the transient timer. Each watch run (`sala watch --job-retries` for this
+  part alone) posts the first failure of every marker that still says `retrying` 15 minutes after it was written while the unit is not running, or 6 hours
+  after, running or not. It starts nothing. A post that does not go is tried again at the next run.
 - **A second failure** (the retry, or the next timer run, while the marker says `retrying`) rewrites the marker without that word and posts ONE call to stackshot's client
   (the client is found as for `sala job check`: `SALA_STACKSHOT_CLIENT`, else `SALA_STACKSHOT_DIR/stackshot/fleet/client.py`, else `~/stackshot/stackshot/fleet/client.py`; the client holds the box's token, sala never reads it):
 
@@ -297,22 +302,29 @@ ExecStopPost=-%h/salamander/bin/salamander job alert ok %n
 - **Not run again: posted at the first failure.**
   - a system unit;
   - a unit that is not `Type=oneshot`;
-  - a run that exited with status 78 (`EX_CONFIG` of sysexits): a script exits with it to say that another run is no use;
-  - a unit that the exceptions table below gives `0`, or any unit while that table cannot be read;
-  - a retry that could not be scheduled.
+  - a run that exited with status 78 (`EX_CONFIG` of sysexits), in `ExecStart=` or `ExecStartPre=`: a script exits with it to say that another run is no use;
+  - a unit that the exceptions table below gives `0`, or any unit while that table cannot be read or has a malformed line;
+  - a retry that could not be scheduled;
+  - any unit while the user's `sala-watch.timer` is not active: nothing would report a retry that got lost.
 - **The exceptions table** is `~/.config/salamander/job-flow.tsv` (under `$XDG_CONFIG_HOME` when set), one per machine and not part of this repo. It names the
-  jobs that must not run twice, one a line, four fields separated by one tab: a unit name pattern (shell wildcards, matched against the whole unit name),
-  `0` (never run again) or `1` (run again), why in English, why in Korean. `#` starts a comment line; blank lines are skipped. The first line that matches wins;
-  with no file, or no matching line, a unit is run once more. A line without a pattern, a tab and `0` or `1` is skipped with a warning in the journal.
+  jobs that must not run twice, one a line, four fields separated by one tab: a unit name pattern, `0` (never run again) or `1` (run again), why in
+  English, why in Korean. The two last fields may be left out.
+  - Blank lines are skipped, and so are lines whose first character other than white space is `#`. Spaces around a field are ignored.
+  - The pattern takes shell wildcards, is case-sensitive and must match a whole name: `NAME.service`, `NAME` or `NAME.timer` all name the job
+    `NAME.service`.
+  - The first line that matches wins. With no file, or no matching line, a unit is run once more.
+  - A line is malformed when it has no tab, an empty pattern, a pattern with white space in it, or a second field other than `0` or `1`. One malformed
+    line anywhere stops every retry, and so does a file that cannot be read (not UTF-8, a folder, a link to nothing).
 
   ```
   # unit-pattern<TAB>retry<TAB>why<TAB>why in Korean
   send-*.service	0	sends mail: a second run sends it twice	(the same, in Korean)
   ```
 - **The journal** of `sala-job-failed@UNIT.service` has one line for each decision: the retry is scheduled, there is none and why, or the failure was posted
-  and what stackshot answered. The line that says the retry was started is in the journal of the transient unit that `systemd-run` made.
+  and what stackshot answered. What the retry did is in the journal of the transient unit that `systemd-run` made, and what the watch picked up is in
+  `salamander-watch.log` (`job-retries:`).
 - **Why not `Restart=`.** systemd's `Restart=` has no count of retries, and `StartLimitBurst=` counts timer starts and starts by hand too.
-- **Fails soft.** All three verbs end in exit 0 whatever happens (no client on the box, a client without the verb, a refusal, a timeout, an unwritable state folder): one line on stderr
+- **Fails soft.** All the `job alert` verbs end in exit 0 whatever happens (no client on the box, a client without the verb, a refusal, a timeout, an unwritable state folder): one line on stderr
   (the journal of the unit), never a failed job or a failed template unit. `ExecStopPost=` and the template's `ExecStart=` carry a `-` as well.
 - **The contract** with stackshot is interface 36 of [stackshot-contracts.md](stackshot-contracts.md).
 - **The names are in one place.** The client's two verbs are `CLIENT_VERBS` in `lib/jobalert.py`; a rename on stackshot's side is that one line. (`job-failed` and

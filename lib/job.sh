@@ -13,6 +13,7 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
        sala job check [--post] [--quiet]
        sala job set-alert NAME [--checkout DIR] [--quiet]
        sala job alert failed|ok|retry UNIT
+       sala job alert sweep
 
   add     writes NAME.service and NAME.timer into REPO's unit folder (the repo table's user_dir, e.g. ops/NAME/systemd/; salamander: systemd/), with
           Description=, X-Model-Lane= and X-Project= in the service's [Unit]; links them into ~/.config/systemd/user, daemon-reload, enable --now.
@@ -47,9 +48,12 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           nothing for the first failure of a user oneshot unit: the marker failed/UNIT in the state folder says `retrying` and a transient timer runs
           `alert retry UNIT` 5 minutes later, which starts the unit only if the marker still says so. A second failure posts
           client.py job-failed UNIT HOST TIME PROJECT (TIME = when the run ended, ISO UTC with a Z, PROJECT = the unit's X-Project= or a single -).
+          The first failure is posted after all when the retry cannot be started or does not run the job (a false Condition=, a start limit), and,
+          by sala watch (`alert sweep`), when a retry has had no outcome for 15 minutes and the unit is not running (6 hours when it is).
           Posted at the first failure, with no retry: a system unit, a unit that is not Type=oneshot, exit status 78 (the script says another run is no
-          use), a retry that cannot be scheduled, and a unit that ~/.config/salamander/job-flow.tsv gives 0 (tab-separated: unit pattern, retry 0 or 1,
-          why, why in Korean; the first match wins; a table that cannot be read stops every retry).
+          use), a retry that cannot be scheduled, sala-watch.timer not active, and a unit that ~/.config/salamander/job-flow.tsv gives 0 (tab-separated:
+          unit pattern, retry 0 or 1, why, why in Korean; the pattern matches NAME.service, NAME or NAME.timer; the first match wins; a table that
+          cannot be read or has a malformed line stops every retry).
           `alert ok UNIT` (after every run) does nothing unless the run succeeded and the marker exists: a `retrying` marker is removed with nothing
           posted; after a posted failure it posts client.py job-ok UNIT HOST TIME and removes the marker.
           All fail soft: a client that is missing or refuses is one log line, exit 0, and the job does not fail for it.
