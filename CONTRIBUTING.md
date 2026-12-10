@@ -63,7 +63,7 @@ A PR passes the required checks (*main is protected at GitHub*, above) by runnin
 
 `release.sh` holds no release logic: it runs stackshot's `release.sh --repo <this checkout>`, so both repositories release the
 same way and a release fix is made once. This repository's side is `release.toml` (the unit's name, the state folder, the check
-`gate`, the waits, `./deploy.sh`). The engine is the checkout in `SALA_STACKSHOT_DIR`, else `~/stackshot`; without one
+`gate`, the waits, `./deploy.sh` and its rollback). The engine is the checkout in `SALA_STACKSHOT_DIR`, else `~/stackshot`; without one
 `release.sh` prints one line and releases nothing. A started release runs a copy of the engine kept under
 `<state>/releases/engine/`, so updating that checkout does not change a running release. `tests/release.sh` runs the engine
 at the commit in `tests/release-engine.ref`.
@@ -71,9 +71,12 @@ at the commit in `tests/release-engine.ref`.
 `release.legacy.sh <pr>` is the script from before the engine, kept for one rollback window (`tests/release-legacy.sh`). The
 engine does not do these yet, so where this file or `docs/merge-queues.md` describes them, it is true of `release.legacy.sh`
 only: the one retry, the conflict mend, `--merged`, `--sweep-queue`, the live guard, the regeneration pull request after a
-release, the queue marker, the `SALA_RELEASE_*` settings, "merged, not deployed" with exit 0, a deploy pause that holds later
-releases, and the wait for the recycle lock. After a failed deploy the engine's "rolled back to" line is not to be trusted:
-check the production checkout's `HEAD`, and run `./deploy.sh --rollback` there if it did not move.
+release, the queue marker, the `SALA_RELEASE_*` settings, "merged, not deployed" with exit 0 (the engine reports a failed
+release), and no message for a release that changes nothing.
+
+A deploy that fails after it moved the production checkout is rolled back (`./deploy.sh --rollback` with `DEPLOY_TO`) and pauses
+deploys: later releases still merge, and none deploys until `./release.sh deploy --resume`. A deploy that refused and never moved
+the checkout pauses nothing.
 
 ## Two merge queues
 
@@ -107,7 +110,9 @@ deploy step failed):
   `./deploy.sh --rollback` does the same by hand, after the drift check (on `main`, clean, nothing unpushed): `git reset --keep` to
   `last-good`, then the web step again when web files differ between the two commits. It refuses, changing nothing, with no record, from
   a feature branch or a dirty tree, and when `last-good` is not `HEAD` or an ancestor of it. If the rollback's own web step fails, the
-  checkout is still at `last-good` and the message says to run `./deploy.sh --web`. With no record a failed deploy says it rolled nothing back, and the last line names `--web`;
+  checkout is still at `last-good` and the message says to run `./deploy.sh --web`. With no record a failed deploy says it rolled nothing back, and the last line names `--web`.
+  `DEPLOY_TO=<40-hex commit> ./deploy.sh --rollback` goes to that commit (`HEAD` or an ancestor of it) instead, with or without a
+  record, and moves a `last-good` that was ahead of it back to it;
 - one `changed:` line with the range, the commits and the files, and `note:` lines for what a deploy does not do: a
   changed unit under `systemd/` is not copied into `~/.config/systemd/user`, and `sala-follow.service`, being resident,
   keeps the code it started with until its next restart.
