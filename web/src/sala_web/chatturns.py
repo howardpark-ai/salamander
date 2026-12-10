@@ -324,6 +324,23 @@ def _mark_re(owner: str) -> re.Pattern:
     return re.compile(r"^\s*\[for (?:%s)\]" % alt + _MARK_TAIL, re.I)
 
 
+class Drawn(frozenset):
+    """The uuids of the replies the causal rule draws (chatcausal.py), and in `held` the uuids of the replies it still holds. A held reply is drawn by no other
+    rule: not even by the owner's mark (`says`). Compares and hashes as the plain set of the drawn uuids."""
+    held: frozenset = frozenset()
+
+    def __new__(cls, drawn=(), held=()):
+        obj = super().__new__(cls, drawn)
+        obj.held = frozenset(held)
+        return obj
+
+
+def says(mark: re.Pattern, text: str, uuid: object = None, draw: frozenset = frozenset()) -> bool:
+    """Whether a reply of a turn the owner did not start draws by the owner's mark: its (label-free) `text` opens with the mark and says something after it, and
+    the causal rule does not hold it (`draw.held`). The urgent mark is never held, so it always passes."""
+    return bool(mark.match(text) and mark.sub("", text, count=1).strip()) and uuid not in getattr(draw, "held", ())
+
+
 @functools.lru_cache(maxsize=32)
 def _urgent_line_re(mark: re.Pattern) -> re.Pattern:
     """The owner's urgent marker line, `[for <owner>] urgent: <reason>` (also `[for <owner>]: urgent: <reason>`), for the display only: the same mark `mark`
@@ -564,7 +581,7 @@ def last_message(turns: list[Turn], owner: str, ignore=None, draw: frozenset = f
                 return {"by": "human", "ts": t.user.get("ts"), "turn": t, "until": until}
             continue
         last = next((r for r in reversed(t.replies) if r["text"]), None)
-        if last is not None and (t.scheduled or (mark.match(last["text"]) and mark.sub("", last["text"], count=1).strip())):
+        if last is not None and (t.scheduled or says(mark, last["text"], last.get("uuid"), draw)):
             return {"by": "reply", "ts": last["ts"], "turn": t, "until": until}
         drawn = next((r for r in reversed(t.replies) if r["text"] and r.get("uuid") in draw), None) if draw else None
         if drawn is not None:
@@ -603,7 +620,7 @@ def kept_today(turns: list[Turn], owner: str, midnight_ms: int, with_taken: bool
             continue
         last = next((r for r in reversed(t.replies) if r["text"]), None)
         said = unlabeled(last["text"]) if last is not None else ""
-        if mark.match(said) and mark.sub("", said, count=1).strip():
+        if says(mark, said, last.get("uuid") if last is not None else None, draw):
             continue
         n += 1
     return n

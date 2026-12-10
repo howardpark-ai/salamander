@@ -100,7 +100,7 @@ def test_a_press_draws_the_held_marked_reply_and_his_next_message_releases_it_in
     w.lines(*after_his_message())
     w.draw("a3", 22)
     CC.press(w.state, ["rB"])
-    assert SECOND in w.texts()
+    assert [m["uuid"] for m in page(w, 50)][-1] == "rB"      # a press draws it at the bottom, the mark off
     (w.state / CC.PRESS_FILE).unlink()
     cold()
     w.lines(*after_his_message(), user("h3", 50, "thanks"), assistant("a4", 51, say("You are welcome.")))

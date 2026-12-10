@@ -8,7 +8,8 @@ Held here, as a table of transcripts:
   - a scheduled turn draws, a peer reply that ends a stackshot message of the owner's draws;
   - the answer gate: a digesting reply that comes while the chat's last message is an answer is HELD (it shows as an "deliver-now" row with no tap), and draws, in place,
     when the owner's next message opens the gate; one that comes after a pre-answer or the owner's message draws at once;
-  - `[for <owner>]` is still the urgent mark: a marked reply draws at once with the gate closed, and `readyauto.row_urgent` is as before;
+  - `[for <owner>] urgent: <reason>` is the urgent mark: that reply draws at once with the gate closed (a reply that only opens with `[for <owner>]` is held
+    like any other, test_chat_hold_marked.py), and `readyauto.row_urgent` is as before;
   - any read error leaves the gate open (a class that cannot be read), and a facts error draws nothing by this rule and raises nothing;
   - the counts follow the thread (chatunread, chatturns.kept_today), `last_message` sees a drawn reply, and `stripproject.digests` is stable after the row closes.
 
@@ -302,10 +303,13 @@ def ref_draws_from(turns, facts, owner, digest):
         got = CC._candidates(t, end)
         if not got:
             continue
-        if CC._gate_open(turns[:i], out, owner, cls):
+        if CC._gate_open(turns[:i], out, held, owner, cls):
             out |= got
-        else:
-            held.append(got)
+            continue
+        rush = CC._urgent(t, got, owner)
+        out |= rush
+        if got - rush:
+            held.append(got - rush)
     return frozenset(out)
 
 
