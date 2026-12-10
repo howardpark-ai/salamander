@@ -1,6 +1,6 @@
 "use strict";
 /* Notifications (notify.py): the switch in the sidebar's Settings box, and the page saying when it is visible, so that nothing is pushed while
-   the owner is looking.
+   the owner is looking. The full-size terminal page (terminal.html) loads this file for the second alone.
 
    v3-menu.js calls SalaPush.mount(box, tipButton) when it builds the box. The row is there only in a browser that can take a push (a service
    worker, PushManager and Notification: on iOS, the installed app) and only for the owner. On = this browser has a subscription and the server

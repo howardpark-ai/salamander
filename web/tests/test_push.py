@@ -10,12 +10,14 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import stat
 import subprocess
 import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import jwt
@@ -29,6 +31,7 @@ from starlette.testclient import TestClient
 from sala_web import chatcausal as CC
 from sala_web import chatthread as TH
 from sala_web import itempanel as IP
+from sala_web import itemref as IR
 from sala_web import notify as NF
 from sala_web import sessions as S
 from sala_web import transcript as TR
@@ -152,6 +155,15 @@ class Rig:
         return self._line({"type": "assistant", "message": {"role": "assistant", "model": "claude-opus-5-5", "stop_reason": stop,
                                                             "content": [{"type": "text", "text": text}]}})
 
+    def call(self, tool: str, given: dict):
+        return self._line({"type": "assistant", "message": {"role": "assistant", "model": "claude-opus-5-5", "stop_reason": "tool_use",
+                                                            "content": [{"type": "tool_use", "id": f"t-{self.n}", "name": tool, "input": given}]}})
+
+    def answer_given(self, asked: dict, answer: str):
+        result = {"questions": asked["questions"], "answers": {asked["questions"][0]["question"]: answer}}
+        return self._line({"type": "user", "toolUseResult": result,
+                           "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t-1", "content": answer}]}})
+
     def hooks_passed(self):
         self._line({"type": "system", "subtype": "stop_hook_summary"})
 
@@ -245,6 +257,70 @@ def test_a_list_that_cannot_be_read_forgets_nothing(rig):
     assert rig.tick([item(1)]) == []
 
 
+# ── each board has its own first read ────────────────────────────────────────
+class Boards:
+    """The home board and one other, "dock", behind the real list cache, and one round of the notifier's loop over them. A board's value is
+    its items' numbers, or None while it does not answer; "dock" is in the boards file once `listed`."""
+
+    def __init__(self, rig, tmp_path, listed=True):
+        self.rig, self.listed = rig, listed
+        self.answers = {"home": [], "dock": []}
+        (tmp_path / "token").write_text("made-up-token\n")
+        (tmp_path / "url").write_text("http://home.invalid\n")
+        other = IR.Board("dock", url="http://dock.invalid", token_file=tmp_path / "token")
+        self.cache = YM.YourMoveCache(tmp_path / "token", tmp_path / "url", None, fetch=self.fetch,
+                                      boards=lambda: {"dock": other} if self.listed else {}, home_name="home")
+
+    def fetch(self, url, token):
+        name = url.removeprefix("http://").removesuffix(".invalid")
+        if self.answers[name] is None:
+            raise RuntimeError("no answer")
+        return {"items": [{"shown": f"{name}#{n}", "subject": f"{name} {n}", "url": ""} for n in self.answers[name]]}
+
+    def round(self, **answers) -> list[str]:
+        self.answers.update(answers)
+        once = iter([False, True])
+        stop = asyncio.Event()
+        stop.set()
+        st = SimpleNamespace(your_move_cache=self.cache, push_stop=stop, shutting_down=SimpleNamespace(is_set=lambda: next(once)))
+
+        async def go():
+            await self.cache._swr.refresh_now(self.cache._refresh)
+            await NF.notify_loop(st, self.rig.notifier)
+
+        self.rig.clock += 600     # apart, so that no two share a ring
+        before = len(self.rig.service.got)
+        asyncio.run(go())
+        return [self.rig.browser.read(body)["tag"].removeprefix("sala-item:") for _, _, body in self.rig.service.got[before:]]
+
+
+def test_a_board_unreachable_at_the_first_read_does_not_ring_what_it_holds(tmp_path, monkeypatch, service):
+    r = Rig(tmp_path, monkeypatch, service)
+    r.store.add(r.browser.sub)
+    boards = Boards(r, tmp_path)
+    assert boards.round(home=[1], dock=None) == []
+    assert boards.round(dock=[1, 2]) == []
+    assert boards.round(dock=[1, 2, 3]) == ["dock#3"]
+
+
+def test_a_board_added_later_does_not_ring_what_it_holds(tmp_path, monkeypatch, service):
+    r = Rig(tmp_path, monkeypatch, service)
+    r.store.add(r.browser.sub)
+    boards = Boards(r, tmp_path, listed=False)
+    assert boards.round(home=[1], dock=[1, 2]) == []
+    boards.listed = True
+    assert boards.round() == []
+    assert boards.round(home=[1, 2], dock=[1, 2, 3]) == ["home#2", "dock#3"]
+
+
+def test_the_first_item_of_a_board_that_was_read_empty_rings(tmp_path, monkeypatch, service):
+    r = Rig(tmp_path, monkeypatch, service)
+    r.store.add(r.browser.sub)
+    boards = Boards(r, tmp_path)
+    assert boards.round() == []
+    assert boards.round(dock=[1]) == ["dock#1"]
+
+
 # ── what is asked of the owner, not only which items ─────────────────────────
 def decision(ask: str, rev: int = 1) -> dict:
     return {**item(1), "kind": "decision", "askId": ask, "rev": rev}
@@ -278,10 +354,35 @@ def test_a_new_question_on_a_listed_item_is_pushed(rig):
     assert rig.tick([decision("which date?", rev=2)]) == []
 
 
-def test_a_step_that_becomes_a_decision_is_pushed_and_so_is_the_way_back(rig, steps):
+def test_a_step_that_becomes_a_decision_is_pushed_and_so_is_a_new_step_after_it(rig, steps):
     assert len(rig.tick([step(1)])) == 1
     assert len(rig.tick([decision("which plan?", rev=2)])) == 1
+    steps["pier#1"] = "Send the signed copy"
     assert len(rig.tick([step(3)])) == 1
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_the_same_question_never_rings_twice_whatever_stood_between(rig, steps, readable):
+    if not readable:
+        del steps["pier#1"]
+    assert len(rig.tick([decision("which plan?")])) == 1
+    assert len(rig.tick([step(2)])) == 1
+    assert rig.tick([decision("which plan?", rev=3)]) == []
+    if readable:
+        assert rig.tick([step(4)]) == [], "nor does the same step"
+    assert len(rig.tick([decision("which date?", rev=5)])) == 1
+    assert rig.tick([decision("which plan?", rev=6)]) == []
+
+
+def test_an_unsaid_ask_that_is_forgotten_leaves_the_earlier_ones_remembered(rig):
+    rig.set(quiet="13:00-14:00")
+    assert len(rig.tick([decision("which plan?")])) == 1
+    rig.clock = at(13, 30)
+    assert rig.tick([decision("which date?", rev=2)]) == []
+    rig.clock = at(14, 1)
+    assert rig.tick([]) == []
+    assert len(rig.tick([decision("which date?", rev=2)])) == 1
+    assert rig.tick([decision("which plan?", rev=3)]) == []
 
 
 @pytest.mark.parametrize("away", [False, True])
@@ -449,9 +550,58 @@ def test_a_turn_the_chat_keeps_back_never_notifies(chat):
     assert chat.tick(later=THREAD_PAST) == [] and chat.tick(later=600) == []
 
 
-def test_text_on_the_way_to_a_tool_call_in_the_chat_is_not_sent(chat):
+def test_each_progress_line_the_chat_shows_is_sent_once(chat):
+    chat.typed()
+    chat.session("busy")
+    chat.reply("Let me look.", stop="tool_use")
+    first = chat.tick()
+    chat.reply("Found it, now the fix.", stop="tool_use")
+    second = chat.tick()
+    final = said(chat, "All done.")
+    assert [m["body"] for m in first + second + final] == ["Let me look.", "Found it, now the fix.", "All done."]
+    assert {m["tag"] for m in first + second + final} == {f"sala-chat:{NAME}"}
+    assert chat.tick(later=THREAD_PAST) == [] and chat.tick(later=600) == []
+
+
+QUESTION = {"questions": [{"header": "Plan", "question": "Which plan do we take?\nBoth are ready.", "options": [{"label": "A"}, {"label": "B"}]}]}
+
+
+@pytest.mark.parametrize("tool,given,body", [
+    ("AskUserQuestion", QUESTION, "Which plan do we take?"),
+    ("SendUserFile", {"files": ["/srv/demo/work/build_log.txt"]}, "build_log.txt"),
+    ("SendUserFile", {"files": ["/srv/demo/work/build_log.txt"], "caption": "The log of the build"}, "The log of the build"),
+    ("SendUserFile", {"files": ["/srv/demo/work/chart.png"]}, "chart.png"),
+])
+def test_a_question_card_and_a_sent_file_are_sent_once(chat, tool, given, body):
+    chat.typed()
+    chat.call(tool, given)
+    assert [m["body"] for m in chat.tick()] == [body]
+    assert chat.tick(later=600) == []
+
+
+def test_the_owners_own_messages_and_the_answer_to_a_question_never_notify(chat):
+    chat.typed("please look at the build")
+    chat.call("AskUserQuestion", QUESTION)
+    chat.tick()
+    chat.answer_given(QUESTION, "A")
+    chat.typed("and the tests too")
+    assert chat.tick(later=THREAD_PAST) == []
+
+
+def test_the_progress_lines_and_questions_of_a_turn_the_chat_keeps_back_never_notify(chat):
+    chat.delivered("from: helper\nThe build finished.")
+    chat.reply("Let me look.", stop="tool_use")
+    chat.call("AskUserQuestion", QUESTION)
+    assert chat.tick(later=THREAD_PAST) == []
+
+
+@pytest.mark.parametrize("value", ["mine", "all"])
+def test_the_other_settings_send_no_progress_line_and_no_question_in_the_chat(chat, value):
+    chat.set(replies=value)
+    chat.session("busy")
     chat.typed()
     chat.reply("Let me look.", stop="tool_use")
+    chat.call("AskUserQuestion", QUESTION)
     assert chat.tick(later=THREAD_PAST) == []
 
 
@@ -834,6 +984,31 @@ def test_a_page_reports_that_it_is_visible_and_another_site_cannot(client):
     assert c.post("/api/push/presence", json={"page": "", "visible": True}).status_code == 400
     other = {"Origin": "https://elsewhere.example.test"}
     assert c.post("/api/push/subscribe", json={"subscription": browser_json()}, headers=other).status_code == 403
+
+
+TERMINAL_PAGE = r"""
+const sent = [];
+globalThis.window = { addEventListener: () => {} };
+globalThis.document = { documentElement: { dataset: {} }, hidden: false, addEventListener: () => {} };
+globalThis.setInterval = () => 0;
+globalThis.fetch = async (path, options) => {
+  if (options && options.method === "POST") sent.push([path, JSON.parse(options.body).visible]);
+  return { ok: true, json: async () => ({ active: true }) };
+};
+for (const file of process.argv.slice(1)) require(file);
+setImmediate(() => console.log(JSON.stringify(sent)));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_the_full_size_terminal_page_says_it_is_visible(client):
+    c, _ = client
+    page = c.get("/terminal")
+    assert page.status_code == 200
+    scripts = [STATIC / name for name in re.findall(r'<script src="static/([\w.-]+)\?', page.text)]
+    beating = [str(f) for f in scripts if "api/push/presence" in f.read_text()]
+    out = subprocess.run(["node", "-e", TERMINAL_PAGE, *beating], capture_output=True, text=True, timeout=30, check=True).stdout
+    assert json.loads(out) == [["api/push/presence", True]]
 
 
 # ── the service worker ───────────────────────────────────────────────────────

@@ -2,19 +2,21 @@
 
 THREE EVENTS, read every TICK_S:
   yourmove   a decision or step the Your move list (yourmove.py) asks of the owner and did not ask before (below)
-  reply      a reply for the owner, in a live session (below)
+  reply      a message for the owner from a live session (below)
   scheduled  a reply of a turn a scheduled job started ([scheduled-turn])
 
-WHICH ASKS. Each item's last ask is remembered, and a listed item rings when its ask is not that one: a new item, a new question or step on a
-known one, a step that became a decision. A decision's ask is its ask line; a step's is its step line, which the list does not carry, so it
-is read from the item when the item's `updated` time moves. The `updated` time alone never rings: a note on an item moves it. An item that
-leaves the list is still remembered (the newest ASKS_MAX), so the same ask coming back is silent, whether the item was away or its board
-could not be read. An item whose step cannot be read rings if it is new, and the step is read again at the next tick.
+WHICH ASKS. Each item's ask is remembered, with the PAST_ASKS it had before, and a listed item rings when its ask is none of those: a new
+item, a new question or step on a known one. The same question or step does not ring again because something else stood between. A decision's
+ask is its ask line; a step's is its step line, which the list does not carry, so it is read from the item when the item's `updated` time
+moves. The `updated` time alone never rings: a note on an item moves it. An item that leaves the list is still remembered (the newest
+ASKS_MAX), so the same ask coming back is silent, whether the item was away or its board could not be read. An item whose step cannot be read
+rings if it is new, and the step is read again at the next tick. What is on a board the first time that board is read is not news: each board
+has its own first read, so one that is unreachable when a browser subscribes, or is added to the boards file later, does not ring all it holds.
 
-WHICH REPLIES. With replies = chat, the chat session's are exactly the final replies its chat thread draws, asked of the thread's own selector
-(chatthread.py): the final reply of a turn the owner typed (a pre-answer too, the thread shows it), a reply marked for the owner, a scheduled
-turn's replies, the causal rule's follow-ups (chatcausal.py); never a turn the thread keeps back, nor a reply a Stop hook refused. Text on the
-way to a tool call is never sent.
+WHICH REPLIES. With replies = chat, the chat session sends every message of its own that the chat page draws, asked of the thread's own
+selector (chatthread.py, with the rest of a reply, as the page asks for it): final replies, the progress lines written before tool calls,
+question cards (the preview is the question's first line), sent files, an API error's line; each once, and never the owner's own messages. What
+the thread keeps back, and a reply a Stop hook refused, is never sent.
 Every other session, and every session with replies = mine, sends the final reply of a turn the owner typed and never a pre-answer: a reply
 labelled [pre-answer], or one the Stop hook recorded as a pre-answer (replyclass.py). The answer that follows it from a turn the owner did
 not type counts when the chat draws it. A scheduled turn sends its last reply there, unless it is labelled [pre-answer].
@@ -27,7 +29,7 @@ SETTINGS (sala's config file, read at every tick, so a change needs no restart):
   SALA_PUSH_QUIET      off (default) | quiet hours HH:MM-HH:MM, in sala's time zone (SALA_TZ)
 
 NOTHING IS SENT while a sala page is visible on any device (Presence), and what happens then is dropped: the owner is looking. During quiet
-hours events are kept and sent as one message when the hours end. A conversation has one notification (the same `tag`, so a newer reply
+hours events are kept and sent as one message when the hours end. A conversation has one notification (the same `tag`, so a newer message
 replaces the older one); each Your move item has its own. A Your move item with no address of its own opens the chat, as a chat reply does:
 when both come within PAIR_S the second arrives without sound.
 
@@ -65,7 +67,9 @@ PAGES_MAX = 100
 RECORD_WAIT_S = 90.0          # an unlabelled reply waits this long for the Stop hook's record; with none by then it is an answer
 RECORD_WITHIN_S = 300         # a record this long after a reply is still that reply's
 MAX_AGE_S = 6 * 3600.0        # a reply older than this is no news (the server was down)
-ASKS_MAX = 2000               # the items whose last ask is remembered; the longest unlisted is forgotten first
+ASKS_MAX = 2000               # the items whose asks are remembered; the longest unlisted is forgotten first
+PAST_ASKS = 8                 # the earlier asks remembered for each item
+UNKNOWN_ASKS = ("?", "d?", "s?")     # an ask whose words are not known (same_ask)
 HELD_MAX = 50
 LINE_MAX = 140
 LINES_SHOWN = 5
@@ -141,6 +145,21 @@ def same_ask(before: str, now: str) -> bool:
     return before == now or before in ("?", now[:1] + "?")
 
 
+def message_line(message: dict, owner: str) -> str:
+    """The preview of a message as the chat thread draws it: a question card's question, else the first line of its words, else a sent file's
+    caption or name; "" when it has nothing to say."""
+    blocks = message["blocks"]
+    for b in blocks:
+        if b["kind"] == "question":
+            asked = next((p for p in map(CT._plain, b["question"].splitlines()) if p), "")
+            if asked:
+                return CT._clip(asked, LINE_MAX)
+    words = "\n".join(b.get("text") or "" for b in blocks if b["kind"] == "text")
+    if words:
+        return first_line(words, owner)
+    return next((CT._clip(b.get("caption") or b["name"], LINE_MAX) for b in blocks if b["kind"] in ("file_image", "file_sent")), "")
+
+
 def first_line(text: str, owner: str) -> str:
     """The first line of a reply as the chat shows it (no label, no owner's mark, no markup), "" when it has nothing to say."""
     from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page
@@ -200,8 +219,9 @@ class Notifier:
         self.path.unlink(missing_ok=True)
 
     # ---- one tick ----
-    def tick(self, items: list[dict] | None) -> None:
-        """`items`: the Your move list as YourMoveCache.watched gives it (None when it cannot be read now)."""
+    def tick(self, items: list[dict] | None, boards: list[str] | tuple[str, ...] = ("",)) -> None:
+        """`items`: the Your move list as YourMoveCache.watched gives it (None when it cannot be read now). `boards`: the boards that list
+        holds, as YourMoveCache.boards_read names them."""
         if not self.store.subscriptions():
             self._forget()
             return
@@ -210,7 +230,7 @@ class Notifier:
             WP.write_private(self.path, json.dumps(state).encode())
             return
         prefs = read_prefs()
-        events = self._item_events(state, items, prefs) + self._reply_events(state, prefs)
+        events = self._item_events(state, items, boards, prefs) + self._reply_events(state, prefs)
         if in_quiet(prefs.quiet, self.now()):
             for e in events:
                 state["held"] = [h for h in state["held"] if h["tag"] != e["tag"]] + [e]
@@ -254,30 +274,41 @@ class Notifier:
     @staticmethod
     def _still_news(state: dict, items: list[dict] | None, prefs: Prefs) -> list[dict]:
         """The kept events that are still worth saying: their kind is still on, and a Your move item is still on the list. One that is not
-        was never said, so its ask is forgotten and rings if the item comes back."""
+        was never said, so its ask is forgotten and rings if the item comes back. The asks before it stay remembered."""
         listed = None if items is None else {str(i.get("id")) for i in items}
         on = {"yourmove": prefs.yourmove, "reply": prefs.replies != "off", "scheduled": prefs.scheduled}
         news = []
         for h in state["held"]:
             if h["kind"] == "yourmove" and listed is not None and h["key"] not in listed:
-                state.get("asks", {}).pop(h["key"], None)
+                asks = state.get("asks", {})
+                entry = asks.pop(h["key"], None)
+                if entry and len(entry) > 2 and entry[2]:
+                    asks[h["key"]] = ["", None, entry[2]]     # "": no current ask
             elif on.get(h["kind"]):
                 news.append(h)
         return news
 
     # ---- Your move ----
-    def _item_events(self, state: dict, items: list[dict] | None, prefs: Prefs) -> list[dict]:
+    def _item_events(self, state: dict, items: list[dict] | None, boards, prefs: Prefs) -> list[dict]:
         if items is None:
             return []
-        first = "asks" not in state     # the first list read is what was already there
-        asks: dict[str, list] = state.setdefault("asks", {})     # item id -> [its ask (same_ask), the item's `updated` when it was read]
+        known = set(state.get("boards", ()))     # the boards read before: what a board holds at its first read was already there
+        # item id -> [its ask (same_ask), the item's `updated` when it was read, its earlier asks]
+        asks: dict[str, list] = state.setdefault("asks", {})
         listed = {str(i["id"]): i for i in items if i.get("id")}
         new = []
         for key, item in listed.items():
             before = asks.pop(key, None)
-            asks[key] = self._ask_of(key, item, before)     # put back at the end: the front holds the longest unlisted
-            if not first and (before is None or not same_ask(before[0], asks[key][0])):
+            current = before if before and before[0] else None
+            ask, rev = self._ask_of(key, item, current)[:2]
+            past = before[2] if before and len(before) > 2 else []
+            heard = ask in past or (current is not None and same_ask(current[0], ask))
+            if current and current[0] != ask and current[0] not in UNKNOWN_ASKS:
+                past = [p for p in past if p != current[0]] + [current[0]]
+            asks[key] = [ask, rev, past[-PAST_ASKS:]]     # put back at the end: the front holds the longest unlisted
+            if item.get("source", "") in known and not heard:
                 new.append((key, item))
+        state["boards"] = sorted(known.union(boards))
         for key in list(asks)[:max(0, len(asks) - max(ASKS_MAX, len(listed)))]:
             del asks[key]
         if not prefs.yourmove:
@@ -327,7 +358,7 @@ class Notifier:
         return list({e["tag"]: e for e in out}.values())     # a conversation has one notification: its newest
 
     def _session_events(self, s, path, size: int, state: dict, floor: float, prefs: Prefs, out: list[dict]) -> bool:
-        """Adds the events of one session to `out`; True when a reply is not yet known to be final, so the session is read again."""
+        """Adds the events of one session to `out`; True when a reply is not yet known to be final or drawn, so the session is read again."""
         window = CT.WINDOW_FIRST
         while True:
             turns = CT.build_turns(CT._read_window(path, size, window), s.status in ("busy", "waiting"))
@@ -374,30 +405,33 @@ class Notifier:
         return waiting
 
     def _thread_events(self, s, path, turns: list, state: dict, floor: float, prefs: Prefs, owner: str, out: list[dict]) -> bool:
-        """_session_events for the chat session with replies = chat: a final reply counts when the chat thread draws it."""
-        fresh = [(turn, r) for turn in turns for r in turn.replies
-                 if r["text"] and r["ts"] is not None and r["uuid"] and r["ts"] / 1000 >= floor and r["uuid"] not in state["done"]]
-        if not fresh:
-            return False
+        """_session_events for the chat session with replies = chat: its messages are the ones the chat thread draws from the session."""
         from . import chatcausal as CC     # here, not at the top: these build on chatkeep, which imports the chat page
         from . import chatthread as TH
         draw = CC.draw(path, owner, state_dir=self.settings.sala_state_dir)
-        shown = {m["uuid"] for m in TH.read_tail_page(path, s.session_id, owner, THREAD_MESSAGES, False, draw)[0] if m["role"] == "assistant"}
-        waiting = False
-        for turn, reply in fresh:
-            at = reply["ts"] / 1000
-            if reply["uuid"] not in shown:     # kept back, refused, or still waiting for its Stop hooks
-                if self.now() - at < THREAD_WAIT_S:
-                    waiting = True
-                else:
-                    state["done"][reply["uuid"]] = at
+        scheduled = {r["uuid"] for turn in turns if turn.scheduled for r in turn.replies}
+        for message in TH.read_tail_page(path, s.session_id, owner, THREAD_MESSAGES, True, draw)[0]:
+            uuid, at = message.get("uuid"), TH._epoch(message.get("ts"))
+            if message["role"] != "assistant" or not uuid or at < floor or uuid in state["done"]:
                 continue
-            state["done"][reply["uuid"]] = at
-            if turn.scheduled and not prefs.scheduled:
+            state["done"][uuid] = at
+            if uuid in scheduled and not prefs.scheduled:
                 continue
-            line = first_line(reply["text"], owner)
+            line = message_line(message, owner)
             if line:
-                out.append(self._reply_event(s, "scheduled" if turn.scheduled else "reply", reply["uuid"], line))
+                out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line))
+        # a final reply the thread does not draw yet (its Stop hooks still run) is asked about again, for THREAD_WAIT_S at most
+        waiting = False
+        for reply in (r for turn in turns for r in turn.replies):
+            if not reply["text"] or reply["ts"] is None or not reply["uuid"] or reply["uuid"] in state["done"]:
+                continue
+            at = reply["ts"] / 1000
+            if at < floor:
+                continue
+            if self.now() - at < THREAD_WAIT_S:
+                waiting = True
+            else:     # kept back or refused
+                state["done"][reply["uuid"]] = at
         return waiting
 
     @staticmethod
@@ -412,8 +446,10 @@ async def notify_loop(st, notifier: Notifier) -> None:
     while not st.shutting_down.is_set():
         try:
             # the list's cache starts its own refresh on the running loop, so it is read here and not in the thread
-            items = st.your_move_cache.watched() if notifier.store.subscriptions() else None
-            await run_in_threadpool(notifier.tick, items)
+            items, boards = None, []
+            if notifier.store.subscriptions():
+                items, boards = st.your_move_cache.watched(), st.your_move_cache.boards_read()
+            await run_in_threadpool(notifier.tick, items, boards)
         except Exception as e:
             log.warning("push: %s", type(e).__name__)
         try:

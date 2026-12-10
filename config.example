@@ -29,7 +29,7 @@
 #SALA_CHAT_LAYER=               # retired: the chat session's thread is always drawn by its own layer (the owner's messages and the replies to them, GET /api/chat/thread). A leftover SALA_CHAT_LAYER line is ignored, never an error
 # web UI: notifications (Web Push). Nothing is sent until a browser turns them on (sidebar, Settings, Notifications), nor while a sala page is visible on any device. A change applies within seconds, no restart
 #SALA_PUSH_YOURMOVE=on            # a new item on the Your move list: on | off
-#SALA_PUSH_REPLIES=chat           # session replies: chat (every reply the chat view shows; in other sessions the final answer to a turn you typed) | mine (only final answers to turns you typed) | all (every final reply of every session) | off
+#SALA_PUSH_REPLIES=chat           # session replies: chat (every message from the session that the chat view shows, progress lines and questions included; in other sessions the final answer to a turn you typed) | mine (only final answers to turns you typed) | all (every final reply of every session) | off
 #SALA_PUSH_SCHEDULED=on           # the reply to a scheduled turn ([scheduled-turn]): on | off
 #SALA_PUSH_PREVIEW=line           # what a notification shows: line (the reply's or item's first line) | kind (only what kind of event it is)
 #SALA_PUSH_QUIET=off              # quiet hours in SALA_TZ's zone: off | HH:MM-HH:MM, e.g. 23:00-07:00 (may cross midnight). What happens in them is sent once, combined, when they end

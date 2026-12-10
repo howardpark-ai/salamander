@@ -7,16 +7,19 @@ Chrome; on iOS only the installed app has push at all). The same switch turns it
 What is sent:
 
 - a new decision or step on the **Your move** list: a new item, or a new question or step on one already there, one
-  notification an item. A note on an item, or the same question coming back, sends nothing;
-- **replies**: in the chat session, every final reply the chat view shows (the answer to a turn the owner typed, a
-  pre-answer too; a reply marked `[for <owner>]`; a follow-up it draws), never a turn it keeps back; in any other session,
-  the **final answer** to a turn the owner typed, never a pre-answer. Text on the way to a tool call is never sent. One
-  notification a conversation, a newer reply replacing the older;
+  notification an item. A note on an item, or the same question coming back (even after something else was asked in
+  between), sends nothing;
+- **replies**: in the chat session, every message from the session that the chat view shows: final replies (a pre-answer
+  too), the progress lines written before tool calls, question cards (the notification shows the question's first line)
+  and sent files. The owner's own messages and what the chat view keeps back are never sent. In any other session, only
+  the **final answer** to a turn the owner typed, never a pre-answer or a progress line. One notification a conversation,
+  a newer message replacing the older;
 - the reply to a **scheduled turn** (`[scheduled-turn]`).
 
-A tap opens the item or the conversation. Nothing is sent while a sala page is visible on any device (a visible page says
-so every 10 seconds, and is forgotten 25 seconds after it stops). What was already there when notifications were turned
-on is not sent.
+A tap opens the item or the conversation. Nothing is sent while a sala page, the full-size terminal included, is visible
+on any device (a visible page says so every 10 seconds, and is forgotten 25 seconds after it stops). What was already
+there when notifications were turned on is not sent; a board that could not be read then, or that is added later, is
+treated the same way the first time it is read.
 
 The settings are lines in `~/.config/salamander/config`, read again each time, so a change needs no restart:
 

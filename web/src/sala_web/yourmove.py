@@ -31,8 +31,9 @@ from another board is written with that board's name in front (`s7` of `pier` is
 Items come in the order stackshot sent, the home board's first and then each other board's in the boards file's order, each id once, none
 dropped and none re-sorted. An empty group is an empty list, which is an answer (the strip draws no pinned line).
 
-The notifier (notify.py) reads the same list with `watched()`, whose rows say two things more that the page is not given: "askId", a digest
-of the item's `ask` line, and "rev", its `updated` time.
+The notifier (notify.py) reads the same list with `watched()`, whose rows say three things more that the page is not given: "askId", a
+digest of the item's `ask` line, "rev", its `updated` time, and, on a row of another board, "source", that board's name in the boards file.
+`boards_read()` says which boards the list holds, so that a board with no items is told from one that could not be read.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ STALE_MAX = 600.0    # the last good list stands this long (seconds) while the r
 SUBJECT_MAX = 300
 SHOWN_MAX = 80
 GROUP_MAX = 40       # the longest word of the group's name taken, in characters, once stripped
-WATCH_ONLY = ("askId", "rev")   # what a row holds for the notifier and not for the page
+WATCH_ONLY = ("askId", "rev", "source")# what a row holds for the notifier and not for the page
 
 
 def fetch_your_move(url: str, token: str) -> object:
@@ -182,6 +183,15 @@ class YourMoveCache:
         doc = self._current()
         return None if doc is None else doc["items"]
 
+    def boards_read(self) -> list[str]:
+        """The boards whose items `watched()` holds, as its rows' "source" names them: "" for this machine's own, then each other board that
+        has been read (now, or no longer than STALE_MAX ago)."""
+        doc = self._current()
+        if doc is None:
+            return []
+        parts = doc.get("parts")
+        return ["", *(parts if isinstance(parts, dict) else ())]
+
     def statuses(self) -> list[dict]:
         """The per-board statuses of the answer `items()` serves ([] with one board, or no answer)."""
         doc = self._current()
@@ -227,7 +237,7 @@ class YourMoveCache:
         out: list[dict] = []
         seen: set[str] = set()
         # a row of another board carries its id as `ref`: the item sheet reads it on that board, never the home board's item of the same number; the home board's rows carry none
-        for row in [*home, *({**r, "ref": r["id"]} for p in parts.values() for r in p["items"])]:
+        for row in [*home, *({**r, "ref": r["id"], "source": name} for name, p in parts.items() for r in p["items"])]:
             if row["id"] not in seen:
                 seen.add(row["id"])
                 out.append(row)
