@@ -14,7 +14,7 @@ html[data-ui="v3"] .v3-rail-dot,
 html[data-ui="v3"] .v3-rail-any { outline: 1.5px solid var(--ring); outline-offset: 2px; animation: v3-dot-pulse 1.8s ease-in-out 100000; }
 html[data-ui="v3"] #title .dot.busy { background: var(--other); outline: none; animation: none; }
 /* room for the ring at the left of the Overview's status cell, which cuts off what overhangs it */
-html[data-ui="v3"] #overview-pane .sp-status .dot { margin-left: 5px; }
+html[data-ui="v3"] #overview-pane .sp-status .dot { margin-left: 4px; }
 @keyframes v3-dot-pulse { 50% { outline-color: color-mix(in srgb, var(--ring) 20%, transparent); outline-offset: 3.5px; } }
 @media (prefers-reduced-motion: reduce) {
   html[data-ui="v3"] .dot.busy,
