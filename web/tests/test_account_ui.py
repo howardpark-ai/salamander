@@ -9,7 +9,8 @@ Held:
     than the menu, no sideways scroll), then Sign out and Switch account as links to the two paths the server named; no image is in the section;
   - a source with no one signed in: one grey row "Not signed in here" and neither link;
   - the address row's explanation is a click tooltip: it opens on a click, closes on a second click, a click outside and Escape, and never on a hover alone;
-  - every row is at least 44 px high at 390 px; the circle and the grey follow light and dark; Korean words come at once from the table.
+  - every entry is at least 44 px high at 390 px, and the address row's (?) takes a press over 44 px; each menu entry of the sidebar's foot has its icon;
+    the circle and the grey follow light and dark; Korean words come at once from the table.
 Not held here: a real sign-in proxy's sign-out page (a link is followed by the browser, which this test does not do)."""
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import urllib.request
 
 import pytest
 
@@ -92,8 +94,31 @@ def test_signed_in_the_account_is_the_first_section_with_a_letter_the_address_an
     assert m["dot"]["text"] == "A" and m["dot"]["w"] == m["dot"]["h"] and m["dot"]["radius"] != "0px", m["dot"]
     assert m["imgs"] == 0, "a letter in a circle, no picture"
     assert m["tipBtns"][0] == "v3.menu.accountTip"
-    assert all(r["h"] >= 43.9 for r in m["rows"]), m["rows"]
+    assert all(r["h"] >= 43.9 for r in m["rows"] if "v3-acc-id" not in r["cls"]), m["rows"]
+    # the address is not an entry, so its row is lower than one; its (?) still takes a press 21 px above and below its centre
+    taps = browser.evaluate(f"""(() => {{ const b = document.querySelector({SEL!r}), r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      return [-21, 0, 21].map((d) => b.contains(document.elementFromPoint(x, y + d))); }})()""")
+    assert taps == [True, True, True], taps
     assert m["menu"]["r"] <= m["w"] and m["scrollW"] <= m["w"] and m["menuScrollW"] <= m["menuClientW"] + 1, m
+
+
+ICONS = """[...document.querySelectorAll('#v3-side-foot .v3-row')].filter((r) => r.getClientRects().length).map((r) => {
+  const i = [...r.querySelectorAll(':scope > svg.v3-row-ic')];
+  return i.map((s) => [s.dataset.ic, s.getBoundingClientRect().width, s.getBoundingClientRect().height]); })"""
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_each_of_the_ten_menu_rows_has_a_20_px_icon_and_keeps_it_in_the_other_language(served, browser, monkeypatch, size):
+    urllib.request.urlopen(urllib.request.Request(served["url"] + "/api/prefs", data=b'{"v3Advanced": true}', method="PUT", headers={"Content-Type": "application/json"}), timeout=10).read()
+    account_menu(browser, served, monkeypatch, size, {**signed("a@example.com"), "name": "Sam"})
+    assert wait_for(browser, "!!document.getElementById('v3-sec-fleet')", 5.0)
+    names = ["name", "signOut", "switchAccount", "theme", "language", "advanced", "schedules", "machines", "usage", "sessions"]
+    for lang in ("en", "ko"):
+        browser.evaluate(f"SalaI18n.setLang({lang!r}); ''")
+        assert wait_for(browser, f"document.documentElement.lang === {lang!r}", 5.0)
+        got = browser.evaluate(ICONS)
+        # the first row is the address: a letter in a circle, not an entry, no icon
+        assert got == [[]] + [[[n, 20, 20]] for n in names], (lang, got)
 
 
 def test_a_long_address_is_shown_whole_wrapping_and_the_menu_stays_in_the_window(served, browser, monkeypatch):

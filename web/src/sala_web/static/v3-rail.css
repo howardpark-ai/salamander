@@ -114,7 +114,7 @@ html[data-ui="v3"] #sidebar #v3-sec-search > * { flex: 1 1 auto; min-width: 0; }
 
 /* the foot: Account, Theme, Language, Advanced, Fleet tools, the version. A tall window shows it whole under the list; a short one scrolls it inside itself */
 html[data-ui="v3"] #sidebar .v3-side-foot {
-  flex: 0 1 auto; margin-top: auto; min-height: 88px; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; max-height: 55%; overflow-y: auto; overscroll-behavior: contain;
+  flex: 0 1 auto; margin-top: auto; min-height: 88px; display: flex; flex-direction: column; gap: 0; box-sizing: border-box; max-height: 55%; overflow-y: auto; overscroll-behavior: contain;
   padding: 12px 8px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--v3r-rule);
 }
 
