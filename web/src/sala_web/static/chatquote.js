@@ -24,7 +24,8 @@ window.SalaQuote = (() => {
     return el ? el.closest(".msg.assistant .md") : null;
   }
 
-  /* only a selection that starts and ends inside one reply counts; one that runs on past the reply's end counts up to it */
+  /* only a selection that starts and ends inside one reply counts; one that runs on past the reply's end counts up to it,
+     when no text is drawn on the way (a hidden footer or tool call has text but no box) */
   function onSelection() {
     const sel = window.getSelection();
     let ok = false, r = null;
@@ -35,7 +36,7 @@ window.SalaQuote = (() => {
         const past = document.createRange();
         past.setStart(a, a.childNodes.length);
         past.setEnd(r.endContainer, r.endOffset);
-        if (!past.collapsed && !past.toString().trim()) r.setEnd(a, a.childNodes.length);
+        if (!past.collapsed && !textRects(past.commonAncestorContainer, past).length) r.setEnd(a, a.childNodes.length);
       }
       ok = !!a && replyOf(r.endContainer) === a;
     }
