@@ -332,14 +332,14 @@ body.lane-open #overview-pane .sp:not(.ld) { display: none; }
   #overview-pane .ov-tabs { flex: 1 1 auto; }
   #overview-pane .ov-tab { flex: 1 1 0; justify-content: center; min-height: 44px; align-items: center; }
   #overview-pane .ov-reload { margin-bottom: 4px; }
-  /* four tabs and a worded Reload do not fit 390px: the Machines and Usage tabs' Reload is its icon alone (its aria-label and title say what it does), and the
+  /* four tabs and a worded Reload do not fit 390px: each tab's Reload is its icon alone (its aria-label and title say what it does), and the
      Usage tab's name takes two short lines ("Usage" over "analysis") */
-  #overview-pane :is(#mc-reload, #us-reload) { min-width: 44px; min-height: 44px; padding: 0; justify-content: center; }
-  #overview-pane :is(#mc-reload, #us-reload) .ov-rl { display: none; }
+  #overview-pane .ov-reload { min-width: 44px; min-height: 44px; padding: 0; justify-content: center; }
+  #overview-pane .ov-rl { display: none; }
   #overview-pane .ov-tl { display: block; text-align: center; line-height: 1.15; white-space: normal; }
   #overview-pane .ov-bar { gap: 4px; }
   #overview-pane .ov-tabs { gap: 2px; }
   #overview-pane .ov-tab { padding: 8px 4px; gap: 4px; font-size: 15px; }
 }
-/* the four tabs are 1 px wider than the pane at 320 px: 2 px a side (the grid test allows 0 to 2 px or a multiple of 4) takes it back */
-@media (max-width: 340px) { #overview-pane .ov-tab { padding: 8px 2px; } }
+/* at 360 px, and with two-digit counts at 390 px, the four tabs at 15px run under Reload; at 320 px they also need 2 px a side to stay in the pane */
+@media (max-width: 400px) { #overview-pane .ov-tab { padding: 8px 2px; font-size: 13px; } }

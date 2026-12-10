@@ -187,7 +187,7 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 200px; }   /* the call button (the Android app) is a fourth button: 36 px more */
   html[data-ui="v3"][data-v3-advanced] #v3-bar.v3-has-call { --v3-fixed: 240px; }
 }
-/* a narrow phone, up to 640 px: the bar is one row, whatever Advanced is: the drawer's button, the tabs, Reload and the ⋯ button (the Shell button is an entry of that menu here:
+/* a narrow phone, up to 640 px: the bar is one row (two inside the Android app, the last rules of this query), whatever Advanced is: the drawer's button, the tabs, Reload and the ⋯ button (the Shell button is an entry of that menu here:
    v3-bar.css). The tabs' 196 px minimum goes (the column takes what the buttons leave), each tab has less padding and a smaller gap and 12 px type, and its words and count are
    one line (a face too wide for the room ends in an ellipsis, so the row never grows taller). The session's label (Advanced) is not drawn beside the tabs: there is no room for
    it; where the bar has no tabs (the label's own pages) it is drawn as before. */
@@ -203,18 +203,19 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab .chev { margin-right: 0; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab[data-list="onit"] { flex: 0 1 auto; }   /* the second tab may give a little too */
-  /* inside the Android app the bar has a fourth button (36 px more on the right, taken from the tabs' column, which is all that is left of the row at 320 px): the call button is 32 px wide (its tap
-     area is still 44 px, ::after) and the tabs take 2 px of padding and gap, 18 px back in all, so "Your move" and "On it", with a count and the late dot, keep one line without an ellipsis */
-  html[data-ui="v3"] #v3-bar.v3-has-call #call-btn { width: 32px; min-width: 32px; }
-  html[data-ui="v3"] #v3-bar.v3-has-call #call-btn::after { left: -6px; right: -6px; }
-  html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-tab { padding-inline: 2px; gap: 2px; }
+  /* inside the Android app the bar has a fourth button, and one row cannot hold it and both tabs without cramming them together. So the bar is two rows there: the buttons on the
+     first, the tabs on the second, as wide as the bar, with their usual type, room between them and their chevrons; an open list is the third. The second row is there before the
+     tabs are drawn, so their arrival moves nothing. A page with no tabs keeps one row: one with no chat pane (v3-nostrip), and every page once api/chat has said no chat session is set (v3-notabs, app.js).
+     An open list stops 220 px short of the window (the two rows, the composer under the list and some of the thread) and scrolls: nothing else bounds its height in this bar */
+  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip):not(.v3-notabs) { grid-template-rows: 44px 44px auto; }
+  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip):not(.v3-notabs) #v3-bar-strip,
+  html[data-ui="v3"] #v3-bar.v3-has-call:not(.v3-nostrip):not(.v3-notabs) #chat-strip-wait { grid-row: 1 / span 3; }
+  html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-bar { grid-column: 1 / -1; grid-row: 2; }
+  html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait[role="tabpanel"] { grid-row: 3; max-height: calc(var(--app-h, 100dvh) - 220px); }
+  html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-tab { padding-inline: 12px; gap: 8px; font-size: 13px; }
+  html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-tab .chev { display: block; }
 }
-/* a 320 px phone: 8 px more for the tabs (the buttons' 4 px of end padding and 1 px less at each side of a tab), the last the words of "Your move · 10" and "On it · 10" with the late dot need */
-@media (max-width: 340px) {
-  html[data-ui="v3"] #v3-bar.v3-has-call #v3-bar-end { padding-right: 0; }
-  html[data-ui="v3"] #v3-bar.v3-has-call #chat-strip-wait .wait-tab { padding-inline: 1px; }
-}
-/* up to 360 px the tabs' chevrons are not drawn (a row's own arrow, which opens its answer frame, always is) (a long group name or count leaves them no room at 320 px): the tab still has its dot, its words and its count, and the open one its underline (aria-expanded is unchanged) */
+/* up to 360 px the tabs' chevrons are not drawn, except in the Android app's two-row bar, which has the room (a row's own arrow, which opens its answer frame, always is) (a long group name or count leaves them no room at 320 px): the tab still has its dot, its words and its count, and the open one its underline (aria-expanded is unchanged) */
 @media (max-width: 360px) {
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab .chev { display: none; }
 }
