@@ -357,6 +357,15 @@ async function load() {
   }
 }
 
+// A click anywhere on an agent's row opens its session, as its name does. A link or a button keeps its own click, and a drag that selected text opens nothing.
+// The click is handed to the name's link with its modifier keys, so Ctrl or Cmd still asks for a new tab.
+document.getElementById("sp-table").addEventListener("click", (e) => {
+  const tr = e.target.closest("tbody tr:not(.ag-g)");
+  if (!tr || e.target.closest("a, button") || String(getSelection())) return;
+  const link = tr.querySelector("td:first-child a");   // none in the "no sessions" row
+  if (link) link.dispatchEvent(new MouseEvent("click", e));
+});
+
 // a header click sorts by that column, a second reverses it, a third goes back to the sidebar's order
 for (const th of document.querySelectorAll("#sp-table th")) {
   th.querySelector("button").addEventListener("click", () => {

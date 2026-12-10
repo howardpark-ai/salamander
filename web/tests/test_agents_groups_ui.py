@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from helpers_board_items_ui import wait_for
 from helpers_agents_groups_ui import open_agents, puts, row, ROWS  # noqa: F401 (row used only as fixtures)
 
@@ -150,6 +152,30 @@ def test_project_groups_carry_the_scope_and_the_project_and_fold(served, advance
     click(browser, "#sp-table .ag-gh[data-gkey='project:projects/alpha']")
     assert wait_for(browser, "window.__puts.some((p) => Array.isArray(p.agentsFolded) && p.agentsFolded.join() === 'project:projects/alpha')"), puts(browser)
     assert {g["head"]: g["names"] for g in browser.evaluate(SHOWN)}["example / alpha"] == []
+
+
+# a name with no hyphen cannot wrap, so at 900 px the columns do not fit and the rows are cards on a screen that is no phone's
+LONG = row("example" + "x" * 70, "back")
+
+
+@pytest.mark.parametrize("width, rows, folded", [pytest.param(1280, ROWS, False, id="table"), pytest.param(900, [LONG, *ROWS], True, id="cards")])
+def test_a_click_anywhere_on_a_row_opens_its_session_and_a_heading_or_a_column_does_not(served, advanced, browser, width, rows, folded):
+    open_agents(browser, served, rows=rows, held={"agentsGroup": "role"}, width=width)
+    assert wait_for(browser, "document.querySelectorAll('#sp-table .ag-g').length === 3")
+    assert browser.evaluate("document.querySelector('#sp-table').parentElement.classList.contains('fold')") is folded
+    before = browser.evaluate("SalaAddress.here()")
+    click(browser, "#sp-table .ag-gh[data-gkey='role:back']")
+    click(browser, "#sp-table .ag-gh[data-gkey='role:back']")
+    if not folded:   # cards have no column headings
+        click(browser, "#sp-table th[data-key=status] button")
+    assert browser.evaluate("SalaAddress.here()") == before
+    # a press on the row's status, which is not its name
+    got = browser.evaluate("""(() => { const tr = [...document.querySelectorAll('#sp-table tbody tr')].find((x) => x.textContent.includes('example-beta-main'));
+      tr.scrollIntoView({ block: 'center' });
+      const r = tr.querySelector('.sp-stext').getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const name = !!hit.closest('a'), cursor = getComputedStyle(hit).cursor; hit.click(); return { name, cursor }; })()""")
+    assert got == {"name": False, "cursor": "pointer"}, got
+    assert wait_for(browser, "SalaAddress.here() === '#s=example-beta-main'", 10.0), browser.evaluate("[location.href, document.body.className]")
 
 
 def test_on_a_phone_a_tap_anywhere_on_a_card_lands_on_its_sessions_link(served, advanced, browser):

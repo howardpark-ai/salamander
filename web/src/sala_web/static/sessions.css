@@ -37,6 +37,7 @@
   overflow: hidden; text-overflow: ellipsis; }
 #overview-pane :is(#sp-table, #ld-table) tbody:last-child tr:last-child td { border-bottom: 0; }
 #overview-pane :is(#sp-table, #ld-table) tbody tr:not(.ag-g):hover { background: var(--hover); }
+#overview-pane #sp-table tbody tr:not(.ag-g):has(a) { cursor: pointer; }   /* the whole row opens the session (sessions.js) */
 #overview-pane :is(#sp-table, #ld-table) th { background: var(--side-bg); font-size: 12px; font-weight: 600; color: var(--muted); padding: 0; }
 #overview-pane #sp-table th button { all: unset; box-sizing: border-box; display: block; width: 100%; overflow: hidden; text-overflow: ellipsis;
   padding: 8px 12px; cursor: pointer; }

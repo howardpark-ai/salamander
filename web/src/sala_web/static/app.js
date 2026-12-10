@@ -5157,7 +5157,7 @@ paintShellTip();
   if (name) perfMark("restore", { session: name });
   if (replaceMode() && !name && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash()) {
     // a phone or the installed app launched with no view: the view it was last on (a session still live), else the Overview
-    const last = rememberedView(), lastName = hashName(last);
+    const saved = rememberedView(), last = saved === "#list" ? "#sessions" : saved, lastName = hashName(last);   // a saved Session list is the Agents tab
     navWrite(nav.cur, (lastName !== null && state.byName.has(lastName)) || last === "#sessions" ? last : SalaAddress.fallback(!!chatSessionName()), false);   // a saved view wins over the default
   } else if (!replaceMode() && name === null && !overviewFamily() && !newPageHash() && !searchHash() && !harnessHash()) {
     // a wide browser launched with no view: SalaAddress.fallback (the Overview; the chat view on the page with a chat session), not an empty "Select a session" page; the launch entry is

@@ -24,7 +24,7 @@ from helpers_board_items_ui import wait_for
 from helpers_new_session import OPTIONS_LOADED, ROWS_LOADED, click, ns, pick, sala, wait_state  # noqa: F401  (sala: fixture)
 from test_owner import HEADER, OTHER, OWNER, as_, configure, env, refused  # noqa: F401  (env: fixture)
 from test_v3_advanced_ui import found, page_at
-from helpers_chat_session_view_ui import DESKTOP, api_chat
+from helpers_chat_session_view_ui import DESKTOP, PHONE, api_chat
 from helpers_v3_bar_ui import SIZES, open_at
 from helpers_v3_rail_ui import PEERS, SESSIONS_STUB, add_peers, reap, save_advanced  # noqa: F401  (reap: the autouse fixture that ends the peers' processes)
 from helpers_v3_shell import visits  # noqa: F401  (the autouse fixture that keeps visits off this box)
@@ -147,10 +147,20 @@ def test_the_old_list_address_opens_the_agents_tab_with_every_session_and_a_name
     assert wait_for(browser, f"SalaAddress.here() === '#s={PEERS[0]}' && !document.body.classList.contains('overview-open')", 10.0), browser.evaluate("[location.href, document.body.className]")
 
 
+SAVED_LIST = "try { if (location.protocol === 'http:') localStorage.setItem('salaweb.lastView3', '#list'); } catch (e) {}"
+
+
+def test_a_phone_whose_saved_view_is_the_old_list_opens_the_agents_tab(served, browser, monkeypatch):
+    page_at(browser, served, monkeypatch, "/", True, PHONE, ready="", scripts=[SAVED_LIST])   # a chat session is set, so the fallback view is the chat
+    assert wait_for(browser, "SalaAddress.here() === '#sessions' && document.body.classList.contains('overview-open') && !!document.querySelector('#sp-table')", 20.0), browser.evaluate(
+        "[location.href, document.body.className]")
+
+
 def test_with_advanced_off_the_old_list_address_shows_no_agents_table(served, browser, monkeypatch):
     page_at(browser, served, monkeypatch, "/list", False, ready="")
-    assert wait_for(browser, "SalaAddress.here() !== '#list' && !location.pathname.endsWith('/list')", 15.0), browser.evaluate("[location.href, document.body.className]")
-    assert found(browser, ["#v3-go-new", "#ov-agents"]) == []
+    # the redirect lands before the page's scripts have taken the Advanced pieces out, so the wait is for the pieces to be gone
+    gone = "document.readyState === 'complete' && location.pathname.endsWith('/overview') && !document.querySelector('#ov-agents') && !document.querySelector('#v3-go-new')"
+    assert wait_for(browser, gone, 15.0), browser.evaluate("[location.href, document.body.className]")
 
 
 @pytest.mark.parametrize("path", ["/new", "/list", "/side"])

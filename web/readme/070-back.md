@@ -22,7 +22,7 @@ the width and the display mode, so a resize or a rotation changes the next actio
   them without a push, and Forward re-opens their layers over the view that is shown. Widening the window past the drawer pops its entry. The layers are a registry
   (`defineLayer`), so another kind is one more definition; sala has no image viewer (thumbnails open in a new tab).
 - **sala opens on the view it was last on** in replace mode, with the sidebar closed: the session last shown if it is
-  still live, else the Overview (a `localStorage` key, written on every view). A deep link (`/s/<name>`,
+  still live, else the Overview (a `localStorage` key, written on every view; a saved `#list` opens the Agents tab). A deep link (`/s/<name>`,
   `/overview`) wins over it. The view is written to the launch entry, so a reload keeps it. A wide browser (push mode) has no
   last view: on the bare root it opens on the Overview, `/overview` written over the launch entry (`replaceState`, no entry
   added), so Back from it leaves sala as for an `/overview` deep link.
