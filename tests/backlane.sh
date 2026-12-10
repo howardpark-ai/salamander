@@ -114,7 +114,7 @@ iso() { date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; }
 W1=$((NOW + 3 * 86400)); W2=$((W1 + 7 * 86400))   # this week's reset, the next one
 # quota <pct> <window reset epoch> [age secs] [extra top-level json]: the saved answer sala-web writes for the home lane
 quota() {
-    local ms=$(( (NOW - ${3:-0}) * 1000 ))
+    local ms=$(( ($(date +%s) - ${3:-0}) * 1000 ))   # the clock now, not NOW: a slow run is past SALA_BACK_LANE_MAX_AGE (30 min) from NOW by its later cases
     cat > "${QFILE:-$T/web/quota-subscription-1.json}" <<JSON
 {"fetchedAt": $ms${4:+, $4}, "limits": [
  {"label": "This week", "percent": $1, "resetsAt": "$(iso "$2")"},
@@ -334,13 +334,16 @@ out=$(SALA_BACK_LANE_RULE=off drv 'back_lane_spawn_lane; echo "rc=$?"'); [ "$out
 
 echo "== spawn --dry-run names the rule's lane"
 # stackshot's project record (the only thing a spawn's check reads): projects/foo lists lr-back-x as a back agent and lr-front-x as a front agent, written now
+# (again at every spawn: the record is stale after SALA_PROJECT_RECORD_MAX_AGE, and a slow run reaches its later spawns long after the first)
+lr_record() {
 python3 - "$T/lr-projects.json" <<'PY'
 import datetime, json, sys
 now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 ag = {"lr-back-x": {"front": False, "role": "back", "mandate_line": "a mandate"}, "lr-front-x": {"front": True, "role": "front", "mandate_line": "a front"}}
 json.dump({"schema": 1, "generated": now, "projects": {"prj_foo": {"id": "prj_foo", "key": "projects/foo", "agents": ag}}, "by_key": {"projects/foo": "prj_foo"}}, open(sys.argv[1], "w"))
 PY
-sp() { OUT=$(ROOT="$ROOT" T="$T" PATH="$T/fakebin:$PATH" SALA_PROJECT_RECORD="$T/lr-projects.json" SALA_BIN="$ROOT/bin/salamander" bash "$ROOT/bin/salamander" spawn "$@" 2>&1); RC=$?; }
+}
+sp() { lr_record; OUT=$(ROOT="$ROOT" T="$T" PATH="$T/fakebin:$PATH" SALA_PROJECT_RECORD="$T/lr-projects.json" SALA_BIN="$ROOT/bin/salamander" bash "$ROOT/bin/salamander" spawn "$@" 2>&1); RC=$?; }
 reg; quota 95 $W1; tick >/dev/null
 sp lr-back-x --project projects/foo --role back --mandate "a mandate" --dry-run
 [ "$RC" = 0 ] && has "$OUT" "[dry-run] lane: the back agents' lane rule has them on the aws-platform lane" && ok "a back agent: the dry run says it launches on aws-platform" || bad "spawn back: rc=$RC $OUT"
@@ -366,7 +369,7 @@ echo "== a back agent with no role in the registry counts by the project record'
 # rl-back (listed under background:), rl-front (listed as front), rl-none (listed nowhere), rl-side (a side session) and rl-old (a stored role: front, though the record lists it
 # as background) have no role in the registry, as the rows of the one-time import had none; the record is stackshot's projects.json (interface 20)
 rec() {  # [generated epoch] → the record file
-    python3 -I -S - "$SALA_PROJECT_RECORD" "$(iso "${1:-$NOW}")" <<'PY'
+    python3 -I -S - "$SALA_PROJECT_RECORD" "$(iso "${1:-$(date +%s)}")" <<'PY'
 import json, sys
 ag = lambda front: {"front": front, "role": "x", "mandate_line": "m"}
 json.dump({"schema": 1, "generated": sys.argv[2], "by_key": {}, "projects": {"prj_t1": {"id": "prj_t1", "key": "projects/x", "retired": False, "agents": {
@@ -632,7 +635,7 @@ PY
 }
 mkroles() {  # [generated epoch] → the roles file: rr-front front, rr-back back, rr-keeper keeper (the old form), rr-gone front but retired, rr-rec front (the record says back);
     # the keeper as a mark on one agent ("keeper": true beside a front or back role): rr-kfront front, rr-kback back, rr-kold the old keeper role with the flag, rr-kgone front, flagged and retired
-    python3 -I -S - "$SALA_ROLES_FILE" "$(iso "${1:-$NOW}")" <<'PY'
+    python3 -I -S - "$SALA_ROLES_FILE" "$(iso "${1:-$(date +%s)}")" <<'PY'
 import json, sys
 e = lambda role, **kw: dict({"role": role, "project": "projects/x", "live": True}, **kw)
 json.dump({"generated": sys.argv[2], "ids": {}, "sessions": {"rr-front": e("front"), "rr-back": e("back"), "rr-keeper": e("keeper"), "rr-gone": e("front", retired=True), "rr-rec": e("front"),
@@ -651,7 +654,7 @@ print(" ".join(bad) if bad else "ok")
 PY
 }
 rec_rr() {  # the project record lists rr-rec as a background agent
-    python3 -I -S - "$SALA_PROJECT_RECORD" "$(iso "$NOW")" <<'PY'
+    python3 -I -S - "$SALA_PROJECT_RECORD" "$(iso "$(date +%s)")" <<'PY'
 import json, sys
 json.dump({"schema": 1, "generated": sys.argv[2], "by_key": {}, "projects": {"prj_t1": {"id": "prj_t1", "key": "projects/x", "retired": False, "agents": {"rr-rec": {"front": False, "role": "x", "mandate_line": "m"}}}}}, open(sys.argv[1], "w"))
 PY
