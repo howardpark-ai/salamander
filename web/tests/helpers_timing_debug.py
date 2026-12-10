@@ -5,12 +5,28 @@ import time
 import urllib.request
 
 
+def parse_log(text: str) -> list[dict]:
+    """The records in the served log text; a last line that does not parse is a half-written record and is left out.
+
+    The server reads the file while a post may still be writing it, and it ends every line it serves with a newline,
+    a half-written one included, so a newline cannot tell the two apart. The next read has the record whole.
+    A line that does not parse anywhere else is real corruption and raises.
+    (Split on "\n" only, as the server does: a record's strings may hold other line breaks.)
+    """
+    lines = [ln for ln in text.split("\n") if ln]
+    recs = []
+    for i, ln in enumerate(lines):
+        try:
+            recs.append(json.loads(ln))
+        except json.JSONDecodeError:
+            if i != len(lines) - 1:
+                raise
+    return recs
+
+
 def log_records(served) -> list[dict]:
     with urllib.request.urlopen(f"{served['url']}/api/debug/timing?raw=1&n=2000", timeout=5) as r:
-        text = r.read().decode()
-    # the server reads the file while a post may still be writing it: a last line with no newline is half written, the next read has it whole
-    # (split on "\n" only, as the server does: a record's strings may hold other line breaks)
-    return [json.loads(ln) for ln in text.split("\n")[:-1] if ln]
+        return parse_log(r.read().decode())
 
 
 def wait_log(served, pred, timeout: float = 8.0) -> list[dict]:
