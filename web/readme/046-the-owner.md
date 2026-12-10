@@ -28,6 +28,7 @@ composer) are not gated, and neither is `POST /api/wake`: the Wake button of a s
 
 **Fleet tools has one more row, Session list.** It opens `/list`, a page that lists every session by project with three toggles
 (Show all sessions, Show sleeping sessions, Unread only; the saved `showAll`, `showSleeping` and `unreadOnly` settings).
+A working session's row has the same green dot as an idle one (the page does not show other sessions' work); a sleeper's is a hollow ring beside a muted name.
 **New session** has no row: `/new`, the page that starts a session through sala's queue (`sala op spawn`), is opened by its address,
 and its Quick session switch (`/side`) is on that page.
 All three are views the Advanced gate holds (`static/v3-advanced.js`): with Advanced off, and so for every account that is not the owner, `/new`, `/side` and `/list`
