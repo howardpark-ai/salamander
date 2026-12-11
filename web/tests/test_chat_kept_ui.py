@@ -82,7 +82,7 @@ def test_a_hidden_turn_that_arrives_adds_a_line_and_the_count_and_its_reply_land
     assert s["kept"] == 1 and "still working" not in s["text"][0], s
     append(served, [peer("Another Claude session sent a message:\nfrom: stackshot\n\nItem 7 changed.", 6)])
     assert wait_for(browser, "document.querySelectorAll('#chat > .msg.kept').length === 2", 15.0)
-    append(served, [assistant("[for Rowan] Item 7 needs your answer.", 7)])
+    append(served, [assistant("[for Rowan] urgent: Item 7 needs your answer.", 7)])
     assert wait_for(browser, "document.querySelectorAll('#chat > .msg.kept').length === 1 && document.body.innerText.includes('Item 7 needs your answer.')", 15.0)
     s = browser.evaluate(LINES)
     assert "[for" not in s["dom"] and s["kept"] == 1, s

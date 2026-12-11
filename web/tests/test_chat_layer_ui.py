@@ -167,7 +167,8 @@ def send(browser, text: str) -> None:
 
 
 def mixed() -> list[dict]:
-    """A turn of the owner's with a tool call and a subagent's line in it, two turns something else started (one marked for the owner) and a job's notice."""
+    """A turn of the owner's with a tool call and a subagent's line in it, two turns something else started (one marked urgent for the owner: a plain mark is held after his last
+    message) and a job's notice."""
     return [human(EN, 1),
             assistant("Reading the build log first.", 1, stop="tool_use", tool=True), tool_result(1),
             {**assistant("A subagent is narrating.", 1), "isSidechain": True},
@@ -177,7 +178,7 @@ def mixed() -> list[dict]:
             assistant("Noted for the record.", 3),
             task(4), assistant("Filed the finished job.", 4),
             peer("Another Claude session sent a message:\nfrom: demo-third\n\nSecond note.", 5),
-            assistant(f"[for {OWNER}] A demo step needs your answer.", 5)]
+            assistant(f"[for {OWNER}] urgent: A demo step needs your answer.", 5)]
 
 
 SHOWN = [["me", EN], ["reply", "Reading the build log first."], ["reply", "The demo build passed."], ["reply", "A demo step needs your answer."]]
