@@ -179,5 +179,33 @@ asleep 21 && ! hasclaude r1 && [ "$(n_starts 21)" = "$r1s" ] && [ ! -s "$STUB" ]
 waitfor 'hasclaude r1' 60
 hasclaude r1 && ! asleep 21 && [ "$(n_starts 21)" = "$((r1s + 1))" ] && grep -q '^log wake: woke sala-test-r1' "$STUB" && ok "the same candidate with the row's own id is woken" || bad "control wake: starts $(n_starts 21)/$r1s; stub: $(cat "$STUB")"
 
+echo "== the two silent skips of the automatic wake leave a watch-log line: an inbox that could not be asked, and standing aside (bare_busy)"
+# private sleeper folder, pane map, state and log; every seam wake_candidates / wake_tick reads is stubbed in a subshell, so no real pane, server or inbox is touched
+SK="$HOME/skips"; mkdir -p "$SK/sleep"; printf '%s ghost\n' "$(date +%s)" > "$SK/sleep/$(uuid 71)"; printf 'sala-test-ghost\t%s\n' "$(uuid 71)" > "$SK/map"
+skips() {  # <case> → runs it in a subshell with the seams stubbed; the log is $SK/log, the state $SK/state
+    (   SALA_SLEEP_DIR="$SK/sleep"; SALA_SIDECAR="$SK/map"; WSTATE="$SK/state"; WLOG="$SK/log"; SLEEP_DRY=${SLEEP_DRY:-0}; SALA_LOG_DIR="$SK"; SALA_WAKE_RETRY=${SALA_WAKE_RETRY:-600}
+        wlog() { echo "$*" >> "$WLOG"; }; st_get() { _kv_first "$WSTATE" "$1"; }; st_set() { _kv_set "$WSTATE" "$1" "$2"; }; st_del() { :; }; sleepstate_prune() { :; }
+        on_fleet_server() { return 0; }; tmux_server_up() { return 0; }; wake_locked() { echo locked >> "$SK/ran"; }
+        inbox_line_waiting() { INBOX_WAIT_KIND=""; INBOX_WAIT_UNKNOWN=${UNK:-0}; INBOX_WAIT_WHY="the server said $(printf 'x%.0s' $(seq 1 300))"; return 0; }
+        bare_busy() { BARE_BUSY_WHY="a restore is running"; [ "${BUSY:-0}" = 1 ]; }
+        "$@" ); }
+: > "$SK/log"; : > "$SK/state"; rm -f "$SK/ran"
+UNK=1 skips wake_candidates >/dev/null; UNK=1 skips wake_candidates >/dev/null
+[ "$(grep -c 'could not ask the server' "$SK/log")" = 1 ] && grep -q '^wake: sala-test-ghost — could not ask the server whether a line waits (the server said x*); nothing woken, asked again next run$' "$SK/log" && [ "$(awk '{print length($0)}' "$SK/log")" -lt 330 ] && ok "an unanswered inbox: one log line for two runs inside the window, the reason cut, no message text" || bad "unknown: $(cat "$SK/log")"
+printf 'wakeunknown.sala-test-ghost=%s\n' "$(( $(date +%s) - 700 ))" > "$SK/state"
+UNK=1 skips wake_candidates >/dev/null
+[ "$(grep -c 'could not ask the server' "$SK/log")" = 2 ] && ok "a window later it logs again" || bad "unknown after the window: $(cat "$SK/log")"
+: > "$SK/log"; : > "$SK/state"; SLEEP_DRY=1 UNK=1 skips wake_candidates >/dev/null
+[ ! -s "$SK/log" ] && [ ! -s "$SK/state" ] && ok "the dry-run preview logs and stamps nothing" || bad "dry run wrote: $(cat "$SK/log")"
+: > "$SK/log"; : > "$SK/state"; BUSY=1 skips wake_tick; BUSY=1 skips wake_tick
+[ "$(grep -c 'wake: standing aside — a restore is running; sleepers wait for a later run' "$SK/log")" = 1 ] && [ ! -e "$SK/ran" ] && ok "bare_busy with a sleeper: one log line for two runs, nothing woken" || bad "busy: $(cat "$SK/log")"
+printf 'wakebusy.all=%s\n' "$(( $(date +%s) - 700 ))" > "$SK/state"; BUSY=1 skips wake_tick
+[ "$(grep -c 'standing aside' "$SK/log")" = 2 ] && ok "ten minutes later it logs again" || bad "busy after the window: $(cat "$SK/log")"
+: > "$SK/log"; : > "$SK/state"; mv "$SK/sleep/$(uuid 71)" "$SK/gone"; BUSY=1 skips wake_tick
+[ ! -s "$SK/log" ] && [ ! -s "$SK/state" ] && ok "bare_busy with nobody asleep: nothing logged" || bad "busy, nobody asleep: $(cat "$SK/log")"
+BUSY=0 skips wake_tick; mv "$SK/gone" "$SK/sleep/$(uuid 71)"; BUSY=0 skips wake_tick
+[ "$(cat "$SK/ran" 2>/dev/null)" = locked ] && [ ! -s "$SK/log" ] && ok "not busy: the wake runs as before (once, with a sleeper) and logs no skip" || bad "control: ran=$(cat "$SK/ran" 2>/dev/null) log=$(cat "$SK/log")"
+rm -rf "$SK"
+
 [ "$fail" = 0 ] && echo "sleeptick: pass" || echo "sleeptick: FAIL"
 exit $fail
