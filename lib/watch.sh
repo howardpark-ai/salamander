@@ -1413,7 +1413,7 @@ unregistered_tick() {
     case "$SALA_UNREGISTERED_CHECK" in off|no|false|0) return 0;; esac
     [ "${SALA_AGENT_CHECK:-on}" != off ] && stackshot_present || return 0
     local present=" " sets=() n an name
-    local pt sess c tm kk k now rec rrc hub pnamer role rel side seen=" " keep=" " cand=() nbad=0 why="" l del=() hint cmd rec_down="" held=0
+    local pt sess c tm kk k now rec rrc hub prec pnamer pstem role rel side seen=" " keep=" " cand=() nbad=0 why="" l del=() hint cmd rec_down="" held=0
     _now_r now; _panes_get_r pt
     while IFS='|' read -r sess c; do
         [ -n "$sess" ] && [ "$sess" != "${SALA_RC_SESSION:-}" ] || continue
@@ -1439,7 +1439,8 @@ unregistered_tick() {
         unreg_due "$k" "$now" || continue
         hub=""; hint=""; role='<role>'
         if hub=$(project_for_name "$sess"); then
-            pnamer=$(project_record_agent "$hub" "$sess" 2>/dev/null | sed -n 4p); role=$(agent_role_word "$sess" "$pnamer")
+            prec=$(project_record_agent "$hub" "$sess" 2>/dev/null)
+            pnamer=$(sed -n 4p <<< "$prec"); pstem=$(sed -n 5p <<< "$prec"); role=$(agent_role_word "$sess" "$pnamer" "$pstem")
             hint="its name starts like the project $hub"
         else hub='<page key>'; hint="no project of the record owns its name, so the project's page key is for the person registering it to name"; fi
         stackshot_rel_r rel "${SALA_STACKSHOT_DIR:-$HOME/stackshot}" client

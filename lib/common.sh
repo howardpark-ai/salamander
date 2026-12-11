@@ -1653,12 +1653,13 @@ rename_side_hub() {  # <OLD> <NEW> → rc 0: RL_HUB (the side record's project, 
     page_key_ok "$RL_HUB" || { RL_WHY="'$old' is a side session whose project '$RL_HUB' is not a hub page key (<dir>/<slug>, the dir one of ${SALA_PAGE_DIRS// /, }), so sala cannot list '$new' there"; return 1; }
 }
 rename_side_plan() {
-    local old=$1 new=$2 origin item mf namer
+    local old=$1 new=$2 origin item mf namer pstem rec
     RL_ROLE="" RL_LINE=""
     origin=$(side_val "$old" origin); item=$(side_val "$old" item); mf=$(side_val "$old" mandate)
     rename_side_hub "$old" "$new" || return 1
-    namer=$(project_record_agent "$RL_HUB" "side-probe-nobody" 2>/dev/null | sed -n 4p)
-    RL_ROLE=$(agent_role_word "$new" "$namer")
+    rec=$(project_record_agent "$RL_HUB" "side-probe-nobody" 2>/dev/null)
+    namer=$(sed -n 4p <<< "$rec"); pstem=$(sed -n 5p <<< "$rec")
+    RL_ROLE=$(agent_role_word "$new" "$namer" "$pstem")
     [[ $RL_ROLE =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$ ]] || { RL_WHY="no role for '$new' on $RL_HUB (its part after the project's name is not letters, digits, . _ - of at most 32 characters)"; return 1; }
     if [ -n "$mf" ] && [ -r "$mf" ]; then RL_LINE=$(awk '/^## (.*[ ])?[Ii]nstructions for this conversation/ {f=1; next} f && NF {print; exit}' "$mf" 2>/dev/null); fi
     [ -n "$RL_LINE" ] || RL_LINE="was the side session $old${origin:+, a fork of $origin}${item:+, about $item}"
@@ -1799,11 +1800,12 @@ except OSError as e:
 # THE LEAD AND THE CONTACT (docs/subcommands.md, spawn). Who is a project's front, lead and contact is decided in one place, lib/roster.py, from the
 # roster of the project's own board, with the project record as the logged fallback. Its CONTACT is its own front agent, else its board's front agent, else
 # its lead. Its NAMER is its -main front agent, else its lead (never the board's front agent): a -main or -engineer ending is cut off that name to get
-# the project's name (contact_stem, roster.stem_of); a namer named otherwise names no project.
+# the project's name (contact_stem, roster.stem_of); a namer named otherwise names no project. A project whose record holds an `agent_prefix` is named by it
+# instead (roster.Seat.stem, project_record_agent's line 5): an agent's rename then changes no answer. The callers that turn a name into a role word pass that line.
 contact_stem() {  # <agent name, or empty> → the name without its -main or -engineer ending; nothing for any other name
     case "$1" in ?*-main) printf '%s\n' "${1%-main}" ;; ?*-engineer) printf '%s\n' "${1%-engineer}" ;; esac
 }
-project_record_agent() {  # <page key, or empty for any project> <name> [front|back to check] [unique] → rc 0 listed (stdout line 1: the mandate line, line 2: the project's contact (lib/roster.py), or empty) · 3 the project is in the record and the name is not on its agents map, or (no page key given) the name is on no project of a fresh record (line 1 the why, line 2 the contact, empty for no key; line 3 `board` when the contact is the board's front agent, `lead` when it is the lead, else empty; line 4 the project's namer) · 4 (only with `unique` as the fourth argument, no page key) the name is on the agents maps of two or more projects: line 1 names their keys · 5 listed with the other role (the why) · 1 the record cannot answer (the why)
+project_record_agent() {  # <page key, or empty for any project> <name> [front|back to check] [unique] → rc 0 listed (stdout line 1: the mandate line, line 2: the project's contact (lib/roster.py), or empty) · 3 the project is in the record and the name is not on its agents map, or (no page key given) the name is on no project of a fresh record (line 1 the why, line 2 the contact, empty for no key; line 3 `board` when the contact is the board's front agent, `lead` when it is the lead, else empty; line 4 the project's namer, line 5 the name its agents start with: the record's agent_prefix, else the namer's name without its ending) · 4 (only with `unique` as the fourth argument, no page key) the name is on the agents maps of two or more projects: line 1 names their keys · 5 listed with the other role (the why) · 1 the record cannot answer (the why)
     local rf note out rc
     record_file_r rf projects; rc=$?; note=$REC_NOTE
     if [ "$rc" != 0 ]; then   # stackshot did not answer and the file copy is missing: absent only when stat says so (a parent that denies traversal makes `-e` false for a file that is there)
@@ -1837,7 +1839,7 @@ try:
     if not isinstance(a, dict):
         seat = seat_of(p); contact, kind = seat.contact()
         print("not on the agents map of %s in stackshot's project record (%s)" % (key, p.get("id", pid))); print(contact)
-        print("" if kind == "front" else kind); print(seat.namer())
+        print("" if kind == "front" else kind); print(seat.namer()); print(seat.stem())
         sys.exit(3)
     front = a.get("front")
     if not isinstance(front, bool): no("the project record gives no front/back for %s" % name)
@@ -1904,8 +1906,8 @@ agent_gate_exempt() {  # <name> <side 0|1> <generated 0|1> [<no role 0|1>] → r
     return 1
 }
 stackshot_present() { [ -r "$SALA_PROJECT_RECORD" ] || stackshot_client >/dev/null 2>&1; }   # → 0 when this box has stackshot (a record file or a client); a box without it has nothing to ask (docs/running-without-stackshot.md)
-agent_role_word() {  # <name> <the project's namer, or empty> → the role word stackshot's register call takes: the part of NAME after the project's name, else its last dash-part
-    local pre; pre=$(contact_stem "$2")
+agent_role_word() {  # <name> <the project's namer, or empty> [the project's name, project_record_agent's line 5] → the role word stackshot's register call takes: the part of NAME after the project's name, else its last dash-part. With the third argument the project's name is that one (empty: none), else the namer's without its ending
+    local pre; if [ $# -ge 3 ]; then pre=$3; else pre=$(contact_stem "$2"); fi
     if [ -n "$pre" ] && [[ $1 == "$pre"-?* ]]; then printf '%s\n' "${1#"$pre"-}"; else printf '%s\n' "${1##*-}"; fi
 }
 project_for_name() {  # <name> → rc 0: the page key of the one project whose name (its -main front agent's without -main; with none, its lead's, contact_stem: lib/roster.py) is the longest prefix of NAME (stdout) · rc 1: none or ambiguous, or the record cannot say (stdout: why)
@@ -1939,6 +1941,32 @@ except Exception as e: no("the project record is unreadable (%s)" % e)
 PY
 ); rc=$?
     printf '%s\n' "$out"; return "$rc"
+}
+project_front_of_prefix() {  # <prefix> → rc 0: the front agent (as lib/roster.py gives it, whatever it is called) of the one project whose record holds `agent_prefix` = PREFIX (stdout) · rc 1: no such project, more than one, it has no front agent, or the record cannot say. A project whose record has no agent_prefix is never answered: its callers keep the name they build from the prefix
+    local rf out rc
+    record_file_r rf projects || return 1
+    out=$(roster_run python3 -I - "$rf" "$SALA_PROJECT_RECORD_MAX_AGE" "$1" "${SALA_ROSTER_PY%/*}" 2>/dev/null <<'PY'
+import datetime, json, sys
+path, max_age, pre = sys.argv[1:4]
+sys.path.insert(0, sys.argv[4])
+import roster
+seats = roster.Seats("project_front_of_prefix")
+try:
+    d = json.load(open(path, encoding="utf-8"))
+    if not isinstance(d, dict) or d.get("schema") != 1: sys.exit(1)
+    age = datetime.datetime.now(datetime.timezone.utc).timestamp() - datetime.datetime.fromisoformat(str(d["generated"]).replace("Z", "+00:00")).timestamp()
+    if age > float(max_age) or age < -60: sys.exit(1)
+    fronts = {p.get("key") or "": seats.of(p.get("key") or "", p).front for p in d["projects"].values()
+              if isinstance(p, dict) and p.get("retired") is not True and roster.prefix_of(p) == pre}
+    got = {f for f in fronts.values() if f}
+    if len(fronts) == 1 and len(got) == 1: print(got.pop()); sys.exit(0)
+    sys.exit(1)
+except SystemExit: raise
+except Exception: sys.exit(1)
+PY
+); rc=$?
+    [ "$rc" = 0 ] && [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+    return 1
 }
 : "${SALA_SPAWN_SENDER:=sala-spawn}"      # the label of the register call (stackshot's [project_agent] form_senders)
 # agent_register <project> <name> <role word> <front|back> <one-line mandate> [<surface>] → rc 0: stackshot listed the agent (AR_NOTE: its note; 200 is also the answer for a repeat with the same side and mandate) · rc 1: it refused or could not be reached (AR_WHY: stackshot's reason: 400 a bad field, name or missing project prefix, 403 not allowed or a hub/retired page, 409 the name taken or on the other side, [0] not reached)

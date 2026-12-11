@@ -2085,15 +2085,16 @@ op_tell() {  # <tmux session> <text> → into that session's inbox when it is li
     # then): with SALA_CHAT_SESSION set, only while that one is live with role front; unset, unless its role is back. Nobody told →
     # one failure line in the op log (the post stands). A from that is no session (sala-watch, sala-web, "<host> shell") tells
     # nobody. Always returns 0.
-    local s="$1" t="$2" rc m=""
+    local s="$1" t="$2" rc m="" f
     op_push "$s" "$t"; rc=$?
     [ "$rc" = 0 ] && return 0
     if [ "$rc" = 1 ]; then
         case "$s" in
             sala-watch|sala-web|*" shell") op_log "no reply sent: $s is not a session; the Slack post stands"; return 0 ;;
             *-main) ;;   # already a front agent's name: no -main-main
-            *) if [ -n "${SALA_CHAT_SESSION:-}" ]; then back_lane_names front 2>/dev/null | grep -qxF -- "$s-main" && m="$s-main"
-               else back_lane_names back 2>/dev/null | grep -qxF -- "$s-main" || m="$s-main"; fi ;;
+            *) f=$(project_front_of_prefix "$s" 2>/dev/null) || f=""; f=${f:-$s-main}   # the project's front agent when its record names the prefix, else the usual <prefix>-main
+               if [ -n "${SALA_CHAT_SESSION:-}" ]; then back_lane_names front 2>/dev/null | grep -qxF -- "$f" && m="$f"
+               else back_lane_names back 2>/dev/null | grep -qxF -- "$f" || m="$f"; fi ;;
         esac
         [ -n "$m" ] && op_push "$m" "[for ${SALA_OWNER_NAME}]
 $t" && { op_log "reply: $s has no live pane; sent to $m"; return 0; }
