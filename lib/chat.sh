@@ -27,6 +27,7 @@ usage: sala chat log --session NAME [--since T] [--until T] [--json]
                   unknown   the transcript holds no sent message with this id; a transcript over 24 MiB is read from its end only, so an older send reads unknown too (a note on stderr says how far back the read went)
                   waiting   sent; the peer's reply has not landed
                   answered  the peer's reply landed; the reply that digests it is not drawn yet, or not written yet
+                  held      that reply is not drawn and the owner's reply-hold hook keeps it back until the owner's next turn: the sender waits on the owner, nothing is lost (reply set, drawn_at null; a row the hook marked shown leaves answered)
                   drawn     that reply is in the delivered log (reply and drawn_at set)
                 Read-only: it writes no file and takes no lock. A reply drawn before the log began reads as answered.
 

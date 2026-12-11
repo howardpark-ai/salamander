@@ -4,6 +4,8 @@ Held here, on small made-up transcripts and registries written under pytest's tm
 command loads with the standard library alone):
   - each state: unknown (no such sent message), waiting (sent, no reply), answered (the peer's reply landed; the digesting turn has no reply with words, or
     its reply is not in the drawn log), drawn (that reply is in the drawn log: `reply` and `drawn_at`, in the owner's zone);
+  - held (the owner's reply-hold hook keeps the reply back): an unshown hold row of this conversation that matches the reply in time and text; a shown row, a row far in
+    time, a row with other text, an absent, empty or malformed file, and the file of another conversation leave `answered`; a drawn reply is `drawn` whatever the file says;
   - the pairing is the strip's: a reply written before the peer's answer is no answer, a void reply (the stub) is skipped for the next one with words, a launch of
     two messages is answered only once both replied, either log file counts, a reply drawn is found whichever session's line it is;
   - the text form, the JSON form, an id asked twice, the order of the ids;
@@ -26,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from test_strip_facts import CODE, assistant, peer, say, sent, use, user, write
+from test_strip_facts import CODE, T0, assistant, peer, say, sent, use, user, write
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("chatlog_cli", ROOT / "lib" / "chatlog.py")
@@ -55,6 +57,9 @@ class Box:
         self.projects = tmp_path / "projects"
         (self.projects / "-proj").mkdir(parents=True)
         self.registry = tmp_path / "sessions.json"
+        self.xdg = tmp_path / "xdg"
+        self.hold = self.xdg / "cos-held-replies"
+        self.hold.mkdir(parents=True)
         self.rows = {"s1": {"id": "s1", "name": "chat-a", "state": "live", "transcripts": [{"id": TID}]}}
         self.save()
 
@@ -69,16 +74,25 @@ class Box:
             for uuid, stamp in entries:
                 f.write("\t".join((stamp, "chat-a", uuid, "assistant", "0" * 12, "text")) + "\n")
 
+    def held(self, *rows, conv=TID, raw=None):
+        """The reply-hold hook's file for conversation `conv`: one JSON row each, or the text `raw`."""
+        (self.hold / f"{conv}.jsonl").write_text(raw if raw is not None else "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+
     def run(self, *argv, tz="Asia/Dubai"):
         out, err = io.StringIO(), io.StringIO()
-        old = os.environ.get("SALA_TZ")
+        old, old_xdg = os.environ.get("SALA_TZ"), os.environ.get("XDG_STATE_HOME")
         os.environ["SALA_TZ"] = tz
+        os.environ["XDG_STATE_HOME"] = str(self.xdg)
         os.environ["SALA_SESSIONS_FILE"], os.environ["SALA_PROJECTS"] = str(self.registry), str(self.projects)
         try:
             rc = CLI.main(["delivered", *argv], str(self.root), out, err)
         finally:
             os.environ.pop("SALA_SESSIONS_FILE", None)
             os.environ.pop("SALA_PROJECTS", None)
+            if old_xdg is None:
+                os.environ.pop("XDG_STATE_HOME", None)
+            else:
+                os.environ["XDG_STATE_HOME"] = old_xdg
             if old is None:
                 os.environ.pop("SALA_TZ", None)
             else:
@@ -256,15 +270,100 @@ def test_it_writes_nothing_and_loads_with_the_standard_library_alone(box, tmp_pa
     and the code folders compared before and after (a stray lock file, a log line or a compiled module shows)."""
     box.transcript(conversation(*answered()))
     box.drawn(("a3", STAMP))
-    watched = (box.root, box.projects, box.registry, ROOT / "lib", ROOT / "web" / "src")
+    box.held({"ts": T0 + 6, "text": "they looked"}, {"ts": T0 + 6, "text": "x", "shown": True})
+    watched = (box.root, box.projects, box.registry, box.xdg, ROOT / "lib", ROOT / "web" / "src")
     before = _tree(*watched)
-    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "SALA_STATE_DIR": str(box.root), "SALA_TZ": "Asia/Dubai",
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "SALA_STATE_DIR": str(box.root), "XDG_STATE_HOME": str(box.xdg), "SALA_TZ": "Asia/Dubai",
            "SALA_SESSIONS_FILE": str(box.registry), "SALA_PROJECTS": str(box.projects)}
     done = subprocess.run([sys.executable, "-I", "-S", str(ROOT / "lib" / "chatlog.py"), "delivered", "--session", "chat-a", "--json", A, B],
                           capture_output=True, text=True, env=env, timeout=60)
     assert (done.returncode, done.stderr) == (0, "")
     assert json.loads(done.stdout) == {A: {"state": "drawn", "reply": "a3", "drawn_at": "2026-12-09T16:50:03+04:00"}, B: {"state": "unknown", "reply": None, "drawn_at": None}}
     assert _tree(*watched) == before
+
+
+# ---------- held: the owner's reply-hold hook keeps the reply back until the owner's next turn ----------
+
+HELD = {"state": "held", "reply": "a3", "drawn_at": None}
+ANSWERED = {"state": "answered", "reply": "a3", "drawn_at": None}
+
+
+def held_box(box, *rows, text="they looked", **kw):
+    box.transcript(conversation(*answered(text=text)))
+    box.held(*rows, **kw)
+    return box.states(A)[A]
+
+
+def test_held_for_an_unshown_row_that_matches_the_reply(box):
+    assert held_box(box, {"ts": T0 + 40, "text": "they looked"}) == HELD
+
+
+LONG = "they looked at it twice and found nothing wrong"
+
+
+def test_held_matches_whitespace_and_a_short_label_before_the_text(box):
+    assert held_box(box, {"ts": T0 + 6, "text": "they   looked\n at it twice and found nothing wrong"}, text=LONG) == HELD
+    assert held_box(box, {"ts": T0 + 6, "text": "[note] " + LONG}, text=LONG) == HELD
+    assert held_box(box, {"ts": T0 + 6, "text": LONG + " and then some more words after it"}, text=LONG) == HELD
+
+
+def test_a_short_reply_matches_only_a_row_with_the_same_text(box):
+    assert held_box(box, {"ts": T0 + 6, "text": "booking is done and so on"}, text="ok") == ANSWERED
+    assert held_box(box, {"ts": T0 + 6, "text": "ok"}, text="ok") == HELD
+
+
+def test_the_same_text_only_late_in_the_row_does_not_match(box):
+    assert held_box(box, {"ts": T0 + 6, "text": "x" * 100 + " " + LONG}, text=LONG) == ANSWERED
+
+
+def test_a_row_with_a_huge_or_non_finite_time_is_not_held_and_the_call_exits_0(box):
+    rows = [{"ts": 10 ** 400, "text": "ok"}, {"ts": 1e300, "text": "ok"}]
+    raw = "".join(json.dumps(r) + "\n" for r in rows) + '{"ts": NaN, "text": "ok"}\n{"ts": Infinity, "text": "ok"}\n'
+    assert held_box(box, raw=raw, text="ok") == ANSWERED
+    assert box.run("--session", "chat-a", A)[0] == 0
+
+
+def test_a_deeply_nested_line_is_skipped_and_a_later_good_row_still_holds(box):
+    assert held_box(box, raw="[" * 100000 + "\n" + json.dumps({"ts": T0 + 6, "text": "they looked"}) + "\n") == HELD
+
+
+def test_a_shown_row_stays_answered(box):
+    assert held_box(box, {"ts": T0 + 6, "text": "they looked", "shown": True, "shown_at": T0 + 9}) == ANSWERED
+
+
+def test_drawn_wins_over_a_matching_row(box):
+    box.drawn(("a3", STAMP))
+    assert held_box(box, {"ts": T0 + 6, "text": "they looked"})["state"] == "drawn"
+
+
+def test_a_row_far_in_time_stays_answered(box):
+    assert held_box(box, {"ts": T0 + 6 + 301, "text": "they looked"}) == ANSWERED
+    assert held_box(box, {"ts": T0 + 6 - 301, "text": "they looked"}) == ANSWERED
+
+
+def test_a_row_with_other_text_stays_answered(box):
+    assert held_box(box, {"ts": T0 + 6, "text": "something else entirely"}) == ANSWERED
+
+
+def test_an_absent_empty_or_malformed_hold_file_is_nothing_held(box):
+    assert held_box(box, raw="") == ANSWERED
+    assert held_box(box, raw='not json\n[1]\n{"ts": "x", "text": "they looked"}\n{"text": "they looked"}\n') == ANSWERED
+    (box.hold / f"{TID}.jsonl").unlink()
+    assert box.states(A)[A] == ANSWERED
+
+
+def test_a_good_row_after_a_malformed_line_still_holds(box):
+    assert held_box(box, raw="garbage\n" + json.dumps({"ts": T0 + 6, "text": "they looked"}) + "\n") == HELD
+
+
+def test_a_hold_file_of_another_conversation_is_ignored(box):
+    assert held_box(box, {"ts": T0 + 6, "text": "they looked"}, conv="99999999-2222-4333-8444-555555555555") == ANSWERED
+
+
+def test_the_text_form_prints_held(box):
+    box.transcript(conversation(*answered()))
+    box.held({"ts": T0 + 6, "text": "they looked"})
+    assert box.run("--session", "chat-a", A) == (0, f"{A} held\n", "")
 
 
 # ---------- the shapes real transcripts have (made-up names and ids; the structure is copied from a real session) ----------

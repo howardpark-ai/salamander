@@ -13,6 +13,11 @@ The pairing is the strip's, read from the web package (web/src/sala_web: stripfa
   answered  the peer's reply landed; the reply of the turn that digests it (the turn the end of the message's launch landed in, the first reply with words at or
             after the end: stripproject's `answer`) is not drawn yet, does not exist yet, or the launch's other messages are still unanswered. `reply` is that
             reply's uuid when it exists
+  held      the reply is not drawn, and the owner's reply-hold hook keeps it back until the owner's next turn: a hold row of this conversation that was not shown yet
+            matches one of those replies (its time within 300 s of the reply's; the texts equal, or their first characters, at least 20 and at most 160, agree at the start of the
+            row's text, a short label before it allowed).
+            `reply` is that reply's uuid, `drawn_at` is null. Nothing can draw it before the owner's next turn: the sender is waiting on the owner, not lost. A row the
+            hook has marked shown does not make `held` (the state stays `answered`); a drawn reply is `drawn` whatever the hold file says
   drawn     that reply is in the drawn log (either log file): `reply` and `drawn_at` (the log's time, in the owner's zone) are filled
 
 The drawn log began at some moment and a rotated copy is only so long: a reply drawn before that reads as `answered`, never as an error.
@@ -23,9 +28,17 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import os
 import re
 import sys
+
+HELD_FOLDER = "cos-held-replies"      # the reply-hold hook's folder, under $XDG_STATE_HOME (else ~/.local/state)
+HELD_NEAR = 300       # seconds between a hold row's time and its reply's
+HELD_HEAD = 160       # characters of the folded text that must agree
+HELD_HEAD_MIN = 20    # fewest characters that may agree when the texts are not equal
+HELD_LABEL = 40       # the head may start this far into the other text (a label before it)
+HELD_TS_MAX = 1e12    # a hold row's time is a sane number of seconds below this, else the row is no row
 
 MAX_IDS = 50
 ID_RE = re.compile(r"m-[0-9a-f]{8}")
@@ -75,8 +88,58 @@ def transcript_of(name, registry_file, projects):
     return S.transcript_file(projects, ts[-1]["id"]) if ts else None
 
 
-def states(ids, transcript, drawn_paths, zone, note=sys.stderr):
-    """{id: {state, reply, drawn_at}} for each of `ids`, from the transcript file (a path or None) and the drawn log files `drawn_paths` (the rotated copy first)."""
+def held_dir_default():
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), HELD_FOLDER)
+
+
+def _fold(text):
+    return " ".join(text.split()) if isinstance(text, str) else ""
+
+
+def held_rows(transcript, held_dir):
+    """The not-yet-shown hold rows of the conversation `transcript` (a file named <conversation id>.jsonl) as [(ts, folded text)]. An absent file, an unreadable
+    one and a malformed line are nothing held. Read only: no lock."""
+    path = os.path.join(held_dir, os.path.splitext(os.path.basename(transcript))[0] + ".jsonl")
+    rows = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(r, dict) or r.get("shown"):
+                    continue
+                ts = r.get("ts")
+                if isinstance(ts, (int, float)) and not isinstance(ts, bool) and abs(ts) < HELD_TS_MAX and math.isfinite(ts):    # the size test first: isfinite of a huge int overflows
+                    t = _fold(r.get("text"))
+                    if t:
+                        rows.append((ts, t))
+    except OSError:
+        return []
+    return rows
+
+
+def _is_held(reply, rows):
+    a = reply.get("text") or ""
+    if not a:
+        return False
+    for ts, b in rows:
+        if abs(ts - reply["ts"]) > HELD_NEAR:
+            continue
+        n = min(len(a), len(b), HELD_HEAD)
+        if a == b:
+            return True
+        if n >= HELD_HEAD_MIN:
+            short, long_ = (a, b) if len(a) <= len(b) else (b, a)
+            if short[:n] in long_[:HELD_LABEL + n]:      # starts within the first HELD_LABEL characters of the other text
+                return True
+    return False
+
+
+def states(ids, transcript, drawn_paths, zone, note=sys.stderr, held_dir=None):
+    """{id: {state, reply, drawn_at}} for each of `ids`, from the transcript file (a path or None), the drawn log files `drawn_paths` (the rotated copy first) and the
+    reply-hold hook's rows for that conversation (in `held_dir`, default $XDG_STATE_HOME/cos-held-replies, read at the call)."""
     CR, SF = _web()
     out = {i: {"state": "unknown", "reply": None, "drawn_at": None} for i in ids}
     if transcript is None:
@@ -92,6 +155,7 @@ def states(ids, transcript, drawn_paths, zone, note=sys.stderr):
     for e in facts["ends"]:
         ends.setdefault(e["id"], e)
     replies = sorted(facts["replies"], key=lambda r: (r["ts"], r["uuid"]))
+    held = held_rows(str(transcript), held_dir or held_dir_default())
     drawn = {}
     for d in sorted(CR.drawn_lines(drawn_paths), key=lambda d: d["ts"]):
         drawn.setdefault(d["uuid"], d["ts"])
@@ -114,15 +178,19 @@ def states(ids, transcript, drawn_paths, zone, note=sys.stderr):
         if hit is not None:
             o["state"], o["reply"] = "drawn", hit["uuid"]
             o["drawn_at"] = datetime.datetime.fromtimestamp(drawn[hit["uuid"]], zone).isoformat(timespec="seconds")
+        elif held:
+            h = next((r for r in after if _is_held(r, held)), None)
+            if h is not None:
+                o["state"], o["reply"] = "held", h["uuid"]
     if oldest is not None and any(o["state"] == "unknown" for o in out.values()):
         print("sala chat delivered: only the last part of the transcript is read (back to %s); an id sent before that reads unknown"
               % datetime.datetime.fromtimestamp(oldest, zone).isoformat(timespec="seconds"), file=note)
     return out
 
 
-def main(argv, root, out=sys.stdout, err=sys.stderr, zone=None, registry_file=None, projects=None):
+def main(argv, root, out=sys.stdout, err=sys.stderr, zone=None, registry_file=None, projects=None, held_dir=None):
     """`root` is sala's state directory (the drawn log lives there). `registry_file` and `projects` default to the environment chat.sh passes
-    (SALA_SESSIONS_FILE, SALA_PROJECTS)."""
+    (SALA_SESSIONS_FILE, SALA_PROJECTS). `held_dir` is the reply-hold hook's folder (default: $XDG_STATE_HOME/cos-held-replies)."""
     as_json, session, ids = False, None, []
     a = list(argv)
     i = 0
@@ -164,7 +232,7 @@ def main(argv, root, out=sys.stdout, err=sys.stderr, zone=None, registry_file=No
         return 2
     if zone is None:
         zone = datetime.datetime.now().astimezone().tzinfo
-    res = states(ids, path, [os.path.join(root, "chat-rendered.log.1"), os.path.join(root, "chat-rendered.log")], zone, err)
+    res = states(ids, path, [os.path.join(root, "chat-rendered.log.1"), os.path.join(root, "chat-rendered.log")], zone, err, held_dir)
     if as_json:
         print(json.dumps(res, ensure_ascii=False), file=out)
     else:
