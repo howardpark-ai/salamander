@@ -809,6 +809,13 @@ agent_sleep_tick() {
     bare_busy && return 0
     ( flock -n 8 || exit 0; agent_sleep_locked ) 8>>"$SALA_LOG_DIR/salamander-sleep.lock"
 }
+# _wake_note_unknown <session> <why> → one watch-log line (metadata only, no message text) per SALA_WAKE_RETRY window for a sleeper whose inbox could not be asked; the preview (--dry-run) logs nothing
+_wake_note_unknown() {
+    local k now; [ "${SLEEP_DRY:-0}" = 1 ] && return 0
+    _retry_backoff wakeunknown "$1" "${SALA_WAKE_RETRY:-600}" && return 0
+    _key_r k "$1"; _now_r now; st_set "wakeunknown.$k" "$now"
+    wlog "wake: $1 — could not ask the server whether a line waits (${2:0:160}); nothing woken, asked again next run"
+}
 # wake_candidates → `<session> TAB <conversation uuid> TAB <kind>` for each sleeper on the pane map with a message line waiting for it (inbox_line_waiting) whose
 # pane runs no claude (a sleep still ending is left to finish). Nothing asleep: a directory check.
 wake_candidates() {
@@ -818,7 +825,9 @@ wake_candidates() {
         [ -n "$u" ] || continue
         sess=$(awk -F'\t' -v u="$u" '$2 == u {print $1; exit}' "$SALA_SIDECAR" 2>/dev/null); [ -n "$sess" ] || continue
         inbox_line_waiting "$sess" "$u" || continue
-        [ "$INBOX_WAIT_UNKNOWN" = 0 ] || continue   # the server could not be asked: no line was seen, so nothing wakes (and no failed wake is counted)
+        if [ "$INBOX_WAIT_UNKNOWN" != 0 ]; then   # the server could not be asked: no line was seen, so nothing wakes (and no failed wake is counted)
+            _wake_note_unknown "$sess" "$INBOX_WAIT_WHY"; continue
+        fi
         if tmux has-session -t "=$sess" 2>/dev/null; then
             pp=$(tmux list-panes -t "$(tmux_win_t "$sess")" -F '#{pane_pid}' 2>/dev/null | head -1)
             [ -z "$pp" ] || [ -z "$(claude_pid_under "$pp" 2>/dev/null)" ] || continue
@@ -857,7 +866,7 @@ wake_locked() {
             wlog "wake: $sess not woken (inbox line waiting) — ${last:-no answer}; tried again after $((${SALA_WAKE_RETRY:-600} / 60)) min"
         fi
     done < <(wake_candidates)
-    sleepstate_prune wakefail "${SALA_WAKE_RETRY:-600}"
+    sleepstate_prune wakefail "${SALA_WAKE_RETRY:-600}"; sleepstate_prune wakeunknown "${SALA_WAKE_RETRY:-600}"; sleepstate_prune wakebusy 600
     return 0
 }
 wake_tick() {
@@ -866,6 +875,9 @@ wake_tick() {
     [ -s "$SALA_SIDECAR" ] || return 0
     on_fleet_server || return 0
     tmux_server_up || return 0
-    bare_busy && return 0
+    if bare_busy; then   # a sleeper waits: say so, at most once per 10 minutes
+        if ! _retry_backoff wakebusy all 600; then local now; _now_r now; st_set wakebusy.all "$now"; wlog "wake: standing aside — $BARE_BUSY_WHY; sleepers wait for a later run"; fi
+        return 0
+    fi
     ( flock -n 8 || exit 0; wake_locked ) 8>>"$SALA_LOG_DIR/salamander-sleep.lock"
 }

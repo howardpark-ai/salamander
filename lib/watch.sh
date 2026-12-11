@@ -33,7 +33,7 @@
 #                                wake starts small instead of reloading ~200k tokens after its prompt cache expired. One log line each,
 #                                no post (lib/wrapup.sh). OFF BY DEFAULT (the CLI's own compaction
 #                                is the limit): runs only with SALA_IDLE_WRAPUP=on
-#   2b. wake_tick (always on): a SLEEPING session (lib/sleep.sh; one a person or the tick put to sleep) with a stackshot message line waiting for it is woken, at most SALA_WAKE_PER_RUN (5) per run;
+#   2b. wake_tick (always on): a SLEEPING session (lib/sleep.sh; one a person or the tick put to sleep) with a stackshot message line waiting for it is woken, at most SALA_WAKE_PER_RUN (5) per run; two skips are logged, once per window: a sleeper whose inbox could not be asked, and standing aside while bare_busy;
 #                                then sleep_tick, ONLY WHEN SALA_IDLE_SLEEP=on (off by default): a PROJECT quiet for SALA_SLEEP_QUIET (172800 s), every session of it idle for SALA_SLEEP_AFTER with nothing in flight, is put to sleep whole, at most SALA_SLEEP_PER_TICK (1) project per run
 #                                (both run `sala wake` / `sala sleep` themselves; one log line each, no post; lib/wrapup.sh)
 #   3. ANY mapped pane at a bare shell with no claude for SALA_BARE_GRACE (180 s, three ticks) → `revive --only` for it, at
