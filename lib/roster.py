@@ -11,6 +11,8 @@ here, and follows stackshot's own rules, so the two never name different agents:
     lead         the project's keeper, else its stored lead, else its stored builder; one that is front anywhere, a Slack agent or retired is passed over
     contact      front, else board front, else lead
     namer        the agent whose name names the project (prefixes, role words): its -main front, else its lead; never the board front, who is not the project's
+    stem         the name the project's agents start with: the record's own `agent_prefix` when it has one, so a rename of an agent changes nothing; else the
+                 namer's name without its -main or -engineer ending (stem_of), as before
 
 The project record is the fallback, and every use of its agents is a line `roster fallback: <reader> <project key>[: why]` in
 $SALA_LOG_DIR/salamander-record.log (at most one an hour for each such line):
@@ -38,6 +40,12 @@ def stem_of(name):
     return next((name[:-len(s)] for s in ENDINGS if name.endswith(s)), "")
 
 
+def prefix_of(p):
+    """The name the project's agents start with, as the project record says it (`agent_prefix`); "" when it has none or holds something that is no name."""
+    got = p.get("agent_prefix") if isinstance(p, dict) else None
+    return got if isinstance(got, str) and got and got == got.strip() and not any(c.isspace() for c in got) else ""
+
+
 def _agents(p):
     got = p.get("agents") if isinstance(p, dict) else None
     return {n: a for n, a in got.items() if isinstance(a, dict)} if isinstance(got, dict) else {}
@@ -55,10 +63,10 @@ def _ordered(names):
 
 
 class Seat:
-    """One project's answer. `mains`: its fronts whose name ends in -main."""
+    """One project's answer. `mains`: its fronts whose name ends in -main. `prefix`: the record's `agent_prefix`, "" when it has none."""
 
-    def __init__(self, front="", mains=(), board_front="", lead=""):
-        self.front, self.mains, self.board_front, self.lead = front, list(mains), board_front, lead
+    def __init__(self, front="", mains=(), board_front="", lead="", prefix=""):
+        self.front, self.mains, self.board_front, self.lead, self.prefix = front, list(mains), board_front, lead, prefix
 
     def contact(self):
         """-> (the contact, "front" | "board" | "lead"), ("", "") when there is none."""
@@ -71,8 +79,14 @@ class Seat:
         return self.mains[0] if self.mains else self.lead
 
     def stems(self):
-        """The names the project goes by: its -main fronts' stems, else its lead's."""
+        """The names the project goes by: the record's `agent_prefix` alone when it has one, else its -main fronts' stems, else its lead's."""
+        if self.prefix:
+            return [self.prefix]
         return [s for s in (stem_of(n) for n in (self.mains or [self.lead])) if s]
+
+    def stem(self):
+        """The one name the project's agents start with, "" for none: the record's `agent_prefix`, else the namer's name without its ending."""
+        return self.prefix or stem_of(self.namer())
 
 
 class Seats:
@@ -155,7 +169,7 @@ class Seats:
         """The Seat of the project with page key KEY; P is its entry in the project record, the fallback."""
         # the record's own reading: a -main agent (SALA_CHAT_SESSION set: any but that front session; unset: one listed front), and its one background agent
         mains = sorted(n for n, a in _agents(p).items() if n.endswith("-main") and (n != self.chat if self.chat else a.get("front") is True))
-        record = Seat(mains[0] if mains else "", mains, "", _record_lead(p))
+        record = Seat(mains[0] if mains else "", mains, "", _record_lead(p), prefix_of(p))
         try:
             d, why = self._roster_for(key)
             if d is not None:
@@ -174,7 +188,7 @@ class Seats:
         board_front = self._board_front(d)
         if p.get("hub") or p.get("sub_page"):
             self._record_used(key, p, "hub")
-            return Seat(record.front, record.mains, board_front, record.lead)
+            return Seat(record.front, record.mains, board_front, record.lead, record.prefix)
         pid = (d["projects"].get(key) or {}).get("id")
         members = [(n, e, m) for n, e in d["agents"].items() if e.get("board") == d["board"]
                    for m in e.get("projects") or [] if m.get("project") == key or (pid and m.get("id") == pid)]
@@ -194,7 +208,7 @@ class Seats:
         if not lead and record.lead and usable(record.lead):
             lead = record.lead
             self.fell_back(key, "lead")
-        return Seat(fronts[0] if fronts else "", [n for n in fronts if n.endswith("-main")], board_front, lead)
+        return Seat(fronts[0] if fronts else "", [n for n in fronts if n.endswith("-main")], board_front, lead, record.prefix)
 
 
 def _main(argv):
