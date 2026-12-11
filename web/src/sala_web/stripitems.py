@@ -36,7 +36,7 @@ def _row(it: dict) -> dict:
             "item": {"id": it["id"], "url": it.get("url", "")}}
 
 
-def merge(computed: list[dict], links: list, items: list[dict], replies: dict) -> list[dict]:
+def merge(computed: list[dict], links: list, items: list[dict], replies: dict, now: float | None = None) -> list[dict]:
     """The panel's rows from the computed ones and the items (the module text), newest first and capped."""
     have = {it["message_id"] for it in items if it.get("message_id")}
     kept: list[dict] = []

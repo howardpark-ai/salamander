@@ -351,6 +351,49 @@ def test_no_internal_field_reaches_the_page():
     assert row == line
 
 
+# ---------- a line the chat already answered, with nothing open behind it ----------
+
+HOUR = 3600
+
+
+def line(text, hours, ids, *, replied=True, only=True):
+    """A computed line of the transcript sent `hours` before NOW, as (row, links): `replied` says the chat drew a reply to the message while its work goes on."""
+    row = {"text": text, "state": "working", "why": "", "sent": int(NOW - hours * HOUR), "at": int(NOW - hours * HOUR), **({"replied": True} if replied else {})}
+    return row, (tuple(ids), only)
+
+
+def panel(lines, items):
+    return SI.merge([r for r, _ in lines], [k for _, k in lines], RI.parse({"items": items}, "demo"), {}, now=NOW)
+
+
+def test_a_replied_hand_off_line_with_no_open_item_behind_it_is_gone_after_three_hours():
+    """The panel as it stood one morning: lines of a chat that were answered while their work went on, and what the board holds for them."""
+    lines = [
+        line("overnight fixes, did they land", 3.2, ["m-000000a1", "m-000000a2"]),      # one of its two messages filed an item, now done; the other filed none
+        line("picker shows the wrong choices", 1.2, ["m-000000b1"]),                    # young, and the board holds an open follow-up under another message
+        line("reload button on the bar", 1.2, ["m-000000c1"]),                          # its item is open
+        line("merge speed per day", 8.6, ["m-000000d1"]),                               # its item is open
+        line("which lane is that about", 9, ["m-000000e1"]),                            # answered long ago, nothing filed
+        line("search the web for the limit change", 9, ["m-000000e2"]),                 # the same
+        line("still waiting on the peer", 9, ["m-000000f1"], replied=False),            # never answered: the work may still run
+        line("ask the peer and fix the test", 9, ["m-000000g1"], only=False),           # also holds other work (an agent)
+    ]
+    items = [done(1, message_id="m-000000a1", asked_at=NOW - 3.2 * HOUR), item(2, message_id="m-000000b9", asked_at=NOW - 600),
+             item(3, message_id="m-000000c1", asked_at=NOW - 1.2 * HOUR), item(4, message_id="m-000000d1", asked_at=NOW - 8.6 * HOUR)]
+    got = panel(lines, items)
+    working = sorted(r["text"] for r in got if r["state"] == "working")
+    assert working == sorted(["picker shows the wrong choices", "Check the nightly build 2", "Check the nightly build 3", "Check the nightly build 4",
+                              "still waiting on the peer", "ask the peer and fix the test"])
+    assert not [r for r in got if r["text"] in ("overnight fixes, did they land", "which lane is that about", "search the web for the limit change")]
+
+
+def test_a_replied_line_younger_than_three_hours_stays_and_so_does_one_with_an_open_item_for_a_message_it_sent():
+    young = line("young one", 2.9, ["m-000000a1"])
+    held = line("two messages", 9, ["m-000000a1", "m-000000a2"])         # one of its messages has an open item: the board holds it
+    got = panel([young, held], [item(1, message_id="m-000000a2", asked_at=NOW - 9 * HOUR)])
+    assert sorted(r["text"] for r in got) == ["two messages", "young one"]
+
+
 # ---------- the whole answer, from a transcript ----------
 
 def doc(w, now_s, items, **kw):
