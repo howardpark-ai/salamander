@@ -170,6 +170,8 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav { width: 44px; justify-content: center; padding: 0; }
   html[data-ui="v3"][data-v3-side="folded"] #sidebar .v3-nav-folded { display: flex; }
 }
+/* the call button (inside the Android app) is one button more than the browser's bar has: the other columns need 36 px more, so the tabs' column keeps its floor on a narrow screen (a phone's: below) */
+html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 156px; }
 /* a phone: the page's own drawer (its scrim, its Back entry, its close button); the button in the bar opens it */
 @media (max-width: 760px) {
   html[data-ui="v3"] #v3-bar #v3-rail-open { display: inline-flex; align-self: start; }   /* x 8 to 52, y 0 to 44: the drawer's own toggle is at the same spot */
@@ -183,6 +185,8 @@ html[data-ui="v3"] #v3-bar.v3-nostrip .v3-rail-who { margin-right: auto; }
   html[data-ui="v3"] #v3-bar #chat-strip-wait .wait-tab { padding-inline: 8px; }   /* and the tabs take 4 px less at each side (12 px before), so the Your move words keep their three lines in a wide face at 360 px */
   html[data-ui="v3"] #v3-bar { --v3-fixed: 164px; }
   html[data-ui="v3"][data-v3-advanced] #v3-bar { --v3-fixed: 204px; }   /* the bar's three buttons, the drawer's button and the label's margins and padding: the tabs' column gets the rest */
+  html[data-ui="v3"] #v3-bar.v3-has-call { --v3-fixed: 200px; }   /* the call button (the Android app) is one button more: 36 px more */
+  html[data-ui="v3"][data-v3-advanced] #v3-bar.v3-has-call { --v3-fixed: 240px; }
 }
 /* a narrow phone, up to 640 px: the bar is one row, whatever Advanced is: the drawer's button, the tabs, Reload and the ⋯ button (the Shell button is an entry of that menu here:
    v3-bar.css). The tabs' 196 px minimum goes (the column takes what the buttons leave), each tab has less padding and a smaller gap and 12 px type, and its words and count are
