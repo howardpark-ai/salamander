@@ -303,8 +303,8 @@ suggest_name() {  # <page key> <role> [prefix] [new] [real] → see the header (
 side_prefix() {  # → the prefix: the agent forked from (cut at a previous -side-), else the project's usual agent prefix (its namer's name, contact_stem, else the suggestion)
     local rec stem
     if [ -n "$FORK_OF" ]; then echo "${FORK_OF%%-side-*}"; return 0; fi
-    rec=$(project_record_agent "$SIDE_PROJECT" "side-probe-nobody" 2>/dev/null)   # not on any map: rc 3, line 4 the project's namer
-    stem=$(contact_stem "$(sed -n 4p <<< "$rec")")
+    rec=$(project_record_agent "$SIDE_PROJECT" "side-probe-nobody" 2>/dev/null)   # not on any map: rc 3, line 5 the name the project's agents start with
+    stem=$(sed -n 5p <<< "$rec")
     [ -z "$stem" ] || { echo "$stem"; return 0; }
     suggest_prefix "$SIDE_PROJECT"
 }
@@ -523,16 +523,16 @@ register_line() {  # → the line the register call lists the agent with: the ma
 shell_dq() {  # <text> → the text double-quoted for a shell (backslash, ", $ and ` escaped)
     printf '"%s"' "$(printf '%s' "$1" | sed 's/[\\"$`]/\\&/g')"
 }
-register_cmd() {  # <page key> <front|back, or empty for either> <name> <mandate line> <the project's namer, or empty> [slack] → stackshot's register command (words only: sala never runs it); a slack agent's carries --surface slack
+register_cmd() {  # <page key> <front|back, or empty for either> <name> <mandate line> <the project's namer, or empty> [slack] [the project's name: project_record_agent's line 5; given, it is used in place of the namer's] → stackshot's register command (words only: sala never runs it); a slack agent's carries --surface slack
     local key=$1 r=$2 name=$3 line=$4 pmain=${5:-} sf=${6:-} role='<role>' pre flag rel
     stackshot_rel_r rel "${SALA_STACKSHOT_DIR:-$HOME/stackshot}" client   # the client's path below the checkout, as this box has it (lib/stackshot-path.sh)
-    pre=$(contact_stem "$pmain")   # the project's name is its namer's without the ending; the role is the part of NAME after it
+    if [ $# -ge 7 ]; then pre=$7; else pre=$(contact_stem "$pmain"); fi   # the project's name is the record's agent_prefix, else its namer's without the ending; the role is the part of NAME after it
     if [ -n "$pre" ] && [ "${name#"$pre"-}" != "$name" ] && [ -n "${name#"$pre"-}" ]; then role=${name#"$pre"-}; fi
     case "$r" in front) flag=--front ;; back) flag=--back ;; *) flag='--front|--back' ;; esac
     printf 'python3 %s run ~/stackshot/%s post project-agent %s %s --role %s %s%s --mandate %s' "$SALA_FORM_PY" "$rel" "$key" "$name" "$role" "$flag" "${sf:+ --surface $sf}" "$([ -n "$line" ] && shell_dq "$line" || echo '"<one line>"')"
 }
-refuse_unlisted() {  # <page key> <role> <what the record said> [the project's namer] — the refusal (stderr), the marker and the register command (stdout), exit 3; nobody is messaged
-    local line cmd; line=$(mandate_line); cmd=$(register_cmd "$1" "$2" "$NAME" "$line" "${4:-}" "$SURFACE")
+refuse_unlisted() {  # <page key> <role> <what the record said> [the project's namer] [the project's name] — the refusal (stderr), the marker and the register command (stdout), exit 3; nobody is messaged
+    local line cmd; line=$(mandate_line); cmd=$(register_cmd "$1" "$2" "$NAME" "$line" "${4:-}" "$SURFACE" "${5:-}")
     echo "✗ '$NAME' is not on the agents map of $1 ($3): a project agent is registered with stackshot before its session is made. Register it, then spawn again: $cmd" >&2
     echo "REGISTER: $1"
     echo "$cmd"
@@ -589,11 +589,12 @@ spawn_register_do() {  # → stackshot lists NAME (the real yes) and the record 
     echo "   registered with stackshot on $key as a $side agent (role $word), read back from the record"
 }
 spawn_refuse_plain() {  # <why the record did not list it> → the refusal of a plain spawn of a name that is not on the record: the reason and the register command, exit 3 (REGISTER marker as for a project spawn when the project is known)
-    local hub why=$1 line cmd note="" pmain; line=$(mandate_line)
+    local hub why=$1 line cmd note="" pmain pstem rec; line=$(mandate_line)
     echo "✗ '$NAME' is not on stackshot's project record ($why): a session made for a project's work is registered with stackshot before its pane exists. Either spawn it with the registration (spawn $NAME --project <page key> --role back --mandate <one line>, or spawn $NAME --role <role word> [--front|--back] --mandate <one line>), or give it a throwaway's name (scratch-*, *-check-*, *-test-*, *-probe-*, or no name at all), or make it a side conversation (--side)." >&2
     if hub=$(project_for_name "$NAME"); then
-        pmain=$(project_record_agent "$hub" "$NAME" 2>/dev/null | sed -n 4p)   # the project's namer: the role is the part of NAME after its name
-        cmd=$(register_cmd "$hub" "" "$NAME" "$line" "$pmain")
+        rec=$(project_record_agent "$hub" "$NAME" 2>/dev/null)
+        pmain=$(sed -n 4p <<< "$rec"); pstem=$(sed -n 5p <<< "$rec")   # the project's namer and its name: the role is the part of NAME after the name
+        cmd=$(register_cmd "$hub" "" "$NAME" "$line" "$pmain" "" "$pstem")
         echo "   (register it with stackshot first; the command below leaves the side open: --front for a front agent, --back for a background one)" >&2
         echo "REGISTER: $hub"; echo "$cmd"
     else note=" (no project of the record owns the name: $hub)"; echo "   $note" >&2; fi
@@ -680,10 +681,10 @@ elif [ -n "$PROJECT" ]; then
         rec=$(project_record_agent "$PROJECT" "$NAME" "$ROLE"); rrc=$?
         case "$rrc" in
             0) LISTED=$(sed -n 1p <<< "$rec"); spawn_log "project record: '$NAME' is listed on $PROJECT ($ROLE)" ;;
-            3) pmain=$(sed -n 2p <<< "$rec"); pnamer=$(sed -n 4p <<< "$rec")
+            3) pmain=$(sed -n 2p <<< "$rec"); pnamer=$(sed -n 4p <<< "$rec"); pstem=$(sed -n 5p <<< "$rec")
                case "$(sed -n 3p <<< "$rec")" in lead) pkind=lead ;; board) pkind="board's front agent" ;; *) pkind="main agent" ;; esac
-               if spawn_can_register; then spawn_register_plan "$PROJECT" "$(agent_role_word "$NAME" "$pnamer")" "$ROLE"
-               else refuse_unlisted "$PROJECT" "$ROLE" "$(sed -n 1p <<< "$rec")${pmain:+; $pkind: $pmain}" "$pnamer"; fi ;;
+               if spawn_can_register; then spawn_register_plan "$PROJECT" "$(agent_role_word "$NAME" "$pnamer" "$pstem")" "$ROLE"
+               else refuse_unlisted "$PROJECT" "$ROLE" "$(sed -n 1p <<< "$rec")${pmain:+; $pkind: $pmain}" "$pnamer" "$pstem"; fi ;;
             5) spawn_log "refused: $rec"; die "$rec — a spawn takes the role the record gives: --role $([ "$ROLE" = front ] && echo back || echo front) (or change the page's line first)" ;;
             *) spawn_log "project record: no answer ($rec)"
                if spawn_can_register; then   # the record cannot say, stackshot can: it is asked to list the name (a repeat with the same side and mandate answers 200), and the read-back shows it
