@@ -1,19 +1,23 @@
 """The /v3 bar's call button: drawn only inside the Android app (where window.salaApp, the app's bridge, exists), first of the right-hand buttons, a
-36 px icon square with a 44 px tap area centred on the menu button's line, one message on a tap. It takes Reload's place: the app's bar is the browser's bar
-(same height, same tabs, as many buttons) with the call button in and Reload out, and Reload is a row of the ⋯ menu on every page. The source checks need no
-browser: the button's CSS holds no colour literal and its label key is in every language file. All names are invented."""
+36 px icon square with a 44 px tap area centred on the menu button's line, one message on a tap. It is the app's only addition: the app's bar is the browser's bar
+(same height, same tabs, same buttons in the same order, Reload with its icon and name on the bar beside the call button, not in the ⋯ menu) with the call button
+added, and on a phone it is still one row. The source checks need no browser: the button's CSS holds no colour literal and its label key is in every language
+file. All names are invented."""
 
 from __future__ import annotations
 
 import json
 import re
+import time
+import urllib.request
 
 import pytest
 
 from sala_web import app as A
 from helpers_board_items_ui import wait_for
+from helpers_chat_session_view_ui import api_chat
 from helpers_v3_bar_ui import SCHEMES, chat_at, open_at, steady
-from helpers_v3_menu_ui import IS_OPEN, click
+from helpers_v3_menu_ui import click
 
 BRIDGE = "window.__posts = []; window.salaApp = { postMessage: (m) => { window.__posts.push(m); } };"
 
@@ -66,27 +70,62 @@ def test_the_call_button_is_drawn_with_advanced_off_and_on(served, browser, monk
         assert browser.evaluate("!!document.querySelector('#call-btn') && document.querySelector('#call-btn').getClientRects().length > 0"), on
 
 
-# the bar as the eye has it: its height, each tab's box and type size, and the controls drawn on it (the ⋯ menu's rows are not on the bar)
+# the bar as the eye has it: its height, the tabs' words, the controls drawn on it left to right (the ⋯ menu's rows are not on the bar), and Reload's icon, name and place
 BAR = r"""(() => {
-  const bar = document.querySelector('#v3-bar');
-  return { h: bar.getBoundingClientRect().height,
-    tabs: [...bar.querySelectorAll('.wait-tab')].map((t) => { const r = t.getBoundingClientRect(); return [r.left, r.top, r.width, r.height, parseFloat(getComputedStyle(t).fontSize)]; }),
-    controls: [...bar.querySelectorAll('button, a[href]')].filter((e) => !e.closest('#top-tools') && e.getClientRects().length > 0).map((e) => e.id || e.dataset.list) }; })()"""
+  const bar = document.querySelector('#v3-bar'), reload = document.querySelector('#menu-reload');
+  const shown = [...bar.querySelectorAll('button, a[href]')].filter((e) => !e.closest('#top-tools') && e.getClientRects().length > 0)
+    .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+  return { h: bar.getBoundingClientRect().height, text: [...bar.querySelectorAll('.wait-tab')].map((t) => t.textContent.trim()),
+    controls: shown.map((e) => e.id || e.dataset.list), reloadIcon: reload.querySelector('svg').outerHTML, reloadName: reload.getAttribute('aria-label'),
+    reloadInMenu: !!reload.closest('#top-tools'), reloadAtEnd: !!reload.closest('#v3-bar-end') }; })()"""
 
 
 @pytest.mark.parametrize("advanced", (False, True), ids=["adv-off", "adv-on"])
 @pytest.mark.parametrize("width", (320, 360, 390, 412))
-def test_on_a_phone_the_apps_bar_is_the_browsers_bar_with_call_in_and_reload_out(served, browser, monkeypatch, width, advanced):
+def test_on_a_phone_the_apps_bar_is_the_browsers_bar_with_the_call_button_added_before_reload(served, browser, monkeypatch, width, advanced):
     got = {}
     for where, scripts in (("browser", []), ("app", [BRIDGE])):   # the browser first: a script added to the page stays for its later loads
         chat_at(browser, served, monkeypatch, (width, 844), "light", scripts=scripts, advanced=advanced)
         steady(browser, "#chat-pane")
         got[where] = browser.evaluate(BAR)
     web, app = got["browser"], got["app"]
-    assert app["h"] == web["h"], got
-    assert len(web["tabs"]) == 2 and app["tabs"] == web["tabs"], got
-    assert set(web["controls"]) - set(app["controls"]) == {"menu-reload"}, got
-    assert set(app["controls"]) - set(web["controls"]) == {"call-btn"}, got
+    assert app["h"] == web["h"] and app["text"] == web["text"], got
+    assert web["controls"].count("menu-reload") == 1, got
+    at = web["controls"].index("menu-reload")
+    assert app["controls"] == web["controls"][:at] + ["call-btn"] + web["controls"][at:], got   # the app adds the call button and nothing else, right before Reload
+    assert app["reloadIcon"] == web["reloadIcon"] and app["reloadName"] == web["reloadName"] and app["reloadName"], got
+    assert app["reloadAtEnd"] and not app["reloadInMenu"] and not web["reloadInMenu"], got
+
+
+# the bar's boxes: every control and tab, to be inside the bar, in one row, and none over another
+ROW = r"""(() => {
+  const bar = document.querySelector('#v3-bar'), b = bar.getBoundingClientRect();
+  const parts = [...bar.querySelectorAll('.wait-tab, #v3-rail-open, #call-btn, #menu-reload, #top-menu-btn')].filter((e) => e.getClientRects().length > 0)
+    .map((e) => { const r = e.getBoundingClientRect(); return { id: e.id || e.dataset.list, l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width }; })
+    .sort((x, y) => x.l - y.l);
+  return { bar: { l: b.left, r: b.right, h: b.height }, parts, scroll: [bar.scrollWidth, bar.clientWidth], page: [document.documentElement.scrollWidth, innerWidth],
+           text: [...bar.querySelectorAll('.wait-tab')].map((t) => t.textContent.trim()) }; })()"""
+
+
+@pytest.mark.parametrize("counts", ((10, 8), (99, 99)), ids=["10-and-8", "99-and-99"])
+@pytest.mark.parametrize("advanced", (False, True), ids=["adv-off", "adv-on"])
+def test_in_the_app_the_bar_with_reload_is_one_row_at_360_px_with_two_digit_counts(served, browser, monkeypatch, counts, advanced):
+    req = urllib.request.Request(served["url"] + "/api/prefs", data=json.dumps({"lang": "ko"}).encode(), method="PUT", headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=10).read()
+    waiting = [{"id": f"item#{n}", "subject": f"Move number {n}", "url": f"https://example.com/moves/{n}"} for n in range(counts[0])]
+    motion = [{"text": f"Open line {n}", "at": int(time.time()) - 600} for n in range(counts[1])]
+    chat_at(browser, served, monkeypatch, (360, 800), "light", scripts=[BRIDGE], advanced=advanced, doc=api_chat(waiting=waiting, motion=motion))
+    steady(browser, "#chat-pane")
+    m = browser.evaluate(ROW)
+    ids = [p["id"] for p in m["parts"]]
+    assert ids[-3:] == ["call-btn", "menu-reload", "top-menu-btn"] or ids[-2:] == ["call-btn", "menu-reload"], m   # call, reload, then the ⋯ button where the bar has it
+    assert m["bar"]["h"] <= 46 and m["scroll"][0] <= m["scroll"][1] and m["page"][0] <= m["page"][1], m
+    assert [t.rsplit(" ", 1)[-1] for t in m["text"]] == [str(counts[0]), str(counts[1])], m
+    top = min(p["t"] for p in m["parts"])
+    for p in m["parts"]:
+        assert p["t"] - top <= 8 and p["l"] >= m["bar"]["l"] - 0.5 and p["r"] <= m["bar"]["r"] + 0.5, (p, m)   # one row, inside the bar
+    for a, b in zip(m["parts"], m["parts"][1:]):
+        assert a["r"] <= b["l"] + 0.5, ("overlap", a, b, m)
 
 
 # every page that has the bar: the chat, and the pages the body's class names
@@ -94,18 +133,9 @@ PAGES = ("", "overview-open", "new-open", "search-open", "harness-open", "list-o
 END_BUTTONS = "[...document.querySelectorAll('#v3-bar-end > button')].filter((e) => e.getClientRects().length > 0).length"
 
 
-def reached(row):
-    """JavaScript that is true when this row of the open menu is drawn, at least 44 px high, and a press on its middle lands on it."""
-    return (f"(() => {{ const e = document.querySelector('#top-tools {row}'); if (!e || !e.getClientRects().length) return false; const r = e.getBoundingClientRect(); "
-            "return r.height >= 44 && e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })()")
-
-
-REACHED = reached("#menu-reload")
-
-
 @pytest.mark.parametrize("advanced", (False, True), ids=["adv-off", "adv-on"])
 @pytest.mark.parametrize("width", (360, 700, 1280))
-def test_on_every_page_the_app_has_as_many_buttons_as_a_browser_and_reload_in_the_menu(served, browser, monkeypatch, width, advanced):
+def test_on_every_page_the_app_has_one_button_more_than_a_browser_and_reload_is_not_in_the_menu(served, browser, monkeypatch, width, advanced):
     count = {}
     for where, scripts in (("browser", []), ("app", [BRIDGE])):
         chat_at(browser, served, monkeypatch, (width, 844), "light", scripts=scripts, advanced=advanced)
@@ -114,27 +144,20 @@ def test_on_every_page_the_app_has_as_many_buttons_as_a_browser_and_reload_in_th
                 browser.evaluate(f"document.body.classList.add('{page}'); ''")
             count[where, page] = browser.evaluate(END_BUTTONS)
             if where == "app":
-                browser.evaluate("document.getElementById('top-menu-btn').click(); ''")
-                assert wait_for(browser, REACHED, 5.0), (page, count)
-                if not advanced:   # the menu's button is in the Shell button's place, so Shell has to be a row of the menu
-                    assert wait_for(browser, reached("#v3-shell-row"), 5.0), (page, count)
-                browser.evaluate("setTopMenu(false); ''")
+                assert browser.evaluate("!document.querySelector('#top-tools #menu-reload') && document.querySelector('#menu-reload').parentElement.id === 'v3-bar-end'"), (page, count)
             if page:
                 browser.evaluate(f"document.body.classList.remove('{page}'); ''")
     for page in PAGES:
-        assert count["app", page] == count["browser", page], (page, count)
+        assert count["app", page] == count["browser", page] + 1, (page, count)
 
 
-@pytest.mark.parametrize("path", ("/v3/chat", "/v3/search"))
-def test_in_the_app_reload_in_the_menu_reloads_the_page(served, browser, monkeypatch, path):
-    open_at(browser, served, monkeypatch, path, (390, 844), "light", ready="", scripts=[BRIDGE])
-    assert wait_for(browser, "!!document.querySelector('#call-btn') && document.querySelector('#top-menu-btn').getClientRects().length > 0", 15.0)
+def test_in_the_app_the_reload_button_beside_the_call_button_reloads_the_page(served, browser, monkeypatch):
+    open_at(browser, served, monkeypatch, "/v3/chat", (390, 844), "light", ready="", scripts=[BRIDGE])
+    assert wait_for(browser, "!!document.querySelector('#call-btn') && document.querySelector('#menu-reload').getClientRects().length > 0", 15.0)
     steady(browser, "#v3-bar-end")
     browser.evaluate("window.__stale = true; ''")
-    click(browser, "#top-menu-btn")
-    assert wait_for(browser, f"{IS_OPEN} && {REACHED}", 10.0)
     click(browser, "#menu-reload")
-    assert wait_for(browser, "window.__stale === undefined && !!document.querySelector('#top-tools #menu-reload')", 15.0)
+    assert wait_for(browser, "window.__stale === undefined && !!document.querySelector('#menu-reload')", 15.0)
 
 
 def call_rules() -> str:

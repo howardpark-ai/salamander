@@ -70,7 +70,7 @@ html[data-ui="v3"] #v3-bar #shell-btn .shell-label { display: none; }
 html[data-ui="v3"] #v3-bar #shell-btn:hover { background: var(--hover); color: var(--text); }
 html[data-ui="v3"] #v3-bar #shell-btn[aria-expanded="true"] { background: var(--hover); color: var(--accent); }
 
-/* the call button (inside the Android app only, v3-bar.js adds it): the same rules as #shell-btn, a 36 px icon square in the text color with a 44 px tap area drawn by ::after */
+/* the call button (inside the Android app only, v3-bar.js adds it): the same rules as #shell-btn, a 36 px icon square in the text color with a 44 px tap area drawn by ::after. It is the app's only addition to the bar (Reload stays on it, as in a browser); v3-rail.css raises --v3-fixed for it */
 html[data-ui="v3"] #v3-bar #call-btn {
   position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none;
   box-sizing: border-box; width: 36px; min-width: 36px; height: 36px; min-height: 36px; margin: 0; padding: 0;
@@ -81,19 +81,8 @@ html[data-ui="v3"] #v3-bar #call-btn::after { content: ""; position: absolute; l
 html[data-ui="v3"] #v3-bar #call-btn:hover { background: var(--hover); color: var(--text); }
 html[data-ui="v3"] #v3-bar #call-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
-/* the call button is in Reload's place, so in the app Reload is a row of the ⋯ menu (v3-bar.js moves it there), with its word, on every page */
-html[data-ui="v3"] #v3-bar.v3-has-call #top-tools #menu-reload {
-  display: flex; justify-content: flex-start; gap: 12px; width: 100%; height: auto; min-height: 44px; padding: 0 12px; border-radius: 0; font-size: 15px;
-}
-html[data-ui="v3"] #v3-bar.v3-has-call #top-tools #menu-reload svg { width: 18px; height: 18px; }
-/* so the app always needs the ⋯ button. Where a browser's bar has none (Advanced off: a wide screen, and a phone's pages that keep Shell on the bar), it takes the
-   Shell button's place and Shell is a row of the menu */
-html[data-ui="v3"]:not([data-v3-advanced]) body #v3-bar.v3-has-call #top-menu-btn { display: inline-flex; }
-html[data-ui="v3"]:not([data-v3-advanced]) body #v3-bar.v3-has-call #shell-btn { display: none; }
-html[data-ui="v3"]:not([data-v3-advanced]) body #v3-bar.v3-has-call #v3-sec-shell { display: block; }
-
-/* The Shell entry of the menu (v3-bar.js builds it, always): drawn where the bar's Shell button is not, which is on a phone, up to 640 px (the query is in v3-rail.css,
-   with the bar's other phone rules), and in the app with Advanced off (above). Elsewhere it is display: none, so the menu has no second Shell and the bar keeps its button. The pages that hide the menu (the overview, New session, Search, the harness, a list) keep the
+/* The Shell entry of the menu (v3-bar.js builds it, always): drawn on a phone only, up to 640 px, where the bar's Shell button is not (the query is in v3-rail.css, with the bar's other phone rules; the app's bar is the same). From 641 px it is
+   display: none, so the menu has no second Shell and the bar keeps its button. The pages that hide the menu (the overview, New session, Search, the harness, a list) keep the
    button on the bar: an entry in a hidden menu would be out of reach. With Advanced off the menu holds this entry alone, so its button is drawn then too. */
 html[data-ui="v3"] #v3-bar #v3-sec-shell { display: none; }
 html[data-ui="v3"] #v3-bar #menu-view:not(:has(.tabs)) { display: none; }   /* Advanced off takes the Chat / Terminal switch out: its title is not left alone in the menu the Shell entry now opens */
