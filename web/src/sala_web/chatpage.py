@@ -153,7 +153,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
         # the board's items beside the lines computed from the transcript (stripitems.py); a failed transcript read leaves the items alone
         got = SS.linked(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK)
         lines, links, replied = got if got is not None else ([], [], {})
-        computed = SI.merge(lines, links, requests, replied)
+        computed = SI.merge(lines, links, requests, replied, now_ms / 1000)
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,
