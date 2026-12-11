@@ -298,10 +298,33 @@ def test_held_for_an_unshown_row_that_matches_the_reply(box):
     assert held_box(box, {"ts": T0 + 40, "text": "they looked"}) == HELD
 
 
-def test_held_matches_whitespace_and_a_label_stripped_from_one_side(box):
-    assert held_box(box, {"ts": T0 + 6, "text": "they   looked\n at it, twice"}, text="they looked at it, twice") == HELD
-    assert held_box(box, {"ts": T0 + 6, "text": "they looked at it, twice"}, text="they looked") == HELD
-    assert held_box(box, {"ts": T0 + 6, "text": "[label] they looked at it"}, text="they looked at it") == HELD
+LONG = "they looked at it twice and found nothing wrong"
+
+
+def test_held_matches_whitespace_and_a_short_label_before_the_text(box):
+    assert held_box(box, {"ts": T0 + 6, "text": "they   looked\n at it twice and found nothing wrong"}, text=LONG) == HELD
+    assert held_box(box, {"ts": T0 + 6, "text": "[note] " + LONG}, text=LONG) == HELD
+    assert held_box(box, {"ts": T0 + 6, "text": LONG + " and then some more words after it"}, text=LONG) == HELD
+
+
+def test_a_short_reply_matches_only_a_row_with_the_same_text(box):
+    assert held_box(box, {"ts": T0 + 6, "text": "booking is done and so on"}, text="ok") == ANSWERED
+    assert held_box(box, {"ts": T0 + 6, "text": "ok"}, text="ok") == HELD
+
+
+def test_the_same_text_only_late_in_the_row_does_not_match(box):
+    assert held_box(box, {"ts": T0 + 6, "text": "x" * 100 + " " + LONG}, text=LONG) == ANSWERED
+
+
+def test_a_row_with_a_huge_or_non_finite_time_is_not_held_and_the_call_exits_0(box):
+    rows = [{"ts": 10 ** 400, "text": "ok"}, {"ts": 1e300, "text": "ok"}]
+    raw = "".join(json.dumps(r) + "\n" for r in rows) + '{"ts": NaN, "text": "ok"}\n{"ts": Infinity, "text": "ok"}\n'
+    assert held_box(box, raw=raw, text="ok") == ANSWERED
+    assert box.run("--session", "chat-a", A)[0] == 0
+
+
+def test_a_deeply_nested_line_is_skipped_and_a_later_good_row_still_holds(box):
+    assert held_box(box, raw="[" * 100000 + "\n" + json.dumps({"ts": T0 + 6, "text": "they looked"}) + "\n") == HELD
 
 
 def test_a_shown_row_stays_answered(box):

@@ -14,7 +14,8 @@ The pairing is the strip's, read from the web package (web/src/sala_web: stripfa
             after the end: stripproject's `answer`) is not drawn yet, does not exist yet, or the launch's other messages are still unanswered. `reply` is that
             reply's uuid when it exists
   held      the reply is not drawn, and the owner's reply-hold hook keeps it back until the owner's next turn: a hold row of this conversation that was not shown yet
-            matches one of those replies (its time within 300 s of the reply's, its text agreeing with the reply's first 160 characters, or fewer when one is shorter).
+            matches one of those replies (its time within 300 s of the reply's; the texts equal, or their first characters, at least 20 and at most 160, agree at the start of the
+            row's text, a short label before it allowed).
             `reply` is that reply's uuid, `drawn_at` is null. Nothing can draw it before the owner's next turn: the sender is waiting on the owner, not lost. A row the
             hook has marked shown does not make `held` (the state stays `answered`); a drawn reply is `drawn` whatever the hold file says
   drawn     that reply is in the drawn log (either log file): `reply` and `drawn_at` (the log's time, in the owner's zone) are filled
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import math
 import os
 import re
 import sys
@@ -34,6 +36,9 @@ import sys
 HELD_FOLDER = "cos-held-replies"      # the reply-hold hook's folder, under $XDG_STATE_HOME (else ~/.local/state)
 HELD_NEAR = 300       # seconds between a hold row's time and its reply's
 HELD_HEAD = 160       # characters of the folded text that must agree
+HELD_HEAD_MIN = 20    # fewest characters that may agree when the texts are not equal
+HELD_LABEL = 40       # the head may start this far into the other text (a label before it)
+HELD_TS_MAX = 1e12    # a hold row's time is a sane number of seconds below this, else the row is no row
 
 MAX_IDS = 50
 ID_RE = re.compile(r"m-[0-9a-f]{8}")
@@ -101,12 +106,15 @@ def held_rows(transcript, held_dir):
             for line in f:
                 try:
                     r = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
-                if isinstance(r, dict) and not r.get("shown") and isinstance(r.get("ts"), (int, float)) and not isinstance(r.get("ts"), bool):
+                if not isinstance(r, dict) or r.get("shown"):
+                    continue
+                ts = r.get("ts")
+                if isinstance(ts, (int, float)) and not isinstance(ts, bool) and abs(ts) < HELD_TS_MAX and math.isfinite(ts):    # the size test first: isfinite of a huge int overflows
                     t = _fold(r.get("text"))
                     if t:
-                        rows.append((r["ts"], t))
+                        rows.append((ts, t))
     except OSError:
         return []
     return rows
@@ -117,9 +125,15 @@ def _is_held(reply, rows):
     if not a:
         return False
     for ts, b in rows:
+        if abs(ts - reply["ts"]) > HELD_NEAR:
+            continue
         n = min(len(a), len(b), HELD_HEAD)
-        if abs(ts - reply["ts"]) <= HELD_NEAR and (a[:n] in b or b[:n] in a):
+        if a == b:
             return True
+        if n >= HELD_HEAD_MIN:
+            short, long_ = (a, b) if len(a) <= len(b) else (b, a)
+            if short[:n] in long_[:HELD_LABEL + n]:      # starts within the first HELD_LABEL characters of the other text
+                return True
     return False
 
 
