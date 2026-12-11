@@ -299,8 +299,12 @@ def ref_draws_from(turns, facts, owner, digest):
             continue
         end = digest.get(t.uuid)
         if end is None:
-            continue
-        got = CC._candidates(t, end)
+            if t.scheduled:
+                continue
+            got = frozenset(r["uuid"] for r in t.replies if r.get("uuid") and r.get("text") and not CC.CK.is_stub(CC.CT.unlabeled(r["text"]))
+                            and CC.CT.says(CC.CT._mark_re(owner), CC.CT.unlabeled(r["text"])))
+        else:
+            got = CC._candidates(t, end)
         if not got:
             continue
         if CC._gate_open(turns[:i], out, held, owner, cls):
@@ -318,8 +322,6 @@ def ref_draws(path, owner, now, cache):
     since = now - CC.DAY
     facts = SSRC.visible(SF.read_facts(path, [], now, since, cache))
     digest = SP.digests(facts, float("inf"))
-    if not digest:
-        return frozenset()
     return ref_draws_from(CC._turns(path, path.stat().st_size, since), facts, owner, digest)
 
 

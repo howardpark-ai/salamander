@@ -624,7 +624,7 @@ def test_a_pre_answer_the_chat_shows_is_sent_and_a_newer_reply_replaces_it(chat)
     chat.typed()
     first = said(chat, "[pre-answer] A first look.")
     chat.delivered("from: helper\nHere is what I found.")
-    second = said(chat, "[for Rowan] [answer] It is the second one.")
+    second = said(chat, "[for Rowan] urgent: It is the second one.")    # a plain mark would be held: the strip has no open row here, so the first look is an answer to the gate
     assert [m["body"] for m in first + second] == ["A first look.", "It is the second one."]
     assert first[0]["tag"] == second[0]["tag"]
 

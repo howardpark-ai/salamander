@@ -903,6 +903,15 @@ def test_a_reply_a_stop_hook_refused_is_never_in_the_thread(tmp_path, monkeypatc
     assert said(msgs) == [("user", "go"), ("assistant", "The whole answer, again.")]
 
 
+def test_a_marked_reply_of_a_peer_started_turn_a_stop_hook_refused_is_never_in_the_thread(tmp_path, monkeypatch):
+    clock(monkeypatch, at(9))
+    marked = "[for Rowan] [answer] "
+    msgs, _ = thread(tmp_path, [peer(PEER + "news", 1), assistant(marked + "First.", 2), *refusal(3)])
+    assert said(msgs) == []
+    msgs, _ = thread(tmp_path, [peer(PEER + "news", 1), assistant(marked + "First.", 2), *refusal(3), assistant(marked + "Second.", 4), passed(4)])
+    assert said(msgs) == [("assistant", "Second.")]
+
+
 def test_a_summary_with_hook_errors_and_no_feedback_line_drops_the_held_reply(tmp_path, monkeypatch, caplog):
     clock(monkeypatch, at(9))
     crashed = passed(2) | {"hookErrors": ["hook exited with code 1"]}
