@@ -318,6 +318,26 @@ import stackshot_form as k
 assert k.pass_env_name("stackshot-dev") == "STACKSHOT_CLIENT_PASS_STACKSHOT_DEV"
 assert k.pass_env_name("a.b_c9") == "STACKSHOT_CLIENT_PASS_A_B_C9"
 PY
+python3 - "$ROOT/lib" <<'PY' && ok "two boards whose names give one variable get no pass in it (neither is read for the other)" || bad "pass_env_name collision"
+import io, os, sys, contextlib, types
+sys.path.insert(0, sys.argv[1])
+import stackshot_form as f
+fake = types.SimpleNamespace(
+    get_pass=lambda: "home",
+    pass_off=lambda: False,
+    get_board_passes=lambda: [("a-b", "pass-ab"), ("a_b", "pass-a_b"), ("solo", "pass-solo")])
+sys.modules["stackshot_key"] = fake
+seen = {}
+f.os.execvpe = lambda prog, args, env: seen.update(env=env)
+err = io.StringIO()
+with contextlib.redirect_stderr(err):
+    f.main(["x", "run", "client.py"])
+got = {k: v for k, v in seen["env"].items() if k.startswith(f.BOARD_PREFIX)}
+assert got == {"STACKSHOT_CLIENT_PASS_SOLO": "pass-solo"}, got
+out = err.getvalue()
+assert "no pass for board a-b" in out and "no pass for board a_b" in out, out
+assert "pass-" not in out, out
+PY
 reset_fallback
 cap env STACKSHOT_CLIENT_PASS_OTHER_BOARD=forged python3 "$FORM" run "$CLIENT" post project-agent-rename projects/x agent --sender sala-rename
 [ "$RC" = 0 ] && rec 'R[0]["credential"] == "pass" and R[0]["board_passes"] == {}' && ok "a board that does not trust the key: the home pass still goes, no board variable (a value from outside is dropped)" || bad "unenrolled board: rc=$RC $OUT $(cat "$FAKE_OUT" 2>/dev/null)"
