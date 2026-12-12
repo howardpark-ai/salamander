@@ -19,9 +19,10 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
-T=""; STUB_PID=""
+T=""; STUB_PID=""; STUB2_PID=""; PASSES2=""
 cleanup() {
     [ -n "$STUB_PID" ] && { kill "$STUB_PID" 2>/dev/null; wait "$STUB_PID" 2>/dev/null; }   # by its PID, never by name
+    [ -n "$STUB2_PID" ] && { kill "$STUB2_PID" 2>/dev/null; wait "$STUB2_PID" 2>/dev/null; }
     [ -n "$T" ] && rm -rf "$T"
 }
 trap cleanup EXIT
@@ -73,7 +74,7 @@ N=0
 cap() {  # <cmd…> → runs it with stdin closed, keeps stdout+stderr as out/N, sets OUT and RC
     N=$((N + 1)); OUT=$("$@" 2>&1 </dev/null); RC=$?; printf '%s\n' "$OUT" > "$T/out/$N.txt"
 }
-reset_fallback() { rm -f "$LOG" "$MARK" "$CACHE" "$CACHE.failed" "$CACHE.lock" "$FAKE_OUT"; }
+reset_fallback() { rm -f "$LOG" "$MARK" "$MARK"-* "$CACHE" "$CACHE.failed" "$CACHE.lock" "$CACHE"-* "$FAKE_OUT"; }
 mode() { stat -c %a "$1" 2>/dev/null; }
 
 echo "== no key yet: the wrapper runs the client plainly, with the machine token, and says why once"
@@ -289,8 +290,83 @@ bad_sites=$(grep -n 'python3 "\$[A-Za-z_]*" post project-agent' "$ROOT"/lib/*.sh
 grep -q 'post terminal-prompt' "$ROOT/lib/stuck.sh" && ! grep -q 'stackshot_form' "$ROOT/lib/stuck.sh" && ok "a call that is not the form's (stuck's terminal-prompt row) keeps the machine token: not wrapped" || bad "stuck.sh changed"
 grep -q 'SALA_BGAGENTS_POST_CMD+x' "$ROOT/lib/bgagents.sh" && ok "an explicit SALA_BGAGENTS_POST_CMD still wins (used as written, not wrapped)" || bad "the override is gone"
 
+echo "== a pass for each other board: the board's public address is the audience, the address it is reached at is where the trade goes"
+python3 "$ROOT/tests/stackshotkey_stub.py" "$T/port2" "https://boards.example.test/other-board" & STUB2_PID=$!
+waitfor '[ -s "$T/port2" ]' 100 || { bad "the second stub server did not start"; echo "stackshotkey: FAIL"; exit 1; }
+PORT2=$(cat "$T/port2")
+admin2() { python3 "$T/h.py" "$PORT2" admin "$1"; }
+chk2() { python3 "$T/h.py" "$PORT2" check "$1"; }
+mkdir -p "$XDG_CONFIG_HOME/stackshot"
+BOARDS="$XDG_CONFIG_HOME/stackshot/boards.toml"
+cat > "$BOARDS" <<TOML
+[boards.other-board]
+url = "http://127.0.0.1:$PORT2"
+web = "https://boards.example.test/other-board"
+token_file = "$T/none.token"
+[boards.no-web]
+url = "http://127.0.0.1:$PORT2"
+[boards.gone-board]
+url = "http://127.0.0.1:1"
+web = "https://boards.example.test/gone-board"
+TOML
+BLINE="stackshot_form.py: no pass for board"
+admin '{"approve": true, "fail": 0, "reset_log": true}'
+python3 - "$ROOT/lib" <<'PY' && ok "the variable's name: upper case, every non-alphanumeric character an underscore" || bad "pass_env_name"
+import sys
+sys.path.insert(0, sys.argv[1])
+import stackshot_form as k
+assert k.pass_env_name("stackshot-dev") == "STACKSHOT_CLIENT_PASS_STACKSHOT_DEV"
+assert k.pass_env_name("a.b_c9") == "STACKSHOT_CLIENT_PASS_A_B_C9"
+PY
+reset_fallback
+cap env STACKSHOT_CLIENT_PASS_OTHER_BOARD=forged python3 "$FORM" run "$CLIENT" post project-agent-rename projects/x agent --sender sala-rename
+[ "$RC" = 0 ] && rec 'R[0]["credential"] == "pass" and R[0]["board_passes"] == {}' && ok "a board that does not trust the key: the home pass still goes, no board variable (a value from outside is dropped)" || bad "unenrolled board: rc=$RC $OUT $(cat "$FAKE_OUT" 2>/dev/null)"
+[ "$(grep -cF "$BLINE" <<< "$OUT")" = 3 ] && grep -qF "$BLINE other-board" <<< "$OUT" && grep -qF "$BLINE gone-board" <<< "$OUT" && ! grep -qE 'ssp_|forged' <<< "$OUT" && ok "one short stderr line per board that gave no pass (a board with no public address included), none holding a pass" || bad "board lines: $OUT"
+chk2 'len([e for e in L if e["op"]=="pass"])==1 and L[0]["status"]==403' && ok "the trade went to the board's own address and was refused there" || bad "board trade log"
+chk 'len([e for e in L if e["op"]=="pass"])==1 and L[0]["status"]==200' && ok "the home trade is one, as before" || bad "home trade log"
+
+echo "== enroll --board"
+cap python3 "$KEY" enroll --board other-board
+[ "$RC" = 0 ] && grep -q '^state: pending$' <<< "$OUT" && grep -q "^key: $SHORT\$" <<< "$OUT" && ok "enroll --board prints the state and the short fingerprint" || bad "enroll --board: rc=$RC $OUT"
+chk2 'len([e for e in L if e["op"]=="enroll"])==1 and L[-1]["label"]=="sala" and L[-1]["sender"]=="sala" and L[-1]["fp"]=="'"$FP"'"' && chk 'len([e for e in L if e["op"]=="enroll"])==0' && ok "the same key and label went to that board only" || bad "enroll --board log"
+cap python3 "$KEY" enroll --board nope
+[ "$RC" = 1 ] && grep -q 'no board named nope' <<< "$OUT" && ok "enroll --board with a name the boards file lacks: an error, exit 1" || bad "enroll --board nope: rc=$RC $OUT"
+cap python3 "$KEY" enroll --board
+[ "$RC" = 2 ] && ok "enroll --board without a name: usage, exit 2" || bad "enroll --board bare: rc=$RC"
+cap python3 "$KEY" status --board other-board
+grep -q '^server: pending$' <<< "$OUT" && ok "status --board: pending, from a claim to that board's public address" || bad "status --board: $OUT"
+
+echo "== approved on the board: the pass goes in the board's own variable, never in the home one"
+admin2 '{"approve": true, "reset_log": true}'
+reset_fallback
+cap python3 "$FORM" run "$CLIENT" post project-agent-rename projects/x agent --sender sala-rename
+HP=$(python3 "$T/h.py" "$PORT" passes | tail -1); BP=$(python3 "$T/h.py" "$PORT2" passes | tail -1)
+[ "$RC" = 0 ] && rec 'R[0]["credential"] == "pass" and list(R[0]["board_passes"]) == ["STACKSHOT_CLIENT_PASS_OTHER_BOARD"]' && ok "the child has the home pass and STACKSHOT_CLIENT_PASS_OTHER_BOARD" || bad "board pass: rc=$RC $OUT $(cat "$FAKE_OUT" 2>/dev/null)"
+HSHA=$(printf %s "$HP" | sha256sum | cut -c1-12); BSHA=$(printf %s "$BP" | sha256sum | cut -c1-12)
+rec 'R[0]["pass_sha12"] == "'"$HSHA"'" and R[0]["board_passes"]["STACKSHOT_CLIENT_PASS_OTHER_BOARD"] == "'"$BSHA"'" and "'"$HSHA"'" != "'"$BSHA"'"' && ok "each variable holds the pass of its own board" || bad "the passes are mixed up"
+chk2 'len([e for e in L if e["op"]=="pass" and e["status"]==200])==1' && ok "the board accepted a claim whose audience is its public address" || bad "board accepted log"
+[ "$(grep -cF "$BLINE" <<< "$OUT")" = 2 ] && ! grep -qF "$BLINE other-board" <<< "$OUT" && ok "only the two boards without a pass say so" || bad "lines: $OUT"
+cap python3 "$FORM" run "$CLIENT" post project-agent-rename projects/x agent --sender sala-rename
+chk2 'len([e for e in L if e["op"]=="pass"])==1' && ok "a second call reuses the cached board pass: one trade" || bad "board cache"
+[ "$(stat -c %a "$XDG_RUNTIME_DIR"/salamander/stackshot-pass-other-board)" = 600 ] && ok "the board's cache file is 0600" || bad "board cache mode"
+
+echo "== a board that fails never breaks the call; off and no boards file change nothing"
+admin2 '{"fail": 500}'; reset_fallback
+cap env FAKE_RC=7 python3 "$FORM" run "$CLIENT" post project-agent-retire projects/x agent --sender sala-retire
+[ "$RC" = 7 ] && rec 'R[0]["credential"] == "pass" and R[0]["board_passes"] == {}' && ok "a board that answers 500: its line, no variable, the home pass, the client's own exit code" || bad "board 500: rc=$RC $OUT"
+reset_fallback
+cap env SALA_STACKSHOT_PASS=off python3 "$FORM" run "$CLIENT" post project-agent projects/x a --sender sala-spawn
+[ "$RC" = 0 ] && rec 'R[0]["credential"] == "machine-token" and R[0]["board_passes"] == {}' && ! grep -qF "$BLINE" <<< "$OUT" && ok "SALA_STACKSHOT_PASS=off: no pass of any board, silent" || bad "off with boards: $OUT"
+reset_fallback; mv "$BOARDS" "$BOARDS.off"
+cap python3 "$FORM" run "$CLIENT" post project-agent projects/x a --sender sala-spawn
+[ "$RC" = 0 ] && rec 'R[0]["credential"] == "pass" and R[0]["board_passes"] == {}' && ! grep -qF "$BLINE" <<< "$OUT" && ok "no boards file: as before, no board line" || bad "no boards file: $OUT"
+mv "$BOARDS.off" "$BOARDS"
+for i in $(python3 "$T/h.py" "$PORT2" passes); do PASSES2="${PASSES2:-}$i"$'\n'; done
+admin2 '{"fail": 0}'
+
 echo "== no secret anywhere"
 for i in $(python3 "$T/h.py" "$PORT" passes); do PASSES="${PASSES:-}$i"$'\n'; done
+PASSES="${PASSES:-}$PASSES2"      # the second board's passes are looked for too
 [ -n "${PASSES:-}" ] && ok "the server issued $(grep -c . <<< "$PASSES") passes in this run" || bad "no pass was ever issued: the checks below prove nothing"
 leak=0
 while IFS= read -r p; do

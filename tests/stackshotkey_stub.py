@@ -2,7 +2,10 @@
 """tests/stackshotkey_stub.py: a stand-in for the server side of stackshot's caller keys, for tests/stackshotkey.sh. NOT stackshot: it implements only what the contract
 (docs/stackshot-contracts.md, "A caller's own key") says of POST /keys/enroll and POST /keys/pass, on 127.0.0.1 and a random port, in memory.
 
-    python3 stackshotkey_stub.py <port file>      writes the port to <port file> when it listens; runs until it is killed (the suite kills it by its PID)
+    python3 stackshotkey_stub.py <port file> [<public url>]
+                                                  writes the port to <port file> when it listens; runs until it is killed (the suite kills it by its PID). With a <public url>
+                                                  the stub is a board that is reached at 127.0.0.1 but known to the world by that address: a claim whose aud is that address
+                                                  (or its bare origin) is accepted, and one whose aud is the 127.0.0.1 address is not.
 
   POST /keys/enroll  {public_key, label, sender} -> 200 {state: pending | approved, fingerprint, short, item}; a new key is pending with the next item `board#N`;
                      the same key again answers its state and changes nothing; 400 for a body that is not as the contract says.
@@ -38,6 +41,7 @@ PASSES: dict[str, str] = {}       # pass -> fingerprint
 LOG: list[dict] = []
 MODE = {"fail": 0}
 DUMMY = bytes(32)
+PUBLIC: list[str] = []            # the public address of this board, when it has one (argv[2])
 
 
 def unb64u(s: str) -> bytes:
@@ -160,7 +164,7 @@ class H(BaseHTTPRequestHandler):
         now = time.time()
         iat, exp, jti = pay.get("iat"), pay.get("exp"), pay.get("jti")
         aud = pay.get("aud")
-        if aud not in (self._origin(), self._origin() + "/") and str(aud).rstrip("/") != self._origin():
+        if str(aud).rstrip("/") not in self._auds():
             entry["status"] = 401
             return self._send(401, {"error": "aud is not this board"})
         if not (is_num(iat) and is_num(exp)) or not (isinstance(jti, str) and 8 <= len(jti) <= 128 and jti.isprintable()):
@@ -184,11 +188,19 @@ class H(BaseHTTPRequestHandler):
         entry.update(status=200, pass_sha12=hashlib.sha256(tok.encode()).hexdigest()[:12])
         self._send(200, {"pass": tok, "expires_in": 600, "fingerprint": iss, "sender": k["sender"]})
 
+    def _auds(self) -> list[str]:
+        if not PUBLIC:
+            return [self._origin()]
+        origin = "/".join(PUBLIC[0].split("/")[:3])
+        return [PUBLIC[0], origin]       # a board with a public address accepts that and its bare origin, as the server does, and nothing else
+
     def _origin(self) -> str:
         return "http://127.0.0.1:%d" % self.server.server_address[1]
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) > 2:
+        PUBLIC.append(argv[2].rstrip("/"))
     srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
     with open(argv[1], "w", encoding="utf-8") as f:
         f.write(str(srv.server_address[1]) + "\n")

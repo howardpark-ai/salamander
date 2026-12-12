@@ -7,12 +7,22 @@ a signed claim is traded for a pass that lasts ten minutes, and the pass goes on
 `post project-agent-rename`, `post project-agent-retire`, the color combos writes) where the machine token went.
 
     python3 stackshot_key.py init        make the key if there is none (idempotent); prints the short fingerprint
-    python3 stackshot_key.py enroll      init, then POST /keys/enroll; prints the state, the short fingerprint, the board item and what happens next
-    python3 stackshot_key.py status      is there a key, its short fingerprint, and the server's state for it (approved | pending | unknown)
+    python3 stackshot_key.py enroll [--board NAME]
+                                         init, then POST /keys/enroll; prints the state, the short fingerprint, the board item and what happens next.
+                                         With --board, the key is enrolled on that other board of boards.toml (see below) instead of the home board
+    python3 stackshot_key.py status [--board NAME]
+                                         is there a key, its short fingerprint, and the server's state for it (approved | pending | unknown); with --board, that board's
     python3 stackshot_key.py form-pass   a pass on stdout (never on a terminal), or nothing and exit 1: the web app's way to ask (lib/stackshot_form.py is the shell side)
     python3 stackshot_key.py forget-pass drop the cached pass (the web app does when the server refused one)
 
-`sala stackshot-key <init|enroll|status>` is the same (lib/stackshot-key.sh).
+`sala stackshot-key <init|enroll|status> [--board NAME]` is the same (lib/stackshot-key.sh).
+
+Other boards: a call the stackshot client routes to another board (a project that lives there) needs a pass of a key enrolled on THAT board; the home pass is never sent there. The boards
+are the tables of boards.toml, the file stackshot's client and sala-web read ($SALA_WEB_BOARDS, else ${XDG_CONFIG_HOME:-~/.config}/stackshot/boards.toml): `url` (or `url_file`) is the
+address the board is reached at from this machine (the tunnel, for a board on another box) and `web` is the board's public address. A board's server takes a claim only when its
+audience is its public address (or that address's bare origin), so for such a board the claim's `aud` is `web` while the trade is POSTed to `url`. A board with no `web` is skipped:
+sala does not guess its public address. Each board's pass is cached in its own file beside the home one (stackshot-pass-<board>) and goes to the client in a per-board environment variable
+(lib/stackshot_form.py names it). A board that does not trust the key yet (not enrolled or approved: `enroll --board NAME`) costs the call one line on standard error and nothing else.
 
 Where things are:
   the private key   ${XDG_STATE_HOME:-~/.local/state}/salamander/stackshot-key/key  (directory 0700, file 0600): 32 raw bytes, base64url without padding. Made once, with
@@ -24,7 +34,7 @@ Where things are:
 
 Settings (all optional): SALA_STACKSHOT_PASS=off (use no pass at all: the machine token, as before), SALA_STACKSHOT_KEY_DIR and SALA_STACKSHOT_PASS_DIR (the two folders above),
 SALA_STACKSHOT_PASS_BACKOFF (seconds a failed trade is not tried again, default 30). The server address is the one stackshot's own client uses (STACKSHOT_URL, else
-<secrets>/client.url, else [client] url of stackshot.toml) and is also the claim's audience, without a trailing slash.
+<secrets>/client.url, else [client] url of stackshot.toml) and is also the home claim's audience, without a trailing slash.
 
 Standard library plus `cryptography` (the package the signature needs). Without it, or without a key, or with a server that says no, `get_pass()` answers None and the caller
 goes on with the machine token: a pass is never required for a call that worked before. The module prints no secret on any path."""
@@ -35,6 +45,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import secrets
 import stat
 import sys
@@ -232,6 +243,55 @@ def server_url() -> str:
     return u.rstrip("/") if u.startswith(("http://", "https://")) else ""
 
 
+class Board:
+    """One other board of boards.toml: its name, the address it is reached at from here (`post_to`) and the audience its server takes in a claim (`aud`, its public address; "" when the file gives none)."""
+    def __init__(self, name: str, post_to: str, aud: str):
+        self.name, self.post_to, self.aud = name, post_to, aud
+
+
+def boards_file() -> str:
+    v = os.environ.get("SALA_WEB_BOARDS")
+    if v:
+        return os.path.expanduser(v)
+    cfg = os.environ.get("XDG_CONFIG_HOME")
+    return os.path.join(cfg if cfg and os.path.isabs(cfg) else os.path.join(_home(), ".config"), "stackshot", "boards.toml")
+
+
+def other_boards() -> list[Board]:
+    """The other boards of boards.toml, in file order ([] when there is no file or it does not parse). The format is the one stackshot's client and sala-web read: `[boards.<name>]` with
+    `url` or `url_file` (the address reached from here) and `web` (the public address). A board with no address to reach is left out. The home board has no table; one that has the home
+    address is left out too."""
+    try:
+        import tomllib
+        with open(boards_file(), "rb") as f:
+            doc = tomllib.load(f)
+    except Exception:
+        return []
+    tables = doc.get("boards")
+    home = server_url()
+    out: list[Board] = []
+    for name, t in (tables.items() if isinstance(tables, dict) else []):
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", name) or not isinstance(t, dict):
+            continue
+        url = str(t.get("url") or "").strip()
+        if not url and t.get("url_file"):
+            try:
+                with open(os.path.expanduser(str(t["url_file"])), encoding="utf-8") as f:
+                    url = f.read().strip()
+            except OSError:
+                url = ""
+        url = url.rstrip("/")
+        if not url.startswith(("http://", "https://")) or url == home:
+            continue
+        web = str(t.get("web") or "").strip().rstrip("/")
+        out.append(Board(name, url, web if web.startswith(("http://", "https://")) else ""))
+    return out
+
+
+def find_board(name: str) -> Board | None:
+    return next((b for b in other_boards() if b.name == name), None)
+
+
 def post_json(base: str, path: str, obj: dict, timeout: float = TIMEOUT) -> tuple[int, dict | None, str]:
     """One POST without a token -> (HTTP status, JSON object or None, "" or why it failed). Status 0: the server was not reached. Neither the address nor the body is in the why."""
     req = urllib.request.Request(base + path, data=json.dumps(obj).encode("utf-8"), method="POST",
@@ -277,11 +337,12 @@ def make_claim(priv, aud: str, now: float | None = None) -> str:
     return claim
 
 
-def trade(priv, base: str) -> tuple[str, str, float, str]:
-    """Trade a fresh claim for a pass -> (kind, pass, expires epoch, detail). kind: pass | pending | unknown | refused | unreachable | error. Only kind `pass` has a pass."""
+def trade(priv, base: str, aud: str | None = None) -> tuple[str, str, float, str]:
+    """Trade a fresh claim for a pass -> (kind, pass, expires epoch, detail). kind: pass | pending | unknown | refused | unreachable | error. Only kind `pass` has a pass.
+    The claim is POSTed to `base`; its audience is `aud`, which is `base` itself for the home board and a board's public address for another board."""
     t0 = time.time()
     try:
-        claim = make_claim(priv, base, t0)
+        claim = make_claim(priv, base if aud is None else aud, t0)
     except KeyProblem as e:
         return "error", "", 0.0, str(e)
     st, d, why = post_json(base, "/keys/pass", {"claim": claim})
@@ -311,11 +372,11 @@ def _log_dir() -> str:
     return v if os.path.isabs(v) else os.path.join(_home(), v)
 
 
-def note(why: str, now: float | None = None) -> None:
-    """One line in salamander-stackshot-key.log saying why no pass was used; at most one per LOG_GAP seconds. Never raises, never holds a secret."""
+def note(why: str, now: float | None = None, board: str = "") -> None:
+    """One line in salamander-stackshot-key.log saying why no pass was used; at most one per LOG_GAP seconds (for each board on its own). Never raises, never holds a secret."""
     try:
         now = time.time() if now is None else now
-        mark = os.path.join(_state_dir(), "stackshot-key-logged")
+        mark = os.path.join(_state_dir(), "stackshot-key-logged" + ("-" + board if board else ""))
         try:
             if 0 <= now - os.stat(mark).st_mtime < LOG_GAP:
                 return
@@ -328,17 +389,19 @@ def note(why: str, now: float | None = None) -> None:
         os.makedirs(_log_dir(), exist_ok=True)
         stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now))
         with open(os.path.join(_log_dir(), "salamander-stackshot-key.log"), "a", encoding="utf-8") as f:
-            f.write("[%s] no pass used (the machine token goes instead): %s\n" % (stamp, " ".join(why.split())[:300]))
+            f.write("[%s] no pass used (%s): %s\n" % (stamp, ("for board %s, none is sent there" % board) if board else "the machine token goes instead", " ".join(why.split())[:300]))
     except OSError:
         pass
 
 
 # ---- the pass cache -------------------------------------------------------------------------------------------------------------
-def _cache_paths() -> tuple[str, str, str, str] | None:
+def _cache_paths(board: str = "") -> tuple[str, str, str, str] | None:
+    """The cache folder and the pass, lock and failed-trade files; another board has files of its own beside the home ones (stackshot-pass-<board>...)."""
     d = pass_dir()
     if not _private_dir(d):
         return None
-    return d, os.path.join(d, "stackshot-pass"), os.path.join(d, "stackshot-pass.lock"), os.path.join(d, "stackshot-pass.failed")
+    n = "stackshot-pass" + ("-" + board if board else "")
+    return d, os.path.join(d, n), os.path.join(d, n + ".lock"), os.path.join(d, n + ".failed")
 
 
 def _read_cache(path: str, fp: str, aud: str, now: float) -> str:
@@ -370,8 +433,8 @@ def _write_cache(path: str, fp: str, aud: str, pw: str, exp: float) -> None:
             pass
 
 
-def forget_pass() -> None:
-    paths = _cache_paths()
+def forget_pass(board: str = "") -> None:
+    paths = _cache_paths(board)
     if paths:
         for p in (paths[1], paths[3]):
             try:
@@ -392,6 +455,36 @@ def get_pass() -> str | None:
         return None
 
 
+def get_board_passes() -> list[tuple[str, str | None]]:
+    """A pass for each other board of boards.toml -> [(board name, pass or None)], in file order; [] with the pass step off, no key or no boards file. None: that board gave no pass (no public
+    address, key not enrolled or approved there, not reached): one log line per five minutes for that board says why. Never raises."""
+    if pass_off():
+        return []
+    try:
+        boards = other_boards()
+        if not boards:
+            return []
+        priv = load_private()
+        fp = fingerprint(priv)
+    except KeyProblem:       # no key: the home call says so; the boards need not
+        return []
+    except Exception as e:
+        note("the pass step failed (%s)" % type(e).__name__)
+        return []
+    got: list[tuple[str, str | None]] = []
+    for b in boards:
+        try:
+            if not b.aud:
+                note("boards.toml gives no public address (web) for this board, so no claim can be made for it", board=b.name)
+                got.append((b.name, None))
+                continue
+            got.append((b.name, _traded(priv, fp, b.post_to, b.aud, b.name)))
+        except Exception as e:
+            note("the pass step failed (%s)" % type(e).__name__, board=b.name)
+            got.append((b.name, None))
+    return got
+
+
 def _get_pass() -> str | None:
     try:
         priv = load_private()
@@ -403,7 +496,12 @@ def _get_pass() -> str | None:
     if not base:
         note("no stackshot server address on this machine")
         return None
-    paths = _cache_paths()
+    return _traded(priv, fp, base, base, "")
+
+
+def _traded(priv, fp: str, base: str, aud: str, board: str) -> str | None:
+    """A pass for one board, from its cache, else traded: the claim (audience `aud`) is POSTed to `base`. `board` is "" for the home board. None, after a log line, when there is none."""
+    paths = _cache_paths(board)
     lock = None
     try:
         if paths:
@@ -417,7 +515,7 @@ def _get_pass() -> str | None:
                     if time.time() > end:
                         break
                     time.sleep(0.05)
-            hit = _read_cache(paths[1], fp, base, time.time())
+            hit = _read_cache(paths[1], fp, aud, time.time())
             if hit:
                 return hit
             try:
@@ -426,16 +524,16 @@ def _get_pass() -> str | None:
                     return None      # a trade failed a moment ago and said why: not asked again yet
             except OSError:
                 pass
-        kind, pw, exp, detail = trade(priv, base)
+        kind, pw, exp, detail = trade(priv, base, aud)
         if kind == "pass":
             if paths:
-                _write_cache(paths[1], fp, base, pw, exp)
+                _write_cache(paths[1], fp, aud, pw, exp)
                 try:
                     os.unlink(paths[3])
                 except OSError:
                     pass
             return pw
-        note(detail)
+        note(detail, board=board)
         if paths:
             try:
                 with open(paths[3], "w", encoding="utf-8"):
@@ -465,22 +563,36 @@ def cmd_init() -> int:
     return 0
 
 
-def cmd_enroll() -> int:
+def _target(board: str) -> tuple[str, str, str] | str:
+    """(address to post to, audience of a claim, cache name) for the home board (board "") or one other board; else the error text."""
+    if not board:
+        base = server_url()
+        return (base, base, "") if base else "no stackshot server address on this machine (STACKSHOT_URL, or client.url beside stackshot's token)"
+    b = find_board(board)
+    if b is None:
+        return "no board named %s in %s (or it has no address)" % (board, boards_file())
+    if not b.aud:
+        return "board %s has no public address (web) in %s, so no claim can be made for it" % (board, boards_file())
+    return b.post_to, b.aud, board
+
+
+def cmd_enroll(board: str = "") -> int:
     try:
         made = make_key()
         priv = load_private()
     except KeyProblem as e:
         return _fail(str(e))
-    base = server_url()
-    if not base:
-        return _fail("no stackshot server address on this machine (STACKSHOT_URL, or client.url beside stackshot's token)")
+    tgt = _target(board)
+    if isinstance(tgt, str):
+        return _fail(tgt)
+    base, _aud, cache = tgt
     st, d, why = enroll_key(priv, base)
     fp = short(fingerprint(priv))
     if st == 0:
         return _fail("the server was not reached (%s); the key is %s and the same command can be run again" % (why or "no answer", "made" if made else "kept"))
     if st != 200 or not isinstance(d, dict) or d.get("state") not in ("pending", "approved"):
         return _fail("the server refused the enroll (HTTP %d%s)" % (st, (": " + _words(d)) if _words(d) else ""))
-    forget_pass()
+    forget_pass(cache)
     item = str(d.get("item") or "")
     print("state: %s" % d["state"])
     print("key: %s" % fp)
@@ -489,11 +601,11 @@ def cmd_enroll() -> int:
         print("next: the owner approves it on that item" if item else "next: the owner approves it on the server's command line")
     else:
         print("item: none (already approved)")
-        print("next: nothing; the New session form's calls use a pass now")
+        print("next: nothing; the New session form's calls use a pass now" if not board else "next: nothing; calls routed to board %s use a pass now" % board)
     return 0
 
 
-def cmd_status() -> int:
+def cmd_status(board: str = "") -> int:
     try:
         priv = load_private()
     except KeyProblem as e:
@@ -502,15 +614,16 @@ def cmd_status() -> int:
         return 0
     print("key: present")
     print("fingerprint: %s" % short(fingerprint(priv)))
-    base = server_url()
-    if not base:
-        print("server: unknown (no stackshot server address on this machine)")
+    tgt = _target(board)
+    if isinstance(tgt, str):
+        print("server: unknown (%s)" % tgt)
         return 0
-    kind, pw, exp, detail = trade(priv, base)
+    base, aud, cache = tgt
+    kind, pw, exp, detail = trade(priv, base, aud)
     if kind == "pass":
-        paths = _cache_paths()
+        paths = _cache_paths(cache)
         if paths:
-            _write_cache(paths[1], fingerprint(priv), base, pw, exp)
+            _write_cache(paths[1], fingerprint(priv), aud, pw, exp)
         print("server: approved")
     elif kind == "pending":
         print("server: pending")
@@ -531,10 +644,16 @@ def cmd_form_pass() -> int:
 
 def main(argv: list[str]) -> int:
     verbs = {"init": cmd_init, "enroll": cmd_enroll, "status": cmd_status, "form-pass": cmd_form_pass, "forget-pass": lambda: (forget_pass(), 0)[1]}
-    if len(argv) != 2 or argv[1] not in verbs:
-        print("usage: stackshot_key.py init | enroll | status | form-pass | forget-pass", file=sys.stderr)
+    usage = "usage: stackshot_key.py init | enroll [--board NAME] | status [--board NAME] | form-pass | forget-pass"
+    if len(argv) < 2 or argv[1] not in verbs:
+        print(usage, file=sys.stderr)
         return 2
-    return verbs[argv[1]]()
+    if len(argv) == 2:
+        return verbs[argv[1]]()
+    if argv[1] in ("enroll", "status") and len(argv) == 4 and argv[2] == "--board" and re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", argv[3]):
+        return verbs[argv[1]](argv[3])
+    print(usage, file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":
