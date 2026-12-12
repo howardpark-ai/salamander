@@ -719,4 +719,18 @@ out=$("$SALA" rename sala-test-side-k3 gamma-foo-nohub 2>&1); rc=$?
     && ok "no hub: refused, nothing renamed, record and row kept, no call" || bad "no hub: rc=$rc calls=$(calls)"
 unset SALA_CHAT_SESSION
 
+echo "== the READ-BACK default wait outlasts the record's lag (stackshot's record took 20-60 s to show a rename: one try must complete)"
+# A stand-in clock: sleep advances SECONDS and costs no time; the record shows the rename 50 s after the first look. The default wait (no SALA_READBACK_WAIT) must reach it.
+rb=$(env -u SALA_READBACK_WAIT -u SALA_READBACK_POLL ROOT="$ROOT" RBDIR="$HOME" bash -c '
+    source "$ROOT/lib/common.sh"
+    stackshot_client() { return 1; }
+    printf "{\"schema\":1,\"by_key\":{\"projects/foo\":\"p1\"},\"projects\":{\"p1\":{\"key\":\"projects/foo\",\"agents\":{\"%s\":{\"front\":true}}}}}\n" new > "$RBDIR/rb-new.json"
+    printf "{\"schema\":1,\"by_key\":{\"projects/foo\":\"p1\"},\"projects\":{\"p1\":{\"key\":\"projects/foo\",\"agents\":{\"%s\":{\"front\":true}}}}}\n" old > "$RBDIR/rb-old.json"
+    SECONDS=0
+    record_file_r() { local -n _o=$1; if [ "$SECONDS" -ge 50 ]; then _o=$RBDIR/rb-new.json; else _o=$RBDIR/rb-old.json; fi; REC_NOTE="stub"; }
+    sleep() { SECONDS=$((SECONDS + ${1%.*})); }
+    if agent_record_read_back projects/foo new old; then echo "ok at ${SECONDS}s (wait ${SALA_READBACK_WAIT}s)"; else echo "FAILED at ${SECONDS}s (wait ${SALA_READBACK_WAIT}s): $ARB_WHY"; fi' 2>&1 | tail -1)
+case "$rb" in "ok at "*) ok "a record that shows the rename after 50 s is read back inside the default wait ($rb)" ;; *) bad "default read-back wait cut a 50 s lag: $rb" ;; esac
+rm -f "$HOME/rb-new.json" "$HOME/rb-old.json"
+
 [ "$fail" = 0 ] && echo "rename: all passed" || { echo "rename: FAILED"; exit 1; }
