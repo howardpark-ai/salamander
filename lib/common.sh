@@ -7150,6 +7150,8 @@ fleet_guard() {
     case "$verb" in
         reboot)
             die "reboot is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op reboot --from ${here:-<you>} --words \"<${SALA_OWNER_NAME}'s words>\" — and sala's watch runs the clean reboot protocol; sala op --plan reboot shows \`reboot --status\` first" ;;
+        poweroff)
+            die "a power-off is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op poweroff --from ${here:-<you>} --words \"<${SALA_OWNER_NAME}'s words>\" — and sala's watch runs the clean reboot protocol, ending in a power-off (the box stays off until someone powers it on); sala op --plan poweroff shows \`reboot --status\` first" ;;
         restore)
             die "restore is a fleet operation, and a session never runs one itself: the operation queue does. Queue it — sala op restore --only NAME --why \"<one line: why it is needed>\" --from ${here:-<you>} (or --item NAME#N, or board#N, for --why; ${SALA_OWNER_NAME}'s words are needed only for yourself or a sweep) — and sala's watch runs it; sala op --plan restore --only NAME shows what it would do first" ;;
         sleep|wake)

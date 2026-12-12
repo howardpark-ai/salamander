@@ -3,13 +3,15 @@
 #
 #   salamander reboot --dry-run       steps 1–4, then start + resume everything (the acceptance test; no reboot)
 #   salamander reboot --go            steps 1–4, then the reboot as the session's last act — only on the owner's word
+#   salamander reboot --go --poweroff the same, ending in a power-off: the box stays off until someone powers it on, and the boot half
+#                                     (marker mode=poweroff) then resumes everything. --dry-run --poweroff is the same dry run, worded so.
 #   salamander reboot --status        every hook's status, and the last run's step (the boot half ends it at booted, or boot-waiting)
 #   salamander reboot --resume        un-stick a half-done run: start + resume every hook from the recorded pause time
 #   salamander reboot --after-boot    (internal) the boot half, launched by `watch` when a reboot marker is present
 #
 # The sequence: 1 pause inbound (hooks' `pause --at T`) · 2 drain every pane but this one, snapshot,
 # record each pane's conversation + claude.ai id · 3/4 flush-stop each hook in SALA_REBOOT_HOOKS order and verify it is
-# stopped, final heartbeat · 5 dry run: start + resume; real: marker, then reboot. Any failure halts with no reboot and
+# stopped, final heartbeat · 5 dry run: start + resume; real: marker, then reboot (or power-off). Any failure halts with no reboot and
 # rolls back (start + resume what was stopped/paused).
 # At boot: revive done → the pane map's frozen roster against tmux (every session not back is recreated and resumed),
 # the freeze lifted → each pane's claude.ai id checked against the snapshot (re-bridged with /remote-control
@@ -95,7 +97,7 @@ deliver_notes() {
     local out l
     out=$("$SALA_BIN" note --deliver --reboot 2>&1)
     while IFS= read -r l; do [ -n "$l" ] && say "$l"; done <<< "$out"
-    printf '%s\n' "$out" | grep -q '✗ notes waiting' && tell_owner "⚠️ *Reboot: session notes not delivered yet*" "$(printf '%s\n' "$out" | grep '✗ notes waiting' | sed 's/.*(delivered when it is): //')" "their sessions are not back; \`sala revive --only NAME\` brings one back and its note follows"
+    printf '%s\n' "$out" | grep -q '✗ notes waiting' && tell_owner "⚠️ *$RW: session notes not delivered yet*" "$(printf '%s\n' "$out" | grep '✗ notes waiting' | sed 's/.*(delivered when it is): //')" "their sessions are not back; \`sala revive --only NAME\` brings one back and its note follows"
     return 0
 }
 # fire_post_recycle <paused_at ISO> [skipped session…] — SALA_POST_RECYCLE_CMD at the end of the boot half (or `--resume`
@@ -114,6 +116,14 @@ fire_post_recycle() {
 notes_line() { local n; n=$("$SALA_BIN" note --list 2>/dev/null | grep -v '^no unhandled' | awk '{print $2}' | sort -u | paste -sd' '); [ -n "$n" ] && echo "session notes pending: $n"; }
 
 MODE="${1:-}"
+# --poweroff (a modifier of --go and --dry-run): the same protocol, the last act a power-off. The boot half and --resume read it back
+# from the marker / the state, so a run powered off and later powered on keeps its words.
+POWEROFF=""
+case "$MODE" in
+--dry-run|--go) for a in "${@:2}"; do [ "$a" = --poweroff ] && POWEROFF=1; done ;;
+--resume|--after-boot) case "$(_kv_first "$RMARK" mode 2>/dev/null) $(st_val mode)" in *poweroff*) POWEROFF=1;; esac ;;
+esac
+if [ -n "$POWEROFF" ]; then RW="Power-off"; rw="power-off"; MODE_TXT="$MODE --poweroff"; else RW="Reboot"; rw="reboot"; MODE_TXT="$MODE"; fi
 case "$MODE" in
 --status)
     [ ${#NAMES[@]} -gt 0 ] || { echo "no SALA_REBOOT_HOOKS configured"; exit 0; }
@@ -144,7 +154,7 @@ case "$MODE" in
         if [ -s "$SALA_LEDGER_FROZEN" ]; then while IFS= read -r l; do say "  $l"; done < <(ledger_compare_restore Reboot); fi   # as the boot half would
         ledger_unfreeze "boot half finished by hand" && say "  pane map unfrozen"
         deliver_notes
-        { echo "$(boot_id)"; echo "clean reboot: boot half finished by hand (sala reboot --resume)"; printf '%s\n' "${REPORT[@]}"; } > "$RRESULT"
+        { echo "$(boot_id)"; echo "clean $rw: boot half finished by hand (sala reboot --resume)"; printf '%s\n' "${REPORT[@]}"; } > "$RRESULT"
         fire_post_recycle "$since"
         mv -f "$RMARK" "$RMARK.done-$(date +%Y%m%dT%H%M%S)"
     fi
@@ -153,8 +163,8 @@ case "$MODE" in
 --dry-run|--go)
     [ ${#NAMES[@]} -gt 0 ] || die "no SALA_REBOOT_HOOKS configured — nothing to pause or flush (see docs/reboot-contract.md)"
     for i in $(all_idx); do [ -x "${PATHS[$i]/#\~/$HOME}" ] || die "hook ${NAMES[$i]}: ${PATHS[$i]} is not executable"; done
-    fleet_guard reboot "${@:2}" ;;   # the dry run pauses and stops services too: guarded like the real one
-*) die "usage: salamander reboot --dry-run | --go | --status | --resume" ;;
+    fleet_guard "$([ -n "$POWEROFF" ] && echo poweroff || echo reboot)" "${@:2}" ;;   # the dry run pauses and stops services too: guarded like the real one
+*) die "usage: salamander reboot --dry-run | --go [--poweroff] | --status | --resume" ;;
 esac
 
 # ─────────────────────────────── boot half ───────────────────────────────
@@ -162,7 +172,9 @@ if [ "$MODE" = --after-boot ]; then
     [ -s "$RMARK" ] || exit 0
     since=$(_kv_first "$RMARK" paused_at); mboot=$(_kv_first "$RMARK" boot_id)
     [ "$mboot" != "$(boot_id)" ] || exit 0          # still the boot that wrote it: nothing to do
-    t0=$(date +%s); say "clean reboot (marker from $(local_human "$(awk -F= '$1=="written"{print $2}' "$RMARK")"), paused at $since"
+    t0=$(date +%s)
+    if [ -n "$POWEROFF" ]; then say "clean power-off (marker from $(local_human "$(awk -F= '$1=="written"{print $2}' "$RMARK")"), powered back on, paused at $since"
+    else say "clean reboot (marker from $(local_human "$(awk -F= '$1=="written"{print $2}' "$RMARK")"), paused at $since"; fi
     # 1. revive done (its boot record), then every snapshot pane back on its conversation and claude.ai id — this needs no
     # hook, so it runs first and the hooks' resume never waits on the slowest one
     w=0; until [ "$(head -1 "$SALA_BOOT_REC" 2>/dev/null)" = "$(boot_id)" ] || [ "$w" -ge 900 ]; do sleep 10; w=$((w+10)); done
@@ -206,7 +218,7 @@ if [ "$MODE" = --after-boot ]; then
         local k="$1"
         if hook "$k" resume 600 --since "$since" --sessions "$vf"; then say "  ▶ ${NAMES[$k]} $2, resumed — $HOOK_LINE"; RESUMED+=("${NAMES[$k]}"); return 0; fi
         say "  ✗ ${NAMES[$k]} $2, but resume failed — $HOOK_LINE"
-        tell_owner "🚨 *Reboot: ${NAMES[$k]} is up but did not resume*" "status: $HOOK_LINE" "\`sala reboot --resume\` retries" "Details: ~/.claude/salamander-reboot.log"
+        tell_owner "🚨 *$RW: ${NAMES[$k]} is up but did not resume*" "status: $HOOK_LINE" "\`sala reboot --resume\` retries" "Details: ~/.claude/salamander-reboot.log"
     }
     watch_hooks() {  # <deadline seconds since t0> — poll until nothing is pending or the deadline passes
         local dl="$1" k rc el left
@@ -216,7 +228,7 @@ if [ "$MODE" = --after-boot ]; then
                 hook "$k" status 15; rc=$?; el=$(( $(date +%s) - t0 ))
                 if [ "$rc" = 0 ]; then
                     resume_one "$k" "up after ${el}s"
-                    [ -n "${told[$k]:-}" ] && tell_owner "✅ *Reboot: ${NAMES[$k]} came up after ${el}s*" "resumed — nothing to do"
+                    [ -n "${told[$k]:-}" ] && tell_owner "✅ *$RW: ${NAMES[$k]} came up after ${el}s*" "resumed — nothing to do"
                     continue
                 fi
                 if [ "$rc" = 3 ] && [ -z "${tried[$k]:-}" ] && [ "$el" -ge "$SALA_REBOOT_BOOT_WAIT" ]; then  # still stopped: start it once
@@ -227,7 +239,7 @@ if [ "$MODE" = --after-boot ]; then
                     told[$k]=1
                     if [ "$rc" = 3 ]; then state="is down (stopped, and a start did not bring it up)"; else state="is still coming up"; fi
                     say "  ⏳ ${NAMES[$k]} $state ${el}s after boot — $HOOK_LINE"
-                    tell_owner "⏳ *Reboot: ${NAMES[$k]} $state ${el}s after boot*" "status: $HOOK_LINE" "resumed so far: $(echo "${RESUMED[*]:-none}" | sed 's/ /, /g')" "sala keeps checking it for up to $((SALA_REBOOT_BOOT_GIVEUP/60)) min after boot, resumes it the moment it is up, and says so either way" "Details: ~/.claude/salamander-reboot.log"
+                    tell_owner "⏳ *$RW: ${NAMES[$k]} $state ${el}s after boot*" "status: $HOOK_LINE" "resumed so far: $(echo "${RESUMED[*]:-none}" | sed 's/ /, /g')" "sala keeps checking it for up to $((SALA_REBOOT_BOOT_GIVEUP/60)) min after boot, resumes it the moment it is up, and says so either way" "Details: ~/.claude/salamander-reboot.log"
                 fi
                 left+=("$k")
             done
@@ -248,7 +260,7 @@ if [ "$MODE" = --after-boot ]; then
     if [ ${#pending[@]} -gt 0 ] && ! watch_hooks "$SALA_REBOOT_BOOT_GIVEUP"; then
         for k in "${pending[@]}"; do
             rlog "  ✗ ${NAMES[$k]} never came up — gave up after $((SALA_REBOOT_BOOT_GIVEUP/60)) min"
-            tell_owner "🚨 *Reboot: ${NAMES[$k]} never came up*" "still not up $((SALA_REBOOT_BOOT_GIVEUP/60)) min after boot; sala stopped watching it and its inbound stays paused" "fix ${NAMES[$k]}, then \`sala reboot --resume\` resumes it" "Details: ~/.claude/salamander-reboot.log"
+            tell_owner "🚨 *$RW: ${NAMES[$k]} never came up*" "still not up $((SALA_REBOOT_BOOT_GIVEUP/60)) min after boot; sala stopped watching it and its inbound stays paused" "fix ${NAMES[$k]}, then \`sala reboot --resume\` resumes it" "Details: ~/.claude/salamander-reboot.log"
         done
         # the marker is retired as on the success path: left in place it would hold back every session note (note --deliver
         # skips while a marker from an earlier boot exists) until someone ran --resume. The step says the run is unfinished;
@@ -269,16 +281,16 @@ fi
 ledger_frozen && die "the pane map is already $(ledger_freeze_line) — a recycle still running? no reboot under it (a freeze whose owner is gone is cleared by sala watch within minutes)"
 ledger_freeze reboot $$ || die "could not freeze the pane map — no reboot without its roster"
 T=$(date -u +%Y-%m-%dT%H:%M:%SZ); t0=$(date +%s)
-: > "$RSTATE"; st_put mode "$MODE"; st_put paused_at "$T"; st_put step pause
-say "sala reboot $MODE — paused at $(local_human "$(date +%s)") ($T); pane map frozen ($(wc -l < "$SALA_LEDGER_FROZEN" | tr -d ' ') rows)"
+: > "$RSTATE"; st_put mode "$MODE_TXT"; st_put paused_at "$T"; st_put step pause
+say "sala reboot $MODE_TXT — paused at $(local_human "$(date +%s)") ($T); pane map frozen ($(wc -l < "$SALA_LEDGER_FROZEN" | tr -d ' ') rows)"
 halt() {  # <why> <stopped indices…> — no reboot; bring everything back
     local why="$1"; shift
-    say "✗ HALTED: $why — no reboot; rolling back"
-    local hw="the reboot was halted (${why:0:160}), so this machine was not rebooted"
+    say "✗ HALTED: $why — no $rw; rolling back"
+    local hw="the $rw was halted (${why:0:160}), so this machine was not $([ -n "$POWEROFF" ] && echo "powered off" || echo rebooted)"
     waiting_end_owner $$ "$hw"; hold_end_set "reboot-$t0" "$hw"   # no reboot is waiting any more: the drain's flags, and what they told before it ran through
     start_and_resume "$T" "$(live_sessions_file)" $(all_idx)
     ledger_unfreeze "reboot halted"
-    st_put step halted; sala_post "🚨 *$([ "$MODE" = --dry-run ] && echo "Reboot dry run halted" || echo "Reboot halted — $(hostname) was not rebooted")*" "$why" "everything already stopped was started and resumed again" "Details: ~/.claude/salamander-reboot.log"; exit 1
+    st_put step halted; sala_post "🚨 *$([ "$MODE" = --dry-run ] && echo "$RW dry run halted" || echo "$RW halted — $(hostname) was not $([ -n "$POWEROFF" ] && echo "powered off" || echo rebooted)")*" "$why" "everything already stopped was started and resumed again" "Details: ~/.claude/salamander-reboot.log"; exit 1
 }
 
 # 1. pause inbound
@@ -299,14 +311,14 @@ while :; do
         if [[ "$why" == *"registry says 'shell'"* ]]; then
             k="shell_since_${pane//%/}"; [ -n "${!k:-}" ] || printf -v "$k" '%s' "$(date +%s)"
             if [ $(( $(date +%s) - ${!k} )) -ge "$SALA_REBOOT_SHELL_GRACE" ]; then
-                case " ${CUT[*]:-} " in *" $sess "*) ;; *) CUT+=("$sess"); say "  ⚠ $sess: a background shell is still running — the reboot will cut it";; esac
+                case " ${CUT[*]:-} " in *" $sess "*) ;; *) CUT+=("$sess"); say "  ⚠ $sess: a background shell is still running — the $rw will cut it";; esac
                 why=""
             fi
         fi
         [ -z "$why" ] && pane_prompt "$pane" && why="a terminal prompt is showing"
         # unsent text never blocks (a resume does not restore the composer): it goes into the report instead
         if [ -z "$why" ] && d=$(pane_draft "$pane") && [ -n "$d" ]; then
-            case " ${DRAFTS_SEEN[*]:-} " in *" $sess "*) ;; *) DRAFTS_SEEN+=("$sess"); say "  ✎ $sess had unsent text at its prompt (not restored after a reboot): \"$d\"";; esac
+            case " ${DRAFTS_SEEN[*]:-} " in *" $sess "*) ;; *) DRAFTS_SEEN+=("$sess"); say "  ✎ $sess had unsent text at its prompt (not restored after a $rw): \"$d\"";; esac
         fi
         # a holder is told, once, that a reboot waits for it (its PostToolUse hook, common.sh "the relaunch-waiting flag");
         # its `sala ready`, or a turn ending with nothing in flight (its Stop hook's record), is seen by the next poll below
@@ -339,16 +351,22 @@ n=$(notes_line) && say "  📌 $n (handed back to them after the boot)"
 
 if [ "$MODE" = --dry-run ]; then
     st_put step dry-resume
-    say "  dry run: steps 1–4 passed in $(( $(date +%s) - t0 ))s — starting and resuming everything"
+    say "  $([ -n "$POWEROFF" ] && echo "power-off ")dry run: steps 1–4 passed in $(( $(date +%s) - t0 ))s — starting and resuming everything"
     start_and_resume "$T" "$(live_sessions_file)" $(all_idx)
     ledger_unfreeze "dry run complete"
-    hold_end_set "reboot-$t0" "it was a reboot dry run, and nothing was rebooted"
-    st_put step done; say "✅ dry run complete in $(( $(date +%s) - t0 ))s (no reboot)"
+    hold_end_set "reboot-$t0" "it was a $rw dry run, and nothing was $([ -n "$POWEROFF" ] && echo "powered off" || echo rebooted)"
+    st_put step done; say "✅ $([ -n "$POWEROFF" ] && echo "power-off ")dry run complete in $(( $(date +%s) - t0 ))s (no $rw)"
     exit 0
 fi
 
-# 5. the real one: marker, then the reboot as this process's last act
-{ echo "boot_id=$(boot_id)"; echo "written=$(date +%s)"; echo "paused_at=$T"; echo "paused_epoch=$t0"; echo "panes=$RPANES"; } > "$RMARK"
+# 5. the real one: marker, then the reboot (or the power-off) as this process's last act
+{ echo "boot_id=$(boot_id)"; echo "written=$(date +%s)"; echo "paused_at=$T"; echo "paused_epoch=$t0"; echo "panes=$RPANES"; if [ -n "$POWEROFF" ]; then echo "mode=poweroff"; fi; } > "$RMARK"
+if [ -n "$POWEROFF" ]; then
+    st_put step rebooting; say "  ⏻ power-off marker written; powering off now ($(( $(date +%s) - t0 ))s after the pause); the box stays off until someone powers it on"
+    sync
+    sudo -n systemctl poweroff 2>/dev/null || sudo -n shutdown -P now 2>/dev/null || { rm -f "$RMARK"; halt "the power-off command was refused (sudo)"; }
+    exit 0
+fi
 st_put step rebooting; say "  ⏻ reboot marker written; rebooting now ($(( $(date +%s) - t0 ))s after the pause)"
 sync
 sudo -n systemctl reboot 2>/dev/null || sudo -n shutdown -r now 2>/dev/null || { rm -f "$RMARK"; halt "the reboot command was refused (sudo)"; }

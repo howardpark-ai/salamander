@@ -103,6 +103,10 @@
 #   reboot                                    the clean reboot protocol (`reboot --go`), with the owner's words (required, no reason door);
 #                                             refused while another reboot is queued or running, or `reboot --status` shows a broken
 #                                             hook; SALA_OP_REBOOT=off is the owner's kill switch.
+#   poweroff                                  the same protocol ending in a power-off (`reboot --go --poweroff`): the box stays off until
+#                                             someone powers it on, and its boot half then resumes everything. The same family as reboot in
+#                                             every rule above (the owner's words, one at a time across both verbs, the blocker check, the
+#                                             kill switch SALA_OP_REBOOT=off).
 #
 # THE MARKER: one file per operation under $SALA_STATE_DIR/ops/<id>.op (<id> = <epoch>-<pid>), key=value lines: id, time, from
 # (who heard the owner), words (the owner's words verbatim, one line), verb, one `arg=` line per argument in order, state (queued ·
@@ -168,6 +172,7 @@
 #   provision    owner       changes a machine's configuration
 #   spawn        owner       starts a session (cost, and a new name the owner sees); the one exception is THE AUTO SPAWN DOOR below (policy `auto`, op_words_policy): the exact shape sala builds itself, from the stackshot server only
 #   reboot       owner       the whole box goes down: only the owner's own words
+#   poweroff     owner       the whole box goes down and stays down until someone powers it on: only the owner's own words
 # A new verb is `owner` until a line here says otherwise; a verb moves to `reason` or `throwaway` only with the principle above and its own re-check in op_run.
 # THE AUTO SPAWN DOOR (stackshot's server starts a scoped engineer for a lead whose open item stalls; docs/stackshot-contracts.md, interface 42): `spawn --auto --item NAME#N --project KEY --lead NAME --from stackshot-auto`,
 #   no --words, --name, --mandate or --lane (sala fills them). Queued only when ALL hold (checked again by the runner, op_auto_run_ok); a refusal queues nothing, spawns nothing and exits with its own code:
@@ -225,7 +230,7 @@
 # for a recycle's sweep and a revive) and prints it to the hearer; a dry run that refuses — no such session, an ambiguous
 # name (retire's rule), a pane that is not idle — refuses the operation before anything is queued. update and provision
 # check their hosts against SALA_FLEET_HOSTS and this box (no ssh at this point: a sleeping laptop is not a wrong target);
-# reboot prints `reboot --status` (its --dry-run is the full acceptance test, which pauses and drains). Then the marker,
+# reboot and poweroff print `reboot --status` (its --dry-run is the full acceptance test, which pauses and drains). Then the marker,
 # then sala-watch.service is started (`systemctl --user start --no-block`), so the operation begins within seconds and not
 # at the timer's next tick; a tick already running gets a one-off `watch --ops` 10 s later (systemd-run --on-active).
 # When an operation ends (op_finish, or its runner's exit, whatever state it leaves) and another is still queued, one
@@ -239,7 +244,7 @@
 # any marker the table cannot parse, runs ALONE) or OP_PAR=par with OP_KEYS, the session names the verb touches (OP_TARGETS when
 # it sets none). Today par are spawn, retire and rename, and only where every name is a tmux session name the tick can compare
 # as it stands: a retire by --id (the conversation id is resolved at run time) is solo. recycle, update, revive, provision, lane (any form),
-# model (any form) and reboot are solo: they relaunch panes under the exclusive recycle lock, or write the config. The tick
+# model (any form), reboot and poweroff are solo: they relaunch panes under the exclusive recycle lock, or write the config. The tick
 # (op_tick_locked) applies the declarations in one pass, in queue order: it starts a par operation when fewer than
 # SALA_OP_PARALLEL (3; 1 = one at a time, as before) are running, no solo one is running, and none of its names is held by
 # a running or waiting operation or by an older queued one that could not start (a name's operations keep their order); it
@@ -249,7 +254,7 @@
 # recycle and every queued update of this box alone: their flags fold into it, their markers end as `absorbed` with
 # `into=<id>`, their hearers are told. Inside the unit the runner takes the recycle lock (fd 9, common.sh) before any verb:
 # EXCLUSIVE for a solo operation, held through one that takes none itself (lane default, a provision
-# of named boxes, reboot) and given back at once to one that does (recycle, revive, update's local leg, a lane switch, a
+# of named boxes, reboot, poweroff) and given back at once to one that does (recycle, revive, update's local leg, a lane switch, a
 # model switch, a whole-fleet provision, with SALA_LOCK_WHO=op-<id> and a 10-min wait for a relaunch already running);
 # SHARED (flock -s, recycle_lock_shared) for a par one, so several run side by side while a relaunch driver, which
 # takes it exclusively, still waits for them all and they for it. What the par verbs share, and what protects it, is named in
@@ -275,7 +280,7 @@
 #
 # A runner that ended without a result (its unit gone, no pid alive, the marker still `running`) is found by the next tick
 # and handed to the stuck handler as a unit of its own (sala-op-<id>-stuck; never inside the tick: sala-watch.service is a
-# oneshot whose leftover processes die with it); a reboot's runner gone with the boot id changed is the box back: done.
+# oneshot whose leftover processes die with it); a reboot's or power-off's runner gone with the boot id changed is the box back: done.
 #
 # STUCK: at most one `claude -p` per operation (SALA_OP_STUCK=on), started by the runner on the SALA_JOB_LANE lane (subscription-1 is env -u
 # ANTHROPIC_API_KEY -u ANTHROPIC_CUSTOM_HEADERS -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CONFIG_DIR), default permission mode (no
@@ -291,7 +296,7 @@
 
 : "${SALA_OP_REASON_FROM:=}"                                   # who may use the reason door (a revive with no words and a reason): empty = any live Claude session, else a space-separated allow list of session names (THE WORDS POLICY, the header)
 : "${SALA_OP_QUEUE:=on}"                                   # watch: run the queue (off: markers wait, nothing starts)
-: "${SALA_OP_REBOOT:=on}"                                  # `op reboot` is queued (the owner's words required); off: refused (kill switch)
+: "${SALA_OP_REBOOT:=on}"                                  # `op reboot` and `op poweroff` are queued (the owner's words required); off: both refused (kill switch)
 : "${SALA_OP_LOCK_WAIT:=600}"                              # seconds the runner waits for a relaunch that holds the recycle lock
 : "${SALA_OP_SWEEP_WAIT:=1800}"                            # seconds the runner gives a relaunch's sweep (the lock to free)
 : "${SALA_OP_SETTLE_WAIT:=$((SALA_RETRY_WINDOW + 900))}"   # seconds the waiter gives a set with panes outstanding
@@ -308,7 +313,8 @@
 SALA_OP_DIR="$SALA_STATE_DIR/ops"; SALA_OP_DONE="$SALA_OP_DIR/done"; SALA_OP_LOG="$SALA_LOG_DIR/salamander-op.log"
 SALA_MANDATE_DIR="$SALA_STATE_DIR/mandates"   # a queued spawn's TEXT mandate, as a file the session reads (THE MANDATE'S TRANSPORT, the header)
 SALA_AUTO_DIR="$SALA_STATE_DIR/auto"; SALA_AUTO_TSV="$SALA_STATE_DIR/autospawn.tsv"; SALA_AUTO_TEMPLATE="${SALA_ROOT:-${BASH_SOURCE[0]%/*}/..}/lib/templates/auto-engineer-mandate.md"   # THE AUTO SPAWN DOOR: a marker per engineer, one TSV line per spawn, the mandate's template
-SALA_OP_VERBS="recycle update revive restore sleep wake retire retire-machine close-shell forget-row rename lane model provision spawn reboot"
+SALA_OP_VERBS="recycle update revive restore sleep wake retire retire-machine close-shell forget-row rename lane model provision spawn reboot poweroff"
+op_is_reboot_family() { [ "${1:-}" = reboot ] || [ "${1:-}" = poweroff ]; }   # the two verbs that take the whole box down through the reboot protocol: one rule for both
 
 op_log() { local _t; [ -d "$SALA_LOG_DIR" ] || mkdir -p "$SALA_LOG_DIR"; _iso_now_r _t; echo "[$_t] $*" >> "$SALA_OP_LOG"; }   # (no mkdir and date process on every line)
 op_dur() { if [ "$1" -lt 60 ]; then echo "$1 s"; else dur_words "$1"; fi; }   # <seconds> → words (the suites run the waits in seconds)
@@ -1077,6 +1083,7 @@ op_shapes() {
   spawn NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
                                             a side conversation (NAME contains -side-; sala spawn --suggest-name --side … suggests one): a fork of AGENT, or a fresh session about the item; on no agents map
   reboot                                    the clean reboot protocol (reboot --go): needs the owner's words; --plan shows reboot --status
+  poweroff                                  the same protocol ending in a power-off (reboot --go --poweroff): the box stays off until someone powers it on; needs the owner's words; --plan shows reboot --status
 EOF
     printf '%s' "$_t"
 }
@@ -1399,6 +1406,10 @@ op_shape() {
         [ $# -eq 0 ] || { op_bad "reboot takes no argument (it is reboot --go, the clean reboot protocol)"; return 1; }
         OP_RUN=(reboot --go); OP_PLAN=(reboot --status); OP_KIND=reboot
         OP_PLAN_NOTE="the clean reboot protocol (docs/reboot-contract.md): pause inbound, drain every pane, flush and stop the hooks, reboot; the box comes back on its own and its boot half resumes everything" ;;
+    poweroff)
+        [ $# -eq 0 ] || { op_bad "poweroff takes no argument (it is reboot --go --poweroff, the clean reboot protocol ending in a power-off)"; return 1; }
+        OP_RUN=(reboot --go --poweroff); OP_PLAN=(reboot --status); OP_KIND=reboot
+        OP_PLAN_NOTE="the clean reboot protocol (docs/reboot-contract.md) ending in a power-off: pause inbound, drain every pane, flush and stop the hooks, then POWER OFF; the box stays off until someone powers it on, and its boot half then resumes everything" ;;
     *) op_bad "unknown verb '${verb:-}' (one of: $SALA_OP_VERBS)"; return 1 ;;
     esac
     # the declaration, checked once for every verb (THE PARALLEL RULE, the header): a par verb that names nothing, or that holds the
@@ -1586,13 +1597,15 @@ op_main() {
             OP_REFUSAL="nothing queued: ${_sl[*]} is asleep; queue it in its own call"; echo "✗ nothing queued: ${_sl[*]} is asleep; queue it in its own call (sala op wake --only ${_sl[0]} …)" >&2; return 1
         fi
     fi
-    if [ "$verb" = reboot ] && [ "$SALA_OP_REBOOT" = off ]; then
-        die "reboot is switched off here (SALA_OP_REBOOT=off): ${SALA_OWNER_NAME} runs \`sala reboot --go\` himself"
+    if op_is_reboot_family "$verb" && [ "$SALA_OP_REBOOT" = off ]; then
+        die "$verb is switched off here (SALA_OP_REBOOT=off): ${SALA_OWNER_NAME} runs \`sala reboot --go$([ "$verb" = poweroff ] && echo " --poweroff")\` himself"
     fi
-    if [ "$verb" = reboot ] && [ "$mode" = add ]; then   # one reboot at a time: another still queued, running or waiting refuses this one
+    if op_is_reboot_family "$verb" && [ "$mode" = add ]; then   # one reboot or power-off at a time: another of either still queued, running or waiting refuses this one
         for f in $(op_files); do
             c=${f##*/}; c=${c%.op}
-            case "$(op_val "$c" state)" in queued|running|waiting) [ "$(op_val "$c" verb)" = reboot ] && die "refused: op $c is a reboot already $(op_val "$c" state); one reboot at a time (salamander op --status $c)";; esac
+            case "$(op_val "$c" state)" in queued|running|waiting) if op_is_reboot_family "$(op_val "$c" verb)"; then
+                if [ "$verb" = reboot ] && [ "$(op_val "$c" verb)" = reboot ]; then _what="a reboot"; _one="reboot"; else _what="a $(op_val "$c" verb | sed 's/poweroff/power-off/')"; _one="reboot or power-off"; fi
+                die "refused: op $c is $_what already $(op_val "$c" state); one $_one at a time (salamander op --status $c)"; fi;; esac
         done
     fi
     if [ "$mode" = add ]; then
@@ -1650,7 +1663,7 @@ op_main() {
                 printf '%s\n' "$out" | sed -n '/^REGISTER: /,$p'; return "$rc" ;; esac
             return 1
         fi
-        if [ "$verb" = reboot ] && [ "$mode" = add ]; then   # reboot --status exits 0 whatever it finds: a broken hook or no hooks is a blocker
+        if op_is_reboot_family "$verb" && [ "$mode" = add ]; then   # reboot --status exits 0 whatever it finds: a broken hook or no hooks is a blocker
             case "$out" in *BROKEN*|*"no SALA_REBOOT_HOOKS"*) OP_REFUSAL="reboot --status shows a blocker"; echo "✗ refused: reboot --status shows a blocker (above) — nothing queued" >&2; return 1;; esac
         fi
     fi
@@ -1767,7 +1780,9 @@ op_tick_locked() {
                      # before it exited, and the state read at the top of the loop may be from before; ticks come more often now (each operation
                      # started or ended asks for one), and a marker taken for a dead runner's would get a stuck handler and a second post
                      [ "$(op_val "$id" state)" = running ] || continue
-                     if [ "$(op_val "$id" verb)" = reboot ] && [ -n "$(op_val "$id" boot)" ] && [ "$(op_val "$id" boot)" != "$(boot_id)" ]; then
+                     if [ "$(op_val "$id" verb)" = poweroff ] && [ -n "$(op_val "$id" boot)" ] && [ "$(op_val "$id" boot)" != "$(boot_id)" ]; then
+                         op_finish "$id" done "$_SALA_HN was powered back on (its boot half resumes the hooks and panes; the post-boot report says how)"
+                     elif [ "$(op_val "$id" verb)" = reboot ] && [ -n "$(op_val "$id" boot)" ] && [ "$(op_val "$id" boot)" != "$(boot_id)" ]; then
                          op_finish "$id" done "$_SALA_HN rebooted and is back (its boot half resumes the hooks and panes; the post-boot report says how)"
                      else
                          # the stuck handler runs as a unit of its own, never inside this tick: sala-watch.service is a oneshot whose
@@ -1893,7 +1908,7 @@ op_run() {  # <id> — the unit's main process
     if c=$(op_conflict "$id"); then
         op_stuck "$id" "it conflicts with queued op $c ($(op_line "$c"), from $(op_val "$c" from)): both name the same session, and the queue runs neither on a guess"; return 0
     fi
-    shutting_down && { op_stuck "$id" "a reboot is under way"; return 0; }
+    shutting_down && { op_stuck "$id" "a reboot or power-off is under way"; return 0; }
     if [ -n "$(op_val "$id" nowords)" ]; then
         # A retire queued with no words is judged again here, before it ends anything: the session under that name may have been
         # replaced since it was queued. The same checks as at queue time, and the registry row id the marker carries.
@@ -2358,6 +2373,7 @@ op_headline() {  # <id> <done|stuck> <sessions counted, 0 = none> <failed or ski
         rename) dt="renamed $name to ${a[1]:-}"; nt="rename of $name" ;;
         spawn) dt="spawned $name"; nt="spawn of $name" ;;
         reboot) dt="rebooted $box"; nt="reboot of $box" ;;
+        poweroff) dt="powered off $box"; nt="power-off of $box" ;;
         provision) dt="provisioned $box"; nt="provision on $box" ;;
         lane)
             case "$name" in

@@ -254,6 +254,28 @@ ledger_freeze recycle $$ >/dev/null; out=$(SALA_REBOOT_HOOKS="t=$HOME/hook" "$SA
 [ "$rc" != 0 ] && echo "$out" | grep -q 'already frozen' && [ ! -e "$HOME/hook.state" -o "$(<"$HOME/hook.state")" = running ] && ok "no reboot under another run's freeze (nothing paused)" || bad "reboot under a freeze: rc=$rc $out"
 ledger_unfreeze test >/dev/null
 
+echo "== reboot --poweroff: the dry run, and a real --go with sudo stubbed (nothing is powered off here)"
+out=$(SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --dry-run --poweroff 2>&1); rc=$?
+echo "$out" | grep -q '✅ power-off dry run complete' && echo "$out" | grep -q 'power-off dry run: steps 1–4 passed' && [ "$rc" = 0 ] && [ ! -e "$SALA_LEDGER_FREEZE" ] && ok "power-off dry run complete (rc 0), freeze lifted" || bad "power-off dry run: rc=$rc $(echo "$out" | tail -3)"
+echo "$out" | grep -q 'sala reboot --dry-run --poweroff — paused at' && ok "the pause line says --poweroff" || bad "no --poweroff in the pause line: $(echo "$out" | head -2)"
+SB="$HOME/stubbin"; mkdir -p "$SB"; PCALLS="$HOME/power-calls.txt"; : > "$PCALLS"
+for c in sudo shutdown poweroff halt reboot; do printf '#!/bin/sh\necho "%s $*" >> "%s"\nexit "${STUB_RC:-0}"\n' "$c" "$PCALLS" > "$SB/$c"; chmod +x "$SB/$c"; done
+RMK="$SALA_LOG_DIR/salamander-reboot.marker"; rm -f "$RMK"
+out=$(PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --go --poweroff 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qx 'sudo -n systemctl poweroff' "$PCALLS" && ! grep -q 'reboot' "$PCALLS" && [ "$(wc -l < "$PCALLS")" = 1 ] && ok "--go --poweroff ends in sudo -n systemctl poweroff (once, no reboot call)" || bad "power-off calls: rc=$rc $(cat "$PCALLS") $(echo "$out" | tail -3)"
+grep -qx 'mode=poweroff' "$RMK" && grep -q '^boot_id=' "$RMK" && grep -q '^paused_at=' "$RMK" && ok "the marker carries mode=poweroff (and the boot id and pause time)" || bad "marker: $(cat "$RMK" 2>/dev/null)"
+echo "$out" | grep -q 'power-off marker written; powering off now' && ok "the run says power-off" || bad "no power-off line: $(echo "$out" | tail -3)"
+[ "$(awk -F= '$1=="mode"{print $2}' "$SALA_LOG_DIR/salamander-reboot.state")" = "--go --poweroff" ] && ok "the state records the mode" || bad "state: $(cat "$SALA_LOG_DIR/salamander-reboot.state")"
+SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --status 2>&1 | grep -q 'last run: --go --poweroff' && ok "--status shows the power-off mode" || bad "status line: $(SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --status 2>&1 | tail -2)"
+rm -f "$RMK"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"
+: > "$PCALLS"; : > "$HOME/hook.log"; : > "$POSTS"
+out=$(STUB_RC=1 PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot --go --poweroff 2>&1); rc=$?
+[ "$rc" != 0 ] && echo "$out" | grep -q 'HALTED: the power-off command was refused (sudo) — no power-off; rolling back' && [ ! -e "$RMK" ] && [ ! -e "$SALA_LEDGER_FREEZE" ] && ok "a refused sudo halts with the rollback: marker removed, freeze lifted" || bad "refused: rc=$rc marker=$([ -e "$RMK" ] && echo yes || echo no) $(echo "$out" | tail -3)"
+grep -qx 'sudo -n systemctl poweroff' "$PCALLS" && grep -qx 'sudo -n shutdown -P now' "$PCALLS" && ! grep -q 'reboot\|-r now' "$PCALLS" && ok "it tried systemctl poweroff, then shutdown -P now, never a reboot" || bad "refused calls: $(cat "$PCALLS")"
+grep -q 'Power-off halted' "$POSTS" && grep -q 'was not powered off' "$POSTS" && ok "the halted post says power-off" || bad "post: $(cat "$POSTS")"
+[ "$(<"$HOME/hook.state")" = running ] && ok "the hook was started again" || bad "hook state: $(<"$HOME/hook.state")"
+rm -rf "$SB"
+
 echo "== sala restore NAME: the tmux session in the row's cwd, then resumed by uuid"
 n0=$(grep -c "^start $UB" "$FAKE_LOG")
 out=$("$SALA" restore sala-test-b 2>&1); rc=$?; echo "$out" | sed 's/^/    /'
