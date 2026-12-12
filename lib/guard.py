@@ -3,6 +3,9 @@
 A PreToolUse hook on Bash: it denies a command, typed by a session outside sala, that would relaunch or update the fleet:
   reboot      reboot · shutdown -r / --reboot · systemctl reboot|kexec|soft-reboot · systemctl start|isolate reboot.target
               (kexec.target, soft-reboot.target) · init 6 / telinit 6
+  poweroff    poweroff · halt · shutdown with -h/-P/-H/--poweroff/--halt or with no mode flag (a plain `shutdown now` powers
+              off; -c/--cancel, -k (warn only) and --help do not) · systemctl poweroff|halt · systemctl start|isolate
+              poweroff.target|halt.target · init 0 / telinit 0 (`-r`/--reboot on any of them is still a reboot)
   update      claude update|upgrade|install (any path to the launcher, or a versions/<v> binary) · npm/pnpm/yarn/bun
               installing @anthropic-ai/claude-code · the native installer (claude.ai/install.sh) fed to a shell
   tmux        tmux kill-server|kill-session|kill-pane|kill-window (killp, killw, unique prefixes, \\; chains) on the
@@ -26,7 +29,7 @@ Exempt: sala's own verbs (`sala …`, `salamander …`: the command word is
 sala, so no rule sees its arguments) · a private tmux server (-L <name> / -S <path> / a $TMUX that is not the fleet's).
 The deny names the queue's verb for the command (`sala op <verb> … --from NAME --words "<the owner's words>"`, lib/op.sh;
 Thu Oct 15th 2026): a session queues the operation, sala's watch runs it. A reboot is queued the same way
-(`sala op reboot`, with the owner's words). The logic is untouched.
+(`sala op reboot`, with the owner's words); a power-off the same way (`sala op poweroff`). The logic is untouched.
 
 TIGHT BY DESIGN: anything that cannot be read off the command passes — a pid in a variable, `$(pgrep …)`, `… | xargs kill`,
 `ssh <host> …` (not looked into), a heredoc body fed to a shell. It never runs another command to decide (the only
@@ -603,6 +606,18 @@ def first_arg(args):
     return None
 
 
+def poweroff_flags(b, args, shorts, longs):
+    """shutdown / halt / poweroff that is not a reboot: a power-off unless a flag in `shorts` or `longs` says it only warns,
+    cancels, prints help or writes the log. An argument that cannot be read off the command (a variable) passes."""
+    if any(w.dyn for w in args):
+        return None
+    for w in args:
+        t = w.text
+        if t in longs or (t.startswith("-") and not t.startswith("--") and any(c in t[1:] for c in shorts)):
+            return None
+    return ("poweroff", " ".join([b] + [w.text for w in args if w.text.startswith("-")]))
+
+
 def simple(argv, pl, idx, subs, depth):
     argv, extra = unwrap(argv)
     for x in extra:
@@ -623,15 +638,27 @@ def simple(argv, pl, idx, subs, depth):
             t = w.text
             if t == "--reboot" or (t.startswith("-") and not t.startswith("--") and "r" in t[1:]):
                 return ("reboot", "shutdown " + t)
-        return None
+        return poweroff_flags(b, args, ("c", "k"), ("--cancel", "--show", "--help", "--version"))
+    if b in ("poweroff", "halt"):
+        for w in args:
+            t = w.text
+            if t == "--reboot" or (t.startswith("-") and not t.startswith("--") and "r" in t[1:]):
+                return ("reboot", b + " " + t)
+        return poweroff_flags(b, args, ("w",), ("--wtmp-only", "--help", "--version"))
     if b in ("init", "telinit") and [w.text for w in args] == ["6"]:
         return ("reboot", b + " 6")
+    if b in ("init", "telinit") and [w.text for w in args] == ["0"]:
+        return ("poweroff", b + " 0")
     if b == "systemctl":
         pos = [w.text for w in args if not w.text.startswith("-")]
         if pos and pos[0] in ("reboot", "kexec", "soft-reboot"):
             return ("reboot", "systemctl " + pos[0])
         if pos and pos[0] in ("start", "isolate") and any(p in ("reboot.target", "kexec.target", "soft-reboot.target") for p in pos[1:]):
             return ("reboot", "systemctl %s %s" % (pos[0], pos[1]))
+        if pos and pos[0] in ("poweroff", "halt"):
+            return ("poweroff", "systemctl " + pos[0])
+        if pos and pos[0] in ("start", "isolate") and any(p in ("poweroff.target", "halt.target") for p in pos[1:]):
+            return ("poweroff", "systemctl %s %s" % (pos[0], pos[1]))
         return None
     if is_claude_path(w0):
         verb = first_arg(args)
@@ -692,6 +719,7 @@ def check(cmd, depth=0):
 
 EFFECT = {
     "reboot": "reboots the box, and every pane on it",
+    "poweroff": "powers the box off, and every pane on it, until someone powers it on",
     "update": "updates the Claude Code CLI, which the fleet is relaunched onto",
     "tmux": "kills Claude panes on the fleet's tmux server",
     "kill": "stops a Claude session's process (kill -1: every process)",
@@ -699,6 +727,7 @@ EFFECT = {
 }
 VERB = {   # the queue's verb for each kind (lib/op.sh, THE VERBS)
     "reboot": "reboot",
+    "poweroff": "poweroff",
     "update": "update",
     "tmux": "retire <session>",
     "kill": "retire <session> (or revive --only <session> --force, to relaunch it)",

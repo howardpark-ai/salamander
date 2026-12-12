@@ -384,7 +384,7 @@
 #SALA_OP_QUEUE=on                # watch: the operation queue (`sala op <verb> … --from NAME --words "…"`, lib/op.sh): the oldest queued
                                  #   operation started as its own sala-op-<id> unit, one at a time, under the recycle lock; one post to sala's alert destination (config BRIEFING_BOT_*) and one
                                  #   inbox line per result. off: markers are taken and kept, nothing starts them until it is on
-#SALA_OP_REBOOT=on               # `sala op reboot --from NAME --words "…"` queues the clean reboot (= reboot --go) on the owner's words. off: refused, the owner's kill switch
+#SALA_OP_REBOOT=on               # `sala op reboot --from NAME --words "…"` queues the clean reboot (= reboot --go) on the owner's words; `sala op poweroff` the same ending in a power-off. off: both refused, the owner's kill switch
 #SALA_OP_AUTOSPAWN=off          # the auto spawn door: `sala op spawn --auto --item BOARD#N --project KEY --lead NAME --from stackshot-auto` (no words) lets stackshot's server start one scoped
                                  #   engineer for a lead's stalled item (lib/op.sh, THE AUTO SPAWN DOOR; docs/stackshot-contracts.md interface 42). off: refused, the owner's kill switch
 #SALA_OP_AUTOSPAWN_FROM=        # the ssh source address(es) the door takes (the peer address systemd-logind recorded for the ssh login; space-separated). Empty: nobody. Never loopback or an address of this box (refused). The door reads this and the switch ONLY from this file at ~/.config/salamander/config, never from the environment

@@ -155,6 +155,24 @@ enq reboot --from t --words "reboot again"; [ "$RC" != 0 ] && has "$OUT" "one re
 printf '#!/bin/bash\ncase "$1" in status) echo broken; exit 1;; *) echo ok;; esac\nexit 0\n' > "$HOME/rbhook"
 enq reboot --from t --words "reboot t-host-a"; [ "$RC" != 0 ] && has "$OUT" "blocker" && [ "$(queued)" = 0 ] && ok "a broken hook in reboot --status: refused, nothing queued" || bad "reboot blocker: rc=$RC — $OUT"
 SALA_OP_REBOOT=off enq reboot --from t --words "reboot t-host-a"; [ "$RC" != 0 ] && has "$OUT" "SALA_OP_REBOOT=off" && [ "$(queued)" = 0 ] && ok "SALA_OP_REBOOT=off: refused (the kill switch)" || bad "reboot off: rc=$RC — $OUT"
+printf '#!/bin/bash\ncase "$1" in status) echo running;; *) echo ok;; esac\nexit 0\n' > "$HOME/rbhook"
+echo "== poweroff: the reboot's family: the owner's words, the plan, one at a time across both verbs, the blocker, the kill switch"
+enq poweroff --from t; [ "$RC" != 0 ] && has "$OUT" "no --words" && [ "$(queued)" = 0 ] && ok "poweroff with no words: refused" || bad "poweroff no words: rc=$RC — $OUT"
+enq poweroff --from t --why "the box is not needed now"; [ "$RC" != 0 ] && [ "$(queued)" = 0 ] && ok "poweroff with a reason only: refused, nothing queued" || bad "poweroff why: rc=$RC — $OUT"
+enq poweroff now --from t --words "power off t-host-a"; [ "$RC" != 0 ] && has "$OUT" "poweroff takes no argument" && [ "$(queued)" = 0 ] && ok "poweroff takes no argument" || bad "poweroff arg: rc=$RC — $OUT"
+enq --plan poweroff; [ "$RC" = 0 ] && has "$OUT" "then POWER OFF" && has "$OUT" "stays off until someone powers it on" && has "$OUT" "t: running" && has "$OUT" "plan only: nothing queued" && [ "$(queued)" = 0 ] && ok "--plan poweroff: the note and reboot --status shown, nothing queued" || bad "poweroff plan: rc=$RC — $OUT"
+enq poweroff --from t --words "power off t-host-a"
+[ "$RC" = 0 ] && [ -n "$ID" ] && [ "$(mval "$ID" verb)" = poweroff ] && [ "$(mval "$ID" state)" = queued ] && [ "$(mval "$ID" words)" = "power off t-host-a" ] && ok "poweroff with words: queued, the words verbatim" || bad "poweroff queued: rc=$RC — $OUT"
+PO1=$ID
+enq reboot --from t --words "reboot t-host-a"; [ "$RC" != 0 ] && has "$OUT" "a power-off already queued" && has "$OUT" "one reboot or power-off at a time" && [ "$(queued)" = 1 ] && ok "a reboot while a power-off is queued: refused" || bad "reboot after poweroff: rc=$RC — $OUT"
+enq poweroff --from t --words "power off again"; [ "$RC" != 0 ] && has "$OUT" "a power-off already queued" && [ "$(queued)" = 1 ] && ok "a second power-off while one is queued: refused" || bad "second poweroff: rc=$RC — $OUT"
+"$SALA" op --cancel "$PO1" >/dev/null 2>&1; [ "$(mval "$PO1" state)" = cancelled ] && ok "the power-off cancelled" || bad "cancel poweroff: $(slurp "$DONE/$PO1.op")"
+enq reboot --from t --words "reboot t-host-a"; RB2=$ID
+enq poweroff --from t --words "power off t-host-a"; [ "$RC" != 0 ] && has "$OUT" "a reboot already queued" && has "$OUT" "one reboot or power-off at a time" && [ "$(queued)" = 1 ] && ok "a power-off while a reboot is queued: refused" || bad "poweroff after reboot: rc=$RC — $OUT"
+"$SALA" op --cancel "$RB2" >/dev/null 2>&1
+SALA_OP_REBOOT=off enq poweroff --from t --words "power off t-host-a"; [ "$RC" != 0 ] && has "$OUT" "poweroff is switched off here (SALA_OP_REBOOT=off)" && has "$OUT" "sala reboot --go --poweroff" && [ "$(queued)" = 0 ] && ok "SALA_OP_REBOOT=off: the power-off refused too, naming the verb" || bad "poweroff off: rc=$RC — $OUT"
+printf '#!/bin/bash\ncase "$1" in status) echo broken; exit 1;; *) echo ok;; esac\nexit 0\n' > "$HOME/rbhook"
+enq poweroff --from t --words "power off t-host-a"; [ "$RC" != 0 ] && has "$OUT" "blocker" && [ "$(queued)" = 0 ] && ok "a broken hook in reboot --status: the power-off refused, nothing queued" || bad "poweroff blocker: rc=$RC — $OUT"
 unset SALA_REBOOT_HOOKS
 
 echo "== the plan: the verb's dry run runs first, and its refusal refuses the operation before anything is queued"
@@ -200,6 +218,9 @@ echo "0::/user.slice/user-1000.slice/user@1000.service/app.slice/sala-op-1760000
 gout=$( export TMUX_PANE="$PA"; claude_caller() { return 0; }; fleet_guard reboot --go 2>&1 ); grc=$?
 [ "$grc" != 0 ] && has "$gout" "sala op reboot --from" && has "$gout" "--words" && ok "a Claude session's raw reboot --go: fleet_guard refuses and names sala op reboot ... --words" || bad "reboot guard: rc=$grc — $gout"
 ( export TMUX_PANE="$PA" SALA_CGROUP_FILE="$CG"; claude_caller() { return 0; }; fleet_guard reboot --go ) >/dev/null 2>&1 && ok "inside unit sala-op-<id>: fleet_guard admits reboot --go" || bad "reboot guard refused the unit"
+gout=$( export TMUX_PANE="$PA"; claude_caller() { return 0; }; fleet_guard poweroff --go --poweroff 2>&1 ); grc=$?
+[ "$grc" != 0 ] && has "$gout" "sala op poweroff --from" && has "$gout" "--words" && ! has "$gout" "sala op reboot" && ok "a Claude session's raw reboot --go --poweroff: fleet_guard refuses and names sala op poweroff ... --words" || bad "poweroff guard: rc=$grc — $gout"
+( export TMUX_PANE="$PA" SALA_CGROUP_FILE="$CG"; claude_caller() { return 0; }; fleet_guard poweroff --go --poweroff ) >/dev/null 2>&1 && ok "inside unit sala-op-<id>: fleet_guard admits the power-off" || bad "poweroff guard refused the unit"
 ( export TMUX_PANE="$PA" SALA_CGROUP_FILE="$CG"; claude_caller() { return 0; }; ops_guard retire example-x ) >/dev/null 2>&1 && ok "inside unit sala-op-<id>: ops_guard admits it" || bad "ops_guard refused the unit"
 echo "0::/user.slice/user-1000.slice/user@1000.service/app.slice/sala-auto-recycle-1760000000.service" > "$CG"
 ( export TMUX_PANE="$PA" SALA_CGROUP_FILE="$CG"; claude_caller() { return 0; }; fleet_guard recycle --force ) >/dev/null 2>&1; [ $? != 0 ] && ok "another unit's cgroup: refused" || bad "fleet_guard admitted a sala-auto-* unit"
@@ -238,6 +259,8 @@ tick; [ "$(runs)" = 1 ] && [ "$(nops)" = 1 ] && ok "a later tick: nothing retrie
 echo "== a reboot marker whose runner is gone and whose boot id changed: the box is back → done"
 RB="1700000000-1"; printf 'id=%s\ntime=1700000000\nfrom=x shell\nwords=reboot t-host-a\nverb=reboot\nstate=running\nunit=sala-op-%s\nstarted=1700000000\nboot=not-this-boot\n' "$RB" "$RB" > "$OPS/$RB.op"
 tick; [ "$(mval "$RB" state)" = done ] && has "$(mval "$RB" result)" "rebooted and is back" && [ -f "$DONE/$RB.op" ] && ok "done: rebooted and is back" || bad "reboot marker: $(cat "$OPS/$RB.op" "$DONE/$RB.op" 2>/dev/null)"
+PB="1700000000-2"; printf 'id=%s\ntime=1700000000\nfrom=x shell\nwords=power off t-host-a\nverb=poweroff\nstate=running\nunit=sala-op-%s\nstarted=1700000000\nboot=not-this-boot\n' "$PB" "$PB" > "$OPS/$PB.op"
+tick; [ "$(mval "$PB" state)" = done ] && has "$(mval "$PB" result)" "was powered back on" && has "$(mval "$PB" result)" "its boot half resumes the hooks and panes" && [ -f "$DONE/$PB.op" ] && ok "a power-off whose boot id changed: done, powered back on" || bad "poweroff marker: $(cat "$OPS/$PB.op" "$DONE/$PB.op" 2>/dev/null)"
 rm -f "$HOME/norun"
 
 echo "== end to end: recycle --force through the queue, b busy → the retry worker → waiting → b idle → done, one post, the hearer told"

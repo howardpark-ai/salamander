@@ -97,6 +97,20 @@ against the snapshot runs over the full set, and the hooks are resumed as below.
 for a boot half that never ran, does the same comparison first. After a boot that was not a clean `sala reboot` there
 is no roster; the post-boot report names the rows with no tmux session, and `sala restore --missing` brings them back.
 
+## Power-off
+
+`sala reboot --go --poweroff` is the same protocol with a different last act. Steps 1 to 4 are unchanged (pause inbound, drain every pane,
+flush-stop each hook in order, final heartbeat); then sala writes the marker, with one more line, `mode=poweroff`, runs `sync`, and
+powers the box off (`systemctl poweroff`, then `shutdown -P now`) instead of rebooting it. A refused command halts the run exactly as a refused
+reboot does: the marker is removed and everything stopped is started and resumed again. `--dry-run --poweroff` is the same dry run, reported as a
+power-off dry run. A session queues it with `sala op poweroff` (the owner's words, one at a time across `reboot` and `poweroff`).
+
+Nothing boots the box: it stays off until someone powers it on, which may be hours or days later. The boot half is the one above, found by the
+same marker (its boot id differs from this boot's): revive, the roster comparison, the pane check, and every hook resumed with
+`--since <paused_at>`, so a gap of any length is the hook's to span. Its report and posts say power-off and powered back on where a reboot's
+say reboot. **A hook needs no change**: it sees the same verbs in the same order, and nothing in them says whether the box goes down to come back
+in a minute or in a week. `sala reboot --status` shows the mode in its `last run:` line (`--go --poweroff`).
+
 ## Session notes (for sessions, not services)
 
 A session whose work continues after the reboot leaves itself a note before the drain: `sala note "<what I do next>"`
