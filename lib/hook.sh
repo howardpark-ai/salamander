@@ -201,7 +201,7 @@ case "${1:-}" in
             fi
         fi
         [ "$_tool" = Bash ] || exit 0
-        _re='reboot|shutdown|kexec|kill|telinit|init[^[:alnum:]_]|update|upgrade|install|claude-code|tmux'
+        _re='reboot|poweroff|halt|shutdown|kexec|kill|telinit|init[^[:alnum:]_]|update|upgrade|install|claude-code|tmux'
         [[ $_in =~ $_re ]] || exit 0
         _cfg="${SALA_CONFIG:-$HOME/.config/salamander/config}"
         _out=$( [ -r "$_cfg" ] && . "$_cfg" >/dev/null 2>&1; [ -n "${SALA_TMUX_SOCKET:-}" ] && export SALA_TMUX_SOCKET; SALA_OWNER_NAME=$(printf '%s' "${SALA_OWNER_NAME:-}" | tr -cd "[:alnum:] ._'-"); [ -n "$SALA_OWNER_NAME" ] && export SALA_OWNER_NAME   # guard.py names the owner in its denies (same cleaning as common.sh; empty = its default)
