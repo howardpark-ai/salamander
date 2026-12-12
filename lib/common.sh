@@ -1981,7 +1981,8 @@ agent_register() {
 # agent_record_read_back <project> <name that must be listed> [<name that must be gone>] [front|back] → rc 0 the record shows it (checked right after a change; every change is read back) · rc 1 it does not within
 # SALA_READBACK_WAIT seconds (ARB_WHY says what the record shows). The live read first (`client.py get project <key>`, stackshot's own answer), else the published file (SALA_PROJECT_RECORD, which stackshot rewrites after
 # every verb); a live answer that is definite decides, an unreadable one (not reached, not JSON) falls to the file.
-: "${SALA_READBACK_WAIT:=30}" "${SALA_READBACK_POLL:=2}"
+# The default is 90 s: stackshot's record takes 20-60 s to show a rename (seen on 7 of 7 dev-board renames), and a wait that ends first made the first try end `stuck`.
+: "${SALA_READBACK_WAIT:=90}" "${SALA_READBACK_POLL:=2}"
 agent_record_read_back() {
     local key=$1 want=$2 gone=${3:-} side=${4:-} c out verdict why="" deadline=$((SECONDS + SALA_READBACK_WAIT)) src rf
     ARB_WHY=""
