@@ -6,7 +6,7 @@
 Gets a pass (lib/stackshot_key.py: the cached one, else a signed claim traded for one) and replaces itself with `python3 <client.py> <client args...>`, with the environment
 variable STACKSHOT_CLIENT_PASS set to the pass for that child only. The client sends that pass to the home board alone. For every OTHER board of boards.toml (the file stackshot's client reads)
 a pass of its own is traded as well (audience: the board's public address, `web`; the trade goes to the address the board is reached at, `url`) and set in STACKSHOT_CLIENT_PASS_<BOARD>, the board's name
-upper-cased with every non-alphanumeric character an underscore (stackshot-dev: STACKSHOT_CLIENT_PASS_STACKSHOT_DEV), which the client sends to a call routed to that board. A board whose
+upper-cased with every non-alphanumeric character an underscore (stackshot-dev: STACKSHOT_CLIENT_PASS_STACKSHOT_DEV; two boards whose names give the same variable, `a-b` and `a_b`, get no pass at all and keep the machine token, one stderr line each), which the client sends to a call routed to that board. A board whose
 trade fails (the key is not enrolled or approved there: `sala stackshot-key enroll --board NAME`) costs one line on standard error and nothing else: its calls keep the machine token. stackshot's client.py reads that variable in place of its machine-token file (that is stackshot's change; until
 it is live the variable is ignored and the client uses the machine token, which works exactly as before). Standard input, standard output, standard error and the exit code are the
 client's own: nothing is read, printed or caught here, and the process IS the client after the exec.
@@ -55,9 +55,16 @@ def main(argv: list[str]) -> int:
         if not off:     # SALA_STACKSHOT_PASS=off is a choice and stays silent; any other reason for no pass is said, once per call, never with the pass or the token
             print("stackshot_form.py: the pass trade failed, the machine token is used (salamander-stackshot-key.log says why)", file=sys.stderr)
     try:
-        for name, bp in stackshot_key.get_board_passes():
-            if bp:
-                env[pass_env_name(name)] = bp
+        got = stackshot_key.get_board_passes()
+        owners: dict[str, list[str]] = {}
+        for name, _bp in got:
+            owners.setdefault(pass_env_name(name), []).append(name)
+        for name, bp in got:
+            var = pass_env_name(name)
+            if len(owners[var]) > 1:    # two boards, one variable: either pass could be read for the other, so neither is set and both calls keep the machine token
+                print("stackshot_form.py: no pass for board %s (its variable %s is also the name of board %s)" % (name, var, ", ".join(o for o in owners[var] if o != name)), file=sys.stderr)
+            elif bp:
+                env[var] = bp
             else:       # the call goes on without it: the client sends such a board's call with its machine token, as before
                 print("stackshot_form.py: no pass for board %s (salamander-stackshot-key.log says why)" % name, file=sys.stderr)
     except Exception:
