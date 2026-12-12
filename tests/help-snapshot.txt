@@ -123,12 +123,12 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      sleep|wake --only NAME… (--item NAME#N (or board#N) | --why "<reason>"; no --words) · model <model> [--effort <level>] <session>…|--clear <session>… (several sessions in ONE operation, ONE result notice) or the single-session <session> <model> [--effort <level>]|<session> --clear · provision [--only STEPS] [HOST…] · spawn NAME --project <page key> --role front|back [--mandate FILE|TEXT]
                                      [--lane L] | spawn NAME --side (--fork-of AGENT | --project KEY --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] (a side conversation)
                                      (a TEXT mandate goes to ~/.local/state/salamander/mandates/<id>-NAME.md; a name not
-                                     on the page refuses with exit 3 and the REGISTER: line and command) (reboot: the clean reboot protocol, the owner's words required, one at a time);
+                                     on the page refuses with exit 3 and the REGISTER: line and command) (reboot, poweroff: the clean reboot protocol, ending in a reboot or a power-off, the owner's words required, one at a time);
                                      the verb's dry run first, refused
                                      before anything is queued; one post to sala's alert destination (config BRIEFING_BOT_*), one inbox line and one stackshot event (client.py event --kind fleet_op) per result; --stdin: the words on stdin
   salamander op --plan <verb> [args…] | --list | --status <id> | --cancel <id>   the plan alone · the queue · one record · drop a queued one
   salamander watch --ops             only the operation queue (what `op` kicks after a tick already running)
-  salamander reboot --dry-run|--go|--status|--resume   clean reboot: pause inbound, drain, flush + stop services, reboot (docs/reboot-contract.md)
+  salamander reboot --dry-run|--go [--poweroff]|--status|--resume   clean reboot: pause inbound, drain, flush + stop services, reboot; --poweroff ends in a power-off instead (docs/reboot-contract.md)
   salamander note "<next step>" | --done [<id>] | --clear | --list [--archived]     leave this pane its next step, handed back after
                                      its next relaunch (reboot, recycle, revive) until `--done <id>` marks it handled (--clear: the same as --done)
   salamander notice add "<text>" --from NAME [--until WHEN] | list [--full|--json] | drop ID   a one-time line every LIVE session sees at its next tool call or prompt,
@@ -160,7 +160,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
                                      additionalContext at its next prompt; post-tool delivers them after a tool call too (lib/hook.sh, lib/notice.py)
   salamander hook pre-tool           PreToolUse hook (matcher "Bash|Agent|Task|Monitor"): while a relaunch waits for this session, deny its own new
                                      background subagent, monitor or background Bash call (drain mode; for SALA_HOLD_MAX at most, 30 min;
-                                     SALA_DRAIN=off disables it); deny a reboot, CLI update, tmux kill-* on the fleet's server or kill of a claude
+                                     SALA_DRAIN=off disables it); deny a reboot or power-off, CLI update, tmux kill-* on the fleet's server or kill of a claude
                                      process typed outside sala (lib/guard.py)
   salamander hook session-start     SessionStart hook (matcher "*"): records the pane's fresh conversation in the session registry (clear · resume ·
                                      startup; not compact), by SALA_SESSION_ID or the tmux session name; tells a conversation that moved lanes to
@@ -335,7 +335,7 @@ usage: salamander revive --only NAME --cwd DIR [--force] [--dry-run]   move one 
   salamander op --list                                                  the queue (and what it is doing)
   salamander op --status <id>                                           one operation's record, queued or archived
   salamander op --cancel <id>                                           drop a queued one (a running one cannot be dropped)
-verbs: recycle update revive restore sleep wake retire retire-machine close-shell forget-row rename lane model provision spawn reboot
+verbs: recycle update revive restore sleep wake retire retire-machine close-shell forget-row rename lane model provision spawn reboot poweroff
 (sala op --help --full: each verb's shape, the forms that take no words, the reason path and the internal calls)
 
 ### sala restore --help (exit 0)
@@ -809,6 +809,7 @@ verbs:
   spawn NAME --side (--fork-of AGENT | --project <page key> --item NAME#N (or board#N)) [--item NAME#N (or board#N)] [--agents A,B] [--mandate FILE|TEXT] [--lane L] [--model M] [--effort E] [--cwd DIR] [--no-confirm]
                                             a side conversation (NAME contains -side-; sala spawn --suggest-name --side … suggests one): a fork of AGENT, or a fresh session about the item; on no agents map
   reboot                                    the clean reboot protocol (reboot --go): needs the owner's words; --plan shows reboot --status
+  poweroff                                  the same protocol ending in a power-off (reboot --go --poweroff): the box stays off until someone powers it on; needs the owner's words; --plan shows reboot --status
 
 ### sala lane --help --full --help (exit 0)
 usage: salamander lane [--full]                                the table (default lane; the lane fields; each session that differs from the default or has something to say: recorded lane, running lane; --full: every session)
