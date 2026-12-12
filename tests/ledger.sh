@@ -273,6 +273,20 @@ out=$(STUB_RC=1 PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" "$SALA" reboot
 [ "$rc" != 0 ] && echo "$out" | grep -q 'HALTED: the power-off command was refused (sudo) — no power-off; rolling back' && [ ! -e "$RMK" ] && [ ! -e "$SALA_LEDGER_FREEZE" ] && ok "a refused sudo halts with the rollback: marker removed, freeze lifted" || bad "refused: rc=$rc marker=$([ -e "$RMK" ] && echo yes || echo no) $(echo "$out" | tail -3)"
 grep -qx 'sudo -n systemctl poweroff' "$PCALLS" && grep -qx 'sudo -n shutdown -P now' "$PCALLS" && ! grep -q 'reboot\|-r now' "$PCALLS" && ok "it tried systemctl poweroff, then shutdown -P now, never a reboot" || bad "refused calls: $(cat "$PCALLS")"
 grep -q 'Power-off halted' "$POSTS" && grep -q 'was not powered off' "$POSTS" && ok "the halted post says power-off" || bad "post: $(cat "$POSTS")"
+echo "== a stray --dry-run on a --go line never unguards it: a session is refused, the queue's runner still runs"
+mkdir -p "$HOME/anc"; printf '#!/bin/bash\n"$@"\n' > "$HOME/anc/claude"; chmod +x "$HOME/anc/claude"
+for xa in "--go --dry-run" "--go --dry-run --poweroff" "--go --check --poweroff"; do
+    : > "$PCALLS"
+    out=$(PATH="$SB:$PATH" SALA_CGROUP_FILE=/dev/null SALA_REBOOT_HOOKS="t=$HOME/hook" "$HOME/anc/claude" "$SALA" reboot $xa 2>&1); rc=$?
+    want=reboot; case "$xa" in *--poweroff*) want=poweroff;; esac
+    [ "$rc" != 0 ] && echo "$out" | grep -q "sala op $want --from" && [ ! -s "$PCALLS" ] && [ ! -e "$RMK" ] && ok "a session's reboot $xa: refused with the sala op $want line, nothing run" || bad "session reboot $xa: rc=$rc $(echo "$out" | tail -2)"
+done
+out=$(PATH="$SB:$PATH" SALA_CGROUP_FILE=/dev/null SALA_REBOOT_HOOKS="t=$HOME/hook" "$HOME/anc/claude" "$SALA" reboot --dry-run 2>&1); rc=$?
+[ "$rc" != 0 ] && echo "$out" | grep -q "sala op reboot --from" && [ ! -s "$PCALLS" ] && ok "a session's plain reboot --dry-run: still guarded, as before" || bad "session plain reboot --dry-run: rc=$rc $(echo "$out" | tail -2)"
+rm -f "$RMK"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"; : > "$PCALLS"
+out=$(PATH="$SB:$PATH" SALA_REBOOT_HOOKS="t=$HOME/hook" "$HOME/anc/claude" "$SALA" reboot --go --dry-run --poweroff 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qx 'sudo -n systemctl poweroff' "$PCALLS" && ok "from the queue's runner unit, reboot --go --dry-run --poweroff still runs (sudo stubbed)" || bad "runner reboot --go --dry-run --poweroff: rc=$rc $(cat "$PCALLS") $(echo "$out" | tail -2)"
+rm -f "$RMK"; ledger_unfreeze test >/dev/null; echo running > "$HOME/hook.state"
 [ "$(<"$HOME/hook.state")" = running ] && ok "the hook was started again" || bad "hook state: $(<"$HOME/hook.state")"
 rm -rf "$SB"
 

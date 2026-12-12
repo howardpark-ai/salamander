@@ -163,7 +163,11 @@ case "$MODE" in
 --dry-run|--go)
     [ ${#NAMES[@]} -gt 0 ] || die "no SALA_REBOOT_HOOKS configured — nothing to pause or flush (see docs/reboot-contract.md)"
     for i in $(all_idx); do [ -x "${PATHS[$i]/#\~/$HOME}" ] || die "hook ${NAMES[$i]}: ${PATHS[$i]} is not executable"; done
-    fleet_guard "$([ -n "$POWEROFF" ] && echo poweroff || echo reboot)" "${@:2}" ;;   # the dry run pauses and stops services too: guarded like the real one
+    ga=("${@:2}")
+    if [ "$MODE" = --go ]; then   # fleet_guard waves a line through on any --dry-run / --check: a --go with one stray on the line stays guarded
+        ga=(); for a in "${@:2}"; do case "$a" in --dry-run|--check) ;; *) ga+=("$a");; esac; done
+    fi
+    fleet_guard "$([ -n "$POWEROFF" ] && echo poweroff || echo reboot)" ${ga[@]+"${ga[@]}"} ;;   # the dry run pauses and stops services too: guarded like the real one
 *) die "usage: salamander reboot --dry-run | --go [--poweroff] | --status | --resume" ;;
 esac
 
