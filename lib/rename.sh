@@ -334,6 +334,10 @@ if [ "$SD" = 1 ]; then   # the side record ends (above): from here on the sessio
         && echo "ℹ '$OLD' is no longer a side session: its record moved to $SALA_SIDE_DIR/retired/, so 'sala side done' and the summary to the origin are no longer owed" \
         || echo "⚠ the side record of '$OLD' could not be moved to $SALA_SIDE_DIR/retired/: move it by hand (the session is renamed)"
 fi
+[ "$SD" = 1 ] || rename_side_move "$OLD" "$NEW" || echo "⚠ the side record of '$OLD' could not be moved to '$NEW': it stays under the old name until moved by hand ($SALA_SIDE_DIR)"   # a side name to another side name, or --sync: the record follows
+compact_rename "$OLD" "$NEW" || echo "⚠ the compact table did not take the rename: '$NEW' takes the project's compact window until its row in $SALA_COMPACT is renamed by hand (common.sh, compact)"
+watch_state_rename "$OLD" "$NEW" || echo "⚠ the watch state could not follow the rename: a wrap-up mark or a wake retry time stays under '$OLD' (a wrap-up may repeat once after /clear)"
+stuck_state_rename "$OLD" "$NEW" || echo "⚠ stuck.state could not follow the rename: an open question of '$OLD' is posted again under '$NEW' (common.sh, stuck_state_rename)"
 NOTES="$SALA_LOG_DIR/salamander-notes.tsv"
 if [ -s "$NOTES" ]; then
     ( flock -w 30 9 || exit 1

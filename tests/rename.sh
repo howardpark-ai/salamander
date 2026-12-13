@@ -610,10 +610,10 @@ out=$("$SALA" rename sala-test-side-d gamma-foo-viaorigin 2>&1); rc=$?
 [ "$rc" = 0 ] && has "$(tail -1 "$CALLS" | tr '\037' ' ')" "post project-agent projects/foo gamma-foo-viaorigin --role viaorigin --front" && [ ! -e "$(side_file sala-test-side-d)" ] \
     && ok "the origin's project is used when the record has none" || { echo "$out" | sed 's/^/    /' | cut -c1-260; bad "origin fallback: rc=$rc $(tail -1 "$CALLS" | tr '\037' ' ')"; }
 
-# (f) a side session renamed to another side name, or followed by --sync, never calls project-agent; --sync leaves the record where it is (unchanged behaviour)
+# (f) a side session renamed to another side name, or followed by --sync, never calls project-agent; --sync moves the record to the new name with it
 n0=$(calls)
 out=$(SALA_RENAME_SYNC=1 "$SALA" rename sala-test-side-b gamma-foo-refused 2>&1); rc=$?
-[ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && tmux has-session -t =gamma-foo-refused 2>/dev/null && [ -f "$(side_file sala-test-side-b)" ] && ok "--sync (a hand rename): followed, no call, the record untouched" || bad "sync of a side session: rc=$rc $out"
+[ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && tmux has-session -t =gamma-foo-refused 2>/dev/null && [ ! -e "$(side_file sala-test-side-b)" ] && [ -f "$(side_file gamma-foo-refused)" ] && [ "$(side_val gamma-foo-refused name)" = gamma-foo-refused ] && ok "--sync (a hand rename): followed, no call, the record follows to the new name" || bad "sync of a side session: rc=$rc $out"
 
 # (g) NEW already listed on its project (a page line, or a pending entry): no call; the side record still ends, so it is not left behind under the old name
 python3 - "$HOME/projects.json" <<'PY'
@@ -718,6 +718,59 @@ out=$("$SALA" rename sala-test-side-k3 gamma-foo-nohub 2>&1); rc=$?
 [ "$rc" != 0 ] && has "$out" "is a side session with no project on its record" && [ "$(calls)" = "$n0" ] && untouched sala-test-side-k3 gamma-foo-nohub && [ -f "$(side_file sala-test-side-k3)" ] && [ "$(rowfield sala-test-side-k3 side)" = 1 ] \
     && ok "no hub: refused, nothing renamed, record and row kept, no call" || bad "no hub: rc=$rc calls=$(calls)"
 unset SALA_CHAT_SESSION
+
+echo "== the state keyed by the session's name follows the rename: compact.tsv, the watch state (wrap, wrapwhy, wakefail, wakeunknown), stuck.state, a side record"
+# One session renamed with every state seeded under its name and under a neighbor's (st2, and st1x whose name starts like OLD's): afterward only NEW has the keys,
+# the neighbors' are untouched; the helpers run again change nothing (a retry); a state with no file or no key for the session is no failure.
+SK1=aaaaaaaa-0000-4000-8000-000000000031 SK2=aaaaaaaa-0000-4000-8000-000000000032 SK3=aaaaaaaa-0000-4000-8000-000000000033 SK4=aaaaaaaa-0000-4000-8000-000000000034
+hand sala-test-st1 "$SK1" "$HOME/work"; hand sala-test-st3 "$SK3" "$HOME/work"; hand sala-test-side-s1 "$SK4" "$HOME/work"
+fake_up sala-test-st1 sala-test-st3 sala-test-side-s1
+for n in sala-test-st1 sala-test-st3 sala-test-side-s1; do "$SALA" adopt $n >/dev/null 2>&1; done
+WS="$SALA_LOG_DIR/salamander-watch.state"; SQ="$SALA_STATE_DIR/stuck.state"
+mkdir -p "$SALA_STATE_DIR" "$SALA_LOG_DIR"
+printf 'sala-test-st1\t400000\nsala-test-st2\t300000\nsala-test-st1x\t250000\n' > "$SALA_COMPACT"
+printf 'boot=1\nwrap.sala-test-st1=cleared 1700000000 conv-a 4242\nwrapwhy.sala-test-st1=busy\nwakefail.sala-test-st1=1700000100\nwakeunknown.sala-test-st1=1700000200\nwrap.sala-test-st2=sent 1 c 2 0\nwrapwhy.sala-test-st1x=idle\nwakefail.sala-test-st2=9\nsleepfail.sala-test-st1=7\n' > "$WS"
+printf 's.sala-test-st1.hash=abc\ns.sala-test-st1.since=1700000300\ns.sala-test-st1.posted=1\ns.sala-test-st1.pane=%%7\ns.sala-test-st1.sess=sala-test-st1\ns.sala-test-st2.hash=zzz\ns.sala-test-st2.sess=sala-test-st2\ns.sala-test-st1x.hash=yyy\n' > "$SQ"
+WS_BEFORE=$(slurp "$WS"); SQ_BEFORE=$(slurp "$SQ"); CT_BEFORE=$(slurp "$SALA_COMPACT")
+setname sala-test-st1 sala-test-st1n   # the fake CLI takes the /rename (as the side cases above do)
+out=$("$SALA" rename sala-test-st1 sala-test-st1n 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "✅ 'sala-test-st1' is now 'sala-test-st1n'" && ! has "$out" "⚠" && ok "the rename itself went through, no warning" || { echo "$out" | sed 's/^/    /' | cut -c1-230; bad "state rename: rc=$rc"; }
+[ "$(slurp "$SALA_COMPACT")" = $'sala-test-st1n\t400000\nsala-test-st2\t300000\nsala-test-st1x\t250000' ] && ok "compact.tsv: the row follows, the neighbors' rows stand" || bad "compact.tsv: $(slurp "$SALA_COMPACT")"
+for k in wrap wrapwhy wakefail wakeunknown; do
+    grep -q "^$k.sala-test-st1=" "$WS" && bad "watch state still has $k.sala-test-st1" ; grep -q "^$k.sala-test-st1n=" "$WS" || bad "watch state lacks $k.sala-test-st1n"
+done
+grep -qx 'wrap.sala-test-st1n=cleared 1700000000 conv-a 4242' "$WS" && grep -qx 'wrapwhy.sala-test-st1n=busy' "$WS" && grep -qx 'wakefail.sala-test-st1n=1700000100' "$WS" && grep -qx 'wakeunknown.sala-test-st1n=1700000200' "$WS" \
+    && grep -qx 'boot=1' "$WS" && grep -qx 'wrap.sala-test-st2=sent 1 c 2 0' "$WS" && grep -qx 'wrapwhy.sala-test-st1x=idle' "$WS" && grep -qx 'wakefail.sala-test-st2=9' "$WS" && grep -qx 'sleepfail.sala-test-st1=7' "$WS" \
+    && [ "$(wc -l < "$WS")" = "$(printf '%s\n' "$WS_BEFORE" | wc -l)" ] \
+    && ok "watch state: wrap, wrapwhy, wakefail and wakeunknown follow with their values; other sessions' keys, boot and the project-keyed sleepfail stand" || { slurp "$WS" | sed 's/^/    /'; bad "watch state after the rename"; }
+grep -q '^s\.sala-test-st1\.' "$SQ" && bad "stuck.state still has s.sala-test-st1.*"
+grep -qx 's.sala-test-st1n.hash=abc' "$SQ" && grep -qx 's.sala-test-st1n.since=1700000300' "$SQ" && grep -qx 's.sala-test-st1n.posted=1' "$SQ" && grep -qx 's.sala-test-st1n.pane=%7' "$SQ" && grep -qx 's.sala-test-st1n.sess=sala-test-st1n' "$SQ" \
+    && grep -qx 's.sala-test-st2.hash=zzz' "$SQ" && grep -qx 's.sala-test-st2.sess=sala-test-st2' "$SQ" && grep -qx 's.sala-test-st1x.hash=yyy' "$SQ" && [ "$(wc -l < "$SQ")" = 8 ] \
+    && ok "stuck.state: every s.<name>.* field follows (the .sess value is the new name); the neighbors' stand" || { slurp "$SQ" | sed 's/^/    /'; bad "stuck.state after the rename"; }
+# a retry of the same rename: the helpers find nothing under OLD and write nothing (the neighbors' keys, and NEW's, are not dropped)
+WS_AFTER=$(slurp "$WS"); SQ_AFTER=$(slurp "$SQ"); CT_AFTER=$(slurp "$SALA_COMPACT"); wsm=$(stat -c %Y.%y "$WS"); sleep 1
+compact_rename sala-test-st1 sala-test-st1n; c1=$?; watch_state_rename sala-test-st1 sala-test-st1n; c2=$?; stuck_state_rename sala-test-st1 sala-test-st1n; c3=$?
+[ "$c1$c2$c3" = 000 ] && [ "$(slurp "$WS")" = "$WS_AFTER" ] && [ "$(slurp "$SQ")" = "$SQ_AFTER" ] && [ "$(slurp "$SALA_COMPACT")" = "$CT_AFTER" ] && [ "$(stat -c %Y.%y "$WS")" = "$wsm" ] \
+    && ok "run again: rc 0 and nothing rewritten" || bad "retry: rc=$c1$c2$c3"
+# no file at all, and no key for the session: no-ops that succeed
+mv "$WS" "$WS.off"; mv "$SQ" "$SQ.off"; mv "$SALA_COMPACT" "$SALA_COMPACT.off"
+compact_rename a b && watch_state_rename a b && stuck_state_rename a b && [ ! -e "$WS" ] && [ ! -e "$SQ" ] && [ ! -e "$SALA_COMPACT" ] && ok "a missing file is a no-op (and not created)" || bad "missing files"
+mv "$WS.off" "$WS"; mv "$SQ.off" "$SQ"; mv "$SALA_COMPACT.off" "$SALA_COMPACT"
+compact_rename nosuch other && watch_state_rename nosuch other && stuck_state_rename nosuch other && [ "$(slurp "$WS")" = "$WS_AFTER" ] && [ "$(slurp "$SQ")" = "$SQ_AFTER" ] && [ "$(slurp "$SALA_COMPACT")" = "$CT_AFTER" ] && ok "a session with no key is a no-op" || bad "missing keys"
+# a rename whose NEW already has stale keys: OLD's keys replace them
+printf 'wrap.sala-test-st3=sent 5 c 6 0\nwrap.sala-test-stz=failed 1 c 2\nwakefail.sala-test-stz=3\n' >> "$WS"
+setname sala-test-st3 sala-test-stz
+out=$("$SALA" rename sala-test-st3 sala-test-stz 2>&1); rc=$?
+[ "$rc" = 0 ] && grep -qx 'wrap.sala-test-stz=sent 5 c 6 0' "$WS" && [ "$(grep -c '^wrap.sala-test-stz=' "$WS")" = 1 ] && grep -qx 'wakefail.sala-test-stz=3' "$WS" && ! grep -q '^wrap.sala-test-st3=' "$WS" \
+    && ok "NEW's stale key of a kind OLD has gives way to OLD's; a kind OLD lacks is left" || { slurp "$WS" | sed 's/^/    /'; bad "stale NEW keys: rc=$rc"; }
+# a side session renamed to another side name: its record (and write-up marker) follow, the name= line says the new name; the retry finds nothing
+sidemake sala-test-side-s1 projects/foo gamma-foo-main; : > "$(side_done_file sala-test-side-s1)"
+setname sala-test-side-s1 sala-test-side-s2
+n0=$(calls); out=$("$SALA" rename sala-test-side-s1 sala-test-side-s2 2>&1); rc=$?
+[ "$rc" = 0 ] && [ "$(calls)" = "$n0" ] && [ ! -e "$(side_file sala-test-side-s1)" ] && [ ! -e "$(side_done_file sala-test-side-s1)" ] && [ -f "$(side_file sala-test-side-s2)" ] && [ -f "$(side_done_file sala-test-side-s2)" ] \
+    && [ "$(side_val sala-test-side-s2 name)" = sala-test-side-s2 ] && [ "$(side_val sala-test-side-s2 origin)" = gamma-foo-main ] && [ "$(side_val sala-test-side-s2 project)" = projects/foo ] && [ -z "$(ls "$SALA_SIDE_DIR/retired" 2>/dev/null | grep side-s)" ] \
+    && ok "side to side: the .side record and the .done marker move to the new name, the record's other lines kept, nothing retired" || { echo "$out" | sed 's/^/    /' | cut -c1-230; bad "side record: rc=$rc"; }
+rename_side_move sala-test-side-s1 sala-test-side-s2 && [ "$(side_val sala-test-side-s2 name)" = sala-test-side-s2 ] && ok "side record: run again, a no-op" || bad "side record retry"
 
 echo "== the READ-BACK default wait outlasts the record's lag (stackshot's record took 20-60 s to show a rename: one try must complete)"
 # A stand-in clock: sleep advances SECONDS and costs no time; the record shows the rename 50 s after the first look. The default wait (no SALA_READBACK_WAIT) must reach it.
