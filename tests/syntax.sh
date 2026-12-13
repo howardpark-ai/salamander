@@ -60,5 +60,34 @@ while IFS= read -r l; do
     echo "  FAIL ${l%%:*}: an exit between the temp HOME and the EXIT trap leaves the folder (use || { rm -rf \"\$HOME\"; exit 1; }): $(echo "${l#*:}" | cut -c1-110)"; fail=1; ps=$((ps+1))
 done < <(awk 'FNR==1 {m=0} /=\$\(mktemp/ {m=1} /trap .*EXIT/ {m=0} m && /(^|; *)(cc -o|exec [0-9]+< [^;]*; *flock -n) .*\|\| *exit/ && !/rm -rf/ {print FILENAME ":" FNR ":" $0}' tests/*.sh)
 [ "$ps" = 0 ] && echo "  ok   no exit between a suite's temp HOME and its EXIT trap leaves the folder"
+# Lint: sala-web finds a session by its id, never by its name. A name changes (a rename) and an id does not (docs/session-registry.md: the registry row id, Session.agent_id),
+# so `next(x for x in rows if x.name == name)` and `{x.name: x ...}` break the day a pane is renamed between the page render and the click. A line of
+# web/src/sala_web/*.py that compares a session's `.name` with a name variable, or keys a dict by `<x>.name`, is a name lookup. The ones below are KNOWN (the count per file; line
+# numbers move, so the table counts): each is to be moved to an id lookup later, and the table only shrinks. A hit above its file's count fails (find the session by its id); a count below it
+# fails too (lower the number, or delete the row at 0), so a fixed lookup cannot be put back unnoticed. A comparison with a configured name (`s.name == chat_session()`) is not a lookup and does not match.
+# (Name-keyed state in the bash tables is by design, and the rename test, tests/rename.sh, scans a HOME for the old name afterward.)
+NK_RE='\b[a-z_]+\.name ?(==|!=) ?[a-z_.]*name\b|\{[a-z_]+\.name ?:'
+NK_BASE='3 web/src/sala_web/app.py
+1 web/src/sala_web/chatcapture.py
+2 web/src/sala_web/outboxcore.py
+3 web/src/sala_web/routes_chat.py
+1 web/src/sala_web/routes_transcript.py'
+nk=0
+while IFS="	" read -r kind f have base; do
+    [ -n "$kind" ] || continue
+    if [ "$kind" = new ]; then
+        echo "  FAIL $f: $have line(s) find a session by its name, $base allowed (find the session by its id, Session.agent_id; the table NK_BASE in tests/syntax.sh counts the known ones and only shrinks):"
+        grep -nE -- "$NK_RE" "$f" | sed 's/^/         /' | cut -c1-150
+    else
+        echo "  FAIL $f: $have line(s) find a session by its name, the table NK_BASE in tests/syntax.sh allows $base (a lookup was moved to the id: lower the number there, or delete the row at 0)"
+    fi
+    fail=1; nk=$((nk+1))
+done < <(git ls-files 'web/src/sala_web/*.py' | xargs grep -cHE -- "$NK_RE" 2>/dev/null | awk -F: -v base="$NK_BASE" '
+    BEGIN { n = split(base, L, "\n"); for (i = 1; i <= n; i++) { split(L[i], a, " "); if (a[2] != "") B[a[2]] = a[1] + 0 } }
+    $2 > 0 { H[$1] = $2 + 0 }
+    END { for (f in B) if (!(f in H)) H[f] = 0
+          for (f in H) { b = (f in B) ? B[f] : 0
+              if (H[f] > b) printf "new\t%s\t%d\t%d\n", f, H[f], b; else if (H[f] < b) printf "lower\t%s\t%d\t%d\n", f, H[f], b } }' | LC_ALL=C sort)
+[ "$nk" = 0 ] && echo "  ok   no new lookup of a session by its name in web/src/sala_web/ ($(printf '%s\n' "$NK_BASE" | awk '{s += $1} END {print s}') known, in the NK_BASE table)"
 echo "syntax: $n shell file(s) checked, $([ $fail = 0 ] && echo pass || echo FAIL)"
 exit $fail

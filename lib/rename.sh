@@ -27,7 +27,9 @@
 #      run directly inside OLD's own pane (TMUX_PANE names it) nothing is typed: a pane cannot type into itself, so only a hand `/rename NEW` there
 #      sets the name. A queued `sala op rename OLD NEW` has no pane (the runner is a unit): it types /rename itself from outside, once the pane is idle,
 #      trying again every minute for 2 h, also when OLD is the pane that asked; op's plan runs this dry run without TMUX_PANE for that reason
-#   3. the tmux session renamed, the map row rewritten, open notes relabelled
+#   3. the tmux session renamed, the map row rewritten, open notes relabelled, and every other table keyed by the name moved: the lane, model, compact
+#      and lane-home/pin rows, the watch and stuck state, the side record, the deferred list, the inbox-hold ledger and the out=/later=/back= lines of the recycle
+#      sets (tests/rename.sh scans a whole HOME for the old name afterward)
 #      (notes and the board follow the conversation id already; cues are delivered, never stored by name)
 #   4. a record in salamander-renames.jsonl and an immediate heartbeat: the fleet state's row for this conversation
 #      carries previous_name + renamed_at, which is how stackshot learns "uuid X was OLD, is now NEW"
@@ -338,6 +340,9 @@ fi
 compact_rename "$OLD" "$NEW" || echo "⚠ the compact table did not take the rename: '$NEW' takes the project's compact window until its row in $SALA_COMPACT is renamed by hand (common.sh, compact)"
 watch_state_rename "$OLD" "$NEW" || echo "⚠ the watch state could not follow the rename: a wrap-up mark or a wake retry time stays under '$OLD' (a wrap-up may repeat once after /clear)"
 stuck_state_rename "$OLD" "$NEW" || echo "⚠ stuck.state could not follow the rename: an open question of '$OLD' is posted again under '$NEW' (common.sh, stuck_state_rename)"
+deferred_rename "$OLD" "$NEW" || echo "⚠ the deferred list could not follow the rename: a pane left for a later relaunch stays listed under '$OLD' (common.sh, deferred_rename)"
+inbox_ledger_rename "$OLD" "$NEW" "$uuid" || echo "⚠ the inbox-hold ledger could not follow the rename: a hold of '$OLD' is freed under the old name (common.sh, inbox_ledger_rename)"
+sets_rename "$OLD" "$NEW" || echo "⚠ a recycle set could not follow the rename: it waits for '$OLD' (common.sh, sets_rename)"
 NOTES="$SALA_LOG_DIR/salamander-notes.tsv"
 if [ -s "$NOTES" ]; then
     ( flock -w 30 9 || exit 1
