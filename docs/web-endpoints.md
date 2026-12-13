@@ -34,7 +34,6 @@ none itself):
                                   (a row: {"kind": "row", "at", "text"}), at most 100 and 64 KB -> {"ok": true, "written": n}; each message once for the
                                   configured chat session (never named by the body) in <sala state>/chat-rendered.log. 404 with no chat session, 400 for a bad
                                   body, 413 too large, 429 over 60 reports a minute, 403 cross-origin, 415 without application/json
-  POST /api/chat/press            a press on the answer-ready line (chatcausal.py): {"uuid"} of the held reply; it draws at the bottom of the chat and sends the session nothing
   POST /api/chat/open             a click on the head "Reply ready" row (chatopen.py): {"uuid"} of the held reply; only the head of the held queue (409 names the oldest, 404 not held).
                                   With a live chat session it types ONE prompt through the outbox (cid "open-<uuid>": a double click is one turn): `[open-reply <8 of the uuid>]`,
                                   the time now, one sentence of instruction and the original messages the reply answered (read as /api/chat/ready does), quoted, cut to 800

@@ -15,7 +15,7 @@ import pytest
 from conftest import NAME
 from sala_web import chatrecord as RC
 from sala_web import tz as TZ
-from test_chat_press import call
+from helpers_chat_held import call
 
 ZONE = ZoneInfo("Europe/Berlin")
 NOW = int(datetime.datetime(2026, 10, 14, 12, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)

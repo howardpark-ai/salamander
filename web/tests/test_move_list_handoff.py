@@ -18,7 +18,7 @@ import json
 import subprocess
 
 from sala_web import handoff as HO
-from test_chat_press import HELD, held_world, w  # noqa: F401  (w is the fixture)
+from helpers_chat_held import HELD, held_world, w  # noqa: F401  (w is the fixture)
 
 DAY = 24 * 3600
 

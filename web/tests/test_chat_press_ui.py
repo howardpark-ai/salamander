@@ -1,4 +1,4 @@
-"""The answer-ready line of the chat strip in a headless Chromium (the server side, the press log and the route are test_chat_press.py).
+"""The answer-ready line of the chat strip in a headless Chromium (the server side, the press log is test_chat_press.py, the open route test_chat_open.py).
 
 Held here, with api/chat replaced in the page and the press route answered by a spy:
   - an answer-ready row says "Reply ready", shows the reply's first words under its title, and only the OLDEST one is a button (role, tab stop, pointer);

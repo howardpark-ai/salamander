@@ -11,7 +11,7 @@ A row, as the page gets it:
   sent    epoch seconds he sent the message: the time the page draws on the row, the same as its bubble's
   reply_head  deliver-now, answer-ready: the first 60 characters of the reply (only when there is one)
   due_handoff answer-ready: true when the reply has been held 24 hours or more (only when true)
-  answer  answer-ready: the uuid of the held reply, what a press names (POST /api/chat/press; chatcausal.press)
+  answer  answer-ready: the uuid of the held reply, what a click names (POST /api/chat/open)
 
 A computed row never carries `ready`, `tapped` or `item`. A message that is answered has no row: once all its work ended and the reply to it is written and
 free to draw, `rows` leaves it out (stripproject's `answered`), whether or not the screen has reported the reply drawn. A "deliver-now" row is listed only while
