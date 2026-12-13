@@ -407,5 +407,61 @@ else
     echo "  skip parity: no stackshot checkout with a virtualenv at $REAL_SS (set SALA_PARITY_STACKSHOT); a machine with none skips it"
 fi
 
+echo "== heartbeat --agent-state, the light mode itself (lib/heartbeat.sh; the SubagentStop hook's run): only this box's registry and agent-state.json"
+# Every outside call is a recorder: a fake `claude` (also SALA_CLAUDE), `ssh` and `git` on PATH, a machines post command, and the agent-state post (push.sh).
+FB="$HOME/fakebin"; mkdir -p "$FB"; : > "$HOME/calls.claude"; : > "$HOME/calls.ssh"; : > "$HOME/calls.git"; : > "$HOME/calls.mpost"
+for t in claude ssh git; do
+    printf '#!/bin/bash\necho "$*" >> "%s/calls.%s"\n' "$HOME" "$t" > "$FB/$t"
+done
+printf '#!/bin/bash\necho "$*" >> "%s/calls.claude"\n[ "${1:-}" = --version ] && echo "$(cat "%s/claude.ver") (Claude Code)"\nexit 0\n' "$HOME" "$HOME" > "$FB/claude"
+printf '#!/bin/bash\necho "ssh $*" >> "%s/calls.ssh"\nexit 255\n' "$HOME" > "$FB/ssh"
+printf '#!/bin/bash\necho "${*: -1}" >> "%s/calls.mpost"\necho "{\\"ok\\":true}"\n' "$HOME" > "$HOME/mpost.sh"
+chmod +x "$FB/claude" "$FB/ssh" "$FB/git" "$HOME/mpost.sh"; echo 9.9.9 > "$HOME/claude.ver"
+mkdir -p "$HOME/gitstore/.git"
+printf '%s\t%s\t%s\n' fake-host-1 example-fake f fake-host-2 example-other g > "$HOME/light-names.tsv"
+LBENV="SALA_FLEET_NAMES=$HOME/light-names.tsv PATH=$FB:$PATH SALA_CLAUDE=$FB/claude SALA_FLEET_HOSTS=fake-host-1 SALA_MACHINES_POST_CMD=$HOME/mpost.sh SALA_HEARTBEAT_GIT=on SALA_HEARTBEAT_REPO=$HOME/gitstore SALA_HEARTBEAT_DIR=hbdir"
+LASTF="$LOGD/salamander-heartbeat.last"; LOCKF="$LOGD/salamander-heartbeat.lock"
+ncalls() { wc -l < "$HOME/calls.$1"; }
+rm -rf "${LIVE:?}"; rm -f "${LASTF:?}" "${HOME:?}/pushed.json"; echo ok > "$HOME/push.mode"; : > "$HOME/push.calls"
+HBENV="$LBENV" hb --agent-state > "$HOME/light.out"; rc=$?
+[ "$rc" = 0 ] && has "$(cat "$HOME/light.out")" "agent-state refreshed" && ok "the light run succeeds and says so (rc 0)" || bad "light run rc=$rc: $(cat "$HOME/light.out")"
+[ "$(ncalls claude)" = 0 ] && ok "(a) it never calls claude (no \`claude --version\`)" || bad "claude called: $(cat "$HOME/calls.claude")"
+[ "$(ncalls ssh)" = 0 ] && ok "(b) with SALA_FLEET_HOSTS set, no ssh call: no fleet sweep" || bad "ssh called: $(cat "$HOME/calls.ssh")"
+[ ! -e "$LIVE/q/machine.json" ] && [ ! -e "$LIVE/q/sessions.json" ] && [ ! -e "$LIVE/q/machines.json" ] && ok "(c) no machine.json, sessions.json or machines.json is written" || bad "files: $(ls "$LIVE/q" 2>&1 | tr '\n' ' ')"
+[ "$(ncalls mpost)" = 0 ] && ok "(c) no machines post" || bad "machines post: $(cat "$HOME/calls.mpost")"
+[ "$(ncalls git)" = 0 ] && [ ! -e "$HOME/gitstore/hbdir" ] && ok "(c) git is not called (and the store repo's folder is untouched)" || bad "git: $(cat "$HOME/calls.git") $(ls "$HOME/gitstore")"
+[ -s "$LIVE/q/session-registry.json" ] && [ -s "$AS" ] && ok "(d) session-registry.json and agent-state.json are written" || bad "no registry or agent state: $(ls "$LIVE/q" 2>&1 | tr '\n' ' ')"
+[ "$(wc -l < "$HOME/push.calls")" = 1 ] && [ "$(tail -1 "$HOME/push.calls" | cut -d: -f2-)" = "$AS" ] && same_file "$AS" "$HOME/pushed.json" && ok "(d) agent-state.json is posted once, the file's own bytes, through the agent-state post command" || bad "post: $(cat "$HOME/push.calls")"
+[ ! -e "$LASTF" ] && ok "(e) the --check last-run stamp is not created by the light run" || bad "light run made $LASTF"
+cp "$AS" "$HOME/as.light"
+# the full run is the control: each of those calls and files does happen there (so the checks above can fail)
+sleep 1.1; : > "$HOME/push.calls"
+HBENV="$LBENV" hb > "$HOME/full.out"; rc=$?
+[ "$rc" = 0 ] || bad "full run rc=$rc: $(cat "$HOME/full.out")"
+[ "$(ncalls claude)" -ge 1 ] && grep -q -- "--version" "$HOME/calls.claude" && ok "control: the full run calls \`claude --version\`" || bad "control: no claude --version in a full run"
+[ "$(ncalls ssh)" -ge 1 ] && ok "control: the full run sweeps the fleet host over ssh" || bad "control: no ssh in a full run"
+[ -s "$LIVE/q/machine.json" ] && [ "$(ncalls mpost)" -ge 1 ] && [ "$(ncalls git)" -ge 1 ] && ok "control: the full run writes machine.json, posts machines and calls git" || bad "control: machine.json/mpost/git: $(ls "$LIVE/q" | tr '\n' ' ') $(ncalls mpost) $(ncalls git)"
+[ -s "$LASTF" ] && ok "(e) a full run creates the last-run stamp" || bad "a full run left no $LASTF"
+[ "$(wc -l < "$HOME/push.calls")" = 1 ] && [ "$(tail -1 "$HOME/push.calls" | cut -d: -f2-)" = "$AS" ] && ok "(d) a full run posts agent-state.json to the same target (path) as the light run" || bad "full post: $(cat "$HOME/push.calls")"
+# the light run now, with the full run's files and stamp in place: none of them changes
+echo 1 > "$LASTF"; touch -d @1767225600 "$LASTF"; echo 8.8.8 > "$HOME/claude.ver"
+for f in machine.json sessions.json machines.json; do [ -e "$LIVE/q/$f" ] && touch -d @1767225600 "$LIVE/q/$f"; done
+sums() { for f in machine.json sessions.json machines.json; do [ -e "$LIVE/q/$f" ] && echo "$f $(cksum < "$LIVE/q/$f") $(stat -c %Y "$LIVE/q/$f")"; done; }
+before=$(sums); c0=$(ncalls claude); s0=$(ncalls ssh); g0=$(ncalls git); m0=$(ncalls mpost); w0=$(JQ 'd["written"]' < "$AS"); sleep 1.1
+HBENV="$LBENV" hb --agent-state > "$HOME/light.out"; rc=$?
+[ "$rc" = 0 ] && [ "$(JQ 'd["written"]' < "$AS")" -gt "$w0" ] && ok "(d) the second light run rewrites agent-state.json (written moves)" || bad "light run 2 rc=$rc written $w0 -> $(JQ 'd["written"]' < "$AS")"
+[ "$(sums)" = "$before" ] && [ -n "$before" ] && ok "(c) machine.json, sessions.json and machines.json: same bytes, same mtime after a light run" || bad "files changed: $before | $(sums)"
+[ "$(ncalls claude)" = "$c0" ] && [ "$(ncalls ssh)" = "$s0" ] && [ "$(ncalls git)" = "$g0" ] && [ "$(ncalls mpost)" = "$m0" ] && ok "(a)(b)(c) no claude, ssh, git or machines-post call in the second light run" || bad "calls grew"
+[ "$(cat "$LASTF")" = 1 ] && [ "$(stat -c %Y "$LASTF")" = 1767225600 ] && ok "(e) the last-run stamp keeps its content and mtime" || bad "last stamp touched: $(cat "$LASTF") $(stat -c %Y "$LASTF")"
+# (f) the same lock as a full run: another process holds salamander-heartbeat.lock; the light run waits, then runs
+rm -f "${AS:?}"; : > "$HOME/lock.out"
+( exec 9>>"$LOCKF"; flock -x 9; sleep 2 ) & lkp=$!
+sleep 0.5
+( HBENV="$LBENV" hb --agent-state > "$HOME/lock.out" ) & hbp=$!
+sleep 1.0
+[ ! -e "$AS" ] && [ ! -s "$HOME/lock.out" ] && kill -0 "$hbp" 2>/dev/null && ok "(f) while the heartbeat lock is held, the light run waits (nothing written, still running)" || bad "(f) the light run did not wait: $(ls "$LIVE/q" | tr '\n' ' ')"
+wait "$lkp"; wait "$hbp"; rc=$?
+[ "$rc" = 0 ] && [ -s "$AS" ] && has "$(cat "$HOME/lock.out")" "agent-state refreshed" && ok "(f) once the lock is free the light run goes on and writes agent-state.json" || bad "(f) after the lock: rc=$rc $(cat "$HOME/lock.out")"
+
 [ "$fail" = 0 ] && echo "agentstate: pass" || echo "agentstate: FAIL"
 exit $fail

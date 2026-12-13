@@ -352,7 +352,7 @@ local and unchanged; stackshot gets a **copy** with the fields it needs, and sal
 
 ### The published file: `session-registry.json`
 
-The heartbeat (`lib/heartbeat.sh`, the 5-minute timer) writes `$SALA_HEARTBEAT_STATE_DIR/<letter>/session-registry.json` for **its own
+The heartbeat (`lib/heartbeat.sh`, the 5-minute timer; the light `heartbeat --agent-state` after a subagent ends writes it too) writes `$SALA_HEARTBEAT_STATE_DIR/<letter>/session-registry.json` for **its own
 box** (the writer's letter, beside `machine.json` and `sessions.json`). It is built from this box's `sessions.json` by
 `export_doc()` in `lib/sessions.py`:
 
@@ -371,7 +371,7 @@ box** (the writer's letter, beside `machine.json` and `sessions.json`). It is bu
   `role` is `front` or `back`, `null` where nothing was recorded; `lane`, `model`, `effort`, `cwd`, `retired_at` are `null` when empty.
 - **Retired rows stay** (`state: "retired"`), so an old id still resolves. Rows are ordered by `created`.
 - **`written` is refreshed on every heartbeat run**, even when no row changed. A reader tells a dead heartbeat from a quiet fleet by
-  `written` being old; a file whose `written` is more than a few heartbeat intervals (the timer is 5 minutes) old is stale. The write is
+  `written` being old; a file whose `written` is more than a few heartbeat intervals (the timer is 5 minutes; `agent-state.json` is refreshed more often, see `docs/heartbeat-store.md`) old is stale. The write is
   atomic (temp file, then replace). The two older files still change only when a fact does; this one differs on purpose.
 - **The reading rule for transcript ids**: to find the session of a conversation, scan `transcripts[].id` of every row; the **last**
   entry of a row is its current conversation. A transcript id can in principle sit on two rows (a fork, an import); a reader must treat

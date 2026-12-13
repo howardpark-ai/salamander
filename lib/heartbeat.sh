@@ -14,6 +14,8 @@
 #   salamander heartbeat --no-push    sweep, write + commit only
 #   salamander heartbeat --dry-run    sweep and print every document, touch nothing
 #   salamander heartbeat --check      0 when the last run is younger than SALA_HEARTBEAT_STALE seconds
+#   salamander heartbeat --agent-state   the light run: this box's registry and agent-state.json, written and posted; no sweep, no `claude --version`, no other file, no git, the last-run stamp left alone
+#                                     (the SubagentStop hook starts it a few seconds after a subagent ends, lib/hook.sh; the same lock as a full run)
 #
 # Contract of the two files (the board app; readers as listed below):
 #   machine.json   READERS: sala itself (`fleet_ssh` and `claude`: fleet_awake in lib/watch.sh, lib/update.sh, lib/settings-apply.sh).
@@ -58,7 +60,7 @@
 #                  live or sleeping row of the session registry; the keys are named once, in lib/agentstate.py (ENTRY_KEYS). state = busy when the pane is in a turn or a subagent applies, idle when
 #                  the pane is idle, shell or asleep and none does, unknown when the subagents or the pane cannot be read (never idle). `subagents` is stackshot's own
 #                  `running(session, roots, now)` (stackshot/audit/subagent_tie.py), imported from its checkout (SALA_STACKSHOT_CHECKOUT), never reimplemented; a brief is cut to 2048 bytes.
-#                  Rewritten on EVERY run (`written`), atomically, and NEVER into the store repo (a brief is free text). Then posted: SALA_AGENT_STATE_POST_CMD (default `client.py post agent-state --file <path>`,
+#                  Rewritten on EVERY run (`written`; the timer's every 5 minutes, and `--agent-state` a few seconds after a subagent ends), atomically, and NEVER into the store repo (a brief is free text). Then posted: SALA_AGENT_STATE_POST_CMD (default `client.py post agent-state --file <path>`,
 #                  with the machine token: never through lib/stackshot_form.py, and with STACKSHOT_CLIENT_PASS unset, since a pass opens only the New session form's calls), at most SALA_AGENT_STATE_TIMEOUT seconds; a failure is one line per five minutes in salamander-agent-state.log, never a failed heartbeat. A run
 #                  whose import of stackshot's module fails writes nothing new (the last good file stays). SALA_AGENT_STATE=off skips both. docs/stackshot-contracts.md interface 38: tell
 #                  the board's main session BEFORE changing it.
@@ -70,7 +72,7 @@
 #                  salamander-machines.log and never a failed heartbeat. A list with no machine in it is neither written nor posted. SALA_MACHINES_POST=off skips both. docs/stackshot-contracts.md interface 39: tell the board's main session BEFORE changing it.
 #
 # Portability: plain bash + python3 + git on the writer; a swept box needs only ssh and a POSIX shell (Linux or macOS) — no
-# salamander, git or python there. Schedule it on the writer: systemd/sala-heartbeat.timer (every 5 min) or
+# salamander, git or python there. Schedule it on the writer: systemd/sala-heartbeat.timer (every 5 min; the SubagentStop hook adds `--agent-state` runs) or
 # launchd/ai.salamander.heartbeat.plist. The Windows side of the sweep (a PowerShell payload, the hub and stackshot pulls, the
 # registry-age fallback SALA_HEARTBEAT_WIN_TTL) was retired with Thu Oct 15th 2026, sala off Windows; the key
 # is ignored where a config still sets it.
@@ -109,8 +111,8 @@ fi
 
 mode=run
 case "${1:-}" in
-    '') ;; --no-push) mode=nopush ;; --dry-run) mode=dry ;; --check) mode=check ;;
-    *) die "usage: salamander heartbeat [--no-push|--dry-run|--check]" ;;
+    '') ;; --no-push) mode=nopush ;; --dry-run) mode=dry ;; --check) mode=check ;; --agent-state) mode=agentstate ;;
+    *) die "usage: salamander heartbeat [--no-push|--dry-run|--check|--agent-state]" ;;
 esac
 [ -n "$SALA_HEARTBEAT_REPO$SALA_HEARTBEAT_STATE_DIR" ] || { echo "heartbeat: SALA_HEARTBEAT_STATE_DIR and SALA_HEARTBEAT_REPO not set — nothing to publish to"; [ "$mode" = check ] && exit 1; exit 0; }
 state="${SALA_HEARTBEAT_STATE_DIR/#\~/$HOME}"
@@ -150,7 +152,7 @@ if [ "$mode" != dry ] && command -v flock >/dev/null 2>&1 && [ -z "${SALA_HEARTB
     mkdir -p "$SALA_LOG_DIR"; exec flock -w 120 "$SALA_LOG_DIR/salamander-heartbeat.lock" "$SALA_BIN" heartbeat "$@"
 fi
 
-cver=$("$SALA_CLAUDE" --version 2>/dev/null | awk '{print $1; exit}')
+cver=""; [ "$mode" = agentstate ] || cver=$("$SALA_CLAUDE" --version 2>/dev/null | awk '{print $1; exit}')
 now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 # FLEET SWEEP: the box that drives the fleet (SALA_FLEET_HOSTS set) collects the other boxes'
 # facts itself, over the same ssh round-trip that is the fleet's liveness signal: CLI version and live sessions
@@ -166,7 +168,7 @@ REMOTE_SH='c=$(command -v claude || echo "$HOME/.local/bin/claude"); echo "V:$("
 for f in "$HOME"/.claude/sessions/*.json; do [ -r "$f" ] || continue; p=${f##*/}; p=${p%.json}
   kill -0 "$p" 2>/dev/null && a=1 || a=0; printf "S:%s|%s|%s\n" "$p" "$a" "$(tr "\n" " " < "$f")"; done'
 fdir=""
-if [ -n "${SALA_FLEET_HOSTS:-}" ]; then
+if [ -n "${SALA_FLEET_HOSTS:-}" ] && [ "$mode" != agentstate ]; then
     # WRITE GUARD (/tmp over quota failed these writes): a probe's status is written only after
     # its output is, and a host with no status file means a write failed — the run then stops before it publishes, so a
     # write failure never reads as a box gone offline or a box with no sessions
@@ -275,7 +277,7 @@ def publish_agent_state(letter, doc, panes):
         import importlib.util
         sp = importlib.util.spec_from_file_location("sala_agentstate", E["HB_AS_PY"])
         mod = importlib.util.module_from_spec(sp); sp.loader.exec_module(mod)
-        line = mod.publish(E, letter, list((doc.get("sessions") or {}).values()), panes, E["HB_MODE"])
+        line = mod.publish(E, letter, list((doc.get("sessions") or {}).values()), panes, "run" if E["HB_MODE"] == "agentstate" else E["HB_MODE"])
     except Exception as e:
         print("heartbeat: agent-state not published (%s)" % e.__class__.__name__, file=sys.stderr); return
     if line and dry: print("== " + line, file=sys.stderr)
@@ -350,6 +352,12 @@ if sd and os.path.isdir(sd):
         sess[u] = dict(row({"name": nm}, E["HB_LETTER"], E["HB_URL_TPL"]), sleeping=t)
         rn = renames.get(u)
         if rn and rn.get("to") == nm: sess[u]["previous_name"] = rn.get("from", ""); sess[u]["renamed_at"] = rn.get("at", "")
+
+# ── --agent-state: the light refresh (the SubagentStop hook, lib/hook.sh): this box's registry and agent-state.json, written and posted, and nothing else —
+# no sweep, no machine.json or sessions.json, no machines post, no git. The shell below the python prints its one line and stops.
+if E["HB_MODE"] == "agentstate":
+    publish_agent_state(E["HB_LETTER"], publish_registry(E["HB_LETTER"]), panes)
+    print(json.dumps({"changed": [], "n": len(sess), "fleet": []})); sys.exit(0)
 
 # ── the fleet
 letters = {}; row_retired = set()   # row_retired: the names whose row says `retired` in column 4
@@ -428,6 +436,7 @@ PY
 ) || die "heartbeat: python3 failed"
 [ -n "$fdir" ] && rm -rf "${fdir:?}"
 [ "$mode" = dry ] && exit 0
+[ "$mode" = agentstate ] && { echo "heartbeat($letter): $name agent-state refreshed"; exit 0; }   # not a run of the sweep: the last-run stamp (--check) stays the timer's
 date +%s > "$SALA_LOG_DIR/salamander-heartbeat.last" 2>/dev/null
 
 changed=$(python3 -c 'import json,sys,os; d=json.loads(sys.argv[1]); print("\n".join(os.path.relpath(p, sys.argv[2]) for p in d["changed"]))' "$report" "${repo:-/}")

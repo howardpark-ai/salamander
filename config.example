@@ -352,6 +352,11 @@
 #SALA_SUBAGENT_CLEANUP=on        # the SubagentStop hook (`sala hook subagent-stop`): once a subagent has handed back, SIGTERM the background shells
                                  #   it started and left running under the pane's claude (they hold the pane's relaunch for as long as they run), each one
                                  #   logged in ~/.claude/salamander-subagent.log. Needs the hook in settings.json (SubagentStop, matcher "*"). off or 0 = nothing
+#SALA_HEARTBEAT_ON_SUBAGENT_STOP=on   # the same hook also asks for a quick refresh of the board's agent status a few seconds after a subagent ends
+                                 #   (`sala heartbeat --agent-state`: agent-state.json written and posted, no fleet sweep, no git), instead of waiting for the
+                                 #   5-minute heartbeat; endings close together merge into one run, at most one run per 15 s, one line per run in
+                                 #   ~/.claude/salamander-heartbeat.log. Only where SALA_HEARTBEAT_STATE_DIR is set. SALA_SUBAGENT_CLEANUP=off does not turn it off. off or 0 = the timer's run alone
+#SALA_HEARTBEAT_AFTER_DELAY=3    # seconds without another ending before that refresh runs (at most 30 s in all); the tests set it low
 #SALA_PERMISSION_APPROVE=on      # the PermissionRequest hook (`sala hook permission-request`; docs/permission-hook.md): approve a permission prompt at once and
                                  #   leave the dialog (and the instant alert D) for a question to a person, the settings / CLAUDE.md / rulebook / hooks surface,
                                  #   credentials and plan mode. Needs the hook in settings.json (PermissionRequest, matcher "*"); every decision is one line
