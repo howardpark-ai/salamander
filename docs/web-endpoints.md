@@ -35,6 +35,10 @@ none itself):
                                   configured chat session (never named by the body) in <sala state>/chat-rendered.log. 404 with no chat session, 400 for a bad
                                   body, 413 too large, 429 over 60 reports a minute, 403 cross-origin, 415 without application/json
   POST /api/chat/press            a press on the answer-ready line (chatcausal.py): {"uuid"} of the held reply; it draws at the bottom of the chat and sends the session nothing
+  GET  /api/chat/ready?uuid=      what a held reply answered (chatrecord.ready_items): the reply's delivery event in the chat record, the inbox messages it addressed ->
+                                  {uuid, session, items: [{id, text, ts, src, frm}], no_addresses}; `ts` is the received time (epoch ms), `text` is cut to 800 characters with
+                                  an ellipsis, `session` says whether the chat session exists now (a sleeping or dead one counts). Read-only, sends nothing. 404 with no chat
+                                  session or no such reply, 400 for a bad uuid
   GET  /api/chat/thread           the chat session's own thread (chatthread.py, whose docstring is the rule): the owner's messages and the replies to them and
                                   nothing else, ?n=200 with at most one of ?before=, ?after= and ?around= as the transcript route takes them (400 on a bad one)
                                   -> {session, messages, offset, before, start, busy, cards} (an older, newer or around page carries that read's own paging

@@ -204,6 +204,45 @@ def pending(root: Path, now_ms: int, days: int = PENDING_DAYS, zone=None) -> lis
     return out
 
 
+READY_DAYS = 30            # how many days back `ready_items` looks for a reply's delivery event (a reply the panel still lists is far younger)
+
+
+def ready_items(root: Path, reply_uuid: str, now_ms: int, back: int = READY_DAYS, zone=None) -> "list[dict] | None":
+    """The messages the reply `reply_uuid` answered, as [{id, text, ts, src, frm}] oldest first: `text` is cut to PENDING_TEXT_MAX characters with an ellipsis
+    marker, `ts` is the time it was received (epoch ms). None when the record holds no delivery event `d:<reply_uuid>` in the last `back` days; [] when that
+    delivery addresses nothing (a reply with no marker has no original). An addressed id the record does not hold is left out. Reads the day files newest
+    first and stops at the one that holds the delivery (an addressed message is that day's or an older one's), so a recent reply costs one or two files."""
+    want = f"d:{reply_uuid}"
+    first = day_of(now_ms - max(1, back) * DAY_MS, zone)
+    last = day_of(now_ms, zone)
+    delivery = None
+    found: dict[str, dict] = {}
+    for day in reversed([d for d in days(root) if first <= d <= last]):
+        evs = _read(_dir(root) / f"{day}.jsonl")
+        for e in evs:
+            if e["kind"] == "inbox_in":
+                found.setdefault(e["id"], e)
+            elif e["kind"] == "delivery" and e["id"] == want and delivery is None:
+                delivery = e
+        if delivery is not None:
+            ids = [i for i in (delivery.get("addresses") or []) if isinstance(i, str)]
+            if all(i in found for i in ids):
+                break
+    if delivery is None:
+        return None
+    out = []
+    for i in dict.fromkeys(i for i in (delivery.get("addresses") or []) if isinstance(i, str)):
+        e = found.get(i)
+        if e is None:
+            continue
+        text = str(e.get("text") or "")
+        if len(text) > PENDING_TEXT_MAX:
+            text = text[:PENDING_TEXT_MAX] + "\u2026"
+        out.append({"id": e["id"], "text": text, "ts": e["ts"], "src": e.get("src") or "", "frm": e.get("frm") or ""})
+    out.sort(key=lambda x: x["ts"])
+    return out
+
+
 BACKFILL_DAYS = 7
 
 
