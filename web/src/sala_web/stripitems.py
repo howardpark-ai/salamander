@@ -7,7 +7,7 @@ owner's files: reports, fyi and questions file none); `replies` is stripproject.
 An item is a row, whoever holds it:
 
   open   a "working" row: text (the item's subject), `mover` (who holds it), `progress` (its newest step line, left out when there is none), `sent` (when it was
-         asked), `at` (when its progress was written, else when it was asked) and `item` {id, url}, the link of its title
+         asked), `at` (when its progress was written, else when it was asked) and `item` {id, url}, the link of its title (and `ref`, the id again, for an item of another board, so the page reads it there)
   done   (inside the server's window) a "closed" row, the finished row the panel already draws: `progress` is the outcome, `at` when it was done. A done item whose
          reply the chat has drawn has no row: an answered message has none (the same rule as for a line of the transcript, stripsource.py)
 
@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import time
 
+from . import itemref as IR
 from . import stripproject as SP
 from .stripsource import ROWS_MAX
 
@@ -41,7 +42,7 @@ def _row(it: dict) -> dict:
     note = it.get("outcome") if done else it.get("progress")
     return {"text": it["title"], "state": CLOSED if done else WORKING, "why": "", **({"at": int(at)} if at else {}), **({"sent": int(sent)} if sent else {}),
             **({"mover": it["mover"]} if it.get("mover") else {}), **({"progress": note} if note else {}),
-            "item": {"id": it["id"], "url": it.get("url", "")}}
+            "item": {"id": it["id"], "url": it.get("url", ""), **IR.other_board_ref(it["id"])}}
 
 
 def merge(computed: list[dict], links: list, items: list[dict], replies: dict, now: float | None = None) -> list[dict]:
