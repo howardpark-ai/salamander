@@ -478,3 +478,36 @@ def test_the_chat_sessions_stream_sends_the_thread_and_then_the_lines_that_come_
 def whole_from(path):
     msgs, cursor, _end, _kp = CK.read_tail_page(path, SID, OWNER, 10_000)
     return cursor, msgs
+
+
+# ── the addressed marker is never drawn ──────────────────────────────────────
+MARK = "<!-- addressed: i:u1,i:u2 -->"
+
+
+def shown_reply(tmp_path, text, **kw):
+    _, msgs = whole(tmp_path, [human("Any news?", 1), assistant(text, 2)], **kw)
+    return texts(msgs[-1])
+
+
+def test_a_trailing_addressed_marker_is_taken_off_the_shown_reply(tmp_path):
+    assert shown_reply(tmp_path, "The deck is ready.\n\n" + MARK + "  \n") == "The deck is ready."
+    assert shown_reply(tmp_path, "[for Rowan] The deck is ready.\n" + MARK) == "The deck is ready."
+
+
+def test_a_marker_in_the_middle_or_a_reply_with_none_is_unchanged(tmp_path):
+    mid = "Write " + MARK + " at the end of a reply."
+    assert shown_reply(tmp_path, mid) == mid
+    assert shown_reply(tmp_path, "The deck is ready.\n") == "The deck is ready."
+    assert shown_reply(tmp_path, "Odd <!-- addressed: u1 -->") == "Odd <!-- addressed: u1 -->"      # malformed: kept
+
+
+def test_the_plain_read_does_not_draw_the_marker_either(tmp_path):
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, [human("Any news?", 1), assistant("Done.\n" + MARK, 2)])
+    msgs, _c, _e, _kp = CK.read_tail_page(p, SID, OWNER, 10_000, plain=True)
+    assert texts(msgs[-1]) == "Done." and MARK not in json.dumps(msgs)
+
+
+def test_the_text_the_other_surfaces_read_has_no_marker():
+    assert CT.unlabeled("[answer] Done.\n" + MARK) == "Done."
+    assert CT.unlabeled("Plain words.") == "Plain words."

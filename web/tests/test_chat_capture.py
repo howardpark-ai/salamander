@@ -289,3 +289,87 @@ def test_no_read_route_imports_the_capture():
     src = Path(CC.__file__).parent
     users = sorted(p.name for p in src.glob("*.py") if p.name != "chatcapture.py" and ("import chatcapture" in p.read_text() or "chatcapture import" in p.read_text()))
     assert users == ["app.py"]
+
+
+# ── deliveries from a reply that ends with an addressed marker ───────────────
+def mark(*ids):
+    return "<!-- addressed: " + ",".join(ids) + " -->"
+
+
+def deliveries(root):
+    return [e for e in record(root) if e["kind"] == "delivery"]
+
+
+def test_a_marked_reply_is_a_delivery_of_the_known_ids_only(tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(tmp_path)
+    w.tick(t, ZONE)
+    put(t, [peer("p1", "the build is red", NOW), peer("p2", "the deck is late", NOW + MIN),
+            reply("r1", "Both looked at.\n\n" + mark("i:p1", "i:ghost", "i:p2"), NOW + 2 * MIN)])
+    w.tick(t, ZONE)
+    (d,) = deliveries(tmp_path)
+    assert (d["id"], d["ts"], d["addresses"], d["text"]) == ("d:r1", NOW + 2 * MIN, ["i:p1", "i:p2"], "Both looked at.")
+    assert [e["id"] for e in RC.unaddressed_inbox(record(tmp_path))] == []
+
+
+def test_a_marker_naming_no_known_id_or_not_at_the_end_writes_nothing(tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(tmp_path)
+    w.tick(t, ZONE)
+    put(t, [peer("p1", "note", NOW), reply("r1", "Done " + mark("i:ghost"), NOW + MIN), reply("r2", mark("i:p1") + " and more", NOW + 2 * MIN),
+            reply("r3", "no marker", NOW + 3 * MIN)])
+    w.tick(t, ZONE)
+    assert deliveries(tmp_path) == []
+
+
+def test_a_reply_that_is_not_final_writes_no_delivery(tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(tmp_path)
+    w.tick(t, ZONE)
+    mid = reply("r1", "working\n" + mark("i:p1"), NOW + MIN)
+    mid["message"]["stop_reason"] = "tool_use"
+    put(t, [peer("p1", "note", NOW), mid])
+    w.tick(t, ZONE)
+    assert deliveries(tmp_path) == []
+
+
+def test_a_known_id_from_an_earlier_tick_counts(tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(tmp_path)
+    w.tick(t, ZONE)
+    put(t, [peer("p1", "note", NOW)])
+    w.tick(t, ZONE)
+    put(t, [reply("r1", "ok " + "\n" + mark("i:p1"), NOW + MIN)])
+    w.tick(t, ZONE)
+    assert [d["addresses"] for d in deliveries(tmp_path)] == [["i:p1"]]
+
+
+def test_a_catch_up_after_the_steps_does_not_double_write_a_delivery(tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(tmp_path)
+    w.tick(t, ZONE)
+    put(t, [peer("p1", "note", NOW), reply("r1", "ok\n" + mark("i:p1"), NOW + MIN)])
+    w.tick(t, ZONE)
+    before = record(tmp_path)
+    again = watcher(tmp_path)                       # a restart: its first tick is a catch-up over the whole file
+    assert again.tick(t, ZONE) == 0
+    assert record(tmp_path) == before and len(deliveries(tmp_path)) == 1
+
+
+def test_the_catch_up_alone_writes_the_delivery(tmp_path):
+    t = tmp_path / "t.jsonl"
+    put(t, [human("h1", "hello", NOW), peer("p1", "note", NOW + MIN), reply("r1", "ok\n" + mark("i:p1", "i:ghost"), NOW + 2 * MIN)], "w")
+    watcher(tmp_path).tick(t, ZONE)
+    (d,) = deliveries(tmp_path)
+    assert (d["id"], d["addresses"]) == ("d:r1", ["i:p1"])
+
+
+def test_a_long_reply_keeps_its_marker_at_the_end(tmp_path):
+    long = "word " * (CT.TEXT_MAX // 5 + 100)
+    (d,) = [e for e in CC.events_of([reply("r1", long + mark("i:p1"), NOW)]) if e["kind"] == "delivery"]
+    assert d["addresses"] == ["i:p1"]

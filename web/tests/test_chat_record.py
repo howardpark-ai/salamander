@@ -227,3 +227,62 @@ def test_the_command_replays_a_day_and_backfills_dry_by_default(tmp_path, source
     assert "wrote " in capsys.readouterr().out and RC.days(root)
     assert RC.main(["--root", str(root), "replay", RC.day_of(at(0), ZONE)]) == 0
     assert "second prompt" in capsys.readouterr().out
+
+
+# ── pending ──────────────────────────────────────────────────────────────────
+def test_pending_lists_the_unaddressed_items_oldest_first_with_the_text_capped(tmp_path):
+    long = "x" * (RC.PENDING_TEXT_MAX + 5)
+    RC.append(tmp_path, [ev("inbox_in", "i:b", 5, "second", src="session", frm="pal"), ev("inbox_in", "i:a", 1, "first", src="board", frm="desk"),
+                         ev("inbox_in", "i:c", 9, long, src="task", frm=""), ev("inbox_in", "i:done", 2, "answered"),
+                         ev("delivery", "d:1", 10, addresses=["i:done"])], ZONE)
+    got = RC.pending(tmp_path, at(20), zone=ZONE)
+    assert [i["id"] for i in got] == ["i:a", "i:b", "i:c"]
+    assert got[0] == {"id": "i:a", "ts": at(1), "age_s": 19 * 60, "src": "board", "frm": "desk", "text": "first", "truncated": False}
+    assert got[2]["text"] == "x" * RC.PENDING_TEXT_MAX and got[2]["truncated"] is True
+    assert got[1]["truncated"] is False
+
+
+def test_pending_keeps_to_the_days_asked_for(tmp_path):
+    RC.append(tmp_path, [RC.event("inbox_in", "i:old", NOW - 8 * DAY, "old"), RC.event("inbox_in", "i:new", NOW - DAY, "new")], ZONE)
+    assert [i["id"] for i in RC.pending(tmp_path, NOW, zone=ZONE)] == ["i:new"]
+    assert [i["id"] for i in RC.pending(tmp_path, NOW, days=10, zone=ZONE)] == ["i:old", "i:new"]
+    assert RC.pending(tmp_path / "none", NOW) == []
+
+
+def test_the_pending_verb_prints_json(tmp_path, capsys):
+    RC.append(tmp_path, [ev("inbox_in", "i:a", 1, "first", src="board", frm="desk")], ZONE)
+    assert RC.main(["--root", str(tmp_path), "pending", "--now", str(at(2))]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["now_ms"] == at(2) and [i["id"] for i in out["items"]] == ["i:a"] and out["items"][0]["age_s"] == 60
+
+
+# ── parse_addressed ──────────────────────────────────────────────────────────
+@pytest.mark.parametrize("text, want", [
+    ("Done.\n<!-- addressed: i:u1 -->", ["i:u1"]),
+    ("Done.\n<!-- addressed: i:u1,i:u2 -->  \n\n", ["i:u1", "i:u2"]),
+    ("Done. <!--addressed:i:a-1 , i:b.2-->", ["i:a-1", "i:b.2"]),
+    ("<!-- addressed: i:u1,i:u1 -->", ["i:u1"]),
+    ("<!-- addressed: i:u1 --> and then more words", []),
+    ("<!-- addressed: i:u1 -->\nmore", []),
+    ("<!-- addressed: i:u1 --> <!-- note -->", []),
+    ("Done.\n<!-- addressed: -->", []),
+    ("Done.\n<!-- addressed: u1 -->", []),
+    ("Done.\n<!-- addressed: i:u1,u2 -->", []),
+    ("Done.\n<!-- addressed: i:u1", []),
+    ("Done.", []),
+    ("", []),
+])
+def test_parse_addressed_reads_only_a_well_formed_marker_at_the_end(text, want):
+    assert RC.parse_addressed(text) == want
+
+
+# ── backfill keeps sent as the live capture does ─────────────────────────────
+def test_backfill_keeps_a_distinct_sent_time(tmp_path):
+    q = {"type": "attachment", "uuid": "q1", "timestamp": iso(at(1)),
+         "attachment": {"type": "queued_command", "prompt": "a note", "origin": {"kind": "peer"}, "isMeta": True, "delivery_id": "dlv"}}
+    took = {"type": "queue-operation", "operation": "remove", "reason": "absorbed_mid_turn", "deliveryId": "dlv", "timestamp": iso(at(5))}
+    t = tmp_path / "t.jsonl"
+    t.write_text("".join(json.dumps(d) + "\n" for d in [took, q, peer("n-1", "[from: pal] plain note", at(6))]))
+    got = {e["id"]: e for e in RC.backfill(t, [], NOW + DAY)}
+    assert (got["i:q1"]["ts"], got["i:q1"]["sent"]) == (at(5), at(1))
+    assert "sent" not in got["i:n-1"]
