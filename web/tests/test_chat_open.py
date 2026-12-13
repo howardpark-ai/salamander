@@ -34,7 +34,7 @@ from sala_web import outbox as OB
 from sala_web import sessions as S
 from sala_web import transcript as TR
 from sala_web import tz as TZ
-from test_chat_press import W, call, shifted, two_rows_held
+from helpers_chat_held import W, call, shifted, two_rows_held
 from test_strip_facts import assistant, say, user, write
 
 MIN = 60_000
@@ -261,7 +261,7 @@ def test_a_double_click_with_the_superseded_log_lost_is_still_one_outbox_entry(l
 
 def test_a_pressed_reply_is_again_and_a_reply_not_held_is_404(live):
     live["put"](two_rows_held(), drawn=["a3"])
-    assert call(live["url"] + "/api/chat/press", {"uuid": "rA2"})[0] == 200
+    CC.press(live["state"], ["rA2"])                                                   # the press log is still read; the route that wrote it is gone
     code, doc = open_(live)
     assert code == 200 and doc["again"] is True and outbox(live) == [] and not (live["state"] / CS.FILE).exists()
     code, doc = open_(live, "a3")
@@ -286,7 +286,6 @@ def test_the_route_answers_404_with_no_chat_session_and_429_over_its_own_cap(liv
     for _ in range(60):
         assert call(url, {"uuid": "a3"})[0] == 404
     assert call(url, {"uuid": "a3"})[0] == 429
-    assert call(live["url"] + "/api/chat/press", {"uuid": "a3"})[0] == 404           # the press has its own bucket
     monkeypatch.delenv("SALA_CHAT_SESSION")
     assert call(url, {"uuid": "rA2"})[0] == 404
 

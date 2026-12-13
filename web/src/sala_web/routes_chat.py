@@ -1,4 +1,4 @@
-"""The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/thread, POST /api/chat/rendered, POST /api/chat/press, POST /api/chat/open and GET /api/chat/ready.
+"""The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/thread, POST /api/chat/rendered, POST /api/chat/open and GET /api/chat/ready.
 
 `routes(st, settings, live_and_sleeping, chat_doc, enqueue)` takes the shared state as `st`. `live_and_sleeping`, `chat_doc` and `enqueue` (the outbox helper the typed
 prompt route uses) are helpers of create_app that stay there. The handlers moved word for word; the route order in create_app is unchanged (app.py splats this list where the three Route lines were).
@@ -73,63 +73,10 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
             return _err(500, "the log could not be written")
         return JSONResponse({"ok": True, "written": n})
 
-    async def api_chat_press(request: Request) -> Response:
-        # a press on the answer-ready line (chatcausal.py, HOLD AND PRESS): the held reply it names is drawn at the bottom of the chat. Nothing is sent to the session, and
-        # nothing here says the reply was delivered: the page's own report (POST /api/chat/rendered) does. Same guards as the report. The session is the configured one.
-        if _cross_origin(request):
-            return _err(403, "cross-origin request refused")
-        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
-            return _err(415, "chat/press takes application/json")
-        raw = bytearray()
-        async for chunk in request.stream():
-            raw += chunk
-            if len(raw) > 4096:
-                return _err(413, "body too large")
-        try:
-            body = json.loads(raw)
-        except (ValueError, RecursionError):
-            return _err(400, "body must be JSON")
-        uuid = body.get("uuid") if isinstance(body, dict) else None
-        if not isinstance(uuid, str) or not RN.ID_RE.fullmatch(uuid):
-            return _err(400, "uuid is the id of the held reply")
-        name = chat_session()
-        if not name:
-            return _err(404, "no chat session is set")
-        if not st.press_rate.take():
-            return _err(429, "too many presses; try again in a minute")
-        rows = await run_in_threadpool(live_and_sleeping)
-        sess = next((x for x in rows if x.name == name), None)     # a sleeping or dead session is found too: a press reads the transcript, never the process
-        path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
-        owner = owner_name()
-
-        def work() -> tuple[int, dict]:
-            if uuid in CC.pressed(settings.sala_state_dir):
-                return 200, {"ok": True, "pressed": uuid, "again": True}      # pressed already; drawn once the page reports it
-            queue = CC.held(path, owner, settings.sala_state_dir)
-            first = DQ.head(queue)
-            if not any(uuid in g for g in queue):
-                # not held: a reply the chat draws by another rule (the owner's mark, his own turn, a digest his next message released) that the panel still lists
-                # as written and not drawn is pressable too: the thread pins it at the bottom (chatthread._pins). Any other uuid is told as it was.
-                owed = SS.owed(sess, settings.projects_dir, settings.sala_state_dir, time.time(), st.thread_cache.setdefault("owed", {}), CC._FACTS, CC._LOCK)
-                if uuid in owed and uuid in CC.drawable(path, owner, settings.sala_state_dir):
-                    CC.press(settings.sala_state_dir, [uuid])
-                    return 200, {"ok": True, "pressed": uuid}
-                return 404, {"ok": False, "error": "that reply is not held (it was drawn, or it never was)"}
-            if uuid not in first:
-                return 409, {"ok": False, "error": "an older reply is held first", "oldest": sorted(first)[0]}
-            CC.press(settings.sala_state_dir, first)
-            return 200, {"ok": True, "pressed": uuid}
-
-        try:
-            code, doc = await run_in_threadpool(work)
-        except OSError:
-            return _err(500, "the press could not be written")
-        return JSONResponse(doc, status_code=code, headers={"Cache-Control": "no-store"})
-
     async def api_chat_open(request: Request) -> Response:
         # a click on the head "Reply ready" row (chatopen.py): the chat session is asked to write the answer fresh from the chat record. With a live session one prompt is
         # typed through the outbox (the typed-prompt route's helper, one turn for one reply: the cid is fixed) and the held reply is superseded (chatsuperseded.py); with a
-        # sleeping, dead or missing session nothing is sent or superseded and the answer is the ready route's body, for the page to draw. Same guards as the press.
+        # sleeping, dead or missing session nothing is sent or superseded and the answer is the ready route's body, for the page to draw. Same guards as the report.
         if _cross_origin(request):
             return _err(403, "cross-origin request refused")
         if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
@@ -197,7 +144,7 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
     async def api_chat_ready(request: Request) -> Response:
         # what a "Reply ready" row's reply answered, read from the chat record (chatrecord.ready_items): read-only, nothing is sent and nothing is written. The
         # record's text is returned as data (the page sets it as text). The session is the configured one; `session` says whether it exists now (a sleeping or
-        # dead one counts, as in the press).
+        # dead one counts, as in the open route).
         uuid = request.query_params.get("uuid")
         if not isinstance(uuid, str) or not RN.ID_RE.fullmatch(uuid):
             return _err(400, "uuid is the id of the reply")
@@ -273,7 +220,6 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         Route("/api/chat", api_chat),
         Route("/api/chat/thread", api_chat_thread),
         Route("/api/chat/rendered", api_chat_rendered, methods=["POST"]),
-        Route("/api/chat/press", api_chat_press, methods=["POST"]),
         Route("/api/chat/open", api_chat_open, methods=["POST"]),
         Route("/api/chat/ready", api_chat_ready, methods=["GET"]),
     ]

@@ -1,13 +1,12 @@
-"""Hold and press (`chatcausal.held`, `chatcausal.press`, POST /api/chat/press, the answer-ready line of the strip), on made-up transcripts.
+"""Hold and press (`chatcausal.held`, `chatcausal.press`, the answer-ready line of the strip), on made-up transcripts. The click on that line is POST /api/chat/open
+(test_chat_open.py); the old POST /api/chat/press route is gone and `press` is kept only to build a pressed state here.
 
 Held here:
   - the panel is always computed and the causal rule always on: an answer that is free to draw is drawn with no setting to turn on, and has no row;
-  - a held reply stays out of the chat, the panel says answer-ready with the reply's first words and its uuid, and a press asks the chat session to write the reply again (POST /api/chat/open)
-    without a byte added to the session's transcript (no turn is sent) and without a line in the session's outbox;
+  - a held reply stays out of the chat, the panel says answer-ready with the reply's first words and its uuid, and a click on it asks the chat session to write the reply again (POST /api/chat/open);
   - a press is not a delivery: the line stays until the chat-rendered log names the reply, then it is gone at once;
-  - held one at a time, oldest first: the queue is in file order, only the first can be pressed (the route refuses another with 409 and names the oldest), and the
-    next becomes the first once the first is pressed; a press twice, a press of a reply that is not held (404) and the route's refusals (origin, content type, body,
-    no chat session, rate) are told;
+  - held one at a time, oldest first: the queue is in file order, only the first can be pressed, and the next becomes the first once the first is pressed;
+  - POST /api/chat/press answers 404 or 405 now (the route was removed) and writes nothing;
   - a session that is dead or asleep still has its held reply pressable (the press reads the transcript and the logs, never the process): the line does not wait for
     one (gap a);
   - the presses are kept in a log that survives a new process, is mode 600, never passes its cap, and one damaged line spoils nothing;
@@ -21,8 +20,6 @@ from __future__ import annotations
 import datetime
 import json
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -30,68 +27,15 @@ import pytest
 
 from conftest import CWD, NAME, SID as SERVED_SID
 from sala_web import chatcausal as CC
-from sala_web import chatthread as CTH
 from sala_web import deliveryqueue as DQ
 from sala_web import stripproject as SP
 from sala_web import stripsource as SSRC
 from sala_web import transcript as TR
 from test_chat_causal import ASK, OTHER, OWNER, World, handed_over, task, two_works_then_another_question
+from helpers_chat_held import HELD, W, call, held_world, shifted, two_rows_held, w  # noqa: F401  (w is the fixture)
 from test_strip_facts import T0, assistant, say, use, user, write
 
 STATIC = Path(__file__).resolve().parent.parent / "src" / "sala_web" / "static"
-HELD = "B finished, so that is the whole answer."
-
-
-class W(World):
-    """The chat's world with the press log: the thread is read as the route reads it (with the state directory)."""
-
-    def thread(self):
-        doc = CTH.answer(name=NAME, sess=self.sess, projects_dir=self.projects, owner=OWNER, n=50, before=None, around=None, after=None, host="h", cache={},
-                         state_dir=self.state)
-        return [(m["role"], " ".join(b.get("text", "") for b in m["blocks"] if b["kind"] == "text").strip()) for m in doc["messages"]
-                if m["role"] in ("user", "assistant") and m.get("blocks")]
-
-    def queue(self):
-        return CC.held(self.path, OWNER, self.state)
-
-    def press_first(self):
-        CC.press(self.state, self.queue()[0])
-
-
-@pytest.fixture
-def w(tmp_path, monkeypatch):
-    monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-such-config"))
-    CC._MEMO.clear()
-    CC._FACTS.clear()
-    CC._PRESSED.clear()
-    yield W(tmp_path)
-    CC._MEMO.clear()
-    CC._FACTS.clear()
-    CC._PRESSED.clear()
-
-
-def held_world(w):
-    """One row held: its reply (rB) written while the chat's last message is a drawn answer (a3, "Lima.")."""
-    w.lines(*two_works_then_another_question())
-    w.draw("a3", 22)
-    return w
-
-
-def two_rows_held():
-    """Two asks, two works each. Each row's last end digests in a later turn, after another question was answered: two held replies, rA2 first."""
-    return [user("h1", 0, ASK),
-            assistant("a1", 1, use("toolu_A1", "Agent", description="one", run_in_background=True), "tool_use"),
-            assistant("a1b", 1.5, use("toolu_A2", "Agent", description="two", run_in_background=True), "tool_use"),
-            assistant("a2", 3, say("Handed over.")),
-            user("h2", 4, "and also check the weekly report"),
-            assistant("b1", 5, use("toolu_B1", "Agent", description="three", run_in_background=True), "tool_use"),
-            assistant("b1b", 5.5, use("toolu_B2", "Agent", description="four", run_in_background=True), "tool_use"),
-            assistant("b2", 6, say("Handed over too.")),
-            task("nA1", 10, "toolu_A1"), assistant("rA1", 11, say("One done.")),
-            task("nB1", 12, "toolu_B1"), assistant("rB1", 13, say("Three done.")),
-            user("h3", 20, OTHER), assistant("a3", 21, say("Lima.")),
-            task("nA2", 30, "toolu_A2"), assistant("rA2", 31, say("The first ask is finished.")),
-            task("nB2", 40, "toolu_B2"), assistant("rB2", 41, say("The second ask is finished."))]
 
 
 # ---------- the panel turns the rule on (gap d) ----------
@@ -204,7 +148,7 @@ def test_the_reply_head_is_set_as_text_never_as_markup():
     assert "innerHTML" not in row and "insertAdjacentHTML" not in row
     press = app[app.index("function pressHeld("):app.index("// a row's since text, painted again")]
     assert "innerHTML" not in press and "outbox" not in press            # the page posts nothing to the outbox: the server types the one prompt
-    assert 'fetch("api/chat/open"' in press and "api/chat/press" not in press, "a press asks the open route (the press route stays on the server)"
+    assert 'fetch("api/chat/open"' in press and "api/chat/press" not in press, "a press asks the open route (the press route is gone)"
     assert "doc.session === false || (doc.no_addresses === true" in press and "r.status === 404" in press and "chat.onit.openGone" in press
     assert "u.openOrig.replaceChildren()" in press, "a taken open clears an earlier originals block"
     assert "chatView.confirming.has(key)" in press and "chatView.opening.set(" in press and "drawOriginals(doc)" in press
@@ -242,36 +186,6 @@ def test_the_strips_gate_is_the_one_functions_gate_over_the_same_cases():
 
 # ---------- the route ----------
 
-def iso(sec):
-    return datetime.datetime.fromtimestamp(sec, datetime.timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-
-
-def shifted(lines, base):
-    """`lines` (made against T0) moved so that second 0 is `base`: the route reads the clock."""
-    out = []
-    for d in lines:
-        d = json.loads(json.dumps(d))
-        old = datetime.datetime.fromisoformat(d["timestamp"].replace("Z", "+00:00")).timestamp()
-        d["timestamp"] = iso(base + (old - T0))
-        out.append(d)
-    return out
-
-
-def call(url, body=None, method="POST", headers=None):
-    data = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode()
-    req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json", **(headers or {})})
-    def parsed(raw):
-        try:
-            return json.loads(raw or b"null")
-        except ValueError:
-            return None
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return r.status, parsed(r.read())
-    except urllib.error.HTTPError as e:
-        return e.code, parsed(e.read())
-
-
 @pytest.fixture
 def live(served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
@@ -291,65 +205,16 @@ def live(served, monkeypatch):
     CC._PRESSED.clear()
 
 
-def texts(live):
-    d = call(live["url"] + "/api/chat/thread?replies=1", method="GET")[1]
-    return [" ".join(b.get("text", "") for b in m["blocks"] if b["kind"] == "text").strip() for m in d["messages"] if m.get("blocks") and m["role"] in ("user", "assistant")]
-
-
 def motion(live):
     return call(live["url"] + "/api/chat", method="GET")[1]["motion"]
 
 
-def test_the_route_presses_the_oldest_held_reply_only_and_sends_the_session_nothing(live):
+def test_the_old_press_route_is_gone(live):
     live["put"](two_rows_held(), drawn=["a3"])
-    rows = {r["answer"]: r for r in motion(live) if r["state"] == "answer-ready"}
-    assert set(rows) == {"rA2", "rB2"}
-    before = live["path"].read_bytes()
-    code, doc = call(live["url"] + "/api/chat/press", {"uuid": "rB2"})
-    assert code == 409 and doc["oldest"] == "rA2" and doc["ok"] is False
-    assert "The second ask is finished." not in texts(live)
-    code, doc = call(live["url"] + "/api/chat/press", {"uuid": "rA2"})
-    assert (code, doc["ok"]) == (200, True)
-    assert texts(live)[-1] == "The first ask is finished."
-    assert live["path"].read_bytes() == before                                       # no turn was sent
-    assert call(live["url"] + f"/api/outbox/{NAME}", method="GET")[1].get("messages") in ([], None)
-    assert {r["answer"] for r in motion(live) if r["state"] == "answer-ready"} == {"rA2", "rB2"}      # not delivered: both lines are still there
-    call(live["url"] + "/api/chat/rendered", {"items": [{"id": "rA2", "kind": "assistant", "text": "x"}]})
-    assert {r["answer"] for r in motion(live) if r["state"] == "answer-ready"} == {"rB2"}              # the page reported it: that line is gone
-    code, doc = call(live["url"] + "/api/chat/press", {"uuid": "rB2"})
-    assert code == 200 and texts(live)[-1] == "The second ask is finished."
-
-
-def test_a_second_press_is_the_same_press_and_a_reply_not_held_is_a_404(live):
-    live["put"](two_rows_held(), drawn=["a3"])
-    assert call(live["url"] + "/api/chat/press", {"uuid": "rA2"})[0] == 200
-    code, doc = call(live["url"] + "/api/chat/press", {"uuid": "rA2"})
-    assert code == 200 and doc.get("again") is True
-    code, doc = call(live["url"] + "/api/chat/press", {"uuid": "a3"})
-    assert code == 404 and doc["ok"] is False
-    assert (live["settings"].sala_state_dir / CC.PRESS_FILE).read_text().count("\n") == 1
-
-
-def test_the_route_refuses_what_is_not_a_press(live):
-    live["put"](two_rows_held(), drawn=["a3"])
-    url = live["url"] + "/api/chat/press"
-    assert call(url, {"uuid": "rA2"}, headers={"Origin": "https://elsewhere.example"})[0] == 403
-    assert call(url, b"{}", headers={"Content-Type": "text/plain"})[0] == 415
-    assert call(url, b"not json")[0] == 400
-    assert call(url, [1])[0] == 400 and call(url, {})[0] == 400 and call(url, {"uuid": 5})[0] == 400 and call(url, {"uuid": "a b"})[0] == 400
-    assert call(url, b"{\"uuid\": \"" + b"x" * 5000 + b"\"}")[0] == 413
-    assert call(url, None, method="GET")[0] in (404, 405)
-    assert not (live["settings"].sala_state_dir / CC.PRESS_FILE).exists()                # nothing was written by any of them
-
-
-def test_the_route_answers_404_with_no_chat_session_and_429_over_the_cap(live, monkeypatch):
-    live["put"](two_rows_held(), drawn=["a3"])
-    url = live["url"] + "/api/chat/press"
-    for _ in range(60):
-        assert call(url, {"uuid": "a3"})[0] == 404
-    assert call(url, {"uuid": "a3"})[0] == 429
-    monkeypatch.delenv("SALA_CHAT_SESSION")
-    assert call(url, {"uuid": "rA2"})[0] == 404
+    for uuid in ("rA2", "rB2", "a3"):
+        assert call(live["url"] + "/api/chat/press", {"uuid": uuid})[0] in (404, 405)      # the head of the queue, a later one and one not held: all the same
+    assert not (live["settings"].sala_state_dir / CC.PRESS_FILE).exists()
+    assert {r["answer"] for r in motion(live) if r["state"] == "answer-ready"} == {"rA2", "rB2"}      # nothing was pressed: both lines are still held
 
 
 # ---------- the shared facts dict: one lock, own drawn keys, same strip facts ----------

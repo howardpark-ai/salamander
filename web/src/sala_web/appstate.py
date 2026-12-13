@@ -108,7 +108,6 @@ class AppState:
         self.shutting_down = threading.Event()
         self.chat_cache: dict = {}
         self.rendered_rate = RN.Rate()
-        self.press_rate = RN.Rate()
         self.open_rate = RN.Rate()
         self.schedules = SCH.SchedulesCache()
         self.search_gate = asyncio.Semaphore(search_parallel)

@@ -1,18 +1,18 @@
 """A reply the panel lists as written and not drawn, but that lies behind the thread's newest page (`chatthread._pins`, `stripsource.owed`, `chatcausal.drawable`,
-POST /api/chat/press), on made-up transcripts under tmp_path.
+the press log), on made-up transcripts under tmp_path.
 
 The case: the owner's turn launched an agent; its notice started a turn the owner did not start; the reply of that turn opens with the owner's mark, so the chat
 draws it at once (rule 2), whatever the gate; it was written while no page was open, and the transcript went on for more turns than the newest page holds. Nothing
-ever reported it drawn, so the panel kept an answer-ready row, and the press said "not held" (a reply the mark draws is never in the held queue).
+ever reported it drawn, so the panel kept an answer-ready row, and it was never in the held queue (a reply the mark draws is not held).
 
 Such a reply is delivered only while it waits. Once the owner has typed after it AND a newer reply was drawn, the conversation has passed it: no row, never
-appended at the bottom, a press is a 404, and it stays in its own place in history.
+appended at the bottom, and it stays in its own place in history.
 
 Held here:
   - the row is answer-ready for that reply, the held queue does not hold it, the chat draws it by the rule (`drawable`), and the newest page does not reach it;
   - the newest page puts it at the bottom, once, as the reply's own words (mark and label off), flagged `pinned`, and an older page read by its cursor does not hold it;
   - the page reports it drawn: the row is gone at once and the page is no longer sent the reply (the panel's own rule, here for a reply outside the page);
-  - a press on that row is a 200 and not "not held", at the oldest row; a uuid that is neither held nor drawable is still a truthful 404;
+  - a pressed reply the page cannot reach is pinned at the bottom (the press log is written by `CC.press` here; the route that wrote it is gone);
   - a reply the page holds in place is not pinned, a pressed one is moved to the bottom, one younger than PIN_AGE is left to its Stop-hook wait, and a reply the
     chat does not draw (a digest still held, a reply no row names) is never pinned;
   - nothing is added to the transcript, and the reply kept for a session does not leak to another.
@@ -32,7 +32,7 @@ from sala_web import chatthread as CTH
 from sala_web import stripsource as SSRC
 from sala_web import transcript as TR
 from test_chat_causal import ASK, OTHER, OWNER, World, task
-from test_chat_press import call, shifted
+from helpers_chat_held import call, shifted
 from test_strip_facts import T0, assistant, say, use, user, write
 
 BODY = "The slow test is test_cache; I fixed its fixture."
@@ -229,41 +229,21 @@ def motion(live):
     return call(live["url"] + "/api/chat", method="GET")[1]["motion"]
 
 
-def test_a_press_on_the_row_of_a_reply_the_page_cannot_reach_is_a_200_and_the_reply_is_at_the_bottom(live):
+def test_a_pressed_reply_the_page_cannot_reach_is_at_the_bottom_until_the_page_reports_it(live):
     live["put"](far_reply(), drawn=["a5"])
     assert [(r["state"], r["answer"]) for r in motion(live)] == [("answer-ready", "r1")]
     before = live["path"].read_bytes()
-    code, doc = call(live["url"] + "/api/chat/press", {"uuid": "r1"})
-    assert (code, doc["ok"], doc["pressed"]) == (200, True, "r1")      # it was a 404 "not held" before
+    CC.press(live["settings"].sala_state_dir, ["r1"])                                    # the press log is still read; the route that wrote it is gone
     assert [m["uuid"] for m in thread(live)] == ["a4", "a5", "r1"] and thread(live)[-1]["pinned"] is True
     assert live["path"].read_bytes() == before                         # the session was sent nothing
     assert [r["state"] for r in motion(live)] == ["answer-ready"]      # a press is not a delivery
     call(live["url"] + "/api/chat/rendered", {"items": [{"id": "r1", "kind": "assistant", "text": "x"}]})
     assert motion(live) == []                                          # the page drew it and said so: the row is gone at once
     assert [m["uuid"] for m in thread(live)] == ["a4", "a5"]
-    code, doc = call(live["url"] + "/api/chat/press", {"uuid": "r1"})
-    assert code == 200 and doc.get("again") is True
 
 
-def test_a_uuid_that_is_neither_held_nor_drawable_is_still_a_404(live):
-    live["put"](far_reply(), drawn=["a5"])
-    for uuid in ("a3", "n1", "no-such-reply", "h1"):
-        code, doc = call(live["url"] + "/api/chat/press", {"uuid": uuid})
-        assert (code, doc["ok"]) == (404, False), uuid
-    assert not (live["settings"].sala_state_dir / CC.PRESS_FILE).exists()
-
-
-def test_a_press_on_a_reply_he_has_typed_past_is_a_404_and_nothing_moves(live):
-    live["put"](far_reply(asked=True), drawn=["a5"])
-    assert motion(live) == []
-    code, doc = call(live["url"] + "/api/chat/press", {"uuid": "r1"})
-    assert (code, doc["ok"]) == (404, False)
-    assert [m["uuid"] for m in thread(live)] == ["h4", "a5"]
-
-
-def test_a_digest_still_held_is_not_pressed_by_the_new_path(live):
-    from test_chat_press import two_rows_held
+def test_a_digest_still_held_is_not_drawn_by_a_press_of_the_one_before_it(live):
+    from helpers_chat_held import two_rows_held
     live["put"](two_rows_held(), drawn=["a3"])
-    code, doc = call(live["url"] + "/api/chat/press", {"uuid": "rB2"})
-    assert code == 409 and doc["oldest"] == "rA2"                      # held replies keep their one-at-a-time queue
-    assert json.dumps(thread(live, 50)).count("The second ask is finished.") == 0
+    CC.press(live["settings"].sala_state_dir, ["rA2"])
+    assert json.dumps(thread(live, 50)).count("The second ask is finished.") == 0      # held replies keep their one-at-a-time queue

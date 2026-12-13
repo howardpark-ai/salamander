@@ -16,7 +16,7 @@ from helpers_board_items_ui import wait_for
 from helpers_chat_layer_ui import write
 from helpers_chat_session_view_ui import DESKTOP, open_page
 from test_chat_causal import ASK, OWNER, task
-from test_chat_press import call, shifted
+from helpers_chat_held import call, shifted
 from test_chat_pinned import BODY, MARKED
 from test_strip_facts import assistant, say, use, user
 

@@ -28,15 +28,13 @@ ARRIVED ROWS (the rule stated). An arrived row is a computed row whose notice ha
 digesting reply draws once (when the gate lets it, or at the owner's next message) and the row closes; a notice that landed in another turn makes no row, and its
 reply is hidden as before.
 
-HOLD AND PRESS. A held reply (the gate was closed) is kept out of the chat until the owner's next message (then it draws below that message: `Drawn.late`, and the
-page moves it there), or until he PRESSES it: the answer-ready line
-of the panel names the reply (its `answer`), and a press (`press`, POST /api/chat/press) writes the reply's uuids to the press log (<sala state>/chat-pressed.log,
-one JSON line each, written under a lock). A pressed reply draws at the bottom of the chat, whatever the gate says, and no turn is
-sent to the session: the press is only a line in sala's own log, and the session is never asked anything. Replies are held one at a time, oldest first: the groups
-still held (`held`, in file order) are the line of the queue, and only the first can be pressed (the others wait for it, and become the first when it is drawn).
-A press is never a delivery: the line leaves the panel only when the chat-rendered log says the page drew the reply (stripproject), and a pressed reply that the
-page has not drawn yet is still an answer-ready line. The press reads the transcript and the logs and never the session, so a dead or asleep session's held reply
-can be pressed too (the line does not wait for a process).
+HOLD AND OPEN. A held reply (the gate was closed) is kept out of the chat until the owner's next message (then it draws below that message: `Drawn.late`, and the
+page moves it there), or until he clicks the answer-ready line of the panel, which names the reply (its `answer`). That click is POST /api/chat/open (chatopen.py):
+the session is asked to write the answer fresh from the chat record, and the held reply is superseded. The press log (<sala state>/chat-pressed.log, one JSON line
+each, written under a lock by `press`) is the older way: a route that wrote it is gone, and the log is still read, so a reply pressed that way draws at the bottom of
+the chat, whatever the gate says. Replies are held one at a time, oldest first: the groups still held (`held`, in file order) are the line of the queue. A press
+was never a delivery: the line leaves the panel only when the chat-rendered log says the page drew the reply (stripproject). The facts and the logs are read from
+the transcript and never the session, so a dead or asleep session's held reply is listed too.
 
 FAILURE. Reading the facts or the transcript fails: no reply is drawn by this rule (the chat is as if the rule were not there), logged at most once a minute. Reading a
 class fails: the gate is open. Switch off: `draw` returns an empty set at once and nothing else in the chat changes (every reader takes the set as an optional
