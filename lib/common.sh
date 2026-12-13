@@ -6562,6 +6562,61 @@ compact_tokens_r() {  # <var> <session> → the session's window in <var>, or ""
     local _c; _tsv_col_r _c "$SALA_COMPACT" "$2" 2; compact_valid "$_c" && printf -v "$1" %s "$_c"; return 0
 }
 
+# THE STATE KEYED BY A SESSION'S NAME FOLLOWS A RENAME (lib/rename.sh step 3). Each helper takes <old> <new>, moves what it finds under the old name
+# to the new one through a temp file next to the table and mv, under the lock its writers take, and does nothing for a missing file or a missing key
+# (so a retry of the same rename changes nothing). rc 1: could not write or the lock was held; the caller says so and the rename goes on.
+_rename_locked() {  # <lock file> <command…> → the command under flock on that file (30 s), run bare where there is no flock
+    local lock=$1; shift; mkdir -p "${lock%/*}" 2>/dev/null
+    command -v flock >/dev/null 2>&1 || { "$@"; return; }
+    ( flock -w 30 3 || exit 1; "$@" ) 3>>"$lock"
+}
+# compact.tsv rows are "<session>\t<tokens>"; NEW's own row, if any, gives way to OLD's
+_compact_mv() {
+    local t="$SALA_COMPACT.t.${BASHPID:-$$}"
+    awk -F'\t' -v o="$1" '$1==o {f=1} END {exit !f}' "$SALA_COMPACT" || return 0
+    awk -F'\t' -v OFS='\t' -v o="$1" -v n="$2" '$1==n {next} $1==o {$1=n} {print}' "$SALA_COMPACT" > "$t" && mv -f "$t" "$SALA_COMPACT" || { rm -f "$t"; return 1; }
+}
+compact_rename() { [ -r "$SALA_COMPACT" ] || return 0; _rename_locked "$SALA_COMPACT.lock" _compact_mv "$1" "$2"; }   # <old> <new>
+# key=value state files (the watch's salamander-watch.state, stuck.state): a key is "<prefix>.<name made safe by _key_r>", with ".<field>" after it
+# for the stuck state. _kv_rekey <file> <old> <new> <prefix>… moves every key of those prefixes for OLD to NEW (values kept; a ".sess" value is a
+# session name, so it becomes NEW); NEW's own keys of a prefix OLD has keys under give way; nothing is touched when OLD has none.
+_kv_rekey() {
+    local f=$1 o n nn=$3 t="$1.rk.${BASHPID:-$$}"; _key_r o "$2"; _key_r n "$3"; shift 3
+    [ "$o" != "$n" ] && [ -r "$f" ] || return 0
+    KVR_NEWNAME=$nn awk -v o="$o" -v n="$n" -v ps="$*" '
+        function field(k, p,   b) { b = p "." o; if (k == b || index(k, b ".") == 1) return b; return "" }
+        function nfield(k, p,   b) { b = p "." n; return (k == b || index(k, b ".") == 1) }
+        BEGIN { np = split(ps, P, " ") }
+        { i = index($0, "="); k = (i ? substr($0, 1, i - 1) : $0) }
+        NR == FNR { for (j = 1; j <= np; j++) if (field(k, P[j]) != "") hit[P[j]] = 1; next }
+        { for (j = 1; j <= np; j++) { p = P[j]; if (!(p in hit)) continue
+              if (nfield(k, p)) next
+              b = field(k, p); if (b != "") { nk = p "." n substr(k, length(b) + 1); v = (i ? substr($0, i + 1) : "")
+                  if (k ~ /\.sess$/) v = ENVIRON["KVR_NEWNAME"]; moved[++m] = nk "=" v; next } }
+          print }
+        END { for (j = 1; j <= m; j++) print moved[j] }' "$f" "$f" > "$t" || { rm -f "$t"; return 1; }
+    if cmp -s "$t" "$f"; then rm -f "$t"; else mv -f "$t" "$f" || { rm -f "$t"; return 1; }; fi
+}
+# the watch state: wrap.<k> and wrapwhy.<k> belong to the wrap-up step (its lock), wakefail.<k> and wakeunknown.<k> to the wake step (the sleep lock)
+watch_state_rename() {  # <old> <new>
+    local f="$SALA_LOG_DIR/salamander-watch.state" rc=0; [ -r "$f" ] || return 0
+    _rename_locked "$SALA_LOG_DIR/salamander-wrapup.lock" _kv_rekey "$f" "$1" "$2" wrap wrapwhy || rc=1
+    _rename_locked "$SALA_LOG_DIR/salamander-sleep.lock" _kv_rekey "$f" "$1" "$2" wakefail wakeunknown || rc=1
+    return $rc
+}
+# stuck.state: every field of s.<k> (hash, since, posted, tries, row, pane, sess, …)
+stuck_state_rename() {  # <old> <new>
+    local f="$SALA_STATE_DIR/stuck.state"; [ -r "$f" ] || return 0
+    _rename_locked "$f.lock" _kv_rekey "$f" "$1" "$2" s
+}
+# a side session's record (<name>.side, and the write-up marker <name>.done) follows a rename to another side name, or a --sync one; its name= line says the new name
+rename_side_move() {  # <old> <new>
+    local o n t; o=$(side_file "$1") n=$(side_file "$2"); [ "$1" != "$2" ] && [ -f "$o" ] || return 0
+    t="$n.t.${BASHPID:-$$}"
+    awk -v n="$2" 'BEGIN{FS=OFS="="} $1=="name" {print "name=" n; next} {print}' "$o" > "$t" && mv -f "$t" "$n" && rm -f "$o" || { rm -f "$t"; return 1; }
+    [ ! -f "$(side_done_file "$1")" ] || mv -f "$(side_done_file "$1")" "$(side_done_file "$2")"
+}
+
 # THE IN-PLACE SWITCH (lib/model.sh): an idle pane with an empty input box is
 # moved onto a recorded model and effort by typing `/model <value>` and `/effort <level>` into its composer, so its
 # conversation process keeps running; a relaunch is the fallback. Claude Code saves every such command as the lane's DEFAULT
