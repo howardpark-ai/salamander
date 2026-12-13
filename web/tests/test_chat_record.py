@@ -1,0 +1,217 @@
+"""The chat record (chatrecord.py): append, idempotent ids, one lock for two writers, a file for each day, what is still owed computed from the
+events, the backfill from a transcript and the delivered log, and the replay text. All texts and names are made up."""
+
+from __future__ import annotations
+
+import datetime
+import json
+import shutil
+import threading
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from sala_web import chatrecord as RC
+
+ZONE = ZoneInfo("Europe/Berlin")
+NOW = int(datetime.datetime(2026, 10, 14, 12, 0, tzinfo=datetime.timezone.utc).timestamp() * 1000)
+MIN = 60_000
+DAY = 86_400_000
+
+
+def at(minutes: int) -> int:
+    return NOW + minutes * MIN
+
+
+def ev(kind: str, ident: str, minutes: int, text: str = "", **extra) -> dict:
+    return RC.event(kind, ident, at(minutes), text, **extra)
+
+
+def iso(ms: int) -> str:
+    return datetime.datetime.fromtimestamp(ms / 1000, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def test_append_reads_back_in_order(tmp_path):
+    got = [ev("prompt", "p:a", 0, "first"), ev("delivery", "d:a", 1, "answer", to="p:a")]
+    assert RC.append(tmp_path, got, ZONE) == 2
+    day = RC.day_of(at(0), ZONE)
+    assert [e["id"] for e in RC.events(tmp_path, day)] == ["p:a", "d:a"]
+    assert RC.events(tmp_path, day)[1]["to"] == "p:a"
+    assert (tmp_path / RC.DIR_NAME / f"{day}.jsonl").stat().st_mode & 0o777 == 0o600
+
+
+def test_same_id_is_a_no_op(tmp_path):
+    e = ev("prompt", "p:a", 0, "first")
+    assert RC.append(tmp_path, [e], ZONE) == 1
+    assert RC.append(tmp_path, [e, dict(e, text="changed")], ZONE) == 0
+    assert RC.append(tmp_path, [ev("prompt", "p:b", 1), ev("prompt", "p:b", 1)], ZONE) == 1
+    assert [x["id"] for x in RC.events(tmp_path, RC.day_of(at(0), ZONE))] == ["p:a", "p:b"]
+    assert RC.events(tmp_path, RC.day_of(at(0), ZONE))[0]["text"] == "first"
+
+
+def test_bad_events_are_refused_before_anything_is_written(tmp_path):
+    with pytest.raises(ValueError):
+        RC.append(tmp_path, [ev("prompt", "p:a", 0), {"kind": "nope", "id": "x", "ts": at(0)}], ZONE)
+    with pytest.raises(ValueError):
+        RC.event("prompt", "has space", at(0))
+    with pytest.raises(ValueError):
+        RC.event("prompt", "p:a", 0)
+    assert RC.days(tmp_path) == []
+
+
+def test_two_writers_lose_and_double_nothing(tmp_path):
+    def writer(start: int) -> None:
+        for i in range(start, start + 40):
+            RC.append(tmp_path, [ev("inbox_in", f"i:{i}", i % 5)], ZONE)
+
+    threads = [threading.Thread(target=writer, args=(s,)) for s in (0, 20)]   # ids 20..39 are written by both
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    ids = [e["id"] for e in RC.events(tmp_path, RC.day_of(at(0), ZONE))]
+    assert sorted(ids) == sorted(f"i:{i}" for i in range(60))
+
+
+def test_a_day_is_a_file_and_rollover_starts_the_next(tmp_path):
+    last = datetime.datetime(2026, 10, 14, 23, 59, 30, tzinfo=ZONE)
+    ms = int(last.timestamp() * 1000)
+    RC.append(tmp_path, [RC.event("prompt", "p:a", ms), RC.event("prompt", "p:b", ms + 60_000)], ZONE)
+    assert RC.days(tmp_path) == ["2026-10-14", "2026-10-15"]
+    assert [e["id"] for e in RC.events(tmp_path, "2026-10-14")] == ["p:a"]
+    assert [e["id"] for e in RC.events(tmp_path, "2026-10-15")] == ["p:b"]
+    assert [e["id"] for e in RC.events_between(tmp_path, "2026-10-14", "2026-10-15")] == ["p:a", "p:b"]
+    assert [e["id"] for e in RC.events_between(tmp_path, "2026-10-15", "2026-10-20")] == ["p:b"]
+    assert RC.events(tmp_path, "2026-10-16") == []
+    with pytest.raises(ValueError):
+        RC.events(tmp_path, "../x")
+
+
+def test_a_cut_line_is_skipped(tmp_path):
+    RC.append(tmp_path, [ev("prompt", "p:a", 0)], ZONE)
+    path = tmp_path / RC.DIR_NAME / f"{RC.day_of(at(0), ZONE)}.jsonl"
+    with open(path, "a") as f:
+        f.write('{"id":"p:b","kind":"pro')
+    assert [e["id"] for e in RC.events(tmp_path, RC.day_of(at(0), ZONE))] == ["p:a"]
+
+
+def test_unfulfilled_prompts_are_those_after_the_last_delivery():
+    log = [ev("prompt", "p:1", 0), ev("delivery", "d:1", 5), ev("prompt", "p:2", 6), ev("prompt", "p:3", 7), ev("seen", "s:d:1", 8, ref="d:1")]
+    assert [e["id"] for e in RC.unfulfilled_prompts(log)] == ["p:2", "p:3"]
+    assert [e["id"] for e in RC.unfulfilled_prompts(log + [ev("delivery", "d:2", 9)])] == []
+    assert RC.unfulfilled_prompts([]) == []
+    # a seen event is no delivery, and the order of the list does not matter
+    assert [e["id"] for e in RC.unfulfilled_prompts([ev("seen", "s:x", 3), ev("prompt", "p:1", 0)])] == ["p:1"]
+    assert [e["id"] for e in RC.unfulfilled_prompts(list(reversed(log)))] == ["p:2", "p:3"]
+    # at one instant the prompt comes before the delivery
+    assert RC.unfulfilled_prompts([ev("delivery", "d:1", 0), ev("prompt", "p:1", 0)]) == []
+
+
+def test_unaddressed_inbox_is_what_no_delivery_lists():
+    log = [ev("inbox_in", "i:1", 0), ev("inbox_in", "i:2", 1), ev("inbox_in", "i:3", 2),
+           ev("delivery", "d:1", 5, addresses=["i:1", "i:3"]), ev("delivery", "d:2", 6)]
+    assert [e["id"] for e in RC.unaddressed_inbox(log)] == ["i:2"]
+    assert RC.unaddressed_inbox([]) == []
+
+
+def human(uuid, text, ms):
+    return {"type": "user", "uuid": uuid, "timestamp": iso(ms), "origin": {"kind": "human"}, "promptSource": "typed",
+            "message": {"role": "user", "content": text}}
+
+
+def peer(uuid, text, ms):
+    return {"type": "user", "uuid": uuid, "timestamp": iso(ms), "isMeta": True, "origin": {"kind": "peer"},
+            "message": {"role": "user", "content": [{"type": "text", "text": text}]}}
+
+
+def reply(uuid, text, ms):
+    return {"type": "assistant", "uuid": uuid, "timestamp": iso(ms),
+            "message": {"role": "assistant", "model": "model-x", "stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}}
+
+
+def rendered_line(uuid, kind, ms):
+    when = datetime.datetime.fromtimestamp(ms / 1000, ZONE).isoformat(timespec="seconds")
+    return "\t".join((when, "chat-test", uuid, kind, "0" * 12, "text")) + "\n"
+
+
+@pytest.fixture
+def sources(tmp_path):
+    """A transcript with: an old prompt (eight days back), a prompt answered, a peer message answered and drawn, a peer message not answered, a
+    peer message answered but held (never drawn), a prompt not yet answered. And a delivered log that drew some of them."""
+    lines = [
+        human("u-old", "an old prompt", at(-8 * 24 * 60)), reply("a-old", "old answer", at(-8 * 24 * 60 + 1)),
+        human("u-1", "first prompt", at(0)), reply("a-1", "first answer", at(1)),
+        peer("n-1", "[from: pal] sample note", at(10)), reply("a-n1", "note answer", at(11)),
+        peer("n-2", "[from: pal] second note", at(20)),
+        peer("n-3", "[from: pal] third note", at(30)), reply("a-n3", "held answer", at(31)),
+        human("u-2", "second prompt", at(40)),
+    ]
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text("".join(json.dumps(d) + "\n" for d in lines))
+    log = tmp_path / "chat-rendered.log"
+    log.write_text("".join([rendered_line("u-1", "user", at(0) + 1000), rendered_line("a-1", "assistant", at(1) + 2000),
+                            rendered_line("a-n1", "assistant", at(11) + 3000), rendered_line("zz-unknown", "assistant", at(12)),
+                            "row:1:abcd\tbroken line\n"]))
+    return transcript, [tmp_path / "chat-rendered.log.1", log]
+
+
+def test_backfill_builds_events_from_the_sources_and_writes_nothing(tmp_path, sources):
+    transcript, logs = sources
+    got = RC.backfill(transcript, logs, NOW + DAY)
+    ids = {e["id"]: e for e in got}
+    assert "p:u-old" not in ids and "d:a-old" not in ids                      # outside the seven days
+    assert {k for k in ids if k.startswith("p:")} == {"p:u-1", "p:u-2"}
+    assert {k for k in ids if k.startswith("i:")} == {"i:n-1", "i:n-2", "i:n-3"}
+    assert ids["d:a-1"]["to"] == "p:u-1"
+    assert ids["d:a-n1"]["addresses"] == ["i:n-1"]
+    assert "d:a-n3" not in ids                                                 # a reply of a turn the person did not start, never drawn: not delivered
+    assert ids["s:p:u-1"]["ref"] == "p:u-1" and ids["s:d:a-1"]["ref"] == "d:a-1" and "s:d:a-n1" in ids
+    assert not any(k.startswith("s:") and "unknown" in k for k in ids)
+    assert [e["ts"] for e in got] == sorted(e["ts"] for e in got)
+    assert RC.days(tmp_path) == []                                              # nothing was written
+    assert [e["id"] for e in RC.unfulfilled_prompts(got)] == ["p:u-2"]
+    assert [e["id"] for e in RC.unaddressed_inbox(got)] == ["i:n-2", "i:n-3"]
+
+
+def test_backfill_written_twice_adds_nothing(tmp_path, sources):
+    transcript, logs = sources
+    got = RC.backfill(transcript, logs, NOW + DAY)
+    assert RC.append(tmp_path, got, ZONE) == len(got) > 0
+    assert RC.append(tmp_path, RC.backfill(transcript, logs, NOW + DAY), ZONE) == 0
+    stored = RC.events_between(tmp_path, "0000-00-00", "9999-99-99")
+    assert sorted(e["id"] for e in stored) == sorted(e["id"] for e in got)
+
+
+def test_backfill_with_no_transcript_or_log_is_empty(tmp_path):
+    assert RC.backfill(tmp_path / "none.jsonl", [tmp_path / "none.log"], NOW) == []
+    (tmp_path / "empty.jsonl").write_text("")
+    assert RC.backfill(tmp_path / "empty.jsonl", [], NOW) == []
+
+
+def test_replay_text_lists_the_day_and_what_is_owed(tmp_path):
+    got = [ev("prompt", "p:a", 0, "a question\nover two lines"), ev("inbox_in", "i:a", 1, "a note"), ev("delivery", "d:a", 2, "x" * 100, to="p:a")]
+    RC.append(tmp_path, got, ZONE)
+    out = RC.replay(RC.events(tmp_path, RC.day_of(at(0), ZONE)), ZONE)
+    lines = out.split("\n")
+    assert lines[0].endswith("a question over two lines") and "prompt" in lines[0] and "p:a" in lines[0]
+    assert lines[2].endswith("x" * 60) and not lines[2].endswith("x" * 61)
+    assert lines[-1] == "3 events; 0 unfulfilled prompts; 1 unaddressed inbox items"
+
+
+def test_the_command_replays_a_day_and_backfills_dry_by_default(tmp_path, sources, capsys, monkeypatch):
+    transcript, logs = sources
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    monkeypatch.setenv("SALA_TZ", "Europe/Berlin")
+    root = tmp_path / "state"
+    assert RC.main(["--root", str(root), "replay", "2026-10-14"]) == 0
+    assert capsys.readouterr().out.strip() == "0 events; 0 unfulfilled prompts; 0 unaddressed inbox items"
+    assert RC.main(["--root", str(root), "replay", "bad"]) == 2
+    root.mkdir(exist_ok=True)
+    shutil.copy(logs[1], root / "chat-rendered.log")
+    assert RC.main(["--root", str(root), "backfill", "--transcript", str(transcript)], now_ms=NOW + DAY) == 0
+    assert "second prompt" in capsys.readouterr().out
+    assert RC.days(root) == []                                                  # dry by default
+    assert RC.main(["--root", str(root), "backfill", "--transcript", str(transcript), "--write"], now_ms=NOW + DAY) == 0
+    assert "wrote " in capsys.readouterr().out and RC.days(root)
+    assert RC.main(["--root", str(root), "replay", RC.day_of(at(0), ZONE)]) == 0
+    assert "second prompt" in capsys.readouterr().out
