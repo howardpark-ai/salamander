@@ -71,6 +71,8 @@ while True:
     if not done and b"\x1b[201~" in data:
         done = True
         draw(after)
+    elif done and after == "full" and b"\n" in data:   # an Enter submits what the box holds: the box is empty again
+        draw("box")
 '''
 
 

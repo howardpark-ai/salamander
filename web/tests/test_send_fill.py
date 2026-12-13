@@ -293,3 +293,43 @@ def test_a_second_send_of_a_copy_is_still_a_duplicate(rig):
     again = r["client"].post(r["url"], json={"text": "hello there"})
     assert again.status_code == 409 and again.json().get("duplicate") is True
     assert enters(r) == 1
+
+
+# ---- a message that ends in a backslash: Enter after it would only break the line -----------------------------------------
+
+@pytest.mark.parametrize("text", ["what is this\\", "what is this\\\\", "what is this\\ \n\n", "one\ntwo\\"],
+                         ids=["one", "two", "then-blanks", "multi-line"])
+def test_a_message_ending_in_a_backslash_is_filled_with_a_space_after_it_and_submitted(rig, text):
+    r = go(rig, continuation=True)
+    resp = r["client"].post(r["url"], json={"text": text})
+    assert resp.status_code == 200, resp.text
+    assert r["mod"].fills[1] == (text.rstrip() + " ", "replace")
+    assert r["mod"].submitted == [text.rstrip()] and r["mod"].text == "" and enters(r) == 1
+
+
+def test_the_fake_cli_does_break_the_line_on_a_bare_trailing_backslash(rig):
+    """The model itself: without the space, an Enter leaves the text in the box (what the real CLI did)."""
+    r = go(rig, continuation=True, text="hello\\", fill_mode="ok")
+    assert enters_after_enter(r) == 1 and r["mod"].submitted == [] and r["mod"].text == "hello\n"
+
+
+def test_a_retry_whose_box_holds_the_message_with_its_backslash_last_gets_a_space_before_the_enter(rig):
+    r = go(rig, "nobox", text="hello there\\", continuation=True)
+    resp = r["client"].post(r["url"], json={"text": "hello there\\", "retry": True})
+    assert resp.status_code == 200, resp.text
+    assert r["mod"].submitted == ["hello there\\"] and enters(r) == 1
+
+
+@pytest.mark.parametrize("text, safe", [("hi\\", "hi\\ "), ("hi\\\\", "hi\\\\ "), ("hi\\  \n", "hi\\ "), ("hi \\ \n\n", "hi \\ "),
+                                       ("hi", "hi"), ("hi  \n", "hi  \n"), ("a\\b", "a\\b"), ("\\\nhi", "\\\nhi"), ("", "")])
+def test_enter_safe_only_touches_a_text_whose_last_character_is_a_backslash(text, safe):
+    assert MB.enter_safe(text) == safe
+    assert MB.normalize(MB.enter_safe(text)) == MB.normalize(text)       # every compare of what was filled with what was meant still holds
+
+
+def enters_after_enter(r) -> int:
+    """Press one Enter in the fake pane without the sender (the mod follows it), and count it."""
+    import subprocess
+    subprocess.run(["tmux", "-L", f"salaweb-modbox-{__import__('os').getpid()}", "-f", "/dev/null", "send-keys", "-t", r["pane"], "Enter"], check=True)
+    time.sleep(0.5)
+    return r["mod"].enters
