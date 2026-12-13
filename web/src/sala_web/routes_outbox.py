@@ -186,6 +186,25 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
         return [e for e in left if e["id"] not in shown
                 and not any(t >= e["sentAt"] - OB.SLACK_MS and c == OB.norm_text(e["text"]).lstrip("! ") for t, c in commands)]
 
+    async def _not_in_queue(name: str, s: S.Session, pane: str, e: dict) -> Response | None:
+        """A queued message that no transcript line ever showed, long after it was typed (the pane's queue does not hold it, and it was not
+        read): the Enter did not submit it, so it is at most plain text in the input line, never something an Up could take back. Waiting
+        for the CLI would wait forever, so the message is let go: marked withdrawn and None returned (an Edit types it again), after the
+        text that is still in the input line, if it is this very message, is cleared and kept in the cleared-text log. A dialog, or a
+        line the keys cannot clear, is busy with nothing withdrawn. Called with the pane's locks held; presses no Up."""
+        captured = await T.capture(settings, pane)
+        if T.overlay(captured):
+            return _busy(name, e["id"], _pane_busy_why("dialog"))
+        state, box = T.input_box(captured)
+        if state == "text" and T.retry_matches(box, e["text"], *T.box_hidden(captured)):
+            log_cleared(s, T.shown_text(box))
+            ok, why = await T.clear_box(settings, pane)
+            if not ok:
+                return _busy(name, e["id"], f"the message is in the pane's input line and it could not be cleared ({why})")
+        st.outbox.update(name, e["id"], state=OB.WITHDRAWN, reason=None, detail="")      # as a take-back leaves it: the caller's withdraw finds it done
+        log.info("outbox: %s: a queued message no transcript line shows is let go (it is not in the pane's queue)", name)
+        return None
+
     async def _take_back(name: str, s: S.Session, mid: str) -> Response | None:
         """Take a queued message back out of the pane's queue, so that its owner can cancel or edit it. The CLI can not drop one queued
         message: one Up pulls its whole queue into the input box. So, with the pane's locks held from the first look to the last resend (no
@@ -241,7 +260,11 @@ def routes(st, settings, upload_path, session_named, message_view, enqueue, read
                 seen = [o for o in ops if o["text"] == OB.norm_text(e["text"]) and o["ts"] >= (e.get("sentAt") or 0) - OB.SLACK_MS]
                 if any(o["op"] == "enqueue" for o in seen):
                     return _too_late(name, e)
-                return _busy(name, mid, "the pane's queue does not show the message")
+                joined = [o for o in ops if o["op"] == "enqueue" and OB.norm_text(e["text"]) in o["text"]
+                          and o["ts"] >= (e.get("sentAt") or 0) - OB.SLACK_MS]      # queued together with another: its line holds this text
+                if joined:
+                    return _busy(name, mid, "the pane's queue does not show the message")
+                return await _not_in_queue(name, s, pane, e)
             if foreign:
                 return _busy(name, mid, uploaded if any(x["uploads"] for x in queued)
                              else "the pane's queue holds something sala can not take back and send again")

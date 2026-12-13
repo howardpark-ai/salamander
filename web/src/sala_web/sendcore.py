@@ -74,6 +74,7 @@ def send_core(st, settings):
         `replace` is refused with its text, as it always was, unless clear_stray (only the outbox sets it): then it is cleared the same way
         (the owner never writes in the terminal, so it is not his), kept in the cleared-text log, and a box the keys cannot empty is refused with its text, nothing typed, as before. A Retry (`retry`) keeps its own rule: a box
         that holds that very message is submitted, a box with anything else is refused with its text."""
+        text = MB.enter_safe(text)      # a trailing backslash would turn the Enter into a line break (every path below presses one)
         try:
             ppid = await T.pane_pid(settings, pane)
         except T.TmuxError as e:
@@ -94,7 +95,12 @@ def send_core(st, settings):
         state, box_text = T.input_box(captured)
         if state == "missing":
             # a Retry of a message that was pasted while the screen could not be read as a box: the box itself may still hold it
-            if retry and replace is None and not paths and answered_before is None and await _mod_confirms(s.pid, captured, text, "retry"):
+            held = None
+            if retry and replace is None and not paths and answered_before is None:
+                held = await _mod_confirms(s.pid, captured, text, "retry")
+            if held is not None:
+                if MB.enter_safe(held) != held:
+                    await T.paste(settings, pane, " ")      # the box ends in the backslash itself: a space ends the continuation first
                 await T.send_enter(settings, pane)
                 return JSONResponse({"ok": True, "imagesPasted": 0, "imagesAttached": 0, "filesPasted": 0,
                                      "resubmitted": True, "confirmedByMod": True}), None
@@ -151,6 +157,10 @@ def send_core(st, settings):
                 return None
             # the screen cannot see the draft the mod reports (a scrolled box, a layout it does not know): the mod's text is the box
             if retry and T.retry_matches(draft, text):
+                if MB.enter_safe(draft) != draft:      # the box holds the message with its backslash last: an Enter would only break the line
+                    fixed = await MB.fill(settings, s.pid, MB.enter_safe(draft), "replace")
+                    if fixed is None or not fixed.is_filled or MB.normalize(fixed.text) != MB.normalize(draft):
+                        return _err(409, NOT_SUBMITTED), None
                 return await _enter_by_mod(s.pid, pane, MB.normalize(draft), resubmitted=True), None
             if clear_stray and replace is None and not retry:
                 replace = draft                    # not the owner's text: cleared (and logged) below, not refused (a Retry still is)
@@ -195,22 +205,22 @@ def send_core(st, settings):
         done = {"ok": True, "imagesPasted": 0, "imagesAttached": 0, "filesPasted": 0, "confirmedByMod": True}
         return JSONResponse({**done, "resubmitted": True} if resubmitted else done)
 
-    async def _mod_confirms(pid: int, captured: str, pasted: str, where: str) -> bool:
-        """The screen cannot be read as an input box. True only when the box itself, asked through the pane's mod (modbox.py),
+    async def _mod_confirms(pid: int, captured: str, pasted: str, where: str) -> str | None:
+        """The screen cannot be read as an input box. The mod's prompt text only when the box itself, asked through the pane's mod (modbox.py),
         holds exactly what was pasted (whitespace ignored, as a Retry's compare does: the screen wraps and indents, the box's
         own text does not) and the screen shows no numbered dialog, whose Enter would answer it. Every other case, the mod
-        missing, old, silent or saying something else included, is False: the caller then refuses as it always did. The text
+        missing, old, silent or saying something else included, is None: the caller then refuses as it always did. The text
         is never logged."""
         if T.dialog(captured)[0]:
-            return False
+            return None
         got = await MB.draft(settings, pid)
         if got is None:
-            return False
+            return None
         if not T.retry_matches(got, pasted):
             log.info("send: the input box was not readable on the screen (%s) and the mod's prompt text is not the message; refused", where)
-            return False
+            return None
         log.info("send: the input box was not readable on the screen (%s); the mod's prompt text is the message, Enter pressed", where)
-        return True
+        return got
 
     async def _answer_dialog(pane: str, captured: str, text: str, paths: list[Path],
                              answered_before: str | None) -> tuple[Response, str | None]:
@@ -234,6 +244,28 @@ def send_core(st, settings):
         await T.send_key(settings, pane, key)
         return JSONResponse({"ok": True, "dialogAnswer": key, "imagesPasted": 0, "imagesAttached": 0}), dialog_text
 
+    async def _enter_and_watch(pane: str, sent: str) -> Response | None:
+        """One Enter for a message the screen shows in the box (the paste path), then the screen is read again: a box that no longer holds
+        `sent` means it went in (as the mod path does for the mod's own reading). The same text still in the box for MOD_ENTER_WAIT seconds
+        means the Enter did not submit it (an overlay took it, or the CLI read a line continuation): the box is cleared and the message
+        is reported not sent, as `_enter_by_mod` does, never submitted a second time. None when it went in, or when the screen shows no
+        box to read (that case was never judged here). The text is never logged."""
+        await T.send_enter(settings, pane)
+        deadline = time.monotonic() + MOD_ENTER_WAIT
+        while True:
+            await asyncio.sleep(MOD_ENTER_POLL)
+            cap = await T.capture(settings, pane)
+            state, box = T.input_box(cap)
+            held = state == "text" and T.retry_matches(box, sent, *T.box_hidden(cap))
+            if not held or time.monotonic() >= deadline:
+                break
+        if not held:
+            return None
+        ok, why = await T.clear_box(settings, pane)
+        log.info("send: the Enter did not submit the box's text (%s); %s, not sent", "an overlay or a line continuation may have taken it",
+                 "cleared" if ok else f"could not clear it: {why}")
+        return _err(409, NOT_SUBMITTED)
+
     async def _paste_and_submit(pid: int, pane: str, state: str, text: str, paths: list[Path],
                                 retry_box: str | None = None,
                                 retry_hidden: tuple[bool, bool] = (False, False), box_text: str = "") -> Response:
@@ -242,7 +274,11 @@ def send_core(st, settings):
             # scrolled): the box holds that message (all of it, or the part its rules say is hidden), so press Enter.
             # Anything else in the box is never submitted.
             if retry_box is not None and not paths and T.retry_matches(retry_box, text, *retry_hidden):
-                await T.send_enter(settings, pane)
+                if not retry_hidden[1] and retry_box.rstrip().endswith("\\"):
+                    await T.paste(settings, pane, " ")      # the box ends in the backslash itself: a space ends the continuation first
+                held = await _enter_and_watch(pane, text)
+                if held is not None:
+                    return held
                 return JSONResponse({"ok": True, "imagesPasted": 0, "imagesAttached": 0, "filesPasted": 0,
                                      "resubmitted": True})
             return _box_refused(box_text, retry_hidden)
@@ -267,10 +303,15 @@ def send_core(st, settings):
         if state == "missing":
             # the screen cannot be read as a box: Enter only when the box's own text, from the pane's mod, is what was pasted
             pasted = " ".join(str(p) for p in paths) + (" " if paths and text.strip() else "") + (text if text.strip() else "")
-            if not await _mod_confirms(pid, captured, pasted, "paste"):
+            if await _mod_confirms(pid, captured, pasted, "paste") is None:
                 return _err(409, "the input box disappeared while pasting; pasted but not submitted")
             by_mod = True
-        await T.send_enter(settings, pane)
+        if not by_mod:
+            held = await _enter_and_watch(pane, " ".join(str(p) for p in paths) + (" " if paths and text.strip() else "") + (text if text.strip() else ""))
+            if held is not None:
+                return held
+        else:
+            await T.send_enter(settings, pane)
         done = {"ok": True, "imagesPasted": images, "imagesAttached": max(attached, 0), "filesPasted": len(paths) - images}
         return JSONResponse({**done, "confirmedByMod": True} if by_mod else done)
 

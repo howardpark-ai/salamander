@@ -94,6 +94,9 @@ class Pane:
         self.fold_off = 0           # a chip says this many more line breaks than the paste has
         self.after_up = ""          # what is typed or pasted into the box at the terminal just after an Up (no queue line speaks of it)
         self.after_up_onto = False  # it goes on at the end of the last row, not on a row of its own
+        self.continuation = False   # Claude Code: a backslash right before the cursor and Enter is a line break, nothing is submitted
+        self.swallow = False        # an Enter does nothing (an overlay took it)
+        self.enters = 0
         self.submitted: list[str] = []
         self.keys: list[str] = []
         self.edits: list[str] = []
@@ -187,6 +190,12 @@ def env(tmp_path, monkeypatch):
         return d
 
     async def send_enter(_s, pane_id):
+        pane.enters += 1
+        if pane.swallow:
+            return
+        if pane.continuation and pane.draft.endswith("\\"):
+            pane.draft = pane.draft[:-1] + "\n"
+            return
         if pane.draft:
             text = pane.draft
             pane.submitted.append(text)
@@ -1223,3 +1232,91 @@ def test_a_message_whose_process_is_alive_is_never_read_as_lost(env):
     append(transcript(env), [{"type": "queue-operation", "operation": "enqueue", "timestamp": iso(int(time.time() * 1000)), "sessionId": SID, "content": "Z4"}])
     time.sleep(0.8)
     assert env.states() == [("Z4", "queued", None)] and env.pane.submitted == []
+
+
+# ── a message that ends in a backslash, and a queued row that never reached the session ───────────────────────
+
+@pytest.mark.parametrize("text", ["what is this\\", "what is this\\\\", "what is this\\  \n", "line one\nline two\\"],
+                         ids=["one", "two", "then-blanks", "multi-line"])
+def test_a_message_ending_in_a_backslash_is_submitted_not_turned_into_a_line_break(env, text):
+    env.pane.continuation = True
+    m = env.post(text).json()["message"]
+    assert m["state"] == "queued"
+    assert env.pane.enters == 1 and env.pane.draft == ""
+    assert env.pane.submitted == [text.rstrip() + " "]            # a space after the backslash; the CLI drops it with the other trailing ones
+
+
+def test_a_message_with_a_backslash_inside_is_typed_as_it_is(env):
+    env.pane.continuation = True
+    env.post("a\\b and c\\ d")
+    assert env.pane.submitted == ["a\\b and c\\ d"]
+
+
+def test_an_enter_that_left_the_text_in_the_box_does_not_leave_the_row_queued(env):
+    env.pane.swallow = True
+    r = env.post("hello there")
+    assert r.status_code == 200
+    (m,) = env.msgs()
+    assert m["state"] != "queued" and m["sentAt"] is None
+    assert env.pane.draft == "" and env.pane.enters == 1          # cleared, and the Enter is never pressed a second time
+    time.sleep(0.4)
+    assert env.pane.enters == 1 and env.pane.submitted == []
+
+
+def stuck_row(env, text="what is this", in_box=True):
+    """A row recorded as queued whose text never reached the session: no transcript line, and (in_box) the text sits in the input line."""
+    env.monkeypatch.setattr(AP, "LINE_PATIENCE", 0.0, raising=False)
+    m = env.post(text).json()["message"]          # typed at an idle pane: no enqueue line
+    append(transcript(env), [user_line("an unrelated turn", int(time.time() * 1000) - 60_000, "00000000-0000-4000-8000-000000000021")])
+    env.pane.draft = text if in_box else ""
+    return m
+
+
+@pytest.mark.parametrize("in_box", [True, False], ids=["text-in-the-box", "text-nowhere"])
+def test_cancel_of_a_queued_row_the_session_never_got_withdraws_it(env, in_box):
+    m = stuck_row(env, in_box=in_box)
+    r = cancel(env, m["id"])
+    assert r.status_code == 200, r.text
+    assert env.pane.ups == 0 and env.pane.draft == ""
+    assert [x["text"] for x in cleared(env)] == (["what is this"] if in_box else [])
+    assert env.states()[-1] == ("what is this", "withdrawn", None)
+
+
+@pytest.mark.parametrize("in_box", [True, False], ids=["text-in-the-box", "text-nowhere"])
+def test_edit_of_a_queued_row_the_session_never_got_sends_the_new_text(env, in_box):
+    m = stuck_row(env, in_box=in_box)
+    r = env.client.post(f"/api/outbox/{NAME}/{m['id']}/edit", json={"text": "what is this, really"})
+    assert r.status_code == 200, r.text
+    assert until(lambda: "what is this, really" in env.pane.submitted)
+    assert env.pane.ups == 0 and env.pane.draft == ""
+    assert ("what is this", "withdrawn", None) in env.states()
+
+
+def test_cancel_of_such_a_row_is_busy_while_a_dialog_is_open_and_the_row_stays(env):
+    m = stuck_row(env)
+    env.pane.mode = "dialog"
+    r = cancel(env, m["id"])
+    assert r.status_code == 409 and r.json()["busy"] is True
+    assert env.states()[-1] == ("what is this", "queued", None)
+
+
+def test_cancel_of_a_row_whose_line_the_cli_joined_with_another_is_still_busy(env):
+    """The row is in the CLI's queue (a joined enqueue line holds its text): it is not let go, an Up has to take it back."""
+    m = stuck_row(env, in_box=False)
+    other_line(env, "enqueue", "what is this\nand another")
+    r = cancel(env, m["id"])
+    assert r.status_code == 409 and r.json()["busy"] is True and env.pane.ups == 0
+
+
+def test_a_retry_of_a_message_that_sits_in_the_box_ending_in_a_backslash_gets_its_space_first(env):
+    env.pane.continuation = True
+    env.pane.draft = "what is this\\"                      # an earlier Enter turned nothing in: the text still stands in the line
+    r = env.client.post(f"/api/s/{env.pid}/send", json={"text": "what is this\\", "retry": True})
+    assert r.status_code == 200 and r.json()["resubmitted"] is True, r.text
+    assert env.pane.submitted == ["what is this\\ "] and env.pane.enters == 1
+
+
+def test_a_direct_send_ending_in_a_backslash_is_submitted(env):
+    env.pane.continuation = True
+    assert env.client.post(f"/api/s/{env.pid}/send", json={"text": "what is this\\"}).status_code == 200
+    assert env.pane.submitted == ["what is this\\ "]

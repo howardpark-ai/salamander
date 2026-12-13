@@ -39,9 +39,10 @@ class FakeMod:
     def __init__(self, pid: int, claude_dir: Path, session_id: str = "bbbbbbbb-0000-0000-0000-000000000000",
                  text: str = "", mode: str = "ok", delay: float = 0.0, stamp: bool = True, stamp_at_ms: int | None = None,
                  version: int = 1, run_dir: Path | None = None, row: bool = True, row_extra: dict | None = None,
-                 fill_mode: str = "unknown", dialog: bool = False, swallow: bool = False):
+                 fill_mode: str = "unknown", dialog: bool = False, swallow: bool = False, continuation: bool = False):
         self.pid, self.session_id, self.text, self.mode, self.delay = pid, session_id, text, mode, delay
         self.fill_mode, self.dialog, self.swallow = fill_mode, dialog, swallow
+        self.continuation = continuation    # the CLI: a backslash right before the cursor and Enter is a line break, nothing is submitted
         self.lines: list[str] = []
         self.fills: list[tuple[str, str]] = []
         self.submitted: list[str] = []
@@ -178,7 +179,9 @@ class FakeMod:
                     raw = b""
                 for _ in range(raw[seen:].count(b"\n")):
                     self.enters += 1
-                    if not self.swallow:
+                    if self.continuation and self.text.endswith("\\"):
+                        self.text = self.text[:-1] + "\n"
+                    elif not self.swallow:
                         self.submitted.append(self.text.rstrip())
                         self.text = ""
                 seen = len(raw)

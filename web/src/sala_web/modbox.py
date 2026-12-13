@@ -224,6 +224,16 @@ async def fill(settings: Settings, pid: int, text: str, mode: str = "replace", w
     return Filled(done, refusal, box, cursor)
 
 
+def enter_safe(text: str) -> str:
+    """The text as it is put in the prompt box before an Enter. Claude Code reads a backslash right before the cursor followed by Enter as
+    "insert a newline", so a message whose last non-whitespace character is a backslash is not submitted by that Enter: it stays in the box
+    with the backslash turned into a line break. One space after the backslash ends the continuation, and the Enter drops trailing spaces
+    of what it submits, as normalize does when the box is compared. Any other text is returned as it is. Every send path (the mod fill,
+    the paste, a retry's Enter) takes its text through here once, at the top of the send."""
+    body = text.rstrip()
+    return body + " " if body.endswith("\\") else text
+
+
 def normalize(text: str) -> str:
     """A text as the CLI's prompt box holds it, for comparing what was filled with what was meant: CRLF and CR become LF, the
     code points a terminal draws as nothing (zero-width characters, NUL, BEL, ESC, every other control and format character

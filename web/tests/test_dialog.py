@@ -52,6 +52,8 @@ def pane(tmp_path, monkeypatch):
 
     async def send_enter(_settings, pane_id):
         p["sent"].append(("key", "Enter"))
+        # a real Enter submits the box, so the pane draws it empty (the send then sees the message went in)
+        p["screen"] = (FIX / "capture-empty.txt").read_text()
 
     monkeypatch.setattr(T, "pane_pid", pane_pid)
     monkeypatch.setattr(T, "capture", capture)
