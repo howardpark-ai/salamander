@@ -25,9 +25,11 @@ TABS = "[...document.querySelectorAll('#v3-bar #chat-strip-wait .wait-tab')].map
 ROWS = ("(() => { const q = (s) => [...document.querySelectorAll(s)].map((n) => n.textContent.trim().replace(/\\s+/g, ' ')); "
         "return { move: q('#chat-strip-wait-panel .wait-row .wait-subj'), onit: q('#chat-strip-onit-panel .back-row .wait-subj') }; })()")
 
-# what the page sends to api/chat/press, kept on window (api/chat itself is answered by helpers_chat_session_view_ui.stub)
+# what the page sends to api/chat/open, kept on window and answered as a live session takes it (api/chat itself is answered by helpers_chat_session_view_ui.stub)
 RECORD = """(() => { window.__press = []; const f = window.fetch;
-  window.fetch = (u, o) => { if (String(u) === 'api/chat/press') window.__press.push(JSON.parse(o.body)); return f(u, o); }; })()"""
+  window.fetch = (u, o) => {
+    if (String(u) === 'api/chat/open') { window.__press.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ ok: true, again: false, opened: 'reply-uuid-1', message: { state: 'queued', id: 'm1' } }), { status: 200, headers: { 'Content-Type': 'application/json' } })); }
+    return f(u, o); }; })()"""
 
 # api/chat reads the page makes after its first
 READS = """(() => { window.__reads = 0; const f = window.fetch; window.fetch = (u, o) => { if (String(u) === 'api/chat') window.__reads++; return f(u, o); }; })()"""
@@ -100,7 +102,7 @@ def test_a_title_of_the_first_list_opens_its_item_over_the_page(served, browser,
     assert browser.evaluate("document.body.classList.contains('search-open') && !document.body.classList.contains('chat-session')"), "the page stays under the sheet"
 
 
-def test_the_answer_ready_press_from_another_page_sends_it_and_opens_the_chat_view(served, browser, monkeypatch):
+def test_the_answer_ready_press_from_another_page_opens_the_reply_and_the_chat_view(served, browser, monkeypatch):
     now = int(time.time())
     doc = api_chat(waiting=[], motion=[{"text": "Draft the reply", "at": now - 100, "state": "answer-ready", "answer": "reply-uuid-1", "pressable": True, "reply_head": "Here is the draft"}])
     show(browser, served, monkeypatch, "/overview", "overview-open", DESKTOP, doc=doc, scripts=(RECORD,))
