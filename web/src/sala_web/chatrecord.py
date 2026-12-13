@@ -13,7 +13,7 @@ is computed from the events by `unfulfilled_prompts` and `unaddressed_inbox` and
 An event is one JSON object a line: {id, kind, ts, text, ...}. `ts` is epoch milliseconds, and the day file is the day of `ts` in the owner's
 zone (None: this machine's own). Appending an event whose id the day's file already holds writes nothing, so a rerun of a backfill is safe.
 All writers take one exclusive lock (chat-record/.lock), so two writers never lose or double a line. Files are never capped and never rotated:
-a day is one file for good. Nothing in sala calls this module yet except its tests and `python -m sala_web.chatrecord`.
+a day is one file for good. Only chatcapture.py writes to it (the `prompt` and `inbox_in` events, as they arrive); nothing reads it yet except `python -m sala_web.chatrecord`.
 """
 
 from __future__ import annotations
