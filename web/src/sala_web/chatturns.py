@@ -400,8 +400,8 @@ def strip_addressed(text: str) -> str:
 
 
 def unlabeled(text: str) -> str:
-    """`text` as the chat shows it: the reply-class label taken off."""
-    return split_label(text)[1]
+    """`text` as the chat shows it: the reply-class label and a trailing addressed marker taken off."""
+    return strip_addressed(split_label(text)[1])
 
 
 def label_of(turn: "Turn") -> str | None:
