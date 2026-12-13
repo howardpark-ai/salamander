@@ -19,7 +19,7 @@ def strip_only(doc: dict) -> str:
     """The script that makes api/chat (the strip) answer `doc`; api/chat/thread stays the server's."""
     return """(() => { const real = window.fetch.bind(window);
       window.fetch = (u, o) => String(u) === 'api/chat'
-        ? Promise.resolve(new Response(JSON.stringify(%s), { headers: { 'Content-Type': 'application/json' } })) : real(u, o); })()""" % json.dumps(doc)
+        ? Promise.resolve(new Response(JSON.stringify(Object.assign({ count: (%s.motion || []).length }, %s)), { headers: { 'Content-Type': 'application/json' } })) : real(u, o); })()""" % (json.dumps(doc), json.dumps(doc))
 
 WAITING = {"running": True, "command": "sleep 20", "uuid": "b-1", "text": "code: ABCD-1234"}
 
