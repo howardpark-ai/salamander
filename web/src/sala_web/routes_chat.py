@@ -1,4 +1,4 @@
-"""The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/thread, POST /api/chat/rendered and POST /api/chat/press.
+"""The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/thread, POST /api/chat/rendered, POST /api/chat/press and GET /api/chat/ready.
 
 `routes(st, settings, live_and_sleeping, chat_doc)` takes the shared state as `st`. `live_and_sleeping` and `chat_doc` are helpers of create_app that stay
 there. The handlers moved word for word; the route order in create_app is unchanged (app.py splats this list where the three Route lines were).
@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import chatcausal as CC
+from . import chatrecord as CREC
 from . import deliveryqueue as DQ
 from . import chatrendered as RN
 from . import chatthread as CTH
@@ -122,6 +123,28 @@ def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
             return _err(500, "the press could not be written")
         return JSONResponse(doc, status_code=code, headers={"Cache-Control": "no-store"})
 
+    async def api_chat_ready(request: Request) -> Response:
+        # what a "Reply ready" row's reply answered, read from the chat record (chatrecord.ready_items): read-only, nothing is sent and nothing is written. The
+        # record's text is returned as data (the page sets it as text). The session is the configured one; `session` says whether it exists now (a sleeping or
+        # dead one counts, as in the press).
+        uuid = request.query_params.get("uuid")
+        if not isinstance(uuid, str) or not RN.ID_RE.fullmatch(uuid):
+            return _err(400, "uuid is the id of the reply")
+        name = chat_session()
+        if not name:
+            return _err(404, "no chat session is set")
+
+        def work() -> "dict | None":
+            items = CREC.ready_items(settings.sala_state_dir, uuid, int(time.time() * 1000), zone=TZ.zone())
+            return None if items is None else {"uuid": uuid, "items": items, "no_addresses": not items}
+
+        doc = await run_in_threadpool(work)
+        if doc is None:
+            return _err(404, "no such reply")
+        rows = await run_in_threadpool(live_and_sleeping)
+        doc["session"] = any(x.name == chat_session() for x in rows)
+        return JSONResponse(doc, headers={"Cache-Control": "no-store"})
+
     async def api_chat_thread(request: Request) -> Response:
         # the chat session's own thread (chatthread.py): read-only. The session is the one SALA_CHAT_SESSION names and no other (nothing of the request names a
         # session), found as GET /api/chat finds it, among the live and sleeping ones; with none set, that route's empty answer
@@ -180,4 +203,5 @@ def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
         Route("/api/chat/thread", api_chat_thread),
         Route("/api/chat/rendered", api_chat_rendered, methods=["POST"]),
         Route("/api/chat/press", api_chat_press, methods=["POST"]),
+        Route("/api/chat/ready", api_chat_ready, methods=["GET"]),
     ]
