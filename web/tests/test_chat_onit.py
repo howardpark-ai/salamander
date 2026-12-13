@@ -1,6 +1,6 @@
 """The second tab of the chat strip ("On it"): the page's own helpers for a row, in node.
 
-What is held: late after 3 hours and red after 24, never for a row with no time, the time since in the page's own relative words (shared.js relTime) on every
+What is held: no row is ever late or red (the age is only the words of its time), the time since in the page's own relative words (shared.js relTime) on every
 row, and a row drawn from the topic alone, as text, with no id, no link, no name and no "new" tag. The rows themselves are computed from the transcript
 (test_strip_source.py); the page in a browser is test_chat_onit_ui.py. All names are invented; Korean is built from code points."""
 
@@ -61,20 +61,19 @@ def helpers(body: str, lang: str = "en", zone: str = "Asia/Seoul"):
         + cut(SHARED_JS, r"^const zoneNameFmt.*?(?=^// the time a session went)")
         + cut(SHARED_JS, r"^const sleptFmt.*?\n\}\n")
         + cut(SHARED_JS, r"^function relTime\(t, now = Date.now\(\)\) \{.*?\n\}\n"),
-        "helpers": cut(APP_JS, r"^const CHAT_LATE_HOURS = .*?(?=^function paintChatStrip\(\))"),
+        "helpers": cut(APP_JS, r"^const CHAT_YMD = .*?(?=^function paintChatStrip\(\))"),
     }
     return run_node(program + body)
 
 
 @needs_node
-def test_a_row_is_late_after_3_hours_red_after_24_and_never_when_it_has_no_time():
+def test_no_row_is_late_or_red_whatever_its_age_and_the_page_has_no_clock_for_it():
     got = helpers(r"""
 const now = Date.parse("2027-01-08T12:00:00+09:00"), s = now / 1000, h = 3600;
-const rows = [0, 3 * h, 3 * h + 1, 24 * h, 24 * h + 1, 40 * 24 * h].map((ago) => ({ at: s - ago }));
-rows.push({});
-console.log(JSON.stringify(rows.map((m) => [chatBackTone(m, now), Math.floor(chatBackAge(m, now))])));
+const rows = [0, 3 * h + 1, 24 * h + 1, 40 * 24 * h].map((ago) => chatBackRow({ text: "t", at: s - ago }, now));
+console.log(JSON.stringify([rows.map((r) => r.cls), typeof chatBackTone, typeof chatBackAge, typeof lateDot, typeof CHAT_LATE_HOURS]));
 """)
-    assert got == [["", 0], ["", 3], ["late", 3], ["late", 24], ["red", 24], ["red", 960], ["", 0]]
+    assert got == [["wait-row back-row"] * 4, "undefined", "undefined", "undefined", "undefined"]
 
 
 @needs_node
@@ -111,13 +110,13 @@ const flat = (n) => ({ tag: n.tag, cls: n.cls, text: n.text, href: n.href, title
 console.log(JSON.stringify([rows.map((r) => Object.assign(flat(r.kids[0]), { cls: r.cls, rowTitle: r.title })), chatWaitRow({ id: "demo#1", subject: "s", url: "" }).kids[0].kids[0].kids.map((k) => k.cls)]));
 """)
     rows, first_list = got
-    assert [r["cls"] for r in rows] == ["wait-row back-row red", "wait-row back-row", "wait-row back-row late", "wait-row back-row"]
+    assert [r["cls"] for r in rows] == ["wait-row back-row"] * 4
     subj, meta, state = rows[0]["kids"]
     assert (state["cls"], state["text"]) == ("back-state working", "Working")                 # the state word after the time
     assert [(k["tag"], k["cls"], k.get("text")) for k in subj["kids"]] == [("span", "wait-title", "<img src=x onerror=1> https://tracker.example.test/promises/1")]
-    assert [(k["cls"], k.get("text")) for k in meta["kids"]] == [("red", "7 days ago")]          # the count once, in the time text
+    assert [(k["cls"], k.get("text")) for k in meta["kids"]] == [("", "7 days ago")]          # the count once, in the time text
     assert [(k["cls"], k.get("text")) for k in rows[1]["kids"][1]["kids"]] == [("", "3 hours ago")] and rows[1]["rowTitle"] == "09:05 KST"   # a fresh row: its time in no tone, its exact time on the row
-    assert [(k["cls"], k.get("text")) for k in rows[2]["kids"][1]["kids"]] == [("late", "4 hours ago")]
+    assert [(k["cls"], k.get("text")) for k in rows[2]["kids"][1]["kids"]] == [("", "4 hours ago")]
     assert rows[3]["kids"][1]["kids"] == []                                                      # no time, no label
     assert not [k for r in rows for part in r["kids"] for k in part["kids"] if k.get("href")]
     assert [k["title"] for k in rows[0]["kids"][1]["kids"]] == ["Fri, Jan 1, 08:00 KST"]     # the date too, on an older day
@@ -132,26 +131,11 @@ const row = chatBackRow(m, Date.now());
 const list = { children: [row] };
 chatView.ui = { onitList: list };
 const meta = row.meta, before = row.meta.kids[0].text;
-m.at -= 3 * 86400;                                   // three days on: now a week old, red
+m.at -= 3 * 86400;                                   // three days on: now a week old
 refreshChatOnit();
 console.log(JSON.stringify([before, row.meta.kids[0].text, row.cls, list.children[0] === row, row.meta === meta, intervals.map(([f, ms]) => [f.name, ms])]));
 """)
-    assert got == ["4 days ago", "7 days ago", "wait-row back-row red", True, True, [["refreshChatOnit", 60000]]]
-
-
-@needs_node
-def test_the_minute_turns_a_fresh_row_late_in_place_when_it_crosses_3_hours():
-    got = helpers(r"""
-const m = { text: "t", at: Date.now() / 1000 - 2 * 3600 - 3590 };
-const row = chatBackRow(m, Date.now());
-const list = { children: [row] };
-chatView.ui = { onitList: list };
-const meta = row.meta, before = [row.cls, row.meta.kids.length, row.title];
-m.at -= 20;                                          // twenty seconds on: past 3 hours
-refreshChatOnit();
-console.log(JSON.stringify([before, row.cls, row.meta.kids.map((k) => [k.cls, k.text]), list.children[0] === row, row.meta === meta]));
-""")
-    assert got[0][:2] == ["wait-row back-row", 1] and got[1:] == ["wait-row back-row late", [["late", "3 hours ago"]], True, True]
+    assert got == ["4 days ago", "7 days ago", "wait-row back-row", True, True, [["refreshChatOnit", 60000]]]
 
 
 @needs_node
@@ -177,7 +161,7 @@ console.log(JSON.stringify([mouseTimers, shown, prevented, hidden, fresh.meta.ki
 """)
     mouse_timers, shown, prevented, hidden, fresh = got
     assert mouse_timers == 0 and prevented is True and hidden == 1
-    assert shown[0] == ["late", "4 hours ago"] and shown[1][0] == "wait-exact" and fresh == ["", "wait-exact"]
+    assert shown[0] == ["", "4 hours ago"] and shown[1][0] == "wait-exact" and fresh == ["", "wait-exact"]
     assert re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d KST", shown[1][1]), shown
 
 
@@ -199,21 +183,21 @@ console.log(JSON.stringify([
 # ---------- the state of a row ----------
 
 @needs_node
-@pytest.mark.parametrize("lang,words", [("en", {"working": "Working", "arrived": "Arrived", "stuck": "Stuck", "answered": "Answered"}),
-                                        ("ko", {"working": cp(0xC791, 0xC5C5, 0x20, 0xC911), "arrived": cp(0xB3C4, 0xCC29, 0xD568), "stuck": cp(0xB9C9, 0xD798), "answered": cp(0xB2F5, 0xBCC0, 0xB428)})])
-def test_a_computed_row_says_working_arrived_stuck_or_answered_and_is_never_a_button(lang, words):
+@pytest.mark.parametrize("lang,words", [("en", {"working": "Working", "arrived": "Arrived", "stuck": "Stuck"}),
+                                        ("ko", {"working": cp(0xC791, 0xC5C5, 0x20, 0xC911), "arrived": cp(0xB3C4, 0xCC29, 0xD568), "stuck": cp(0xB9C9, 0xD798)})])
+def test_a_computed_row_says_working_arrived_or_stuck_and_is_never_a_button(lang, words):
     got = helpers(r"""
 const label = (r) => r.kids[0].kids.filter((k) => k.cls.startsWith("back-state")).map((k) => [k.cls, k.text]);
-const rows = ["open", "working", "arrived", "stuck", "closed", "unknown"].map((state) => chatBackRow({ text: "t", at: 1, state, why: "" }, 2000));
-const old = chatBackRow({ text: "t", at: 1 }, 1000 * 3600 * 30), closed = chatBackRow({ text: "t", at: 1, state: "closed" }, 1000 * 3600 * 30);
-console.log(JSON.stringify([rows.map(label), rows.map((r) => r.attrs), rows.map((r) => r.cls), old.cls, closed.cls]));
+const rows = ["open", "working", "arrived", "stuck", "unknown"].map((state) => chatBackRow({ text: "t", at: 1, state, why: "" }, 2000));
+const old = chatBackRow({ text: "t", at: 1 }, 1000 * 3600 * 30);
+console.log(JSON.stringify([rows.map(label), rows.map((r) => r.attrs), rows.map((r) => r.cls), old.cls]));
 """, lang)
     w = words
     assert got[0] == [[["back-state working", w["working"]]], [["back-state working", w["working"]]], [["back-state arrived", w["arrived"]]],
-                      [["back-state stuck", w["stuck"]]], [["back-state answered", w["answered"]]], [["back-state working", w["working"]]]]
-    assert got[1] == [{}] * 6, "no computed row is pressable"
-    assert got[2] == ["wait-row back-row"] * 6
-    assert "red" in got[3] and "red" not in got[4], "a computed answered line is never late, a stored old line still is"
+                      [["back-state stuck", w["stuck"]]], [["back-state working", w["working"]]]]
+    assert got[1] == [{}] * 5, "no computed row is pressable"
+    assert got[2] == ["wait-row back-row"] * 5
+    assert got[3] == "wait-row back-row", "an old row has no tone: the age is only its words"
 
 
 @needs_node

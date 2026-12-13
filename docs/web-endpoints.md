@@ -28,7 +28,7 @@ none itself):
                                   {configured, session, name, present: live|sleeping|absent, busy, keptToday, keptTodayFloor, keptLines (how many
                                   kept-back lines the session's own view draws today, which also counts a turn he then spoke into), waiting (his moves:
                                   stackshot's Your move list, else the board feed), motion (the "On it" rows, computed on each read from the chat session's transcript
-                                  and what the page drew: [{text, state, why, at?, sent?, ...}], stripsource.py); with no
+                                  and what the page drew: [{text, state, why, at?, sent?, ...}], panelrows.py), count (the length of motion: the header number, the page counts nothing itself); with no
                                   session set just {configured: false} (read-only; it sends nothing, the composer uses /api/s/<pid>/send)
   POST /api/chat/rendered         the page's report of what the chat view put on a visible screen (chatrendered.py): {"items": [{"id", "kind", "text"}, ...]}
                                   (a row: {"kind": "row", "at", "text"}), at most 100 and 64 KB -> {"ok": true, "written": n}; each message once for the

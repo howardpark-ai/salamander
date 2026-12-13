@@ -20,7 +20,7 @@ from pathlib import Path
 from . import chatturns as CT
 from . import deliveryqueue as DQ
 from . import itemref as IR
-from . import stripitems as SI
+from . import panelrows as PR
 from . import stripsource as SS
 from . import transcript as TR
 
@@ -107,12 +107,12 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     session). `cache` (a dict kept by the caller) holds the last read of a transcript, keyed by its size and time, so a poll of an unchanged
     file costs a stat (the strip's counts). `your_move`: the owner's whole Your move list when stackshot's read has one (yourmove.py), else None.
     `group`: stackshot's own name for that group, {"en", "ko"}, when its answer carried one (yourmove.py), else None: the strip's words use it in place of sala's own.
-    `motion` in the answer: the rows of the "in progress" panel, computed on each read from the conversation record and the chat-rendered log
-    (stripsource.py); nothing is stored, and a read that fails gives no rows. `rendered_dir`: sala's state directory, with the delivered log
+    `motion` in the answer: the rows of the "in progress" panel, computed on each read from the transcript and the chat-rendered log
+    (stripsource.py, panelrows.py); nothing is stored, and a read that fails gives no rows. `count` is the length of `motion`: the page's header number. `rendered_dir`: sala's state directory, with the delivered log
     (chatrendered.py) and the press log. `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as
     `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid. `requests`: the items the stackshot server filed for
-    hand-off messages (requestitems.py), None when none were read (then `motion` is the computed lines alone, as before); with a list, even an empty one, the
-    rows of the items are in `motion` beside the lines (stripitems.py)."""
+    hand-off messages (requestitems.py), None when none were read (then `motion` is the computed lines alone); with a list, even an empty one, the
+    rows of the items that are not done are in `motion` beside the lines (panelrows.py)."""
     kept_today, kept_lines, floor = 0, 0, False
     counts = cache.setdefault("counts", {})
     present = "absent"
@@ -143,16 +143,14 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
                 if len(counts) > 8:
                     counts.clear()
                 counts[str(path)] = (stamp, kept_today, floor, kept_lines)
-    computed = SS.rows(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK) if requests is None else None
-    if requests is not None:
-        # the board's items beside the lines computed from the transcript (stripitems.py); a failed transcript read leaves the items alone
-        got = SS.linked(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK)
-        lines, links, replied = got if got is not None else ([], [], {})
-        computed = SI.merge(lines, links, requests, replied, now_ms / 1000)
-    for row in computed or []:
+    # the panel's rows: ONE list from the lines of the transcript and the board's items (panelrows.py); a failed transcript read leaves the items alone
+    got = SS.linked(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK)
+    lines, links = got if got is not None else ([], [])
+    computed = PR.compute(lines, links, requests)
+    for row in computed:
         if row.get("state") == "answer-ready" and row.get("answer") in pressable:
             row["pressable"] = True
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,
-            "motion": computed if computed is not None else [], **({"notReached": list(not_reached)} if not_reached else {})}
+            "motion": computed, "count": len(computed), **({"notReached": list(not_reached)} if not_reached else {})}

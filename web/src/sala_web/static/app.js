@@ -555,10 +555,10 @@ function buildChatStrip() {
   // the note on what these lines are is not drawn under the list either: it sits behind the (?) in the bar, with the second list's (see chatHelpText)
   const moveNone = el("p", { class: "wait-empty", hidden: true }), wait = el("section", { class: "wait", id: "chat-strip-wait-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-move" }, waitList, moveNone, waitNote);   // moveNone: the one line of an empty list (paintChatWait gives it its words with the group name)
   // the second list and the bar of two tabs over both: closed is how every page load starts
-  const onitSum = el("p", { class: "wait-sum", hidden: true }), onitList = el("ul", { class: "wait-list" }), onitNone = el("p", { class: "wait-empty", ...tx("chat.onit.none") });
+  const onitList = el("ul", { class: "wait-list" }), onitNone = el("p", { class: "wait-empty", ...tx("chat.onit.none") });
   // the help line of this list is not drawn under it: it sits behind a (?) in the bar and shows only while that is pressed (chatHelp)
   const onitNote = el("p", { class: "wait-err", role: "status" });   // a press that could not be sent says so here (pressHeld)
-  const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-onit" }, onitSum, onitList, onitNone, onitNote);
+  const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-onit" }, onitList, onitNone, onitNote);
   const tab = (key, panel, ...kids) => {
     // each tab carries its own chevron, drawn inside it after its words (down while its list is shut, up while it is the open one) and said by the tab's aria-expanded
     const b = el("button", { type: "button", class: "wait-tab", role: "tab", id: "chat-strip-tab-" + key, "data-list": key, "aria-selected": "false", "aria-expanded": "false", "aria-controls": panel },
@@ -566,8 +566,8 @@ function buildChatStrip() {
     b.addEventListener("click", () => chatPickList(key));
     return b;
   };
-  const moveLine = el("span", { class: "wait-tab-line" }), onitLine = el("span", { class: "wait-tab-line" }), lateDot = el("span", { class: "wait-latedot", "aria-hidden": "true", hidden: true });
-  const moveTab = tab("move", "chat-strip-wait-panel", moveLine), onitTab = tab("onit", "chat-strip-onit-panel", onitLine, lateDot);
+  const moveLine = el("span", { class: "wait-tab-line" }), onitLine = el("span", { class: "wait-tab-line" });
+  const moveTab = tab("move", "chat-strip-wait-panel", moveLine), onitTab = tab("onit", "chat-strip-onit-panel", onitLine);
   const tabs = el("div", { class: "wait-tabs", role: "tablist", ...tx("chat.onit.tabs", null, "aria-label") }, moveTab, onitTab);
   tabs.addEventListener("keydown", chatTabKeys);
   // one (?) for both lists: its box says what the open list is (chatHelpText), and its label is the same for both
@@ -590,7 +590,7 @@ function buildChatStrip() {
   const kept = el("div", { class: "kept-row" },
     el("label", { class: "kept-toggle", for: "chat-strip-kept" }, sw, swText, countEl));
   $("#chat-strip").replaceChildren(kept);
-  chatView.ui = { waitList, waitNote, moveNone, onitNote, wait, onit, onitSum, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, lateDot, swText, countEl };
+  chatView.ui = { waitList, waitNote, moveNone, onitNote, wait, onit, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, swText, countEl };
 }
 // the lines of the open list's (?), each [key] or [key, vars]: the second list has its own note, which names the first list; the
 // first has the note on the owner's moves
@@ -643,7 +643,7 @@ function chatTabKeys(e) {
 }
 // the pinned bar and its two lists, the owner's moves and the session's own lines: not drawn with nothing in either; a list shows only while it is opened
 function paintChatWait() {
-  const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [];
+  const u = chatView.ui, d = chatView.data || {}, n = chatMoveCount(d), onIt = d.motion || [], onCount = d.count | 0;   // the header number is the server's `count` of the list: this page counts nothing
   const open = chatView.waitOpen;
   $("#chat-strip-wait").hidden = !chatEntryOn();   // never by the counts: the bar and both tabs are there at 0 too, on every page; only no chat session hides it
   u.wait.hidden = !(open && chatView.waitTab === "move");
@@ -652,42 +652,28 @@ function paintChatWait() {
   u.moveNone.hidden = n > 0;
   u.moveNone.textContent = tl("chat.wait.none", { group });
   u.wait.setAttribute("aria-label", u.moveLine.textContent);
-  paintChatBar(onIt, n, group, open);
+  paintChatBar(onIt, onCount, n, group, open);
 }
-// the two tabs, their counts, the late dot and each tab's chevron; the second list's own lines
-function paintChatBar(onIt, n, group, open) {
+// the two tabs, their counts and each tab's chevron; the second list's own lines
+function paintChatBar(onIt, onCount, n, group, open) {
   const u = chatView.ui, parts = chatHelpParts(group);
   u.onit.hidden = !(open && chatView.waitTab === "onit");
   u.help.hidden = !open;
   // the box follows its text: another list's (?) text, other lines in the open list's, or a list shut, closes it
   if (u.help.hidden || u.pop.getAttribute("data-says") !== JSON.stringify(parts)) chatHelp(false);
   if (!u.help.hidden) chatHelpText(parts);
-  const now = Date.now(), late = onIt.filter((m) => chatBackTone(m, now)).length, lateTip = late ? tl("chat.onit.late", { n: late }) : "";
-  const live = onIt.filter((m) => m.state !== "closed").length;   // a computed "answered" line is listed but not counted
-  u.onitLine.textContent = tl("chat.onit.line", { n: live });
-  u.onitTab.setAttribute("aria-label", lateTip ? u.onitLine.textContent + ", " + lateTip : u.onitLine.textContent);
-  u.lateDot.hidden = !late;
-  u.lateDot.title = lateTip;
-  u.onitSum.hidden = !late;
-  u.onitSum.textContent = lateTip;
+  u.onitLine.textContent = tl("chat.onit.line", { n: onCount });
+  u.onitTab.setAttribute("aria-label", u.onitLine.textContent);
   u.onitList.hidden = !onIt.length;
   u.onitNone.hidden = onIt.length > 0;
-  for (const [key, tab, count] of [["move", u.moveTab, n], ["onit", u.onitTab, live]]) {
+  for (const [key, tab, count] of [["move", u.moveTab, n], ["onit", u.onitTab, onCount]]) {
     tab.setAttribute("aria-selected", String(open && chatView.waitTab === key));
     tab.setAttribute("aria-expanded", String(open && chatView.waitTab === key));
     tab.setAttribute("tabindex", chatView.waitRove === key ? "0" : "-1");
     tab.classList.toggle("zero", !count);
   }
 }
-// A row of the second list is late when its line has been on the list for more than CHAT_LATE_HOURS, red past CHAT_RED_HOURS, so a forgotten one stands out.
-// Every row shows its time since (relTime, the page's own "5 min ago"), at the end of its one line; a late row's is in its tone. A row with no time is never late.
-const CHAT_LATE_HOURS = 3, CHAT_RED_HOURS = 24;
-const chatBackAge = (m, now) => (m.at ? (now / 1000 - m.at) / 3600 : 0);
-function chatBackTone(m, now) {
-  if (m.state === "closed") return "";   // a computed "answered" line is never late
-  const hours = chatBackAge(m, now);
-  return hours > CHAT_RED_HOURS ? "red" : hours > CHAT_LATE_HOURS ? "late" : "";
-}
+// Every row of the second list shows its time since (relTime, the page's own "5 min ago"), at the end of its one line.
 // the exact time of a line in the page's zone: the clock and the zone's label on the day of `now`, else the date too (sleptAt, shared.js: "Thu, Oct 22, 09:05 KST")
 const CHAT_YMD = zoneFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
 const CHAT_HM = zoneFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -697,8 +683,8 @@ function chatExactText(seconds, now) {
 }
 // a row of the second list: one line of the session's own (`at`: when it was first set), the topic as the first list draws a title: plain text (the computed
 // rows carry no `item`; a row that did would show the same id label and link as a row of the first list); then, at the end of the same line, since when
-// (relTime of `at`), in the tone of its age. The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
-const BACK_STATE_WORD = { held: "chat.onit.ready", working: "chat.onit.working", arrived: "chat.onit.arrived", stuck: "chat.onit.stuck", answered: "chat.onit.answered" };
+// (relTime of `at`). The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
+const BACK_STATE_WORD = { held: "chat.onit.ready", working: "chat.onit.working", arrived: "chat.onit.arrived", stuck: "chat.onit.stuck" };
 function chatBackRow(m, now) {
   const row = chatWaitRow({ subject: m.text, id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
   row.classList.add("back-row");
@@ -739,9 +725,9 @@ function chatGoChat() {
   paintChatWait();
   go(V3 ? "#chat" : "#s=" + encodeURIComponent(chatView.data.session), { push: true });
 }
-// A row of the computed strip carries its own `state`: open and working are both "working", arrived (the answer is written, not drawn yet; so are deliver-now and answer-ready, which have no words of their own yet) and stuck are their own words, closed is the short "answered" line;
+// A row of the computed strip carries its own `state`: open and working are both "working", arrived (the answer is written, not drawn yet; so are deliver-now and answer-ready, which have no words of their own yet) and stuck are their own words;
 // Its answer-ready line is "held": the words "Reply ready", the reply's first words, and a press on the oldest one (pressHeld).
-const BACK_COMPUTED = { open: "working", working: "working", arrived: "arrived", "deliver-now": "arrived", "answer-ready": "held", stuck: "stuck", closed: "answered" };
+const BACK_COMPUTED = { open: "working", working: "working", arrived: "arrived", "deliver-now": "arrived", "answer-ready": "held", stuck: "stuck" };
 function chatBackState(m) {
   return BACK_COMPUTED[m.state] || "working";
 }
@@ -761,15 +747,13 @@ function pressHeld(m) {
       loadChatMarks();
     });
 }
-// a row's tone and its since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state
+// a row's since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state
 // the time a row shows: when he sent the message (a computed row's `sent`, the time its bubble shows), else when the stored line was set
 const chatRowAt = (m) => m.sent || m.at;
 function paintBackRow(row, now) {
-  const m = row.line, tone = chatBackTone(m, now), kids = [], at = chatRowAt(m);
-  row.classList.toggle("late", tone === "late");
-  row.classList.toggle("red", tone === "red");
+  const m = row.line, kids = [], at = chatRowAt(m);
   if (at) row.title = chatExactText(at, now);
-  if (at) kids.push(el("span", { class: tone, text: relTime(at * 1000, now), title: chatExactText(at, now) }));
+  if (at) kids.push(el("span", { text: relTime(at * 1000, now), title: chatExactText(at, now) }));
   if (at && row.classList.contains("show-exact")) kids.push(el("span", { class: "wait-exact", text: chatExactText(at, now) }));
   row.meta.replaceChildren(...kids);
 }
@@ -789,7 +773,7 @@ function chatExactPress(row) {
   row.addEventListener("contextmenu", (e) => { if (fired) e.preventDefault(); });
   row.addEventListener("click", (e) => { if (fired) { e.preventDefault(); e.stopPropagation(); fired = false; } }, true);
 }
-// the minute: each row's since text and tone again, in place, and the tab's late count and dot with them; the list itself is not repainted
+// the minute: each row's since text again, in place; the list itself is not repainted
 function refreshChatOnit() {
   const u = chatView.ui;
   if (!u || !chatEntryOn()) return;

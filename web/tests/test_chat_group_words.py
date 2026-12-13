@@ -71,7 +71,7 @@ let entryOn = true;
 const chatEntryOn = () => entryOn;
 const chatSelected = () => true;   // the chat session is the open one (whether the strip is hidden is not under test here)
 const chatView = { data: null, waitOpen: false, waitTab: "move", waitRove: "move", ui: Object.fromEntries(
-  ["wait", "onit", "onitSum", "onitList", "onitNone", "moveNone", "moveTab", "moveLine", "onitTab", "onitLine", "lateDot", "help", "pop"].map((k) => [k, mkEl()])) };
+  ["wait", "onit", "onitList", "onitNone", "moveNone", "moveTab", "moveLine", "onitTab", "onitLine", "help", "pop"].map((k) => [k, mkEl()])) };
 const chatHelp = () => {};   // opening and shutting the (?) box: not under test here (its lines are: chatHelpParts, chatHelpText)
 %(view)s
 %(group_word)s
@@ -80,7 +80,6 @@ const chatHelp = () => {};   // opening and shutting the (?) box: not under test
 %(wait)s
 %(help_text)s
 %(count)s
-%(late)s
 %(bar)s
 // what app.js wires on a language change: the entry and the strip are painted again from what they already hold
 SalaI18n.onChange(() => { paintChatEntry(); paintChatWait(); });
@@ -90,7 +89,7 @@ const read = () => ({ line: chatView.ui.moveLine.textContent, aria: chatView.ui.
 function paint(c) {
   SalaI18n.setLang(c.lang);
   chatView.data = { session: "demo-one", name: "Demo", waiting: Array.from({ length: c.n }, (_, i) => ({ id: "demo#" + (i + 1) })), group: c.group,
-                    motion: Array.from({ length: c.motion || 0 }, () => ({})) };
+                    motion: Array.from({ length: c.motion || 0 }, () => ({})), count: c.motion || 0 };
   chatView.waitOpen = !!c.open;
   chatView.waitTab = c.tab || "move";
   paintChatEntry(); paintChatWait();
@@ -110,8 +109,7 @@ def run_cases(cases: list[dict], page_lang: str = "en") -> list:
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
-        "late": piece(r"// A row of the second list is late.*?function chatBackTone\(m, now\) \{.*?\n\}\n"),
-        "bar": piece(r"function paintChatBar\(onIt, n, group, open\) \{.*?\n\}\n"),
+        "bar": piece(r"function paintChatBar\(onIt, onCount, n, group, open\) \{.*?\n\}\n"),
         "cases": json.dumps(cases),
     }
     return run_node(prog)
@@ -239,8 +237,7 @@ def test_a_change_of_language_repaints_the_strip_and_the_chip_in_the_other_langu
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
-        "late": piece(r"// A row of the second list is late.*?function chatBackTone\(m, now\) \{.*?\n\}\n"),
-        "bar": piece(r"function paintChatBar\(onIt, n, group, open\) \{.*?\n\}\n"),
+        "bar": piece(r"function paintChatBar\(onIt, onCount, n, group, open\) \{.*?\n\}\n"),
     } + """
 const out = [paint({ group: %s, lang: "en", n: 3 })];
 SalaI18n.setLang("ko"); out.push(read());
@@ -264,8 +261,7 @@ def test_before_the_first_answer_and_with_no_chat_session_the_entry_is_hidden_wi
         "wait": piece(r"function paintChatWait\(\) \{.*?\n\}\n"),
         "help_text": piece(r"function chatHelpParts\(group\) \{.*?function chatHelpText\(parts\) \{.*?\n\}\n"),
         "count": piece(r"const chatMoveCount = .*?;\n"),
-        "late": piece(r"// A row of the second list is late.*?function chatBackTone\(m, now\) \{.*?\n\}\n"),
-        "bar": piece(r"function paintChatBar\(onIt, n, group, open\) \{.*?\n\}\n"),
+        "bar": piece(r"function paintChatBar\(onIt, onCount, n, group, open\) \{.*?\n\}\n"),
     } + """
 const out = [], keep = () => out.push({ hidden: side.hidden, tip: side.title });
 entryOn = false; paintChatEntry(); keep();                              // no answer yet

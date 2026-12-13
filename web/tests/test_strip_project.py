@@ -2,12 +2,12 @@
 
 Held here (all names and times are invented, board forms aside; the clock is a number the test passes in):
   - the 11:25 case: a message launches background work, the notice lands and the answer is written, but it is drawn only 49 minutes later; the row is open, then
-    working, then "deliver-now" from the write on, and closes the moment it is drawn, and a minute-count later it is gone;
+    working, then "deliver-now" from the write on, and is gone the moment it is drawn;
   - the 13:43 case: a notice lands in another message's turn and that turn answers in place: the other message has no work, so no row, and the first row closes;
   - a send nobody tapped (sala's own tap or auto send), the tab closed (an undrawn answer waits), the same notice twice, two asks in one turn;
   - a message that names a board item (name#N, a lowercase name of 3 letters or more) makes no row, and one that names a PR (PR#12) or C#5 does;
   - a failed task, a stopped task, a dead or asleep session: stuck (and an answer already written beats stuck);
-  - an answer drawn within the same poll: closed with no arrived step; a row older than the keep time closes;
+  - an answer drawn within the same poll: gone with no arrived step; a message older than the day has no row;
   - the fixes of stage G4a-3a: a reply written in place before the notice does not digest it, an end with no turn pairs with no reply, an arrived row ages,
     the text cut by grapheme and NFC, an end before its launch, an end of no launch and a "waiting" end are ignored, white space alone makes no row;
   - the same facts give the same rows (idempotence), a fact dated after `now` is not known yet, and the G1 record is only a cross-check."""
@@ -274,13 +274,12 @@ def test_an_answer_drawn_within_the_same_poll_closes_without_an_arrived_step():
     assert shape(SP.project(f, at(4.5))) == []
 
 
-def test_a_row_older_than_the_keep_time_closes():
+def test_a_message_older_than_the_day_has_no_row_and_no_closed_step():
     f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 1, "m1")])
-    just_in = SP.KEEP_OPEN / MIN - 1
+    just_in = SP.DAY / MIN - 1
     assert shape(SP.project(f, at(just_in))) == [("m1", "open", "")]
-    old = SP.KEEP_OPEN / MIN
-    assert shape(SP.project(f, at(old + 0.5))) == [("m1", "closed", "aged")]
-    assert SP.project(f, at(old + SP.ANSWERED_KEEP / MIN + 1)) == []
+    old = SP.DAY / MIN
+    assert SP.project(f, at(old + 0.5)) == []       # gone at once: no "closed" row lingers
 
 
 def test_the_text_is_the_first_80_characters_of_his_message():
@@ -368,12 +367,10 @@ def test_an_arrived_row_no_longer_lingers_and_closes_only_when_drawn():
     assert shape(SP.project(f, at(90.5))) == []
 
 
-def test_a_row_whose_message_is_older_than_the_keep_time_closes_as_aged_even_with_a_fresh_answer():
-    f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 1, "m1")], ends=[end("tu1", SP.KEEP_OPEN / MIN + 0.1, "n1")],
-              replies=[reply("a-n1", SP.KEEP_OPEN / MIN + 0.2, "n1")])
-    row = SP.project(f, at(SP.KEEP_OPEN / MIN + 0.5))[0]
-    assert (row.state, row.why, row.answer, row.since) == ("closed", "aged", "a-n1", at(SP.KEEP_OPEN / MIN))
-    assert SP.project(f, at(SP.KEEP_OPEN / MIN + SP.ANSWERED_KEEP / MIN + 1)) == []
+def test_a_message_older_than_the_day_has_no_row_even_with_a_fresh_answer():
+    f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 1, "m1")], ends=[end("tu1", SP.DAY / MIN + 0.1, "n1")],
+              replies=[reply("a-n1", SP.DAY / MIN + 0.2, "n1")])
+    assert SP.project(f, at(SP.DAY / MIN + 0.5)) == []
 
 
 # The live defect: replies that draw nothing (the stub "nothing to say") left an Arrived row for a day.
@@ -399,7 +396,7 @@ def test_a_reply_with_no_words_is_no_answer(replies, state):
 
 def test_a_stub_only_turn_stays_out_for_every_age():
     f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 0.5, "m1", "bash")], ends=[end("tu1", 4, "n1")], replies=[void_reply("s1", 4.2, "n1")])
-    for minute in (4.5, 60, 600, SP.KEEP_OPEN / MIN - 1):
+    for minute in (4.5, 60, 600, SP.DAY / MIN - 1):
         assert SP.project(f, at(minute)) == []
 
 
@@ -488,7 +485,7 @@ def test_only_the_second_reply_of_the_turn_is_drawn_and_the_row_closes():
     f = _two_replies(drawn=[drawn("a-second", 9)])
     assert shape(SP.project(f, at(8))) == [("m1", "deliver-now", "")]
     assert SP.project(f, at(9)) == []           # delivered: gone at once
-    assert SP.project(f, at(9 + SP.ANSWERED_KEEP / MIN + 1)) == []
+    assert SP.project(f, at(10)) == []
 
 
 def test_the_first_reply_never_drawn_and_a_later_reply_drawn_closes_the_row():
@@ -551,14 +548,12 @@ def test_a_reply_with_no_uuid_is_not_drawn_and_does_not_raise():
     f = facts(messages=[msg("m1", 0)], launched=[work("tu1", 0.5, "m1", "bash")], ends=[end("tu1", 4, "n1")],
               replies=[nameless], drawn=[{"ts": at(10)}])        # a drawn line with no uuid too: None must not match
     assert [(r.state, r.answer) for r in SP.project(f, at(30))] == [("deliver-now", "")]
-    assert [(r.state, r.answer) for r in SP.project(f, at(0) + SP.KEEP_OPEN + 1)] == [("closed", "")]
+    assert SP.project(f, at(0) + SP.DAY + 1) == []
 
 
 def test_a_row_carries_the_time_his_message_was_sent_whatever_state_it_is_in():
     """`since` is when the row entered its state (it moves with the work and the reply); `sent` is when he sent the message and never moves."""
     working = SP.project(CASE_1125, at(4.1))[0]
     assert (working.state, working.since, working.sent) == ("working", at(4), at(0))
-    aged = facts(messages=[msg("m1", 0)], launched=[work("tu1", 1, "m1")], ends=[end("tu1", SP.KEEP_OPEN / MIN + 0.1, "n1")],
-                 replies=[reply("a-n1", SP.KEEP_OPEN / MIN + 0.2, "n1")])
-    closed = SP.project(aged, at(SP.KEEP_OPEN / MIN + 0.5))[0]
-    assert (closed.state, closed.since, closed.sent) == ("closed", at(SP.KEEP_OPEN / MIN), at(0))
+    ready = SP.project(CASE_1125, at(10))[0]
+    assert (ready.state, ready.sent) == ("deliver-now", at(0)) and ready.since > working.since

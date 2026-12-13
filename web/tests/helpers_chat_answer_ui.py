@@ -130,7 +130,7 @@ def own_setup(tmp_path, monkeypatch):
 
 # Before any script of the page: api/chat (the strip) answers window.__chat, which a test changes; the thread stays the server's.
 STUB = """(() => { if (window.top !== window) return; const real = window.fetch.bind(window); window.__chat = %s;
-  window.fetch = (u, o) => String(u) === 'api/chat' ? Promise.resolve(new Response(JSON.stringify(window.__chat), { headers: { 'Content-Type': 'application/json' } })) : real(u, o); })()"""
+  window.fetch = (u, o) => String(u) === 'api/chat' ? Promise.resolve(new Response(JSON.stringify(Object.assign({ count: (window.__chat.motion || []).length }, window.__chat)), { headers: { 'Content-Type': 'application/json' } })) : real(u, o); })()"""
 
 # the module's two waits, shortened for a test
 TIMING = """(() => { if (window.top !== window) return;

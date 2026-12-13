@@ -202,7 +202,7 @@ def test_the_reply_head_is_set_as_text_never_as_markup():
     assert 'el("div", { class: "back-head", text: m.reply_head })' in row
     assert "m.pressable === true" in row and "oldestHeld" not in row     # the page does not choose which row is pressable: the server marks it
     assert "innerHTML" not in row and "insertAdjacentHTML" not in row
-    press = app[app.index("function pressHeld("):app.index("// a row's tone and its since text")]
+    press = app[app.index("function pressHeld("):app.index("// a row's since text, painted again")]
     assert "innerHTML" not in press and "outbox" not in press            # the press sends the session nothing
 
 

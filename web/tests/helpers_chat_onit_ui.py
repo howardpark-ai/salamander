@@ -35,7 +35,7 @@ def line(text: str, ago: float = 60) -> dict:
 
 
 def promises() -> list[dict]:
-    """One late (4 hours), one red (2 days), one set an hour ago and one just now."""
+    """Four lines set 4 hours, 2 days, an hour ago and just now."""
     return [line("Promise 11", 4 * 3600 + 60), line("Promise 12", 2 * DAY + 3600), line("Promise 13", 3600), line("Promise 14")]
 
 
@@ -81,7 +81,7 @@ STATE = """(() => { const p = document.querySelector('#chat-strip-wait'), shown 
     tabs: [...p.querySelectorAll('[role=tab]')].map((t) => ({ id: t.id, text: t.textContent.trim(), selected: t.getAttribute('aria-selected'), index: t.getAttribute('tabindex'),
       controls: t.getAttribute('aria-controls'), label: t.getAttribute('aria-label'), zero: t.classList.contains('zero'), tag: t.tagName, type: t.type,
       expanded: t.getAttribute('aria-expanded'), chevs: t.querySelectorAll('.chev').length, up: [...t.querySelectorAll('.chev')].map((c) => new DOMMatrix(getComputedStyle(c).transform).a < 0)[0] === true })),
-    dot: shown(q('.wait-latedot')), farChev: !!q('.wait-chev'),
+    farChev: !!q('.wait-chev'),
     panels: [...p.querySelectorAll('.wait')].map((w) => ({ id: w.id, shown: shown(w), role: w.getAttribute('role'), by: w.getAttribute('aria-labelledby'), rows: w.querySelectorAll('.wait-row').length })),
     open: [...p.querySelectorAll('.wait')].filter(shown).map((w) => w.id), focus: document.activeElement ? document.activeElement.id : null }; })()"""
 
@@ -126,7 +126,7 @@ WIDE = """(() => { const root = document.scrollingElement, p = document.querySel
       const c = a.getBoundingClientRect(); left = Math.max(left, c.left); right = Math.min(right, c.right); }
     return { left, right }; };
   const over = [...p.querySelectorAll('*')].filter(shown).filter((n) => { const r = seen(n); return r.right > vw + 0.5 || r.left < -0.5; }).map(name);
-  const wide = [p, ...p.querySelectorAll('.wait-bar, .wait-tabs, .wait-tab, .wait, .wait-list, .wait-row, .wait-meta, .wait-sum, .wait-cap')].filter(shown)
+  const wide = [p, ...p.querySelectorAll('.wait-bar, .wait-tabs, .wait-tab, .wait, .wait-list, .wait-row, .wait-meta, .wait-cap')].filter(shown)
     .filter((n) => n.scrollWidth > n.clientWidth + 1).map((n) => name(n) + n.scrollWidth + '>' + n.clientWidth);
   const outRow = [];
   for (const row of [...p.querySelectorAll('.wait-row')].filter(shown)) { const rr = row.getBoundingClientRect();

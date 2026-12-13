@@ -4,7 +4,7 @@ in a headless Chromium (skipped when none is installed; GitHub CI runs it). All 
 Held here, at 1280, 390 and 320 px:
   - an open item is a "Working" line whose title opens the item (a link, or on the v3 page a button that carries its address), and under it one line says who holds it and the progress, cut with an ellipsis rather
     than wrapped, inside the window and not wider than the list;
-  - a finished item is an "Answered" line and says its outcome in the same place;
+  - an item that is done is no row (it leaves the list at once), so no row says "Answered";
   - a line that came from the transcript (no mover, no progress) has no such line;
   - no explanation text is added: nothing opens on hover.
 """
@@ -34,7 +34,7 @@ def items() -> list[dict]:
     now = int(time.time())
     return [{"text": "Check the nightly build", "state": "working", "why": "", "sent": now - 3600, "at": now - 600, "mover": "build-agent", "progress": LONG,
              "item": {"id": "demo#7", "url": "https://tracker.example.test/?item=demo/7"}},
-            {"text": "Draft the release note", "state": "closed", "why": "", "sent": now - 7200, "at": now - 300, "mover": "docs-agent", "progress": "the note is in the folder",
+            {"text": "Draft the release note", "state": "working", "why": "", "sent": now - 7200, "at": now - 300, "mover": "docs-agent", "progress": "the note is in the folder",
              "item": {"id": "demo#8", "url": "https://tracker.example.test/?item=demo/8"}},
             {"text": "A line from the transcript", "state": "open", "why": "", "sent": now - 60, "at": now - 60}]
 
@@ -48,7 +48,7 @@ def test_item_rows_say_who_holds_them_and_the_progress_on_one_line(served, brows
     first, second, third = rows
     assert first["state"] == "Working" and first["href"] == "https://tracker.example.test/?item=demo/7" and "Check the nightly build" in first["text"], rows
     assert first["head"].startswith("build-agent") and "running the slow nightly test" in first["head"] and first["oneLine"] and first["inside"] and first["listFits"], rows
-    assert second["state"] == "Answered" and second["head"] == "docs-agent · the note is in the folder", rows
+    assert second["state"] == "Working" and second["head"] == "docs-agent · the note is in the folder", rows
     assert third["head"] is None and third["state"] == "Working", rows
     assert all(r["inside"] and r["listFits"] for r in rows), rows
 

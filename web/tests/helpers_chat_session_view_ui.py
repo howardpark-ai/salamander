@@ -37,7 +37,7 @@ def stub(doc: dict) -> str:
     return """(() => {
   const real = window.fetch.bind(window), json = (o) => new Response(JSON.stringify(o), { headers: { "Content-Type": "application/json" } });
   window.__chat = %s;
-  window.fetch = (url, opts) => String(url).startsWith("api/chat") ? Promise.resolve(json(window.__chat)) : real(url, opts);
+  window.fetch = (url, opts) => String(url).startsWith("api/chat") ? Promise.resolve(json(Object.assign({ count: (window.__chat.motion || []).length }, window.__chat))) : real(url, opts);
 })()""" % json.dumps(doc)
 
 

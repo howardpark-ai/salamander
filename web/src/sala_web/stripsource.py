@@ -4,9 +4,9 @@
 A row, as the page gets it:
 
   text    the first 80 characters of his own message (stripproject builds it)
-  state   open, working, deliver-now, answer-ready, closed (aged) or stuck (stripproject's row life); open and working are both drawn "Working", the two ready
+  state   open, working, deliver-now, answer-ready or stuck (stripproject's row life); open and working are both drawn "Working", the two ready
           states "Arrived" until the page has words for them
-  why     stuck: failed, stopped, dead or asleep; closed: aged; else ""
+  why     stuck: failed, stopped, dead or asleep; else ""
   at      epoch seconds the row entered its state, where a fact says so (absent otherwise); for a ready state, when the reply was written
   sent    epoch seconds he sent the message: the time the page draws on the row, the same as its bubble's
   reply_head  deliver-now, answer-ready: the first 60 characters of the reply (only when there is one)
@@ -22,18 +22,15 @@ so the thread never appends it at the bottom.
 The stackshot-message guard. A stackshot message to a peer is work only when its reply can be paired with it by the message's id (the sender's result says
 `message id m-...`, stripfacts puts those ids on the launch as `ids`, and the peer's reply names the id in its header). A message whose result carried no id
 (sent before the ids existed, or a result the transcript lacks) can never end, so a row whose only evidence is such a message would stay open until the
-24-hour aging closes it. `visible` takes those launches out of the facts before the projection: the row is not drawn at all (not drawn and then closed wrongly,
-not drawn for a day). A turn that also launched an Agent or a background Bash keeps its row, for that work. A message with ids stays work, and a row of it closes
+day's end drops it. `visible` takes those launches out of the facts before the projection: the row is not drawn at all (not drawn for a day). A turn that also launched an Agent or a background Bash keeps its row, for that work. A message with ids stays work, and a row of it closes
 as the reply arrives.
 
-The cap. The rows come newest first (by his message's time), at most ROWS_MAX; a live row (open, working, arrived, stuck) is kept before a closed one (a row
-drawn in the last minute, or aged), so eight newer closed rows cannot hide it (`cap`). A turn whose
-replies at or after the end have no words (the stub) makes no row (stripproject).
+The cap is not here: `rows` and `linked` give every row, newest first, and panelrows.compute puts the board's items beside them and keeps the newest
+PR.ROWS_MAX once. A turn whose replies at or after the end have no words (the stub) makes no row (stripproject).
 
 The memo. `rows` keeps the last few results in the caller's cache dict, by (the transcript's stamp and how far back it was read, the drawn logs' stamp, the session
 state, `now` in 5-second buckets), so a poll that finds the same files and the same session state in the same bucket costs the facts' stat and a dict lookup, not a
-projection. A result is computed at the `now` of the first poll of its bucket, so a change that comes with time alone (a row aged a day, the Answered line gone
-ten minutes after it was drawn) shows up to 5 seconds late; a change of a file or of the session state has a new key and shows at once.
+projection. A result is computed at the `now` of the first poll of its bucket, so a change that comes with time alone (a message a day old) shows up to 5 seconds late; a change of a file or of the session state has a new key and shows at once.
 
 Failure. Any error in this path returns None and logs at most once a minute (the time of the last log is kept in the caller's cache dict); the caller then
 answers with no rows, so GET /api/chat never fails here.
@@ -45,6 +42,7 @@ import contextlib
 import logging
 from pathlib import Path
 
+from . import panelrows as PR
 from . import stripfacts as SF
 from . import stripproject as SP
 from . import transcript as TR
@@ -54,7 +52,6 @@ log = logging.getLogger("sala_web")      # apphelpers' own logger by name: this 
 LOG_EVERY = 60.0
 BUCKET = 5.0              # seconds: the `now` of the memo's key
 MEMO_ENTRIES = 4
-ROWS_MAX = 8              # the panel shows at most this many rows, newest first (by his message's time)
 
 
 def session_state(s) -> str:
@@ -86,18 +83,6 @@ def shape(r: SP.Row) -> dict:
             **({"answer": r.answer} if r.state == SP.ANSWER_READY and r.answer else {})}
 
 
-def cap(projected: list[SP.Row]) -> list[SP.Row]:
-    """At most ROWS_MAX of `projected` (oldest first, as `project` gives them), newest first. A live row (open, working, arrived, stuck) is kept before a closed
-    one: the live rows come first by age, the newest closed rows fill what is left, and the kept rows are returned in one newest-first order."""
-    newest = list(reversed(projected))
-    if len(newest) <= ROWS_MAX:
-        return newest
-    live = [r for r in newest if r.state != SP.CLOSED][:ROWS_MAX]
-    closed = iter(r for r in newest if r.state == SP.CLOSED)
-    keep = {id(r) for r in live} | {id(r) for r, _ in zip(closed, range(ROWS_MAX - len(live)))}
-    return [r for r in newest if id(r) in keep]
-
-
 def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock) -> tuple[list[dict], frozenset, list, dict] | None:
     """(the shaped rows, the uuids of the replies of its ready rows, each row's hand-off message ids as (ids, only), the reply status of each message id) for chat session `sess`, or None when anything failed (logged at most once a minute).
     The result is memoised in `cache` (the module text, THE MEMO); a caller copies a row before it edits it."""
@@ -118,10 +103,10 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
         memo = cache.setdefault("memo", {})
         if key not in memo:
             projected = SP.project(visible(facts), now)
-            kept = cap([r for r in projected if not r.answered])
+            kept = [r for r in reversed(projected) if not r.answered]       # newest first, all of them: panelrows puts the items beside them and caps once
             out = [shape(r) for r in kept]
             links = [(r.handoffs, r.only_handoffs) for r in kept]
-            owed = frozenset(r.answer for r in cap(projected) if r.state in (SP.DELIVER_NOW, SP.ANSWER_READY) and r.answer)
+            owed = frozenset(r.answer for r in PR.newest(list(reversed(projected)), key=lambda r: r.sent or 0) if r.state in (SP.DELIVER_NOW, SP.ANSWER_READY) and r.answer)
             while len(memo) >= MEMO_ENTRIES:
                 del memo[next(iter(memo))]
             memo[key] = (out, owed, links, SP.reply_status(facts, now))
@@ -140,14 +125,14 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
     it with chatcausal (one parse for both); default `cache`. `facts_lock`: the lock every user of `facts_cache` holds while it reads or changes it (the
     walk is fed in place); held here for the one read only, not for the projection."""
     got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock)
-    return None if got is None else got[0]
+    return None if got is None else PR.compute(got[0], got[2], None)
 
 
-def linked(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> tuple[list[dict], list, dict] | None:
-    """`rows`, with what stripitems needs to put the board's items beside them: (the rows, each row's hand-off message ids as (ids, only), the reply status of each
-    message id (`replies`)); None when the read failed."""
+def linked(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> tuple[list[dict], list] | None:
+    """The lines, newest first and not capped, with what panelrows needs to put the board's items beside them: (the lines, each one's hand-off message ids as
+    (ids, only)); None when the read failed."""
     got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock)
-    return None if got is None else (got[0], got[2], got[3])
+    return None if got is None else (got[0], got[2])
 
 
 def replies(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> dict | None:
