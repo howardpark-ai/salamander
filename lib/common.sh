@@ -444,16 +444,36 @@ SALA_DEFERRED="$SALA_LOG_DIR/salamander-deferred.tsv"  # panes a relaunch left b
                                                        # session \t since \t why \t claude pid then \t force (1: relaunch even if current)
                                                        # \t set id (the recycle set the pane counts in, see below; empty: none)
 defer_add() {  # <tmux session> <why> [force] [set id] — `watch` relaunches it once its scheduled work is done (lib/watch.sh deferred_revive)
+    # the list's one writer lock (salamander-deferred.tsv.lock, the rename's too): the row is added through a temp file and an atomic mv, so a rename or the watch's rewrite
+    # of the list never loses it, and it never loses theirs
+    _rename_locked "$SALA_DEFERRED.lock" _defer_add_locked "$@"
+}
+_defer_add_locked() {
     # a pane already listed stays one row (one job, one list); the row's set id moves to the newest flag's set, so the
     # job that holds the pane now is the one watch settles it in (the older flags clear by the rule, set_sync)
+    local _t="$SALA_DEFERRED.t.${BASHPID:-$$}"
     if grep -q "^$1"$'\t' "$SALA_DEFERRED" 2>/dev/null; then
-        local _ns="${4:-${SALA_SET:-}}" _t="$SALA_DEFERRED.t.${BASHPID:-$$}"
+        local _ns="${4:-${SALA_SET:-}}"
         [ -n "$_ns" ] && awk -F'\t' -v OFS='\t' -v s="$1" -v n="$_ns" '$1 == s && NF >= 6 {$6 = n} {print}' "$SALA_DEFERRED" > "$_t" && mv -f "$_t" "$SALA_DEFERRED"
         rm -f "$_t"; return 0
     fi
     local pp c; pp=$(tmux list-panes -t "$(tmux_win_t "$1")" -F '#{pane_pid}' 2>/dev/null | head -1); c=$(claude_pid_under "$pp" 2>/dev/null)
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$(date +%s)" "$2" "${c:-0}" "${3:-0}" "${4:-${SALA_SET:-}}" >> "$SALA_DEFERRED"
+    { cat "$SALA_DEFERRED" 2>/dev/null; printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$(date +%s)" "$2" "${c:-0}" "${3:-0}" "${4:-${SALA_SET:-}}"; } > "$_t" && mv -f "$_t" "$SALA_DEFERRED" || { rm -f "$_t"; return 1; }
 }
+
+# the watch's pass over the list (lib/watch.sh deferred_revive) reads it, works through the rows for minutes, then settles it here, in one step under the same lock: the rows it
+# read are replaced by the ones it kept (the set id a defer_add moved meanwhile stands), a row it never read (a defer_add, or a rename that moved one) stands as it is
+_deferred_settle_mv() {  # <file of the sessions read, one per line> <file of the rows kept>
+    local t="$SALA_DEFERRED.t.${BASHPID:-$$}"
+    awk -F'\t' -v OFS='\t' '
+        FILENAME == ARGV[1] { seen[$0] = 1; next }
+        FILENAME == ARGV[2] { if ($1 != "") kept[$1] = $0; next }
+        $1 == "" { next }
+        !($1 in seen) { print; next }
+        !($1 in kept) { next }
+        { c6 = (NF >= 6 ? $6 : ""); n = split(kept[$1], k, "\t"); if (c6 != "") k[6] = c6; l = k[1]; for (i = 2; i <= n; i++) l = l OFS k[i]; print l }' "$1" "$2" "$SALA_DEFERRED" > "$t" && mv -f "$t" "$SALA_DEFERRED" || { rm -f "$t"; return 1; }
+}
+deferred_settle() { _rename_locked "$SALA_DEFERRED.lock" _deferred_settle_mv "$1" "$2"; }   # <seen file> <kept file>
 
 # ── recycle sets ──────────────────────────────────────────────────────────────
 # A SET is one recycle, or one `revive --only` / `revive --self` that left a pane to come back
@@ -6623,25 +6643,72 @@ _inbox_ledger_mv() {
     awk -F'\t' -v OFS='\t' -v u="$3" -v o="$1" -v n="$2" '$2==u && $3==o {$3=n} {print}' "$SALA_INBOX_LEDGER" > "$t" && mv -f "$t" "$SALA_INBOX_LEDGER" || { rm -f "$t"; return 1; }
 }
 inbox_ledger_rename() { [ -r "$SALA_INBOX_LEDGER" ] || return 0; _rename_locked "$SALA_INBOX_LEDGER.lock" _inbox_ledger_mv "$1" "$2" "$3"; }   # <old> <new> <conversation uuid>
-# the recycle sets (sets/<id>): the lines that name a session, out=, later= and back=, say the new name; a line NEW already has stays one line
+# the recycle sets (sets/<id>): the lines that name a session, out=, later= and back=, say the new name; a line NEW already has stays one line.
+# So do the scope lines of a `revive --only` list (scope=only.<names>, fscope=<names>: a comma list, the one name swapped in it), and the set's pointer file
+# (sets/current.<scope>, _set_scope_file) moves to the new scope's file name; where NEW's scope already has a pointer, the newer set stays
+_sets_swap() {  # <old> <new> → stdin with the name swapped on a set's lines, on stdout
+    awk -v o="$1" -v n="$2" 'BEGIN { split("out later back", P, " ") }
+        function swaplist(s,   a, m, i, r, seen) { if (index("," s ",", "," o ",") == 0) return s
+            m = split(s, a, ","); r = ""
+            for (i = 1; i <= m; i++) { if (a[i] == o) a[i] = n; if (a[i] in seen) continue; seen[a[i]] = 1; r = r (r == "" ? "" : ",") a[i] }
+            return r }
+        { for (i = 1; i in P; i++) if ($0 == P[i] "=" o) $0 = P[i] "=" n
+          if ($0 ~ /^scope=only\./) $0 = "scope=only." swaplist(substr($0, 12))
+          else if ($0 ~ /^fscope=/) $0 = "fscope=" swaplist(substr($0, 8))
+          if ($0 ~ /^(out|later|back)=/) { if ($0 in S) next; S[$0] = 1 }
+          print }'
+}
 _sets_mv() {
-    local f t o="$1" n="$2"
+    local f t o="$1" n="$2" eo os ns ps pd; eo=$(printf '%s' "$o" | sed 's/[][\.*^$/+?(){}|]/\\&/g')
     for f in "$SALA_SET_DIR"/*; do
         [ -f "$f" ] && ! [[ ${f##*/} == .* || ${f##*/} == *.t.* || ${f##*/} == current.* ]] || continue
-        grep -qxE "(out|later|back)=$(printf '%s' "$o" | sed 's/[][\.*^$/+?(){}|]/\\&/g')" "$f" || continue
+        grep -qE "^((out|later|back)=$eo|scope=only\.([^,]*,)*$eo(,.*)?|fscope=([^,]*,)*$eo(,.*)?)\$" "$f" || continue
+        os=$(sed -n 's/^scope=//p' "$f" | head -1)
         t="$f.t.${BASHPID:-$$}"
-        awk -v o="$o" -v n="$n" 'BEGIN { split("out later back", P, " ") }
-            { for (i = 1; i in P; i++) if ($0 == P[i] "=" o) $0 = P[i] "=" n
-              if ($0 ~ /^(out|later|back)=/) { if ($0 in S) next; S[$0] = 1 }
-              print }' "$f" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
+        _sets_swap "$o" "$n" < "$f" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
+        ns=$(sed -n 's/^scope=//p' "$f" | head -1)
+        [ "$os" != "$ns" ] && [ -n "$os" ] || continue
+        ps=$(_set_scope_file "$os"); pd=$(_set_scope_file "$ns"); [ -f "$ps" ] || continue
+        if [ -f "$pd" ] && [ "$(sed 's/-.*//' "$pd" | head -1)" -ge "$(sed 's/-.*//' "$ps" | head -1)" ] 2>/dev/null; then rm -f "$ps"
+        else t="$pd.t.${BASHPID:-$$}"; _sets_swap "$o" "$n" < "$ps" > "$t" && mv -f "$t" "$pd" && rm -f "$ps" || { rm -f "$t"; return 1; }; fi
     done
 }
 sets_rename() { [ -d "$SALA_SET_DIR" ] || return 0; _rename_locked "$SALA_SET_DIR/.lock" _sets_mv "$1" "$2"; }   # <old> <new>
-# a side session's record (<name>.side, and the write-up marker <name>.done) follows a rename to another side name, or a --sync one; its name= line says the new name
+# an auto engineer's marker (auto/<name>, and the retire door's .try-<name> clock beside it; lib/op.sh, THE AUTO SPAWN DOOR) is valid only while its name= line is its file's name, so the
+# file moves and its name= and autoretire= lines say the new name (its tmuxid= is the tmux session's own id: it stands, and the retire door still knows the session). Under the door's lock (auto/.lock)
+_auto_mv() {  # <dir> <old> <new>
+    local d=$1 o=$2 n=$3 t="$1/.$3.t.${BASHPID:-$$}"
+    if [ -f "$d/$o" ]; then
+        awk -v o="$o" -v n="$n" '$0 == "name=" o || $0 == "autoretire=" o { sub(/=.*/, "=" n) } {print}' "$d/$o" > "$t" && mv -f "$t" "$d/$n" && rm -f "$d/$o" || { rm -f "$t"; return 1; }
+    fi
+    [ ! -f "$d/.try-$o" ] || mv -f "$d/.try-$o" "$d/.try-$n" || return 1
+}
+auto_rename() {  # <old> <new>
+    local d="${SALA_AUTO_DIR:-$SALA_STATE_DIR/auto}"; [ -f "$d/$1" ] || [ -f "$d/.try-$1" ] || return 0
+    _rename_locked "$d/.lock" _auto_mv "$d" "$1" "$2"
+}
+# a side session's generated mandate (mandates/side-<name>.md, lib/spawn.sh) moves to the new name, and the name in its text (the heading, "You are `<name>`") with it
+mandate_rename() {  # <old> <new>
+    local d="${SALA_MANDATE_DIR:-$SALA_STATE_DIR/mandates}" t eo; [ "$1" != "$2" ] && [ -f "$d/side-$1.md" ] || return 0
+    t="$d/.side-$2.md.t.${BASHPID:-$$}"; eo=$(printf '%s' "$1" | sed 's/[][\.*^$/+?(){}|]/\\&/g')
+    sed -E -e "s/(^|[^A-Za-z0-9_-])$eo([^A-Za-z0-9_-]|\$)/\\1$2\\2/g" -e "s/(^|[^A-Za-z0-9_-])$eo([^A-Za-z0-9_-]|\$)/\\1$2\\2/g" "$d/side-$1.md" > "$t" && mv -f "$t" "$d/side-$2.md" && rm -f "$d/side-$1.md" || { rm -f "$t"; return 1; }
+}
+# stackshot's anchor-hub holds (held-msg.txt, held-hub.txt: one held key per line, the session's name among them, inbox_hold above): the key moves to the new name, under the hold ledger's lock
+_held_mv() {  # <old> <new>
+    local f t
+    for f in "$SALA_INBOX_HOLD_DIR/held-msg.txt" "$SALA_INBOX_HOLD_DIR/held-hub.txt"; do
+        grep -qxF -- "$1" "$f" 2>/dev/null || continue
+        t="$f.sala.${BASHPID:-$$}.$RANDOM"
+        awk -v o="$1" -v n="$2" '$0 == o { $0 = n } !($0 in S) { S[$0] = 1; print }' "$f" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
+    done
+}
+held_rename() { [ -d "$SALA_INBOX_HOLD_DIR" ] || return 0; _rename_locked "$SALA_INBOX_LEDGER.lock" _held_mv "$1" "$2"; }   # <old> <new>
+# a side session's record (<name>.side, and the write-up marker <name>.done) follows a rename to another side name, or a --sync one; its name= line says the new name,
+# and its mandate= line the moved mandate file (mandate_rename)
 rename_side_move() {  # <old> <new>
-    local o n t; o=$(side_file "$1") n=$(side_file "$2"); [ "$1" != "$2" ] && [ -f "$o" ] || return 0
+    local o n t d="${SALA_MANDATE_DIR:-$SALA_STATE_DIR/mandates}"; o=$(side_file "$1") n=$(side_file "$2"); [ "$1" != "$2" ] && [ -f "$o" ] || return 0
     t="$n.t.${BASHPID:-$$}"
-    awk -v n="$2" 'BEGIN{FS=OFS="="} $1=="name" {print "name=" n; next} {print}' "$o" > "$t" && mv -f "$t" "$n" && rm -f "$o" || { rm -f "$t"; return 1; }
+    awk -v n="$2" -v om="mandate=$d/side-$1.md" -v nm="mandate=$d/side-$2.md" 'BEGIN{FS=OFS="="} $1=="name" {print "name=" n; next} $0 == om {print nm; next} {print}' "$o" > "$t" && mv -f "$t" "$n" && rm -f "$o" || { rm -f "$t"; return 1; }
     [ ! -f "$(side_done_file "$1")" ] || mv -f "$(side_done_file "$1")" "$(side_done_file "$2")"
 }
 
