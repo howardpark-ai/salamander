@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The agent-status refresh after a subagent ends (lib/hook.sh `subagent-stop` and its detached worker `hook heartbeat-after`; the light
-# `heartbeat --agent-state` mode in lib/heartbeat.sh is checked by tests/agentstate.sh and tests/smoke.sh, never run here).
+# `heartbeat --agent-state` mode in lib/heartbeat.sh is checked by tests/agentstate.sh (the section "the light mode itself"), never run here).
 # The case behind it: the board listed a subagent that had ended as running for up to 5 minutes (the heartbeat's period) and so kept an item
 # from being parked. The hook now appends a line to a marker and starts one detached worker; the worker waits for the marker to settle, for
 # the ended subagent's own finished flag, then runs `heartbeat --agent-state`. The worker's program is a stand-in here
