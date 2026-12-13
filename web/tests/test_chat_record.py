@@ -95,6 +95,18 @@ def test_a_cut_line_is_skipped(tmp_path):
     assert [e["id"] for e in RC.events(tmp_path, RC.day_of(at(0), ZONE))] == ["p:a"]
 
 
+def test_the_append_after_a_cut_line_is_not_lost(tmp_path):
+    RC.append(tmp_path, [ev("prompt", "p:a", 0)], ZONE)
+    day = RC.day_of(at(0), ZONE)
+    path = tmp_path / RC.DIR_NAME / f"{day}.jsonl"
+    with open(path, "a") as f:
+        f.write('{"id":"p:cut","kind":"pro')          # a write cut short: no newline at the end
+    assert RC.append(tmp_path, [ev("inbox_in", "i:b", 1), ev("prompt", "p:c", 2)], ZONE) == 2
+    assert [e["id"] for e in RC.events(tmp_path, day)] == ["p:a", "i:b", "p:c"]
+    assert RC.append(tmp_path, [ev("prompt", "p:d", 3)], ZONE) == 1          # a whole last line gets no extra blank line
+    assert path.read_text().count("\n\n") == 0
+
+
 def test_unfulfilled_prompts_are_those_after_the_last_delivery():
     log = [ev("prompt", "p:1", 0), ev("delivery", "d:1", 5), ev("prompt", "p:2", 6), ev("prompt", "p:3", 7), ev("seen", "s:d:1", 8, ref="d:1")]
     assert [e["id"] for e in RC.unfulfilled_prompts(log)] == ["p:2", "p:3"]

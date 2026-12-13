@@ -13,7 +13,7 @@ is computed from the events by `unfulfilled_prompts` and `unaddressed_inbox` and
 An event is one JSON object a line: {id, kind, ts, text, ...}. `ts` is epoch milliseconds, and the day file is the day of `ts` in the owner's
 zone (None: this machine's own). Appending an event whose id the day's file already holds writes nothing, so a rerun of a backfill is safe.
 All writers take one exclusive lock (chat-record/.lock), so two writers never lose or double a line. Files are never capped and never rotated:
-a day is one file for good. Nothing in sala calls this module yet except its tests and `python -m sala_web.chatrecord`.
+a day is one file for good. Only chatcapture.py writes to it (the `prompt` and `inbox_in` events, as they arrive); nothing reads it yet except `python -m sala_web.chatrecord`.
 """
 
 from __future__ import annotations
@@ -98,9 +98,11 @@ def append(root: Path, events: list[dict], zone=None) -> int:
             lines.setdefault(day, []).append(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
         written = 0
         for day, rows in lines.items():
-            fd = os.open(d / f"{day}.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            with os.fdopen(fd, "a", encoding="utf-8") as f:
-                f.write("".join(rows))
+            fd = os.open(d / f"{day}.jsonl", os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "a+", encoding="utf-8") as f:
+                size = os.fstat(fd).st_size
+                glue = "\n" if size and os.pread(fd, 1, size - 1) != b"\n" else ""    # a write cut short left no newline: end that line first, so this one is not glued onto it
+                f.write(glue + "".join(rows))
             written += len(rows)
         return written
     finally:
