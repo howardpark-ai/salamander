@@ -152,6 +152,13 @@ def unaddressed_inbox(evs: list[dict]) -> list[dict]:
     return sorted((e for e in evs if e["kind"] == "inbox_in" and e["id"] not in done), key=lambda e: e["ts"])
 
 
+def parse_addressed(text: str) -> list[str]:
+    """The inbox ids of a reply's trailing `<!-- addressed: i:<id>,i:<id> -->` marker, in order, each once. Only a marker at the very end of `text` counts
+    (trailing whitespace allowed); a marker anywhere else, or a malformed one, gives no ids."""
+    m = CT.addressed_tail(text or "")
+    return list(dict.fromkeys(x.strip() for x in m.group(1).split(","))) if m else []
+
+
 PENDING_DAYS = 7
 PENDING_TEXT_MAX = 800     # characters of an item's text `pending` gives (the event keeps up to TEXT_MAX)
 

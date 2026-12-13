@@ -381,6 +381,24 @@ def split_label(text: str) -> tuple[str | None, str]:
     return None, text
 
 
+# THE ADDRESSED MARKER. A reply may end with `<!-- addressed: i:<id>,i:<id> -->` (chatrecord.parse_addressed reads it): the inbox items it answered. Only the very
+# end of the reply counts, trailing whitespace allowed. It is a note for the record and never displayed: strip_addressed takes it off.
+_ADDRESSED_ID = r"i:[A-Za-z0-9][A-Za-z0-9._-]{0,150}"
+ADDRESSED_TAIL = re.compile(r"<!--[ \t]*addressed:[ \t]*(" + _ADDRESSED_ID + r"(?:[ \t]*,[ \t]*" + _ADDRESSED_ID + r")*)[ \t]*-->\s*\Z")
+
+
+def addressed_tail(text: str) -> "re.Match | None":
+    """The trailing addressed marker of `text` as a match (group 1: the ids), or None. A marker anywhere but the end, or a malformed one, is None."""
+    at = text.rfind("<!--")
+    return ADDRESSED_TAIL.match(text, at) if at >= 0 else None
+
+
+def strip_addressed(text: str) -> str:
+    """`text` without a trailing addressed marker (and the blank space before it); `text` itself, unchanged, when it has none."""
+    m = addressed_tail(text)
+    return text[:m.start()].rstrip() if m else text
+
+
 def unlabeled(text: str) -> str:
     """`text` as the chat shows it: the reply-class label taken off."""
     return split_label(text)[1]
