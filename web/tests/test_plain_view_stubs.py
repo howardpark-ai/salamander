@@ -267,3 +267,69 @@ def test_the_stream_with_all_draws_the_same_thread_as_the_read_and_lets_the_held
         f.write(json.dumps(from_peer("from: chat-third\n\nPing.", 9)) + "\n" + json.dumps(assistant("Pong.", 9)) + "\n")
     out = events_of(f"{served['url']}/api/s/{pid()}/stream?all=1", 99)
     assert said([m for e, d in out if e == "reset" for m in d["messages"]])[-1] == "Pong."
+
+
+# ---------- a bare "nothing to tell" first line and link-form Board bullets ----------
+
+# Korean written as escapes (Hangul stays out of source files): the pieces of "there is nothing in particular to tell <owner> right now".
+NOW, NOW_TOPIC = "\uc9c0\uae08", "\uc9c0\uae08\uc740"
+NAME_KE = "\ub85c\uc6b4\uaed8"                                                     # a name and the particle that closes it
+SEP = "\ub530\ub85c"
+TELL = "\ub9d0\uc500\ub4dc\ub9b4"
+THAT = ("\uac83\uc740", "\uac83\uc774", "\uac8c")
+NONE = "\uc5c6\uc2b5\ub2c8\ub2e4"
+STILL = "\uc544\uc9c1 \uc9c4\ud589 \uc911\uc785\ub2c8\ub2e4."                      # "still in progress."
+NOTHING_KO = [f"{NOW} {NAME_KE} {SEP} {TELL} {THAT[0]} {NONE}.",
+              f"{NAME_KE} {NOW} {SEP} {TELL} {THAT[0]} {NONE}.",
+              f"{NOW_TOPIC} {SEP} {TELL} {THAT[1]} {NONE}.",
+              f"{SEP} {TELL} {THAT[0]} {NONE}",
+              f"{TELL} {THAT[2]} {NONE}."]
+NOTHING_EN = ["Nothing to report.", "Nothing new to report", "Nothing to tell Rowan right now.", "nothing for Rowan right now."]
+NOTHING = NOTHING_KO + NOTHING_EN
+WRITEUP_REASON = "Write-up: none, nothing to write"
+BOARD_REASON = "Board: no change, nothing moved"
+LINK = "- [stack#2750](https://example.test/stack/items/2750): "
+
+
+@pytest.mark.parametrize("said_", NOTHING)
+@pytest.mark.parametrize("label", ["", "[pre-answer]\n"])
+@pytest.mark.parametrize("footer", ["", "\n\n" + WRITEUP_REASON + "\n" + BOARD_REASON])
+def test_a_bare_nothing_to_tell_reply_is_a_stub(said_, label, footer):
+    assert CK.is_stub(CT_THREAD.CT.unlabeled(label + said_ + footer))
+    if not label:
+        assert CK.is_stub(said_ + footer)
+
+
+@pytest.mark.parametrize("updated", ["updated, new reason", "no change, same", "no change", "updated"])
+@pytest.mark.parametrize("first", [EN, KO, NOTHING_KO[0]])
+def test_link_form_board_bullets_count_under_a_board_line(first, updated):
+    assert CK.is_stub(f"{first}\n\nWrite-up: none\nBoard:\n{LINK}{updated}\n{LINK}{updated}")
+    assert CK.is_stub(f"{first}\nBoard:\n- [2750](https://example.test/x): {updated}")
+    assert CK.is_stub(f"{first}\nBoard:\n- 2750: {updated}\n- stack#7: {updated}")      # the plain forms stay
+
+
+@pytest.mark.parametrize("text", [
+    NOTHING_KO[0] + " " + STILL,                                                  # another sentence on the line: content
+    NOTHING_KO[0] + "\n" + STILL,                                                 # a non-footer line below
+    "Nothing to report. Still measuring.",
+    "Nothing to report.\nStill measuring.",
+    "Nothing to report.\nWrite-up: wrote it up",
+    EN + "\nWrite-up: wrote it up",
+    NOTHING_EN[0] + "\n" + LINK + "updated",                                      # link bullets with no Board line above
+    EN + "\n" + LINK + "updated",
+    EN + "\nBoard:\n" + LINK + "blocked",                                         # a status other than updated / no change
+    EN + "\nBoard:\n- [stack#x](https://example.test/x): updated",              # a non-numeric id
+    EN + "\nBoard:\n- [stack#1](https://exa mple/x): updated",                  # a url with a space
+    "Nothing to report to anyone right now.",
+    f"{SEP} {TELL} {THAT[0]} {NONE}. {STILL}",
+])
+def test_content_next_to_the_nothing_sentence_or_a_loose_bullet_is_a_reply(text):
+    assert not CK.is_stub(text)
+
+
+def test_a_nothing_to_tell_reply_of_a_notice_turn_is_not_drawn(tmp_path):
+    for said_ in (NOTHING_KO[0], "[pre-answer]\n" + NOTHING_KO[0]):
+        _, msgs = plain(tmp_path, [task(1), assistant(said_ + "\n\n" + WRITEUP_REASON + "\n" + BOARD_REASON, 2)])
+        assert said(msgs) == []
+    _, msgs = plain(tmp_path, [task(1), assistant(NOTHING_KO[0] + " " + STILL, 2)])
+    assert len(said(msgs)) == 1

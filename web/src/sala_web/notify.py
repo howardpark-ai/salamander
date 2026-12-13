@@ -161,7 +161,7 @@ def message_line(message: dict, owner: str) -> str:
 
 
 def first_line(text: str, owner: str) -> str:
-    """The first line of a reply as the chat shows it (no label, no owner's mark, no markup), "" when it has nothing to say."""
+    """The first line of a reply as the chat shows it (no label, no owner's mark, no markup), "" when it has nothing to say (the stub, or a bare "nothing to tell" line: chatkeep.is_stub)."""
     from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page
     said = CT.unlabeled(text)
     if CK.is_stub(said):

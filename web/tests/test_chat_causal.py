@@ -129,6 +129,15 @@ def test_a_notice_digesting_turn_draws_once_and_the_row_closes(w, monkeypatch):
     assert w.texts().count("The agent found a slow test.") == 1
 
 
+def test_a_digesting_reply_that_only_says_there_is_nothing_to_tell_is_not_drawn(w, monkeypatch):
+    nothing = "[pre-answer]\nNothing to report.\n\nWrite-up: none, nothing to write\nBoard: no change, nothing moved"
+    w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say(nothing)))
+    assert w.texts() == [ASK, "I handed that to an agent."]
+    assert CC.CK.is_stub(CC.CT.unlabeled(nothing))
+    w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("[pre-answer]\nNothing to report yet. Still measuring.")))
+    assert w.texts() == [ASK, "I handed that to an agent.", "Nothing to report yet. Still measuring."]
+
+
 def test_a_peer_reply_that_ends_the_owners_message_draws(w, monkeypatch):
     w.lines(user("h1", 0, "ask the peer"),
             assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code=CODE), "tool_use"),

@@ -10,7 +10,7 @@ recognize counts as delivered):
     their place goes ONE message of role "kept", at the place the turn started: {"uuid", "role": "kept", "ts", "blocks": [], "kept": {"src":
     {kind, name}, "what", "did", "open"}}. It is sent again with the same uuid when the turn's reply lands (the page replaces the line it has),
     so a line is never lost and never doubled;
-  - a hidden turn whose whole reply is `No response requested.` (trimmed; no other case or extra word, and no image or other block beside it), alone or with only the Stop-hook footer in its known shapes (see is_stub), shows nothing and is not counted unread;
+  - a hidden turn whose whole reply is `No response requested.` or a bare "nothing to tell" line (trimmed; no other extra word, and no image or other block beside it), alone or with only the Stop-hook footer in its known shapes (see is_stub), shows nothing and is not counted unread;
   - a hidden turn whose reply opens with the owner's mark, `[for <owner>]`, is shown as that reply alone, the mark taken off, and its kept line
     is withdrawn: {"uuid", "role": "kept", "gone": true} (the mark is never displayed, in any turn);
   - a hidden turn whose first message carries the scheduled-turn mark (`[scheduled-turn]` at the start of the text, past the arrival header: chatturns.is_scheduled)
@@ -61,7 +61,13 @@ STUBS = (STUB, STUB_KO)
 _REASON = r"(?:[,:].*)?"
 _WRITEUP = re.compile(r"Write-up:(?:\s*|\s*none" + _REASON + ")")
 _BOARD = re.compile(r"Board:(?:\s*|\s*(?:no change|updated)" + _REASON + ")")
-_BULLET = re.compile(r"- (?:[A-Za-z0-9_-]+#)?\d+: (?:no change|updated)" + _REASON)
+_ID = r"(?:[A-Za-z0-9_-]+#)?\d+"
+_BULLET = re.compile(r"- (?:" + _ID + r"|\[" + _ID + r"\]\([^\s)]+\)): (?:no change|updated)" + _REASON)   # `- 12: ...`, `- name#12: ...` or the link form `- [name#12](url): ...`
+# A first line that says only "nothing to tell the owner", whole line, one final period at most (a second sentence is content). Korean as escapes: [\uc9c0\uae08[\uc740]] [<token>\uaed8] [\uc9c0\uae08] [\ub530\ub85c]
+# \ub9d0\uc500\ub4dc\ub9b4 (\uac83\uc740|\uac83\uc774|\uac8c) \uc5c6\uc2b5\ub2c8\ub2e4
+_NOTHING = re.compile(
+    r"(?:\uc9c0\uae08\uc740? )?(?:\S*\uaed8 )?(?:\uc9c0\uae08 )?(?:\ub530\ub85c )?\ub9d0\uc500\ub4dc\ub9b4 (?:\uac83\uc740|\uac83\uc774|\uac8c) \uc5c6\uc2b5\ub2c8\ub2e4\.?"
+    r"|[Nn]othing (?:new )?to report\.?|[Nn]othing (?:to tell|for) \S+ right now\.?")
 
 
 def is_hook_feedback(d: dict, e: dict | None = None) -> bool:
@@ -82,12 +88,14 @@ def is_refusal(d: dict) -> bool:
 
 
 def is_stub(text: str) -> bool:
-    """Whether a reply is the stub and nothing a reader needs: `No response requested.` (or its Korean form, STUB_KO) and, besides it, only the footer a Stop hook has the session
+    """Whether a reply is the stub and nothing a reader needs: a first line that is `No response requested.` (or its Korean form, STUB_KO) or says only that there is nothing to tell
+    the owner (`Nothing to report.`, `Nothing to tell <name> right now.`, the Korean "no need to tell you anything right now" in its plain polite forms: _NOTHING, the whole line, no second
+    sentence) and, besides it, only the footer a Stop hook has the session
     append, in its known shapes: `Write-up: none` (then end of line, or `,`/`:` and a reason); `Board: no change|updated` (same ending); a bare
-    `Board:` with `- <item id>: no change|updated, <reason>` bullets under it (an id is `<name>#<number>` or a number). Blank lines are ignored. Any
+    `Board:` with `- <item id>: no change|updated, <reason>` bullets under it (an id is `<name>#<number>` or a number, bare or as a link `[<id>](<url>)`). Blank lines are ignored. Any
     other line, a `Write-up:` that says anything but none, or a bullet with no `Board:` line above it, is a reply and shows. The one place that decides it."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    if not lines or lines[0] not in STUBS:
+    if not lines or not (lines[0] in STUBS or _NOTHING.fullmatch(lines[0])):
         return False
     board = False
     for ln in lines[1:]:
