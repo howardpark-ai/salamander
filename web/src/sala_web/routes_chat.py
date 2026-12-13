@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import chatcausal as CC
+from . import deliveryqueue as DQ
 from . import chatrendered as RN
 from . import chatthread as CTH
 from . import stripsource as SS
@@ -101,8 +102,8 @@ def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
             if uuid in CC.pressed(settings.sala_state_dir):
                 return 200, {"ok": True, "pressed": uuid, "again": True}      # pressed already; drawn once the page reports it
             queue = CC.held(path, owner, settings.sala_state_dir)
-            at = next((i for i, g in enumerate(queue) if uuid in g), None)
-            if at is None:
+            first = DQ.head(queue)
+            if not any(uuid in g for g in queue):
                 # not held: a reply the chat draws by another rule (the owner's mark, his own turn, a digest his next message released) that the panel still lists
                 # as written and not drawn is pressable too: the thread pins it at the bottom (chatthread._pins). Any other uuid is told as it was.
                 owed = SS.owed(sess, settings.projects_dir, settings.sala_state_dir, time.time(), st.thread_cache.setdefault("owed", {}), CC._FACTS, CC._LOCK)
@@ -110,9 +111,9 @@ def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
                     CC.press(settings.sala_state_dir, [uuid])
                     return 200, {"ok": True, "pressed": uuid}
                 return 404, {"ok": False, "error": "that reply is not held (it was drawn, or it never was)"}
-            if at > 0:
-                return 409, {"ok": False, "error": "an older reply is held first", "oldest": sorted(queue[0])[0]}
-            CC.press(settings.sala_state_dir, queue[0])
+            if uuid not in first:
+                return 409, {"ok": False, "error": "an older reply is held first", "oldest": sorted(first)[0]}
+            CC.press(settings.sala_state_dir, first)
             return 200, {"ok": True, "pressed": uuid}
 
         try:

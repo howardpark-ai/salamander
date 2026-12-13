@@ -699,7 +699,7 @@ function chatExactText(seconds, now) {
 // rows carry no `item`; a row that did would show the same id label and link as a row of the first list); then, at the end of the same line, since when
 // (relTime of `at`), in the tone of its age. The row is never two lines (style.css: the title shrinks with an ellipsis). All of it is set as text.
 const BACK_STATE_WORD = { held: "chat.onit.ready", working: "chat.onit.working", arrived: "chat.onit.arrived", stuck: "chat.onit.stuck", answered: "chat.onit.answered" };
-function chatBackRow(m, now, oldestHeld = null) {
+function chatBackRow(m, now) {
   const row = chatWaitRow({ subject: m.text, id: m.item && m.item.id, named: !!(m.item && m.item.named), url: m.item && m.item.url, ref: m.item && m.item.ref, home: m.item && m.item.home }, false);
   row.classList.add("back-row");
   row.line = m;
@@ -715,7 +715,7 @@ function chatBackRow(m, now, oldestHeld = null) {
   // a row that comes from a board item says who holds it and how far it is, on one line under the title (set as text; the line is cut, never wrapped: style.css .back-head)
   const mover = typeof m.mover === "string" ? m.mover : "", note = typeof m.progress === "string" ? m.progress : "";
   if (mover || note) row.append(el("div", { class: "back-head", text: mover && note ? mover + " · " + note : mover || note }));
-  const pressable = state === "held" && !!m.answer && m === oldestHeld;
+  const pressable = state === "held" && !!m.answer && m.pressable === true;     // the server names the one reply a press may draw (deliveryqueue.head)
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
   row.wline.append(el("span", { class: "back-state " + (state === "held" ? "ready" : state), ...tx(m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
   paintBackRow(row, now);
@@ -844,9 +844,7 @@ function paintChatStrip() {
       u.waitList.append(note);
     }
     const now = Date.now();
-    const held = (d.motion || []).filter((m) => m.state === "answer-ready" && m.answer);
-    const oldestHeld = held.length ? held.reduce((a, b) => ((b.at || 0) < (a.at || 0) ? b : a)) : null;   // held one at a time, oldest first
-    u.onitList.replaceChildren(...(d.motion || []).map((m) => chatBackRow(m, now, oldestHeld)));
+    u.onitList.replaceChildren(...(d.motion || []).map((m) => chatBackRow(m, now)));
   }
   paintChatWait();
   for (const [box, top] of scrolls) if (top && !box.hidden && box.scrollTop !== top) box.scrollTop = top;

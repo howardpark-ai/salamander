@@ -1,13 +1,9 @@
-"""The answer gate of readyauto.py (the chat panel's hold-and-press draws a reply only while answers are not piling up in the chat).
+"""The urgent mark of readyauto.py, and the chat's last message (chatturns.last_message), the input of the one hold decision (deliveryqueue.decide; its
+rule table is in test_delivery_queue.py). Held here:
 
-The rule: the gate is OPEN when the chat's last message is his, or is a pre-answer, or the row is urgent. Otherwise it is closed and
-the row waits for his own press. A last message of unknown class (no record) leaves it open: an answer is never lost. Held here:
-
-  - the table of the rule: his message last, a pre-answer last, an answer last (closed), an answer last with no record (open), urgent by the line's mark,
-    urgent by the item's ask-by within the hour (and not: a later one, another kind of wait, a mark with no reason);
-  - the class of a reply is the record of ITS turn: the first record at or after the reply, never the one before, and never one of a later turn;
+  - the urgent mark: `[for <owner>] urgent: <reason>` on the first line, a reason of 3 or more non-space characters, the owner's own name only;
   - `chatturns.last_message` finds the newest message the chat shows (a hidden turn and a background notice show nothing, sala's own tap is not his);
-  - the writer's label (`label_of`) is a seam that overrides the facts when it answers.
+  - the record reader's `first_at_or_after`.
 
 All names are invented."""
 
@@ -16,7 +12,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
 
 from sala_web import chatturns as CT
 from sala_web import readyauto as RA
@@ -69,104 +64,11 @@ def record(sec, cls, folder: Path, session=SID):
         f.write(json.dumps({"v": 1, "session": session, "at": sec, "open_lines": 1 if cls == "pre-answer" else 0, "background": 0, "class": cls}) + "\n")
 
 
-def item_doc(item_id, wait, expected_by):
-    return {"sessions": {"chat": {"items": [{"id": item_id, "wait": wait, **({"expected_by": expected_by} if expected_by is not None else {})}]}}}
-
-
-ROW = {"text": "why the login fails", "at": T0 - 100, "ready": T0 - 50}
-NOW = T0 + 100
-
-
-def gate(lines, folder, row=ROW, board=None):
-    return RA.gate_open(last_of(lines), SID, row, board or {}, NOW, OWNER, folder)
-
-
-# ── the table of the rule ──────────────────────────────────────────────────────────────────────
-
-def test_his_message_last_opens(tmp_path):
-    record(T0 + 5, "answer", tmp_path)   # an older answer's record changes nothing: the last message is his
-    assert gate([human("a question", T0), reply("an answer", T0 + 4), human("and another", T0 + 50)], tmp_path) is True
-
-
-def test_pre_answer_last_opens(tmp_path):
-    record(T0 + 5, "pre-answer", tmp_path)
-    assert gate([human("a question", T0), reply("I will look into it", T0 + 4)], tmp_path) is True
-
-
-def test_answer_last_closes(tmp_path):
-    record(T0 + 5, "answer", tmp_path)
-    assert gate([human("a question", T0), reply("the answer", T0 + 4)], tmp_path) is False
-
-
-def test_no_record_is_unknown_and_open(tmp_path):
-    assert gate([human("a question", T0), reply("the answer", T0 + 4)], tmp_path) is True
-    record(T0 - 30, "answer", tmp_path)   # a record from before the reply is another turn's
-    assert gate([human("a question", T0), reply("the answer", T0 + 4)], tmp_path) is True
-    assert gate([human("a question", T0), reply("the answer", T0 + 4)], tmp_path / "nowhere") is True
-
-
-def test_the_record_is_of_the_replys_own_turn(tmp_path):
-    record(T0 + 5, "answer", tmp_path)
-    record(T0 + 65, "pre-answer", tmp_path)   # the next turn's record, written after that turn began: not this reply's
-    lines = [human("q1", T0), reply("a1", T0 + 4), peer("hidden work", T0 + 30), reply("quiet note", T0 + 60)]
-    assert last_of(lines)["until"] == (T0 + 30) * 1000 and gate(lines, tmp_path) is False
-    folder2 = tmp_path / "two"
-    record(T0 + 400, "answer", folder2)       # minutes beyond the window: not this reply's, so its class is unknown (open)
-    assert gate([human("q", T0), reply("a", T0 + 4)], folder2) is True
-
-
-def test_urgent_mark_opens(tmp_path):
-    record(T0 + 5, "answer", tmp_path)
-    lines = [human("q", T0), reply("a", T0 + 4)]
+def test_urgent_mark():
     for text in ("[for Rowan] urgent: the payment is due at 15:00", "\n[for Rowan] URGENT: sala stopped answering\nmore"):
-        assert gate(lines, tmp_path, {**ROW, "text": text}) is True
+        assert RA.urgent_mark(text, OWNER) is True
     for text in ("[for Rowan] urgent:", "[for Rowan] urgent: ab", "urgent: no mark", "[for Nobody] urgent: xyz", "[for ] urgent: xyz", "[for Rowan, Nobody] urgent: xyz", "[for Rowan] not urgent: reason here", "a line, [for Rowan] urgent: later"):
-        assert gate(lines, tmp_path, {**ROW, "text": text}) is False
-
-
-@pytest.mark.parametrize("wait,by_offset,open_", [
-    ("needs", 1800, True),         # a decision wanted within the half hour
-    ("needs", 3600, True),         # at the hour
-    ("needs", -600, True),         # already past
-    ("due", 600, True),            # a due date
-    ("needs", 3601, False),        # a minute and a second too far
-    ("needs", 86400, False),
-    ("after", 600, False),         # not a decision wait
-    ("hold", -100, False),
-    ("needs", None, False),        # no date: none invented
-])
-def test_ask_by_within_the_hour_opens(tmp_path, wait, by_offset, open_):
-    record(T0 + 5, "answer", tmp_path)
-    row = {**ROW, "item": {"id": "demo#7", "url": "/items/7"}}
-    board = item_doc("demo#7", wait, None if by_offset is None else NOW + by_offset)
-    assert gate([human("q", T0), reply("a", T0 + 4)], tmp_path, row, board) is open_
-
-
-def test_ask_by_is_the_rows_own_item(tmp_path):
-    record(T0 + 5, "answer", tmp_path)
-    lines = [human("q", T0), reply("a", T0 + 4)]
-    board = item_doc("demo#7", "needs", NOW + 60)
-    assert gate(lines, tmp_path, {**ROW, "item": {"id": "demo#8"}}, board) is False
-    assert gate(lines, tmp_path, ROW, board) is False   # a row that names no item
-    assert gate(lines, tmp_path, {**ROW, "item": {"id": "demo#7"}}, "not a doc") is False
-
-
-def test_the_writers_label_overrides_the_facts(tmp_path, monkeypatch):
-    record(T0 + 5, "pre-answer", tmp_path)
-    lines = [human("q", T0), reply("a", T0 + 4)]
-    assert RA.label_of(object()) is None   # no writer's label yet: the facts decide
-    assert gate(lines, tmp_path) is True
-    monkeypatch.setattr(RA, "label_of", lambda turn: "answer")
-    assert gate(lines, tmp_path) is False
-    monkeypatch.setattr(RA, "label_of", lambda turn: "pre-answer")
-    record(T0 + 5, "answer", tmp_path / "x")
-    assert gate(lines, tmp_path / "x") is True
-    monkeypatch.setattr(RA, "label_of", lambda turn: "nonsense")   # not a class: the facts decide
-    assert gate(lines, tmp_path / "x") is False
-
-
-def test_nothing_in_the_chat_is_unknown_and_open(tmp_path):
-    assert RA.gate_open(None, SID, ROW, {}, NOW, OWNER, tmp_path) is True
+        assert RA.urgent_mark(text, OWNER) is False
 
 
 # ── the newest message the chat shows ───────────────────────────────────────────────────────────

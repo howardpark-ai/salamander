@@ -2,7 +2,7 @@
 
 `sala hook stop` (lib/hook.sh, THE REPLY CLASS) appends one JSON line per turn to <state>/replyclass/<session id>.jsonl:
 {"v": 1, "session": str, "at": epoch seconds, "background": int, "class": "pre-answer" | "answer"}. This module only reads it.
-readyauto.py asks it for the answer gate. A missing or damaged file reads as no record, never as an error.
+the one hold decision (deliveryqueue.decide) uses its class for the answer gate. A missing or damaged file reads as no record, never as an error.
 """
 
 from __future__ import annotations

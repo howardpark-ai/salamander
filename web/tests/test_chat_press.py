@@ -11,9 +11,8 @@ Held here:
   - a session that is dead or asleep still has its held reply pressable (the press reads the transcript and the logs, never the process): the line does not wait for
     one (gap a);
   - the presses are kept in a log that survives a new process, is mode 600, never passes its cap, and one damaged line spoils nothing;
-  - the page sets the reply's first words as text and never as markup (gap b); only the oldest answer-ready line is a button;
-  - the strip's gate and the chat's gate are one rule: `stripproject._free` and `readyauto.last_is_open` agree on every case, and the writer's own label
-    (`readyauto.label_of`) is still unset, so the strip, which reads no label, cannot disagree with the chat (gap c).
+  - the page sets the reply's first words as text and never as markup (gap b); only the oldest answer-ready line is a button (the server marks it `pressable`, the page only reads the mark);
+  - the strip's gate and the chat's gate are one rule: both build their facts into a `deliveryqueue.Ctx` and ask `deliveryqueue.decide` (gap c).
 
 All names are invented. Each test writes under its own tmp_path, which pytest removes."""
 
@@ -32,7 +31,7 @@ import pytest
 from conftest import CWD, NAME, SID as SERVED_SID
 from sala_web import chatcausal as CC
 from sala_web import chatthread as CTH
-from sala_web import readyauto as RA
+from sala_web import deliveryqueue as DQ
 from sala_web import stripproject as SP
 from sala_web import stripsource as SSRC
 from sala_web import transcript as TR
@@ -134,7 +133,7 @@ def test_a_reply_never_pressed_stays_held_for_ever_until_his_next_message(w):
     assert HELD not in w.texts() and [r["state"] for r in w.rows(3 * 3600)] == ["answer-ready"]     # three hours later: still there
     assert [r["due_handoff"] for r in w.rows(25 * 3600)] == [True]                                  # a day: marked for the hand-off, the line still says what it is
     w.lines(*two_works_then_another_question(), user("h3", 40, "thanks"), assistant("a4", 41, say("You are welcome.")))
-    assert HELD in w.texts()                                                                         # his next message frees it, in its place
+    assert HELD in w.texts()                                                                         # his next message frees it, drawn after that message
 
 
 def test_held_one_at_a_time_oldest_first(w):
@@ -146,6 +145,16 @@ def test_held_one_at_a_time_oldest_first(w):
     w.press_first()
     assert w.texts()[-1] == "The first ask is finished." and "The second ask is finished." not in w.texts()
     assert w.queue() == [frozenset({"rB2"})]                             # the next is the first now
+
+
+def test_the_page_marks_only_the_head_of_the_queue_pressable(w):
+    from sala_web import chatpage as CP
+    w.lines(*two_rows_held())
+    w.draw("a3", 22)
+    doc = CP.assemble(name=NAME, display="Sala", owner=OWNER, sess=w.sess, projects_dir=w.projects, zone=datetime.timezone.utc, now_ms=(T0 + 60) * 1000, board_doc={}, cache={},
+                      rendered_dir=w.state)
+    marked = {r["answer"]: r.get("pressable") for r in doc["motion"] if r.get("state") == "answer-ready"}
+    assert marked == {"rA2": True, "rB2": None}, marked          # the oldest only: the page reads the mark, it works out no order
 
 
 def test_a_dead_or_asleep_session_still_has_its_held_reply_pressable(w):
@@ -191,23 +200,21 @@ def test_the_reply_head_is_set_as_text_never_as_markup():
     app = (STATIC / "app.js").read_text()
     row = app[app.index("function chatBackRow("):app.index("// A row of the computed strip carries its own")]
     assert 'el("div", { class: "back-head", text: m.reply_head })' in row
+    assert "m.pressable === true" in row and "oldestHeld" not in row     # the page does not choose which row is pressable: the server marks it
     assert "innerHTML" not in row and "insertAdjacentHTML" not in row
     press = app[app.index("function pressHeld("):app.index("// a row's tone and its since text")]
     assert "innerHTML" not in press and "outbox" not in press            # the press sends the session nothing
 
 
-def test_the_strips_gate_and_the_chats_gate_agree_and_no_writer_label_exists_yet():
-    assert RA.label_of(object()) is None and RA.label_of(None) is None        # the strip reads no label: when one is set, stripproject._free must read it too (this test then fails)
+def test_the_strips_gate_is_the_one_functions_gate_over_the_same_cases():
+    """The strip builds its facts into a `deliveryqueue.Ctx` and asks the one function; the chat does the same with its turns (test_delivery_queue.py)."""
     cases = [("human newest, no reply drawn", [("h", 10)], [], True), ("answer drawn after his message", [("h", 10)], [("a", 20)], False),
              ("none", [], [], True)]
     for name, humans, replies, want in cases:
         msgs = {m: {"id": m, "ts": float(t), "text": "x"} for m, t in humans}
         reps = {"t": [{"uuid": u, "ts": float(t), "turn": "t"} for u, t in replies]}
         drawn = {u: float(t) for u, t in replies}
-        assert SP._free(msgs, {}, {}, reps, drawn, "alive") is want, name
-        last = ({"by": "reply", "ts": int(max(t for _, t in replies) * 1000), "turn": None} if replies else
-                ({"by": "human", "ts": int(max(t for _, t in humans) * 1000), "turn": None} if humans else None))
-        assert RA.last_is_open(last, "s", None, lambda ts: "answer") is want, name
+        assert DQ.gate_open(SP._ctx(msgs, {}, {}, reps, drawn, "alive")()) is want, name
 
 
 # ---------- the route ----------
@@ -380,7 +387,7 @@ def test_every_use_of_the_shared_facts_dict_holds_the_lock_and_threads_on_a_grow
         local = {}
         while not stop.is_set():
             try:
-                CP.assemble(name=NAME, display=NAME, owner=OWNER, sess=sess, projects_dir=w.projects, zone=None, now_ms=int(now * 1000),
+                CP.assemble(name=NAME, display=NAME, owner=OWNER, sess=sess, projects_dir=w.projects, zone=datetime.timezone.utc, now_ms=int(now * 1000),
                             board_doc={}, cache=local, rendered_dir=w.state)      # the page's own path: chatpage passes the shared dict and the lock
             except Exception as ex:
                 errors.append(ex)

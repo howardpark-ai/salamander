@@ -63,7 +63,7 @@
 # "background" (background_tasks + session_crons), "class": "pre-answer" when background is above 0, else "answer"}. A record of an older hook also holds
 # "open_lines" (a count of stored lines); nothing reads it. Written whole to a temporary file and renamed; lines and files older than 14 days are dropped
 # on the write; a file keeps its last 500 records (only its last 256 KB is read, bytes-safe, a bad line is skipped) and a temporary file a crash left goes after
-# a day. No registry row (no name) or no background_tasks: no record. web/src/sala_web/replyclass.py reads it (the answer gate, web/src/sala_web/readyauto.py).
+# a day. No registry row (no name) or no background_tasks: no record. web/src/sala_web/replyclass.py reads it (the answer gate, web/src/sala_web/deliveryqueue.py).
 #
 # THE FLIP, measured on 2.1.294 with a throwaway `claude -p`: the hook runs BEFORE the registry row flips to idle. At hook
 # time the row still says busy, stamped at the turn's start; it flips once every Stop hook has returned (0.2 s later with one
