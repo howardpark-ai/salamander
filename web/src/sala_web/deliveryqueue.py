@@ -9,8 +9,11 @@ THE RULE, in the order `decide` applies it:
 
   1. drop     a reply with no words (a stub, "nothing to say"): nothing to draw.
   2. drop     a reply the screen has already drawn: it is delivered, it stays where it is.
-  3. drop     a reply the conversation has passed: the owner typed after it AND the screen drew a newer reply. It stays in its own place in the history; nothing
-              delivers it late.
+  3. drop     a reply the conversation has passed: the owner typed after it AND the screen drew a newer reply. Nothing delivers it late. These two rules read what
+              the screen drew, so only a caller that has the screen's facts as of the moment asked gives them (`Ctx.drawn`, `Ctx.shown`): the strip does, to close a row
+              the page drew or mark it passed. The chat's causal rule (chatcausal.groups_from) does not: a reply it held was held when it was written, and one released
+              by the owner's message is drawn after that message whatever the screen's log of the whole transcript says, so the page that drew it below his message
+              does not move it back above it on the next read.
   4. hold     a reply that is not final: its Stop hooks have not passed (the caller says so: a reply younger than the hook wait).
   5. hold     the gate is closed (below) and the reply is neither pressed nor urgent.
   6. deliver  anything else. `place` says where it is drawn: "after_prompt" when the owner's newest message is newer than the reply (the reply waited, so it is

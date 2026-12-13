@@ -108,23 +108,17 @@ def _candidates(t: CT.Turn, end: float) -> frozenset:
                      if r.get("text") and r.get("uuid") and isinstance(r.get("ts"), int) and r["ts"] / 1000 >= end and not CK.is_stub(CT.unlabeled(r["text"])))
 
 
-def _seen(facts: dict) -> tuple[frozenset, float | None]:
-    """(the uuids the screen drew, when the newest of those replies was written, in ms) from the strip's facts: what deliveryqueue.Ctx calls `drawn` and `shown`."""
-    drawn = frozenset(d["uuid"] for d in facts.get("drawn") or [] if d.get("uuid") is not None)
-    shown = max((r["ts"] * 1000 for r in facts.get("replies") or [] if r.get("uuid") in drawn and not r.get("void") and isinstance(r.get("ts"), (int, float))), default=None)
-    return drawn, shown
-
-
 def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset()) -> tuple[frozenset, list]:
     """(the uuids of the replies of `turns` the causal rule draws (the module text), the groups still held at the end of `turns`, each the uuids of one turn's
     held replies, oldest first). `facts`: the strip's facts (stripsource.visible applied by the caller); `digest`: stripproject.digests(facts) (computed when not
     given); `pressed`: the uuids the owner pressed: a group with one of them draws at once, whatever the gate says. Turns in file order. Every hold and release
     is deliveryqueue.decide's: a held reply is asked about again at the next turn of the owner's, and one that waited is drawn AFTER that turn (`Drawn.late` maps
-    its uuid to the uuid of the turn of the owner's that released it), never above it."""
+    its uuid to the uuid of the turn of the owner's that released it), never above it. Every question is asked on the facts as of its turn: what the screen has drawn
+    (`facts["drawn"]`, read for the whole transcript) is not given to `decide`, since a reply the screen drew below the owner's message (it waited) must stay below it
+    on the next read, not fall back to its place in the file."""
     digest = SP.digests(facts, float("inf")) if digest is None else digest
     cls = _class_fn(facts)
     mark = CT._mark_re(owner)
-    drawn, shown = _seen(facts)
     out: set = set()
     late: dict = {}
     held: list[frozenset] = []
@@ -133,7 +127,7 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
     for i, t in enumerate(turns):
         if t.by == "human":
             prompt = t.start_ts if t.start_ts is not None else prompt
-            ctx = DQ.Ctx({"by": "human", "ts": t.start_ts}, cls, prompt, drawn, shown)       # his message opens the gate: what waited is asked about again
+            ctx = DQ.Ctx({"by": "human", "ts": t.start_ts}, cls, prompt)       # his message opens the gate: what waited is asked about again
             for h in held:
                 for u in h:
                     d = DQ.decide(DQ.ReplyFacts(u, stamp[u]), ctx)
@@ -157,7 +151,7 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
             last = None if press else CT.last_message(turns[:i], owner, None, CT.Drawn(out, frozenset().union(*held)))      # a reply still held is no message
         except Exception:
             last = None           # an unreadable last message leaves the gate open
-        ctx = DQ.Ctx(last, cls, prompt, drawn, shown)
+        ctx = DQ.Ctx(last, cls, prompt)
         waits = set()
         for r in t.replies:
             u = r.get("uuid")
@@ -169,7 +163,7 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
                 waits.add(u)
                 stamp[u] = at
             else:
-                out.add(u)          # delivered; a reply dropped (the screen drew it already) stays where it is
+                out.add(u)          # delivered (a reply with no words is not a candidate)
         if waits:
             held.append(frozenset(waits))
     return CT.Drawn(out, frozenset().union(*held), late), held
