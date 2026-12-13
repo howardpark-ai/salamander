@@ -352,7 +352,7 @@ local and unchanged; stackshot gets a **copy** with the fields it needs, and sal
 
 ### The published file: `session-registry.json`
 
-The heartbeat (`lib/heartbeat.sh`, the 5-minute timer; the light `heartbeat --agent-state` after a subagent ends does not write it) writes `$SALA_HEARTBEAT_STATE_DIR/<letter>/session-registry.json` for **its own
+The heartbeat (`lib/heartbeat.sh`, the 5-minute timer; the light `heartbeat --agent-state` after a subagent ends writes it too) writes `$SALA_HEARTBEAT_STATE_DIR/<letter>/session-registry.json` for **its own
 box** (the writer's letter, beside `machine.json` and `sessions.json`). It is built from this box's `sessions.json` by
 `export_doc()` in `lib/sessions.py`:
 
