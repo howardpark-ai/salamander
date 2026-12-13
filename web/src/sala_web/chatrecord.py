@@ -13,7 +13,7 @@ is computed from the events by `unfulfilled_prompts` and `unaddressed_inbox` and
 An event is one JSON object a line: {id, kind, ts, text, ...}. `ts` is epoch milliseconds, and the day file is the day of `ts` in the owner's
 zone (None: this machine's own). Appending an event whose id the day's file already holds writes nothing, so a rerun of a backfill is safe.
 All writers take one exclusive lock (chat-record/.lock), so two writers never lose or double a line. Files are never capped and never rotated:
-a day is one file for good. Only chatcapture.py writes to it (the `prompt` and `inbox_in` events, as they arrive); nothing reads it yet except `python -m sala_web.chatrecord`.
+a day is one file for good. Only chatcapture.py writes to it (the `prompt` and `inbox_in` events, as they arrive); `pending` and the command read it.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from . import chatturns as CT
 
 DIR_NAME = "chat-record"
 KINDS = ("prompt", "inbox_in", "delivery", "seen")
+DAY_MS = 86_400_000
 TEXT_MAX = 20_000                     # characters of a text one event keeps (transcript.py's own turn text cap is the same)
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
 DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -151,8 +152,26 @@ def unaddressed_inbox(evs: list[dict]) -> list[dict]:
     return sorted((e for e in evs if e["kind"] == "inbox_in" and e["id"] not in done), key=lambda e: e["ts"])
 
 
+PENDING_DAYS = 7
+PENDING_TEXT_MAX = 800     # characters of an item's text `pending` gives (the event keeps up to TEXT_MAX)
+
+
+def pending(root: Path, now_ms: int, days: int = PENDING_DAYS, zone=None) -> list[dict]:
+    """The inbox items received in the last `days` days that no delivery addresses, oldest first, as {id, ts, age_s, src, frm, text, truncated}. `text` is
+    cut to PENDING_TEXT_MAX characters, and `truncated` says so. Reads the day files from `days` days back to today (in `zone`)."""
+    cutoff = now_ms - days * DAY_MS
+    evs = events_between(root, day_of(cutoff, zone), day_of(now_ms, zone))
+    out = []
+    for e in unaddressed_inbox(evs):
+        if e["ts"] < cutoff:
+            continue
+        text = str(e.get("text") or "")
+        out.append({"id": e["id"], "ts": e["ts"], "age_s": max(0, (now_ms - e["ts"]) // 1000), "src": e.get("src") or "", "frm": e.get("frm") or "",
+                    "text": text[:PENDING_TEXT_MAX], "truncated": len(text) > PENDING_TEXT_MAX})
+    return out
+
+
 BACKFILL_DAYS = 7
-DAY_MS = 86_400_000
 
 
 def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back: int = BACKFILL_DAYS) -> list[dict]:
@@ -231,7 +250,7 @@ def replay(evs: list[dict], zone=None) -> str:
 
 
 def main(argv: list[str] | None = None, now_ms: int | None = None) -> int:
-    """`python -m sala_web.chatrecord replay [DAY]` prints the record of a day (default: today). `backfill --transcript FILE` prints the
+    """`python -m sala_web.chatrecord replay [DAY]` prints the record of a day (default: today). `pending [--now MS] [--days N]` prints the unaddressed inbox items as JSON. `backfill --transcript FILE` prints the
     events the last seven days would give and writes none; `--write` appends them. `--root DIR` names the state directory (default: sala's)."""
     import argparse
     import time
@@ -242,6 +261,9 @@ def main(argv: list[str] | None = None, now_ms: int | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m sala_web.chatrecord", description=main.__doc__)
     ap.add_argument("--root", type=Path, help="sala's state directory (default: the configured one)")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    pp = sub.add_parser("pending", help="print the inbox items nobody has addressed, as JSON")
+    pp.add_argument("--now", type=int, help="epoch milliseconds to count ages from (default: the clock)")
+    pp.add_argument("--days", type=int, default=PENDING_DAYS, help="how many days back to look (default: %(default)s)")
     rp = sub.add_parser("replay", help="print one day of the record")
     rp.add_argument("day", nargs="?", help="YYYY-MM-DD (default: today)")
     bp = sub.add_parser("backfill", help="build the last seven days from a transcript and the delivered log")
@@ -251,6 +273,10 @@ def main(argv: list[str] | None = None, now_ms: int | None = None) -> int:
     root = a.root or Settings().sala_state_dir
     zone = TZ.zone()
     now_ms = now_ms or int(time.time() * 1000)
+    if a.cmd == "pending":
+        now = a.now or now_ms
+        print(json.dumps({"now_ms": now, "items": pending(root, now, a.days, zone)}, ensure_ascii=False))
+        return 0
     if a.cmd == "replay":
         day = a.day or day_of(now_ms, zone)
         try:
