@@ -782,7 +782,7 @@ SC1=aaaaaaaa-0000-4000-8000-000000000041 SC2=aaaaaaaa-0000-4000-8000-00000000004
 hand sala-test-sc1 "$SC1" "$HOME/work"; hand sala-test-sc2 "$SC2" "$HOME/work"; hand sala-test-side-sc1 "$SC3" "$HOME/work"
 fake_up sala-test-sc1 sala-test-sc2 sala-test-side-sc1
 for n in sala-test-sc1 sala-test-sc2 sala-test-side-sc1; do "$SALA" adopt $n >/dev/null 2>&1; done
-scan_old() {  # <old name> → the files under HOME that hold it as a whole name and are not on the keep-list, one path (below HOME) per line
+scan_old() {  # <old name> → the files under HOME that hold it as a whole name, in their text or in their path, and are not on the keep-list, one path (below HOME) per line
     local f rel
     while IFS= read -r f; do
         rel=${f#"$HOME"/}
@@ -800,7 +800,7 @@ PY
                 ;;
         esac
         printf '%s\n' "$rel"
-    done < <(grep -rIlE "$1(\$|[^A-Za-z0-9_-])" "$HOME" 2>/dev/null | LC_ALL=C sort)
+    done < <({ grep -rIlE "$1(\$|[^A-Za-z0-9_-])" "$HOME" 2>/dev/null; find "$HOME" -type f 2>/dev/null | grep -E "$1(\$|[^A-Za-z0-9_-])"; } | LC_ALL=C sort -u)   # contents, and file NAMES (a name in a path)
 }
 miss_known() { local f; for f in ${KNOWN_MISSES[@]+"${KNOWN_MISSES[@]}"}; do [ "$f" = "$1" ] && return 0; done; return 1; }
 seeded() { grep -qE "$2(\$|[^A-Za-z0-9_-])" "$1" 2>/dev/null && ok "seeded: ${1#"$HOME"/} holds $2" || bad "seed lacks $2: ${1#"$HOME"/}"; }   # the scan means nothing over a file that never had the name
@@ -816,7 +816,17 @@ note_add_for sala-test-sc1 "$SC1" 4242 "an open note for the pane" >/dev/null
 defer_add sala-test-sc1 "still busy" 0 1700000000-111; defer_add sala-test-sc2 "still busy" 0 1700000000-111
 printf '1700000000\t%s\tsala-test-sc1\n1700000001\t%s\tsala-test-sc2\n' "$SC1" "$SC2" > "$SALA_INBOX_LEDGER"
 set_create 1700000000-111 Recycle recycle 3 0 2.1.0 1 out=sala-test-sc1 out=sala-test-sc2 later=sala-test-sc1 back=sala-test-sc3
-for f in "$SALA_LANES" "$SALA_LANE_HOME" "$SALA_LANE_PINS" "$SALA_MODELS" "$SALA_COMPACT" "$WS" "$SQ" "$SALA_LOG_DIR/salamander-notes.tsv" "$SALA_DEFERRED" "$SALA_INBOX_LEDGER" "$SALA_SET_DIR/1700000000-111" "$MAP"; do seeded "$f" sala-test-sc1; done
+# a revive --only set and its pointer file (sets/current.only.<name>), the same for a list; the auto engineer's marker (and its retire clock), a side mandate, the anchor-hub held keys
+set_create 1700000000-222 Revive only.sala-test-sc1 1 0 2.1.0 1 out=sala-test-sc1 "fscope=sala-test-sc1"; set_point only.sala-test-sc1 1700000000-222
+set_create 1700000000-333 Revive only.sala-test-sc2,sala-test-sc1 2 0 2.1.0 1 out=sala-test-sc2 out=sala-test-sc1 "fscope=sala-test-sc2,sala-test-sc1"; set_point only.sala-test-sc2,sala-test-sc1 1700000000-333
+mkdir -p "$SALA_STATE_DIR/auto" "$SALA_STATE_DIR/mandates" "$SALA_INBOX_HOLD_DIR"
+printf 'item=item-7\nproject=projects/foo\nlead=gamma-foo-main\nname=sala-test-sc1\nautoretire=sala-test-sc1\nlane=subscription-1\nts=1700000000\nop=op-1\ntmuxid=$1:1700000000\n' > "$SALA_STATE_DIR/auto/sala-test-sc1"
+printf 'item=item-7\nproject=projects/foo\nlead=gamma-foo-main\nname=sala-test-sc2\nlane=subscription-1\nts=1700000000\nop=op-2\n' > "$SALA_STATE_DIR/auto/sala-test-sc2"
+printf '1700000000 check\n' > "$SALA_STATE_DIR/auto/.try-sala-test-sc1"
+printf '# Side conversation: sala-test-sc1\n\nYou are `sala-test-sc1`, a SIDE CONVERSATION.\n' > "$SALA_STATE_DIR/mandates/side-sala-test-sc1.md"
+printf '%s\n%s\n%s\n' "$SC1" sala-test-sc1 sala-test-sc2 > "$SALA_INBOX_HOLD_DIR/held-msg.txt"; printf 'sala-test-sc1\nsala-test-sc3\n' > "$SALA_INBOX_HOLD_DIR/held-hub.txt"
+for f in "$SALA_LANES" "$SALA_LANE_HOME" "$SALA_LANE_PINS" "$SALA_MODELS" "$SALA_COMPACT" "$WS" "$SQ" "$SALA_LOG_DIR/salamander-notes.tsv" "$SALA_DEFERRED" "$SALA_INBOX_LEDGER" "$SALA_SET_DIR/1700000000-111" "$SALA_SET_DIR/1700000000-222" "$SALA_SET_DIR/1700000000-333" "$SALA_STATE_DIR/auto/sala-test-sc1" "$SALA_STATE_DIR/mandates/side-sala-test-sc1.md" "$SALA_INBOX_HOLD_DIR/held-msg.txt" "$SALA_INBOX_HOLD_DIR/held-hub.txt" "$MAP"; do seeded "$f" sala-test-sc1; done
+[ -f "$SALA_SET_DIR/current.only.sala-test-sc1" ] && [ -f "$SALA_SET_DIR/current.only.sala-test-sc2_sala-test-sc1" ] && [ -f "$SALA_STATE_DIR/auto/.try-sala-test-sc1" ] && ok "seeded: the set pointer files and the auto retire clock exist under the old name" || bad "seed lacks the set pointer files or the auto clock"
 setname sala-test-sc1 sala-test-sc1n
 out=$("$SALA" rename sala-test-sc1 sala-test-sc1n 2>&1); rc=$?
 [ "$rc" = 0 ] && has "$out" "✅ 'sala-test-sc1' is now 'sala-test-sc1n'" || { echo "$out" | sed 's/^/    /' | cut -c1-230; bad "scan rename: rc=$rc"; }
@@ -832,13 +842,43 @@ grep -q 'sala-test-sc2' "$SALA_DEFERRED" && grep -q 'sala-test-sc2' "$SALA_INBOX
     && ok "the neighbor's deferred row, inbox hold and set lines stand" || bad "the neighbor's rows were touched"
 awk -F'\t' '$1=="sala-test-sc1n" && $6=="1700000000-111"' "$SALA_DEFERRED" | grep -q . && grep -q "^[0-9]*	$SC1	sala-test-sc1n$" "$SALA_INBOX_LEDGER" && grep -qx 'out=sala-test-sc1n' "$SALA_SET_DIR/1700000000-111" && grep -qx 'later=sala-test-sc1n' "$SALA_SET_DIR/1700000000-111" \
     && ok "the deferred row, the inbox hold and the set's out= and later= lines carry the new name, other columns kept" || bad "moved rows: $(slurp "$SALA_DEFERRED") $(slurp "$SALA_INBOX_LEDGER")"
+# the leftovers: scope lines and pointer files of --only sets, the auto marker, the side mandate, the anchor-hub held keys
+SD1="$SALA_SET_DIR/1700000000-222"; SD2="$SALA_SET_DIR/1700000000-333"
+grep -qx 'scope=only.sala-test-sc1n' "$SD1" && grep -qx 'fscope=sala-test-sc1n' "$SD1" && grep -qx 'out=sala-test-sc1n' "$SD1" && grep -qx 'scope=only.sala-test-sc2,sala-test-sc1n' "$SD2" && grep -qx 'fscope=sala-test-sc2,sala-test-sc1n' "$SD2" \
+    && ok "a revive --only set: scope= and fscope= say the new name (one name swapped in a list)" || bad "set scope lines: $(slurp "$SD1") $(slurp "$SD2")"
+[ ! -e "$SALA_SET_DIR/current.only.sala-test-sc1" ] && [ "$(slurp "$SALA_SET_DIR/current.only.sala-test-sc1n")" = 1700000000-222 ] && [ ! -e "$SALA_SET_DIR/current.only.sala-test-sc2_sala-test-sc1" ] && [ "$(slurp "$SALA_SET_DIR/current.only.sala-test-sc2_sala-test-sc1n")" = 1700000000-333 ] \
+    && ok "the set pointer files moved to the new name, their set id kept" || bad "set pointer files: $(ls "$SALA_SET_DIR" | tr '\n' ' ')"
+AM="$SALA_STATE_DIR/auto/sala-test-sc1n"
+[ ! -e "$SALA_STATE_DIR/auto/sala-test-sc1" ] && [ ! -e "$SALA_STATE_DIR/auto/.try-sala-test-sc1" ] && [ -f "$SALA_STATE_DIR/auto/.try-sala-test-sc1n" ] && grep -qx 'name=sala-test-sc1n' "$AM" && grep -qx 'autoretire=sala-test-sc1n' "$AM" && grep -qx 'tmuxid=\$1:1700000000' "$AM" && grep -qx 'op=op-1' "$AM" && grep -qx 'name=sala-test-sc2' "$SALA_STATE_DIR/auto/sala-test-sc2" \
+    && ok "the auto marker and its retire clock moved, name= and autoretire= say the new name, the rest and the neighbor's marker stand" || bad "auto marker: $(slurp "$AM")"
+MD="$SALA_STATE_DIR/mandates/side-sala-test-sc1n.md"
+[ ! -e "$SALA_STATE_DIR/mandates/side-sala-test-sc1.md" ] && grep -qx '# Side conversation: sala-test-sc1n' "$MD" && grep -q 'You are `sala-test-sc1n`, a SIDE' "$MD" \
+    && ok "the side mandate file moved to side-<new>.md, its heading and text say the new name" || bad "side mandate: $(slurp "$MD")"
+[ "$(slurp "$SALA_INBOX_HOLD_DIR/held-msg.txt")" = "$(printf '%s\n%s\n%s' "$SC1" sala-test-sc1n sala-test-sc2)" ] && [ "$(slurp "$SALA_INBOX_HOLD_DIR/held-hub.txt")" = "$(printf '%s\n%s' sala-test-sc1n sala-test-sc3)" ] \
+    && ok "the anchor-hub held keys moved to the new name (both files), the other keys stand" || bad "held keys: $(slurp "$SALA_INBOX_HOLD_DIR/held-msg.txt") | $(slurp "$SALA_INBOX_HOLD_DIR/held-hub.txt")"
+# the deferred list's lock: concurrent defer_add calls lose no row, and the watch's settle of a pass keeps what a rename or a defer_add did meanwhile
+SAVE_DEFERRED=$SALA_DEFERRED; SALA_DEFERRED="$HOME/race-deferred.tsv"; rm -f "$SALA_DEFERRED"
+for i in 1 2 3 4 5 6 7 8; do defer_add "sala-test-rc$i" "busy" 0 "" & done; wait
+[ "$(wc -l < "$SALA_DEFERRED")" = 8 ] && [ "$(cut -f1 "$SALA_DEFERRED" | sort -u | wc -l)" = 8 ] && ok "eight concurrent defer_add calls leave eight rows" || bad "concurrent defer_add: $(wc -l < "$SALA_DEFERRED") rows: $(cut -f1 "$SALA_DEFERRED" | tr '\n' ' ')"
+rm -f "$SALA_DEFERRED"; printf 'pa\t1\tw\t0\t0\t\npb\t1\tw\t0\t0\t\n' > "$SALA_DEFERRED"
+printf 'pa\npb\n' > "$HOME/race.seen"; printf 'pa\t1\tw\t0\t0\t-\t5\t2\t0\n' > "$HOME/race.kept"      # the pass read pa and pb, keeps pa (with its later-list state) and drops pb
+deferred_rename pa pn; defer_add pc "busy" 0 ""                                                  # while it ran: pa renamed, pc deferred
+deferred_settle "$HOME/race.seen" "$HOME/race.kept"
+[ "$(cut -f1 "$SALA_DEFERRED" | sort | tr '\n' ' ')" = "pc pn " ] && ok "the settle keeps a row renamed meanwhile (under the new name, not reverted) and a row added meanwhile, and drops what the pass dropped" || bad "settle: $(cut -f1 "$SALA_DEFERRED" | tr '\n' ' ')"
+printf 'pn\t1\tw\t0\t0\t\n' > "$SALA_DEFERRED"; printf 'pn\n' > "$HOME/race.seen"; printf 'pn\t1\tw\t0\t0\t-\t0\t0\t0\n' > "$HOME/race.kept"; defer_add pn "busy" 0 setX
+deferred_settle "$HOME/race.seen" "$HOME/race.kept"
+[ "$(cut -f6 "$SALA_DEFERRED")" = setX ] && ok "the settle keeps the set id a defer_add moved meanwhile" || bad "settle set id: $(cat "$SALA_DEFERRED")"
+rm -f "$SALA_DEFERRED" "$SALA_DEFERRED.lock" "$HOME/race.seen" "$HOME/race.kept"; SALA_DEFERRED=$SAVE_DEFERRED
 # a side session renamed to another side name (its record and marker move; the registry row, the map row and the lane rows as above)
 sidemake sala-test-side-sc1 projects/foo gamma-foo-main; : > "$(side_done_file sala-test-side-sc1)"
 mv "$HOME/mandate-sala-test-side-sc1.md" "$HOME/mandate-m1.md"; sed -i 's/sala-test-side-sc1/x/' "$HOME/mandate-m1.md" "$(side_file sala-test-side-sc1)"; sed -i "s#^mandate=.*#mandate=$HOME/mandate-m1.md#; s#^name=.*#name=sala-test-side-sc1#" "$(side_file sala-test-side-sc1)"
+mkdir -p "$SALA_STATE_DIR/mandates"; printf '# Side conversation: sala-test-side-sc1\n\nYou are `sala-test-side-sc1`.\n' > "$SALA_STATE_DIR/mandates/side-sala-test-side-sc1.md"
+sed -i "s#^mandate=.*#mandate=$SALA_STATE_DIR/mandates/side-sala-test-side-sc1.md#" "$(side_file sala-test-side-sc1)"
 seeded "$(side_file sala-test-side-sc1)" sala-test-side-sc1
 setname sala-test-side-sc1 sala-test-side-sc2
 out=$("$SALA" rename sala-test-side-sc1 sala-test-side-sc2 2>&1); rc=$?
 [ "$rc" = 0 ] || { echo "$out" | sed 's/^/    /' | cut -c1-230; bad "side scan rename: rc=$rc"; }
+[ -f "$SALA_STATE_DIR/mandates/side-sala-test-side-sc2.md" ] && grep -qx "mandate=$SALA_STATE_DIR/mandates/side-sala-test-side-sc2.md" "$(side_file sala-test-side-sc2)" && ok "a side session: the mandate file moved and its record's mandate= line points at it" || bad "side mandate: $(slurp "$(side_file sala-test-side-sc2)")"
 left=$(scan_old sala-test-side-sc1)
 [ -z "$left" ] && ok "a side session: no file outside the keep-list holds the old name" || bad "a side session's rename left the old name in: $(echo $left)"
 

@@ -1951,11 +1951,12 @@ pause_watch_due() {
 # now, its relaunch post carries the set's label and count and may close the set, and the 8-day drop is a give-up of it.
 deferred_revive() {
     [ -s "$SALA_DEFERRED" ] || return 0
-    local cur sess since why opid force dset told_at told_n posted_at uuid held pp c nc ver keep=() now row rf rn rl gap pausing=0 pw; cur=$(basename "$(readlink -f "$SALA_CLAUDE")"); now=$(date +%s)
+    local cur sess since why opid force dset told_at told_n posted_at uuid held pp c nc ver keep=() seen=() now row rf rn rl gap pausing=0 pw; cur=$(basename "$(readlink -f "$SALA_CLAUDE")"); now=$(date +%s)
     dres() { set_has "$dset" && set_resolve "$dset" "$@"; }   # <ok|gave> <bullet> → 0 when the pane's set took it
     later_row() { row="$sess"$'\t'"$since"$'\t'"$why"$'\t'"${opid:-0}"$'\t'"${force:-0}"$'\t'"${dset:--}"$'\t'"$told_at"$'\t'"$told_n"$'\t'"$posted_at"; }
     while IFS=$'\t' read -r sess since why opid force dset told_at told_n posted_at; do
         [ -n "$sess" ] || continue
+        seen+=("$sess")
         [ "$dset" = - ] && dset=""; : "${told_at:=0}" "${told_n:=0}" "${posted_at:=0}"   # the three after the set id: the later-list state; a row from before has none
         later_row   # an empty set id is written "-": tabs fold in `read`
         # listed since it was deferred (common.sh, no_relaunch): dropped, never relaunched
@@ -2011,7 +2012,11 @@ deferred_revive() {
             [ -z "$uuid" ] || [ -e "$SALA_WAITING_DIR/$uuid" ] || hold_ended "$uuid" deferred "a try to relaunch it did not go through"   # the try took the flag down and the pane is still here
         fi
     done < "$SALA_DEFERRED"
-    printf '%s\n' ${keep[@]+"${keep[@]}"} | grep . > "$SALA_DEFERRED.tmp"; mv -f "$SALA_DEFERRED.tmp" "$SALA_DEFERRED"
+    # settled under the list's lock, row by row: a pane deferred or renamed while this pass ran is not lost, and a rename is not reverted
+    local sf="$SALA_DEFERRED.s.${BASHPID:-$$}" kf="$SALA_DEFERRED.k.${BASHPID:-$$}"
+    printf '%s\n' ${seen[@]+"${seen[@]}"} > "$sf"; printf '%s\n' ${keep[@]+"${keep[@]}"} | grep . > "$kf"
+    deferred_settle "$sf" "$kf" || wlog "deferred: the list could not be rewritten (its lock was held): the rows stay as they were, the next tick settles them"
+    rm -f "$sf" "$kf"
 }
 [ "$CHECK_ONLY" = 1 ] || deferred_revive
 [ "$CHECK_ONLY" = 1 ] || sets_tick   # the flag rule over every open recycle set (common.sh, set_sync), before the prune
