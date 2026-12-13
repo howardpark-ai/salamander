@@ -297,6 +297,27 @@ def test_one_message_filed_on_two_boards_is_one_row():
     assert [r["item"]["id"] for r in SI.merge([], [], both, {})] == ["demo#1"]
 
 
+def test_the_row_of_an_item_of_another_board_carries_its_reference_and_a_home_row_none(tmp_path, monkeypatch):
+    boards = tmp_path / "boards.toml"
+    boards.write_text('[boards.pier]\nweb = "https://pier.example.test"\n')
+    monkeypatch.setenv("SALA_WEB_BOARDS", str(boards))
+    both = (RI.parse({"items": [item(1132, board="demo", shown="1132")]}, "demo", multi=True)
+            + RI.parse({"items": [item(1132, board="pier", shown="1132", message_id="m-00000002")]}, "pier", multi=True))
+    rows = {r["item"]["id"]: r["item"] for r in SI.merge([], [], both, {})}
+    assert set(rows) == {"demo#1132", "pier#1132"}
+    assert rows["pier#1132"]["ref"] == "pier#1132"         # the page reads it on the pier board, never as the home board's 1132
+    assert "ref" not in rows["demo#1132"]                  # the home board's own row reads by its number
+
+
+def test_the_closed_row_of_an_item_of_another_board_carries_its_reference_too(tmp_path, monkeypatch):
+    boards = tmp_path / "boards.toml"
+    boards.write_text('[boards.pier]\nweb = "https://pier.example.test"\n')
+    monkeypatch.setenv("SALA_WEB_BOARDS", str(boards))
+    [closed] = RI.parse({"items": [done(5, board="pier", shown="5")]}, "pier", multi=True)
+    [row] = SI.merge([], [], [closed], {})
+    assert row["state"] == "closed" and row["item"]["ref"] == "pier#5"
+
+
 def test_an_open_item_with_no_progress_line_is_a_row_with_no_progress():
     [row] = rows_of([item(4, progress="", progress_at=None)])
     assert row["state"] == "working" and "progress" not in row and row["at"] == int(NOW - 3600)
