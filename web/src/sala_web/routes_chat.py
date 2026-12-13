@@ -142,7 +142,7 @@ def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
         if doc is None:
             return _err(404, "no such reply")
         rows = await run_in_threadpool(live_and_sleeping)
-        doc["session"] = any(x.name == name for x in rows)
+        doc["session"] = any(x.name == chat_session() for x in rows)
         return JSONResponse(doc, headers={"Cache-Control": "no-store"})
 
     async def api_chat_thread(request: Request) -> Response:
