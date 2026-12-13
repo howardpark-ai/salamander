@@ -192,7 +192,10 @@ class Keeper:
         if m is None:
             return []
         if self.plain:
-            return [_strip_addressed(m)] if m["role"] == "assistant" else [m]
+            if m["role"] != "assistant":
+                return [m]
+            _strip_addressed(m)
+            return [m] if m["blocks"] else []      # a reply that was only the marker shows nothing, as a reply that is only the label does
         if m["role"] == "assistant":
             _strip_mark(m, self.mark)
             if not m["blocks"]:

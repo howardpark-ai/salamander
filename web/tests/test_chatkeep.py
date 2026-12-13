@@ -508,6 +508,24 @@ def test_the_plain_read_does_not_draw_the_marker_either(tmp_path):
     assert texts(msgs[-1]) == "Done." and MARK not in json.dumps(msgs)
 
 
+def test_a_reply_that_is_only_the_marker_is_dropped_in_the_plain_read(tmp_path):
+    kp = CK.Keeper(SID, OWNER, plain=True)
+    assert kp.feed(human("Any news?", 1), True) != []
+    assert kp.feed(assistant(MARK, 2), True) == []
+    assert kp.flush() == []
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, [human("Any news?", 1), assistant(MARK, 2)])
+    msgs, _c, _e, _kp = CK.read_tail_page(p, SID, OWNER, 10_000, plain=True)
+    assert [m["role"] for m in msgs] == ["user"]
+
+
+def test_a_held_reply_that_is_only_the_marker_is_dropped_in_the_plain_read():
+    kp = CK.Keeper(SID, OWNER, plain=True)
+    kp.feed(peer("Another Claude session sent a message:\nfrom: chat-other\n\nHello.", 1), True)
+    assert kp.feed(assistant(MARK, 2), True) == []
+    assert kp.pending == [] and kp.flush() == []
+
+
 def test_the_text_the_other_surfaces_read_has_no_marker():
     assert CT.unlabeled("[answer] Done.\n" + MARK) == "Done."
     assert CT.unlabeled("Plain words.") == "Plain words."
