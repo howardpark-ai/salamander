@@ -28,6 +28,7 @@ from pathlib import Path
 
 from . import chatrendered as CR
 from . import chatturns as CT
+from . import transcript as TR
 
 DIR_NAME = "chat-record"
 KINDS = ("prompt", "inbox_in", "delivery", "seen")
@@ -209,9 +210,18 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
     out: list[dict] = []
     refs: dict[str, str] = {}
 
+    sent_at: dict[str, int] = {}      # a line with its own sent time (a queued message): `sent`, as chatcapture.events_of keeps it
+    for d in lines:
+        e = CT.classify_user(d)
+        sent = CT._ms(d.get(TR.SENT_AT)) if e and e["uuid"] and d.get(TR.SENT_AT) else None
+        if sent and sent != e["ts"]:
+            sent_at[e["uuid"]] = sent
+
     def add(kind: str, ident: str, ts: int | None, text: str, **extra) -> str | None:
         if not ts or ts < cutoff or not ident:
             return None
+        if kind in ("prompt", "inbox_in") and sent_at.get(ident[2:]) not in (None, ts):
+            extra["sent"] = sent_at[ident[2:]]
         try:
             out.append(event(kind, ident, ts, text, **extra))
         except ValueError:
