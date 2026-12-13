@@ -750,9 +750,11 @@ function pressHeld(m) {
     .then((r) => r.json().catch(() => null).then((doc) => {
       if (r.status === 409) { u.onitNote.textContent = tl("chat.onit.openOlder"); return; }
       if (r.status === 429) { u.onitNote.textContent = tl("chat.onit.openMany"); return; }
+      if (r.status === 404) { u.onitNote.textContent = tl("chat.onit.openGone"); return; }
       if (!r.ok || !doc || typeof doc !== "object") throw new Error("HTTP " + r.status);
-      if (doc.session === false) { drawOriginals(doc); return; }      // no live session: nothing was sent
+      if (doc.session === false || (doc.no_addresses === true && doc.ok !== true && Array.isArray(doc.items))) { drawOriginals(doc); return; }      // nothing was sent: no live session, or a live one and no original on record
       if (doc.ok !== true) throw new Error("unexpected answer");
+      if (u.openOrig) { u.openOrig.hidden = true; u.openOrig.replaceChildren(); }      // an open that was taken ends an earlier originals block
       chatView.opening.set(m.answer, Date.now());      // again:true too: it was sent before, and the row still waits for its end
       chatView.drawn = "";
       chatGoChat();      // the fresh answer draws in the chat view: from another page the press takes him there (no-op where he is already)
@@ -771,14 +773,18 @@ function drawOriginals(doc) {
   const box = chatView.ui && chatView.ui.openOrig;
   if (!box) return;
   const items = Array.isArray(doc.items) ? doc.items : [], kids = [];
-  kids.push(el("p", { class: "open-orig-note", text: tl(items.length ? "chat.open.noSession" : "chat.open.noAddresses") }));
+  kids.push(el("p", { class: "open-orig-note", text: tl(doc.session !== false ? "chat.open.noRecord" : items.length ? "chat.open.noSession" : "chat.open.noAddresses") }));
   const now = Date.now();
   for (const it of items) {
     if (!it || typeof it.text !== "string") continue;
     const when = typeof it.ts === "number" && it.ts > 0 ? tl("chat.open.received", { time: chatExactText(it.ts / 1000, now) }) : "";
     kids.push(el("div", { class: "open-orig-item" }, el("div", { class: "bubble open-orig-text", text: it.text }), el("div", { class: "open-orig-when", text: when })));
   }
-  kids.push(el("button", { type: "button", class: "open-orig-close", text: tl("chat.open.close"), onclick: () => { box.hidden = true; box.replaceChildren(); } }));
+  kids.push(el("button", { type: "button", class: "open-orig-close", text: tl("chat.open.close"), onclick: () => {
+    box.hidden = true; box.replaceChildren();
+    const next = document.querySelector('#chat-strip-onit-panel [role="button"]') || document.getElementById("chat-strip-tab-onit");      // focus stays in the strip, not on the body
+    if (next && next.focus) next.focus();
+  } }));
   box.replaceChildren(...kids);
   box.hidden = false;
 }

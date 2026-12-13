@@ -2,7 +2,7 @@
 
 Held here:
   - the panel is always computed and the causal rule always on: an answer that is free to draw is drawn with no setting to turn on, and has no row;
-  - a held reply stays out of the chat, the panel says answer-ready with the reply's first words and its uuid, and a press draws the reply at the bottom of the chat
+  - a held reply stays out of the chat, the panel says answer-ready with the reply's first words and its uuid, and a press asks the chat session to write the reply again (POST /api/chat/open)
     without a byte added to the session's transcript (no turn is sent) and without a line in the session's outbox;
   - a press is not a delivery: the line stays until the chat-rendered log names the reply, then it is gone at once;
   - held one at a time, oldest first: the queue is in file order, only the first can be pressed (the route refuses another with 409 and names the oldest), and the
@@ -205,6 +205,8 @@ def test_the_reply_head_is_set_as_text_never_as_markup():
     press = app[app.index("function pressHeld("):app.index("// a row's since text, painted again")]
     assert "innerHTML" not in press and "outbox" not in press            # the page posts nothing to the outbox: the server types the one prompt
     assert 'fetch("api/chat/open"' in press and "api/chat/press" not in press, "a press asks the open route (the press route stays on the server)"
+    assert "doc.session === false || (doc.no_addresses === true" in press and "r.status === 404" in press and "chat.onit.openGone" in press
+    assert "u.openOrig.replaceChildren()" in press, "a taken open clears an earlier originals block"
     assert "chatView.confirming.has(key)" in press and "chatView.opening.set(" in press and "drawOriginals(doc)" in press
 
 
@@ -219,7 +221,7 @@ def test_the_originals_are_drawn_as_text_and_the_click_turn_is_a_short_tap():
 
 def test_the_new_words_are_in_both_languages_and_korean_stays_escapes():
     en, ko = (STATIC / "i18n-en.js").read_text(), (STATIC / "i18n-ko.js").read_text()
-    keys = ["chat.onit.writing", "chat.onit.openOlder", "chat.onit.openMany", "chat.open.noSession", "chat.open.noAddresses", "chat.open.received", "chat.open.close"]
+    keys = ["chat.onit.writing", "chat.onit.openOlder", "chat.onit.openMany", "chat.onit.openGone", "chat.onit.pressFail", "chat.open.noRecord", "chat.open.noSession", "chat.open.noAddresses", "chat.open.received", "chat.open.close"]
     for k in keys:
         assert f'"{k}": "' in en and f'"{k}": "' in ko, k
     assert ko.isascii(), "no Hangul in the file"

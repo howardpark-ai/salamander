@@ -4,7 +4,7 @@ Held here, with api/chat replaced in the page and the press route answered by a 
   - an answer-ready row says "Reply ready", shows the reply's first words under its title, and only the OLDEST one is a button (role, tab stop, pointer);
   - the reply's words are text, never markup: a reply head with tags makes no element;
   - a press posts the held reply's uuid to api/chat/open (the server types the one prompt; the page itself posts nothing to api/outbox); the row then says "Writing..." and is
-    no button; a second press while the first is out posts nothing; a refused press (an older reply first, any other refusal) says so beside the list;
+    no button; a second press while the first is out posts nothing; a refused press (an older reply first, a reply no longer held, any other refusal) says so beside the list;
   - with no session running (the server answers session:false) nothing is "Writing": the original messages are drawn as text under the second list, with a note and a close button;
   - a deliver-now row stays a quiet "Arrived" with no button, and a row of the stored list is as before.
 
@@ -70,7 +70,7 @@ def test_a_press_posts_the_reply_to_the_open_route_and_the_row_says_writing(serv
     assert browser.evaluate("window.__press.length") == 1                                              # a row that is being written, and a line that is not the oldest, are no button
 
 
-def test_an_older_reply_first_and_any_other_refusal_say_so_beside_the_list(served, browser, monkeypatch):
+def test_an_older_reply_first_says_so_beside_the_list(served, browser, monkeypatch):
     open_states(browser, served, monkeypatch, DESKTOP, motion=held_rows())
     browser.evaluate(PRESS_SPY)
     browser.evaluate("window.__pressStatus = 409; window.__pressBody = { ok: false, error: 'an older reply is held first', oldest: 'u-x' }; ''")
@@ -78,9 +78,18 @@ def test_an_older_reply_first_and_any_other_refusal_say_so_beside_the_list(serve
     note = "(document.querySelector('#chat-strip-onit-panel .wait-err') || {}).textContent"
     assert wait_for(browser, note + " === 'An older reply is waiting first. The list was read again.'", 10.0)
     assert [r["label"] for r in rows(browser)][:2] == ["Reply ready", "Reply ready"], "a refused press writes nothing"
+
+
+def test_a_reply_no_longer_held_has_its_own_note_and_another_refusal_the_generic_one(served, browser, monkeypatch):
+    open_states(browser, served, monkeypatch, DESKTOP, motion=held_rows())
+    browser.evaluate(PRESS_SPY)
+    note = "(document.querySelector('#chat-strip-onit-panel .wait-err') || {}).textContent"
     browser.evaluate("window.__pressStatus = 404; window.__pressBody = { ok: false, error: 'not held' }; ''")
     browser.evaluate(ROW % json.dumps("Older ask") + ".click(); ''")
-    assert wait_for(browser, note + " === 'Could not show the reply. The list was read again.'", 10.0)
+    assert wait_for(browser, note + " === 'That reply is already shown or no longer waiting. The list was read again.'", 10.0)
+    browser.evaluate("window.__pressStatus = 500; window.__pressBody = { ok: false, error: 'boom' }; ''")
+    browser.evaluate(ROW % json.dumps("Older ask") + ".click(); ''")
+    assert wait_for(browser, note + " === 'Could not open the reply. The list was read again.'", 10.0)
 
 
 def test_with_no_session_the_original_messages_are_drawn_as_text_and_nothing_is_written(served, browser, monkeypatch):
@@ -107,3 +116,31 @@ def test_a_reply_with_no_original_on_record_says_so(served, browser, monkeypatch
     box = "document.querySelector('#chat-strip-onit-panel .open-orig')"
     assert wait_for(browser, "!!" + box + " && !" + box + ".hidden && " + box + ".querySelector('.open-orig-note').textContent.includes('no original message')", 10.0)
     assert browser.evaluate(box + ".querySelectorAll('.open-orig-text').length") == 0
+
+
+def test_a_live_session_with_no_original_on_record_says_so_without_a_failure_note(served, browser, monkeypatch):
+    open_states(browser, served, monkeypatch, DESKTOP, motion=held_rows())
+    browser.evaluate(PRESS_SPY)
+    browser.evaluate("window.__pressBody = { uuid: 'u-old', session: true, no_addresses: true, items: [] }; ''")
+    browser.evaluate(ROW % json.dumps("Older ask") + ".click(); ''")
+    box = "document.querySelector('#chat-strip-onit-panel .open-orig')"
+    assert wait_for(browser, "!!" + box + " && !" + box + ".hidden && " + box + ".querySelector('.open-orig-note') !== null", 10.0)
+    note = browser.evaluate(box + ".querySelector('.open-orig-note').textContent")
+    assert note.startswith("Nothing was sent") and "No session is running" not in note
+    assert not browser.evaluate("(document.querySelector('#chat-strip-onit-panel .wait-err') || {}).textContent"), "no failure note"
+    assert [r["label"] for r in rows(browser)][:2] == ["Reply ready", "Reply ready"], "no row says Writing"
+    browser.evaluate(box + ".querySelector('.open-orig-close').click(); ''")
+    assert browser.evaluate(box + ".hidden") is True
+    assert browser.evaluate("document.activeElement !== document.body"), "focus stays in the strip after Close"
+
+
+def test_a_taken_open_clears_an_earlier_originals_block(served, browser, monkeypatch):
+    open_states(browser, served, monkeypatch, DESKTOP, motion=held_rows())
+    browser.evaluate(PRESS_SPY)
+    browser.evaluate("window.__pressBody = { uuid: 'u-old', session: false, no_addresses: true, items: [] }; ''")
+    browser.evaluate(ROW % json.dumps("Older ask") + ".click(); ''")
+    box = "document.querySelector('#chat-strip-onit-panel .open-orig')"
+    assert wait_for(browser, "!!" + box + " && !" + box + ".hidden", 10.0)
+    browser.evaluate("window.__pressBody = { ok: true, again: false, opened: 'u-old', message: { state: 'queued', id: 'm1' } }; ''")
+    browser.evaluate(ROW % json.dumps("Older ask") + ".click(); ''")
+    assert wait_for(browser, box + ".hidden === true && " + box + ".children.length === 0", 10.0)
