@@ -181,6 +181,15 @@ def pending(root: Path, now_ms: int, days: int = PENDING_DAYS, zone=None) -> lis
 BACKFILL_DAYS = 7
 
 
+def window_lines(transcript: Path) -> list[dict]:
+    """The parsed lines of the tail of `transcript` that chatturns reads (CT.WINDOW_CAP bytes); none when it cannot be read."""
+    try:
+        size = transcript.stat().st_size
+        return CT._read_window(transcript, size, min(size, CT.WINDOW_CAP)) if size else []
+    except OSError:
+        return []
+
+
 def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back: int = BACKFILL_DAYS) -> list[dict]:
     """The events of the last `days_back` days, built from the sources sala already has: the chat session's transcript (the tail
     chatturns reads) and the delivered log (chatrendered.py, `rendered_logs`, the rotated copy first). Returns them, oldest first, and
@@ -195,11 +204,7 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
     A turn started by a hook or plugin (src "system") is no inbox item. The transcript's time of an arriving line is the time it
     reached the session, which is the best "received" time the transcript holds."""
     cutoff = now_ms - days_back * DAY_MS
-    try:
-        size = transcript.stat().st_size
-        lines = CT._read_window(transcript, size, min(size, CT.WINDOW_CAP)) if size else []
-    except OSError:
-        lines = []
+    lines = window_lines(transcript)
     drawn = {d["uuid"]: int(d["ts"] * 1000) for d in CR.drawn_lines(rendered_logs)}
     out: list[dict] = []
     refs: dict[str, str] = {}

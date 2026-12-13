@@ -5,8 +5,11 @@
 line goes through chatturns.classify_user: a line the person typed becomes a `prompt` event, a line something else delivered (a peer message,
 a board message, a task notice, sala's own typing) becomes an `inbox_in` event, with the transcript's time as `ts`, which is when it reached
 the session. A line with a distinct sent time (transcript.SENT_AT: a queued message carries the time it was sent too) keeps it as `sent`.
-Hook and plugin turns (src "system") and a hook's follow-up lines are no item, as in chatrecord.backfill. This module writes no `delivery`
-and no `seen` event.
+Hook and plugin turns (src "system") and a hook's follow-up lines are no item, as in chatrecord.backfill.
+An assistant line that is a final reply and ends with an addressed marker (`<!-- addressed: i:<id>,i:<id> -->`, chatrecord.parse_addressed) becomes
+one `delivery` event, id `d:<its uuid>`, whose `addresses` keeps only the ids the record holds as `inbox_in` events (the ones in the batch being
+written count); a reply none of whose ids is known writes nothing. The catch-up writes them too, and the id keeps a line met twice to one event.
+This module writes no `seen` event.
 
 Cost. A transcript whose stat is unchanged costs that one stat. A grown one costs a read of the new bytes alone, from the end of the last
 read minus 64 bytes, which are compared with what was read before (a file written over in place is not a plain append). A smaller file,
@@ -38,7 +41,7 @@ from .config import chat_session
 
 TICK_S = 30
 RESOLVE_EVERY = 4              # ticks between two looks for the chat session's transcript (a recycled session is caught up the moment it is found)
-KINDS = ("prompt", "inbox_in")  # the kinds this module writes
+KINDS = ("prompt", "inbox_in")  # the kinds the catch-up keeps of chatrecord.backfill (deliveries come from events_of)
 SIG = 64                       # bytes before the end of a read kept to check that the file only grew
 READ_MAX = 8 << 20             # more new bytes than this in one tick: a catch-up (bounded by chatturns.WINDOW_CAP) reads them instead
 CHUNK = 64 << 10
@@ -54,10 +57,30 @@ def chat_transcript(settings) -> Path | None:
     return TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
 
 
+def delivery_of(d: dict) -> dict | None:
+    """The `delivery` event of an assistant line that is a final reply ending with an addressed marker (every id it lists, known or not), else None."""
+    r = CT.reply_of(d, True)
+    if r is None or not r["ts"] or not r["uuid"]:
+        return None
+    text = CT._texts(d["message"].get("content"))[0].strip()     # the whole reply: reply_of cuts a long one, and the marker is at its end
+    ids = RC.parse_addressed(text)
+    if not ids:
+        return None
+    try:
+        return RC.event("delivery", "d:" + r["uuid"], r["ts"], CT.strip_addressed(text), addresses=ids)
+    except ValueError:
+        return None
+
+
 def events_of(lines: list[dict]) -> list[dict]:
     """The events of parsed transcript lines (chatturns' parse, as delivered), in file order. The rules are chatrecord.backfill's."""
     out: list[dict] = []
     for d in lines:
+        if d.get("type") == "assistant":
+            dl = delivery_of(d)
+            if dl is not None:
+                out.append(dl)
+            continue
         e = CT.classify_user(d)
         if not e or not e["ts"] or not e["uuid"]:
             continue
@@ -108,10 +131,31 @@ class Watcher:
         if path == self.path and self.stamp is not None and stamp[:2] == self.stamp[:2] and self.end <= st.st_size <= self.end + READ_MAX:
             got = self._more(path, st.st_size)
             if got is not None:
-                n = RC.append(self.root, got[0], zone) if got[0] else 0
+                evs = self._resolve(got[0])
+                n = RC.append(self.root, evs, zone) if evs else 0
                 self.end, self.sig, self.stamp = got[1], got[2], stamp
                 return n
         return self._catch_up(path, stamp, zone)
+
+    def _resolve(self, evs: list[dict]) -> list[dict]:
+        """`evs` with each `delivery` cut to the ids the record (or `evs` itself) holds as inbox items, and dropped when none is left."""
+        if not any(e["kind"] == "delivery" for e in evs):
+            return evs
+        known = {e["id"] for e in evs if e["kind"] == "inbox_in"}
+        for day in RC.days(self.root):
+            known.update(e["id"] for e in RC.events(self.root, day) if e["kind"] == "inbox_in")
+        out, dropped = [], 0
+        for e in evs:
+            if e["kind"] == "delivery":
+                ids = [i for i in e["addresses"] if i in known]
+                dropped += len(e["addresses"]) - len(ids)
+                if not ids:
+                    continue
+                e = {**e, "addresses": ids}
+            out.append(e)
+        if dropped:
+            log.info("chat capture: %d addressed ids unknown", dropped)
+        return out
 
     def _more(self, path: Path, size: int):
         """(events, new end, new sig) of the whole lines past `end`, or None when the file is not a plain append to what was read."""
@@ -147,7 +191,10 @@ class Watcher:
 
     def _catch_up(self, path: Path, stamp: tuple, zone) -> int:
         end, sig = self._line_end(path, stamp[2])
-        got = [e for e in RC.backfill(path, [], int(self.now() * 1000)) if e["kind"] in KINDS]
+        now_ms = int(self.now() * 1000)
+        got = [e for e in RC.backfill(path, [], now_ms) if e["kind"] in KINDS]
+        got += [e for e in events_of(RC.window_lines(path)) if e["kind"] == "delivery" and e["ts"] >= now_ms - RC.BACKFILL_DAYS * RC.DAY_MS]
+        got = self._resolve(got)
         n = RC.append(self.root, got, zone) if got else 0
         self.path, self.stamp, self.end, self.sig = path, stamp, end, sig
         return n
