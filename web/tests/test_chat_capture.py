@@ -81,7 +81,8 @@ def test_each_kind_of_line_becomes_its_event():
              reply("r1", "on it", NOW + 3 * MIN),
              human("h2", "thanks", NOW + 4 * MIN)]
     got = CC.events_of(lines)
-    assert [(e["kind"], e["id"], e["ts"]) for e in got] == [("prompt", "p:h1", NOW), ("inbox_in", "i:p1", NOW + MIN), ("prompt", "p:h2", NOW + 4 * MIN)]
+    assert [(e["kind"], e["id"], e["ts"]) for e in got] == [("prompt", "p:h1", NOW), ("inbox_in", "i:p1", NOW + MIN), ("delivery", "d:r1", NOW + 3 * MIN),
+                                                            ("prompt", "p:h2", NOW + 4 * MIN)]
     assert (got[1]["src"], got[1]["frm"]) == ("session", "peer-one")       # where it came from is kept
     assert "the build is red" in got[1]["text"]
 
@@ -123,11 +124,11 @@ def test_a_transcript_that_grows_in_steps(tmp_path, monkeypatch):
     monkeypatch.undo()
 
     put(t, [peer("p1", "first news", NOW), reply("r1", "ok", NOW + MIN)])
-    assert w.tick(t, ZONE) == 1
+    assert w.tick(t, ZONE) == 2                                   # the news and the reply to it
     put(t, [human("h1", "a question", NOW + 2 * MIN)])
     put(t, [peer("p2", "second news", NOW + 3 * MIN), peer("p3", "third news", NOW + 4 * MIN)])
     assert w.tick(t, ZONE) == 3
-    assert sorted(ids(state)) == sorted(["i:p0", "p:h0", "i:p1", "p:h1", "i:p2", "i:p3"])
+    assert sorted(ids(state)) == sorted(["i:p0", "p:h0", "i:p1", "d:r1", "p:h1", "i:p2", "i:p3"])
     assert w.tick(t, ZONE) == 0
 
 
@@ -289,3 +290,150 @@ def test_no_read_route_imports_the_capture():
     src = Path(CC.__file__).parent
     users = sorted(p.name for p in src.glob("*.py") if p.name != "chatcapture.py" and ("import chatcapture" in p.read_text() or "chatcapture import" in p.read_text()))
     assert users == ["app.py"]
+
+
+# ── a delivery for every reply ───────────────────────────────────────────────
+def mark(*ids):
+    return "<!-- addressed: " + ",".join(ids) + " -->"
+
+
+def deliveries(root):
+    return [e for e in record(root) if e["kind"] == "delivery"]
+
+
+def test_a_marked_reply_is_a_delivery_of_the_known_ids_only(tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(tmp_path)
+    w.tick(t, ZONE)
+    put(t, [peer("p1", "the build is red", NOW), peer("p2", "the deck is late", NOW + MIN),
+            reply("r1", "Both looked at.\n\n" + mark("i:p1", "i:ghost", "i:p2"), NOW + 2 * MIN)])
+    w.tick(t, ZONE)
+    (d,) = deliveries(tmp_path)
+    assert (d["id"], d["ts"], d["addresses"], d["text"]) == ("d:r1", NOW + 2 * MIN, ["i:p1", "i:p2"], "Both looked at.")
+    assert [e["id"] for e in RC.unaddressed_inbox(record(tmp_path))] == []
+
+
+def test_a_marker_naming_no_known_id_or_not_at_the_end_addresses_nothing(tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(tmp_path)
+    w.tick(t, ZONE)
+    put(t, [peer("p1", "note", NOW), reply("r1", "Done " + mark("i:ghost"), NOW + MIN), reply("r2", mark("i:p1") + " and more", NOW + 2 * MIN),
+            reply("r3", "no marker", NOW + 3 * MIN)])
+    w.tick(t, ZONE)
+    assert [(d["id"], d["to"], d["addresses"]) for d in deliveries(tmp_path)] == [("d:r1", "peer", []), ("d:r2", "peer", []), ("d:r3", "peer", [])]
+    assert [e["id"] for e in RC.unaddressed_inbox(record(tmp_path))] == ["i:p1"]
+
+
+def test_a_reply_that_is_not_final_writes_no_delivery(tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(tmp_path)
+    w.tick(t, ZONE)
+    mid = reply("r1", "working\n" + mark("i:p1"), NOW + MIN)
+    mid["message"]["stop_reason"] = "tool_use"
+    put(t, [peer("p1", "note", NOW), mid])
+    w.tick(t, ZONE)
+    assert deliveries(tmp_path) == []
+
+
+def test_a_known_id_from_an_earlier_tick_counts(tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(tmp_path)
+    w.tick(t, ZONE)
+    put(t, [peer("p1", "note", NOW)])
+    w.tick(t, ZONE)
+    put(t, [reply("r1", "ok " + "\n" + mark("i:p1"), NOW + MIN)])
+    w.tick(t, ZONE)
+    assert [d["addresses"] for d in deliveries(tmp_path)] == [["i:p1"]]
+
+
+def test_a_catch_up_after_the_steps_does_not_double_write_a_delivery(tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(tmp_path)
+    w.tick(t, ZONE)
+    put(t, [peer("p1", "note", NOW), reply("r1", "ok\n" + mark("i:p1"), NOW + MIN)])
+    w.tick(t, ZONE)
+    before = record(tmp_path)
+    again = watcher(tmp_path)                       # a restart: its first tick is a catch-up over the whole file
+    assert again.tick(t, ZONE) == 0
+    assert record(tmp_path) == before and len(deliveries(tmp_path)) == 1
+
+
+def test_the_catch_up_alone_writes_the_delivery(tmp_path):
+    t = tmp_path / "t.jsonl"
+    put(t, [human("h1", "hello", NOW), peer("p1", "note", NOW + MIN), reply("r1", "ok\n" + mark("i:p1", "i:ghost"), NOW + 2 * MIN)], "w")
+    watcher(tmp_path).tick(t, ZONE)
+    (d,) = deliveries(tmp_path)
+    assert (d["id"], d["addresses"]) == ("d:r1", ["i:p1"])
+
+
+def test_a_long_reply_keeps_its_marker_at_the_end(tmp_path):
+    long = "word " * (CT.TEXT_MAX // 5 + 100)
+    (d,) = [e for e in CC.events_of([human("h1", "hi", NOW - MIN), reply("r1", long + mark("i:p1"), NOW)]) if e["kind"] == "delivery"]
+    assert d["addresses"] == ["i:p1"]
+
+
+def run(tmp_path, lines):
+    t = tmp_path / "t.jsonl"
+    put(t, lines, "w")
+    watcher(tmp_path).tick(t, ZONE)
+    return t
+
+
+def test_a_reply_to_a_peer_with_a_marker_does_not_clear_an_open_prompt(tmp_path):
+    run(tmp_path, [human("h1", "first", NOW), reply("r1", "done", NOW + MIN), peer("p1", "note", NOW + 2 * MIN),
+                   reply("r2", "noted\n" + mark("i:p1"), NOW + 3 * MIN), human("h2", "second", NOW + 4 * MIN)])
+    got = {d["id"]: d for d in deliveries(tmp_path)}
+    assert (got["d:r1"]["to"], got["d:r2"]["to"], got["d:r2"]["addresses"]) == ("human", "peer", ["i:p1"])
+    assert [e["id"] for e in RC.unfulfilled_prompts(record(tmp_path))] == ["p:h2"]
+
+
+def test_a_reply_to_a_person_clears_the_prompt_with_no_marker(tmp_path):
+    run(tmp_path, [human("h1", "first", NOW), reply("r1", "plain answer", NOW + MIN)])
+    (d,) = deliveries(tmp_path)
+    assert (d["to"], d["addresses"]) == ("human", [])
+    assert RC.unfulfilled_prompts(record(tmp_path)) == []
+
+
+def test_a_reply_to_a_person_with_a_marker_clears_the_prompt_and_records_the_ids(tmp_path):
+    run(tmp_path, [human("h1", "first", NOW), peer("p1", "note", NOW + MIN), reply("r1", "both\n" + mark("i:p1"), NOW + 2 * MIN)])
+    (d,) = deliveries(tmp_path)
+    assert (d["to"], d["addresses"]) == ("human", ["i:p1"])
+    assert RC.unfulfilled_prompts(record(tmp_path)) == [] and RC.unaddressed_inbox(record(tmp_path)) == []
+
+
+def test_the_backfill_and_the_live_capture_write_the_same_events(tmp_path):
+    lines = [human("h1", "first", NOW), reply("r1", "plain", NOW + MIN), peer("p1", "note", NOW + 2 * MIN), peer("p2", "other note", NOW + 3 * MIN),
+             reply("r2", "noted\n" + mark("i:p1", "i:ghost"), NOW + 4 * MIN), human("h2", "second", NOW + 5 * MIN), peer("p3", "late", NOW + 6 * MIN),
+             reply("r3", "all\n" + mark("i:p2", "i:p3"), NOW + 7 * MIN)]
+    t = tmp_path / "t.jsonl"
+    put(t, lines, "w")
+    (tmp_path / "live").mkdir()
+    (tmp_path / "late").mkdir()
+    w = watcher(tmp_path / "live")
+    w.tick(t, ZONE)
+    live = [e for e in record(tmp_path / "live") if e["kind"] == "delivery"]
+    assert len(live) == 3
+    back = [e for e in RC.backfill(t, [], NOW + MIN) if e["kind"] == "delivery"]
+    assert sorted(back, key=lambda e: e["id"]) == sorted(live, key=lambda e: e["id"])
+    # either writer first: the second one adds none
+    RC.append(tmp_path / "late", RC.backfill(t, [], NOW + MIN), ZONE)
+    watcher(tmp_path / "late").tick(t, ZONE)
+    byid = lambda evs: sorted((e for e in evs if e["kind"] == "delivery"), key=lambda e: e["id"])      # noqa: E731
+    assert byid(record(tmp_path / "late")) == byid(live)
+
+
+def test_the_steps_and_the_catch_up_agree_on_who_a_reply_answers(tmp_path):
+    t = tmp_path / "t.jsonl"
+    t.write_text("")
+    w = watcher(tmp_path / "steps")
+    (tmp_path / "steps").mkdir()
+    w.tick(t, ZONE)
+    for batch in ([human("h1", "first", NOW)], [reply("r1", "plain", NOW + MIN), peer("p1", "note", NOW + 2 * MIN)], [reply("r2", "noted\n" + mark("i:p1"), NOW + 3 * MIN)]):
+        put(t, batch)
+        w.tick(t, ZONE)
+    assert [(d["id"], d["to"]) for d in deliveries(tmp_path / "steps")] == [("d:r1", "human"), ("d:r2", "peer")]

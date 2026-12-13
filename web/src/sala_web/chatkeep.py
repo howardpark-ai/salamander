@@ -129,6 +129,20 @@ def _strip_mark(m: dict, mark) -> dict:
             else:
                 m["blocks"] = [x for x in m["blocks"] if x is not b]     # a reply that is only the label shows nothing
             break
+    return _strip_addressed(m)
+
+
+def _strip_addressed(m: dict) -> dict:
+    """The addressed marker (CT.strip_addressed) taken off the end of the last text block of a shown reply; a block that is only the marker goes. A reply with no marker is untouched."""
+    for b in reversed(m.get("blocks", [])):
+        if b.get("kind") == "text":
+            text = b.get("text") or ""
+            if CT.addressed_tail(text) is not None:
+                if CT.strip_addressed(text).strip():
+                    b["text"] = CT.strip_addressed(text)
+                else:
+                    m["blocks"] = [x for x in m["blocks"] if x is not b]
+            break
     return m
 
 
@@ -178,7 +192,10 @@ class Keeper:
         if m is None:
             return []
         if self.plain:
-            return [m]
+            if m["role"] != "assistant":
+                return [m]
+            _strip_addressed(m)
+            return [m] if m["blocks"] else []      # a reply that was only the marker shows nothing, as a reply that is only the label does
         if m["role"] == "assistant":
             _strip_mark(m, self.mark)
             if not m["blocks"]:

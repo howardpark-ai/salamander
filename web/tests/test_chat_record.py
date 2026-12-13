@@ -148,12 +148,12 @@ def rendered_line(uuid, kind, ms):
 
 @pytest.fixture
 def sources(tmp_path):
-    """A transcript with: an old prompt (eight days back), a prompt answered, a peer message answered and drawn, a peer message not answered, a
-    peer message answered but held (never drawn), a prompt not yet answered. And a delivered log that drew some of them."""
+    """A transcript with: an old prompt (eight days back), a prompt answered, a peer message answered (with a marker) and drawn, a peer message not
+    answered, a peer message answered with no marker (never drawn), a prompt not yet answered. And a delivered log that drew some of them."""
     lines = [
         human("u-old", "an old prompt", at(-8 * 24 * 60)), reply("a-old", "old answer", at(-8 * 24 * 60 + 1)),
         human("u-1", "first prompt", at(0)), reply("a-1", "first answer", at(1)),
-        peer("n-1", "[from: pal] sample note", at(10)), reply("a-n1", "note answer", at(11)),
+        peer("n-1", "[from: pal] sample note", at(10)), reply("a-n1", "note answer\n<!-- addressed: i:n-1 -->", at(11)),
         peer("n-2", "[from: pal] second note", at(20)),
         peer("n-3", "[from: pal] third note", at(30)), reply("a-n3", "held answer", at(31)),
         human("u-2", "second prompt", at(40)),
@@ -174,15 +174,16 @@ def test_backfill_builds_events_from_the_sources_and_writes_nothing(tmp_path, so
     assert "p:u-old" not in ids and "d:a-old" not in ids                      # outside the seven days
     assert {k for k in ids if k.startswith("p:")} == {"p:u-1", "p:u-2"}
     assert {k for k in ids if k.startswith("i:")} == {"i:n-1", "i:n-2", "i:n-3"}
-    assert ids["d:a-1"]["to"] == "p:u-1"
-    assert ids["d:a-n1"]["addresses"] == ["i:n-1"]
-    assert "d:a-n3" not in ids                                                 # a reply of a turn the person did not start, never drawn: not delivered
+    assert (ids["d:a-1"]["to"], ids["d:a-1"]["addresses"]) == ("human", [])
+    assert (ids["d:a-n1"]["to"], ids["d:a-n1"]["addresses"], ids["d:a-n1"]["text"]) == ("peer", ["i:n-1"], "note answer")
+    assert (ids["d:a-n3"]["to"], ids["d:a-n3"]["addresses"]) == ("peer", [])  # every reply is a delivery, drawn or not
     assert ids["s:p:u-1"]["ref"] == "p:u-1" and ids["s:d:a-1"]["ref"] == "d:a-1" and "s:d:a-n1" in ids
     assert not any(k.startswith("s:") and "unknown" in k for k in ids)
     assert [e["ts"] for e in got] == sorted(e["ts"] for e in got)
     assert RC.days(tmp_path) == []                                              # nothing was written
     assert [e["id"] for e in RC.unfulfilled_prompts(got)] == ["p:u-2"]
     assert [e["id"] for e in RC.unaddressed_inbox(got)] == ["i:n-2", "i:n-3"]
+    assert "d:a-n1" in ids and "d:a-n3" in ids
 
 
 def test_backfill_written_twice_adds_nothing(tmp_path, sources):
@@ -227,3 +228,114 @@ def test_the_command_replays_a_day_and_backfills_dry_by_default(tmp_path, source
     assert "wrote " in capsys.readouterr().out and RC.days(root)
     assert RC.main(["--root", str(root), "replay", RC.day_of(at(0), ZONE)]) == 0
     assert "second prompt" in capsys.readouterr().out
+
+
+# ── pending ──────────────────────────────────────────────────────────────────
+def test_pending_lists_the_unaddressed_items_oldest_first_with_the_text_capped(tmp_path):
+    long = "x" * (RC.PENDING_TEXT_MAX + 5)
+    RC.append(tmp_path, [ev("inbox_in", "i:b", 5, "second", src="session", frm="pal"), ev("inbox_in", "i:a", 1, "first", src="board", frm="desk"),
+                         ev("inbox_in", "i:c", 9, long, src="task", frm=""), ev("inbox_in", "i:done", 2, "answered"),
+                         ev("delivery", "d:1", 10, addresses=["i:done"])], ZONE)
+    got = RC.pending(tmp_path, at(20), zone=ZONE)
+    assert [i["id"] for i in got] == ["i:a", "i:b", "i:c"]
+    assert got[0] == {"id": "i:a", "ts": at(1), "age_s": 19 * 60, "src": "board", "frm": "desk", "text": "first", "truncated": False}
+    assert got[2]["text"] == "x" * RC.PENDING_TEXT_MAX and got[2]["truncated"] is True
+    assert got[1]["truncated"] is False
+
+
+def test_pending_keeps_to_the_days_asked_for(tmp_path):
+    RC.append(tmp_path, [RC.event("inbox_in", "i:old", NOW - 8 * DAY, "old"), RC.event("inbox_in", "i:new", NOW - DAY, "new")], ZONE)
+    assert [i["id"] for i in RC.pending(tmp_path, NOW, zone=ZONE)] == ["i:new"]
+    assert [i["id"] for i in RC.pending(tmp_path, NOW, days=10, zone=ZONE)] == ["i:old", "i:new"]
+    assert RC.pending(tmp_path / "none", NOW) == []
+
+
+def test_the_pending_verb_prints_json(tmp_path, capsys):
+    RC.append(tmp_path, [ev("inbox_in", "i:a", 1, "first", src="board", frm="desk")], ZONE)
+    assert RC.main(["--root", str(tmp_path), "pending", "--now", str(at(2))]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["now_ms"] == at(2) and [i["id"] for i in out["items"]] == ["i:a"] and out["items"][0]["age_s"] == 60
+
+
+@pytest.mark.parametrize("args", [["--days", "0"], ["--days", "-3"], ["--days", "3651"], ["--now", "-1"]])
+def test_the_pending_verb_refuses_a_range_it_cannot_use_in_one_line_and_exit_2(tmp_path, capsys, args):
+    assert RC.main(["--root", str(tmp_path), "pending", *args]) == 2
+    cap = capsys.readouterr()
+    assert cap.out == "" and len(cap.err.strip().splitlines()) == 1 and cap.err.startswith("pending: ")
+
+
+def test_the_pending_verb_takes_now_zero_and_the_edges_of_days_as_given(tmp_path, capsys):
+    assert RC.main(["--root", str(tmp_path), "pending", "--now", "0", "--days", "3650"], now_ms=at(2)) == 0
+    assert json.loads(capsys.readouterr().out)["now_ms"] == 0
+    assert RC.main(["--root", str(tmp_path), "pending", "--days", "1"], now_ms=at(2)) == 0
+    assert json.loads(capsys.readouterr().out)["now_ms"] == at(2)
+
+
+def test_the_transcript_id_of_an_event_id_does_not_assume_a_prefix_length():
+    assert RC.uuid_of("p:abc") == "abc" and RC.uuid_of("abc") == "abc" and RC.uuid_of("i:a:b") == "a:b"
+
+
+# ── parse_addressed ──────────────────────────────────────────────────────────
+@pytest.mark.parametrize("text, want", [
+    ("Done.\n<!-- addressed: i:u1 -->", ["i:u1"]),
+    ("Done.\n<!-- addressed: i:u1,i:u2 -->  \n\n", ["i:u1", "i:u2"]),
+    ("Done. <!--addressed:i:a-1 , i:b.2-->", ["i:a-1", "i:b.2"]),
+    ("<!-- addressed: i:u1,i:u1 -->", ["i:u1"]),
+    ("<!-- addressed: i:u1 --> and then more words", []),
+    ("<!-- addressed: i:u1 -->\nmore", []),
+    ("<!-- addressed: i:u1 --> <!-- note -->", []),
+    ("Done.\n<!-- addressed: -->", []),
+    ("Done.\n<!-- addressed: u1 -->", []),
+    ("Done.\n<!-- addressed: i:u1,u2 -->", []),
+    ("Done.\n<!-- addressed: i:u1", []),
+    ("Done.", []),
+    ("", []),
+])
+def test_parse_addressed_reads_only_a_well_formed_marker_at_the_end(text, want):
+    assert RC.parse_addressed(text) == want
+
+
+# ── backfill keeps sent as the live capture does ─────────────────────────────
+def test_backfill_keeps_a_distinct_sent_time(tmp_path):
+    q = {"type": "attachment", "uuid": "q1", "timestamp": iso(at(1)),
+         "attachment": {"type": "queued_command", "prompt": "a note", "origin": {"kind": "peer"}, "isMeta": True, "delivery_id": "dlv"}}
+    took = {"type": "queue-operation", "operation": "remove", "reason": "absorbed_mid_turn", "deliveryId": "dlv", "timestamp": iso(at(5))}
+    t = tmp_path / "t.jsonl"
+    t.write_text("".join(json.dumps(d) + "\n" for d in [took, q, peer("n-1", "[from: pal] plain note", at(6))]))
+    got = {e["id"]: e for e in RC.backfill(t, [], NOW + DAY)}
+    assert (got["i:q1"]["ts"], got["i:q1"]["sent"]) == (at(5), at(1))
+    assert "sent" not in got["i:n-1"]
+
+
+# ── what answers a prompt does not depend on the inbox ───────────────────────
+def test_a_reply_to_a_peer_does_not_clear_an_open_prompt_whatever_its_marker():
+    log = [ev("prompt", "p:1", 0), ev("delivery", "d:1", 5, to="peer", addresses=["i:1"]), ev("delivery", "d:2", 6, to="peer", addresses=[])]
+    assert [e["id"] for e in RC.unfulfilled_prompts(log)] == ["p:1"]
+
+
+def test_a_reply_to_the_person_clears_the_prompt_with_or_without_a_marker():
+    assert RC.unfulfilled_prompts([ev("prompt", "p:1", 0), ev("delivery", "d:1", 5, to="human", addresses=[])]) == []
+    assert RC.unfulfilled_prompts([ev("prompt", "p:1", 0), ev("delivery", "d:1", 5, to="human", addresses=["i:1"])]) == []
+
+
+def test_a_delivery_with_no_to_still_clears_as_the_earlier_writer_meant_it():
+    assert RC.unfulfilled_prompts([ev("prompt", "p:1", 0), ev("delivery", "d:1", 5)]) == []
+    assert RC.unfulfilled_prompts([ev("prompt", "p:1", 0), ev("delivery", "d:1", 5, to="p:1")]) == []
+
+
+def test_the_reply_event_is_one_shape_with_or_without_a_marker():
+    plain = RC.delivery_event(reply("a1", "Done.", at(1)), "human")
+    marked = RC.delivery_event(reply("a2", "Done.\n<!-- addressed: i:x,i:y -->", at(2)), "peer", {"i:x"})
+    assert (plain["to"], plain["addresses"], plain["text"]) == ("human", [], "Done.")
+    assert (marked["to"], marked["addresses"], marked["text"]) == ("peer", ["i:x"], "Done.")
+    assert RC.delivery_event(reply("a3", "x", at(3)), "peer")["id"] == "d:a3"
+
+
+def test_a_sent_time_is_found_for_the_events_of_a_line_whatever_its_id_looks_like(tmp_path):
+    q = {"type": "attachment", "uuid": "xy", "timestamp": iso(at(1)),
+         "attachment": {"type": "queued_command", "prompt": "a note", "origin": {"kind": "peer"}, "isMeta": True, "delivery_id": "dlv"}}
+    took = {"type": "queue-operation", "operation": "remove", "reason": "absorbed_mid_turn", "deliveryId": "dlv", "timestamp": iso(at(5))}
+    t = tmp_path / "t.jsonl"
+    t.write_text("".join(json.dumps(d) + "\n" for d in [took, q]))
+    got = {e["id"]: e for e in RC.backfill(t, [], NOW + DAY)}
+    assert got["i:xy"]["sent"] == at(1)

@@ -478,3 +478,76 @@ def test_the_chat_sessions_stream_sends_the_thread_and_then_the_lines_that_come_
 def whole_from(path):
     msgs, cursor, _end, _kp = CK.read_tail_page(path, SID, OWNER, 10_000)
     return cursor, msgs
+
+
+# ── the addressed marker is never drawn ──────────────────────────────────────
+MARK = "<!-- addressed: i:u1,i:u2 -->"
+
+
+def shown_reply(tmp_path, text, **kw):
+    _, msgs = whole(tmp_path, [human("Any news?", 1), assistant(text, 2)], **kw)
+    return texts(msgs[-1])
+
+
+def test_a_trailing_addressed_marker_is_taken_off_the_shown_reply(tmp_path):
+    assert shown_reply(tmp_path, "The deck is ready.\n\n" + MARK + "  \n") == "The deck is ready."
+    assert shown_reply(tmp_path, "[for Rowan] The deck is ready.\n" + MARK) == "The deck is ready."
+
+
+def test_a_marker_in_the_middle_or_a_reply_with_none_is_unchanged(tmp_path):
+    mid = "Write " + MARK + " at the end of a reply."
+    assert shown_reply(tmp_path, mid) == mid
+    assert shown_reply(tmp_path, "The deck is ready.\n") == "The deck is ready."
+    assert shown_reply(tmp_path, "Odd <!-- addressed: u1 -->") == "Odd <!-- addressed: u1 -->"      # malformed: kept
+
+
+def test_the_plain_read_does_not_draw_the_marker_either(tmp_path):
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, [human("Any news?", 1), assistant("Done.\n" + MARK, 2)])
+    msgs, _c, _e, _kp = CK.read_tail_page(p, SID, OWNER, 10_000, plain=True)
+    assert texts(msgs[-1]) == "Done." and MARK not in json.dumps(msgs)
+
+
+def test_a_reply_that_is_only_the_marker_is_dropped_in_the_plain_read(tmp_path):
+    kp = CK.Keeper(SID, OWNER, plain=True)
+    assert kp.feed(human("Any news?", 1), True) != []
+    assert kp.feed(assistant(MARK, 2), True) == []
+    assert kp.flush() == []
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, [human("Any news?", 1), assistant(MARK, 2)])
+    msgs, _c, _e, _kp = CK.read_tail_page(p, SID, OWNER, 10_000, plain=True)
+    assert [m["role"] for m in msgs] == ["user"]
+
+
+def test_a_held_reply_that_is_only_the_marker_is_dropped_in_the_plain_read():
+    kp = CK.Keeper(SID, OWNER, plain=True)
+    kp.feed(peer("Another Claude session sent a message:\nfrom: chat-other\n\nHello.", 1), True)
+    assert kp.feed(assistant(MARK, 2), True) == []
+    assert kp.pending == [] and kp.flush() == []
+
+
+def test_the_text_the_other_surfaces_read_has_no_marker():
+    assert CT.unlabeled(CT.reply_of(assistant("[answer] Done.\n" + MARK, 1), True)["text"]) == "Done."
+    assert CT.unlabeled("Plain words.") == "Plain words."
+    assert CT.reply_of(assistant(MARK, 1), True)["text"] == ""
+
+
+def test_a_marker_the_cap_falls_in_leaves_no_part_of_it_on_any_surface():
+    for pad in range(0, len(MARK) + 2):
+        text = "w" * (CT.TEXT_MAX - pad) + "\n" + MARK
+        got = CT.reply_of(assistant(text, 1), True)["text"]
+        assert "<!--" not in got and "addressed" not in got and got == "w" * (CT.TEXT_MAX - pad)
+
+
+TWO = "<!-- addressed: i:a -->\n<!-- addressed: i:b -->"
+
+
+def test_two_trailing_markers_lose_only_the_last_in_every_view(tmp_path):
+    from sala_web import chatrecord as RC
+    assert RC.parse_addressed("Done.\n" + TWO) == ["i:b"]
+    assert CT.reply_of(assistant("Done.\n" + TWO, 1), True)["text"] == "Done.\n<!-- addressed: i:a -->"
+    assert shown_reply(tmp_path, "Done.\n" + TWO) == "Done.\n<!-- addressed: i:a -->"
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, [human("Any news?", 1), assistant("Done.\n" + TWO, 2)])
+    msgs, _c, _e, _kp = CK.read_tail_page(p, SID, OWNER, 10_000, plain=True)
+    assert texts(msgs[-1]) == "Done.\n<!-- addressed: i:a -->"

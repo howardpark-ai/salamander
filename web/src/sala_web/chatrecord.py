@@ -7,13 +7,15 @@ is computed from the events by `unfulfilled_prompts` and `unaddressed_inbox` and
   inbox_in  information that reached the session for them (a peer message, a task notice, a board message), with the time it was received.
             id `i:<transcript uuid>`. What waits for the person's next prompt is this, never a pre-written answer.
   delivery  an answer or message taken from the queue and written to the transcript. id `d:<transcript uuid of the reply>`. `addresses` lists the
-            inbox ids the delivery answered, `to` the prompt id it answers (either may be empty).
+            inbox ids the delivery answered (from the reply's addressed marker; may be empty), `to` whom the reply answers: "human" when
+            it follows a turn the person started (it answers their prompts since the previous reply), "peer" when it follows only delivered
+            turns. A delivery with no `to` (an earlier writer) or any other `to` counts as the person's.
   seen      the browser drew a prompt or a delivery. id `s:<id of what was drawn>`. `ref` names it. "Drawn" never means "delivered".
 
 An event is one JSON object a line: {id, kind, ts, text, ...}. `ts` is epoch milliseconds, and the day file is the day of `ts` in the owner's
 zone (None: this machine's own). Appending an event whose id the day's file already holds writes nothing, so a rerun of a backfill is safe.
 All writers take one exclusive lock (chat-record/.lock), so two writers never lose or double a line. Files are never capped and never rotated:
-a day is one file for good. Only chatcapture.py writes to it (the `prompt` and `inbox_in` events, as they arrive); nothing reads it yet except `python -m sala_web.chatrecord`.
+a day is one file for good. Only chatcapture.py writes to it (the `prompt` and `inbox_in` events, as they arrive); `pending` and the command read it.
 """
 
 from __future__ import annotations
@@ -28,9 +30,11 @@ from pathlib import Path
 
 from . import chatrendered as CR
 from . import chatturns as CT
+from . import transcript as TR
 
 DIR_NAME = "chat-record"
 KINDS = ("prompt", "inbox_in", "delivery", "seen")
+DAY_MS = 86_400_000
 TEXT_MAX = 20_000                     # characters of a text one event keeps (transcript.py's own turn text cap is the same)
 ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
 DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -45,6 +49,11 @@ def event(kind: str, ident: str, ts: int, text: str = "", **extra) -> dict:
     if isinstance(ts, bool) or not isinstance(ts, int) or ts <= 0:
         raise ValueError("ts is epoch milliseconds")
     return {"id": ident, "kind": kind, "ts": ts, "text": str(text)[:TEXT_MAX], **extra}
+
+
+def uuid_of(ident: str) -> str:
+    """The transcript uuid in an event id (`p:<uuid>`, `i:<uuid>`, `d:<uuid>`); an id with no prefix is the uuid itself."""
+    return ident.split(":", 1)[1] if ":" in ident else ident
 
 
 def day_of(ts_ms: int, zone=None) -> str:
@@ -134,13 +143,13 @@ def events_between(root: Path, first: str, last: str) -> list[dict]:
 
 
 def unfulfilled_prompts(evs: list[dict]) -> list[dict]:
-    """The prompts with no later delivery, oldest first. A delivery answers every prompt before it (by `ts`; at the same `ts` the prompt comes
-    first). A function of `evs` alone."""
+    """The prompts with no later answer, oldest first. A delivery answers every prompt before it (by `ts`; at the same `ts` the prompt comes
+    first), unless its `to` is "peer": a reply to a peer message answers no prompt. A function of `evs` alone."""
     open_: list[dict] = []
     for e in sorted(evs, key=lambda e: (e["ts"], e["kind"] != "prompt")):
         if e["kind"] == "prompt":
             open_.append(e)
-        elif e["kind"] == "delivery":
+        elif e["kind"] == "delivery" and e.get("to") != "peer":
             open_ = []
     return open_
 
@@ -151,8 +160,60 @@ def unaddressed_inbox(evs: list[dict]) -> list[dict]:
     return sorted((e for e in evs if e["kind"] == "inbox_in" and e["id"] not in done), key=lambda e: e["ts"])
 
 
+def parse_addressed(text: str) -> list[str]:
+    """The inbox ids of a reply's trailing `<!-- addressed: i:<id>,i:<id> -->` marker, in order, each once. Only a marker at the very end of `text` counts
+    (trailing whitespace allowed); a marker anywhere else, or a malformed one, gives no ids."""
+    m = CT.addressed_tail(text or "")
+    return list(dict.fromkeys(x.strip() for x in m.group(1).split(","))) if m else []
+
+
+def delivery_event(d: dict, to: str, known: "set[str] | frozenset[str] | None" = None) -> dict | None:
+    """The `delivery` event of an assistant transcript line `d` that is a final reply (chatturns.reply_of, strict), or None. `to` is "human" or "peer"
+    (see the module text). `addresses` is the ids of the reply's trailing marker, cut to `known` when that is given. Live capture and `backfill`
+    both build every delivery here, so whichever writes first writes the event the other would have written (the id keeps the second one out)."""
+    r = CT.reply_of(d, True)
+    if r is None or not r["ts"] or not r["uuid"]:
+        return None
+    text = CT._texts(d["message"].get("content"))[0].strip()     # the whole reply: reply_of cuts a long one, and the marker is at its end
+    ids = parse_addressed(text)
+    if known is not None:
+        ids = [i for i in ids if i in known]
+    try:
+        return event("delivery", "d:" + r["uuid"], r["ts"], CT.strip_addressed(text), to=to, addresses=ids)
+    except ValueError:
+        return None
+
+
+PENDING_DAYS = 7
+PENDING_DAYS_MAX = 3650
+PENDING_TEXT_MAX = 800     # characters of an item's text `pending` gives (the event keeps up to TEXT_MAX)
+
+
+def pending(root: Path, now_ms: int, days: int = PENDING_DAYS, zone=None) -> list[dict]:
+    """The inbox items received in the last `days` days that no delivery addresses, oldest first, as {id, ts, age_s, src, frm, text, truncated}. `text` is
+    cut to PENDING_TEXT_MAX characters, and `truncated` says so. Reads the day files from `days` days back to today (in `zone`)."""
+    cutoff = now_ms - days * DAY_MS
+    evs = events_between(root, day_of(cutoff, zone), day_of(now_ms, zone))
+    out = []
+    for e in unaddressed_inbox(evs):
+        if e["ts"] < cutoff:
+            continue
+        text = str(e.get("text") or "")
+        out.append({"id": e["id"], "ts": e["ts"], "age_s": max(0, (now_ms - e["ts"]) // 1000), "src": e.get("src") or "", "frm": e.get("frm") or "",
+                    "text": text[:PENDING_TEXT_MAX], "truncated": len(text) > PENDING_TEXT_MAX})
+    return out
+
+
 BACKFILL_DAYS = 7
-DAY_MS = 86_400_000
+
+
+def window_lines(transcript: Path) -> list[dict]:
+    """The parsed lines of the tail of `transcript` that chatturns reads (CT.WINDOW_CAP bytes); none when it cannot be read."""
+    try:
+        size = transcript.stat().st_size
+        return CT._read_window(transcript, size, min(size, CT.WINDOW_CAP)) if size else []
+    except OSError:
+        return []
 
 
 def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back: int = BACKFILL_DAYS) -> list[dict]:
@@ -161,26 +222,32 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
     writes nothing; `append` writes them, and a second write adds nothing (ids come from the transcript uuids and the log's message ids).
 
     What each source gives:
-      a turn the person started   a `prompt` event, and a `delivery` for each reply of the turn (`to` names the prompt);
+      a turn the person started   a `prompt` event;
       a line something else sent   an `inbox_in` event (`src` says whether a peer, the board, sala or a task), also when it reached a turn
-                                   already open; a reply of a turn something else began is a `delivery` only when the log shows it
-                                   was drawn, and `addresses` lists the items that arrived between the turn's start and the reply;
+                                   already open;
+      every reply of a turn        a `delivery` event (delivery_event: `to` is "human" for a turn the person started, else "peer"; `addresses`
+                                   are the inbox ids of the reply's marker);
       a line of the delivered log  a `seen` event for a prompt or a reply of the transcript (`ref`), at the log line's time.
     A turn started by a hook or plugin (src "system") is no inbox item. The transcript's time of an arriving line is the time it
     reached the session, which is the best "received" time the transcript holds."""
     cutoff = now_ms - days_back * DAY_MS
-    try:
-        size = transcript.stat().st_size
-        lines = CT._read_window(transcript, size, min(size, CT.WINDOW_CAP)) if size else []
-    except OSError:
-        lines = []
+    lines = window_lines(transcript)
     drawn = {d["uuid"]: int(d["ts"] * 1000) for d in CR.drawn_lines(rendered_logs)}
     out: list[dict] = []
     refs: dict[str, str] = {}
 
+    sent_at: dict[str, int] = {}      # a line with its own sent time (a queued message): `sent`, as chatcapture.events_of keeps it
+    for d in lines:
+        e = CT.classify_user(d)
+        sent = CT._ms(d.get(TR.SENT_AT)) if e and e["uuid"] and d.get(TR.SENT_AT) else None
+        if sent and sent != e["ts"]:
+            sent_at[e["uuid"]] = sent
+
     def add(kind: str, ident: str, ts: int | None, text: str, **extra) -> str | None:
         if not ts or ts < cutoff or not ident:
             return None
+        if kind in ("prompt", "inbox_in") and sent_at.get(uuid_of(ident)) not in (None, ts):
+            extra["sent"] = sent_at[uuid_of(ident)]
         try:
             out.append(event(kind, ident, ts, text, **extra))
         except ValueError:
@@ -194,6 +261,7 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
             got = add("inbox_in", "i:" + e["uuid"], e["ts"], e["text"], src=e["src"]["kind"], frm=e["src"]["name"])
             if got:
                 inbox.append((e["ts"], got))
+    to_of: dict[str, str] = {}
     for t in CT.build_turns(lines, True):
         if t.by == "human":
             prompts = [t.user] + [r["extra_user"] for r in t.replies if r.get("extra_user")]
@@ -202,17 +270,15 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
                 if got:
                     refs[u["uuid"]] = got
         for r in t.replies:
-            if r.get("extra_user") or not r["uuid"]:
-                continue
-            if t.by == "human":
-                extra = {"to": "p:" + t.user["uuid"] if t.user else ""}
-            elif r["uuid"] in drawn:
-                extra = {"addresses": [i for ts, i in inbox if (t.start_ts or 0) <= ts <= (r["ts"] or 0)]}
-            else:
-                continue
-            got = add("delivery", "d:" + r["uuid"], r["ts"], r["text"], **extra)
-            if got:
-                refs[r["uuid"]] = got
+            if not r.get("extra_user") and r["uuid"]:
+                to_of[r["uuid"]] = "human" if t.by == "human" else "peer"
+    known = {i for _, i in inbox}
+    for d in lines:
+        to = to_of.get(d.get("uuid") or "") if d.get("type") == "assistant" else None
+        e = delivery_event(d, to, known) if to else None
+        if e is not None and e["ts"] >= cutoff:
+            out.append(e)
+            refs[d["uuid"]] = e["id"]
     for uuid, ts in drawn.items():
         if uuid in refs:
             add("seen", "s:" + refs[uuid], ts, "", ref=refs[uuid])
@@ -231,7 +297,7 @@ def replay(evs: list[dict], zone=None) -> str:
 
 
 def main(argv: list[str] | None = None, now_ms: int | None = None) -> int:
-    """`python -m sala_web.chatrecord replay [DAY]` prints the record of a day (default: today). `backfill --transcript FILE` prints the
+    """`python -m sala_web.chatrecord replay [DAY]` prints the record of a day (default: today). `pending [--now MS] [--days N]` prints the unaddressed inbox items as JSON. `backfill --transcript FILE` prints the
     events the last seven days would give and writes none; `--write` appends them. `--root DIR` names the state directory (default: sala's)."""
     import argparse
     import time
@@ -242,6 +308,9 @@ def main(argv: list[str] | None = None, now_ms: int | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m sala_web.chatrecord", description=main.__doc__)
     ap.add_argument("--root", type=Path, help="sala's state directory (default: the configured one)")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    pp = sub.add_parser("pending", help="print the inbox items nobody has addressed, as JSON")
+    pp.add_argument("--now", type=int, help="epoch milliseconds to count ages from (default: the clock)")
+    pp.add_argument("--days", type=int, default=PENDING_DAYS, help="how many days back to look (default: %(default)s)")
     rp = sub.add_parser("replay", help="print one day of the record")
     rp.add_argument("day", nargs="?", help="YYYY-MM-DD (default: today)")
     bp = sub.add_parser("backfill", help="build the last seven days from a transcript and the delivered log")
@@ -250,7 +319,17 @@ def main(argv: list[str] | None = None, now_ms: int | None = None) -> int:
     a = ap.parse_args(argv)
     root = a.root or Settings().sala_state_dir
     zone = TZ.zone()
-    now_ms = now_ms or int(time.time() * 1000)
+    now_ms = now_ms if now_ms is not None else int(time.time() * 1000)
+    if a.cmd == "pending":
+        if not 1 <= a.days <= PENDING_DAYS_MAX:
+            print(f"pending: --days must be from 1 to {PENDING_DAYS_MAX}", file=sys.stderr)
+            return 2
+        if a.now is not None and a.now < 0:
+            print("pending: --now must be 0 or more (epoch milliseconds)", file=sys.stderr)
+            return 2
+        now = a.now if a.now is not None else now_ms
+        print(json.dumps({"now_ms": now, "items": pending(root, now, a.days, zone)}, ensure_ascii=False))
+        return 0
     if a.cmd == "replay":
         day = a.day or day_of(now_ms, zone)
         try:
