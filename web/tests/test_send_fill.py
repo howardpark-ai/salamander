@@ -320,6 +320,16 @@ def test_a_retry_whose_box_holds_the_message_with_its_backslash_last_gets_a_spac
     assert r["mod"].submitted == ["hello there\\"] and enters(r) == 1
 
 
+def test_a_retry_through_an_old_mod_whose_box_ends_in_a_backslash_pastes_a_space_before_the_enter(rig):
+    """The screen shows no readable box and the mod cannot fill: the mod's draft is the box, and a bare Enter would only break the line."""
+    r = rig("nobox", "nobox", text="hello there\\", fill_mode="unknown", continuation=True)
+    r["mod"].watch_enter(r["out"])
+    resp = r["client"].post(r["url"], json={"text": "hello there\\", "retry": True})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["confirmedByMod"] is True and resp.json()["resubmitted"] is True
+    assert wait_for(r, b"\n") == b"\x1b[200~ " + PASTE_END + b"\n"           # one space pasted, then the one Enter (the fake box does not take a paste)
+
+
 @pytest.mark.parametrize("text, safe", [("hi\\", "hi\\ "), ("hi\\\\", "hi\\\\ "), ("hi\\  \n", "hi\\ "), ("hi \\ \n\n", "hi \\ "),
                                        ("hi", "hi"), ("hi  \n", "hi  \n"), ("a\\b", "a\\b"), ("\\\nhi", "\\\nhi"), ("", "")])
 def test_enter_safe_only_touches_a_text_whose_last_character_is_a_backslash(text, safe):

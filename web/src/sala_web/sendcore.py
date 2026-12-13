@@ -95,7 +95,12 @@ def send_core(st, settings):
         state, box_text = T.input_box(captured)
         if state == "missing":
             # a Retry of a message that was pasted while the screen could not be read as a box: the box itself may still hold it
-            if retry and replace is None and not paths and answered_before is None and await _mod_confirms(s.pid, captured, text, "retry"):
+            held = None
+            if retry and replace is None and not paths and answered_before is None:
+                held = await _mod_confirms(s.pid, captured, text, "retry")
+            if held is not None:
+                if MB.enter_safe(held) != held:
+                    await T.paste(settings, pane, " ")      # the box ends in the backslash itself: a space ends the continuation first
                 await T.send_enter(settings, pane)
                 return JSONResponse({"ok": True, "imagesPasted": 0, "imagesAttached": 0, "filesPasted": 0,
                                      "resubmitted": True, "confirmedByMod": True}), None
@@ -200,22 +205,22 @@ def send_core(st, settings):
         done = {"ok": True, "imagesPasted": 0, "imagesAttached": 0, "filesPasted": 0, "confirmedByMod": True}
         return JSONResponse({**done, "resubmitted": True} if resubmitted else done)
 
-    async def _mod_confirms(pid: int, captured: str, pasted: str, where: str) -> bool:
-        """The screen cannot be read as an input box. True only when the box itself, asked through the pane's mod (modbox.py),
+    async def _mod_confirms(pid: int, captured: str, pasted: str, where: str) -> str | None:
+        """The screen cannot be read as an input box. The mod's prompt text only when the box itself, asked through the pane's mod (modbox.py),
         holds exactly what was pasted (whitespace ignored, as a Retry's compare does: the screen wraps and indents, the box's
         own text does not) and the screen shows no numbered dialog, whose Enter would answer it. Every other case, the mod
-        missing, old, silent or saying something else included, is False: the caller then refuses as it always did. The text
+        missing, old, silent or saying something else included, is None: the caller then refuses as it always did. The text
         is never logged."""
         if T.dialog(captured)[0]:
-            return False
+            return None
         got = await MB.draft(settings, pid)
         if got is None:
-            return False
+            return None
         if not T.retry_matches(got, pasted):
             log.info("send: the input box was not readable on the screen (%s) and the mod's prompt text is not the message; refused", where)
-            return False
+            return None
         log.info("send: the input box was not readable on the screen (%s); the mod's prompt text is the message, Enter pressed", where)
-        return True
+        return got
 
     async def _answer_dialog(pane: str, captured: str, text: str, paths: list[Path],
                              answered_before: str | None) -> tuple[Response, str | None]:
@@ -298,7 +303,7 @@ def send_core(st, settings):
         if state == "missing":
             # the screen cannot be read as a box: Enter only when the box's own text, from the pane's mod, is what was pasted
             pasted = " ".join(str(p) for p in paths) + (" " if paths and text.strip() else "") + (text if text.strip() else "")
-            if not await _mod_confirms(pid, captured, pasted, "paste"):
+            if await _mod_confirms(pid, captured, pasted, "paste") is None:
                 return _err(409, "the input box disappeared while pasting; pasted but not submitted")
             by_mod = True
         if not by_mod:
