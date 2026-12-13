@@ -728,6 +728,13 @@ def test_a_stub_reply_is_nothing_to_see(rig):
     assert rig.answered("[answer] No response requested.") == []
 
 
+def test_a_reply_that_only_says_there_is_nothing_to_tell_is_nothing_to_see(rig):
+    text = "[pre-answer]\nNothing to report.\n\nWrite-up: none, nothing to write\nBoard: no change, nothing moved"
+    assert NF.first_line(text, "Rowan") == ""
+    assert NF.first_line("[pre-answer]\nNothing to report. Still measuring.", "Rowan") == "Nothing to report. Still measuring."
+    assert rig.answered(text) == []
+
+
 def test_a_reply_to_a_turn_nobody_typed_is_not_pushed_by_default(rig):
     rig.delivered("from: helper\nThe build finished.")
     rig.reply("[answer] Noted.")
