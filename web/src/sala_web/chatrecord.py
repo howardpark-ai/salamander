@@ -25,6 +25,9 @@ import os
 import re
 from pathlib import Path
 
+from . import chatrendered as CR
+from . import chatturns as CT
+
 DIR_NAME = "chat-record"
 KINDS = ("prompt", "inbox_in", "delivery", "seen")
 TEXT_MAX = 20_000                     # characters of a text one event keeps (transcript.py's own turn text cap is the same)
@@ -143,3 +146,67 @@ def unaddressed_inbox(evs: list[dict]) -> list[dict]:
     """The inbox items no delivery lists in its `addresses`, oldest first. A function of `evs` alone."""
     done = {a for e in evs if e["kind"] == "delivery" for a in e.get("addresses") or ()}
     return sorted((e for e in evs if e["kind"] == "inbox_in" and e["id"] not in done), key=lambda e: e["ts"])
+
+
+BACKFILL_DAYS = 7
+DAY_MS = 86_400_000
+
+
+def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back: int = BACKFILL_DAYS) -> list[dict]:
+    """The events of the last `days_back` days, built from the sources sala already has: the chat session's transcript (the tail
+    chatturns reads) and the delivered log (chatrendered.py, `rendered_logs`, the rotated copy first). Returns them, oldest first, and
+    writes nothing; `append` writes them, and a second write adds nothing (ids come from the transcript uuids and the log's message ids).
+
+    What each source gives:
+      a turn the person started   a `prompt` event, and a `delivery` for each reply of the turn (`to` names the prompt);
+      a turn something else began  an `inbox_in` event (`src` says whether a peer, the board, sala or a task), and a `delivery` only
+                                   for a reply the log shows was drawn (`addresses` names the inbox item);
+      a line of the delivered log  a `seen` event for a prompt or a reply of the transcript (`ref`), at the log line's time.
+    A turn started by a hook or plugin (src "system") is no inbox item. The transcript's time of an arriving line is the time it
+    reached the session, which is the best "received" time the transcript holds."""
+    cutoff = now_ms - days_back * DAY_MS
+    try:
+        size = transcript.stat().st_size
+        lines = CT._read_window(transcript, size, min(size, CT.WINDOW_CAP)) if size else []
+    except OSError:
+        lines = []
+    drawn = {d["uuid"]: int(d["ts"] * 1000) for d in CR.drawn_lines(rendered_logs)}
+    out: list[dict] = []
+    refs: dict[str, str] = {}
+
+    def add(kind: str, ident: str, ts: int | None, text: str, **extra) -> str | None:
+        if not ts or ts < cutoff or not ident:
+            return None
+        try:
+            out.append(event(kind, ident, ts, text, **extra))
+        except ValueError:
+            return None
+        return ident
+
+    for t in CT.build_turns(lines, True):
+        if t.by == "human":
+            prompts = [t.user] + [r["extra_user"] for r in t.replies if r.get("extra_user")]
+            for u in prompts:
+                got = add("prompt", "p:" + u["uuid"], u["ts"], u["text"])
+                if got:
+                    refs[u["uuid"]] = got
+            to = "p:" + t.user["uuid"] if t.user else ""
+        else:
+            to = ""
+            src = t.src or {}
+            if src.get("kind") != "system":
+                got = add("inbox_in", "i:" + t.uuid, t.start_ts, src.get("text", ""), src=src.get("kind", ""), frm=src.get("name", ""))
+                to = got or ""
+        for r in t.replies:
+            if r.get("extra_user") or not r["uuid"]:
+                continue
+            if t.by != "human" and r["uuid"] not in drawn:
+                continue
+            extra = {"to": to} if t.by == "human" else {"addresses": [to] if to else []}
+            got = add("delivery", "d:" + r["uuid"], r["ts"], r["text"], **extra)
+            if got:
+                refs[r["uuid"]] = got
+    for uuid, ts in drawn.items():
+        if uuid in refs:
+            add("seen", "s:" + refs[uuid], ts, "", ref=refs[uuid])
+    return sorted(out, key=lambda e: e["ts"])
