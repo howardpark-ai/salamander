@@ -772,6 +772,76 @@ n0=$(calls); out=$("$SALA" rename sala-test-side-s1 sala-test-side-s2 2>&1); rc=
     && ok "side to side: the .side record and the .done marker move to the new name, the record's other lines kept, nothing retired" || { echo "$out" | sed 's/^/    /' | cut -c1-230; bad "side record: rc=$rc"; }
 rename_side_move sala-test-side-s1 sala-test-side-s2 && [ "$(side_val sala-test-side-s2 name)" = sala-test-side-s2 ] && ok "side record: run again, a no-op" || bad "side record retry"
 
+echo "== a rename leaves no state file keyed by the old name: scan the whole HOME for it afterward"
+# Every file sala keeps per session NAME is seeded the way its writer writes it (the real function, or the writer's own printf), one session renamed, then the HOME is
+# searched for the old name. A file that still holds it is a miss unless it is on the keep-list (a record of the past: logs, the map and session histories, the rename
+# record, the registry's alias list, the CLI's own session files). A new name-keyed file is found here by its first rename, and is moved in lib/rename.sh or listed.
+# KNOWN_MISSES is the files a rename still leaves under the old name and no fix exists for yet: the suite fails when one STOPS missing (delete its line then), so the list only shrinks.
+KNOWN_MISSES=()
+SC1=aaaaaaaa-0000-4000-8000-000000000041 SC2=aaaaaaaa-0000-4000-8000-000000000042 SC3=aaaaaaaa-0000-4000-8000-000000000043
+hand sala-test-sc1 "$SC1" "$HOME/work"; hand sala-test-sc2 "$SC2" "$HOME/work"; hand sala-test-side-sc1 "$SC3" "$HOME/work"
+fake_up sala-test-sc1 sala-test-sc2 sala-test-side-sc1
+for n in sala-test-sc1 sala-test-sc2 sala-test-side-sc1; do "$SALA" adopt $n >/dev/null 2>&1; done
+scan_old() {  # <old name> → the files under HOME that hold it as a whole name and are not on the keep-list, one path (below HOME) per line
+    local f rel
+    while IFS= read -r f; do
+        rel=${f#"$HOME"/}
+        case "$rel" in
+            *.log|*/map-history/*|*/sessions-history/*|*-renames.jsonl|.claude/sessions/*.json|*rename-listed.tsv) continue ;;
+            .local/state/salamander/sessions.json)   # the registry: the name stays only in a row's `aliases` list
+                python3 -I - "$f" "$1" <<'PY' && continue
+import json, re, sys
+def strip(x):
+    if isinstance(x, dict): return {k: strip(v) for k, v in x.items() if k != "aliases"}
+    if isinstance(x, list): return [strip(v) for v in x]
+    return x
+sys.exit(1 if re.search(re.escape(sys.argv[2]) + r"($|[^A-Za-z0-9_-])", json.dumps(strip(json.load(open(sys.argv[1]))))) else 0)
+PY
+                ;;
+        esac
+        printf '%s\n' "$rel"
+    done < <(grep -rIlE "$1(\$|[^A-Za-z0-9_-])" "$HOME" 2>/dev/null | LC_ALL=C sort)
+}
+miss_known() { local f; for f in ${KNOWN_MISSES[@]+"${KNOWN_MISSES[@]}"}; do [ "$f" = "$1" ] && return 0; done; return 1; }
+seeded() { grep -qE "$2(\$|[^A-Za-z0-9_-])" "$1" 2>/dev/null && ok "seeded: ${1#"$HOME"/} holds $2" || bad "seed lacks $2: ${1#"$HOME"/}"; }   # the scan means nothing over a file that never had the name
+
+mkdir -p "$SALA_STATE_DIR" "$SALA_LOG_DIR" "$SALA_SET_DIR"
+_lane_locked _lane_put sala-test-sc1 subscription-1; _lane_locked _lane_put sala-test-sc2 subscription-1
+lane_home_set sala-test-sc1 subscription-1 opus; lane_pin_set sala-test-sc1 subscription-1
+_model_locked _model_put sala-test-sc1 opus high; _model_locked _model_put sala-test-sc2 opus high
+printf 'sala-test-sc1\t400000\nsala-test-sc2\t300000\n' > "$SALA_COMPACT"
+printf 'wrap.sala-test-sc1=cleared 1700000000 conv-a 4242\nwrapwhy.sala-test-sc1=busy\nwakefail.sala-test-sc1=1700000100\nwakeunknown.sala-test-sc1=1700000200\nwrap.sala-test-sc2=sent 1 c 2 0\n' > "$WS"
+printf 's.sala-test-sc1.hash=abc\ns.sala-test-sc1.sess=sala-test-sc1\ns.sala-test-sc2.hash=zzz\ns.sala-test-sc2.sess=sala-test-sc2\n' > "$SQ"
+note_add_for sala-test-sc1 "$SC1" 4242 "an open note for the pane" >/dev/null
+defer_add sala-test-sc1 "still busy" 0 1700000000-111; defer_add sala-test-sc2 "still busy" 0 1700000000-111
+printf '1700000000\t%s\tsala-test-sc1\n1700000001\t%s\tsala-test-sc2\n' "$SC1" "$SC2" > "$SALA_INBOX_LEDGER"
+set_create 1700000000-111 Recycle recycle 3 0 2.1.0 1 out=sala-test-sc1 out=sala-test-sc2 later=sala-test-sc1 back=sala-test-sc3
+for f in "$SALA_LANES" "$SALA_LANE_HOME" "$SALA_LANE_PINS" "$SALA_MODELS" "$SALA_COMPACT" "$WS" "$SQ" "$SALA_LOG_DIR/salamander-notes.tsv" "$SALA_DEFERRED" "$SALA_INBOX_LEDGER" "$SALA_SET_DIR/1700000000-111" "$MAP"; do seeded "$f" sala-test-sc1; done
+setname sala-test-sc1 sala-test-sc1n
+out=$("$SALA" rename sala-test-sc1 sala-test-sc1n 2>&1); rc=$?
+[ "$rc" = 0 ] && has "$out" "✅ 'sala-test-sc1' is now 'sala-test-sc1n'" || { echo "$out" | sed 's/^/    /' | cut -c1-230; bad "scan rename: rc=$rc"; }
+left=$(scan_old sala-test-sc1); new_known=(); sc_bad=0
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if miss_known "$f"; then new_known+=("$f"); else sc_bad=1; bad "after the rename a file still holds the old name and is not on the keep-list: $f: $(grep -hE 'sala-test-sc1($|[^A-Za-z0-9_-])' "$HOME/$f" | head -2 | cut -c1-140 | tr '\n' '|')"; fi
+done <<< "$left"
+for f in ${KNOWN_MISSES[@]+"${KNOWN_MISSES[@]}"}; do [[ " ${new_known[*]-} " == *" $f "* ]] || { sc_bad=1; bad "known miss now fixed, delete it from KNOWN_MISSES: $f"; }; done
+[ "$sc_bad" = 0 ] && ok "no file outside the keep-list holds the old name after the rename"
+# the neighbor's rows (sala-test-sc2) stand in every file the rename touched
+grep -q 'sala-test-sc2' "$SALA_DEFERRED" && grep -q 'sala-test-sc2' "$SALA_INBOX_LEDGER" && grep -qx 'out=sala-test-sc2' "$SALA_SET_DIR/1700000000-111" && grep -qx 'back=sala-test-sc3' "$SALA_SET_DIR/1700000000-111" \
+    && ok "the neighbor's deferred row, inbox hold and set lines stand" || bad "the neighbor's rows were touched"
+awk -F'\t' '$1=="sala-test-sc1n" && $6=="1700000000-111"' "$SALA_DEFERRED" | grep -q . && grep -q "^[0-9]*	$SC1	sala-test-sc1n$" "$SALA_INBOX_LEDGER" && grep -qx 'out=sala-test-sc1n' "$SALA_SET_DIR/1700000000-111" && grep -qx 'later=sala-test-sc1n' "$SALA_SET_DIR/1700000000-111" \
+    && ok "the deferred row, the inbox hold and the set's out= and later= lines carry the new name, other columns kept" || bad "moved rows: $(slurp "$SALA_DEFERRED") $(slurp "$SALA_INBOX_LEDGER")"
+# a side session renamed to another side name (its record and marker move; the registry row, the map row and the lane rows as above)
+sidemake sala-test-side-sc1 projects/foo gamma-foo-main; : > "$(side_done_file sala-test-side-sc1)"
+mv "$HOME/mandate-sala-test-side-sc1.md" "$HOME/mandate-m1.md"; sed -i 's/sala-test-side-sc1/x/' "$HOME/mandate-m1.md" "$(side_file sala-test-side-sc1)"; sed -i "s#^mandate=.*#mandate=$HOME/mandate-m1.md#; s#^name=.*#name=sala-test-side-sc1#" "$(side_file sala-test-side-sc1)"
+seeded "$(side_file sala-test-side-sc1)" sala-test-side-sc1
+setname sala-test-side-sc1 sala-test-side-sc2
+out=$("$SALA" rename sala-test-side-sc1 sala-test-side-sc2 2>&1); rc=$?
+[ "$rc" = 0 ] || { echo "$out" | sed 's/^/    /' | cut -c1-230; bad "side scan rename: rc=$rc"; }
+left=$(scan_old sala-test-side-sc1)
+[ -z "$left" ] && ok "a side session: no file outside the keep-list holds the old name" || bad "a side session's rename left the old name in: $(echo $left)"
+
 echo "== the READ-BACK default wait outlasts the record's lag (stackshot's record took 20-60 s to show a rename: one try must complete)"
 # A stand-in clock: sleep advances SECONDS and costs no time; the record shows the rename 50 s after the first look. The default wait (no SALA_READBACK_WAIT) must reach it.
 rb=$(env -u SALA_READBACK_WAIT -u SALA_READBACK_POLL ROOT="$ROOT" RBDIR="$HOME" bash -c '

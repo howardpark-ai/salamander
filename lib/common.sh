@@ -6609,6 +6609,34 @@ stuck_state_rename() {  # <old> <new>
     local f="$SALA_STATE_DIR/stuck.state"; [ -r "$f" ] || return 0
     _rename_locked "$f.lock" _kv_rekey "$f" "$1" "$2" s
 }
+# salamander-deferred.tsv rows start with the tmux session name; NEW's own row, if any, gives way to OLD's
+_deferred_mv() {
+    local t="$SALA_DEFERRED.t.${BASHPID:-$$}"
+    awk -F'\t' -v o="$1" '$1==o {f=1} END {exit !f}' "$SALA_DEFERRED" || return 0
+    awk -F'\t' -v OFS='\t' -v o="$1" -v n="$2" '$1==n {next} $1==o {$1=n} {print}' "$SALA_DEFERRED" > "$t" && mv -f "$t" "$SALA_DEFERRED" || { rm -f "$t"; return 1; }
+}
+deferred_rename() { [ -r "$SALA_DEFERRED" ] || return 0; _rename_locked "$SALA_DEFERRED.lock" _deferred_mv "$1" "$2"; }   # <old> <new>
+# salamander-inbox-holds.tsv rows are "<epoch>\t<conversation uuid>\t<session>": the row of the renamed conversation takes the new name (the hold itself is keyed by the uuid)
+_inbox_ledger_mv() {
+    local t="$SALA_INBOX_LEDGER.t.${BASHPID:-$$}"
+    awk -F'\t' -v u="$3" -v o="$1" '$2==u && $3==o {f=1} END {exit !f}' "$SALA_INBOX_LEDGER" || return 0
+    awk -F'\t' -v OFS='\t' -v u="$3" -v o="$1" -v n="$2" '$2==u && $3==o {$3=n} {print}' "$SALA_INBOX_LEDGER" > "$t" && mv -f "$t" "$SALA_INBOX_LEDGER" || { rm -f "$t"; return 1; }
+}
+inbox_ledger_rename() { [ -r "$SALA_INBOX_LEDGER" ] || return 0; _rename_locked "$SALA_INBOX_LEDGER.lock" _inbox_ledger_mv "$1" "$2" "$3"; }   # <old> <new> <conversation uuid>
+# the recycle sets (sets/<id>): the lines that name a session, out=, later= and back=, say the new name; a line NEW already has stays one line
+_sets_mv() {
+    local f t o="$1" n="$2"
+    for f in "$SALA_SET_DIR"/*; do
+        [ -f "$f" ] && ! [[ ${f##*/} == .* || ${f##*/} == *.t.* || ${f##*/} == current.* ]] || continue
+        grep -qxE "(out|later|back)=$(printf '%s' "$o" | sed 's/[][\.*^$/+?(){}|]/\\&/g')" "$f" || continue
+        t="$f.t.${BASHPID:-$$}"
+        awk -v o="$o" -v n="$n" 'BEGIN { split("out later back", P, " ") }
+            { for (i = 1; i in P; i++) if ($0 == P[i] "=" o) $0 = P[i] "=" n
+              if ($0 ~ /^(out|later|back)=/) { if ($0 in S) next; S[$0] = 1 }
+              print }' "$f" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
+    done
+}
+sets_rename() { [ -d "$SALA_SET_DIR" ] || return 0; _rename_locked "$SALA_SET_DIR/.lock" _sets_mv "$1" "$2"; }   # <old> <new>
 # a side session's record (<name>.side, and the write-up marker <name>.done) follows a rename to another side name, or a --sync one; its name= line says the new name
 rename_side_move() {  # <old> <new>
     local o n t; o=$(side_file "$1") n=$(side_file "$2"); [ "$1" != "$2" ] && [ -f "$o" ] || return 0
