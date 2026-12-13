@@ -44,7 +44,8 @@ Row life, per message of his that has work launched in its turn (the state names
   passed       a deliver-now or answer-ready reply, never drawn, after which he typed a message AND the screen drew a newer reply (deliveryqueue.decide, reason "passed"): the
                conversation has moved on, so no row is returned and nothing delivers it late. It stays in its own place in the history. If work that grew from his
                message still runs, the row stays, as `working`, with no reply to deliver
-  closed       a row older than KEEP_OPEN with no held answer closes as "aged" (kept visible for ANSWERED_KEEP seconds, then gone); an answer-ready row never ages
+  (a day)      a message older than DAY is outside the day the panel covers: it makes no row, whatever its work did (there is no "closed" or "aged" row, nothing
+               lingers after it is finished); an answer-ready row is not cut by his message's age
   stuck        a work failed or stopped with no reply yet, or the session is asleep or dead with no reply yet
 
 The digesting turn is the turn of the latest end; its replies are the ones written at or after that end. A message with no work launched in its turn makes no row (he was answered in place: the 13:43 case). Two asks in
@@ -62,8 +63,7 @@ from dataclasses import dataclass, replace
 from . import deliveryqueue as DQ
 
 TEXT_CHARS = 80                 # row text: the first 80 characters of his message
-ANSWERED_KEEP = 60.0            # a closed row stays visible for a minute (long enough to see it flip, then it leaves)
-KEEP_OPEN = 24 * 3600.0         # a row not closed after a day closes (the canvas gives none; the simplest round value)
+DAY = 24 * 3600.0               # the day the panel covers: a message older than this makes no row (the facts walk reads that far back; older work is not listed)
 QUOTE_MIN = 12                  # a handed-over message that quotes his words: a shared run of this many characters
 HANDOFF_AFTER = 24 * 3600.0     # an answer-ready row whose reply has been held this long is due to become a board item (`due_handoff`)
 HEAD_CHARS = 60                 # reply_head: the first 60 characters of the reply
@@ -72,7 +72,7 @@ ELLIPSIS = chr(0x2026)
 ITEM_RE = re.compile(r"\b[A-Za-z][a-z-]{2,}#\d+\b")   # a board item: a board name of 3 letters or more (lowercase, its first letter may be a capital at a sentence start), then #N (not a PR such as PR#12, nor C#5, nor SomeThing#7)
 NOT_ITEMS = frozenset({"issue", "issues", "pull", "pulls", "bug", "bugs", "ticket", "tickets"})   # words for a thing that take a number: `issue#4` is no board item
 
-OPEN, WORKING, DELIVER_NOW, ANSWER_READY, CLOSED, STUCK = "open", "working", "deliver-now", "answer-ready", "closed", "stuck"
+OPEN, WORKING, DELIVER_NOW, ANSWER_READY, STUCK = "open", "working", "deliver-now", "answer-ready", "stuck"
 PASSED = "passed"                # only inside `_row` and `project`: no row is ever returned in it
 BAD_ENDS = ("failed", "stopped")
 
@@ -81,8 +81,8 @@ BAD_ENDS = ("failed", "stopped")
 class Row:
     message: str                # id of his message
     text: str                   # its first TEXT_CHARS characters
-    state: str                  # open, working, deliver-now, answer-ready, closed (aged), stuck
-    why: str = ""               # stuck: failed, stopped, dead, asleep; closed: aged
+    state: str                  # open, working, deliver-now, answer-ready, stuck
+    why: str = ""               # stuck: failed, stopped, dead, asleep
     since: float | None = None  # when the row entered its state, where a fact says so
     answer: str = ""            # uuid of the digesting turn's first reply (deliver-now, answer-ready)
     cross: str = ""             # open, working: "agree", "differs" or "" (the G1 record's `background` against the computed work)
@@ -90,8 +90,8 @@ class Row:
     reply_head: str = ""        # deliver-now, answer-ready: the first HEAD_CHARS characters of the reply, one line, an ellipsis when cut ("" when the reply has no text fact)
     due_handoff: bool = False   # answer-ready: the reply has been held HANDOFF_AFTER or more (from the reply's time)
     sent: float | None = None   # when he sent the message (the time its bubble shows); unlike `since` it never moves with the state
-    answered: bool = False      # deliver-now, closed: the answer is written and nothing that grew from his message still runs, so the panel does not list the row
-    handoffs: tuple = ()        # the ids of the stackshot messages the row's work sent (a board item filed for one of them stands in for the row: stripitems.py)
+    answered: bool = False      # deliver-now: the answer is written and nothing that grew from his message still runs, so the panel does not list the row
+    handoffs: tuple = ()        # the ids of the stackshot messages the row's work sent (a board item filed for one of them stands in for the row: panelrows.py)
     only_handoffs: bool = False  # every work of the row is such a message
 
 
@@ -218,13 +218,13 @@ def project(facts: dict, now: float) -> list[Row]:
         if not work:
             continue
         row = _row(m, work, ends, replies, drawn, state, background, now, ctx)
-        if row is None:
-            continue
+        if row is None or (row.state in (OPEN, WORKING, STUCK, DELIVER_NOW) and now - m.get("ts", 0) >= DAY):
+            continue            # no row, or a message older than the day the panel covers (a held answer and a passed reply are not cut by his message's age)
         if row.state == PASSED:      # later turns passed the reply: it stays where it is in the history
             if not _still_running(m.get("turn") or m.get("id"), work_of, ends):
                 continue
             row = replace(row, state=WORKING, answer="", reply_head="", due_handoff=False)
-        elif row.state in (DELIVER_NOW, CLOSED) and row.answer:     # its reply is written; CLOSED: and the message is a day old
+        elif row.state == DELIVER_NOW and row.answer:     # its reply is written
             row = replace(row, answered=not _still_running(m.get("turn") or m.get("id"), work_of, ends))
         text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
         if text:
@@ -284,7 +284,7 @@ def digests(facts: dict, now: float) -> dict:
 def open_at(facts: dict):
     """A function `now -> bool`: whether `project(facts, now)` holds a row in state OPEN, for the same `facts`, without building a row (chatcausal.py asks it once per
     reply, `project` once per call is a pass over every fact). Exact, not an estimate: a row is open on one interval of `now` (his message known, its first work
-    launched, none of its work ended, younger than KEEP_OPEN, a text left to show), so the intervals are found once and a query is a bisection. Raises ValueError
+    launched, none of its work ended, younger than DAY, a text left to show), so the intervals are found once and a query is a bisection. Raises ValueError
     for a fact whose time is no number: the caller then asks `project`."""
     if (facts.get("session") or {}).get("state", "alive") in ("dead", "asleep"):
         return lambda now: False        # every row with work and no end is stuck
@@ -337,11 +337,11 @@ def _time(row: dict) -> float:
 
 
 def _aging(ts: float) -> float:
-    """The least `now` with `now - ts >= KEEP_OPEN` (the float subtraction's own threshold, so a bisection agrees with `project` on every `now`)."""
-    h = ts + KEEP_OPEN
-    while h - ts >= KEEP_OPEN:
+    """The least `now` with `now - ts >= DAY` (the float subtraction's own threshold, so a bisection agrees with `project` on every `now`)."""
+    h = ts + DAY
+    while h - ts >= DAY:
         h = math.nextafter(h, -math.inf)
-    while h - ts < KEEP_OPEN:
+    while h - ts < DAY:
         h = math.nextafter(h, math.inf)
     return h
 
@@ -388,13 +388,9 @@ def _row(m, work, ends, replies, drawn, state, background, now, ctx):
         if said[0].reason == DQ.PASSED:
             return Row(mid, text, PASSED, "", at)
         if said[0].kind == DQ.DELIVER:
-            if now - m.get("ts", 0) >= KEEP_OPEN:
-                return _aged(mid, text, m, now, uuid)
             return Row(mid, text, DELIVER_NOW, "", at, uuid, reply_head=head)
         return Row(mid, text, ANSWER_READY, "", at, uuid, reply_head=head, due_handoff=now - at >= HANDOFF_AFTER)     # held: the age is the reply's, and it never ages by his message
 
-    if now - m.get("ts", 0) >= KEEP_OPEN:
-        return _aged(mid, text, m, now, "")
     if bad:
         e = max(bad, key=lambda e: (e.get("ts", 0), e.get("id", "")))
         return Row(mid, text, STUCK, e["status"], e.get("ts"))
@@ -445,7 +441,7 @@ def _ctx(messages, work_of, ends, replies, drawn, state):
 
 def _open_before(messages, work_of, ends, t, state) -> bool:
     """Whether some row is OPEN at `t` (the same answer as `open_at(facts)(t)`, one pass over his messages, newest first, from the first one that is already a day old
-    nothing more is read): his message is known, its first work launched, none of its work ended, it is younger than KEEP_OPEN and has a text to show. A dead or
+    nothing more is read): his message is known, its first work launched, none of its work ended, it is younger than DAY and has a text to show. A dead or
     asleep session leaves no row open."""
     if state in ("dead", "asleep"):
         return False
@@ -453,7 +449,7 @@ def _open_before(messages, work_of, ends, t, state) -> bool:
         ts = m.get("ts", 0)
         if ts > t:
             continue
-        if t - ts >= KEEP_OPEN:
+        if t - ts >= DAY:
             return False
         work = work_of.get(m.get("turn") or m.get("id"))
         if m.get("sala") or not work:
@@ -462,10 +458,3 @@ def _open_before(messages, work_of, ends, t, state) -> bool:
                 and unicodedata.normalize("NFC", m.get("text") or "").split():
             return True
     return False
-
-
-def _aged(mid, text, m, now, answer):
-    at = m.get("ts", 0) + KEEP_OPEN
-    if now - at >= ANSWERED_KEEP:
-        return None
-    return Row(mid, text, CLOSED, "aged", at, answer)

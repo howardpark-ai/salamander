@@ -39,7 +39,7 @@ IDLE = pytest.mark.parametrize("served", [{"status": "idle"}], indirect=True)
 STUB = """(() => {
   if (window.top !== window) return;
   const real = window.fetch.bind(window), json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { "Content-Type": "application/json" } });
-  const chat = %s;
+  const chat = %s; chat.count = (chat.motion || []).length;
   window.__card = %s; window.__posts = []; window.__gets = []; window.__pids = new Set(); window.__reply = { status: 200, body: { ok: true, sent: [] } };
   window.fetch = (url, opts) => {
     if (String(url) === "api/chat") return Promise.resolve(json(chat));

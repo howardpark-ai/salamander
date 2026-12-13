@@ -396,7 +396,7 @@ def test_the_cards_stand_apart_from_the_thread_and_all_their_text_holds(theme):
             assert ratio(words, card) >= 4.5, (theme, which, name, words, card, ratio(words, card))
     assert ratio(_card(theme), _bar(theme)["bg"]) >= 1.05    # a card is told from the bar under it (its border helps)
     # the tab's dot (--waiting) and the late dot (--warn) are status colours, outside the cards: they keep the page-wide tokens
-    assert "background: var(--waiting)" in _decls(CSS, '#chat-strip-wait .wait-tab::before') and "background: var(--warn)" in _decls(CSS, "#chat-strip-wait .wait-latedot")
+    assert "background: var(--waiting)" in _decls(CSS, '#chat-strip-wait .wait-tab::before')
 
 
 @pytest.mark.parametrize("theme", list(THEMES))

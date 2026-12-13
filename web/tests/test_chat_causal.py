@@ -449,7 +449,7 @@ def test_turns_fed_in_parts_are_the_turns_fed_whole(seed, strict):
 
 def random_facts(rnd):
     ids, turns = ["A", "B", "C", "D", "E"], ["t1", "t2", "t3", None]
-    times = [0, 1, 5.5, 10, 100.3, 3600, SP.KEEP_OPEN, SP.KEEP_OPEN + 0.1, SP.KEEP_OPEN + 5.5, SP.KEEP_OPEN + 100.3, 2 * SP.KEEP_OPEN]
+    times = [0, 1, 5.5, 10, 100.3, 3600, SP.DAY, SP.DAY + 0.1, SP.DAY + 5.5, SP.DAY + 100.3, 2 * SP.DAY]
     facts = {
         "messages": [{"id": rnd.choice(ids), "ts": rnd.choice(times), "turn": rnd.choice(turns), "sala": rnd.random() < 0.1,
                       "text": rnd.choice(("ask", " ", "", "é more", "‍", "x y"))} for _ in range(rnd.randint(0, 6))],
@@ -471,8 +471,8 @@ def test_the_open_intervals_answer_as_the_projection_does(seed):
     facts = random_facts(rnd)
     is_open = SP.open_at(facts)
     ts = {x.get("ts", 0) for k in ("messages", "launched", "ends") for x in facts[k]}
-    probes = {t + d for t in ts for d in (0, 1e-9, -1e-9, 0.5)} | {t + SP.KEEP_OPEN + d for t in ts for d in (0, 1e-9, -1e-9, 1e-6, -1e-6)}
-    probes |= {math.nextafter(t + SP.KEEP_OPEN, math.inf) for t in ts} | {math.nextafter(t + SP.KEEP_OPEN, -math.inf) for t in ts}
+    probes = {t + d for t in ts for d in (0, 1e-9, -1e-9, 0.5)} | {t + SP.DAY + d for t in ts for d in (0, 1e-9, -1e-9, 1e-6, -1e-6)}
+    probes |= {math.nextafter(t + SP.DAY, math.inf) for t in ts} | {math.nextafter(t + SP.DAY, -math.inf) for t in ts}
     for now in sorted(probes):
         want = any(r.state == SP.OPEN for r in SP.project(facts, now))
         assert is_open(now) is want, (seed, now)

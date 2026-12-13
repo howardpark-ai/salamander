@@ -4,15 +4,15 @@ and the bar's keyboard on their own are also in test_chat_wait_pin_ui.py).
 The rule: the pinned part of the strip is a bar of two tabs, the owner's group and "On it", each tab with its own chevron, and one list is open at a time (on the v3 page the strip is in the top bar). The
 second list is what the chat session has promised to report back and has not yet: its rows computed from the transcript (`motion` of api/chat). Held here at 1280 x 800 and
 390 x 844 (the width rule also at 360 and 320), with api/chat replaced in the page (but for one case the app answers itself from the session's own file):
-  - closed: both counts in a bar one line high, no list, an amber dot while a line is late, said in the tab's name too;
+  - closed: both counts in a bar one line high, no list; the On it number is the server's `count`, whatever the rows are;
   - a tab opens its list and closes it again, the other tab switches, the chevron of each tab is inside it (down, and up on the open tab alone) with no chevron button at the far end, a read keeps it open;
   - a tab list for the keyboard and a screen reader: role tablist, tab and tabpanel, aria-selected on the open one, one tab in the Tab order, the arrows, Home and
     End move between the tabs and Enter or Space open the one reached;
   - a row: the topic as plain text (no id, no link, no name) and, on the first line above it, its time since in the page's own relative words ("3 min ago",
-    a small muted label; amber past 3 hours, red past 24), no "new" tag; the title shrinks with an ellipsis (1280, 390, 360 px; 44 px on a
-    touch screen); the exact time is on the row's tooltip; the late count over the list; with nothing in progress the tab is a quiet 0 and the list says so; with both lists empty the bar stays, both tabs reading 0;
-  - a line the session marks done leaves this list like any other session's line, and the count and the dot
-    follow; nothing of the lines is drawn anywhere else in the strip;
+    a small muted label, in no tone whatever its age), no "new" tag; the title shrinks with an ellipsis (1280, 390, 360 px; 44 px on a
+    touch screen); the exact time is on the row's tooltip; no count over the list; with nothing in progress the tab is a quiet 0 and the list says so; with both lists empty the bar stays, both tabs reading 0;
+  - a line the session marks done leaves this list like any other session's line, and the count
+    follows; nothing of the lines is drawn anywhere else in the strip;
   - the list's help line is behind a (?) in the bar, there only while that list is open: a button with an accessible name and aria-expanded, a press shows the line in a
     small box under the bar and a second press, a press anywhere else, Escape, and the list closing or the other tab opening shut it; a read leaves it as it is; it is
     never drawn on its own, and the box stays inside the window, wraps and adds no sideways scroll (at 1280, 390, 360 and 320 px, in English and in Korean);
@@ -109,7 +109,7 @@ def selected(s: dict) -> list[str]:
 
 # ── the bar ──────────────────────────────────────────────────────────────────
 @pytest.mark.parametrize("size", SIZES)
-def test_closed_the_bar_shows_both_counts_and_the_late_dot_one_line_high(served, browser, monkeypatch, size):
+def test_closed_the_bar_shows_both_counts_one_line_high(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size)
     s = state(browser)
     assert s["pin"] and s["bar"] and s["open"] == [] and 35.5 <= s["h"] <= 48, s
@@ -117,14 +117,13 @@ def test_closed_the_bar_shows_both_counts_and_the_late_dot_one_line_high(served,
     assert [(t["id"], t["controls"], t["tag"], t["type"]) for t in s["tabs"]] == [("chat-strip-tab-move", MOVE_PANEL, "BUTTON", "button"),
                                                                                 ("chat-strip-tab-onit", ONIT_PANEL, "BUTTON", "button")], s
     assert selected(s) == ["false", "false"] and [t["index"] for t in s["tabs"]] == ["0", "-1"] and not [t for t in s["tabs"] if t["zero"]], s
-    # two lines are late (4 hours and 2 days)
-    assert s["dot"] and [t["label"] for t in s["tabs"]] == [None, "On it · 4, 2 open over 3 hours"], s
+    # the number is the server's count, and no row is late: the tab's name is its words alone
+    assert [t["label"] for t in s["tabs"]] == [None, "On it · 4"], s
     assert [(t["chevs"], t["expanded"], t["up"]) for t in s["tabs"]] == [(1, "false", False), (1, "false", False)] and not s["farChev"], s
-    # nothing late: no dot, and the tab's name is its words alone
     change(browser, motion=[line("one"), line("two", 3 * 3600 - 60)])
     assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'On it · 2'", 10.0)
     s = state(browser)
-    assert not s["dot"] and s["tabs"][1]["label"] == "On it · 2", s
+    assert s["tabs"][1]["label"] == "On it · 2", s
 
 
 @pytest.mark.parametrize("size", SIZES)
@@ -229,7 +228,7 @@ ROWS ="""(() => { const probe = (v) => { const i = document.createElement('i'); 
 
 
 def aged(base: int) -> list[dict]:
-    """The four lines of promises() as they read at `base` (epoch seconds): 4.5 hours ("5 hours ago", amber), 2 days, 3 minutes and none."""
+    """The four lines of promises() as they read at `base` (epoch seconds): 4.5 hours ("5 hours ago"), 2 days, 3 minutes and none."""
     return [{"text": "Promise 11", "at": base - 9 * 1800}, {"text": "Promise 12", "at": base - (2 * DAY + 3600)},
             {"text": "Promise 13", "at": base - 180}, {"text": "Promise 14", "at": base}]
 
@@ -240,26 +239,26 @@ def freeze(browser, now: int) -> None:
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_a_row_shows_its_time_since_on_its_first_row_above_the_topic_in_the_tone_of_its_age(served, browser, monkeypatch, size):
+def test_a_row_shows_its_time_since_on_its_first_row_above_the_topic_in_no_tone(served, browser, monkeypatch, size):
     base = int(time.time())
     open_strip(browser, served, monkeypatch, size, motion=aged(base))
     click(browser, ONIT_TAB)
     freeze(browser, base)
     got = browser.evaluate(ROWS)
-    assert got["sum"] == "2 open over 3 hours" and got["empty"] is None and got["list"] and got["caps"] == 0, got
+    assert got["sum"] is None and got["empty"] is None and got["list"] and got["caps"] == 0, got
     rows = got["rows"]
-    assert [r["cls"] for r in rows] == ["wait-row back-row late", "wait-row back-row red", "wait-row back-row", "wait-row back-row"], rows
+    assert [r["cls"] for r in rows] == ["wait-row back-row"] * 4, rows
     assert [(r["id"], r["title"], r["href"]) for r in rows] == [(None, f"Promise {n}", None) for n in (11, 12, 13, 14)], rows      # plain text: no id, no link
     assert all(r["tags"] == 0 for r in rows), rows
-    # the time is the page's own relative text, on the row's first row, above the title (which has the second row to itself); a late row's is in its tone, a fresh row's is muted
+    # the time is the page's own relative text, on the row's first row, above the title (which has the second row to itself); every row's is muted, whatever its age
     assert [[(m["cls"], m["tone"], m["text"]) for m in r["meta"]] for r in rows] == [
-        [("late", "amber", "5 hours ago")], [("red", "red", "2 days ago")], [("", "", "3 min ago")], [("", "", "just now")]], rows
+        [("", "", "5 hours ago")], [("", "", "2 days ago")], [("", "", "3 min ago")], [("", "", "just now")]], rows
     # v3 draws the time once, as `.v3-ago`, on the row first line (where an id sits), above the title: inside the row, the same words
     assert all(r["inline"]["above"] and r["inline"]["left"] and r["inline"]["atTitleStart"] for r in rows), rows
     assert [r["inline"]["text"] for r in rows] == [r["meta"][0]["text"] for r in rows], rows
     # the exact time in the zone the server names (SALA_TZ; conftest sets Asia/Dubai, so its label is not KST): the clock, the date on an older day, then the label
     assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", m["tip"]) for r in rows for m in r["meta"]), got
-    # the exact time stays on every row's tooltip, fresh or late
+    # the exact time stays on every row's tooltip, old or new
     assert all(re.fullmatch(r"(\w{3}, \w{3} \d{1,2}, )?\d\d:\d\d \S+", r["tip"]) for r in rows), rows
     # the minute's repaint moves the words in place: ten minutes on, "3 min ago" is "13 min ago"
     freeze(browser, base + 600)
@@ -335,13 +334,13 @@ def test_a_line_naming_its_own_item_draws_no_number_and_a_line_naming_another_it
 
 
 @pytest.mark.parametrize("size", SIZES)
-def test_a_line_taken_off_leaves_the_list_and_the_count_and_the_dot_follow(served, browser, monkeypatch, size):
+def test_a_line_taken_off_leaves_the_list_and_the_count_follows(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size)
     click(browser, ONIT_TAB)
     change(browser, motion=promises()[2:])
     assert wait_for(browser, f"{ONIT_TAB}.textContent.trim() === 'On it · 2'", 10.0)
     s = state(browser)
-    assert not s["dot"] and s["tabs"][1]["label"] == "On it · 2" and s["open"] == [ONIT_PANEL], s
+    assert s["tabs"][1]["label"] == "On it · 2" and s["open"] == [ONIT_PANEL], s
     got = browser.evaluate(ROWS)
     assert [r["title"] for r in got["rows"]] == ["Promise 13", "Promise 14"] and got["sum"] is None, got
 
@@ -350,7 +349,7 @@ def test_a_line_taken_off_leaves_the_list_and_the_count_and_the_dot_follow(serve
 def test_with_nothing_in_progress_the_tab_is_a_quiet_zero_and_with_both_lists_empty_both_tabs_stay_at_zero(served, browser, monkeypatch, size):
     open_strip(browser, served, monkeypatch, size, motion=[])
     s = state(browser)
-    assert s["bar"] and [t["text"] for t in s["tabs"]] == ["Your move · 2", "On it · 0"] and [t["zero"] for t in s["tabs"]] == [False, True] and not s["dot"], s
+    assert s["bar"] and [t["text"] for t in s["tabs"]] == ["Your move · 2", "On it · 0"] and [t["zero"] for t in s["tabs"]] == [False, True] , s
     click(browser, ONIT_TAB)
     got = browser.evaluate(ROWS)
     assert state(browser)["open"] == [ONIT_PANEL] and got["empty"] == NOTHING and got["caps"] == 0 and not got["list"] and got["sum"] is None and got["rows"] == [], got
@@ -377,7 +376,7 @@ def test_a_korean_page_names_the_tab_and_words_the_rows_the_empty_line_and_the_h
     assert s["tabs"][0]["text"] == cp(0xB0B4, 0x20, 0xCC28, 0xB840) + " · 2" and s["tablist"] == cp(0xCC44, 0xD305, 0x20, 0xBAA9, 0xB85D) and s["open"] == [ONIT_PANEL], s
     got = browser.evaluate(ROWS)
     assert got["rows"][0]["title"] == "Promise 11" and got["rows"][0]["meta"][0]["text"].endswith(cp(0xC804)), got
-    assert got["caps"] == 0 and got["sum"] == cp(0x33, 0xC2DC, 0xAC04, 0x20, 0xB118, 0xAC8C, 0x20, 0xC5F4, 0xB9B0, 0x20, 0xAC83, 0x20, 0x32, 0xAC74), got
+    assert got["caps"] == 0 and got["sum"] is None, got
     assert [r["meta"][0]["text"] for r in got["rows"][:2]] == [f"4{cp(0xC2DC, 0xAC04)} {cp(0xC804)}", f"2{cp(0xC77C)} {cp(0xC804)}"] and got["rows"][2]["meta"][0]["text"] == f"1{cp(0xC2DC, 0xAC04)} {cp(0xC804)}", got
     click(browser, HELP_BTN)
     h = browser.evaluate(HELP)

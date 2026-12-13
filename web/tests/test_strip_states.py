@@ -142,13 +142,12 @@ def test_a_void_reply_or_one_of_another_turn_delivers_nothing():
     assert states(f, 9) == []                   # nothing to draw: no row, as before
 
 
-def test_an_answer_ready_row_does_not_age_by_his_message_but_a_deliver_now_row_does():
+def test_an_answer_ready_row_is_not_cut_by_his_messages_age_but_a_deliver_now_row_is():
     f = held()
     assert states(f, 3 * DAY) == [("answer-ready", "")]
     free = one()
     assert states(free, 7) == [("deliver-now", "")]
-    assert states(free, DAY + 10) == [("closed", "aged")]
-    assert states(free, DAY + SP.ANSWERED_KEEP + 10) == []
+    assert states(free, DAY + 10) == []         # past the day: no row, and no "closed" row in between
 
 
 def test_the_gate_finds_an_open_row_exactly_as_open_at_does():
@@ -241,7 +240,7 @@ def test_the_hold_age_counts_from_the_reply_not_from_the_rows_last_change():
 
 
 def test_a_deliver_now_row_is_never_due_a_handoff():
-    assert [r.due_handoff for r in SP.project(one(), at(6 + DAY - 1))] == [False]
+    assert [r.due_handoff for r in SP.project(one(), at(DAY - 1))] == [False]
     assert [(r.state, r.due_handoff) for r in SP.project(one(), at(20 * 3600))] == [("deliver-now", False)]
 
 
@@ -256,9 +255,6 @@ def test_the_shape_carries_the_new_fields_only_when_set():
     assert due["due_handoff"] is True and due["state"] == "answer-ready"
     [working] = [SSRC.shape(r) for r in SP.project(one(), at(5.5))]
     assert "reply_head" not in working and "due_handoff" not in working
-    closed = [SP.Row(f"c{i}", "c", "closed", "", float(i)) for i in range(10)]
-    live = [SP.Row("l1", "l", "answer-ready", "", 1.0), SP.Row("l2", "l", "deliver-now", "", 2.0)]
-    assert {"l1", "l2"} <= {r.message for r in SSRC.cap(closed + live)}                      # both are live rows: kept before closed ones
 
 
 def test_the_page_maps_both_new_states_to_their_look():

@@ -5,7 +5,7 @@ Held here:
   - any error in the facts path shows no rows, never raises, and logs at most once a minute;
   - the turn shape "his question, work handed to a background Agent, turn ends": the row stays open (Working) while the Agent has not finished, though the turn
     ended, goes on through the notice (Working), and closes when the answer is written, drawn or not;
-  - the stackshot-message guard: a row whose only evidence is a stackshot message with no message id is not drawn (not drawn and closed, not drawn for a day);
+  - the stackshot-message guard: a row whose only evidence is a stackshot message with no message id is not drawn (not drawn for a day);
     a message with ids is work and closes with its reply; an Agent in the same turn keeps its row;
   - an answered message has no row; a reply that hands the work on is a "deliver-now" row with no `ready`, no `tapped` and no item: nothing to tap;
   - the same facts give the same rows;
@@ -304,7 +304,7 @@ def test_the_memo_is_bounded(w, projections):
 def test_a_caller_that_edits_a_row_does_not_change_the_next_answer(w):
     w.lines(*background_agent_turn())
     first = call(w, 30)
-    first[0]["state"] = "closed"
+    first[0]["state"] = "stuck"
     first.clear()
     assert [r["state"] for r in call(w, 31)] == ["open"]
 
@@ -375,43 +375,16 @@ def test_work_handed_on_after_the_first_of_two_ends_keeps_the_row_when_the_secon
     assert w.rows(30) == [(ASK, "deliver-now", "")]
 
 
-def test_an_answered_message_does_not_come_back_as_a_closed_row_when_a_day_old(w):
+def test_an_answered_message_does_not_come_back_when_a_day_old(w):
     w.lines(*answered_turn())
     assert w.rows(24 * 3600 + 10) == []
 
 
-# ---------- the cap keeps live rows first ----------
+# ---------- a drawn reply leaves at once ----------
 
-def _rows(*spec):
-    """Rows oldest first, as `project` gives them: (state, text) pairs; `since` follows the order."""
-    return [SP.Row(f"m{i}", text, state, "", float(i)) for i, (state, text) in enumerate(spec)]
-
-
-def test_closed_rows_reach_the_strip_source(w, monkeypatch):
+def test_a_drawn_reply_leaves_no_row(w, monkeypatch):
     """A drawn reply leaves no row (delivered at once); before the draw it is a row while the work it started runs."""
     w.lines(*handed_on_turn())
     w.draw("a3", 30)
     assert w.rows(60) == []
     assert w.rows(30 - 1) == [(ASK, "deliver-now", "")]
-
-
-def test_a_live_row_is_kept_before_eight_newer_closed_rows():
-    projected = _rows(("working", "old live"), *[("closed", f"done {i}") for i in range(10)])
-    assert [r.text for r in SSRC.cap(projected)] == [f"done {i}" for i in range(9, 2, -1)] + ["old live"]
-
-
-def test_live_rows_fill_first_then_the_newest_closed_ones_in_one_newest_first_order():
-    projected = _rows(("closed", "c0"), ("stuck", "s1"), ("closed", "c2"), ("deliver-now", "a3"), ("closed", "c4"), ("open", "o5"),
-                      ("closed", "c6"), ("working", "w7"), ("closed", "c8"), ("closed", "c9"))
-    assert [r.text for r in SSRC.cap(projected)] == ["c9", "c8", "w7", "c6", "o5", "c4", "a3", "s1"]
-
-
-def test_more_than_eight_live_rows_keep_the_newest_eight_and_no_closed_one():
-    projected = _rows(("closed", "c"), *[("working", f"w{i}") for i in range(10)])
-    assert [r.text for r in SSRC.cap(projected)] == [f"w{i}" for i in range(9, 1, -1)]
-
-
-def test_eight_or_fewer_rows_are_unchanged_newest_first():
-    projected = _rows(("closed", "a"), ("working", "b"), ("closed", "c"))
-    assert [r.text for r in SSRC.cap(projected)] == ["c", "b", "a"]
-    assert SSRC.cap([]) == []

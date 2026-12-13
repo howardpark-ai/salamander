@@ -20,7 +20,7 @@ FRAME_ORIGIN = "http://127.0.0.1:1"          # nothing listens: the row's frame 
 
 # api/chat (the strip) answers window.__chat, which a test changes; the rest of the page talks to the real server
 STUB = """(() => { if (window.top !== window) return; const real = window.fetch.bind(window); window.__chat = %s;
-  window.fetch = (u, o) => String(u) === 'api/chat' ? Promise.resolve(new Response(JSON.stringify(window.__chat), { headers: { 'Content-Type': 'application/json' } })) : real(u, o); })()"""
+  window.fetch = (u, o) => String(u) === 'api/chat' ? Promise.resolve(new Response(JSON.stringify(Object.assign({ count: (window.__chat.motion || []).length }, window.__chat)), { headers: { 'Content-Type': 'application/json' } })) : real(u, o); })()"""
 
 
 def world(now: int) -> dict:

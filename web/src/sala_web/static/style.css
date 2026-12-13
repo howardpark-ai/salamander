@@ -455,7 +455,6 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .wait-tab.zero::before { background: var(--text); }
 #chat-strip-wait .wait-tab[data-list="onit"]::before { width: 8px; height: 8px; box-sizing: border-box; background: none; border: 1.5px solid var(--text); }
 #chat-strip-wait .wait-tab-line { min-width: 0; overflow-wrap: anywhere; }
-#chat-strip-wait .wait-latedot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 /* Each tab carries its own chevron after its words: down (a shut list), up on the tab whose list is open. It takes the tab's own text colour (the text colour), so it reads in the light and the dark palette alike. */
 #chat-strip-wait .wait-tab .chev { margin: 0 0 0 2px; color: inherit; border-color: currentColor; }
 #chat-strip-wait .wait-tab[aria-expanded="true"] .chev { transform: translateY(1px) rotate(-135deg); }
@@ -510,9 +509,6 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .back-row.pressable:hover { background: var(--strip-row-hover); }
 #chat-strip-wait .back-row.pressable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #chat-strip-wait .back-state.stuck { color: var(--warn); font-weight: 600; }
-#chat-strip-wait .back-state.answered { color: var(--faint); }
-#chat-strip-wait .back-row.late { --bar: var(--warn); }
-#chat-strip-wait .back-row.red { --bar: var(--waiting); }
 /* TWO ROWS (a grid): row 1 is the item's number (never cut, never wrapped), the "new" tag and what the row says (the since text, the buttons, the state word), all on one baseline and packed to the left; row 2 is the title alone, cut with an ellipsis when it is too long. The arrow of a row that
    can open is at the right end, centred between the two rows. The .wait-subj wrapper spans both rows and is a subgrid, so its number, title and tag sit in the line's own tracks, and what follows them in row 1 (the since text) packs after the tag. */
 #chat-strip-wait .wait-line { display: grid; grid-template-columns: auto auto auto auto minmax(0, 1fr) auto; grid-template-rows: 20px 20px; align-items: baseline; min-width: 0; }
@@ -529,10 +525,7 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .back-row .wait-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #chat-strip-wait .wait { container-type: inline-size; }
 #chat-strip-wait .wait-err:empty { display: none; }
-#chat-strip-wait .wait-meta .late { font-weight: 600; color: var(--warn); }
-#chat-strip-wait .wait-meta .red { font-weight: 600; color: var(--waiting); }
 #chat-strip-wait .wait-meta .wait-exact { color: var(--muted); font-variant-numeric: tabular-nums; }
-#chat-strip-wait .wait-sum { padding-top: 4px; font-size: 12px; font-weight: 600; color: var(--warn); overflow-wrap: anywhere; }
 /* an empty list says so in one line, in the card's own style (the row's fill, border and corner); the words are --muted, pulled 40% to --text so they hold 4.5:1 on the light card too */
 #chat-strip-wait .wait-empty { flex: none; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--strip-row); font-size: 13px; line-height: 20px; color: color-mix(in srgb, var(--text) 40%, var(--muted)); overflow-wrap: anywhere; }
 #chat-strip-wait .wait-empty[hidden] { display: none; }

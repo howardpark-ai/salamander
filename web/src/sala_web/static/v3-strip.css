@@ -8,20 +8,14 @@
 
 html[data-ui="v3"] {
   --v3s-facts: #666561;
-  --v3s-late: #876208;
-  --v3s-red: #b42323;
 }
 @media (prefers-color-scheme: dark) {
   html[data-ui="v3"]:not([data-theme="light"]) {
     --v3s-facts: #a3a29d;
-    --v3s-late: #e3b341;
-    --v3s-red: #ff7b7b;
   }
 }
 html[data-ui="v3"][data-theme="dark"] {
   --v3s-facts: #a3a29d;
-  --v3s-late: #e3b341;
-  --v3s-red: #ff7b7b;
 }
 
 /* the title: a button in the text colour (as the board's own), a link by its cursor and focus ring, no line under it, cut with an ellipsis where it is too long */
@@ -78,10 +72,8 @@ html[data-ui="v3"] #chat-strip-wait .wait-line > .v3-facts {
 html[data-ui="v3"] #chat-strip-wait .v3-facts > .v3-ago { flex: none; font-variant-numeric: tabular-nums; }
 html[data-ui="v3"] #chat-strip-wait .v3-facts > .v3-ago:empty { display: none; }
 
-/* the second list's own since text (app.js draws it) is shown by .v3-ago in the same tone, so it is drawn once; its exact time on a long press stays */
+/* the second list's own since text (app.js draws it) is shown by .v3-ago, so it is drawn once; its exact time on a long press stays */
 html[data-ui="v3"] #chat-strip-wait .back-row .wait-meta > span:not(.wait-exact) { display: none; }
-html[data-ui="v3"] #chat-strip-wait .back-row.late .v3-ago { font-weight: 600; color: var(--v3s-late); }
-html[data-ui="v3"] #chat-strip-wait .back-row.red .v3-ago { font-weight: 600; color: var(--v3s-red); }
 
 /* under a finger (and at a phone's width) the title's row is 44 px high, so the button is a target of that height */
 @media (max-width: 640px), (pointer: coarse) {

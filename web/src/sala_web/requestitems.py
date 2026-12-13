@@ -1,4 +1,4 @@
-"""The items the stackshot server files for hand-off messages, for the chat session's "In progress" panel (stripitems.py draws them).
+"""The items the stackshot server files for hand-off messages, for the chat session's "In progress" panel (panelrows.py draws them).
 
 The server answers `GET <server>/client/requests?done_hours=24` with this machine's token as a bearer (the same token and address files board.py and
 yourmove.py read): {"items": [{board, number, shown, url, title, requested_by, asked_at, mover, state, done_at, outcome, progress, progress_at, message_id,
@@ -36,7 +36,7 @@ TTL = 60.0           # one read a minute, however many pages poll (never longer 
 ERROR_RETRY = 60.0
 TIMEOUT = 3.0
 STALE_MAX = 3 * 3600.0     # a board that does not answer keeps its last good items this long (seconds)
-DONE_HOURS = 24            # an item done within this many hours is still listed (the server's own default; 168 at most)
+DONE_HOURS = 24            # an item done within this many hours is still read (the server's own default; 168 at most): no row, but it tells that a line of the transcript has its item (panelrows.py)
 TEXT_MAX = 300
 MOVER_MAX = 80
 ITEMS_MAX = 200            # no more items than this from one board

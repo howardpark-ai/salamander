@@ -1,4 +1,4 @@
-"""The strip's "In progress" panel is built from the items stackshot files for hand-off messages (`requestitems.py` reads them, `stripitems.py` makes the rows,
+"""The strip's "In progress" panel is built from the items stackshot files for hand-off messages (`requestitems.py` reads them, `panelrows.py` makes the rows,
 `chatpage.assemble` puts them beside the rows computed from the chat's transcript), not only from lines the transcript gives.
 
 The read is `GET /client/requests?done_hours=24` of each board: {"items": [{board, number, shown, url, title, requested_by, asked_at, mover, state ("open" or
@@ -11,8 +11,8 @@ Held here:
   - the cache: the first answer None, then the list; one read per TTL however many pages ask, and the TTL is no longer than an hour; the progress line the
     server changed shows after the next read; the items of two boards each asked at its own address with its own token; a board that fails keeps its last good
     items for a while; nothing but plain text in the state file;
-  - the rows: an open item is a working row with its subject, who holds it and the progress line; an item done inside the window is a finished (closed) row; an
-    item whose reply is already drawn has no row (an answered message has none); a line from the transcript and an item for the same message id show once;
+  - the rows: an open item is a working row with its subject, who holds it and the progress line; an item done inside the window is no row (a finished one leaves at once, it only tells that a
+    line of the transcript has its item); a line from the transcript and an item for the same message id show once;
   - the whole answer of GET /api/chat with the items.
 """
 
@@ -30,9 +30,9 @@ from fake_stackshot import FakeStackshot
 from sala_web import board as B
 from sala_web import chatpage as CP
 from sala_web import itemref as IR
+from sala_web import panelrows as PR
 from sala_web import requestitems as RI
 from sala_web import sessions as S
-from sala_web import stripitems as SI
 from sala_web.app import create_app
 from sala_web.config import Settings
 from test_strip_facts import T0, assistant, peer, say, sent, use, user
@@ -121,7 +121,7 @@ def test_parse_reads_a_non_finite_time_as_no_time_and_the_row_still_draws():
     body = json.loads('{"items": [{"board": "demo", "number": 1, "title": "Check", "state": "done", "asked_at": NaN, "done_at": Infinity, "progress_at": -Infinity}]}')
     [got] = RI.parse(body, "demo")
     assert got["asked_at"] is None and got["done_at"] is None and got["progress_at"] is None
-    [row] = SI.merge([], [], [got], {})
+    [row] = PR.compute([], [], [{**got, "state": "open"}])
     assert row["text"] == "Check" and "at" not in row and "sent" not in row
 
 
@@ -278,8 +278,8 @@ def test_the_state_file_holds_no_token(tmp_path):
 
 # ---------- the rows ----------
 
-def rows_of(items, computed=(), links=(), replies=None):
-    return SI.merge(list(computed), list(links), RI.parse({"items": items}, "demo"), replies or {})
+def rows_of(items, computed=(), links=()):
+    return PR.compute(list(computed), list(links), RI.parse({"items": items}, "demo"))
 
 
 def test_an_open_item_is_a_working_row_with_its_subject_its_holder_and_its_progress():
@@ -294,7 +294,7 @@ def test_one_message_filed_on_two_boards_is_one_row():
     both = (RI.parse({"items": [item(1, board="demo", shown="1")]}, "demo", multi=True)
             + RI.parse({"items": [item(9, board="pier", shown="9", message_id="m-00000001")]}, "pier", multi=True))
     assert [i["id"] for i in both] == ["demo#1", "pier#9"] and both[0]["message_id"] == both[1]["message_id"]
-    assert [r["item"]["id"] for r in SI.merge([], [], both, {})] == ["demo#1"]
+    assert [r["item"]["id"] for r in PR.compute([], [], both)] == ["demo#1"]
 
 
 def test_the_row_of_an_item_of_another_board_carries_its_reference_and_a_home_row_none(tmp_path, monkeypatch):
@@ -303,19 +303,18 @@ def test_the_row_of_an_item_of_another_board_carries_its_reference_and_a_home_ro
     monkeypatch.setenv("SALA_WEB_BOARDS", str(boards))
     both = (RI.parse({"items": [item(1132, board="demo", shown="1132")]}, "demo", multi=True)
             + RI.parse({"items": [item(1132, board="pier", shown="1132", message_id="m-00000002")]}, "pier", multi=True))
-    rows = {r["item"]["id"]: r["item"] for r in SI.merge([], [], both, {})}
+    rows = {r["item"]["id"]: r["item"] for r in PR.compute([], [], both)}
     assert set(rows) == {"demo#1132", "pier#1132"}
     assert rows["pier#1132"]["ref"] == "pier#1132"         # the page reads it on the pier board, never as the home board's 1132
     assert "ref" not in rows["demo#1132"]                  # the home board's own row reads by its number
 
 
-def test_the_closed_row_of_an_item_of_another_board_carries_its_reference_too(tmp_path, monkeypatch):
+def test_an_item_of_another_board_that_is_done_is_no_row_either(tmp_path, monkeypatch):
     boards = tmp_path / "boards.toml"
     boards.write_text('[boards.pier]\nweb = "https://pier.example.test"\n')
     monkeypatch.setenv("SALA_WEB_BOARDS", str(boards))
     [closed] = RI.parse({"items": [done(5, board="pier", shown="5")]}, "pier", multi=True)
-    [row] = SI.merge([], [], [closed], {})
-    assert row["state"] == "closed" and row["item"]["ref"] == "pier#5"
+    assert PR.compute([], [], [closed]) == []
 
 
 def test_an_open_item_with_no_progress_line_is_a_row_with_no_progress():
@@ -323,17 +322,9 @@ def test_an_open_item_with_no_progress_line_is_a_row_with_no_progress():
     assert row["state"] == "working" and "progress" not in row and row["at"] == int(NOW - 3600)
 
 
-def test_an_item_done_inside_the_window_is_a_finished_row():
-    [row] = rows_of([done(5)])
-    assert row["state"] == "closed" and row["text"] == "Check the nightly build 5" and row["at"] == int(NOW - 1200)
-    assert row["progress"] == "the cause is a slow fixture" and row["mover"] == "build-agent"
-
-
-def test_an_item_whose_reply_is_already_drawn_has_no_row():
-    drawn = {"m-00000005": {"replied_at": NOW - 1000, "drawn": True, "drawn_at": NOW - 900}}
-    assert rows_of([done(5)], replies=drawn) == []
-    open_one = {"m-00000004": {"replied_at": NOW - 1000, "drawn": True, "drawn_at": NOW - 900}}
-    assert [r["state"] for r in rows_of([item(4)], replies=open_one)] == ["working"]     # still running: a reply drawn in the middle does not end the row
+def test_an_item_that_is_done_is_no_row_at_once_whatever_the_chat_drew():
+    assert rows_of([done(5)]) == []
+    assert rows_of([done(5), item(4)])[0]["text"] == "Check the nightly build 4" and len(rows_of([done(5), item(4)])) == 1
 
 
 def test_a_line_of_the_transcript_and_an_item_for_the_same_message_show_once():
@@ -360,15 +351,15 @@ def test_a_line_with_no_message_id_is_never_taken_for_an_item():
     assert len(got) == 2
 
 
-def test_the_rows_are_capped_and_a_live_row_is_kept_before_a_finished_one():
-    items = [done(n) for n in range(10, 20)] + [item(1, asked_at=NOW - 99999)]
+def test_the_rows_are_capped_once_newest_first_and_a_done_item_takes_no_place():
+    items = [done(n) for n in range(10, 20)] + [item(1, asked_at=NOW - 99999)] + [item(n, asked_at=NOW - 100 * n) for n in range(30, 40)]
     got = rows_of(items)
-    assert len(got) == SI.ROWS_MAX and any(r["state"] == "working" for r in got)
+    assert len(got) == PR.ROWS_MAX and [r["text"] for r in got] == [f"Check the nightly build {n}" for n in range(30, 38)]
 
 
 def test_no_internal_field_reaches_the_page():
     line = {"text": "x", "state": "open", "why": "", "sent": 1}
-    [row] = SI.merge([line], [(("m-ffffffff",), True)], [], {})
+    [row] = PR.compute([line], [(("m-ffffffff",), True)], [])
     assert row == line
 
 
@@ -384,14 +375,14 @@ def line(text, hours, ids, *, replied=True, only=True):
 
 
 def panel(lines, items):
-    return SI.merge([r for r, _ in lines], [k for _, k in lines], RI.parse({"items": items}, "demo"), {}, now=NOW)
+    return PR.compute([r for r, _ in lines], [k for _, k in lines], RI.parse({"items": items}, "demo"))
 
 
-def test_a_replied_hand_off_line_with_no_open_item_behind_it_is_gone_after_three_hours():
+def test_a_replied_hand_off_line_with_no_open_item_behind_it_is_no_row():
     """The panel as it stood one morning: lines of a chat that were answered while their work went on, and what the board holds for them."""
     lines = [
         line("overnight fixes, did they land", 3.2, ["m-000000a1", "m-000000a2"]),      # one of its two messages filed an item, now done; the other filed none
-        line("picker shows the wrong choices", 1.2, ["m-000000b1"]),                    # young, and the board holds an open follow-up under another message
+        line("picker shows the wrong choices", 1.2, ["m-000000b1"]),                    # answered, and the board holds an open follow-up only under another message
         line("reload button on the bar", 1.2, ["m-000000c1"]),                          # its item is open
         line("merge speed per day", 8.6, ["m-000000d1"]),                               # its item is open
         line("which lane is that about", 9, ["m-000000e1"]),                            # answered long ago, nothing filed
@@ -402,17 +393,19 @@ def test_a_replied_hand_off_line_with_no_open_item_behind_it_is_gone_after_three
     items = [done(1, message_id="m-000000a1", asked_at=NOW - 3.2 * HOUR), item(2, message_id="m-000000b9", asked_at=NOW - 600),
              item(3, message_id="m-000000c1", asked_at=NOW - 1.2 * HOUR), item(4, message_id="m-000000d1", asked_at=NOW - 8.6 * HOUR)]
     got = panel(lines, items)
-    working = sorted(r["text"] for r in got if r["state"] == "working")
-    assert working == sorted(["picker shows the wrong choices", "Check the nightly build 2", "Check the nightly build 3", "Check the nightly build 4",
-                              "still waiting on the peer", "ask the peer and fix the test"])
-    assert not [r for r in got if r["text"] in ("overnight fixes, did they land", "which lane is that about", "search the web for the limit change")]
+    assert sorted(r["text"] for r in got) == sorted(["Check the nightly build 2", "Check the nightly build 3", "Check the nightly build 4",
+                                                     "still waiting on the peer", "ask the peer and fix the test"])
+    assert all(r["state"] == "working" for r in got)
 
 
-def test_a_replied_line_younger_than_three_hours_stays_and_so_does_one_with_an_open_item_for_a_message_it_sent():
-    young = line("young one", 2.9, ["m-000000a1"])
+def test_a_replied_line_with_an_open_item_for_a_message_it_sent_stays():
     held = line("two messages", 9, ["m-000000a1", "m-000000a2"])         # one of its messages has an open item: the board holds it
-    got = panel([young, held], [item(1, message_id="m-000000a2", asked_at=NOW - 9 * HOUR)])
-    assert sorted(r["text"] for r in got) == ["two messages", "young one"]
+    got = panel([held], [item(1, message_id="m-000000a2", asked_at=NOW - 9 * HOUR)])
+    assert [r["text"] for r in got] == ["two messages"]
+
+
+def test_a_young_replied_line_is_no_row_either_there_is_no_clock_in_it():
+    assert panel([line("young one", 0.01, ["m-000000a1"])], []) == []
 
 
 # ---------- the whole answer, from a transcript ----------
@@ -426,6 +419,7 @@ def test_an_item_the_chat_has_no_line_for_is_a_row_of_the_strip(w):
     w.lines(user("h1", 0, "nothing handed off"), assistant("a1", 1, say("Done.")))
     d = doc(w, 60, RI.parse({"items": [item(1, asked_at=T0 - 60, progress_at=T0 - 30)]}, "demo"))
     assert [(r["text"], r["state"], r["mover"]) for r in d["motion"]] == [("Check the nightly build 1", "working", "build-agent")]
+    assert d["count"] == len(d["motion"]) == 1
 
 
 def test_the_chats_own_line_for_a_hand_off_and_its_item_show_once(w):
@@ -435,14 +429,14 @@ def test_the_chats_own_line_for_a_hand_off_and_its_item_show_once(w):
     assert [(r["text"], r["state"]) for r in d["motion"]] == [("Check the nightly build 1", "working")]
 
 
-def test_an_item_done_whose_reply_the_chat_drew_has_no_row_and_one_not_drawn_has_a_finished_row(w):
+def test_an_item_that_is_done_has_no_row_drawn_or_not_and_its_line_does_not_come_back(w):
     turn = message_turn(sent("toolu_M", 2, MID))
     reply = [peer("p", 20, f" · id m-99887766 · re {MID}"), assistant("a3", 21, say("They looked at it."))]
     w.lines(*turn, *reply)
     finished = RI.parse({"items": [done(1, message_id=MID, asked_at=T0, done_at=T0 + 19)]}, "demo")
-    assert [r["state"] for r in doc(w, 30, finished)["motion"]] == ["closed"]                          # written, not drawn yet
-    w.draw("a3", 25)
-    assert doc(w, 40, finished)["motion"] == []                                                       # drawn: answered, no row
+    for d in (doc(w, 30, finished), doc(w, 40, finished)):                                            # the reply written, not drawn yet; then drawn
+        assert d["motion"] == [] and d["count"] == 0
+        w.draw("a3", 25)
 
 
 def test_without_items_the_answer_is_what_it_was(w):
@@ -495,8 +489,8 @@ def test_the_strip_shows_the_items_the_server_lists_and_none_when_it_lists_none(
     app, stack = chat_app
     stack.request_items = [item(2, asked_at=time.time() - 60), done(1, done_at=time.time() - 30, asked_at=time.time() - 120)]
     with TestClient(app) as c:
-        d = chat(c, ["Check the nightly build 2", "Check the nightly build 1"])
-        assert [m["state"] for m in d["motion"]] == ["working", "closed"]
+        d = chat(c, ["Check the nightly build 2"])
+        assert [m["state"] for m in d["motion"]] == ["working"] and d["count"] == 1
         assert [r["query"] for r in stack.requests if r["path"] == "/client/requests"][0] == {"done_hours": "24"}
         stack.request_items = []
         app.state.request_items._swr.expire()
