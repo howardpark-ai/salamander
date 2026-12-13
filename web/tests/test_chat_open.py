@@ -1,8 +1,8 @@
 """A click on a "Reply ready" row (POST /api/chat/open, chatopen.py, chatsuperseded.py, the click-turn exemption of chatcausal / chatturns / stripfacts).
 
 Held here:
-  - the route: the press's guards (origin, content type, body, bad uuid, no chat session, its own rate bucket), the head of the held queue only (409 names the
-    oldest, 404 for a reply not held), a repeat or an already pressed reply is 200 again with no new turn;
+  - the route: the open's guards (origin, content type, body, bad uuid, no chat session, its own rate bucket), the head of the held queue only (409 names the
+    oldest, 404 for a reply not held), a repeat of an open is 200 again with no new turn;
   - with a live session one prompt is queued through the outbox with the fixed id `open-<uuid>` (a second click, even with the superseded log gone, is the same
     outbox entry), the held reply is superseded, the transcript gets no byte from sala, and the next held reply becomes the head;
   - a sleeping, dead or missing session, or a reply that answered nothing: the ready route's body, nothing sent, nothing superseded;
@@ -111,10 +111,10 @@ def test_a_bad_id_is_not_quoted_and_a_sender_is_one_short_line():
 @pytest.fixture
 def w(tmp_path, monkeypatch):
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-such-config"))
-    for d in (CC._MEMO, CC._FACTS, CC._PRESSED, CS._CACHE):
+    for d in (CC._MEMO, CC._FACTS, CS._CACHE):
         d.clear()
     yield W(tmp_path)
-    for d in (CC._MEMO, CC._FACTS, CC._PRESSED, CS._CACHE):
+    for d in (CC._MEMO, CC._FACTS, CS._CACHE):
         d.clear()
 
 
@@ -201,7 +201,7 @@ def test_the_owners_bubble_of_a_click_turn_is_one_short_line():
 @pytest.fixture
 def live(served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
-    for d in (CC._MEMO, CC._FACTS, CC._PRESSED, CS._CACHE):
+    for d in (CC._MEMO, CC._FACTS, CS._CACHE):
         d.clear()
     path = served["settings"].claude_dir / "projects" / TR.project_slug(CWD) / f"{SERVED_SID}.jsonl"
     state = served["settings"].sala_state_dir
@@ -216,7 +216,7 @@ def live(served, monkeypatch):
                               delivery("rA2", t - 5 * MIN, ["i:n1", "i:n2"]), delivery("rB2", t - 4 * MIN, ["i:n2"])], TZ.zone())
     served["put"], served["path"], served["state"] = put, path, state
     yield served
-    for d in (CC._MEMO, CC._FACTS, CC._PRESSED, CS._CACHE):
+    for d in (CC._MEMO, CC._FACTS, CS._CACHE):
         d.clear()
 
 
@@ -259,11 +259,8 @@ def test_a_double_click_with_the_superseded_log_lost_is_still_one_outbox_entry(l
     assert code == 200 and doc["again"] is False and len(outbox(live)) == 1          # same cid: the outbox answers with the entry it has
 
 
-def test_a_pressed_reply_is_again_and_a_reply_not_held_is_404(live):
+def test_a_reply_not_held_is_404(live):
     live["put"](two_rows_held(), drawn=["a3"])
-    CC.press(live["state"], ["rA2"])                                                   # the press log is still read; the route that wrote it is gone
-    code, doc = open_(live)
-    assert code == 200 and doc["again"] is True and outbox(live) == [] and not (live["state"] / CS.FILE).exists()
     code, doc = open_(live, "a3")
     assert code == 404 and doc["ok"] is False and outbox(live) == []
 

@@ -384,7 +384,7 @@ def _row(m, work, ends, replies, drawn, state, background, now, ctx, gone=frozen
 
     if reply is not None:
         chat = ctx()
-        # the strip asks the one decision function with no press and no urgent mark: a pressed or urgent reply is still a ready row until the screen has drawn it
+        # the strip asks the one decision function with no urgent mark: an urgent reply is still a ready row until the screen has drawn it
         said = [DQ.decide(DQ.ReplyFacts(r.get("uuid"), r.get("ts", 0)), chat) for r in after]
         if any(d.reason == DQ.DRAWN for d in said):
             return None         # delivered: the chat-rendered log says the screen drew it, and the row is gone at once

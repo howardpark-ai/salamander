@@ -47,18 +47,17 @@ def boom(ts):
     (R(), DQ.Ctx(), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),                                              # no last message: open
     (R(), DQ.Ctx(last={"by": "human", "ts": 5}, cls=lambda ts: "answer"), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),
     (R(), closed(), (DQ.HOLD, DQ.GATE, DQ.IN_ORDER)),
-    (R(pressed=True), closed(), (DQ.DELIVER, DQ.PRESSED, DQ.IN_ORDER)),
     (R(urgent=True), closed(), (DQ.DELIVER, DQ.URGENT, DQ.IN_ORDER)),
     (R(), DQ.Ctx(last={"by": "reply", "ts": 5}), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),                 # no class function: open
     (R(), DQ.Ctx(last={"by": "reply", "ts": 5}, cls=boom), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),       # a class that raises: open
     (R(), DQ.Ctx(last={"by": "reply", "ts": 5}, cls=lambda ts: None), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),
-    (R(final=False, pressed=True), opened(), (DQ.HOLD, DQ.HOOKS, DQ.IN_ORDER)),                           # hooks hold even a pressed reply
+    (R(final=False, urgent=True), opened(), (DQ.HOLD, DQ.HOOKS, DQ.IN_ORDER)),                            # hooks hold even an urgent reply
     (R(has_words=False), opened(), (DQ.DROP, DQ.NO_WORDS, DQ.IN_ORDER)),
     (R(), opened(drawn=frozenset({"r"})), (DQ.DROP, DQ.DRAWN, DQ.IN_ORDER)),
     (R(uuid=None), opened(drawn=frozenset({"r"})), (DQ.DELIVER, DQ.OPEN_GATE, DQ.IN_ORDER)),
     (R(ts=10), closed(prompt=20), (DQ.HOLD, DQ.GATE, DQ.IN_ORDER)),
     (R(ts=10), DQ.Ctx(last={"by": "human", "ts": 20}, prompt=20), (DQ.DELIVER, DQ.OPEN_GATE, DQ.AFTER_PROMPT)),   # waited: drawn after his message
-    (R(ts=10, pressed=True), closed(prompt=20), (DQ.DELIVER, DQ.PRESSED, DQ.AFTER_PROMPT)),
+    (R(ts=10, urgent=True), closed(prompt=20), (DQ.DELIVER, DQ.URGENT, DQ.AFTER_PROMPT)),
     (R(ts=10), DQ.Ctx(prompt=20, shown=15), (DQ.DROP, DQ.PASSED, DQ.IN_ORDER)),                          # he typed and a newer reply was drawn
     (R(ts=10), DQ.Ctx(prompt=20, shown=5), (DQ.DELIVER, DQ.OPEN_GATE, DQ.AFTER_PROMPT)),                  # the drawn reply is older: not passed
     (R(ts=10), DQ.Ctx(prompt=20), (DQ.DELIVER, DQ.OPEN_GATE, DQ.AFTER_PROMPT)),
@@ -75,9 +74,9 @@ def test_head_is_the_oldest_group_only():
     assert DQ.head([frozenset({"a"}), frozenset({"b"})]) == frozenset({"a"})
 
 
-def test_a_press_is_not_blocked_by_a_closed_gate_but_is_by_the_hooks():
-    assert DQ.decide(R(pressed=True), closed()).kind == DQ.DELIVER
-    assert DQ.decide(R(pressed=True, final=False), closed()).kind == DQ.HOLD
+def test_an_urgent_reply_is_not_blocked_by_a_closed_gate_but_is_by_the_hooks():
+    assert DQ.decide(R(urgent=True), closed()).kind == DQ.DELIVER
+    assert DQ.decide(R(urgent=True, final=False), closed()).kind == DQ.HOLD
 
 
 # ---------- the replay ----------

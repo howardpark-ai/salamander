@@ -61,7 +61,7 @@ def after_his_message_twice():
 
 
 def cold():
-    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED, CTH._MISSED):
+    for c in (CC._MEMO, CC._FACTS, CTH._PINNED, CTH._MISSED):
         c.clear()
 
 
@@ -96,13 +96,9 @@ def test_a_second_reply_after_his_message_that_opens_with_the_mark_is_held_not_d
     assert "rB" not in CC.drawable(w.path, OWNER, w.state)
 
 
-def test_a_press_draws_the_held_marked_reply_and_his_next_message_releases_it_after_that_message(w):
+def test_his_next_message_releases_the_held_marked_reply_after_that_message(w):
     w.lines(*after_his_message())
     w.draw("a3", 22)
-    CC.press(w.state, ["rB"])
-    assert [m["uuid"] for m in page(w, 50)][-1] == "rB"      # a press draws it at the bottom, the mark off
-    (w.state / CC.PRESS_FILE).unlink()
-    cold()
     w.lines(*after_his_message(), user("h3", 50, "thanks"), assistant("a4", 51, say("You are welcome.")))
     assert w.texts()[-3:] == ["thanks", SECOND, "You are welcome."]       # it waited, so it is drawn after his message, never above it
 
