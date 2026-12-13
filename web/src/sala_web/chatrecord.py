@@ -23,6 +23,7 @@ import fcntl
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from . import chatrendered as CR
@@ -210,3 +211,55 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
         if uuid in refs:
             add("seen", "s:" + refs[uuid], ts, "", ref=refs[uuid])
     return sorted(out, key=lambda e: e["ts"])
+
+
+def replay(evs: list[dict], zone=None) -> str:
+    """The events as text, one line each (time, kind, id, the first 60 characters of the text), then what is still owed, computed from them."""
+    rows = []
+    for e in evs:
+        when = datetime.datetime.fromtimestamp(e["ts"] / 1000, zone) if zone else datetime.datetime.fromtimestamp(e["ts"] / 1000)
+        text = " ".join(str(e.get("text") or "").split())[:60]
+        rows.append(f"{when:%H:%M:%S}  {e['kind']:<8}  {e['id']}  {text}".rstrip())
+    rows.append(f"{len(evs)} events; {len(unfulfilled_prompts(evs))} unfulfilled prompts; {len(unaddressed_inbox(evs))} unaddressed inbox items")
+    return "\n".join(rows)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """`python -m sala_web.chatrecord replay [DAY]` prints the record of a day (default: today). `backfill --transcript FILE` prints the
+    events the last seven days would give and writes none; `--write` appends them. `--root DIR` names the state directory (default: sala's)."""
+    import argparse
+    import time
+
+    from . import tz as TZ
+    from .config import Settings
+
+    ap = argparse.ArgumentParser(prog="python -m sala_web.chatrecord", description=main.__doc__)
+    ap.add_argument("--root", type=Path, help="sala's state directory (default: the configured one)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    rp = sub.add_parser("replay", help="print one day of the record")
+    rp.add_argument("day", nargs="?", help="YYYY-MM-DD (default: today)")
+    bp = sub.add_parser("backfill", help="build the last seven days from a transcript and the delivered log")
+    bp.add_argument("--transcript", type=Path, required=True)
+    bp.add_argument("--write", action="store_true", help="append the events to the record (default: only print them)")
+    a = ap.parse_args(argv)
+    root = a.root or Settings().sala_state_dir
+    zone = TZ.zone()
+    now_ms = int(time.time() * 1000)
+    if a.cmd == "replay":
+        day = a.day or day_of(now_ms, zone)
+        try:
+            print(replay(events(root, day), zone))
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 2
+        return 0
+    logs = [root / (CR.LOG_NAME + ".1"), root / CR.LOG_NAME]
+    got = backfill(a.transcript, logs, now_ms)
+    print(replay(got, zone))
+    if a.write:
+        print(f"wrote {append(root, got, zone)} new events")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
