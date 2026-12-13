@@ -64,6 +64,7 @@ import time
 from pathlib import Path
 
 from . import chatkeep as CK
+from . import chatsuperseded as CS
 from . import chatturns as CT
 from . import deliveryqueue as DQ
 from . import readyauto as RA
@@ -108,14 +109,17 @@ def _candidates(t: CT.Turn, end: float) -> frozenset:
                      if r.get("text") and r.get("uuid") and isinstance(r.get("ts"), int) and r["ts"] / 1000 >= end and not CK.is_stub(CT.unlabeled(r["text"])))
 
 
-def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset()) -> tuple[frozenset, list]:
+def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset(),
+                superseded: frozenset = frozenset()) -> tuple[frozenset, list]:
     """(the uuids of the replies of `turns` the causal rule draws (the module text), the groups still held at the end of `turns`, each the uuids of one turn's
     held replies, oldest first). `facts`: the strip's facts (stripsource.visible applied by the caller); `digest`: stripproject.digests(facts) (computed when not
     given); `pressed`: the uuids the owner pressed: a group with one of them draws at once, whatever the gate says. Turns in file order. Every hold and release
     is deliveryqueue.decide's: a held reply is asked about again at the next turn of the owner's, and one that waited is drawn AFTER that turn (`Drawn.late` maps
     its uuid to the uuid of the turn of the owner's that released it), never above it. Every question is asked on the facts as of its turn: what the screen has drawn
     (`facts["drawn"]`, read for the whole transcript) is not given to `decide`, since a reply the screen drew below the owner's message (it waited) must stay below it
-    on the next read, not fall back to its place in the file."""
+    on the next read, not fall back to its place in the file. `superseded`: the uuids of the replies a click on their ready row replaced (chatsuperseded.py): such a
+    reply is neither held nor drawn by this rule, whatever the gate says. The turn a click typed (`chatturns.is_click`) is no message of the owner's here: it
+    releases no held reply and does not move `prompt`, and it is passed over as the chat's last message; its replies draw by rule 1, as the replies of any turn he started."""
     digest = SP.digests(facts, float("inf")) if digest is None else digest
     cls = _class_fn(facts)
     mark = CT._mark_re(owner)
@@ -125,6 +129,8 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
     stamp: dict = {}          # uuid -> when the held reply was written
     prompt = None             # when the owner's newest message so far was written
     for i, t in enumerate(turns):
+        if t.by == "human" and _click_turn(t):
+            continue              # a click on a ready row asked for a fresh answer: it opens no gate and releases nothing (its replies draw by rule 1, `drawable_from`)
         if t.by == "human":
             prompt = t.start_ts if t.start_ts is not None else prompt
             ctx = DQ.Ctx({"by": "human", "ts": t.start_ts}, cls, prompt)       # his message opens the gate: what waited is asked about again
@@ -144,11 +150,12 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
                             and CT.says(mark, CT.unlabeled(r["text"])))
         else:
             got = _candidates(t, end)
+        got = got - superseded
         if not got:
             continue
         press = not got.isdisjoint(pressed)
         try:
-            last = None if press else CT.last_message(turns[:i], owner, None, CT.Drawn(out, frozenset().union(*held)))      # a reply still held is no message
+            last = None if press else CT.last_message(turns[:i], owner, CT.is_click, CT.Drawn(out, frozenset().union(*held)))      # a reply still held is no message
         except Exception:
             last = None           # an unreadable last message leaves the gate open
         ctx = DQ.Ctx(last, cls, prompt)
@@ -169,6 +176,13 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
     return CT.Drawn(out, frozenset().union(*held), late), held
 
 
+def _click_turn(t) -> bool:
+    """Whether human turn `t` is only a click's turn: its first message is a click's and no later message of the turn is a person's own."""
+    if not isinstance(t.user, dict) or not CT.is_click(t.user.get("text") or ""):
+        return False
+    return all(not isinstance(r.get("extra_user"), dict) or CT.is_click(r["extra_user"].get("text") or "") for r in t.replies)
+
+
 def drawable_from(turns: list, owner: str, out: frozenset) -> frozenset:
     """The uuids of the replies of `turns` the chat draws by any rule of the module text, whatever the gate: the replies of a turn the owner started (rule 1) or a
     scheduled one and the ones that open with the owner's mark and say something after it (rule 2), whether or not they sit in a thread page, plus `out` (rule 3,
@@ -186,9 +200,9 @@ def drawable_from(turns: list, owner: str, out: frozenset) -> frozenset:
     return frozenset(got)
 
 
-def draws_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset()) -> frozenset:
+def draws_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset(), superseded: frozenset = frozenset()) -> frozenset:
     """The uuids of the replies of `turns` the causal rule draws (`groups_from`)."""
-    return groups_from(turns, facts, owner, digest, pressed)[0]
+    return groups_from(turns, facts, owner, digest, pressed, superseded)[0]
 
 
 def _turns(path, size: int, since: float) -> list:
@@ -208,7 +222,7 @@ def _whole(size: int, floor: int | None, since: float) -> bool:
     return size <= CT.WINDOW_FIRST or (size <= CT.WINDOW_CAP and (floor is None or floor / 1000 > since))
 
 
-def compute(path, size: int, owner: str, now: float, cache: dict, pressed: frozenset = frozenset()) -> tuple[frozenset, list, frozenset]:
+def compute(path, size: int, owner: str, now: float, cache: dict, pressed: frozenset = frozenset(), superseded: frozenset = frozenset()) -> tuple[frozenset, list, frozenset]:
     """(the set, the groups still held, the replies drawable by any rule: `drawable_from`) for the transcript at `path` (`size` bytes): the causal rule over its last
     day. Raises on a read error (`draw` catches it)."""
     since = now - DAY
@@ -218,7 +232,7 @@ def compute(path, size: int, owner: str, now: float, cache: dict, pressed: froze
     digest = SP.digests(facts, float("inf"))
     if turns is None or not _whole(tsize, floor, since):
         turns = _turns(path, size, since)
-    out, held = groups_from(turns, facts, owner, digest, pressed)
+    out, held = groups_from(turns, facts, owner, digest, pressed, superseded)
     return out, held, drawable_from(turns, owner, out)
 
 
@@ -306,14 +320,15 @@ def _state(path, owner: str, state_dir, now: float | None) -> tuple[frozenset, l
     except OSError:
         return frozenset(), [], frozenset()
     stamp, ids = _pressed(state_dir)
-    key = (str(path), st.st_size, st.st_mtime_ns, owner, stamp)
+    gone_stamp, gone = CS.read(state_dir)
+    key = (str(path), st.st_size, st.st_mtime_ns, owner, stamp, gone_stamp)
     with _LOCK:
         hit = _MEMO.get(key)
         if hit is not None:
             return hit
         t = time.time() if now is None else now
         try:
-            out = compute(path, st.st_size, owner, t, _FACTS, ids)
+            out = compute(path, st.st_size, owner, t, _FACTS, ids, gone)
             _trim(_FACTS, str(path))
         except Exception as ex:
             if t - _logged[0] >= LOG_EVERY or t < _logged[0]:

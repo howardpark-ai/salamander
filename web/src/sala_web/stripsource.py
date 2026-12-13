@@ -42,6 +42,7 @@ import contextlib
 import logging
 from pathlib import Path
 
+from . import chatsuperseded as CS
 from . import panelrows as PR
 from . import stripfacts as SF
 from . import stripproject as SP
@@ -99,7 +100,9 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
         with (facts_lock if facts_lock is not None else contextlib.nullcontext()):
             facts = gather(path, state_dir, sess, now, fc, shared, "drawn-strip" if shared else "drawn")
             t, d = fc.get(("t", str(path))), fc.get("drawn-strip" if shared else "drawn")
-        key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET))
+        gone_stamp, gone = CS.read(state_dir)      # the replies a click on their ready row superseded: their rows are closed (stripproject._row)
+        facts["superseded"] = gone
+        key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET), gone_stamp)
         memo = cache.setdefault("memo", {})
         if key not in memo:
             projected = SP.project(visible(facts), now)

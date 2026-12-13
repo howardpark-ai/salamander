@@ -43,6 +43,8 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
+from . import chatturns as CT
+
 HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED = "held", "typing", "queued", "delivered", "withdrawn", "failed"
 STATES = (HELD, TYPING, QUEUED, DELIVERED, WITHDRAWN, FAILED)
 ACTIVE = (HELD, TYPING)        # the states sala still owns
@@ -300,6 +302,8 @@ def ready_tap_short(text: str) -> str | None:
     """What the owner sees of a tap's turn: `↩ <reference> <line>` (no reference part when the turn names none), `↩ ready` when the line is empty or the
     turn is only the tag. None when `text` is no tap's turn (it does not start with READY_TAP). The turn itself is never changed: this is the view
     of it (tap_view), the same text static/waiting.js readyTapShort makes."""
+    if CT.is_click(text):
+        return TAP_MARK + " " + READY_WORD      # the turn a click on a ready row types (chatopen.py): the owner sees a short line, never the prompt
     if not text.startswith(READY_TAP):
         return None
     p = _ready_parts(text)
@@ -310,7 +314,7 @@ def ready_tap_short(text: str) -> str | None:
 
 
 def _is_tap_block(b: dict) -> bool:
-    return b.get("kind") == "text" and isinstance(b.get("text"), str) and b["text"].startswith(READY_TAP)
+    return b.get("kind") == "text" and isinstance(b.get("text"), str) and (b["text"].startswith(READY_TAP) or CT.is_click(b["text"]))
 
 
 def tap_view(msgs: list[dict]) -> list[dict]:

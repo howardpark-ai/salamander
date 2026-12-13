@@ -1,7 +1,7 @@
-"""The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/thread, POST /api/chat/rendered, POST /api/chat/press and GET /api/chat/ready.
+"""The chat routes, moved out of app.py's create_app: GET /api/chat, GET /api/chat/thread, POST /api/chat/rendered, POST /api/chat/press, POST /api/chat/open and GET /api/chat/ready.
 
-`routes(st, settings, live_and_sleeping, chat_doc)` takes the shared state as `st`. `live_and_sleeping` and `chat_doc` are helpers of create_app that stay
-there. The handlers moved word for word; the route order in create_app is unchanged (app.py splats this list where the three Route lines were).
+`routes(st, settings, live_and_sleeping, chat_doc, enqueue)` takes the shared state as `st`. `live_and_sleeping`, `chat_doc` and `enqueue` (the outbox helper the typed
+prompt route uses) are helpers of create_app that stay there. The handlers moved word for word; the route order in create_app is unchanged (app.py splats this list where the three Route lines were).
 """
 
 from __future__ import annotations
@@ -16,12 +16,15 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from . import chatcausal as CC
+from . import chatopen as CO
 from . import chatrecord as CREC
+from . import chatsuperseded as CS
 from . import deliveryqueue as DQ
 from . import chatrendered as RN
 from . import chatthread as CTH
 from . import stripsource as SS
 from . import transcript as TR
+from . import tmuxio as T
 from . import tz as TZ
 from .appconst import TAIL_N
 from .apphelpers import _cross_origin, _err
@@ -32,7 +35,7 @@ REPLY_IDS_MAX = 60
 _MESSAGE_ID = re.compile(r"m-[0-9a-f]{8}")
 
 
-def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
+def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
     async def api_chat(request: Request) -> Response:
         # what the chat session's entry and strip show, in one answer (chatpage.assemble): read-only. The session is the one SALA_CHAT_SESSION names, found by name
         # among the live and sleeping sessions; the strip's list is stackshot's whole Your move read (yourmove.py, cached, read in the background), else the shared board cache's feed (the same read as /api/board/items), never a second round
@@ -123,6 +126,74 @@ def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
             return _err(500, "the press could not be written")
         return JSONResponse(doc, status_code=code, headers={"Cache-Control": "no-store"})
 
+    async def api_chat_open(request: Request) -> Response:
+        # a click on the head "Reply ready" row (chatopen.py): the chat session is asked to write the answer fresh from the chat record. With a live session one prompt is
+        # typed through the outbox (the typed-prompt route's helper, one turn for one reply: the cid is fixed) and the held reply is superseded (chatsuperseded.py); with a
+        # sleeping, dead or missing session nothing is sent or superseded and the answer is the ready route's body, for the page to draw. Same guards as the press.
+        if _cross_origin(request):
+            return _err(403, "cross-origin request refused")
+        if (request.headers.get("content-type") or "").split(";")[0].strip().lower() != "application/json":
+            return _err(415, "chat/open takes application/json")
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > 4096:
+                return _err(413, "body too large")
+        try:
+            body = json.loads(raw)
+        except (ValueError, RecursionError):
+            return _err(400, "body must be JSON")
+        uuid = body.get("uuid") if isinstance(body, dict) else None
+        if not isinstance(uuid, str) or not RN.ID_RE.fullmatch(uuid):
+            return _err(400, "uuid is the id of the held reply")
+        name = chat_session()
+        if not name:
+            return _err(404, "no chat session is set")
+        if not st.open_rate.take():
+            return _err(429, "too many opens; try again in a minute")
+        rows = await run_in_threadpool(live_and_sleeping)
+        sess = next((x for x in rows if x.name == chat_session()), None)
+        live = sess is not None and not sess.sleeping and bool(sess.pid)      # a sleeping session counts as none: the outbox would hold the prompt "asleep" for hours
+        path = TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
+        owner = owner_name()
+        state_dir = settings.sala_state_dir
+
+        def check() -> tuple[int, dict] | dict:
+            if uuid in CS.uuids(state_dir) or uuid in CC.pressed(state_dir):
+                return 200, {"ok": True, "again": True, "opened": uuid}      # opened or pressed already: no new turn
+            first = frozenset()
+            if sess is not None:      # a session that is not listed at all has no transcript to read the queue from: the original is still given back
+                queue = CC.held(path, owner, state_dir)
+                first = DQ.head(queue)
+                if not any(uuid in g for g in queue):
+                    return 404, {"ok": False, "error": "that reply is not held (it was drawn, or it never was)"}
+                if uuid not in first:
+                    return 409, {"ok": False, "error": "an older reply is held first", "oldest": sorted(first)[0]}
+            items = CREC.ready_items(state_dir, uuid, int(time.time() * 1000), zone=TZ.zone())
+            if items is None:
+                return 404, {"ok": False, "error": "no such reply"}
+            if not live or not items:      # no live session, or nothing the reply answered: the original is given back, nothing is sent and nothing superseded
+                return 200, {"uuid": uuid, "items": items, "no_addresses": not items, "session": live}
+            return {"first": sorted(first), "items": items}
+
+        try:
+            got = await run_in_threadpool(check)
+        except OSError:
+            return _err(500, "the chat record could not be read")
+        if isinstance(got, tuple):
+            return JSONResponse(got[1], status_code=got[0], headers={"Cache-Control": "no-store"})
+        try:
+            text = CO.build(uuid, got["items"], int(time.time() * 1000), TZ.zone())
+            view = await enqueue(name, sess, text, [], "open-" + uuid)
+        except T.TmuxError as e:
+            return _err(502, f"tmux failed: {e}")
+        try:
+            await run_in_threadpool(lambda: CS.add(state_dir, got["first"]))
+        except OSError:
+            return _err(500, "the click could not be written")
+        message = {"state": view.get("state"), "id": view.get("id")} if isinstance(view, dict) else None
+        return JSONResponse({"ok": True, "again": False, "opened": uuid, "message": message}, headers={"Cache-Control": "no-store"})
+
     async def api_chat_ready(request: Request) -> Response:
         # what a "Reply ready" row's reply answered, read from the chat record (chatrecord.ready_items): read-only, nothing is sent and nothing is written. The
         # record's text is returned as data (the page sets it as text). The session is the configured one; `session` says whether it exists now (a sleeping or
@@ -203,5 +274,6 @@ def routes(st, settings, live_and_sleeping, chat_doc) -> list[Route]:
         Route("/api/chat/thread", api_chat_thread),
         Route("/api/chat/rendered", api_chat_rendered, methods=["POST"]),
         Route("/api/chat/press", api_chat_press, methods=["POST"]),
+        Route("/api/chat/open", api_chat_open, methods=["POST"]),
         Route("/api/chat/ready", api_chat_ready, methods=["GET"]),
     ]

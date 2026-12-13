@@ -109,6 +109,7 @@ class AppState:
         self.chat_cache: dict = {}
         self.rendered_rate = RN.Rate()
         self.press_rate = RN.Rate()
+        self.open_rate = RN.Rate()
         self.schedules = SCH.SchedulesCache()
         self.search_gate = asyncio.Semaphore(search_parallel)
         self.keylog = KL.KeyLog(settings.state_dir / KL.FILE_NAME)

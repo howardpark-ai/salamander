@@ -1,0 +1,88 @@
+"""The replies a click on a "Reply ready" row superseded (POST /api/chat/open, chatopen.py).
+
+A click asks the chat session to write the answer fresh from the chat record. The held reply the row named is then superseded: it leaves the held queue
+(chatcausal.groups_from), its row closes (stripproject) and it is never drawn, neither before nor after the fresh one. The set is a small log in sala's state
+directory, written when the click is accepted with a live session: <sala state>/chat-superseded.log, one JSON line each, {"t": epoch seconds, "uuids": [...]},
+under an exclusive lock (chat-superseded.lock), written whole to a temp file and renamed (the press log's conventions, chatcausal.press). Mode 600, never past
+CAP bytes: a write that would pass it keeps the newest half. Only a click writes it; every reader takes the set (`uuids`) and the file's stamp (`stamp`: it
+changes when a line is written, a key for what depends on the set). A missing or unreadable file is the empty set. Standard library only (stripsource imports it).
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import time
+from pathlib import Path
+
+FILE = "chat-superseded.log"
+LOCK = "chat-superseded.lock"
+CAP = 64 * 1024
+
+_CACHE: dict = {}          # state dir -> (the file's stamp, the uuids it holds)
+
+
+def read(state_dir) -> tuple:
+    if state_dir is None:
+        return None, frozenset()
+    f = Path(state_dir) / FILE
+    try:
+        st = f.stat()
+    except OSError:
+        return None, frozenset()
+    stamp = (st.st_size, st.st_mtime_ns, st.st_ino)
+    hit = _CACHE.get(str(state_dir))
+    if hit is not None and hit[0] == stamp:
+        return hit
+    ids: set = set()
+    try:
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and isinstance(d.get("uuids"), list):
+                    ids.update(u for u in d["uuids"] if isinstance(u, str))
+    except OSError:
+        return None, frozenset()
+    if len(_CACHE) >= 8:
+        _CACHE.clear()
+    _CACHE[str(state_dir)] = got = (stamp, frozenset(ids))
+    return got
+
+
+def stamp(state_dir):
+    """The log's stamp (None for no file): it changes when a line is written."""
+    return read(state_dir)[0]
+
+
+def uuids(state_dir) -> frozenset:
+    """The uuids of the replies a click superseded."""
+    return read(state_dir)[1]
+
+
+def add(state_dir, replies, now: float | None = None) -> None:
+    """Appends one line: the replies of one held group, superseded together. Raises OSError when the file cannot be written (the route answers 500)."""
+    root = Path(state_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    line = json.dumps({"t": int(time.time() if now is None else now), "uuids": sorted(replies)}) + "\n"
+    lock = os.open(root / LOCK, os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        f = root / FILE
+        try:
+            old = f.read_bytes()
+        except OSError:
+            old = b""
+        if len(old) + len(line) > CAP:
+            keep = old[len(old) // 2:]
+            old = keep[keep.find(b"\n") + 1:] if b"\n" in keep else b""
+        tmp = root / (FILE + f".{os.getpid()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(old + line.encode("utf-8"))
+        os.replace(tmp, f)
+    finally:
+        os.close(lock)

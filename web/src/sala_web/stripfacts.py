@@ -273,7 +273,8 @@ class _Walk:
             if e["by"] == "human":
                 if not (self.is_open and self.cur):
                     self.cur, self.is_open = e["uuid"], True
-                f["messages"].append({"id": e["uuid"], "ts": ts, "text": e["text"], "turn": self.cur})
+                if not CT.is_click(e["text"]):     # a click on a ready row (chatturns.is_click) is no message of his: no row of its own, and it moves nobody's gate
+                    f["messages"].append({"id": e["uuid"], "ts": ts, "text": e["text"], "turn": self.cur})
                 continue
             if e.get("cont") and self.cur and not self.is_open:
                 self.is_open = True          # a hook's follow-up: the same turn goes on
