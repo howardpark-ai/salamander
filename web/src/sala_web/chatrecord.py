@@ -51,6 +51,11 @@ def event(kind: str, ident: str, ts: int, text: str = "", **extra) -> dict:
     return {"id": ident, "kind": kind, "ts": ts, "text": str(text)[:TEXT_MAX], **extra}
 
 
+def uuid_of(ident: str) -> str:
+    """The transcript uuid in an event id (`p:<uuid>`, `i:<uuid>`, `d:<uuid>`); an id with no prefix is the uuid itself."""
+    return ident.split(":", 1)[1] if ":" in ident else ident
+
+
 def day_of(ts_ms: int, zone=None) -> str:
     """The day (YYYY-MM-DD) of `ts_ms` in `zone`."""
     t = datetime.datetime.fromtimestamp(ts_ms / 1000, zone) if zone else datetime.datetime.fromtimestamp(ts_ms / 1000)
@@ -180,6 +185,7 @@ def delivery_event(d: dict, to: str, known: "set[str] | frozenset[str] | None" =
 
 
 PENDING_DAYS = 7
+PENDING_DAYS_MAX = 3650
 PENDING_TEXT_MAX = 800     # characters of an item's text `pending` gives (the event keeps up to TEXT_MAX)
 
 
@@ -240,8 +246,8 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
     def add(kind: str, ident: str, ts: int | None, text: str, **extra) -> str | None:
         if not ts or ts < cutoff or not ident:
             return None
-        if kind in ("prompt", "inbox_in") and sent_at.get(ident[2:]) not in (None, ts):
-            extra["sent"] = sent_at[ident[2:]]
+        if kind in ("prompt", "inbox_in") and sent_at.get(uuid_of(ident)) not in (None, ts):
+            extra["sent"] = sent_at[uuid_of(ident)]
         try:
             out.append(event(kind, ident, ts, text, **extra))
         except ValueError:
@@ -313,9 +319,15 @@ def main(argv: list[str] | None = None, now_ms: int | None = None) -> int:
     a = ap.parse_args(argv)
     root = a.root or Settings().sala_state_dir
     zone = TZ.zone()
-    now_ms = now_ms or int(time.time() * 1000)
+    now_ms = now_ms if now_ms is not None else int(time.time() * 1000)
     if a.cmd == "pending":
-        now = a.now or now_ms
+        if not 1 <= a.days <= PENDING_DAYS_MAX:
+            print(f"pending: --days must be from 1 to {PENDING_DAYS_MAX}", file=sys.stderr)
+            return 2
+        if a.now is not None and a.now < 0:
+            print("pending: --now must be 0 or more (epoch milliseconds)", file=sys.stderr)
+            return 2
+        now = a.now if a.now is not None else now_ms
         print(json.dumps({"now_ms": now, "items": pending(root, now, a.days, zone)}, ensure_ascii=False))
         return 0
     if a.cmd == "replay":

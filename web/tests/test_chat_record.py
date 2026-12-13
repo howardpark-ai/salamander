@@ -257,6 +257,24 @@ def test_the_pending_verb_prints_json(tmp_path, capsys):
     assert out["now_ms"] == at(2) and [i["id"] for i in out["items"]] == ["i:a"] and out["items"][0]["age_s"] == 60
 
 
+@pytest.mark.parametrize("args", [["--days", "0"], ["--days", "-3"], ["--days", "3651"], ["--now", "-1"]])
+def test_the_pending_verb_refuses_a_range_it_cannot_use_in_one_line_and_exit_2(tmp_path, capsys, args):
+    assert RC.main(["--root", str(tmp_path), "pending", *args]) == 2
+    cap = capsys.readouterr()
+    assert cap.out == "" and len(cap.err.strip().splitlines()) == 1 and cap.err.startswith("pending: ")
+
+
+def test_the_pending_verb_takes_now_zero_and_the_edges_of_days_as_given(tmp_path, capsys):
+    assert RC.main(["--root", str(tmp_path), "pending", "--now", "0", "--days", "3650"], now_ms=at(2)) == 0
+    assert json.loads(capsys.readouterr().out)["now_ms"] == 0
+    assert RC.main(["--root", str(tmp_path), "pending", "--days", "1"], now_ms=at(2)) == 0
+    assert json.loads(capsys.readouterr().out)["now_ms"] == at(2)
+
+
+def test_the_transcript_id_of_an_event_id_does_not_assume_a_prefix_length():
+    assert RC.uuid_of("p:abc") == "abc" and RC.uuid_of("abc") == "abc" and RC.uuid_of("i:a:b") == "a:b"
+
+
 # ── parse_addressed ──────────────────────────────────────────────────────────
 @pytest.mark.parametrize("text, want", [
     ("Done.\n<!-- addressed: i:u1 -->", ["i:u1"]),
@@ -311,3 +329,13 @@ def test_the_reply_event_is_one_shape_with_or_without_a_marker():
     assert (plain["to"], plain["addresses"], plain["text"]) == ("human", [], "Done.")
     assert (marked["to"], marked["addresses"], marked["text"]) == ("peer", ["i:x"], "Done.")
     assert RC.delivery_event(reply("a3", "x", at(3)), "peer")["id"] == "d:a3"
+
+
+def test_a_sent_time_is_found_for_the_events_of_a_line_whatever_its_id_looks_like(tmp_path):
+    q = {"type": "attachment", "uuid": "xy", "timestamp": iso(at(1)),
+         "attachment": {"type": "queued_command", "prompt": "a note", "origin": {"kind": "peer"}, "isMeta": True, "delivery_id": "dlv"}}
+    took = {"type": "queue-operation", "operation": "remove", "reason": "absorbed_mid_turn", "deliveryId": "dlv", "timestamp": iso(at(5))}
+    t = tmp_path / "t.jsonl"
+    t.write_text("".join(json.dumps(d) + "\n" for d in [took, q]))
+    got = {e["id"]: e for e in RC.backfill(t, [], NOW + DAY)}
+    assert got["i:xy"]["sent"] == at(1)
