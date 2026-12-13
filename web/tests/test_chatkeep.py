@@ -527,5 +527,27 @@ def test_a_held_reply_that_is_only_the_marker_is_dropped_in_the_plain_read():
 
 
 def test_the_text_the_other_surfaces_read_has_no_marker():
-    assert CT.unlabeled("[answer] Done.\n" + MARK) == "Done."
+    assert CT.unlabeled(CT.reply_of(assistant("[answer] Done.\n" + MARK, 1), True)["text"]) == "Done."
     assert CT.unlabeled("Plain words.") == "Plain words."
+    assert CT.reply_of(assistant(MARK, 1), True)["text"] == ""
+
+
+def test_a_marker_the_cap_falls_in_leaves_no_part_of_it_on_any_surface():
+    for pad in range(0, len(MARK) + 2):
+        text = "w" * (CT.TEXT_MAX - pad) + "\n" + MARK
+        got = CT.reply_of(assistant(text, 1), True)["text"]
+        assert "<!--" not in got and "addressed" not in got and got == "w" * (CT.TEXT_MAX - pad)
+
+
+TWO = "<!-- addressed: i:a -->\n<!-- addressed: i:b -->"
+
+
+def test_two_trailing_markers_lose_only_the_last_in_every_view(tmp_path):
+    from sala_web import chatrecord as RC
+    assert RC.parse_addressed("Done.\n" + TWO) == ["i:b"]
+    assert CT.reply_of(assistant("Done.\n" + TWO, 1), True)["text"] == "Done.\n<!-- addressed: i:a -->"
+    assert shown_reply(tmp_path, "Done.\n" + TWO) == "Done.\n<!-- addressed: i:a -->"
+    p = tmp_path / f"{SID}.jsonl"
+    write(p, [human("Any news?", 1), assistant("Done.\n" + TWO, 2)])
+    msgs, _c, _e, _kp = CK.read_tail_page(p, SID, OWNER, 10_000, plain=True)
+    assert texts(msgs[-1]) == "Done.\n<!-- addressed: i:a -->"

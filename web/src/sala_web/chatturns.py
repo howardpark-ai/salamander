@@ -382,7 +382,9 @@ def split_label(text: str) -> tuple[str | None, str]:
 
 
 # THE ADDRESSED MARKER. A reply may end with `<!-- addressed: i:<id>,i:<id> -->` (chatrecord.parse_addressed reads it): the inbox items it answered. Only the very
-# end of the reply counts, trailing whitespace allowed. It is a note for the record and never displayed: strip_addressed takes it off.
+# end of the reply counts, trailing whitespace allowed. It is a note for the record and never displayed: strip_addressed takes it off, once, in the place
+# where the text enters a surface: reply_of, on the whole reply before it cuts it to TEXT_MAX (a marker the cut falls in never leaves a partial one), and
+# chatkeep for the blocks it shows. A reply that ends in two markers loses the last (the one parse_addressed reads); the other stays text.
 _ADDRESSED_ID = r"i:[A-Za-z0-9][A-Za-z0-9._-]{0,150}"
 ADDRESSED_TAIL = re.compile(r"<!--[ \t]*addressed:[ \t]*(" + _ADDRESSED_ID + r"(?:[ \t]*,[ \t]*" + _ADDRESSED_ID + r")*)[ \t]*-->\s*\Z")
 
@@ -400,8 +402,8 @@ def strip_addressed(text: str) -> str:
 
 
 def unlabeled(text: str) -> str:
-    """`text` as the chat shows it: the reply-class label and a trailing addressed marker taken off."""
-    return strip_addressed(split_label(text)[1])
+    """`text` as the chat shows it: the reply-class label taken off. (The addressed marker is off already: reply_of took it, once.)"""
+    return split_label(text)[1]
 
 
 def label_of(turn: "Turn") -> str | None:
@@ -411,7 +413,8 @@ def label_of(turn: "Turn") -> str | None:
 
 
 def reply_of(d: dict, strict: bool) -> dict | None:
-    """{"text", "ts", "uuid"} when an assistant line is a final reply (module docstring, TURNS), else None."""
+    """{"text", "ts", "uuid"} when an assistant line is a final reply (module docstring, TURNS), else None. `text` has no trailing addressed marker, and
+    is "" for a reply that was only the marker."""
     if d.get("type") != "assistant" or d.get("isSidechain") or d.get("isMeta"):
         return None
     msg = d.get("message")
@@ -424,7 +427,7 @@ def reply_of(d: dict, strict: bool) -> dict | None:
     text = text.strip()
     if not text:
         return None
-    return {"text": text[:TEXT_MAX], "ts": _ms(d.get("timestamp")), "uuid": d.get("uuid") or ""}
+    return {"text": strip_addressed(text)[:TEXT_MAX], "ts": _ms(d.get("timestamp")), "uuid": d.get("uuid") or ""}
 
 
 class Turn:
