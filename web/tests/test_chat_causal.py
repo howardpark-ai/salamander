@@ -1,15 +1,15 @@
 """The causal visibility rule of the chat (`chatcausal.py`, `stripproject.digests`, `chatturns.last_message`, `chatkeep.Keeper`,
-`chatthread.Selector`, `chatunread`, `readyauto.last_is_open`), on made-up transcripts under tmp_path, read through the thread's own answer (`chatthread.answer`).
+`chatthread.Selector`, `chatunread`, `deliveryqueue.decide`), on made-up transcripts under tmp_path, read through the thread's own answer (`chatthread.answer`).
 
 Held here, as a table of transcripts:
   - a turn the owner started draws its reply;
   - a turn a background task's notice started draws its reply once when it digests an open row's notice, and the row closes once the screen has drawn it;
     a reply to a notice that lands before the row's other work has ended, or that names no launched work, stays hidden (no row, a kept line as before);
   - a scheduled turn draws, a peer reply that ends a stackshot message of the owner's draws;
-  - the answer gate: a digesting reply that comes while the chat's last message is an answer is HELD (it shows as an "deliver-now" row with no tap), and draws, in place,
-    when the owner's next message opens the gate; one that comes after a pre-answer or the owner's message draws at once;
+  - the answer gate: a digesting reply that comes while the chat's last message is an answer is HELD (it shows as an "deliver-now" row with no tap), and draws AFTER
+    the owner's next message, which opens the gate (never above it, test_delivery_queue.py); one that comes after a pre-answer or the owner's message draws at once;
   - `[for <owner>] urgent: <reason>` is the urgent mark: that reply draws at once with the gate closed (a reply that only opens with `[for <owner>]` is held
-    like any other, test_chat_hold_marked.py), and `readyauto.row_urgent` is as before;
+    like any other, test_chat_hold_marked.py);
   - any read error leaves the gate open (a class that cannot be read), and a facts error draws nothing by this rule and raises nothing;
   - the counts follow the thread (chatunread, chatturns.kept_today), `last_message` sees a drawn reply, and `stripproject.digests` is stable after the row closes.
 
@@ -173,7 +173,7 @@ def test_a_digesting_reply_after_an_answer_is_held_until_the_owners_next_message
     assert [(r["state"], r["why"]) for r in w.rows(60)] == [("answer-ready", "")]                 # and the strip says so, with no tap
     assert "ready" not in w.rows(60)[0] and "tapped" not in w.rows(60)[0]
     w.lines(*two_works_then_another_question(), user("h3", 40, "thanks"), assistant("a4", 41, say("You are welcome.")))
-    assert w.texts() == [ASK, "I handed that to two agents.", OTHER, "Lima.", "B finished, so that is the whole answer.", "thanks", "You are welcome."]
+    assert w.texts() == [ASK, "I handed that to two agents.", OTHER, "Lima.", "thanks", "B finished, so that is the whole answer.", "You are welcome."]   # released by his message: drawn after it
 
 
 def test_a_digesting_reply_after_a_pre_answer_or_the_owners_message_draws_at_once(w, monkeypatch):
@@ -192,27 +192,12 @@ def test_the_urgent_mark_of_the_gate_is_as_before(w, monkeypatch):
     assert RA.urgent_mark(f"[for {OWNER}] urgent: the build is down", OWNER)
     assert not RA.urgent_mark(f"[for {OWNER}] urgent:", OWNER)
     assert not RA.urgent_mark("urgent: the build is down", OWNER)
-    assert RA.row_urgent({"text": f"[for {OWNER}] urgent: now please"}, None, 0, OWNER)
-    assert RA.gate_open({"by": "reply", "ts": 1, "turn": None}, "s", {"text": f"[for {OWNER}] urgent: now please"}, None, 0, OWNER, None)
-
-
-@pytest.mark.parametrize("last, cls, want", [
-    (None, None, True),
-    ({"by": "human", "ts": 5}, lambda ts: "answer", True),
-    ({"by": "reply", "ts": 5000}, lambda ts: "pre-answer", True),
-    ({"by": "reply", "ts": 5000}, lambda ts: "answer", False),
-    ({"by": "reply", "ts": 5000}, lambda ts: None, True),
-    ({"by": "reply", "ts": None}, lambda ts: "answer", True),
-])
-def test_the_gate_with_the_projection_class(last, cls, want):
-    assert RA.last_is_open(last, "s", None, cls) is want
 
 
 def test_a_class_that_cannot_be_read_leaves_the_gate_open(w, monkeypatch):
     def boom(ts):
         raise RuntimeError("no class")
 
-    assert RA.last_is_open({"by": "reply", "ts": 5000}, "s", None, boom) is True
     w.lines(*two_works_then_another_question())
     assert "B finished, so that is the whole answer." not in w.texts()                              # held with a readable class
     monkeypatch.setattr(CC, "_class_fn", lambda facts: boom)          # the class function (a bisection on the intervals; `class_at` is its reference) cannot read
@@ -286,6 +271,21 @@ def test_digests_are_stable_after_the_row_closes_and_ignore_what_is_not_work():
 
 # ---------- the cost (stage G4b-2b): the old logic against the new, over made-up transcripts that grow ----------
 
+def ref_gate_open(prefix, out, held, owner, cls):
+    """The gate as the chat had it before the one function: the chat's last message is his, a pre-answer or of unknown class (any error: open)."""
+    try:
+        last = CC.CT.last_message(prefix, owner, None, CC.CT.Drawn(out, frozenset().union(*held)))
+        if last is None or last.get("by") == "human" or not isinstance(last.get("ts"), (int, float)):
+            return True
+        return cls(last["ts"]) != "answer"
+    except Exception:
+        return True
+
+
+def ref_urgent(t, got, owner):
+    return frozenset(r["uuid"] for r in t.replies if r.get("uuid") in got and RA.urgent_mark(CC.CT.unlabeled(r.get("text") or ""), owner))
+
+
 def ref_draws_from(turns, facts, owner, digest):
     """`chatcausal.draws_from` as it was before the cost fix: the class of a reply is read from a projection of every fact."""
     cls = lambda ts_ms: CC.class_at(facts, ts_ms)
@@ -307,10 +307,10 @@ def ref_draws_from(turns, facts, owner, digest):
             got = CC._candidates(t, end)
         if not got:
             continue
-        if CC._gate_open(turns[:i], out, held, owner, cls):
+        if ref_gate_open(turns[:i], out, held, owner, cls):
             out |= got
             continue
-        rush = CC._urgent(t, got, owner)
+        rush = ref_urgent(t, got, owner)
         out |= rush
         if got - rush:
             held.append(got - rush)

@@ -102,7 +102,7 @@ def test_a_title_of_the_first_list_opens_its_item_over_the_page(served, browser,
 
 def test_the_answer_ready_press_from_another_page_sends_it_and_opens_the_chat_view(served, browser, monkeypatch):
     now = int(time.time())
-    doc = api_chat(waiting=[], motion=[{"text": "Draft the reply", "at": now - 100, "state": "answer-ready", "answer": "reply-uuid-1", "reply_head": "Here is the draft"}])
+    doc = api_chat(waiting=[], motion=[{"text": "Draft the reply", "at": now - 100, "state": "answer-ready", "answer": "reply-uuid-1", "pressable": True, "reply_head": "Here is the draft"}])
     show(browser, served, monkeypatch, "/overview", "overview-open", DESKTOP, doc=doc, scripts=(RECORD,))
     browser.evaluate("document.getElementById('chat-strip-tab-onit').click(); ''")
     assert wait_for(browser, "!!document.querySelector('#chat-strip-onit-panel .back-row.pressable')", 5.0)

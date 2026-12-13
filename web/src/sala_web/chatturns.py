@@ -325,13 +325,16 @@ def _mark_re(owner: str) -> re.Pattern:
 
 
 class Drawn(frozenset):
-    """The uuids of the replies the causal rule draws (chatcausal.py), and in `held` the uuids of the replies it still holds. A held reply is drawn by no other
-    rule: not even by the owner's mark (`says`). Compares and hashes as the plain set of the drawn uuids."""
+    """The uuids of the replies the causal rule draws (chatcausal.py), in `held` the uuids of the replies it still holds, and in `late` {uuid: the uuid of the turn
+    of the owner's that released it} for the replies that waited and are drawn after that turn (deliveryqueue.decide: place "after_prompt"). A held reply is
+    drawn by no other rule: not even by the owner's mark (`says`). Compares and hashes as the plain set of the drawn uuids."""
     held: frozenset = frozenset()
+    late: dict = {}
 
-    def __new__(cls, drawn=(), held=()):
+    def __new__(cls, drawn=(), held=(), late=None):
         obj = super().__new__(cls, drawn)
         obj.held = frozenset(held)
+        obj.late = dict(late or {})
         return obj
 
 

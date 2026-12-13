@@ -9,16 +9,18 @@ THE RULE. A reply draws in the chat when
      addresses to the owner is held to one reply after his last message;
   3. NEW: it DIGESTS an open row's notice: its turn is the digesting turn of a strip row (stripproject.digests: the turn the latest end of the row's work landed
      in, once every work of the row has ended; a background task's notice, or the reply of a peer the owner's session wrote to), and the reply was written at or after
-     that end. The reply draws once, in its place in the file, and the row closes by itself when the screen has drawn it (stripproject: closed, "drawn").
+     that end. The reply draws once, in its place in the file when nothing held it, and right below the owner's message that released it when it waited (HOLD AND
+     PRESS), and the row closes by itself when the screen has drawn it (stripproject: closed, "drawn").
 
 A reply that is none of these stays hidden and counted as a kept line, as before. In particular a notice that lands in a turn that is no digesting turn of a row
 (its work was not launched in a turn of the owner's, or the notice names no launched work, or the work's other ends are still to come) makes no row, and the reply
 to it is hidden as it was.
 
-THE GATE. A digesting reply keeps the answer gate of readyauto (`last_is_open`, the owner's rule of Dec 7th): it draws at once only while the chat's last message is
+THE GATE. A digesting reply keeps the answer gate (deliveryqueue.py, the owner's rule of Dec 7th): it draws at once only while the chat's last message is
 the owner's, a pre-answer, unknown, or there is none. When the last message is an answer, the reply is HELD: it loses only the tap (the strip shows it as an
-"arrived" row, stripproject: the digesting turn has replied and nothing is drawn; a computed row carries no tap), and it draws, in its place, when the owner's next
-message opens the gate. The class of a message comes from the strip's projection (`class_at`): a reply written while some row is still open (work launched, no end
+"arrived" row, stripproject: the digesting turn has replied and nothing is drawn; a computed row carries no tap), and it draws, right below the owner's next
+message (never above it, whatever the file's order), when that message opens the gate. The hold and the release are deliveryqueue.decide's, the one function in the
+code that decides them: this module builds its facts (the chat's last message, the class of a reply, what the screen drew) and asks it. The class of a message comes from the strip's projection (`class_at`): a reply written while some row is still open (work launched, no end
 yet) is a "pre-answer", any other an "answer". The Stop hook's record (replyclass.py, lib/hook.sh) is still written and its `background` field is kept; this rule does
 not read it. A class that cannot be read leaves the gate open.
 
@@ -26,9 +28,10 @@ ARRIVED ROWS (the rule stated). An arrived row is a computed row whose notice ha
 digesting reply draws once (when the gate lets it, or at the owner's next message) and the row closes; a notice that landed in another turn makes no row, and its
 reply is hidden as before.
 
-HOLD AND PRESS. A held reply (the gate was closed) is kept out of the chat until the owner's next message, as before, or until he PRESSES it: the answer-ready line
+HOLD AND PRESS. A held reply (the gate was closed) is kept out of the chat until the owner's next message (then it draws below that message: `Drawn.late`, and the
+page moves it there), or until he PRESSES it: the answer-ready line
 of the panel names the reply (its `answer`), and a press (`press`, POST /api/chat/press) writes the reply's uuids to the press log (<sala state>/chat-pressed.log,
-one JSON line each, written under a lock). A pressed reply draws at the bottom of the chat as any reply of the rule does, whatever the gate says, and no turn is
+one JSON line each, written under a lock). A pressed reply draws at the bottom of the chat, whatever the gate says, and no turn is
 sent to the session: the press is only a line in sala's own log, and the session is never asked anything. Replies are held one at a time, oldest first: the groups
 still held (`held`, in file order) are the line of the queue, and only the first can be pressed (the others wait for it, and become the first when it is drawn).
 A press is never a delivery: the line leaves the panel only when the chat-rendered log says the page drew the reply (stripproject), and a pressed reply that the
@@ -62,6 +65,7 @@ from pathlib import Path
 
 from . import chatkeep as CK
 from . import chatturns as CT
+from . import deliveryqueue as DQ
 from . import readyauto as RA
 from . import stripfacts as SF
 from . import stripproject as SP
@@ -104,35 +108,32 @@ def _candidates(t: CT.Turn, end: float) -> frozenset:
                      if r.get("text") and r.get("uuid") and isinstance(r.get("ts"), int) and r["ts"] / 1000 >= end and not CK.is_stub(CT.unlabeled(r["text"])))
 
 
-def _gate_open(prefix: list, out: set, held: list, owner: str, cls) -> bool:
-    """The answer gate before the next turn of `prefix`'s end: readyauto.last_is_open of the chat's last message there (a reply still held is no message). Any
-    error leaves it open."""
-    try:
-        return RA.last_is_open(CT.last_message(prefix, owner, None, CT.Drawn(out, frozenset().union(*held))), "", None, cls)
-    except Exception:
-        return True
-
-
-def _urgent(t: CT.Turn, got: frozenset, owner: str) -> frozenset:
-    """The replies of `got` that open with the urgent mark, `[for <owner>] urgent: <reason>`: they draw at once, whatever the gate says. A reply that only opens
-    with `[for <owner>]` is no urgent mark: it waits at a closed gate as any reply does."""
-    return frozenset(r["uuid"] for r in t.replies if r.get("uuid") in got and RA.urgent_mark(CT.unlabeled(r.get("text") or ""), owner))
-
-
 def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset()) -> tuple[frozenset, list]:
     """(the uuids of the replies of `turns` the causal rule draws (the module text), the groups still held at the end of `turns`, each the uuids of one turn's
     held replies, oldest first). `facts`: the strip's facts (stripsource.visible applied by the caller); `digest`: stripproject.digests(facts) (computed when not
-    given); `pressed`: the uuids the owner pressed: a group with one of them draws at once, whatever the gate says. Turns in file order; a held reply is released
-    at the next turn of the owner's."""
+    given); `pressed`: the uuids the owner pressed: a group with one of them draws at once, whatever the gate says. Turns in file order. Every hold and release
+    is deliveryqueue.decide's: a held reply is asked about again at the next turn of the owner's, and one that waited is drawn AFTER that turn (`Drawn.late` maps
+    its uuid to the uuid of the turn of the owner's that released it), never above it. Every question is asked on the facts as of its turn: what the screen has drawn
+    (`facts["drawn"]`, read for the whole transcript) is not given to `decide`, since a reply the screen drew below the owner's message (it waited) must stay below it
+    on the next read, not fall back to its place in the file."""
     digest = SP.digests(facts, float("inf")) if digest is None else digest
     cls = _class_fn(facts)
     mark = CT._mark_re(owner)
     out: set = set()
+    late: dict = {}
     held: list[frozenset] = []
+    stamp: dict = {}          # uuid -> when the held reply was written
+    prompt = None             # when the owner's newest message so far was written
     for i, t in enumerate(turns):
         if t.by == "human":
-            for h in held:        # the owner's message opens the gate: what waited draws, in its place
-                out |= h
+            prompt = t.start_ts if t.start_ts is not None else prompt
+            ctx = DQ.Ctx({"by": "human", "ts": t.start_ts}, cls, prompt)       # his message opens the gate: what waited is asked about again
+            for h in held:
+                for u in h:
+                    d = DQ.decide(DQ.ReplyFacts(u, stamp[u]), ctx)
+                    out.add(u)
+                    if d.kind == DQ.DELIVER and d.place == DQ.AFTER_PROMPT:
+                        late[u] = t.uuid
             held = []
             continue
         end = digest.get(t.uuid)
@@ -145,14 +146,27 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
             got = _candidates(t, end)
         if not got:
             continue
-        if not got.isdisjoint(pressed) or _gate_open(turns[:i], out, held, owner, cls):
-            out |= got
-            continue
-        rush = _urgent(t, got, owner)
-        out |= rush
-        if got - rush:
-            held.append(got - rush)
-    return CT.Drawn(out, frozenset().union(*held)), held
+        press = not got.isdisjoint(pressed)
+        try:
+            last = None if press else CT.last_message(turns[:i], owner, None, CT.Drawn(out, frozenset().union(*held)))      # a reply still held is no message
+        except Exception:
+            last = None           # an unreadable last message leaves the gate open
+        ctx = DQ.Ctx(last, cls, prompt)
+        waits = set()
+        for r in t.replies:
+            u = r.get("uuid")
+            if u not in got:
+                continue
+            at = r["ts"] if isinstance(r.get("ts"), (int, float)) else float("inf")      # no time: never older than his message
+            d = DQ.decide(DQ.ReplyFacts(u, at, RA.urgent_mark(CT.unlabeled(r.get("text") or ""), owner), press), ctx)
+            if d.kind == DQ.HOLD:
+                waits.add(u)
+                stamp[u] = at
+            else:
+                out.add(u)          # delivered (a reply with no words is not a candidate)
+        if waits:
+            held.append(frozenset(waits))
+    return CT.Drawn(out, frozenset().union(*held), late), held
 
 
 def drawable_from(turns: list, owner: str, out: frozenset) -> frozenset:
@@ -316,6 +330,12 @@ def draw(path, owner: str, now: float | None = None, *, state_dir=None) -> froze
     """The uuids of the replies the causal rule draws in the transcript at `path`; empty with no file and on any error (logged at most once
     a minute: the chat is then as if the rule were not there). `state_dir`: sala's state directory, where the owner's presses are kept (None: no press is read)."""
     return _state(path, owner, state_dir, now)[0]
+
+
+def late(path, owner: str, state_dir=None, now: float | None = None) -> dict:
+    """{uuid: the uuid of the turn of the owner's that released it} for the replies of the transcript at `path` that waited and draw after that turn (the page puts
+    each right below its turn: chatthread.answer). Empty on any error."""
+    return dict(getattr(_state(path, owner, state_dir, now)[0], "late", {}))
 
 
 def held(path, owner: str, state_dir=None, now: float | None = None) -> list:

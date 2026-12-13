@@ -1,7 +1,7 @@
 """The strip's rows as a pure calculation: `project(facts, now)` returns the rows of the "in progress" panel from facts alone.
 
 A row is a thing he asked for whose first answer his screen has not drawn yet (the panel leaves out the ones marked `answered`, below). Nothing is stored and nothing is written: the same facts give the same rows, so a
-restart gives the same rows. This module reads no file, no clock and no global, and imports nothing of the app. Only stripsource.py calls it; stripfacts.py reads the facts from the files.
+restart gives the same rows. This module reads no file, no clock and no global, and imports nothing of the app but deliveryqueue (pure as well). Only stripsource.py calls it; stripfacts.py reads the facts from the files.
 
 Facts: one dict of plain data. Times are epoch seconds (float). A fact dated after `now` is not known yet and is ignored, so one fact set can be asked at several
 moments. Missing keys read as empty.
@@ -33,14 +33,15 @@ Row life, per message of his that has work launched in its turn (the state names
   open         work launched, no end yet ("received")
   working      some end came (or all did) and the turn that digests it has not replied yet
   deliver-now  all work ended, the digesting turn has replied (at or after the end, with words), no such reply is drawn, and the chat is free to draw it: the
-               chat's last message is his, a pre-answer, or none (the gate of chatcausal.py, read from the facts: his messages and the drawn replies). The
+               chat's last message is his, a pre-answer, or none (the gate of deliveryqueue.py, read from the facts: his messages and the drawn replies, and
+               decided by deliveryqueue.decide, the one function that holds or releases a reply). The
                row says `answered` when nothing that grew from his message still runs (_still_running): the panel then lists no row for it (stripsource), drawn or
                not. A reply that hands the work on (a turn that took in one of the ends launched more, not ended yet) is not the answer, and the row stays listed.
                A reply written before the work ended (an acknowledgement, "handed to X") never makes a row `answered`
-  answer-ready the same, but the chat's last message is a drawn answer: the reply is held and draws at his next message. Nothing is stored or sent. Held for
+  answer-ready the same, but the chat's last message is a drawn answer: the reply is held and draws after his next message (never above it). Nothing is stored or sent. Held for
                HANDOFF_AFTER (24 h) or more, counted from the reply's time (not from the row's last change), the row says `due_handoff`
   delivered    any such reply is drawn (chat-rendered.log says so): the row is gone at once (no row is returned)
-  passed       a deliver-now or answer-ready reply, never drawn, after which he typed a message AND the screen drew a newer reply (_passed_before): the
+  passed       a deliver-now or answer-ready reply, never drawn, after which he typed a message AND the screen drew a newer reply (deliveryqueue.decide, reason "passed"): the
                conversation has moved on, so no row is returned and nothing delivers it late. It stays in its own place in the history. If work that grew from his
                message still runs, the row stays, as `working`, with no reply to deliver
   closed       a row older than KEEP_OPEN with no held answer closes as "aged" (kept visible for ANSWERED_KEEP seconds, then gone); an answer-ready row never ages
@@ -58,6 +59,8 @@ import re
 import unicodedata
 from dataclasses import dataclass, replace
 
+from . import deliveryqueue as DQ
+
 TEXT_CHARS = 80                 # row text: the first 80 characters of his message
 ANSWERED_KEEP = 60.0            # a closed row stays visible for a minute (long enough to see it flip, then it leaves)
 KEEP_OPEN = 24 * 3600.0         # a row not closed after a day closes (the canvas gives none; the simplest round value)
@@ -70,6 +73,7 @@ ITEM_RE = re.compile(r"\b[A-Za-z][a-z-]{2,}#\d+\b")   # a board item: a board na
 NOT_ITEMS = frozenset({"issue", "issues", "pull", "pulls", "bug", "bugs", "ticket", "tickets"})   # words for a thing that take a number: `issue#4` is no board item
 
 OPEN, WORKING, DELIVER_NOW, ANSWER_READY, CLOSED, STUCK = "open", "working", "deliver-now", "answer-ready", "closed", "stuck"
+PASSED = "passed"                # only inside `_row` and `project`: no row is ever returned in it
 BAD_ENDS = ("failed", "stopped")
 
 
@@ -205,8 +209,7 @@ def project(facts: dict, now: float) -> list[Row]:
         if counts_as_work(w, owners):
             work_of.setdefault(w.get("turn"), []).append(w)
 
-    free = _gate(messages, work_of, ends, replies, drawn, state)
-    past = _passed_before(messages, replies, drawn)
+    ctx = _ctx(messages, work_of, ends, replies, drawn, state)
     rows = []
     for m in sorted(messages.values(), key=lambda m: (m.get("ts", 0), m.get("id", ""))):
         if m.get("sala"):
@@ -214,10 +217,10 @@ def project(facts: dict, now: float) -> list[Row]:
         work = work_of.get(m.get("turn") or m.get("id"))
         if not work:
             continue
-        row = _row(m, work, ends, replies, drawn, state, background, now, free)
+        row = _row(m, work, ends, replies, drawn, state, background, now, ctx)
         if row is None:
             continue
-        if row.state in (DELIVER_NOW, ANSWER_READY) and row.since < past:      # later turns passed the reply: it stays where it is in the history
+        if row.state == PASSED:      # later turns passed the reply: it stays where it is in the history
             if not _still_running(m.get("turn") or m.get("id"), work_of, ends):
                 continue
             row = replace(row, state=WORKING, answer="", reply_head="", due_handoff=False)
@@ -343,13 +346,6 @@ def _aging(ts: float) -> float:
     return h
 
 
-def _passed_before(messages, replies, drawn) -> float:
-    """A reply written before this time has been passed: after it, he typed a message and the screen drew a newer reply. Both are needed; -inf when either is absent."""
-    his = max((m.get("ts", 0) for m in messages.values() if not m.get("sala")), default=-math.inf)
-    shown = max((r.get("ts", 0) for rs in replies.values() for r in rs if r.get("uuid") is not None and r["uuid"] in drawn and not r.get("void")), default=-math.inf)
-    return min(his, shown)
-
-
 def _still_running(turn, work_of, ends) -> bool:
     """Whether work launched in `turn`, or in a turn where such work's end landed (and so on), has no end yet."""
     todo, seen = [turn], set()
@@ -365,8 +361,9 @@ def _still_running(turn, work_of, ends) -> bool:
     return False
 
 
-def _row(m, work, ends, replies, drawn, state, background, now, free):
-    """The row of message `m` without its text (`project` sets it), or None for none."""
+def _row(m, work, ends, replies, drawn, state, background, now, ctx):
+    """The row of message `m` without its text (`project` sets it), or None for none. A row whose reply the conversation has passed comes back in the state PASSED
+    (not one the page draws: `project` turns it into a working row or none). `ctx`: a function that gives deliveryqueue.Ctx (`_ctx`)."""
     text = ""
     mid = m.get("id", "")
     mine = [ends[w["id"]] for w in work if w["id"] in ends]
@@ -382,10 +379,15 @@ def _row(m, work, ends, replies, drawn, state, background, now, free):
     reply = after[0] if after else None
 
     if reply is not None:
-        if any(r.get("uuid") is not None and r["uuid"] in drawn for r in after):     # a reply with no uuid is not drawn
+        chat = ctx()
+        # the strip asks the one decision function with no press and no urgent mark: a pressed or urgent reply is still a ready row until the screen has drawn it
+        said = [DQ.decide(DQ.ReplyFacts(r.get("uuid"), r.get("ts", 0)), chat) for r in after]
+        if any(d.reason == DQ.DRAWN for d in said):
             return None         # delivered: the chat-rendered log says the screen drew it, and the row is gone at once
         at, uuid, head = reply.get("ts", 0), reply.get("uuid", ""), head_of(reply.get("text") or "")
-        if free():
+        if said[0].reason == DQ.PASSED:
+            return Row(mid, text, PASSED, "", at)
+        if said[0].kind == DQ.DELIVER:
             if now - m.get("ts", 0) >= KEEP_OPEN:
                 return _aged(mid, text, m, now, uuid)
             return Row(mid, text, DELIVER_NOW, "", at, uuid, reply_head=head)
@@ -410,31 +412,35 @@ def _row(m, work, ends, replies, drawn, state, background, now, free):
     return Row(mid, text, WORKING, "", max(e.get("ts", 0) for e in mine), "", cross, replied)
 
 
-def _gate(messages, work_of, ends, replies, drawn, state):
-    """A function `() -> bool`: whether the chat is free to draw a ready reply now, from the facts alone (the gate of chatcausal.py: readyauto.last_is_open of the
-    chat's last message). The chat's last message is the newest of his messages (not sala's) and the replies drawn so far; it leaves the gate open when it is his,
-    when it is a pre-answer (a row was open just before it was written) or when there is none, and closes it when it is a drawn answer. An unreadable class
-    leaves it open. Computed on the first ask, so a panel with no ready reply pays nothing."""
+def _ctx(messages, work_of, ends, replies, drawn, state):
+    """A function `() -> deliveryqueue.Ctx`: the chat as the facts alone show it now, for the one decision function (deliveryqueue.decide). The chat's last message is
+    the newest of his messages (not sala's) and the replies drawn so far: `last` is None when it is his or there is none (the gate is open), else the newest drawn
+    reply written at or after his newest message (a tie goes to the reply), whose class is "pre-answer" when a row was open just before it and "answer" otherwise.
+    `prompt` is his newest message and `shown` the newest drawn reply, any time: a reply older than both is passed. An unreadable class leaves the gate open.
+    Computed on the first ask, so a panel with no ready reply pays nothing."""
     got: list = []
 
-    def free() -> bool:
+    def build() -> DQ.Ctx:
+        human = max((m.get("ts", 0) for m in messages.values() if not m.get("sala")), default=None)
+        best = None         # the newest drawn reply written at or after his newest message
+        shown = None        # the newest drawn reply
+        for rs in replies.values():
+            for r in rs:
+                ts = r.get("ts", 0)
+                if r.get("uuid") is None or r["uuid"] not in drawn or r.get("void"):
+                    continue
+                if shown is None or ts > shown:
+                    shown = ts
+                if (human is None or ts >= human) and (best is None or ts > best):
+                    best = ts
+        last = None if best is None else {"by": "reply", "ts": best}
+        return DQ.Ctx(last, lambda _ts: "pre-answer" if _open_before(messages, work_of, ends, best - 0.001, state) else "answer", human, frozenset(drawn), shown)
+
+    def ctx() -> DQ.Ctx:
         if not got:
-            got.append(_free(messages, work_of, ends, replies, drawn, state))
+            got.append(build())
         return got[0]
-    return free
-
-
-def _free(messages, work_of, ends, replies, drawn, state) -> bool:
-    human = max((m.get("ts", 0) for m in messages.values() if not m.get("sala")), default=None)
-    best = None         # the newest drawn reply written at or after his newest message (a tie goes to the reply)
-    for rs in replies.values():
-        for r in rs:
-            ts = r.get("ts", 0)
-            if (human is None or ts >= human) and (best is None or ts > best) and r.get("uuid") is not None and r["uuid"] in drawn and not r.get("void"):
-                best = ts
-    if best is None:
-        return True         # the chat's last message is his, or there is none
-    return _open_before(messages, work_of, ends, best - 0.001, state)     # a row open just before it: a pre-answer, which leaves the gate open
+    return ctx
 
 
 def _open_before(messages, work_of, ends, t, state) -> bool:

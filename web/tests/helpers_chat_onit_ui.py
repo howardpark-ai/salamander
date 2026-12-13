@@ -161,7 +161,7 @@ def states() -> list[dict]:
     now = int(time.time())
     held = {"state": "answer-ready", "why": ""}
     return [{"text": "Working line", "state": "working", "why": "", "at": now - 400, "sent": now - 400},
-            {"text": "Item line", **held, "at": now - 300, "sent": now - 300, "answer": "u-item", "reply_head": "Item reply",
+            {"text": "Item line", **held, "at": now - 300, "sent": now - 300, "answer": "u-item", "pressable": True, "reply_head": "Item reply",
              "item": {"id": "demo#7", "url": "https://example.com/moves/seven"}},
             {"text": "Ready line", **held, "at": now - 200, "sent": now - 200, "answer": "u-ready", "reply_head": "Ready reply"},
             {"text": "Ready, second", **held, "at": now - 100, "sent": now - 100, "answer": "u-second", "reply_head": "Second reply"}]

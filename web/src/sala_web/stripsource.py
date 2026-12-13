@@ -15,7 +15,7 @@ A row, as the page gets it:
 
 A computed row never carries `ready`, `tapped` or `item`. A message that is answered has no row: once all its work ended and the reply to it is written and
 free to draw, `rows` leaves it out (stripproject's `answered`), whether or not the screen has reported the reply drawn. A "deliver-now" row is listed only while
-that reply handed the work on and the new work still runs. A held answer stays an "answer-ready" row (it draws at his next message, or at a press). A row whose
+that reply handed the work on and the new work still runs. A held answer stays an "answer-ready" row (it draws after his next message, or at a press). A row whose
 reply is drawn is gone at once. So is one whose reply the conversation has passed (stripproject's "passed"): it has no row and `owed` does not name its reply,
 so the thread never appends it at the bottom.
 

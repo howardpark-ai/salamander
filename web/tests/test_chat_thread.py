@@ -237,6 +237,13 @@ THREAD = [
 ]
 
 
+# The same thread as the chat route serves it (the causal rule is on there): the two replies that waited behind an answer are drawn right below the message of his
+# that released them, not above it.
+THREAD_ROUTE = [t for t in THREAD if t[1] not in ("demo#7 needs your answer today.", "The job finished.")]
+_at = THREAD_ROUTE.index(("user", "Draw slide 4")) + 1
+THREAD_ROUTE[_at:_at] = [("assistant", "demo#7 needs your answer today."), ("assistant", "The job finished.")]
+
+
 def endings() -> dict[str, tuple[list[dict], list[tuple[str, str]]]]:
     """Turns that an interrupt or a local command touches: name -> (its lines, what the thread shows of them). Each ends with its turn closed or ended,
     so the cases read one after another show the same as each read alone."""
@@ -1532,7 +1539,7 @@ def test_the_chat_session_gets_its_thread_with_the_cards_of_its_replies(served, 
     assert status == 200 and headers["cache-control"] == "no-store"
     assert list(d) == ["session", "messages", "offset", "before", "start", "busy", "cards"]
     assert d["session"] == NAME and d["offset"] == path.stat().st_size and d["before"] == 0 and d["start"] is True and d["busy"] is False
-    assert said(d["messages"]) == THREAD + [("user", "the plan?"), ("assistant", f"Here: [the plan]({ART})")]
+    assert said(d["messages"]) == THREAD_ROUTE + [("user", "the plan?"), ("assistant", f"Here: [the plan]({ART})")]
     last = d["messages"][-1]
     assert last["cards"] == [{"kind": "artifact", "url": ART, "title": "the plan"}]
     assert d["cards"] == {last["uuid"]: last["cards"]}
@@ -1564,12 +1571,12 @@ def test_older_newer_and_around_pages_carry_the_transcript_routes_keys(served, m
     write(transcript_file(served), scenario())
     base = served["url"] + "/api/chat/thread"
     tail = get(base + "?n=3")[2]
-    assert tail["start"] is False and said(tail["messages"]) == THREAD[-len(tail["messages"]):]
+    assert tail["start"] is False and said(tail["messages"]) == THREAD_ROUTE[-len(tail["messages"]):]
     older = get(f"{base}?before={tail['before']}&n=500")[2]
     assert list(older) == ["session", "messages", "before", "start", "busy", "cards"] and older["start"] is True
-    assert said(older["messages"] + tail["messages"]) == THREAD
+    assert said(older["messages"] + tail["messages"]) == THREAD_ROUTE
     newer = get(f"{base}?after=0&n=500")[2]
-    assert list(newer) == ["session", "messages", "after", "end", "busy", "cards"] and newer["end"] is True and said(newer["messages"]) == THREAD
+    assert list(newer) == ["session", "messages", "after", "end", "busy", "cards"] and newer["end"] is True and said(newer["messages"]) == THREAD_ROUTE
     around = get(f"{base}?around={tail['before']}&n=4")[2]
     assert list(around) == ["session", "messages", "before", "start", "after", "end", "busy", "cards"] and around["messages"]
 

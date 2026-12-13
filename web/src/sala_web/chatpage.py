@@ -18,6 +18,7 @@ import re
 from pathlib import Path
 
 from . import chatturns as CT
+from . import deliveryqueue as DQ
 from . import itemref as IR
 from . import stripitems as SI
 from . import stripsource as SS
@@ -116,12 +117,14 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     counts = cache.setdefault("counts", {})
     present = "absent"
     status = ""
+    pressable: frozenset = frozenset()
     from . import chatcausal as CC     # here, not at the top: chatcausal builds on chatkeep, which imports this module
     if sess is not None:
         present = "sleeping" if sess.sleeping is not None else "live"
         status = sess.status
         path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
         if path is not None:
+            pressable = DQ.head(CC.held(path, owner, rendered_dir))      # the one held reply a press may draw (deliveryqueue.head): the page reads it, it works out no order
             midnight = CT.day_start_ms(now_ms, zone)
             strict = status in ("busy", "waiting")
             try:
@@ -146,6 +149,9 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
         got = SS.linked(sess, projects_dir, rendered_dir, now_ms / 1000, cache.setdefault("strip", {}), CC._FACTS, CC._LOCK)
         lines, links, replied = got if got is not None else ([], [], {})
         computed = SI.merge(lines, links, requests, replied, now_ms / 1000)
+    for row in computed or []:
+        if row.get("state") == "answer-ready" and row.get("answer") in pressable:
+            row["pressable"] = True
     return {"configured": True, "session": name, "name": display, "present": present, "busy": status in ("busy", "waiting"),
             "keptToday": kept_today, "keptTodayFloor": floor, "keptLines": kept_lines,
             "waiting": waiting(board_doc, your_move), "group": group,
