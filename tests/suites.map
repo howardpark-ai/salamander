@@ -84,6 +84,7 @@ suite help-snapshot lib/alert.sh lib/bgagents.sh lib/box.sh lib/chat.sh lib/cipo
 suite holdend lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/holders.py lib/hook.sh lib/note.sh lib/notice.py lib/op.sh lib/plugin-reload.sh lib/recycle-request.sh lib/rename.sh lib/revive.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
 suite holders lib/holders.py lib/hook.sh lib/ready.sh
 suite holdmatch lib/barepane.sh lib/continuedin.sh lib/feedback.sh lib/holders.py lib/note.sh lib/op.sh lib/plugin-reload.sh lib/ready.sh lib/recycle-request.sh lib/rename.sh lib/revive.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/where.py lib/where.sh lib/wrapup.sh
+suite hookbeat lib/holders.py lib/hook.sh
 suite inboxorphans
 suite inboxserver lib/inboxhold.py lib/wrapup.sh tests/fake-inbox-client.py
 suite instantalert lib/barepane.sh lib/continuedin.sh lib/hook.sh lib/op.sh lib/plugin-reload.sh lib/settings-apply.sh lib/stuck.sh lib/watch.sh lib/wrapup.sh

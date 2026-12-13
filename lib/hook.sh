@@ -162,6 +162,94 @@ _drain_deny() {
     printf '{"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": "%s"}}\n' "$_t"
 }
 
+# THE REFRESH AFTER A SUBAGENT ENDS (`subagent-stop`, below): the board reads each agent's state from agent-state.json, which the heartbeat rewrites every
+# 5 minutes, so a subagent that has ended would show as running for up to 5 minutes. The hook therefore asks for one light heartbeat (`heartbeat --agent-state`:
+# build, write and post agent-state.json, no fleet sweep, no git) a few seconds after the ending. A trailing debounce: the hook only appends a line
+# (<epoch> TAB <the ended subagent's meta file>) to $SALA_LOG_DIR/salamander-heartbeat-after.mark and starts a detached worker (`hook heartbeat-after`),
+# which exits at once when another holds the lock beside the marker. The worker waits until the marker has not changed for SALA_HEARTBEAT_AFTER_DELAY
+# seconds (default 3; at most 30 s in all, so a stream of endings cannot postpone it for ever), waits up to 8 s for the ended subagents' own
+# `"finished": true` in their meta files, takes the marker (a rename: an ending from now on is a new marker), runs the refresh and logs one line to
+# $SALA_LOG_DIR/salamander-heartbeat.log. At most one run per 15 s; once the lock is released the marker is looked at again, so an ending during a
+# run gets exactly one more run. The refresh takes the heartbeat's own lock, so it never overlaps the timer's run.
+# A box that publishes nothing (no SALA_HEARTBEAT_STATE_DIR) starts nothing; SALA_HEARTBEAT_ON_SUBAGENT_STOP=off turns it off, and SALA_SUBAGENT_CLEANUP=off does not.
+# It reads the config itself (no common.sh: this runs at every subagent's end) in a subshell, so nothing of it reaches the cleanup below.
+# SALA_HEARTBEAT_AFTER_BIN: the program the worker runs as `<it> heartbeat --agent-state` instead of salamander (the tests' stand-in).
+_hb_after_mark() {   # <the hook input> → the marker line, and a worker unless one runs; prints nothing, returns 0
+    local _cfg="${SALA_CONFIG:-$HOME/.config/salamander/config}" _ld _id="" _tp="" _re
+    [ -r "$_cfg" ] && . "$_cfg"
+    case "${SALA_HEARTBEAT_ON_SUBAGENT_STOP:-on}" in 0|off|no|false) return 0;; esac
+    [ -n "${SALA_HEARTBEAT_STATE_DIR:-}" ] || return 0                    # nothing to publish to: this box has no part in the board
+    command -v flock >/dev/null 2>&1 || return 0                          # no lock, no single worker (macOS without flock): the timer's run alone
+    _ld="${SALA_LOG_DIR:-$HOME/.claude}"; case $_ld in /*) ;; *) _ld=$HOME/$_ld;; esac
+    [ -d "$_ld" ] || mkdir -p "$_ld" 2>/dev/null || return 0
+    _re='"agent_id"[[:space:]]*:[[:space:]]*"([0-9A-Za-z_-]+)"'; [[ $1 =~ $_re ]] && _id=${BASH_REMATCH[1]}
+    _re='"agent_transcript_path"[[:space:]]*:[[:space:]]*"(/[^"\\]*)"'; [[ $1 =~ $_re ]] && _tp=${BASH_REMATCH[1]}
+    if [ -n "$_id" ] && [ -n "$_tp" ]; then _tp="${_tp%/*}/agent-$_id.meta.json"; else _tp=""; fi
+    printf '%(%s)T\t%s\n' -1 "$_tp" >> "$_ld/salamander-heartbeat-after.mark" 2>/dev/null || return 0
+    # stdio closed: the CLI waits on the hook's pipes, and a worker holding them would hold the hook (as `stop`'s waiter)
+    if command -v setsid >/dev/null 2>&1; then SALA_LOG_DIR="$_ld" setsid nohup "$SALA_BIN" hook heartbeat-after >/dev/null 2>&1 </dev/null &
+    else SALA_LOG_DIR="$_ld" nohup "$SALA_BIN" hook heartbeat-after >/dev/null 2>&1 </dev/null & fi
+    return 0
+}
+
+# _hb_after_round — the worker's one run, holding the lock: settle, floor, the ended subagents' finished flags, take the marker, refresh, log.
+# Returns 1 when it cannot take the marker (the worker then stops: no spin).
+_hb_after_round() {
+    local mark="$SALA_LOG_DIR/salamander-heartbeat-after.mark" last="$SALA_LOG_DIR/salamander-heartbeat-after.last" log="$SALA_LOG_DIR/salamander-heartbeat.log"
+    local delay="${SALA_HEARTBEAT_AFTER_DELAY:-3}" a b l now t0=$SECONDS dl line n=0 m c out rc res; local -a metas=() _t=()
+    local -A seen=()
+    [ -e "$mark" ] || return 0
+    [[ $delay =~ ^[0-9]+(\.[0-9]+)?$ ]] || delay=3
+    while :; do                                                           # settle: the marker unchanged over one wait, or 30 s in all
+        a=""; { IFS= read -r -d '' a < "$mark"; } 2>/dev/null || :
+        _nap "$delay"
+        b=""; { IFS= read -r -d '' b < "$mark"; } 2>/dev/null || :
+        [ "$a" = "$b" ] && break
+        [ $((SECONDS - t0)) -ge 30 ] && break
+    done
+    l=0; { IFS= read -r l < "$last"; } 2>/dev/null || :                    # the floor: one run per 15 s
+    [[ $l =~ ^[0-9]+$ ]] || l=0
+    printf -v now '%(%s)T' -1
+    [ $((now - l)) -ge 15 ] || _nap $((15 - (now - l)))
+    mv -f "$mark" "$mark.run" 2>/dev/null || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1)); m=${line#*$'\t'}
+        if [ "$m" != "$line" ] && [ -n "$m" ] && [ -z "${seen[$m]:-}" ] && [ "${#metas[@]}" -lt 50 ]; then seen[$m]=1; metas+=("$m"); fi
+    done < "$mark.run"
+    rm -f "${mark:?}.run"
+    dl=$((SECONDS + 8))                                                   # the CLI's own finished flag, up to 8 s, then on anyway
+    while :; do
+        c=0
+        for m in ${metas[@]+"${metas[@]}"}; do
+            [ -r "$m" ] || continue                                       # no meta file: nothing to wait for
+            out=""; { IFS= read -r -d '' out < "$m"; } 2>/dev/null || :
+            [[ $out =~ \"finished\"[[:space:]]*:[[:space:]]*true ]] || c=$((c + 1))
+        done
+        if [ "$c" = 0 ] || [ "$SECONDS" -ge "$dl" ]; then break; fi
+        _nap 0.5
+    done
+    if command -v timeout >/dev/null 2>&1; then _t=(timeout 180); fi
+    out=$(${_t[@]+"${_t[@]}"} "${SALA_HEARTBEAT_AFTER_BIN:-$SALA_BIN}" heartbeat --agent-state </dev/null 2>&1); rc=$?
+    printf '%(%s)T\n' -1 > "$last" 2>/dev/null || :
+    out=${out%%$'\n'*}; out=${out:0:160}
+    if [ "$rc" = 0 ]; then res="ok${out:+: $out}"; else res="failed (exit $rc)${out:+: $out}"; fi
+    printf '[%(%Y-%m-%dT%H:%M:%S%z)T] agent-state refresh after a subagent ended: %d ending(s) merged, %s\n' -1 "$n" "$res" >> "$log" 2>/dev/null || :
+    return 0
+}
+
+# _hb_after_worker — the detached worker of `hook heartbeat-after`: the lock, a round, the lock released and the marker looked at once more
+_hb_after_worker() {
+    local mark="$SALA_LOG_DIR/salamander-heartbeat-after.mark" lock="$SALA_LOG_DIR/salamander-heartbeat-after.lock"
+    command -v flock >/dev/null 2>&1 || return 0
+    while :; do
+        { exec 9>>"$lock"; } 2>/dev/null || return 0
+        flock -n 9 || return 0                                            # a worker runs: it will see this ending
+        _hb_after_round || { exec 9>&-; return 0; }
+        exec 9>&-                                                         # released: an ending that came after the round's last look has no worker, so look again
+        [ -e "$mark" ] || return 0
+    done
+}
+
 case "${1:-}" in
     pre-tool)
         # runs before every Bash call of every session, and (since DRAIN MODE, below) before every Agent, Task and Monitor call.
@@ -462,14 +550,20 @@ PY
         # subagent started, and the processes those shells started (lib/holders.py has the proof and the rules), logs each to $SALA_LOG_DIR/salamander-subagent.log, and
         # never blocks, prints or fails: exit 0 on every path. SALA_SUBAGENT_CLEANUP=off turns it off.
         [ -t 0 ] && { echo "salamander hook subagent-stop reads the SubagentStop hook input on stdin (a settings.json hook)" >&2; exit 2; }
-        case "${SALA_SUBAGENT_CLEANUP:-on}" in 0|off|no|false) exit 0;; esac
         _in=""; IFS= read -r -d '' _in || :                              # all of stdin, by the shell (no cat; a NUL byte ends it, the input is JSON text)
+        ( _hb_after_mark "$_in" ) >/dev/null 2>&1 </dev/null || :       # the agent-state refresh (THE REFRESH AFTER A SUBAGENT ENDS): before the exits below, whatever the cleanup setting or the input
+        case "${SALA_SUBAGENT_CLEANUP:-on}" in 0|off|no|false) exit 0;; esac
         _re='"type"[[:space:]]*:[[:space:]]*"shell"'
         [[ $_in =~ $_re ]] || exit 0                                    # no shell in the parent's task list: nothing to stop, the common case
         . "$SALA_ROOT/lib/common.sh"
         _t=(); command -v timeout >/dev/null 2>&1 && _t=(timeout 15)
         printf '%s' "$_in" 2>/dev/null | SALA_REG_DIR="$SALA_REG_DIR" SALA_SCRUB_PY="$SALA_SCRUB_PY" SALA_SUBAGENT_LOG="$SALA_LOG_DIR/salamander-subagent.log" \
             ${_t[@]+"${_t[@]}"} python3 -I -S "$SALA_ROOT/lib/holders.py" subagent-stop >/dev/null 2>&1 || true
+        exit 0 ;;
+    heartbeat-after)
+        # internal: the detached worker `subagent-stop` leaves behind (THE REFRESH AFTER A SUBAGENT ENDS)
+        . "$SALA_ROOT/lib/common.sh"
+        _hb_after_worker
         exit 0 ;;
     permission-request)
         # PermissionRequest (auto-approve comes first, the dialog is the fallback): fires at once when a
