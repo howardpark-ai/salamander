@@ -3,7 +3,8 @@
 # several runners on one machine do not all run their suites at once (tests.yml's header). Several jobs together overload the
 # machine and fail on time limits.
 #   Slots: one per 10 CPUs, at least one (a GitHub-hosted runner is a machine with one job, so it never waits).
-#   A slot is a flock on a file in a folder under HOME, which every runner of one user on a machine shares. No free slot: the job
+#   A slot is a flock on a file in a state folder (`${XDG_STATE_HOME:-~/.local/state}/salamander-ci/suite-slots`, state not cache, so a cache
+#   cleaner leaves it alone), which every runner of one user on a machine shares. No free slot: the job
 #   waits and says so; after 30 minutes it runs anyway and says so (the job's own timeout is 90, and the merge queue drops an
 #   entry whose checks take 60).
 #   A merge-queue job (event `merge_group`, or a push to `queue/**`) goes first: while it waits it holds a shared flock on the
@@ -13,7 +14,7 @@
 # For tests/ci.sh: SUITE_SLOT_DIR (the folder), SUITE_SLOT_WAIT_S (the wait limit), SUITE_SLOT_POLL_S (the pause between tries).
 set -u
 [ $# -gt 0 ] || { echo "usage: suite-slot.sh <command> [argument…]" >&2; exit 2; }
-dir=${SUITE_SLOT_DIR:-$HOME/.cache/salamander-ci/suite-slots}
+dir=${SUITE_SLOT_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/salamander-ci/suite-slots}
 limit=${SUITE_SLOT_WAIT_S:-1800}
 slots=$(( $(nproc) / 10 )); [ "$slots" -ge 1 ] || slots=1
 mkdir -p "$dir" || exit 1

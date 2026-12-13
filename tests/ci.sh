@@ -462,6 +462,17 @@ free_at_once "$sd/locks" "a process the command leaves behind does not keep the 
 kill -0 "$child" 2>/dev/null && ok "suite-slot: (that process was still running)" || bad "suite-slot: the leftover process had ended, so the check above proved nothing"
 kill "$child" 2>/dev/null
 
+# the default slot folder (no SUITE_SLOT_DIR) is state, not cache: under XDG_STATE_HOME, else ~/.local/state; nothing under ~/.cache
+for xdg in "" set; do
+    dh=$(mktemp -d); xs=$(mktemp -d); exec 7< "$dh"; flock -n 7 2>/dev/null
+    if [ -n "$xdg" ]; then want="$xs/salamander-ci/suite-slots/slot-1"; label="XDG_STATE_HOME set"; else want="$dh/.local/state/salamander-ci/suite-slots/slot-1"; label="XDG_STATE_HOME unset"; fi
+    env -u SUITE_SLOT_DIR -u XDG_STATE_HOME ${xdg:+XDG_STATE_HOME=$xs} HOME=$dh PATH="$SL/bin:$PATH" FAKE_NPROC=4 \
+        GITHUB_EVENT_NAME=pull_request GITHUB_REF=refs/pull/1/merge bash "$SLOT" true >/dev/null 2>&1
+    [ -e "$want" ] && [ ! -e "$dh/.cache" ] && ok "suite-slot: default folder, $label: slot-1 under the state folder, nothing under ~/.cache" \
+        || bad "suite-slot: default folder, $label: want $want and no ~/.cache; got $(cd "$dh" && find . "$xs" -name 'slot-*' -o -name .cache | paste -sd' ')"
+    exec 7<&-; rm -rf "$dh" "$xs"
+done
+
 # one slot, held; a pull-request job waits first, then a merge-queue job. The queue job tries ten times less often, so only its priority can put it first.
 for c in "merge_group refs/heads/gh-readonly-queue/main/pr-1" "push refs/heads/queue/pr-1"; do
     read -r event ref <<<"$c"
