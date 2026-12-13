@@ -160,8 +160,9 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
 
     What each source gives:
       a turn the person started   a `prompt` event, and a `delivery` for each reply of the turn (`to` names the prompt);
-      a turn something else began  an `inbox_in` event (`src` says whether a peer, the board, sala or a task), and a `delivery` only
-                                   for a reply the log shows was drawn (`addresses` names the inbox item);
+      a line something else sent   an `inbox_in` event (`src` says whether a peer, the board, sala or a task), also when it reached a turn
+                                   already open; a reply of a turn something else began is a `delivery` only when the log shows it
+                                   was drawn, and `addresses` lists the items that arrived between the turn's start and the reply;
       a line of the delivered log  a `seen` event for a prompt or a reply of the transcript (`ref`), at the log line's time.
     A turn started by a hook or plugin (src "system") is no inbox item. The transcript's time of an arriving line is the time it
     reached the session, which is the best "received" time the transcript holds."""
@@ -184,6 +185,13 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
             return None
         return ident
 
+    inbox: list[tuple[int, str]] = []
+    for d in lines:     # every arriving line is an item, also one that reached a turn already open (the turn rule folds it into that turn)
+        e = CT.classify_user(d)
+        if e and e["by"] == "other" and not e.get("cont") and e["src"]["kind"] != "system":
+            got = add("inbox_in", "i:" + e["uuid"], e["ts"], e["text"], src=e["src"]["kind"], frm=e["src"]["name"])
+            if got:
+                inbox.append((e["ts"], got))
     for t in CT.build_turns(lines, True):
         if t.by == "human":
             prompts = [t.user] + [r["extra_user"] for r in t.replies if r.get("extra_user")]
@@ -191,19 +199,15 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
                 got = add("prompt", "p:" + u["uuid"], u["ts"], u["text"])
                 if got:
                     refs[u["uuid"]] = got
-            to = "p:" + t.user["uuid"] if t.user else ""
-        else:
-            to = ""
-            src = t.src or {}
-            if src.get("kind") != "system":
-                got = add("inbox_in", "i:" + t.uuid, t.start_ts, src.get("text", ""), src=src.get("kind", ""), frm=src.get("name", ""))
-                to = got or ""
         for r in t.replies:
             if r.get("extra_user") or not r["uuid"]:
                 continue
-            if t.by != "human" and r["uuid"] not in drawn:
+            if t.by == "human":
+                extra = {"to": "p:" + t.user["uuid"] if t.user else ""}
+            elif r["uuid"] in drawn:
+                extra = {"addresses": [i for ts, i in inbox if (t.start_ts or 0) <= ts <= (r["ts"] or 0)]}
+            else:
                 continue
-            extra = {"to": to} if t.by == "human" else {"addresses": [to] if to else []}
             got = add("delivery", "d:" + r["uuid"], r["ts"], r["text"], **extra)
             if got:
                 refs[r["uuid"]] = got
@@ -224,7 +228,7 @@ def replay(evs: list[dict], zone=None) -> str:
     return "\n".join(rows)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, now_ms: int | None = None) -> int:
     """`python -m sala_web.chatrecord replay [DAY]` prints the record of a day (default: today). `backfill --transcript FILE` prints the
     events the last seven days would give and writes none; `--write` appends them. `--root DIR` names the state directory (default: sala's)."""
     import argparse
@@ -244,7 +248,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     root = a.root or Settings().sala_state_dir
     zone = TZ.zone()
-    now_ms = int(time.time() * 1000)
+    now_ms = now_ms or int(time.time() * 1000)
     if a.cmd == "replay":
         day = a.day or day_of(now_ms, zone)
         try:
