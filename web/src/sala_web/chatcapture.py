@@ -6,10 +6,11 @@ line goes through chatturns.classify_user: a line the person typed becomes a `pr
 a board message, a task notice, sala's own typing) becomes an `inbox_in` event, with the transcript's time as `ts`, which is when it reached
 the session. A line with a distinct sent time (transcript.SENT_AT: a queued message carries the time it was sent too) keeps it as `sent`.
 Hook and plugin turns (src "system") and a hook's follow-up lines are no item, as in chatrecord.backfill.
-An assistant line that is a final reply and ends with an addressed marker (`<!-- addressed: i:<id>,i:<id> -->`, chatrecord.parse_addressed) becomes
-one `delivery` event, id `d:<its uuid>`, whose `addresses` keeps only the ids the record holds as `inbox_in` events (the ones in the batch being
-written count); a reply none of whose ids is known writes nothing. The catch-up writes them too, and the id keeps a line met twice to one event.
-This module writes no `seen` event.
+Every assistant line that is a final reply becomes one `delivery` event, id `d:<its uuid>`, built by chatrecord.delivery_event (the one function
+chatrecord.backfill uses too): `to` is "human" when the turn the reply closes was the person's, else "peer" (the Watcher keeps a
+chatturns.TurnBuilder across ticks to know the turn), and `addresses` keeps the ids of the reply's addressed marker (`<!-- addressed: i:<id>,i:<id> -->`,
+chatrecord.parse_addressed) that the record holds as `inbox_in` events (the ones in the batch being written count), none when it has no marker. The
+catch-up writes them too, and the id keeps a line met twice to one event. This module writes no `seen` event.
 
 Cost. A transcript whose stat is unchanged costs that one stat. A grown one costs a read of the new bytes alone, from the end of the last
 read minus 64 bytes, which are compared with what was read before (a file written over in place is not a plain append). A smaller file,
@@ -57,27 +58,16 @@ def chat_transcript(settings) -> Path | None:
     return TR.transcript_path(settings.projects_dir, sess.cwd, sess.session_id) if sess is not None else None
 
 
-def delivery_of(d: dict) -> dict | None:
-    """The `delivery` event of an assistant line that is a final reply ending with an addressed marker (every id it lists, known or not), else None."""
-    r = CT.reply_of(d, True)
-    if r is None or not r["ts"] or not r["uuid"]:
-        return None
-    text = CT._texts(d["message"].get("content"))[0].strip()     # the whole reply: reply_of cuts a long one, and the marker is at its end
-    ids = RC.parse_addressed(text)
-    if not ids:
-        return None
-    try:
-        return RC.event("delivery", "d:" + r["uuid"], r["ts"], CT.strip_addressed(text), addresses=ids)
-    except ValueError:
-        return None
-
-
-def events_of(lines: list[dict]) -> list[dict]:
-    """The events of parsed transcript lines (chatturns' parse, as delivered), in file order. The rules are chatrecord.backfill's."""
+def events_of(lines: list[dict], builder: "CT.TurnBuilder | None" = None) -> list[dict]:
+    """The events of parsed transcript lines (chatturns' parse, as delivered), in file order. The rules are chatrecord.backfill's. `builder` is the
+    turn state of the lines before these (a fresh one: none); it takes these lines on, so the next call goes on from here."""
     out: list[dict] = []
+    builder = builder or CT.TurnBuilder(True)
     for d in lines:
+        builder.feed([d])
         if d.get("type") == "assistant":
-            dl = delivery_of(d)
+            cur = builder.cur
+            dl = RC.delivery_event(d, "human" if cur.by == "human" else "peer") if cur is not None else None
             if dl is not None:
                 out.append(dl)
             continue
@@ -99,6 +89,7 @@ def events_of(lines: list[dict]) -> list[dict]:
             out.append(RC.event(kind, ident, e["ts"], e["text"], **extra))
         except ValueError:
             continue            # an id of a shape the record refuses must not stop the others
+    del builder.turns[:-1]      # only the open turn is of use to the next call
     return out
 
 
@@ -115,6 +106,7 @@ class Watcher:
         self.stamp: tuple | None = None     # (dev, inode, size, mtime_ns) at the last look
         self.end = 0                        # the byte after the last whole line read
         self.sig = b""                      # the SIG bytes before `end`
+        self.builder = CT.TurnBuilder(True)   # the turns of the lines read, for the `to` of a delivery
 
     def tick(self, path: Path | None, zone) -> int:
         if path is None:
@@ -132,13 +124,17 @@ class Watcher:
             got = self._more(path, st.st_size)
             if got is not None:
                 evs = self._resolve(got[0])
-                n = RC.append(self.root, evs, zone) if evs else 0
+                try:
+                    n = RC.append(self.root, evs, zone) if evs else 0
+                except Exception:
+                    self._reset()       # the turn state has taken lines that were not written: start again with a catch-up
+                    raise
                 self.end, self.sig, self.stamp = got[1], got[2], stamp
                 return n
         return self._catch_up(path, stamp, zone)
 
     def _resolve(self, evs: list[dict]) -> list[dict]:
-        """`evs` with each `delivery` cut to the ids the record (or `evs` itself) holds as inbox items, and dropped when none is left."""
+        """`evs` with each `delivery` cut to the ids the record (or `evs` itself) holds as inbox items."""
         if not any(e["kind"] == "delivery" for e in evs):
             return evs
         known = {e["id"] for e in evs if e["kind"] == "inbox_in"}
@@ -149,8 +145,6 @@ class Watcher:
             if e["kind"] == "delivery":
                 ids = [i for i in e["addresses"] if i in known]
                 dropped += len(e["addresses"]) - len(ids)
-                if not ids:
-                    continue
                 e = {**e, "addresses": ids}
             out.append(e)
         if dropped:
@@ -171,7 +165,7 @@ class Watcher:
         cut = raw.rfind(b"\n", k)
         if cut < 0:
             return [], self.end, self.sig        # no whole line yet (a line is still being written)
-        evs = events_of(CT._parse_lines(path, raw[k:cut].split(b"\n"), self.end))
+        evs = events_of(CT._parse_lines(path, raw[k:cut].split(b"\n"), self.end), self.builder)
         return evs, self.end + cut + 1 - k, raw[:cut + 1][-SIG:]
 
     def _line_end(self, path: Path, size: int) -> tuple[int, bytes]:
@@ -193,7 +187,8 @@ class Watcher:
         end, sig = self._line_end(path, stamp[2])
         now_ms = int(self.now() * 1000)
         got = [e for e in RC.backfill(path, [], now_ms) if e["kind"] in KINDS]
-        got += [e for e in events_of(RC.window_lines(path)) if e["kind"] == "delivery" and e["ts"] >= now_ms - RC.BACKFILL_DAYS * RC.DAY_MS]
+        self.builder = CT.TurnBuilder(True)
+        got += [e for e in events_of(RC.window_lines(path), self.builder) if e["kind"] == "delivery" and e["ts"] >= now_ms - RC.BACKFILL_DAYS * RC.DAY_MS]
         got = self._resolve(got)
         n = RC.append(self.root, got, zone) if got else 0
         self.path, self.stamp, self.end, self.sig = path, stamp, end, sig

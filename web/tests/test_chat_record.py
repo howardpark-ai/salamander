@@ -148,12 +148,12 @@ def rendered_line(uuid, kind, ms):
 
 @pytest.fixture
 def sources(tmp_path):
-    """A transcript with: an old prompt (eight days back), a prompt answered, a peer message answered and drawn, a peer message not answered, a
-    peer message answered but held (never drawn), a prompt not yet answered. And a delivered log that drew some of them."""
+    """A transcript with: an old prompt (eight days back), a prompt answered, a peer message answered (with a marker) and drawn, a peer message not
+    answered, a peer message answered with no marker (never drawn), a prompt not yet answered. And a delivered log that drew some of them."""
     lines = [
         human("u-old", "an old prompt", at(-8 * 24 * 60)), reply("a-old", "old answer", at(-8 * 24 * 60 + 1)),
         human("u-1", "first prompt", at(0)), reply("a-1", "first answer", at(1)),
-        peer("n-1", "[from: pal] sample note", at(10)), reply("a-n1", "note answer", at(11)),
+        peer("n-1", "[from: pal] sample note", at(10)), reply("a-n1", "note answer\n<!-- addressed: i:n-1 -->", at(11)),
         peer("n-2", "[from: pal] second note", at(20)),
         peer("n-3", "[from: pal] third note", at(30)), reply("a-n3", "held answer", at(31)),
         human("u-2", "second prompt", at(40)),
@@ -174,15 +174,16 @@ def test_backfill_builds_events_from_the_sources_and_writes_nothing(tmp_path, so
     assert "p:u-old" not in ids and "d:a-old" not in ids                      # outside the seven days
     assert {k for k in ids if k.startswith("p:")} == {"p:u-1", "p:u-2"}
     assert {k for k in ids if k.startswith("i:")} == {"i:n-1", "i:n-2", "i:n-3"}
-    assert ids["d:a-1"]["to"] == "p:u-1"
-    assert ids["d:a-n1"]["addresses"] == ["i:n-1"]
-    assert "d:a-n3" not in ids                                                 # a reply of a turn the person did not start, never drawn: not delivered
+    assert (ids["d:a-1"]["to"], ids["d:a-1"]["addresses"]) == ("human", [])
+    assert (ids["d:a-n1"]["to"], ids["d:a-n1"]["addresses"], ids["d:a-n1"]["text"]) == ("peer", ["i:n-1"], "note answer")
+    assert (ids["d:a-n3"]["to"], ids["d:a-n3"]["addresses"]) == ("peer", [])  # every reply is a delivery, drawn or not
     assert ids["s:p:u-1"]["ref"] == "p:u-1" and ids["s:d:a-1"]["ref"] == "d:a-1" and "s:d:a-n1" in ids
     assert not any(k.startswith("s:") and "unknown" in k for k in ids)
     assert [e["ts"] for e in got] == sorted(e["ts"] for e in got)
     assert RC.days(tmp_path) == []                                              # nothing was written
     assert [e["id"] for e in RC.unfulfilled_prompts(got)] == ["p:u-2"]
     assert [e["id"] for e in RC.unaddressed_inbox(got)] == ["i:n-2", "i:n-3"]
+    assert "d:a-n1" in ids and "d:a-n3" in ids
 
 
 def test_backfill_written_twice_adds_nothing(tmp_path, sources):
@@ -286,3 +287,27 @@ def test_backfill_keeps_a_distinct_sent_time(tmp_path):
     got = {e["id"]: e for e in RC.backfill(t, [], NOW + DAY)}
     assert (got["i:q1"]["ts"], got["i:q1"]["sent"]) == (at(5), at(1))
     assert "sent" not in got["i:n-1"]
+
+
+# ── what answers a prompt does not depend on the inbox ───────────────────────
+def test_a_reply_to_a_peer_does_not_clear_an_open_prompt_whatever_its_marker():
+    log = [ev("prompt", "p:1", 0), ev("delivery", "d:1", 5, to="peer", addresses=["i:1"]), ev("delivery", "d:2", 6, to="peer", addresses=[])]
+    assert [e["id"] for e in RC.unfulfilled_prompts(log)] == ["p:1"]
+
+
+def test_a_reply_to_the_person_clears_the_prompt_with_or_without_a_marker():
+    assert RC.unfulfilled_prompts([ev("prompt", "p:1", 0), ev("delivery", "d:1", 5, to="human", addresses=[])]) == []
+    assert RC.unfulfilled_prompts([ev("prompt", "p:1", 0), ev("delivery", "d:1", 5, to="human", addresses=["i:1"])]) == []
+
+
+def test_a_delivery_with_no_to_still_clears_as_the_earlier_writer_meant_it():
+    assert RC.unfulfilled_prompts([ev("prompt", "p:1", 0), ev("delivery", "d:1", 5)]) == []
+    assert RC.unfulfilled_prompts([ev("prompt", "p:1", 0), ev("delivery", "d:1", 5, to="p:1")]) == []
+
+
+def test_the_reply_event_is_one_shape_with_or_without_a_marker():
+    plain = RC.delivery_event(reply("a1", "Done.", at(1)), "human")
+    marked = RC.delivery_event(reply("a2", "Done.\n<!-- addressed: i:x,i:y -->", at(2)), "peer", {"i:x"})
+    assert (plain["to"], plain["addresses"], plain["text"]) == ("human", [], "Done.")
+    assert (marked["to"], marked["addresses"], marked["text"]) == ("peer", ["i:x"], "Done.")
+    assert RC.delivery_event(reply("a3", "x", at(3)), "peer")["id"] == "d:a3"

@@ -7,7 +7,9 @@ is computed from the events by `unfulfilled_prompts` and `unaddressed_inbox` and
   inbox_in  information that reached the session for them (a peer message, a task notice, a board message), with the time it was received.
             id `i:<transcript uuid>`. What waits for the person's next prompt is this, never a pre-written answer.
   delivery  an answer or message taken from the queue and written to the transcript. id `d:<transcript uuid of the reply>`. `addresses` lists the
-            inbox ids the delivery answered, `to` the prompt id it answers (either may be empty).
+            inbox ids the delivery answered (from the reply's addressed marker; may be empty), `to` whom the reply answers: "human" when
+            it follows a turn the person started (it answers their prompts since the previous reply), "peer" when it follows only delivered
+            turns. A delivery with no `to` (an earlier writer) or any other `to` counts as the person's.
   seen      the browser drew a prompt or a delivery. id `s:<id of what was drawn>`. `ref` names it. "Drawn" never means "delivered".
 
 An event is one JSON object a line: {id, kind, ts, text, ...}. `ts` is epoch milliseconds, and the day file is the day of `ts` in the owner's
@@ -136,13 +138,13 @@ def events_between(root: Path, first: str, last: str) -> list[dict]:
 
 
 def unfulfilled_prompts(evs: list[dict]) -> list[dict]:
-    """The prompts with no later delivery, oldest first. A delivery answers every prompt before it (by `ts`; at the same `ts` the prompt comes
-    first). A function of `evs` alone."""
+    """The prompts with no later answer, oldest first. A delivery answers every prompt before it (by `ts`; at the same `ts` the prompt comes
+    first), unless its `to` is "peer": a reply to a peer message answers no prompt. A function of `evs` alone."""
     open_: list[dict] = []
     for e in sorted(evs, key=lambda e: (e["ts"], e["kind"] != "prompt")):
         if e["kind"] == "prompt":
             open_.append(e)
-        elif e["kind"] == "delivery":
+        elif e["kind"] == "delivery" and e.get("to") != "peer":
             open_ = []
     return open_
 
@@ -158,6 +160,23 @@ def parse_addressed(text: str) -> list[str]:
     (trailing whitespace allowed); a marker anywhere else, or a malformed one, gives no ids."""
     m = CT.addressed_tail(text or "")
     return list(dict.fromkeys(x.strip() for x in m.group(1).split(","))) if m else []
+
+
+def delivery_event(d: dict, to: str, known: "set[str] | frozenset[str] | None" = None) -> dict | None:
+    """The `delivery` event of an assistant transcript line `d` that is a final reply (chatturns.reply_of, strict), or None. `to` is "human" or "peer"
+    (see the module text). `addresses` is the ids of the reply's trailing marker, cut to `known` when that is given. Live capture and `backfill`
+    both build every delivery here, so whichever writes first writes the event the other would have written (the id keeps the second one out)."""
+    r = CT.reply_of(d, True)
+    if r is None or not r["ts"] or not r["uuid"]:
+        return None
+    text = CT._texts(d["message"].get("content"))[0].strip()     # the whole reply: reply_of cuts a long one, and the marker is at its end
+    ids = parse_addressed(text)
+    if known is not None:
+        ids = [i for i in ids if i in known]
+    try:
+        return event("delivery", "d:" + r["uuid"], r["ts"], CT.strip_addressed(text), to=to, addresses=ids)
+    except ValueError:
+        return None
 
 
 PENDING_DAYS = 7
@@ -197,10 +216,11 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
     writes nothing; `append` writes them, and a second write adds nothing (ids come from the transcript uuids and the log's message ids).
 
     What each source gives:
-      a turn the person started   a `prompt` event, and a `delivery` for each reply of the turn (`to` names the prompt);
+      a turn the person started   a `prompt` event;
       a line something else sent   an `inbox_in` event (`src` says whether a peer, the board, sala or a task), also when it reached a turn
-                                   already open; a reply of a turn something else began is a `delivery` only when the log shows it
-                                   was drawn, and `addresses` lists the items that arrived between the turn's start and the reply;
+                                   already open;
+      every reply of a turn        a `delivery` event (delivery_event: `to` is "human" for a turn the person started, else "peer"; `addresses`
+                                   are the inbox ids of the reply's marker);
       a line of the delivered log  a `seen` event for a prompt or a reply of the transcript (`ref`), at the log line's time.
     A turn started by a hook or plugin (src "system") is no inbox item. The transcript's time of an arriving line is the time it
     reached the session, which is the best "received" time the transcript holds."""
@@ -235,6 +255,7 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
             got = add("inbox_in", "i:" + e["uuid"], e["ts"], e["text"], src=e["src"]["kind"], frm=e["src"]["name"])
             if got:
                 inbox.append((e["ts"], got))
+    to_of: dict[str, str] = {}
     for t in CT.build_turns(lines, True):
         if t.by == "human":
             prompts = [t.user] + [r["extra_user"] for r in t.replies if r.get("extra_user")]
@@ -243,17 +264,15 @@ def backfill(transcript: Path, rendered_logs: list[Path], now_ms: int, days_back
                 if got:
                     refs[u["uuid"]] = got
         for r in t.replies:
-            if r.get("extra_user") or not r["uuid"]:
-                continue
-            if t.by == "human":
-                extra = {"to": "p:" + t.user["uuid"] if t.user else ""}
-            elif r["uuid"] in drawn:
-                extra = {"addresses": [i for ts, i in inbox if (t.start_ts or 0) <= ts <= (r["ts"] or 0)]}
-            else:
-                continue
-            got = add("delivery", "d:" + r["uuid"], r["ts"], r["text"], **extra)
-            if got:
-                refs[r["uuid"]] = got
+            if not r.get("extra_user") and r["uuid"]:
+                to_of[r["uuid"]] = "human" if t.by == "human" else "peer"
+    known = {i for _, i in inbox}
+    for d in lines:
+        to = to_of.get(d.get("uuid") or "") if d.get("type") == "assistant" else None
+        e = delivery_event(d, to, known) if to else None
+        if e is not None and e["ts"] >= cutoff:
+            out.append(e)
+            refs[d["uuid"]] = e["id"]
     for uuid, ts in drawn.items():
         if uuid in refs:
             add("seen", "s:" + refs[uuid], ts, "", ref=refs[uuid])
