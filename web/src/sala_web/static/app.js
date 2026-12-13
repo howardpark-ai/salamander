@@ -406,7 +406,7 @@ async function saveList(key, compute) {
    On the page all of this (the entry's link, the strip, the label, the kept-back turns, the chat layer) is the CHAT VIEW, the address "#chat" (chat); the session's own address
    "#s=<name>" there is a PLAIN session view: no strip, no label, every turn (the page asks the transcript and the stream for `all=1`). (chatViewShown keeps a `v3` false branch, where the session's own address is the chat view; no page takes it, the node tests do.) */
 const CHAT_MARKS_MS = 25000, CHAT_STRIP_MS = 350;
-const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, waitTab: "move", waitRove: "move", confirming: new Set() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: a pinned list is opened (closed at every page load); waitTab: which one, or the one last opened; waitRove: the tab the Tab key reaches; confirming: the ready rows whose tap is on its way
+const chatView = { data: null, reading: false, again: false, soon: 0, seen: null, fresh: new Set(), ui: null, drawn: "", kept: false, waitOpen: false, waitTab: "move", waitRove: "move", confirming: new Set(), opening: new Map() };   // data: the last answer of api/chat; drawn: the key of what the strip shows; kept: the switch (show the kept-back lines); waitOpen: a pinned list is opened (closed at every page load); waitTab: which one, or the one last opened; waitRove: the tab the Tab key reaches; confirming: the ready rows whose tap is on its way; opening: the replies whose open the server took (uuid -> the time it did), shown as "Writing..." until the strip no longer lists them
 const V3 = document.documentElement.getAttribute("data-ui") === "v3";
 // the open session is shown as the chat view: its strip and panel, the label, the chat layer, the kept-back turns. On the page only at "#chat"; "#s=<the chat session>" there is a plain session (chatViewShown, shared.js)
 const inChatView = (s) => chatViewShown(s, V3, !!s && s.name === state.selected && state.chatOpen);
@@ -557,8 +557,9 @@ function buildChatStrip() {
   // the second list and the bar of two tabs over both: closed is how every page load starts
   const onitList = el("ul", { class: "wait-list" }), onitNone = el("p", { class: "wait-empty", ...tx("chat.onit.none") });
   // the help line of this list is not drawn under it: it sits behind a (?) in the bar and shows only while that is pressed (chatHelp)
-  const onitNote = el("p", { class: "wait-err", role: "status" });   // a press that could not be sent says so here (pressHeld)
-  const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-onit" }, onitList, onitNone, onitNote);
+  const onitNote = el("p", { class: "wait-err", role: "status" });   // a press that could not be taken says so here (pressHeld)
+  const openOrig = el("section", { class: "open-orig", hidden: true, "aria-live": "polite" });   // the original messages of a reply when no session is running (pressHeld, drawOriginals): text only
+  const onit = el("section", { class: "wait", id: "chat-strip-onit-panel", hidden: true, role: "tabpanel", "aria-labelledby": "chat-strip-tab-onit" }, onitList, onitNone, onitNote, openOrig);
   const tab = (key, panel, ...kids) => {
     // each tab carries its own chevron, drawn inside it after its words (down while its list is shut, up while it is the open one) and said by the tab's aria-expanded
     const b = el("button", { type: "button", class: "wait-tab", role: "tab", id: "chat-strip-tab-" + key, "data-list": key, "aria-selected": "false", "aria-expanded": "false", "aria-controls": panel },
@@ -590,7 +591,7 @@ function buildChatStrip() {
   const kept = el("div", { class: "kept-row" },
     el("label", { class: "kept-toggle", for: "chat-strip-kept" }, sw, swText, countEl));
   $("#chat-strip").replaceChildren(kept);
-  chatView.ui = { waitList, waitNote, moveNone, onitNote, wait, onit, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, swText, countEl };
+  chatView.ui = { waitList, waitNote, moveNone, onitNote, openOrig, wait, onit, onitList, onitNone, help, pop, moveTab, moveLine, onitTab, onitLine, swText, countEl };
 }
 // the lines of the open list's (?), each [key] or [key, vars]: the second list has its own note, which names the first list; the
 // first has the note on the owner's moves
@@ -693,17 +694,19 @@ function chatBackRow(m, now) {
   row.wline.append(row.meta);
   const state = chatBackState(m);
   if (state === "held") {
-    // an answer-ready line of a computed row: the reply's first words (set as text: a reply may hold markup) and, on the oldest held one only, a press that draws the reply
-    // at the bottom of the chat (pressHeld). The others wait for it.
+    // an answer-ready line of a computed row: the reply's first words (set as text: a reply may hold markup) and, on the oldest held one only, a press that asks the session
+    // to write the reply fresh (pressHeld). The others wait for it.
     row.classList.add("held");
     if (typeof m.reply_head === "string" && m.reply_head) row.append(el("div", { class: "back-head", text: m.reply_head }));
   }
   // a row that comes from a board item says who holds it and how far it is, on one line under the title (set as text; the line is cut, never wrapped: style.css .back-head)
   const mover = typeof m.mover === "string" ? m.mover : "", note = typeof m.progress === "string" ? m.progress : "";
   if (mover || note) row.append(el("div", { class: "back-head", text: mover && note ? mover + " · " + note : mover || note }));
-  const pressable = state === "held" && !!m.answer && m.pressable === true;     // the server names the one reply a press may draw (deliveryqueue.head)
+  // a reply whose open the server took shows "Writing..." (quiet text, no press) for as long as the strip still lists it (pruneOpening)
+  const writing = state === "held" && !!m.answer && chatView.opening.has(m.answer);
+  const pressable = state === "held" && !!m.answer && m.pressable === true && !writing;     // the server names the one reply a press may open (deliveryqueue.head)
   if (pressable) { row.classList.add("pressable"); row.title = tl("chat.onit.pressHint"); }
-  row.wline.append(el("span", { class: "back-state " + (state === "held" ? "ready" : state), ...tx(m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
+  row.wline.append(el("span", { class: "back-state " + (writing ? "working" : state === "held" ? "ready" : state), ...tx(writing ? "chat.onit.writing" : m.state === "working" && m.replied === true ? "chat.onit.workingReplied" : BACK_STATE_WORD[state]) }));
   paintBackRow(row, now);
   chatExactPress(row);
   if (pressable) {
@@ -726,26 +729,65 @@ function chatGoChat() {
   go(V3 ? "#chat" : "#s=" + encodeURIComponent(chatView.data.session), { push: true });
 }
 // A row of the computed strip carries its own `state`: open and working are both "working", arrived (the answer is written, not drawn yet; so are deliver-now and answer-ready, which have no words of their own yet) and stuck are their own words;
-// Its answer-ready line is "held": the words "Reply ready", the reply's first words, and a press on the oldest one (pressHeld).
+// Its answer-ready line is "held": the words "Reply ready", the reply's first words, and a press on the oldest one asks the session to write it fresh (pressHeld).
 const BACK_COMPUTED = { open: "working", working: "working", arrived: "arrived", "deliver-now": "arrived", "answer-ready": "held", stuck: "stuck" };
 function chatBackState(m) {
   return BACK_COMPUTED[m.state] || "working";
 }
-// a press on the oldest answer-ready line draws its held reply at the bottom of the chat: POST api/chat/press names the reply; the session is sent nothing (no turn, no outbox).
-// The press is not the delivery: the line leaves the strip when the page has drawn the reply and reported it (chatrendered.js), so after the press the thread and the strip are read again.
+// a press on the oldest answer-ready line asks the chat session to write that reply fresh from the chat record as it stands now: POST api/chat/open names the reply.
+// With a live session the server types one short prompt and supersedes the held reply: the row shows "Writing..." (chatView.opening) until the strip no longer lists it, and
+// the new answer draws in the thread by the rule of any reply of the owner's turn. With no live session (sleeping, dead or missing) nothing is sent: the server gives the original
+// messages the reply answered and they are drawn as text under the second list (drawOriginals), so the press is not lost: the page does not follow that press to the chat
+// view (chatGoChat), because the thread has nothing to show for it and the originals stand in the strip, which is on every page. After a taken open it does follow, as the press
+// did before: the new answer draws in the thread.
+// An older reply held first (409), a reply no longer held (404), too many presses (429) and every other refusal say so in the list's note and read the list again.
 function pressHeld(m) {
   const d = chatView.data || {}, u = chatView.ui, key = JSON.stringify(["press", m.answer]);
   if (!d.session || !m.answer || chatView.confirming.has(key)) return;
   chatView.confirming.add(key);
   u.onitNote.textContent = "";
-  fetch("api/chat/press", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }) })
-    .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); chatGoChat(); })   // the reply is drawn in the chat view: from another page the press takes him there
+  fetch("api/chat/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ uuid: m.answer }) })
+    .then((r) => r.json().catch(() => null).then((doc) => {
+      if (r.status === 409) { u.onitNote.textContent = tl("chat.onit.openOlder"); return; }
+      if (r.status === 429) { u.onitNote.textContent = tl("chat.onit.openMany"); return; }
+      if (!r.ok || !doc || typeof doc !== "object") throw new Error("HTTP " + r.status);
+      if (doc.session === false) { drawOriginals(doc); return; }      // no live session: nothing was sent
+      if (doc.ok !== true) throw new Error("unexpected answer");
+      chatView.opening.set(m.answer, Date.now());      // again:true too: it was sent before, and the row still waits for its end
+      chatView.drawn = "";
+      chatGoChat();      // the fresh answer draws in the chat view: from another page the press takes him there (no-op where he is already)
+    }))
     .catch(() => { u.onitNote.textContent = tl("chat.onit.pressFail"); })
     .finally(() => {
       chatView.confirming.delete(key);
+      if (chatView.data) paintChatStrip();
       if (window.SalaThreadLayer) SalaThreadLayer.refresh();
       loadChatMarks();
     });
+}
+// the original messages of a reply when no session is running, under the second list, all as text (a message may hold markup): a short note, then each message with the time it
+// was received. `doc` is the body of api/chat/open (items: [{text, ts (ms), frm}], no_addresses). A second press on the same reply draws it again in place.
+function drawOriginals(doc) {
+  const box = chatView.ui && chatView.ui.openOrig;
+  if (!box) return;
+  const items = Array.isArray(doc.items) ? doc.items : [], kids = [];
+  kids.push(el("p", { class: "open-orig-note", text: tl(items.length ? "chat.open.noSession" : "chat.open.noAddresses") }));
+  const now = Date.now();
+  for (const it of items) {
+    if (!it || typeof it.text !== "string") continue;
+    const when = typeof it.ts === "number" && it.ts > 0 ? tl("chat.open.received", { time: chatExactText(it.ts / 1000, now) }) : "";
+    kids.push(el("div", { class: "open-orig-item" }, el("div", { class: "bubble open-orig-text", text: it.text }), el("div", { class: "open-orig-when", text: when })));
+  }
+  kids.push(el("button", { type: "button", class: "open-orig-close", text: tl("chat.open.close"), onclick: () => { box.hidden = true; box.replaceChildren(); } }));
+  box.replaceChildren(...kids);
+  box.hidden = false;
+}
+// a reply is no longer "Writing..." once the strip does not list it as held any more (the held reply is superseded when the server takes the open), or after OPENING_MS
+const OPENING_MS = 180000;
+function pruneOpening(d) {
+  if (!chatView.opening.size) return;
+  const listed = new Set((d.motion || []).filter((m) => chatBackState(m) === "held" && m.answer).map((m) => m.answer)), now = Date.now();
+  for (const [uuid, at] of chatView.opening) if (!listed.has(uuid) || now - at > OPENING_MS) chatView.opening.delete(uuid);
 }
 // a row's since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state
 // the time a row shows: when he sent the message (a computed row's `sent`, the time its bubble shows), else when the stored line was set
@@ -809,7 +851,8 @@ function paintChatStrip() {
   if (!chatView.ui) buildChatStrip();
   // the lists are rebuilt only when what they draw from changed (the language and the "new" marks are part of it; chatView.drawn = "" forces a draw): a rebuild
   // puts their scroll back to the top. Everything else below is set at every call, as chatSync hides parts of the strip that only this puts back.
-  const u = chatView.ui, key = JSON.stringify([SalaI18n.lang, d.session, d.name, d.group, d.waiting, d.motion, d.notReached, (d.waiting || []).map((w) => chatView.fresh.has(w.id))]);
+  pruneOpening(d);
+  const u = chatView.ui, key = JSON.stringify([SalaI18n.lang, d.session, d.name, d.group, d.waiting, d.motion, d.notReached, (d.waiting || []).map((w) => chatView.fresh.has(w.id)), [...chatView.opening.keys()]]);
   let scrolls = [];
   if (key !== chatView.drawn) {
     chatView.drawn = key;

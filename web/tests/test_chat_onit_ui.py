@@ -27,8 +27,7 @@ second list is what the chat session has promised to report back and has not yet
   - under the bar a list scrolled to its end is cut 4 px below the selected tab's underline, never on it, and a list scrolls inside its own box (both held on v3, with the 40vh cap of
     cap_lists put on the list, as v3 does not bound it itself);
   - a row says its state after its time: "Working" for a working line and "Reply ready" (the accent pill) for an answer-ready one; only the oldest answer-ready row is a
-    button for the keyboard and a screen reader (accent left border, pointer); a press or Enter on it posts the held reply to api/chat/press and sends the session
-    no turn, and the board item's link inside it does not press the row (the press itself, its refusal and the other states are test_chat_press_ui.py).
+    button for the keyboard and a screen reader (accent left border, pointer); a press or Enter on it posts the held reply to api/chat/open, and the board item's link inside it does not press the row (the press itself, its refusal and the other states are test_chat_press_ui.py).
 
 What a wrong answer costs: a promise nobody sees, a bar that pushes the thread off a phone, a list the keyboard cannot reach, a page that scrolls sideways, a chat
 change that leaks into every session's view. Runs in a headless Chromium when one is installed (conftest.py: `served`, `browser`), else is skipped; GitHub CI runs
@@ -99,7 +98,7 @@ NOTE_KO_TEXT = (cp(0xC774, 0x20, 0xCC44, 0xD305, 0xC5D0, 0xC11C, 0x20, 0xACB0, 0
                    0xC774, 0x20, 0xBAA9, 0xB85D, 0xC5D0, 0xC11C, 0x20, 0xC0AC, 0xB77C, 0xC9D1, 0xB2C8, 0xB2E4, 0x2E, 0x20,
                    0xB0B4, 0xAC00, 0x20, 0xD560, 0x20, 0xC77C, 0xC740, 0x20)
                 + "{group}" + cp(0x20, 0xBAA9, 0xB85D, 0xC5D0, 0x20, 0xC788, 0xC2B5, 0xB2C8, 0xB2E4, 0x2E)
-                + " \ub2f5\ubcc0 \uc900\ube44\ub428 \uc904\uc744 \ub204\ub974\uba74 \uc138\uc158\uc774 \uadf8 \uc77c\uc758 \uc9c0\uae08 \uc0c1\ud0dc\ub97c \ud655\uc778\ud574 \ucc44\ud305 \ub9e8 \uc544\ub798\uc5d0 \ub2f5\ud569\ub2c8\ub2e4. \ub204\ub978 \uc904\uc740 \ud654\uc0b4\ud45c\uac00 \ubd99\uc740 \uc9e7\uc740 \ub9d0\ud48d\uc120\uc73c\ub85c\ub9cc \ubcf4\uc774\uba70, \uc138\uc158\uc774 \ub2e4\ub978 \uc77c\uc744 \ud558\ub294 \uc911\uc774\uba74 \uc904\uc758 \ucde8\uc18c\ub85c \ub418\ub3cc\ub9b4 \uc218 \uc788\uc2b5\ub2c8\ub2e4.")
+                + " \ub2f5\ubcc0 \uc900\ube44\ub428 \uc904\uc744 \ub204\ub974\uba74 \uc138\uc158\uc774 \uadf8 \uc77c\uc758 \uc9c0\uae08 \uc0c1\ud0dc\ub97c \ud655\uc778\ud574 \ucc44\ud305 \ub9e8 \uc544\ub798\uc5d0 \ub2f5\ud569\ub2c8\ub2e4. \ub204\ub978 \uc904\uc740 \ud654\uc0b4\ud45c\uac00 \ubd99\uc740 \uc9e7\uc740 \ub9d0\ud48d\uc120\uc73c\ub85c\ub9cc \ubcf4\uc785\ub2c8\ub2e4. \uc2e4\ud589 \uc911\uc778 \uc138\uc158\uc774 \uc5c6\uc73c\uba74 \uc544\ubb34\uac83\ub3c4 \ubcf4\ub0b4\uc9c0 \uc54a\uace0 \uc6d0\ub798 \uba54\uc2dc\uc9c0\ub97c \uc774 \ubaa9\ub85d \uc544\ub798\uc5d0 \ubcf4\uc5ec \uc90d\ub2c8\ub2e4.")
 NOTE_KO = NOTE_KO_TEXT.replace("{group}", cp(0xB0B4, 0x20, 0xCC28, 0xB840))
 
 
@@ -709,14 +708,14 @@ def test_a_working_row_with_a_drawn_reply_says_answered_and_still_working(served
 
 PRESS_SPY = """(() => { window.__press = []; const real = window.fetch;
   window.fetch = (u, o) => {
-    if (String(u).startsWith("api/chat/press")) { window.__press.push(JSON.parse(o.body)); return Promise.resolve(new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } })); }
+    if (String(u).startsWith("api/chat/open")) { window.__press.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ uuid: "x", items: [], no_addresses: true, session: false }), { status: 200, headers: { "Content-Type": "application/json" } })); }   // no session: the row stays a button, so each key can press it
     return real(u, o);
   };
 })()"""
 
 
 @pytest.mark.parametrize("width", [1280, 390])
-def test_a_press_or_a_key_on_the_oldest_ready_row_posts_its_reply_to_the_press_route_and_the_item_link_inside_does_not_press_the_row(served, browser, monkeypatch, width):
+def test_a_press_or_a_key_on_the_oldest_ready_row_posts_its_reply_to_the_open_route_and_the_item_link_inside_does_not_press_the_row(served, browser, monkeypatch, width):
     open_states(browser, served, monkeypatch, (width, 844))
     browser.evaluate(SPY_POST)
     browser.evaluate(PRESS_SPY)

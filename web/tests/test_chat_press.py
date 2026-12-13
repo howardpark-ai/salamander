@@ -203,7 +203,28 @@ def test_the_reply_head_is_set_as_text_never_as_markup():
     assert "m.pressable === true" in row and "oldestHeld" not in row     # the page does not choose which row is pressable: the server marks it
     assert "innerHTML" not in row and "insertAdjacentHTML" not in row
     press = app[app.index("function pressHeld("):app.index("// a row's since text, painted again")]
-    assert "innerHTML" not in press and "outbox" not in press            # the press sends the session nothing
+    assert "innerHTML" not in press and "outbox" not in press            # the page posts nothing to the outbox: the server types the one prompt
+    assert 'fetch("api/chat/open"' in press and "api/chat/press" not in press, "a press asks the open route (the press route stays on the server)"
+    assert "chatView.confirming.has(key)" in press and "chatView.opening.set(" in press and "drawOriginals(doc)" in press
+
+
+def test_the_originals_are_drawn_as_text_and_the_click_turn_is_a_short_tap():
+    app = (STATIC / "app.js").read_text()
+    orig = app[app.index("function drawOriginals("):app.index("const OPENING_MS")]
+    assert "innerHTML" not in orig and "insertAdjacentHTML" not in orig and "text: it.text" in orig
+    waiting = (STATIC / "waiting.js").read_text()
+    line = next(l for l in waiting.splitlines() if l.lstrip().startswith("const isReadyTapText"))
+    assert r"\[ready-tap\]" in line and r"\[open-reply [A-Za-z0-9._:-]{1,16}\]" in line, "the click turn is a tap's bubble too (chatturns.is_click)"
+
+
+def test_the_new_words_are_in_both_languages_and_korean_stays_escapes():
+    en, ko = (STATIC / "i18n-en.js").read_text(), (STATIC / "i18n-ko.js").read_text()
+    keys = ["chat.onit.writing", "chat.onit.openOlder", "chat.onit.openMany", "chat.open.noSession", "chat.open.noAddresses", "chat.open.received", "chat.open.close"]
+    for k in keys:
+        assert f'"{k}": "' in en and f'"{k}": "' in ko, k
+    assert ko.isascii(), "no Hangul in the file"
+    assert "Writing..." in en and "{time}" in en and "{time}" in ko
+    assert "sends the session no turn" not in en and "Cancel on the row" not in en
 
 
 def test_the_strips_gate_is_the_one_functions_gate_over_the_same_cases():

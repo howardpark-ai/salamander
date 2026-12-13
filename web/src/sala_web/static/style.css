@@ -503,11 +503,18 @@ body.chat-kept-on #chat .msg.kept .did::before { content: "\2192\00a0"; }
 #chat-strip-wait .back-state.ready { padding: 0 8px; border-radius: 999px; font-weight: 600; background: var(--label-bg, color-mix(in srgb, var(--accent) 16%, var(--panel))); color: var(--label-fg, var(--link)); }
 /* computed rows (the chat strip): "Arrived" (written, not drawn yet) is a quiet accent word with no press, "Stuck" is in the warning tone, "Answered" is faint */
 #chat-strip-wait .back-state.arrived { color: var(--link); }
-/* an answer-ready line: the reply's first words under the line (one line, cut with an ellipsis); only the oldest one is pressed */
+/* an answer-ready line: the reply's first words under the line (one line, cut with an ellipsis); only the oldest one is pressed, and a press asks the session to write the reply fresh (the row then says "Writing..." as a quiet working word) */
 #chat-strip-wait .back-head { margin-top: 2px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 18px; color: var(--muted); }
 #chat-strip-wait .back-row.pressable { --bar: var(--accent); cursor: pointer; }
 #chat-strip-wait .back-row.pressable:hover { background: var(--strip-row-hover); }
 #chat-strip-wait .back-row.pressable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* no session was running when a ready row was pressed: the original messages the reply answered, set as text under the second list (app.js drawOriginals); nothing was sent */
+#chat-strip-wait .open-orig { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
+#chat-strip-wait .open-orig[hidden] { display: none; }
+#chat-strip-wait .open-orig-note { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+#chat-strip-wait .open-orig-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; padding: 6px 12px; max-width: 100%; }
+#chat-strip-wait .open-orig-when { font-size: 12px; color: var(--faint); }
+#chat-strip-wait .open-orig-close { align-self: flex-start; font-size: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 4px 12px; color: var(--text); cursor: pointer; }
 #chat-strip-wait .back-state.stuck { color: var(--warn); font-weight: 600; }
 /* TWO ROWS (a grid): row 1 is the item's number (never cut, never wrapped), the "new" tag and what the row says (the since text, the buttons, the state word), all on one baseline and packed to the left; row 2 is the title alone, cut with an ellipsis when it is too long. The arrow of a row that
    can open is at the right end, centred between the two rows. The .wait-subj wrapper spans both rows and is a subgrid, so its number, title and tag sit in the line's own tracks, and what follows them in row 1 (the since text) packs after the tag. */
