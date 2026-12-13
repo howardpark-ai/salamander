@@ -1,0 +1,145 @@
+"""The chat record: sala's own account of the chat, an append-only list of events, one file for each day (<sala state>/chat-record/YYYY-MM-DD.jsonl).
+
+The record is the single source of truth. What is still owed to the person (a prompt with no answer yet, received information nobody has answered)
+is computed from the events by `unfulfilled_prompts` and `unaddressed_inbox` and never kept as a second copy. Four kinds of event:
+
+  prompt    the person's own prompt. id `p:<transcript uuid>`.
+  inbox_in  information that reached the session for them (a peer message, a task notice, a board message), with the time it was received.
+            id `i:<transcript uuid>`. What waits for the person's next prompt is this, never a pre-written answer.
+  delivery  an answer or message taken from the queue and written to the transcript. id `d:<transcript uuid of the reply>`. `addresses` lists the
+            inbox ids the delivery answered, `to` the prompt id it answers (either may be empty).
+  seen      the browser drew a prompt or a delivery. id `s:<id of what was drawn>`. `ref` names it. "Drawn" never means "delivered".
+
+An event is one JSON object a line: {id, kind, ts, text, ...}. `ts` is epoch milliseconds, and the day file is the day of `ts` in the owner's
+zone (None: this machine's own). Appending an event whose id the day's file already holds writes nothing, so a rerun of a backfill is safe.
+All writers take one exclusive lock (chat-record/.lock), so two writers never lose or double a line. Files are never capped and never rotated:
+a day is one file for good. Nothing in sala calls this module yet except its tests and `python -m sala_web.chatrecord`.
+"""
+
+from __future__ import annotations
+
+import datetime
+import fcntl
+import json
+import os
+import re
+from pathlib import Path
+
+DIR_NAME = "chat-record"
+KINDS = ("prompt", "inbox_in", "delivery", "seen")
+TEXT_MAX = 20_000                     # characters of a text one event keeps (transcript.py's own turn text cap is the same)
+ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,159}")
+DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def event(kind: str, ident: str, ts: int, text: str = "", **extra) -> dict:
+    """One event as a dict. `ts` is epoch milliseconds. Raises ValueError for an unknown kind, an id of the wrong shape or a ts that is no integer."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown kind {kind!r}")
+    if not isinstance(ident, str) or ID_RE.fullmatch(ident) is None:
+        raise ValueError(f"bad id {ident!r}")
+    if isinstance(ts, bool) or not isinstance(ts, int) or ts <= 0:
+        raise ValueError("ts is epoch milliseconds")
+    return {"id": ident, "kind": kind, "ts": ts, "text": str(text)[:TEXT_MAX], **extra}
+
+
+def day_of(ts_ms: int, zone=None) -> str:
+    """The day (YYYY-MM-DD) of `ts_ms` in `zone`."""
+    t = datetime.datetime.fromtimestamp(ts_ms / 1000, zone) if zone else datetime.datetime.fromtimestamp(ts_ms / 1000)
+    return t.strftime("%Y-%m-%d")
+
+
+def _dir(root: Path) -> Path:
+    return Path(root) / DIR_NAME
+
+
+def _read(path: Path) -> list[dict]:
+    """The events of one day file in file order. A missing file is no events; a line that does not parse (a write cut short) is skipped."""
+    out: list[dict] = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get("kind") in KINDS and isinstance(e.get("id"), str) and isinstance(e.get("ts"), int):
+                    out.append(e)
+    except OSError:
+        pass
+    return out
+
+
+def append(root: Path, events: list[dict], zone=None) -> int:
+    """Append each event whose id its day's file does not hold yet; returns how many were written. `root` is sala's state directory. Under one
+    exclusive lock. Raises OSError when a file cannot be written, and ValueError (before anything is written) for an event `event()` would refuse."""
+    clean = [event(e["kind"], e["id"], e["ts"], e.get("text", ""), **{k: v for k, v in e.items() if k not in ("kind", "id", "ts", "text")})
+             for e in events]
+    if not clean:
+        return 0
+    d = _dir(root)
+    d.mkdir(parents=True, exist_ok=True)
+    lock = os.open(d / ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        held: dict[str, set[str]] = {}
+        lines: dict[str, list[str]] = {}
+        for e in clean:
+            day = day_of(e["ts"], zone)
+            if day not in held:
+                held[day] = {x["id"] for x in _read(d / f"{day}.jsonl")}
+            if e["id"] in held[day]:
+                continue
+            held[day].add(e["id"])
+            lines.setdefault(day, []).append(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
+        written = 0
+        for day, rows in lines.items():
+            fd = os.open(d / f"{day}.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
+                f.write("".join(rows))
+            written += len(rows)
+        return written
+    finally:
+        os.close(lock)
+
+
+def events(root: Path, day: str) -> list[dict]:
+    """The events of one day (YYYY-MM-DD), in the order they were appended."""
+    if DAY_RE.fullmatch(day) is None:
+        raise ValueError(f"bad day {day!r}")
+    return _read(_dir(root) / f"{day}.jsonl")
+
+
+def days(root: Path) -> list[str]:
+    """The days that have a file, oldest first."""
+    try:
+        return sorted(p.name[:-6] for p in _dir(root).iterdir() if p.name.endswith(".jsonl") and DAY_RE.fullmatch(p.name[:-6]))
+    except OSError:
+        return []
+
+
+def events_between(root: Path, first: str, last: str) -> list[dict]:
+    """The events of the days `first` to `last`, both included, oldest day first."""
+    out: list[dict] = []
+    for day in days(root):
+        if first <= day <= last:
+            out.extend(_read(_dir(root) / f"{day}.jsonl"))
+    return out
+
+
+def unfulfilled_prompts(evs: list[dict]) -> list[dict]:
+    """The prompts with no later delivery, oldest first. A delivery answers every prompt before it (by `ts`; at the same `ts` the prompt comes
+    first). A function of `evs` alone."""
+    open_: list[dict] = []
+    for e in sorted(evs, key=lambda e: (e["ts"], e["kind"] != "prompt")):
+        if e["kind"] == "prompt":
+            open_.append(e)
+        elif e["kind"] == "delivery":
+            open_ = []
+    return open_
+
+
+def unaddressed_inbox(evs: list[dict]) -> list[dict]:
+    """The inbox items no delivery lists in its `addresses`, oldest first. A function of `evs` alone."""
+    done = {a for e in evs if e["kind"] == "delivery" for a in e.get("addresses") or ()}
+    return sorted((e for e in evs if e["kind"] == "inbox_in" and e["id"] not in done), key=lambda e: e["ts"])
