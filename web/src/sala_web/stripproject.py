@@ -210,6 +210,7 @@ def project(facts: dict, now: float) -> list[Row]:
             work_of.setdefault(w.get("turn"), []).append(w)
 
     ctx = _ctx(messages, work_of, ends, replies, drawn, state)
+    gone = frozenset(facts.get("superseded") or ())      # replies a click on their ready row replaced: no row for them (chatsuperseded.py)
     rows = []
     for m in sorted(messages.values(), key=lambda m: (m.get("ts", 0), m.get("id", ""))):
         if m.get("sala"):
@@ -217,7 +218,7 @@ def project(facts: dict, now: float) -> list[Row]:
         work = work_of.get(m.get("turn") or m.get("id"))
         if not work:
             continue
-        row = _row(m, work, ends, replies, drawn, state, background, now, ctx)
+        row = _row(m, work, ends, replies, drawn, state, background, now, ctx, gone)
         if row is None or (row.state in (OPEN, WORKING, STUCK, DELIVER_NOW) and now - m.get("ts", 0) >= DAY):
             continue            # no row, or a message older than the day the panel covers (a held answer and a passed reply are not cut by his message's age)
         if row.state == PASSED:      # later turns passed the reply: it stays where it is in the history
@@ -361,9 +362,9 @@ def _still_running(turn, work_of, ends) -> bool:
     return False
 
 
-def _row(m, work, ends, replies, drawn, state, background, now, ctx):
+def _row(m, work, ends, replies, drawn, state, background, now, ctx, gone=frozenset()):
     """The row of message `m` without its text (`project` sets it), or None for none. A row whose reply the conversation has passed comes back in the state PASSED
-    (not one the page draws: `project` turns it into a working row or none). `ctx`: a function that gives deliveryqueue.Ctx (`_ctx`)."""
+    (not one the page draws: `project` turns it into a working row or none). `gone`: the uuids of the replies a click superseded (chatsuperseded.py). `ctx`: a function that gives deliveryqueue.Ctx (`_ctx`)."""
     text = ""
     mid = m.get("id", "")
     mine = [ends[w["id"]] for w in work if w["id"] in ends]
@@ -376,6 +377,9 @@ def _row(m, work, ends, replies, drawn, state, background, now, ctx):
         if after and all(r.get("void") for r in after):
             return None         # the turn answered with nothing to say: no reply will ever draw, so no row
         after = [r for r in after if not r.get("void")]
+        if gone and after and all(r.get("uuid") in gone for r in after):
+            return None         # a click on the row's ready line superseded the reply (chatsuperseded.py): the row is closed
+        after = [r for r in after if r.get("uuid") not in gone]
     reply = after[0] if after else None
 
     if reply is not None:

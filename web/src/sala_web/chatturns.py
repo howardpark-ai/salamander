@@ -103,6 +103,17 @@ _BANG_OUTPUT = ("<bash-stdout>", "<bash-stderr>")
 SALA_MARK = "<!-- sala -->"      # lib/common.sh SALA_MSG_MARK, docs/stackshot-contracts.md interface 2: fixed, the start of every line sala types
 _SALA_MARK_AT_START = re.compile(r"^\s*" + re.escape(SALA_MARK) + r"(?:\s+|$)")
 SCHEDULED_MARK = "[scheduled-turn]"    # a script writes it as the start of a message's text: the turn it starts is a timed one, and shows every reply
+CLICK_TAG = "[open-reply"      # the first word of the turn a click on a "Reply ready" row types (chatopen.py): `[open-reply <first 8 of the reply's uuid>]`
+_CLICK_AT_START = re.compile(r"^\s*\[open-reply [A-Za-z0-9._:-]{1,16}\]")
+
+
+def is_click(text: str) -> bool:
+    """Whether `text` (a person's message as the transcript holds it) is the turn a click on a ready row typed. It is the owner's act and no message of his: it
+    releases no held reply, does not move his newest message and is not the chat's last message (chatcausal.groups_from), and the strip does not count it
+    as a message of his (stripfacts). Its replies draw as any reply of a turn he started. The one place this is decided."""
+    return isinstance(text, str) and _CLICK_AT_START.match(text) is not None
+
+
 _LEADING_TAG = re.compile(r"^\[(?:stackshot|sala|anchor|board)[^\]\n]{0,60}\]\s*", re.I)
 _CROSS_TAG = re.compile(r"^<cross-session-message\b[^>]*>\s*")
 
