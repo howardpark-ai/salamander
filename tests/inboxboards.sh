@@ -92,7 +92,14 @@ run helper release "$NAME" "$UUID"
 [ "$rc" = 0 ] && [ "$(held '' "$NAME")" = 0 ] && [ "$(held second "$NAME")" = 0 ] && [ "$(held third "$UUID")" = 0 ] && ok "release lifts it on every board" || bad "e rel: rc=$rc out=$out"
 reset; export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=second
 run helper hold 10 "$NAME"
-[ "$rc" = 2 ] && [ "$(held '' "$NAME")" = 2 ] && [ "$(held third "$NAME")" = 2 ] && [ "$(held second "$NAME")" = 0 ] && grep -q "board second" "$T/err" && ok "a board whose hold fails is no hold (exit 2, said); the others are held" || bad "e2: rc=$rc out=$out err=$(cat "$T/err")"
+[ "$rc" = 2 ] && [ "$(held '' "$NAME")" = 0 ] && [ "$(held third "$NAME")" = 0 ] && [ "$(held second "$NAME")" = 0 ] && grep -q "board second" "$T/err" && [ "$(grep -c . "$T/err")" = 1 ] && ok "a board whose hold fails is no hold (exit 2, one line said); the boards that took it let it go again (own and third)" || bad "e2: rc=$rc out=$out err=$(cat "$T/err")"
+grep -q "^post inbox-release $NAME$" "$CALLS" && grep -q "^post inbox-release $NAME --board third$" "$CALLS" && ! grep -q "^post inbox-release $NAME --board second$" "$CALLS" && ok "the release goes to the own and the third board, not to the one whose hold failed" || bad "e2 calls: $(cat "$CALLS")"
+reset; export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=second
+run helper hold-others 10 "$NAME" "$UUID"
+[ "$rc" = 2 ] && [ "$(held third "$NAME")" = 0 ] && [ "$(held third "$UUID")" = 0 ] && [ "$(held '' "$NAME")" = 0 ] && ! grep -q "inbox-release.* --board second" "$CALLS" && [ "$(grep -c . "$T/err")" = 1 ] && ok "hold-others: the second board fails, the third lets its hold go (exit 2, one line)" || bad "e2o: rc=$rc out=$out err=$(cat "$T/err") calls=$(cat "$CALLS")"
+reset; export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=main
+run helper hold 10 "$NAME"
+[ "$rc" = 2 ] && [ "$(held second "$NAME")" = 0 ] && [ "$(held third "$NAME")" = 0 ] && ok "the own board's hold fails: the other boards let theirs go" || bad "e2m: rc=$rc out=$out"
 reset; export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=main
 run helper hold 10 "$NAME"
 [ "$rc" = 2 ] && [ -n "$out" ] && ok "the own board's hold fails: the hold is not made (exit 2), as before" || bad "e3: rc=$rc out=$out"
@@ -217,6 +224,10 @@ reset; export SALA_INBOX_BOARDS=second; mkdir -p "$SALA_INBOX_HOLD_DIR"; export 
 inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?
 [ "$rc" = 1 ] && ! grep -qxF "$NAME" "$SALA_INBOX_HOLD_DIR/held-msg.txt" 2>/dev/null && ! grep -qxF "$U" "$SALA_INBOX_HOLD_DIR/held-hub.txt" 2>/dev/null && [ ! -s "$LEDGER" ] && ok "files mode: the hold fails on the second board, so the own hold (entries and ledger row) is taken back" || bad "f7: rc=$rc ledger=$(cat "$LEDGER") held=$(cat "$SALA_INBOX_HOLD_DIR"/held-*.txt 2>/dev/null)"
 unset FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON
+reset; mkdir -p "$SALA_INBOX_HOLD_DIR"; printf '%s\n' "$NAME" > "$SALA_INBOX_HOLD_DIR/held-msg.txt"; export SALA_INBOX_BOARDS=second,third FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=second
+inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && [ "$(held third "$NAME")" = 0 ] && grep -qxF "$NAME" "$SALA_INBOX_HOLD_DIR/held-msg.txt" && ! grep -qxF "$U" "$SALA_INBOX_HOLD_DIR/held-msg.txt" "$SALA_INBOX_HOLD_DIR/held-hub.txt" && ok "files mode: a failed hold lets the third board go, and a key another tool already held stays held" || bad "f7b: rc=$rc third=$(held third "$NAME") held=$(cat "$SALA_INBOX_HOLD_DIR"/held-*.txt 2>/dev/null)"
+unset FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON
 reset; export SALA_INBOX_BOARDS=second   # no hold folder
 inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?
 [ "$rc" = 0 ] && [ "$(held second "$NAME")" = 2 ] && [ ! -e "$SALA_INBOX_HOLD_DIR" ] && ok "files mode, no hold folder: the second board is held all the same (the own part is a no-op)" || bad "f8: rc=$rc $(cat "$T/err")"
@@ -224,6 +235,22 @@ inbox_release "$U" "$NAME"; [ "$(held second "$NAME")" = 0 ] && ok "files mode, 
 export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500
 inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?; [ "$rc" = 1 ] && ok "files mode, no hold folder: a failed hold on the second board is no hold (1)" || bad "f10: rc=$rc"
 unset FAKE_INBOX_FAIL FAKE_INBOX_HOW
+echo "-- files mode, no hold folder: release ... wait still waits for the socket when other boards are held"
+# the wait loop's clock and probes are stubs: no pane has a socket, so a call that waits sleeps 30 times (sleep only counts; the probe runs in a subshell, so it is not counted)
+sleep() { SLEPT=$((SLEPT + 1)); }; live_pane_for_uuid() { return 1; }; session_socket() { :; }
+reset; export SALA_INBOX_BOARDS=second; SLEPT=0
+inbox_release "$U" "$NAME" wait 2>/dev/null
+[ "$SLEPT" = 30 ] && ok "other boards kept, no hold folder: the release waits for the new process's socket (up to 30 s)" || bad "w5: slept=$SLEPT"
+reset; export SALA_INBOX_BOARDS=none; SLEPT=0
+inbox_release "$U" "$NAME" wait 2>/dev/null
+[ "$SLEPT" = 0 ] && ok "one board, no hold folder: nothing to wait for, no wait" || bad "w6: slept=$SLEPT"
+reset; export SALA_INBOX_BOARDS=second; mkdir -p "$SALA_INBOX_HOLD_DIR"; SLEPT=0
+inbox_release "$U" "$NAME" wait 2>/dev/null
+[ "$SLEPT" = 30 ] && ok "a hold folder: the release waits as before" || bad "w7: slept=$SLEPT"
+reset; export SALA_INBOX_BOARDS=second; SLEPT=0
+inbox_release "$U" "$NAME" 2>/dev/null
+[ "$SLEPT" = 0 ] && ok "no wait argument: no wait" || bad "w8: slept=$SLEPT"
+unset -f sleep live_pane_for_uuid session_socket; . "$ROOT/lib/common.sh"
 echo "-- server mode: hold reaches the board that holds the line"
 export SALA_INBOX_MODE=server; reset; export SALA_INBOX_BOARDS=second; line second msg
 inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?

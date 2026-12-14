@@ -327,6 +327,18 @@ def minutes_of(raw):
     return str(int(v)) if v == int(v) else "%g" % v
 
 
+def take_back(client, taken):
+    """Best effort: release the holds already made (a list of (board, keys), the own board '') on the boards that took them, all at once. One stderr line names the boards that could not be asked;
+    their holds end on their own after the hold's minutes."""
+    if not taken:
+        return
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(taken), 8)) as ex:
+        got = list(ex.map(lambda t: ask(client, "release", t[1], t[0]), taken))
+    failed = [t[0] or "own" for t, r in zip(taken, got) if r[0] != OK]
+    if failed:
+        log("a hold that failed on one board could not be taken back on board %s (it ends on its own)" % ", ".join(dict.fromkeys(failed)))
+
+
 def cmd_hold(client, args):
     if len(args) < 2:
         print("usage: hold MINUTES KEY…")
@@ -339,15 +351,17 @@ def cmd_hold(client, args):
             print(bad_key(k))
             return 2
     mins = minutes_of(args[0])
+    taken = []   # (board, keys) of every hold that was made: a hold that fails on one board is taken back on all of them, so no board keeps what the caller believes was never made
     for group in chunks(keys):
         # the hold goes to every board this machine keeps, so a notice on another board waits out the relaunch too. A board whose hold is not made is no hold (fail safe):
-        # the first failure ends the call with its reason, the own board's first
+        # the first failure ends the call with its reason, the own board's first, after the holds that were made are released
         bad = None
         for board, kind, d, why in ask_boards(client, "hold", group + ["--minutes", mins]):
             if kind == OK:
                 held = d.get("held")
                 # every key must be held in both sources: a partial answer is no hold (fail safe)
                 if isinstance(held, dict) and all(isinstance(held.get(s), list) and all(k in held[s] for k in group) for s in SOURCES):
+                    taken.append((board, group))
                     continue
                 kind, why = NOANSWER, "the stackshot server's answer does not list the keys as held: %s" % json.dumps(held)[:120]
             if board:
@@ -355,6 +369,7 @@ def cmd_hold(client, args):
                 log(why)
             bad = bad or (kind, why)
         if bad:
+            take_back(client, taken)
             print(bad[1])
             return EXIT[bad[0]]
     return 0
@@ -446,13 +461,16 @@ def main(argv):
     if argv and argv[0] == "mode":
         print(mode(client))
         return 0
+    if argv and argv[0] == "has-others":   # 0 this machine keeps another board · 1 it does not · 2 the list cannot be read (from the cached list when it is fresh)
+        names, why = other_boards(client)
+        return 2 if why else (0 if names else 1)
     global OWN_BOARD
     verb = argv[0] if argv else ""
     if verb.endswith("-others") and verb[:-7] in OTHERS:
         OWN_BOARD = False
         argv = [verb[:-7]] + argv[1:]
     if not argv or argv[0] not in VERBS:
-        print("usage: inboxhold.py mode | hold MINUTES KEY… | release KEY… | holds | waiting NAME UUID | hold-others … | release-others … | waiting-others …   (lib/inboxhold.py's header)", file=sys.stderr)
+        print("usage: inboxhold.py mode | has-others | hold MINUTES KEY… | release KEY… | holds | waiting NAME UUID | hold-others … | release-others … | waiting-others …   (lib/inboxhold.py's header)", file=sys.stderr)
         return 2
     try:
         return VERBS[argv[0]](client, argv[1:])
