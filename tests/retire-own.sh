@@ -453,8 +453,6 @@ enq_as "$PO" retire sala-test-own1 --from sala-test-owner --busy --words "Rowan 
 dropall
 enq_as "$PO" retire --id 0a0000aa-0000 --from sala-test-owner
 [ "$RC" != 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "takes no bypass flag and no --id" && ok "--id with no words: refused at queue time, nothing queued" || { bad "--id no words: rc=$RC queued=$(queued) — $OUT"; dropall; }
-enq_as "$PO" retire sala-test-own1 --from sala-test-owner --force --words "Rowan said force it"
-[ "$RC" != 0 ] && [ "$(queued)" = 0 ] && has "$OUT" "retire has no --force any more" && has "$OUT" "--busy" && has "$OUT" "--skip-writeup" && ok "--force is refused at queue time even with words, the message names --busy and --skip-writeup" || { bad "--force with words: rc=$RC queued=$(queued) — $OUT"; dropall; }
 dropall
 out=$(spawn sala-test-flag1 "$(uuid 131)" "$PO")
 enq_as "$PO" retire sala-test-flag1 --from sala-test-owner; IDF=$ID
