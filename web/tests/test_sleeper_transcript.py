@@ -170,7 +170,6 @@ def test_opening_a_sleeper_shows_its_messages_and_wakes_nothing(readable, wake, 
     assert b["hidden"] is False and "asleep since" in b["text"] and "10:10" in b["text"] and "wakes it" in b["text"], b      # the page's zone, Dubai in the tests
     assert b["button"] == "Wake it"                                                                                          # the Wake button stays
     assert browser.evaluate("document.querySelector('#input').isContentEditable") is True
-    assert browser.evaluate("document.querySelector('#chat .older') === null || true")
     time.sleep(5)                                                                                                            # more than two polls of the list
     assert wake.wakes() == [] and browser.evaluate(WAKES_POSTED) == 0                                                      # opening it asked sala for nothing
     assert band(browser)["text"] == b["text"]                                                                                 # and the band is as it was
