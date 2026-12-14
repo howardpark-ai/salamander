@@ -122,7 +122,8 @@ def test_the_facts_say_how_long_ago_and_the_first_lists_rows_have_no_time(served
     assert {r["who"] for r in got} == {0}, got   # the owner's name ("Ada" in this world) is on no row
     moves = [r for r in got if "back-row" not in r["cls"]]
     assert [r["ago"] for r in moves] == ["", ""], got
-    assert [r["ago"] for r in got if "back-row" in r["cls"]] == ["2 hours ago", "5 min ago", "just now"], got
+    # a row of a board item says its time is its last progress; the line with no item shows the time it was sent, alone
+    assert [r["ago"] for r in got if "back-row" in r["cls"]] == ["last progress 2 hours ago", "last progress 5 min ago", "just now"], got
     assert all(r["own"] and set(r["own"]) == {"none"} for r in got if "back-row" in r["cls"]), got   # the page's own since text is not drawn beside it
 
 

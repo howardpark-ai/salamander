@@ -12,7 +12,11 @@ An open row linked to a board item (the ledger's `item`, set by chatledger.sync_
 (it says more: who holds it, how far it is). An item that is not done and not parked and that no open row stands for is a "working" row of its own. A parked item is one the
 board lists as waiting (on news only the person relays, an until date) or as the owner's move (its `phase` is "waiting" or "your-move", requestitems.py): its mover has
 nothing left to do, so it is no row. A done item is no row. The item row is: text (the item's subject), `mover` (who holds it), `progress` (its newest step line, left out
-when there is none), `sent` (when it was asked), `at` (when its progress was written, else when it was asked) and `item` {id, url} (and `ref`, for an item of another board).
+when there is none), `sent` (when it was asked), `at` (its LAST PROGRESS: when its progress was written, else when it was asked, else when the transcript line that made it was sent, else the
+board's own last write) and `item` {id, url} (and `ref`, for an item of another board).
+
+Every row carries a time, `sent` or `at` (a request's row `sent`, when the message was sent; an item's row `at`, its last progress: the page says "last progress" on the
+item's rows, so one is never read for the other). A row is drawn with no time only when there is none anywhere to be had.
 
 The cap is one sort and one slice over the final list: newest first (by the message's time), at most ROWS_MAX. Every row is live, so no row outranks another.
 """
@@ -26,7 +30,7 @@ PARKED = ("waiting", "your-move")     # the board's own lists an open item is in
 ROWS_MAX = 8        # the panel shows at most this many rows, newest first (by his message's time)
 
 
-def newest(rows: list, key=lambda r: r.get("sent") or 0) -> list:
+def newest(rows: list, key=lambda r: r.get("sent") or r.get("at") or 0) -> list:
     """`rows` newest first (a stable sort: rows of one time keep their order), at most ROWS_MAX."""
     return sorted(rows, key=lambda r: -key(r))[:ROWS_MAX]
 
@@ -38,7 +42,7 @@ def parked(it: dict) -> bool:
 
 def _row(it: dict, asked: float | None = None) -> dict:
     sent = it.get("asked_at") or asked
-    at = it.get("progress_at") or sent
+    at = it.get("progress_at") or sent or it.get("updated")      # last progress, else the creation, else the board's last write
     note = it.get("progress")
     return {"text": it["title"], "state": SP.WORKING, "why": "", **({"at": int(at)} if at else {}), **({"sent": int(sent)} if sent else {}),
             **({"mover": it["mover"]} if it.get("mover") else {}), **({"progress": note} if note else {}),
@@ -99,13 +103,17 @@ def compute(lines: list[dict], links: list, items: list[dict] | None, opened: li
     if items is None:
         return newest(kept)
     drawn: set[str] = set()         # the message ids of the item rows so far: one message filed on two boards is one row
+    when: dict[str, float] = {}     # a message id -> when the line that holds it was sent: the time of an item no ledger row stands for (a create the session made has no `asked_at`)
+    for row, (ids, _) in zip(lines, links):
+        for k in ids:
+            when.setdefault(k, row.get("sent") or row.get("at") or 0)
     for it in items:
         if it["state"] == "done" or parked(it) or it.get("quiet") or str(it["id"]).lower() in stood:
             continue
         mid = it.get("message_id")
         if mid and (mid in shadowed or mid in drawn):
             continue
-        kept.append(_row(it))
+        kept.append(_row(it, when.get(mid or "") or None))
         if mid:
             drawn.add(mid)
     return newest(kept)

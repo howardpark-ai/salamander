@@ -797,11 +797,18 @@ function pruneOpening(d) {
 }
 // a row's since text, painted again in place (the minute refresh, refreshChatOnit): the same row is kept, so the list keeps its scroll and its open state
 // the time a row shows: when he sent the message (a computed row's `sent`, the time its bubble shows), else when the stored line was set
-const chatRowAt = (m) => m.sent || m.at;
+// a row that stands for a board item (`item`) shows its last progress, said so ("last progress 5 min ago"); a request's row shows when the request was sent, in the
+// relative words alone. The two times mean different things and the words tell them apart; a row with neither time shows none.
+function chatRowAt(m) { return m.item ? m.at || m.sent : m.sent || m.at; }
+function chatRowWords(m, now) {
+  const at = chatRowAt(m);
+  if (!at) return "";
+  return m.item ? tl("chat.onit.lastProgress", { time: relTime(at * 1000, now) }) : relTime(at * 1000, now);
+}
 function paintBackRow(row, now) {
   const m = row.line, kids = [], at = chatRowAt(m);
   if (at) row.title = chatExactText(at, now);
-  if (at) kids.push(el("span", { text: relTime(at * 1000, now), title: chatExactText(at, now) }));
+  if (at) kids.push(el("span", { text: chatRowWords(m, now), title: chatExactText(at, now) }));
   if (at && row.classList.contains("show-exact")) kids.push(el("span", { class: "wait-exact", text: chatExactText(at, now) }));
   row.meta.replaceChildren(...kids);
 }

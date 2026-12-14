@@ -75,3 +75,61 @@ def test_replay_five_rows_four_of_them_finished_is_a_header_of_one_and_one_row()
     got = PR.compute(lines, links, items, open_)
     assert [r["text"] for r in got] == ["still going"] and len(got) == 1
     assert RI.parse({"items": []}, "demo") == []
+
+
+# ---- every row carries a time: a request's row `sent`, an item's row `at` (its last progress) ----
+
+def timed(rows):
+    return [r for r in rows if r.get("at") or r.get("sent")]
+
+
+def made_item(n, **more):
+    """An item the session made itself (requestitems `create:` key): the board filed no request for it, so it has no `asked_at` and no `progress_at`."""
+    return {"id": f"demo#{n}", "title": f"Made {n}", "state": "open", "message_id": f"create:demo#{n}", "asked_at": None, "progress_at": None,
+            "mover": "build-agent", "url": "", "progress": "", "phase": "agents", **more}
+
+
+def test_a_request_row_has_the_time_its_message_was_sent():
+    got = PR.compute([line("a request", 90)], [((), False)], [])
+    assert len(got) == 1 and got[0]["sent"] == NOW - 90 and timed(got) == got
+
+
+def test_an_item_row_from_a_hand_off_message_has_its_last_progress_as_at_and_the_asked_time_as_sent():
+    it = {**board_item(1, message_id="m-00000001", ago=3000), "progress_at": NOW - 120, "progress": "step two"}
+    got = PR.compute([], [], [it])
+    assert got[0]["sent"] == NOW - 3000 and got[0]["at"] == NOW - 120 and timed(got) == got
+    quiet = PR.compute([], [], [board_item(2, message_id="m-00000002", ago=3000)])
+    assert quiet[0]["at"] == NOW - 3000 == quiet[0]["sent"]      # no progress yet: it was asked at
+
+
+def test_an_item_with_no_asked_time_but_a_progress_time_has_that_time_and_sorts_by_it():
+    got = PR.compute([line("old request", 5000)], [((), False)], [made_item(1, progress_at=NOW - 60)])
+    assert [r["text"] for r in got] == ["Made 1", "old request"]
+    assert got[0]["at"] == NOW - 60 and "sent" not in got[0] and timed(got) == got
+
+
+def test_an_item_with_neither_time_takes_the_sent_time_of_the_line_that_made_it_then_the_boards_last_write():
+    lines = [line("created the item", 400, mid="u9")]
+    links = [(("create:demo#3",), True)]
+    got = PR.compute(lines, links, [made_item(3)], [])      # the ledger holds no open row: the item stands alone
+    assert [r["item"]["id"] for r in got] == ["demo#3"] and got[0]["sent"] == got[0]["at"] == NOW - 400
+    last = PR.compute([], [], [made_item(4, updated=NOW - 900.0)])
+    assert last[0]["at"] == NOW - 900 and "sent" not in last[0]
+
+
+def test_the_1166_shape_a_made_item_beside_a_request_row_both_rows_have_a_time():
+    """The real screen: a request row (working, just now) and an item row of an item the session made, with no `asked_at`, no `progress_at`, no ledger link."""
+    lines = [line("request text", 30, mid="u1"), line("made it", 9000, mid="u2")]
+    links = [((), False), (("create:demo#1166",), True)]
+    open_ = [{"id": "p:u1", "aliases": [], "pts": (NOW - 30) * 1000, "t": "request text", "item": ""}]
+    got = PR.compute(lines, links, [made_item(1166)], open_)
+    assert [r["text"] for r in got] == ["request text", "Made 1166"] and timed(got) == got
+    assert got[1]["at"] == NOW - 9000
+
+
+def test_no_row_compute_returns_is_without_a_time_when_the_board_gives_one_anywhere():
+    items = [board_item(1, message_id="m-1"), made_item(2, progress_at=NOW - 5), made_item(3, updated=NOW - 7), made_item(4)]
+    rows = PR.compute([line("r1"), line("r2", 700)], [((), False)] * 2, items)
+    untimed = [r["item"]["id"] for r in rows if "item" in r and not (r.get("at") or r.get("sent"))]
+    assert untimed == ["demo#4"]      # nothing to date it by anywhere: the page then draws no time rather than a made-up one
+    assert all(r.get("at") or r.get("sent") for r in rows if "item" not in r)
