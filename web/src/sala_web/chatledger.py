@@ -204,13 +204,24 @@ def fold(evs: list[dict]) -> list[dict]:
     return sorted(rows.values(), key=lambda r: (r["ts"], r["id"]))
 
 
-def rows(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> list[dict]:
-    """The rows of the last `back` days (see `fold`)."""
+def _rows(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> list[dict]:
     return fold(events(root, now_ms, back, zone))
 
 
+def rows(root: Path, now_ms: int, back: int = LOOKBACK_DAYS, zone=None) -> list[dict]:
+    """The rows of the last `back` days (see `fold`). `root` is sala's state dir (~/.local/state/salamander), not the chat-record folder inside it: a path that
+    does not exist, or the chat-record folder itself, raises ValueError, because the answer would be 0 rows that hide the mistake. A state dir with no ledger
+    yet, or no row in the days asked, gives []. `zone` None is the process's own timezone; pass the zone of the person's days (KST) to read his days.
+    Only this function refuses: the writers and the panel's read (`open_rows`) keep reading an absent ledger as empty, so a service never fails on it."""
+    if not Path(root).is_dir():
+        raise ValueError(f"ledger root {str(root)!r} is not a directory; expected sala's state dir (it holds {RC.DIR_NAME}/)")
+    if (Path(root) / DIR_NAME).is_dir() and not (Path(root) / RC.DIR_NAME).exists():
+        raise ValueError(f"ledger root {str(root)!r} is the {RC.DIR_NAME} folder; expected sala's state dir, the folder that holds {RC.DIR_NAME}/")
+    return _rows(root, now_ms, back, zone)
+
+
 def open_rows(root: Path, now_ms: int, zone=None) -> list[dict]:
-    return [r for r in rows(root, now_ms, zone=zone) if r["state"] == "open"]
+    return [r for r in _rows(root, now_ms, zone=zone) if r["state"] == "open"]
 
 
 # ── the writers: opening ────────────────────────────────────────────────────────────────────────────────────
@@ -226,7 +237,7 @@ def open_web(root: Path, outbox_id: str, text: str, ts: int, session: str, zone=
     if not outbox_id or _skip(text):
         return 0
     mine = "o:" + outbox_id
-    if any(mine in (r["id"], *r["aliases"]) for r in rows(root, ts, zone=zone)):
+    if any(mine in (r["id"], *r["aliases"]) for r in _rows(root, ts, zone=zone)):
         return 0
     return append(root, [event("open", "o:" + outbox_id, ts, src="web", session=session, h=text_hash(text), c=cut_hash(text), t=SP._cut(text), client=client)], zone)
 
@@ -240,7 +251,7 @@ def open_from_record(root: Path, evs: list[dict], session: str, zone=None, now_m
     want = [e for e in want if e["ts"] >= now - LOOKBACK_DAYS * RC.DAY_MS]      # an older one is no longer read: a catch-up over a week writes no row for it
     if not want:
         return 0
-    have = rows(root, now, zone=zone)
+    have = _rows(root, now, zone=zone)
     known = {r["id"] for r in have} | {a for r in have for a in r["aliases"]}
     taken = {a for r in have for a in r["aliases"]}      # the `o:` rows a prompt has already taken over
     out: list[dict] = []
@@ -293,7 +304,7 @@ def _record(root: Path, now_ms: int, zone=None) -> list[dict]:
 
 
 def _close(root: Path, ids_by_delivery: dict[str, list[str]], why: str, now_ms: int, zone=None) -> int:
-    rs = [r for r in rows(root, now_ms, zone=zone) if r["state"] == "open"]
+    rs = [r for r in _rows(root, now_ms, zone=zone) if r["state"] == "open"]
     if not rs:
         return 0
     at: dict[str, dict] = {}
@@ -343,7 +354,7 @@ def supersede(root: Path, now_ms: int, zone=None) -> int:
     why `superseded_by_later_turn`, `by` the first reply that answers it (`windows`). A later request is a row of the same session whose time is after that
     reply's, so a request typed in the same turn, before the reply, keeps both rows open until the reply is drawn. A row with a reply the delivered log holds as
     drawn is left to `rendered` (the page's report may be a moment behind). Returns how many closes were written."""
-    all_ = rows(root, now_ms, zone=zone)
+    all_ = _rows(root, now_ms, zone=zone)
     open_ = [r for r in all_ if r["state"] == "open"]
     if not open_:
         return 0
