@@ -1,84 +1,56 @@
 """The chat session's own thread (GET /api/chat/thread): what the owner wrote and what was answered to them, and nothing else. A pure selector over the
 session's transcript: it writes nothing, stores nothing, and changes no other read of any session.
 
-WHAT IS IN IT. Who wrote a line is chatturns.classify_user's decision alone (there is no second list here), so this thread and the chat session's own page
-agree on what the owner wrote; the turn a transcript is in (who started it, the owner speaking into a delivered turn takes it over) is chatkeep.Keeper's,
-with the two endings below; what a final reply is, chatturns.reply_of's (strict). Lines are read in file order. Four things show:
+WHAT IS IN IT. Lines are read in file order. Who wrote a line is chatturns.classify_user's decision alone; the turn a transcript is in (who started it, the
+owner speaking into a delivered turn takes it over) is chatkeep.Keeper's; what a final reply is, chatturns.reply_of's (strict). Four things show:
 
-  1. what the owner wrote: every user or queued_command line classify_user calls the person's ("by": "human"). That is a line with origin human (not meta,
-     not a compaction summary, not carrying sala's mark) whatever its promptSource (typed, queued, any other, or none), the queued_command attachment of a
-     message typed while the session was busy, and a slash command or a `!` shell command typed in the pane. Each is drawn as the session's page draws it
-     (transcript.parse_line: text and image blocks, a command's command block);
-  2. the words a turn the owner started wrote on the way to a tool call (the first line of the turn, the progress lines between calls): an assistant line
-     whose stop reason is "tool_use", its text blocks only. Claude Code stores such a line either as a `text` block or as a `thinking` block that the API labels
-     narration, which transcript.parse_line already draws as text; real thinking is a `thinking` block and stays out. They keep their place in file order, so
-     they stand above the turn's final reply and stay when the turn ends. A leading [for <owner>] mark is taken off, as for a final reply;
-  3. the final replies of a turn the owner started: an assistant line reply_of calls final (a text block; a stop reason that is there and is not
-     "tool_use", so a reply cut off at max_tokens counts; not a sidechain, not meta, not synthetic), its text blocks only. A leading [for <owner>] mark is
-     taken off (a reply that is only the mark keeps its text). A final reply shows only once the turn's Stop hooks have passed (STOP HOOKS, below). The reply or replies that stand directly before a refusal (a user line, meta,
-     "Stop hook feedback:") never show, so a hook that sends the turn back for one more reply leaves only the later reply. Only the record that follows decides, never what the texts say;
-  4. a reply of a turn something else started (another session, a background task, a hook or a plugin, the board, a line sala typed) only when the turn's first
-     message carries the scheduled-turn mark (`[scheduled-turn]` at the start of its text, past the arrival header: chatturns.is_scheduled), and then every one, in
-     file order, under the same Stop-hook hold; or when the reply opens with the owner's mark and says something after it (it shows without the mark). Every other
-     reply of such a turn stays out. A reply that belongs to no turn the read knows of is held to the owner's mark alone.
+  1. what the owner wrote: every user or queued_command line classify_user calls the person's ("by": "human"), including a message typed while the session
+     was busy and a slash command or `!` shell command typed in the pane, drawn as transcript.parse_line draws it;
+  2. the words a turn the owner started wrote on the way to a tool call: an assistant line whose stop reason is "tool_use", its text blocks only (narration;
+     real thinking stays out). They keep their place in file order. A leading [for <owner>] mark is taken off;
+  3. the final replies of a turn the owner started (reply_of: a text block, a stop reason that is not "tool_use", not a sidechain, not meta, not synthetic),
+     mark taken off, shown only once the turn's Stop hooks have passed (below). The reply or replies directly before a refusal (a user line, meta,
+     "Stop hook feedback:") never show, so a hook that sends the turn back leaves only the later reply. Only the record decides, never what the texts say;
+  4. a reply of a turn something else started (another session, a background task, a hook, the board, a line sala typed) only when the turn's first message
+     carries the scheduled-turn mark (chatturns.is_scheduled), under the same Stop-hook hold, or when the reply opens with the owner's mark and says something
+     after it. A reply that belongs to no turn the read knows of is held to the owner's mark alone.
 
-STOP HOOKS. A session's Stop hooks run after its final reply is written, and a hook that refuses sends the session back for another reply. So a final reply is held
-back until the transcript says its hooks passed, and shown, in file order, when:
-  - a `stop_hook_summary` system line (not a sidechain's) follows it with no refusal between: the hooks ran and none refused. Claude Code writes that line after the
-    reply and, when a hook refuses, writes the "Stop hook feedback:" line first (then the summary again, with hasOutput true); the refusal is what decides, not the summary's flags, except that a summary whose `hookErrors` is a non-empty list is
-    no pass (a crashed hook may leave no feedback line): it drops the held reply as a refusal does (missing, null or [] passes);
-  - any later message of the thread shows (narration, a reply of another kind) or a new turn starts: nothing refused the reply, the hooks have just left no record;
-  - or no such line came and STOP_WAIT seconds passed since the reply's own timestamp: BARE_WAIT when this read has seen no summary (a session with no Stop hooks writes
-    none), HOOK_WAIT once it has (a hook that takes long is not a pass; the slowest recorded run took 56 s).
-A refusal drops the held reply for good, so a reply that was refused is never shown, and nothing shown is taken back later in the same read. The list is derived from the
-transcript alone: the same file gives the same list. The one thing outside the file is the clock in the last rule, and it only decides the end of the file (a reply with nothing
-after it yet); `_now` is that clock, and `answer`'s `later` tells a page when to ask again (every ASK_AGAIN s while a reply waits, since neither the summary line nor the end of a wait is an event of the stream). The one thing the clock cannot promise: a reply shown after the wait that a hook then
-refuses is shown to the reader of that moment and left out of every read after it.
+STOP HOOKS. A final reply is held back until the transcript says its hooks passed, and shown when:
+  - a `stop_hook_summary` system line (not a sidechain's) follows it with no refusal between. A refusal ("Stop hook feedback:" line) decides, not the
+    summary's flags, except that a summary with a non-empty `hookErrors` is no pass;
+  - any later message of the thread shows, or a new turn starts: nothing refused the reply;
+  - or no such line came and STOP_WAIT seconds passed since the reply's timestamp: BARE_WAIT when this read has seen no summary, HOOK_WAIT once it has.
+A refusal drops the held reply for good. The list is derived from the transcript alone, apart from the clock (`_now`), which only decides the end of the
+file; `answer`'s `later` tells a page when to ask again (every ASK_AGAIN s while a reply waits). A reply shown after the wait that a hook then refuses is
+left out of every later read.
 
-Everything else yields nothing: tool calls and their results, thinking, the words a turn something else started wrote on the way to a tool call, the
-delivered messages themselves, hook and plugin lines, and (without `replies=1`) a command's own output. There are no kept lines.
+Everything else yields nothing: tool calls and results, thinking, other turns' narration, delivered messages themselves, hook and plugin lines, and (without
+`replies=1`) a command's own output.
 
-THE REST OF A REPLY (`replies=1` on the route, which the page's layer sends; without it the answer holds the three above alone). These show too, the
-first four only in a turn the owner started (a delivered turn's are kept back, as the chat session's own page keeps them):
+THE REST OF A REPLY (`replies=1`, which the page's layer sends). These show too, the first four only in a turn the owner started:
 
-  - the files of a SendUserFile call: an image as the file_image block transcript.parse_line makes, a file of any other kind as a block {"kind":
-    "file_sent", "name", "caption"} (its name and no path; no route serves the file; the call's caption stands on its first file when none of its files
-    is an image, whose block carries it otherwise). The call itself is not shown;
-  - the questions of an AskUserQuestion call: a block {"kind": "question", "header", "question", "options": [{"label", "description", "preview"}]} each, the
-    options in the order the session's dialog numbers them, with "multiSelect": true on one that takes several answers. It is read here and answered
-    as every dialog is: on the page's question card (api/s/<pid>/dialog), from the composer (an option's number, or "esc") or the Terminal tab;
-  - the answers such a call got, from its result's record (toolUseResult): a message on the owner's side, marked {"answer": true}, holding a block
-    {"kind": "answer", "answers": [{"question", "answer"}]}. A call that was cancelled has none;
-  - the line a request that ended in an API error leaves (an assistant line of model <synthetic> with isApiErrorMessage true): its text;
-  - the interrupt line of the turn (below), on the owner's side of the thread and marked {"interrupt": true}: they did not write its words;
-  - the output of the owner's `!` command or slash command: a message marked {"output": true}, as transcript.parse_line reads the line (a `!`
-    command's output box, a slash command's folded notice). Output recorded as a system line is on no page, and not here.
-
+  - the files of a SendUserFile call (an image as a file_image block, any other file as {"kind": "file_sent", "name", "caption"}, no path);
+  - the questions of an AskUserQuestion call: {"kind": "question", "header", "question", "options": [...]} in the order the session's dialog numbers them,
+    answered on the page's question card, from the composer or the Terminal tab;
+  - the answers such a call got (its result's toolUseResult): a message on the owner's side marked {"answer": true}; a cancelled call has none;
+  - the line a request that ended in an API error leaves (model <synthetic>, isApiErrorMessage true);
+  - the interrupt line of the turn, on the owner's side, marked {"interrupt": true};
+  - the output of the owner's `!` or slash command: a message marked {"output": true}.
 None of them starts, ends or reopens a turn.
 
-A TURN WITH NO REPLY. Three things Claude Code records end a turn without one, so that the next delivered line starts a turn of its own and its reply
-needs the mark. A message the owner types afterwards is theirs as always, and an assistant line with no new message before it takes the ended turn up again.
+A TURN WITH NO REPLY. These end a turn without one, so the next delivered line starts a turn of its own and its reply needs the mark:
+  - an interrupt of the owner's turn (a user line with no origin, not meta, whose whole text is "[Request interrupted by user]" or "... for tool use]");
+  - a slash command that only ran locally (followed by its <local-command-stdout> or <local-command-stderr> output, with no assistant line between): the turn
+    is left as it was found, and the caveat line ahead of it opens nothing;
+  - a `!` command that found no turn open, at its output (chatkeep.Keeper). One typed into an open turn takes it over.
+When no such line exists (an interrupt that wrote none, an API error, a restart) the turn stays open, and the next delivered message's reply counts as its own.
 
-  - an interrupt of the owner's turn: a user line with no origin, not meta, whose whole text is "[Request interrupted by user]" or "[Request interrupted
-    by user for tool use]";
-  - a command that only ran locally: the owner's slash command followed, with no assistant line and no other turn line between, by its local output (a
-    user line with no origin, or a system line of subtype local_command, that opens with <local-command-stdout> or <local-command-stderr>). Such a command
-    leaves the turn as it found it: no turn open stays so; a turn of theirs that is still working stays theirs; a delivered one that was open stays
-    delivered. The caveat line Claude Code writes ahead of it (meta, no origin, <local-command-caveat>) opens nothing.
-  - a `!` command that found no turn open, at its output (chatkeep.Keeper). One typed into an open turn takes it over, as any message of theirs does.
+A SEARCH RESULT'S MESSAGE (`entry=<pos>`, entry_answer): the one message at the result's line is read on its own, as the session's page draws it, from this
+session's transcript or, with `session`, another one in the same folder.
 
-The transcript does not say that a turn ended when there is no such line (an interrupt that wrote none, a command with neither output nor reply, a turn an
-API error or a restart cut off): it stays open, and the next delivered message's reply counts as that turn's.
-
-A SEARCH RESULT'S MESSAGE (`entry=<pos>`, entry_answer): the thread above keeps back whatever is no part of it, yet Search finds every text of every
-transcript. The one message at the result's line is read on its own, as the session's page draws it, from the session's transcript or, with `session`,
-another one in the same folder (before a /clear), and the page draws it in place. Pages across a compaction need nothing of the kind: a compaction
-boundary is a line like any other, every cursor is a byte offset in one file, and `before` and `around` read straight through it.
-
-PAGES hold whole turns and every cursor is a line's start, as in chatkeep. A read starts at a line that starts a turn whatever came before it (the first user
-or queued line after a closing reply that is neither a hook's follow-up, which belongs to the turn before, nor a command's caveat), so a page, an older page
-and the live appends (read_from) give the same thread. The end of the file is read in segments, newest first, none read twice, and a page that holds a message
-stops growing at PAGE_BYTES: a large transcript is never read whole for one page, so a page may hold fewer messages than asked while `start` is false."""
+PAGES hold whole turns and every cursor is a line's start, as in chatkeep. A read starts at a line that starts a turn, so a page, an older page and the
+live appends (read_from) give the same thread. The end of the file is read in segments, newest first, none read twice, and a page stops growing at
+PAGE_BYTES: a large transcript is never read whole for one page, so a page may hold fewer messages than asked while `start` is false."""
 
 from __future__ import annotations
 
@@ -413,13 +385,11 @@ def _reply_message(path: Path, sid: str, owner: str, uuid: str) -> dict | None:
 
 
 def _pins(path: Path, sid: str, sess, projects_dir: Path, owner: str, state_dir: Path | None, shown: list[dict], cache: dict) -> list[dict]:
-    """The messages to put at the bottom of the newest page. A pinned reply is one the panel says is written and not drawn
-    (stripsource.owed: the page has not reported it) that the chat draws by some rule (chatcausal.drawable) and that the page does not hold: it is older than the
-    page, so it would never be seen. A reply the conversation has passed (the owner typed after it and a newer reply was drawn) is not owed, so it is never
-    pinned: it stays in its place. Whether a reply is delivered is asked of `deliveryqueue.decide`, the one hold decision; the page holds no rule of its own. A reply
-    that waited behind a closed gate and was released by his next message is on the page right below that message (`_below`), or pinned here when the page lacks it. Each is the reply as
-    its own line says (`pinned: true`), oldest first; one younger than PIN_AGE is left to its Stop-hook wait. The page draws it once and reports it, which ends the
-    panel's row, and then the page no longer gets it."""
+    """The messages to put at the bottom of the newest page: replies the panel says are written and not drawn (stripsource.owed) that the chat draws by some
+    rule (chatcausal.drawable) but the page does not hold, being older than it. A reply the conversation has passed is not owed, so it is never pinned.
+    `deliveryqueue.decide` is the one hold decision; a reply released by his next message is on the page right below it (`_below`), or pinned here when the
+    page lacks it. Each is the reply as its own line says (`pinned: true`), oldest first; one younger than PIN_AGE is left to its Stop-hook wait. Once the
+    page draws and reports it, the panel's row ends and it is no longer pinned."""
     if state_dir is None:
         return []
     now = _now()
@@ -705,10 +675,10 @@ def _tail(path: Path, sid: str, owner: str, n: int, cache: dict, rest: bool, dra
 
 
 def entry_answer(*, name: str, sess, projects_dir: Path, at, session: str | None, host: str) -> dict:
-    """The answer of GET /api/chat/thread?entry=<pos>[&session=<claude session id>]: the one message a Search result names, as the session's own page draws
-    it, whether or not the thread keeps it (a reply to a delivered turn, text on the way to a tool call, a line before a compaction, a line of an earlier
-    transcript of the session). `session` names another transcript in the folder of the session's own (a /clear starts one); any other id, or one whose file
-    is not there, gives no message. Nothing is added to the thread: the page shows the message where its time puts it."""
+    """The answer of GET /api/chat/thread for the configured chat session `name` (`sess`: its Session, live or sleeping, or None); at most one of `before`,
+    `around` and `after` is given, and a bad one raises TR.BadCursor. Returns {"session", "messages", the transcript route's paging keys, "later" (newest page
+    only: seconds until the page asks again while a reply waits for its Stop hooks), "busy", "cards": {uuid: link cards}}. `rest`: the route's `replies=1`.
+    `state_dir`: where the superseded replies are kept (chatsuperseded.py)."""
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
     msgs: list[dict] = []
     if path is not None:

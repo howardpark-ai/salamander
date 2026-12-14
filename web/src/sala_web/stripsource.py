@@ -14,7 +14,7 @@ A row, as the page gets it:
   answer  answer-ready: the uuid of the held reply, what a click names (POST /api/chat/open)
 
 A computed row never carries `ready`, `tapped` or `item`. These are the states the request ledger's open rows show (panelrows.compute): which messages have a row is
-the ledger's say, not this module's. A held answer stays an "answer-ready" row (it draws after his next message, or at a press). A line whose reply is drawn
+the ledger's say, not this module's. A held answer stays an "answer-ready" row (it draws after his next message, or when he clicks its row). A line whose reply is drawn
 or whose reply the conversation has passed (stripproject's "passed") is no line, and `owed` does not name a passed reply, so the thread never appends it at the bottom.
 Each line carries `mid`, its message's transcript uuid, the ledger's join key (`p:<mid>`); panelrows drops it from the page's rows.
 

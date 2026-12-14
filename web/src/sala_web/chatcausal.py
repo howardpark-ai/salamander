@@ -1,52 +1,36 @@
-"""The causal visibility rule of the chat (stage G4b-2): which replies of a turn the owner did not start the chat draws, besides the ones it always drew.
+"""The causal visibility rule of the chat: which replies of a turn the owner did not start the chat draws, besides the ones it always drew.
 
 THE RULE. A reply draws in the chat when
 
-  1. the owner started its turn (or spoke into it): as before, no gate;
-  2. it is a reply of a scheduled turn, or opens with the owner's mark `[for <owner>]`: as before, no gate, except that a marked reply that digests an open row's
-     notice (rule 3), or that sits in a turn that digests no row (a peer's message starts it), goes through rule 3's gate like any digesting reply, and is held
-     while the gate is closed. Only the urgent mark, `[for <owner>] urgent: <reason>`, draws at once whatever the gate says. A session that marks every reply it
-     addresses to the owner is held to one reply after his last message;
-  3. NEW: it DIGESTS an open row's notice: its turn is the digesting turn of a strip row (stripproject.digests: the turn the latest end of the row's work landed
-     in, once every work of the row has ended; a background task's notice, or the reply of a peer the owner's session wrote to), and the reply was written at or after
-     that end. The reply draws once, in its place in the file when nothing held it, and right below the owner's message that released it when it waited (HOLD AND
-     PRESS), and the row closes by itself when the screen has drawn it (stripproject: closed, "drawn").
+  1. the owner started its turn (or spoke into it): no gate;
+  2. it is a reply of a scheduled turn, or opens with the owner's mark `[for <owner>]`: no gate, except that a marked reply that digests an open row's notice
+     (rule 3), or sits in a turn that digests no row, goes through rule 3's gate and is held while it is closed. Only the urgent mark,
+     `[for <owner>] urgent: <reason>`, draws at once whatever the gate says;
+  3. it DIGESTS an open row's notice: its turn is the digesting turn of a strip row (stripproject.digests) and the reply was written at or after that end.
+     It draws once, in its place in the file when nothing held it, or right below the owner's message that released it. The row closes when the screen has
+     drawn it (stripproject: closed, "drawn").
 
-A reply that is none of these stays hidden and counted as a kept line, as before. In particular a notice that lands in a turn that is no digesting turn of a row
-(its work was not launched in a turn of the owner's, or the notice names no launched work, or the work's other ends are still to come) makes no row, and the reply
-to it is hidden as it was.
+A reply that is none of these stays hidden and counted as a kept line.
 
-THE GATE. A digesting reply keeps the answer gate (deliveryqueue.py, the owner's rule of Dec 7th): it draws at once only while the chat's last message is
-the owner's, a pre-answer, unknown, or there is none. When the last message is an answer, the reply is HELD: it loses only the tap (the strip shows it as an
-"arrived" row, stripproject: the digesting turn has replied and nothing is drawn; a computed row carries no tap), and it draws, right below the owner's next
-message (never above it, whatever the file's order), when that message opens the gate. The hold and the release are deliveryqueue.decide's, the one function in the
-code that decides them: this module builds its facts (the chat's last message, the class of a reply, what the screen drew) and asks it. The class of a message comes from the strip's projection (`class_at`): a reply written while some row is still open (work launched, no end
-yet) is a "pre-answer", any other an "answer". The Stop hook's record (replyclass.py, lib/hook.sh) is still written and its `background` field is kept; this rule does
-not read it. A class that cannot be read leaves the gate open.
+THE GATE. A digesting reply draws at once only while the chat's last message is the owner's, a pre-answer, unknown, or there is none. When the last message
+is an answer, the reply is HELD and draws right below the owner's next message that opens the gate. deliveryqueue.decide is the one function that decides
+holds and releases; this module builds its facts (the chat's last message, the class of a reply, what the screen drew) and asks it. The class of a message
+comes from the strip's projection (`class_at`): a reply written while some row is still open is a "pre-answer", any other an "answer". A class that cannot
+be read leaves the gate open.
 
-ARRIVED ROWS (the rule stated). An arrived row is a computed row whose notice has landed but whose answering reply is not yet drawn. The
-digesting reply draws once (when the gate lets it, or at the owner's next message) and the row closes; a notice that landed in another turn makes no row, and its
-reply is hidden as before.
+HOLD AND OPEN. A held reply stays out of the chat until the owner's next message (it then draws below it: `Drawn.late`) or until he clicks the
+answer-ready line of the panel (POST /api/chat/open, chatopen.py): the session is asked to write the answer fresh from the chat record and the held reply
+is superseded. Replies are held one at a time, oldest first (`held`, in file order). The line leaves the panel only when the chat-rendered log says the page
+drew the reply. Facts and logs are read from the transcript, never the session, so a dead or asleep session's held reply is listed too.
 
-HOLD AND OPEN. A held reply (the gate was closed) is kept out of the chat until the owner's next message (then it draws below that message: `Drawn.late`, and the
-page moves it there), or until he clicks the answer-ready line of the panel, which names the reply (its `answer`). That click is POST /api/chat/open (chatopen.py):
-the session is asked to write the answer fresh from the chat record, and the held reply is superseded. Replies are held one at a time, oldest first: the groups still held (`held`, in file order) are the line of the queue. The line leaves the panel only when the chat-rendered log says the page drew the reply (stripproject). The facts and the logs are read from
-the transcript and never the session, so a dead or asleep session's held reply is listed too.
+FAILURE. If the facts or the transcript cannot be read, no reply is drawn by this rule, logged at most once a minute. `draw` returns an empty set when the
+rule is switched off, and nothing else in the chat changes.
 
-FAILURE. Reading the facts or the transcript fails: no reply is drawn by this rule (the chat is as if the rule were not there), logged at most once a minute. Reading a
-class fails: the gate is open. Switch off: `draw` returns an empty set at once and nothing else in the chat changes (every reader takes the set as an optional
-argument that defaults to empty).
-
-COST (stage G4b-2b). The set is kept by the transcript's stamp (path, size, time, owner), so a quiet session costs a stat. A changed transcript costs the lines
-appended to it, not the file: the strip's facts walk (stripfacts._Walk, in this module's own cache dict) is fed the appended lines and keeps the turns of the same
-lines (chatturns.TurnBuilder), so there is no second read of the window; the class of a reply is a bisection on the intervals in which a row is open
-(stripproject.open_at), not a projection of every fact. What is left per change is a pass over the facts (the digesting turns, the intervals) and over the turns
-(the gate), none of it parsing.
-The kept turns are exactly those of the read the rule always made (the end of the transcript back a day) when that read is the whole file: the file is no longer
-than the first window (chatturns.WINDOW_FIRST), or it is no longer than the cap (WINDOW_CAP) and no turn in it starts more than a day back, since then the
-window grows to the whole file. Any other file (a longer one, one with a turn older than a day) is read as before: turns from the window at its end, the facts
-as before. State kept: the facts cache (`_FACTS`) holds at most TRANSCRIPTS transcripts, each with its facts and its turns (their texts), as large as the file's
-text up to the cap; the set memo holds MEMO_ENTRIES sets of uuids.
+COST. The set is kept by the transcript's stamp (path, size, time, owner), so a quiet session costs a stat. A changed transcript costs only the appended
+lines: the strip's facts walk (stripfacts._Walk, in this module's own cache dict) and the turns (chatturns.TurnBuilder) are fed them, and the class of a reply
+is a bisection on the intervals in which a row is open (stripproject.open_at). The kept turns are those of the window at the end of the transcript back a
+day, grown to the whole file when it fits chatturns.WINDOW_FIRST, or WINDOW_CAP with no turn older than a day. State kept: the facts cache (`_FACTS`) holds
+at most TRANSCRIPTS transcripts; the set memo holds MEMO_ENTRIES sets of uuids.
 """
 
 from __future__ import annotations
