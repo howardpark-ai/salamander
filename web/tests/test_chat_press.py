@@ -81,6 +81,17 @@ def test_the_page_marks_only_the_head_of_the_queue_pressable(w):
     assert marked == {"rB2": True}, marked          # the first ask was superseded by the second (its reply never drawn): one row, and it is the head; the page reads the mark, it works out no order
 
 
+def test_a_ledger_read_that_fails_leaves_the_panel_on_the_lines_alone(w, monkeypatch):
+    from sala_web import chatledger as LG
+    from sala_web import chatpage as CP
+    w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("The agent found a slow test.")))
+    kw = dict(name=NAME, display="Sala", owner=OWNER, sess=w.sess, projects_dir=w.projects, zone=datetime.timezone.utc, now_ms=(T0 + 60) * 1000, board_doc={}, cache={},
+              rendered_dir=w.state)
+    monkeypatch.setattr(LG, "open_rows", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad ledger line")))
+    got = CP.assemble(**{**kw, "cache": {}})
+    assert [r["state"] for r in got["motion"]] == ["deliver-now"] and got["count"] == 1      # the line's row is still there, and the header counts it
+
+
 def test_a_dead_or_asleep_session_still_has_its_held_reply_listed(w):
     held_world(w)
     for state in ({"pid": 0, "sleeping": None}, {"pid": None, "sleeping": object()}):

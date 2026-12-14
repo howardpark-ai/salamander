@@ -110,13 +110,23 @@ def test_two_prompts_in_one_turn_close_together_on_the_second_reply(tmp_path):
 
 
 def test_a_prompt_typed_after_the_reply_waits_for_its_own_reply(tmp_path):
-    root, t = transcript(tmp_path, human("h1", "first made up question", NOW), reply("r1", "plain", NOW + 20 * S), reply("r2", "labelled", NOW + 29 * S),
-                         human("h2", "second made up question", NOW + 5 * MIN), reply("r3", "plain again", NOW + 5 * MIN + 20 * S), reply("r4", "labelled again", NOW + 5 * MIN + 29 * S))
-    tick(root, t, NOW + 6 * MIN)
-    drew(root, "r2", NOW + 40 * S)
-    assert state(root, NOW + 6 * MIN) == {"p:h1": ("closed", "superseded_by_later_turn"), "p:h2": ("open", "")}
+    root, t = transcript(tmp_path, human("h1", "first made up question", NOW), reply("r1", "plain", NOW + 20 * S), reply("r2", "labelled", NOW + 29 * S))
+    clock = [NOW + MIN]
+    watch = CC.Watcher(root, now=lambda: clock[0] / 1000)      # one watcher: its second tick reads only the new line, so no delivery is written with the prompt
+    watch.tick(t, ZONE)
+    drawn(root, "r2", NOW + 40 * S)       # the page drew r2; its report is not processed yet when capture meets the next prompt
+    put(t, [human("h2", "second made up question", NOW + 5 * MIN)])
+    clock[0] = NOW + 6 * MIN
+    watch.tick(t, ZONE)
+    assert state(root, NOW + 6 * MIN) == {"p:h1": ("open", ""), "p:h2": ("open", "")}       # a drawn reply is not superseded
+    assert LG.on_rendered(root, ["r2"], NOW + 6 * MIN, ZONE) == 1
+    assert state(root, NOW + 6 * MIN) == {"p:h1": ("closed", "rendered"), "p:h2": ("open", "")}
+    assert [e["by"] for e in LG.events(root, NOW + 6 * MIN, zone=ZONE) if e["kind"] == "close"] == ["d:r2"]
+    put(t, [reply("r3", "plain again", NOW + 5 * MIN + 20 * S), reply("r4", "labelled again", NOW + 5 * MIN + 29 * S)])
+    clock[0] = NOW + 7 * MIN
+    watch.tick(t, ZONE)
     drew(root, "r4", NOW + 5 * MIN + 40 * S)
-    assert state(root, NOW + 6 * MIN) == {"p:h1": ("closed", "superseded_by_later_turn"), "p:h2": ("closed", "rendered")}
+    assert state(root, NOW + 7 * MIN) == {"p:h1": ("closed", "rendered"), "p:h2": ("closed", "rendered")}
 
 
 def test_a_reply_that_was_never_drawn_still_leaves_its_turn_open_when_a_later_turn_is_drawn(tmp_path):

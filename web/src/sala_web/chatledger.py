@@ -341,7 +341,8 @@ def settle(root: Path, now_ms: int, zone=None) -> int:
 def supersede(root: Path, now_ms: int, zone=None) -> int:
     """Close the rows whose reply is recorded but was never reported drawn (a hidden tab draws nothing) once he has typed a later request in the same session:
     why `superseded_by_later_turn`, `by` the first reply that answers it (`windows`). A later request is a row of the same session whose time is after that
-    reply's, so a request typed in the same turn, before the reply, keeps both rows open until the reply is drawn. Returns how many closes were written."""
+    reply's, so a request typed in the same turn, before the reply, keeps both rows open until the reply is drawn. A row with a reply the delivered log holds as
+    drawn is left to `rendered` (the page's report may be a moment behind). Returns how many closes were written."""
     all_ = rows(root, now_ms, zone=zone)
     open_ = [r for r in all_ if r["state"] == "open"]
     if not open_:
@@ -349,14 +350,18 @@ def supersede(root: Path, now_ms: int, zone=None) -> int:
     rec = _record(root, now_ms, zone)
     at = {e["id"]: e["ts"] for e in rec if e["kind"] == "delivery"}
     first: dict[str, tuple[int, str]] = {}      # record id -> (when the first reply to it was written, that delivery's id)
+    drawn = {d["uuid"] for d in CR.drawn_lines([root / (CR.LOG_NAME + ".1"), root / CR.LOG_NAME])}
+    shown: set[str] = set()      # record ids with a reply the log holds as drawn: `rendered` (settle, on_rendered) closes those, never this
     for did, ids in windows(rec).items():
         for i in ids:
+            if RC.uuid_of(did) in drawn:
+                shown.add(i)
             if did in at and (i not in first or at[did] < first[i][0]):
                 first[i] = (at[did], did)
     out = []
     for r in open_:
         got = min((first[i] for i in (r["id"], *r["aliases"]) if i in first), default=None)
-        if got is not None and any(x["id"] != r["id"] and x["session"] == r["session"] and x["ts"] > got[0] for x in all_):
+        if got is not None and not any(i in shown for i in (r["id"], *r["aliases"])) and any(x["id"] != r["id"] and x["session"] == r["session"] and x["ts"] > got[0] for x in all_):
             out.append(event("close", r["id"], now_ms, why="superseded_by_later_turn", by=got[1]))
     return append(root, out, zone) if out else 0
 

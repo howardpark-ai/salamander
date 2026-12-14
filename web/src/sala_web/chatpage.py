@@ -167,7 +167,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
             texts = LG.texts(rendered_dir, [i for r in opened if not r["t"] for i in (r["id"], *r["aliases"])], now_ms, zone)
         except Exception as ex:
             log.warning("chat ledger: read failed: %s", type(ex).__name__)
-            opened = []
+            opened = None      # the lines alone, as with no state dir: [] would say "nothing is open" and blank the panel
     computed = PR.compute(lines, links, requests, opened, texts)
     for row in computed:
         if row.get("state") == "answer-ready" and row.get("answer") in pressable:
