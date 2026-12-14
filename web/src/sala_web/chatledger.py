@@ -16,8 +16,10 @@ the last LOOKBACK_DAYS days: a single file would grow for good and be read whole
          item finished). `by` is the delivery that closed it.
 
 A row is open when it has an open and no close. A repeated append writes nothing (a key of kind, id and why or item). The rule that ties a reply to requests
-(`windows`): a reply is a record `delivery`; one whose `to` is not "peer" answers the prompts since the previous such reply, and the inbox items it addresses
-(`addresses`); a reply to a peer closes nothing. A session replying to another session never closes a row.
+(`windows`): a reply is a record `delivery`; one whose `to` is not "peer" answers the prompts of its turn (those since the previous turn's last reply, and
+every reply of the turn answers all of them, so drawing either of two replies one turn wrote closes the row), and the inbox items it addresses (`addresses`);
+a reply to a peer closes nothing. A session replying to another session never closes a row. web/tools/ledger_replay.py replays a day of the record against
+the ledger (sala_web/chatreplay.py) and lists the rows the two disagree on.
 """
 
 from __future__ import annotations
@@ -256,19 +258,25 @@ def open_from_record(root: Path, evs: list[dict], session: str, zone=None, now_m
 # ── the writers: closing ────────────────────────────────────────────────────────────────────────────────
 
 def windows(rec: list[dict]) -> dict[str, list[str]]:
-    """{delivery id: the record ids it answers} over record events `rec`. A delivery whose `to` is not "peer" answers every prompt since the previous such
-    delivery and each inbox id it addresses; a delivery to a peer answers nothing and does not end a window (the record's own rule, chatrecord.unfulfilled_prompts)."""
+    """{delivery id: the record ids it answers} over record events `rec`. A turn is the prompts the person typed up to the first reply after them, and every reply
+    to the person that follows with no new prompt between: a turn can write its reply twice (a plain one and a labelled one a few seconds on), the page draws
+    either, so each of them answers the whole turn. A reply to a person's turn (a delivery whose `to` is not "peer") answers the turn's prompts and each inbox id
+    it addresses; a prompt typed after a reply starts the next turn. A delivery to a peer answers nothing and does not end a turn (the record's own rule,
+    chatrecord.unfulfilled_prompts)."""
     out: dict[str, list[str]] = {}
-    window: list[str] = []
+    turn: list[str] = []
+    replied = False
     for e in sorted(rec, key=lambda e: (e["ts"], e["kind"] != "prompt")):
         if e["kind"] == "prompt":
-            window.append(e["id"])
+            if replied:
+                turn, replied = [], False
+            turn.append(e["id"])
         elif e["kind"] == "delivery":
             if e.get("to") == "peer":
                 out[e["id"]] = []
             else:
-                out[e["id"]] = list(dict.fromkeys(window + [a for a in e.get("addresses") or () if isinstance(a, str)]))
-                window = []
+                out[e["id"]] = list(dict.fromkeys(turn + [a for a in e.get("addresses") or () if isinstance(a, str)]))
+                replied = True
     return out
 
 
