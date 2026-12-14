@@ -401,6 +401,9 @@ session_url() {  # <name> [bridgeSessionId] → the link for that session on thi
 # and the /exit typed by keys (no mod to refuse a running turn) killed the turn before the pane acted on it.
 : "${SALA_INBOX_HOLD_DIR:=$HOME/.local/state/stackshot/anchor-hub}"
 SALA_INBOX_LEDGER="$SALA_LOG_DIR/salamander-inbox-holds.tsv"
+# EVERY BOARD: a machine can keep more than one stackshot board, and the files above are the own board's only. Each place that looks at the inbox (the hold and its release, the sweep for
+# keys no row accounts for, the rename of a held key, the retire's open-items question, the pause note, the background-agent want list) asks every other board through the client as
+# well (`--board NAME`, lib/inboxhold.py), and a board that cannot be asked is no answer, never "nothing there".
 # WHERE THE HOLD IS MADE: SALA_INBOX_MODE = files | server | auto (default auto). `files` is what the text above describes (the server's own box: the keys go into the held
 # files). `server` makes the same hold, release and "does a line wait" check as calls to stackshot's client API (lib/inboxhold.py: `client.py post inbox-hold`,
 # `post inbox-release`, `get inbox-holds`, `get inbox-waiting`), for a box that is not the server's, where those folders are nobody's. `auto` leaves it to the stackshot client's own
@@ -420,12 +423,13 @@ SALA_INBOXHOLD_PY="${SALA_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 INBOX_WHY=""; INBOX_OUT=""; INBOX_ELSEWHERE=(); _INBOX_DOWN=0; _INBOX_MODE_KEY=""; _INBOX_MODE_VAL=files
 _inbox_call() {  # <verb> [args…] → lib/inboxhold.py's exit code (0 answered · 1 answered, nothing waits · 2 no answer · 3 the server has no such call · 4 not delivered just now, a later try can); INBOX_OUT = its stdout (the data on 0 and 1, the reason on 2, 3 and 4)
     local c rc now; c=$(stackshot_client 2>/dev/null) || c=""
-    if [ "$1" != mode ] && [ "$SALA_INBOX_BREAKER" -gt 0 ] 2>/dev/null && [ "$_INBOX_DOWN" -gt 0 ]; then
+    # mode, has-others and boards read the settings and the board list on this box, never the server: they neither wait behind the breaker nor trip it (a list that cannot be read is no sign the server is down)
+    if [ "$1" != mode ] && [ "$1" != has-others ] && [ "$1" != boards ] && [ "$SALA_INBOX_BREAKER" -gt 0 ] 2>/dev/null && [ "$_INBOX_DOWN" -gt 0 ]; then
         _now_r now; if [ $((now - _INBOX_DOWN)) -lt "$SALA_INBOX_BREAKER" ]; then INBOX_OUT="the stackshot server did not answer a moment ago (not asked again for ${SALA_INBOX_BREAKER}s)"; return 2; fi
     fi
     INBOX_OUT=$(SALA_INBOX_CLIENT=$c SALA_INBOX_MODE=$SALA_INBOX_MODE timeout 60 python3 -I -S "$SALA_INBOXHOLD_PY" "$@" 2>/dev/null </dev/null); rc=$?
     case $rc in 0|1|3|4) ;; *) rc=2; [ -n "$INBOX_OUT" ] || INBOX_OUT="the stackshot client did not run to an answer" ;; esac
-    if [ "$rc" = 2 ] && [ "$1" != mode ]; then _now_r _INBOX_DOWN; fi
+    if [ "$rc" = 2 ] && [ "$1" != mode ] && [ "$1" != has-others ] && [ "$1" != boards ]; then _now_r _INBOX_DOWN; fi
     return $rc
 }
 inbox_mode_r() {  # <var> → files | server (SALA_INBOX_MODE; auto asks lib/inboxhold.py once what the stackshot client's push_mode and URL say)
@@ -437,8 +441,11 @@ inbox_mode_r() {  # <var> → files | server (SALA_INBOX_MODE; auto asks lib/inb
     fi
     printf -v "$1" '%s' "$_INBOX_MODE_VAL"
 }
-inbox_holding() {  # → 0 when a hold can be made on this box (server mode, or the hold folder exists), 1 when inbox_hold would do nothing
-    local m; inbox_mode_r m; [ "$m" = server ] || [ -d "$SALA_INBOX_HOLD_DIR" ]
+inbox_has_others() {  # → 0 when this machine keeps another board, or the list of them cannot be read (inbox_hold then says so), 1 when it keeps none (lib/inboxhold.py has-others; the list is cached 60 s)
+    _inbox_call has-others >/dev/null; [ $? != 1 ]
+}
+inbox_holding() {  # → 0 when a hold can be made on this box (server mode, the hold folder exists, or another board is kept: it is held through the client), 1 when inbox_hold would do nothing
+    local m; inbox_mode_r m; [ "$m" = server ] || [ -d "$SALA_INBOX_HOLD_DIR" ] || inbox_has_others
 }
 SALA_DEFERRED="$SALA_LOG_DIR/salamander-deferred.tsv"  # panes a relaunch left because they hold scheduled work:
                                                        # session \t since \t why \t claude pid then \t force (1: relaunch even if current)
@@ -1290,7 +1297,7 @@ inbox_release() {  # <uuid> <name> [wait] → always 0: a release the server did
     local m; inbox_mode_r m
     # the wait is for every hold this call lifts: the server's, the own folder's, and the other boards' (files mode with no hold folder still lifts those; has-others reads the cached board list, and a
     # machine with one board has none, so it neither asks nor waits)
-    if [ "${3:-}" = wait ] && { [ "$m" = server ] || [ -d "$SALA_INBOX_HOLD_DIR" ] || _inbox_call has-others >/dev/null; }; then   # the new process must own a socket before lines may flow again
+    if [ "${3:-}" = wait ] && { [ "$m" = server ] || [ -d "$SALA_INBOX_HOLD_DIR" ] || inbox_has_others; }; then   # the new process must own a socket before lines may flow again
         local i lp; for i in $(seq 1 30); do lp=$(live_pane_for_uuid "$1" 2>/dev/null) && [ -n "$(session_socket "${lp%% *}")" ] && break; sleep 1; done
     fi
     if [ "$m" = server ]; then
@@ -1333,23 +1340,29 @@ inbox_release_stale() {  # holds a relaunch never released (it died): drop those
 INBOX_ORPHANS_FREED=()
 inbox_release_orphans() {
     local of="${SALA_INBOX_ORPHANS:-$SALA_STATE_DIR/inbox-held-unaccounted.tsv}" hm="$SALA_INBOX_HOLD_DIR/held-msg.txt" hh="$SALA_INBOX_HOLD_DIR/held-hub.txt"
-    local m srv=0 kk kv ko ke rc; local -a cand=()
+    local m srv=0 kk kv ko ke kb rc; local -a cand=() ocand=()
     INBOX_ORPHANS_FREED=()
     inbox_mode_r m
     if [ "$m" = server ]; then
-        _inbox_call holds; rc=$?
+        _inbox_call holds; rc=$?   # every board this machine keeps (lib/inboxhold.py holds)
         case $rc in
-            0) srv=1; while IFS=$'\t' read -r kk kv ko ke; do [ "$ko" = api ] && [ "$ke" = - ] && [ -n "$kv" ] && cand+=("$kv"); done <<< "$INBOX_OUT" ;;
+            0) srv=1; while IFS=$'\t' read -r kk kv ko ke kb; do [ "$ko" = api ] && [ "$ke" = - ] && [ -n "$kv" ] && cand+=("$kv"); done <<< "$INBOX_OUT" ;;
             3) [ -d "$SALA_INBOX_HOLD_DIR" ] || return 0 ;;   # an older server: the files, when this box has them
             *) return 0 ;;                                    # no answer: nothing is known, nothing is freed
         esac
         [ "$srv" = 0 ] || [ ${#cand[@]} -gt 0 ] || [ -e "$of" ] || return 0
     else
-        [ -d "$SALA_INBOX_HOLD_DIR" ] || return 0
+        # files mode: the own board's holds are the files; every OTHER board this machine keeps is asked through the client. A board that cannot be asked adds no candidate (nothing is freed there this
+        # tick: no answer is never "nothing held"; a key held there only starts its wait over once the board answers again)
+        if inbox_has_others; then
+            _inbox_call holds-others; rc=$?
+            [ "$rc" != 0 ] || while IFS=$'\t' read -r kk kv ko ke kb; do [ "$ko" = api ] && [ "$ke" = - ] && [ -n "$kv" ] && ocand+=("$kv"); done <<< "$INBOX_OUT"
+        fi
+        [ -d "$SALA_INBOX_HOLD_DIR" ] || [ ${#ocand[@]} -gt 0 ] || [ -e "$of" ] || return 0
     fi
-    [ "$srv" = 1 ] || [ -s "$hm" ] || [ -s "$hh" ] || [ -e "$of" ] || return 0   # nothing held, nothing remembered: the common tick costs two tests
-    local now f k t u n out="" old="" tmp; local -a free=(); now=$(date +%s)
-    local -A acc=() first=() seen=()
+    [ "$srv" = 1 ] || [ ${#ocand[@]} -gt 0 ] || [ -s "$hm" ] || [ -s "$hh" ] || [ -e "$of" ] || return 0   # nothing held, nothing remembered: the common tick costs two tests
+    local now f k t u n out="" old="" tmp; local -a free=() ofree=(); now=$(date +%s)
+    local -A acc=() first=() seen=() onb=() infile=()
     _hold_lock
     if [ -f "$SALA_INBOX_LEDGER" ]; then
         while IFS=$'\t' read -r t u n || [ -n "$u" ]; do [ -z "$u" ] || acc[$u]=1; [ -z "$n" ] || acc[$n]=1; done < "$SALA_INBOX_LEDGER"
@@ -1361,8 +1374,9 @@ inbox_release_orphans() {
     if [ "$srv" = 0 ]; then
         for f in "$hm" "$hh"; do
             [ -f "$f" ] || continue
-            while IFS= read -r k || [ -n "$k" ]; do cand+=("$k"); done < "$f"
+            while IFS= read -r k || [ -n "$k" ]; do cand+=("$k"); infile[$k]=1; done < "$f"
         done
+        for k in ${ocand[@]+"${ocand[@]}"}; do cand+=("$k"); onb[$k]=1; done
     fi
     for k in ${cand[@]+"${cand[@]}"}; do
         [ -n "$k" ] || continue
@@ -1372,7 +1386,13 @@ inbox_release_orphans() {
         seen[$k]=$t
         if [ $((now - t)) -ge "$SALA_INBOX_ORPHAN_SECS" ]; then free+=("$k"); else out+="$t"$'\t'"$k"$'\n'; fi
     done
-    [ ${#free[@]} -eq 0 ] || [ "$srv" = 1 ] || { _hold_edit del "${free[@]}"; INBOX_ORPHANS_FREED=("${free[@]}"); }
+    if [ ${#free[@]} -gt 0 ] && [ "$srv" = 0 ]; then
+        _hold_edit del "${free[@]}"
+        for k in "${free[@]}"; do
+            [ -z "${onb[$k]:-}" ] || ofree+=("$k")
+            [ -z "${infile[$k]:-}" ] || INBOX_ORPHANS_FREED+=("$k")
+        done
+    fi
     if [ -z "$out" ]; then rm -f "$of"
     elif [ "${out%$'\n'}" != "$old" ]; then
         mkdir -p "${of%/*}" 2>/dev/null; tmp="$of.${BASHPID:-$$}.$RANDOM"
@@ -1384,6 +1404,15 @@ inbox_release_orphans() {
         else   # not answered: remembered again with the first time each was seen, so the next tick asks again
             _hold_lock; mkdir -p "${of%/*}" 2>/dev/null
             for k in "${free[@]}"; do printf '%s\t%s\n' "${seen[$k]}" "$k" >> "$of"; done
+            _hold_unlock
+        fi
+    fi
+    if [ ${#ofree[@]} -gt 0 ]; then   # files mode: what another board holds with no time of its own and no ledger row
+        if _inbox_call release-others "${ofree[@]}"; then
+            for k in "${ofree[@]}"; do [ -n "${infile[$k]:-}" ] || INBOX_ORPHANS_FREED+=("$k"); done
+        else   # not answered: remembered again with the first time each was seen, so the next tick asks again
+            _hold_lock; mkdir -p "${of%/*}" 2>/dev/null
+            for k in "${ofree[@]}"; do printf '%s\t%s\n' "${seen[$k]}" "$k" >> "$of"; done
             _hold_unlock
         fi
     fi
@@ -1635,17 +1664,29 @@ retire_ask_first() {
 : "${SALA_RETIRE_ITEMS_TIMEOUT:=30}"
 RETIRE_ITEMS="" RETIRE_ITEMS_WHY=""
 retire_open_items() {  # <session> [<conversation id>] → 0 none · 1 some (RETIRE_ITEMS) · 2 cannot tell (RETIRE_ITEMS_WHY)
-    local cmd="$SALA_RETIRE_ITEMS_CMD" c key out rc ids="" parsed
+    local cmd="$SALA_RETIRE_ITEMS_CMD" c key out rc ids="" parsed bd own=0
     RETIRE_ITEMS=""; RETIRE_ITEMS_WHY=""
     if [ -z "$cmd" ]; then
+        own=1
         c=$(stackshot_client) || { RETIRE_ITEMS_WHY="no stackshot client.py on this box (SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR/stackshot/fleet/client.py), so sala cannot ask what '$1' moves"; return 2; }
         cmd="python3 $c get items"
     fi
+    # the own board, then every other board this machine keeps (`--board NAME` appended): an item on any of them is the session's. A board list that cannot be read is "cannot tell".
+    # Only beside the client's own call, never beside a command SALA_RETIRE_ITEMS_CMD names (it is asked once, with no board list and no --board).
+    local -a bds=("")
+    if [ "$own" = 1 ]; then
+        _inbox_call boards; rc=$?
+        case $rc in
+            0) while IFS= read -r bd; do [ -z "$bd" ] || bds+=("$bd"); done <<< "$INBOX_OUT" ;;
+            *) RETIRE_ITEMS_WHY="sala cannot tell which boards this machine keeps, so cannot ask what '$1' moves on all of them: $(_lastline "$INBOX_OUT" | cut -c1-300)"; return 2 ;;
+        esac
+    fi
     for key in "$1" ${2:+"$2"}; do
-        out=$(timeout --kill-after=5 "$SALA_RETIRE_ITEMS_TIMEOUT" sh -c "$cmd \"\$@\"" retire-items "$key" </dev/null 2>&1); rc=$?
+      for bd in "${bds[@]}"; do
+        out=$(timeout --kill-after=5 "$SALA_RETIRE_ITEMS_TIMEOUT" sh -c "$cmd \"\$@\"" retire-items "$key" ${bd:+--board "$bd"} </dev/null 2>&1); rc=$?
         if [ "$rc" != 0 ]; then
-            if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then RETIRE_ITEMS_WHY="stackshot did not answer within ${SALA_RETIRE_ITEMS_TIMEOUT} s when asked what '$key' moves"
-            else RETIRE_ITEMS_WHY="stackshot's client failed (exit $rc) when asked what '$key' moves: $(_lastline "$out" | cut -c1-300)"; fi
+            if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then RETIRE_ITEMS_WHY="stackshot did not answer within ${SALA_RETIRE_ITEMS_TIMEOUT} s when asked what '$key' moves${bd:+ on board $bd}"
+            else RETIRE_ITEMS_WHY="stackshot's client failed (exit $rc) when asked what '$key' moves${bd:+ on board $bd}: $(_lastline "$out" | cut -c1-300)"; fi
             return 2
         fi
         parsed=$(python3 -c 'import json, sys
@@ -1655,8 +1696,9 @@ try:
 except Exception:
     sys.exit(3)
 print(",".join(str(i.get("shown") or i.get("gid")) for i in items if isinstance(i, dict) and "mover" in (i.get("roles") or []) and not i.get("held")))' <<< "$out" 2>/dev/null); rc=$?
-        [ "$rc" = 0 ] || { RETIRE_ITEMS_WHY="stackshot's answer about '$key' is not the open-items list: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; return 2; }
+        [ "$rc" = 0 ] || { RETIRE_ITEMS_WHY="stackshot's answer about '$key'${bd:+ on board $bd} is not the open-items list: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; return 2; }
         [ -z "$parsed" ] || ids="${ids:+$ids,}$parsed"
+      done
     done
     [ -n "$ids" ] || return 0
     RETIRE_ITEMS=$(tr ',' '\n' <<< "$ids" | awk '!s[$0]++' | paste -sd, - | sed 's/,/, /g'); return 1
@@ -3463,12 +3505,14 @@ pause_inbox_lines() {
         return 0
     fi
     SALA_SCRUB_PY="$SALA_SCRUB_PY" python3 -I -S "$SALA_ROOT/lib/pauseinfo.py" inbox "$SALA_STACKSHOT_INBOX" "$1" "$2" 2>/dev/null
+    # the folder is the own board's: a line waiting on another board this machine keeps is told as its kind only (that board's folder is not read here)
+    if _inbox_call waiting-others "$1" "$2" && [ -n "$INBOX_OUT" ]; then printf 'inboxother\t%s\n' "$INBOX_OUT"; fi
     return 0
 }
 # pause_note_text <kind words> <epoch paused> <seconds held> <context lines on stdin> → the note's text (lib/note.sh squeezes tabs and newlines
 # itself); reads PAUSE_ESC for the sentence about sala's Escape
 pause_note_text() {
-    local what="$1" at="$2" held="$3" k a b trig="" subs="" calls="" bg="" procs="" msgs="" mkind=""
+    local what="$1" at="$2" held="$3" k a b trig="" subs="" calls="" bg="" procs="" msgs="" mkind="" okind=""
     while IFS=$'\t' read -r k a b; do
         case "$k" in
             trigger) trig="$a";;
@@ -3478,6 +3522,7 @@ pause_note_text() {
             procs) procs="$a process(es) had run under the pane for up to $(hold_age_words "$b")";;
             inbox) msgs+="${msgs:+; }${a:-someone}${b:+: \"$b\"}";;
             inboxkind) mkind="$a";;
+            inboxother) okind="$a";;
         esac
     done
     printf '[paused] Your turn was paused by a %s at %s (it had held the relaunch for %s); check what finished while you were away and continue.' "$what" "$(local_human "$at")" "$(hold_age_words "$held")"
@@ -3488,6 +3533,7 @@ pause_note_text() {
     [ -z "$procs" ] || printf ' %s.' "${procs^}"
     [ -z "$msgs" ] || printf ' Messages held for you while the relaunch waited, or sent since (they reach you after the relaunch; sender and first line here): %s.' "$msgs"
     [ -n "$msgs" ] || [ -z "$mkind" ] || printf ' A %s line was waiting in your inbox when you were paused; it reaches you after the relaunch.' "$mkind"
+    [ -z "$okind" ] || printf ' A %s line was also waiting for you on another board; it reaches you after the relaunch.' "$okind"
     [ "$PAUSE_ESC" != 1 ] || printf ' A tool call that was rejected, or shows "interrupted by user", from the pause was sala'"'"'s Escape, not the user'"'"'s: nobody refused it.'
     printf ' A release or other job that runs in its own systemd unit goes on without you: look at its result.'
 }
@@ -6727,7 +6773,17 @@ _held_mv() {  # <old> <new>
         awk -v o="$1" -v n="$2" '$0 == o { $0 = n } !($0 in S) { S[$0] = 1; print }' "$f" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
     done
 }
-held_rename() { [ -d "$SALA_INBOX_HOLD_DIR" ] || return 0; _rename_locked "$SALA_INBOX_LEDGER.lock" _held_mv "$1" "$2"; }   # <old> <new>
+# held_rename <old> <new> → 0 done · 1 not done on some board (lib/rename.sh says so). The own board's files are moved above (when this box has them); a hold made through the client (server mode: every board; files
+# mode: the other boards) moves with it, keeping the time it had left (lib/inboxhold.py rename / rename-others). A machine with one board and the files only does nothing more.
+held_rename() {
+    local m rc=0; inbox_mode_r m
+    if [ -d "$SALA_INBOX_HOLD_DIR" ]; then _rename_locked "$SALA_INBOX_LEDGER.lock" _held_mv "$1" "$2" || rc=1; fi
+    if [ "$m" = server ]; then _inbox_call rename "$1" "$2"
+    elif inbox_has_others; then _inbox_call rename-others "$1" "$2"
+    else return $rc; fi
+    case $? in 0) ;; 3) [ "$m" = server ] && [ -d "$SALA_INBOX_HOLD_DIR" ] || rc=1 ;; *) rc=1 ;; esac   # an older server has no api hold to move: the files, when this box has them
+    return $rc
+}   # <old> <new>
 # a side session's record (<name>.side, and the write-up marker <name>.done) follows a rename to another side name, or a --sync one; its name= line says the new name,
 # and its mandate= line the moved mandate file (mandate_rename)
 rename_side_move() {  # <old> <new>

@@ -349,10 +349,23 @@ def read_list(cfg, log):
     if not cmd:
         log.say("skip", "the want list was not read: no stackshot client on this machine (SALA_BGAGENTS_LIST_CMD); ledger untouched")
         return None
-    rc, out = run(cmd, 30)
-    if rc != 0:
-        log.say("skip", "the want list was not read (exit %d: %s); ledger untouched" % (rc, last_line(out, 100)))
-        return None
+    # the own board's list, then each other board's (`--board NAME` appended): a project on any board is wanted. A board that cannot be asked, or a board list that cannot be read,
+    # is a list not read (never "nothing wanted there"): the ledger stays as it is
+    boards = []
+    if cfg.get("boards_cmd"):
+        brc, bout = run(cfg["boards_cmd"], 30)
+        if brc != 0:
+            log.say("skip", "the want list was not read: the other boards could not be listed (exit %d: %s); ledger untouched" % (brc, last_line(bout, 100)))
+            return None
+        boards = [b.strip() for b in bout.splitlines() if b.strip()]
+    outs = []
+    for board in [""] + boards:
+        rc, out = run(cmd + (["--board", board] if board else []), 30)
+        if rc != 0:
+            log.say("skip", "the want list was not read%s (exit %d: %s); ledger untouched" % (" from board " + board if board else "", rc, last_line(out, 100)))
+            return None
+        outs.append(out)
+    out = "\n".join(outs)
     rows, seen = [], set()
     for ln in out.splitlines():
         if not ln.strip():
@@ -1215,7 +1228,7 @@ def config():
         "post_timeout": env_num("SALA_BGAGENTS_POST_TIMEOUT", 120.0), "raise_timeout": env_num("SALA_BGAGENTS_RAISE_TIMEOUT", 30.0), "max_probes": max(2, int(env_num("SALA_BGAGENTS_MAX_PROBES", 3))),
         "spawn_timeout": env_num("SALA_BGAGENTS_SPAWN_TIMEOUT", 300.0),
         "place_wait": env_num("SALA_BGAGENTS_PLACE_WAIT", 360.0), "place_poll": env_num("SALA_BGAGENTS_PLACE_POLL", 5.0),
-        "list_cmd": cmd_words("SALA_BGAGENTS_LIST_CMD"), "post_cmd": cmd_words("SALA_BGAGENTS_POST_CMD"),
+        "list_cmd": cmd_words("SALA_BGAGENTS_LIST_CMD"), "boards_cmd": cmd_words("SALA_BGAGENTS_BOARDS_CMD"), "post_cmd": cmd_words("SALA_BGAGENTS_POST_CMD"),
         "spawn_cmd": cmd_words("SALA_BGAGENTS_SPAWN_CMD"), "alive_cmd": cmd_words("SALA_BGAGENTS_ALIVE_CMD"),
         "raise_mode": "ask" if os.environ.get("SALA_BGAGENTS_RAISE", "").strip().lower() == "ask" else "report",
         "report_cmd": cmd_words("SALA_BGAGENTS_REPORT_CMD"), "report_to": os.environ.get("SALA_BGAGENTS_REPORT_TO", "").strip(),

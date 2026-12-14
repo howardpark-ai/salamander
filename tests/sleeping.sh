@@ -319,6 +319,13 @@ printf '{"to":"sala-test-s","text":"hello"}\n' > "$FAKE_INBOX_DIR/inbox/msg/m1.j
 printf '{"to":"sala-test-s","text":"hello"}\n' > "$SALA_STACKSHOT_INBOX/hub/m1.json"; rm -f "$FAKE_INBOX_DIR/inbox/msg/m1.json"
 r=$(why sala-test-s); [ -z "$r" ] && ok "a line in the local inbox folder is not looked at in server mode" || bad "server mode read the local folder: $r"
 rm -f "$SALA_STACKSHOT_INBOX/hub/m1.json"
+# a line waiting on a second board of this machine only: the session does not go to sleep while it waits (every board is asked), and may once it is gone
+mkdir -p "$FAKE_INBOX_DIR/boards/second/inbox/hub" "$FAKE_INBOX_DIR/boards/second/inbox/msg"; export SALA_INBOX_BOARDS=second
+printf '{"to":"sala-test-s","text":"hello"}\n' > "$FAKE_INBOX_DIR/boards/second/inbox/hub/m2.json"; expect "a message waiting on a second board only" sala-test-s "stackshot hub message"
+rm -f "$FAKE_INBOX_DIR/boards/second/inbox/hub/m2.json"; r=$(why sala-test-s); [ -z "$r" ] && ok "the second board's line gone: no refusal" || bad "second board empty: $r"
+export FAKE_INBOX_FAIL=waiting FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=second SALA_INBOX_TIMEOUT=1
+expect "a second board that cannot be asked refuses the sleep" sala-test-s "could not be asked"
+unset FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON SALA_INBOX_BOARDS; export SALA_INBOX_TIMEOUT=2
 for how in down e500 hang garbage; do
     export FAKE_INBOX_FAIL=waiting FAKE_INBOX_HOW=$how SALA_INBOX_TIMEOUT=1
     expect "a stackshot server that cannot be asked ($how) refuses the sleep" sala-test-s "could not be asked"
