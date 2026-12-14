@@ -477,6 +477,8 @@
                                  #   The briefings' posts link a board id there too (<address>/items/<id>); empty: the id stays plain
 # The repos the CI poller watches are not a setting here but a file: ~/.config/salamander/ci-repos, one owner/name per line, `#` comments (docs/ci-runs.md).
 # Without it the tracked lib/ci-repos applies, which lists none, so a fresh install polls nothing and the poller's log says so.
+# A failed run on a repo's default branch is told to that repo's builder only for a repo in ~/.config/salamander/ci-notify-repos (same format; the tracked
+# lib/ci-notify-repos lists none, so it is off until a repo is named there; docs/ci-runs.md, "A failed run").
 # Unit-job rows (docs/units.md) likewise come from ~/.config/salamander/unit-repos.tsv when it exists, else the tracked lib/unit-repos.tsv.
 # The web UI's Schedules tab also takes that table's checkouts as known repos (with ~/salamander and ~/stackshot) when it looks for a copied unit's git source.
 #SALA_BACKFILL_MAP=              # the map contrib/backfill-job-projects.sh gives the existing jobs their X-Project= from: a file of lines

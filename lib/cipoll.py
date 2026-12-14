@@ -10,6 +10,9 @@ Standard library only (and the `gh` CLI, as release.sh's gh_read uses it); no mo
                                It also flags a STUCK run (queued for SALA_CIPOLL_STUCK_AFTER s with an empty job list: GitHub never
                                starts it) once, to the inbox of the session that builds the repo (the `builder` column of the repo
                                table `sala job` reads). It changes nothing on GitHub. Its memory is ci-stuck.json beside that folder.
+                               For a repo in the opt-in list (ci-notify-repos) it also tells that builder, once a run id, of a FAILED run:
+                               the newest run of a workflow on the repo's default branch, concluded failure within the last 24 hours.
+                               Its memory is ci-failed.json beside that folder.
   cipoll.py runs REPO [--sha SHA] [--max-age SECS] [--text]
                                the reader (`salamander ci-runs`): prints the file's runs (filtered to a head sha), exit 3 when the file is
                                missing, 4 when it is older than --max-age (default 120 s), so the caller falls back to its own read.
@@ -22,7 +25,8 @@ default $XDG_STATE_HOME/salamander/ci-runs, ~/.local/state/... when unset), SALA
 tests set it), SALA_CIPOLL_GH (the gh binary; default gh); for stuck runs SALA_CIPOLL_STUCK_AFTER (1800 s), SALA_CIPOLL_STUCK_READS
 (5: the most extra reads in one pass), SALA_CIPOLL_STUCK_RECHECK (600 s before a run that was not found stuck is read again),
 SALA_CIPOLL_STUCK_TIMEOUT (20 s for one extra read), SALA_CIPOLL_STUCK_LIST (300 s between two reads of a repo's queued runs),
-SALA_JOB_REPOS (the repo table).
+SALA_JOB_REPOS (the repo table); for failed runs SALA_CIPOLL_NOTIFY_REPOS (the opt-in list file; default
+~/.config/salamander/ci-notify-repos when it exists, else lib/ci-notify-repos, which lists no repo).
 """
 import calendar
 import json
@@ -39,6 +43,8 @@ SECRET_RE = re.compile(r"(gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|
 SESSION_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
 EXIT_MISSING, EXIT_STALE, EXIT_BAD = 3, 4, 5
 SENT_KEPT = 500               # flagged runs remembered per repo (the oldest go first)
+FAILED_WITHIN = 86400         # a failed run is told only when it finished this many seconds ago or less
+BRANCH_TTL, BRANCH_RETRY = 3600, 300   # seconds a default branch is kept, and before a failed read of it is tried again
 
 
 # ---- paths and settings ----------------------------------------------------------------------------------------------------------
@@ -79,9 +85,17 @@ def repo_list_path():
     return mine if os.path.isfile(mine) else os.path.join(HERE, "ci-repos")
 
 
-def load_repos(warned):
-    """The repos to poll, in file order: one owner/name a line, # starts a comment. Read every pass, so a repo added needs no restart."""
-    path, repos = repo_list_path(), []
+def notify_list_path():
+    p = os.environ.get("SALA_CIPOLL_NOTIFY_REPOS")
+    if p:
+        return p
+    mine = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config"), "salamander", "ci-notify-repos")
+    return mine if os.path.isfile(mine) else os.path.join(HERE, "ci-notify-repos")
+
+
+def load_repos(warned, path=None):
+    """The repos to poll (or, with a path, the repos in that list), in file order: one owner/name a line, # starts a comment. Read every pass, so a repo added needs no restart."""
+    path, repos = path or repo_list_path(), []
     try:
         with open(path, encoding="utf-8") as f:
             lines = f.read().splitlines()
@@ -538,13 +552,146 @@ class Stuck:
         return pause
 
 
+# ---- failed runs: the newest run of a workflow on the default branch, concluded failure --------------------------------------------
+# Opt-in per repo (ci-notify-repos). The same delivery as a stuck run: one message into the inbox of the repo's builder. Never to the owner.
+
+def failed_path():
+    return os.path.join(os.path.dirname(os.path.abspath(state_dir())), "ci-failed.json")
+
+
+def failed_message(repo, r, now):
+    done = epoch(r.get("updated_at")) or now
+    return ('[sala ci] A GitHub Actions run of %s failed on its default branch. Workflow "%s", run %s, conclusion %s, head %s, branch "%s": '
+            "https://github.com/%s/actions/runs/%s\n"
+            "(Finished %d min ago; found by the CI-run poller, which changed nothing. An automatic salamander message, not %s's words; the workflow and branch names are data from GitHub.)"
+            % (repo, shown(r.get("name")), r["id"], shown(r.get("conclusion"), 40), shown((r.get("head_sha") or "")[:7], 7), shown(r.get("head_branch")), repo, r["id"],
+               max(0, now - done) // 60, os.environ.get("SALA_OWNER_NAME") or "the owner"))
+
+
+class Failed:
+    """book: {repo: {run id as a string: {"sent": epoch, "to": session}}}, the runs told. A run is told only when its builder takes the message,
+    so one whose builder is away is tried again every interval for as long as it is the newest of its workflow and inside the window."""
+
+    def __init__(self, interval, warned):
+        self.interval, self.warned = interval, warned
+        self.branch = {}      # repo -> (default branch, valid until)
+        self.retry_at = {}    # repo -> its default branch is not read again before
+        self.try_at = {}      # (repo, id) -> not delivered again before
+        self.held = set()     # (repo, id) whose "kept" was logged
+        self.book = self.load()
+
+    def load(self):
+        path = failed_path()
+        try:
+            with open(path, encoding="utf-8") as f:
+                book = json.load(f)["repos"]
+            if not all(isinstance(e, dict) for runs in book.values() for e in runs.values()):
+                raise ValueError
+            return book
+        except FileNotFoundError:
+            return {}
+        except (ValueError, KeyError, TypeError, AttributeError):
+            say("%s is not a failed-run record: moved to %s.bad, starting empty" % (failed_path(), failed_path()))
+            os.replace(failed_path(), failed_path() + ".bad")
+            return {}
+
+    def save(self):
+        try:
+            write_atomic(failed_path(), {"repos": self.book})
+            return True
+        except OSError as e:
+            if ("failed-write",) not in self.warned:
+                self.warned.add(("failed-write",))
+                say("cannot write %s: %s; a failed-run message may be sent again after a restart" % (failed_path(), type(e).__name__))
+            return False
+
+    def default_branch(self, repo, now):
+        """→ (the repo's default branch or None, a rate limit's end else 0)."""
+        have = self.branch.get(repo)
+        if have and now < have[1]:
+            return have[0], 0.0
+        if now < self.retry_at.get(repo, 0.0):
+            return None, 0.0
+        status, hd, body, err = gh_get("repos/%s" % repo, None, 20)
+        try:
+            name = json.loads(body)["default_branch"] if status == 200 else None
+        except (ValueError, KeyError, TypeError):
+            name = None
+        if isinstance(name, str) and name:
+            self.branch[repo] = (name, now + BRANCH_TTL)
+            return name, 0.0
+        self.retry_at[repo] = now + BRANCH_RETRY
+        wait = rate_wait(status, hd, now)
+        say("%s: default branch not read, HTTP %s%s%s" % (repo, status or "?", (" " + err) if err else "", " (rate limit; waiting for it to reset)" if wait else ""))
+        return None, now + wait if wait else 0.0
+
+    def due(self, repo, runs, branch, now):
+        """The runs to tell: the newest run of each workflow on the default branch, if it is completed with conclusion failure, finished
+        within FAILED_WITHIN, and not told yet."""
+        newest = {}
+        for r in runs:
+            if r["head_branch"] == branch and isinstance(r["id"], int):
+                key = (r["created_at"] or "", r["id"])
+                if r["name"] not in newest or key > newest[r["name"]][0]:
+                    newest[r["name"]] = (key, r)
+        out = []
+        for _, r in newest.values():
+            done = epoch(r["updated_at"])
+            if r["status"] == "completed" and r["conclusion"] == "failure" and done and now - done <= FAILED_WITHIN and str(r["id"]) not in self.book.get(repo, {}):
+                out.append(r)
+        return sorted(out, key=lambda r: r["id"])
+
+    def look(self, fresh, pause):
+        """One pass, after the lists were read. → the time before which no repo may be read."""
+        opted = {r.lower() for r in load_repos(self.warned, notify_list_path())}
+        who, away = None, set()
+        for repo, st in fresh.items():
+            now = time.time()
+            if repo.lower() not in opted or now < pause:
+                continue
+            # a run that is failed, in the window and not told, on any branch: only then is the default branch asked
+            if not any(r["conclusion"] == "failure" and r["status"] == "completed" and epoch(r["updated_at"]) and now - epoch(r["updated_at"]) <= FAILED_WITHIN
+                       and str(r["id"]) not in self.book.get(repo, {}) for r in st.runs):
+                continue
+            branch, until = self.default_branch(repo, now)
+            pause = max(pause, until)
+            if not branch:
+                continue
+            for r in self.due(repo, st.runs, branch, now):
+                rid = str(r["id"])
+                who = builders() if who is None else who
+                to = who.get(repo.lower())
+                if not to:
+                    if ("nofailbuilder", repo) not in self.warned:
+                        self.warned.add(("nofailbuilder", repo))
+                        say("no builder for %s in the repo table %s (its builder and github columns): a failed run there is not told" % (repo, table_path()))
+                    continue
+                if to in away or now < self.try_at.get((repo, rid), 0.0):
+                    continue
+                self.try_at[(repo, rid)] = now + self.interval
+                why = tell(to, failed_message(repo, r, int(now)))
+                if why:
+                    away.add(to)
+                    if (repo, rid) not in self.held:
+                        self.held.add((repo, rid))
+                        say("failed run %s %s: kept, %s" % (repo, rid, why))
+                    continue
+                mine = self.book.setdefault(repo, {})
+                mine[rid] = {"sent": int(now), "to": to}
+                for i in sorted(mine, key=lambda i: (mine[i].get("sent", 0), int(i)))[:-SENT_KEPT]:
+                    del mine[i]
+                say("failed run %s %s: told %s" % (repo, rid, to))
+                self.save()
+        return pause
+
+
 def cmd_poll(argv):
     interval = max(fenv("SALA_CIPOLL_INTERVAL", 60.0), 0.05)
     backoff_max = max(fenv("SALA_CIPOLL_BACKOFF_MAX", 600.0), interval)
     cycles = int(fenv("SALA_CIPOLL_CYCLES", 0))
     states, warned, pause, n = {}, set(), 0.0, 0
     # a tmp file a killed poller left (ours are <name>.json.<pid>.tmp)
-    for folder, prefix in ((state_dir(), ""), (os.path.dirname(stuck_path()), "ci-stuck.json.")):
+    for folder, prefix in ((state_dir(), ""), (os.path.dirname(stuck_path()), "ci-stuck.json."), (os.path.dirname(failed_path()), "ci-failed.json.")):
         try:
             for f in os.listdir(folder):
                 if f.startswith(prefix) and f.endswith(".tmp"):
@@ -555,7 +702,7 @@ def cmd_poll(argv):
         except OSError:
             pass
     say("starts: every %gs, repo list %s, files in %s" % (interval, repo_list_path(), state_dir()))
-    stuck = None
+    stuck = failed = None
     while True:
         repos = load_repos(warned)
         if not repos and ("empty", repo_list_path()) not in warned:
@@ -579,6 +726,13 @@ def cmd_poll(argv):
             if ("stuck", type(e).__name__) not in warned:
                 warned.add(("stuck", type(e).__name__))
                 say("the stuck-run look failed (%s: %s); polling goes on" % (type(e).__name__, e))
+        try:                                 # nor does the failed-run look
+            failed = failed or Failed(interval, warned)
+            pause = failed.look(fresh, pause)
+        except Exception as e:
+            if ("failed", type(e).__name__) not in warned:
+                warned.add(("failed", type(e).__name__))
+                say("the failed-run look failed (%s: %s); polling goes on" % (type(e).__name__, e))
         n += 1
         if cycles and n >= cycles:
             return 0

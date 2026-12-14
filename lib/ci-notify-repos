@@ -1,0 +1,5 @@
+# lib/ci-notify-repos — the repos whose FAILED CI runs the CI-run poller (sala-cipoll.service, `salamander ci-poll`) tells the repo's builder about,
+# one owner/name a line (# starts a comment). This is the neutral default and lists no repo, so a fresh install tells nobody. Put the repos to tell about
+# in ~/.config/salamander/ci-notify-repos (one owner/name a line, for example alice/example-app); that file replaces this one on a box that has it.
+# A repo here must also be in the poll list (ci-repos), and its row in the repo table (unit-repos.tsv) must name a builder. The poller reads the list
+# every pass, so a line added takes effect from the next pass with no restart. docs/ci-runs.md, "A failed run".

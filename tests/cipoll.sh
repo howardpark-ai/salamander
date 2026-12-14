@@ -16,7 +16,9 @@
 # while the builder is not live or paused, sent once across restarts, nothing written to GitHub; not flagged: a run with a job, a young or running or
 # superseded one, a jobs read that fails, is unreadable or hangs; a repo with no builder (logged once, no read); the bound of reads in a pass, a rate
 # limit met by such a read, a run that left the list, one that only the conditional read of the queued runs holds (a 304 repeat, its failure, its rate
-# limit), a record that is not one. Not checked: the real gh and GitHub, systemd, a real Claude's inbox.
+# limit), a record that is not one. A FAILED run on the default branch (opt-in list ci-notify-repos): told once to the row's builder, not again on later
+# passes or restarts, not for a repo outside the list, an old (24 h), non-default-branch, cancelled or superseded run, nothing for a repo with no builder (one log
+# line), kept until a builder that is away takes it, the default branch as the repo says. Not checked: the real gh and GitHub, systemd, a real Claude's inbox.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 . "$ROOT/tests/lib.sh"
@@ -30,7 +32,7 @@ cleanup() {
 trap cleanup EXIT
 export HOME="$T/home"; mkdir -p "$HOME/bin"; export PATH="$HOME/bin:$PATH"
 unset SALA_CONFIG SALA_LOG_DIR XDG_STATE_HOME XDG_CONFIG_HOME SALA_CIPOLL_REPOS SALA_CIPOLL_CYCLES SALA_CIPOLL_INTERVAL SALA_CIPOLL_BACKOFF_MAX SALA_CIRUNS_DIR
-unset SALA_CIPOLL_STUCK_AFTER SALA_CIPOLL_STUCK_READS SALA_CIPOLL_STUCK_RECHECK SALA_CIPOLL_STUCK_TIMEOUT SALA_CIPOLL_STUCK_LIST SALA_JOB_REPOS
+unset SALA_CIPOLL_STUCK_AFTER SALA_CIPOLL_STUCK_READS SALA_CIPOLL_STUCK_RECHECK SALA_CIPOLL_STUCK_TIMEOUT SALA_CIPOLL_STUCK_LIST SALA_JOB_REPOS SALA_CIPOLL_NOTIFY_REPOS
 # every tmux call of the inbox push goes to this suite's private server, which stands in for the fleet's
 unset TMUX; export SALA_TMUX_SOCKET="${TMUX_TMPDIR:-/tmp}/tmux-$EUID/$SOCK"
 eval "tmux() { command tmux -L $SOCK -f /dev/null \"\$@\"; }"; export -f tmux
@@ -56,6 +58,12 @@ case "$path" in */actions/runs/*)   # an extra read of the stuck-run look: jobs.
     etag="\"$(printf '%s' "$body" | md5sum | cut -c1-32)\""
     case " $* " in *"If-None-Match: $etag "*) printf 'HTTP/2.0 304 Not Modified\r\nEtag: %s\r\n\r\n' "$etag"; exit 1 ;; esac
     printf 'HTTP/2.0 200 OK\r\nEtag: %s\r\n\r\n%s\n' "$etag" "$body"; exit 0 ;;
+*)  if [[ $path != */actions* ]]; then    # the repo itself (its default branch): repo.<k>.json holds the answer's body (.raw: a whole answer), else main; no ETag is sent back
+        repo=${path#repos/}; f="$FAKE_DIR/repo.${repo//\//__}"
+        if [ -f "$f.raw" ]; then cat "$f.raw"; exit 1; fi
+        body='{"id":1,"name":"r","full_name":"o/r","private":false,"default_branch":"main"}'; [ -f "$f.json" ] && body=$(cat "$f.json")
+        printf 'HTTP/2.0 200 OK\r\nContent-Type: application/json\r\n\r\n%s\n' "$body"; exit 0
+    fi ;;
 esac
 while [ $# -gt 0 ]; do [ "$1" = -H ] && inm="${2#If-None-Match: }"; shift; done
 repo=${path#repos/}; repo=${repo%%/actions*}; k=${repo//\//__}
@@ -94,7 +102,7 @@ errask() {  # <repo> <n> <status line text> [header…] → the n-th ask of that
     local k="${1//\//__}" n="$2" st="$3" h; shift 3
     { printf 'HTTP/2.0 %s\r\n' "$st"; for h in "$@"; do printf '%s\r\n' "$h"; done; printf '\r\n{"message":"x"}\n'; } > "$FAKE_DIR/$k.err.$n"
 }
-fresh() { rm -rf "$FAKE_DIR"/* "$SALA_CIRUNS_DIR" "$T"/ci-stuck.json*; : > "$FAKE_DIR/calls"; printf 'o/r\n' > "$REPOS"; }
+fresh() { rm -rf "$FAKE_DIR"/* "$SALA_CIRUNS_DIR" "$T"/ci-stuck.json* "$T"/ci-failed.json*; : > "$FAKE_DIR/calls"; printf 'o/r\n' > "$REPOS"; }
 poll() { SALA_CIPOLL_CYCLES="$1" bash "$ROOT/bin/salamander" ci-poll > "$T/poll.log" 2>&1; prc=$?; }   # <cycles>
 runs() { bash "$ROOT/bin/salamander" ci-runs "$@" > "$T/runs.out" 2> "$T/runs.err"; rrc=$?; }
 jq_() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$1" "$2"; }   # <file> <expr over d>
@@ -465,6 +473,102 @@ builder_down
 fresh; stuckruns 1 "171|queued|2700|a|push|main|"; hasjobs 171; printf 'not json' > "$S"
 poll 2
 [ -f "$S.bad" ] && [ "$(state 171)" = queued ] && grep -q 'is not a stuck-run record: moved to' "$T/poll.log" && ok "a record that is not one is moved aside and a new one started" || bad "bad record: $(cat "$T/poll.log")"
+
+echo "== a failed run on the default branch: told to the builder of the repo's row, once, only for an opted-in repo"
+NOTIFY="$T/notify"; export SALA_CIPOLL_NOTIFY_REPOS="$NOTIFY"; FS="$T/ci-failed.json"
+failruns() {  # <n> <id|status|conclusion|updated age s|created age s|workflow|branch>… → o/r's n-th run list, as the API sends it (more fields than the poller keeps)
+    local n="$1"; shift
+    python3 - "$FAKE_DIR/o__r.$n.json" "$@" <<'PY'
+import json, sys, time
+runs = []
+for spec in sys.argv[2:]:
+    i, st, co, upd, cre, name, branch = spec.split("|")
+    at = lambda age: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - int(age)))
+    runs.append({"id": int(i), "name": name, "head_sha": ("%03d" % int(i) + "abcdef0123456789abcdef0123456789abcd")[:40], "head_branch": branch, "event": "push", "status": st,
+                 "conclusion": None if co == "-" else co, "created_at": at(cre), "run_started_at": at(cre), "updated_at": at(upd), "html_url": "https://github.com/o/r/actions/runs/" + i,
+                 "run_attempt": 1, "workflow_id": 9, "actor": {"login": "dropme"}, "pull_requests": []})
+json.dump({"total_count": len(runs), "workflow_runs": runs}, open(sys.argv[1], "w"))
+PY
+}
+tell_table() { printf 'r\t-\t-\t-\tpr\t-\t%s\t-\to/r\n' "$1" > "$TABLE"; }   # <builder> → the repo table's one row for o/r
+export SALA_JOB_REPOS="$TABLE"; tell_table ex-builder
+builder_down; builder_up; : > "$T/inbox"
+fresh; printf 'o/r\n' > "$NOTIFY"
+failruns 1 "203|completed|success|60|120|tests|dev" "201|completed|failure|600|900|tests|main" "202|completed|success|700|1000|lint|main"
+poll 4; nap 1
+[ "$(msgs)" = 1 ] && ok "(a) opted-in repo, newest run of a workflow failed on main inside the window: exactly one notice (a newer green run on another branch does not hide it; a green workflow is not told)" || bad "(a) msgs=$(msgs) $(cat "$T/poll.log" "$FS" 2>&1)"
+m=$(text 0)
+[[ "$m" == "[sala ci] A GitHub Actions run of o/r failed on its default branch. Workflow \"tests\", run 201, conclusion failure, head 201abcd, branch \"main\": https://github.com/o/r/actions/runs/201"* ]] \
+    && ok "the notice names repo, workflow, run id, conclusion, short head sha, branch and the run URL" || bad "text: $m"
+[ "$(jq_ "$FS" 'd["repos"]["o/r"]["201"]["to"]')" = ex-builder ] && grep -q 'failed run o/r 201: told ex-builder' "$T/poll.log" && ok "the record ci-failed.json beside the ci-runs folder holds the run and its receiver; the log says who was told" || bad "record: $(cat "$FS" "$T/poll.log")"
+grep -q 'gh api repos/o/r -i$' "$FAKE_DIR/calls" && [ "$(grep -c 'gh api repos/o/r -i$' "$FAKE_DIR/calls")" = 1 ] && ok "the default branch was read once for the four passes" || bad "branch reads: $(grep -c 'gh api repos/o/r -i$' "$FAKE_DIR/calls")"
+[ -z "$(grep -vE '^gh api repos/[^ ]+ -i( -H If-None-Match: [^ ]+)?$' "$FAKE_DIR/calls")" ] && ok "flag only: every gh call is a plain GET of the API" || bad "calls: $(grep -vE '^gh api repos/[^ ]+ -i' "$FAKE_DIR/calls")"
+poll 4; SALA_CIPOLL_STUCK_RECHECK=0 poll 4; nap 1
+[ "$(msgs)" = 1 ] && ok "(b) the same run on the next passes and after two restarts: no second notice" || bad "(b) msgs=$(msgs) $(cat "$T/poll.log")"
+failruns 2 "204|completed|failure|30|60|lint|main" "201|completed|failure|600|900|tests|main"
+poll 3; nap 1
+[ "$(msgs)" = 2 ] && [[ "$(text 1)" == *'Workflow "lint", run 204,'* ]] && ok "a new failed run of another workflow is told on its own, the old one is not told again" || bad "new run: msgs=$(msgs) $(cat "$T/poll.log")"
+
+: > "$T/inbox"; fresh; failruns 1 "211|completed|failure|600|900|tests|main"
+: > "$NOTIFY"; poll 3; nap 1
+[ "$(msgs)" = 0 ] && ! grep -q 'gh api repos/o/r -i$' "$FAKE_DIR/calls" && [ ! -e "$FS" ] && ok "(c) a repo not in the opt-in list (an empty list, the default): no notice, no default-branch read, no record" || bad "(c) msgs=$(msgs) $(cat "$T/poll.log" "$FAKE_DIR/calls")"
+printf '# o/r\np/q\n' > "$NOTIFY"; poll 3; nap 1
+[ "$(msgs)" = 0 ] && ok "(c) a list that names only another repo (and o/r in a comment): no notice" || bad "(c) other: msgs=$(msgs)"
+printf 'o/r\n' > "$NOTIFY"; rm -f "$T/ci-failed.json"
+poll 3; nap 1
+[ "$(msgs)" = 1 ] && ok "the list is read every pass: the same run is told once o/r is in it" || bad "list: msgs=$(msgs) $(cat "$T/poll.log")"
+
+nonotice() {  # <label> <expected log pattern or empty> → no message after a fresh poll of the current fixture, the default branch read once at least
+    : > "$T/inbox"; rm -f "$T"/ci-failed.json*; poll 3; nap 1
+    [ "$(msgs)" = 0 ] && [ ! -e "$FS" ] && ok "(d) $1: no notice" || bad "(d) $1: msgs=$(msgs) $(cat "$T/poll.log")"
+}
+fresh; printf 'o/r\n' > "$NOTIFY"
+failruns 1 "221|completed|failure|90000|91000|tests|main"
+nonotice "a failed run that finished 25 hours ago"
+failruns 1 "222|completed|failure|600|900|tests|dev"
+nonotice "a failed run on a branch that is not the default"
+failruns 1 "223|completed|cancelled|600|900|tests|main" "224|completed|skipped|600|900|lint|main" "225|completed|timed_out|600|900|e2e|main" "226|in_progress|-|600|900|pack|main"
+nonotice "a cancelled, a skipped, a timed out and a running run"
+failruns 1 "227|completed|failure|1200|1500|tests|main" "228|completed|success|600|900|tests|main"
+nonotice "an older failed run superseded by a newer green run of the same workflow"
+failruns 1 "229|completed|failure|1200|1500|tests|main" "230|in_progress|-|600|900|tests|main"
+nonotice "an older failed run superseded by a newer run that is still going"
+printf 'HTTP/2.0 404 Not Found\r\nContent-Type: application/json\r\n\r\n{"message":"Not Found","documentation_url":"https://docs.github.com/rest/repos/repos#get-a-repository"}\n' > "$FAKE_DIR/repo.o__r.raw"
+failruns 1 "231|completed|failure|600|900|tests|main"
+nonotice "a default branch that cannot be read"
+[ "$(grep -c 'o/r: default branch not read, HTTP 404' "$T/poll.log")" = 1 ] && ok "the failed read is logged once (three passes, one try in five minutes)" || bad "branch log: $(cat "$T/poll.log")"
+rm -f "${FAKE_DIR:?}/repo.o__r.raw"
+echo '{"id":1,"default_branch":"trunk"}' > "$FAKE_DIR/repo.o__r.json"
+failruns 1 "232|completed|failure|600|900|tests|trunk" "233|completed|failure|600|900|lint|main"
+: > "$T/inbox"; rm -f "$T"/ci-failed.json*; poll 3; nap 1
+[ "$(msgs)" = 1 ] && [[ "$(text 0)" == *'run 232, conclusion failure'*'branch "trunk"'* ]] && ok "the default branch is the one the repo says (trunk), not a fixed name" || bad "trunk: msgs=$(msgs) $(cat "$T/poll.log")"
+
+echo "== a failed run: a repo with no builder"
+fresh; printf 'o/r\n' > "$NOTIFY"; failruns 1 "241|completed|failure|600|900|tests|main"; : > "$T/inbox"
+printf 'x\t-\t-\t-\tpr\t-\tex-builder\t-\to/other\n*\t-\t-\t-\t-\t-\tex-builder\t-\to/r\n' > "$TABLE"
+poll 3; nap 1
+[ "$(msgs)" = 0 ] && [ "$(grep -c 'no builder for o/r in the repo table .*a failed run there is not told' "$T/poll.log")" = 1 ] && [ ! -e "$FS" ] && ok "(e) no row for the repo (the * row names none): no notice, one log line over three passes" || bad "(e) msgs=$(msgs) $(cat "$T/poll.log")"
+tell_table -
+fresh; printf 'o/r\n' > "$NOTIFY"; failruns 1 "241|completed|failure|600|900|tests|main"
+poll 3; nap 1
+[ "$(msgs)" = 0 ] && [ "$(grep -c 'no builder for o/r' "$T/poll.log")" = 1 ] && ok "(e) a row whose builder is - : no notice, one log line" || bad "(e) dash: msgs=$(msgs) $(cat "$T/poll.log")"
+tell_table ex-builder
+poll 3; nap 1
+[ "$(msgs)" = 1 ] && ok "the builder added later is used at once: the run is told" || bad "late builder: msgs=$(msgs) $(cat "$T/poll.log")"
+
+echo "== a failed run: a builder that is away gets it when it can take it, once"
+builder_down; : > "$T/inbox"; fresh; printf 'o/r\n' > "$NOTIFY"; failruns 1 "251|completed|failure|600|900|tests|main"
+poll 3
+[ "$(msgs)" = 0 ] && [ ! -e "$FS" ] && [ "$(grep -c 'failed run o/r 251: kept, ex-builder is not live' "$T/poll.log")" = 1 ] && ok "builder not live: nothing sent, nothing recorded, one log line" || bad "away: msgs=$(msgs) $(cat "$T/poll.log")"
+builder_up; poll 3; nap 1; poll 3; nap 1
+[ "$(msgs)" = 1 ] && [ "$(jq_ "$FS" 'd["repos"]["o/r"]["251"]["to"]')" = ex-builder ] && ok "builder live: delivered once, then recorded" || bad "live: msgs=$(msgs) $(cat "$T/poll.log" "$FS")"
+printf 'not json' > "$FS"; poll 2
+[ -f "$FS.bad" ] && grep -q 'is not a failed-run record: moved to' "$T/poll.log" && ok "a record that is not one is moved aside and a new one started" || bad "bad record: $(cat "$T/poll.log")"
+rm -f "$T"/ci-failed.json*
+fresh; : > "$NOTIFY"; : > "$T/inbox"; failruns 1 "261|completed|failure|600|900|tests|main"
+env -u SALA_CIPOLL_NOTIFY_REPOS poll 3; nap 1
+[ "$(msgs)" = 0 ] && ok "(default off) with no opt-in file anywhere, the tracked lib/ci-notify-repos applies and names no repo: no notice" || bad "default: msgs=$(msgs) $(cat "$T/poll.log")"
+unset SALA_CIPOLL_NOTIFY_REPOS
 unset SALA_JOB_REPOS
 
 echo "== the unit"

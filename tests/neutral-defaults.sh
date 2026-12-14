@@ -273,6 +273,8 @@ grep -q '(https://board.example.com/items/12)' "$SIDE_MFILE" && ok "SALA_STACKSH
 echo "== the CI poller and the unit jobs name no owner"
 R="$ROOT/lib/ci-repos"
 [ -z "$(grep -vE '^[[:space:]]*(#|$)' "$R")" ] && ok "lib/ci-repos holds comments only" || bad "lib/ci-repos names: $(grep -vE '^[[:space:]]*(#|$)' "$R")"
+R="$ROOT/lib/ci-notify-repos"
+[ -z "$(grep -vE '^[[:space:]]*(#|$)' "$R")" ] && ok "lib/ci-notify-repos holds comments only" || bad "lib/ci-notify-repos names: $(grep -vE '^[[:space:]]*(#|$)' "$R")"
 U="$ROOT/lib/unit-repos.tsv"
 [ -z "$(grep -vE '^[[:space:]]*(#|$)' "$U")" ] && ok "lib/unit-repos.tsv holds comments only" || bad "lib/unit-repos.tsv names: $(grep -vE '^[[:space:]]*(#|$)' "$U")"
 out=$(env -u SALA_CIPOLL_REPOS HOME="$HOME" SALA_CIPOLL_CYCLES=1 SALA_CIPOLL_INTERVAL=0.1 SALA_CIRUNS_DIR="$T/runs" PATH="$PATH" bash "$ROOT/bin/salamander" ci-poll 2>&1)
@@ -293,7 +295,7 @@ if deny_have; then
         n=$(deny_count "$ROOT/$f"); [ "$n" = 0 ] && ok "$f has no deny-source hit" || bad "$f has $n deny-source hit lines: $(deny_at "$ROOT/$f")"
     done
 fi
-for s in SALA_JOB_LANE SALA_SETTINGS_APPLY SALA_JOB_GITHUB SALA_UNIT_PROJECT_MAP SALA_STACKSHOT_WEB SALA_SESSION_URL SALA_SHELL_SESSION SALA_TZ SALA_BACK_CWD SALA_SLACK_CWD SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX SALA_HELP_SESSION SALA_OWNER_NAME SALA_LANE_BEDROCK_PROFILE SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_TEAM_ORG ci-repos unit-repos.tsv; do
+for s in SALA_JOB_LANE SALA_SETTINGS_APPLY SALA_JOB_GITHUB SALA_UNIT_PROJECT_MAP SALA_STACKSHOT_WEB SALA_SESSION_URL SALA_SHELL_SESSION SALA_TZ SALA_BACK_CWD SALA_SLACK_CWD SALA_SCOPES SALA_DEFAULT_SCOPE SALA_BRAND_SUFFIX SALA_HELP_SESSION SALA_OWNER_NAME SALA_LANE_BEDROCK_PROFILE SALA_LANE_AWSPLATFORM_PROFILE SALA_LANE_TEAM_ORG ci-repos ci-notify-repos unit-repos.tsv; do
     grep -q -- "$s" "$ROOT/config.example" && ok "config.example documents $s" || bad "config.example does not mention $s"
 done
 # the README keeps no settings: its old Lanes section is docs/lanes.md and the section with SALA_OWNER_NAME is docs/recycle.md

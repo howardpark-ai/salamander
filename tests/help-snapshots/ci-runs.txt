@@ -16,3 +16,6 @@ usage: salamander ci-runs <owner/repo> [--sha SHA] [--max-age SECS] [--text]
            the repo's builder, the `builder` of its `github` row in the repo table (~/.config/salamander/unit-repos.tsv); a session that is
            not live gets it later. It changes nothing on GitHub; a repo with no builder is logged once. To find a run older than the 30
            listed, it also reads each such repo's queued runs every SALA_CIPOLL_STUCK_LIST s (300), conditionally.
+           For a repo named in ~/.config/salamander/ci-notify-repos (else lib/ci-notify-repos, which lists none: off by default) it also tells that builder,
+           once a run id, of a failed run: the newest run of a workflow on the repo's default branch, completed with conclusion failure (not cancelled
+           or skipped), finished within the last 24 hours. Nothing goes to the owner; a repo with no builder is logged once.

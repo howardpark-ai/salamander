@@ -5,12 +5,14 @@ asking GitHub. GitHub's REST budget (5,000 calls an hour) is the account's, shar
 a builder or a release waiting on CI used to spend it with a read of its own every minute or less. Now the cost is fixed: one
 conditional read a minute per repo in the list (a 304 answer to an
 `If-None-Match` is not counted by GitHub), plus, for a repo with a builder, a conditional read of its queued runs every 5 minutes and a few
-reads for a run that may be stuck ([A stuck run](#a-stuck-run)).
+reads for a run that may be stuck ([A stuck run](#a-stuck-run)). For a repo that opts in, it also tells the builder about a failed run
+([A failed run](#a-failed-run)).
 
 | piece | where |
 |---|---|
 | the poller | `salamander ci-poll` (`lib/cipoll.sh`, `lib/cipoll.py`), run by `systemd/sala-cipoll.service` (resident, `Restart=always`, lane `none`) |
 | the repo list | `~/.config/salamander/ci-repos` if the machine has one, else the tracked `lib/ci-repos`, which lists no repo, so a fresh install polls nothing and the poller's log says so (override: `SALA_CIPOLL_REPOS`); one `owner/name` a line, `#` comments; read every pass, so a repo added is polled from the next pass with no restart |
+| the opt-in list | `~/.config/salamander/ci-notify-repos` if the machine has one, else the tracked `lib/ci-notify-repos`, which lists no repo, so no failed run is told about until a repo is named (override: `SALA_CIPOLL_NOTIFY_REPOS`); same format as the repo list, read every pass. A repo there must also be in the repo list |
 | the files | `$XDG_STATE_HOME/salamander/ci-runs/<owner>__<repo>.json` (`~/.local/state/salamander/ci-runs/…` when `XDG_STATE_HOME` is unset; override: `SALA_CIRUNS_DIR`) |
 | the reader | `salamander ci-runs <owner/repo> [--sha SHA] [--max-age SECS] [--text]` (`lib/cipoll.py runs`) |
 
@@ -91,6 +93,30 @@ wait, one that meets a rate limit starts it, and a repo whose list read just fai
 **Limits**: a queued run older than the newest 100 queued ones is not found by that read; and an old stuck run whose replacement the poller
 never saw is flagged once although it was replaced.
 
+## A failed run
+
+A repo named in the opt-in list gets one more notice: when a workflow's newest run on the repo's default branch fails, the builder is told. It
+is off for every repo until the repo is named in `ci-notify-repos`, so no existing repo changes behavior.
+
+**What is told**: a run in the repo's file that is `completed` with conclusion `failure` (not `cancelled`, `skipped`, `timed_out`), on the
+repo's default branch, that is the newest run of its workflow on that branch (by `created_at`: a newer run that is still going, or green, replaces it,
+and a run on another branch never does), and whose `updated_at` is 24 hours ago or less, so red runs from before the repo was added do not flood on the
+first pass. The default branch is read with `gh api repos/<repo>` the first time a candidate is found and then once an hour; a read that fails
+is logged and tried again in 5 minutes, and tells nothing meanwhile. The repo's own 30-run list is all that is judged: no job is read.
+
+**Who is told, and how**: the same as a stuck run: the `builder` of the repo's row in the repo table, one message into its inbox as a turn
+(`lib/cipoll-tell.sh`); nothing goes to Slack, to mail, to the board or to the owner. The message names the repo, workflow, run id, conclusion,
+short head sha, branch and the run URL. A repo with no row, or a builder of `-`, is logged once (`no builder for <repo> … a failed run there is not
+told`) and nothing is sent; a builder added later is used at once. A builder that is not live, is paused or takes no push gets nothing then,
+and nothing is recorded: the run is judged again every pass and delivered once the builder takes it, if it is still the newest of its workflow and inside the 24 hours.
+
+**Once**: `ci-failed.json`, beside the `ci-runs` folder, written atomically, holds for each repo the run ids already told (the newest 500), so a
+restart tells nothing again. A run is recorded right after the push, so a poller killed between the two tells it once more. A file that is not a
+record is moved to `ci-failed.json.bad`, and a run still in the window may then be told again.
+
+**Turn it on**: add the repo's `owner/name` to `~/.config/salamander/ci-notify-repos`, make sure it is also in `ci-repos`, and that its row in
+`~/.config/salamander/unit-repos.tsv` has a `builder`. No restart.
+
 ## Reading it
 
 ```
@@ -135,7 +161,7 @@ first), not at the moment the job fails as the check-runs read did; and a check 
 
 Add its line to `~/.config/salamander/ci-repos` (one `owner/name` a line; the poller reads the file every pass). The
 poller costs one read a minute per repo whatever the number of waiters. For its stuck runs to be flagged, give it a builder too
-([A stuck run](#a-stuck-run)).
+([A stuck run](#a-stuck-run)). For its failed runs to be told, name it in `ci-notify-repos` too ([A failed run](#a-failed-run)).
 
 A running poller keeps the code it started with: after a release that changes `lib/cipoll.py`, `systemctl --user restart sala-cipoll.service`.
 
