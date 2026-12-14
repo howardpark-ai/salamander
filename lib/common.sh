@@ -1251,15 +1251,23 @@ _inbox_others() {
     INBOX_WHY=$INBOX_OUT; return 1
 }
 inbox_hold() {  # <uuid> <name> → 0 held (in files mode also when there is no hold folder: nothing to hold) · 1 server mode and the hold was NOT made (INBOX_WHY; one line on stderr)
-    local m rc=0; inbox_mode_r m
+    local m rc=0 k; local -a fresh=(); inbox_mode_r m
     if [ "$m" = server ]; then
         _hold_lock; printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "$2" >> "$SALA_INBOX_LEDGER"; _hold_unlock   # the row first: a hold the server took and we never heard of is still freed by inbox_release_stale
         _inbox_edit add "$1" "$2" || { rc=1; echo "inbox: the hold of ${2:-$1} was not made: $INBOX_WHY" >&2; }
         return $rc
     fi
-    [ -d "$SALA_INBOX_HOLD_DIR" ] || return 0
-    _hold_lock; _hold_edit add "$1" "$2"; printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "$2" >> "$SALA_INBOX_LEDGER"; _hold_unlock
-    _inbox_others add "$1" "$2" || { echo "inbox: the hold of ${2:-$1} was not made on every board: $INBOX_WHY" >&2; return 1; }
+    if [ -d "$SALA_INBOX_HOLD_DIR" ]; then
+        _hold_lock
+        for k in "$1" "$2"; do [ -n "$k" ] && ! grep -qxF -- "$k" "$SALA_INBOX_HOLD_DIR"/held-msg.txt "$SALA_INBOX_HOLD_DIR"/held-hub.txt 2>/dev/null && fresh+=("$k"); done   # a key already held (by another tool) stays on a rollback
+        _hold_edit add "$1" "$2"; printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "$2" >> "$SALA_INBOX_LEDGER"; _hold_unlock
+    fi   # no hold folder: the own board has nothing to hold, the other boards are reached through the client all the same
+    if ! _inbox_others add "$1" "$2"; then
+        local why=$INBOX_WHY
+        # a hold that is not made on every board is no hold: take back the own board's (held entry and ledger row) so a caller that stops leaves nothing that blocks delivery
+        if [ -d "$SALA_INBOX_HOLD_DIR" ]; then _hold_lock; [ ${#fresh[@]} -eq 0 ] || _hold_edit del "${fresh[@]}"; _inbox_row_drop "$1"; _hold_unlock; fi
+        INBOX_WHY=$why; echo "inbox: the hold of ${2:-$1} was not made on every board: $INBOX_WHY" >&2; return 1
+    fi
     return 0
 }
 inbox_touch() {  # <uuid> <name> — a hold still wanted is written again with the time now, so inbox_release_stale (10 min by the ledger row) does not drop it from under a pane that waits longer (a long sweep, the --self re-check wait); in server mode it is the same hold call again, which refreshes the server's time
@@ -1269,18 +1277,20 @@ inbox_touch() {  # <uuid> <name> — a hold still wanted is written again with t
         _inbox_edit add "$1" "$2" || echo "inbox: the hold of ${2:-$1} was not refreshed: $INBOX_WHY" >&2
         return 0
     fi
-    [ -d "$SALA_INBOX_HOLD_DIR" ] || return 0
-    _hold_lock
-    _inbox_row_drop "$1"
-    _hold_edit add "$1" "$2"; printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "$2" >> "$SALA_INBOX_LEDGER"
-    _hold_unlock
+    if [ -d "$SALA_INBOX_HOLD_DIR" ]; then
+        _hold_lock
+        _inbox_row_drop "$1"
+        _hold_edit add "$1" "$2"; printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "$2" >> "$SALA_INBOX_LEDGER"
+        _hold_unlock
+    fi
     _inbox_others add "$1" "$2" || echo "inbox: the hold of ${2:-$1} was not refreshed on every board: $INBOX_WHY" >&2
     return 0
 }
 inbox_release() {  # <uuid> <name> [wait] → always 0: a release the server did not take keeps its ledger row (inbox_release_stale asks again) and the server drops the hold itself after SALA_INBOX_HOLD_MINUTES
     local m; inbox_mode_r m
-    [ "$m" = server ] || [ -d "$SALA_INBOX_HOLD_DIR" ] || return 0
-    if [ "${3:-}" = wait ]; then   # the new process must own a socket before lines may flow again
+    # the wait is for every hold this call lifts: the server's, the own folder's, and the other boards' (files mode with no hold folder still lifts those; has-others reads the cached board list, and a
+    # machine with one board has none, so it neither asks nor waits)
+    if [ "${3:-}" = wait ] && { [ "$m" = server ] || [ -d "$SALA_INBOX_HOLD_DIR" ] || _inbox_call has-others >/dev/null; }; then   # the new process must own a socket before lines may flow again
         local i lp; for i in $(seq 1 30); do lp=$(live_pane_for_uuid "$1" 2>/dev/null) && [ -n "$(session_socket "${lp%% *}")" ] && break; sleep 1; done
     fi
     if [ "$m" = server ]; then

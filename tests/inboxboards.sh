@@ -19,7 +19,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/sala-inboxboards.XXXXXX") || exit 1
 trap 'rm -rf "$T"' EXIT
 exec 7< "$T"; flock -n 7 2>/dev/null
 export HOME="$T/home"; mkdir -p "$HOME/.claude"
-unset XDG_STATE_HOME XDG_CONFIG_HOME TMUX TMUX_PANE STACKSHOT_URL STACKSHOT_CONFIG ANCHOR_PUSH_MODE SALA_STACKSHOT_DIR SALA_STACKSHOT_INBOX FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON
+unset SALA_INBOX_CACHE_DIR XDG_STATE_HOME XDG_CONFIG_HOME TMUX TMUX_PANE STACKSHOT_URL STACKSHOT_CONFIG ANCHOR_PUSH_MODE SALA_STACKSHOT_DIR SALA_STACKSHOT_INBOX FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON
 export SALA_CONFIG=/dev/null SALA_ROOT="$ROOT" SALA_INBOX_HOLD_DIR="$T/hold" FAKE_INBOX_DIR="$T/fake" SALA_INBOX_TIMEOUT=2 SALA_INBOX_BREAKER=0
 FC="$ROOT/tests/fake-inbox-client.py"; export SALA_STACKSHOT_CLIENT="$FC"
 . "$ROOT/lib/common.sh"; . "$ROOT/lib/wrapup.sh"
@@ -29,7 +29,7 @@ case "$LEDGER" in "$T"/*) ;; *) bad "the ledger is outside the sandbox: $LEDGER"
 CALLS="$FAKE_INBOX_DIR/calls.log"
 NAME=session-a UUID=33333333-0000-4000-8000-000000000003
 helper() { SALA_INBOX_CLIENT=$FC python3 -I -S "$ROOT/lib/inboxhold.py" "$@"; }
-reset() { rm -rf "$FAKE_INBOX_DIR" "$SALA_INBOX_HOLD_DIR"; : > "$LEDGER" 2>/dev/null || { mkdir -p "$(dirname "$LEDGER")"; : > "$LEDGER"; }; _INBOX_DOWN=0; mkdir -p "$FAKE_INBOX_DIR/inbox/msg" "$FAKE_INBOX_DIR/inbox/hub" "$FAKE_INBOX_DIR/boards/second/inbox/msg" "$FAKE_INBOX_DIR/boards/second/inbox/hub" "$FAKE_INBOX_DIR/boards/third/inbox/msg" "$FAKE_INBOX_DIR/boards/third/inbox/hub"; export SALA_INBOX_BOARDS=second,third; unset FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON; }
+reset() { rm -rf "$HOME/.local/state/salamander/inbox-boards.json" "$FAKE_INBOX_DIR" "$SALA_INBOX_HOLD_DIR"; : > "$LEDGER" 2>/dev/null || { mkdir -p "$(dirname "$LEDGER")"; : > "$LEDGER"; }; _INBOX_DOWN=0; mkdir -p "$FAKE_INBOX_DIR/inbox/msg" "$FAKE_INBOX_DIR/inbox/hub" "$FAKE_INBOX_DIR/boards/second/inbox/msg" "$FAKE_INBOX_DIR/boards/second/inbox/hub" "$FAKE_INBOX_DIR/boards/third/inbox/msg" "$FAKE_INBOX_DIR/boards/third/inbox/hub"; export SALA_INBOX_BOARDS=second,third; unset FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON; }
 line() { printf '{"to": "%s", "text": "a notice"}\n' "$NAME" > "$FAKE_INBOX_DIR/${1:+boards/$1/}inbox/${2:-msg}/n1.json"; }   # <board|''> [hub|msg] → one waiting line
 held() { python3 -c 'import json, sys
 try: d = json.load(open(sys.argv[1]))
@@ -92,7 +92,14 @@ run helper release "$NAME" "$UUID"
 [ "$rc" = 0 ] && [ "$(held '' "$NAME")" = 0 ] && [ "$(held second "$NAME")" = 0 ] && [ "$(held third "$UUID")" = 0 ] && ok "release lifts it on every board" || bad "e rel: rc=$rc out=$out"
 reset; export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=second
 run helper hold 10 "$NAME"
-[ "$rc" = 2 ] && [ "$(held '' "$NAME")" = 2 ] && [ "$(held third "$NAME")" = 2 ] && [ "$(held second "$NAME")" = 0 ] && grep -q "board second" "$T/err" && ok "a board whose hold fails is no hold (exit 2, said); the others are held" || bad "e2: rc=$rc out=$out err=$(cat "$T/err")"
+[ "$rc" = 2 ] && [ "$(held '' "$NAME")" = 0 ] && [ "$(held third "$NAME")" = 0 ] && [ "$(held second "$NAME")" = 0 ] && grep -q "board second" "$T/err" && [ "$(grep -c . "$T/err")" = 1 ] && ok "a board whose hold fails is no hold (exit 2, one line said); the boards that took it let it go again (own and third)" || bad "e2: rc=$rc out=$out err=$(cat "$T/err")"
+grep -q "^post inbox-release $NAME$" "$CALLS" && grep -q "^post inbox-release $NAME --board third$" "$CALLS" && ! grep -q "^post inbox-release $NAME --board second$" "$CALLS" && ok "the release goes to the own and the third board, not to the one whose hold failed" || bad "e2 calls: $(cat "$CALLS")"
+reset; export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=second
+run helper hold-others 10 "$NAME" "$UUID"
+[ "$rc" = 2 ] && [ "$(held third "$NAME")" = 0 ] && [ "$(held third "$UUID")" = 0 ] && [ "$(held '' "$NAME")" = 0 ] && ! grep -q "inbox-release.* --board second" "$CALLS" && [ "$(grep -c . "$T/err")" = 1 ] && ok "hold-others: the second board fails, the third lets its hold go (exit 2, one line)" || bad "e2o: rc=$rc out=$out err=$(cat "$T/err") calls=$(cat "$CALLS")"
+reset; export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=main
+run helper hold 10 "$NAME"
+[ "$rc" = 2 ] && [ "$(held second "$NAME")" = 0 ] && [ "$(held third "$NAME")" = 0 ] && ok "the own board's hold fails: the other boards let theirs go" || bad "e2m: rc=$rc out=$out"
 reset; export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=main
 run helper hold 10 "$NAME"
 [ "$rc" = 2 ] && [ -n "$out" ] && ok "the own board's hold fails: the hold is not made (exit 2), as before" || bad "e3: rc=$rc out=$out"
@@ -106,6 +113,72 @@ echo "== the boards are asked at once"
 reset; export FAKE_INBOX_FAIL=waiting FAKE_INBOX_HOW=hang SALA_INBOX_TIMEOUT=2
 s=$(date +%s); run helper waiting "$NAME" "$UUID"; e=$(date +%s)
 [ "$rc" = 2 ] && [ $((e - s)) -le 4 ] && ok "three boards that all hang end in one timeout, not three" || bad "par: rc=$rc took $((e - s))s"
+
+echo "== the board list: an unreadable list is no answer, a machine with no client is one board"
+# a fake stackshot checkout: <root>/stackshot/fleet/client.py has `_boards()` (what the helper's child imports) and, run as a program, answers as the fake inbox client
+FR="$T/fakeroot"; mkdir -p "$FR/stackshot/fleet"; : > "$FR/stackshot/__init__.py"; : > "$FR/stackshot/fleet/__init__.py"
+cat > "$FR/stackshot/fleet/client.py" <<PYEOF
+import json, os, sys, time
+if __name__ != "__main__":
+    with open(os.path.join(os.environ["FAKE_INBOX_DIR"], "boards.log"), "a") as f:
+        f.write("asked\n")
+    how = os.environ.get("FAKE_BOARDS_HOW", "ok")
+    if how == "junk":
+        sys.stdout.write("junk\n"); sys.stdout.flush(); os._exit(0)
+    if how == "hang":
+        time.sleep(30)
+    if how == "fail":
+        raise RuntimeError("no board registry")
+    def _boards():
+        return "main", [], {n: None for n in os.environ.get("FAKE_BOARDS_NAMES", "second,third").split(",") if n}
+else:
+    import runpy
+    runpy.run_path("$FC", run_name="__main__")
+PYEOF
+RC="$FR/stackshot/fleet/client.py"
+rhelper() { SALA_INBOX_CLIENT=$RC python3 -I -S "$ROOT/lib/inboxhold.py" "$@"; }
+BL="$FAKE_INBOX_DIR/boards.log"
+reset; unset SALA_INBOX_BOARDS; line second hub
+run rhelper waiting "$NAME" "$UUID"
+[ "$rc" = 0 ] && [ "$out" = hub ] && ok "the client's own list of boards is read and asked (a line on the second board)" || bad "l0: rc=$rc out=$out err=$(cat "$T/err")"
+for how in fail hang junk; do
+    reset; unset SALA_INBOX_BOARDS; export FAKE_BOARDS_HOW=$how
+    s=$(date +%s); run rhelper waiting "$NAME" "$UUID"; e=$(date +%s)
+    [ "$rc" = 2 ] && [ "$(grep -c '^inboxhold:' "$T/err")" = 1 ] && [ $((e - s)) -le 4 ] && ok "board list $how: no answer (exit 2), one stderr line, never nothing waits (within the call's timeout)" || bad "l1 $how: rc=$rc took $((e - s))s err=$(cat "$T/err")"
+done
+reset; unset SALA_INBOX_BOARDS; export FAKE_BOARDS_HOW=fail
+run rhelper hold 10 "$NAME"; [ "$rc" = 2 ] && ok "board list unreadable: hold is no hold (exit 2)" || bad "l2: rc=$rc out=$out"
+run rhelper release "$NAME"; [ "$rc" = 2 ] && ok "board list unreadable: release is no release (exit 2)" || bad "l3: rc=$rc out=$out"
+run rhelper waiting-others "$NAME" "$UUID"; [ "$rc" = 2 ] && ok "board list unreadable: waiting-others is no answer (exit 2)" || bad "l4: rc=$rc out=$out"
+unset FAKE_BOARDS_HOW
+reset; unset SALA_INBOX_BOARDS; export FAKE_BOARDS_NAMES=""
+run rhelper waiting "$NAME" "$UUID"
+[ "$rc" = 1 ] && [ ! -s "$T/err" ] && ok "a client with one board (an empty other-board list): nothing waits, no error" || bad "l5: rc=$rc err=$(cat "$T/err")"
+reset; unset SALA_INBOX_BOARDS
+run helper waiting "$NAME" "$UUID"
+[ "$rc" = 1 ] && [ ! -s "$T/err" ] && ok "a machine with no stackshot checkout: the own board only, no error" || bad "l6: rc=$rc err=$(cat "$T/err")"
+reset; unset SALA_INBOX_BOARDS; export FAKE_BOARDS_NAMES="second,Third"; line third msg
+run rhelper waiting "$NAME" "$UUID"
+[ "$rc" = 0 ] && grep -q -- "--board third" "$CALLS" && ok "the client's names are lower-cased as the env ones are" || bad "l7: rc=$rc out=$out calls=$(cat "$CALLS")"
+reset; unset SALA_INBOX_BOARDS; export FAKE_BOARDS_NAMES="second,zbad name"
+run rhelper waiting "$NAME" "$UUID"
+[ "$rc" = 2 ] && [ "$(grep -c '^inboxhold:' "$T/err")" = 1 ] && grep -q "entry 2, 9 characters" "$T/err" && ! grep -q "zbad" "$T/err" && ok "an invalid name from the client is no answer (exit 2), one line with its position and length" || bad "l8: rc=$rc err=$(cat "$T/err")"
+reset; export SALA_INBOX_BOARDS="second,bad name!"
+run helper waiting "$NAME" "$UUID"; [ "$rc" = 2 ] && ok "an invalid name in SALA_INBOX_BOARDS is no answer too" || bad "l9: rc=$rc"
+unset FAKE_BOARDS_NAMES
+echo "-- the list is kept for a minute"
+reset; unset SALA_INBOX_BOARDS
+run rhelper waiting "$NAME" "$UUID"; run rhelper waiting "$NAME" "$UUID"
+[ "$(wc -l < "$BL")" = 1 ] && ok "two calls in a minute ask the client for its boards once" || bad "t1: $(cat "$BL")"
+python3 - "$HOME/.local/state/salamander/inbox-boards.json" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1])); d["t"] -= 120; json.dump(d, open(sys.argv[1], "w"))
+PYEOF
+run rhelper waiting "$NAME" "$UUID"
+[ "$(wc -l < "$BL")" = 2 ] && ok "a list older than a minute is asked for again" || bad "t2: $(cat "$BL")"
+reset; unset SALA_INBOX_BOARDS; export FAKE_BOARDS_HOW=fail
+run rhelper waiting "$NAME" "$UUID"; unset FAKE_BOARDS_HOW; run rhelper waiting "$NAME" "$UUID"
+[ "$rc" = 1 ] && ok "a failed list is not kept" || bad "t3: rc=$rc"
 
 U=$UUID
 echo "== the sleeper's wake and the holds, through the shell (lib/wrapup.sh, lib/common.sh)"
@@ -142,9 +215,42 @@ inbox_release "$U" "$NAME"
 export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500
 inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?
 [ "$rc" = 1 ] && ok "files mode: a board whose hold fails is no hold (1), as in server mode" || bad "f5: rc=$rc"
+unset FAKE_INBOX_FAIL FAKE_INBOX_HOW; inbox_hold "$U" "$NAME" 2>/dev/null
 export FAKE_INBOX_FAIL=release; inbox_release "$U" "$NAME" 2>"$T/err"
 [ -s "$LEDGER" ] && ok "a release a board did not take keeps the ledger row, so the next sweep asks again" || bad "f6: ledger empty"
 unset FAKE_INBOX_FAIL FAKE_INBOX_HOW
+echo "-- files mode: a failed hold on another board takes the own hold back; no hold folder still holds the other boards"
+reset; export SALA_INBOX_BOARDS=second; mkdir -p "$SALA_INBOX_HOLD_DIR"; export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=second
+inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && ! grep -qxF "$NAME" "$SALA_INBOX_HOLD_DIR/held-msg.txt" 2>/dev/null && ! grep -qxF "$U" "$SALA_INBOX_HOLD_DIR/held-hub.txt" 2>/dev/null && [ ! -s "$LEDGER" ] && ok "files mode: the hold fails on the second board, so the own hold (entries and ledger row) is taken back" || bad "f7: rc=$rc ledger=$(cat "$LEDGER") held=$(cat "$SALA_INBOX_HOLD_DIR"/held-*.txt 2>/dev/null)"
+unset FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON
+reset; mkdir -p "$SALA_INBOX_HOLD_DIR"; printf '%s\n' "$NAME" > "$SALA_INBOX_HOLD_DIR/held-msg.txt"; export SALA_INBOX_BOARDS=second,third FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500 FAKE_INBOX_FAIL_ON=second
+inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?
+[ "$rc" = 1 ] && [ "$(held third "$NAME")" = 0 ] && grep -qxF "$NAME" "$SALA_INBOX_HOLD_DIR/held-msg.txt" && ! grep -qxF "$U" "$SALA_INBOX_HOLD_DIR/held-msg.txt" "$SALA_INBOX_HOLD_DIR/held-hub.txt" && ok "files mode: a failed hold lets the third board go, and a key another tool already held stays held" || bad "f7b: rc=$rc third=$(held third "$NAME") held=$(cat "$SALA_INBOX_HOLD_DIR"/held-*.txt 2>/dev/null)"
+unset FAKE_INBOX_FAIL FAKE_INBOX_HOW FAKE_INBOX_FAIL_ON
+reset; export SALA_INBOX_BOARDS=second   # no hold folder
+inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?
+[ "$rc" = 0 ] && [ "$(held second "$NAME")" = 2 ] && [ ! -e "$SALA_INBOX_HOLD_DIR" ] && ok "files mode, no hold folder: the second board is held all the same (the own part is a no-op)" || bad "f8: rc=$rc $(cat "$T/err")"
+inbox_release "$U" "$NAME"; [ "$(held second "$NAME")" = 0 ] && ok "files mode, no hold folder: release lifts it on the second board" || bad "f9"
+export FAKE_INBOX_FAIL=hold FAKE_INBOX_HOW=e500
+inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?; [ "$rc" = 1 ] && ok "files mode, no hold folder: a failed hold on the second board is no hold (1)" || bad "f10: rc=$rc"
+unset FAKE_INBOX_FAIL FAKE_INBOX_HOW
+echo "-- files mode, no hold folder: release ... wait still waits for the socket when other boards are held"
+# the wait loop's clock and probes are stubs: no pane has a socket, so a call that waits sleeps 30 times (sleep only counts; the probe runs in a subshell, so it is not counted)
+sleep() { SLEPT=$((SLEPT + 1)); }; live_pane_for_uuid() { return 1; }; session_socket() { :; }
+reset; export SALA_INBOX_BOARDS=second; SLEPT=0
+inbox_release "$U" "$NAME" wait 2>/dev/null
+[ "$SLEPT" = 30 ] && ok "other boards kept, no hold folder: the release waits for the new process's socket (up to 30 s)" || bad "w5: slept=$SLEPT"
+reset; export SALA_INBOX_BOARDS=none; SLEPT=0
+inbox_release "$U" "$NAME" wait 2>/dev/null
+[ "$SLEPT" = 0 ] && ok "one board, no hold folder: nothing to wait for, no wait" || bad "w6: slept=$SLEPT"
+reset; export SALA_INBOX_BOARDS=second; mkdir -p "$SALA_INBOX_HOLD_DIR"; SLEPT=0
+inbox_release "$U" "$NAME" wait 2>/dev/null
+[ "$SLEPT" = 30 ] && ok "a hold folder: the release waits as before" || bad "w7: slept=$SLEPT"
+reset; export SALA_INBOX_BOARDS=second; SLEPT=0
+inbox_release "$U" "$NAME" 2>/dev/null
+[ "$SLEPT" = 0 ] && ok "no wait argument: no wait" || bad "w8: slept=$SLEPT"
+unset -f sleep live_pane_for_uuid session_socket; . "$ROOT/lib/common.sh"
 echo "-- server mode: hold reaches the board that holds the line"
 export SALA_INBOX_MODE=server; reset; export SALA_INBOX_BOARDS=second; line second msg
 inbox_hold "$U" "$NAME" 2>"$T/err"; rc=$?
