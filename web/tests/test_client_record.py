@@ -166,3 +166,16 @@ def test_a_row_with_no_client_still_folds_and_the_replay_tool_still_runs_on_it(t
 def test_a_stamp_inside_a_folded_paste_wrapper_is_still_taken_off():
     wrapped = '<pasted_content id="1">hello\n\n<system-reminder>sent from: PC web (Chrome, Linux)</system-reminder></pasted_content>'
     assert OB.norm_text(wrapped) == OB.norm_text("hello") == "hello"
+
+
+@pytest.mark.parametrize("text, want", [
+    ('a<pasted_content id="1">b</pasted_content>c', "a b c"),
+    ('see:<pasted_content id="2">x</pasted_content>', "see: x"),
+    ('<pasted_content id="3">lead</pasted_content> then more', "lead then more"),
+    ('<pasted_content id="4">\nline one\n\nline two\n</pasted_content>\nafter', "line one line two after"),
+    ("plain  text\twith   spaces", "plain text with spaces"),
+    ('two <pasted_content>p</pasted_content><pasted_content id="5">q</pasted_content>r', "two p q r"),
+])
+def test_norm_text_of_an_unstamped_message_is_what_it_always_was(text, want):
+    assert OB.norm_text(text) == want
+    assert OB.norm_text(want) == want
