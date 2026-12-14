@@ -180,6 +180,7 @@
                                  #   else [client] url) names another machine, files otherwise or with no URL. files or server here overrides it for sala alone (docs/subcommands.md, "Inbox holds across machines")
 #SALA_INBOX_HOLD_MINUTES=10      # server mode: how long a hold made through the server lasts after its last touch before the server takes it out itself (1 to 1440; the server refuses 0, so a 0 is sent as 1440)
 #SALA_INBOX_TIMEOUT=5            # server mode: seconds each call to the server may take; a server that does not answer in time is "no answer", never "nothing waits" and never "held"
+#SALA_INBOX_BOARDS=            # server mode: the other boards of this machine to ask too (comma list; `none` = no other board); unset = the stackshot client's own list of boards
 #SALA_INBOX_BREAKER=30           # server mode: after a call got no answer the shell does not ask again for this many seconds (0 = always ask)
 #SALA_SELF_WAIT=900              # revive --self: how long its worker waits for the invoking pane to go idle, and again after the hold and again for a turn started after the idle check (so up to three times this); a pane still busy is handed to the retry worker
 #SALA_RECYCLE_GATHER=600         # recycle flags: a flag raised from the board, a --when-idle request or the CLI update while the job is unfinished waits until this

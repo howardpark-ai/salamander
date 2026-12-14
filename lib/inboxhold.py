@@ -26,11 +26,14 @@ Exit codes (the ones a caller must tell apart; on 2, 3 and 4 stdout is one line 
   4  RETRY: the client ended with its code 4, a delivery error that a later try can get past (stackshot's push.py uses it for "the server could not be reached or its delivery
      failed"; the inbox calls of the client end 0 or 1, so this is the same answer asked for again): the call is made once more at once, and a second 4 is this. Nothing was held or
      released, nothing is known; a caller treats it as no answer that does not trip the shell's breaker and asks again at its next turn
+EVERY BOARD: a machine may keep several stackshot boards (the client's `_boards()`). Each call goes to the own board with no flag and to every other board with `--board NAME`, all at once. `waiting` is
+a yes when ANY board has a line; a board other than the own that cannot be asked is said on stderr and the rest stand; the own board that cannot be asked while nothing waits elsewhere is still no answer.
+`hold` and `release` are made on every board (the own board's answer decides; another's failure is said and left). $SALA_INBOX_BOARDS (comma list, `none`) names the other boards instead of the client.
 The stackshot client's verbs are named once, in CLIENT_VERBS: if stackshot renames them, change that line.
 
-Environment: SALA_INBOX_CLIENT (the client.py to run: lib/common.sh `stackshot_client`; empty = none on this box), SALA_INBOX_MODE, SALA_INBOX_TIMEOUT, STACKSHOT_URL, ANCHOR_PUSH_MODE, STACKSHOT_CONFIG.
+Environment: SALA_INBOX_CLIENT (the client.py to run: lib/common.sh `stackshot_client`; empty = none on this box), SALA_INBOX_MODE, SALA_INBOX_TIMEOUT, SALA_INBOX_BOARDS, STACKSHOT_URL, ANCHOR_PUSH_MODE, STACKSHOT_CONFIG.
 """
-import ipaddress, json, os, re, socket, subprocess, sys
+import concurrent.futures, ipaddress, json, os, re, socket, subprocess, sys
 
 # the stackshot client's calls: the argv words after client.py for each one. The one place to change when stackshot names them otherwise.
 CLIENT_VERBS = {"hold": ("post", "inbox-hold"), "release": ("post", "inbox-release"), "holds": ("get", "inbox-holds"), "waiting": ("get", "inbox-waiting")}
@@ -62,6 +65,14 @@ except Exception:
     pass
 print(json.dumps(out))
 '''
+# run in a child: the names of the OTHER boards this machine keeps (the client's own `_boards()`; the machine's own board is the one a call with no `--board` reaches)
+BOARDS_CHILD = r'''
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from stackshot.fleet import client
+print(json.dumps(sorted(client._boards()[2])))
+'''
+BOARD_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 
 
 def log(msg):
@@ -150,11 +161,44 @@ def mode(client):
 
 # ---- the calls --------------------------------------------------------------------------------------------------------------------------
 
-def ask(client, verb, args):
-    """One client call → (OK, parsed JSON dict, '') | (UNKNOWN, None, why) | (NOANSWER, None, why) | (RETRY, None, why). Never raises."""
+def other_boards(client):
+    """Names of the boards this machine keeps besides its own (the own board is what a call with no `--board` reaches). $SALA_INBOX_BOARDS (a comma list; empty or `none` = no other board)
+    decides outright; otherwise the stackshot client's own `_boards()` is asked in a child. What cannot be read is no other board, with one line on stderr: the own board is still asked."""
+    env = os.environ.get("SALA_INBOX_BOARDS")
+    names = []
+    if env is not None:
+        names = [n.strip().lower() for n in env.split(",") if n.strip() and n.strip().lower() != "none"]
+    elif client and os.path.basename(client) == "client.py":
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(client))))
+        if os.path.isfile(os.path.join(root, "stackshot", "fleet", "client.py")):
+            try:
+                p = subprocess.run([sys.executable, "-I", "-S", "-c", BOARDS_CHILD, root], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+                got = json.loads(p.stdout.strip().splitlines()[-1]) if p.returncode == 0 and p.stdout.strip() else None
+                if isinstance(got, list):
+                    names = [str(n) for n in got]
+                else:
+                    log("the list of this machine's other boards could not be read (exit %d): only its own board is asked" % p.returncode)
+            except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+                log("the list of this machine's other boards could not be read: only its own board is asked")
+    return [n for n in dict.fromkeys(names) if BOARD_NAME_RE.match(n)]
+
+
+def ask_boards(client, verb, args):
+    """The same call on this machine's own board and on every other board it keeps (all at once, so the time is one call's) →
+    [(board name, '' for the own board, kind, parsed answer, why)], the own board first."""
+    names = [""] + other_boards(client)
+    if len(names) == 1:
+        return [("",) + ask(client, verb, args)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(names), 8)) as ex:
+        got = list(ex.map(lambda n: ask(client, verb, args, n), names))
+    return [(n,) + r for n, r in zip(names, got)]
+
+
+def ask(client, verb, args, board=""):
+    """One client call (on the board `board`, this machine's own when '') → (OK, parsed JSON dict, '') | (UNKNOWN, None, why) | (NOANSWER, None, why) | (RETRY, None, why). Never raises."""
     if not client or not os.path.isfile(client):
         return NOANSWER, None, "no stackshot client.py on this box (SALA_STACKSHOT_CLIENT, SALA_STACKSHOT_DIR)"
-    argv = ([client] if os.access(client, os.X_OK) else [sys.executable, client]) + list(CLIENT_VERBS[verb]) + list(args)
+    argv = ([client] if os.access(client, os.X_OK) else [sys.executable, client]) + list(CLIENT_VERBS[verb]) + list(args) + (["--board", board] if board else [])
     t = timeout()
     for attempt in (1, 2):
         try:
@@ -225,15 +269,20 @@ def cmd_hold(client, args):
             return 2
     mins = minutes_of(args[0])
     for group in chunks(keys):
-        kind, d, why = ask(client, "hold", group + ["--minutes", mins])
-        if kind == OK:
-            held = d.get("held")
-            # every key must be held in both sources: a partial answer is no hold (fail safe)
-            if isinstance(held, dict) and all(isinstance(held.get(s), list) and all(k in held[s] for k in group) for s in SOURCES):
+        # the hold goes to every board this machine keeps, so a notice on another board waits out the relaunch too. The own board's answer decides; another board's that fails is said and left
+        # (its notices are no worse off than before the hold reached it)
+        for board, kind, d, why in ask_boards(client, "hold", group + ["--minutes", mins]):
+            if kind == OK:
+                held = d.get("held")
+                # every key must be held in both sources: a partial answer is no hold (fail safe)
+                if isinstance(held, dict) and all(isinstance(held.get(s), list) and all(k in held[s] for k in group) for s in SOURCES):
+                    continue
+                kind, why = NOANSWER, "the stackshot server's answer does not list the keys as held: %s" % json.dumps(held)[:120]
+            if board:
+                log("board %s: hold not made (%s)" % (board, why))
                 continue
-            kind, why = NOANSWER, "the stackshot server's answer does not list the keys as held: %s" % json.dumps(held)[:120]
-        print(why)
-        return EXIT[kind]
+            print(why)
+            return EXIT[kind]
     return 0
 
 
@@ -247,15 +296,19 @@ def cmd_release(client, args):
             return 2
     elsewhere = []
     for group in chunks(keys):
-        kind, d, why = ask(client, "release", group)
-        if kind == OK and not isinstance(d.get("released"), dict):
-            kind, why = NOANSWER, "the stackshot server's answer has no `released`"
-        if kind == OK and d.get("held_elsewhere") is not None and not isinstance(d.get("held_elsewhere"), list):
-            kind, why = NOANSWER, "the stackshot server's `held_elsewhere` is not a list"
-        if kind != OK:
-            print(why)
-            return EXIT[kind]
-        elsewhere += [k for k in (d.get("held_elsewhere") or []) if isinstance(k, str) and k]
+        for board, kind, d, why in ask_boards(client, "release", group):   # every board the hold went to; the own board's answer decides, another's that fails is said and left
+            if kind == OK and not isinstance(d.get("released"), dict):
+                kind, why = NOANSWER, "the stackshot server's answer has no `released`"
+            if kind == OK and d.get("held_elsewhere") is not None and not isinstance(d.get("held_elsewhere"), list):
+                kind, why = NOANSWER, "the stackshot server's `held_elsewhere` is not a list"
+            if kind != OK:
+                if board:
+                    log("board %s: hold not lifted (%s)" % (board, why))
+                    continue
+                print(why)
+                return EXIT[kind]
+            if not board:
+                elsewhere += [k for k in (d.get("held_elsewhere") or []) if isinstance(k, str) and k]
     for k in dict.fromkeys(elsewhere):   # the answer's held_elsewhere: held by another tool's file, left there for it to lift
         print("elsewhere\t%s" % k.replace("\t", " ").replace("\n", " "))
     return 0
@@ -286,16 +339,27 @@ def cmd_waiting(client, args):
         if bad_key(k, listed=True):
             print(bad_key(k, listed=True))
             return 2
-    kind, d, why = ask(client, "waiting", [",".join(keys)])
-    if kind == OK and not (isinstance(d.get("waiting"), bool) and all(isinstance(d.get(s), int) and not isinstance(d.get(s), bool) for s in SOURCES)):
-        kind, why = NOANSWER, "the stackshot server's answer is not the waiting shape: %s" % json.dumps(d)[:120]
-    if kind != OK:
-        print(why)
-        return EXIT[kind]
-    if not d["waiting"] and not (d["hub"] or d["msg"]):
+    own = None        # (kind, why) of the own board when it gave no answer
+    answered = False  # some board answered "nothing waits"
+    for board, kind, d, why in ask_boards(client, "waiting", [",".join(keys)]):
+        if kind == OK and not (isinstance(d.get("waiting"), bool) and all(isinstance(d.get(s), int) and not isinstance(d.get(s), bool) for s in SOURCES)):
+            kind, why = NOANSWER, "the stackshot server's answer is not the waiting shape: %s" % json.dumps(d)[:120]
+        if kind != OK:
+            if board:   # another board that cannot be asked is unknown: said once, and the others' answers stand
+                log("board %s: could not be asked whether a line waits (%s)" % (board, why))
+            else:
+                own = (kind, why)
+            continue
+        if d["waiting"] or d["hub"] or d["msg"]:   # ANY board with a waiting line: the session waits
+            print("hub" if d["hub"] else "msg")
+            return 0
+        answered = True
+    if own is not None:   # nothing waits where it was asked, but the own board gave no answer: no answer, as when it was the only board (never "nothing waits")
+        print(own[1])
+        return EXIT[own[0]]
+    if answered:
         return 1
-    print("hub" if d["hub"] else "msg")
-    return 0
+    return 2
 
 
 VERBS = {"hold": cmd_hold, "release": cmd_release, "holds": cmd_holds, "waiting": cmd_waiting}

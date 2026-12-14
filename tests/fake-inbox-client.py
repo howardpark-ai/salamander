@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A fake stackshot client.py for the inbox-hold calls (tests/inboxserver.sh, tests/sleeping.sh, tests/sleepverbs.sh): the four calls of docs/stackshot-contracts.md
-interface 3 as stackshot's server answers them (its docs/inbox-holds.md), kept in files of $FAKE_INBOX_DIR; no network, no stackshot.
+interface 3 as stackshot's server answers them (its docs/inbox-holds.md), kept in files of $FAKE_INBOX_DIR (for `--board NAME`, in $FAKE_INBOX_DIR/boards/NAME; FAKE_INBOX_FAIL_ON limits a failure to those boards); no network, no stackshot.
 
   post inbox-hold KEY… [--kind msg|hub] [--minutes N]   {"held": {"msg": [keys], "hub": [keys]}, "expires": epoch|null}; the hold is kept with origin api and its time. Refused (400, exit 1)
                                                         as the server refuses: no key or more than 20, a bad key, a kind that is not msg or hub, minutes that is not above 0 and at most 1440
@@ -28,6 +28,14 @@ a = sys.argv[1:]
 os.makedirs(D, exist_ok=True)
 with open(os.path.join(D, "calls.log"), "a") as f:
     f.write(" ".join(a) + "\n")
+BOARD = ""   # `--board NAME` (anywhere on the line) names another board of this machine: its holds and inbox are kept in $FAKE_INBOX_DIR/boards/NAME; none = the own board
+if "--board" in a:
+    i = a.index("--board")
+    BOARD = a[i + 1] if i + 1 < len(a) else ""
+    del a[i:i + 2]
+if BOARD:
+    D = os.path.join(D, "boards", BOARD)
+    os.makedirs(D, exist_ok=True)
 SOURCES = ("msg", "hub")
 VERB = {("post", "inbox-hold"): "hold", ("post", "inbox-release"): "release", ("get", "inbox-holds"): "holds", ("get", "inbox-waiting"): "waiting"}
 verb = VERB.get(tuple(a[:2]))
@@ -53,7 +61,8 @@ def refuse(why, what):   # the server's 400, as the client prints it
 
 
 fail = {x for x in os.environ.get("FAKE_INBOX_FAIL", "").split(",") if x}
-if verb and ("all" in fail or verb in fail):
+on = {x for x in os.environ.get("FAKE_INBOX_FAIL_ON", "").split(",") if x}   # the boards the failure is for (`main` = the own board); none named = every board
+if verb and ("all" in fail or verb in fail) and (not on or (BOARD or "main") in on):
     how = os.environ.get("FAKE_INBOX_HOW", "down")
     what = {"hold": "hold not made", "release": "hold not lifted"}.get(verb, "")
     st = {"down": 0, "e500": 500, "e401": 401, "e404": 404, "e400": 400}.get(how)
