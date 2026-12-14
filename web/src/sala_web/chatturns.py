@@ -326,6 +326,117 @@ def _last_line(text: str) -> str:
     return _clip(_plain(lines[-1]).lstrip("-\u2022 "), DID_MAX) if lines else ""
 
 
+# THE FOOTER SPLIT. The page cuts a reply's footer (the Write-up, Board and Page notes a session ends with) off its body in shared.js splitFooter; this is its twin,
+# line for line, so the server can tell a reply with nothing left to read (chatkeep.is_empty_body). test_chat_empty_body holds the two to the same cuts.
+_FOOTER_STRONG = re.compile(r"^(Write-up:|Board(:|\s+(\[|[A-Za-z][A-Za-z0-9_-]*#\d|board-tmp|[a-z]\d+\b)))")
+_FOOTER_WEAK = re.compile(r"^Page(:|\s+\[?`?[\w.-]+/)", re.ASCII)
+_FOOTER_UNDER = re.compile(r"^([-*] |\s)")
+_BOLD_LEAD = re.compile(r"^(\*\*|__)(.+?)\1")
+FOOTER_TAIL_MAX = 8      # lines in the closing paragraph a footer may have after it (shared.js FOOTER_TAIL_MAX)
+
+
+def _footer_kind(line: str) -> str:
+    if not line.strip():
+        return "blank"
+    lead = _BOLD_LEAD.sub(r"\2", line, count=1)
+    if _FOOTER_STRONG.match(lead):
+        return "strong"
+    if _FOOTER_WEAK.match(lead):
+        return "weak"
+    return "under" if _FOOTER_UNDER.match(line) else "prose"
+
+
+def _footer_run(lines: list[str], end: int) -> tuple[int, bool, int]:
+    """(start, has a strong note, count of notes) of the trailing run of note and under lines in lines[:end]; start -1 when there is none."""
+    start, strong, count = -1, False, 0
+    for i in range(end - 1, -1, -1):
+        k = _footer_kind(lines[i])
+        if k == "prose":
+            break
+        if k in ("strong", "weak"):
+            start, count, strong = i, count + 1, strong or k == "strong"
+    return start, strong, count
+
+
+def _footer_at_end(lines: list[str]) -> tuple[int, int] | None:
+    """(where the footer starts, where its tail starts) for a footer at the very end or before one closing paragraph, else None."""
+    end = len(lines)
+    while end > 0 and not lines[end - 1].strip():
+        end -= 1
+    start, strong, count = _footer_run(lines, end)
+    tail = end
+    if start < 0 or (not strong and count < 2 and start > 0 and lines[start - 1].strip()):
+        p = end
+        while p > 0 and lines[p - 1].strip():
+            p -= 1
+        if p == 0 or end - p > FOOTER_TAIL_MAX or _footer_kind(lines[p]) != "prose":
+            return None
+        fend = p
+        while fend > 0 and not lines[fend - 1].strip():
+            fend -= 1
+        start, strong, count = _footer_run(lines, fend)
+        if start < 0 or not strong:
+            return None
+        tail = p
+    return start, tail
+
+
+def _footer_anywhere(lines: list[str]) -> tuple[int, int] | None:
+    """The same for a Write-up and Board run anywhere in the reply (the last such run), outside fenced code."""
+    fenced, opened = [], False
+    for ln in lines:
+        is_fence = re.match(r"^\s*(```|~~~)", ln) is not None
+        fenced.append(opened or is_fence)
+        if is_fence:
+            opened = not opened
+    found = None
+    i = 0
+    while i < len(lines):
+        if fenced[i] or _footer_kind(lines[i]) == "prose":
+            i += 1
+            continue
+        j, first, writeup, board = i, -1, False, False
+        while j < len(lines) and not fenced[j] and _footer_kind(lines[j]) != "prose":
+            if _footer_kind(lines[j]) in ("strong", "weak"):
+                if first < 0:
+                    first = j
+                lead = _BOLD_LEAD.sub(r"\2", lines[j], count=1)
+                if lead.startswith("Write-up:"):
+                    writeup = True
+                elif lead.startswith("Board"):
+                    board = True
+            j += 1
+        end = j
+        while end > i and not lines[end - 1].strip():
+            end -= 1
+        if first >= 0 and writeup and board and end < len(lines) and end < j:
+            t = j
+            while t < len(lines) and not lines[t].strip():
+                t += 1
+            found = (first, t)
+        i = j + 1
+    return found
+
+
+def split_footer(text: str) -> tuple[str, str]:
+    """(body, tail) of a reply as the page's splitFooter cuts it: the text before the footer, and the closing paragraph after it (both "" when empty); the whole
+    text and "" when it has no footer. The notes themselves are not returned: a caller asks whether anything is left to read."""
+    lines = (text or "").split("\n")
+    cut = _footer_at_end(lines) or _footer_anywhere(lines)
+    if cut is None:
+        return text or "", ""
+    start, tail = cut
+    return "\n".join(lines[:start]).rstrip(), "\n".join(lines[tail:]).rstrip()
+
+
+def is_empty_body(text: str) -> bool:
+    """Whether a reply has nothing to read once the reply-class label and the footer are off: the label alone, the label and the Write-up / Board / Page notes, the notes
+    alone, or nothing (split_footer: the body before the footer and the closing paragraph after it are both empty). A reply with any word outside the footer, a closing
+    ask after it included, has a body. Whether that draws is chatkeep.is_void's (it depends on who started the turn)."""
+    body, tail = split_footer(unlabeled(text))
+    return not body.strip() and not tail.strip()
+
+
 _MARK_TAIL = r"[ \t]*:?[ \t]*\n?"
 
 
