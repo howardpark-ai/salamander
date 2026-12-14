@@ -38,9 +38,9 @@ html[data-ui="v3"] #sidebar #v3-side-foot .v3-app-update > button {
   flex: none;
   min-width: 64px;
   min-height: 44px;
-  padding: 0 14px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   font: inherit;
   font-weight: 600;
   color: var(--accent-text);
