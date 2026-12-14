@@ -453,3 +453,70 @@ def test_a_send_older_than_the_window_reads_unknown_and_says_how_far_the_read_we
     monkeypatch.undo()
     rc, out, err = box.run("--session", "chat-a", A)
     assert (out, err) == (f"{A} waiting\n", "")
+
+
+# ── the request ledger: a reply drawn in the owner's chat passes with no `re` header and no line in the drawn log ──────────────────────────────
+
+NOW_MS = int((T0 + 600) * 1000)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    import time
+    monkeypatch.setattr(time, "time", lambda: NOW_MS / 1000)
+
+
+def ledger(box, *evs):
+    from sala_web import chatledger as LG
+    LG.append(box.root, [LG.event(k, i, int(ts * 1000), **extra) for k, i, ts, extra in evs])
+
+
+def opened(at=T0, ident="p:h"):
+    return ("open", ident, at, {"src": "terminal", "session": "chat-a"})
+
+
+def test_a_native_reply_the_ledger_closed_as_rendered_passes_without_an_re_header(box, clock):
+    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
+    ledger(box, opened(), ("close", "p:h", T0 + 8, {"why": "rendered", "by": "d:a3"}))
+    assert box.states(A) == {A: {"state": "drawn", "reply": "a3", "drawn_at": "2026-12-07T05:00:08+04:00"}}
+
+
+def test_a_request_only_superseded_is_not_delivered(box, clock):
+    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
+    ledger(box, opened(), ("close", "p:h", T0 + 8, {"why": "superseded_by_later_turn", "by": "d:a3"}))
+    assert box.states(A) == {A: {"state": "answered", "reply": "a3", "drawn_at": None}}
+
+
+def test_an_open_row_and_a_row_closed_by_a_click_are_not_delivered(box, clock):
+    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
+    ledger(box, opened())
+    assert box.states(A)[A]["state"] == "answered"
+    ledger(box, ("close", "p:h", T0 + 8, {"why": "click"}))
+    assert box.states(A)[A]["state"] == "answered"
+
+
+def test_a_draw_before_the_peers_answer_is_not_the_answer(box, clock):
+    box.transcript(conversation(native_answer(sec=20), assistant("a3", 21, say("they looked"))))
+    ledger(box, opened(), ("close", "p:h", T0 + 4, {"why": "rendered", "by": "d:a2"}))
+    assert box.states(A)[A]["state"] == "answered"
+
+
+def test_a_reply_with_the_re_header_still_passes(box, clock):
+    box.transcript(conversation(*answered()))
+    box.drawn(("a3", STAMP))
+    assert box.states(A)[A]["state"] == "drawn"
+    ledger(box, opened(), ("close", "p:h", T0 + 8, {"why": "rendered", "by": "d:a3"}))
+    assert box.states(A)[A]["state"] == "drawn"
+
+
+def test_an_unknown_id_and_an_unanswered_one_do_not_pass_whatever_the_ledger_holds(box, clock):
+    box.transcript(conversation())
+    ledger(box, opened(), ("close", "p:h", T0 + 8, {"why": "rendered", "by": "d:a2"}))
+    assert box.states("m-ffffffff", A) == {"m-ffffffff": {"state": "unknown", "reply": None, "drawn_at": None}, A: {"state": "waiting", "reply": None, "drawn_at": None}}
+
+
+def test_the_row_a_web_message_took_over_counts_by_its_alias(box, clock):
+    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
+    ledger(box, ("open", "o:web1", T0 - 5, {"src": "web", "session": "chat-a"}), ("open", "p:h", T0, {"session": "chat-a", "alias": "o:web1"}),
+           ("close", "o:web1", T0 + 8, {"why": "rendered", "by": "d:a3"}))
+    assert box.states(A)[A]["state"] == "drawn"
