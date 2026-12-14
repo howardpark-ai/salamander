@@ -204,6 +204,8 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander job set-alert NAME [--checkout DIR] [--quiet]   a failed run reaches stackshot and the next success closes it (lib/jobalert.py, docs/units.md): writes
                                      OnFailure=sala-job-failed@%n.service and ExecStopPost=… job alert ok %n into the job's service file in git (`job add` writes them into every
                                      new one) and prints what to commit; `job alert failed|ok UNIT` is what those lines run (client.py job-failed / job-ok, fails soft)
+  salamander job check-alerts [--quiet]   offline, no post: each job's failure-alert route (its X-Project= through SALA_UNIT_PROJECT_MAP, the project page and the front or builder
+                                     agent that take it, or SALA_JOB_ALERT_FALLBACK's page); lists the jobs with no route and exits 1 (lib/jobalert.py, docs/units.md)
   salamander bg-agents [--dry-run | --status | --reset <project key> [--dry-run]]
                                      the fleet job that gives a project a background (engineer) agent when stackshot says it wants one (lib/bgagents.sh,
                                      lib/bgagents.py, docs/bg-agents.md): off unless SALA_BGAGENTS=on; reads `client.py background-wanted`, takes AT MOST ONE project a run
@@ -222,6 +224,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander ci-poll           the resident CI-run poller (sala-cipoll.service): one conditional `gh api -i` read of each repo in ~/.config/salamander/ci-repos
                                      (the tracked lib/ci-repos lists none) every SALA_CIPOLL_INTERVAL s (60), one atomic file per repo under ~/.local/state/salamander/ci-runs/;
                                      a run queued over 30 min with no jobs is flagged once to the inbox of the repo's builder (the repo table of `sala job`); it changes nothing on GitHub
+                                     for a repo in ~/.config/salamander/ci-notify-repos (off by default) a failed run, the newest of its workflow on the default branch and finished in the last 24 h, is told once the same way
   salamander codex-review <owner/repo> <pr>
                                      a trial: OpenAI's Codex CLI reviews the PR's diff read-only and the review is posted as a comment on it (lib/codex-review.sh,
                                      lib/codex-review.py, docs/codex-review.md). Only the two repos it names; one review per head sha; a review passes the public scan
