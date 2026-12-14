@@ -32,9 +32,11 @@ a yes when ANY board has a line; a board that cannot be asked is no answer (said
 only: a box that keeps its own board's inbox in files (the server's own box) uses it for the rest. $SALA_INBOX_BOARDS (comma list, `none`) names the other boards instead of the client.
 The stackshot client's verbs are named once, in CLIENT_VERBS: if stackshot renames them, change that line.
 
+A board list that cannot be read is no answer (exit 2), never "no other board"; a good list is kept 60 s in $SALA_INBOX_CACHE_DIR (default ~/.local/state/salamander)/inbox-boards.json.
+
 Environment: SALA_INBOX_CLIENT (the client.py to run: lib/common.sh `stackshot_client`; empty = none on this box), SALA_INBOX_MODE, SALA_INBOX_TIMEOUT, SALA_INBOX_BOARDS, STACKSHOT_URL, ANCHOR_PUSH_MODE, STACKSHOT_CONFIG.
 """
-import concurrent.futures, ipaddress, json, os, re, socket, subprocess, sys
+import concurrent.futures, ipaddress, json, os, re, socket, subprocess, sys, time
 
 # the stackshot client's calls: the argv words after client.py for each one. The one place to change when stackshot names them otherwise.
 CLIENT_VERBS = {"hold": ("post", "inbox-hold"), "release": ("post", "inbox-release"), "holds": ("get", "inbox-holds"), "waiting": ("get", "inbox-waiting")}
@@ -163,39 +165,104 @@ def mode(client):
 
 # ---- the calls --------------------------------------------------------------------------------------------------------------------------
 
+BOARDS_TTL = 60   # seconds a good board list is kept (the child costs up to 10 s, and every verb is its own process, so the list is kept in a small file)
+
+
+def _boards_cache_file():
+    d = os.environ.get("SALA_INBOX_CACHE_DIR") or os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "salamander")
+    return os.path.join(d, "inbox-boards.json")
+
+
+def _cached_boards(root):
+    """The names kept for this client root less than BOARDS_TTL seconds ago, or None."""
+    try:
+        with open(_boards_cache_file()) as f:
+            c = json.load(f)
+        if c.get("root") == root and isinstance(c.get("names"), list) and 0 <= time.time() - float(c.get("t")) < BOARDS_TTL and all(isinstance(n, str) for n in c["names"]):
+            return c["names"]
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
+def _keep_boards(root, names):
+    path = _boards_cache_file()
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w") as f:
+            json.dump({"root": root, "t": time.time(), "names": names}, f)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def _valid_names(raw, where):
+    """(names lower-cased, deduplicated, '') or ([], why): a name that is not a board name is an error that names its position and length, never a skip."""
+    out = []
+    for i, n in enumerate(raw):
+        n = n.strip().lower() if isinstance(n, str) else ""
+        if not BOARD_NAME_RE.match(n):
+            return [], "%s holds a board name that is not valid (entry %d, %d characters)" % (where, i + 1, len(n))
+        out.append(n)
+    return list(dict.fromkeys(out)), ""
+
+
 def other_boards(client):
-    """Names of the boards this machine keeps besides its own (the own board is what a call with no `--board` reaches). $SALA_INBOX_BOARDS (a comma list; empty or `none` = no other board)
-    decides outright; otherwise the stackshot client's own `_boards()` is asked in a child. What cannot be read is no other board, with one line on stderr: the own board is still asked."""
+    """(names of the boards this machine keeps besides its own, '') or ([], why). The own board is what a call with no `--board` reaches. $SALA_INBOX_BOARDS (a comma list; empty or `none` = no other
+    board) decides outright; otherwise the stackshot client's own `_boards()` is asked in a child, at most SALA_INBOX_TIMEOUT s, and a good answer is kept BOARDS_TTL s. A machine with no stackshot client
+    has no other board (an empty list, no error); a list that cannot be read (the child fails, times out, prints junk) or holds an invalid name is WHY, never "no other board"."""
     env = os.environ.get("SALA_INBOX_BOARDS")
-    names = []
     if env is not None:
-        names = [n.strip().lower() for n in env.split(",") if n.strip() and n.strip().lower() != "none"]
-    elif client and os.path.basename(client) == "client.py":
-        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(client))))
-        if os.path.isfile(os.path.join(root, "stackshot", "fleet", "client.py")):
-            try:
-                p = subprocess.run([sys.executable, "-I", "-S", "-c", BOARDS_CHILD, root], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
-                got = json.loads(p.stdout.strip().splitlines()[-1]) if p.returncode == 0 and p.stdout.strip() else None
-                if isinstance(got, list):
-                    names = [str(n) for n in got]
-                else:
-                    log("the list of this machine's other boards could not be read (exit %d): only its own board is asked" % p.returncode)
-            except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
-                log("the list of this machine's other boards could not be read: only its own board is asked")
-    return [n for n in dict.fromkeys(names) if BOARD_NAME_RE.match(n)]
+        return _valid_names([n for n in env.split(",") if n.strip() and n.strip().lower() != "none"], "$SALA_INBOX_BOARDS")
+    if not (client and os.path.basename(client) == "client.py"):
+        return [], ""
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(client))))
+    if not os.path.isfile(os.path.join(root, "stackshot", "fleet", "client.py")):
+        return [], ""
+    raw = _cached_boards(root)
+    fresh = raw is None
+    if fresh:
+        why = "the list of this machine's other boards could not be read"
+        try:
+            p = subprocess.run([sys.executable, "-I", "-S", "-c", BOARDS_CHILD, root], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=min(10.0, timeout()))
+        except subprocess.TimeoutExpired:
+            return [], why + " (not within %gs)" % min(10.0, timeout())
+        except OSError as e:
+            return [], why + " (%s)" % (e.strerror or type(e).__name__)
+        if p.returncode != 0:
+            return [], why + " (exit %d)" % p.returncode
+        try:
+            raw = json.loads(p.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            raw = None
+        if not isinstance(raw, list):
+            return [], why + " (not a list)"
+    names, why = _valid_names(raw, "the client's list of boards")
+    if fresh and not why:
+        _keep_boards(root, raw)
+    return names, why
 
 
 def ask_boards(client, verb, args):
     """The same call on this machine's own board and on every other board it keeps (all at once, so the time is one call's) →
-    [(board name, '' for the own board, kind, parsed answer, why)], the own board first."""
-    names = ([""] if OWN_BOARD else []) + other_boards(client)
+    [(board name, '' for the own board, kind, parsed answer, why)], the own board first. A board list that cannot be read adds one more row with no name: NOANSWER (said once on stderr)."""
+    others, why = other_boards(client)
+    names = ([""] if OWN_BOARD else []) + others
+    bad = []
+    if why:
+        log(why + ": the other boards were not asked")
+        bad = [("", NOANSWER, None, why)]
     if not names:
-        return []
+        return bad
     if len(names) == 1:
-        return [(names[0],) + ask(client, verb, args, names[0])]
+        return [(names[0],) + ask(client, verb, args, names[0])] + bad
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(names), 8)) as ex:
         got = list(ex.map(lambda n: ask(client, verb, args, n), names))
-    return [(n,) + r for n, r in zip(names, got)]
+    return [(n,) + r for n, r in zip(names, got)] + bad
 
 
 def ask(client, verb, args, board=""):
