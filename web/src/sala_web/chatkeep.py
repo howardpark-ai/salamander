@@ -11,6 +11,7 @@ recognize counts as delivered):
     {kind, name}, "what", "did", "open"}}. It is sent again with the same uuid when the turn's reply lands (the page replaces the line it has),
     so a line is never lost and never doubled;
   - a hidden turn whose whole reply is `No response requested.` or a bare "nothing to tell" line (trimmed; no other extra word, and no image or other block beside it), alone or with only the Stop-hook footer in its known shapes (see is_stub), shows nothing and is not counted unread;
+    a hidden turn's reply that is only the reply-class label and the Write-up / Board / Page notes (nothing left once the page's footer cut is made: chatturns.is_empty_body) is the same (is_void);
   - a hidden turn whose reply opens with the owner's mark, `[for <owner>]`, is shown as that reply alone, the mark taken off, and its kept line
     is withdrawn: {"uuid", "role": "kept", "gone": true} (the mark is never displayed, in any turn);
   - a hidden turn whose first message carries the scheduled-turn mark (`[scheduled-turn]` at the start of the text, past the arrival header: chatturns.is_scheduled)
@@ -115,6 +116,12 @@ def is_stub(text: str) -> bool:
         elif not (board and _BULLET.fullmatch(ln)):
             return False
     return True
+
+
+def is_void(text: str, by: str | None) -> bool:
+    """Whether a reply is drawn nowhere: the stub (is_stub, in any turn), or, in a turn the owner did not start (`by` is not "human"), a reply with an empty body
+    (CT.is_empty_body). A reply of a turn the owner started with an empty body is drawn as it always was. The one place that decides it; every reader of is_stub asks this."""
+    return is_stub(CT.unlabeled(text)) or (by != "human" and CT.is_empty_body(text))
 
 
 SYNC_MAX = 8 << 20        # how far back a read looks for a point where no turn is open
@@ -321,11 +328,11 @@ class Keeper:
         if self.plain:
             if self.scheduled or CT.says(self.mark, text, r.get("uuid"), self.draw):
                 return self._shown(d)
-            if is_stub(text) and _text_only(d["message"]["content"]):
+            if is_void(r["text"], "other") and _text_only(d["message"]["content"]):
                 return []
             self.pending = self._shown(d)
             return []
-        if is_stub(text) and _text_only(d["message"]["content"]):
+        if is_void(r["text"], "other") and _text_only(d["message"]["content"]):
             # the session's "nothing to say" to a peer or a task: no message, so no row and no unread count; the kept line, if one stands, closes
             if self.kept is None or self.owned:
                 return []

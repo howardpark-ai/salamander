@@ -655,6 +655,18 @@ def test_a_nothing_to_tell_reply_to_a_peers_turn_the_chat_draws_never_notifies(c
     assert chat.tick(later=600) == []
 
 
+@pytest.mark.parametrize("text", ["[answer]\n\nWrite-up: Wrote the plan.\nBoard:\n- ops#4: no change, reason", "[pre-answer]\n\nWrite-up: none, nothing new\nBoard: no change, not touched"])
+def test_a_label_and_footer_only_reply_to_a_peers_turn_the_chat_draws_never_notifies(chat, monkeypatch, text):
+    chat.typed()
+    said(chat, "[pre-answer] Looking.")
+    chat.delivered("from: helper\nHere is what I found.")
+    uuid = chat.reply(text)
+    chat.hooks_passed()
+    monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({uuid}))
+    assert chat.tick() == []
+    assert chat.tick(later=600) == []
+
+
 def test_a_nothing_to_tell_reply_to_what_the_owner_typed_still_notifies(chat):
     chat.typed()
     assert [m["body"] for m in said(chat, "[answer] Nothing to tell Rowan right now. Still measuring.")] == ["Nothing to tell Rowan right now. Still measuring."]

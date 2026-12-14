@@ -162,11 +162,11 @@ def message_line(message: dict, owner: str) -> str:
     return next((CT._clip(b.get("caption") or b["name"], LINE_MAX) for b in blocks if b["kind"] in ("file_image", "file_sent")), "")
 
 
-def first_line(text: str, owner: str) -> str:
-    """The first line of a reply as the chat shows it (no label, no owner's mark, no markup), "" when it has nothing to say (the stub, or a bare "nothing to tell" line: chatkeep.is_stub)."""
+def first_line(text: str, owner: str, by: str | None = "human") -> str:
+    """The first line of a reply as the chat shows it (no label, no owner's mark, no markup), "" when it has nothing to say (the stub, or a bare "nothing to tell" line: chatkeep.is_stub; in a turn the owner did not start, `by`, also a reply that is only the label and the footer: chatkeep.is_void)."""
     from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page
     said = CT.unlabeled(text)
-    if CK.is_stub(said):
+    if CK.is_void(text, by):
         return ""
     mark = CT._mark_re(owner)
     shown = CT.shown_text(said, mark) or mark.sub("", said, count=1)
@@ -411,7 +411,7 @@ class Notifier:
                 if record is not None and record["class"] == "pre-answer":
                     label = "pre-answer"
             state["done"][reply["uuid"]] = at
-            line = first_line(reply["text"], owner) if wanted and label != "pre-answer" else ""
+            line = first_line(reply["text"], owner, turn.by) if wanted and label != "pre-answer" else ""
             if line and kind == "reply" and says_nothing_unasked(line, turn, reply["text"], owner):
                 line = ""
             if line:

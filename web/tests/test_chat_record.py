@@ -167,6 +167,23 @@ def sources(tmp_path):
     return transcript, [tmp_path / "chat-rendered.log.1", log]
 
 
+def test_backfill_drops_the_empty_body_reply_of_a_peer_turn_and_keeps_the_others(tmp_path):
+    """A reply of a turn the person did not start that is only the label and the footer notes has no delivery event (chatkeep.is_void); one with words, one
+    of a turn he started, and one that answers an inbox item keep theirs."""
+    foot = "Write-up: Wrote the plan.\nBoard:\n- ops#4: no change, reason"
+    lines = [
+        human("u-1", "first prompt", at(0)), reply("a-1", "[answer]\n\n" + foot, at(1)),
+        peer("n-1", "[from: pal] sample note", at(10)), reply("a-n1", "[answer]\n\n" + foot, at(11)),
+        peer("n-2", "[from: pal] second note", at(20)), reply("a-n2", "[answer]\nDone.\n\n" + foot, at(21)),
+        peer("n-3", "[from: pal] third note", at(30)), reply("a-n3", "[answer]\n\n" + foot + "\n<!-- addressed: i:n-3 -->", at(31)),
+    ]
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text("".join(json.dumps(d) + "\n" for d in lines))
+    got = {e["id"]: e for e in RC.backfill(transcript, [], NOW + DAY) if e["kind"] == "delivery"}
+    assert sorted(got) == ["d:a-1", "d:a-n2", "d:a-n3"]
+    assert got["d:a-1"]["to"] == "human" and got["d:a-n3"]["addresses"] == ["i:n-3"]
+
+
 def test_backfill_builds_events_from_the_sources_and_writes_nothing(tmp_path, sources):
     transcript, logs = sources
     got = RC.backfill(transcript, logs, NOW + DAY)

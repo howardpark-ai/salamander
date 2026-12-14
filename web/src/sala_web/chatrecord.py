@@ -178,6 +178,8 @@ def delivery_event(d: dict, to: str, known: "set[str] | frozenset[str] | None" =
     ids = parse_addressed(text)
     if known is not None:
         ids = [i for i in ids if i in known]
+    if to == "peer" and not ids and CT.is_empty_body(CT.strip_addressed(text)):
+        return None      # nothing to read (only the label and the footer notes) in a turn the person did not start: the chat draws none, so no row (a reply that answers an inbox item keeps its row)
     try:
         return event("delivery", "d:" + r["uuid"], r["ts"], CT.strip_addressed(text), to=to, addresses=ids)
     except ValueError:

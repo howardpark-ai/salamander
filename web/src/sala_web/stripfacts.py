@@ -255,6 +255,7 @@ class _Walk:
         self.floor: int | None = None                           # the least start of a turn so far (ms), None before one with a time
         self.cur: str | None = None          # the turn the next line belongs to
         self.is_open = False
+        self.human = False                   # the turn the next line belongs to is the owner's (he started it, or spoke into it): an empty-body reply of his turn is drawn, one of another's is not
         self.tasks: dict[str, str] = {}      # task id -> launch id, from a notice that carries both and from a launch's result (`agentId: ...`), at most TASKS_KEPT
         self.sent: dict[str, list[str]] = {}                       # launch id -> the ids of the messages its call sent
         self.replied: dict[str, tuple[float, str | None]] = {}     # message id -> (when a peer's reply to it landed, its turn); the first reply counts
@@ -290,7 +291,7 @@ class _Walk:
                 r = CT.reply_of(d, True)
                 if r is not None and r["uuid"] and r["ts"] is not None:
                     from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page, which imports stripsource and this module
-                    void = not r["text"] or CK.is_stub(CT.unlabeled(r["text"]))      # no words to draw: the chat keeps it back as it keeps a stub
+                    void = not r["text"] or CK.is_void(r["text"], "human" if self.human else "other")      # no words to draw: the chat keeps it back as it keeps a stub (and, in a turn he did not start, a reply that is only the label and the footer)
                     f["replies"].append({"uuid": r["uuid"], "ts": r["ts"] / 1000, "turn": self.cur, **({"void": True} if void else {}),
                                          **({} if void else {"text": " ".join(CT.unlabeled(r["text"]).split())[:TEXT_KEPT]})})
                     self.last = f["replies"][-1]
@@ -312,6 +313,7 @@ class _Walk:
                 continue
             ts = e["ts"] / 1000
             if e["by"] == "human":
+                self.human = True
                 if not (self.is_open and self.cur):
                     self.cur, self.is_open = e["uuid"], True
                 if not CT.is_click(e["text"]):     # a click on a ready row (chatturns.is_click) is no message of his: no row of its own, and it moves nobody's gate
@@ -320,7 +322,7 @@ class _Walk:
             if e.get("cont") and self.cur and not self.is_open:
                 self.is_open = True          # a hook's follow-up: the same turn goes on
             elif not self.is_open:
-                self.cur, self.is_open = e["uuid"], True
+                self.cur, self.is_open, self.human = e["uuid"], True, False
             if e["src"]["kind"] == "task":
                 end = _notice(e["text"], ts, self.cur, self.tasks)
                 if end is not None:
