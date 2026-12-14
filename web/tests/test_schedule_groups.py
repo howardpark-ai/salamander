@@ -1,8 +1,8 @@
 """The Schedules tab in groups: `job-groups.tsv` in sala's config folder names the groups, their order and which job names go in
 each (schedules.py `job_groups`), and the page lists the jobs under a heading per group.
 
-What a wrong answer costs: a job that no rule matches dropping off the page, a failed job staying folded away inside a closed
-group, or a machine without the file losing the flat table it had.
+What a wrong answer costs: a job that no rule matches dropping off the page, the list looking hidden because its groups start
+folded (every group starts open; a reader's click folds one), or a machine without the file losing the flat table it had.
 
 The groups and jobs here are invented. The browser tests need a headless Chromium, else they are skipped; api/schedules is
 answered by a stub installed before the page loads.
@@ -94,10 +94,10 @@ GROUPS_JS = """(() => { const out = []; for (const tr of document.querySelectorA
   else if (tr.classList.contains("sc-row")) out.at(-1)[4].push(tr.dataset.job.replace(/\\.timer$/, "")); }
   return out; })()"""
 DRAWN = "document.querySelector('#sc-body .sc-gh')"
-FIRST_LOOK = [["Website", "2", "", "false", []],
+FIRST_LOOK = [["Website", "2", "", "true", ["site-build", "site-check"]],
               ["Backups", "3", "2 failed", "true", ["mail-backup", "photo-backup", "disk-backup"]],
-              ["Garden", "1", "", "false", []],
-              ["Other", "1", "", "false", []]]
+              ["Garden", "1", "", "true", ["water-plants"]],
+              ["Other", "1", "", "true", ["stray-job"]]]
 
 
 def click_group(browser, title: str) -> None:
@@ -110,34 +110,38 @@ def open_grouped(served, browser, *answers) -> None:
     assert wait_for(browser, DRAWN)
 
 
-def test_jobs_are_listed_under_their_groups_and_only_a_group_with_a_failure_is_open(served, browser, advanced):
+def test_jobs_are_listed_under_their_groups_and_every_group_starts_open(served, browser, advanced):
     open_grouped(served, browser)
-    # the file's order, a group with no job left out, the unmatched job in a last group; failed jobs lead their group
+    # the file's order, a group with no job left out, the unmatched job in a last group; failed jobs lead their group and the
+    # group that holds them keeps its failure mark
     assert browser.evaluate(GROUPS_JS) == FIRST_LOOK
 
 
 def test_a_heading_opens_and_closes_its_group_and_a_new_reading_keeps_that(served, browser, advanced):
     later = reading(*JOBS, grouped_job("site-new", "Website"), fetchedAt=2_000)
     open_grouped(served, browser, reading(*JOBS), later)
-    click_group(browser, "Website")
     click_group(browser, "Backups")
-    assert [g[3] for g in browser.evaluate(GROUPS_JS)] == ["true", "false", "false", "false"]
+    click_group(browser, "Garden")
+    assert [g[3] for g in browser.evaluate(GROUPS_JS)] == ["true", "false", "false", "true"]
     browser.evaluate("document.getElementById('sc-reload').click(); ''")
     assert wait_for(browser, "document.querySelector('[data-job=\"site-new.timer\"]')")
     got = browser.evaluate(GROUPS_JS)
-    assert [g[3] for g in got] == ["true", "false", "false", "false"]
+    assert [g[3] for g in got] == ["true", "false", "false", "true"]
     assert got[0][4] == ["site-build", "site-check", "site-new"]
 
 
-def test_one_button_opens_every_group_and_then_closes_every_group(served, browser, advanced):
+def test_one_button_closes_every_group_and_then_opens_every_group(served, browser, advanced):
     open_grouped(served, browser)
     label = "document.getElementById('sc-all').innerText"
+    assert browser.evaluate(label) == "Collapse all"   # every group starts open, so the button offers to close them
+    browser.evaluate("document.getElementById('sc-all').click(); ''")
+    assert [g[3] for g in browser.evaluate(GROUPS_JS)] == ["false"] * 4
     assert browser.evaluate(label) == "Expand all"
     browser.evaluate("document.getElementById('sc-all').click(); ''")
     assert [g[3] for g in browser.evaluate(GROUPS_JS)] == ["true"] * 4
     assert browser.evaluate(label) == "Collapse all"
-    browser.evaluate("document.getElementById('sc-all').click(); ''")
-    assert [g[3] for g in browser.evaluate(GROUPS_JS)] == ["false"] * 4
+    click_group(browser, "Garden")   # one group closed by hand: the label follows the real state
+    assert browser.evaluate(label) == "Expand all"
 
 
 def test_a_heading_sorts_inside_each_group(served, browser, advanced):
