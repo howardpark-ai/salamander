@@ -20,8 +20,9 @@ the thread keeps back, and a reply a Stop hook refused, is never sent.
 Every other session, and every session with replies = mine, sends the final reply of a turn the owner typed and never a pre-answer: a reply
 labelled [pre-answer], or one the Stop hook recorded as a pre-answer (replyclass.py). The answer that follows it from a turn the owner did
 not type counts when the chat draws it. A scheduled turn sends its last reply there, unless it is labelled [pre-answer].
-In every session, a reply of a turn the owner did not start (a peer's message, a notice) that opens by saying there is nothing to tell him rings nothing, with or
-without a status after it, unless it is urgent or the turn is a scheduled one (says_nothing_unasked): it is no answer to him.
+WHO STARTED THE TURN decides, in every session (rings_for_owner), never the words of the reply. A reply of a turn the owner typed rings, and so does one of a scheduled turn.
+A reply of any other turn (a peer's message, a notice, a background task's result) rings only when it opens with the urgent mark `[for <owner>] urgent: <reason>`
+(readyauto.urgent_mark); every other reply of such a turn stays in the chat as a waiting row and rings nothing.
 
 SETTINGS (sala's config file, read at every tick, so a change needs no restart):
   SALA_PUSH_YOURMOVE   on (default) | off
@@ -177,14 +178,14 @@ def first_line(text: str, owner: str) -> str:
     return ""
 
 
-def says_nothing_unasked(line: str, turn, text: str, owner: str) -> bool:
-    """A reply of a turn the owner did not start (a peer's message, a notice) that opens by saying there is nothing to tell him: it is no answer to him, so it rings
-    nothing (the chat may still draw it). A scheduled turn, a turn the owner spoke into and an urgent mark ring as before."""
-    from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page
+def rings_for_owner(turn, text: str, owner: str) -> bool:
+    """Whether a reply may ring the phone, decided by who started its turn and by the label, never by its words. A turn the owner typed, a scheduled turn and a
+    reply whose turn is not known (a card, a sent file) ring as before. A reply of any other turn (a peer's message, a notice, a background task's result) rings
+    only when it opens with the urgent mark `[for <owner>] urgent: <reason>` (readyauto.urgent_mark); the chat may still draw it as a waiting row."""
     from . import readyauto as RA
-    if turn is None or turn.by == "human" or turn.scheduled or not CK.opens_with_nothing(line):
-        return False
-    return not RA.urgent_mark(CT.unlabeled(text), owner)
+    if turn is None or turn.by == "human" or turn.scheduled:
+        return True
+    return RA.urgent_mark(CT.unlabeled(text), owner)
 
 
 def render(events: list[dict], preview: str, lang: str, combined: bool = False) -> dict:
@@ -412,7 +413,7 @@ class Notifier:
                     label = "pre-answer"
             state["done"][reply["uuid"]] = at
             line = first_line(reply["text"], owner) if wanted and label != "pre-answer" else ""
-            if line and kind == "reply" and says_nothing_unasked(line, turn, reply["text"], owner):
+            if line and not rings_for_owner(turn, reply["text"], owner):
                 line = ""
             if line:
                 out.append(self._reply_event(s, kind, reply["uuid"], line))
@@ -434,7 +435,7 @@ class Notifier:
                 continue
             line = message_line(message, owner)
             turn, text = replies.get(uuid, (None, ""))
-            if line and not says_nothing_unasked(line, turn, text, owner):
+            if line and rings_for_owner(turn, text, owner):
                 out.append(self._reply_event(s, "scheduled" if uuid in scheduled else "reply", uuid, line))
         # a final reply the thread does not draw yet (its Stop hooks still run) is asked about again, for THREAD_WAIT_S at most
         waiting = False

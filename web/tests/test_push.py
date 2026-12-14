@@ -532,7 +532,7 @@ def said(rig, text) -> list[dict]:
 def test_a_reply_marked_for_the_owner_in_the_chat(chat, value, sent):
     chat.set(replies=value)
     chat.delivered("from: helper\nThe build finished.")
-    got = said(chat, "[for Rowan] The build is ready for you.") + chat.tick(later=NF.RECORD_WAIT_S)    # "all" waits for the hook's record
+    got = said(chat, "[for Rowan] urgent: The build is ready for you.") + chat.tick(later=NF.RECORD_WAIT_S)    # "all" waits for the hook's record
     assert len(got) == sent, got
     if sent:
         assert got[0]["body"] == "The build is ready for you." and got[0]["url"] == "chat"
@@ -629,11 +629,11 @@ def test_a_pre_answer_the_chat_shows_is_sent_and_a_newer_reply_replaces_it(chat)
     assert first[0]["tag"] == second[0]["tag"]
 
 
-def test_a_follow_up_the_causal_rule_draws_is_sent(chat, monkeypatch):
+def test_an_urgent_follow_up_the_causal_rule_draws_is_sent(chat, monkeypatch):
     chat.typed()
     said(chat, "[pre-answer] Looking.")
     chat.delivered("from: helper\nHere is what I found.")
-    uuid = chat.reply("It is the second one.")
+    uuid = chat.reply("[for Rowan] urgent: It is the second one.")
     chat.hooks_passed()
     monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({uuid}))
     assert [m["body"] for m in chat.tick()] == ["It is the second one."]
@@ -680,6 +680,65 @@ def test_a_nothing_to_tell_follow_up_to_a_peers_turn_never_notifies_in_another_s
     rig.hooks_passed()
     monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({uuid}))
     assert rig.tick(later=NF.RECORD_WAIT_S) == []
+
+
+def task_notice(rig):
+    """A background task's notice starts a turn, as the transcript writes it."""
+    return rig._line({"type": "user", "isMeta": True, "origin": {"kind": "task-notification"},
+                      "message": {"role": "user", "content": "<task-notification>\n<task-id>t1</task-id>\n<status>completed</status>\n<summary>Agent finished</summary>\n</task-notification>"}})
+
+
+STARTS = {"peer": lambda rig: rig.delivered("from: helper\nHere is what I found."), "task": task_notice}
+ACKS = ["[answer] The export is finished and the files are in place.", "[answer] The deploy you asked about is done.", "[for Rowan]\n[answer]\nThe export is finished."]
+
+
+@pytest.mark.parametrize("start", sorted(STARTS))
+@pytest.mark.parametrize("text", ACKS)
+def test_a_reply_of_a_turn_the_owner_did_not_start_never_notifies_unless_urgent(chat, monkeypatch, start, text):
+    """The turn's starter decides, never the words: an acknowledgement the chat draws stays a waiting row and rings nothing."""
+    chat.typed()
+    said(chat, "[pre-answer] Looking.")
+    STARTS[start](chat)
+    uuid = chat.reply(text)
+    chat.hooks_passed()
+    monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({uuid}))
+    assert chat.tick() == []
+    assert chat.tick(later=600) == []
+
+
+@pytest.mark.parametrize("start", sorted(STARTS))
+def test_an_urgent_reply_of_a_turn_the_owner_did_not_start_notifies(chat, monkeypatch, start):
+    chat.typed()
+    said(chat, "[pre-answer] Looking.")
+    STARTS[start](chat)
+    uuid = chat.reply("[answer] [for Rowan] urgent: The disk is full and the export stopped.")
+    chat.hooks_passed()
+    monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({uuid}))
+    assert [m["body"] for m in chat.tick()] == ["The disk is full and the export stopped."]
+
+
+def test_an_acknowledgement_to_what_the_owner_typed_notifies(chat):
+    chat.typed()
+    assert [m["body"] for m in said(chat, "[answer] The export is finished and the files are in place.")] == ["The export is finished and the files are in place."]
+
+
+@pytest.mark.parametrize("start", sorted(STARTS))
+def test_in_another_session_a_reply_of_a_turn_the_owner_did_not_start_rings_only_when_urgent(rig, monkeypatch, start):
+    rig.set(replies="all")
+    rig.typed()
+    rig.reply("[pre-answer] Looking.")
+    rig.hooks_passed()
+    rig.tick()
+    STARTS[start](rig)
+    plain = rig.reply("[answer] The export is finished and the files are in place.")
+    rig.hooks_passed()
+    monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({plain}))
+    assert rig.tick(later=NF.RECORD_WAIT_S) == []
+    STARTS[start](rig)
+    urgent = rig.reply("[answer] [for Rowan] urgent: The disk is full.")
+    rig.hooks_passed()
+    monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({urgent}))
+    assert [m["body"] for m in rig.tick(later=NF.RECORD_WAIT_S)] == ["The disk is full."]
 
 
 @pytest.mark.parametrize("value,sent", [("on", 1), ("off", 0)])
@@ -784,11 +843,11 @@ def test_a_reply_to_a_turn_nobody_typed_is_not_pushed_by_default(rig):
     assert rig.tick() == []
 
 
-def test_the_answer_that_follows_a_pre_answer_is_pushed_when_the_chat_draws_it(rig, monkeypatch):
+def test_the_urgent_answer_that_follows_a_pre_answer_is_pushed_when_the_chat_draws_it(rig, monkeypatch):
     rig.typed()
     rig.reply("[pre-answer] Looking.")
     rig.delivered("from: helper\nHere is what I found.")
-    uuid = rig.reply("[answer] It is the second one.")
+    uuid = rig.reply("[answer] [for Rowan] urgent: It is the second one.")
     monkeypatch.setattr(CC, "draw", lambda *a, **k: frozenset({uuid}))
     assert [m["body"] for m in rig.tick()] == ["It is the second one."]
 
@@ -898,12 +957,12 @@ def test_the_your_move_setting(rig, value, sent):
     assert len(rig.tick([item(1)])) == sent
 
 
-@pytest.mark.parametrize("value,mine,other", [("chat", 1, 0), ("mine", 1, 0), ("all", 1, 1), ("off", 0, 0), ("", 1, 0)])
+@pytest.mark.parametrize("value,mine,other", [("chat", 1, 1), ("mine", 1, 1), ("all", 1, 1), ("off", 0, 0), ("", 1, 1)])
 def test_the_replies_setting_in_a_session_that_is_not_the_chat(rig, value, mine, other):
     rig.set(replies=value)
     assert len(rig.answered()) == mine
     rig.delivered("from: helper\nThe build finished.")
-    rig.reply("[answer] Noted.")
+    rig.reply("[answer] [for Rowan] urgent: The build failed.")
     assert len(rig.tick()) == other
 
 
