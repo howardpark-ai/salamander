@@ -281,7 +281,7 @@ sleep_is_front() {
 # contain either text at all and only those are parsed (a file that is not a JSON object counts for nothing).
 # IN SERVER MODE (SALA_INBOX_MODE, lib/common.sh: this box is not the server's, so the inbox folders here are nobody's) the same question is `client.py get inbox-waiting NAME,UUID`
 # (lib/inboxhold.py), whose predicate is this one: to, uuid, name or pid equals a key, held or not. THE FAIL-SAFE: a server that cannot be asked (not reached in 5 s, an error, an
-# answer in no known shape) is NO ANSWER, never "nothing waits": the function returns 0 (so sleep_ready refuses the sleep) with INBOX_WAIT_UNKNOWN=1 and the reason in
+# answer in no known shape, on ANY board this machine keeps: the own board and each other one through `--board`) is NO ANSWER, never "nothing waits": the function returns 0 (so sleep_ready refuses the sleep) with INBOX_WAIT_UNKNOWN=1 and the reason in
 # INBOX_WAIT_WHY, and wake_candidates, which must not wake a session on a line nobody saw, passes over it. A server without the call (an older stackshot) is asked of the
 # inbox folder on this box when there is one, and is no answer when there is none.
 INBOX_WAIT_KIND=""
@@ -311,7 +311,13 @@ for f in sys.argv[3:]:
     if isinstance(d, dict) and any(isinstance(d.get(k), str) and d[k] in want for k in ("to", "uuid", "name")): sys.exit(0)
 sys.exit(1)' "$1" "$2" "${cand[@]}" 2>/dev/null; then INBOX_WAIT_KIND=$tw; return 0; fi
     done
-    return 1
+    # the folder here is the own board's: every OTHER board this machine keeps is asked through the client (`--board`), and one that cannot be asked is no answer, never "nothing waits"
+    _inbox_call waiting-others "$1" "$2"; rc=$?
+    case $rc in
+        0) INBOX_WAIT_KIND=$INBOX_OUT; return 0 ;;
+        1) return 1 ;;
+        *) INBOX_WAIT_UNKNOWN=1; INBOX_WAIT_WHY=$INBOX_OUT; return 0 ;;
+    esac
 }
 _sleep_net_stopped() { local o; o=$(net_stopped_sessions "$1" 2>/dev/null); [ -n "$o" ]; }   # <session> → 0 when its claude is stopped on a network error
 sleep_ready() {
