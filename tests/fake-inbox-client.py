@@ -8,11 +8,12 @@ interface 3 as stackshot's server answers them (its docs/inbox-holds.md), kept i
   post inbox-release KEY… [--kind K]                    {"released": {"msg": [the keys that were held], "hub": […]}, "held_elsewhere": [keys]}; only the origin api rows go, a key that
                                                         another tool's file (origin file) or a reboot's resume (origin resume) still holds is named in held_elsewhere (left out when there is none)
   get inbox-holds [KEY]                                 {"holds": [{"kind", "key", "origin": api|file|resume, "since", "expires"}], "now": epoch}; a key held in two files has two rows
+  get items KEY                                         {"items": [...]} = the board's items.json (a test seeds it); background-wanted: the board's wanted.txt, as it is
   get inbox-waiting NAME[,UUID]                         {"keys", "hub": n, "msg": n, "waiting": bool, "held": {"hub": bool, "msg": bool}} over $FAKE_INBOX_DIR/inbox/<hub|msg>/*.json
                                                         (a line whose to, uuid, name or pid equals a key counts, held or not; held = a key is held in that source, whatever the origin)
 State: $FAKE_INBOX_DIR/holds.json ({"msg": [{"key", "origin", "since", "expires"}], "hub": […]}; a test seeds `file` and `resume` rows into it). Every call is appended to
 $FAKE_INBOX_DIR/calls.log as one line, its argv joined by single spaces.
-Failures, to play a server that does not answer: FAKE_INBOX_FAIL = a comma list of verbs (hold, release, holds, waiting) or `all`; FAKE_INBOX_HOW says how:
+Failures, to play a server that does not answer: FAKE_INBOX_FAIL = a comma list of verbs (hold, release, holds, waiting, items) or `all`; FAKE_INBOX_HOW says how:
   down (default)  the way client.py fails to reach the server: post → `stackshot: <what> [0] URLError…` on stderr, get → `[0] URLError…` on stdout, exit 1
   e500, e401      the same with that status;  e404 the server (or the proxy before it) does not know the call;  e400 the server refuses the call (a bad key, kind or time)
   usage           a client from before the calls: its usage text on stdout, exit 1
@@ -38,7 +39,8 @@ if BOARD:
     os.makedirs(D, exist_ok=True)
 SOURCES = ("msg", "hub")
 VERB = {("post", "inbox-hold"): "hold", ("post", "inbox-release"): "release", ("get", "inbox-holds"): "holds", ("get", "inbox-waiting"): "waiting"}
-verb = VERB.get(tuple(a[:2]))
+VERB[("get", "items")] = "items"
+verb = VERB.get(tuple(a[:2])) or ("wanted" if a[:1] == ["background-wanted"] else None)
 STATE = os.path.join(D, "holds.json")
 CAP = int(os.environ.get("FAKE_INBOX_CAP") or 500)
 
@@ -87,6 +89,19 @@ if verb and ("all" in fail or verb in fail) and (not on or (BOARD or "main") in 
         else:
             print("[%d] %s" % (st, body))
         sys.exit(1)
+
+if verb == "items":   # get items KEY: {"items": [...]} from the board's items.json (a test seeds it; none = no open items)
+    try:
+        its = json.load(open(os.path.join(D, "items.json")))
+    except Exception:
+        its = []
+    print(json.dumps({"items": its})); sys.exit(0)
+if verb == "wanted":   # background-wanted: the board's wanted.txt as it is (lines `<project key> <name prefix> <front agent>`); like the real call, a board it cannot read gives nothing and exit 0
+    try:
+        sys.stdout.write(open(os.path.join(D, "wanted.txt")).read())
+    except OSError:
+        pass
+    sys.exit(0)
 
 if verb is None:   # a word the fake does not know: what the real client does with one
     print("usage: client.py …"); sys.exit(1)

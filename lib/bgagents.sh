@@ -54,7 +54,11 @@ _bg_sr=$(stackshot_client 2>/dev/null) && export SALA_STACKSHOT_CLIENT="$_bg_sr"
 # the six commands: a setting wins (also an empty one: no client), else the stackshot client / this sala (the suites stub them)
 if [ -z "${SALA_BGAGENTS_LIST_CMD+x}" ] || [ -z "${SALA_BGAGENTS_POST_CMD+x}" ] || [ -z "${SALA_BGAGENTS_ASK_CMD+x}" ] || [ -z "${SALA_BGAGENTS_REPORT_CMD+x}" ] || [ -z "${SALA_BGAGENTS_PREFIXES_CMD+x}" ]; then
     _bg_client=$(stackshot_client 2>/dev/null) || _bg_client=""
-    [ -n "${SALA_BGAGENTS_LIST_CMD+x}" ] || SALA_BGAGENTS_LIST_CMD="${_bg_client:+python3 $_bg_client background-wanted}"
+    # every other board this machine keeps is asked for its want list too (lib/inboxhold.py boards names them): only beside the client's own list call, never beside a stubbed one
+    if [ -z "${SALA_BGAGENTS_LIST_CMD+x}" ]; then
+        SALA_BGAGENTS_LIST_CMD="${_bg_client:+python3 $_bg_client background-wanted}"
+        [ -n "${SALA_BGAGENTS_BOARDS_CMD+x}" ] || SALA_BGAGENTS_BOARDS_CMD="${_bg_client:+env SALA_INBOX_CLIENT=$_bg_client python3 -I -S $SALA_ROOT/lib/inboxhold.py boards}"
+    fi
     [ -n "${SALA_BGAGENTS_POST_CMD+x}" ] || SALA_BGAGENTS_POST_CMD="${_bg_client:+python3 $SALA_FORM_PY run $_bg_client post project-agent}"   # the form's call: with a pass when sala has one (lib/stackshot_form.py); a setting is used as written
     [ -n "${SALA_BGAGENTS_ASK_CMD+x}" ] || SALA_BGAGENTS_ASK_CMD="${_bg_client:+python3 $_bg_client post question}"
     [ -n "${SALA_BGAGENTS_REPORT_CMD+x}" ] || SALA_BGAGENTS_REPORT_CMD="${_bg_client:+python3 $_bg_client message}"
@@ -64,5 +68,5 @@ fi
 : "${SALA_BGAGENTS_SPAWN_CMD=$SALA_BIN spawn}"
 : "${SALA_BGAGENTS_ALIVE_CMD=$SALA_BIN sessions resolve}"
 : "${SALA_BGAGENTS_ALERT_CMD=$SALA_BIN alert}"      # the Slack post of a start that is live but not placed in its project (sala's own alert path)
-export SALA_BGAGENTS_LIST_CMD SALA_BGAGENTS_POST_CMD SALA_BGAGENTS_ASK_CMD SALA_BGAGENTS_REPORT_CMD SALA_BGAGENTS_PREFIXES_CMD SALA_BGAGENTS_SPAWN_CMD SALA_BGAGENTS_ALIVE_CMD SALA_BGAGENTS_ALERT_CMD
+export SALA_BGAGENTS_LIST_CMD SALA_BGAGENTS_POST_CMD SALA_BGAGENTS_ASK_CMD SALA_BGAGENTS_REPORT_CMD SALA_BGAGENTS_PREFIXES_CMD SALA_BGAGENTS_SPAWN_CMD SALA_BGAGENTS_ALIVE_CMD SALA_BGAGENTS_ALERT_CMD SALA_BGAGENTS_BOARDS_CMD
 exec python3 -I -S "$SALA_ROOT/lib/bgagents.py" "$@"

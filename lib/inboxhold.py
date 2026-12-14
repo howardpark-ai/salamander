@@ -12,7 +12,7 @@ files (lib/common.sh `_hold_edit`, lib/wrapup.sh `inbox_line_waiting`) and this 
                                a zero asks for the longest hold (1440), a negative or a non-number for 10, and more than 1440 is 1440.
   release KEY…                 `client.py post inbox-release KEY…` (both sources); a key still held in another tool's file (a reboot's resume, a tool on the server's box) is not lifted by it
                                and is printed on stdout as `elsewhere<TAB>KEY` (the answer's `held_elsewhere`): the tool that wrote it lifts it, so it is no failure of the release
-  holds                        `client.py get inbox-holds`: prints `kind TAB key TAB origin TAB expires` for each hold that is not a reboot's resume (origin api | file; expires an
+  holds                        `client.py get inbox-holds` on every board: prints `kind TAB key TAB origin TAB expires TAB board` (board `-` for the own) for each hold that is not a reboot's resume (origin api | file; expires an
                                epoch, or `-` for a hold with no time). Only an `api` row can be lifted with `release`
   waiting NAME UUID            `client.py get inbox-waiting NAME,UUID`: prints `hub` or `msg` for a line that waits (held or not)
 
@@ -29,7 +29,9 @@ Exit codes (the ones a caller must tell apart; on 2, 3 and 4 stdout is one line 
 EVERY BOARD: a machine may keep several stackshot boards (the client's `_boards()`). Each call goes to the own board with no flag and to every other board with `--board NAME`, all at once. `waiting` is
 a yes when ANY board has a line; a board that cannot be asked is no answer (said on stderr; exit 2), never "nothing waits", though a line waiting on another board still wins.
 `hold` and `release` are made on every board; one that is not answered is no hold and no release. `<verb>-others` (hold-others, release-others, waiting-others) is the same call on the other boards
-only: a box that keeps its own board's inbox in files (the server's own box) uses it for the rest. $SALA_INBOX_BOARDS (comma list, `none`) names the other boards instead of the client.
+only: a box that keeps its own board's inbox in files (the server's own box) uses it for the rest. `holds` asks every board (a board that gives no answer makes the whole list no answer), `holds-others` the other boards;
+`rename OLD NEW` (and `rename-others`) moves an api hold of OLD to NEW on each board that has one, keeping its remaining time; `boards` prints the other boards' names, one a line (exit 2: the list cannot be read).
+A `hold` that times out on a board may still have been made there, so that board is asked for the release too. $SALA_INBOX_BOARDS (comma list, `none`) names the other boards instead of the client.
 The stackshot client's verbs are named once, in CLIENT_VERBS: if stackshot renames them, change that line.
 
 A board list that cannot be read is no answer (exit 2), never "no other board"; a good list is kept 60 s in $SALA_INBOX_CACHE_DIR (default ~/.local/state/salamander)/inbox-boards.json.
@@ -351,7 +353,7 @@ def cmd_hold(client, args):
             print(bad_key(k))
             return 2
     mins = minutes_of(args[0])
-    taken = []   # (board, keys) of every hold that was made: a hold that fails on one board is taken back on all of them, so no board keeps what the caller believes was never made
+    taken = []   # (board, keys) of every hold that may have been made: a hold that fails on one board is taken back on all of them, so no board keeps what the caller believes was never made
     for group in chunks(keys):
         # the hold goes to every board this machine keeps, so a notice on another board waits out the relaunch too. A board whose hold is not made is no hold (fail safe):
         # the first failure ends the call with its reason, the own board's first, after the holds that were made are released
@@ -364,6 +366,8 @@ def cmd_hold(client, args):
                     taken.append((board, group))
                     continue
                 kind, why = NOANSWER, "the stackshot server's answer does not list the keys as held: %s" % json.dumps(held)[:120]
+            if kind == NOANSWER and "did not answer within" in why:   # a board that timed out may have made the hold after the answer was lost: it is asked for the release too (a refusal or a refused connection made none)
+                taken.append((board, group))
             if board:
                 kind, why = NOANSWER, "board %s: %s" % (board, why)
                 log(why)
@@ -407,19 +411,87 @@ def cmd_release(client, args):
 
 
 def cmd_holds(client, args):
-    kind, d, why = ask(client, "holds", [])
-    if kind == OK and not isinstance(d.get("holds"), list):
-        kind, why = NOANSWER, "the stackshot server's answer has no `holds` list"
-    if kind != OK:
+    """The api holds of every board, `kind TAB key TAB origin TAB expires TAB board` (board `-` for the own). A board that gives no answer is no answer for the whole list (never "nothing held there"); an older board without the
+    call (other than the own) has no api hold to list and is left out."""
+    rows, errs = [], []
+    for board, kind, d, why in ask_boards(client, "holds", []):
+        if kind == OK and not isinstance(d.get("holds"), list):
+            kind, why = NOANSWER, "the stackshot server's answer has no `holds` list"
+        if kind == UNKNOWN and board:
+            continue
+        if kind != OK:
+            if board:
+                kind, why = NOANSWER if kind != UNKNOWN else kind, "board %s: %s" % (board, why)
+                log(why)
+            errs.append((kind, why))
+            continue
+        for r in d["holds"]:
+            if not isinstance(r, dict) or r.get("kind") not in SOURCES or not isinstance(r.get("key"), str) or not r["key"] or r.get("origin") not in ("api", "file", "resume"):
+                continue   # a row of a shape not named in the contract is not one sala may free
+            if r["origin"] == "resume":
+                continue   # a reboot's resume: never freed from here
+            exp = r.get("expires")
+            rows.append("%s\t%s\t%s\t%s\t%s" % (r["kind"], r["key"].replace("\t", " ").replace("\n", " "), r["origin"], int(exp) if isinstance(exp, (int, float)) and not isinstance(exp, bool) else "-", board or "-"))
+    if errs:
+        print(errs[0][1])
+        return EXIT[errs[0][0]]
+    for r in rows:
+        print(r)
+    return 0
+
+
+def cmd_rename(client, args):
+    """rename OLD NEW: the api hold of OLD on each board that has one becomes a hold of NEW with the time it had left (one with no time of its own: the longest), and OLD is lifted there. A hold that cannot be
+    moved on one board leaves OLD held there (it ends on its own) and is said: the exit is 2."""
+    if len(args) != 2:
+        print("usage: rename OLD NEW")
+        return 2
+    old, new = args[0].strip(), args[1].strip()
+    for k in (old, new):
+        if not k or bad_key(k):
+            print(bad_key(k) or "a key is empty")
+            return 2
+    if old == new:
+        return 0
+    bad = None
+    for board, kind, d, why in ask_boards(client, "holds", [old]):
+        if kind == OK and not isinstance(d.get("holds"), list):
+            kind, why = NOANSWER, "the stackshot server's answer has no `holds` list"
+        if kind == UNKNOWN and board:
+            continue   # an older board has no api hold to move
+        if kind == OK:
+            now = d.get("now") if isinstance(d.get("now"), (int, float)) and not isinstance(d.get("now"), bool) else time.time()
+            for src in SOURCES:
+                mine = [r for r in d["holds"] if isinstance(r, dict) and r.get("key") == old and r.get("origin") == "api" and r.get("kind") == src]
+                if not mine:
+                    continue
+                exp = mine[0].get("expires")
+                mins = minutes_of(max(1, -(-int(exp - now) // 60))) if isinstance(exp, (int, float)) and not isinstance(exp, bool) else str(MAX_MINUTES)
+                kind, d2, why = ask(client, "hold", [new, "--minutes", mins, "--kind", src], board)
+                if kind == OK and not (isinstance(d2.get("held"), dict) and new in (d2["held"].get(src) or [])):
+                    kind, why = NOANSWER, "the stackshot server's answer does not list the key as held"
+                if kind == OK:
+                    kind, _d3, why = ask(client, "release", [old, "--kind", src], board)
+                if kind != OK:
+                    break
+        if kind != OK:
+            if board:
+                kind, why = NOANSWER if kind != UNKNOWN else kind, "board %s: %s" % (board, why)
+                log(why)
+            bad = bad or (kind, why)
+    if bad:
+        print(bad[1])
+        return EXIT[bad[0]]
+    return 0
+
+
+def cmd_boards(client, args):
+    names, why = other_boards(client)
+    if why:
         print(why)
-        return EXIT[kind]
-    for r in d["holds"]:
-        if not isinstance(r, dict) or r.get("kind") not in SOURCES or not isinstance(r.get("key"), str) or not r["key"] or r.get("origin") not in ("api", "file", "resume"):
-            continue   # a row of a shape not named in the contract is not one sala may free
-        if r["origin"] == "resume":
-            continue   # a reboot's resume: never freed from here
-        exp = r.get("expires")
-        print("%s\t%s\t%s\t%s" % (r["kind"], r["key"].replace("\t", " ").replace("\n", " "), r["origin"], int(exp) if isinstance(exp, (int, float)) and not isinstance(exp, bool) else "-"))
+        return 2
+    for n in names:
+        print(n)
     return 0
 
 
@@ -452,8 +524,8 @@ def cmd_waiting(client, args):
     return 1 if answered or not OWN_BOARD else 2
 
 
-VERBS = {"hold": cmd_hold, "release": cmd_release, "holds": cmd_holds, "waiting": cmd_waiting}
-OTHERS = ("hold", "release", "waiting")   # `<verb>-others`: the same on the other boards only (lib/common.sh and lib/wrapup.sh, for the own board they keep in files)
+VERBS = {"hold": cmd_hold, "release": cmd_release, "holds": cmd_holds, "waiting": cmd_waiting, "rename": cmd_rename, "boards": cmd_boards}
+OTHERS = ("hold", "release", "waiting", "holds", "rename")   # `<verb>-others`: the same on the other boards only (lib/common.sh and lib/wrapup.sh, for the own board they keep in files)
 
 
 def main(argv):
@@ -470,7 +542,7 @@ def main(argv):
         OWN_BOARD = False
         argv = [verb[:-7]] + argv[1:]
     if not argv or argv[0] not in VERBS:
-        print("usage: inboxhold.py mode | has-others | hold MINUTES KEY… | release KEY… | holds | waiting NAME UUID | hold-others … | release-others … | waiting-others …   (lib/inboxhold.py's header)", file=sys.stderr)
+        print("usage: inboxhold.py mode | has-others | hold MINUTES KEY… | release KEY… | holds | waiting NAME UUID | holds | rename OLD NEW | boards | hold-others … | release-others … | waiting-others … | holds-others | rename-others OLD NEW   (lib/inboxhold.py's header)", file=sys.stderr)
         return 2
     try:
         return VERBS[argv[0]](client, argv[1:])
