@@ -13,6 +13,7 @@ All names and words are invented. Each test writes under its own tmp_path."""
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pytest
 
@@ -52,6 +53,8 @@ def breaking(monkeypatch, fn: str, exc) -> Boom:
 
 
 def ids(root) -> dict:
+    if not Path(root).is_dir():      # a state dir that was never made holds no row; LG.rows refuses a path that is not a directory
+        return {}
     return {r["id"]: (r["state"], r["why"]) for r in LG.rows(root, now_ms(), zone=TZ.zone())}
 
 
