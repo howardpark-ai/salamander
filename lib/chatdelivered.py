@@ -164,7 +164,7 @@ def states(ids, transcript, drawn_paths, zone, note=sys.stderr, held_dir=None):
         if w is None:
             continue
         o = out[i]
-        if i not in walk.replied:
+        if i not in walk.replied and w["id"] not in ends:     # the strip's own rule: a launch ends on a reply naming the id or on a later native message from the peer (stripfacts)
             o["state"] = "waiting"
             continue
         o["state"] = "answered"

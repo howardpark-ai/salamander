@@ -78,23 +78,57 @@ def visible(facts: dict) -> dict:
     return out
 
 
+WATCH_MAX = 20            # the board items the strip asks the item reader to follow at once (requestitems.RequestItemsCache.watch)
+
+
+def closed_ends(facts: dict, done: dict, now: float) -> list[dict]:
+    """The ends the board gives a message launch that names board items: every item it names is done on the board (`done`: item `board#N`, lowercased -> the
+    time it closed, None when that is not known), and closed no earlier than the launch (a message that names an old, long closed item is not ended by it).
+    The end has no turn: it ends the launch and digests nothing."""
+    out = []
+    for w in facts.get("launched", []):
+        refs = SP.named_items(w.get("text", "")) if w.get("kind") == "message" else []
+        if not refs or not all(r in done for r in refs):
+            continue
+        at = [done[r] for r in refs]
+        if any(a is not None and a < w.get("ts", 0) for a in at):
+            continue
+        out.append({"id": w["id"], "ts": min(now, max([a for a in at if a is not None] + [w.get("ts", 0)])), "turn": None, "status": "done"})
+    return out
+
+
+def watch_refs(facts: dict) -> list[str]:
+    """The board items the open launches of the facts name or made, newest first, at most WATCH_MAX: the items whose state the strip needs from the board (a create
+    the session made with a mover, the items a message names). A launch that already has an end is left out."""
+    ended = {e.get("id") for e in facts.get("ends", [])}
+    out: list[str] = []
+    for w in sorted(facts.get("launched", []), key=lambda w: -w.get("ts", 0)):
+        if w.get("id") in ended:
+            continue
+        for r in [f'create:{w["ref"]}'] if w.get("kind") == "create" and w.get("ref") else SP.named_items(w.get("text", "")) if w.get("kind") == "message" else []:
+            if r not in out:
+                out.append(r)
+    return out[:WATCH_MAX]
+
+
 def shape(r: SP.Row) -> dict:
     return {"text": r.text, "state": r.state, "why": r.why, **({"at": int(r.since)} if r.since else {}), **({"sent": int(r.sent)} if r.sent else {}), **({"replied": True} if r.replied else {}),
             **({"reply_head": r.reply_head} if r.reply_head else {}), **({"due_handoff": True} if r.due_handoff else {}),
             **({"answer": r.answer} if r.state == SP.ANSWER_READY and r.answer else {})}
 
 
-def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock) -> tuple[list[dict], frozenset, list, dict] | None:
-    """(the shaped rows, the uuids of the replies of its ready rows, each row's hand-off message ids as (ids, only), the reply status of each message id) for chat session `sess`, or None when anything failed (logged at most once a minute).
+def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None, facts_lock, done: dict | None = None) -> tuple[list[dict], frozenset, list, dict, list] | None:
+    """(the shaped rows, the uuids of the replies of its ready rows, each row's hand-off message ids as (ids, only), the reply status of each message id, the board items to follow) for chat session `sess`, or None when anything failed (logged at most once a minute).
+    `done`: the items the board says are done (`closed_ends`), {`board#N` lowercased: when it closed or None}.
     The result is memoised in `cache` (the module text, THE MEMO); a caller copies a row before it edits it."""
     try:
         if state_dir is None:
             return None        # no drawn-state record to read: no rows
         if sess is None:
-            return [], frozenset(), [], {}
+            return [], frozenset(), [], {}, []
         path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
         if path is None:
-            return [], frozenset(), [], {}
+            return [], frozenset(), [], {}, []
         fc = cache if facts_cache is None else facts_cache
         shared = facts_cache is not None
         with (facts_lock if facts_lock is not None else contextlib.nullcontext()):
@@ -102,9 +136,11 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
             t, d = fc.get(("t", str(path))), fc.get("drawn-strip" if shared else "drawn")
         gone_stamp, gone = CS.read(state_dir)      # the replies a click on their ready row superseded: their rows are closed (stripproject._row)
         facts["superseded"] = gone
-        key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET), gone_stamp)
+        done = done or {}
+        key = (str(path), t[:2] if t else None, d[0] if d else None, facts["session"]["state"], int(now // BUCKET), gone_stamp, frozenset(done.items()))
         memo = cache.setdefault("memo", {})
         if key not in memo:
+            facts = {**facts, "ends": facts["ends"] + closed_ends(facts, done, now)} if done else facts
             projected = SP.project(visible(facts), now)
             kept = [r for r in reversed(projected) if not r.answered]       # newest first, all of them: panelrows puts the items beside them and caps once
             out = [shape(r) for r in kept]
@@ -112,9 +148,9 @@ def _read(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: d
             owed = frozenset(r.answer for r in PR.newest(list(reversed(projected)), key=lambda r: r.sent or 0) if r.state in (SP.DELIVER_NOW, SP.ANSWER_READY) and r.answer)
             while len(memo) >= MEMO_ENTRIES:
                 del memo[next(iter(memo))]
-            memo[key] = (out, owed, links, SP.reply_status(facts, now))
-        out, owed, links, replied = memo[key]
-        return [dict(r) for r in out], owed, links, replied
+            memo[key] = (out, owed, links, SP.reply_status(facts, now), watch_refs(visible(facts)))
+        out, owed, links, replied, watch = memo[key]
+        return [dict(r) for r in out], owed, links, replied, watch
     except Exception as ex:
         if now - cache.get("logged", float("-inf")) >= LOG_EVERY or now < cache.get("logged", float("-inf")):
             cache["logged"] = now
@@ -131,11 +167,12 @@ def rows(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: di
     return None if got is None else PR.compute(got[0], got[2], None)
 
 
-def linked(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> tuple[list[dict], list] | None:
+def linked(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None, done: dict | None = None) -> tuple[list[dict], list, list[str]] | None:
     """The lines, newest first and not capped, with what panelrows needs to put the board's items beside them: (the lines, each one's hand-off message ids as
-    (ids, only)); None when the read failed."""
-    got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock)
-    return None if got is None else (got[0], got[2])
+    (ids, only), the board items the open launches name or made: the ones whose state the caller asks the board for); None when the read failed. `done`: the items
+    the board says are done, which end a message that names them (`closed_ends`)."""
+    got = _read(sess, projects_dir, state_dir, now, cache, facts_cache, facts_lock, done)
+    return None if got is None else (got[0], got[2], got[4])
 
 
 def replies(sess, projects_dir: Path, state_dir: Path | None, now: float, cache: dict, facts_cache: dict | None = None, facts_lock=None) -> dict | None:

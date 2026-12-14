@@ -7,7 +7,11 @@ the transcript (stripproject's life, the answered ones already left out), `links
 the board items requestitems.parse gives (the ones a hand-off message filed on the board, which only a request of the owner's files: reports, fyi and
 questions file none), or None when the board was not read (then the list is the lines alone).
 
-An item that is not done is a "working" row: text (the item's subject), `mover` (who holds it), `progress` (its newest step line, left out when there is none),
+An item that is not done and not parked is a "working" row. A parked item is one the board lists as waiting (on news only the person relays, an until date) or as
+the owner's move (its `phase` is "waiting" or "your-move", requestitems.py): its mover has nothing left to do, so it is no row, nor is it work that keeps an answered line.
+A session that took a request as a board item of its own (a create with a mover) is a line whose message id is `create:board#n`, and the item the reader follows for
+it (requestitems.py `watch`) carries the same key: the item's row stands in for the line while the item is worked, and the line goes when it is done or parked. A line of
+a create whose item is not read yet stays. The item row is: text (the item's subject), `mover` (who holds it), `progress` (its newest step line, left out when there is none),
 `sent` (when it was asked), `at` (when its progress was written, else when it was asked) and `item` {id, url} (and `ref`, for an item of another board). A
 done item is no row. It is still read, for one thing: it tells that a message of the transcript has its item, so that line does not stand for work that is over.
 
@@ -28,6 +32,7 @@ from __future__ import annotations
 from . import itemref as IR
 from . import stripproject as SP
 
+PARKED = ("waiting", "your-move")     # the board's own lists an open item is in when it is not being worked: it waits on news or on a decision (requestitems.py `phase`)
 ROWS_MAX = 8        # the panel shows at most this many rows, newest first (by his message's time)
 
 
@@ -36,8 +41,13 @@ def newest(rows: list, key=lambda r: r.get("sent") or 0) -> list:
     return sorted(rows, key=lambda r: -key(r))[:ROWS_MAX]
 
 
-def _row(it: dict) -> dict:
-    sent = it.get("asked_at")
+def parked(it: dict) -> bool:
+    """Whether an open item is not being worked: the board lists it as waiting, or as the owner's move (its `phase`; an item whose phase was not read is worked)."""
+    return it.get("phase") in PARKED
+
+
+def _row(it: dict, asked: float | None = None) -> dict:
+    sent = it.get("asked_at") or asked
     at = it.get("progress_at") or sent
     note = it.get("progress")
     return {"text": it["title"], "state": SP.WORKING, "why": "", **({"at": int(at)} if at else {}), **({"sent": int(sent)} if sent else {}),
@@ -50,26 +60,29 @@ def compute(lines: list[dict], links: list, items: list[dict] | None) -> list[di
     if items is None:
         return newest(lines)
     have = {it["message_id"] for it in items if it.get("message_id")}
-    opened = {it["message_id"] for it in items if it.get("message_id") and it["state"] != "done"}
+    opened = {it["message_id"] for it in items if it.get("message_id") and it["state"] != "done" and not parked(it)}
     kept: list[dict] = []
+    asked: dict[str, float] = {}    # a message id (or create key) -> when the person sent the line that holds it: the time of an item row that has none of its own
     shadowed: set[str] = set()      # the message ids of a line that stays: its item is not drawn beside it
     for i, row in enumerate(lines):
         ids, only = links[i] if i < len(links) else ((), False)
         hit = have.intersection(ids)
+        for k in ids:
+            asked.setdefault(k, row.get("sent"))
         if hit and only and have.issuperset(ids):
             continue                # every message of the line has an item: the items' rows stand in for it (a done one is none)
-        if only and ids and row.get("replied") and not opened.intersection(ids):
-            continue                # answered, nothing open behind it: the work it was shown for is over
+        if only and ids and row.get("replied") and not opened.intersection(ids) and have.issuperset(k for k in ids if k.startswith("create:")):
+            continue                # answered, nothing open behind it: the work it was shown for is over (a create whose item is not read yet is open: its item is not known)
         shadowed |= hit
         kept.append(row)
     drawn: set[str] = set()         # the message ids of the item rows so far: one message filed on two boards is one row
     for it in items:
-        if it["state"] == "done":
+        if it["state"] == "done" or parked(it) or it.get("quiet"):
             continue
         mid = it.get("message_id")
         if mid and (mid in shadowed or mid in drawn):
             continue
-        kept.append(_row(it))
+        kept.append(_row(it, asked.get(mid) if mid else None))
         if mid:
             drawn.add(mid)
     return newest(kept)

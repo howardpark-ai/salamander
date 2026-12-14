@@ -10,8 +10,8 @@ moments. Missing keys read as empty.
                                                    both in the outbox and in the transcript carries one id); the earliest copy wins. `turn` is the turn the
                                                    message starts (default: its id); two messages may share a turn. `sala: true` marks a line sala sent or
                                                    injected (a ready tap, an auto send): it is not his and makes no row.
-  launched  list of {id, ts, turn, kind, item?}    work launched in a turn: `id` is the tool_use id; `kind` is "agent", "bash" or "message" (a stackshot
-                                                   message to a peer). `item` is the board item a message names (truthy): its result travels with the item, so
+  launched  list of {id, ts, turn, kind, item?}    work launched in a turn: `id` is the tool_use id; `kind` is "agent", "bash", "message" (a stackshot
+                                                   message to a peer) or "create" (a board item the session made with a mover: the request is open while the item is). `item` is the board item a message names (truthy): its result travels with the item, so
                                                    it is not work for a row. `text` (optional) is the message's text; one that names a board item (ITEM_RE)
                                                    counts as `item`, unless it quotes his message of the turn (counts_as_work).
   ends      list of {id, ts, status, turn, waiting?} how a launched work ended: `id` is the task-notification tool-use-id (or the id of the message a peer
@@ -73,6 +73,7 @@ ITEM_RE = re.compile(r"\b[A-Za-z][a-z-]{2,}#\d+\b")   # a board item: a board na
 NOT_ITEMS = frozenset({"issue", "issues", "pull", "pulls", "bug", "bugs", "ticket", "tickets"})   # words for a thing that take a number: `issue#4` is no board item
 
 OPEN, WORKING, DELIVER_NOW, ANSWER_READY, STUCK = "open", "working", "deliver-now", "answer-ready", "stuck"
+HANDOFF_KINDS = ("message", "create")     # the launches a board item can stand in for: a stackshot message, and a create the session made as an item (it carries `ids`)
 PASSED = "passed"                # only inside `_row` and `project`: no row is ever returned in it
 BAD_ENDS = ("failed", "stopped")
 
@@ -95,9 +96,14 @@ class Row:
     only_handoffs: bool = False  # every work of the row is such a message
 
 
+def named_items(text: str) -> list[str]:
+    """The board items a text names, lowercased `board#N`, each once, in the order named."""
+    return list(dict.fromkeys(m.group().lower() for m in ITEM_RE.finditer(text or "") if m.group().partition("#")[0].lower() not in NOT_ITEMS))
+
+
 def names_item(text: str) -> bool:
     """Does a stackshot message's text name a board item such as `demo#12`."""
-    return any(m.group().partition("#")[0].lower() not in NOT_ITEMS for m in ITEM_RE.finditer(text or ""))
+    return bool(named_items(text))
 
 
 def _norm(text: str) -> str:
@@ -229,8 +235,8 @@ def project(facts: dict, now: float) -> list[Row]:
             row = replace(row, answered=not _still_running(m.get("turn") or m.get("id"), work_of, ends))
         text = _cut(m.get("text") or "")      # only for a row that is drawn: most messages of a day are closed and gone
         if text:
-            rows.append(replace(row, text=text, sent=m.get("ts"), handoffs=tuple(dict.fromkeys(i for w in work if w.get("kind") == "message" for i in w.get("ids") or ())),
-                                only_handoffs=all(w.get("kind") == "message" for w in work)))
+            rows.append(replace(row, text=text, sent=m.get("ts"), handoffs=tuple(dict.fromkeys(i for w in work if w.get("kind") in HANDOFF_KINDS for i in w.get("ids") or ())),
+                                only_handoffs=all(w.get("kind") in HANDOFF_KINDS for w in work)))
     return rows
 
 

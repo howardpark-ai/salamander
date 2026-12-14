@@ -15,9 +15,9 @@ What each fact is, in the session's transcript (each rule was checked against re
               `stackshot_message`), or a tool named for it -> "message", with `text` the text it sends
             Monitor is left out: its notices are events of a watch, not an end of work.
   created   a board item the session made: a stackshot create, found like a message (`portal_codemode_execute` whose code calls `stackshot_create`, or a tool
-            named `...stackshot__create`), whose tool result says `created [name#N](...)` (plain text, or the Portal's JSON `{"result": "created ..."}`). A result
+            named `...stackshot__create`), whose tool result says `created [name#N](...)` (plain text, or the Portal's JSON `{"result": "created ..."}` or `{"create": "created ..."}`). A result
             that starts with Refused or Error, or none, makes nothing. {id: the call's tool_use id, ts and turn of the call, board: the `board:` argument of the
-            call (else the name in the result), item: N}. A fact beside the others, not a launch: it is no work and opens no row.
+            call (else the name in the result), item: N}. A fact beside the others; with a `mover` it also gives a "create" launch (see ends).
   ends      a task notice (a user line of origin task-notification, or a queued_command attachment of commandMode task-notification): `tool-use-id` is the end's
             id, `status` completed -> done, killed -> stopped, anything else (failed and the rest) -> failed. A notice with no tool-use-id takes the launch its
             `task-id` was paired with (by an earlier notice that carried both, or by the launch's own result, `agentId: ...`), and is dropped when none is known
@@ -26,6 +26,10 @@ What each fact is, in the session's transcript (each rule was checked against re
             tool_use_id names the launch), and a peer line whose FIRST line (the header) ends ` · re m-xxxxxxxx` is the reply to it. A launch whose messages
             all have such a reply ends at the last of them, status done. A message with no id in its result, or a reply with no `re` (a header from before the
             ids, one the router dropped it from, or a held line, which carries none), ends nothing: stackshot's old sender-and-window pairing is not repeated here.
+            Two more ends of a message launch: a LATER native cross-session message (`<cross-session-message from-name="X">`) from the peer it was sent to
+            (`to:` of the call), and a later notice (native, board or other source) that `name#N` "was completed/closed/superseded" for every item the message
+            text names. The earliest end wins. A create with a `mover:` is a "create" launch (`ref` the item) that ends on such a notice for its item; the board's
+            state of the item ends or hides it in stripsource/panelrows.
   replies   an assistant line of the session's own model that is a final reply by chatturns.reply_of (strict): uuid, time, turn, and `void: true` when it
             has no words to draw (empty, or the stub chatkeep.is_stub names), or when a Stop hook refused it (chatkeep.is_refusal: the feedback line, or a
             `stop_hook_summary` with a non-empty `hookErrors`, comes right after it in its turn, and the chat drops such a reply for good): it is no answer,
@@ -57,6 +61,7 @@ from pathlib import Path
 
 from . import chatrendered as CR
 from . import chatturns as CT
+from . import stripproject as SP
 
 DAY = 24 * 3600.0
 WAITING = "is waiting on its own background work"
@@ -71,8 +76,11 @@ _MSG_ID_OF_RESULT = re.compile(r"message id (m-[0-9a-f]{8})\b")      # no `\b` b
 _AGENT_ID = re.compile(r"\bagentId:\s*([\w-]+)")      # a background launch's tool result names the agent's task id
 TASKS_KEPT = 512                # task id -> launch id pairs a walk keeps (the oldest go first)
 _REPLY_HEADER = re.compile(r"\s·\sre\s(m-[0-9a-f]{8})\s*$")
-_CREATED = re.compile(r'\A\s*(?:\{\s*"result"\s*:\s*")?created\s+\[([A-Za-z][\w-]*)#(\d+)\]')
+_CREATED = re.compile(r'\A\s*(?:\{\s*"(?:result|create)"\s*:\s*")?created\s+\[([A-Za-z][\w-]*)#(\d+)\]')
 _BOARD_ARG = re.compile(r'\bboard\s*:\s*["\']([\w-]+)["\']')
+_MOVER_ARG = re.compile(r'["\']?\bmover["\']?\s*:\s*["\']([^"\'\s][^"\']*)["\']')
+_TO_ARG = re.compile(r'["\']?\bto["\']?\s*:\s*["\']([\w.-]+)["\']')
+_DONE_NOTICE = re.compile(r"\b([A-Za-z][\w-]{2,}#\d+)\s+(?:was|has been|is)\s+(?:completed|closed|superseded|dropped)\b", re.I)    # `demo#12 was completed`: a notice that an item is over
 _TEXT_ARG = re.compile(r'\btext\s*:\s*"((?:[^"\\]|\\.)*)"')
 
 
@@ -97,15 +105,22 @@ def _message_text(name: str, inp: dict) -> str | None:
     return None
 
 
-def _create_board(name: str, inp: dict) -> str | None:
-    """The board a stackshot create call names ("" when it names none), or None when the call is no create. Found by the call's text, as `_message_text` does."""
+def _recipient(code: str) -> str:
+    """The `to` a stackshot message call names, lowercased ("" when it names none, or more than a name)."""
+    m = _TO_ARG.search(code)
+    return m.group(1).lower() if m else ""
+
+
+def _create_call(name: str, inp: dict) -> tuple[str, str] | None:
+    """(the board a stackshot create call names ("" when it names none), its `mover` ("" when it names none: then the item is no work the agent took)), or None when the call
+    is no create. Found by the call's text, as `_message_text` does."""
     code = inp.get("code")
     if isinstance(code, str) and "stackshot_create" in code:
-        m = _BOARD_ARG.search(code)
-        return m.group(1) if m else ""
+        b, mv = _BOARD_ARG.search(code), _MOVER_ARG.search(code)
+        return (b.group(1) if b else ""), (mv.group(1).strip() if mv else "")
     if name.endswith(("stackshot__create", "Stackshot__create")):
-        b = inp.get("board")
-        return b if isinstance(b, str) else ""
+        b, mv = inp.get("board"), inp.get("mover")
+        return (b if isinstance(b, str) else ""), (mv.strip() if isinstance(mv, str) else "")
     return None
 
 
@@ -120,7 +135,9 @@ def _launches(d: dict, turn: str | None, ts: float) -> list[dict]:
         row = {"id": b["id"], "ts": ts, "turn": turn}
         text = _message_text(name, inp)
         if text is not None:
-            out.append({**row, "kind": "message", "text": text})
+            code = inp.get("code")
+            to = _recipient(code) if isinstance(code, str) else (inp["to"].strip().lower() if isinstance(inp.get("to"), str) else "")
+            out.append({**row, "kind": "message", "text": text, **({"to": to} if to else {})})
         elif name in ("Agent", "Task") and _background(inp.get("run_in_background")):
             out.append({**row, "kind": "agent"})
         elif name == "Bash" and _background(inp.get("run_in_background")):
@@ -177,6 +194,28 @@ def _message_ends(launches: list[dict], sent: dict[str, list[str]], replied: dic
     return out
 
 
+def _native_ends(launches: list[dict], peers: dict[str, list[tuple[float, str | None]]], closed: dict[str, list[tuple[float, str | None]]]) -> list[dict]:
+    """The ends a native message gives a message launch (no `re m-...` header needed): a later cross-session message from the peer the launch was sent to (`peers`:
+    the sender's name, lowercased -> [(time, turn)] in file order), or, when the launch's text names board items, a later notice that every one of them was completed,
+    closed or superseded (`closed`: item `board#N`, lowercased -> [(time, turn)]). The first such line ends it, status done."""
+    out = []
+    for w in launches:
+        if w["kind"] != "message":
+            continue
+        found = []
+        hit = next(((t, turn) for t, turn in peers.get(w.get("to", ""), ()) if t >= w["ts"]), None) if w.get("to") else None
+        if hit is not None:
+            found.append(hit)
+        refs = SP.named_items(w.get("text", ""))
+        marks = [next(((t, turn) for t, turn in closed.get(r, ()) if t >= w["ts"]), None) for r in refs]
+        if refs and all(m is not None for m in marks):
+            found.append(max(marks, key=lambda m: m[0]))
+        if found:
+            ts, turn = min(found, key=lambda m: m[0])
+            out.append({"id": w["id"], "ts": ts, "turn": turn, "status": "done"})
+    return out
+
+
 def _remember(tasks: dict[str, str], task: str, ident: str) -> None:
     """Pair a task id with its launch id, the newest last, at most TASKS_KEPT."""
     if task and ident:
@@ -209,7 +248,9 @@ class _Walk:
 
     def __init__(self, turns: bool = False) -> None:
         self.f: dict = {"messages": [], "launched": [], "ends": [], "replies": [], "created": []}
-        self.creating: dict[str, tuple[float, str | None, str]] = {}   # create call id -> (its time, its turn, its `board:` argument), until its result lands
+        self.creating: dict[str, tuple[float, str | None, str, str]] = {}   # create call id -> (its time, its turn, its `board:` argument, its `mover:`), until its result lands
+        self.peers: dict[str, list[tuple[float, str | None]]] = {}    # a native cross-session message's sender (lowercased) -> [(time, turn)]: the end of a handoff sent to that peer
+        self.closed: dict[str, list[tuple[float, str | None]]] = {}   # item `board#N` (lowercased) -> [(time, turn)] of the notices that said it was completed, closed or superseded
         self.tb = CT.TurnBuilder(True) if turns else None      # the turns of the same lines (chatcausal.py), fed on with the walk: no second read
         self.floor: int | None = None                           # the least start of a turn so far (ms), None before one with a time
         self.cur: str | None = None          # the turn the next line belongs to
@@ -243,9 +284,9 @@ class _Walk:
                 content = d["message"].get("content") if isinstance(d.get("message"), dict) else None
                 for b in content if isinstance(content, list) else ():
                     if isinstance(b, dict) and b.get("type") == "tool_use" and isinstance(b.get("id"), str):
-                        board = _create_board(str(b.get("name") or ""), b.get("input") if isinstance(b.get("input"), dict) else {})
-                        if board is not None:
-                            self.creating[b["id"]] = (ms / 1000, self.cur, board)
+                        made = _create_call(str(b.get("name") or ""), b.get("input") if isinstance(b.get("input"), dict) else {})
+                        if made is not None:
+                            self.creating[b["id"]] = (ms / 1000, self.cur, *made)
                 r = CT.reply_of(d, True)
                 if r is not None and r["uuid"] and r["ts"] is not None:
                     from . import chatkeep as CK     # here, not at the top: chatkeep imports the chat page, which imports stripsource and this module
@@ -265,7 +306,7 @@ class _Walk:
                     made = self.creating.pop(k, None)
                     m = _CREATED.match(c) if made is not None else None
                     if m:
-                        f["created"].append({"id": k, "ts": made[0], "turn": made[1], "board": made[2] or m.group(1), "item": int(m.group(2))})
+                        f["created"].append({"id": k, "ts": made[0], "turn": made[1], "board": made[2] or m.group(1), "item": int(m.group(2)), **({"mover": made[3]} if made[3] else {})})
             e = CT.classify_user(d)
             if e is None or not e["uuid"] or e["ts"] is None:
                 continue
@@ -288,6 +329,19 @@ class _Walk:
                 rid = _reply_to(e["text"])
                 if rid:
                     replied.setdefault(rid, (ts, self.cur))
+                self._native(e, ts)
+
+    def _native(self, e: dict, ts: float) -> None:
+        """Keep what a native cross-session message (`<cross-session-message from-name="...">`) or a board notice says that ends a handoff: who wrote (a peer's note), and
+        which items it says are over (`_DONE_NOTICE`)."""
+        text = e["text"]
+        m = CT._TAG_FROM_NAME.search(text) if "<cross-session-message" in text else None
+        who = m.group(1).strip().lower() if m else ""
+        if who and who not in ("stackshot", "sala"):
+            self.peers.setdefault(who, []).append((ts, self.cur))
+        if e["src"]["kind"] in ("session", "board", "other"):
+            for r in _DONE_NOTICE.findall(text):
+                self.closed.setdefault(r.lower(), []).append((ts, self.cur))
 
     def turns(self) -> tuple[list, int | None]:
         """(a copy of the turn list, the least start of a turn with a time): the kept builder's, or ([], None) for a walk that keeps none."""
@@ -296,7 +350,14 @@ class _Walk:
     def facts(self) -> dict:
         # a message launch carries the message ids its result named: the panel draws a row for a message only when it has them (stripsource.visible)
         launched = [({**w, "ids": list(self.sent[w["id"]])} if w["kind"] == "message" and self.sent.get(w["id"]) else w) for w in self.f["launched"]]
-        return {"messages": list(self.f["messages"]), "launched": launched, "ends": self.f["ends"] + _message_ends(launched, self.sent, self.replied),
+        # a create the session made with a mover is work it took as an item: a launch whose end is the item's (panelrows.py reads the board; a notice in the transcript ends it too)
+        made = [{"id": c["id"], "ts": c["ts"], "turn": c["turn"], "kind": "create", "ref": f'{c["board"]}#{c["item"]}'.lower(), "ids": [f'create:{c["board"]}#{c["item"]}'.lower()]}
+                for c in self.f["created"] if c.get("mover")]
+        firsts = [(w, next(((t, turn) for t, turn in self.closed.get(w["ref"], ()) if t >= w["ts"]), None)) for w in made]
+        made_ends = [{"id": w["id"], "ts": hit[0], "turn": hit[1], "status": "done"} for w, hit in firsts if hit is not None]
+        launched = launched + made
+        return {"messages": list(self.f["messages"]), "launched": launched,
+                "ends": self.f["ends"] + _message_ends(launched, self.sent, self.replied) + _native_ends(launched, self.peers, self.closed) + made_ends,
                 "replies": [dict(r) for r in self.f["replies"]], "created": list(self.f["created"]),
                 "replied": [{"id": i, "ts": t, "turn": turn} for i, (t, turn) in self.replied.items()]}     # copies: a later refusal marks the walk's own reply void, not a snapshot already returned
 
