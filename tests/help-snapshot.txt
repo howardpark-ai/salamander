@@ -204,6 +204,8 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander job set-alert NAME [--checkout DIR] [--quiet]   a failed run reaches stackshot and the next success closes it (lib/jobalert.py, docs/units.md): writes
                                      OnFailure=sala-job-failed@%n.service and ExecStopPost=… job alert ok %n into the job's service file in git (`job add` writes them into every
                                      new one) and prints what to commit; `job alert failed|ok UNIT` is what those lines run (client.py job-failed / job-ok, fails soft)
+  salamander job check-alerts [--quiet]   offline, no post: each job's failure-alert route (its X-Project= through SALA_UNIT_PROJECT_MAP, the project page and the front or builder
+                                     agent that take it, or SALA_JOB_ALERT_FALLBACK's page); lists the jobs with no route and exits 1 (lib/jobalert.py, docs/units.md)
   salamander bg-agents [--dry-run | --status | --reset <project key> [--dry-run]]
                                      the fleet job that gives a project a background (engineer) agent when stackshot says it wants one (lib/bgagents.sh,
                                      lib/bgagents.py, docs/bg-agents.md): off unless SALA_BGAGENTS=on; reads `client.py background-wanted`, takes AT MOST ONE project a run
@@ -222,6 +224,7 @@ and CLI updates, resumed by transcript UUID, reachable from Remote Control.
   salamander ci-poll           the resident CI-run poller (sala-cipoll.service): one conditional `gh api -i` read of each repo in ~/.config/salamander/ci-repos
                                      (the tracked lib/ci-repos lists none) every SALA_CIPOLL_INTERVAL s (60), one atomic file per repo under ~/.local/state/salamander/ci-runs/;
                                      a run queued over 30 min with no jobs is flagged once to the inbox of the repo's builder (the repo table of `sala job`); it changes nothing on GitHub
+                                     for a repo in ~/.config/salamander/ci-notify-repos (off by default) a failed run, the newest of its workflow on the default branch and finished in the last 24 h, is told once the same way
   salamander codex-review <owner/repo> <pr>
                                      a trial: OpenAI's Codex CLI reviews the PR's diff read-only and the review is posted as a comment on it (lib/codex-review.sh,
                                      lib/codex-review.py, docs/codex-review.md). Only the two repos it names; one review per head sha; a review passes the public scan
@@ -452,6 +455,7 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
        sala job relink NAME
        sala job check [--post] [--quiet]
        sala job set-alert NAME [--checkout DIR] [--quiet]
+       sala job check-alerts [--quiet]
        sala job alert failed|ok|retry UNIT
        sala job alert sweep
 
@@ -484,6 +488,9 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           ExecStopPost=-%h/salamander/bin/salamander job alert ok %n into [Service] of an existing job's service file in git (`add` writes both into every
           new job), and prints what to commit like set-project (--checkout, --quiet, system scope, a template-rendered unit refused). The template
           unit systemd/sala-job-failed@.service must be linked beside the job's unit (install.sh does; docs/units.md).
+  check-alerts  offline, no post: for every job `list` shows, the X-Project= its failure alert would send (SALA_UNIT_PROJECT_MAP applied), the project page that
+          names (or SALA_JOB_ALERT_FALLBACK's page when it names none) and the front or builder agent that takes the item, read from stackshot's project record
+          and roster. Lists the jobs with no route (exit 1; --quiet prints only those); exit 2 when the record cannot be read.
   alert   what those two lines run, never by hand. A failed job is run once more before it is reported. `alert failed UNIT` (the template) posts
           nothing for the first failure of a user oneshot unit: the marker failed/UNIT in the state folder says `retrying` and a transient timer runs
           `alert retry UNIT` 5 minutes later, which starts the unit only if the marker still says so. A second failure posts
@@ -496,6 +503,9 @@ usage: sala job add NAME --repo REPO --script PATH --schedule SCHEDULE [--schedu
           cannot be read or has a malformed line stops every retry).
           `alert ok UNIT` (after every run) does nothing unless the run succeeded and the marker exists: a `retrying` marker is removed with nothing
           posted; after a posted failure it posts client.py job-ok UNIT HOST TIME and removes the marker.
+          A post that stackshot refuses leaves the marker as `unsent` with the refusal, tells every live session once (sala notice), and is posted again by
+          `alert sweep` an hour after the last try; a success removes an `unsent` marker with nothing posted. A project that is no project page goes to
+          SALA_JOB_ALERT_FALLBACK's page when that is set.
           All fail soft: a client that is missing or refuses is one log line, exit 0, and the job does not fail for it.
 
 ### sala ci-runs --help (exit 0)
@@ -515,6 +525,9 @@ usage: salamander ci-runs <owner/repo> [--sha SHA] [--max-age SECS] [--text]
            the repo's builder, the `builder` of its `github` row in the repo table (~/.config/salamander/unit-repos.tsv); a session that is
            not live gets it later. It changes nothing on GitHub; a repo with no builder is logged once. To find a run older than the 30
            listed, it also reads each such repo's queued runs every SALA_CIPOLL_STUCK_LIST s (300), conditionally.
+           For a repo named in ~/.config/salamander/ci-notify-repos (else lib/ci-notify-repos, which lists none: off by default) it also tells that builder,
+           once a run id, of a failed run: the newest run of a workflow on the repo's default branch, completed with conclusion failure (not cancelled
+           or skipped), finished within the last 24 hours. Nothing goes to the owner; a repo with no builder is logged once.
 
 ### sala codex-review --help (exit 0)
 usage: salamander codex-review <owner/repo> <pr>
