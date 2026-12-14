@@ -138,6 +138,15 @@ def test_a_digesting_reply_that_only_says_there_is_nothing_to_tell_is_not_drawn(
     assert w.texts() == [ASK, "I handed that to an agent.", "Nothing to report yet. Still measuring."]
 
 
+@pytest.mark.parametrize("text", ["[answer]\n\nWrite-up: Wrote the plan.\nBoard:\n- ops#4: no change, reason", "[pre-answer]\n\nWrite-up: none, nothing new\nBoard: no change, not touched"])
+def test_a_digesting_reply_that_is_only_the_label_and_the_footer_is_not_drawn_and_one_with_words_is(w, monkeypatch, text):
+    w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say(text)))
+    assert w.texts() == [ASK, "I handed that to an agent."]
+    assert not CC.CK.is_stub(CC.CT.unlabeled(text))         # not the stub: the empty-body rule is what keeps it back
+    w.lines(*handed_over(), task("n1", 20), assistant("r1", 21, say("[answer]\nThe agent found a slow test.\n\nWrite-up: Wrote the plan.\nBoard: no change, reason")))
+    assert [t.split("\n")[0] for t in w.texts()] == [ASK, "I handed that to an agent.", "The agent found a slow test."]
+
+
 def test_a_peer_reply_that_ends_the_owners_message_draws(w, monkeypatch):
     w.lines(user("h1", 0, "ask the peer"),
             assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code=CODE), "tool_use"),

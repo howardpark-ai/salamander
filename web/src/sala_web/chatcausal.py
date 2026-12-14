@@ -93,7 +93,7 @@ def _class_fn(facts: dict):
 def _candidates(t: CT.Turn, end: float) -> frozenset:
     """The uuids of the replies of turn `t` written at or after `end` (epoch seconds) that have words to draw (a stub, "nothing to say", draws nothing)."""
     return frozenset(r["uuid"] for r in t.replies
-                     if r.get("text") and r.get("uuid") and isinstance(r.get("ts"), int) and r["ts"] / 1000 >= end and not CK.is_stub(CT.unlabeled(r["text"])))
+                     if r.get("text") and r.get("uuid") and isinstance(r.get("ts"), int) and r["ts"] / 1000 >= end and not CK.is_void(r["text"], t.by))
 
 
 def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None, superseded: frozenset = frozenset()) -> tuple[frozenset, list]:
@@ -132,7 +132,7 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
         if end is None:           # a turn that digests no row: only its marked replies are the rule's (a scheduled turn draws whole, with no gate)
             if t.scheduled:
                 continue
-            got = frozenset(r["uuid"] for r in t.replies if r.get("uuid") and r.get("text") and not CK.is_stub(CT.unlabeled(r["text"]))
+            got = frozenset(r["uuid"] for r in t.replies if r.get("uuid") and r.get("text") and not CK.is_void(r["text"], t.by)
                             and CT.says(mark, CT.unlabeled(r["text"])))
         else:
             got = _candidates(t, end)
@@ -177,7 +177,7 @@ def drawable_from(turns: list, owner: str, out: frozenset) -> frozenset:
     for t in turns:
         for r in t.replies:
             uuid, text = r.get("uuid"), r.get("text")
-            if not uuid or not text or CK.is_stub(CT.unlabeled(text)):
+            if not uuid or not text or CK.is_void(text, t.by):
                 continue
             said = CT.unlabeled(text)
             if t.by == "human" or t.scheduled or CT.says(mark, said, uuid, out):
