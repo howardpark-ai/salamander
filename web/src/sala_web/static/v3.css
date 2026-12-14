@@ -12,3 +12,5 @@ html[data-ui="v3"] #v3-side-foot .v3-version {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
+/* the app's version (v3.js), under the sala version and without a second rule line */
+html[data-ui="v3"] #sidebar #v3-side-foot .v3-version.v3-app-version { order: 100; margin-top: 0; padding: 2px 12px 0; border-top: 0; }
