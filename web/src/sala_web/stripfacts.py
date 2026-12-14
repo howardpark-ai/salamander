@@ -26,9 +26,12 @@ What each fact is, in the session's transcript (each rule was checked against re
             tool_use_id names the launch), and a peer line whose FIRST line (the header) ends ` · re m-xxxxxxxx` is the reply to it. A launch whose messages
             all have such a reply ends at the last of them, status done. A message with no id in its result, or a reply with no `re` (a header from before the
             ids, one the router dropped it from, or a held line, which carries none), ends nothing: stackshot's old sender-and-window pairing is not repeated here.
-            Two more ends of a message launch: a LATER native cross-session message (`<cross-session-message from-name="X">`) from the peer it was sent to
-            (`to:` of the call), and a later notice (native, board or other source) that `name#N` "was completed/closed/superseded" for every item the message
-            text names. The earliest end wins. A create with a `mover:` is a "create" launch (`ref` the item) that ends on such a notice for its item; the board's
+            Three more ends of a message launch: a LATER native cross-session message (`<cross-session-message from-name="X">`) from the peer it was sent to
+            (`to:` of the call); a later notice (native, board or other source) that `name#N` "was completed/closed/superseded" for every item the message
+            text names; and a later native cross-session message from ANY peer (not stackshot or sala) that relays the result: its text names every board item
+            the launch text names (the launch names at least one) or, when the launch names none, names the addressee `to` as a whole name (no letter, digit,
+            `_` or `-` beside it, any case; `infra-general` is not in `infra-general-2`). The launch told the addressee to answer a third session, who wrote
+            instead. The earliest end wins. A create with a `mover:` is a "create" launch (`ref` the item) that ends on such a notice for its item; the board's
             state of the item ends or hides it in stripsource/panelrows.
   replies   an assistant line of the session's own model that is a final reply by chatturns.reply_of (strict): uuid, time, turn, and `void: true` when it
             has no words to draw (empty, or the stub chatkeep.is_stub names), or when a Stop hook refused it (chatkeep.is_refusal: the feedback line, or a
@@ -74,6 +77,8 @@ _FACT_KEYS = ("messages", "launched", "ends", "replies", "created", "replied")
 _STATUS = {"completed": "done", "killed": "stopped"}
 _MSG_ID_OF_RESULT = re.compile(r"message id (m-[0-9a-f]{8})\b")      # no `\b` before: the Portal's result holds a literal backslash-n right before it, and n and m are both word characters
 _AGENT_ID = re.compile(r"\bagentId:\s*([\w-]+)")      # a background launch's tool result names the agent's task id
+RELAYS_KEPT = 256               # native cross-session messages a walk keeps for the relay end (the oldest go first); each keeps RELAY_TEXT characters
+RELAY_TEXT = 2000
 TASKS_KEPT = 512                # task id -> launch id pairs a walk keeps (the oldest go first)
 _REPLY_HEADER = re.compile(r"\s·\sre\s(m-[0-9a-f]{8})\s*$")
 _CREATED = re.compile(r'\A\s*(?:\{\s*"(?:result|create)"\s*:\s*")?created\s+\[([A-Za-z][\w-]*)#(\d+)\]')
@@ -194,10 +199,29 @@ def _message_ends(launches: list[dict], sent: dict[str, list[str]], replied: dic
     return out
 
 
-def _native_ends(launches: list[dict], peers: dict[str, list[tuple[float, str | None]]], closed: dict[str, list[tuple[float, str | None]]]) -> list[dict]:
+def _names(text: str, name: str) -> bool:
+    """Does the lowercased `text` hold `name` as a whole name: no letter, digit, `_` or `-` right before or after it."""
+    return bool(re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", text))
+
+
+def _relay_hit(w: dict, refs: list[str], relays: list[tuple[float, str | None, frozenset[str], str]]) -> tuple[float, str | None] | None:
+    """The first later cross-session message of any peer that relays the result of launch `w` (`relays`: [(time, turn, items named, lowercased text)] in file order):
+    it names every item the launch text names (`refs`), or, with none named, the addressee as a whole name."""
+    to = (w.get("to") or "").lower()
+    if not refs and not to:
+        return None
+    for t, turn, items, text in relays:
+        if t >= w["ts"] and (all(r in items for r in refs) if refs else _names(text, to)):
+            return t, turn
+    return None
+
+
+def _native_ends(launches: list[dict], peers: dict[str, list[tuple[float, str | None]]], closed: dict[str, list[tuple[float, str | None]]],
+                 relays: list[tuple[float, str | None, frozenset[str], str]] = ()) -> list[dict]:
     """The ends a native message gives a message launch (no `re m-...` header needed): a later cross-session message from the peer the launch was sent to (`peers`:
-    the sender's name, lowercased -> [(time, turn)] in file order), or, when the launch's text names board items, a later notice that every one of them was completed,
-    closed or superseded (`closed`: item `board#N`, lowercased -> [(time, turn)]). The first such line ends it, status done."""
+    the sender's name, lowercased -> [(time, turn)] in file order); a later notice that every item the launch's text names was completed, closed or superseded
+    (`closed`: item `board#N`, lowercased -> [(time, turn)]); a later cross-session message of any peer that relays the result (`_relay_hit`). The first such line
+    ends it, status done."""
     out = []
     for w in launches:
         if w["kind"] != "message":
@@ -207,6 +231,9 @@ def _native_ends(launches: list[dict], peers: dict[str, list[tuple[float, str | 
         if hit is not None:
             found.append(hit)
         refs = SP.named_items(w.get("text", ""))
+        hit = _relay_hit(w, refs, relays)
+        if hit is not None:
+            found.append(hit)
         marks = [next(((t, turn) for t, turn in closed.get(r, ()) if t >= w["ts"]), None) for r in refs]
         if refs and all(m is not None for m in marks):
             found.append(max(marks, key=lambda m: m[0]))
@@ -250,6 +277,7 @@ class _Walk:
         self.f: dict = {"messages": [], "launched": [], "ends": [], "replies": [], "created": []}
         self.creating: dict[str, tuple[float, str | None, str, str]] = {}   # create call id -> (its time, its turn, its `board:` argument, its `mover:`), until its result lands
         self.peers: dict[str, list[tuple[float, str | None]]] = {}    # a native cross-session message's sender (lowercased) -> [(time, turn)]: the end of a handoff sent to that peer
+        self.relays: list[tuple[float, str | None, frozenset[str], str]] = []   # a native cross-session message of a peer: (time, turn, the items it names, its lowercased text up to RELAY_TEXT), at most RELAYS_KEPT
         self.closed: dict[str, list[tuple[float, str | None]]] = {}   # item `board#N` (lowercased) -> [(time, turn)] of the notices that said it was completed, closed or superseded
         self.tb = CT.TurnBuilder(True) if turns else None      # the turns of the same lines (chatcausal.py), fed on with the walk: no second read
         self.floor: int | None = None                           # the least start of a turn so far (ms), None before one with a time
@@ -341,6 +369,8 @@ class _Walk:
         who = m.group(1).strip().lower() if m else ""
         if who and who not in ("stackshot", "sala"):
             self.peers.setdefault(who, []).append((ts, self.cur))
+            self.relays.append((ts, self.cur, frozenset(SP.named_items(text)), text[:RELAY_TEXT].lower()))
+            del self.relays[:-RELAYS_KEPT]
         if e["src"]["kind"] in ("session", "board", "other"):
             for r in _DONE_NOTICE.findall(text):
                 self.closed.setdefault(r.lower(), []).append((ts, self.cur))
@@ -359,7 +389,7 @@ class _Walk:
         made_ends = [{"id": w["id"], "ts": hit[0], "turn": hit[1], "status": "done"} for w, hit in firsts if hit is not None]
         launched = launched + made
         return {"messages": list(self.f["messages"]), "launched": launched,
-                "ends": self.f["ends"] + _message_ends(launched, self.sent, self.replied) + _native_ends(launched, self.peers, self.closed) + made_ends,
+                "ends": self.f["ends"] + _message_ends(launched, self.sent, self.replied) + _native_ends(launched, self.peers, self.closed, self.relays) + made_ends,
                 "replies": [dict(r) for r in self.f["replies"]], "created": list(self.f["created"]),
                 "replied": [{"id": i, "ts": t, "turn": turn} for i, (t, turn) in self.replied.items()]}     # copies: a later refusal marks the walk's own reply void, not a snapshot already returned
 

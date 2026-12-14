@@ -720,3 +720,67 @@ def test_the_task_map_survives_a_feed_in_parts_and_is_bounded():
     big = SF._Walk()
     big.feed([launch_result(f"toolu_{n}", 1 + n * 0.001, f"agent{n}", uuid=f"x{n}") for n in range(SF.TASKS_KEPT + 50)])
     assert len(big.tasks) == SF.TASKS_KEPT and "agent0" not in big.tasks and f"agent{SF.TASKS_KEPT + 49}" in big.tasks
+
+
+# ---------- a relayed result ends a message launch ----------
+
+PORTAL = "mcp__portal__portal_codemode_execute"
+
+
+def relay_code(to, text):
+    return "async () => codemode.stackshot_message({to: %r, text: %r})" % (to, text)
+
+
+def native_from(uuid, sec, who, body):
+    return user(uuid, sec, f'<cross-session-message from-name="{who}">\n{body}\n</cross-session-message>', origin="peer", isMeta=True)
+
+
+def handoff_to(to, text):
+    return [user("h", 0, "do the demo work"), assistant("a1", 1, use("toolu_M", PORTAL, code=relay_code(to, text)), "tool_use"),
+            sent("toolu_M", 2, "m-0a1b2c3d", uuid="res"), assistant("a2", 3, say("[pre-answer] I asked beta-worker."))]
+
+
+TWO_ITEMS = "take demo#1 and demo#2 on, then send your result as an [answer] to gamma-relay"
+
+
+def ended(tmp_path, lines):
+    return [e["id"] for e in read(write(tmp_path / "t.jsonl", lines))["ends"]]
+
+
+def test_a_third_peers_relay_of_every_named_item_ends_the_launch(tmp_path):
+    lines = [*handoff_to("beta-worker", TWO_ITEMS), native_from("c", 540, "gamma-relay", "[answer] beta-worker is done: demo#1 is fixed and demo#2 is merged.")]
+    f = read(write(tmp_path / "t.jsonl", lines))
+    assert f["ends"] == [{"id": "toolu_M", "ts": T0 + 540, "turn": "c", "status": "done"}]
+
+
+def test_a_relay_that_names_only_one_of_two_items_ends_nothing(tmp_path):
+    assert ended(tmp_path, [*handoff_to("beta-worker", TWO_ITEMS), native_from("c", 540, "gamma-relay", "[answer] demo#1 is fixed.")]) == []
+
+
+def test_a_peer_that_names_none_of_the_items_ends_nothing(tmp_path):
+    assert ended(tmp_path, [*handoff_to("beta-worker", TWO_ITEMS), native_from("c", 540, "delta-other", "[answer] lunch is at noon, see demo#9 and beta-worker.")]) == []
+
+
+def test_a_relay_from_before_the_launch_or_from_the_system_ends_nothing(tmp_path):
+    early = native_from("e", 0.5, "gamma-relay", "demo#1 demo#2")
+    sys_ = native_from("s", 9, "stackshot", "demo#1 demo#2")
+    assert ended(tmp_path, [early, *handoff_to("beta-worker", TWO_ITEMS), sys_]) == []
+
+
+def test_with_no_item_named_the_addressee_name_ends_it_and_only_as_a_whole_name(tmp_path):
+    ask = "please look at the log and tell gamma-relay"
+    base = handoff_to("beta-infra", ask)
+    assert ended(tmp_path, [*base, native_from("c", 9, "gamma-relay", "Beta-Infra says the log is clean.")]) == ["toolu_M"]
+    assert ended(tmp_path, [*base, native_from("c", 9, "gamma-relay", "beta-infra-2 says the log is clean, as does beta-infra_x and xbeta-infra.")]) == []
+    assert ended(tmp_path, [*base, native_from("c", 9, "gamma-relay", "an unrelated note")]) == []
+
+
+def test_items_named_by_the_launch_win_over_the_addressee_name(tmp_path):
+    # the launch names items, so a relay that only names the addressee is not enough
+    assert ended(tmp_path, [*handoff_to("beta-worker", TWO_ITEMS), native_from("c", 9, "gamma-relay", "beta-worker is busy")]) == []
+
+
+def test_the_relay_text_kept_is_bounded():
+    w = SF._Walk()
+    w.feed([native_from(f"c{n}", 1 + n * 0.001, "gamma-relay", "x" * 5000) for n in range(SF.RELAYS_KEPT + 20)])
+    assert len(w.relays) == SF.RELAYS_KEPT and all(len(r[3]) <= SF.RELAY_TEXT for r in w.relays)

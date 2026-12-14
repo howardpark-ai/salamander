@@ -157,6 +157,34 @@ def test_a_peer_reply_that_ends_the_owners_message_draws(w, monkeypatch):
     assert w.texts() == ["ask the peer", "I asked.", "The peer says it is fixed."]
 
 
+def relay_shape():
+    """The owner asks for two items; the front agent (his words quoted in its message, so the message is work) asks beta-worker for them and tells it to answer gamma-relay; gamma-relay (not the addressee) relays the result nine minutes later."""
+    code = "async () => codemode.stackshot_message({to: 'beta-worker', text: 'take demo#1 and demo#2 on, then send your result as an [answer] to gamma-relay'})"
+    return [user("h1", 0, "please take demo#1 and demo#2 on and report back"),
+            assistant("a1", 1, use("toolu_M", "mcp__portal__portal_codemode_execute", code=code), "tool_use"),
+            sent("toolu_M", 2, "m-0a1b2c3d", uuid="res"),
+            assistant("a2", 3, say("[pre-answer] I asked beta-worker.")),
+            user("c1", 543, '<cross-session-message from-name="gamma-relay">\n[answer] beta-worker finished: demo#1 is fixed and demo#2 is merged.\n</cross-session-message>',
+                 origin="peer", isMeta=True),
+            assistant("r1", 544, say("[answer] The worker fixed demo#1 and merged demo#2."))]
+
+
+def test_a_third_peers_relay_of_the_result_makes_its_turn_the_digesting_one_and_the_reply_draws(w, monkeypatch):
+    w.lines(*relay_shape())
+    assert w.texts()[-1] == "The worker fixed demo#1 and merged demo#2."
+    CC._MEMO.clear()
+    assert "r1" in CC.draw(w.path, OWNER, T0 + 600)
+
+
+def test_a_relay_that_names_only_one_item_stays_hidden(w, monkeypatch):
+    lines = relay_shape()
+    lines[4]["message"]["content"] = lines[4]["message"]["content"].replace("and demo#2 is merged", "and the rest is pending")
+    w.lines(*lines)
+    assert w.texts()[-1] == "I asked beta-worker."
+    CC._MEMO.clear()
+    assert "r1" not in CC.draw(w.path, OWNER, T0 + 600)
+
+
 def test_a_scheduled_turn_draws(w, monkeypatch):
     w.lines(*handed_over(), user("s1", 30, SCHED, origin="peer", isMeta=True), assistant("r1", 31, say("Quiet night.")))
     assert w.texts() == [ASK, "I handed that to an agent.", "Quiet night."]
