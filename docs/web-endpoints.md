@@ -39,7 +39,7 @@ none itself):
                                   the time now, one sentence of instruction and the original messages the reply answered (read as /api/chat/ready does), quoted, cut to 800
                                   characters, at most 25, markers neutralized, and asks the session to end with the addressed marker naming those ids. The held reply is superseded
                                   (<sala state>/chat-superseded.log): it leaves the queue, its row closes and it is never drawn. The turn it types releases no held reply and is not the
-                                  owner's last message. -> {ok, again: false, opened, message: {state, id}}; opened or pressed already: {ok, again: true}, no new turn. A sleeping,
+                                  owner's last message. -> {ok, again: false, opened, message: {state, id}}; opened already: {ok, again: true}, no new turn. A sleeping,
                                   dead or unlisted session, or a reply that answered nothing: /api/chat/ready's body, nothing sent, nothing superseded. 404 with no chat session, 400
                                   for a bad body, 413 too large, 415 without application/json, 403 cross-origin, 429 over 60 clicks a minute (a bucket of its own)
   GET  /api/chat/ready?uuid=      what a held reply answered (chatrecord.ready_items): the reply's delivery event in the chat record, the inbox messages it addressed ->

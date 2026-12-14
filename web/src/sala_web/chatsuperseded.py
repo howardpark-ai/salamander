@@ -3,7 +3,7 @@
 A click asks the chat session to write the answer fresh from the chat record. The held reply the row named is then superseded: it leaves the held queue
 (chatcausal.groups_from), its row closes (stripproject) and it is never drawn, neither before nor after the fresh one. The set is a small log in sala's state
 directory, written when the click is accepted with a live session: <sala state>/chat-superseded.log, one JSON line each, {"t": epoch seconds, "uuids": [...]},
-under an exclusive lock (chat-superseded.lock), written whole to a temp file and renamed (the press log's conventions, chatcausal.press). Mode 600, never past
+under an exclusive lock (chat-superseded.lock), written whole to a temp file and renamed (the conventions of the old press log). Mode 600, never past
 CAP bytes: a write that would pass it keeps the newest half. Only a click writes it; every reader takes the set (`uuids`) and the file's stamp (`stamp`: it
 changes when a line is written, a key for what depends on the set). A missing or unreadable file is the empty set. Standard library only (stripsource imports it).
 """

@@ -109,7 +109,7 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
     `group`: stackshot's own name for that group, {"en", "ko"}, when its answer carried one (yourmove.py), else None: the strip's words use it in place of sala's own.
     `motion` in the answer: the rows of the "in progress" panel, computed on each read from the transcript and the chat-rendered log
     (stripsource.py, panelrows.py); nothing is stored, and a read that fails gives no rows. `count` is the length of `motion`: the page's header number. `rendered_dir`: sala's state directory, with the delivered log
-    (chatrendered.py) and the press log. `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as
+    (chatrendered.py) and the superseded log. `not_reached`: the boards the feeds could not read, [{"board", "reason"}] (board.not_reached), passed on as
     `notReached` (only when there is one): the strip says so for each, never leaves a board out unsaid. `requests`: the items the stackshot server filed for
     hand-off messages (requestitems.py), None when none were read (then `motion` is the computed lines alone); with a list, even an empty one, the
     rows of the items that are not done are in `motion` beside the lines (panelrows.py)."""
@@ -124,12 +124,12 @@ def assemble(*, name: str, display: str, owner: str, sess, projects_dir: Path, z
         status = sess.status
         path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id)
         if path is not None:
-            pressable = DQ.head(CC.held(path, owner, rendered_dir))      # the one held reply a press may draw (deliveryqueue.head): the page reads it, it works out no order
+            pressable = DQ.head(CC.held(path, owner, rendered_dir))      # the one held reply a click may open (deliveryqueue.head): the page reads it, it works out no order
             midnight = CT.day_start_ms(now_ms, zone)
             strict = status in ("busy", "waiting")
             try:
                 st = path.stat()
-                stamp = (st.st_size, st.st_mtime_ns, midnight, strict, owner, CC.pressed_stamp(rendered_dir))
+                stamp = (st.st_size, st.st_mtime_ns, midnight, strict, owner)
             except OSError:
                 stamp = None
             hit = counts.get(str(path))

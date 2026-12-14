@@ -1,4 +1,4 @@
-"""Helpers that other web test files import, moved here from test_chat_press.py: the chat's world with the press log (`W`, the `w` fixture, `held_world`,
+"""Helpers that other web test files import, moved here from test_chat_press.py: the chat's world (`W`, the `w` fixture, `held_world`,
 `two_rows_held`, `HELD`) and the clock-shifting and HTTP helpers (`shifted`, `call`). All names are invented."""
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ HELD = "B finished, so that is the whole answer."
 
 
 class W(World):
-    """The chat's world with the press log: the thread is read as the route reads it (with the state directory)."""
+    """The chat's world: the thread is read as the route reads it (with the state directory)."""
 
     def thread(self):
         doc = CTH.answer(name=NAME, sess=self.sess, projects_dir=self.projects, owner=OWNER, n=50, before=None, around=None, after=None, host="h", cache={},
@@ -31,20 +31,15 @@ class W(World):
     def queue(self):
         return CC.held(self.path, OWNER, self.state)
 
-    def press_first(self):
-        CC.press(self.state, self.queue()[0])
-
 
 @pytest.fixture
 def w(tmp_path, monkeypatch):
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-such-config"))
     CC._MEMO.clear()
     CC._FACTS.clear()
-    CC._PRESSED.clear()
     yield W(tmp_path)
     CC._MEMO.clear()
     CC._FACTS.clear()
-    CC._PRESSED.clear()
 
 
 def held_world(w):

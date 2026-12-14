@@ -15,7 +15,7 @@ THE RULE, in the order `decide` applies it:
               by the owner's message is drawn after that message whatever the screen's log of the whole transcript says, so the page that drew it below his message
               does not move it back above it on the next read.
   4. hold     a reply that is not final: its Stop hooks have not passed (the caller says so: a reply younger than the hook wait).
-  5. hold     the gate is closed (below) and the reply is neither pressed nor urgent.
+  5. hold     the gate is closed (below) and the reply is not urgent.
   6. deliver  anything else. `place` says where it is drawn: "after_prompt" when the owner's newest message is newer than the reply (the reply waited, so it is
               drawn after that message and never above it), else "in_order" (where it was written).
 
@@ -37,17 +37,16 @@ from typing import Callable
 
 DELIVER, HOLD, DROP = "deliver", "hold", "drop"
 IN_ORDER, AFTER_PROMPT = "in_order", "after_prompt"
-NO_WORDS, DRAWN, PASSED, HOOKS, GATE, OPEN_GATE, PRESSED, URGENT = "no words", "drawn", "passed", "hooks", "gate", "gate open", "pressed", "urgent"
+NO_WORDS, DRAWN, PASSED, HOOKS, GATE, OPEN_GATE, URGENT = "no words", "drawn", "passed", "hooks", "gate", "gate open", "urgent"
 
 
 @dataclass(frozen=True)
 class ReplyFacts:
-    """One written reply: its uuid, when it was written, whether the owner pressed it, whether it carries the urgent mark, whether it is final (its Stop hooks have
+    """One written reply: its uuid, when it was written, whether it carries the urgent mark, whether it is final (its Stop hooks have
     passed) and whether it has words to draw."""
     uuid: str | None
     ts: float
     urgent: bool = False
-    pressed: bool = False
     final: bool = True
     has_words: bool = True
 
@@ -70,7 +69,7 @@ class Ctx:
 @dataclass(frozen=True)
 class Decision:
     kind: str                 # DELIVER, HOLD or DROP
-    reason: str               # why: NO_WORDS, DRAWN, PASSED, HOOKS, GATE (hold); OPEN_GATE, PRESSED, URGENT (deliver)
+    reason: str               # why: NO_WORDS, DRAWN, PASSED, HOOKS, GATE (hold); OPEN_GATE, URGENT (deliver)
     place: str = IN_ORDER     # deliver only: IN_ORDER or AFTER_PROMPT
 
 
@@ -100,8 +99,6 @@ def decide(reply: ReplyFacts, ctx: Ctx) -> Decision:
     if not reply.final:
         return Decision(HOLD, HOOKS)
     place = AFTER_PROMPT if older else IN_ORDER
-    if reply.pressed:
-        return Decision(DELIVER, PRESSED, place)
     if reply.urgent:
         return Decision(DELIVER, URGENT, place)
     if not gate_open(ctx):
@@ -110,6 +107,6 @@ def decide(reply: ReplyFacts, ctx: Ctx) -> Decision:
 
 
 def head(queue: list) -> frozenset:
-    """The uuids of the one held group a press may draw: the oldest. Replies are held one group at a time, oldest first, so the others wait for it and become the
+    """The uuids of the one held group an open may replace: the oldest. Replies are held one group at a time, oldest first, so the others wait for it and become the
     first when it is drawn. `queue`: the held groups, oldest first (chatcausal.held). Empty for none."""
     return frozenset(queue[0]) if queue else frozenset()

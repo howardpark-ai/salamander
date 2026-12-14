@@ -1,15 +1,13 @@
-"""Hold and press (`chatcausal.held`, `chatcausal.press`, the answer-ready line of the strip), on made-up transcripts. The click on that line is POST /api/chat/open
-(test_chat_open.py); the old POST /api/chat/press route is gone and `press` is kept only to build a pressed state here.
+"""Hold and open (`chatcausal.held`, the answer-ready line of the strip), on made-up transcripts. The click on that line is POST /api/chat/open
+(test_chat_open.py); the old POST /api/chat/press route and its log are gone.
 
 Held here:
   - the panel is always computed and the causal rule always on: an answer that is free to draw is drawn with no setting to turn on, and has no row;
   - a held reply stays out of the chat, the panel says answer-ready with the reply's first words and its uuid, and a click on it asks the chat session to write the reply again (POST /api/chat/open);
-  - a press is not a delivery: the line stays until the chat-rendered log names the reply, then it is gone at once;
-  - held one at a time, oldest first: the queue is in file order, only the first can be pressed, and the next becomes the first once the first is pressed;
+  - held one at a time, oldest first: the queue is in file order and only the first can be opened;
   - POST /api/chat/press answers 404 or 405 now (the route was removed) and writes nothing;
-  - a session that is dead or asleep still has its held reply pressable (the press reads the transcript and the logs, never the process): the line does not wait for
+  - a session that is dead or asleep still has its held reply listed (the queue reads the transcript and the logs, never the process): the line does not wait for
     one (gap a);
-  - the presses are kept in a log that survives a new process, is mode 600, never passes its cap, and one damaged line spoils nothing;
   - the page sets the reply's first words as text and never as markup (gap b); only the oldest answer-ready line is a button (the server marks it `pressable`, the page only reads the mark);
   - the strip's gate and the chat's gate are one rule: both build their facts into a `deliveryqueue.Ctx` and ask `deliveryqueue.decide` (gap c).
 
@@ -29,11 +27,10 @@ from conftest import CWD, NAME, SID as SERVED_SID
 from sala_web import chatcausal as CC
 from sala_web import deliveryqueue as DQ
 from sala_web import stripproject as SP
-from sala_web import stripsource as SSRC
 from sala_web import transcript as TR
-from test_chat_causal import ASK, OTHER, OWNER, World, handed_over, task, two_works_then_another_question
-from helpers_chat_held import HELD, W, call, held_world, shifted, two_rows_held, w  # noqa: F401  (w is the fixture)
-from test_strip_facts import T0, assistant, say, use, user, write
+from test_chat_causal import OWNER, handed_over, task, two_works_then_another_question
+from helpers_chat_held import HELD, call, held_world, shifted, two_rows_held, w  # noqa: F401  (w is the fixture)
+from test_strip_facts import T0, assistant, say, user, write
 
 STATIC = Path(__file__).resolve().parent.parent / "src" / "sala_web" / "static"
 
@@ -46,7 +43,7 @@ def test_the_chat_draws_a_free_reply_with_no_setting(w):
     assert w.rows(60) == []
 
 
-# ---------- hold and press ----------
+# ---------- hold and open ----------
 
 def test_a_held_reply_is_kept_out_and_named_by_the_panel(w):
     held_world(w)
@@ -56,23 +53,7 @@ def test_a_held_reply_is_kept_out_and_named_by_the_panel(w):
     assert w.queue() == [frozenset({"rB"})]
 
 
-def test_a_press_draws_the_held_reply_at_the_bottom_and_adds_nothing_to_the_transcript(w):
-    held_world(w)
-    before = w.path.read_bytes()
-    w.press_first()
-    assert w.texts()[-2:] == ["Lima.", HELD]                                                       # at the bottom, after the last drawn message
-    assert w.path.read_bytes() == before                                                           # the session got no turn
-
-
-def test_a_press_is_not_a_delivery_only_the_rendered_log_ends_the_line(w):
-    held_world(w)
-    w.press_first()
-    assert [r["state"] for r in w.rows(60)] == ["answer-ready"]         # pressed, not yet drawn by the page: the line stays
-    w.draw("rB", 70)
-    assert w.rows(80) == []                                              # the page reported it: gone at once
-
-
-def test_a_reply_never_pressed_stays_held_for_ever_until_his_next_message(w):
+def test_a_reply_never_opened_stays_held_for_ever_until_his_next_message(w):
     held_world(w)
     assert HELD not in w.texts() and [r["state"] for r in w.rows(3 * 3600)] == ["answer-ready"]     # three hours later: still there
     assert [r["due_handoff"] for r in w.rows(25 * 3600)] == [True]                                  # a day: marked for the hand-off, the line still says what it is
@@ -86,9 +67,6 @@ def test_held_one_at_a_time_oldest_first(w):
     assert w.queue() == [frozenset({"rA2"}), frozenset({"rB2"})]
     assert {r["answer"] for r in w.rows(60)} == {"rA2", "rB2"}
     assert "The first ask is finished." not in w.texts() and "The second ask is finished." not in w.texts()
-    w.press_first()
-    assert w.texts()[-1] == "The first ask is finished." and "The second ask is finished." not in w.texts()
-    assert w.queue() == [frozenset({"rB2"})]                             # the next is the first now
 
 
 def test_the_page_marks_only_the_head_of_the_queue_pressable(w):
@@ -101,7 +79,7 @@ def test_the_page_marks_only_the_head_of_the_queue_pressable(w):
     assert marked == {"rA2": True, "rB2": None}, marked          # the oldest only: the page reads the mark, it works out no order
 
 
-def test_a_dead_or_asleep_session_still_has_its_held_reply_pressable(w):
+def test_a_dead_or_asleep_session_still_has_its_held_reply_listed(w):
     held_world(w)
     for state in ({"pid": 0, "sleeping": None}, {"pid": None, "sleeping": object()}):
         for k, v in state.items():
@@ -110,32 +88,6 @@ def test_a_dead_or_asleep_session_still_has_its_held_reply_pressable(w):
         rows = w.rows(60)
         assert [(r["state"], r["answer"]) for r in rows] == [("answer-ready", "rB")]     # the line is not hidden or turned into "stuck" while a reply is held
         assert w.queue() == [frozenset({"rB"})]
-    w.press_first()
-    assert w.texts()[-1] == HELD
-
-
-# ---------- the press log ----------
-
-def test_the_press_log_survives_a_new_process_is_private_and_bounded(w):
-    CC.press(w.state, ["u1", "u2"], now=1.0)
-    assert CC.pressed(w.state) == {"u1", "u2"}
-    CC._PRESSED.clear()                                                    # a new process
-    assert CC.pressed(w.state) == {"u1", "u2"}
-    assert oct((w.state / CC.PRESS_FILE).stat().st_mode & 0o777) == "0o600"
-    with open(w.state / CC.PRESS_FILE, "a") as f:
-        f.write("not json\n[1]\n{\"uuids\": 5}\n")
-    CC.press(w.state, ["u3"], now=2.0)
-    assert CC.pressed(w.state) == {"u1", "u2", "u3"}                       # a damaged line spoils nothing
-    for i in range(3000):
-        CC.press(w.state, [f"u-{i:05d}-" + "x" * 30], now=3.0 + i)
-    assert (w.state / CC.PRESS_FILE).stat().st_size <= CC.PRESS_CAP
-    assert "u-02999-" + "x" * 30 in CC.pressed(w.state) and "u1" not in CC.pressed(w.state)      # the newest half is kept
-
-
-def test_a_press_for_another_uuid_changes_nothing(w):
-    held_world(w)
-    CC.press(w.state, ["not-this-one"])
-    assert HELD not in w.texts() and w.queue() == [frozenset({"rB"})]
 
 
 # ---------- gaps b and c ----------
@@ -191,7 +143,6 @@ def live(served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
     CC._MEMO.clear()
     CC._FACTS.clear()
-    CC._PRESSED.clear()
     path = served["settings"].claude_dir / "projects" / TR.project_slug(CWD) / f"{SERVED_SID}.jsonl"
 
     def put(lines, drawn=()):
@@ -202,7 +153,6 @@ def live(served, monkeypatch):
     yield served
     CC._MEMO.clear()
     CC._FACTS.clear()
-    CC._PRESSED.clear()
 
 
 def motion(live):
@@ -213,7 +163,7 @@ def test_the_old_press_route_is_gone(live):
     live["put"](two_rows_held(), drawn=["a3"])
     for uuid in ("rA2", "rB2", "a3"):
         assert call(live["url"] + "/api/chat/press", {"uuid": uuid})[0] in (404, 405)      # the head of the queue, a later one and one not held: all the same
-    assert not (live["settings"].sala_state_dir / CC.PRESS_FILE).exists()
+    assert not (live["settings"].sala_state_dir / "chat-pressed.log").exists()
     assert {r["answer"] for r in motion(live) if r["state"] == "answer-ready"} == {"rA2", "rB2"}      # nothing was pressed: both lines are still held
 
 

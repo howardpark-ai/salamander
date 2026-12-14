@@ -30,10 +30,7 @@ reply is hidden as before.
 
 HOLD AND OPEN. A held reply (the gate was closed) is kept out of the chat until the owner's next message (then it draws below that message: `Drawn.late`, and the
 page moves it there), or until he clicks the answer-ready line of the panel, which names the reply (its `answer`). That click is POST /api/chat/open (chatopen.py):
-the session is asked to write the answer fresh from the chat record, and the held reply is superseded. The press log (<sala state>/chat-pressed.log, one JSON line
-each, written under a lock by `press`) is the older way: a route that wrote it is gone, and the log is still read, so a reply pressed that way draws at the bottom of
-the chat, whatever the gate says. Replies are held one at a time, oldest first: the groups still held (`held`, in file order) are the line of the queue. A press
-was never a delivery: the line leaves the panel only when the chat-rendered log says the page drew the reply (stripproject). The facts and the logs are read from
+the session is asked to write the answer fresh from the chat record, and the held reply is superseded. Replies are held one at a time, oldest first: the groups still held (`held`, in file order) are the line of the queue. The line leaves the panel only when the chat-rendered log says the page drew the reply (stripproject). The facts and the logs are read from
 the transcript and never the session, so a dead or asleep session's held reply is listed too.
 
 FAILURE. Reading the facts or the transcript fails: no reply is drawn by this rule (the chat is as if the rule were not there), logged at most once a minute. Reading a
@@ -54,12 +51,8 @@ text up to the cap; the set memo holds MEMO_ENTRIES sets of uuids.
 
 from __future__ import annotations
 
-import fcntl
-import json
-import os
 import threading
 import time
-from pathlib import Path
 
 from . import chatkeep as CK
 from . import chatsuperseded as CS
@@ -75,14 +68,10 @@ DAY = 86400.0
 MEMO_ENTRIES = 16
 TRANSCRIPTS = 2              # transcripts whose walk and turns are kept between calls
 LOG_EVERY = 60.0
-PRESS_FILE = "chat-pressed.log"
-PRESS_LOCK = "chat-pressed.lock"
-PRESS_CAP = 64 * 1024        # the log keeps at most this many bytes: a write that would pass it keeps the newest half
 
 _LOCK = threading.Lock()
 _FACTS: dict = {}            # stripfacts.read_facts's cache, for this module alone
 _MEMO: dict = {}
-_PRESSED: dict = {}          # state dir -> (the log's stamp, the uuids it holds)
 _logged = [float("-inf")]
 
 
@@ -107,11 +96,10 @@ def _candidates(t: CT.Turn, end: float) -> frozenset:
                      if r.get("text") and r.get("uuid") and isinstance(r.get("ts"), int) and r["ts"] / 1000 >= end and not CK.is_stub(CT.unlabeled(r["text"])))
 
 
-def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset(),
-                superseded: frozenset = frozenset()) -> tuple[frozenset, list]:
+def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None, superseded: frozenset = frozenset()) -> tuple[frozenset, list]:
     """(the uuids of the replies of `turns` the causal rule draws (the module text), the groups still held at the end of `turns`, each the uuids of one turn's
     held replies, oldest first). `facts`: the strip's facts (stripsource.visible applied by the caller); `digest`: stripproject.digests(facts) (computed when not
-    given); `pressed`: the uuids the owner pressed: a group with one of them draws at once, whatever the gate says. Turns in file order. Every hold and release
+    given); Turns in file order. Every hold and release
     is deliveryqueue.decide's: a held reply is asked about again at the next turn of the owner's, and one that waited is drawn AFTER that turn (`Drawn.late` maps
     its uuid to the uuid of the turn of the owner's that released it), never above it. Every question is asked on the facts as of its turn: what the screen has drawn
     (`facts["drawn"]`, read for the whole transcript) is not given to `decide`, since a reply the screen drew below the owner's message (it waited) must stay below it
@@ -151,9 +139,8 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
         got = got - superseded
         if not got:
             continue
-        press = not got.isdisjoint(pressed)
         try:
-            last = None if press else CT.last_message(turns[:i], owner, CT.is_click, CT.Drawn(out, frozenset().union(*held)))      # a reply still held is no message
+            last = CT.last_message(turns[:i], owner, CT.is_click, CT.Drawn(out, frozenset().union(*held)))      # a reply still held is no message
         except Exception:
             last = None           # an unreadable last message leaves the gate open
         ctx = DQ.Ctx(last, cls, prompt)
@@ -163,7 +150,7 @@ def groups_from(turns: list, facts: dict, owner: str, digest: dict | None = None
             if u not in got:
                 continue
             at = r["ts"] if isinstance(r.get("ts"), (int, float)) else float("inf")      # no time: never older than his message
-            d = DQ.decide(DQ.ReplyFacts(u, at, RA.urgent_mark(CT.unlabeled(r.get("text") or ""), owner), press), ctx)
+            d = DQ.decide(DQ.ReplyFacts(u, at, RA.urgent_mark(CT.unlabeled(r.get("text") or ""), owner)), ctx)
             if d.kind == DQ.HOLD:
                 waits.add(u)
                 stamp[u] = at
@@ -184,7 +171,7 @@ def _click_turn(t) -> bool:
 def drawable_from(turns: list, owner: str, out: frozenset) -> frozenset:
     """The uuids of the replies of `turns` the chat draws by any rule of the module text, whatever the gate: the replies of a turn the owner started (rule 1) or a
     scheduled one and the ones that open with the owner's mark and say something after it (rule 2), whether or not they sit in a thread page, plus `out` (rule 3,
-    released or pressed). A held reply is none of these until it is released or pressed. A stub (nothing to say) is not drawn by any rule."""
+    released). A held reply is none of these until it is released. A stub (nothing to say) is not drawn by any rule."""
     mark = CT._mark_re(owner)
     got: set = set(out)
     for t in turns:
@@ -198,9 +185,9 @@ def drawable_from(turns: list, owner: str, out: frozenset) -> frozenset:
     return frozenset(got)
 
 
-def draws_from(turns: list, facts: dict, owner: str, digest: dict | None = None, pressed: frozenset = frozenset(), superseded: frozenset = frozenset()) -> frozenset:
+def draws_from(turns: list, facts: dict, owner: str, digest: dict | None = None, superseded: frozenset = frozenset()) -> frozenset:
     """The uuids of the replies of `turns` the causal rule draws (`groups_from`)."""
-    return groups_from(turns, facts, owner, digest, pressed, superseded)[0]
+    return groups_from(turns, facts, owner, digest, superseded)[0]
 
 
 def _turns(path, size: int, since: float) -> list:
@@ -220,7 +207,7 @@ def _whole(size: int, floor: int | None, since: float) -> bool:
     return size <= CT.WINDOW_FIRST or (size <= CT.WINDOW_CAP and (floor is None or floor / 1000 > since))
 
 
-def compute(path, size: int, owner: str, now: float, cache: dict, pressed: frozenset = frozenset(), superseded: frozenset = frozenset()) -> tuple[frozenset, list, frozenset]:
+def compute(path, size: int, owner: str, now: float, cache: dict, superseded: frozenset = frozenset()) -> tuple[frozenset, list, frozenset]:
     """(the set, the groups still held, the replies drawable by any rule: `drawable_from`) for the transcript at `path` (`size` bytes): the causal rule over its last
     day. Raises on a read error (`draw` catches it)."""
     since = now - DAY
@@ -230,7 +217,7 @@ def compute(path, size: int, owner: str, now: float, cache: dict, pressed: froze
     digest = SP.digests(facts, float("inf"))
     if turns is None or not _whole(tsize, floor, since):
         turns = _turns(path, size, since)
-    out, held = groups_from(turns, facts, owner, digest, pressed, superseded)
+    out, held = groups_from(turns, facts, owner, digest, superseded)
     return out, held, drawable_from(turns, owner, out)
 
 
@@ -239,73 +226,6 @@ def _trim(cache: dict, keep: str) -> None:
     others = [k for k in cache if isinstance(k, tuple) and k[0] == "t" and k[1] != keep]
     for k in others[:max(0, len(others) + 1 - TRANSCRIPTS)]:
         del cache[k]
-
-
-def _pressed(state_dir) -> tuple:
-    """(the press log's stamp, the uuids it holds) for `state_dir`; empty for none. Read again only when the file's size or time changed."""
-    if state_dir is None:
-        return None, frozenset()
-    f = Path(state_dir) / PRESS_FILE
-    try:
-        st = f.stat()
-    except OSError:
-        return None, frozenset()
-    stamp = (st.st_size, st.st_mtime_ns, st.st_ino)
-    hit = _PRESSED.get(str(state_dir))
-    if hit is not None and hit[0] == stamp:
-        return hit
-    ids: set = set()
-    try:
-        with open(f, encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                try:
-                    d = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(d, dict) and isinstance(d.get("uuids"), list):
-                    ids.update(u for u in d["uuids"] if isinstance(u, str))
-    except OSError:
-        return None, frozenset()
-    if len(_PRESSED) >= 8:
-        _PRESSED.clear()
-    _PRESSED[str(state_dir)] = got = (stamp, frozenset(ids))
-    return got
-
-
-def pressed_stamp(state_dir):
-    """The press log's stamp: it changes when a press is written (a key for what depends on the presses)."""
-    return _pressed(state_dir)[0]
-
-
-def pressed(state_dir) -> frozenset:
-    """The uuids of the replies the owner has pressed (the press log of `state_dir`)."""
-    return _pressed(state_dir)[1]
-
-
-def press(state_dir, uuids, now: float | None = None) -> None:
-    """Appends one line to the press log: the replies of one held group, pressed together. Under an exclusive lock, so two writers lose nothing. Raises OSError
-    when the file cannot be written (the route answers 500). The file is mode 600 and never passes PRESS_CAP: a write that would pass it keeps the newest half."""
-    root = Path(state_dir)
-    root.mkdir(parents=True, exist_ok=True)
-    line = json.dumps({"t": int(time.time() if now is None else now), "uuids": sorted(uuids)}) + "\n"
-    lock = os.open(root / PRESS_LOCK, os.O_WRONLY | os.O_CREAT, 0o600)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        f = root / PRESS_FILE
-        try:
-            old = f.read_bytes()
-        except OSError:
-            old = b""
-        if len(old) + len(line) > PRESS_CAP:
-            keep = old[len(old) // 2:]
-            old = keep[keep.find(b"\n") + 1:] if b"\n" in keep else b""
-        tmp = root / (PRESS_FILE + f".{os.getpid()}.tmp")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(old + line.encode("utf-8"))
-        os.replace(tmp, f)
-    finally:
-        os.close(lock)
 
 
 def _state(path, owner: str, state_dir, now: float | None) -> tuple[frozenset, list, frozenset]:
@@ -317,16 +237,15 @@ def _state(path, owner: str, state_dir, now: float | None) -> tuple[frozenset, l
         st = path.stat()
     except OSError:
         return frozenset(), [], frozenset()
-    stamp, ids = _pressed(state_dir)
     gone_stamp, gone = CS.read(state_dir)
-    key = (str(path), st.st_size, st.st_mtime_ns, owner, stamp, gone_stamp)
+    key = (str(path), st.st_size, st.st_mtime_ns, owner, gone_stamp)
     with _LOCK:
         hit = _MEMO.get(key)
         if hit is not None:
             return hit
         t = time.time() if now is None else now
         try:
-            out = compute(path, st.st_size, owner, t, _FACTS, ids, gone)
+            out = compute(path, st.st_size, owner, t, _FACTS, gone)
             _trim(_FACTS, str(path))
         except Exception as ex:
             if t - _logged[0] >= LOG_EVERY or t < _logged[0]:
@@ -341,7 +260,7 @@ def _state(path, owner: str, state_dir, now: float | None) -> tuple[frozenset, l
 
 def draw(path, owner: str, now: float | None = None, *, state_dir=None) -> frozenset:
     """The uuids of the replies the causal rule draws in the transcript at `path`; empty with no file and on any error (logged at most once
-    a minute: the chat is then as if the rule were not there). `state_dir`: sala's state directory, where the owner's presses are kept (None: no press is read)."""
+    a minute: the chat is then as if the rule were not there). `state_dir`: sala's state directory, where the superseded replies are kept (None: none is read)."""
     return _state(path, owner, state_dir, now)[0]
 
 
@@ -353,11 +272,11 @@ def late(path, owner: str, state_dir=None, now: float | None = None) -> dict:
 
 def held(path, owner: str, state_dir=None, now: float | None = None) -> list:
     """The groups of replies still held in the transcript at `path`, oldest first: each is the uuids of one turn's replies (the line of the queue: only the first
-    can be pressed). Empty on any error."""
+    can be opened). Empty on any error."""
     return _state(path, owner, state_dir, now)[1]
 
 
 def drawable(path, owner: str, state_dir=None, now: float | None = None) -> frozenset:
     """The uuids of the replies of the transcript at `path` that the chat draws by some rule of the module text (the owner's turn, a scheduled turn, the owner's
-    mark, a released or pressed digest), wherever they stand in the file. Empty on any error."""
+    mark, a released digest), wherever they stand in the file. Empty on any error."""
     return _state(path, owner, state_dir, now)[2]

@@ -1,5 +1,4 @@
-"""A reply the panel lists as written and not drawn, but that lies behind the thread's newest page (`chatthread._pins`, `stripsource.owed`, `chatcausal.drawable`,
-the press log), on made-up transcripts under tmp_path.
+"""A reply the panel lists as written and not drawn, but that lies behind the thread's newest page (`chatthread._pins`, `stripsource.owed`, `chatcausal.drawable`), on made-up transcripts under tmp_path.
 
 The case: the owner's turn launched an agent; its notice started a turn the owner did not start; the reply of that turn opens with the owner's mark, so the chat
 draws it at once (rule 2), whatever the gate; it was written while no page was open, and the transcript went on for more turns than the newest page holds. Nothing
@@ -12,8 +11,7 @@ Held here:
   - the row is answer-ready for that reply, the held queue does not hold it, the chat draws it by the rule (`drawable`), and the newest page does not reach it;
   - the newest page puts it at the bottom, once, as the reply's own words (mark and label off), flagged `pinned`, and an older page read by its cursor does not hold it;
   - the page reports it drawn: the row is gone at once and the page is no longer sent the reply (the panel's own rule, here for a reply outside the page);
-  - a pressed reply the page cannot reach is pinned at the bottom (the press log is written by `CC.press` here; the route that wrote it is gone);
-  - a reply the page holds in place is not pinned, a pressed one is moved to the bottom, one younger than PIN_AGE is left to its Stop-hook wait, and a reply the
+  - a reply the page holds in place is not pinned, one younger than PIN_AGE is left to its Stop-hook wait, and a reply the
     chat does not draw (a digest still held, a reply no row names) is never pinned;
   - nothing is added to the transcript, and the reply kept for a session does not leak to another.
 
@@ -21,7 +19,6 @@ All names are invented."""
 
 from __future__ import annotations
 
-import json
 import time
 
 import pytest
@@ -71,10 +68,10 @@ class P(World):
 def w(tmp_path, monkeypatch):
     monkeypatch.setenv("SALA_CONFIG", str(tmp_path / "no-such-config"))
     monkeypatch.setattr(CTH, "_now", lambda: T0 + 3000)      # the made-up transcript is old: every reply has passed its Stop-hook wait
-    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED, CTH._MISSED):
+    for c in (CC._MEMO, CC._FACTS, CTH._PINNED, CTH._MISSED):
         c.clear()
     yield P(tmp_path)
-    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED, CTH._MISSED):
+    for c in (CC._MEMO, CC._FACTS, CTH._PINNED, CTH._MISSED):
         c.clear()
 
 
@@ -90,7 +87,7 @@ def test_the_panel_lists_a_marked_reply_as_ready_that_the_held_queue_does_not_ho
     far(w)
     [row] = w.rows(60)
     assert (row["state"], row["answer"]) == ("answer-ready", "r1") and row["reply_head"].startswith(f"[for {OWNER}] urgent:")
-    assert CC.held(w.path, OWNER, w.state) == []                       # the mark draws it at once: no gate holds it, so a press found nothing to press
+    assert CC.held(w.path, OWNER, w.state) == []                       # the mark draws it at once: no gate holds it, so a click found nothing to open
     assert "r1" in CC.drawable(w.path, OWNER, w.state)
     assert SSRC.owed(w.sess, w.projects, w.state, T0 + 60, {}) == {"r1"}
     assert BODY in w.texts()                                           # a read of the whole thread draws it, in its place
@@ -150,12 +147,10 @@ def test_the_page_reports_it_drawn_the_row_is_gone_at_once_and_the_pin_ends(w):
     assert w.uuids(2) == ["a4", "a5"]                                  # and the page is no longer sent the reply
 
 
-def test_a_reply_the_page_holds_in_place_is_not_moved_but_a_pressed_one_is(w):
+def test_a_reply_the_page_holds_in_place_is_not_moved(w):
     far(w)
     assert w.uuids(50) == ["h1", "a2", "r1", "a3", "a4", "a5"]
-    CC.press(w.state, ["r1"])
-    assert w.uuids(50) == ["h1", "a2", "a3", "a4", "a5", "r1"]       # the press said: at the bottom
-    assert w.page(50)["messages"][-1]["pinned"] is True
+    assert not any(m.get("pinned") for m in w.page(50)["messages"])
 
 
 def test_a_reply_younger_than_the_hook_wait_is_left_alone(w, monkeypatch):
@@ -202,12 +197,12 @@ def test_a_reply_not_found_is_not_looked_for_again_for_a_while_and_never_for_goo
     assert CTH._reply_message(w.path, "sid", OWNER, "late-reply") is m and len(looks) == 2            # a found reply is kept by uuid
 
 
-# ---------- the press ----------
+# ---------- the route ----------
 
 @pytest.fixture
 def live(served, monkeypatch):
     monkeypatch.setenv("SALA_CHAT_SESSION", NAME)
-    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED, CTH._MISSED):
+    for c in (CC._MEMO, CC._FACTS, CTH._PINNED, CTH._MISSED):
         c.clear()
     path = served["settings"].claude_dir / "projects" / TR.project_slug(CWD) / f"{SERVED_SID}.jsonl"
 
@@ -217,7 +212,7 @@ def live(served, monkeypatch):
             call(served["url"] + "/api/chat/rendered", {"items": [{"id": u, "kind": "assistant", "text": "x"} for u in drawn]})
     served["put"], served["path"] = put, path
     yield served
-    for c in (CC._MEMO, CC._FACTS, CC._PRESSED, CTH._PINNED, CTH._MISSED):
+    for c in (CC._MEMO, CC._FACTS, CTH._PINNED, CTH._MISSED):
         c.clear()
 
 
@@ -229,21 +224,14 @@ def motion(live):
     return call(live["url"] + "/api/chat", method="GET")[1]["motion"]
 
 
-def test_a_pressed_reply_the_page_cannot_reach_is_at_the_bottom_until_the_page_reports_it(live):
+def test_an_undrawn_reply_the_page_cannot_reach_is_at_the_bottom_until_the_page_reports_it(live):
     live["put"](far_reply(), drawn=["a5"])
     assert [(r["state"], r["answer"]) for r in motion(live)] == [("answer-ready", "r1")]
     before = live["path"].read_bytes()
-    CC.press(live["settings"].sala_state_dir, ["r1"])                                    # the press log is still read; the route that wrote it is gone
     assert [m["uuid"] for m in thread(live)] == ["a4", "a5", "r1"] and thread(live)[-1]["pinned"] is True
     assert live["path"].read_bytes() == before                         # the session was sent nothing
-    assert [r["state"] for r in motion(live)] == ["answer-ready"]      # a press is not a delivery
+    assert [r["state"] for r in motion(live)] == ["answer-ready"]      # listed is not drawn
     call(live["url"] + "/api/chat/rendered", {"items": [{"id": "r1", "kind": "assistant", "text": "x"}]})
     assert motion(live) == []                                          # the page drew it and said so: the row is gone at once
     assert [m["uuid"] for m in thread(live)] == ["a4", "a5"]
 
-
-def test_a_digest_still_held_is_not_drawn_by_a_press_of_the_one_before_it(live):
-    from helpers_chat_held import two_rows_held
-    live["put"](two_rows_held(), drawn=["a3"])
-    CC.press(live["settings"].sala_state_dir, ["rA2"])
-    assert json.dumps(thread(live, 50)).count("The second ask is finished.") == 0      # held replies keep their one-at-a-time queue

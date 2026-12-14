@@ -106,8 +106,8 @@ def routes(st, settings, live_and_sleeping, chat_doc, enqueue) -> list[Route]:
         state_dir = settings.sala_state_dir
 
         def check() -> tuple[int, dict] | dict:
-            if uuid in CS.uuids(state_dir) or uuid in CC.pressed(state_dir):
-                return 200, {"ok": True, "again": True, "opened": uuid}      # opened or pressed already: no new turn
+            if uuid in CS.uuids(state_dir):
+                return 200, {"ok": True, "again": True, "opened": uuid}      # opened already: no new turn
             first = frozenset()
             if sess is not None:      # a session that is not listed at all has no transcript to read the queue from: the original is still given back
                 queue = CC.held(path, owner, state_dir)

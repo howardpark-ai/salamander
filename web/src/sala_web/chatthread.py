@@ -412,26 +412,25 @@ def _reply_message(path: Path, sid: str, owner: str, uuid: str) -> dict | None:
     return msg
 
 
-def _pins(path: Path, sid: str, sess, projects_dir: Path, owner: str, state_dir: Path | None, shown: list[dict], cache: dict) -> tuple[list[dict], set]:
-    """(the messages to put at the bottom of the newest page, the uuids of `shown` they replace). A pinned reply is one the panel says is written and not drawn
+def _pins(path: Path, sid: str, sess, projects_dir: Path, owner: str, state_dir: Path | None, shown: list[dict], cache: dict) -> list[dict]:
+    """The messages to put at the bottom of the newest page. A pinned reply is one the panel says is written and not drawn
     (stripsource.owed: the page has not reported it) that the chat draws by some rule (chatcausal.drawable) and that the page does not hold: it is older than the
     page, so it would never be seen. A reply the conversation has passed (the owner typed after it and a newer reply was drawn) is not owed, so it is never
     pinned: it stays in its place. Whether a reply is delivered is asked of `deliveryqueue.decide`, the one hold decision; the page holds no rule of its own. A reply
-    that waited behind a closed gate and was released by his next message is on the page right below that message (`_below`), or pinned here when the page lacks it. A reply the owner pressed is pinned even when the page holds it (the press says "draw it at the bottom"). Each is the reply as
+    that waited behind a closed gate and was released by his next message is on the page right below that message (`_below`), or pinned here when the page lacks it. Each is the reply as
     its own line says (`pinned: true`), oldest first; one younger than PIN_AGE is left to its Stop-hook wait. The page draws it once and reports it, which ends the
     panel's row, and then the page no longer gets it."""
     if state_dir is None:
-        return [], set()
+        return []
     now = _now()
     owed = SS.owed(sess, projects_dir, state_dir, now, cache.setdefault("owed", {}), CC._FACTS, CC._LOCK)
     if not owed:
-        return [], set()
+        return []
     ids = owed & CC.drawable(path, owner, state_dir)
     here = {m["uuid"] for m in shown}
-    pressed = CC.pressed(state_dir)
     pins = []
     for u in ids:
-        if u in here and u not in pressed:
+        if u in here:
             continue
         m = _reply_message(path, sid, owner, u)
         if m is None:
@@ -439,10 +438,10 @@ def _pins(path: Path, sid: str, sess, projects_dir: Path, owner: str, state_dir:
         # The chat's rule has let every reply of `ids` through (it is drawable: the gate was asked when it entered that set), so the gate is not asked again here; what
         # `decide` says of it is whether its Stop hooks are over (`final`: it is older than PIN_AGE) or still to be heard from.
         at = _epoch(m.get("ts"))
-        if DQ.decide(DQ.ReplyFacts(u, at, pressed=u in pressed, final=now - at >= PIN_AGE), DQ.Ctx()).kind == DQ.DELIVER:
+        if DQ.decide(DQ.ReplyFacts(u, at, final=now - at >= PIN_AGE), DQ.Ctx()).kind == DQ.DELIVER:
             pins.append(m)
     pins.sort(key=lambda m: (_epoch(m.get("ts")), m["uuid"]))
-    return pins, {m["uuid"] for m in pins} & here
+    return pins
 
 
 def _below(msgs: list[dict], late: dict) -> list[dict]:
@@ -730,18 +729,18 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
     session); at most one of `before`, `around` and `after` is given, and a bad one raises TR.BadCursor. {"session", "messages", the paging keys the
     transcript route gives for that kind of read, "later" (the newest page only: seconds until the page asks again, while a reply waits for its Stop hooks), "busy": a turn is open and the session is working, "cards": {uuid: the link cards of that reply}}; each
     reply that has cards also carries them as `cards`, as the session's page draws them. `rest`: the route's `replies=1` (module docstring).
-    `state_dir`: sala's state directory, where the replies the owner pressed are kept (chatcausal.press): a pressed reply draws."""
+    `state_dir`: sala's state directory, where the superseded replies are kept (chatsuperseded.py)."""
     path = TR.transcript_path(projects_dir, sess.cwd, sess.session_id) if sess is not None else None
     if path is None:
         return {"session": name, "messages": [], "offset": 0, "before": 0, "start": True, "busy": False, "cards": {}}
     sid = sess.session_id
     working = sess.status in ("busy", "waiting")
-    draw = CC.draw(path, owner, state_dir=state_dir)      # the causal rule's replies, and the held ones the owner pressed (`state_dir`: sala's state directory)
+    draw = CC.draw(path, owner, state_dir=state_dir)      # the causal rule's replies (`state_dir`: sala's state directory)
     if before is None and around is None and after is None:
         (msgs, cursor, end, open_), due = _tail(path, sid, owner, n, cache, rest, draw)
-        pins, moved = _pins(path, sid, sess, projects_dir, owner, state_dir, msgs, cache)
+        pins = _pins(path, sid, sess, projects_dir, owner, state_dir, msgs, cache)
         if pins:
-            msgs = [m for m in msgs if m["uuid"] not in moved] + pins      # a copy: `msgs` is the cache's own
+            msgs = msgs + pins      # a copy: `msgs` is the cache's own
         page = {"messages": msgs, "offset": end, "before": cursor, "start": cursor == 0}
         if due is not None:      # a reply waits for its Stop hooks: the page asks again when the wait is over
             page["later"] = round(min(max(due - _now(), 0.0) + 0.1, ASK_AGAIN), 1)
@@ -756,9 +755,8 @@ def answer(*, name: str, sess, projects_dir: Path, owner: str, n: int, before, a
             msgs, cursor, at_start = read_before(path, sid, owner, before, n, rest, draw)
             page = {"messages": msgs, "before": cursor, "start": at_start}
         open_ = working and is_open(path, sid, owner)
-    if getattr(draw, "late", None):      # a reply that waited draws below the owner's message that released it, never above it (one he pressed is pinned at the bottom)
-        pressed = CC.pressed(state_dir)
-        page["messages"] = _below(page["messages"], {u: at for u, at in draw.late.items() if u not in pressed})
+    if getattr(draw, "late", None):      # a reply that waited draws below the owner's message that released it, never above it
+        page["messages"] = _below(page["messages"], dict(draw.late))
     msgs = OB.tap_view(CK.with_cards([dict(m) for m in page["messages"]], host))
     return {"session": name, **page, "messages": msgs, "busy": working and open_,
             "cards": {m["uuid"]: m["cards"] for m in msgs if "cards" in m}}
