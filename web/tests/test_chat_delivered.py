@@ -520,3 +520,23 @@ def test_the_row_a_web_message_took_over_counts_by_its_alias(box, clock):
     ledger(box, ("open", "o:web1", T0 - 5, {"src": "web", "session": "chat-a"}), ("open", "p:h", T0, {"session": "chat-a", "alias": "o:web1"}),
            ("close", "o:web1", T0 + 8, {"why": "rendered", "by": "d:a3"}))
     assert box.states(A)[A]["state"] == "drawn"
+
+
+def test_a_later_unrelated_reply_closing_the_request_is_not_the_digest_reply(box, clock):
+    """The owner's request can stay open across turns: a reply of a later turn that closes it `rendered` says nothing about the digest reply."""
+    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))) + [user("h2", 20, "something else"), assistant("a9", 21, say("unrelated"))])
+    ledger(box, opened(), ("close", "p:h", T0 + 25, {"why": "rendered", "by": "d:a9"}))
+    assert box.states(A) == {A: {"state": "answered", "reply": "a3", "drawn_at": None}}
+
+
+def test_a_rendered_close_with_no_delivery_named_is_not_delivered(box, clock):
+    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
+    ledger(box, opened(), ("close", "p:h", T0 + 8, {"why": "rendered"}))
+    assert box.states(A)[A] == {"state": "answered", "reply": "a3", "drawn_at": None}
+
+
+def test_a_missing_ledger_leaves_the_old_answer(box, clock):
+    box.transcript(conversation(native_answer(), assistant("a3", 6, say("they looked"))))
+    assert not (box.root / "chat-record").exists()
+    assert box.states(A)[A] == {"state": "answered", "reply": "a3", "drawn_at": None}
+    assert not (box.root / "chat-record").exists()

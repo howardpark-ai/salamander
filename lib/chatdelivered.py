@@ -20,7 +20,7 @@ The pairing is the strip's, read from the web package (web/src/sala_web: stripfa
             hook has marked shown does not make `held` (the state stays `answered`); a drawn reply is `drawn` whatever the hold file says
   drawn     that reply is in the drawn log (either log file): `reply` and `drawn_at` (the log's time, in the owner's zone) are filled
             or the request ledger (<state>/chat-record/ledger, chatledger.py) shows the owner's request this message was sent for closed `rendered` at or after the
-            peer's answer: the peer needs no `re` header then. The join is the launch's turn -> the owner's message(s) of that turn -> ledger row `p:<uuid>` (or the
+            peer's answer, by the digest turn's own reply: the peer needs no `re` header then. The join is the launch's turn -> the owner's message(s) of that turn -> ledger row `p:<uuid>` (or the
             `o:` row it took over). A row closed superseded, clicked or by its item, or still open, does not count. `drawn_at` is then the ledger's close time
 
 The drawn log began at some moment and a rotated copy is only so long: a reply drawn before that reads as `answered`, never as an error.
@@ -151,21 +151,22 @@ def _ledger_rows(LG, root, zone):
         return []
 
 
-def _ledger_drawn(facts, launch, end, rows):
+def _ledger_drawn(facts, launch, end, rows, digest):
     """(the delivery's reply uuid or None, epoch seconds) when the request ledger shows the owner's request this hand-off was made for as closed `rendered` (a reply
     addressed to him was drawn in his chat) at or after the peer's answer `end`; else None. The join: the launch's turn is the turn of the owner's message(s) in the
     transcript, whose ledger row is `p:<message uuid>` (or the `o:` row it took over); a row closed superseded, by a click, by its item, or still open does not
-    count, and neither does a draw before the peer's answer (that reply answered something else)."""
+    count, and neither does a draw before the peer's answer (that reply answered something else). The closing delivery (`by`, `d:<reply uuid>`) must be one of the
+    digest turn's replies `digest` (the open request can outlive the turn: a later reply that closes it says nothing about the digest reply)."""
     turn = launch.get("turn")
     mine = {"p:" + m["id"] for m in facts.get("messages", []) if not m.get("sala") and m.get("id") and (m.get("turn") or m["id"]) == turn} if turn is not None else set()
     if not mine:
         return None
-    hits = [r for r in rows if r["state"] == "closed" and r["why"] == "rendered" and mine & {r["id"], *r["aliases"]} and r["closed_at"] / 1000 >= end["ts"]]
+    hits = [r for r in rows if r["state"] == "closed" and r["why"] == "rendered" and mine & {r["id"], *r["aliases"]} and r["closed_at"] / 1000 >= end["ts"]
+            and (r.get("by") or "").split(":", 1)[-1] in digest]
     if not hits:
         return None
     r = min(hits, key=lambda r: r["closed_at"])
-    by = r.get("by") or ""
-    return (by.split(":", 1)[1] if ":" in by else by or None), r["closed_at"] / 1000
+    return r["by"].split(":", 1)[-1], r["closed_at"] / 1000
 
 
 def states(ids, transcript, drawn_paths, zone, note=sys.stderr, held_dir=None, root=None):
@@ -211,7 +212,7 @@ def states(ids, transcript, drawn_paths, zone, note=sys.stderr, held_dir=None, r
             o["state"], o["reply"] = "drawn", hit["uuid"]
             o["drawn_at"] = datetime.datetime.fromtimestamp(drawn[hit["uuid"]], zone).isoformat(timespec="seconds")
         else:
-            seen = _ledger_drawn(facts, w, end, ledger)
+            seen = _ledger_drawn(facts, w, end, ledger, {r["uuid"] for r in after})
             if seen is not None:
                 o["state"], o["reply"] = "drawn", seen[0] or o["reply"]
                 o["drawn_at"] = datetime.datetime.fromtimestamp(seen[1], zone).isoformat(timespec="seconds")
